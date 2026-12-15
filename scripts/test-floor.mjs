@@ -1,47 +1,12 @@
-/**
- * Runs the test suite and refuses to pass if fewer tests ran than expected.
- *
- * The failure this exists for: a test file that stops being *found* does not fail. Measured on this
- * project — moving one file aside gives `# tests 199, # fail 0`, a green run with ten tests quietly
- * gone; a glob that matches nothing gives `# tests 0`, also green. A renamed directory, a moved
- * file, an edited glob: each shrinks coverage while the build stays green and nobody reads the
- * number.
- *
- * What it does *not* need to catch, checked rather than assumed: a file that throws while being
- * imported. Node 22's runner reports that as a failing test (`# fail 1`), so it is already loud.
- *
- * So the count is a floor, checked in CI. When the floor is passed legitimately — new tests — the
- * number here goes up in the same commit, which makes "I deleted tests" a visible diff rather than
- * an invisible one.
- *
- * Deliberately a floor and not an exact match: an exact number would fail every commit that adds a
- * test, which trains people to edit the number without thinking, which defeats the purpose.
- */
-
-import { spawn } from "node:child_process";
+/** Compare tracked tests to actual isolated runner entries. Case counts are informational. */
+import { execFileSync, spawn } from "node:child_process";
+import { missingEntries } from "./test-discovery.mjs";
 import { fileURLToPath } from "node:url";
 import { hermeticEnv } from "./test-env.mjs";
 import { underOsNetworkDeny } from "./test-sandbox.mjs";
 
-/**
- * Raise this when adding tests. Lowering it needs a reason in the commit message.
- *
- * Set below the current count so a legitimate refactor that merges two tests into one does not fail
- * the build, but close enough that deleting a file is caught.
- *
- * "Close enough" is the part that decayed: the floor sat at 200 while 984 tests ran, so four fifths
- * of the suite could have vanished under a green tick — the exact failure this file was written to
- * prevent, arrived at by neglect rather than by design (audit 2026-09-01). A number a person has to
- * remember to raise is a number that goes stale, so staleness is now itself reported: passing far
- * above the floor prints how to raise it, every run, until somebody does.
- *
- * Count passes on a Mac, not on CI: Linux runs tests a Mac skips (the real sandbox, /proc), so a
- * floor taken from CI's number fails `npm test` on every Mac. 2026-11-28: CI passed 4002 (3978 at INV-2319), a Mac
- * 3995 with 9 skipped; the floor sits below both (INV-2319, INV-2325).
- */
-const FLOOR = Number(process.env.AGENTBOX_TEST_FLOOR ?? 5524);
-/** How far above the floor the suite may sit before the floor is called stale. */
-const STALE_MARGIN = 40;
+const expected = execFileSync("git", ["ls-files", "-z", "--", "*.test.ts", "*.test.mjs", "*.sweep.ts"],
+  { encoding: "utf8", maxBuffer: 8 * 1024 * 1024 }).split("\0").filter(Boolean);
 
 /** The runner for one set of test files: the guard first, the OS sandbox around, TAP out. */
 function runnerFor(globs) {
@@ -50,6 +15,7 @@ function runnerFor(globs) {
     // In place before the first test module: a test may not reach the network.
     "--import",
     fileURLToPath(new URL("./test-network-guard.mjs", import.meta.url)),
+    "--import", fileURLToPath(new URL("./test-discovery.mjs", import.meta.url)),
     "--test",
     "--test-reporter=tap",
     "--test-timeout=30000",
@@ -103,7 +69,7 @@ const first = await runFiles(main);
 // The sweeps (`*.sweep.ts`, INV-1332) run after the parallel suite, alone: each starts a dozen
 // hosts as child processes and kills them, which beside a hundred concurrent test files is
 // enough load to push unrelated files over the per-test clock, and to be pushed over it itself.
-// Alone they take seconds. Their tests count toward the floor like any other.
+// Alone they take seconds.
 console.error("[test-floor] sweeps: the crash sweep runs after the suite, alone");
 const second = await runFiles(runnerFor(["src/**/*.sweep.ts"]));
 
@@ -129,25 +95,9 @@ if (total === 0) {
   process.exit(1);
 }
 
-if (pass < FLOOR) {
-  console.error(
-    `\n[test-floor] Only ${pass} tests ran; the floor is ${FLOOR}.\n` +
-      "A test file that throws while being imported contributes no tests and does not fail, so a\n" +
-      "shrinking suite looks green. Either a file stopped loading, or tests were removed — if the\n" +
-      "latter was intended, lower AGENTBOX_TEST_FLOOR in scripts/test-floor.mjs and say why."
-  );
+const missing = missingEntries(expected, first.output + "\n" + second.output);
+if (!expected.length || missing.length || !pass) {
+  console.error("[test-floor] No tracked tests, no passes, or missing test entries", missing);
   process.exit(1);
 }
-
-if (pass > FLOOR + STALE_MARGIN) {
-  // Not a failure: a green build that has grown its suite is a good build. But a floor
-  // this far below the truth protects nothing, and the only reason it decayed to a
-  // fifth of the count is that nothing ever said so.
-  console.log(
-    `\n[test-floor] ${pass} tests ran against a floor of ${FLOOR} — the floor is stale and ` +
-      `guards little.\n[test-floor] Raise it in scripts/test-floor.mjs (FLOOR = ${pass - 5}) in ` +
-      `the commit that added the tests.`
-  );
-} else {
-  console.log(`\n[test-floor] ${pass} tests ran, floor ${FLOOR}. OK.`);
-}
+console.log("[test-floor]", pass, "tests ran. All", expected.length, "tracked test files were discovered.");

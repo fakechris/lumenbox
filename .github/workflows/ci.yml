@@ -7,7 +7,7 @@
 # Four steps, in increasing cost, so the cheapest failure is reported first:
 #   typecheck — the whole repository, strict, with noUncheckedIndexedAccess
 #   lint      — Biome; zero findings is the state, so a new one fails the build
-#   test      — through scripts/test-floor.mjs, which fails if the suite shrank
+#   test      — through scripts/test-floor.mjs, which checks test file discovery
 #   build     — proves the bundles the Docker image needs still build
 #
 # Not here, deliberately: the smoke suite and anything else needing a real X server and a container.
@@ -77,6 +77,8 @@ jobs:
 
       - name: test
         run: npm run test:ci
+      - name: prove recovery and routine policy assertions detect faults
+        run: node scripts/test-ledger-mutants.mjs
 
       # Geometry is a browser fact: string tests cannot detect two controls covering each other.
       # Bounded and cached (INV-2717). This step was one command with no clock of its own, and four
