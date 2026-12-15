@@ -38,6 +38,10 @@ export class ExecutionScopes {
     return scope;
   }
 
+  assertActive(id?: string) {
+    if (id !== undefined) this.active(id);
+  }
+
   renew(id: string) {
     const scope = this.active(id);
     clearTimeout(scope.timer);

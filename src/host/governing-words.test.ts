@@ -68,40 +68,18 @@ test("rules too many to keep whole are cut to the sentence that governs, a resta
   assert.match(rendered, /earlier messages from the person are not shown/);
 });
 
-test("a value an explicit correction replaced is not carried, in English or in Chinese; the correction's anchor stands in its place", () => {
-  const { words } = chooseGoverning([
-    word("e0#0", "Keep it to 12 pages at most, and never send a draft outside the office."),
-    word("e0#4", "Correction: the page limit is now 20 pages, not 12."),
-  ], size, 4_000);
-  assert.equal(words[0]!.text, "Keep it to [corrected later, at e0#4] at most, and never send a draft outside the office.", "the rest of the sentence stays");
-  assert.equal(words[1]!.text, "Correction: the page limit is now 20 pages, not 12.");
-  const zh = chooseGoverning([word("e0#0", "报告不超过12页，用公制。"), word("e0#2", "更正：不是12页，而是20页。")], size, 4_000).words;
-  assert.equal(zh[0]!.text, "报告不超过[corrected later, at e0#2]，用公制。");
-  // Another 12 — not pages — is left alone, and a correction that does not name what it replaces replaces nothing.
-  const other = chooseGoverning([word("e0#0", "Keep it to 12 pages; meet at 12 noon."), word("e0#1", "Make it 20 pages.")], size, 4_000).words;
-  assert.equal(other[0]!.text, "Keep it to 12 pages; meet at 12 noon.");
-});
-
-test("INV-2798: context-anchored correction only replaces the matching occurrence, leaving other uses of the same number intact", () => {
-  const en = chooseGoverning([
-    word("e0#0", "Plan the offsite: 12 people at the launch and 12 people at the dinner."),
-    word("e0#1", "For the dinner, 8 people, not 12."),
-  ], size, 4_000).words;
-  assert.equal(
-    en[0]!.text,
-    "Plan the offsite: 12 people at the launch and [corrected later, at e0#1] at the dinner.",
-    "launch headcount must stay intact while dinner headcount is marked superseded",
-  );
-
-  const zh = chooseGoverning([
-    word("e0#0", "活动安排：发布会12人，晚宴12人。"),
-    word("e0#1", "晚宴8人，不是12人。"),
-  ], size, 4_000).words;
-  assert.equal(
-    zh[0]!.text,
-    "活动安排：发布会12人，晚宴[corrected later, at e0#1]。",
-    "Chinese context-anchored correction keeps launch headcount intact",
-  );
+test("corrections retain the exact earlier words and their own anchors in both languages", () => {
+  for (const [earlier, correction] of [
+    ["Keep it to 12 pages at most, and never send a draft outside the office.", "Correction: the page limit is now 20 pages, not 12."],
+    ["报告不超过12页，用公制。", "更正：不是12页，而是20页。"],
+    ["Plan the offsite: 12 people at the launch and 12 people at the dinner.", "For the dinner, 8 people, not 12."],
+    ["活动安排：发布会12人，晚宴12人。", "晚宴8人，不是12人。"],
+    ["Keep it to 12 pages. Meet at 12 noon.", "Make it 20 pages."],
+    ["The client deck has 12 pages.", "The appendix needs 20 pages, not 12."],
+  ] as const) {
+    const originals = [word("e0#0", earlier), word("e0#4", correction)];
+    assert.deepEqual(chooseGoverning(structuredClone(originals), size, 4_000), { words: originals, omitted: 0 });
+  }
 });
 
 test("INV-2798: many older rule-like messages never crowd out the latest ordinary user instruction under budget", () => {

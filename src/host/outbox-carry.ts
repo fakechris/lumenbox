@@ -24,11 +24,11 @@ const purposeOf = (draft: Pick<Draft, "id">): OutboundPurpose => ({ kind: "draft
 /** Takes back whatever could still send this draft. */
 export function unsendDraft(outbox: DraftCarrier["outbox"], draft: Pick<Draft, "id">, why = "its draft was reported to the agent as not sent"): void {
   const purpose = describePurpose(purposeOf(draft));
-  for (const receipt of outbox.pending()) if (receipt.purpose === purpose) outbox.dropped(receipt.id, why);
+  for (const receipt of outbox.pending()) if (receipt.purpose === purpose && !receipt.uncertain) outbox.dropped(receipt.id, why);
 }
 
 /** `OutboxWorld.deliver`: sent, or not sent and never to be. */
-export function carryDraft(deps: DraftCarrier): (draft: Draft, chatKey: string) => Promise<{ delivered: boolean; detail?: string }> {
+export function carryDraft(deps: DraftCarrier): (draft: Draft, chatKey: string) => Promise<{ delivered: boolean; uncertain?: true; detail?: string }> {
   return async (draft, chatKey) => {
     const box = draft.routine && deps.channelBox?.(draft.routine.declaration.channel);
     if (box && box !== draft.routine?.boxId) {
@@ -36,6 +36,8 @@ export function carryDraft(deps: DraftCarrier): (draft: Draft, chatKey: string) 
       return { delivered: false, detail: "The channel belongs to another sandbox." };
     }
     const result = await deps.push(chatKey, draft.body, purposeOf(draft));
+    if (!result.delivered && deps.outbox.pending().some(row => row.purpose === describePurpose(purposeOf(draft)) && row.uncertain))
+      return { delivered: false, uncertain: true, detail: "Verify delivery at the destination before retrying." };
     if (!result.delivered) unsendDraft(deps.outbox, draft);
     return { delivered: result.delivered, ...(result.why !== undefined ? { detail: result.why } : {}) };
   };

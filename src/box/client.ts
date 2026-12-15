@@ -270,6 +270,7 @@ export class BoxClient {
     actions: readonly ComputerAction[],
     options: {
       display?: number;
+      executionScope?: string;
       bindUnmappedCharacters?: boolean;
       expect?: import("../protocol/index.ts").DesktopExpectation;
       /** Proof that this desktop is the caller's. Refused if it belongs to someone else. */
@@ -301,8 +302,9 @@ export class BoxClient {
       }
     }
     return this.post<ComputerResult>(
-      "/computer",
+      options.executionScope ? "/computer/scoped" : "/computer",
       {
+        executionScope: options.executionScope,
         actions,
         expect: options.expect,
         display: options.display,
@@ -528,8 +530,17 @@ export class BoxClient {
     });
   }
 
-  writeFile(path: string, content: string): Promise<WriteFileResult> {
-    return this.post<WriteFileResult>("/fs/write", { path, content });
+  async writeFile(path: string, content: string, reportPath?: string): Promise<WriteFileResult> {
+    if (reportPath === undefined) return this.post<WriteFileResult>("/fs/write", { path, content });
+    if (path !== reportPath) throw new BoxError("Report path changed before dispatch.", undefined, "refused");
+    // Old boxes would silently ignore an unfamiliar flag on /fs/write.
+    try { return await this.post<WriteFileResult>("/fs/write-report", { path, content }); }
+    catch (error) {
+      if (error instanceof BoxError && error.status === 404) {
+        throw new BoxError("This Box cannot verify the report path. Update the Box or return the report in the reply. No file was written.", 404, "refused");
+      }
+      throw error;
+    }
   }
 
   /**
@@ -567,7 +578,7 @@ export class BoxClient {
    * that is slow to settle is normal, and the service already bounds its own waits.
    */
   browser(request: BrowserRequest): Promise<BrowserResponse> {
-    return this.post<BrowserResponse>("/browser", withBrowserSites(request), 120_000);
+    return this.post<BrowserResponse>(request.executionScope ? "/browser/scoped" : "/browser", withBrowserSites(request), 120_000);
   }
 
   listDir(path: string, workOnly = false): Promise<ListDirResult> {

@@ -30,7 +30,7 @@ import type { AgentBus, InboundMessage } from "../agents/bus.ts";
 import type { SendFromUserOptions } from "../agents/admission-options.ts";
 import type { Task, TaskStore } from "./tasks.ts";
 import { continueAcrossBudget, runLimit, type BudgetSlice, type LongRequestLimits } from "./long-request.ts";
-import { appendExperiment, continuationNotice, type Experiment, experimentPrompt, finishOnlyNotice, GOAL_BOOKKEEPING_TOOLS, parseExperiment, type GoalMarker, type PausedReason, type Pursuit, stopNotice } from "./goal-mode.ts";
+import { appendExperiment, continuationNotice, type Experiment, experimentPrompt, finishOnlyNotice, GOAL_BOOKKEEPING_TOOLS, parseExperiment, matchesVerification, type GoalMarker, type PausedReason, type Pursuit, stopNotice } from "./goal-mode.ts";
 import { stateHashOf } from "./progress.ts";
 import type { DurableState } from "./durable.ts";
 import { createHash } from "node:crypto";
@@ -243,8 +243,7 @@ export class GoalLoop {
     // and the gate decides whether this attempt is still the one it wants.
     if (marker.verify !== undefined) {
       const task = this.deps.tasks.get(marker.taskId);
-      const verifying = task?.pursuit;
-      const wanted = (verifying?.verifying?.agentId === undefined || verifying.verifying.agentId === agentId) && task?.assigneeId === agentId && verifying?.verifying?.conversation === conversation && verifying?.workId === marker.workId && verifying?.status === "verifying" && verifying.verifying?.attempt === marker.verify.attempt;
+      const wanted = matchesVerification(task, marker, agentId, conversation);
       return wanted ? undefined : "goal-verification-stale";
     }
     const task = this.deps.tasks.get(marker.taskId);

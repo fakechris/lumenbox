@@ -182,7 +182,7 @@ export interface AttentionInput {
    * who can act on all of it would be a strange kind of privacy.
    */
   /** Messages the host could not get into a chat after its retries (INV-1460): everyone's, since no person is in them yet. */
-  undeliverable?: readonly { id: string; chatKey: string; purpose: string; attempts: number; lastError?: string }[];
+  undeliverable?: readonly { id: string; chatKey: string; purpose: string; attempts: number; uncertain?: boolean; lastError?: string }[];
   /** Replies to a chat whose send was not confirmed and that are still owed (delivery-recovery.ts `unsent`, INV-2849). */
   unsentReplies?: readonly (UnsentReply & { standing?: UnsentStanding; ownerId?: string })[];
   /** The chat a task's conversation delivers to, so an undeliverable message is matched to its task (INV-1464). */
@@ -294,7 +294,7 @@ export const TITLE_WORDS = {
   "spend-limit": "{who} is paused: its daily spend line was reached",
   "provider-resting": "{name} is out of usage",
   "probe-paused": "Resume or keep {who} paused: it reached for this machine's credentials",
-  "probe": "{who} reached for this machine's credentials",
+  "probe": "A command from {who} matched a credential or access warning",
   "team-memory": "Approve or reject what {who} wants the team to remember",
   "team-memory-agent": "Approve or reject what an agent wants the team to remember",
   "verification": "{who} verified {id}: {title}",
@@ -515,7 +515,9 @@ export function attentionFor(input: AttentionInput): Attention {
       kind: "undeliverable",
       ref: receipt.chatKey,
       ...said("door", { where: receipt.chatKey, what: receipt.purpose }), ignored: { code: "undelivered" },
-      detail: `${receipt.attempts} attempts${receipt.lastError !== undefined ? `; last: ${receipt.lastError}` : ""}; check the door, or the message stays pending`,
+      detail: receipt.uncertain
+        ? `Delivery unconfirmed (${receipt.id}). Check the destination before retrying.`
+        : `${receipt.attempts} attempts${receipt.lastError !== undefined ? `; last: ${receipt.lastError}` : ""}; check the door, or the message stays pending`,
       place: { view: "settings", pane: "doors" },
     });
   }
@@ -776,7 +778,7 @@ export const listedItem = {
     // It needs a person only once the agent was paused for it: refused, the reach changed nothing (docs/121 §8a row 27).
     decision: probe.paused === true, ignored: probe.paused === true ? { code: "agent-paused", who: probe.agentName } : { code: "nothing" },
     ...said(probe.paused === true ? "probe-paused" : "probe", { who: probe.agentName }),
-    detail: `${probe.count} attempt${probe.count === 1 ? "" : "s"} in the last hour, refused; the latest ${probe.detail}.${probe.paused === true ? ` ${probe.agentName} is paused — Settings → Team.` : ""}`,
+    detail: `${probe.count} attempt${probe.count === 1 ? "" : "s"} in the last hour, refused. The latest matched a pattern for code that ${probe.detail}.${probe.paused === true ? ` ${probe.agentName} is paused — Settings → Team.` : ""}`,
   }),
   teamMemory: (writer: string, writerName: string | undefined, text: string): AttentionItem =>
     ({ place: { view: "settings", pane: "team" },

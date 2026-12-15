@@ -24,12 +24,15 @@ export interface Update {
     text?: string;
     chat: { id: number; type?: string };
     from?: { first_name?: string; username?: string };
+    reply_to_message?: { from?: { id: number } };
+    entities?: { type: string; offset: number; length: number; user?: { id: number } }[];
   };
 }
 
 export class TelegramChannel implements ChannelAdapter {
   readonly name = "telegram";
   private stopped = false;
+  private bot?: { id?: number; username?: string };
   private offset = 0;
   /** Since when polling has been failing and what the first failure said; undefined while the last poll answered. */
   private failing: { since: number; why: string } | undefined;
@@ -45,7 +48,8 @@ export class TelegramChannel implements ChannelAdapter {
     // One real call before claiming to run, so a bad token is a startup error with
     // Telegram's own words, not an eternal silent retry.
     const me = await this.call("getMe", {});
-    const username = (me as { username?: string }).username ?? "bot";
+    this.bot = me as { id?: number; username?: string };
+    const username = this.bot.username ?? "bot";
     this.log(`channel telegram: @${username}`);
     void this.loop(onMessage);
   }
@@ -117,9 +121,18 @@ export class TelegramChannel implements ChannelAdapter {
     }
     const chatId = update.message.chat.id;
     const from = update.message.from;
+    const bot = this.bot;
+    // Only a provider mention entity or reply to our own id is evidence. A
+    // display name, sender label or bare occurrence in a sentence is not.
+    const addressed = (bot?.id !== undefined && update.message.reply_to_message?.from?.id === bot.id) ||
+      update.message.entities?.some(entity =>
+        (entity.type === "text_mention" && bot?.id !== undefined && entity.user?.id === bot.id) ||
+        (entity.type === "mention" && !!bot?.username && text.slice(entity.offset, entity.offset + entity.length).toLowerCase() === "@" + bot.username.toLowerCase()));
+
     return {
+      roomKey: "telegram:" + chatId,
       identity: `telegram:${chatId}`,
-      ...(update.message.chat.type === "private" ? { privateChat: true } : {}),
+      ...(update.message.chat.type === "private" ? { privateChat: true } : addressed ? { addressed: true } : {}),
       senderLabel: from?.username ?? from?.first_name ?? String(chatId),
       text,
       ...(update.message.message_id !== undefined ? { messageId: String(update.message.message_id) } : {}),

@@ -7,7 +7,7 @@
  * long supervised turn and its summaries. A plan that is out of usage comes back when it resets
  * or is topped up, not in seconds.
  *
- * So the first `usage_limit` an account answers puts the account to rest:
+ * So the first confirmed quota code an account answers puts the account to rest:
  * - while it rests, no call goes out for any agent, and the turn ends saying why;
  * - when the rest ends, exactly one call is let through to find out (the others still wait);
  * - a failure extends the rest: until the reset time the provider reported, else 15 min, 1 h, then 4 h;
@@ -111,7 +111,7 @@ export function accountOf(profile: { label: string; baseUrl?: string | undefined
   return `${profile.label}|${profile.baseUrl ?? ""}|${keyPart}`;
 }
 
-/** A reset time the provider reported in a header or the text, as epoch ms. */
+/** A reset time the provider reported in a header, as epoch ms. */
 export function usageResetAt(error: unknown, now: number): number | undefined {
   const headers = (error as { headers?: unknown } | null)?.headers;
   const read = (name: string): string | undefined => {
@@ -123,12 +123,9 @@ export function usageResetAt(error: unknown, now: number): number | undefined {
     const raw = read(name);
     if (raw === undefined) continue;
     const at = /^\d+(\.\d+)?$/.test(raw) ? (Number(raw) > 1e12 ? Number(raw) : Number(raw) > 1e9 ? Number(raw) * 1000 : now + Number(raw) * 1000) : Date.parse(raw);
-    if (Number.isFinite(at) && at > now) return at;
+    if (Number.isFinite(new Date(at).getTime()) && at > now) return at;
   }
-  const text = error instanceof Error ? error.message : typeof error === "string" ? error : "";
-  const iso = /reset[s]?\s+(?:at\s+)?(\d{4}-\d{2}-\d{2}T[\d:.]+Z?)/i.exec(text)?.[1];
-  const at = iso !== undefined ? Date.parse(iso) : NaN;
-  return Number.isFinite(at) && at > now ? at : undefined;
+  return undefined;
 }
 
 interface Entry {
@@ -176,7 +173,7 @@ export class ProviderRests {
   /** A call failed. Returns whether it rested (or kept resting) the account. */
   failed(account: string, label: string, error: unknown, probe = false): boolean {
     const entry = this.entries.get(account);
-    if (classifyFailure(error) !== "usage_limit") {
+    if (classifyFailure(error) !== "usage_limit" || (error as { providerResting?: unknown } | null)?.providerResting === true) {
       if (probe && entry !== undefined) entry.probing = false; // inconclusive: the next call checks again
       return false;
     }

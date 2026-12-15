@@ -197,7 +197,7 @@ export const UI_SECTIONS: Record<string, readonly [zh: string, en: string]> = {
   "ui.jev.answer_review": ["回复：检查回复是否回答了请求", "Replies: check that a reply answers the request"],
   "ui.jev.auto_review": ["工具调用：与授权审核对照（从不做决定）", "Tool calls: compare with the authorisation review (never decides)"],
   "ui.jev.computer_click": ["桌面：按描述点击控件", "Desktop: click a control by its description"],
-  "ui.jev.computer_guard": ["桌面：点击发送、付款或删除前先问人", "Desktop: ask a person before clicking send, pay or delete"],
+  "ui.jev.computer_guard": ["桌面：每批输入前先确认", "Desktop: confirm each input batch before execution"],
   "ui.jev.computer_verify": ["桌面：检查屏幕是否符合操作的预期", "Desktop: check the screen matches what an action expected"],
   "ui.jev.computer_wait": ["桌面：等到屏幕出现某样东西", "Desktop: wait until the screen shows something"],
   "ui.jev.memory_judge": ["记忆：每条新记忆保存前先判断", "Memory: judge each new memory before it is kept"],

@@ -364,10 +364,10 @@ test("user installation resumes to a verified artifact after failure; a hundred 
       }
       assert.doesNotMatch(system + JSON.stringify(messages), /OLD AUDIT OBJECTIVE|UNRELATED PEER/, "old work is not execution context");
       if (rounds++ === 0) return { call: "SetTodos", input: { todos: [{ text: "Install the provided package", status: "doing" }] } };
-      if (rounds === 2) return { call: "bash", input: { command: "ls ~/Downloads" } };
-      if (rounds === 3) return { call: "bash", input: { command: 'echo "installed-package" > /home/box/work/skills/package/SKILL.md' } };
-      if (rounds === 4) return { call: "read_file", input: { path: "/home/box/work/skills/package/SKILL.md" } };
-      if (rounds === 5) {
+      if (rounds <= 3) return { call: "bash", input: { command: "ls ~/Downloads" } };
+      if (rounds === 4) return { call: "bash", input: { command: 'echo "installed-package" > /home/box/work/skills/package/SKILL.md' } };
+      if (rounds === 5) return { call: "read_file", input: { path: "/home/box/work/skills/package/SKILL.md" } };
+      if (rounds === 6) {
         const blocks = messages.flatMap(message => Array.isArray(message.content) ? message.content : []);
         const read = blocks.find(block => block.type === "tool_use" && block.name === "read_file");
         assert.ok(read && read.type === "tool_use", "the requested artifact was read through the tool");
@@ -388,13 +388,13 @@ test("user installation resumes to a verified artifact after failure; a hundred 
       assert.equal(work.status, "waiting"); assert.match(work.reason!, /bash/);
       for (let i = 0; i < 100; i++) bus.send({ fromId: registry.resolve("Zed").id, toId: frontId, text: `UNRELATED PEER ${i}`, priority: true });
       await bus.idle();
-      assert.equal(rounds, 2, "a missing capability produces one bounded stop; the peers add no round to the person's work");
+      assert.equal(rounds, 3, "repeating an unavailable capability produces a bounded stop; the peers add no round to the person's work");
       assert.equal(reported, false, "and answering them did not move or settle it");
       assert.equal(focus.get(frontId, "main")!.status, "waiting");
       assert.equal(tasks.list().filter(task=>!task.workRoot?.automatic).length, 0,"no probe work was created beside the user request");
       assert.equal(registry.readDurableState(frontId, workStateConversation(work, "main")).todos?.[0]?.text, "Install the provided package");
       assert.equal(registry.readDurableState(frontId).todos?.[0]?.text, "OLD AUDIT OBJECTIVE", "old record remains intact, but is not the current plan");
-      assert.match(JSON.stringify(registry.readTranscript(frontId)), /required bash tool is unavailable/);
+      assert.match(JSON.stringify(registry.readTranscript(frontId)), /repeated requests for unavailable tools including bash/);
       registry.update(frontId, { tools: ["SetTodos", "Tasks", "bash", "read_file", "NothingToSay"] });
       bus.sendFromUser(frontId, "The tool is available now; continue the package installation", { messageId: "continue-install" });
       await bus.wake(frontId); await bus.idle();
@@ -407,6 +407,30 @@ test("user installation resumes to a verified artifact after failure; a hundred 
       assert.equal(tasks.list().filter(task=>!task.workRoot?.automatic).length, 0, "neither recovery nor queued peers create audit probes");
       assert.deepEqual([...handledPeers].sort((a, b) => a - b), Array.from({ length: 100 }, (_, i) => i), "every held message is eventually delivered, not silently dropped");
       assert.equal(bus.heldCount(frontId, "main"), 0);
+    },
+  });
+  episode.cleanup();
+});
+
+test("a refused tool cannot freeze a request completed through an offered alternative (INV-3185)", async () => {
+  const { WorkAttention } = await import("../agents/work-attention.ts");
+  const focus = new WorkAttention(); let rounds = 0;
+  const episode = await runEpisode({
+    workAttention: focus, team: [{ name: "Mia", tools: ["write_file"] }], says: [],
+    script: () => {
+      if (rounds++ === 0) return { call: "bash", input: { command: "echo denied" } };
+      if (rounds === 2) return { calls: [
+        { call: "bash", input: { command: "echo denied" } },
+        { call: "write_file", input: { path: "/home/box/work/report", content: "written" } },
+      ] };
+      return { say: "Report written." };
+    },
+    drive: async ({ bus, frontId, files }) => {
+      bus.sendFromUser(frontId, "Write report", { messageId: "alternate" });
+      await bus.wake(frontId); await bus.idle();
+      assert.equal(files.get("/home/box/work/report"), "written");
+      assert.equal(focus.get(frontId, "main")!.unavailable, undefined);
+      assert.equal(focus.get(frontId, "main")!.status, "answered");
     },
   });
   episode.cleanup();
@@ -1325,6 +1349,23 @@ test("changing file progress is read fresh after repeated observations, while wr
   } finally { episode.cleanup(); }
 });
 
+test("an identical read observing changing results can reach its final response without intervening plan edits", async () => {
+  let executed = 0, finished = false;
+  const tool = { name: "state__inspect", description: "Inspect current state.", inputSchema: { type: "object", properties: {} }, annotations: { readOnlyHint: true } };
+  const mcp = { forBox() { return this; }, toolsFor: () => [tool], owns: (name: string) => name === tool.name, isHostTool: () => false, pollutesMemory: () => false, callDetailed: async () => ({ text: String(++executed) }) };
+  const episode = await runEpisode({
+    team: [{ name: "Nova", tools: [tool.name] }], says: ["Record six observations."], mcp: mcp as never,
+    script: ({ round }) => {
+      if (round === 6) { finished = true; return { say: "Six observations collected." }; }
+      return { call: tool.name, input: {} };
+    },
+  });
+  try {
+    assert.equal(executed, 6);
+    assert.equal(finished, true);
+  } finally { episode.cleanup(); }
+});
+
 test("MCP read hints yield current state while undeclared repeated actions are refused", async () => {
   for (const readOnly of [true, false]) {
     let executed = 0;
@@ -2109,23 +2150,18 @@ test("creating a team: every agent is live at once, in the creator's box, and to
   }
 });
 
-// ── 2026-09-08, dr eggbot's interview ─────────────────────────────────────────────────────
-//
-// What happened: asked to create one agent, dr eggbot asked the person five preference questions
-// in a row — for an agent that did not exist yet, so every answer landed in the wrong memory.
-
-test("a run of questions is cut off at two, and the refusal says to decide", async () => {
+test("a third explicit decision can reach a person without a filler tool call", async () => {
   let asked = 0;
   const script: Script = ({ agent }) => {
     if (agent !== "Asker") return { say: "ok" };
+    if (asked === 3) return {say:"Thanks"};
     asked += 1;
     return { call: "AskUser", input: { question: `question ${asked}?`, options: ["a", "b"], default: "a" } };
   };
   const episode = await runEpisode({ team: [{ name: "Asker" }], says: ["make me a pi development agent"], script, maxRounds: 12 });
   try {
-    assert.equal(episode.score.questions, 2, `two questions reached the person, not ${episode.score.questions}`);
-    assert.ok(episode.score.questionsRefused >= 1, `the rest were refused: ${episode.score.refusals.join(" | ")}`);
-    assert.match(episode.score.refusals.join(" "), /Decide this one yourself/);
+    assert.equal(episode.score.questions, 3);
+    assert.equal(episode.score.questionsRefused, 0);
   } finally {
     episode.cleanup();
   }
@@ -3469,6 +3505,11 @@ test("a corrected fact replaces the old one, a repeated preference starts its de
   const prompts: string[] = [];
   const result = await runEpisode({
     team: [{ name: "Nova" }], says: [], memory: true,
+    judge: async ({ candidates, known }) => candidates.map(text => {
+      const no = { answer: false, confidence: 1 };
+      const target = known.indexOf(text.includes("Hangzhou") ? "they live in Shanghai" : "they live in Beijing") + 1;
+      return { fromContent: no, narrowsRules: no, duplicate: no, contradicts: target ? { answer: true, confidence: 0.99, target } : no };
+    }),
     script: ({ opened }) => {
       if (!opened.startsWith("Below is part of a conversation")) return { say: "好的。" };
       prompts.push(opened);
@@ -4158,20 +4199,18 @@ test("a bot-to-bot chain with no person stops at the budget, and a person's word
   }
 });
 
-// ── INV-1276: an explicit tool list that lets the agent ask the person lets it show a card ──
-
-test("an explicit list with AskUser is offered ShowUI; one without AskUser is not (INV-1276)", async () => {
-  const offeredTo = async (tools: string[]) => {
+test("person-facing tools in an explicit list never imply permission to use one another", async () => {
+  const family = ["AskUser", "ShowUI", "Tell"];
+  for (let mask = 0; mask < 1 << family.length; mask++) {
+    const selected = family.filter((_, i) => mask & (1 << i));
     let offered: string[] | undefined;
     const script: Script = ({ offered: list }) => { offered ??= list; return { say: "ok" }; };
-    const episode = await runEpisode({ team: [{ name: "Agent", tools }], says: ["hi"], script, maxRounds: 4 });
-    episode.cleanup();
-    return offered ?? [];
-  };
-  const asker = await offeredTo(["bash", "read_file", "AskUser"]);
-  assert.ok(asker.includes("ShowUI") && asker.includes("AskUser"), `offered: ${asker.join(", ")}`);
-  const quiet = await offeredTo(["bash", "read_file"]);
-  assert.ok(quiet.includes("bash") && !quiet.includes("ShowUI"), `offered: ${quiet.join(", ")}`);
+    const episode = await runEpisode({ team: [{ name: "Agent", tools: ["read_file", ...selected] }], says: ["hi"], script, maxRounds: 4 });
+    try {
+      assert.ok(offered);
+      assert.deepEqual(family.filter(tool => offered!.includes(tool)), selected);
+    } finally { episode.cleanup(); }
+  }
 });
 
 test("Delegate in session mode: opened, steered, cancelled and closed through the tool, on the engine's own word (docs/81)", async () => {

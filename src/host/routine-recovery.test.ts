@@ -199,6 +199,7 @@ for (const point of ["start", "finish"]) test("journal fault at " + point + " is
     run: async () => {
       calls++;
       if (point === "finish" && calls === 1) { renameSync(path, saved); mkdirSync(path); }
+      return { result: "done", tokens: 123 };
     },
   });
   scheduler.failExplain = failure => failures.push(failure.reason);
@@ -209,9 +210,15 @@ for (const point of ["start", "finish"]) test("journal fault at " + point + " is
   assert.equal(scheduler.liveRunIn("routine/watch"), undefined);
   assert.match(failures[0]!, /journal unavailable/);
   rmdirSync(path);
-  if (point === "finish") renameSync(saved, path);
+  if (point === "finish") {
+    renameSync(saved, path);
+    const { RunLedger } = await import("./routine-ledger.ts");
+    const loaded = new RunLedger(path, () => undefined, () => {}).read();
+    assert.equal(loaded.find(row => row.event === "started")?.tokens, 123, "fresh reader recovers the usage checkpoint");
+  }
   await scheduler.tick();
   assert.equal(scheduler.inFlight("watch"), false);
+  if (point === "finish") assert.equal(scheduler.runs("watch")[0]?.tokens, 123);
   assert.equal((await scheduler.runNow("watch")).ok, true);
 });
 
@@ -229,6 +236,7 @@ test("unverified prior processes block takeover and an isolation check cannot se
       const run = args[9]!;
       run.activity!({ kind: "attempt", tool: "bash", id: "attempt" });
       run.activity!({ kind: "scope", scope: { agent: "ada", id: "box/id" } });
+      run.activity!({ kind: "usage", tokens: 91 });
       await new Promise(() => {});
     },
   });
@@ -249,6 +257,7 @@ test("unverified prior processes block takeover and an isolation check cannot se
   assert.equal((await verify(false))?.status, 403);
   assert.equal((await verify(true))?.status, 200);
   assert.equal(next.isolationPending("watch"), undefined);
+  assert.equal(next.executions.result(id)?.tokens, 91);
   connected = true;
   const restored = newHost();
   await restored.tick();
@@ -272,6 +281,25 @@ test("webhook callers see a rejected journal admission in both modes", async () 
   assert.equal(calls, 0);
 });
 
+test("two live runs with a shared conversation require a matching execution identity", async () => {
+  const parsed = parseSchedule("@every 30m");
+  assert.ok("schedule" in parsed);
+  const started: string[] = [];
+  let release!: () => void;
+  const hold = new Promise<void>(resolve => { release = resolve; });
+  const scheduler = new Scheduler({
+    path: null, defaultAgent: box => box, homeBox: () => "home",
+    due: async () => ["one", "two"].map(boxId => ({ boxId, slug: "watch", name: "Watch", path: "/p", schedule: parsed.schedule })),
+    run: async (...args) => { started.push(args[9]!.id); await hold; },
+  });
+  try {
+    for (const box of ["one", "two"]) assert.ok((await scheduler.runNow("watch", box)).ok);
+    assert.equal(started.length, 2);
+    assert.equal(scheduler.liveRunIn("routine/watch"), undefined);
+    assert.equal(scheduler.liveRunIn("routine/watch", "wrong"), undefined);
+    for (const id of started) assert.equal(scheduler.liveRunIn("routine/watch", id)?.id, id);
+  } finally { release(); }
+});
 test("an unconfirmed operation blocks new windows and other alert ids until each attempt is verified", async () => {
   const { routineAction } = await import("./routine-retry-policy.ts");
   const path = join(tempDir("uncertain-"), "ledger");

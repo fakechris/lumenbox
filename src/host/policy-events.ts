@@ -5,7 +5,7 @@
 import type { WorkReturn } from "../agents/work-attention.ts";
 import type { Withdrawal } from "./approval-ending.ts";
 import type { GateVerdict } from "./gate-verdict.ts";
-import type { LocalRule } from "./local-consent.ts";
+import { localRunOf, type LocalRun, type LocalRule } from "./local-consent.ts";
 import type { PendingApproval } from "./policy.ts";
 import { type Card, cardOf } from "./policy-describe.ts";
 import type { RunLaterFinding } from "./run-later-paths.ts";
@@ -37,7 +37,7 @@ export type PolicyEvent =
   | { at: string; kind: "resume"; agentId: string; by: string }
   | ({
       at: string; kind: "approval-requested"; returnTo?: WorkReturn; grantFingerprint?: string; id: string; fingerprint: string; agentId: string; description: string;
-      runLater?: RunLaterFinding; harnessResumes?: boolean; tier?: SideEffectTier; principalId?: string;
+      runLater?: RunLaterFinding; onceOnly?: true; harnessResumes?: boolean; tier?: SideEffectTier; principalId?: string;
     } & Card) // the card survives a restart (INV-1651)
   | { at: string; kind: "approval-granted"; id: string; by: string; note?: string } // note: what came of it, for its line (a folder's name, INV-2394)
   | { at: string; kind: "approval-granted-session"; id: string; by: string }
@@ -52,6 +52,7 @@ export type PolicyEvent =
       description: string;
       agentId: string;
       principalId?: string;
+      localRun?: LocalRun;
       rule?: LocalRule; // a rule about this computer rather than one exact text (INV-2394)
     }
   | { at: string; kind: "approval-revoked"; fingerprint: string; by: string }
@@ -67,6 +68,7 @@ export interface StandingGrant {
   principalId?: string;
   grantedAt: string;
   id: string;
+  localRun?: LocalRun;
   /** A rule about this computer (INV-2394): a command prefix or a whole folder, in place of one exact text. */
   rule?: LocalRule;
 }
@@ -77,8 +79,10 @@ export function standingGrantEvent({ grantedAt: at, ...grant }: StandingGrant, b
   return { ...grant, at, by, kind: "approval-granted-always" };
 }
 
-export function standingGrantOf({ fingerprint, description, agentId, at, id, principalId }: Granted, rule?: LocalRule): StandingGrant {
-  return { fingerprint, description, agentId, grantedAt: at, id, ...(rule !== undefined ? { rule } : {}), ...(principalId !== undefined ? { principalId } : {}) };
+export function standingGrantOf({ fingerprint, description, agentId, at, id, principalId, localRun }: Granted, rule?: LocalRule, original?: PendingApproval): StandingGrant {
+  if (!localRun && !rule && original?.agentId === agentId && (original.grantFingerprint ?? original.fingerprint) === fingerprint)
+    localRun = localRunOf(original.local);
+  return { fingerprint, description, agentId, grantedAt: at, id, ...(localRun ? {localRun} : {}), ...(rule !== undefined ? { rule } : {}), ...(principalId !== undefined ? { principalId } : {}) };
 }
 
 export function shadowSummary(asks: readonly { at: string; tool: string; agentId: string; request: string }[],
@@ -108,6 +112,7 @@ export function approvalOfRow(event: Extract<PolicyEvent, { kind: "approval-requ
     ...(event.runLater !== undefined ? { runLater: event.runLater } : {}),
     ...(event.tier !== undefined ? { tier: event.tier } : {}),
     ...cardOf(event),
+    ...(event.onceOnly || (event.local && event.local.kind !== "run") ? {onceOnly: true as const} : {}),
     ...(event.harnessResumes === true ? { harnessResumes: true } : {}),
     requestedAt: event.at,
   };
@@ -123,5 +128,6 @@ export function approvalRequested(approval: PendingApproval): Extract<PolicyEven
     ...(tier !== undefined ? { tier } : {}),
     ...(harnessResumes === true ? { harnessResumes } : {}),
     ...cardOf(approval),
+    ...(approval.onceOnly ? {onceOnly: true as const} : {}),
   };
 }

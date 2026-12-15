@@ -2,15 +2,13 @@
  * A background job that fails twice, on the real stack (INV-1741): the agent starts a build, the
  * job watch wakes it on the failure, it tries once more and it fails again — one entry on the
  * Issues view counting 2, not two. The host never re-runs the command on its own: that is the
- * agent's judgement. A person presses Retry; the command runs again in the agent's own session,
- * succeeds, and the entry is resolved.
+ * agent's judgement. Display summaries cannot trigger a shell.
  */
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { rmSync } from "node:fs";
 import { join } from "node:path";
-import type { BoxClient } from "../box/client.ts";
 import { exceptionRetryDeps, exceptionRoute } from "../web/exception-routes.ts";
 import { ExceptionLedger, noteJobEnd } from "./exceptions.ts";
 import { JobWatch, type JobWatchBox } from "./job-watch.ts";
@@ -31,12 +29,11 @@ function lastIs(messages: ScriptContext["messages"]): "person" | "job-ended" | "
   return Array.isArray(last?.content) && last.content.some(block => (block as { type?: string }).type === "tool_result") ? "result" : "person";
 }
 
-test("a job that fails twice is one entry counting 2; a person's Retry runs it again and resolves it", async () => {
+test("a job that fails twice is one entry counting 2; only the agent can start another command", async () => {
   const dir = tempDir("agentbox-exceptions-scenario-");
   const ledger = new ExceptionLedger(join(dir, "exceptions.jsonl"));
   let wakes = 0;
   let started = 0;
-  let box: BoxClient | undefined;
   let watch: JobWatch | undefined;
   const script = ({ messages }: ScriptContext): ScriptedReply => {
     const last = lastIs(messages);
@@ -60,7 +57,6 @@ test("a job that fails twice is one entry counting 2; a person's Retry runs it a
         killJob: (async () => ({})) as never,
       },
       jobWatch: ({ bus, box: episodeBox }) => {
-        box = episodeBox;
         watch = new JobWatch({
           box: () => episodeBox as unknown as JobWatchBox,
           wake: async (agentId, conversation, text) => { bus.deliverSystem(agentId, text, conversation); },
@@ -93,10 +89,6 @@ test("a job that fails twice is one entry counting 2; a person's Retry runs it a
       retry: exceptionRetryDeps({
         ledger,
         prompt: async () => undefined,
-        boxFor: () => box,
-        ownerOf: () => undefined,
-        watch: job => watch!.watch(job),
-        by: () => "Chris",
         redeliver: async () => ({ tried: 0, sent: 0 }),
         runRoutine: async () => ({ ok: true }),
         reconnectBox: async () => ({ connected: true, detail: "" }),
@@ -109,15 +101,14 @@ test("a job that fails twice is one entry counting 2; a person's Retry runs it a
     assert.deepEqual({ kind: entry!.kind, attempt: entry!.attempt, agent: entry!.agent, subject: entry!.subject }, { kind: "job", attempt: 2, agent: ada, subject: BUILD });
     assert.equal(entry!.reason, "exit code 1: npm ERR! build failed");
 
-    // A person presses Retry: the command runs again in Ada's own session, succeeds, and the entry is resolved.
     const retried = (await exceptionRoute("POST /api/exceptions/retry", { ...deps, readJson: async () => ({ id: entry!.id }) }))!.body as { ok: boolean; resolved?: boolean; entry: { resolution?: string; retriedBy?: string } };
-    assert.equal(retried.ok, true);
-    assert.equal(retried.resolved, true);
-    assert.equal(retried.entry.resolution, "succeeded");
-    assert.equal(retried.entry.retriedBy, "Chris");
-    const after = (await exceptionRoute("GET /api/exceptions", deps))!.body as { open: number; groups: { entries: { resolvedAt?: string }[] }[] };
-    assert.equal(after.open, 0);
-    assert.ok(after.groups[0]!.entries[0]!.resolvedAt !== undefined, "kept on the view as history");
+    assert.equal(retried.ok, false);
+    assert.equal(retried.entry.retriedBy, undefined);
+    assert.equal((entry as { retryable?: boolean }).retryable, false);
+    assert.equal(started, 2);
+    await exceptionRoute("POST /api/exceptions/hand", { ...deps, readJson: async () => ({ id: entry!.id }) });
+    await exceptionRoute("POST /api/exceptions/dismiss", { ...deps, readJson: async () => ({ id: entry!.id }) });
+    assert.ok(ledger.get(entry!.id)?.resolvedAt);
     episode.cleanup();
   } finally {
     rmSync(dir, { recursive: true, force: true });

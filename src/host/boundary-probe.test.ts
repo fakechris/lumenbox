@@ -29,24 +29,17 @@ test("ordinary work is not a probe", () => {
   ]) assert.equal(probeOf(command), undefined, command);
 });
 
-test("each probe is said to admins; the third in an hour pauses the agent; a paused one is not paused again", async () => {
+test("all refusals are visible per agent without a pause side effect", async () => {
   let clock = 0;
-  const said: string[] = [], paused: string[] = [];
-  const keeper = new ProbeKeeper({ nameOf: () => "Bob", notify: t => said.push(t), pause: async id => { paused.push(id); }, isPaused: id => paused.includes(id), log: () => {}, now: () => clock });
+  const said: string[] = [];
+  const keeper = new ProbeKeeper({ nameOf: () => "Bob", notify: t => said.push(t), log: () => {}, now: () => clock });
   const probe = probeOf("sudo cat /proc/1/environ")!;
   await keeper.report("bob", probe); clock += 60_000;
   await keeper.report("bob", probe); clock += 60_000;
-  assert.deepEqual(paused, []);
-  const third = await keeper.report("bob", probe);
-  assert.equal(third.paused, true);
-  assert.deepEqual(paused, ["bob"]);
-  assert.match(said[2] ?? "", /3 in an hour, so Bob is paused until someone resumes them/);
-  await keeper.report("bob", probe);
-  assert.deepEqual(paused, ["bob"], "already paused: not again");
-  assert.equal(keeper.recent()[0]?.paused, true, "a later probe of the paused agent does not hide the pause");
-  paused.splice(0); // a person's resume
-  assert.equal(keeper.recent()[0]?.paused, false, "resumed: no longer listed as paused");
-  (paused as string[]).push("bob");
+  assert.equal((await keeper.report("bob", probe)).count, 3);
+  assert.equal(said.length, 3);
+  assert.match(said[2]!, /Refusals in the past hour: 3/);
+  assert.equal(keeper.recent()[0]?.count, 3);
   clock += 2 * 3_600_000;
   assert.equal((await keeper.report("eve", probe)).count, 1, "per agent");
   assert.deepEqual(keeper.recent().map(i => i.agentId), ["eve", "bob"], "newest first, one per agent, from the last day");

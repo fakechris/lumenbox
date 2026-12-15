@@ -17,7 +17,7 @@
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
-import { appendLine, type LedgerKind } from "./jsonl.ts";
+import { appendLineDurably, type LedgerKind } from "./jsonl.ts";
 
 export const LEDGER_KIND: LedgerKind = "queue";
 
@@ -36,6 +36,7 @@ export interface Receipt {
   text: string;
   status: "pending" | "sent" | "dropped";
   attempts: number;
+  uncertain?: boolean;
   lastError?: string;
   /** The message id the door returned, when it returns one. */
   sentId?: string;
@@ -44,9 +45,10 @@ export interface Receipt {
 }
 
 type Line =
+  | { event: "dispatch" | "release"; id: string; at: string }
   | { event: "open"; receipt: Omit<Receipt, "status" | "attempts"> }
   | { event: "sent"; id: string; sentId?: string; at: string }
-  | { event: "failed"; id: string; error: string; at: string }
+  | { event: "failed"; certain?: true; id: string; error: string; at: string }
   | { event: "dropped"; id: string; reason: string; at: string };
 
 /**
@@ -62,10 +64,9 @@ export function retryDelayMs(failures: number): number {
   return Math.min(OUTBOX_BACKOFF_MS.first * 2 ** Math.max(0, failures - 1), OUTBOX_BACKOFF_MS.cap);
 }
 
-/** A door's answer that the conversation can never take the message — not a blink, a verdict. */
-export function conversationGone(error: unknown): boolean {
-  const text = error instanceof Error ? error.message : String(error);
-  return /chat (?:not found|does not exist)|not in (?:the )?chat|bot (?:was )?(?:removed|kicked)|no permission|forbidden|conversation (?:is )?(?:gone|closed|locked)|\b(?:230002|230013|230011|99991672)\b/i.test(text);
+/** Only a transport that knows the whole message was rejected may authorize replay. */
+export class NotDelivered extends Error {
+  constructor(message: string, readonly permanent = false) { super(message); }
 }
 
 const COMPACT_AT = 500;
@@ -80,8 +81,23 @@ export class Outbox {
   /** Notes the message before it goes; `duplicate` when this id was already sent or is still on its way. */
   enqueue(receipt: Pick<Receipt, "id" | "chatKey" | "purpose" | "text" | "routine" | "help" | "incident">): "queued" | "duplicate" {
     if (this.replay().has(receipt.id)) return "duplicate";
-    this.append({ event: "open", receipt: { ...receipt, at: this.now().toISOString() } });
+    this.append({ event: "open", receipt: { ...receipt, uncertain: false, at: this.now().toISOString() } });
     return "queued";
+  }
+
+  /** Compare and append immediately before crossing the transport boundary. */
+  dispatch(id: string): boolean {
+    const row = this.get(id);
+    if (!row || row.status !== "pending" || row.uncertain !== false) return false;
+    this.append({ event: "dispatch", id, at: this.now().toISOString() });
+    return true;
+  }
+
+  /** Called only for the exact reply a person explicitly selected for recovery. */
+  release(id: string): void {
+    const row = this.get(id);
+    if (row?.status === "pending" && row.uncertain && !row.incident)
+      this.append({ event: "release", id, at: this.now().toISOString() });
   }
 
   sent(id: string, sentId?: string): void {
@@ -89,8 +105,8 @@ export class Outbox {
     this.settle();
   }
 
-  failed(id: string, error: string): void {
-    this.append({ event: "failed", id, error: error.slice(0, 300), at: this.now().toISOString() });
+  failed(id: string, error: string, proof: "rejected" | "unknown"): void {
+    this.append({ event: "failed", ...(proof === "rejected" ? { certain: true } : {}), id, error: error.slice(0, 300), at: this.now().toISOString() });
   }
 
   dropped(id: string, reason: string): void {
@@ -110,7 +126,7 @@ export class Outbox {
 
   /** Pending and past the attempt limit: a person's problem now, not a timer's. */
   problems(): Receipt[] {
-    return this.pending().filter(receipt => receipt.attempts >= OUTBOX_MAX_ATTEMPTS);
+    return this.pending().filter(receipt => receipt.uncertain || receipt.attempts >= OUTBOX_MAX_ATTEMPTS);
   }
 
   private replay(): Map<string, Receipt> {
@@ -125,20 +141,23 @@ export class Outbox {
         continue; // A torn last line is what a crash leaves; skipping it is the recovery.
       }
       if (record.event === "open") {
-        receipts.set(record.receipt.id, { ...record.receipt, status: "pending", attempts: 0 });
+        receipts.set(record.receipt.id, { ...record.receipt, uncertain: record.receipt.uncertain !== false, status: "pending", attempts: 0 });
         continue;
       }
       const receipt = receipts.get(record.id);
       if (receipt === undefined) continue;
-      if (record.event === "sent") Object.assign(receipt, { status: "sent", ...(record.sentId !== undefined ? { sentId: record.sentId } : {}), text: "" });
-      else if (record.event === "failed") Object.assign(receipt, { attempts: receipt.attempts + 1, lastError: record.error });
-      else Object.assign(receipt, { status: "dropped", reason: record.reason, text: "" });
+      if (receipt.status !== "pending") continue;
+      if (record.event === "dispatch") receipt.uncertain = true;
+      else if (record.event === "release") receipt.uncertain = false;
+      else if (record.event === "sent") Object.assign(receipt, { uncertain: false, status: "sent", ...(record.sentId !== undefined ? { sentId: record.sentId } : {}), text: "" });
+      else if (record.event === "failed") Object.assign(receipt, { uncertain: !record.certain, attempts: receipt.attempts + 1, lastError: record.error });
+      else if (record.event === "dropped") Object.assign(receipt, { status: "dropped", reason: record.reason, text: "" });
     }
     return receipts;
   }
 
   private append(line: Line): void {
-    appendLine(this.path, JSON.stringify(line));
+    appendLineDurably(this.path, JSON.stringify(line));
   }
 
   private settle(): void {
@@ -147,9 +166,9 @@ export class Outbox {
     // Pending receipts are rewritten whole, with their failures counted into one line each;
     // what went or was dropped is of no further interest here.
     const kept = this.pending().flatMap(receipt => [
-      JSON.stringify({ event: "open", receipt: { id: receipt.id, chatKey: receipt.chatKey, purpose: receipt.purpose, text: receipt.text, at: receipt.at,
+      JSON.stringify({ event: "open", receipt: { uncertain: receipt.uncertain, id: receipt.id, chatKey: receipt.chatKey, purpose: receipt.purpose, text: receipt.text, at: receipt.at,
         ...(receipt.incident ? { incident: true } : {}), ...(receipt.routine ? { routine: receipt.routine } : {}), ...(receipt.help ? { help: receipt.help } : {}) } }),
-      ...Array.from({ length: receipt.attempts }, () => JSON.stringify({ event: "failed", id: receipt.id, error: receipt.lastError ?? "", at: receipt.at })),
+      ...Array.from({ length: receipt.attempts }, () => JSON.stringify({ event: "failed", certain: !receipt.uncertain, id: receipt.id, error: receipt.lastError ?? "", at: receipt.at })),
     ]);
     const temporary = `${this.path}.tmp`;
     writeFileSync(temporary, kept.map(line => `${line}\n`).join(""), { mode: 0o600 });

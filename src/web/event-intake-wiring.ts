@@ -62,7 +62,8 @@ export function wireEventIntake(host: IntakeHost, doors: IntakeDoors): EventInta
     replyFor: (agentId, messageId, conversation) => host.replyForMessage(agentId, messageId, conversation),
     toldIn: (agentId, messageId, conversation) =>
       (host.registry.readTranscript(agentId, conversation) as { role?: string; turnId?: string; causedBy?: readonly string[] }[])
-        .some(entry => entry.role === "user" && entry.turnId !== undefined && entry.causedBy?.includes(messageId) === true && host.bus.heard?.saidIn(agentId, entry.turnId).some(row => row.kind === "told") === true),
+        .some(entry => entry.role === "user" && entry.turnId !== undefined && entry.causedBy?.includes(messageId) === true &&
+          host.bus.heard?.saidIn(agentId, entry.turnId).some(row => row.kind === "told" && row.conversation === conversation) === true),
     // Waiting on a person: a request held in that conversation, a fork stopped at an approval, or — the gate does not say
     // which turn asked — any approval of this agent's still unanswered, in which case nothing of its is cut off.
     parked: (agentId, conversation) =>
@@ -73,7 +74,7 @@ export function wireEventIntake(host: IntakeHost, doors: IntakeDoors): EventInta
       const words = redact(text);
       // What somebody asked for is owed, not counted; what is urgent is counted as what needs a person, and never held.
       if (how.urgent === true) doors.pushBudget.admit({ agentId: how.agentId, chatKey, text: words, exempt: true });
-      return doors.channels.tryPushToChat(chatKey, words, { kind: "notice", about: how.about, urgent: true, from: how.agentId });
+      return doors.channels.tryPushToChat(chatKey, words, { kind: "notice", about: how.about, ...(how.eventReceipt ? { eventReceipt: how.eventReceipt } : {}), urgent: true, from: how.agentId });
     },
     toPeople: (agentId, text, about) => doors.toPeople(agentId, locale => redact(text(locale)), about),
     needsPerson: (event, text, again) => noteUrgentEvent(host.exceptions, event, redact(text), again),

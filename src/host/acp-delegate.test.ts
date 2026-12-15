@@ -409,3 +409,28 @@ test("an exit arriving before the close response waits for that response; a reje
     } finally { delegates.stop(); }
   }
 });
+
+test("a missing policy cannot authorize an engine request", async () => {
+  const { awaitDelegatedConsent } = await import("./delegated-consent.ts");
+  const result = await awaitDelegatedConsent(undefined, {agentId: "a1", agentName: "Ada", engineTool: "Bash", input: {command: "work"}});
+  assert.equal(result.allow, false);
+});
+
+test("a permission title cannot stand in for a structured operation name", async () => {
+  const f = fixture();
+  try {
+    const {jobId} = await f.start("ASK TITLE_ONLY");
+    await f.settledNote();
+    assert.match(await f.logHas(jobId, /"outcome"/), /"optionId":"deny"/);
+    assert.equal(f.policy.pending().length, 0);
+  } finally { f.cleanup(); }
+});
+
+test("a steer failure cannot report idle or open a second brief", async () => {
+  const f = fixture();
+  try {
+    const { jobId } = await f.start("SLOW", {FAKE_REFUSE_STEER: "active ACP prompt Turn"});
+    await assert.rejects(f.delegates.steer(jobId, "new input"), /refused the steer/);
+    assert.ok(f.delegates.get(jobId)?.inFlight);
+  } finally { f.cleanup(); }
+});

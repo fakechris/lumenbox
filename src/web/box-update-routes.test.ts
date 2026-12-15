@@ -17,6 +17,11 @@ test("a box that answers: its turns and running jobs are what an update waits fo
   const image = { expectedRef: "new", runningId: "old", available: true, needsPull: true } as const;
   const notice = upgradeNotice(undefined, { ...image, compatibility: "upgrade-box" });
   assert.ok(notice);
+  assert.match(notice.id, /^[a-f0-9]{12}$/);
+  const changed = { ...image, compatibility: "upgrade-box" } as const;
+  assert.equal(upgradeNotice(notice, changed), notice);
+  assert.notEqual(upgradeNotice(notice, { ...changed, expectedRef: "next" })?.id, notice.id);
+  assert.notEqual(upgradeNotice(notice, { ...changed, runningId: "fresh" })?.id, notice.id);
   assert.equal(upgradeNotice(notice, undefined), notice);
   assert.equal(upgradeNotice(notice, { ...image, compatibility: "unknown" }), notice);
   assert.equal(upgradeNotice(notice, { ...image, compatibility: "unknown", runningId: "new" }), undefined);
