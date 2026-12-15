@@ -211,3 +211,25 @@ test("an agent paused through sixteen windows is one entry on the exception list
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("only the host heartbeat descriptor can bind its own agent without recorded authorship", async () => {
+  const { bindHeartbeat, decideRunner } = await import("./routine-runner.ts");
+  const deps = { defaultAgent: () => "default", resolveAgent: (id: string) => id };
+  const heartbeat = bindHeartbeat({ runAs: "ada", slug: heartbeatSlug("ada") }, "ada", "Ada");
+  assert.equal(decideRunner(deps, heartbeat, id => id).agent, "ada");
+  assert.equal(decideRunner(deps, { ...heartbeat }, id => id).agent, undefined);
+});
+
+test("an unstarted admission with duplicate text only removes its own id", async () => {
+  const { routineNotStarted } = await import("./routine-start.ts");
+  const rows = ["first", "second"].map(id => ({ id, synthetic: true, text: "duplicate" }));
+  const bus = {
+    dropAdmissionsWhere: (keep: (at: string, message: object, owner: string) => boolean) => {
+      const taken = rows.filter(row => keep("routine/watch", row, "ada"));
+      assert.deepEqual(taken.map(r => r.id), ["second"]);
+      return taken.length;
+    },
+    pauseOf: () => undefined,
+  };
+  assert.equal(routineNotStarted(bus as never, "ada", "routine/watch", "second", "Ada")?.result, "failed");
+});

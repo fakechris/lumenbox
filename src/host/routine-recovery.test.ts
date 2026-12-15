@@ -281,6 +281,25 @@ test("webhook callers see a rejected journal admission in both modes", async () 
   assert.equal(calls, 0);
 });
 
+test("two live runs with a shared conversation require a matching execution identity", async () => {
+  const parsed = parseSchedule("@every 30m");
+  assert.ok("schedule" in parsed);
+  const started: string[] = [];
+  let release!: () => void;
+  const hold = new Promise<void>(resolve => { release = resolve; });
+  const scheduler = new Scheduler({
+    path: null, defaultAgent: box => box, homeBox: () => "home",
+    due: async () => ["one", "two"].map(boxId => ({ boxId, slug: "watch", name: "Watch", path: "/p", schedule: parsed.schedule })),
+    run: async (...args) => { started.push(args[9]!.id); await hold; },
+  });
+  try {
+    for (const box of ["one", "two"]) assert.ok((await scheduler.runNow("watch", box)).ok);
+    assert.equal(started.length, 2);
+    assert.equal(scheduler.liveRunIn("routine/watch"), undefined);
+    assert.equal(scheduler.liveRunIn("routine/watch", "wrong"), undefined);
+    for (const id of started) assert.equal(scheduler.liveRunIn("routine/watch", id)?.id, id);
+  } finally { release(); }
+});
 test("an unconfirmed operation blocks new windows and other alert ids until each attempt is verified", async () => {
   const { routineAction } = await import("./routine-retry-policy.ts");
   const path = join(tempDir("uncertain-"), "ledger");
