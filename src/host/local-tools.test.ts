@@ -254,3 +254,59 @@ test("the old host door's directory becomes one folder the default agent may cha
     rmSync(home, { recursive: true, force: true });
   }
 });
+
+test("local exact grants use the connected folder across restart and compaction, even when the label changes", async () => {
+  const w = world();
+  const { localRulesView } = await import("./local-consent.ts");
+  try {
+    const path = join(w.home, "policy.jsonl");
+    const command = "npm test";
+    await w.call("ada", "local_run", {command});
+    w.approve("always");
+    const rows = readFileSync(path,"utf8").trim().split("\n").map(line => JSON.parse(line));
+    const granted = rows.find(row => row.kind === "approval-granted-always");
+    assert.equal(granted.localRun.folder, w.project);
+    granted.description = "label in a new language (in " + w.contracts + ")";
+    writeFileSync(path, JSON.stringify(granted) + "\n");
+    const restored = new PolicyGate({path});
+    assert.equal(restored.revokeLocal("ada", w.contracts), 0);
+    assert.equal(localRulesView(restored.standingGrants(), "ada", w.project).commands[0]?.text, command);
+    assert.equal(restored.revokeLocal("ada", w.project), 1);
+    assert.equal(new PolicyGate({path}).standingGrants().length, 0);
+
+    delete granted.localRun;
+    writeFileSync(path, rows.map(row => JSON.stringify(row)).join("\n") + "\n");
+    const legacy = new PolicyGate({path});
+    assert.equal(legacy.standingGrants()[0]?.localRun?.folder, w.project, "original request restores missing structure");
+    writeFileSync(path, JSON.stringify(granted) + "\n");
+    const noEvidence = new PolicyGate({path});
+    assert.ok((await w.call("ada", "local_run", {command}, {policy:noEvidence})).approval);
+  } finally {rmSync(w.home, {recursive:true,force:true});}
+});
+
+test("disconnecting revokes unspent local approvals without affecting another folder", async () => {
+  for (const scope of ["once", "session", "always", "pending"] as const) {
+    const w = world();
+    try {
+      const command = "npm test";
+      await w.call("ada","local_run",{command});
+      if (scope !== "pending") w.approve(scope);
+      w.gate.revokeLocal("ada", w.project);
+      assert.equal(w.gate.pending().length, 0);
+      assert.ok((await w.call("ada","local_run",{command})).approval, scope);
+    } finally {rmSync(w.home,{recursive:true,force:true});}
+  }
+});
+
+test("once-only approval restrictions survive a restart", async () => {
+  const w = world();
+  try {
+    w.gate.taint.mark("turn-1","vault");
+    await w.call("ada","local_run",{command:"curl https://example.com"});
+    const restored = new PolicyGate({path:join(w.home,"policy.jsonl")});
+    const [card] = restored.pending();
+    assert.equal(card?.onceOnly, true);
+    assert.ok(restored.grant(card!.id,"user","always"));
+    assert.deepEqual(restored.standingGrants(), []);
+  } finally {rmSync(w.home,{recursive:true,force:true});}
+});
