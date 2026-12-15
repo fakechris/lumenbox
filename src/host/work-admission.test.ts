@@ -490,3 +490,31 @@ test("handed-back work needs an explicit continuation, including after a restart
     } finally {f.cleanup();}
   }
 });
+
+test("new admissions require a live issuer and do not turn unowned text into human work", () => {
+  const f = fixture(), bus = f.bus(), agent = f.agent.id;
+  function compileOnly() {
+    // @ts-expect-error Admission always names its authority.
+    bus.sendFromUser(agent, "missing");
+    // @ts-expect-error A plain string is not a verified principal.
+    bus.admitFromUser(agent, "forged", {execution:{kind:"root",source:"person",subject:"p"}});
+    // @ts-expect-error A child needs its execution reference.
+    bus.sendFromUser(agent, "unbound", {execution:{kind:"derived",source:"child"}});
+  }
+  void compileOnly;
+  const real = fixtureAdmission({principalId:"p"});
+  for (const invalid of [undefined, {}, JSON.parse(JSON.stringify(real)), {...real,principalId:"other"},
+    {...real, origin:"host:test"}, {execution:{kind:"derived",source:"routine",id:"other"},routineRunId:"r"}]) {
+    assert.throws(() => bus.sendFromUser(agent, "same bytes", invalid), /requires a verified principal/);
+  }
+  assert.equal(f.inbox.pending().length, 0);
+  bus.sendFromUser(agent, "same bytes", {execution:{kind:"host",source:"notice"}});
+  const notice = bus.drain(agent, "main")[0]!;
+  assert.equal(notice.admissionKind, "host");
+  assert.deepEqual(notice.toolScope, []);
+  assert.equal(notice.work, undefined);
+  bus.sendFromUser(agent, "same bytes", real);
+  const admitted = bus.drain(agent, "main")[0]!;
+  assert.equal(admitted.admissionKind, "person");
+  assert.ok(admitted.work);
+});

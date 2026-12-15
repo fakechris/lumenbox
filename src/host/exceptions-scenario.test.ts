@@ -1,3 +1,4 @@
+import { PendingWork } from "./pending-work.ts";
 /**
  * A background job that fails twice, on the real stack (INV-1741): the agent starts a build, the
  * job watch wakes it on the failure, it tries once more and it fails again — one entry on the
@@ -32,6 +33,7 @@ function lastIs(messages: ScriptContext["messages"]): "person" | "job-ended" | "
 test("a job that fails twice is one entry counting 2; only the agent can start another command", async () => {
   const dir = tempDir("agentbox-exceptions-scenario-");
   const ledger = new ExceptionLedger(join(dir, "exceptions.jsonl"));
+  const pendingWork = new PendingWork(join(dir, "pending.jsonl"));
   let wakes = 0;
   let started = 0;
   let watch: JobWatch | undefined;
@@ -49,7 +51,7 @@ test("a job that fails twice is one entry counting 2; only the agent can start a
   try {
     const episode = await runEpisode({
       team: [{ name: "Ada" }],
-      says: [],
+      says: [], pendingWork,
       script,
       box: {
         startJob: (async (_command: string, options: { jobId?: string } = {}) => { started += 1; return { job_id: options.jobId ?? `job-${started}`, pid: 100 + started, log_path: "/tmp/build.log" }; }) as never,
@@ -59,6 +61,7 @@ test("a job that fails twice is one entry counting 2; only the agent can start a
       jobWatch: ({ bus, box: episodeBox }) => {
         watch = new JobWatch({
           box: () => episodeBox as unknown as JobWatchBox,
+          ledger: () => pendingWork,
           started: job => { if (job.work) bus.workAttention?.hold(job.work, job.jobId); },
           released: job => { if (job.work) bus.workAttention?.release(job.work, job.jobId); },
           wake: async (agentId, conversation, text, work) => { bus.deliverSystem(agentId, text, conversation, work); },

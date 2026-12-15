@@ -16,7 +16,8 @@ export type Admission = SendFromUserOptions & { execution:
 export function validateExecution(m: SendFromUserOptions): boolean {
   const ref = m.execution;
   if (!ref) return false;
-  if (ref.kind === "host") return ref.source === "notice" && !m.toolScope?.length;
+  if (ref.kind === "host") return ref.source === "notice" && !m.toolScope?.length &&
+    !m.resumeOf && !m.goal && !m.childScope && !m.routineRunId && !m.audit && !m.taskBinding;
   if (ref.kind === "root") {
     if (typeof ref.subject !== "string" || !ref.subject.trim() || m.routineRunId || m.goal || m.resumeOf || m.childScope || m.jobBatch || m.audit) return false;
     if (ref.source === "person") return !m.synthetic && m.origin === undefined && ref.subject === (m.principalId ?? "local-owner");
