@@ -67,15 +67,24 @@ export class RoutineIncidents {
     // pending receipt. Neither can be inferred from the name of the other.
     if (record.event === "finished" && record.effect === "unknown" && record.agent) {
       const origin = this.origins.get(record.run) ?? { key, agent: record.agent, run: record.run, ids: [] };
-      const id = hash(["unknown-effect", key, record.run]);
-      this.reports.set(id, { origin, receipt: { kind: "effect", id, status: "pending", attempt: record.run } });
+      // Older terminal rows have no attempt list. Preserve their original
+      // verification identity so an upgrade honours prior confirmations.
+      for (const attempt of record.pendingEffects?.length ? record.pendingEffects : [undefined]) {
+        const id = hash(["unknown-effect", key, record.run, ...(attempt ? [attempt.id] : [])]);
+        const detail = attempt ? { action: attempt.tool, detail: attempt.id } : {};
+        this.reports.set(id, { origin, receipt: { kind: "effect", id, status: "pending", attempt: record.run, ...detail } });
+      }
     }
     const report = record.event === "receipt" && record.receipt && record.alertIds?.length === 0;
     const origin = report && record.agent ? { key, run: record.run, agent: record.agent, ids: [] } : this.origins.get(record.run);
     if (!origin || origin.key !== key) return;
-    if (record.receipt?.kind === "effect" && record.receipt.id === hash(["unknown-effect", key, record.run])) {
-      this.reports.delete(record.receipt.id);
-      if (record.receipt.status === "delivered") for (const id of origin.ids) this.alerts.get(identity(key, id))!.done = true;
+    if (record.receipt?.kind === "effect") {
+      const receipt = record.receipt, pending = this.reports.get(receipt.id);
+      if (pending?.origin.run !== record.run || pending.origin.key !== key || receipt.attempt !== record.run ||
+          (receipt.status !== "delivered" && receipt.status !== "not-delivered")) return;
+      this.reports.delete(receipt.id);
+      // A person verified this operation. They did not complete a business assignment.
+      for (const id of origin.ids) this.alerts.get(identity(key, id))?.receipts.set("effect/" + receipt.id, { ...receipt, agent: origin.agent });
       return;
     }
     const transport = record.receipt?.transport;
@@ -232,11 +241,10 @@ export class RoutineIncidents {
   }
 
   reviewRequired(key: string) {
-    return [...this.reports.values()].some(r => r.origin.key === key && !r.origin.ids.length && r.receipt.kind === "effect" && r.receipt.status === "pending");
+    return [...this.reports.values()].some(r => r.origin.key === key && r.receipt.kind === "effect" && r.receipt.status === "pending");
   }
 
   unresolved(key: string, ids: string[]): boolean {
-    if ([...this.reports.values()].some(r => r.origin.key === key && r.receipt.status === "pending" && r.origin.ids.some(id => ids.includes(id)))) return true;
     return ids.some(id => {
       const entry = this.alerts.get(identity(key, id));
       return entry && [...entry.receipts.values()].some(r => r.kind === "send" && r.status === "pending");

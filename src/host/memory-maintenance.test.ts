@@ -41,7 +41,7 @@ test("duplicates are merged into one wording that keeps every source, and the so
     fact("deployment region: eu-west-1 (confirmed)", 20, { from: ["main@2026-08-10T10:00"] }),
     fact("Chris signs off every release", 5),
   ];
-  const merge = proposal(records, "merge", ["the deployment region is eu-west-1", "deployment region: eu-west-1 (confirmed)"], { text: "the deployment region is eu-west-1 (confirmed)" });
+  const merge = proposal(records, "merge", ["the deployment region is eu-west-1", "deployment region: eu-west-1 (confirmed)"], { text: "the deployment region is eu-west-1 • deployment region: eu-west-1 (confirmed)" });
   const plan = verifyMaintenanceProposals([merge], snapshotForMaintenance(records), records, { now: NOW });
   assert.equal(plan.dropped.length, 0, JSON.stringify(plan.dropped));
   assert.equal(plan.changes.length, 1);
@@ -59,7 +59,23 @@ test("duplicates are merged into one wording that keeps every source, and the so
   assert.equal(superseded.length, 2);
   for (const entry of superseded) assert.equal(entry.retractedBy, `superseded by ${versionOf(replacement)} (merged)`);
   const live = dedupe(after).map(record => record.text);
-  assert.deepEqual(live.sort(), ["Chris signs off every release", "the deployment region is eu-west-1 (confirmed)"]);
+  assert.deepEqual(live.sort(), ["Chris signs off every release", "the deployment region is eu-west-1 • deployment region: eu-west-1 (confirmed)"]);
+});
+
+test("high word coverage never permits dropping a qualifier or changing a scope", () => {
+  for (const [first, other] of [
+    ["never deploy the billing service on Friday", "deploy the billing service on Friday"],
+    ["绝不在周五部署生产环境", "在周五部署生产环境"],
+    ["deploy after signoff from finance only", "deploy after signoff from finance"],
+  ] as const) {
+    for (const distinct of [true, false]) {
+      const records = [fact(first, 3), fact(other, 1, distinct ? { policyGeneration: "later" } : {})];
+      const text = distinct ? first + " • " + other : other;
+      const merge = proposal(records, "merge", [first, other], { text });
+      const plan = verifyMaintenanceProposals([merge], snapshotForMaintenance(records), records, { now: NOW });
+      assert.deepEqual(recordsOfPlan(plan), []);
+    }
+  }
 });
 
 test("a merge that adds a name or a number, or drops a source's detail, is refused with the reason", () => {
@@ -270,7 +286,7 @@ const isMaintenance = (prompt: string) => prompt.includes("--- memories ---");
 function scriptedMerge(prompt: string): string {
   const lines = prompt.split("\n").filter(line => line.startsWith("{")).map(line => JSON.parse(line) as { id: string; version: string; text: string });
   const pair = lines.filter(line => line.text.includes("develop"));
-  return JSON.stringify([{ op: "merge", ids: pair.map(line => line.id), versions: pair.map(line => line.version), text: "work happens on the develop branch, not main", reason: "same fact twice" }]);
+  return JSON.stringify([{ op: "merge", ids: pair.map(line => line.id), versions: pair.map(line => line.version), text: pair.map(line => line.text).join(" • "), reason: "same fact twice" }]);
 }
 
 test("dry run: the pass proposes, verifies, logs what it would do, and writes nothing", async () => {

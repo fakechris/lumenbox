@@ -802,7 +802,7 @@ test("scenario: a three-step task killed at step 2 restarts running only step 3"
   }
 });
 
-test("killed mid write_file: the keyed write is re-run on resume; an interrupted edit_file stays unknown (INV-868)", async () => {
+test("interrupted writes preserve intervening changes and remain unknown (INV-3134)", async () => {
   const f = stepFixture();
   try {
     const ada = f.registry.create({ name: "Ada" });
@@ -817,15 +817,15 @@ test("killed mid write_file: the keyed write is re-run on resume; an interrupted
     f.steps().pending("t1", "w1", "write_file");
     f.steps().pending("t1", "e1", "edit_file");
 
-    const orch = await f.restart(() => say("report written"));
+    f.files.set("/home/box/work/report.md", "Newer");
+    const orch = await f.restart(() => say("verify"));
     assert.deepEqual(orch.resumeInterrupted(), { resumed: 1, abandoned: 0 });
     void orch.bus.wake(ada.id);
     await orch.settle();
 
-    // Declared idempotent by path under its real name, so the same content lands the same state.
-    assert.ok(f.ran.includes("write:/home/box/work/report.md"), `ran: ${f.ran.join(", ")}`);
-    assert.equal(f.files.get("/home/box/work/report.md"), "# Report\n");
-    assert.match(resultText(f.registry, ada.id, "w1"), /Re-run on resume/);
+    assert.ok(!f.ran.includes("write:/home/box/work/report.md"));
+    assert.equal(f.files.get("/home/box/work/report.md"), "Newer");
+    assert.match(resultText(f.registry, ada.id, "w1"), /outcome_unknown/);
     // An edit applied twice is two edits: never replayed.
     assert.ok(!f.ran.some(step => step.includes("notes.md")), "the edit was not re-run");
     assert.match(resultText(f.registry, ada.id, "e1"), /outcome_unknown/);
@@ -959,5 +959,23 @@ test("an approval whose turn ended by saying it waits survives the sweep, and a 
     f.cleanup();
     if (previousApprovalTools === undefined) delete process.env.AGENTBOX_APPROVAL_TOOLS;
     else process.env.AGENTBOX_APPROVAL_TOOLS = previousApprovalTools;
+  }
+});
+
+test("a read no longer offered to this agent cannot resume (INV-3134)", async () => {
+  const f = stepFixture();
+  try {
+    const ada = f.registry.create({ name: "Ada", tools: ["list_dir"] });
+    leave(f.registry, ada.id, "t1", [blocks("t1", { id: "r1", name: "read_file", input: { path: "/home/box/work/private.md" } })]);
+    f.ledger().begin({ id: "t1", agentId: ada.id, about: "read report" });
+    f.steps().pending("t1", "r1", "read_file");
+    const orch = await f.restart(() => say("verify"));
+    assert.equal(orch.resumeInterrupted().resumed, 1);
+    void orch.bus.wake(ada.id);
+    await orch.settle();
+    assert.ok(!f.ran.some(step => step.includes("private.md")));
+    assert.match(resultText(f.registry, ada.id, "r1"), /outcome_unknown/);
+  } finally {
+    f.cleanup();
   }
 });

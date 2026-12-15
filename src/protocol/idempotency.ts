@@ -41,15 +41,17 @@ export const TOOL_IDEMPOTENCY: Readonly<Record<string, Idempotency>> = {
   // Reads and inspections: repeating them changes nothing.
   read_file: { kind: "read" },
   list_dir: { kind: "read" },
+  SearchHistory: { kind: "read" },
   ReadHistory: { kind: "read" },
   Recall: { kind: "read" },
   browser_read: { kind: "read" },
   browser_snapshot: { kind: "read" },
-  // Writes that land the same state however many times they run, keyed by what they name.
-  write_file: { kind: "idempotent", key: "path" },
-  browser_open: { kind: "idempotent", key: "url" },
-  Tasks: { kind: "idempotent", key: "id" },
-  RememberFact: { kind: "idempotent", key: "text" },
+  // A target does not deduplicate requests. A later write can replace an intervening
+  // edit, a navigation can trigger another request, and a task id names no operation.
+  write_file: { kind: "unsafe" },
+  browser_open: { kind: "unsafe" },
+  Tasks: { kind: "unsafe" },
+  RememberFact: { kind: "unsafe" },
   // Writes that do it again when they run again. Named rather than implied, so that
   // adding one and forgetting this file leaves it `unsafe` anyway.
   bash: { kind: "unsafe" },
@@ -63,7 +65,7 @@ export const TOOL_IDEMPOTENCY: Readonly<Record<string, Idempotency>> = {
 };
 
 export function idempotencyOf(tool: string): Idempotency {
-  return TOOL_IDEMPOTENCY[tool] ?? { kind: "unsafe" };
+  return Object.hasOwn(TOOL_IDEMPOTENCY, tool) ? TOOL_IDEMPOTENCY[tool]! : { kind: "unsafe" };
 }
 
 /**

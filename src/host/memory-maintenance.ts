@@ -203,9 +203,8 @@ export function buildMaintenancePrompt(candidates: readonly MaintenanceCandidate
     "  \"upcoming\", \"soon\", \"next Tuesday\", \"this week\" whose date — read against the line's",
     "  own `at` — has passed. Give the date it expired. A standing fact never expires by age alone.",
     '- {"op":"merge","ids":["m1","m4"],"versions":["…","…"],"text":"…","reason":"…"}',
-    "  for two or more lines that say the same thing. The new text must keep everything every",
-    "  source says: a merge loses wording, never a detail. Two lines that disagree are not",
-    "  duplicates — leave both.",
+    "  for duplicate lines of the same kind. Copy each line verbatim in id order,",
+    "  joined with exactly ' • '. Leave disagreements separate.",
     '- {"op":"rewrite","ids":["m2"],"versions":["…"],"text":"…","reason":"…"}',
     "  only to turn a relative time (\"tomorrow\", \"next Tuesday\") into the absolute date it",
     "  meant, computed from the line's `at`. Change nothing else.",
@@ -496,6 +495,7 @@ export function verifyMaintenanceProposals(
       continue;
     }
     const texts = sources.map(record => record.text);
+    const metadata = ({ text, from, at, source, ...rest }: MemoryRecord) => rest;
     const from = [...new Set(sources.flatMap(record => record.from ?? []))];
 
     if (proposal.op === "retire") {
@@ -563,6 +563,12 @@ export function verifyMaintenanceProposals(
         refuse(`merged text drops part of "${thin.slice(0, 60)}"`);
         continue;
       }
+      // Word overlap cannot certify polarity, conditions or units.
+      if (proposal.text !== texts.join(" • ") || new Set(proposal.ids).size !== sources.length ||
+          new Set(sources.map(record => JSON.stringify(metadata(record)))).size !== 1) {
+        refuse("a merge needs distinct sources with identical metadata and their verbatim texts in id order");
+        continue;
+      }
     } else {
       if (sources.length !== 1) {
         refuse("rewrite names exactly one id");
@@ -607,16 +613,12 @@ export function verifyMaintenanceProposals(
       }
     }
 
-    // The kind the strongest source had: a note merged with a fact is vouched for by the fact.
-    const rank: Record<MemoryKind, number> = { retraction: 0, note: 1, episode: 2, fact: 3, pitfall: 4 };
-    const kind = sources.map(record => record.kind).sort((a, b) => rank[b] - rank[a])[0]!;
     const replacement: MemoryRecord = {
+      ...metadata(sources[0]!),
       at: later,
-      kind,
       text: proposal.text,
       source: `${MAINTENANCE_SOURCE}:${proposal.op}`,
       ...(from.length > 0 ? { from } : {}),
-      ...(sources[0]!.about !== undefined ? { about: sources[0]!.about } : {}),
     };
     const version = versionOf(replacement);
     const verb = proposal.op === "merge" ? "merged-into" : "rewritten-as";
