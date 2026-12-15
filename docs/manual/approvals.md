@@ -121,6 +121,10 @@ rule ([Rules reference](reference-rules.md)).
   plainly writes it (a redirection, `tee`, `cp`, `mv`). A program that writes such a file itself
   is not seen. A task at L1 or L2 is refused such a write instead of asking.
 
+**Browser confirmation.** Managed Docker and Kubernetes sandboxes receive the host verification key at creation. Update existing sandboxes before using browser approvals. On a separately managed sandbox, set `BOXD_BROWSER_APPROVAL_KEY` to the base64 DER public key (SPKI) exported from the host's `browser-consent.pem`. Keep the private key on the host. Update the public key when the host key changes.
+
+The sandbox verifies the host signature for one request, one daemon start and a limited time. Check the destination again if the page changes. Page labels alone cannot establish what a website will do. This check covers the browser tool only.
+
 ## Next
 
 - [Agent](agent.md): where Configure is.

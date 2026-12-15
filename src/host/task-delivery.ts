@@ -5,8 +5,10 @@ import { splitAsk } from "./person-ask.ts";
 
 export const DELIVERY_ACTIONS = ["submit", "request_check", "accept", "handoff"] as const;
 export type DeliveryAction = typeof DELIVERY_ACTIONS[number];
-export interface DeliveryRecord { action: DeliveryAction; version: string; by: string; at: string; deliveredTurn?: string; submitted?: boolean; checkRequested?: boolean }
-export interface DeliveryOptions { note?: string; evidence?: string[]; checked?: string[]; expectedVersion?: string; generation?: number; epoch?: number }
+/** Set only by a host event observer. A delivery note is never a stop reason. */
+type StopReason = "turn_budget" | "rounds";
+export interface DeliveryRecord { stopReason?: StopReason | "partial"; action: DeliveryAction; version: string; by: string; at: string; deliveredTurn?: string; submitted?: boolean; checkRequested?: boolean }
+export interface DeliveryOptions { stopReason?: StopReason; note?: string; evidence?: string[]; checked?: string[]; expectedVersion?: string; generation?: number; epoch?: number }
 export interface DeliveryResult { task: Task; outcome: "applied" | "unchanged" | "refused"; coerced?: string }
 export function isDeliveryAction(value: unknown): value is DeliveryAction { return DELIVERY_ACTIONS.includes(value as DeliveryAction); }
 
@@ -48,13 +50,16 @@ export function deliverTask(board: TaskStore, id: string, action: DeliveryAction
   if (action === "request_check" && previous?.action === "handoff" && !submitted) return refused("This execution handed back incomplete work; submit a result before requesting a check.");
   if (action === "submit" && submitted || action === "request_check" && checkRequested) return task.status === "review" ? { task, outcome: "unchanged" } : refused("This evidence was already submitted. Update the evidence before submitting again.");
   const handed = action === "handoff" ? handedBack(task, options.note) : undefined;
-  if (previous?.action === action && (action === "accept" && task.status === "done" || handed !== undefined && task.status === "blocked" && handed.note === task.history.at(-1)?.note)) return { task, outcome: "unchanged" };
+  if (previous?.action === action && (action === "accept" && task.status === "done" || handed !== undefined && task.status === "blocked" && handed.note === task.history.at(-1)?.note
+      && previous.stopReason === options.stopReason)) return { task, outcome: "unchanged" };
   const deliveredTurn = action === "submit" || action === "handoff" ? run : previous?.deliveredTurn;
+  const { stopReason, ...details } = options;
   const delivery: DeliveryRecord = {
+    ...(action === "handoff" ? { stopReason: stopReason ?? "partial" } : {}),
     action, version, by, at: now.toISOString(), ...(deliveredTurn !== undefined ? { deliveredTurn } : {}),
     ...(submitted || action === "submit" ? { submitted: true } : {}), ...(checkRequested || action === "request_check" ? { checkRequested: true } : {}),
   };
-  const updated = board.update(id, { status: action === "accept" ? "done" : handed ? "blocked" : "review", ...options, ...handed, ...(evidence ? { evidence } : {}), delivery }, by, run, now);
+  const updated = board.update(id, { status: action === "accept" ? "done" : handed ? "blocked" : "review", ...details, ...handed, ...(evidence ? { evidence } : {}), delivery }, by, run, now);
   if (!updated) return undefined;
   return { ...updated, outcome: updated.coerced ? "refused" : "applied" };
 }

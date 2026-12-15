@@ -241,8 +241,8 @@ test("work taken to the background that a restart dropped is said to the group t
       const second = world.process(reborn);
       const dropped = await reborn.sweep({
         dropForkAdmissions: () => bus.dropAdmissionsWhere(isForkChild), endForkTurns: () => 0, agentExists: () => true, jobStatus: async () => undefined,
-        lastWordsOf: () => undefined, noteQueued: (agentId, conversation, tag) => bus.hasQueuedText(agentId, conversation, tag),
-        deliver: (agentId, text, conversation, workId) => bus.deliverSystem(agentId, text, conversation, workId) !== undefined || bus.inboxless,
+        lastWordsOf: () => undefined, noteQueued: (agentId, conversation, id) => bus.hasQueuedFork(agentId, conversation, { forkReceipt: id }),
+        deliver: (agentId, text, conversation, workId, forkReceipt) => bus.deliverSystem(agentId, text, conversation, workId, undefined, undefined, undefined, { forkReceipt }) !== undefined || bus.inboxless,
       });
       assert.equal(dropped.length, 1, "the restart dropped the fork");
       const inGroup = () => world.sent.filter(row => row.chat === GROUP).map(row => row.text);
@@ -331,7 +331,9 @@ test("an urgent call while a routine is mid-run: the run makes way within one ro
       const said = world.sent.slice(before);
       assert.match(said.find(row => row.chat === GROUP)!.text, /紧急：Disk alert——db-1 disk at 97%。Nova ?正在处理/);
       assert.deepEqual(said.find(row => row.chat === GROUP)!.purpose, { kind: "notice", about: "urgent event: disk-alert", urgent: true, from: frontId }, "not kept waiting for a quiet conversation");
-      assert.match(said.find(row => row.chat === OTHER)!.text, /Nova ?同时在处理一件紧急的事（Disk alert：db-1 disk at 97%），你这边的回答不受影响/);
+      const other = said.find(row => row.chat === OTHER)!;
+      assert.match(other.text, /Nova ?同时在处理一件紧急的事，你这边的回答不受影响/);
+      assert.doesNotMatch(JSON.stringify(other), /Disk alert|disk-alert|db-1 disk/);
       assert.equal(alertAtWork && world.sent.every(row => !row.text.includes("cleared the temp files")), true, "all of that before the agent's own turn on it ended");
       const listed = world.exceptions.list().filter(entry => entry.urgent === true && entry.resolvedAt === undefined);
       assert.deepEqual(listed.map(entry => [entry.subject, entry.agent]), [["disk-alert", frontId]], "and it is listed as needing a person");

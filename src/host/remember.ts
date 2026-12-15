@@ -26,7 +26,7 @@ import type Anthropic from "@anthropic-ai/sdk";
 import type { AgentRegistry } from "../agents/registry.ts";
 import { envNumber } from "../config.ts";
 import { effortConfig } from "./provider.ts";
-import { beforeWake, type HistoryEntry, personAuthoredText } from "./compaction.ts";
+import { type HistoryEntry, personAuthoredText } from "./compaction.ts";
 import { buildEpisodePrompt, dedupe, dedupeKey, type MemoryRecord, memoryRef, parseEpisode, scoreOf, selectRelevant } from "./memory.ts";
 import { buildExtractionPrompt, describeDrops, parseExtraction, recordsOfExtraction } from "./memory-extract.ts";
 import { guardMemoryCandidate } from "./memory-guard.ts";
@@ -146,6 +146,7 @@ export function turnReadOutside(transcript: readonly HistoryEntry[], before: num
 }
 
 export interface Exchange {
+  personWords?: string;
   agentId: string;
   /**
    * The exchange called a tool that reads outside content (INV-894). It is not extracted
@@ -170,6 +171,7 @@ export interface Exchange {
 
 /** One exchange waiting for its batch, with everything the batch will need. */
 interface PendingExchange {
+  personWords?: string;
   text: string;
   principal?: string;
   ref?: string;
@@ -342,7 +344,7 @@ export class Rememberer {
     }
     const batch = this.pending.get(exchange.agentId) ?? [];
     batch.push({
-      text: exchange.text,
+      text: exchange.text, personWords: exchange.personWords,
       principal: exchange.principal,
       ref: exchange.ref,
       conversation: exchange.conversation,
@@ -379,7 +381,7 @@ export class Rememberer {
         payerOf(members.map(item => item.principal)),
         members.map(item => item.ref),
         () => members.some(item => item.guard()),
-        { keep, episodeGuard: () => members.every(item => item.guard()) }
+        { said: members.map(item => item.personWords), keep, episodeGuard: () => members.every(item => item.guard()) }
       );
     });
     // The guards were captured per member; the scope this call runs in is only the last
@@ -439,7 +441,7 @@ export class Rememberer {
       let live = true;
       const guard = () => live && contextGuard();
       try {
-        const extraction = this.extract(agentId, exchanges.map(item => item.text), undefined, exchanges.map(item => item.ref), guard, { stateChangesFirst: true });
+        const extraction = this.extract(agentId, exchanges.map(item => item.text), undefined, exchanges.map(item => item.ref), guard, { said: exchanges.map(item => item.personWords), stateChangesFirst: true });
         const outcome = await Promise.race([extraction, timeout]);
         if (outcome === "timeout") {
           live = false;
@@ -495,6 +497,7 @@ export class Rememberer {
     refs: readonly (string | undefined)[] = [],
     guard: () => boolean = () => true,
     options: {
+      said?: readonly (string | undefined)[];
       stateChangesFirst?: boolean;
       /** Per record, after the model answers: false drops it (INV-1214). */
       keep?: (record: MemoryRecord) => boolean;
@@ -524,7 +527,7 @@ export class Rememberer {
     let items: ReturnType<typeof parseExtraction>["items"];
     try {
       const reply = await this.ask(agentId, buildExtractionPrompt(combined, candidates, options), principal);
-      const parsed = parseExtraction(reply, { candidates, said: exchanges.map(personWordsOf), refs: citable, live });
+      const parsed = parseExtraction(reply, { candidates, said: options.said ?? [], refs: citable, live });
       items = parsed.items;
       const lost = describeDrops(parsed.dropped);
       if (lost !== undefined) this.log(`extraction dropped ${lost}`);
@@ -782,30 +785,14 @@ export const NOT_THE_PERSON = "The host or a teammate wrote this, not a person";
  * looking for durable preferences and decisions, and a page of shell output is where it goes to
  * hallucinate a fact about a filename. `by` is who wrote what opened it; the caller knows, the text does not.
  */
-export function summariseExchange(inbound: string, outbound: string, by: "person" | "host" = "person", limit = 4_000): string {
+export function summariseExchange(inbound: string, outbound: string, by: "person" | "host", limit = 4_000): Pick<Exchange, "text" | "personWords"> {
   const trim = (text: string) => {
     const clean = text.trim().replace(/\s+\n/g, "\n");
     return clean.length > limit ? `${clean.slice(0, limit)}…` : clean;
   };
-  return [`${by === "person" ? THEY_SAID : NOT_THE_PERSON}: ${trim(inbound)}`, `You replied: ${trim(outbound)}`].join("\n\n");
-}
-
-/**
- * The person's own words in one exchange as the extractor is shown it, or undefined when none of
- * it is theirs (INV-733). A quote is checked against this and nothing else.
- *
- * Only an exchange that *opens* with `They said` has any: both shapes above put what opened the
- * turn first, and only the opening is the person's. A `They said` further down was written by the
- * agent, which is not the person however it is headed. The words end where the reply begins, and
- * a wake the host appended to the message is not theirs either.
- */
-export function personWordsOf(exchange: string): string | undefined {
-  const head = `${THEY_SAID}: `;
-  if (!exchange.startsWith(head)) return undefined;
-  const body = exchange.slice(head.length);
-  const end = body.indexOf("\n\nYou replied: ");
-  const theirs = beforeWake(end < 0 ? body : body.slice(0, end)).trim();
-  return theirs === "" ? undefined : theirs;
+  const opening = trim(inbound);
+  const text = (by === "person" ? THEY_SAID : NOT_THE_PERSON) + ": " + opening + "\n\nYou replied: " + trim(outbound);
+  return by === "person" ? { text, personWords: inbound.trim().slice(0, limit) } : { text };
 }
 
 function watermarkKey(agentId: string, conversation: string): string {
@@ -824,12 +811,16 @@ export function exchangesOf(
   entries: readonly HistoryEntry[],
   conversation: string,
   external: (tool: string) => boolean = readsExternalContent
-): { text: string; ref: string; at: string }[] {
+): { text: string; ref: string; at: string; personWords?: string }[] {
   // Grouped first and rendered after, only for the exchanges shown (INV-1566): rendering every entry
   // of a 36k-entry record to keep the last 30 made ~200 MB of strings per flush.
   const lineOf = (entry: HistoryEntry): string | undefined => {
     // Whose words a user entry holds is `personAuthoredText`'s call, not the role's: the role is only what opens a turn.
-    if (!("kind" in entry)) return `${entry.role !== "user" ? "You replied" : personAuthoredText(entry) !== undefined ? THEY_SAID : NOT_THE_PERSON}: ${entry.text.trim()}`;
+    if (!("kind" in entry)) {
+      if (entry.role !== "user") return "You replied: " + entry.text.trim();
+      const own = personAuthoredText(entry);
+      return own === undefined ? NOT_THE_PERSON + ": " + entry.text.trim() : THEY_SAID + ": " + own.trim();
+    }
     if (entry.kind !== "blocks") return undefined;
     const said = entry.blocks
       .filter((block): block is { type: "text"; text: string } => (block as { type?: string }).type === "text")
@@ -870,6 +861,7 @@ export function exchangesOf(
     const joined = group.entries.map(entry => lineOf(entry)!).join("\n\n");
     const text = joined.length > share ? `${joined.slice(0, share)}…` : joined;
     const when = group.first === "" ? new Date() : new Date(group.first);
-    return { text, ref: memoryRef(conversation, Number.isNaN(when.getTime()) ? new Date() : when), at: group.last };
+    const personWords = personAuthoredText(group.entries[0]!)?.trim().slice(0, share);
+    return { text, personWords, ref: memoryRef(conversation, Number.isNaN(when.getTime()) ? new Date() : when), at: group.last };
   });
 }

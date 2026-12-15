@@ -47,7 +47,7 @@ import type { FileVersions } from "./files.ts";
 import type { StepLedger, TurnLedger, ResumeMarker } from "./resume.ts";
 import { approvalOutcomeResult, changedPromptSegments, notStartedResult, outcomeUnknownResult, type PromptFingerprint } from "./resume.ts";
 import { safeToReplay } from "./replay-safety.ts";
-import { missingDelivery, ReadDelegation, type ReviewWork } from "./work-brief.ts";
+import { deliveryGap, ReadDelegation, type ReviewWork } from "./work-brief.ts";
 import type { PendingWork } from "./pending-work.ts";
 import { admittedAudit, auditCurrent, auditToolAllowed, AUDIT_READ_TOOLS, isAuditConversation } from "./audit-context.ts";
 import type { Effects } from "./effects.ts";
@@ -122,7 +122,7 @@ import { keptPointer, parseKeptPointer } from "./fetched.ts";
 import { checkQuotes, quoteReportLine } from "./quote-check.ts"; import { answerAfterSendBack, NOT_YET_SEEN } from "./sent-back.ts"; import { unrequestedTurn } from "./turn-standing.ts";
 import { deliverableReport, MAX_DELIVERABLE_NUDGES, outboxFindings } from "./deliverables.ts";
 import type { BoxClass } from "../box/access.ts";
-import { emptySectionFaults, buildSystemPromptParts, buildTurnPrompt,
+import { emptySectionFaults, buildSystemPromptParts, buildTurnPrompt, turnOpener,
   chatFilesRoot, turnReminderFor, WORK_SCOPE_NOTE,
 } from "./prompt.ts";
 import { closingNudge, guardsEnabled, readsAsChinese } from "./guards.ts";
@@ -213,6 +213,11 @@ const MAX_MALFORMED_RETRIES = 1;
  * by the write-down it announces would be delivered as the answer.
  */
 const FILED_ANSWER_FLOOR = 80;
+
+export function rejectedInput(error: unknown): boolean {
+  const status = (error as { status?: unknown } | null)?.status;
+  return status === 400 || status === 413 || status === 422;
+}
 
 /** What kind of "too big" a provider is complaining about, or undefined if it is not that. */
 export type Overflow = "context-window" | "too-many-images" | "refused-image";
@@ -652,16 +657,6 @@ const FULL_CLAUDE: ProviderProfile = {
  * called nothing. An audit trail the model can forge is not an audit trail.
  * `tool_use` and `tool_result` blocks are a separate channel it cannot type into.
  */
-/**
- * Whether the person has ever opened a turn in this transcript.
- *
- * Read from the stored entries rather than kept as state: the transcript is already the record
- * of who said what, and a second store of the same fact is a second thing to keep true.
- */
-export function personHasSpoken(history: readonly TranscriptEntry[]): boolean {
-  return history.some(entry => (entry as { fromPerson?: boolean }).fromPerson === true);
-}
-
 export type TranscriptEntry =
   | {
       role: "user" | "assistant";
@@ -674,7 +669,7 @@ export type TranscriptEntry =
        * use for a list of uuids and never sees this field. Every agent runs in one process against
        * one clock, so ordering was never the missing piece; the link was.
        */
-      causedBy?: readonly string[];
+      causedBy?: readonly string[]; forkReceipts?: { id: string; message: string }[];
       routineRunId?: string;
       /**
        * The person opened this turn, as opposed to a teammate or the harness.
@@ -683,7 +678,7 @@ export type TranscriptEntry =
        * talked to this agent in this conversation. That is what decides whether it may reach
        * them (docs/42 §2) — a worker nobody has spoken to has no chat anyone is reading.
        */
-      fromPerson?: true; by?: readonly string[]; // by: who spoke, by principal (INV-2340); question-expiry.ts speakersOf writes it, spokeSince reads it
+      fromPerson?: true; personRanges?: readonly [number, number][]; by?: readonly string[]; // by: who spoke, by principal (INV-2340); question-expiry.ts speakersOf writes it, spokeSince reads it
       /** Turns from a person when a teammate opened this one (INV-1277); absent means 0. */
       hops?: number;
       /**
@@ -1385,6 +1380,7 @@ async function runContextTurn(agent: AgentRecord, inbound: readonly InboundMessa
   const notice = new ExecutionNotice();
   let nextStep: ToolOutcome["nextStep"];
   const delegation = new ReadDelegation(); delegation.add(inbound);
+  const refused = new Set<string>();
   let blockedCapability: string | undefined; let confirmationPending = false, questionDelivered = false; const missing = new MissingTools(deps.evalMode === true);
   const registry = workRegistry(deps.registry, agent.id, conversation, historyConversation, work, entry => personAuthoredText(entry as HistoryEntry));
   const audit = admittedAudit(inbound);
@@ -1423,11 +1419,10 @@ async function runContextTurn(agent: AgentRecord, inbound: readonly InboundMessa
   // rounds belong to the turn that began them, not to a second attempt beside it.
   const continuing = deps.resumeOf?.continues === true;
   const turnId = continuing ? deps.resumeOf!.id : deps.turnId ?? randomUUID();
+  deps.policy?.taint?.track(turnId, deps.steps, deps.resumeOf?.id);
   let textAt: string | undefined;
   const say = (text: string, kind: "reply" | "opening", at = textAt ?? new Date().toISOString()) =>
     bus.heard?.said(agent.id, conversation, turnId, text, kind, work?.id, undefined, undefined, at);
-  /** Every tool this turn has called so far. The Tasks tool reads it: a reviewer that has
-   *  looked at nothing may not accept (Argus's harness makes the same check). */
   const toolsUsedThisTurn = new Set<string>();
   // What this turn has read, for the one host note that says "this is getting heavy" (INV-1222).
   const readLoad = { chars: 0, toolRounds: 0, nudged: false };
@@ -1444,7 +1439,7 @@ async function runContextTurn(agent: AgentRecord, inbound: readonly InboundMessa
   const sideWork = inbound.some(message => message.side === true);
   const quietGoal = goal !== undefined && (goal.finishOnly || deps.tasks?.get(goal.taskId)?.pursuit?.completion !== "answer");
   let taskBinding = admittedTaskBinding({ agentId: agent.id, conversation, inbound, tasks: deps.tasks, goal, resume: deps.resumeOf });
-  const workId = resolveTurnWorkId(deps, inbound, conversation, work, goal, taskBinding, randomUUID);
+  const workId = resolveTurnWorkId(deps, inbound, work, goal, taskBinding, randomUUID);
   const executionId = deps.executionId ?? randomUUID(), attempt = deps.resumeOf?.attempt ?? 1;
   const personStopped = () => signal.reason === PERSON_STOP || step.stepSignal.reason === PERSON_STOP || step.request?.by === "person";
   if (deps.tasks && !taskBinding && hasAdmittedTask({ agentId: agent.id, conversation, inbound, tasks: deps.tasks, goal, resume: deps.resumeOf }))
@@ -1561,7 +1556,7 @@ async function runContextTurn(agent: AgentRecord, inbound: readonly InboundMessa
     }
     deps.tasks?.progress.close(progressContext);
     deps.turns?.end(turnId, how, new Date(), category, keptThisTurn, modelFailure);
-    deps.steps?.closed(turnId); registry.configVersions.release(turnId); // the version it held (INV-1669)
+    deps.steps?.closed(turnId); deps.policy?.taint?.close(turnId); registry.configVersions.release(turnId);
     deps.onEnd?.({ how, category });
   };
 
@@ -1934,12 +1929,9 @@ ${outcome.text}`;
   let personOpened = inbound.some(personMessage);
   const cued = inbound.some(message => inboundChannel(message) === "cue"); // the host's text, set off by a person who is waiting on what it starts (INV-829)
   let personCanAnswer = personOpened || cued || inbound.some(message => message.goal !== undefined || message.resumeOf?.personCanAnswer === true);
-  /**
-   * Whether the person is a party to this conversation at all: they opened this turn, or they
-   * have spoken here before. False for a worker that only ever hears from teammates.
-   */
-  const personIsHere =
-    personCanAnswer || personHasSpoken(registry.readTranscript(agent.id, conversation) as TranscriptEntry[]);
+  // A channel binding is a return route for Tell, not evidence anyone can answer a question.
+  const personIsHere = personCanAnswer || (work?.owner === agent.id && work.conversation === conversation);
+  const canNotifyChat = deps.tell?.hasChat?.(conversation) === true;
   /**
    * How far this turn is from a person (INV-1277): 0 when a person opened it, else one past the
    * deepest teammate message that woke it. Every message this turn sends carries it, and the bus
@@ -1957,7 +1949,7 @@ ${outcome.text}`;
   let silenceOffered =
     deps.resumeOf === undefined && !cued && (!personOpened || inbound.every(message => message.addressed === false));
 
-  const turnText = buildTurnPrompt(inbound);
+  const openerText = turnOpener(inbound), turnText = openerText.text;
   // Ends of jobs this conversation was not woken for (INV-1613): said once, beside the message, not in the transcript.
   const endedNote = continuing ? undefined : recordedEndsNote(deps.jobWatch?.takeRecorded(agent.id, conversation, openingRun?.id ?? work?.id) ?? []);
 
@@ -1981,14 +1973,12 @@ ${outcome.text}`;
 
   if (!continuing) registry.appendTranscript(agent.id, {
     role: "user",
-    text: turnText,
+    ...openerText,
     at: new Date().toISOString(),
-    // Which messages caused this turn. Recorded on the entry rather than written into the text: it
-    // is for whoever is reconstructing what happened afterwards, and the model has no use for a
-    // list of uuids. Without it a turn holds no trace of what set it off, so "who caused this" can
-    // not be walked backwards however precisely everything was timed.
+    // Preserve the exact triggering admissions and fork receipts as metadata, never as text.
     ...(routineContext ? { routineRunId: workId } : {}),
     causedBy: inbound.map(message => message.id),
+    ...(inbound.some(m => m.forkReceipt) ? { forkReceipts: inbound.flatMap(m => m.forkReceipt ? [{ id: m.forkReceipt, message: m.id }] : []) } : {}),
     ...(personOpened ? { fromPerson: true as const } : {}), ...speakersOf(inbound),
     ...(chainHops > 0 ? { hops: chainHops } : {}),
     // A continuation wake is the host's text; compaction must never pin it as the ask (INV-766).
@@ -2029,20 +2019,20 @@ ${outcome.text}`;
   const offered = currentTools()
     // Require a return path to a person before offering interactive tools.
     .filter(tool => (tool.name !== "TaskProgress" || deps.tasks !== undefined) && (!POPPY_TOOLS.has(tool.name) || deps.poppyManager !== undefined))
-    .filter(tool => !(!personIsHere && PERSON_FACING_TOOLS.has(tool.name)))
+    .filter(tool => personIsHere || !PERSON_FACING_TOOLS.has(tool.name) || (tool.name === "Tell" && canNotifyChat))
     // Current human ingress gates person-response tools; eval mode withholds host-UI confirmation tools.
     .filter(tool => personCanAnswer || !PERSON_RESPONSE_TOOLS.has(tool.name))
     .filter(tool => !deps.evalMode || !EVAL_WITHHELD_TOOLS.has(tool.name))
     // Deliberate silence is for turns nobody is waiting on (INV-775): withheld, not refused,
     // wherever a person opened the turn and is reading for the answer.
     .filter(tool => silenceOffered || tool.name !== SILENCE_TOOL)
-    .filter(tool => isRoutineConversation(conversation) || (tool.name !== ROUTINE_OUTCOME_TOOL && tool.name !== ROUTINE_OUTBOUND_TOOL))
+    .filter(tool => bound || (tool.name !== ROUTINE_OUTCOME_TOOL && tool.name !== ROUTINE_OUTBOUND_TOOL))
     .filter(tool => routineAllowsTool(tool.name, routineScope, unbound))
     .filter(tool => !audit || AUDIT_READ_TOOLS.has(tool.name));
-  const routineOutcomeOffered = isRoutineConversation(conversation) && !isForkConversation(conversation) && !audit;
+  const routineOutcomeOffered = bound && routineRun === openingRun && !!policyView && !activeFork;
   const baseRoster = applyRoutineOutcomeRoster(splitRoster(toolsInBox(delegateIn(offered, deps.boxEngines), { kind: deps.boxKind, workDir: deps.boxWorkDir }), silenceOffered), routineOutcomeOffered);
   const roster = applyRoutineOutboundRoster(baseRoster, routineOutcomeOffered &&
-    (routineScope?.has(ROUTINE_OUTBOUND_TOOL) ?? deps.routineRunOf?.(conversation, workId)?.hostOutbound === true));
+    (routineScope?.has(ROUTINE_OUTBOUND_TOOL) ?? routineRun.hostOutbound === true));
   const deferred = roster.deferred;
   const tools: Anthropic.Tool[] = [...roster.resident, ...directMcp, ...gatewayTools(deferred)]
     .filter(tool => routineAllowsGatewayTool(tool.name, routineScope, deferred))
@@ -2348,7 +2338,7 @@ ${outcome.text}`;
       // The transcript takes custody before inbox.start. Startup reconciles causedBy
       // against this open turn, including a crash between the two writes.
       for (const batch of sendingNow ? messages.map(message => [message]) : [messages]) registry.appendTranscript(agent.id, {
-        role: "user", text: buildTurnPrompt(batch), at: new Date().toISOString(),
+        role: "user", ...turnOpener(batch), at: new Date().toISOString(),
         causedBy: batch.map(message => message.id),
         ...(batch.some(personMessage) ? { fromPerson: true as const } : {}), ...speakersOf(batch),
         turnId, executionId, attempt, textThrough,
@@ -2371,7 +2361,7 @@ ${outcome.text}`;
     // result, which is a shape the next turn cannot replay.
     const unprepared = await delegation.beforeTools(deps.tasks, taskBinding?.taskId, reviewWork, signal);
     const pendingBrief = !isForkConversation(conversation) && !confirmationPending && unprepared?.("finish", {});
-    const missingFile = !confirmationPending && !isForkConversation(conversation) && taskBinding && missingDelivery(deps.tasks?.get(taskBinding.taskId), true);
+    const gap = !confirmationPending && !isForkConversation(conversation) && taskBinding ? deliveryGap(deps.tasks?.get(taskBinding.taskId), true) : undefined;
     const permitted = deps.policy?.check({
       kind: "model-call",
       agentId: agent.id,
@@ -2560,11 +2550,8 @@ ${outcome.text}`;
       if (step.pending) { round -= 1; continue; }
       if (signal.aborted) throw new TurnAborted();
       if (spendHit !== undefined) { round -= 1; continue; } // hand back before another paid attempt
-      // The request did not fit. This is recoverable and must be recovered from: the alternative is
-      // a turn that dies mid-task, which is the worst moment to find out. Shed what can be shed and
-      // retry the same round — the estimate is only an estimate, so the proactive guard above will
-      // sometimes be wrong and this is what catches it.
-      const overflow = classifyOverflow(error);
+      // Descriptive hints may select relief only for a rejected input before any output.
+      const overflow = !outputProduced && rejectedInput(error) ? classifyOverflow(error) : undefined;
       if (overflow !== undefined && shed < MAX_SHED_ATTEMPTS) {
         shed += 1;
         const relief = shedForRetry(messages, overflow, imageRefusalOf(error) ?? "");
@@ -2989,9 +2976,9 @@ ${outcome.text}`;
       // parse, a template left unfilled. Silent when every file is fine; twice per turn at most. Delivery holds
       // back what cannot be opened regardless, so this is the chance to fix it, not the only line of defence.
       if ((pendingBrief || finalText.trim()) && deliverableNudges < MAX_DELIVERABLE_NUDGES && !isolated && !confirmationPending) {
-        const report = pendingBrief || missingFile || (!box || conversation === MAIN_CONVERSATION ? undefined :
+        const report = pendingBrief || gap?.detail || (!box || conversation === MAIN_CONVERSATION ? undefined :
           deliverableReport(await outboxFindings(box, chatFilesRoot(conversation, { kind: deps.boxKind, workDir: deps.boxWorkDir })), chinese));
-        if (report !== undefined && delegation.retry(report, taskBinding && deps.tasks?.get(taskBinding.taskId))) {
+        if (report !== undefined && delegation.retry(pendingBrief ? undefined : gap, taskBinding && deps.tasks?.get(taskBinding.taskId))) {
           deliverableNudges += 1; sentBack = finalText;
           if (finalText && !quietGoal) emit(delegation.revising(agent.id, round, deliverableNudges));
           console.error(`[conduct] ${agent.profile.name}: delivery gate fired (${deliverableNudges}/${MAX_DELIVERABLE_NUDGES})`);
@@ -3055,7 +3042,7 @@ ${outcome.text}`;
 
       if (finalText.trim() || pendingBrief) {
         const suffix = notice.suffix(confirmationPending, chinese,
-          delegation.incomplete(pendingBrief, missingFile, deps.tasks, taskBinding?.taskId, agent.id, turnId, chinese));
+          delegation.incomplete(pendingBrief, gap, deps.tasks, taskBinding?.taskId, agent.id, turnId, chinese));
         const answer = answerAfterSendBack(sentBack, finalText) + suffix;
         if (suffix && !quietGoal) emit({ type: "text", agentId: agent.id, agentName: agent.profile.name, delta: suffix });
         const writtenAt = new Date().toISOString();
@@ -3143,13 +3130,7 @@ ${outcome.text}`;
     // Tool calls mean the model is working again, so steering is welcome at the next boundary.
     finishing = false;
 
-    // Text followed only by bookkeeping calls is not narration — it is the answer, filed. Measured on t51: the
-    // agent wrote its whole analysis, then tidied up (`Tasks.update`, `RememberFact`), and the tidying demoted
-    // the answer to a folded step nobody was shown; the person's screen said "已记下。等你下一步。" Whether text is "the
-    // answer" was being decided by whether a tool call happened to follow it — a fact about sequencing, not
-    // content. So: when every call in the round files a conclusion rather than gathers evidence, the text lands
-    // in the transcript now, where the reply is read from. The floor keeps a genuine one-line "记一下" from being
-    // promoted into an answer.
+    // Preserve substantial text beside filing calls for channel delivery (INV-1264).
     const roundText = response.content
       .filter((block): block is Anthropic.TextBlock => block.type === "text")
       .map(block => block.text).join("");
@@ -3204,6 +3185,7 @@ ${outcome.text}`;
       at: requestedAt, messageAt: textAt,
       turnId, executionId, attempt, textThrough, ...(told ? { told: true as const } : {}), // what the person was shown is marked as shown (INV-1841)
     } satisfies TranscriptEntry, conversation);
+    const repeated: string[] = [], unavailable: string[] = [];
     const results: Anthropic.ToolResultBlockParam[] = [];
     /** Tool-use ids whose stored text differs from what the model was shown. */
     const withheld = new Map<string, string>();
@@ -3212,7 +3194,7 @@ ${outcome.text}`;
      * ledger past the end of the batch: it closes when the person answers, so a restart in
      * the meantime parks on the answer instead of continuing as if nothing were pending.
      */
-    const awaitingPerson = new Set<string>();
+    const awaitingPerson = new Set<string>(), replayed = new Set<string>();
     const runOne = async (
       toolUse: Anthropic.ToolUseBlock
     ): Promise<{ block: Anthropic.ToolResultBlockParam } & Pick<ToolOutcome, "recordAs" | "commit" | "afterPersist">> => {
@@ -3244,17 +3226,14 @@ ${outcome.text}`;
       const offeredHere = tools.some(tool => tool.name === toolUse.name) || deferred.some(tool => tool.name === toolUse.name) || allowedMcp.some(tool => tool.name === toolUse.name);
       const canDispatch = offeredHere && (calledTool === toolUse.name || offeredCapability || currentAllowedMcp().some(tool => tool.name === calledTool));
       const targetInput = toolUse.name === "UseMcpTool" ? (toolInput.arguments ?? {}) as Record<string, unknown> : toolInput;
-      const reviewWhy =
-        isolated || deps.autoReview === undefined
-          ? undefined
-          : (needsReview(calledTool, targetInput, workDir({ kind: deps.boxKind, workDir: deps.boxWorkDir })) ??
-            // A host-level MCP server's tools (INV-439) are reviewed like a host command:
-            // they reach the operator's own machine or their own data.
+      const mode = isolated ? "off" : deps.autoReview?.mode() ?? "off";
+      const reviewWhy = mode === "off" ? undefined
+          : (needsReview(calledTool, targetInput, workDir({ kind: deps.boxKind, workDir: deps.boxWorkDir }), mode) ??
             (mcp?.isHostTool(calledTool) === true ? "calls a host-level MCP server" : undefined) ??
             // On the person's own machine (INV-438) every write is a host action.
             (deps.boxKind === "host" ? hostBoxWrite(calledTool, targetInput) : undefined));
       let blocked: Verdict | undefined; let reviewAsks: string | undefined; // a BLOCK the reviewer may not enforce alone goes to a person (INV-1773)
-      if (!audit && !blockedCapability && canDispatch && reviewWhy !== undefined && deps.autoReview !== undefined && deps.autoReview.mode() !== "off") {
+      if (!isolated && !audit && !blockedCapability && canDispatch && reviewWhy !== undefined && deps.autoReview !== undefined) {
         const reviewInput = reviewInputFor({
           agentName: agent.profile.name,
           inbound,
@@ -3266,7 +3245,7 @@ ${outcome.text}`;
         });
         const rulesText = deps.operatorRules?.() ?? [];
         if (rulesText.length > 0) reviewInput.operatorRules = rulesText; reviewInput.callId = toolUse.id; reviewInput.conversation = conversation;
-        if (deps.autoReview.mode() === "enforce") {
+        if (mode === "enforce") {
           const verdict = await deps.autoReview.review(reviewInput);
           if (verdict.verdict === "BLOCK" && verdict.handBack === true && deps.policy !== undefined) reviewAsks = verdict.reason || "the person did not ask for it"; else if (verdict.verdict === "BLOCK") blocked = verdict;
         } else {
@@ -3274,8 +3253,6 @@ ${outcome.text}`;
         }
       }
 
-      // PreToolUse hooks, after auto-review: a person's own script gets the same veto, with the
-      // same shape of answer to the model.
       let hookBlock: string | undefined;
       if (!audit && !blockedCapability && canDispatch && !isolated && blocked === undefined && deps.hooks?.has("PreToolUse", toolUse.name)) {
         const hook = await deps.hooks.run("PreToolUse", {
@@ -3297,7 +3274,9 @@ ${outcome.text}`;
         outcome = { text: "Review refused: this audit may only read its current evidence. It cannot create probe tasks, change work, send messages or write memory.", isError: true };
       } else if (isolated || !canDispatch || !routineAllowsTool(calledTool, undefined, unbound && !routineScope) || missing.known(calledTool)) {
         if (activeFork && !canDispatch) deps.pendingWork?.forks?.fenced(agent.id, conversation, calledTool);
-        if (work && !isolated && requiredComputerTool) { bus.workAttention?.capability(work, agent.id, calledTool, false); if (!missing.note(calledTool, "not offered in this run")) blockedCapability = calledTool; }
+        if (work && !isolated && requiredComputerTool && !missing.note(calledTool, "not offered in this run")) {
+          unavailable.push(calledTool); if (refused.has(calledTool)) repeated.push(calledTool);
+        }
         outcome = { text: isolated ? `Tools are disabled in ${contextMode} context.` : missing.known(calledTool) ? missing.answer(calledTool) : unavailableMessage(calledTool, toolUse.name, !!box, !!deps.hostRunner?.enabled), isError: true };
       } else if (goal?.verify !== undefined && toolUse.name === "bash" && !commandIsConfirmed(goal, String((toolInput as { command?: unknown }).command ?? ""))) {
         // A verifier runs what the person confirmed and nothing else (review R3): the checklist
@@ -3330,9 +3309,10 @@ ${outcome.text}`;
         // disk leaves this call open in the ledger, which is what lets a restart continue
         // this turn instead of guessing at it.
         deps.steps?.pending(turnId, toolUse.id, toolUse.name);
-        // An identical call past the budget's repeats is answered from the last run (INV-1354).
+        // Refusals are not fresh observations (INV-3181).
         const replay = needsFreshObservation(toolUse.name, (toolUse.input ?? {}) as Record<string, unknown>, allowedMcp) ? undefined : budget.replayFor(toolUse.name, toolUse.input ?? {});
         if (replay !== undefined) {
+          replayed.add(toolUse.id);
           const previous = (Array.isArray(replay) ? replay : []).find((part): part is Anthropic.TextBlockParam => (part as { type?: string }).type === "text");
           outcome = { isError: true, text: `Outcome: refused — repeat limit reached; this call was not executed. Current effects are unverified; reconcile the target before further action. Historical result:\n${previous?.text ?? ""}\n\n${replayNote(toolUse.name, budget.repeatsOf(toolUse.name, toolUse.input ?? {}) + 1, chinese)}` };
           toolSpan?.end({}, new Error("repeat limit reached"));
@@ -3375,7 +3355,7 @@ ${outcome.text}`;
               : {}),
             askUser: personCanAnswer ? deps.askUser : undefined,
             personCanAnswer,
-            chainHops,
+            chainHops, forkCauses: inbound.map(({ id, forkReceipt }) => ({ id, forkReceipt })),
             showUI: deps.showUI, tell: deps.tell, personWaiting: personCanAnswer && !silenceOffered,
             askSecret: deps.askSecret,
             handOver: personCanAnswer ? deps.handOver : undefined,
@@ -3499,7 +3479,12 @@ ${outcome.text}`;
       // what the record keeps are two different things, and the block that goes to the
       // model must not carry the substitute anywhere it could be mistaken for the answer.
       return {
-        block: (() => { const block = toolResultBlock(toolUse.id, outcome); budget.ran(toolUse.name, toolUse.input ?? {}, block.content, !outcome.isError && actsOnTheBox(toolUse.name)); return block; })(),
+        block: (() => {
+          const block = toolResultBlock(toolUse.id, outcome);
+          const external = toolUse.name === "UseMcpTool" || allowedMcp.some(tool => tool.name === toolUse.name);
+          budget.ran(toolUse.name, toolUse.input ?? {}, block.content, !outcome.isError && actsOnTheBox(toolUse.name), external && !outcome.isError);
+          return block;
+        })(),
         afterPersist: outcome.afterPersist,
         ...(outcome.recordAs !== undefined ? { recordAs: outcome.recordAs } : {}),
         ...(outcome.commit !== undefined ? { commit: outcome.commit } : {}),
@@ -3519,7 +3504,8 @@ ${outcome.text}`;
     for (const entry of done) {
       results.push(redactResult(entry.block, redactHost));
     }
-    // The 80% warning rides on the last result of the round, once (INV-1354).
+    const observed = results.filter(result => !replayed.has(result.tool_use_id));
+    const resultHash = observed.length ? resultHashOf(observed) : undefined;
     if ((budgetWarningDue || spendWarning !== undefined) && results.length > 0) {
       const lines = [...(budgetWarningDue ? [budgetWarning(budget, chinese)] : []), ...(spendWarning !== undefined ? [spendWarning] : [])]; budgetWarningDue = false; spendWarning = undefined; // and the spend reminder, the same way (INV-1615)
       const last = results[results.length - 1]!;
@@ -3558,8 +3544,15 @@ ${outcome.text}`;
     schemaGuard.throwIfTripped();
     if (cut() === "stopped") throw new TurnAborted();
 
+    for (const tool of unavailable) refused.add(tool);
+    // A refused call says nothing about whether the other calls can make progress.
+    // Yield only when the entire batch repeated refusals the model has already seen.
+    if (work && !blockedCapability && repeated.length === toolUses.length && repeated.length > 0) {
+      blockedCapability = repeated[0]!;
+      bus.workAttention?.capability(work, agent.id, blockedCapability, "not-offered");
+    }
     if (blockedCapability) {
-      const text = toolUnavailableNote(chinese, blockedCapability);
+      const text = toolUnavailableNote(chinese, blockedCapability, repeated.length === toolUses.length);
       registry.appendTranscript(agent.id, { role: "assistant", text, at: new Date().toISOString(), turnId, executionId, attempt, textThrough } satisfies TranscriptEntry, conversation);
       emit({ type: "text", agentId: agent.id, agentName: agent.profile.name, delta: text });
       relayProseToPeer(text); finish("incomplete", "tool_unavailable"); return;
@@ -3593,15 +3586,11 @@ ${outcome.text}`;
     messages.push({ role: "user", content: readLoadNote === undefined ? results : [...results, readLoadNote] });
     if (step.pending) continue;
 
-    // What this round did, reduced to what decides whether anything is happening. Recorded after the
-    // tools ran, so a todo ticked off during the round counts as the change it is.
     rounds.push({
       signatures: toolUses.map(use => signatureOf(use.name, use.input)),
-      stateHash: stateHashOf(registry.readDurableState(agent.id, conversation)), resultHash: resultHashOf(results),
+      stateHash: stateHashOf(registry.readDurableState(agent.id, conversation)), resultHash,
     });
 
-    // Detected as it starts rather than at the limit. An agent repeating one call has already wasted
-    // every round since the second; there is nothing to learn from letting it do three hundred more.
     const loop = detectLoop(rounds);
     if (loop !== undefined) {
       const report = withCheckpoints(loopReport(loop, round + 1), registry.readDurableState(agent.id, conversation));

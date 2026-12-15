@@ -14,6 +14,7 @@ import { type RoutineEnd, routineEndFrom } from "./routine-end.ts";
 import { type RoutineOutboundDeclaration, routineOutboundFrom } from "./routine-grants.ts";
 import { declaredTools, routineReadDefaults, routineReadTool } from "./side-effects.ts";
 import { declaresDesktop } from "./desktop-tools.ts";
+import { isMcpEntry } from "./scopes.ts";
 import { engineToolNames } from "./engine-tools.ts";
 import { DOCKER_BOX_PATHS } from "./box-paths.ts";
 import { type Urgency, urgencyOf } from "./event-urgency.ts";
@@ -273,14 +274,7 @@ const PRIOR_CONTEXT = /\bas (?:above|discussed|mentioned)\b|\bearlier in (?:this
 /** Our own tool names, from the one place every tool is declared. */
 export const KNOWN_TOOL_NAMES: ReadonlySet<string> = new Set([...declaredTools(), "connector_request", "FindMcpTool", "UseMcpTool"]);
 
-/**
- * `allowed-tools:` read into our names, and what could not be read.
- *
- * Accepts a comma- or space-separated list, optionally in `[brackets]`. Claude Code's names map
- * through `engine-tools.ts`, which is what hub skills are written against. `mcp__server__tool` is
- * Claude Code's spelling of our `server__tool`. A name that is neither ours nor mapped is reported
- * and contributes nothing.
- */
+/** Map hub names and validated MCP entries. Unknown names grant nothing. */
 export function allowedToolsFrom(raw: string, ours: ReadonlySet<string> | undefined = undefined): { tools: string[]; unknown: string[] } {
   const names = raw.replace(/^\s*\[|\]\s*$/g, "").split(/[\s,]+/).map(name => name.trim().replace(/^["']|["']$/g, "")).filter(name => name !== "");
   const tools = new Set<string>();
@@ -288,8 +282,12 @@ export function allowedToolsFrom(raw: string, ours: ReadonlySet<string> | undefi
   for (const name of names) {
     const mapped = engineToolNames(name);
     if (mapped !== undefined) for (const tool of mapped) tools.add(tool);
-    else if (name.startsWith("mcp__")) tools.add(name.slice("mcp__".length));
-    else if (ours === undefined || ours.has(name) || name.includes("__")) tools.add(name);
+    else if (name.includes("__")) {
+      const target = name.startsWith("mcp__") ? name.slice("mcp__".length) : name;
+      if (isMcpEntry(target)) tools.add(target);
+      else unknown.push(name);
+    }
+    else if (ours === undefined || ours.has(name)) tools.add(name);
     else unknown.push(name);
   }
   return { tools: [...tools], unknown };

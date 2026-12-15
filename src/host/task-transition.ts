@@ -280,7 +280,10 @@ function update(task: Task, changes: TaskUpdate, by: string, run: string | undef
   const postponed = snoozesNudge(task, changes);
   const updated: Task = {
     ...task,
-    ...(changes.delivery ? { delivery: changes.delivery } : {}),
+    // Notes can roll out of history. The recorded stop remains current only
+    // until the next status write. Keep delivery identity for idempotency.
+    ...(changes.delivery ? { delivery: changes.delivery } :
+      status !== undefined && task.delivery?.stopReason ? { delivery: { ...task.delivery, stopReason: undefined } } : {}),
     ...(changes.title !== undefined && changes.title.trim() !== "" ? { title: changes.title.replace(/\s+/g, " ").trim().slice(0, 200) } : {}),
     ...(changes.description !== undefined ? { description: clampDescription(changes.description) } : {}),
     ...(status !== undefined ? { status } : {}),

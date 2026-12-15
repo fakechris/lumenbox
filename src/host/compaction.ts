@@ -29,6 +29,7 @@ import type Anthropic from "@anthropic-ai/sdk";
 import { isHostAuthored } from "./legacy-host-prompts.ts";
 import { chooseGoverning, renderPersonWords } from "./governing-words.ts";
 export { renderPersonWords };
+import { admittedText } from "./admitted-text.ts";
 import { entryChannel } from "./model-text.ts";
 import { atGenerationBound, carriedSummaries, MAX_SUMMARY_GENERATIONS, shedToFit } from "./summary-carry.ts";
 
@@ -200,7 +201,7 @@ export interface SummaryEntry {
 export { MAX_SUMMARY_GENERATIONS }; // the bound and what carrying means live in summary-carry.ts
 
 export type HistoryEntry =
-  | { role: "user" | "assistant"; text: string; at: string; host?: true; fromPerson?: true }
+  | { role: "user" | "assistant"; text: string; at: string; host?: true; fromPerson?: true; personRanges?: readonly [number, number][] }
   | { role: "assistant"; kind: "blocks"; blocks: Anthropic.ContentBlockParam[]; at: string }
   | { role: "user"; kind: "results"; blocks: Anthropic.ToolResultBlockParam[]; at: string }
   | SummaryEntry;
@@ -595,24 +596,11 @@ export function beforeWake(text: string): string {
   return boundary === -1 ? text : text.slice(0, boundary);
 }
 
-/**
- * The words in a user-role entry that a person actually typed, or undefined when none are
- * theirs (INV-799).
- *
- * A user-role entry is the shape that opens a turn, not a claim about who wrote it: a
- * teammate's wake, a timer's or a webhook's prompt, a fork delivery and a host note all
- * arrive as `role: "user"`. Only a turn the person opened carries `fromPerson`, and within
- * it their messages come first, before the `---` and the `[agent]` wake that any peer
- * messages of the same turn are rendered under. That boundary is written by us, and a
- * peer's own lines are quoted, so a colleague cannot write past it into the person's part.
- *
- * The stamp alone is not enough (INV-829): until 2026-11-19 a first-run or template cue opened
- * its turn the way a person's message does and was stamped as theirs. Whose text it is, is the
- * channel table's call — a host stamp, a wake, a cue and a host opening are none of them a person.
- */
+/** Modern turns preserve source spans. Historical turns may only narrow their existing person stamp (INV-799). */
 export function personAuthoredText(entry: HistoryEntry): string | undefined {
-  if ("kind" in entry || entry.role !== "user" || entry.fromPerson !== true || entryChannel(entry) !== "person") return undefined;
-  return beforeWake(entry.text);
+  if ("kind" in entry || entry.role !== "user" || entry.fromPerson !== true || entry.host) return undefined;
+  if (entry.personRanges !== undefined) return admittedText(entry)?.person;
+  return entryChannel(entry) === "person" ? beforeWake(entry.text) : undefined;
 }
 
 /** One thing the person said in a summarised range, verbatim, and where it lives. */

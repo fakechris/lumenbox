@@ -75,7 +75,7 @@ export function forkRefusal(host: Pick<ForkHost, "registry" | "bus" | "turns">, 
   if (turn !== undefined) {
     return resumeSpent(turn) ? `the process ended ${turn.attempt} times with its turn running, and a turn is not started again after that` : undefined;
   }
-  const briefKept = host.bus.hasQueuedText(fork.agentId, fork.child, "") || host.registry.readTranscript(fork.agentId, fork.child).length > 0;
+  const briefKept = (fork.inboxSeq !== undefined && host.bus.hasQueuedFork(fork.agentId, fork.child, { inboxSeq: fork.inboxSeq })) || host.registry.readTranscript(fork.agentId, fork.child).length > 0;
   return briefKept ? undefined : "its brief was lost before it began";
 }
 
@@ -98,7 +98,7 @@ export function failFork(host: Pick<ForkHost, "registry" | "bus" | "pendingWork"
       : "What it had said so far is below. It is where the fork had got to, not a finished result, and a step that was " +
         `running when it stopped may or may not have happened.\n\n${said}`) +
     (kept !== undefined ? `\n[worktree kept at ${kept}]` : "");
-  const told = wasTold(host.bus.deliverSystem(agent.id, parentWakeMessage(fork.id, "partial", text), fork.parent, fork.workId), `fork ${fork.id}`);
+  const told = wasTold(host.bus.deliverSystem(agent.id, parentWakeMessage(fork.id, "partial", text), fork.parent, fork.workId, undefined, undefined, undefined, { forkReceipt: fork.id }), `fork ${fork.id}`);
   if (told) {
     host.pendingWork?.forks?.reported(fork.id, "partial", `not continued after a restart: ${why}`);
     console.error(`[pending-work] background fork ${fork.id} of ${fork.parent} ended as partial after a restart: ${why}`);

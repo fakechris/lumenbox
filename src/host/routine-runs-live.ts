@@ -49,6 +49,7 @@ type Started = { ok: true } | { ok: false; reason: string };
  */
 export interface Run extends AuthorityCarrier {
   onAdmitted?: () => void;
+  admitted?: true;
   reconcile?: boolean;
   routineSlug?: string;
   hostOutbound?: boolean;
@@ -333,16 +334,14 @@ export class LiveRuns {
   }
 
   finish(skill: Routine, key: string, agent: string, outcome: Outcome, deliver: string | undefined,
-    original: Retry | undefined, run: string, ids: string[], inspect: boolean, response: boolean): void {
+    original: Retry | undefined, run: string, ids: string[], inspect: boolean): void {
     // Scheduling consumed the pending retry, but admission can still decline its turn.
     if (tookNothing(outcome.code)) {
       if (original) this.missedRetry(key, skill, original, outcome.code);
       return;
     }
-    if (!(response && outcome.code === "desktop_unavailable")) {
-      try { this.doors.noted?.(skill, agent, outcome, ids, run, inspect); }
-      catch (error) { this.doors.log(skill.name + ": could not note the end: " + String(error)); }
-    }
+    try { this.doors.noted?.(skill, agent, outcome, ids, run, inspect); }
+    catch (error) { this.doors.log(skill.name + ": could not note the end: " + String(error)); }
     this.settle(skill, key, agent, outcome, deliver);
   }
 

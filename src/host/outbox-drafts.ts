@@ -59,6 +59,7 @@ export interface DraftRoutine {
 
 export interface Delivery {
   delivered: boolean;
+  uncertain?: true;
   /** The chat it went to, when it went. */
   where?: string;
   /** Why it did not go, or what the door said. */
@@ -110,7 +111,7 @@ export interface OutboxWorld {
   /** Where a draft can be delivered by the host itself; undefined when it cannot be (another kind, an unknown target). */
   chatFor: (draft: Draft) => string | undefined;
   /** Carries it. An answer of "not delivered" is final: nothing is left that could still send it (outbox-carry.ts). */
-  deliver: (draft: Draft, chatKey: string) => Promise<{ delivered: boolean; detail?: string }>;
+  deliver: (draft: Draft, chatKey: string) => Promise<{ delivered: boolean; uncertain?: true; detail?: string }>;
   /** The draft is reported as not sent without being tried: whatever could still send it is taken back. */
   unsent?: (draft: Draft) => void;
   tell: (agentId: string, conversation: string, text: string, work?:WorkStamp) => void;
@@ -282,19 +283,22 @@ export class OutboxDrafts {
   /** Carries an approved draft to its chat, writes down what came of it, and tells its agent and its task. `instead`: why it is not sent at all. */
   private async carry(approved: Draft, chat: string, world: OutboxWorld, instead?: string): Promise<Draft> {
     let draft = approved;
-    let result: { delivered: boolean; detail?: string };
+    let result: { delivered: boolean; uncertain?: true; detail?: string };
     try {
       result = instead === undefined ? await world.deliver(draft, chat) : { delivered: false, detail: instead };
       if (instead !== undefined) world.unsent?.(draft);
     } catch (error) {
-      result = { delivered: false, detail: error instanceof Error ? error.message : String(error) };
+      result = { delivered: false, uncertain: true, detail: error instanceof Error ? error.message : String(error) };
     }
-    const delivery: Delivery = { delivered: result.delivered, ...(result.delivered ? { where: chat } : {}), ...(result.detail !== undefined ? { detail: result.detail.slice(0, 300) } : {}), at: this.now().toISOString() };
+    const delivery: Delivery = { delivered: result.delivered,
+       ...(result.uncertain ? { uncertain: true } : {}), ...(result.delivered ? { where: chat } : {}), ...(result.detail !== undefined ? { detail: result.detail.slice(0, 300) } : {}), at: this.now().toISOString() };
     this.append({ event: "delivered", id: draft.id, delivery });
     draft = this.get(draft.id)!;
-    world.log?.(`outbox ${draft.id}: ${delivery.delivered ? `delivered to ${chat}` : `not delivered — ${delivery.detail ?? "no reason"}`}`);
+    const status = delivery.uncertain ? "delivery unconfirmed" : "not delivered";
+    world.log?.(`outbox ${draft.id}: ${delivery.delivered ? `delivered to ${chat}` : `${status} — ${delivery.detail ?? "no reason"}`}`);
     world.tell(draft.agentId, draft.conversation, deliveredText(draft),draft.work);
-    if (draft.taskId !== undefined) world.note?.(draft.taskId, delivery.delivered ? `Outbox ${draft.id}: sent to ${chat}${draft.edited === true ? " as edited by " : ", approved by "}${draft.decidedBy ?? "a person"}` : `Outbox ${draft.id}: approved, but not delivered — ${delivery.detail ?? "no reason"}`);
+    if (draft.taskId !== undefined) world.note?.(draft.taskId, delivery.delivered
+      ? `Outbox ${draft.id}: sent to ${chat}${draft.edited === true ? " as edited by " : ", approved by "}${draft.decidedBy ?? "a person"}` : `Outbox ${draft.id}: approved, but ${status} — ${delivery.detail ?? "no reason"}`);
     return draft;
   }
 
@@ -372,7 +376,7 @@ function approvedToDoText(draft: Draft): string {
 }
 
 function deliveredText(draft: Draft): string {
-  if (draft.routine && draft.delivery?.delivered !== true) return "[Outbox " + draft.id + ": delivery unconfirmed. Check the original destination before retrying. Do not switch senders.]";
+  if ((draft.routine || draft.delivery?.uncertain) && draft.delivery?.delivered !== true) return "[Outbox " + draft.id + ": delivery unconfirmed. Check the original destination before retrying. Do not switch senders.]";
   if (draft.delivery?.delivered !== true) return `[Outbox ${draft.id}: approved by ${draft.decidedBy ?? "the person"}, but it could not be delivered — ${draft.delivery?.detail ?? "no reason given"}. Nothing was sent. Say so on the task, or find another way to reach ${draft.target}.]`;
   return `[Outbox ${draft.id}: ${draft.decidedBy ?? "the person"} approved your message${draft.edited === true ? " after changing it — the words sent were theirs" : ""}, and it was delivered to ${draft.delivery.where}. It is on the task's record. Do not send it again; carry on with the task.]${draft.edited === true ? `\n\nWhat was sent:\n${draft.body}` : ""}`;
 }

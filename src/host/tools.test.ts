@@ -1315,3 +1315,37 @@ test("a failed desktop preflight reports an unavailable capability without dispa
   const result=await dispatchTool("browser_snapshot",{}, {agent:{id:"a",profile:{name:"Mia"}},registry:{list:()=>[]},ensureDesktop:async()=>{throw new Error("Desktop disconnected");},box:{browser:async()=>{dispatched=true;}}} as never);
   assert.equal(result.unavailable,"browser_snapshot");assert.equal(result.isError,true);assert.equal(dispatched,false);
 });
+
+test("desktop confirmation binds the operation and its inputs in one policy call before any write", async () => {
+  const previous = process.env.AGENTBOX_JEV_COMPUTER_GUARD;
+  process.env.AGENTBOX_JEV_COMPUTER_GUARD = "on";
+  try {
+    let key = "Return", writes = 0;
+    const operation = () => ({
+      name:"Report", input:{}, output:{status:{type:"string"}},
+      steps:[{desktop:{key}},{read:{as:"status",pattern:"(sent)"}}],
+    });
+    const context = boxContext({
+      readFile: async () => ({ content: JSON.stringify(operation()) }),
+      computer: async () => { writes++; },
+    });
+    const requests: string[] = [];
+    context.policy = {check: (req: { irreversible:string }) => {
+      requests.push(req.irreversible);
+      return { allow:false, reason:"pending" };
+    }} as never;
+    const run = () => dispatchTool("RunOperation", { skill:"report",input:{} },context);
+    await run();
+    key = "Escape";
+    await run();
+    await dispatchTool("computer", {actions:[{action:"type",text:"x"},{action:"key",key:"Return"}]},context);
+    assert.equal(writes,0);
+    assert.equal(requests.length,3);
+    assert.match(requests[0]!,/Return/);
+    assert.match(requests[1]!,/Escape/);
+    assert.match(requests[2]!,/type.*key/);
+  } finally {
+    if (previous === undefined) delete process.env.AGENTBOX_JEV_COMPUTER_GUARD;
+    else process.env.AGENTBOX_JEV_COMPUTER_GUARD = previous;
+  }
+});

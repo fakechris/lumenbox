@@ -14,7 +14,8 @@ import { ExceptionLedger, noteRoutineEnd } from "./exceptions.ts";
 import { PendingWork } from "./pending-work.ts";
 import { RoutineResultLedger } from "./routine-resolve.ts";
 import { runRoutine, type RoutineRunHost } from "./routine-run.ts";
-import { ROUTINE_OUTCOME_TOOL, type RoutineRunMarks, dispatchRoutineOutcome, routineOutcomeToolDefinition } from "./routine-outcome.ts";
+import { hostExtrasForTurn } from "./routine-outbound.ts";
+import { resolveTurnWorkId, ROUTINE_OUTCOME_TOOL, type RoutineRunMarks, dispatchRoutineOutcome, routineOutcomeToolDefinition } from "./routine-outcome.ts";
 import { routineConversation } from "./routine-session.ts";
 import { isRoutineSuccess } from "./run-result.ts";
 import { Scheduler } from "./schedule.ts";
@@ -313,4 +314,17 @@ test("settleWork uses owedTo/owedCount to wait until owed ledger items settle", 
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+
+test("a shared conversation cannot attach an unbound turn to a run", () => {
+  const run = { id: "a" };
+  const deps = { resumeOf: undefined, routineRunOf: (_conversation: string) => run };
+  for (const id of [undefined, "a", "b"]) {
+    const workId = resolveTurnWorkId(deps, [{ routineRunId: id }], undefined, undefined, undefined, () => "fresh");
+    assert.equal(workId, id ?? "fresh");
+    const extras = hostExtrasForTurn(deps, false, workId);
+    assert.equal(extras.routineRunOf?.("routine/shared"), id === "a" ? run : undefined);
+  }
+  assert.equal(hostExtrasForTurn(deps, false).routineRunOf?.("routine/shared"), undefined);
 });

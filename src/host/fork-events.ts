@@ -42,6 +42,7 @@ export type ForkEventKind =
 export type ForkStatus = "running" | "waiting" | "done" | "stuck" | "fenced" | "cancelled" | "dropped";
 
 export interface ForkEvent {
+  causes?: readonly { id: string; forkReceipt?: string }[];
   report?: string;
   event: ForkEventKind;
   /** The fork ledger's id (pw-…). */
@@ -213,7 +214,7 @@ export class ForkEvents {
       scope?: string;
       doNotTouch?: string[];
       doneWhen?: string;
-      childScope?: import("./child-scope.ts").ChildScope; forwardedRequest?: string;
+      causes?: ForkEvent["causes"]; childScope?: import("./child-scope.ts").ChildScope; forwardedRequest?: string;
       routineRunId?: string;
       mode?: ForkMode;
       cwd?: string;
@@ -228,7 +229,7 @@ export class ForkEvents {
     const brief = input.brief.replace(/\s+/g, " ").trim().slice(0, 120);
     const scope = input.scope ?? (brief !== input.brief.trim() ? input.brief : undefined);
     this.record({
-      event: "fork.spawned",
+      event: "fork.spawned", causes: input.causes,
       id: input.id,
       agentId: input.agentId,
       parent: input.parent,

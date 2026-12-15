@@ -38,7 +38,7 @@ import { envNumber } from "../config.ts";
 import { waitForWebhookRun, webhookPrompt, webhookResult, type WebhookReply } from "./webhooks.ts";
 import { RunLedger, type RoutinePlace } from "./routine-ledger.ts";
 import { MISSING_CREDENTIALS } from "./credential-coverage.ts";
-import { RoutineHolds, previousPolicy, runsOf, tookNothing, type RoutineHold, type RoutineReason, type RoutineRun, type RunRecord } from "./routine-runs.ts";
+import { NOT_STARTED, RoutineHolds, previousPolicy, runsOf, tookNothing, type RoutineHold, type RoutineReason, type RoutineRun, type RunRecord } from "./routine-runs.ts";
 import { upcomingFires } from "./schedule-time.ts";
 import { backedOffUntil, laterOf } from "./routine-backoff.ts";
 import { IDLE_OWNER, idleDays, idleReason, type IdledRoutine } from "./routine-idle.ts";
@@ -56,7 +56,7 @@ import { RoutineChecks } from "./routine-check.ts";
 import type { Hooked, Listening, RoutineEvent, Scheduled } from "./routine-kinds.ts";
 import type { Urgency } from "./event-urgency.ts";
 import { type MissedEvents, notRun, OBSERVING, type Refused, standsDown } from "./event-undelivered.ts";
-import { listenerMatches } from "./routine-kinds.ts";
+import { listenerMatches, listenerReceipt } from "./routine-kinds.ts";
 export { listenerMatches, type Hooked, type Listening, type RoutineMode, type Scheduled } from "./routine-kinds.ts";
 
 import { RoutineResources } from "./routine-resources.ts";
@@ -162,6 +162,7 @@ export class Scheduler {
   });
 
   private remember(record: RunRecord): void {
+    if (record.event === "started" && record.listenerReceipt) this.heardIds.add(record.listenerReceipt);
     this.incidents.note(record);
     if (record.event === "execution") { this.live.note(record); return; }
     if (record.receipt?.kind === "notification" && record.receipt.status === "dismissed" && record.receipt.alertId)
@@ -371,7 +372,7 @@ export class Scheduler {
     run: RunToken,
     prompt: string,
     start: (input: string) => Promise<void | RunEnd>,
-    started: Pick<RunRecord, "deliver" | "manual" | "retry" | "retryOf" | "check" | "checkSaid"> = {},
+    started: Pick<RunRecord, "listenerReceipt" | "deliver" | "manual" | "retry" | "retryOf" | "check" | "checkSaid"> = {},
     response?: { duty: DutyResume; definition?: string }
   ): Promise<{ completion: Promise<Partial<RunEnd>>; declined?: string }> {
     // Await admission so callers can observe the run immediately, never the agent's work.
@@ -431,9 +432,7 @@ export class Scheduler {
     return { completion: launch
       .then(result => {
         if (result) outcome = result;
-        if (response && !unavailable && !tookNothing(result?.code) && result?.code !== "desktop_unavailable") {
-          response.duty.accept(run.clarifying ? result?.said : undefined);
-        }
+        if (response && run.clarifying && run.admitted && result?.said) response.duty.accept(result.said);
       })
       .catch(error => {
         // Reported. A run that failed comes round again; only a passing cause is retried before that (below).
@@ -450,6 +449,7 @@ export class Scheduler {
           this.live.end(run);
           return;
         }
+        if (response && !run.admitted) outcome = { result: "failed", code: NOT_STARTED, reason: outcome.reason ?? "The answer was not admitted." };
         if (run.clarifying && (outcome.result === "done" || outcome.result === "noop")) {
           outcome = { ...outcome, result: "blocked", code: "awaiting_clarification", reason: "Waiting for clarification." };
         }
@@ -478,7 +478,7 @@ export class Scheduler {
         }
         if (!this.live.end(run, outcome)) return;
         if (retrying !== undefined) this.live.retryLater(skill, run.key);
-        else this.live.finish(skill, run.key, agent, outcome, started.deliver, original, run.id, ids, inspect, !!response);
+        else this.live.finish(skill, run.key, agent, outcome, started.deliver, original, run.id, ids, inspect);
       })
       .then(() => outcome) };
   }
@@ -517,17 +517,9 @@ export class Scheduler {
     return !this.live.running(this.key(skill));
   }
 
-  /** Message ids already answered by a listener, so a redelivered message fires nothing twice. */
+  /** Rebuilt on restart only from a listener's own durable run admission. */
   private readonly heardIds = new Set<string>();
 
-  /**
-   * A message from a person arrived; fires every listener it matches. Returns the slugs fired.
-   *
-   * Only inbound messages reach here — the bot's own output never comes back through ingress —
-   * so a routine cannot trigger itself; and one message fires each routine at most once, whatever
-   * the channel redelivers. The runner rules are the schedule's: an agent's own skill runs as it,
-   * anything else runs as the default agent or not at all.
-   */
   async heard(message: {
     text: string;
     chatKey: string;
@@ -536,11 +528,6 @@ export class Scheduler {
     senderLabel?: string;
   }): Promise<string[]> {
     if (this.deps.listeners === undefined) return [];
-    if (message.messageId !== undefined) {
-      if (this.heardIds.has(message.messageId)) return [];
-      this.heardIds.add(message.messageId);
-      if (this.heardIds.size > 1_000) this.heardIds.delete(this.heardIds.values().next().value!);
-    }
     let listening: readonly Listening[];
     try {
       listening = await this.deps.listeners();
@@ -552,7 +539,9 @@ export class Scheduler {
     for (const skill of listening) {
       if (this.deps.allowed?.(skill) === false) continue;
       if (skill.chat !== undefined && skill.chat !== message.chatKey && !message.chatKey.startsWith(`${skill.chat}/`)) continue;
-      if (!listenerMatches(skill.match, message.text)) continue;
+      const receipt = listenerReceipt(this.key(skill), message.chatKey, message.messageId);
+      if (receipt && this.heardIds.has(receipt)) continue;
+      if (!listenerMatches(skill.match, message.text, () => this.log(skill.name + ": invalid or timed-out listener pattern"))) continue;
       const agent = this.runnerFor(skill);
       if (agent === undefined) continue;
       const deliver = message.threadKey ?? message.chatKey, heard = { source: "listener" as const, agent, skill, subject: message.text, replyTo: deliver };
@@ -566,13 +555,12 @@ export class Scheduler {
       const busy = this.deps.busy?.({ ...skill, deliver }, agent);
       if (busy !== undefined) { this.skip(skill, busy, agent); this.undelivered(heard, busy); continue; }
       // Taken here, with nothing awaited before the start: a second message that passed the checks above meanwhile finds it taken.
+      if (receipt && this.heardIds.has(receipt)) continue;
       const run = this.live.begin(this.key(skill), "event");
       if (run === undefined) { this.skip(skill, overlap); continue; }
-      this.log(`${skill.name}: fired by a message in ${deliver}`);
-      fired.push(skill.slug);
       const record = this.past(skill, run);
       const prompt = listenerPrompt(skill.name, skill.path, { text: message.text, sender: message.senderLabel ?? "someone", chatKey: deliver }, routineOffered(skill.allowedTools)) + record;
-      this.event({ ...heard, runId: run.id }, (await this.launch(skill, agent, run, prompt, input => this.deps.run(
+      const launch = await this.launch(skill, agent, run, prompt, input => this.deps.run(
         agent,
         input,
         deliver,
@@ -587,7 +575,9 @@ export class Scheduler {
         undefined,
         skill.urgency,
         run
-      ), { deliver })).completion);
+      ), { deliver, ...(receipt ? { listenerReceipt: receipt } : {}) });
+      if (!launch.declined) fired.push(skill.slug);
+      this.event({ ...heard, runId: run.id }, launch.completion);
     }
     return fired;
   }
@@ -641,7 +631,7 @@ export class Scheduler {
         this.skip(skill, away);
         this.hold(skill, away);
         this.stalled(skill, agent);
-        if (skill.deliver !== undefined) idled.push({ slug: skill.slug, name: skill.name, deliver: skill.deliver });
+        if (skill.deliver !== undefined) idled.push({ agent, boxId: skill.boxId, slug: skill.slug, name: skill.name, deliver: skill.deliver });
         continue;
       }
       if (await this.refusal(skill, agent) !== undefined) { this.stalled(skill, agent); continue; }
