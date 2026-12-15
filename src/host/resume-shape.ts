@@ -45,7 +45,8 @@ export function recoveryTurns(turns?: TurnLedger, steps?: StepLedger, only?: (tu
   const candidates = only ? turns.left({ includeForks: true }).filter(only) : turns.left();
   return candidates.filter(turn => {
     if (!isRoutineConversation(turn.conversation ?? "")) return true;
-    steps?.closed(turn.id);
+    // A failed close leaves cleanup discoverable on the next boot, never runnable.
+    if (steps?.closed(turn.id) === false) return false;
     turns.end(turn.id, "routine-interrupted");
     return false;
   });

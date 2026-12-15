@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { mkdirSync, readFileSync, renameSync, rmdirSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { Inbox } from "../agents/inbox.ts";
@@ -8,6 +8,7 @@ import { AgentRegistry } from "../agents/registry.ts";
 import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
 import { Orchestrator } from "./orchestrator.ts";
 import { StepLedger, TurnLedger } from "./resume.ts";
+import { recoveryTurns } from "./resume-shape.ts";
 import { Scheduler, parseSchedule } from "./schedule.ts";
 
 useTempDirCleanup();
@@ -60,4 +61,22 @@ for (const first of ["scheduler", "turns"]) test(`restart with ${first} first ha
     if (prior === undefined) delete process.env.AGENTBOX_HOME;
     else process.env.AGENTBOX_HOME = prior;
   }
+});
+
+test("step cleanup can retry without ever resuming the routine or losing ordinary turns", () => {
+  const dir = tempDir("routine-close-"), path = join(dir, "steps"), saved = join(dir, "saved");
+  const turns = () => new TurnLedger(join(dir, "turns"));
+  const old = turns();
+  for (const id of ["routine/watch", "main"]) old.begin({ id, conversation: id, agentId: "ada", about: "identical request" });
+  new StepLedger(path).pending("routine/watch", "tool", "write_file");
+  renameSync(path, saved);
+  mkdirSync(path);
+  const retry = () => recoveryTurns(turns(), new StepLedger(path)).map(t => t.id);
+  assert.deepEqual(retry(), ["main"]);
+  assert.equal(turns().left().length, 2);
+  rmdirSync(path);
+  renameSync(saved, path);
+  assert.deepEqual(retry(), ["main"]);
+  assert.deepEqual(turns().left().map(t => t.id), ["main"]);
+  assert.deepEqual(new StepLedger(path).stepsOf("routine/watch").open, []);
 });

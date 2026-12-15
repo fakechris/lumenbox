@@ -791,9 +791,10 @@ export class StepLedger {
   }
 
   /** Written when the turn ends, however it ends. */
-  closed(turnId: string, now = new Date()): void {
-    this.append({ turnId, event: "closed", at: now.toISOString() });
+  closed(turnId: string, now = new Date()): boolean {
+    if (!this.append({ turnId, event: "closed", at: now.toISOString() })) return false;
     if (this.lines > STEP_COMPACT_AT) this.compact();
+    return true;
   }
 
   /**
@@ -846,12 +847,13 @@ export class StepLedger {
     return turns;
   }
 
-  private append(record: StepRecord, required = false): void {
-    if (this.path === undefined) return;
+  private append(record: StepRecord, required = false): boolean {
+    if (this.path === undefined) return true;
     try {
       mkdirSync(dirname(this.path), { recursive: true });
       appendLine(this.path, JSON.stringify(redactDeep(record)));
       this.lines += 1;
+      return true;
     } catch (error) {
       // Dispatch must stop if its checkpoint is missing. Otherwise a previously known
       // turn could recover an executed call as not_started. Settled results already
@@ -859,6 +861,7 @@ export class StepLedger {
       const detail = error instanceof Error ? error.message : String(error);
       this.onWarn(`turn-steps: cannot write ${this.path} (${detail})`);
       if (required) throw error;
+      return false;
     }
   }
 
