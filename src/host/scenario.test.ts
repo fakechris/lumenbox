@@ -1325,6 +1325,23 @@ test("changing file progress is read fresh after repeated observations, while wr
   } finally { episode.cleanup(); }
 });
 
+test("an identical read observing changing results can reach its final response without intervening plan edits", async () => {
+  let executed = 0, finished = false;
+  const tool = { name: "state__inspect", description: "Inspect current state.", inputSchema: { type: "object", properties: {} }, annotations: { readOnlyHint: true } };
+  const mcp = { forBox() { return this; }, toolsFor: () => [tool], owns: (name: string) => name === tool.name, isHostTool: () => false, pollutesMemory: () => false, callDetailed: async () => ({ text: String(++executed) }) };
+  const episode = await runEpisode({
+    team: [{ name: "Nova", tools: [tool.name] }], says: ["Record six observations."], mcp: mcp as never,
+    script: ({ round }) => {
+      if (round === 6) { finished = true; return { say: "Six observations collected." }; }
+      return { call: tool.name, input: {} };
+    },
+  });
+  try {
+    assert.equal(executed, 6);
+    assert.equal(finished, true);
+  } finally { episode.cleanup(); }
+});
+
 test("MCP read hints yield current state while undeclared repeated actions are refused", async () => {
   for (const readOnly of [true, false]) {
     let executed = 0;
