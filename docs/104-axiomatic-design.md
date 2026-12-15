@@ -70,7 +70,7 @@ $$\{FR\} = [A] \cdot \{DP\}, \qquad A_{ij} = \frac{\partial FR_i}{\partial DP_j}
 | **FR5** | **保障超长任务跨上下文窗口与进程中断持续推进，且验收权受控** | **DP5：三记录双轴工作模型 + 上下文换代管家 + 独立验证会话闸门** | [99-user-work](99-user-work.md), `src/host/compaction.ts`, `goal-loop.ts` |
 | FR5.1 | 区分一问一答、跨回合工作与内部动作，一眼看清每件事在等谁 | DP5.1：`Request / Work / Activity` 三账本物理分离 + Work 双正交状态轴（`Execution × Acceptance`）+ 互斥全覆盖注意力表 `attention.ts` | `src/host/tasks.ts`, `task-stage.ts`, `attention.ts` |
 | FR5.2 | 当对话超出模型窗口时压缩历史，不丢目标计划，且保留原文可查 | DP5.2：稳定前缀双缓存断点 + 保留 `plan.md/todos.json` 的显式压缩器 `compaction.ts` + `conversation.jsonl.epochs` 换代目录 | `src/host/compaction.ts`, `context-recovery.ts`, [23-context-compaction](23-context-compaction.md) |
-| FR5.3 | 在无人盯守下按预算自动续跑持久目标，识别空转与重复死胡同 | DP5.3：`GoalLoop` 四道停机闸（空转/无变化/轮数/成本）+ 假设实验账本（连续重复旧假设即暂停汇报） | `src/host/goal-loop.ts`, `goal-mode.ts`, [74-goal-mode](74-goal-mode.md) |
+| FR5.3 | 在无人盯守下按预算自动续跑持久目标，识别空转与重复死胡同 | DP5.3：`GoalLoop` 四道停机闸（空转/无变化/轮数/成本）+ 假设实验账本（标签仅作说明） | `src/host/goal-loop.ts`, `goal-mode.ts`, [74-goal-mode](74-goal-mode.md) |
 | FR5.4 | 剥夺执行 Agent“自审自判完成”的权力，确保交付物真实达标 | DP5.4：独立只读验证会话 `GoalGate` / 预留预算的 `result-check-runner` + 人工最终业务接收（`accept`） | `src/host/goal-gate.ts`, `result-check-runner.ts`, [20-completion-standard](20-completion-standard.md) |
 | **FR6** | **支持人在回路的实时桌面观看、零仪式随时接管与分级故障自愈** | **DP6：三栏独立滚动工作台 + 显示器所有权抢占锁 + 两级进程监督器** | `src/web/`, `src/boxd/displays.ts`, `src/watchdog/` |
 | FR6.1 | 实时查看团队忙碌度、折叠后的工具对话及不随滚屏消失的实时桌面 | DP6.1：三栏独立滚动 Web UI + `x11vnc -noxdamage` 帧缓冲轮询流 + 逐包刷盘的 1 秒分片 H.264 MP4 录像 | `src/web/app-html.ts`, `src/boxd/record-service.ts`, [02-product](02-product.md) §2 |
