@@ -26,5 +26,6 @@ const ENGINE_TOOLS: Record<string, readonly string[]> = {
 
 /** Our tools for one Claude Code tool name, case-insensitively; undefined when it has no counterpart. */
 export function engineToolNames(name: string): readonly string[] | undefined {
-  return ENGINE_TOOLS[name.toLowerCase()];
+  const key = name.toLowerCase();
+  return Object.hasOwn(ENGINE_TOOLS, key) ? ENGINE_TOOLS[key] : undefined;
 }

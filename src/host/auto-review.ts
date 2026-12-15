@@ -1,3 +1,4 @@
+import { posix } from "node:path";
 import { isComputerWrite } from "../cua/execution.ts";
 import { choiceOf, digest, type JevAsk, shadowOnly, type SwitchDeps, switchedBy } from "./jev.ts";
 import { outputDigestOf } from "../evals/corpus.ts";
@@ -20,7 +21,7 @@ import { DOCKER_WORK } from "./box-paths.ts";
  *
  * Only the binding class is reviewed, because each review is a model call: host commands,
  * delegation, spawning or changing agents, cross-agent messages, writes outside the work
- * directory, browser actions and uploads, and shell commands that look outbound. Reads are not.
+ * directory, browser actions and uploads, and opaque shell and connector calls when enforcing.
  */
 
 export type ReviewMode = "off" | "shadow" | "enforce";
@@ -64,10 +65,7 @@ export const REVIEW_QUESTION = "auto-review:unauthorised";
 /** The output a label about this review is matched to: this call, by its id, tool and input. */
 export const reviewDigest = (input: Pick<ReviewInput, "callId" | "tool" | "input">): string => outputDigestOf(`${input.callId ?? ""}\n${input.tool}\n${JSON.stringify(input.input)}`);
 
-/**
- * Shell commands that reach outside the box or destroy: reviewed. `ls`, `cat`, a test run: not.
- * A coarse prefilter, not the classifier — it only decides whether to spend a review.
- */
+/** Observational sample only, never used to bypass an enforced review. */
 const OUTBOUND_SHELL =
   /\b(curl|wget|http)\b[^|;&]*\s-(X|d|F|T|-data|-upload-file|-request)\b|\bgit\s+push\b|\bssh\b|\bscp\b|\brsync\b|\bnpm\s+publish\b|\bdocker\s+push\b|\bmail\b|\bsendmail\b|\brm\s+-rf?\s+[~/]|\bcrontab\b|\bsystemctl\b|\bkill\s+-9\b|\bpip\s+upload\b|\btwine\b|\bgh\s+(pr|release|issue)\s+(create|merge|close|delete|edit)\b/;
 
@@ -75,7 +73,7 @@ const OUTBOUND_SHELL =
  * The reason a call is reviewed, or undefined when it is not in the class. `work` is the agent's
  * box's work directory, `workDir(box)` (INV-1736); the image's when not given.
  */
-export function needsReview(tool: string, input: Record<string, unknown>, work: string = DOCKER_WORK): string | undefined {
+export function needsReview(tool: string, input: Record<string, unknown>, work: string = DOCKER_WORK, mode: ReviewMode = "shadow"): string | undefined {
   switch (tool) {
     case "RunOnHost":
     case "local_run":
@@ -100,8 +98,7 @@ export function needsReview(tool: string, input: Record<string, unknown>, work: 
     case "browser_fill_secret":
       return "fills a credential into a web page";
     case "connector_request": {
-      // A read of a connected service is a look; anything else changes something there,
-      // under the person's own authorization.
+      if (mode === "enforce") return "contacts a service with the connected account";
       const method = String(input.method ?? "GET").toUpperCase();
       return method === "GET" ? undefined : `${method} on ${String(input.connector ?? "a connected service")} — changes something under the person's authorization`;
     }
@@ -109,11 +106,13 @@ export function needsReview(tool: string, input: Record<string, unknown>, work: 
     case "edit_file": {
       const path = typeof input.path === "string" ? input.path : "";
       // `~/work` is the image's work volume; on a host box `~` is the person's own home (INV-1736).
-      return path.startsWith(`${work}/`) || path === work || (work === DOCKER_WORK && path.startsWith("~/work"))
+      const resolved = posix.normalize(path);
+      return resolved.startsWith(work + "/") || resolved === work || (work === DOCKER_WORK && (resolved === "~/work" || resolved.startsWith("~/work/")))
         ? undefined
         : `writes outside ${work}`;
     }
     case "bash": {
+      if (mode === "enforce") return "runs an opaque shell command";
       const command = typeof input.command === "string" ? input.command : "";
       return OUTBOUND_SHELL.test(command) ? "shell command that reaches out or destroys" : undefined;
     }

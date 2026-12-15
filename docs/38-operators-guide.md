@@ -147,12 +147,11 @@ while a wrong "no" only costs a feature and says so. Opt in once you have checke
 
 ### Guardrails, routines and hooks
 
-- **Auto-review.** Calls that bind the world — a host command, a delegation, a message to
-  another agent, a write outside `~/work`, a browser action, an outbound-looking shell command —
-  are classified by a cheap model against what *you* said in the conversation; nothing the agent
-  read or told itself can authorise them. `AGENTBOX_AUTO_REVIEW=shadow` (default) records the
-  verdict in `~/.agentbox/auto-review.jsonl` and enforces nothing; `enforce` hands a BLOCK
-  back to the model with the reason; `off` skips it.
+- **Auto-review.** Set AGENTBOX_AUTO_REVIEW to shadow (default) to log a sample of calls
+  without changing authorization. In enforce mode, all shell commands and connected-account
+  requests enter review, including reads, along with host commands, delegation, browser actions
+  and writes outside the work directory. Each review uses a model call. Existing permissions
+  still apply. Set off to skip automatic review.
 - **Routines.** A skill with `schedule:` runs on a timer; one with `trigger: message` and
   `match: /regex/i` (or a phrase) runs when someone says something matching, replying in that
   thread; `chat: feishu:oc_…` narrows it to one chat. A skill runs as the agent the host saw
