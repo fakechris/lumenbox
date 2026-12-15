@@ -77,7 +77,7 @@ export type PolicyRequest =
   /** About to run a tool. Asked with the tool's real input, before anything happens. */
   | {
       kind: "tool";
-      gateway?: Record<string, unknown>;
+      gateway?: Record<string, unknown>; external?: true;
       defaultTaskLevel?: boolean;
       /** Set only by the host launch path that also applies the offline process wrapper. */
       shellOffline?: true;
@@ -546,10 +546,12 @@ export class PolicyGate {
     // forces the approval below with the rule on the card; allow lifts only the
     // operator's own approval lists — never a host command, never the box's
     // irreversible finding, which are not the operator's to lift.
-    // The agent's own settings (INV-1664) are rules on the same path: the strictest of the
-    // operator's and the agent's decides, so an agent's "allow" — which makes no rule — never
-    // loosens what the operator asked for.
-    const caller = { ...(request.principalId !== undefined ? { id: request.principalId } : {}), ...(request.principalName !== undefined ? { name: request.principalName } : {}), agentId: request.agentId, agentName: request.agentName };
+    // Agent settings can only tighten operator rules (INV-1664).
+    const caller = {
+      onHostBox: !!request.onHostBox, external: !!(request.external || request.gateway),
+      ...(request.principalId !== undefined ? { id: request.principalId } : {}), ...(request.principalName !== undefined ? { name: request.principalName } : {}),
+      agentId: request.agentId, agentName: request.agentName
+    };
     const decisionFor = (tool: string, input: Record<string, unknown>) => {
       const own = agentRulesFor({ id: request.agentId, name: request.agentName }, this.agentPermissions?.(request.agentId, request.turnId), tool);
       return this.rules ? this.rules.decide(tool, input, caller, own) : decidingRule(own, tool, input, caller);

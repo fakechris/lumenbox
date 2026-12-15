@@ -31,9 +31,10 @@
 import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join, resolve, sep } from "node:path";
+import { isAbsolute, join, resolve, sep } from "node:path";
 import { agentboxHome } from "../config.ts";
 import { fieldValue, isRuleEffect, RULE_EFFECTS, RULE_FIELDS, ruleField, type RuleEffect, type RuleFieldTarget } from "./rules-grammar.ts";
+import { DOCKER_HOME } from "./box-paths.ts";
 import { namesTool } from "./local-tool-names.ts";
 
 export type { RuleEffect } from "./rules-grammar.ts";
@@ -119,8 +120,12 @@ export function parseRuleFile(id: string, content: string): { rule?: Rule; probl
   };
 }
 
-function expandHome(path: string): string {
-  return path === "~" || path.startsWith("~/") ? `${homedir()}${path.slice(1)}` : path;
+function expandHome(path: string, home: string): string {
+  return path === "~" || path.startsWith("~/") ? `${home}${path.slice(1)}` : path;
+}
+
+export function hasFileTarget(tool: string): boolean {
+  return ["read_file", "write_file", "edit_file", "list_dir", "browser_upload"].includes(tool);
 }
 
 function hostMatches(host: string, patterns: readonly string[]): boolean {
@@ -149,6 +154,8 @@ export interface RuleCaller {
   /** The agent making the call, for a rule with an `agent:` matcher (INV-1664). */
   agentId?: string;
   agentName?: string;
+  onHostBox?: boolean;
+  external?: boolean;
 }
 
 export function ruleMatches(
@@ -179,13 +186,27 @@ export function ruleMatches(
     if (command === "" || !rule.commands.some(prefix => command.startsWith(prefix))) return false;
   }
   if (rule.hosts.length > 0) {
+    // Only these built-ins consume a top-level URL as their destination. A caller
+    // adding an unused field or an opaque service argument cannot earn an allow.
+    if (rule.effect === "allow" && (caller?.external || !["WebFetch", "browser_open", "PoppyRequest"].includes(tool))) return false;
     const host = hostOfInput(input);
     if (host === undefined || !hostMatches(host, rule.hosts)) return false;
   }
   if (paths.length > 0) {
-    // Resolved, so `~/proj/../.ssh` is judged where it lands; a call with no path never matches.
-    const path = typeof input.path === "string" && input.path !== "" ? resolve(expandHome(input.path)) : undefined;
-    if (path === undefined || !paths.some(dir => { const base = resolve(expandHome(dir)); return path === base || path.startsWith(base.endsWith(sep) ? base : `${base}${sep}`); })) return false;
+    if (rule.effect === "allow" && (caller?.external || !hasFileTarget(tool))) return false;
+    const raw = input.path;
+    if (typeof raw !== "string" || !raw) return false;
+    const home = caller?.onHostBox === false ? DOCKER_HOME : homedir();
+    // Boxd resolves a literal path. It never expands a shell tilde. Worktree
+    // relative paths are anchored by dispatch. An unknown cwd cannot grant an allow.
+    if (rule.effect === "allow" && !isAbsolute(raw)) return false;
+    const path = resolve(expandHome(raw, home));
+    if (!paths.some(dir => {
+      const target = expandHome(dir, home);
+      if (rule.effect === "allow" && !isAbsolute(target)) return false;
+      const base = resolve(target);
+      return path === base || path.startsWith(base.endsWith(sep) ? base : base + sep);
+    })) return false;
   }
   return true;
 }
