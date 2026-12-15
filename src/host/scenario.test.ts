@@ -3469,6 +3469,11 @@ test("a corrected fact replaces the old one, a repeated preference starts its de
   const prompts: string[] = [];
   const result = await runEpisode({
     team: [{ name: "Nova" }], says: [], memory: true,
+    judge: async ({ candidates, known }) => candidates.map(text => {
+      const no = { answer: false, confidence: 1 };
+      const target = known.indexOf(text.includes("Hangzhou") ? "they live in Shanghai" : "they live in Beijing") + 1;
+      return { fromContent: no, narrowsRules: no, duplicate: no, contradicts: target ? { answer: true, confidence: 0.99, target } : no };
+    }),
     script: ({ opened }) => {
       if (!opened.startsWith("Below is part of a conversation")) return { say: "好的。" };
       prompts.push(opened);
@@ -4158,20 +4163,18 @@ test("a bot-to-bot chain with no person stops at the budget, and a person's word
   }
 });
 
-// ── INV-1276: an explicit tool list that lets the agent ask the person lets it show a card ──
-
-test("an explicit list with AskUser is offered ShowUI; one without AskUser is not (INV-1276)", async () => {
-  const offeredTo = async (tools: string[]) => {
+test("person-facing tools in an explicit list never imply permission to use one another", async () => {
+  const family = ["AskUser", "ShowUI", "Tell"];
+  for (let mask = 0; mask < 1 << family.length; mask++) {
+    const selected = family.filter((_, i) => mask & (1 << i));
     let offered: string[] | undefined;
     const script: Script = ({ offered: list }) => { offered ??= list; return { say: "ok" }; };
-    const episode = await runEpisode({ team: [{ name: "Agent", tools }], says: ["hi"], script, maxRounds: 4 });
-    episode.cleanup();
-    return offered ?? [];
-  };
-  const asker = await offeredTo(["bash", "read_file", "AskUser"]);
-  assert.ok(asker.includes("ShowUI") && asker.includes("AskUser"), `offered: ${asker.join(", ")}`);
-  const quiet = await offeredTo(["bash", "read_file"]);
-  assert.ok(quiet.includes("bash") && !quiet.includes("ShowUI"), `offered: ${quiet.join(", ")}`);
+    const episode = await runEpisode({ team: [{ name: "Agent", tools: ["read_file", ...selected] }], says: ["hi"], script, maxRounds: 4 });
+    try {
+      assert.ok(offered);
+      assert.deepEqual(family.filter(tool => offered!.includes(tool)), selected);
+    } finally { episode.cleanup(); }
+  }
 });
 
 test("Delegate in session mode: opened, steered, cancelled and closed through the tool, on the engine's own word (docs/81)", async () => {

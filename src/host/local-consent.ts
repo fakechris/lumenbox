@@ -99,12 +99,19 @@ export function localRuleCovers(rule: LocalRule, ask: LocalAsk, command: string)
   return rule.kind === "folder" || prefixCovers(rule.words ?? [], command);
 }
 
-/** The command a standing exact grant about this computer covers, read back from its description; undefined for anything else. */
-function exactCommand(description: string, folder: string): string | undefined {
-  const match = /: (?:local_run|RunOnHost) — ([\s\S]*) \(in ([^)]*)\)(?: \[read-only\])?$/.exec(description);
-  if (match === null) return undefined;
-  const where = match[2]!;
-  return where === folder || where.startsWith(`${folder}/`) ? match[1] : undefined;
+/** The exact local command, kept through ledger compaction independently of card wording. */
+export type LocalRun = { folder: string; command: string; cwd: string };
+
+export function localRunOf(ask?: LocalAsk): LocalRun | undefined {
+  return ask?.kind === "run" && ask.folder && ask.command && ask.cwd
+    ? { folder: ask.folder, command: ask.command, cwd: ask.cwd } : undefined;
+}
+
+export function exactLocalMatch(grant: {agentId: string; localRun?: LocalRun}, agentId: string, ask?: LocalAsk): boolean {
+  if (!grant.localRun && !ask) return true;
+  const run = grant.localRun;
+  return !!run && agentId === grant.agentId && ask?.kind === "run" &&
+    ask.folder === run.folder && ask.cwd === run.cwd && ask.command === run.command;
 }
 
 /** What holds for one agent's folder, for its chip and Settings → 本机: each always-allowed command, and whether commands there run without asking. */
@@ -113,16 +120,15 @@ export interface LocalRulesView {
   withoutAsking: string | null;
 }
 
-export function localRulesView(grants: readonly { fingerprint: string; agentId: string; description: string; rule?: LocalRule }[], agentId: string, folder: string): LocalRulesView {
+export function localRulesView(grants: readonly { fingerprint: string; agentId: string; description: string; rule?: LocalRule; localRun?: LocalRun }[], agentId: string, folder: string): LocalRulesView {
   const commands: LocalRulesView["commands"] = [];
   let withoutAsking: string | null = null;
   for (const grant of grants) {
     if (grant.agentId !== agentId) continue;
     if (grant.rule?.folder === folder && grant.rule.kind === "folder") withoutAsking = grant.fingerprint;
     else if (grant.rule?.folder === folder && grant.rule.kind === "prefix") commands.push({ fingerprint: grant.fingerprint, kind: "prefix", text: (grant.rule.words ?? []).join(" ") });
-    else if (grant.rule === undefined) {
-      const command = exactCommand(grant.description, folder);
-      if (command !== undefined) commands.push({ fingerprint: grant.fingerprint, kind: "exact", text: command });
+    else if (grant.localRun?.folder === folder) {
+      commands.push({ fingerprint: grant.fingerprint, kind: "exact", text: grant.localRun.command });
     }
   }
   return { commands, withoutAsking };

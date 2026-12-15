@@ -2494,15 +2494,12 @@ test("the word the upgrade notice asks for is the word this manager answers to",
   // handles reads exactly like a working feature right up until somebody uses it, and the
   // two halves live in different files with no compiler relationship — so the test is the
   // relationship. If either side is reworded, this fails.
-  const { UPGRADE_WORD } = await import("../host/upgrade.ts");
-  assert.equal(parseUpgradeApproval(UPGRADE_WORD), true);
-  assert.equal(parseUpgradeApproval("升级"), true, "and in the language the chat is in");
-  assert.equal(parseUpgradeApproval("  Upgrade.  "), true, "as somebody actually types it");
-
-  // Whole-message, and for a sharper reason than the other verbs: this one authorises
-  // destroying a box, so a sentence *about* upgrading must never be read as consent.
-  assert.equal(parseUpgradeApproval("upgrade the deploy script"), false);
-  assert.equal(parseUpgradeApproval("升级一下文档里的版本号"), false);
+  const { UPGRADE_WORD, upgradePrompt } = await import("../host/upgrade.ts");
+  assert.ok(upgradePrompt("123456abcdef", "version").includes(UPGRADE_WORD + " 123456abcdef"));
+  assert.equal(parseUpgradeApproval(UPGRADE_WORD + " 123456abcdef"), "123456abcdef");
+  for (const phrase of ["升级", "upgrade", "/upgrade", "upgrade the deploy script", "/upgrade bad", "/upgrade 123456abcdef later"]) {
+    assert.equal(parseUpgradeApproval(phrase), undefined);
+  }
 });
 
 test("approving an upgrade needs a question pending and an admin to answer it", async () => {
@@ -2529,15 +2526,17 @@ test("approving an upgrade needs a question pending and an admin to answer it", 
   manager.register(adapter, true, "test");
   await started(manager);
 
-  const say = (identity: string) =>
-    adapter.inject({ identity, chatKey: "telegram:room", senderLabel: "who", text: "upgrade" });
+  const say = (identity: string, id = "123456abcdef") =>
+    adapter.inject({ identity, chatKey: "telegram:room", senderLabel: "who", text: "/upgrade " + id });
 
   // Nothing pending: the word is somebody talking about upgrading something, not
   // answering a question nobody asked. Not silence, and not a refusal either.
   assert.equal(await say("telegram:1"), NO_UPGRADE_WAITING);
   assert.deepEqual(approvals, []);
 
-  waiting = "0.31";
+  waiting = "123456abcdef";
+  assert.equal(await say("telegram:1", "0123456789ab"), NO_UPGRADE_WAITING);
+  assert.deepEqual(approvals, []);
 
   // Pending, but a driver is not an admin. A driver commands agents inside the rules;
   // replacing the machine they run on is changing the rules.
@@ -2685,7 +2684,7 @@ test("a refused stop says it is not yours, not that nothing is running (INV-538 
 });
 
 test("a door stays out of the rooms its rules exclude, and takes no guests when guests are off (INV-429)", async () => {
-  const adapter = cardAdapter();
+  const adapter = { ...cardAdapter(), name: "feishu" };
   const asked: string[] = [];
   const knocks: string[] = [];
   const manager = new ChannelManager({
@@ -2695,7 +2694,8 @@ test("a door stays out of the rooms its rules exclude, and takes no guests when 
       return "好";
     },
     knock: request => knocks.push(request.identity),
-    roomRulesFor: () => ({ allow: ["[Support]"], deny: ["[Internal]"] }),
+    bind: () => { throw new Error("a blocked room must not redeem invites"); },
+    roomRulesFor: () => ({ by: "chatKey", allow: ["feishu:oc_support"], deny: ["feishu:oc_internal"] }),
     guestFor: () => "off",
     log: () => {},
   });
@@ -2703,28 +2703,36 @@ test("a door stays out of the rooms its rules exclude, and takes no guests when 
   await started(manager);
 
   // A room on the deny list: nothing runs, nothing is said back into it.
-  const denied = await adapter.inject({ identity: "feishu:ou_known", chatKey: "feishu:oc_internal", chatName: "[Internal] leadership", senderLabel: "chris", messageId: "r1", text: "汇总一下" });
+  const denied = await adapter.inject({ identity: "feishu:ou_known", chatKey: "feishu:oc_internal", roomKey: "feishu:oc_internal", chatName: "[Internal] leadership", senderLabel: "chris", messageId: "r1", text: "汇总一下" });
   assert.equal(denied, undefined);
   assert.deepEqual(asked, []);
 
-  // A room with no readable name, while an allowlist is in force: also stays out.
-  const unnamed = await adapter.inject({ identity: "feishu:ou_known", chatKey: "feishu:oc_unknown", senderLabel: "chris", messageId: "r2", text: "在吗" });
+  // This ID is absent from the allowlist. Its display name cannot change that.
+  const unnamed = await adapter.inject({ identity: "feishu:ou_known", chatKey: "feishu:oc_unknown", roomKey: "feishu:oc_unknown", senderLabel: "chris", messageId: "r2", text: "在吗" });
   assert.equal(unnamed, undefined);
   assert.deepEqual(asked, []);
 
-  // The room it was let into: ordinary work.
-  await adapter.inject({ identity: "feishu:ou_known", chatKey: "feishu:oc_support", chatName: "[Support] billing", senderLabel: "chris", messageId: "r3", text: "帮我看一下这张单" });
+  for (const text of ["bind 4F7KQZ", "ask"]) {
+    await adapter.inject({ identity: "feishu:ou_known", chatKey: "feishu:oc_unknown", roomKey: "feishu:oc_unknown", chatName: "[Support] billing", senderLabel: "chris", text });
+    await adapter.inject({ identity: "feishu:ou_known", chatName: "[Support] billing", senderLabel: "chris", text });
+  }
+  assert.deepEqual(asked, []);
+  await adapter.inject({ identity: "feishu:ou_known", chatKey: "feishu:oc_support", senderLabel: "chris", text: "routing alone" });
+  await adapter.inject({ identity: "feishu:ou_known", chatKey: "feishu:oc_support", roomKey: "feishu:oc_unknown", senderLabel: "chris", text: "different source" });
+  assert.deepEqual(asked, []);
+  // The same room stays authorized even after a rename.
+  await adapter.inject({ identity: "feishu:ou_known", chatKey: "feishu:oc_support", roomKey: "feishu:oc_support", chatName: "renamed", senderLabel: "chris", messageId: "r3", text: "帮我看一下这张单" });
   await manager.idle();
   assert.equal(asked.length, 1);
 
   // A direct message is in no room: an allowlist does not reach it (INV-2225), on Feishu or on DingTalk.
-  await adapter.inject({ identity: "feishu:ou_known", chatKey: "feishu:oc_p2p", senderLabel: "chris", messageId: "r5", text: "私聊一句", privateChat: true });
+  await adapter.inject({ identity: "feishu:ou_known", chatKey: "feishu:oc_p2p", roomKey: "feishu:oc_p2p", senderLabel: "chris", messageId: "r5", text: "私聊一句", privateChat: true });
   await adapter.inject({ identity: "feishu:ou_known", chatKey: "dingtalk:cid_solo", senderLabel: "chris", messageId: "r6", text: "钉钉私聊", ...roomFactsOf({ conversationType: "1" }) });
   await manager.idle();
   assert.equal(asked.length, 3);
 
   // A stranger in the allowed room: refused flatly, and no knock is collected.
-  const stranger = await adapter.inject({ identity: "feishu:ou_stranger", chatKey: "feishu:oc_support", chatName: "[Support] billing", senderLabel: "somebody", messageId: "r4", text: "你好" });
+  const stranger = await adapter.inject({ identity: "feishu:ou_stranger", chatKey: "feishu:oc_support", roomKey: "feishu:oc_support", chatName: "[Support] billing", senderLabel: "somebody", messageId: "r4", text: "你好" });
   assert.match(String(stranger ?? ""), /不收新的申请/);
   assert.deepEqual(knocks, [], "guests off means nobody has a knock to triage");
 });

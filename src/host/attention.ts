@@ -294,7 +294,7 @@ export const TITLE_WORDS = {
   "spend-limit": "{who} is paused: its daily spend line was reached",
   "provider-resting": "{name} is out of usage",
   "probe-paused": "Resume or keep {who} paused: it reached for this machine's credentials",
-  "probe": "{who} reached for this machine's credentials",
+  "probe": "A command from {who} matched a credential or access warning",
   "team-memory": "Approve or reject what {who} wants the team to remember",
   "team-memory-agent": "Approve or reject what an agent wants the team to remember",
   "verification": "{who} verified {id}: {title}",
@@ -776,7 +776,7 @@ export const listedItem = {
     // It needs a person only once the agent was paused for it: refused, the reach changed nothing (docs/121 §8a row 27).
     decision: probe.paused === true, ignored: probe.paused === true ? { code: "agent-paused", who: probe.agentName } : { code: "nothing" },
     ...said(probe.paused === true ? "probe-paused" : "probe", { who: probe.agentName }),
-    detail: `${probe.count} attempt${probe.count === 1 ? "" : "s"} in the last hour, refused; the latest ${probe.detail}.${probe.paused === true ? ` ${probe.agentName} is paused — Settings → Team.` : ""}`,
+    detail: `${probe.count} attempt${probe.count === 1 ? "" : "s"} in the last hour, refused. The latest matched a pattern for code that ${probe.detail}.${probe.paused === true ? ` ${probe.agentName} is paused — Settings → Team.` : ""}`,
   }),
   teamMemory: (writer: string, writerName: string | undefined, text: string): AttentionItem =>
     ({ place: { view: "settings", pane: "team" },

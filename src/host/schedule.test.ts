@@ -1259,7 +1259,7 @@ test("an urgent call to a routine that is still running takes its place instead 
 test("failExplain fires on non-retrying routine failures and holds, but stays quiet while auto-retrying passing failures", async () => {
   const dir = tempDir("routine-fail-explain-");
   try {
-    let result: { result: "failed" | "done"; reason?: string } = { result: "failed", reason: "its turn failed (network)" };
+    let result: { result: "failed" | "done"; reason?: string; modelFailure?: string } = { result: "failed", modelFailure: "network", reason: "its turn failed (network)" };
     const parsed = parseSchedule("@every 1h");
     if (!("schedule" in parsed)) throw new Error(parsed.problem);
     const failed: { slug: string; reason: string; held: boolean; deliver?: string }[] = [];
@@ -1519,7 +1519,7 @@ test("two webhook calls that pass the check before a run together start one run;
 /** A daily routine whose runs fail on the network until told otherwise, with what a person was told and the retry timer under the test's hand. */
 function retryWorld(path: string | null = null) {
   const world = {
-    clock: at("2026-12-08T09:00:10Z"), outcome: { result: "failed", reason: "its turn failed (network)" } as { result: "failed" | "done"; reason?: string; code?: string },
+    clock: at("2026-12-08T09:00:10Z"), outcome: { result: "failed", modelFailure: "network", reason: "its turn failed (network)" } as { result: "failed" | "done"; reason?: string; modelFailure?: string; code?: string },
     ran: 0, noted: [] as string[], told: [] as string[], busy: undefined as RoutineReason | undefined,
     skill: { slug: "brief", name: "Brief", path: "/p", schedule: scheduleOf("0 9 * * *"), timezone: "UTC", deliver: "feishu:oc_x" } as Scheduled,
     open() {
@@ -1675,7 +1675,7 @@ test("a run by hand and a retry leave a schedule's phase alone after a restart, 
   mock.timers.enable({ apis: ["setTimeout"] });
   try {
     const path = join(tempDir("agentbox-phase-"), "schedules.jsonl");
-    let clock = at("2026-12-08T06:30:00Z"), outcome: { result: "done" | "failed"; reason?: string } = { result: "failed", reason: "its turn failed (network)" };
+    let clock = at("2026-12-08T06:30:00Z"), outcome: { result: "done" | "failed"; reason?: string; modelFailure?: string } = { result: "failed", modelFailure: "network", reason: "its turn failed (network)" };
     const skill = { slug: "daily", name: "Daily", path: "/p", schedule: scheduleOf("@every 24h") };
     const open = () => new Scheduler({ due: async () => [skill], defaultAgent: () => "ada", path, now: () => clock, log: () => {}, run: async () => outcome });
     const scheduler = open();
