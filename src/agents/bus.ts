@@ -120,14 +120,7 @@ export class AgentBus {
     private readonly registry: AgentRegistry,
     private readonly runTurn: TurnRunner,
     private onEvent: (event: BusEvent) => void = () => {},
-    /**
-     * Where accepted-but-unstarted work is recorded.
-     *
-     * Injected rather than defaulted, so nothing acquires a file by accident: production wires one
-     * in the orchestrator and a test gets none unless it asks. Without it, a request answered with
-     * 202 and an inter-agent message answered with "Sent to Bob" existed only in the map above —
-     * accepted, acknowledged, and gone if the process died a millisecond later.
-     */
+    /** Durable custody of accepted work until the turn ledger takes over. */
     private readonly inbox: Inbox<InboundMessage> | undefined = undefined,
     /** The runner acknowledges only after its recovery ledger has taken custody. */
     private readonly deferredStart = false,
@@ -726,11 +719,11 @@ export class AgentBus {
   /** Conversations an urgent event cut off, by workerKey, each until that event's own work is over (host/event-intake.ts, INV-2643). */
   private readonly cutOff = new Map<string, Promise<unknown>>();
   /** An urgent event takes this agent's attention: the turns in flight the caller selects are stopped, and stay cut off until `until` settles. Never a turn a person opened. */
-  supersede(agentId: string, select: (conversation: string) => boolean, until: Promise<unknown>): string[] {
+  supersede(agentId: string, select: (conversation: string, runId?: string, origin?: string) => boolean, until: Promise<unknown>): string[] {
     const stopped: string[] = [];
     for (const [key, running] of this.active) {
       const conversation = running.conversation;
-      if (agentOfKey(key) !== agentId || running.userDriven || !select(conversation)) continue;
+      if (agentOfKey(key) !== agentId || running.userDriven || running.effectStarted || !select(conversation, running.routineRunId, running.origin)) continue;
       this.cutOff.set(key, until);
       void until.then(() => { if (this.cutOff.get(key) === until) this.cutOff.delete(key); });
       requestInterrupt(running, { by: "urgent_event", reason: "urgent_event" });
@@ -852,6 +845,7 @@ export class AgentBus {
       turnId: first.resumeOf?.continues === true ? first.resumeOf.id : randomUUID(), startedAt: new Date().toISOString(),
       for: side ? "errand" : inbound.some(message => message.goal !== undefined) ? "goal" : first.resumeOf !== undefined ? "resume" : person ? "person" : this.registry.has(first.fromId) ? "colleague" : "host",
       ...(first.origin !== undefined ? { origin: first.origin } : {}), workId: messageWorkId(first), principalId: first.principalId,
+      ...(first.routineRunId ? { routineRunId: first.routineRunId } : {}),
       controller: new TurnInterrupt(), userDriven: person || (first.resumeOf !== undefined && first.goal === undefined), ...(!side && (ownWork || person || continued) ? { forPerson: true } : {}),
     };
     if (first.work) this.workAttention?.execution(first.work, agentId, executionConversation);

@@ -41,8 +41,12 @@ interface World {
 function intakeOver(path?: string, world: World = { active: new Set(), personTurns: [], forks: [], parked: new Set(), transcripts: new Map(), replies: new Map(), supersedes: [], chat: [], people: [], listed: [] }) {
   const deps: EventIntakeDeps = {
     ...(path !== undefined ? { path } : {}),
+    canYield: (c, id) => c === routineConversation("queue-check") && id === "queue",
     bus: {
-      supersede: (_agentId, select, until) => { world.supersedes.push({ select, until }); return [...world.active].filter(select); },
+      supersede: (_agentId, choose, until) => {
+        const select = (c: string) => choose(c, c === routineConversation("queue-check") ? "queue" : undefined, "host:fork");
+        world.supersedes.push({ select, until }); return [...world.active].filter(select);
+      },
       isActive: (_agentId, conversation) => world.active.has(conversation),
       personTurnsOf: () => world.personTurns,
     },
@@ -78,15 +82,18 @@ test("what an urgent event may cut off: a routine's run and a fork whose parent 
     { id: "pw-2", agentId: "nova", parent: "main", child: "fork/main-2", status: "running" },
   ];
   world.active = new Set(["main"]); // the turn that started pw-2 is still running: pw-2 is part of it
-  assert.equal(intake.mayCutOff(event, routineConversation("queue-check")), true, "another routine's run");
-  assert.equal(intake.mayCutOff(event, "fork/feishu-oc_ops-1"), true, "work the agent took to the background");
-  assert.equal(intake.mayCutOff(event, "fork/main-2"), false, "a fork a running turn is waiting on is that turn's");
+  assert.equal(intake.mayCutOff(event, routineConversation("queue-check")), false);
+  assert.equal(intake.mayCutOff(event, routineConversation("queue-check"), "stale"), false);
+  assert.equal(intake.mayCutOff(event, routineConversation("queue-check"), "queue"), true, "another routine's run");
+  assert.equal(intake.mayCutOff(event, "fork/feishu-oc_ops-1"), false);
+  assert.equal(intake.mayCutOff(event, "fork/feishu-oc_ops-1", undefined, "host:fork"), true, "work the agent took to the background");
+  assert.equal(intake.mayCutOff(event, "fork/main-2", undefined, "host:fork"), false, "a fork a running turn is waiting on is that turn's");
   assert.equal(intake.mayCutOff(event, "fork/unknown-3"), false, "a fork nothing is known about is left alone");
   assert.equal(intake.mayCutOff(event, routineConversation("disk-alert")), false, "its own conversation");
   assert.equal(intake.mayCutOff(event, "main"), false);
   assert.equal(intake.mayCutOff(event, "feishu-oc_ops"), false, "a chat's conversation");
   world.parked.add(routineConversation("queue-check"));
-  assert.equal(intake.mayCutOff(event, routineConversation("queue-check")), false, "a routine's run that is waiting on a person's approval or answer");
+  assert.equal(intake.mayCutOff(event, routineConversation("queue-check"), "queue"), false, "a routine's run that is waiting on a person's approval or answer");
 });
 
 test("the bus stops only what was selected, and never a turn a person opened whatever was selected; what it stopped stays cut off until the urgent work is over", async () => {
@@ -108,8 +115,9 @@ test("the bus stops only what was selected, and never a turn a person opened wha
     assert.deepEqual(bus.personTurnsOf(nova.id), ["feishu-oc_ops"]);
 
     let over = (): void => {};
-    const stopped = bus.supersede(nova.id, conversation => conversation !== other, new Promise<void>(resolve => { over = resolve; }));
-    assert.deepEqual(stopped, [routine], "the person's turn was selected too, and is not stopped; the one not selected is not either");
+    bus.flight.runningIn(nova.id, other)!.effectStarted = true;
+    const stopped = bus.supersede(nova.id, () => true, new Promise<void>(resolve => { over = resolve; }));
+    assert.deepEqual(stopped, [routine], "the person's turn was selected too, and is not stopped; the turn with a dispatched effect is protected too");
     await turns[1];
     assert.deepEqual(aborted, [routine]);
     assert.ok(bus.cutOffUntil(nova.id, routine) !== undefined, "cut off while the urgent work goes on");

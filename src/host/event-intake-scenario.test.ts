@@ -283,7 +283,7 @@ test("an urgent call while a routine is mid-run: the run makes way within one ro
       return { say: "db-1 was at 97%. I cleared the temp files; it is at 61% now." }; }
     if (opened.includes("Queue check")) {
       routineRounds += 1;
-      if (routineRounds === 1) return { call: "bash", input: { command: "echo checking the queue" } };
+      if (routineRounds === 1) return { call: "read_file", input: { path: "/home/box/work/queue" } };
       await routine.held;
       return { say: "Queue is empty." };
     }
