@@ -117,6 +117,9 @@ export function outboundOf(tool: string, input: Record<string, unknown>): Outbou
       return { unknown: "a delegated engine, which has a network of its own" };
     case "browser_upload":
       return { unknown: "the web page currently open" };
+    case "FeishuWrite":
+      if (input.action === "bitable_search") return {unknown: "a connected service"};
+      break;
     case "connector_request":
     case "PoppyRequest":
       return { unknown: "a connected service" };

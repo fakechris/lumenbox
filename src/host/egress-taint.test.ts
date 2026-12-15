@@ -19,8 +19,8 @@ test("where a call reaches: urls, shell commands with hosts, network commands wi
   assert.deepEqual(outboundOf("connector_request", { method: "GET" }), {unknown: "a connected service"});
   assert.equal(outboundOf("read_file", { path: "/x" }), undefined);
   assert.equal(outboundOf("browser_act", { action: "click", ref: "e1" }), undefined);
-  assert.deepEqual(outboundOf("FeishuWrite", { share_with: ["someone"] }), { unknown: "share a Feishu document with other people" });
-  assert.equal(outboundOf("FeishuWrite", { title: "mine" }), undefined);
+  assert.deepEqual(outboundOf("FeishuWrite", { action:"doc_create", share_with: ["someone"] }), { unknown: "share a Feishu document with other people" });
+  for (const action of ["doc_create", "doc_append", "bitable_search"]) assert.ok(outboundOf("FeishuWrite", {action}));
 });
 
 test("the allow list: exact, wildcard, port; an empty list names nobody", () => {
