@@ -31,7 +31,7 @@ const daily = (day: number, part: number) => [
   "I am in meetings until three, then free for the rest of the afternoon if you want to talk anything through. Thanks for the steady progress so far.",
 ].join(" ");
 
-test("after a week of long daily messages, many compactions and handoffs, the request still holds the first-day task, the never rule and the corrected limit, and not the superseded one (INV-2734)", { timeout: 120_000 }, async () => {
+test("after a week of long daily messages, many compactions and handoffs, the request still holds the first-day task, the never rule and the corrected limit, with the source quotation intact (INV-2734, INV-3147)", { timeout: 120_000 }, async () => {
   const dir = tempDir("agentbox-governing-");
   const at = "2026-12-01T08:00:00.000Z";
   const work = (from: number): HistoryEntry[] =>
@@ -73,8 +73,9 @@ test("after a week of long daily messages, many compactions and handoffs, the re
       assert.ok(sent.includes(DAY_ONE), "the first day's request, word for word");
       assert.ok(sent.includes("never send a draft to anyone outside the finance office"), "the rule never to send a draft out");
       assert.ok(sent.includes(CORRECTION), "the corrected limit");
-      assert.doesNotMatch(sent, /12 pages/, "and not the limit it replaced");
-      assert.match(sent, /The host shortened some of these/, "the host says what it shortened and where the whole is");
+      assert.ok(sent.includes(RULE), "the earlier quotation preserves its original number");
+      assert.ok(sent.lastIndexOf(CORRECTION) > sent.lastIndexOf(RULE), "the last applicable instruction is the correction");
+      assert.match(sent, /ReadHistory around an anchor shows the whole message/, "preserve the lookup path for full context");
       assert.match(sent, /Day 7, note 3: carry on/, "the newest of the person's words are there as well");
     },
   });
