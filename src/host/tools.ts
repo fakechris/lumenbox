@@ -1,4 +1,4 @@
-import { connectorTool, readCaller } from "./connector-tools.ts";
+import { embeddedHostEnabled } from "../config.ts"; import { connectorTool, readCaller } from "./connector-tools.ts";
 import { beginComparison } from "./artifact-check.ts";
 import { offlineRefusal, taskCommand } from "./offline-task.ts";
 import { deliveryTool } from "./task-delivery-tools.ts"; import { PROPOSED_INSTEAD } from "./turn-standing.ts";
@@ -3784,6 +3784,7 @@ async function invokeTool(name: string, input: Record<string, unknown>, context:
         // request goes back confirmed; without one the agent is told to wait, and that
         // asking again does not help until a person answers.
         if (error instanceof BoxError && error.status === 428) {
+          if (embeddedHostEnabled()) return { text: "Browser approval requires a separate host. Ask the person to take over the desktop.", isError: true, outcome: "refused" };
           const finding = (error.finding ?? message).replace(/^IRREVERSIBLE:\s*/, "");
           const observed = name === "browser_act" && request.action === "type" ? parseSensitiveInput(error.sensitiveInput) : undefined;
           const sensitive = observed !== undefined && observed.valueHash === inputValueHash(request.text ?? "") ? observed : undefined;

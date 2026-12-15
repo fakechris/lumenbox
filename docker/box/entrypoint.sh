@@ -244,12 +244,8 @@ mkdir -p "${AGENTBOX_HOME}"
 chown -R hostd:hostd /home/hostd 2>/dev/null || true
 chmod 700 /home/hostd "${AGENTBOX_HOME}" 2>/dev/null || true
 
-BOXD_BROWSER_APPROVAL_KEY=$(as_hostd node -e '
-  const fs = require("node:fs"), crypto = require("node:crypto"), file = process.argv[1];
-  if (!fs.existsSync(file)) fs.writeFileSync(file, crypto.generateKeyPairSync("ed25519").privateKey.export({ type:"pkcs8", format:"pem" }), { mode:0o600, flag:"wx" });
-  process.stdout.write(crypto.createPublicKey(fs.readFileSync(file)).export({ type:"spki", format:"der" }).toString("base64"));
-' "${AGENTBOX_HOME}/browser-consent.pem")
-export BOXD_BROWSER_APPROVAL_KEY
+# A root-capable shell shares this trust domain. Never provision a local signer.
+unset BOXD_BROWSER_APPROVAL_KEY
 fi
 
 log "starting boxd"

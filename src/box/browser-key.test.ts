@@ -29,3 +29,21 @@ test("one signed grant covers one exact browser request on one daemon boot", () 
   assert.ok(!gate.consume(wire, 3));
   assert.ok(!gate.consume(signAction(approved, "a", secret, 1), 60_001));
 });
+
+test("an embedded host cannot provision or sign even with a legacy key on disk", () => {
+  const old = process.env.AGENTBOX_HOST_ENABLED;
+  const home = tempDir("embedded-sign-");
+  try {
+    process.env.AGENTBOX_HOST_ENABLED = "0";
+    const pub = browserPublicKey(home);
+    const signed = signAction({ op: "act", action: "click", confirmed: true }, "boot", browserKey(home));
+    process.env.AGENTBOX_HOST_ENABLED = "1";
+    assert.equal(browserPublicKey(home), "");
+    assert.throws(() => browserKey(home), /separate host/);
+    assert.equal(new BrowserConsent("boot", browserPublicKey(home)).consume(signed), false);
+    assert.ok(new BrowserConsent("boot", pub).consume(signed));
+  } finally {
+    if (old === undefined) delete process.env.AGENTBOX_HOST_ENABLED;
+    else process.env.AGENTBOX_HOST_ENABLED = old;
+  }
+});
