@@ -13,7 +13,6 @@ import { AgentRegistry } from "../agents/registry.ts";
 import { type IntakeHost, wireEventIntake } from "../web/event-intake-wiring.ts";
 import { EventIntake, type EventIntakeDeps, type ForkSeen, SUPERSEDED, urgencyOf } from "./event-intake.ts";
 import { ExceptionLedger } from "./exceptions.ts";
-import { forkTag } from "./pending-work.ts";
 import { PUSHES_PER_DAY, PushBudget } from "./push-budget.ts";
 import { NOT_STARTED, type RoutineReason } from "./routine-runs.ts";
 import { routineConversation } from "./routine-session.ts";
@@ -477,7 +476,7 @@ test("a turn that joined its forks is answered, not taken to the background; one
 
   const joined = await intake.answer({ ...input, subject: "compare the two quotes", messageId: "m1" }, async () => {
     world.forks = [fork("pw-1", "done")];
-    intake.forkEvent({ event: "fork.spawned", id: "pw-1" }, world.forks[0]!);
+    intake.forkEvent({ event: "fork.spawned", id: "pw-1", causes: [{ id: "m1" }] }, world.forks[0]!);
     return "Quote B is cheaper.";
   });
   assert.equal(joined, "Quote B is cheaper.");
@@ -485,7 +484,9 @@ test("a turn that joined its forks is answered, not taken to the background; one
 
   const silent = await intake.answer({ ...input, subject: "compile the Q3 numbers", messageId: "m2" }, async () => {
     world.forks = [fork("pw-1", "done"), fork("pw-2", "running")];
-    intake.forkEvent({ event: "fork.spawned", id: "pw-2" }, world.forks[1]!);
+    intake.forkEvent({ event: "fork.spawned", id: "pw-wrong", causes: [{ id: "m1" }] }, fork("pw-wrong", "running"));
+    assert.deepEqual(Object.keys(intake.list()[1]!.forks), []);
+    intake.forkEvent({ event: "fork.spawned", id: "pw-2", causes: [{ id: "m2" }] }, world.forks[1]!);
     return "";
   });
   assert.equal(silent, "Got it. Nova is working on this in the background, and the result will come back here.");
@@ -493,7 +494,11 @@ test("a turn that joined its forks is answered, not taken to the background; one
 
   // The fork lands: what the agent says of its findings is the result; saying nothing, the fork's own findings are.
   world.forks = [fork("pw-1", "done"), fork("pw-2", "done")];
-  world.transcripts.set("feishu-oc_ops", [{ role: "user", text: `${forkTag("pw-2")} A fork you started has finished`, causedBy: ["wake-1"] }]);
+  world.replies.set("other", "unrelated answer");
+  world.replies.set("imitated", "not a host report");
+  world.transcripts.set("feishu-oc_ops", [
+    { role: "user", text: "[fork pw-2] A fork you started has finished", causedBy: ["imitated"] },
+    { role: "user", text: "translated", causedBy: ["wake-1", "other"], forkReceipts: [{ id: "pw-2", message: "wake-1" }] }]);
   world.transcripts.set("fork/pw-2", [{ role: "assistant", text: 'Q3 revenue was 1.2M.\nHANDOFF: {"status":"done","reason":"compiled"}' }]);
   intake.forkEvent({ event: "fork.merged", id: "pw-2" }, world.forks[1]!);
   await tick(); await tick();
@@ -506,11 +511,11 @@ test("a result the agent carried to the chat by its own hand is not said a secon
   const fork: ForkSeen = { id: "pw-4", agentId: "nova", parent: "feishu-oc_ops", child: "fork/pw-4", status: "running" };
   await intake.answer({ agentId: "nova", conversation: "feishu-oc_ops", replyTo: "feishu:oc_ops", subject: "audit the invoices", messageId: "m1" }, async () => {
     world.forks = [fork];
-    intake.forkEvent({ event: "fork.spawned", id: "pw-4" }, fork);
+    intake.forkEvent({ event: "fork.spawned", id: "pw-4", causes: [{ id: "m1" }] }, fork);
     return "On it.";
   });
   world.forks = [{ ...fork, status: "done" }];
-  world.transcripts.set("feishu-oc_ops", [{ role: "user", text: `${forkTag("pw-4")} A fork you started has finished`, causedBy: ["wake-4"] }]);
+  world.transcripts.set("feishu-oc_ops", [{ role: "user", text: "translated", causedBy: ["wake-4", "other"], forkReceipts: [{ id: "pw-4", message: "wake-4" }] }]);
   world.replies.set("wake-4", "Told them.");
   world.toldItself = true;
   intake.forkEvent({ event: "fork.merged", id: "pw-4" }, world.forks[0]!);
@@ -526,7 +531,7 @@ test("the ledger is what a new process reads: an event, where its answer goes an
     const path = join(dir, "events.jsonl"), first = intakeOver(path);
     await first.intake.answer({ agentId: "nova", subject: "compile the Q3 numbers", conversation: "feishu-oc_ops/topic-9", replyTo: "feishu:oc_ops/topic-9", messageId: "m1" }, async () => {
       first.world.forks = [{ id: "pw-7", agentId: "nova", parent: "feishu-oc_ops/topic-9", child: "fork/pw-7", status: "running" }];
-      first.intake.forkEvent({ event: "fork.spawned", id: "pw-7" }, first.world.forks[0]!);
+      first.intake.forkEvent({ event: "fork.spawned", id: "pw-7", causes: [{ id: "m1" }] }, first.world.forks[0]!);
       return "On it.";
     });
     const second = intakeOver(path);

@@ -42,6 +42,8 @@ const COMMAND_TIMEOUT_MS = 30_000;
 export const BOX_CDP_HOST = "127.0.0.1";
 
 export class CdpError extends Error {}
+export class CdpTransportError extends CdpError {}
+export class CdpResponseError extends CdpError {}
 
 interface Pending {
   resolve: (value: Record<string, unknown>) => void;
@@ -70,12 +72,12 @@ export async function listTargets(port: number, host = BOX_CDP_HOST): Promise<Cd
       signal: AbortSignal.timeout(5000),
     });
   } catch (error) {
-    throw new CdpError(
+    throw new CdpTransportError(
       `No browser is listening on ${host}:${port}. Start one with box-chrome on this ` +
         `desktop first. (${error instanceof Error ? error.message : String(error)})`
     );
   }
-  if (!response.ok) throw new CdpError(`Browser returned HTTP ${response.status} listing targets.`);
+  if (!response.ok) throw new CdpTransportError(`Browser returned HTTP ${response.status} listing targets.`);
   return (await response.json()) as CdpTarget[];
 }
 
@@ -85,8 +87,8 @@ export async function openTarget(port: number, url: string, host = BOX_CDP_HOST)
   const response = await fetch(
     `http://${host}:${port}/json/new?${encodeURIComponent(url)}`,
     { method: "PUT", signal: AbortSignal.timeout(10_000) }
-  );
-  if (!response.ok) throw new CdpError(`Could not open a tab: HTTP ${response.status}.`);
+  ).catch(error => { throw new CdpTransportError(String(error)); });
+  if (!response.ok) throw new CdpTransportError(`Could not open a tab: HTTP ${response.status}.`);
   return (await response.json()) as CdpTarget;
 }
 
@@ -146,14 +148,14 @@ export class CdpSession {
     session.socket = socket;
 
     socket.onmessage = event => session.receive(String(event.data));
-    socket.onclose = () => session.failAll(new CdpError("The browser connection closed."));
+    socket.onclose = () => session.failAll(new CdpTransportError("The browser connection closed."));
     // Without this an error surfaces as an unhandled rejection and takes the daemon with
     // it, which is a very loud way to report that a tab went away.
     socket.onerror = () => {};
 
     await new Promise<void>((resolve, reject) => {
       const timer = setTimeout(
-        () => reject(new CdpError("The browser did not accept a debugger connection in 10s.")),
+        () => reject(new CdpTransportError("The browser did not accept a debugger connection in 10s.")),
         10_000
       );
       socket.onopen = () => {
@@ -162,7 +164,7 @@ export class CdpSession {
       };
       socket.addEventListener("close", () => {
         clearTimeout(timer);
-        reject(new CdpError("The browser refused the debugger connection."));
+        reject(new CdpTransportError("The browser refused the debugger connection."));
       });
     });
     return session;
@@ -181,7 +183,7 @@ export class CdpSession {
       this.pending.delete(message.id);
       clearTimeout(waiting.timer);
       if (message.error !== undefined) {
-        waiting.reject(new CdpError(message.error.message ?? "the browser refused the command"));
+        waiting.reject(new CdpResponseError(message.error.message ?? "the browser refused the command"));
       } else {
         waiting.resolve(message.result ?? {});
       }
@@ -222,7 +224,7 @@ export class CdpSession {
       }
     } catch (error) { return Promise.reject(error); }
     if (this.closed || this.socket === undefined || this.socket.readyState !== WebSocket.OPEN) {
-      return Promise.reject(new CdpError("The browser connection is not open."));
+      return Promise.reject(new CdpTransportError("The browser connection is not open."));
     }
     const id = this.nextId++;
     return new Promise((resolve, reject) => {
@@ -230,7 +232,7 @@ export class CdpSession {
         this.pending.delete(id);
         // Deliberately not retried anywhere above: a command that timed out may well
         // have run. Clicking "Place order" twice is worse than reporting uncertainty.
-        reject(new CdpError(`${method} did not answer within ${timeoutMs}ms; it may still have run.`));
+        reject(new CdpTransportError(`${method} did not answer within ${timeoutMs}ms; it may still have run.`));
       }, timeoutMs);
       this.pending.set(id, { resolve, reject, timer });
       this.socket!.send(JSON.stringify({ id, method, params }));
@@ -239,7 +241,7 @@ export class CdpSession {
 
   close(): void {
     this.closed = true;
-    this.failAll(new CdpError("The browser connection was closed."));
+    this.failAll(new CdpTransportError("The browser connection was closed."));
     try {
       this.socket?.close();
     } catch {

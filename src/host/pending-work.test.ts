@@ -146,7 +146,7 @@ test("the sweep is told first and settles second; a late result already queued i
         notes.push(text);
         return true;
       },
-      noteQueued: (_a, _c, tag) => tag === `[fork ${late}]`,
+      noteQueued: (_a, _c, id) => id === late,
       agentExists: () => true,
       jobStatus: async () => undefined,
     });

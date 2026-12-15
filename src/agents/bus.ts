@@ -448,14 +448,10 @@ export class AgentBus {
     return this.inbox === undefined;
   }
 
-  /** Whether a durable, unstarted message in this conversation contains the text. */
-  hasQueuedText(agentId: string, conversation: string, needle: string): boolean {
-    return (this.inbox?.pending() ?? []).some(
-      item =>
-        item.agentId === agentId &&
-        (item.message.conversation ?? MAIN_CONVERSATION) === conversation &&
-        item.message.text.includes(needle)
-    );
+  hasQueuedFork(agentId: string, conversation: string, ref: { inboxSeq: number } | { forkReceipt: string }): boolean {
+    return !!this.inbox?.pending().some(row => row.agentId === agentId &&
+      (row.message.conversation ?? MAIN_CONVERSATION) === conversation &&
+      ("inboxSeq" in ref ? row.seq === ref.inboxSeq : row.message.forkReceipt === ref.forkReceipt));
   }
 
   /**
@@ -634,6 +630,7 @@ export class AgentBus {
       fromId: SYSTEM_SENDER,
       fromName: SYSTEM_SENDER,
       ...(options?.routineRunId ? { routineRunId: options.routineRunId } : {}),
+      ...(options?.forkReceipt ? { forkReceipt: options.forkReceipt } : {}),
       text: clampMessage(text, options?.maxTextLength ?? AGENT_MESSAGE_MAX_LENGTH),
       priority: false,
       receivedAt: new Date().toISOString(),
@@ -982,4 +979,4 @@ export class AgentBus {
     return total;
   }
 }
-type SystemOptions = { routineRunId?: string; maxTextLength?: number; orgReader?: InboundMessage["orgReader"] };
+type SystemOptions = { forkReceipt?: string; routineRunId?: string; maxTextLength?: number; orgReader?: InboundMessage["orgReader"] };

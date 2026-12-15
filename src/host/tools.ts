@@ -141,6 +141,7 @@ function foregroundWindowMs(): number {
 }
 
 export interface ToolContext extends TellContext {
+  forkCauses?: import("./fork-events.ts").ForkEvent["causes"];
   delegation?: import("./work-brief.ts").ReadDelegation;
   /** A live person opened this invocation and can answer a new request. */
   personCanAnswer?: boolean;
@@ -3514,11 +3515,8 @@ async function invokeTool(name: string, input: Record<string, unknown>, context:
       const { provider, token } = auth;
       const hasBody = input.body !== undefined && input.body !== null && method !== "GET";
       const extraHeaders = (typeof input.headers === "object" && input.headers !== null ? input.headers : {}) as Record<string, unknown>;
-      // What the caller may do if the answer is lost, decided before the call and by the
-      // method's own meaning (INV-525): GET reads, PUT and DELETE land the same state
-      // twice, POST and PATCH do it twice — unless the caller sent an idempotency key,
-      // which is the service's own way of saying otherwise.
-      const declaration = idempotencyOfHttp(method, extraHeaders);
+      // The host cannot verify whether this service honors a caller-supplied key.
+      const declaration = idempotencyOfHttp(method);
       const send = () =>
         fetch(`${provider.apiBase}${path}`, {
           method,
@@ -3543,7 +3541,7 @@ async function invokeTool(name: string, input: Record<string, unknown>, context:
           };
         } catch (error) {
           const detail = error instanceof Error ? error.message : String(error);
-          const plan = afterTimeout(declaration, { method, ...extraHeaders }, attempt);
+          const plan = afterTimeout(declaration, {}, attempt);
           if (plan.retry) {
             continue;
           }

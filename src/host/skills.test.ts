@@ -514,6 +514,9 @@ test("the cache hands its roots to every read, so a config edit applies at the n
 
 test("allowed-tools is read into our names; unknown names are said, and narrow to nothing extra (INV-691)", async () => {
   const { allowedToolsFrom } = await import("./skills.ts");
+  assert.deepEqual(allowedToolsFrom("mcp__bash mcp__* mcp__svc__ svc__* constructor", new Set(["bash"])), {
+    tools: ["svc__*"], unknown: ["mcp__bash", "mcp__*", "mcp__svc__", "constructor"],
+  });
   const hub = allowedToolsFrom("Read, Write, Glob, WebSearch, Task, AskUserQuestion");
   assert.deepEqual(hub.tools.sort(), ["AskUser", "Fork", "WebSearch", "list_dir", "read_file", "write_file"]);
   assert.deepEqual(hub.unknown, []);

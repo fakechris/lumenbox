@@ -669,7 +669,7 @@ export type TranscriptEntry =
        * use for a list of uuids and never sees this field. Every agent runs in one process against
        * one clock, so ordering was never the missing piece; the link was.
        */
-      causedBy?: readonly string[];
+      causedBy?: readonly string[]; forkReceipts?: { id: string; message: string }[];
       routineRunId?: string;
       /**
        * The person opened this turn, as opposed to a teammate or the harness.
@@ -1977,12 +1977,10 @@ ${outcome.text}`;
     role: "user",
     ...openerText,
     at: new Date().toISOString(),
-    // Which messages caused this turn. Recorded on the entry rather than written into the text: it
-    // is for whoever is reconstructing what happened afterwards, and the model has no use for a
-    // list of uuids. Without it a turn holds no trace of what set it off, so "who caused this" can
-    // not be walked backwards however precisely everything was timed.
+    // Preserve the exact triggering admissions and fork receipts as metadata, never as text.
     ...(routineContext ? { routineRunId: workId } : {}),
     causedBy: inbound.map(message => message.id),
+    ...(inbound.some(m => m.forkReceipt) ? { forkReceipts: inbound.flatMap(m => m.forkReceipt ? [{ id: m.forkReceipt, message: m.id }] : []) } : {}),
     ...(personOpened ? { fromPerson: true as const } : {}), ...speakersOf(inbound),
     ...(chainHops > 0 ? { hops: chainHops } : {}),
     // A continuation wake is the host's text; compaction must never pin it as the ask (INV-766).
@@ -3136,13 +3134,7 @@ ${outcome.text}`;
     // Tool calls mean the model is working again, so steering is welcome at the next boundary.
     finishing = false;
 
-    // Text followed only by bookkeeping calls is not narration — it is the answer, filed. Measured on t51: the
-    // agent wrote its whole analysis, then tidied up (`Tasks.update`, `RememberFact`), and the tidying demoted
-    // the answer to a folded step nobody was shown; the person's screen said "已记下。等你下一步。" Whether text is "the
-    // answer" was being decided by whether a tool call happened to follow it — a fact about sequencing, not
-    // content. So: when every call in the round files a conclusion rather than gathers evidence, the text lands
-    // in the transcript now, where the reply is read from. The floor keeps a genuine one-line "记一下" from being
-    // promoted into an answer.
+    // Preserve substantial text beside filing calls for channel delivery (INV-1264).
     const roundText = response.content
       .filter((block): block is Anthropic.TextBlock => block.type === "text")
       .map(block => block.text).join("");
@@ -3238,17 +3230,14 @@ ${outcome.text}`;
       const offeredHere = tools.some(tool => tool.name === toolUse.name) || deferred.some(tool => tool.name === toolUse.name) || allowedMcp.some(tool => tool.name === toolUse.name);
       const canDispatch = offeredHere && (calledTool === toolUse.name || offeredCapability || currentAllowedMcp().some(tool => tool.name === calledTool));
       const targetInput = toolUse.name === "UseMcpTool" ? (toolInput.arguments ?? {}) as Record<string, unknown> : toolInput;
-      const reviewWhy =
-        isolated || deps.autoReview === undefined
-          ? undefined
-          : (needsReview(calledTool, targetInput, workDir({ kind: deps.boxKind, workDir: deps.boxWorkDir })) ??
-            // A host-level MCP server's tools (INV-439) are reviewed like a host command:
-            // they reach the operator's own machine or their own data.
+      const mode = isolated ? "off" : deps.autoReview?.mode() ?? "off";
+      const reviewWhy = mode === "off" ? undefined
+          : (needsReview(calledTool, targetInput, workDir({ kind: deps.boxKind, workDir: deps.boxWorkDir }), mode) ??
             (mcp?.isHostTool(calledTool) === true ? "calls a host-level MCP server" : undefined) ??
             // On the person's own machine (INV-438) every write is a host action.
             (deps.boxKind === "host" ? hostBoxWrite(calledTool, targetInput) : undefined));
       let blocked: Verdict | undefined; let reviewAsks: string | undefined; // a BLOCK the reviewer may not enforce alone goes to a person (INV-1773)
-      if (!audit && !blockedCapability && canDispatch && reviewWhy !== undefined && deps.autoReview !== undefined && deps.autoReview.mode() !== "off") {
+      if (!isolated && !audit && !blockedCapability && canDispatch && reviewWhy !== undefined && deps.autoReview !== undefined) {
         const reviewInput = reviewInputFor({
           agentName: agent.profile.name,
           inbound,
@@ -3260,7 +3249,7 @@ ${outcome.text}`;
         });
         const rulesText = deps.operatorRules?.() ?? [];
         if (rulesText.length > 0) reviewInput.operatorRules = rulesText; reviewInput.callId = toolUse.id; reviewInput.conversation = conversation;
-        if (deps.autoReview.mode() === "enforce") {
+        if (mode === "enforce") {
           const verdict = await deps.autoReview.review(reviewInput);
           if (verdict.verdict === "BLOCK" && verdict.handBack === true && deps.policy !== undefined) reviewAsks = verdict.reason || "the person did not ask for it"; else if (verdict.verdict === "BLOCK") blocked = verdict;
         } else {
@@ -3268,8 +3257,6 @@ ${outcome.text}`;
         }
       }
 
-      // PreToolUse hooks, after auto-review: a person's own script gets the same veto, with the
-      // same shape of answer to the model.
       let hookBlock: string | undefined;
       if (!audit && !blockedCapability && canDispatch && !isolated && blocked === undefined && deps.hooks?.has("PreToolUse", toolUse.name)) {
         const hook = await deps.hooks.run("PreToolUse", {
@@ -3369,7 +3356,7 @@ ${outcome.text}`;
               : {}),
             askUser: personCanAnswer ? deps.askUser : undefined,
             personCanAnswer,
-            chainHops,
+            chainHops, forkCauses: inbound.map(({ id, forkReceipt }) => ({ id, forkReceipt })),
             showUI: deps.showUI, tell: deps.tell, personWaiting: personCanAnswer && !silenceOffered,
             askSecret: deps.askSecret,
             handOver: personCanAnswer ? deps.handOver : undefined,
@@ -3493,7 +3480,12 @@ ${outcome.text}`;
       // what the record keeps are two different things, and the block that goes to the
       // model must not carry the substitute anywhere it could be mistaken for the answer.
       return {
-        block: (() => { const block = toolResultBlock(toolUse.id, outcome); budget.ran(toolUse.name, toolUse.input ?? {}, block.content, !outcome.isError && actsOnTheBox(toolUse.name)); return block; })(),
+        block: (() => {
+          const block = toolResultBlock(toolUse.id, outcome);
+          const external = toolUse.name === "UseMcpTool" || allowedMcp.some(tool => tool.name === toolUse.name);
+          budget.ran(toolUse.name, toolUse.input ?? {}, block.content, !outcome.isError && actsOnTheBox(toolUse.name), external && !outcome.isError);
+          return block;
+        })(),
         afterPersist: outcome.afterPersist,
         ...(outcome.recordAs !== undefined ? { recordAs: outcome.recordAs } : {}),
         ...(outcome.commit !== undefined ? { commit: outcome.commit } : {}),

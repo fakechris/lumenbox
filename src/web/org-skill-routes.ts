@@ -21,8 +21,8 @@ import type { BoxEntry } from "../box/boxes.ts";
 import type { ErrorCode } from "../i18n/server-errors.ts";
 import { join } from "node:path";
 import type { InstallationMode } from "../host/installation.ts";
-import { ORG_SKILL_SETUP_LEDGER, type OrgSkillSetup, setupWarnings } from "../host/org-skill-setup.ts";
-import { setupSummary } from "../host/org-skill-gate.ts";
+import { ORG_SKILL_SETUP_LEDGER, type OrgSkillSetup } from "../host/org-skill-setup.ts";
+import { reviewWarnings, setupSummary } from "../host/org-skill-gate.ts";
 import { attachOrgSkills, type BoxSyncStatus, type OrgSkillSync, type OrgSkillsHost } from "../host/org-skill-sync.ts";
 import { type OrgSkillOffer, type OrgSkillRefusal, OrgSkills, publishRefusal, type SkillFiles, slugFor } from "../host/org-skills.ts";
 import { IMPORT_MAX_FILES } from "../host/skill-import.ts";
@@ -34,7 +34,6 @@ const REFUSAL: Record<OrgSkillRefusal, { status: number; code: ErrorCode }> = {
   personal: { status: 409, code: "org-skill-personal" },
   invalid: { status: 400, code: "org-skill-invalid" },
   credential: { status: 400, code: "org-skill-credential" },
-  unkept: { status: 400, code: "org-skill-unkept" },
   unknown: { status: 404, code: "org-skill-unknown" },
   unchanged: { status: 409, code: "org-skill-unchanged" },
 };
@@ -126,7 +125,7 @@ export async function orgSkillRoute(route: string, deps: OrgSkillRouteDeps): Pro
       const files = deps.library.offerFiles(offer) ?? {};
       const refusal = publishRefusal(offer.slug, files, deps.library.held());
       const check = refusal === undefined ? { ok: true } : { ok: false, why: refusal.why, code: refusal.code };
-      return { ...offerView(offer), content: files, check, warnings: setupWarnings(files), setup: setupSummary(offer.slug, files), replaces: deps.library.get(offer.slug)?.version ?? null };
+      return { ...offerView(offer), content: files, check, warnings: reviewWarnings(files), setup: setupSummary(offer.slug, files), replaces: deps.library.get(offer.slug)?.version ?? null };
     });
     return { status: 200, body: { offers: waiting } };
   }
@@ -148,7 +147,7 @@ export async function orgSkillRoute(route: string, deps: OrgSkillRouteDeps): Pro
     return {
       skills: deps.library.list().map(skill => {
         const files = deps.library.filesOf(skill) ?? {};
-        return { ...skill, byName: deps.nameOf(skill.by), warnings: setupWarnings(files), setup: setupSummary(skill.slug, files), consent: consentOf(skill.slug) };
+        return { ...skill, byName: deps.nameOf(skill.by), warnings: reviewWarnings(files), setup: setupSummary(skill.slug, files), consent: consentOf(skill.slug) };
       }),
       waiting: deps.library.offers().filter(offer => offer.state === "waiting").length,
       // A box holds every skill or is behind on the library as a whole: the counts are of boxes.
@@ -180,7 +179,7 @@ export async function orgSkillRoute(route: string, deps: OrgSkillRouteDeps): Pro
     if (!result.ok) return refused(result);
     deps.log(`organisation skills: ${deps.by()} offered ${result.offer.slug} (${result.offer.id}) from ${from.name}`);
     // The member hears what the Admin will hear of where its install goes: a warning, never a refusal.
-    return { status: 200, body: { offer: offerView(result.offer), warnings: setupWarnings(read) } };
+    return { status: 200, body: { offer: offerView(result.offer), warnings: reviewWarnings(read) } };
   }
   if (route === "POST /api/org-skills/offers/decide") {
     const decision = body.decision === "approved" || body.decision === "declined" ? body.decision : undefined;
@@ -220,7 +219,7 @@ export async function orgSkillRoute(route: string, deps: OrgSkillRouteDeps): Pro
     if (!result.ok) return refused(result);
     deps.log(`organisation skills: ${deps.by()} published ${name} v${result.skill.version} (${parseSkillFile(files[SKILL_FILENAME] ?? "").meta.name ?? name}) from ${source}`);
     // Said to the Admin with the publish: where its install looks to be outside what a box keeps (never a refusal).
-    return { status: 200, body: { ...view(), published: result.skill.slug, warnings: setupWarnings(files) } };
+    return { status: 200, body: { ...view(), published: result.skill.slug, warnings: reviewWarnings(files) } };
   }
   if (route === "POST /api/org-skills/withdraw") {
     const result = deps.library.withdraw(slug, deps.by());

@@ -372,7 +372,7 @@ export function reportWhenDone(
       return;
     }
     const delivery = bus.deliverSystem(agent.id, parentWakeMessage(target.id, status, result), target.parent, context.work ?? context.workId,
-      undefined, undefined, scope?.principalId, { orgReader: scope?.orgReader, routineRunId: scope?.routineParent?.runId });
+      undefined, undefined, scope?.principalId, { orgReader: scope?.orgReader, forkReceipt: target.id, routineRunId: scope?.routineParent?.runId });
     context.pendingWork?.commit([{ id: target.id, how: status === "failed" ? "failed" : "late", ...closeNote(delivery) }]);
   };
   if (context.work) bus.workAttention?.hold(context.work, target.child);
@@ -782,7 +782,7 @@ export async function runForkTool(input: Record<string, unknown>, context: ToolC
         context.pendingWork?.admitted(forkId, seq);
         const taskId = context.taskBinding?.taskId;
         context.pendingWork?.forks?.spawned({
-          id: forkId, childScope: scope,
+          id: forkId, childScope: scope, causes: context.forkCauses,
           agentId: context.agent.id,
           parent,
           child: conversation,
@@ -866,7 +866,7 @@ export async function runForkTool(input: Record<string, unknown>, context: ToolC
           await cancellation.settled;
           if (context.work) context.bus.workAttention?.release(context.work, children[index]!);
           if (cancellation.notifyParent) {
-            context.bus.deliverSystem(context.agent.id, parentCancelledMessage(forkId), parent, context.work, undefined, undefined, undefined, { routineRunId: context.routineRunId });
+            context.bus.deliverSystem(context.agent.id, parentCancelledMessage(forkId), parent, context.work, undefined, undefined, undefined, { forkReceipt: forkId, routineRunId: context.routineRunId });
           }
           return;
         }
@@ -876,7 +876,7 @@ export async function runForkTool(input: Record<string, unknown>, context: ToolC
           context.agent.id,
           parentWakeMessage(forkId, status, text, false),
           parent,
-          context.work, undefined, undefined, context.caller?.userId, { orgReader: context.caller?.orgReader, routineRunId: context.routineRunId }
+          context.work, undefined, undefined, context.caller?.userId, { orgReader: context.caller?.orgReader, forkReceipt: forkId, routineRunId: context.routineRunId }
         );
         if (forkId !== undefined) {
           context.pendingWork?.commit([{ id: forkId, how: hows[index]! === "failed" ? "failed" : "late", ...closeNote(delivery) }]);
@@ -966,7 +966,7 @@ export async function runForkTool(input: Record<string, unknown>, context: ToolC
         context.agent.id,
         parentWakeMessage(forkId, status, text, outcome === "steered"),
         parent,
-        context.work, undefined, undefined, context.caller?.userId, { orgReader: context.caller?.orgReader, routineRunId: context.routineRunId }
+        context.work, undefined, undefined, context.caller?.userId, { orgReader: context.caller?.orgReader, forkReceipt: forkId, routineRunId: context.routineRunId }
       );
       if (forkId !== undefined) {
         context.pendingWork?.commit([{ id: forkId, how: hows[index] === "failed" ? "failed" : "late", ...closeNote(delivery) }]);

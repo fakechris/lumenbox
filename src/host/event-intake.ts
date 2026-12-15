@@ -52,7 +52,7 @@ import { type MissedEvents, type Refused, UndeliveredEvents, type Undelivered, u
 import { SUPERSEDED, type Urgency } from "./event-urgency.ts";
 import { readHandoff } from "./fork-handoff.ts";
 import { appendLine, type LedgerKind } from "./jsonl.ts";
-import { forkTag, isForkChild } from "./pending-work.ts";
+import { isForkChild } from "./pending-work.ts";
 import { CUT_BY_RESTART, INTERRUPTED, tookNothing } from "./routine-runs.ts";
 import { isRoutineConversation } from "./routine-session.ts";
 import { wayOut } from "./routine-stall.ts";
@@ -257,11 +257,13 @@ export class EventIntake {
     return input.replyTo !== undefined ? tr("event.accepted", this.deps.localeOf(input.replyTo), { agent: this.deps.nameOf(event.agentId) }) : reply;
   }
 
-  /** A fork's life, as fork-events.ts tells it: one started in an open event's conversation is that event's, and one that ended owes its result. */
-  forkEvent(step: { event: string; id: string }, fork: ForkSeen): void {
+  /** A fork's life, as fork-events.ts tells it: only an actual cause can attach a fork, and one that ended owes its result. */
+  forkEvent(step: { event: string; id: string; causes?: import("./fork-events.ts").ForkEvent["causes"] }, fork: ForkSeen): void {
     if (step.event === "fork.spawned") {
-      const event = [...this.events.values()].findLast(row => row.open && row.source === "channel" && row.agentId === fork.agentId && row.conversation === fork.parent);
-      if (event !== undefined) this.write({ e: "fork", id: event.id, fork: fork.id, state: "pending", at: this.now() });
+      const matches = [...this.events.values()].filter(row => row.open && row.source === "channel" && row.agentId === fork.agentId &&
+        row.conversation === fork.parent && step.causes?.some(cause => cause.id === row.messageId || (cause.forkReceipt && row.forks[cause.forkReceipt] === "pending")));
+      const event = matches[0];
+      if (matches.length === 1 && event !== undefined) this.write({ e: "fork", id: event.id, fork: fork.id, state: "pending", at: this.now() });
       return;
     }
     if (step.event !== "fork.merged" && step.event !== "fork.dropped" && step.event !== "fork.cancelled") return;
@@ -418,10 +420,9 @@ export class EventIntake {
 
   /** The messages that told the agent about a fork after the turn that started it: its findings arriving late, or word that it was dropped. */
   private wakeTurns(event: EventRecord, forkId: string): string[] {
-    const tag = forkTag(forkId);
-    return (this.deps.readTranscript(event.agentId, event.conversation) as { role?: string; text?: string; causedBy?: readonly string[] }[])
-      .filter(entry => entry.role === "user" && typeof entry.text === "string" && entry.text.includes(tag) && !(event.messageId !== undefined && entry.causedBy?.includes(event.messageId)))
-      .flatMap(entry => entry.causedBy ?? []);
+    return (this.deps.readTranscript(event.agentId, event.conversation) as { role?: string; causedBy?: readonly string[]; forkReceipts?: { id: string; message: string }[] }[])
+      .flatMap(entry => entry.role === "user" ? (entry.forkReceipts ?? []).flatMap(r =>
+        r.id === forkId && r.message !== event.messageId && entry.causedBy?.includes(r.message) ? [r.message] : []) : []);
   }
 
   /** Delivers what an event's finished forks came to, each once, to where the event came from. */
