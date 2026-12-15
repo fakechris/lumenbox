@@ -1423,11 +1423,10 @@ async function runContextTurn(agent: AgentRecord, inbound: readonly InboundMessa
   // rounds belong to the turn that began them, not to a second attempt beside it.
   const continuing = deps.resumeOf?.continues === true;
   const turnId = continuing ? deps.resumeOf!.id : deps.turnId ?? randomUUID();
+  deps.policy?.taint?.track(turnId, deps.steps, deps.resumeOf?.id);
   let textAt: string | undefined;
   const say = (text: string, kind: "reply" | "opening", at = textAt ?? new Date().toISOString()) =>
     bus.heard?.said(agent.id, conversation, turnId, text, kind, work?.id, undefined, undefined, at);
-  /** Every tool this turn has called so far. The Tasks tool reads it: a reviewer that has
-   *  looked at nothing may not accept (Argus's harness makes the same check). */
   const toolsUsedThisTurn = new Set<string>();
   // What this turn has read, for the one host note that says "this is getting heavy" (INV-1222).
   const readLoad = { chars: 0, toolRounds: 0, nudged: false };
@@ -1561,7 +1560,7 @@ async function runContextTurn(agent: AgentRecord, inbound: readonly InboundMessa
     }
     deps.tasks?.progress.close(progressContext);
     deps.turns?.end(turnId, how, new Date(), category, keptThisTurn);
-    deps.steps?.closed(turnId); registry.configVersions.release(turnId); // the version it held (INV-1669)
+    deps.steps?.closed(turnId); deps.policy?.taint?.close(turnId); registry.configVersions.release(turnId);
     deps.onEnd?.({ how, category });
   };
 
