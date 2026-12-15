@@ -77,6 +77,9 @@ function renderSandboxLayerCard(item) {
   }
 
   var acts = el("div", "acts");
+  var mine = typeof boxes !== "undefined" && boxes.personal?.mine;
+  var personal = mine && mine.canCreate && mine.boxes.find(function (box) { return box.id === item.id; });
+  if (personal && personal.status === "ready" && personal.updateImage) acts.appendChild(personalUpdateButton(personal));
   if (agents.length && typeof openScreen === "function") {
     var screenBtn = el("button", "act", t("ui.next.devices.openDesktop"));
     screenBtn.addEventListener("click", function () { openScreen(agents[0].id); });

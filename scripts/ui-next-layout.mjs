@@ -137,9 +137,35 @@ try {
       await page.evaluate(() => render());
       assert.deepEqual(await folds.evaluateAll(nodes => nodes.map(node => node.open)), [false, true], `${where}: ${what} should keep only the second box open after a redraw`);
     };
+    // A running personal box updates in place. The page submits exactly the
+    // reviewed pair of images, never a stop or a delete (INV-3120).
+    const upgrade = { id: "kube-watch", owner: "operator", from: "registry.example/sandbox:1.2.3", target: "registry.example/sandbox:1.2.4" };
+    const sent = [];
+    const panel = async r => r.fulfill({ json: { inventory: { people: [], boxes: [
+      { id: upgrade.id, owner: upgrade.owner, name: "Watch", status: "ready", image: upgrade.from, updateImage: upgrade.target, agents: [], createdAt: "2026-01-02" },
+      { id: "same", owner: "two", name: "Current", status: "ready", image: upgrade.target, agents: [], createdAt: "2026-01-02" },
+    ] } } });
+    const update = async r => { sent.push(r.request().postDataJSON()); await r.fulfill({ json: { outcome: "updated" } }); };
+    await page.route("**/api/personal-boxes/panel", panel);
+    await page.route("**/api/personal-boxes/upgrade", update);
     await page.locator('[data-nav="boxes"]').click();
     await page.evaluate(() => refresh());
     await checkMembershipRedraw("Boxes");
+    const label = lang === "en" ? "Update sandbox" : "更新沙盒";
+    const upgradeButton = page.locator("#view").getByRole("button", { name: label, exact: true });
+    await upgradeButton.click({ timeout: 6000 });
+    const review = page.getByRole("dialog");
+    for (const ref of [upgrade.from, upgrade.target]) assert.ok((await review.innerText()).includes(ref));
+    assert.ok(await review.evaluate(n => n.scrollWidth <= n.clientWidth + 1));
+    await page.keyboard.press("Escape");
+    assert.equal(sent.length, 0);
+    await upgradeButton.click();
+    const submitted = page.waitForResponse(r => r.url().endsWith("/api/personal-boxes/upgrade"));
+    await review.getByRole("button", { name: label, exact: true }).click();
+    await submitted;
+    assert.deepEqual(sent, [upgrade]);
+    await page.unroute("**/api/personal-boxes/panel", panel);
+    await page.unroute("**/api/personal-boxes/upgrade", update);
     await page.getByRole("button", { name: lang === "en" ? "Open sandbox settings" : "打开沙盒设置", exact: true }).click();
     await checkMembershipRedraw("Settings → Boxes");
     // The way to the other language and the other page: on screen, side by side.

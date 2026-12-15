@@ -23,6 +23,8 @@ import { kubeApiFromEnvironment, KubernetesError, type KubeApi } from "../contro
 import { DEFAULT_NAMESPACE } from "../control/kubernetes.ts";
 import { type AllocationDecision, staticDecision } from "../control/policy.ts";
 import { PersonalBoxStartError, type PersonalBoxDriver, type PersonalBoxRecord, type RecoveredBox } from "../host/personal-boxes.ts";
+import { applyUpdate } from "./box-update.ts";
+import { RecreateRefusedError } from "./docker-error.ts";
 import { defaultBoxImage } from "./docker.ts";
 import { PersonalDocker } from "./personal.ts";
 
@@ -103,6 +105,46 @@ export class KubernetesBoxDriver implements PersonalBoxDriver {
   /** The installation's private sites for the browser, at the cluster's network (KubeBoxes `applyBrowserSites`, INV-2368). */
   allowBrowserSites(sites: readonly string[]): Promise<void> {
     return this.options.boxes.applyBrowserSites(sites);
+  }
+
+  async upgrade(record: PersonalBoxRecord, hooks: import("../host/personal-boxes.ts").BoxUpgrade) {
+    const { boxes } = this.options, placement = this.placement(record);
+    const previous = record.image!, target = this.image;
+    let attempted = false, expected = target;
+    const result = await applyUpdate({
+      state: async () => {
+        const live = await boxes.locate(record.name);
+        if (!attempted && (!live?.running || live.image !== previous)) throw new Error("Sandbox image changed. Refresh before updating.");
+        return { expectedRef: target, runningRef: live?.image, runningId: live?.running ? live.image : undefined,
+          available: previous !== target, needsPull: true };
+      },
+      busy: async () => [], // Checked at the last possible moment, just before removing the pod.
+      recreate: async rollback => {
+        expected = rollback ?? target;
+        try {
+          await boxes.replacePod({ ...placement, spec: { ...placement.spec, image: expected } }, rollback ? target : previous,
+            rollback ? undefined : async () => { await hooks.beforeRemove(); attempted = true; });
+        } catch (error) {
+          if (!attempted) throw new RecreateRefusedError(error instanceof Error ? error.message : "Update refused.");
+          throw error;
+        }
+        return { state: "running", containerName: record.name };
+      },
+      verify: async () => {
+        const live = await boxes.locate(record.name);
+        if (!live?.running || live.image !== expected) return "The selected image did not become ready.";
+        return hooks.verify();
+      },
+      onOutput: () => {},
+    });
+    // A rejected deletion can leave the healthy original in place. Keep its
+    // record usable and give the operator the same outcome as a rollback.
+    if (attempted && result.outcome === "failed") {
+      const live = await boxes.locate(record.name).catch(() => undefined);
+      if (live?.running && live.image === previous && !await hooks.verify().catch(() => "unreachable"))
+        return { outcome: "rolled_back" as const, detail: "The previous image is still running." };
+    }
+    return result;
   }
 
   async start(record: PersonalBoxRecord): Promise<string> {

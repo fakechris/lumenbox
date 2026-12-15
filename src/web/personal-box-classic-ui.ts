@@ -14,6 +14,7 @@ function renderPersonalBoxes(d) {
   $("personalboxes").innerHTML = (d.boxes || []).map(function (b) {
     return '<div style="padding:6px 0"><span>' + esc(b.name) + ' — ' + esc([b.podStatus, b.status].filter(Boolean).join(" · ")) + '</span>' +
       (personalBoxError(b) ? '<div class="fieldnote">' + esc(personalBoxError(b)) + '</div>' : '') +
+      (b.status === 'ready' && b.updateImage && d.canCreate ? ' <button class="btn sm" data-personal-upgrade="' + esc(b.id) + '">{{ui.personal.update}}</button>' : '') +
       (['failed', 'interrupted', 'detached', 'deleting', 'unreachable'].indexOf(b.status) >= 0 ? ' <button class="btn sm" data-personal-retry="' + esc(b.id) + '">{{ui.app.retry-recover}}</button>' : '') +
       (['ready', 'failed', 'detached', 'unreachable'].indexOf(b.status) >= 0 ?
         ' <button class="btn sm ghost" data-personal-keep="' + esc(b.id) + '">{{ui.app.remove-keep-data}}</button>' +
@@ -36,6 +37,7 @@ function personalAction(action, body) {
   fetch('/api/personal-boxes/' + action, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
     .then(function (r) { return r.json(); }).then(function (d) {
       if (d.error) { $("personalstatus").textContent = d.error; $("personalcreate").disabled = false; return; }
+      if (action === 'upgrade') { loadPersonalBoxes(); window.alert(t("ui.personal.update." + d.outcome)); return; }
       if (action === 'create') personalRequestId = null;
       renderPersonalBoxes(d);
       openShelf(destination);
@@ -48,6 +50,8 @@ $("personalcreate").onclick = function () {
 $("personalboxes").onclick = function (event) {
   var button = event.target.closest('button');
   if (!button) return;
+  var update = personalListed.find(function (item) { return item.id === button.getAttribute('data-personal-upgrade'); });
+  if (update) updateComputerDialog(update, function (data) { personalAction('upgrade', data); });
   var retry = button.getAttribute('data-personal-retry');
   var keep = button.getAttribute('data-personal-keep');
   var erase = button.getAttribute('data-personal-delete');

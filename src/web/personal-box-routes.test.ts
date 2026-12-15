@@ -134,3 +134,60 @@ test("the new holder's page says what a hand-over cleared, that it is still to b
     assert.equal(said(undefined), t("ui.personal.handedUncleared", { name: "Bea" }));
   }
 });
+
+test("an upgrade is bound to owner, current and configured images, live role, idle box and audit", async () => {
+  const home = tempDir("box-upgrade-"), principals = new Principals(join(home, "principals.json"));
+  const people: Principal[] = ["alice", "bob", "admin"].map(id => ({ id, name: id, identities: ["web:" + id], role: id === "admin" ? "admin" : "driver" }));
+  principals.save(people);
+  const entries: BoxEntry[] = [];
+  let busy = false, jobs = false, revoke = false, changes = 0, checks = 0;
+  const driver = {
+    image: "box:1.0.1", start: async () => "http://localhost", remove: async () => assert.fail("never remove data"),
+    async upgrade(row: import("../host/personal-boxes.ts").PersonalBoxRecord, hooks: import("../host/personal-boxes.ts").BoxUpgrade) {
+      await hooks.beforeRemove();
+      changes++;
+      assert.equal(row.owner, "alice");
+      assert.equal(await hooks.verify(), undefined);
+      return { outcome: "updated" as const, detail: "ready" };
+    },
+  };
+  const boxes = new PersonalBoxes({ home, entries: () => entries, quota: () => 1, authorize: () => true, residents: () => 1,
+    checkResidents: () => { if (busy) throw new Error("agent busy"); }, attach: e => { entries.push(e); }, detach: () => assert.fail(), driver });
+  const { id } = await boxes.create("alice", "r");
+  const request = { id, owner: "alice", from: driver.image, target: "box:1.0.2" };
+  driver.image = request.target;
+  let record: WriteAdminAct = administrationLedger(home);
+  const call = async (caller: string, fields = {}) => {
+    let status = 0;
+    await personalBoxRoute("POST /api/personal-boxes/upgrade", {
+      boxes, principals, identity: "web:" + caller, record, tell: () => assert.fail(), residents: () => [], connections: () => undefined,
+      upgrade: { idle: async () => {
+        if (revoke) principals.save(people.slice(0, 2));
+        return !jobs;
+      }, verify: async () => { checks++; return undefined; } },
+      reconnect: async () => assert.fail(), read: async () => ({ ...request, ...fields }), send: code => { status = code; },
+      quota: () => 1, authorize: () => true, error: apiError,
+    });
+    return status;
+  };
+  assert.equal(await call("bob"), 403);
+  assert.equal(await call("alice", { target: "invented" }), 409);
+  assert.equal(await call("alice", { from: "stale" }), 409);
+  assert.equal(await call("admin", { deleteData: true }), 400);
+  busy = true; assert.equal(await call("admin"), 409); busy = false;
+  jobs = true; assert.equal(await call("alice"), 409); jobs = false;
+  revoke = true; assert.equal(await call("admin"), 403); revoke = false;
+  principals.save(people);
+  record = () => { throw new Error("disk"); };
+  assert.notEqual(await call("alice"), 200);
+  assert.equal(changes, 0);
+  record = administrationLedger(home);
+  assert.equal(await call("admin"), 200);
+  assert.equal(await call("admin"), 409);
+  request.from = driver.image;
+  driver.image = "box:1.0.3";
+  request.target = driver.image;
+  assert.equal(await call("alice"), 200);
+  assert.deepEqual([checks, changes], [2, 2]);
+  assert.ok(readFileSync(join(home, ADMINISTRATION_LEDGER), "utf8").includes("personal-box.upgrade"));
+});

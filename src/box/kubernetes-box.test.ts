@@ -398,3 +398,55 @@ test("the installation's private sites reach the cluster as one NetworkPolicy ov
   await driver.allowBrowserSites(["intranet.example"]);
   assert.equal(fake.policies.has("agentbox-browser-sites"), false, "a list with no address carries nothing to the network");
 });
+
+test("explicit personal image change uses the selected box only, preserves volumes and verifies rollback", async () => {
+  const old = "registry.example/box:0.5.3", target = "registry.example/box:0.5.4";
+  const { open, fake, kube, cleanup, entries } = fixture(fakeKubeApi(), old);
+  try {
+    const before = await open().create("alice", "first"), other = await open().create("bob", "second");
+    const upgrade = new KubernetesBoxDriver({ boxes: kube, image: target, decision: staticDecision({ memory: "2Gi", storage: "1Gi" }) });
+    const boxes = open(upgrade);
+    await boxes.recover(() => {});
+    assert.equal(boxes.list("alice")[0]!.updateImage, target);
+    const volume = fake.pvcs.get(before.name + "-work")!;
+    fake.pvcs.delete(volume.metadata.name);
+    await assert.rejects(boxes.upgrade("alice", before.id, old, target, {
+      beforeRemove: async () => assert.fail(), verify: async () => assert.fail(),
+    }), /storage/);
+    fake.pvcs.set(volume.metadata.name, volume);
+    assert.equal((await kube.locate(before.name))?.image, old);
+    const mark = fake.calls.length, originalBox = entries.find(box => box.id === before.id);
+    let attempts = 0;
+    const change = (verify: () => Promise<string | undefined>) => boxes.upgrade("alice", before.id, old, target, {
+      beforeRemove: async () => { attempts++; }, verify,
+    });
+    await assert.rejects(boxes.upgrade("alice", before.id, old, target, {
+      beforeRemove: async () => { throw new Error("busy"); }, verify: async () => assert.fail(),
+    }), /busy/);
+    assert.equal(fake.calls.slice(mark).filter(c => c.verb === "delete").length, 0);
+    assert.equal(boxes.list("alice")[0]?.status, "ready");
+    let probes = 0;
+    assert.equal(await change(async () => ++probes === 1 ? "probe failed" : undefined), "rolled_back");
+    assert.equal(probes, 2);
+    assert.equal((await kube.locate(before.name))?.image, old);
+    assert.equal(boxes.list("alice")[0]!.image, old);
+    assert.equal(await change(async () => {
+      assert.equal(boxes.list("alice")[0]!.status, "provisioning");
+      await assert.rejects(open(upgrade).upgrade("alice", before.id, old, target, { beforeRemove: async () => assert.fail(), verify: async () => assert.fail() }));
+      return undefined;
+    }), "updated");
+    assert.equal(attempts, 2);
+    assert.equal((await kube.locate(before.name))?.image, target);
+    assert.equal((await kube.locate(other.name))?.image, old);
+    assert.equal(entries.find(box => box.id === before.id), originalBox);
+    const stored = open(upgrade).list("alice")[0]!;
+    assert.equal(stored.status, "ready");
+    assert.equal(stored.image, target);
+    assert.equal(stored.updateImage, undefined);
+    assert.equal(open().list("alice")[0]!.updateImage, undefined, "an older server must not suggest a downgrade");
+    await assert.rejects(change(async () => undefined));
+    const writes = fake.calls.slice(mark).filter(c => c.verb !== "get");
+    assert.deepEqual(writes.map(c => c.verb), ["delete", "apply", "delete", "apply", "delete", "apply"]);
+    assert.ok(writes.every(c => c.kind === "pod" && c.name === before.name));
+  } finally { cleanup(); }
+});

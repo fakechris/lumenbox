@@ -7,7 +7,29 @@ import type { AdminAct, WriteAdminAct } from "../host/admin-ledger.ts";
 import { unrecorded } from "./admin-act.ts";
 import type { AgentRegistry } from "../agents/registry.ts";
 
+/** Use the selected box's client, including for an empty personal box. Never
+ * retry onboarding or send an activation notice to verify an image update. */
+export function upgradeChecks(host: import("../host/orchestrator.ts").Orchestrator) {
+  return {
+    idle: async (id: string) => {
+      const client = host.boxClientById(id);
+      if (!client) return false;
+      const jobs = await client.jobs();
+      return host.boxClientById(id) === client && !jobs.jobs.some(job => job.running);
+    },
+    verify: async (id: string) => {
+      const entry = host.registry.boxById(id);
+      if (!entry || !(await host.reconnectBox(entry)).connected) return "The sandbox did not reconnect.";
+      const client = host.boxClientById(id);
+      if (!client) return "The sandbox did not reconnect.";
+      const { verifyBox } = await import("../box/preflight.ts");
+      return verifyBox(client);
+    },
+  };
+}
+
 interface Deps {
+  upgrade?: ReturnType<typeof upgradeChecks>;
   boxes: PersonalBoxes;
   principals: Principals;
   identity: string | undefined;
@@ -94,6 +116,41 @@ export async function personalBoxRoute(route: string, deps: Deps): Promise<void>
       const team = admin() ? await listed() : null;
       const mine = person && current(person, team ? team.filter(row => row.owner === person.id && !row.retained) : await listed(person.id));
       send(200, { mine, inventory: team && inventory(team) });
+      return;
+    }
+    if (route === "POST /api/personal-boxes/upgrade") {
+      const { id, owner, from, target, ...extra } = await read();
+      const checks = deps.upgrade;
+      if (!checks || principals.installation().mode !== "organisation" ||
+          typeof id !== "string" || typeof from !== "string" || typeof owner !== "string" || typeof target !== "string" || Object.keys(extra).length) {
+        send(400, error("personal-box-params")); return;
+      }
+      principals.reload();
+      const by = identity === undefined ? "operator" : principals.resolve(identity).id;
+      const allowed = () => {
+        principals.reload();
+        if (identity !== undefined && (!principals.isKnown(identity) || !principals.hasCurrentIdentity(by, identity))) return false;
+        return admin() || (by === owner && identity !== undefined && roleAtLeast(principals.roleOf(identity), "driver") && deps.authorize(owner));
+      };
+      if (!allowed()) { send(403, error("personal-box-revoked")); return; }
+      const box = boxes.list(owner).find(b => b.id === id);
+      if (!box || !principals.byId(owner)) { send(404, error("personal-box-not-found")); return; }
+      if (box.image !== from || box.updateImage !== target || !target) { send(409, error("personal-box-update-stale")); return; }
+      if (!noted(deps, { act: "personal-box.upgrade", by, box: id, boxName: box.name, from: owner, before: from, after: target })) return;
+      let refused = false;
+      const outcome = await boxes.upgrade(owner, id, from, target, {
+        beforeRemove: async () => {
+          if (!await checks.idle(id).catch(() => false)) throw new Error("Wait for background jobs to finish and the sandbox to respond before updating.");
+          if (!allowed()) { refused = true; throw new Error("Personal box permission revoked."); }
+        },
+        verify: () => checks.verify(id),
+      }).catch(() => undefined);
+      if (!outcome) {
+        if (refused) send(403, error("personal-box-revoked"));
+        else send(409, error("personal-box-update-unavailable"));
+        return;
+      }
+      send(200, { outcome });
       return;
     }
     if (["GET /api/personal-boxes/admin", "POST /api/personal-boxes/admin", "GET /api/personal-boxes/admin-cleanup", "POST /api/personal-boxes/admin-cleanup"].includes(route)) {
