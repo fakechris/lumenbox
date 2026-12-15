@@ -179,3 +179,13 @@ test("writes to connected resources remain outward regardless of recipient field
   assert.equal(sideEffectOf("FeishuWrite", { action: "task_create", assignees: ["ou_a"] }).tier, "reach");
   assert.match(sideEffectOf("DingTalkWrite", { action: "calendar_event", attendees: ["u1"] }).action!, /DingTalk event/);
 });
+
+test("only the designated read actions of mixed tools can yield after dispatch", async () => {
+  const { requiresReconciliation } = await import("./routine-retry-policy.ts");
+  for (const [name, read, mutation] of [["Jobs", "list", "kill"], ["browser_pages", "list", "close"], ["local_files", "read", "ask"]] as const) {
+    assert.equal(requiresReconciliation(name, { action: read }), false);
+    for (const action of [mutation, "new-action", undefined]) assert.equal(requiresReconciliation(name, { action }), true);
+  }
+  assert.equal(requiresReconciliation("Jobs", { action: "wait" }), true);
+  assert.equal(requiresReconciliation("browser_scroll", {}), true);
+});

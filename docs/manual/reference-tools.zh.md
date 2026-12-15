@@ -26,9 +26,9 @@
 | `browser_act` | Act on the current page (one step, or a batch via `actions`) and get back the updated outline. | self | 否 | 需要一台 box | resident | web | `action`, `actions`, `why`, `ref`, `snapshot`, `find`, `expect`, `text`, `key`, `replace`, `commit`, `writePath` |
 | `browser_fill_secret` | Type a vault secret into a field on the current page without ever seeing it. | credential | 是: “type a stored secret into a web page” | 需要一台 box | deferred | — | `ref`, `secret`, `snapshot` |
 | `browser_open` | Open a URL in your box's browser and get the page back as an outline. | self | 否 | 需要一台 box | resident | web | `url`, `page` |
-| `browser_pages` | Your tabs on this desktop, labelled p1, p2, …, with the one you are on marked. | observe | 否 | 需要一台 box | deferred | — | `action`, `page` |
+| `browser_pages` | Your tabs on this desktop, labelled p1, p2, …, with the one you are on marked. | self, list: observe | 否; list: 否 | 需要一台 box | deferred | — | `action`, `page` |
 | `browser_read` | Read the current page's prose, without the outline. | observe | 否 | 需要一台 box | resident | web | — |
-| `browser_scroll` | Scroll the page and get the outline afterwards. | observe | 否 | 需要一台 box | deferred | web | `direction`, `amount` |
+| `browser_scroll` | Scroll the page and get the outline afterwards. | self | 否 | 需要一台 box | deferred | web | `direction`, `amount` |
 | `browser_snapshot` | Re-read the current page as an outline. | observe | 否 | 需要一台 box | resident | web | — |
 | `browser_upload` | Attach a file from your box to a file input on the page, without touching the operating system's file chooser. | reach | 是: “upload a file from the box to a web page” | 需要一台 box | deferred | — | `ref`, `path` |
 | `browser_verify_write` | After a commit step whose result you are not sure of, or before pressing one again: read the page (browser_snapshot) and record whether the step took effect — done, not_done or unknown. | observe | 否 | 需要一台 box | deferred | — | `mark`, `verdict`, `evidence` |
@@ -49,10 +49,10 @@
 | `Goal` | The goal the person set for this conversation with /goal (docs/74): an objective you keep working toward until a gate you do not own says it is met. | self | 否 | 总是；分支里没有 | resident | — | `action`, `decisions`, `unchecked`, `evidence`, `items` |
 | `HandBack` | A person's message in your task's thread was handed to you to decide (it says so at the top). | self | 否 | 总是；分支里没有 | deferred | — | `task_id`, `reason` |
 | `HandOverDesktop` | Hand your desktop to the person for something only they can do there — a login, a captcha, a payment — with one instruction they will read on the card. | self | 否 | 需要一台 box；分支里没有 | deferred | desk, web, code, team | `instruction`, `reason` |
-| `Jobs` | The background commands you started with `bash` (background: true, or one that ran on past its window). | observe | 否 | 需要一台 box | deferred | desk, web, code, team | `action`, `job_id`, `until`, `timeout_ms` |
+| `Jobs` | The background commands you started with `bash` (background: true, or one that ran on past its window). | self, list: observe | 否; list: 否 | 需要一台 box | deferred | desk, web, code, team | `action`, `job_id`, `until`, `timeout_ms` |
 | `list_dir` | List a directory in your box, with entry types and sizes. | observe | 否 | 需要一台 box | resident | desk, web, code, team | `path` |
 | `local_copy` | Copy a file or folder between this computer and your sandbox. | self | 否 | 需要a folder connected on this computer；分支里没有 | resident | — | `direction`, `local`, `sandbox` |
-| `local_files` | Read the folders the person connected for you on this computer (本机), their own Mac outside your sandbox: - /srv/folder (can change) list: a folder's entries. | observe | 否 | 需要a folder connected on this computer；分支里没有 | resident | — | `action`, `path`, `start_line`, `end_line`, `why` |
+| `local_files` | Read the folders the person connected for you on this computer (本机), their own Mac outside your sandbox: - /srv/folder (can change) list: a folder's entries. | self, list: observe, read: observe | 否; list: 否; read: 否 | 需要a folder connected on this computer；分支里没有 | resident | — | `action`, `path`, `start_line`, `end_line`, `why` |
 | `local_run` | Run a command on this computer in a connected folder, through the person's shell. | credential | 是: “run a command on this computer” | 需要a folder connected on this computer；分支里没有 | resident | — | `command`, `in`, `why`, `secrets` |
 | `NoteSiteLearning` | Keep something you found out about a site, for whoever in this box opens it next — you or a teammate. | self | 否 | 需要一台 box | deferred | — | `url`, `text`, `worked` |
 | `NothingToSay` | End this turn on purpose with nothing delivered: the message was not for you, the routine does not apply, the fork's result changes nothing you need to say. | observe | 否 | 总是；分支里没有 | resident | — | `reason` |

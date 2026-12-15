@@ -150,7 +150,7 @@ import {
 import { forwardedFor } from "./fork-handoff.ts";
 import { applyRoutineOutcomeRoster, resolveTurnWorkId, ROUTINE_OUTCOME_TOOL } from "./routine-outcome.ts";
 import { applyRoutineOutboundRoster, hostExtrasForTurn, ROUTINE_OUTBOUND_TOOL } from "./routine-outbound.ts";
-import { preserveRoutineRun } from "./routine-retry-policy.ts";
+import { preserveRoutineRun, requiresReconciliation } from "./routine-retry-policy.ts";
 import { routinePolicy, runBoundary, historicalState, historicalRecall } from "./routine-authority.ts";
 import { isRoutineConversation } from "./routine-session.ts";
 import { resolveForkRuntime } from "./worktree-isolation.ts";
@@ -3320,7 +3320,10 @@ ${outcome.text}`;
           const previous = (Array.isArray(replay) ? replay : []).find((part): part is Anthropic.TextBlockParam => (part as { type?: string }).type === "text");
           outcome = { isError: true, text: `Outcome: refused — repeat limit reached; this call was not executed. Current effects are unverified; reconcile the target before further action. Historical result:\n${previous?.text ?? ""}\n\n${replayNote(toolUse.name, budget.repeatsOf(toolUse.name, toolUse.input ?? {}) + 1, chinese)}` };
           toolSpan?.end({}, new Error("repeat limit reached"));
-        } else { outcome = await dispatchTool(
+        } else {
+          const running = bus.flight?.runningIn(agent.id, conversation);
+          if (running?.executionId === executionId && requiresReconciliation(toolUse.name, (toolUse.input ?? {}) as Record<string, unknown>)) running.effectStarted = true;
+          outcome = await dispatchTool(
           toolUse.name,
           (toolUse.input ?? {}) as Record<string, unknown>,
           {

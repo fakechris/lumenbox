@@ -1219,6 +1219,19 @@ test("windows that passed while the host was not running are written down once a
 
 // INV-2643. A second alert to a routine that was still handling the first was refused as "already running", and a
 // routine an urgent event stopped was written down as having failed: three alerts and the monitor was paused.
+test("urgent listener waits for protected work to finish without cancelling or losing the next message", async () => {
+  let end!: () => void;
+  let calls = 0;
+  const scheduler = new Scheduler({
+    path: null, due: async () => [], defaultAgent: () => "ada",
+    listeners: async () => [{ slug: "watch", name: "Watch", path: "/watch", match: "watch", urgency: "urgent" }],
+    run: async () => { if (++calls === 1) await new Promise<void>(resolve => { end = resolve; }); return { result: "done" }; },
+  });
+  scheduler.makeWay = () => { setImmediate(end); return false; };
+  for (const messageId of ["a", "b"]) assert.deepEqual(await scheduler.heard({ messageId, chatKey: "test:room", text: "watch" }), ["watch"]);
+  assert.equal(calls, 2);
+});
+
 test("an urgent call to a routine that is still running takes its place instead of being refused; an ordinary one is refused as before; a run that made way is not a failure", async () => {
   const dir = tempDir("webhook-urgent-");
   try {

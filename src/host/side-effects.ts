@@ -46,13 +46,13 @@ export interface SideEffect {
   action?: string;
 }
 
-const DECLARED: Record<string, SideEffect & { mixed?: boolean; external?: boolean; routineDefault?: boolean; explore?: true }> = {
+const DECLARED: Record<string, SideEffect & { mixed?: boolean; readActions?: readonly string[]; external?: boolean; routineDefault?: boolean; explore?: true }> = {
   // Looks.
   FindMcpTool: { explore: true, tier: "observe" },
   read_file: { explore: true, routineDefault: true, tier: "observe" },
   list_dir: { explore: true, routineDefault: true, tier: "observe" },
   Teammates: { explore: true, tier: "observe" },
-  Jobs: { tier: "observe", mixed: true },
+  Jobs: { tier: "self", mixed: true, readActions: ["list"] },
   ReadHistory: { explore: true, tier: "observe" }, SearchHistory: { explore: true, tier: "observe" }, // every conversation it may read (INV-1751)
   ReadKept: { explore: true, tier: "observe" },
   OtherThreads: { tier: "observe" },
@@ -69,12 +69,12 @@ const DECLARED: Record<string, SideEffect & { mixed?: boolean; external?: boolea
   WaitForControl: { tier: "observe", mixed: true },
   // Ends the turn with nothing delivered; the reason goes in the record (INV-775).
   NothingToSay: { routineDefault: true, tier: "observe" },
-  browser_pages: { external: true, tier: "observe", mixed: true },
+  browser_pages: { external: true, tier: "self", mixed: true, readActions: ["list"] },
   browser_snapshot: { explore: true, external: true, tier: "observe" },
   browser_verify_write: { external: true, tier: "observe" },
   RunOperation: { tier: "reach", action: "replay a taught browser operation" },
   browser_read: { explore: true, external: true, tier: "observe" },
-  browser_scroll: { external: true, tier: "observe", mixed: true },
+  browser_scroll: { external: true, tier: "self", mixed: true },
   browser_wait_for: { explore: true, external: true, tier: "observe" },
 
   // The box, the agent's own records, the board, the team, and the person who asked.
@@ -134,7 +134,7 @@ const DECLARED: Record<string, SideEffect & { mixed?: boolean; external?: boolea
   // Authority.
   RunOnHost: { tier: "credential", action: "run a command on the person's own machine" },
   // This computer (INV-2394): reading a connected folder is a read; a copy out and a command ask by themselves (local-consent.ts).
-  local_files: { tier: "observe", mixed: true },
+  local_files: { tier: "self", mixed: true, readActions: ["list", "read"] },
   local_copy: { external: true, tier: "self", action: "copy a file between this computer and the sandbox" },
   local_run: { tier: "credential", action: "run a command on this computer" },
   browser_fill_secret: { tier: "credential", action: "type a stored secret into a web page" },
@@ -206,6 +206,9 @@ export function sideEffectOf(tool: string, input: Record<string, unknown> = {}):
   }
   const declared = DECLARED[tool];
   if (declared !== undefined) {
+    // Only explicitly observational variants are safe to interrupt. New
+    // actions inherit the tool's effect. Jobs.wait also consumes a receipt.
+    if (typeof input.action === "string" && declared.readActions?.includes(input.action)) return { tier: "observe" };
     const { tier, action } = declared;
     return action === undefined ? { tier } : { tier, action };
   }

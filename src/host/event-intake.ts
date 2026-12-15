@@ -52,9 +52,7 @@ import { type MissedEvents, type Refused, UndeliveredEvents, type Undelivered, u
 import { SUPERSEDED, type Urgency } from "./event-urgency.ts";
 import { readHandoff } from "./fork-handoff.ts";
 import { appendLine, type LedgerKind } from "./jsonl.ts";
-import { isForkChild } from "./pending-work.ts";
 import { CUT_BY_RESTART, INTERRUPTED, tookNothing } from "./routine-runs.ts";
-import { isRoutineConversation } from "./routine-session.ts";
 import { wayOut } from "./routine-stall.ts";
 
 export { type Urgency, urgencyOf } from "./event-urgency.ts";
@@ -150,12 +148,13 @@ type Sent = { delivered: boolean; why?: string };
 export interface ForkSeen { id: string; agentId: string; parent: string; child: string; status: string }
 
 export interface EventIntakeDeps {
+  canYield?(conversation: string, runId: string): boolean;
   executions?: import("./routine-execution.ts").RoutineExecutions;
   /** Where the ledger is kept. Absent: in memory, which is what a unit test wants. */
   path?: string;
   bus: {
     /** Stops this agent's turns the caller selects, never one a person opened; they stay cut off until `until` settles. */
-    supersede(agentId: string, select: (conversation: string) => boolean, until: Promise<unknown>): string[];
+    supersede(agentId: string, select: (conversation: string, runId?: string, origin?: string) => boolean, until: Promise<unknown>): string[];
     isActive(agentId: string, conversation: string): boolean;
     /** The conversations where a person's own turn is in flight. */
     personTurnsOf(agentId: string): string[];
@@ -370,12 +369,12 @@ export class EventIntake {
   }
 
   /** Whether an urgent event may cut off the turn in flight in this conversation. The bus adds its own rule: never a turn a person opened. */
-  mayCutOff(event: Pick<IntakeEvent, "agentId" | "conversation">, conversation: string): boolean {
+  mayCutOff(event: Pick<IntakeEvent, "agentId" | "conversation">, conversation: string, runId?: string, origin?: string): boolean {
     if (conversation === event.conversation || this.deps.parked(event.agentId, conversation)) return false;
-    if (isRoutineConversation(conversation)) return true;
-    if (!isForkChild(conversation)) return false;
+    if (runId) return this.deps.canYield?.(conversation, runId) === true;
+    if (origin !== "host:fork") return false;
     // A fork is background work once the turn that started it is over; while that turn runs, the fork is part of it.
-    const fork = this.deps.forks(event.agentId).find(row => row.child === conversation);
+    const fork = this.deps.forks(event.agentId).find(row => row.child === conversation && row.status === "running");
     return fork !== undefined && !this.deps.bus.isActive(event.agentId, fork.parent);
   }
 
@@ -388,7 +387,7 @@ export class EventIntake {
   private async raise(event: IntakeEvent, with_: { work?: Promise<unknown>; carried?: true; listed?: true }): Promise<void> {
     const { deps } = this, who = deps.nameOf(event.agentId), what = event.routine?.name ?? who;
     // Nothing is cut off for an event the agent starts no work on: there is nothing to make way for.
-    const stopped = with_.work === undefined ? [] : deps.bus.supersede(event.agentId, conversation => this.mayCutOff(event, conversation), with_.work.catch(() => {}));
+    const stopped = with_.work === undefined ? [] : deps.bus.supersede(event.agentId, (conversation, id, origin) => this.mayCutOff(event, conversation, id, origin), with_.work.catch(() => {}));
     const answering = with_.work === undefined ? [] : deps.bus.personTurnsOf(event.agentId).filter(conversation => conversation !== event.conversation);
     const detail = [stopped.length > 0 ? `cut off: ${stopped.join(", ")}` : "", answering.length > 0 ? `left running for a person: ${answering.join(", ")}` : ""].filter(Boolean).join("; ");
     // An event nothing else will close — nothing started or reported for it — is over once it is said.

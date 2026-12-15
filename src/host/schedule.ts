@@ -124,7 +124,7 @@ export class Scheduler {
   /** Where every routine event goes: the one intake (event-intake.ts, INV-2643). Set by whoever owns the doors, like `stallExplain`. */
   intake: ((event: RoutineEvent, work?: Promise<unknown>) => void) | undefined;
   /** Stops the run a routine has in flight, for an urgent event of that routine; it stays cut off until `until` settles. Set with `intake`. */
-  makeWay: ((agent: string, slug: string, until: Promise<unknown>) => void) | undefined;
+  makeWay: ((agent: string, slug: string, until: Promise<unknown>, key: string) => boolean | void) | undefined;
   /** What a routine's run is told of the urgent events it could not take, read as it is prepared (event-undelivered.ts, INV-2694). Set with `intake`. */
   missed: ((slug: string) => MissedEvents) | undefined;
   /** Routines whose stall was closed because they were switched off or removed, so that is noted once. */
@@ -510,7 +510,8 @@ export class Scheduler {
   private async yields(skill: { slug: string; boxId?: string; urgency?: Urgency }, agent: string): Promise<boolean> {
     if (skill.urgency !== "urgent" || this.makeWay === undefined) return false;
     let over = (): void => {};
-    this.makeWay(agent, skill.slug, new Promise<void>(resolve => { over = resolve; }));
+    // Even a protected run may finish on its own during the bounded wait.
+    this.makeWay(agent, skill.slug, new Promise<void>(resolve => { over = resolve; }), this.key(skill));
     for (let waited = 0; this.live.running(this.key(skill)) && waited < 10_000; waited += 20) await new Promise(resolve => setTimeout(resolve, 20));
     over();
     return !this.live.running(this.key(skill));

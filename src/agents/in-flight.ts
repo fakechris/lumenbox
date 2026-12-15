@@ -53,6 +53,8 @@ export interface InFlightTurn {
   controller: TurnInterrupt;
   /** True when the turn was started on a person's message, not by a wake. */
   userDriven: boolean;
+  routineRunId?: string;
+  effectStarted?: boolean;
   /** A person's work is moving in this turn — their message, or the host continuing it: side work yields (INV-1824). */
   forPerson?: boolean;
 }
