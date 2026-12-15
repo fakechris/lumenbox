@@ -75,7 +75,7 @@ test("resolve honours grants by agent, principal and wildcard; refuses otherwise
 });
 
 test("an expired grant is dead; an unreadable expiry is treated as expired", () => {
-  const { vault, cleanup } = tempVault();
+  const { vault, path, audit, cleanup } = tempVault();
   try {
     const past = "2020-01-01T00:00:00Z";
     const future = "2999-01-01T00:00:00Z";
@@ -87,6 +87,17 @@ test("an expired grant is dead; an unreadable expiry is treated as expired", () 
 
     vault.setSecret({ id: "S", value: "v", grants: [{ holder: "*", expiresAt: "not a date" }] });
     assert.equal(vault.resolve("S", { agentId: "a" }), undefined, "a garbage expiry is not a licence");
+
+    // A stored grant contains a non-string expiry. Loading must not silently turn it into a lasting grant.
+    for (const expiresAt of [null, 0, {}, [future]]) {
+      const grants = [{ holder: "agent:a", sandbox: true, expiresAt }, { holder: "agent:b", sandbox: true }];
+      writeFileSync(path, JSON.stringify({ secrets: [{ id: "S", value: "v", grants }] }));
+      const restored = new Vault(path, audit);
+      for (const where of ["host", "sandbox"] as const) {
+        assert.equal(restored.covers("S", { agentId: "a" }, new Date(), where), false, "invalid expiry stays invalid on restart");
+        assert.equal(restored.covers("S", { agentId: "b" }, new Date(), where), true, "valid neighboring grant survives");
+      }
+    }
   } finally {
     cleanup();
   }
