@@ -289,7 +289,7 @@ header.bar { position: relative; }
 #work-find { width: 180px; padding: 5px 10px; border-radius: 8px; border: 1px solid var(--border); background: var(--surface); font: inherit; font-size: 13px; }
 .row .under { flex-basis: 100%; display: flex; gap: 8px; align-items: flex-start; }
 .row .under:empty { display: none; } .row .decide { flex: 1; display: flex; flex-direction: column; gap: 6px; padding-left: 42px; } .row .decide .why { white-space: normal; }
-.row[data-inbox] { flex-wrap: wrap; }
+.row.inbox-row { flex-wrap: wrap; }
 .row[data-duty] .body > div, .list h2.group { white-space: normal; overflow-wrap: anywhere; }
 .row[data-duty] .open { align-items: flex-start; }
 .row[data-duty] .why { line-height: 1.55; }

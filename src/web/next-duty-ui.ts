@@ -19,16 +19,17 @@ function dutyControls(item, node, open, body, acts, under) {
     expanded(true);
     var action = draft.action, buttons = el("div", "acts");
     function choose(name) { draft.action = name; draw(draft); under.querySelector("textarea, select:not(.duty-more), button")?.focus(); }
-    function button(name, style, fn) {
-      var b = el("button", style, label(name));
+    function button(caption, style, fn) {
+      var b = el("button", style, caption);
       b.addEventListener("click", fn); buttons.appendChild(b); return b;
     }
     if (!action) {
       var primary = duty.kind === "input" ? "answer" : duty.kind === "risk" ? "ask" : draft.canRepair ? "resume" : "";
       if (draft.report) under.appendChild(el("div", "why", draft.report));
-      var hint = duty.kind === "credential" ? "repair" : duty.kind === "risk" && !duty.question && !draft.report ? "missing" : "guide." + duty.kind;
-      under.appendChild(el("div", "why", label(hint)));
-      if (primary) button("start." + primary, "act-primary", function () { choose(primary); });
+      var hint = duty.kind === "credential" ? t("ui.next.duty.repair") : duty.kind === "risk" && !duty.question && !draft.report
+        ? t("ui.next.duty.missing") : t("ui.next.duty.guide." + duty.kind);
+      under.appendChild(el("div", "why", hint));
+      if (primary) button(t("ui.next.duty.start." + primary), "act-primary", function () { choose(primary); });
       var more = el("select", "duty-more");
       more.setAttribute("aria-label", label("more")); option(more, "", label("more"));
       if (duty.kind === "input") option(more, "ask", label("ask"));
@@ -38,7 +39,7 @@ function dutyControls(item, node, open, body, acts, under) {
       more.addEventListener("change", function () { if (more.value) choose(more.value); });
       buttons.appendChild(more);
     } else {
-      var instruction = label("confirm." + action);
+      var instruction = t("ui.next.duty.confirm." + action);
       under.appendChild(el("div", "why", instruction));
       var field;
       if (action === "handoff") {
@@ -53,7 +54,7 @@ function dutyControls(item, node, open, body, acts, under) {
         field.addEventListener("input", function () { draft[action] = field.value; validate(); });
         under.appendChild(field);
       }
-      var submit = button(action, action === "dismiss" ? "act-danger" : "act-primary", function () {
+      var submit = button(label(action), action === "dismiss" ? "act-danger" : "act-primary", function () {
         if (draft.sending || submit.disabled) return;
         draft.sending = true; draw(draft);
         var payload = { id: item.ref, version: duty.version, action: action };
@@ -61,13 +62,13 @@ function dutyControls(item, node, open, body, acts, under) {
         else if (field) payload.text = field.value.trim();
         postJson("/api/exceptions/" + (action === "dismiss" ? "dismiss" : "duty"), payload).then(function (result) {
           delete store.ui.forms[key];
-          toast(result && result.repaired ? label("repaired") : label("saved." + action));
+          toast(result && result.repaired ? label("repaired") : t("ui.next.duty.saved." + action));
           refresh();
         }, function (error) { draft.sending = false; failed(error); render(); });
       });
-      function validate() { submit.disabled = draft.sending || !!(field && action !== "decline" && !field.value.trim()); }
+      function validate() { submit.disabled = !!draft.sending || !!(field && action !== "decline" && !field.value.trim()); }
       validate();
-      button("back", "act", function () { choose(""); });
+      button(label("back"), "act", function () { choose(""); });
     }
     under.appendChild(buttons);
     open.disabled = handle.disabled = !!draft.sending;

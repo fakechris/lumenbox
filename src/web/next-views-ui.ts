@@ -299,8 +299,7 @@ function undeliveredMark(mark) {
 }
 
 function inboxRow(item, readOnly) {
-  var node = el("div", "row"), open = el("button", "open"), body = el("span", "body"), acts = el("span", "acts"), under = el("div", "under");
-  node.dataset.inbox = "1";
+  var node = el("div", "row inbox-row"), open = el("button", "open"), body = el("span", "body"), acts = el("span", "acts"), under = el("div", "under");
   if (item.kind === "question" && item.answer && item.answer.questionId) node.dataset.questionId = item.answer.questionId;
   if (item.choice || item.resolution || item.duty) node.dataset.direct = "1";
   var headline = el("div", "title", itemTitle(item)), explanation = readOnly ? item.detail : owedText(item);
