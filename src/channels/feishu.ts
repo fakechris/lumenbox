@@ -1412,7 +1412,6 @@ export class FeishuChannel implements ChannelAdapter {
                 senderLabel,
                 text: "",
                 addressed: isAddressed(data.message ?? {}, await this.ownOpenId(), id => this.sentRoots?.chatKeyFor(id) !== undefined) === true,
-                ...(data.message?.chat_type === "p2p" ? { privateChat: true } : {}),
                 files: [{ name, base64 }],
               });
               // Anchored under the message it answers. `send(identity)` posts at the chat
