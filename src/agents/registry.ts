@@ -47,7 +47,7 @@ import {
   type MemoryRecord,
 } from "../host/memory.ts";
 import { envNumber } from "../config.ts";
-import { redactDeep } from "../host/secret-redaction.ts";
+import { redactEntry } from "../host/admitted-text.ts";
 import { TranscriptCache } from "./transcript-cache.ts"; import { readBoundedEpochs, type TranscriptReadBudget, type TranscriptEpochs } from "./transcript-bounded.ts";
 
 export const AGENT_DESCRIPTION_MAX_LENGTH = 12_000;
@@ -1376,7 +1376,7 @@ export class AgentRegistry {
   appendTranscript(agentId: string, entry: unknown, conversation = MAIN_CONVERSATION): void {
     mkdirSync(dirname(this.transcriptPathFor(agentId, conversation)), { recursive: true });
     // Vault values never land in the record in clear (INV-1186): hygiene, not containment.
-    appendLine(this.transcriptPathFor(agentId, conversation), JSON.stringify(redactDeep(entry)));
+    appendLine(this.transcriptPathFor(agentId, conversation), JSON.stringify(redactEntry(entry)));
   }
 
   readTranscript(agentId: string, conversation = MAIN_CONVERSATION): unknown[] {
