@@ -339,18 +339,13 @@ machinery's, not the model's:
   list; the wrong-box cases run against a real `AgentRegistry` with two boxes, both ways.
 - **A2** a retraction withdraws its fact in every phrasing `dedupeKey` collapses; a fact
   re-recorded *after* its retraction is live again.
-- **A3** the change this landed: `nearDuplicate` (one key wholly inside the other, or
-  ≥0.8 Jaccard at three tokens and more) collapses rephrasings in `recall` and in the
-  selector's candidates. Before it, six phrasings of "prefers short answers" filled a
-  200-character budget and pushed out the one fact the question needed. A changed value
-  ("eu-west-1" → "us-east-1") is deliberately *not* a near-duplicate: that is a conflict.
+- **A3** similar records are deferred to make room for distinct topics, then fill
+  remaining space. The selector sees all distinct candidates within its input budget.
 - **A4** conflicting facts are both kept, each with its own date, for the reader to weigh;
   a retraction plus a new fact is the verified correction chain and shows only the new one.
 - **A5** the report, printed by the test and re-runnable with
   `node --experimental-transform-types --test src/host/memory-quality.test.ts`: over the
-  20 non-registry fixtures, scored recall alone finds 16/21 required records before and
-  after (the remaining 5 need the selector, which the fixtures also exercise), and
-  near-duplicates in the body go from 11 to 0 at unchanged budgets.
+  non-registry fixtures, diversity ranking must preserve recall at the same budgets.
 
 Not here: a vector store, training, or a real-model comparison in `npm test`. The
 fixtures are a regression floor, not a claim of significance.
@@ -393,7 +388,7 @@ date it meant, never invent, and propose nothing when unsure. **Verify**, in cod
 id must exist and its `version` (the `memory-admin` digest) must still be the live one
 when the reply arrives — the same compare-and-swap Settings → Memory uses, so a line
 that moved between snapshot and apply is dropped, not overwritten; a merge names at least
-two lines and its text must carry at least `AGENTBOX_MAINTAIN_COVERAGE` (0.7) of each
+two distinct lines of identical standing and must preserve their exact texts joined by “ • ” (INV-3137). As an additional check its text must carry at least `AGENTBOX_MAINTAIN_COVERAGE` (0.7) of each
 source's tokens and may add no date, number, month or capitalised name and no more than
 `AGENTBOX_MAINTAIN_NOVEL_SHARE` (0.2) new words; a rewrite is exactly one substitution —
 one relative expression out, one ISO date within 90 days of the line's own `at` in, every
