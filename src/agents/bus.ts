@@ -966,12 +966,7 @@ export class AgentBus {
     await Promise.all(loops);
   }
 
-  /**
-   * Resolves once no agent has a turn in flight and no message is queued.
-   *
-   * Loops rather than awaiting once, because a finishing turn can send a message
-   * that wakes another agent, which is the whole point of the system.
-   */
+  /** Wait for turns and their queued follow-ups to drain. An idle bus is not evidence of an answered request. */
   async idle(timeoutMs = 10 * 60_000): Promise<void> {
     const deadline = Date.now() + timeoutMs;
     while (Date.now() < deadline) {

@@ -198,6 +198,27 @@ test("ambiguous aliases never become authority after a rename. Explicit ids rema
   assert.equal(store.decide("bash", {}, {agentId:"a2", agentName:"a1"}),undefined);
 });
 
+test("operator resource allowances require a consumed resource field", () => {
+  const url = parseRuleFile("site", file("effect: allow\nhost: example.com")).rule!;
+  const path = parseRuleFile("file", file("effect: allow\npath: /data")).rule!;
+  const input = {url:"https://example.com", path:"/data/file"};
+  assert.equal(ruleMatches(url,"WebFetch",input),true);
+  assert.equal(ruleMatches(path,"write_file",input),true);
+  for (const rule of [url,path]) {
+    for (const tool of ["bash","connector_request","future"]) assert.equal(ruleMatches(rule,tool,input),false);
+    for (const tool of ["WebFetch","write_file"]) assert.equal(ruleMatches(rule,tool,input,{ external:true }),false);
+  }
+  assert.equal(ruleMatches(path,"write_file",{path:"relative/file"}),false);
+  assert.equal(ruleMatches(path,"write_file",{path:"/data/../secret"}),false);
+});
+
+test("container home rules use the execution home and never treat a literal tilde as permission", () => {
+  const rule = parseRuleFile("files", file("effect: deny\npath: ~/.ssh")).rule!;
+  const input = {path:"/home/box/.ssh/key"};
+  assert.equal(ruleMatches(rule,"read_file",input,{onHostBox:false}),true);
+  assert.equal(ruleMatches({...rule,effect:"allow"},"read_file",{path:"~/.ssh/key"},{onHostBox:false}),false);
+});
+
 test("only literal word prefixes can grant authority, compound restrictions remain in force", () => {
   const rule = (effect: string, command = "npm test") => parseRuleFile("test", file("effect: " + effect + "\ntool: bash\ncommand: " + command)).rule!;
   for (const command of ["npm test", "npm   test -- --watch=false"]) assert.ok(ruleMatches(rule("allow"), "bash", { command }));
