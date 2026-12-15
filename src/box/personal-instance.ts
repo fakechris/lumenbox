@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
+import { isLoopbackPeer } from "../egress/loopback.ts";
 import { BOXD_PORT } from "../protocol/index.ts";
 import { networkNameFor } from "./box-network.ts";
 import type { PersonalBoxRecord } from "../host/personal-boxes.ts";
@@ -31,7 +32,7 @@ export async function personalDockerInstance(
       box.cap?.length || box.devices?.length || box.security?.length ||
       !Array.isArray(box.env) || box.env.includes("AGENTBOX_HOST_ENABLED") || box.env.includes("AGENTBOX_UI_TOKEN")) return;
   const port = box.ports[`${BOXD_PORT}/tcp`];
-  if (port?.length !== 1 || port[0].HostIp !== "127.0.0.1" || endpoint !== `http://127.0.0.1:${port[0].HostPort}` ||
+  if (port?.length !== 1 || !isLoopbackPeer(port[0].HostIp) || endpoint !== `http://${port[0].HostIp}:${port[0].HostPort}` ||
       Object.values(box.ports).filter(Boolean).length !== 1 || Object.keys(box.networks).length !== 1 ||
       !box.networks[network]?.NetworkID || !Array.isArray(box.mounts) || box.mounts.length !== 2) return;
   for (const [suffix, path] of [["work", "/home/box/work"], ["config", "/home/box/.config"]]) {
