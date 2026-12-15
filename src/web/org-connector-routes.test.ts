@@ -301,8 +301,9 @@ test("discovery and connector_request use the same live organisation scope and k
     const changed = { ...context, caller: { userId: "alice", orgReader: { member: "prior", gateway: false } } };
     assert.equal((await dispatchTool("connector_request", { connector, path: "/" }, changed)).outcome, "refused");
     const source = { key: "watch", definition: "def", runId: "run", messageId: "m", inputDigest: "digest" };
-    const routineRunOf = () => ({ id: "run", state: "taken" as const, source });
-    const routine = { ...context, caller: {}, routineRunOf, conversation: "routine/watch", workId: "run" };
+    const active = { id: "run", state: "taken" as const, routineSlug: "watch", source };
+    const routineRunOf = () => active;
+    const routine = { ...context, caller: {}, routineRunOf, conversation: "routine/watch", workId: "run", routineRunId: active.id };
     const attempt = () => dispatchTool("connector_request", { connector, path: "/" }, routine);
     assert.equal((await attempt()).outcome, "refused");
     const grant = { key: "watch", owner: "alice", definition: "def", fingerprint, slug: "watch" };

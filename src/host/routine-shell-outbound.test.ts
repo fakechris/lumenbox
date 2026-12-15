@@ -212,7 +212,7 @@ test("network isolation follows the grant even with opaque commands, children an
   const parent = childScope({ ...w.context, childTools: ["bash"] });
   assert.deepEqual(parent.tools, ["bash"]);
   const child = { ...w.context, conversation: "fork/one", routineParent: parent.routineParent };
-  const run: RoutineRunMarks = { state: "taken", routineSlug: "ops-watch", hostOutbound: true };
+  const run: RoutineRunMarks = { id: "current", state: "taken", routineSlug: "ops-watch", hostOutbound: true };
   for (const context of [w.context, child]) for (const background of [false, true]) {
     for (const command of ["printf cid_ops", "sh scripts/alert.sh", "report --destination $ROOM", "uptime"]) {
       const local = await dispatchTool("bash", { command, background }, { ...context, routineRunOf: () => run });
@@ -293,7 +293,7 @@ test("dispatch repeats the live run scope on direct and gateway calls", async ()
 
 test("unapproved routes restrict network tools across both dispatch paths, independent of consent tier", async () => {
   const w = world();
-  const run: RoutineRunMarks = { state: "taken", routineSlug: "ops-watch", hostOutbound: true };
+  const run: RoutineRunMarks = { id: "current", state: "taken", routineSlug: "ops-watch", hostOutbound: true };
   let dispatched = 0;
   const context = { ...w.context, routineRunOf: () => run, mcp: {
     owns: (name: string) => name === "vendor__query",
@@ -389,7 +389,7 @@ test("checks, runs and delegated scopes use the catalog slug even when conversat
   const { contentHash } = (await w.context.routineOutbound!.resolve(slug, agentId))!;
   w.routineGrants.approve({ agentId, slug, by: "user:chris", contentHash, grants: w.skill.outbound! });
   const request = { kind: "tool" as const, agentId, agentName: "Ada", tool: "bash", input: { command: "probe", network: true } };
-  const run: RoutineRunMarks = { state: "taken", routineSlug: slug, hostOutbound: true };
+  const run: RoutineRunMarks = { id: "current", state: "taken", routineSlug: slug, hostOutbound: true };
   const active = { ...w.context, routineRunOf: () => run };
   const child = { ...w.context, conversation: "fork/other", routineParent: routinePeerScope(active)!.routineParent };
   for (const ctx of [{ ...w.context, check: { slug, hostOutbound: true } }, active, child]) {
