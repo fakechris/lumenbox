@@ -2000,8 +2000,8 @@ ${outcome.text}`;
   const unbound = !bound && (unattended || (isRoutineConversation(conversation) && !personOpened));
   const childTools = routineScope ? narrowTools(effectiveTools, [...routineScope]) : effectiveTools;
   // MCP tools of this box (INV-2806) narrowed by bundles + allowlist (INV-439, INV-2720).
-  const boxServers = deps.bundles?.forBox(registry.boxOf(agent.id))?.mcpServers, mcp = deps.mcp?.forBox(registry.boxOf(agent.id).id);
-  const currentAllowedMcp = () => (deps.templateSetup !== undefined ? [] : (mcp?.toolsFor(boxServers) ?? [])).filter(tool => toolAllowed(effectiveTools, tool.name) && (!routineScope || routineScope.has(tool.name)));
+  const home = registry.boxOf(agent.id), mcp = deps.templateSetup !== undefined || activeFork?.mode === "explore" ? undefined : deps.mcp?.forBox(home.id);
+  const currentAllowedMcp = () => (mcp?.toolsFor(deps.bundles?.forBox(home)?.mcpServers) ?? []).filter(tool => toolAllowed(effectiveTools, tool.name) && (!routineScope || routineScope.has(tool.name)));
   const allowedMcp = currentAllowedMcp();
   // Past a certain number they stop being a list and start being a document every turn pays
   // for; then they go behind the lookup pair (tool-roster.ts), which is also where the less-used

@@ -101,7 +101,8 @@ import { type Orchestrations, parsePlan } from "./orchestrate.ts";
 import type { PendingWork } from "./pending-work.ts";
 import { awaitForkConsent } from "./fork-consent.ts";
 import { forkTool, runForkTool } from "./fork-tool.ts"; import { ASYNC_CONTRACT } from "./async-contract.ts";
-import { EXPLORE_WITHHELD_TOOLS, type ForkMode, isExploreMutatingCall, resolveChildToolPath } from "./worktree-isolation.ts";
+import { exploreAllows } from "./side-effects.ts";
+import { type ForkMode, resolveChildToolPath } from "./worktree-isolation.ts";
 import type { PolicyGate } from "./policy.ts";
 import { delegateCommand, delegateEnv, delegateModel, engineMissing, installCommand, presetsIn, probeCommand, quoteForShell } from "./presets.ts"; import { delegateTool } from "./delegate-tool.ts";
 import { readOutcome, textShape, withReadOutcome } from "./read-outcome.ts";
@@ -454,8 +455,7 @@ export const SILENCE_TOOL = "NothingToSay";
  * `OtherThreads` goes too: fork siblings share a prefix and would otherwise read each other.
  *
  * `RunOnHost` goes because it asks the person for approval, `computer` because it was never
- * offered outside the main conversation and a forged call must not run it; MCP tools are not
- * offered and the fork's context carries no MCP client, so a forged one is "unknown tool".
+ * offered outside the main conversation and a forged call must not run it; explore forks have no MCP client.
  *
  * Stated, not solved: `bash` and the browser reach the network. The fence is over *our*
  * channels; egress is a scope's policy (R4), not a tool list's.
@@ -2254,7 +2254,7 @@ evidence: {
   const offered = withheldFrom(allowed, tools);
   if (!fork) return offered;
   return offered.filter(
-    tool => !FORK_WITHHELD_TOOLS.has(tool.name) && (forkMode !== "explore" || !EXPLORE_WITHHELD_TOOLS.has(tool.name))
+    tool => !FORK_WITHHELD_TOOLS.has(tool.name) && (forkMode !== "explore" || exploreAllows(tool.name))
   );
 }
 
@@ -2500,6 +2500,10 @@ export async function dispatchTool(
   if (name === "UseMcpTool" && context.deferredTools?.some(tool => tool.name === executionTarget(name, input))) {
     return dispatchTool(executionTarget(name, input), (input.arguments ?? {}) as Record<string, unknown>, context);
   }
+  if (context.forkMode === "explore" && !exploreAllows(name, input)) {
+    context.pendingWork?.forks?.fenced(context.agent.id, context.conversation!, name);
+    return { text: `${name} is unavailable in a read-only fork. Return your findings to the parent.`, isError: true, outcome: "refused" };
+  }
   if (name !== ROUTINE_OUTCOME_TOOL && context.routineRunOf?.(context.conversation ?? MAIN_CONVERSATION)?.declared?.needsHuman) {
     return { text: "This run requested human help. End the turn without taking further action.", isError: true };
   }
@@ -2551,14 +2555,6 @@ export async function dispatchTool(
       isError: true,
     };
   }
-  if (isForkConversation(context.conversation) && context.forkMode === "explore") {
-    const exploreRefusal = isExploreMutatingCall(name, input);
-    if (exploreRefusal !== undefined) {
-      context.pendingWork?.forks?.fenced(context.agent.id, context.conversation!, name);
-      return { text: exploreRefusal, isError: true };
-    }
-  }
-
   if (DESKTOP_TOOLS.has(name)) {
     try { await context.ensureDesktop?.(); }
     catch (error) { return { text: error instanceof Error ? error.message : String(error), isError: true, unavailable: name }; }
