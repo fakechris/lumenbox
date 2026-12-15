@@ -538,6 +538,8 @@ function label(config: { name: string; box?: string }): string {
  * only ever used for the box it was saved for.
  */
 export interface McpView {
+  /** A visible server can finish startup after the roster is sent. */
+  pendingDiscovery?(serverNames?: readonly string[]): boolean;
   tools(): McpTool[];
   toolsFor(serverNames: readonly string[] | undefined): McpTool[];
   describeTools(input?: { server?: string; tool?: string; pattern?: string }, allowed?: readonly string[]): string;
@@ -696,6 +698,8 @@ export class McpManager implements McpView {
   forBox(box: string | undefined): McpView {
     return {
       tools: () => this.toolsOf(box),
+      pendingDiscovery: names => this.visible(box).some(server =>
+        (!names?.length || names.includes(server.config.name)) && !server.listTools().length),
       toolsFor: serverNames => this.toolsFor(serverNames, box),
       describeTools: (input, allowed) => this.describeTools(input, allowed, box),
       owns: name => this.serverFor(name, box) !== undefined,

@@ -446,7 +446,7 @@ test("a computer tool_use reaches the box and returns a screenshot image block",
         client,
         registry,
         bus,
-        box,
+        box, displayIndex: 1,
         resolution: {
           display: { width: 1280, height: 800 },
           api: { width: 1280, height: 800 },
@@ -521,14 +521,14 @@ test("SendToAgent from a turn actually wakes the other agent", async () => {
   }
 });
 
-test("a tool that throws is reported to the model, not the caller", async () => {
+test("a missing box is reported to the model without dispatching the tool", async () => {
   const { registry, cleanup } = fixture();
   try {
     const ada = registry.create({ name: "Ada" });
     const bus = new TestBus(registry, async () => {});
     const capture: Capture = { params: [] };
 
-    // No box, so the computer tool is unavailable and dispatch throws.
+    // No box, so the computer tool is unavailable.
     const { client } = stubClient(
       [
         message([toolUseBlock("computer", { actions: [{ action: "screenshot" }] })], "tool_use"),
@@ -2708,7 +2708,7 @@ test("the transcript records when a tool batch started and when its results were
       ada,
       [{ id: "m-test", fromId: "user", fromName: "user", text: "look", priority: false, receivedAt: "" }],
       new AbortController().signal,
-      { client, registry, bus, box: slowBox, resolution: undefined }
+      { client, registry, bus, box: slowBox, displayIndex: 1, resolution: undefined }
     );
 
     const transcript = registry.readTranscript(ada.id) as TranscriptEntry[];
@@ -3566,7 +3566,7 @@ test("a background fork returns at once and its findings arrive in the parent as
     });
     const bus = new TestBus(registry, async (agent, inbound, signal, conversation) => {
       for (const m of inbound) woken.push(`${conversation}:${m.fromId}:${m.text.slice(0, 40)}`);
-      await runTurn(agent, inbound, signal, { client, registry, bus, box: undefined, resolution: undefined, conversation });
+      await runTurn(agent, inbound, signal, { client, registry, bus, box: stubBox().box, resolution: undefined, conversation });
     });
     bus.sendFromUser(ada.id, "how many files?");
     await bus.wake(ada.id);
@@ -3593,7 +3593,7 @@ test("a model cannot execute a tool omitted by its profile, while a default agen
         message([textBlock("Finished.")]),
       ], capture);
       await runTurn(agent, [{ id: "permission-check", fromId: "user", fromName: "user", text: "look", priority: false, receivedAt: "" }],
-        new AbortController().signal, { client, registry, bus: new TestBus(registry, async () => {}), box, resolution: undefined });
+        new AbortController().signal, { client, registry, bus: new TestBus(registry, async () => {}), box, displayIndex: 1, resolution: undefined });
       if (agent.id === restricted.id) {
         assert.equal(calls.length, 0);
         assert.match(JSON.stringify(capture.params[1]?.messages), /unavailable in the current execution context/);
@@ -4613,4 +4613,25 @@ test("a continuous agent going round the same calls with the same results is sto
   } finally {
     cleanup();
   }
+});
+
+test("a side conversation cannot dispatch an unoffered tool even when its agent has no explicit tool list", async () => {
+  const { registry, cleanup } = fixture();
+  try {
+    const ada = registry.create({ name: "Ada" });
+    const bus = new TestBus(registry, async () => {});
+    for (const desktopLent of [false, true]) {
+      const { box, calls } = stubBox();
+      const capture: Capture = { params: [] };
+      const { client } = stubClient([
+        message([toolUseBlock("computer", { actions: [{ action: "screenshot" }] })], "tool_use"),
+        message([textBlock("Finished.")]),
+      ], capture);
+      await runTurn(ada, [{ id: "m-" + desktopLent, fromId: "user", fromName: "user", text: "inspect", priority: false, receivedAt: "" }],
+        new AbortController().signal, { client, registry, bus, box, conversation: "side-" + desktopLent, displayIndex: 1, desktopLent, resolution: undefined });
+      const offered = capture.params[0]!.tools!.some(t => "name" in t && t.name === "computer");
+      assert.equal(offered, desktopLent);
+      assert.equal(calls.some(call => call.kind === "computer"), offered);
+    }
+  } finally { cleanup(); }
 });
