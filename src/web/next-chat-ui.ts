@@ -406,6 +406,7 @@ function askCard(tool, agent, agentId, conversation, readOnly) {
   if (readOnly) return card;
   (tool.question.options || []).forEach(function (option) {
     var pick = el("button", "act", option);
+    if (tool.question.questionId) pick.disabled = !!store.ui.forms["sending:" + tool.question.questionId];
     pick.addEventListener("click", function () {
       var item = { with: agent ? agent.name : "", answer: { agentId: agentId, conversation: conversation, questionId: tool.question.questionId } };
       sendQuestionAnswer(item, option, choices, function () { settle(card, t("ui.next.done.sent", { name: item.with })); });

@@ -2154,6 +2154,7 @@ test("opening an Inbox question selects its agent, conversation and exact questi
   chat.loadedFor = "ada"; chat.entries = ["old"];
   let loads = 0, refreshes = 0; const topicReads: [string, boolean][] = [];
   const sendQuestionAnswer = pageFunction("sendQuestionAnswer", {
+    render: () => {},
     next, chat, loadThread: () => { loads++; }, openTopic: (conversation: string, quiet: boolean) => { topicReads.push([conversation, quiet]); },
     postJson: (path: string, body: unknown) => { posts.push([path, body]); return posts.length === 1 ? Promise.reject({ status: 503, error: "offline" }) : posts.length === 2 ? Promise.reject({ status: 409, error: "resolved" }) : Promise.resolve({}); },
     failed: (error: unknown) => failed.push(error), refreshSoon: () => { refreshes++; },
@@ -2161,6 +2162,8 @@ test("opening an Inbox question selects its agent, conversation and exact questi
   const field = { disabled: false, value: "Europe, because the data is there." }, button = { disabled: false };
   sendQuestionAnswer(item, field.value, [field, button], () => {});
   assert.deepEqual([field.disabled, button.disabled], [true, true], "controls cannot double-submit while a reply is pending");
+  sendQuestionAnswer(item, field.value, [{ disabled: false }], () => {});
+  assert.equal(posts.length, 1, "rebuilt controls must not submit the same pending question again");
   await new Promise(resolve => setImmediate(resolve));
   assert.deepEqual([field.disabled, button.disabled, field.value], [false, false, "Europe, because the data is there."], "a transient failure restores the controls and keeps the typed answer");
   sendQuestionAnswer(item, field.value, [field, button], () => {});

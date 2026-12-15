@@ -502,6 +502,7 @@ function inboxRow(item, readOnly) {
   }
   ((item.answer && item.answer.options) || []).forEach(function (option) {
     var pick = el("button", "act", option);
+    if (item.answer.questionId) pick.disabled = !!store.ui.forms["sending:" + item.answer.questionId];
     pick.addEventListener("click", function () {
       acts.querySelectorAll("button").forEach(function (other) { other.disabled = true; });
       if (item.answer.questionId) {
