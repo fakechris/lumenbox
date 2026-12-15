@@ -367,7 +367,7 @@ test("routing decisions have one obvious answer each", () => {
   // A group frame that says the bot is not in its @ list (a robot granted every group message) is not addressed;
   // one that does not say is, because the topic delivers only @-messages in a group.
   assert.deepEqual(roomFactsOf({ conversationType: "2", isInAtList: false, conversationTitle: " 群 " }), { privateChat: false, addressed: false, chatName: "群" });
-  assert.deepEqual(roomFactsOf({ conversationType: "2" }), { privateChat: false, addressed: true });
+  assert.deepEqual(roomFactsOf({ conversationType: "2" }), { privateChat: false });
 
   assert.deepEqual(chunkText("abcde", 2), ["ab", "cd", "e"]);
   assert.deepEqual(chunkText("", 5), []);

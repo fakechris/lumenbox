@@ -369,7 +369,7 @@ export const SOCKET_READY_TIMEOUT_MS = 45_000;
  *
  * A direct chat always is. In a group: a mention of the bot's own open_id, or a reply
  * whose parent (or root) is a message the bot sent. `undefined` when the bot's own id is
- * not known yet — the manager reads that as addressed, which is the old behaviour.
+ * not known yet. The manager applies the configured group policy.
  */
 export function isAddressed(
   message: {
@@ -381,7 +381,7 @@ export function isAddressed(
   botOpenId: string | undefined,
   sentByUs: (messageId: string) => boolean
 ): boolean | undefined {
-  if (message.chat_type !== "group") return true;
+  if (message.chat_type === "p2p") return true;
   if (message.parent_id !== undefined && sentByUs(message.parent_id)) return true;
   if (message.root_id !== undefined && sentByUs(message.root_id)) return true;
   if (botOpenId === undefined) return undefined;
@@ -865,7 +865,7 @@ export class FeishuChannel implements ChannelAdapter {
       this.log(
         `channel ${this.name}: could not learn the bot's own open_id (${
           error instanceof Error ? error.message : String(error)
-        }); group messages are read as addressed until it is known`
+        }); unconfirmed mentions follow the group policy`
       );
     }
     return this.ownOpenIdCache;
@@ -1078,7 +1078,7 @@ export class FeishuChannel implements ChannelAdapter {
                 ...(threadKey !== undefined ? { threadKey } : {}),
                 ...(cardMessageId !== undefined ? { messageId: cardMessageId } : {}),
                 senderLabel,
-                text: chosen, interaction: true,
+                text: chosen, interaction: true, addressed: true,
                 ...(data.action?.value?.questionId !== undefined ? { questionId: data.action.value.questionId } : {}),
               })
             )
@@ -1411,6 +1411,8 @@ export class FeishuChannel implements ChannelAdapter {
                 messageId,
                 senderLabel,
                 text: "",
+                addressed: isAddressed(data.message ?? {}, await this.ownOpenId(), id => this.sentRoots?.chatKeyFor(id) !== undefined) === true,
+                ...(data.message?.chat_type === "p2p" ? { privateChat: true } : {}),
                 files: [{ name, base64 }],
               });
               // Anchored under the message it answers. `send(identity)` posts at the chat
@@ -1482,13 +1484,15 @@ export class FeishuChannel implements ChannelAdapter {
           };
           const inviteIdentity = `${this.name}:${openId}`;
           this.log(`channel ${this.name}: meeting invite ${meetingNo} via video_chat message`);
-          void onMessage({
+          void this.ownOpenId().then(botId => onMessage({
             identity: inviteIdentity,
             ...(chatId !== "" ? { chatKey: `${this.name}:${chatId}` } : {}),
             messageId,
             senderLabel: invite.inviterName !== "" ? invite.inviterName : inviteIdentity,
+            ...(data.message?.chat_type === "p2p" ? { privateChat: true } : {}),
+            addressed: isAddressed(data.message ?? {}, botId, id => this.sentRoots?.chatKeyFor(id) !== undefined) === true,
             text: meetingInvitePrompt(invite, { allowRemoteControl: this.meetingRemoteControl }),
-          })
+          }))
             .then(reply =>
               reply !== undefined && reply !== "" && chatId !== ""
                 ? this.sendToChat(`${this.name}:${chatId}`, reply, { replyTo: messageId })
