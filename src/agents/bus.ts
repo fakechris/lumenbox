@@ -95,7 +95,7 @@ function isSteering(message: InboundMessage): boolean {
 }
 export class AgentBus {
   /** Recent sends per sender→recipient, for the repeat check in `send`. */
-  private readonly recentSends = new Map<string, { text: string; at: number }[]>();
+  private readonly recentSends = new Map<string, { text: string; at: number; scope: string }[]>();
   /** Chains the budget stopped, keyed sender→recipient; cleared when a person-opened turn sends. */
   private readonly paused = new Map<string, PausedChain>();
   private readonly pending = new Map<string, InboundMessage[]>(); readonly batchLimits = batchLimitsFrom(); // how much one turn takes (INV-1572)
@@ -210,14 +210,12 @@ export class AgentBus {
     const fromName = sender?.profile.name ?? input.fromId;
     const priority = input.priority ?? false;
 
-    // The same words to the same teammate within a few minutes is a repeat, not news: two
-    // days of a Grok team showed dozens of turns whose only output was "duplicate FYI,
-    // staying quiet" — each a wake, a prompt and a bill. Refused here with the reason, so
-    // the sender learns the rule instead of the recipient paying for it.
+    // Duplicate suppression applies only within one admitted request and one delivery mode.
     const recentKey = `${input.fromId}→${input.toId}`;
     const now = Date.now();
     const recent = (this.recentSends.get(recentKey) ?? []).filter(entry => now - entry.at < DUPLICATE_SEND_WINDOW_MS);
-    const repeat = recent.find(entry => entry.text === text);
+    const scope = JSON.stringify([input.work?.id, input.work?.generation, input.work?.epoch, input.childScope, input.expectResult !== false, priority, input.relayed === true]);
+    const repeat = recent.find(entry => entry.text === text && entry.scope === scope);
     if (repeat !== undefined) {
       this.recentSends.set(recentKey, recent);
       return (
@@ -260,7 +258,7 @@ export class AgentBus {
     };
 
     this.enqueue(input.toId, message);
-    recent.push({ text, at: now });
+    recent.push({ text, at: now, scope });
     this.recentSends.set(recentKey, recent.slice(-20));
     this.onEvent({
       type: "message_sent",
@@ -297,7 +295,7 @@ export class AgentBus {
     if (this.workAttention && !this.workAttention.eligible(target.id, message.conversation ?? MAIN_CONVERSATION, message) && !isSideWork(this.workAttention, target.id, message)) return `${promise} Held while their current user work is unfinished; priority does not interrupt it. Do not poll or ask for receipt.`;
     if (!expectsResult) return `${promise} This is informational; no result is awaited and no acknowledgement reply is requested.`;
     return priority
-      ? `${promise} Marked priority, so it interrupts their current non-user work and wakes them now.`
+      ? `${promise} Marked priority. Work serving a person is not interrupted.`
       : promise;
   }
 
@@ -421,7 +419,7 @@ export class AgentBus {
     // conversation — a priority note in the team room does not abort a Telegram task.
     const key = workerKey(agentId, message.conversation ?? MAIN_CONVERSATION);
     const running = this.active.get(key);
-    if (running && !running.userDriven) requestInterrupt(running, { by: "priority_message", reason: "priority_message" });
+    if (running && !running.userDriven && (!running.forPerson || personMessage(message))) requestInterrupt(running, { by: "priority_message", reason: "priority_message" });
     return admission;
   }
 
