@@ -32,7 +32,6 @@ import type { WorkReturn } from "../agents/work-attention.ts";
 
 import { hostBoxWrite } from "./host-box.ts"; import { runLaterOf, type RunLaterFinding } from "./run-later-paths.ts"; import { runLaterAction } from "./run-later-words.ts";
 import { SENSITIVE_INPUT_TTL_MS, type SensitiveInput } from "../protocol/sensitive-input.ts";
-import { classifyShell } from "./shell-readonly.ts";
 import { envNumber } from "../config.ts";
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { appendLine, appendLineDurably, type LedgerKind } from "./jsonl.ts"; import { COMPACT_AT, compactPolicyLog } from "./policy-compact.ts";
