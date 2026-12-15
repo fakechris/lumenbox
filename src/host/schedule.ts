@@ -453,7 +453,9 @@ export class Scheduler {
         if (run.clarifying && (outcome.result === "done" || outcome.result === "noop")) {
           outcome = { ...outcome, result: "blocked", code: "awaiting_clarification", reason: "Waiting for clarification." };
         }
-        if (this.incidents.unresolved(run.key, assigned) && outcome.code !== "help_risk") {
+        if (this.executions.open.get(run.key)?.pendingEffects?.length) {
+          outcome = { ...outcome, result: "blocked", code: "delivery_unconfirmed", reason: "Verify each unresolved action in Automations." };
+        } else if (this.incidents.unresolved(run.key, assigned) && outcome.code !== "help_risk") {
           try { run.requestHelp?.("risk", assigned); } catch (error) { this.log("Unable to record delivery help: " + String(error)); }
           outcome = { result: "blocked", code: "help_risk", reason: "Delivery needs a receipt check before retrying." };
         }
@@ -786,8 +788,6 @@ export class Scheduler {
     const called = { source: "webhook" as const, agent, skill, subject: body.trim() !== "" ? body : `called${from !== undefined ? ` by ${from}` : ""}`, ...(skill.deliver !== undefined ? { replyTo: skill.deliver } : {}) };
     const key = this.key(skill), down = standsDown(skill, this.holds.holdOf(key));
     if (down !== undefined) return this.undelivered(called, down);
-    // Refused rather than queued: a shortcut pressed twice on a train should not stack two runs
-    // of the same routine, and the second press is nearly always the same content.
     // An urgent call does not wait behind this routine's own run: that run makes way for it.
     await this.live.closeCut(() => skill, this.deps.scopeBox, key);
     const alertId = webhookAlert(body);

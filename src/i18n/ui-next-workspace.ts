@@ -112,7 +112,7 @@ export const UI_NEXT_WORKSPACE: Record<string, readonly [zh: string, en: string]
   "ui.next.auto.verifyOperator": ["运维操作 · 无负责人，请核对接收记录。", "Operator action · No owner. Verify the recipient’s records."],
   "ui.next.auto.isolationCheck": ["无法确认旧进程已退出，例程暂停。请重新连接原沙盒。仅当管理员已独立核实旧进程全部退出时，才可解除隔离等待。投递结果仍需单独核对。", "Reconnect the original sandbox. Clear this hold only after independently verifying that all previous processes exited. Delivery requires a separate check."],
   "ui.next.auto.stoppedVerified": ["我已核实旧进程全部退出", "I verified all previous processes exited"],
-  "ui.next.auto.verifyEffect": ["上次运行中断，外部操作结果未知。请先核对执行记录和接收方回执，再确认是否已经完成。", "An external action was interrupted. Check the execution record and recipient before confirming its result."],
+  "ui.next.auto.verifyEffect": ["操作结果未知。请核对这次操作的执行记录和接收方回执。确认只适用于这次操作。", "Outcome unknown. Check the execution record and recipient. Confirmation applies only to this operation."],
   "ui.next.auto.effectDone": ["已核实完成", "Verified complete"],
   "ui.next.auto.effectAbsent": ["已核实未完成", "Verified incomplete"],
   "ui.next.auto.verifyDelivery": ["请负责人先向接收方核对投递结果。确认未送达后，下一次运行可以重试。", "The owner should check with the recipient first. Confirming non-delivery permits a later retry."],

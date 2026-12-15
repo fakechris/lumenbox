@@ -234,7 +234,7 @@ test("closing A settles that occurrence across restart without closing B", async
   assert.equal(next.incidents.done("watch", "B"), false);
 });
 
-test("unknown CLI actions reserve only assigned alerts across restarts until verified (INV-3127)", async () => {
+test("unknown CLI actions gate the owning routine independently of alert identity (INV-3127)", async () => {
   const { RoutineIncidents } = await import("./routine-incidents.ts");
   const rows: import("./routine-runs.ts").RunRecord[] = [];
   const base = { slug: "watch", agent: "ada", run: "old", at: new Date().toISOString() };
@@ -245,12 +245,14 @@ test("unknown CLI actions reserve only assigned alerts across restarts until ver
     return ledger;
   };
   const first = read();
-  assert.equal(first.ignored("watch", "a")?.code, "awaiting-receipt");
+  assert.ok(first.reviewRequired("watch"));
+  assert.equal(first.reviewRequired("other"), false);
   assert.equal(first.ignored("watch", "c"), undefined);
   const [hold] = first.waiting("watch");
   assert.deepEqual(hold?.ids, ["a", "b"]);
   assert.ok(first.confirm("watch", "old", hold!.receipt.id, true, "owner", () => true));
-  assert.equal(read().ignored("watch", "b")?.code, "alert-done");
+  assert.equal(read().ignored("watch", "b"), undefined);
+  assert.equal(read().reviewRequired("watch"), false);
   assert.deepEqual(read().waiting("watch"), []);
 });
 

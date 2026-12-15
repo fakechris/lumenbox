@@ -119,7 +119,10 @@ test("only the owning boot can finish a routine, and an attempted effect survive
   assert.equal(unknown?.run, run.id);
   assert.deepEqual(await next.runNow("watch"), { ok: false, reason: "Previous action unconfirmed. Verify the result in Automations before retrying." });
   assert.ok(next.incidents.confirm("watch", run.id, unknown!.receipt.id, false, "owner", () => true));
-  assert.equal(scheduler().incidents.reviewRequired("watch"), false);
+  const verified = scheduler();
+  assert.equal(verified.incidents.reviewRequired("watch"), false);
+  const { runRecord } = await import("./routine-session.ts");
+  assert.match(runRecord(verified.runs("watch")), /"request","not-delivered"/);
   assert.equal(first.liveRunIn("routine/watch"), undefined);
   assert.equal((await dispatchTool("read_file", {}, context)).outcome, "refused");
   assert.throws(() => run.activity!({ kind: "attempt", id: "late", tool: "opaque" }));
@@ -267,4 +270,60 @@ test("webhook callers see a rejected journal admission in both modes", async () 
     assert.equal(scheduler.inFlight("watch"), false);
   }
   assert.equal(calls, 0);
+});
+
+test("an unconfirmed operation blocks new windows and other alert ids until each attempt is verified", async () => {
+  const { routineAction } = await import("./routine-retry-policy.ts");
+  const path = join(tempDir("uncertain-"), "ledger");
+  const hook = { slug: "collect", name: "Collect", path: "/p", webhook: true };
+  const parsed = parseSchedule("@every 1m");
+  assert.ok("schedule" in parsed);
+  let starts = 0, now = Date.now();
+  const make = () => new Scheduler({
+    path, defaultAgent: () => "ada", now: () => new Date(now),
+    due: async () => [{ ...hook, schedule: parsed.schedule }],
+    hooked: async () => [hook], run: async () => { starts++; },
+    runAndSay: async (_agent, _prompt, _tools, _slug, run) => {
+      starts++;
+      if (starts === 1) {
+        await routineAction(run, "Tell", {}, async () => ({ text: "done", outcome: "ok" }));
+        await routineAction(run, "edit_file", {}, async () => ({ text: "no acknowledgement", outcome: "unknown" }));
+        await routineAction(run, "bash", {}, async () => { throw Error("timeout"); });
+      }
+      return { result: "done", said: "ok" };
+    },
+  });
+  const fire = (s: Scheduler, alertId: string) => s.fireWebhook(hook, JSON.stringify({ alertId }), undefined, { wait: true });
+  await fire(make(), "A1");
+  const second = make();
+  assert.equal((await fire(second, "A2")).ok, false);
+  const held = second.incidents.waiting("collect");
+  assert.deepEqual(held.map(row => row.receipt.action), ["edit_file", "bash"]);
+  assert.notEqual(held[0]!.receipt.id, held[1]!.receipt.id);
+  const confirm = (s: Scheduler, row: typeof held[number]) => s.incidents.confirm("collect", row.run, row.receipt.id, true, "owner", () => true);
+  assert.ok(confirm(second, held[1]!));
+  assert.equal(confirm(second, held[1]!), false);
+  now += 120_000;
+  const third = make();
+  await third.tick();
+  assert.equal(starts, 1);
+  assert.equal(third.incidents.done("collect", "A1"), false);
+  assert.deepEqual(third.incidents.waiting("collect"), held.slice(0, 1));
+  assert.ok(confirm(third, held[0]!));
+  assert.equal((await fire(make(), "A2")).ok, true);
+  assert.equal(starts, 2);
+});
+
+test("restart folds only unmatched attempts, including two calls of the same tool", async () => {
+  const { RoutineExecutions } = await import("./routine-execution.ts");
+  const ledger = new RoutineExecutions();
+  const base = { slug: "watch", run: "r", agent: "ada", boot: "old", at: new Date().toISOString() };
+  ledger.note({ ...base, event: "started", execution: { boot: "old", id: "r", root: "r" } });
+  for (const id of ["a", "b"]) ledger.note({ ...base, event: "execution", activity: { kind: "attempt", id, tool: "bash" } });
+  ledger.note({ ...base, event: "execution", activity: { kind: "result", id: "a", outcome: "ok" } });
+  ledger.note({ ...base, boot: "wrong", event: "execution", activity: { kind: "result", id: "b", outcome: "ok" } });
+  assert.ok(ledger.write("watch", "finished", { ...base, code: "interrupted" }, row => {
+    assert.equal(row.effect, "unknown");
+    assert.deepEqual(row.pendingEffects, [{ id: "b", tool: "bash" }]);
+  }));
 });

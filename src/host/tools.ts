@@ -6,7 +6,7 @@ import { isDeliveryAction } from "./task-delivery.ts"; import { evidenceDigest }
 import { executionTarget } from "./tool-roster.ts"; import { resolveAllowedMcpTools, type AllowedMcpTools } from "./mcp-view.ts";
 import { TASK_PROGRESS_TOOL, runTaskProgressTool } from "./task-progress-tool.ts";
 import { childExecution, routineOwner } from "./routine-execution.ts";
-import { noteRoutineAction } from "./routine-retry-policy.ts";
+import { routineAction } from "./routine-retry-policy.ts";
 import { policySource } from "./routine-authority.ts";
 import { ROUTINE_OUTCOME_TOOL, type RoutineRunOf, dispatchRoutineOutcome, routineOutcomeToolDefinition } from "./routine-outcome.ts";
 import { ROUTINE_OUTBOUND_TOOL, type RoutineOutboundBridge, dispatchRoutineOutbound, routineOutboundToolDefinition } from "./routine-outbound.ts"; import { routineShellGate } from "./routine-shell-outbound.ts";
@@ -2527,8 +2527,8 @@ export async function dispatchTool(
   // This computer's tools ask the gate themselves, once, after deciding what is reachable (local-tools.ts); never in a fork.
   if (isLocalCall(name) && !isForkConversation(context.conversation)) {
     if (expired()) return stopped;
-    noteRoutineAction(owner, name, input);
-    return localTool(name, input, context, { box: boxOfAgent(context), unavailable: HOST_EXECUTION_UNAVAILABLE, ...callFor(context) });
+    return routineAction(owner, name, input, () => localTool(name, input, context,
+      { box: boxOfAgent(context), unavailable: HOST_EXECUTION_UNAVAILABLE, ...callFor(context) }));
   }
   // SendRoutineMessage checks the same request once it has the verified definition and destination.
   const gateRequest = gated.request, decision = name === ROUTINE_OUTBOUND_TOOL ? undefined : context.policy?.check(gateRequest);
@@ -2566,8 +2566,15 @@ export async function dispatchTool(
 
   if (expired()) return stopped;
   // The transport writes its own durable pending receipt before it can send.
-  if (name === ROUTINE_OUTBOUND_TOOL && owner?.incident) owner.reconcile = true;
-  else noteRoutineAction(owner, name, input);
+  if (name === ROUTINE_OUTBOUND_TOOL && owner?.incident) {
+    owner.reconcile = true;
+    return invokeTool(name, input, context, gated);
+  }
+  return routineAction(owner, name, input, () => invokeTool(name, input, context, gated));
+}
+
+async function invokeTool(name: string, input: Record<string, unknown>, context: ToolContext,
+  gated: Exclude<Awaited<ReturnType<typeof routineShellGate>>, { refused: string }>): Promise<ToolOutcome> {
   context.orchestrations?.beforeAction(context.conversation ?? MAIN_CONVERSATION, executionTarget(name, input), input);
   switch (name) {
     case "TaskProgress": return runTaskProgressTool(input, context);
@@ -4987,7 +4994,7 @@ export async function dispatchTool(
         const result = await context.mcp.callDetailed(target, input.arguments ?? {});
         return { text: result.text, ...(result.effects !== undefined ? { effects: result.effects, effectsFrom: target } : {}) };
       } catch (error) {
-        return { text: error instanceof Error ? error.message : String(error), isError: true };
+        return { text: error instanceof Error ? error.message : String(error), isError: true, outcome: "unknown" };
       }
     }
 
@@ -5000,7 +5007,7 @@ export async function dispatchTool(
         } catch (error) {
           return {
             text: error instanceof Error ? error.message : String(error),
-            isError: true,
+            isError: true, outcome: "unknown",
           };
         }
       }
