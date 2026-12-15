@@ -194,7 +194,10 @@ export const CHAT_COMMANDS: readonly ChatCommand[] = [
   {
     key: "continue",
     claims: /^\/continue(?:\s|$)/u,
-    forms: [{ syntax: "/continue <任务号> <内容>" }],
+    forms: [
+      { syntax: "/continue <任务号> <内容>", does: { zh: "给指定任务追加内容。", en: "Add an instruction to the named task." } },
+      { syntax: "继续 / continue", pattern: /^(?:继续|continue)[.!。！]?$/iu, does: { zh: "继续自己的当前请求，仍受暂停和撤回约束。", en: "Continue your current request, subject to pause and withdrawal." } },
+    ],
     summary: { zh: "给你正在进行的任务追加一句。", en: "Add an instruction to a task of yours that is running." },
     doors: "every",
     who: "owner",
@@ -305,6 +308,10 @@ function pattern(key: string, syntax?: string): RegExp {
 const claims = (key: string, text: string): boolean => chatCommand(key).claims!.test(text.trim());
 
 // ── the parsers the manager and the host dispatch through ─────────────────────────────
+
+export function isBareContinue(text: string): boolean {
+  return pattern("continue", "继续 / continue").test(text.trim());
+}
 
 export function isContextCommand(text: string): boolean {
   return claims("new", text);

@@ -1,3 +1,4 @@
+import { isBareContinue } from "../channels/commands.ts";
 import { afterPreemption, isSideWork, SIDE_LANE, SIDE_SPENT_REASON, sideBatch } from "./side-work.ts";
 import { TurnCustody } from "./turn-custody.ts";
 import { TurnExits, unfinishedNote, type StartedTurn } from "./turn-exit.ts";
@@ -388,6 +389,7 @@ export class AgentBus {
     // Recorded before it is queued, and before the sender is told anything. The other order would
     // acknowledge work that is not yet written down, which is the whole failure being fixed.
     if (!this.resourceAllowed(message)) throw Error("This resource was stopped by the operator.");
+    if (personMessage(message) && !message.workRelation && isBareContinue(message.text)) message = { ...message, continuationCommand: true };
     const prepared=this.userWork?.prepare(agentId,message);
     if (prepared && "how" in prepared) return prepared;
     message=prepared?.message??message;
