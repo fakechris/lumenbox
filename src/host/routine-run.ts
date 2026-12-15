@@ -176,7 +176,7 @@ async function during(host: RoutineRunHost, run: RoutineRunInput, record: AgentR
   } else {
     await host.settleIn(agentId, conversation);
   }
-  const unstarted = run.origin !== undefined ? undefined : routineNotStarted(host.bus, agentId, conversation, run.prompt, record.profile.name);
+  const unstarted = run.origin !== undefined ? undefined : routineNotStarted(host.bus, agentId, conversation, messageId, record.profile.name);
   const entries = host.registry.readTranscript(agentId, conversation);
   const ended = (): RoutineEnd => ownRun(host.turns, host.usage, messageId, { agentId, conversations: forkedFrom(host.forks?.(agentId) ?? [], conversation, sinceMs), sinceMs });
   const stale = (): boolean => stamp !== undefined && host.generations!.stale(stamp, `routine ${run.slug ?? run.identity ?? "ad-hoc"} delivery`);

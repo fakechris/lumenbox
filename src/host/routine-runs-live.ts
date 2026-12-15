@@ -270,8 +270,14 @@ export class LiveRuns {
 
   /** Resolve a late child by the original run even when two boxes share a conversation name. */
   activeIn(conversation: string, workId?: string): Run | undefined {
-    for (const run of this.going.values()) if (run.conversation === conversation && (!workId || run.id === workId)) return run;
-    return undefined;
+    let found: Run | undefined;
+    for (const run of this.going.values()) {
+      if (run.conversation !== conversation) continue;
+      if (workId !== undefined) { if (run.id === workId) return run; continue; }
+      if (found) return undefined; // ambiguous inspection across boxes
+      found = run;
+    }
+    return found;
   }
 
   /**
