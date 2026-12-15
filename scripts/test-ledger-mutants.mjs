@@ -9,6 +9,9 @@ import { hermeticEnv } from "./test-env.mjs";
 
 const source = fileURLToPath(new URL("../", import.meta.url));
 const mutants = [
+  { name: "trust-command-log-progress", file: "src/host/progress.ts", from: "if (state === \"ok\" && !outcome.isError)", to: "if (true)", witness: "changing logs never renew", test: "src/host/progress.test.ts" },
+  { name: "renew-goal-on-output", file: "src/host/progress.ts", from: "rounds.flatMap(r => [...r.signatures", to: "rounds.flatMap(r => [r.resultHash, ...r.signatures", witness: "a change of exit code resets a goal stall", test: "src/host/goal-loop.test.ts" },
+  { name: "renew-continuous-work-on-output", file: "src/host/continuous-work.ts", from: "...(round.statuses ?? [])", to: "round.resultHash, ...(round.statuses ?? [])", witness: "rolling history still detects a stall", test: "src/host/continuous-work.test.ts" },
   { name: "drop-human-admission", file: "src/agents/routine-identity.ts", from: "owner || message.childScope || personMessage(message)", to: "owner || message.childScope", witness: "a human request queued", test: "src/host/routine-recovery.test.ts" },
   { name: "infer-nondelivery-from-text", file: "src/channels/outbox-sender.ts", from: "!(error instanceof NotDelivered)", to: "!(error instanceof NotDelivered) && !/forbidden|timeout/i.test(String(error))", witness: "a post-dispatch exception", test: "src/channels/outbox-sender.test.ts" },
   { name: "forget-unknown-effect", file: "src/host/routine-incidents.ts", from: 'record.effect === "unknown"', to: 'false', witness: "unknown CLI actions", test: "src/host/routine-incidents.test.ts" },

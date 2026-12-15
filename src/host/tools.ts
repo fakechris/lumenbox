@@ -2790,7 +2790,8 @@ async function invokeTool(name: string, input: Record<string, unknown>, context:
       const shown = formatExec(result, input.timeout_ms ? Number(input.timeout_ms) : undefined, foregroundMs, ending);
       const said = secrets !== undefined ? `${shown}\n\n${sandboxSecretsNote(secrets.names, stdinName)}` : shown;
       const comparison = typeof compare === "function" ? await compare(result) : compare;
-      return { text: (gated.notice ?? "") + said + await routinesWritten() + (comparison ? "\n" + comparison : ""), outcome: result.timed_out || result.exit_code !== 0 ? "failed" : "ok" };
+      return { text: (gated.notice ?? "") + said + await routinesWritten() + (comparison ? "\n" + comparison : ""),
+        processStatus: result.still_running ? "running" : result.timed_out ? "timeout" : result.exit_code, outcome: result.timed_out || result.exit_code !== 0 ? "failed" : "ok" };
     }
 
     case "Orchestrate": {

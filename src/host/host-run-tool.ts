@@ -58,6 +58,7 @@ export function hostRunOutcome(command: string, result: HostRun, secrets: HostSe
   ].filter(part => part !== "");
   return {
     text: parts.join("\n\n"),
+    processStatus: result.timedOut ? "timeout" : result.code ?? "unknown",
     isError: result.code !== 0 && !result.timedOut,
     // A command that was handed a credential may have printed it. The record keeps
     // everything that makes the call auditable — what ran, which secrets by name,

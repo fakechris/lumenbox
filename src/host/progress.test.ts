@@ -10,6 +10,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
+  activityHash,
+  RoundOutcomes,
   classifyLimit,
   continuationPrompt,
   detectLoop,
@@ -23,12 +25,48 @@ import {
 
 const round = (signatures: string[], stateHash = "s0"): RoundRecord => ({ signatures, stateHash });
 
-test("only changed observations count, including on the last round", () => {
-  for (const changed of [true, false]) {
-    const rounds = ["a", "a", changed ? "b" : "a", undefined].map(resultHash => ({ ...round(["read"]), resultHash }));
-    assert.equal(detectLoop(rounds) === undefined, changed);
-    assert.equal(classifyLimit(rounds).kind, changed ? "progressing" : "looping");
+test("INV-3200: changing logs never renew a command with the same exit status", () => {
+  const run = (processStatus: number | "timeout", text: string) => {
+    const outcomes = new RoundOutcomes();
+    outcomes.record("id", "bash", {}, { processStatus, text, outcome: processStatus === 0 ? "ok" : "failed" });
+    return { ...round([signatureOf("bash", {})]), ...outcomes.finish([{ tool_use_id: "id", content: text }]) };
+  };
+  for (const status of [0, 1, "timeout"] as const) {
+    const repeated = Array.from({ length: 8 }, (_, i) => run(status, "elapsed " + i));
+    assert.ok(detectLoop(repeated.slice(0, 4), 12));
+    assert.ok(detectLoop(repeated, 12));
+    assert.equal(hasProgressed(repeated), false);
+    assert.equal(classifyLimit(repeated).kind, "looping");
+    assert.equal(activityHash(repeated), activityHash([run(status, "different")]));
+    const transitioned = [...repeated.slice(1), run(status === 0 ? 2 : 0, "elapsed 7")];
+    assert.equal(detectLoop(transitioned), undefined);
+    assert.equal(hasProgressed(transitioned), true);
+    assert.notEqual(activityHash(repeated), activityHash(transitioned));
   }
+});
+
+test("host and connected-folder commands report the process result independently of output", async () => {
+  const { hostRunOutcome } = await import("./host-run-tool.ts");
+  for (const code of [0, 1, null]) for (const timedOut of [true, false]) {
+    const result = hostRunOutcome("check", { code, timedOut, truncatedBytes: 0, stdout: "exit code: 42", stderr: "" },
+      { env: {}, inEnvironment: [], refused: [], toGit: [], finish: () => ({ erased: [] }) }, []);
+    assert.equal(result.processStatus, timedOut ? "timeout" : code ?? "unknown");
+  }
+});
+
+test("only fresh successful observations may consume the remaining repeat allowance inside one turn", () => {
+  const run = (text: string, isError = false) => {
+    const outcomes = new RoundOutcomes();
+    outcomes.record("id", "observe", {}, { text, isError });
+    return { ...round(["observe"]), ...outcomes.finish([{ tool_use_id: "id", content: text }]) };
+  };
+  const reads = Array.from({ length: 4 }, (_, i) => run(String(i)));
+  assert.equal(detectLoop(reads, 5), undefined);
+  assert.ok(detectLoop([...reads, run("new")], 5));
+  assert.ok(detectLoop([...reads, round(["observe"])], 10), "refused repeats are not fresh");
+  assert.ok(detectLoop(reads.map((_, i) => run(String(i), true)), 10));
+  assert.equal(hasProgressed(reads), false);
+  assert.equal(classifyLimit(reads).kind, "looping");
 });
 
 test("the same call with the same arguments, repeatedly, is a loop", () => {
