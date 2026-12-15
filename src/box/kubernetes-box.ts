@@ -89,6 +89,11 @@ function startFailure(error: KubernetesError): PersonalBoxStartError {
 export class KubernetesBoxDriver implements PersonalBoxDriver {
   constructor(private readonly options: KubernetesBoxDriverOptions) {}
 
+  async isolatedInstance(record: PersonalBoxRecord, endpoint: string): Promise<string | undefined> {
+    if (!record.image || record.image !== this.image) return;
+    return this.options.boxes.isolatedInstance(this.placement(record, ""), record.id, endpoint);
+  }
+
   get image(): string { return this.options.image; }
   /** The memory each box is placed with: the allocator's decision, the one number an estimate multiplies (INV-2220). */
   get memoryRequest(): string { return this.options.decision.resources.memoryRequest; }

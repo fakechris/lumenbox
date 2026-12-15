@@ -56,6 +56,8 @@ export type BoxUpgrade = {
 };
 
 export interface PersonalBoxDriver {
+  /** Read live platform resources only. A name, desired manifest or healthy daemon cannot attest isolation. */
+  isolatedInstance?(record: PersonalBoxRecord, endpoint: string): Promise<string | undefined>;
   upgrade?(record: PersonalBoxRecord, hooks: BoxUpgrade): Promise<import("../box/box-update.ts").UpdateResult>;
   readonly image?: string;
   /** One box's memory request as the allocator places it (`4Gi`): what starting a box asks of the cluster. Absent where the backend does not say. */
@@ -238,6 +240,35 @@ export class PersonalBoxes {
   }
   manages(id: string): boolean {
     return this.read((db) => this.records(db).some((row) => row.id === id));
+  }
+  /** A point-in-time observation. Recheck before dispatch, never cache across a wait or use as a grant. */
+  async isolatedInstance(box: BoxEntry, principalId: string): Promise<string | undefined> {
+    const driver = this.options.driver;
+    const endpoint = box.endpoint?.baseUrl;
+    if (!endpoint || !principalId || !driver.isolatedInstance) return;
+    const current = () => {
+      const row = this.read(db => this.own(db, principalId, box.id));
+      if (row.status !== "ready" || row.retained || row.worker !== undefined || row.transferAsked ||
+          row.handedFrom || this.running(row) || !this.options.authorize(principalId)) return;
+      const entries = this.options.entries();
+      const live = entries.find(entry => entry.id === row.id);
+      if (!live || entries.some(entry => entry !== live &&
+          (entry.id === row.id || entry.endpoint?.baseUrl === endpoint || entry.endpoint?.tokenFile === row.tokenFile))) return;
+      for (const entry of [box, live]) {
+        if (entry.id !== row.id || entry.kind !== "attached" || entry.screen !== undefined ||
+            entry.name !== row.name || entry.workDir !== DOCKER_WORK || entry.displayFloor !== 1 ||
+            entry.createdAt !== row.createdAt || entry.endpoint?.baseUrl !== endpoint || entry.endpoint.tokenFile !== row.tokenFile ||
+            !Array.isArray(entry.members) || entry.members.length !== 1 || entry.members[0] !== principalId) return;
+      }
+      return row;
+    };
+    try {
+      const row = current();
+      if (!row) return;
+      const instance = await driver.isolatedInstance(row, endpoint);
+      if (instance && JSON.stringify(row) === JSON.stringify(current())) return instance;
+    } catch { /* Missing evidence preserves the existing policy. */ }
+    return undefined;
   }
   private listed(owner?: string) {
     return this.read(db => this.records(db)
