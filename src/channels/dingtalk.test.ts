@@ -568,38 +568,24 @@ test("dingtalk.ts spells no identity by hand: dingtalk-sender.ts is the only pro
   assert.deepEqual(built.filter(expression => !chatKeys.includes(expression!)), []);
 });
 
-test("one send delivered twice under two msgIds runs once", async () => {
-  // The wire mints a fresh msgId when a sender's client retries, so the business-id
-  // dedupe passes both frames; the words are what repeat. Observed 0.9s apart.
+test("equal text under independent ids survives across and within senders", async () => {
   const state = harness();
-  await deliver(state, TEXT_FRAME({ ...GROUP_TEXT, msgId: "msg-a" }));
-  await deliver(state, TEXT_FRAME({ ...GROUP_TEXT, msgId: "msg-b" }).replace('"tr-1"', '"tr-2"'));
-  // Whitespace collapses, so a text-vs-richtext pair of the same send meets too.
-  await deliver(
-    state,
-    TEXT_FRAME({ ...GROUP_TEXT, msgId: "msg-c", text: { content: "hello  there\n" } }).replace(
-      '"tr-1"',
-      '"tr-3"'
-    )
-  );
-
-  assert.equal(state.turns.length, 1);
-  assert.match(state.decided.at(-1)!.reason ?? "", /same words arrived twice/);
+  for (const [msgId, senderStaffId] of [["a", "one"], ["b", "two"], ["c", "two"], ["b", "two"]] as const) {
+    await deliver(state, TEXT_FRAME({ ...GROUP_TEXT, msgId, senderStaffId }));
+  }
+  assert.deepEqual(state.turns.map(t => [t.messageId, t.identity]), [
+    ["a", "dingtalk:one"], ["b", "dingtalk:two"], ["c", "dingtalk:two"],
+  ]);
 });
 
-test("the same words in another room, or after the window, are a new message", async () => {
+test("when the business id is absent only a replay of the transport frame is dropped", async () => {
   const state = harness();
-  await deliver(state, TEXT_FRAME({ ...GROUP_TEXT, msgId: "msg-a" }));
-  await deliver(
-    state,
-    TEXT_FRAME({ ...GROUP_TEXT, msgId: "msg-b", conversationId: "cid9" }).replace('"tr-1"', '"tr-2"')
-  );
-  assert.equal(state.turns.length, 2, "another room saying the same thing is not a duplicate");
-
-  const recent = (state.adapter as unknown as { recentTexts: Map<string, number> }).recentTexts;
-  for (const [key, at] of recent) recent.set(key, at - 20_000);
-  await deliver(state, TEXT_FRAME({ ...GROUP_TEXT, msgId: "msg-c" }).replace('"tr-1"', '"tr-3"'));
-  assert.equal(state.turns.length, 3, "a repeat past the window is somebody saying it again");
+  const { msgId: _msgId, ...message } = GROUP_TEXT;
+  const frame = TEXT_FRAME(message);
+  await deliver(state, frame);
+  await deliver(state, frame);
+  await deliver(state, frame.replace('"tr-1"', '"tr-2"'));
+  assert.deepEqual(state.turns.map(t => t.messageId), ["tr-1", "tr-2"]);
 });
 
 test("task card variables are the template's whole contract, blanks for what is absent", () => {
@@ -977,21 +963,6 @@ test("a direct session's card prefers the asker's identity over the last-sender 
     "dtv1.card//IM_GROUP.cidY",
     "a wrong guess fails loudly once rather than silently always"
   );
-});
-
-test("the duplicate guard stays armed after an expired repeat", async () => {
-  // The original bug: the timestamp was pinned at first-ever sight, so the guard
-  // caught the first retry and went blind from the second occurrence onward —
-  // expiry passed, admission refreshed nothing, and the next retry ran free.
-  const state = harness();
-  await deliver(state, TEXT_FRAME({ ...GROUP_TEXT, msgId: "msg-a" }));
-  await deliver(state, TEXT_FRAME({ ...GROUP_TEXT, msgId: "msg-b" }).replace('"tr-1"', '"tr-2"'));
-  const recent = (state.adapter as unknown as { recentTexts: Map<string, number> }).recentTexts;
-  for (const [key, at] of recent) recent.set(key, at - 20_000);
-  await deliver(state, TEXT_FRAME({ ...GROUP_TEXT, msgId: "msg-c" }).replace('"tr-1"', '"tr-3"'));
-  assert.equal(state.turns.length, 2, "expired repeat is a fresh message — and refreshes");
-  await deliver(state, TEXT_FRAME({ ...GROUP_TEXT, msgId: "msg-d" }).replace('"tr-1"', '"tr-4"'));
-  assert.equal(state.turns.length, 2, "its own retry seconds later is caught again");
 });
 
 test("image uploads declare the bytes' true format, sniffed from magic", async () => {
