@@ -663,9 +663,7 @@ export class AgentBus {
       .filter(message =>
         (message.conversation ?? MAIN_CONVERSATION) === conversation &&
         message.fromId === "user" && message.synthetic !== true &&
-        // Only what steering will not take: a channel request (steerable false) keeps its own
-        // turn and so is never seen by this one. A steerable message is steering's, and while a
-        // turn is finishing R8 leaves it for the next turn on purpose.
+        // Only channel requests queued for their own turn. Steering owns steerable messages.
         message.steerable === false &&
         // Inclusive: a message stamped in the same millisecond the request went out was not in it.
         message.receivedAt >= since &&

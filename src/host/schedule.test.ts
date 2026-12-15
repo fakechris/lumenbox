@@ -1017,7 +1017,7 @@ test("a waiting webhook whose turn never started is told it did not run, and thr
     for (let call = 0; call < 3; call++) {
       const fired = await scheduler.fireWebhook({ slug: hook.slug }, "payload", undefined, { wait: true });
       assert.equal(fired.ok, false, "never {ok:true} with empty text");
-      assert.match(!fired.ok ? fired.reason : "", /Intake did not run: its agent is busy with an earlier request; send it again later/);
+      assert.match(!fired.ok ? fired.reason : "", /Intake did not start. Review its status in Automations before retrying/);
       assert.doesNotMatch(!fired.ok ? fired.reason : "", /secret plan/, "the caller holds the routine's secret, not the chat: no wait reason");
       assert.equal(scheduler.runs(hook.slug)[0]?.outcome, "failed");
       assert.match(scheduler.runs(hook.slug)[0]?.reason ?? "", /its turn did not start/);

@@ -76,7 +76,9 @@ export class OutboxSender {
     const routine = input.purpose.kind === "routine" ? input.purpose.delivery : undefined;
     const day = input.purpose.kind === "notice" && !help ? this.now().toISOString().slice(0, 10) : undefined;
     const incident = incidentId(input.purpose);
-    const id = incident ?? outboundId(input.chatKey, purpose, help?.person ?? input.text, day);
+    // Event results are obligations of a particular fork, even across midnight or a rerender.
+    const event = input.purpose.kind === "notice" ? input.purpose.eventReceipt : undefined;
+    const id = incident ?? (event ? outboundId(input.chatKey, "event", event) : outboundId(input.chatKey, purpose, help?.person ?? input.text, day));
     if (this.outbox.enqueue({ id, ...(incident ? { incident: true } : {}), chatKey: input.chatKey, purpose, text: input.text, ...(routine ? { routine } : {}), ...(help ? { help } : {}) }) === "duplicate") {
       const receipt = this.outbox.get(id);
       if (receipt?.status === "sent") return Promise.resolve({ delivered: true, duplicate: true });
