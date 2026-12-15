@@ -48,7 +48,7 @@ export const RULE_FIELDS: readonly RuleField[] = [
   { key: "effect", aliases: [], target: "effect", list: false, required: true, matcher: false, means: `One of ${RULE_EFFECTS.join(", ")}.`, example: "allow" },
   { key: "tool", aliases: ["tools"], target: "tools", list: true, required: false, matcher: true, means: "Tool names, or * for any tool.", example: "bash, RunOnHost" },
   { key: "command", aliases: ["commands"], target: "commands", list: true, required: false, matcher: true,
-    means: "For bash / RunOnHost: allow requires a prefix of complete literal words in a simple command. ask and deny match text prefixes, including compound commands.", example: "jira comment" },
+    means: "For bash / RunOnHost, allow matches a complete literal command exactly. List each argument variant separately. ask and deny match text prefixes only, so they cannot enforce general command bans.", example: "jira comment" },
   { key: "host", aliases: ["hosts"], target: "hosts", list: true, lowercase: true, required: false, matcher: true,
     means: "For browser_open, WebFetch and PoppyRequest, the requested URL's host, exact or *.example.com. Shell commands and redirects need network controls.", example: "*.atlassian.net" },
   { key: "path", aliases: ["paths"], target: "paths", list: true, required: false, matcher: true,

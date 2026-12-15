@@ -36,8 +36,8 @@ import { agentboxHome } from "../config.ts";
 import { bindRule, type RuleDirectory } from "./rule-subjects.ts";
 import { fieldValue, isRuleEffect, RULE_EFFECTS, RULE_FIELDS, ruleField, type RuleEffect, type RuleFieldTarget } from "./rules-grammar.ts";
 import { DOCKER_HOME } from "./box-paths.ts";
-import { plainWords, prefixCovers } from "./command-prefix.ts";
-import { namesTool } from "./local-tool-names.ts";
+import { plainWords } from "./command-prefix.ts";
+import { isHostCommand, namesTool } from "./local-tool-names.ts";
 
 export type { RuleEffect } from "./rules-grammar.ts";
 
@@ -47,7 +47,7 @@ export interface Rule {
   effect: RuleEffect;
   /** Tool names, or ["*"]. Empty means the rule has no structured matcher. */
   tools: string[];
-  /** Command prefixes for bash / RunOnHost. */
+  /** Complete literal commands for allow, text prefixes for ask and deny. */
   commands: string[];
   /** Hosts, exact or `*.example.com`, for tools whose input carries a URL. */
   hosts: string[];
@@ -104,6 +104,11 @@ export function parseRuleFile(id: string, content: string): { rule?: Rule; probl
     if (!field.list) continue;
     const values = list(fieldValue(meta, field));
     lists[field.target] = field.lowercase === true ? values.map(value => value.toLowerCase()) : values;
+  }
+  if (effect === "allow" && fieldValue(meta, ruleField("commands")) !== undefined) {
+    if (!lists.commands?.length || lists.commands.some(command => !plainWords(command))) {
+      return { problem: "An allow rule needs complete literal commands, one per comma-separated entry." };
+    }
   }
   const name = fieldValue(meta, ruleField("name"));
   return {
@@ -177,10 +182,12 @@ export function ruleMatches(
   if (!matches(agents, caller?.agentId, caller?.agentName) || !matches(rule.principals, caller?.id, caller?.name)) return false;
   if (rule.tools.length > 0 && !rule.tools.includes("*") && !namesTool(rule.tools, tool)) return false; // a rule naming RunOnHost names local_run (INV-2394)
   if (rule.commands.length > 0) {
-    const command = typeof input.command === "string" ? input.command.trim() : "";
-    if (command === "" || !rule.commands.some(prefix => rule.effect === "allow"
-      ? prefixCovers(plainWords(prefix) ?? [], command)
-      : command.startsWith(prefix))) return false;
+    const command = typeof input.command === "string" ? input.command : "";
+    if (rule.effect === "allow") {
+      // An opaque CLI can give any extra argument an effect. Only its declared invocation is covered.
+      if (caller?.external || (tool !== "bash" && !isHostCommand(tool))) return false;
+      if (!plainWords(command) || !rule.commands.includes(command)) return false;
+    } else if (!rule.commands.some(prefix => command.trim().startsWith(prefix))) return false;
   }
   if (rule.hosts.length > 0) {
     // Only these built-ins consume a top-level URL as their destination. A caller

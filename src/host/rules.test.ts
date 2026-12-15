@@ -19,7 +19,7 @@ test("a rule file needs frontmatter, a known effect and a body", () => {
   assert.match(parseRuleFile("x", "no frontmatter").problem ?? "", /no frontmatter/);
   assert.match(parseRuleFile("x", file("effect: maybe")).problem ?? "", /effect must be allow, ask or deny/);
   assert.match(parseRuleFile("x", file("effect: allow", "")).problem ?? "", /body is empty/);
-  const rule = parseRuleFile("jira", file("name: Jira comments\neffect: allow\ntool: bash, RunOnHost\ncommand: jira comment, jira issue view  # prefixes\nhost: *.Atlassian.net")).rule!;
+  const rule = parseRuleFile("jira", file("name: Jira comments\neffect: allow\ntool: bash, RunOnHost\ncommand: jira comment, jira issue view  # commands\nhost: *.Atlassian.net")).rule!;
   assert.equal(rule.name, "Jira comments");
   assert.deepEqual(rule.tools, ["bash", "RunOnHost"]);
   assert.deepEqual(rule.commands, ["jira comment", "jira issue view"]);
@@ -30,7 +30,7 @@ test("a rule file needs frontmatter, a known effect and a body", () => {
 });
 
 test("every matcher a rule states must hold; a rule with none matches nothing structurally", () => {
-  const rule = parseRuleFile("r", file("effect: allow\ntool: bash\ncommand: jira comment")).rule!;
+  const rule = parseRuleFile("r", file("effect: allow\ntool: bash\ncommand: jira comment --issue X-1 ok")).rule!;
   assert.equal(ruleMatches(rule, "bash", { command: "jira comment --issue X-1 ok" }), true);
   assert.equal(ruleMatches(rule, "bash", { command: "jira comment --issue X-1 'ok'" }), false);
   assert.equal(ruleMatches(rule, "bash", { command: "jira issue delete X-1" }), false);
@@ -47,7 +47,7 @@ test("every matcher a rule states must hold; a rule with none matches nothing st
 
 test("the strictest matching rule decides: deny over ask over allow", () => {
   const rules = [
-    parseRuleFile("allow-git", file("effect: allow\ntool: bash\ncommand: git")).rule!,
+    parseRuleFile("allow-git", file("effect: allow\ntool: bash\ncommand: git status, git push origin main, git push --force origin main")).rule!,
     parseRuleFile("ask-push", file("effect: ask\ntool: bash\ncommand: git push")).rule!,
     parseRuleFile("deny-force", file("effect: deny\ntool: bash\ncommand: git push --force")).rule!,
   ];
@@ -92,7 +92,7 @@ test("a rule can be written about one person, and an unattributed turn never inh
     "name: chris pushes his own branches",
     "effect: allow",
     "tool: bash",
-    "command: git push",
+    "command: git push origin HEAD",
     "principal: Chris",
     "---",
     "Chris pushes feature branches all day; asking each time teaches him to click yes without reading.",
@@ -114,7 +114,7 @@ test("a rule can be written about one person, and an unattributed turn never inh
   assert.equal(ruleMatches(byId, "bash", input, { id: "p-mia", name: "Mia" }), false);
 
   // A rule with nobody named is everyone's, as every rule written before this was.
-  const { rule: everyones } = parseRuleFile("everyone", ["---", "effect: allow", "tool: bash", "command: git push", "---", "Anyone here may push."].join("\n"));
+  const { rule: everyones } = parseRuleFile("everyone", ["---", "effect: allow", "tool: bash", "command: git push origin HEAD", "---", "Anyone here may push."].join("\n"));
   assert.ok(everyones);
   assert.deepEqual(everyones.principals, []);
   assert.equal(ruleMatches(everyones, "bash", input, undefined), true);
@@ -219,13 +219,26 @@ test("container home rules use the execution home and never treat a literal tild
   assert.equal(ruleMatches({...rule,effect:"allow"},"read_file",{path:"~/.ssh/key"},{onHostBox:false}),false);
 });
 
-test("only literal word prefixes can grant authority, compound restrictions remain in force", () => {
+test("operator allowances cover complete literal commands, compound restrictions remain in force", () => {
   const rule = (effect: string, command = "npm test") => parseRuleFile("test", file("effect: " + effect + "\ntool: bash\ncommand: " + command)).rule!;
-  for (const command of ["npm test", "npm   test -- --watch=false"]) assert.ok(ruleMatches(rule("allow"), "bash", { command }));
+  for (const command of ["npm test", "npm test -- --watch=false", "git status", "new-tool check item"]) {
+    const grant = rule("allow", command);
+    assert.ok(ruleMatches(grant, "bash", { command }));
+    assert.equal(ruleMatches(grant, "bash", { command }, { external: true }), false);
+    assert.equal(ruleMatches({ ...grant, tools: [] }, "Tell", { command }), false);
+    assert.equal(ruleMatches(grant, "bash", { command: command + " more" }), false);
+  }
+  for (const [configured, command] of [
+    ["find .", "find . -delete"], ["git log", "git log --output=out"],
+    ["env", "env helper"], ["xargs", "xargs helper"], ["sh", "sh script"],
+    ["npm test", "npm test -- --reporter=./x"],
+  ] as const) assert.equal(ruleMatches(rule("allow", configured), "bash", { command }), false);
   for (const tail of ["ing", " && other", ";other", " | other", " $(other)", " `other`", " > out", "\nother", " *"]) {
     const command = "npm test" + tail;
     assert.equal(ruleMatches(rule("allow"), "bash", { command }), false, tail);
     for (const effect of ["ask", "deny"]) assert.ok(ruleMatches(rule(effect), "bash", { command }));
   }
-  assert.equal(ruleMatches(rule("allow", "npm test && other"), "bash", { command: "npm test && other" }), false);
+  for (const invalid of ["npm test && other", "npm test, npm test | other", "", ","]) {
+    assert.ok(parseRuleFile("bad", file("effect: allow\ntool: bash\ncommand: " + invalid)).problem);
+  }
 });
