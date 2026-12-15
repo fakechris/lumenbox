@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { appendFileSync, cpSync, existsSync, readFileSync, readdirSync, statSync } from "node:fs";
+import { DOCKER_WORK } from "../box-paths.ts";
+import { appendLine } from "../jsonl.ts";
+import { cpSync, existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { AgentRegistry } from "../../agents/registry.ts";
 import type { BoxClient } from "../../box/client.ts";
@@ -38,7 +40,7 @@ export function fixture(root: string, version: Version) {
   cpSync(home, root, { recursive: true });
 }
 
-const path = "/home/box/work/report.txt";
+const path = join(DOCKER_WORK, "report.txt");
 export function effects(root: string) {
   const file = join(root, "effects.log");
   return existsSync(file) ? readFileSync(file, "utf8").trim().split("\n") : [];
@@ -46,7 +48,7 @@ export function effects(root: string) {
 
 export function machine(root: string) {
   const registry = new AgentRegistry(join(root, "agents"));
-  const note = (value: string) => appendFileSync(join(root, "effects.log"), value + "\n");
+  const note = (value: string) => appendLine(join(root, "effects.log"), value);
   const box = new Proxy({
     health: async () => ({ ok: true }),
     ensureDisplay: async (index: number) => ({ display: index }),
