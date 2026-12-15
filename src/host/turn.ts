@@ -1525,8 +1525,8 @@ async function runContextTurn(agent: AgentRecord, inbound: readonly InboundMessa
   let lastFinalText: string | undefined, sentBack: string | undefined; // sentBack: an answer a gate held for another look (sent-back.ts)
   /** The whole turn's spend, for a goal's budget (INV-772). */
   const turnUsage = { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 };
-  // The first specific failure class this turn saw, kept across retries (INV-1235): filed under what first went wrong, not the last wrapper.
-  let failureSeen: FailureCategory | undefined, modelAuthRejected = false, connectionFailed = false;
+  // Keep the first diagnosis separate from retry evidence (INV-1235).
+  let modelFailure: FailureCategory | undefined, failureSeen: FailureCategory | undefined, modelAuthRejected = false, connectionFailed = false;
   const noteFailureClass = (error: unknown): FailureCategory => {
     failureSeen = keepFirstSpecific(failureSeen, classifyFailureOf(error));
     return failureSeen;
@@ -1560,7 +1560,7 @@ async function runContextTurn(agent: AgentRecord, inbound: readonly InboundMessa
       if (closesWithTurn(card)) deps.tasks!.turnFinished(card!.id);
     }
     deps.tasks?.progress.close(progressContext);
-    deps.turns?.end(turnId, how, new Date(), category, keptThisTurn);
+    deps.turns?.end(turnId, how, new Date(), category, keptThisTurn, modelFailure);
     deps.steps?.closed(turnId); registry.configVersions.release(turnId); // the version it held (INV-1669)
     deps.onEnd?.({ how, category });
   };
@@ -1639,8 +1639,7 @@ async function runContextTurn(agent: AgentRecord, inbound: readonly InboundMessa
     connectorsFor(deps, agent, registry, conversation, workId),
     activeFork?.mode
   );
-  // A transcript proves a previous request, never present authority. Use the same
-  // current box and agent roster on both recovery paths, then dispatch under policy.
+  // Both replay paths must use the current roster (INV-3134).
   const replayScope = sharedRoutineScope(inbound);
   const replayTools = replayScope ? narrowTools(effectiveTools, [...replayScope]) : effectiveTools;
   const resumable = deps.resumeOf && !isolated
@@ -2647,7 +2646,9 @@ ${outcome.text}`;
       console.error(
         `[turn] ${agent.profile.name}: giving up on round ${round}: ${recoveries.exhausted ? "cumulative retry limit reached" : retry.reason}`
       );
-      modelAuthRejected = classifyStructuredFailureOf(error) === "auth";
+      modelFailure = classifyStructuredFailureOf(error);
+      modelAuthRejected = modelFailure === "auth";
+      if (recoveries.exhausted) modelFailure = undefined;
       throw recoveries.exhausted ? new Error("The cumulative model recovery allowance is exhausted; progress is partial.", { cause: error }) : error;
     }
 
