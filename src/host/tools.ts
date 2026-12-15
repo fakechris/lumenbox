@@ -3829,7 +3829,7 @@ export async function dispatchTool(
         // request goes back confirmed; without one the agent is told to wait, and that
         // asking again does not help until a person answers.
         if (error instanceof BoxError && error.status === 428) {
-          const finding = message.replace(/^IRREVERSIBLE:\s*/, "");
+          const finding = (error.finding ?? message).replace(/^IRREVERSIBLE:\s*/, "");
           const observed = name === "browser_act" && request.action === "type" ? parseSensitiveInput(error.sensitiveInput) : undefined;
           const sensitive = observed !== undefined && observed.valueHash === inputValueHash(request.text ?? "") ? observed : undefined;
           if (context.policy === undefined) {
@@ -3856,7 +3856,7 @@ export async function dispatchTool(
             return { text: outcomeLine("refused", decision.reason), isError: true, ...(decision.approval !== undefined ? { approval: { id: decision.approval.id } } : {}) };
           }
           try {
-            return afterCommit(writePathKey(context.agent.id, context.conversation), input, render(await box.browser({ ...request, confirmed: true, ...(sensitive !== undefined ? { inputApproval: { ...sensitive, expiresAt: decision.inputExpiresAt ?? Date.now() + SENSITIVE_INPUT_TTL_MS } } : {}) })));
+            return afterCommit(writePathKey(context.agent.id, context.conversation), input, render(await box.browser({ ...request, confirmed: true, approvedFinding: finding, ...(sensitive !== undefined ? { inputApproval: { ...sensitive, expiresAt: decision.inputExpiresAt ?? Date.now() + SENSITIVE_INPUT_TTL_MS } } : {}) })));
           } catch (again) {
             const why = again instanceof Error ? again.message : String(again);
             return { text: outcomeLine(boxErrorOutcome(again) ?? "failed", why), isError: true, outcome: boxErrorOutcome(again) ?? "failed" };

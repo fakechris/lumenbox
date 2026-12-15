@@ -15,6 +15,7 @@
  * cluster, in a pod labelled `agentbox/role=control` — the one label a box's policy admits.
  */
 
+import { browserPublicKey } from "./browser-key.ts";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { boxBackendFromEnvironment } from "../config.ts";
@@ -42,6 +43,7 @@ function shortHash(value: string): string {
 }
 
 export interface KubernetesBoxDriverOptions {
+  approvalKey?: () => string;
   boxes: KubeBoxes;
   /** Pinned: the image a box is created with is the image it is recovered with. */
   image: string;
@@ -97,7 +99,7 @@ export class KubernetesBoxDriver implements PersonalBoxDriver {
       name: record.name,
       owner: { [BOX_LABEL]: shortHash(record.id), [OWNER_LABEL]: shortHash(record.owner) },
       spec: { image: this.options.image },
-      tokens: { box: token },
+      tokens: { box: token, browserApprovalKey: this.options.approvalKey?.() },
       decision: this.options.decision,
     };
   }
@@ -208,7 +210,7 @@ export class KubernetesBoxDriver implements PersonalBoxDriver {
  * The driver a server's provisioned boxes use. The desktop installation is the owner's own
  * machine and its boxes are its own Docker's — never a cluster (route B, INV-1687).
  */
-export function provisionedBoxDriver(desktop: boolean, inject: { api?: KubeApi; env?: NodeJS.ProcessEnv; log?: (line: string) => void } = {}): PersonalBoxDriver {
+export function provisionedBoxDriver(desktop: boolean, inject: { approvalKey?: () => string; api?: KubeApi; env?: NodeJS.ProcessEnv; log?: (line: string) => void } = {}): PersonalBoxDriver {
   const settings = boxBackendFromEnvironment(inject.env);
   if (settings.backend === "docker") return new PersonalDocker();
   if (desktop) throw new Error("AGENTBOX_BOX_BACKEND=kubernetes is for a server installation; the desktop app's boxes run on this machine's Docker.");
@@ -228,7 +230,7 @@ export function provisionedBoxDriver(desktop: boolean, inject: { api?: KubeApi; 
   return new KubernetesBoxDriver({
     boxes,
     image,
-    log: inject.log,
+    log: inject.log, approvalKey: inject.approvalKey ?? browserPublicKey,
     decision: staticDecision({ ...(settings.memory ? { memory: settings.memory } : {}), ...(settings.storage ? { storage: settings.storage } : {}) }),
   });
 }

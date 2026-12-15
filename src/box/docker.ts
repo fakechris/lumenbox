@@ -7,6 +7,7 @@
  * reimplement. Every call is execFile with an argument array — no shell.
  */
 
+import { browserPublicKey } from "./browser-key.ts";
 import { agentboxHome, boxRegionArgs, chosenBoxCpus, envNumber, loadConfig } from "../config.ts";
 import { execFile, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
@@ -135,6 +136,7 @@ export interface BoxConfig {
   /** Extra `docker run` arguments, e.g. volume mounts. */
   runArgs: string[];
   /** Resolves the installation's current region settings when a container is created. */
+  approvalKey?: () => string;
   regionArgs?: () => string[];
 }
 
@@ -272,7 +274,7 @@ export function defaultBoxConfig(overrides: Partial<BoxConfig> = {}): BoxConfig 
     displayWidth: envNumber("AGENTBOX_WIDTH", 1280),
     displayHeight: envNumber("AGENTBOX_HEIGHT", 800),
     runArgs: [],
-    regionArgs: boxRegionArgs,
+    regionArgs: boxRegionArgs, approvalKey: browserPublicKey,
     withHost: process.env.AGENTBOX_HOST_ENABLED === "1",
     ...overrides,
   };
@@ -607,6 +609,7 @@ export class BoxManager {
       config.containerName,
       // The network, the daemon's publication and the relay: one home, box-network.ts, because a confined box (INV-816) wires all three differently.
       ...boxNetworkArguments(config.containerName, this.outbound(), this.boxdPublication()),
+      ...(config.approvalKey ? ["--env", `BOXD_BROWSER_APPROVAL_KEY=${config.approvalKey()}`] : []),
       "--env",
       `BOXD_TOKEN=${config.token}`,
       "--env",
