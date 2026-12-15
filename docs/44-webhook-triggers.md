@@ -158,8 +158,8 @@ block, one item per bullet with a date; when the report is delivered the host re
 each item against the board and the scheduler (`src/host/commitments.ts`): a commitment
 is held by a task card that matches it (shared key words, or its id named) with a due
 date on or before the item's, or by an `@at` routine due by then. What nothing holds is
-said in the same chat and the agent is cued, in a turn of its own, to create the card and
-the reminder now; what it created is delivered too. Every run's commitments and checks go
+reported in the same chat. Report text cannot start work or create reminders.
+Every run's commitments and checks go
 to `~/.agentbox/commitments.jsonl`, and the next run of the same routine opens with where
 last time's stand — a commitment repeated without a card is a finding the person reads.
 `SchedulerDeps.run` carries the routine's slug; `priorCommitments(slug)` is the prompt line.
@@ -171,10 +171,7 @@ had finished, or dropped, weeks ago. A carrier must now be live, or finished aft
 commitment was written (`canCarry`); a card due the 20th no longer satisfies "by the
 19th" (the day of slack is gone; both sides are end-of-day UTC); and each item is bound
 to the task id the last run tied it to, so a repeated commitment keeps meaning the same
-card instead of drifting onto whatever shares the most words today (`bindingsOf`). After
-the fix cue runs, the host reconciles again and records *that* — the agent saying "created
-it" is a sentence, and the ledger is about what exists — and says once what is still
-unheld rather than cueing a second time. A commitment nobody restated this week does not
+card instead of drifting onto whatever shares the most words today (`bindingsOf`). The host records the cards that exist at delivery. A commitment nobody restated this week does not
 disappear: unfinished items are carried forward on the record with the run that made them,
 and the next opening lists them under "Still open from before". `runNow` and webhook runs
 go through the same path as the timer — same slug, same opening, same reconcile — because

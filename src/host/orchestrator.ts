@@ -2465,7 +2465,7 @@ export class Orchestrator {
       registry: this.registry, bus: this.bus, turns: this.turns, usage: this.usage, generations: this.generations, borrowed: this.borrowed, owed: owedWorldOf(this),
       prompt: (agent, text, options) => this.prompt(agent, text, undefined, options), settleIn: (agentId, conversation) => this.settleIn(agentId, conversation),
       forks: agentId => this.pendingWork?.forks?.children(agentId) ?? [], ...(this.options.routineChat !== undefined ? { chatOf: this.options.routineChat } : {}),
-      reconcile: (slug, agent, agentId, conversation, said) => this.reconcileRoutineCommitments(slug, agent, agentId, conversation, said),
+      reconcile: (slug, _agent, agentId, _conversation, said) => this.reconcileRoutineCommitments(slug, agentId, said),
       routineResults: this.routineResults, recentChatLines: (id, conv, n) => this.recentChatLines(id, conv, n),
       deliverToChat: this.options.deliverToChat, routineAttachments: this.routineAttachments, askCheaply: (r, q) => this.askCheaply(r, q, "review"),
     });
@@ -2487,11 +2487,9 @@ export class Orchestrator {
 
   /**
    * Commitments in a delivered report are checked against the board and the scheduler
-   * (INV-528). Gaps cue the agent to create the card and the reminder now, in a turn of
-   * its own whose reply is not delivered; what is still unheld after that is the note the
-   * caller appends to the one delivery (INV-776) — never a second message.
+   * (INV-528). This is descriptive. Report text cannot authorize new work (INV-3135).
    */
-  private async reconcileRoutineCommitments(slug: string, agent: string, agentId: string, conversation: string, said: string): Promise<string | undefined> {
+  private async reconcileRoutineCommitments(slug: string, agentId: string, said: string): Promise<string | undefined> {
     const commitments = parseCommitments(said);
     if (commitments.length === 0) return undefined;
     const routinesNow = async () => (await this.scheduler.status().catch(() => [])).map(entry => ({ slug: entry.slug, name: entry.name, paused: entry.paused, ...(entry.nextRun !== undefined && entry.kind === "once" ? { at: Date.parse(entry.nextRun) } : {}) }));
@@ -2502,22 +2500,8 @@ export class Orchestrator {
     const reminders = () => (this.pendingWork ? pendingReminders(this.pendingWork, agentId) : []);
     const checks = reconcileCommitments(commitments, this.tasks?.list() ?? [], await routinesNow(), madeAt, bindings, reminders());
     const isDone = (taskId: string | undefined): boolean => taskId !== undefined && this.tasks?.get(taskId)?.status === "done";
-    const gaps = describeGaps(checks);
-    if (gaps.cue === undefined) {
-      this.commitments.record(this.commitments.withCarried({ at: new Date(madeAt).toISOString(), slug, agentId, commitments, checks }, isDone));
-      return undefined;
-    }
-    console.error(`[commitments] ${slug}: ${checks.filter(c => c.missing.length > 0).length} of ${checks.length} commitment(s) not held`);
-    await this.prompt(agent, gaps.cue, undefined, { steerable: false, lane: "background", synthetic: true, origin: "host:commitments", conversation });
-    await this.settleIn(agentId, conversation);
-    // What the cue actually produced, checked rather than believed (INV-534): the agent
-    // saying "created" is a sentence, and the ledger is about what exists. Whatever is
-    // still unheld is said once, on the delivery itself — not cued again, because a
-    // second cue that produced nothing the first time is a loop, and the next run opens
-    // with it anyway.
-    const after = reconcileCommitments(commitments, this.tasks?.list() ?? [], await routinesNow(), madeAt, bindings, reminders());
-    this.commitments.record(this.commitments.withCarried({ at: new Date(madeAt).toISOString(), slug, agentId, commitments, checks: after }, isDone));
-    return describeGaps(after).toChat;
+    this.commitments.record(this.commitments.withCarried({ at: new Date(madeAt).toISOString(), slug, agentId, commitments, checks }, isDone));
+    return describeGaps(checks).toChat;
   }
 
   replyForMessage(agentId: string, messageId: string, conversation: string = MAIN_CONVERSATION): string {
