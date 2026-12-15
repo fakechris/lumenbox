@@ -42,6 +42,17 @@ The container or pod is the primary sandbox security boundary. `docs/113` §6.1 
 | Push gateway `/v1/devices/register`, `/v1/devices/unregister`, `/v1/push/send` | Internet-facing use is supported. Recipient capability tokens, device identifiers, strict Zod request schemas, body limits and per-IP/per-recipient limits are relevant controls. No account authentication may be assumed beyond what the handler actually enforces. `/health` is public. |
 | Local CLI, templates, connectors, backup/export and Electron shell | Normally available to the operator or a local process. These operations can read host state, execute tools or install integrations. Their local precondition must be preserved when assessing reachability. |
 
+## Browser approval boundary
+
+A one-use signature binds the host's approval to a managed browser request and daemon
+instance. It does not cover browser input from other software inside the Box. An embedded
+orchestrator shares its signing environment with root-capable workloads. In this mode
+the signature cannot establish an independent approver against a malicious workload.
+Even with an external signer, protecting the managed request does not establish exclusive
+access to the browser. For an adversarial boundary, isolate both the protected resource
+and the independent approval authority from those workloads. See
+[Box authority](docs/130-box-authority.md).
+
 ## Data stores and integrations
 
 - Installation `AGENTBOX_HOME` contains roster, box/agent records, conversations, transcripts, memory, knowledge, policy/approval records, audit ledgers, tokens and settings. JSON/JSONL is common. These records hold confidential business material and evidence of authorisation.

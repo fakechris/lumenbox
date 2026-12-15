@@ -19,6 +19,9 @@ import { buildRedactor, currentRedactor, setRedactionSource } from "./secret-red
 import { Vault, RETIRED_KEEP_MS } from "./vault.ts";
 import { createClient, withRedaction, type ProviderProfile } from "./provider.ts";
 import { keepToolResult } from "./results.ts";
+import { admittedText, redactEntry } from "./admitted-text.ts";
+import { personAuthoredText, type HistoryEntry } from "./compaction.ts";
+import { turnOpener } from "./prompt.ts";
 import { AgentRegistry } from "../agents/registry.ts";
 
 import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
@@ -147,6 +150,49 @@ test("the transcript and a kept tool result are written without the value", asyn
     );
     assert.equal(readFileSync(kept.path, "utf8").includes(TOKEN), false);
   });
+});
+
+test("redacting a mixed transcript keeps only the person's own words through restart", async () => {
+  await withVault((vault, dir) => {
+    const root = join(dir, "agents");
+    const writer = new AgentRegistry(root);
+    const pin = "4721", pem = "-----BEGIN PRIVATE KEY-----\n" + "fake".repeat(32) + "\n-----END PRIVATE KEY-----";
+    vault.setSecret({ id: "PIN", value: pin });
+    vault.setSecret({ id: "CERT", value: pem });
+    setRedactionSource(() => vault.redactionEntries());
+    for (const value of [pin, pem]) {
+      const batch = [
+        { fromId: "user", admissionKind: "host", synthetic: true, text: "before " + value },
+        { fromId: "user", admissionKind: "person", text: "🔎 use " + value },
+        { fromId: "user", admissionKind: "host", origin: "host:jobs", text: "host data " + value },
+        { fromId: "user", admissionKind: "person", text: "second" },
+        { fromId: "peer", fromName: "Peer", admissionKind: "peer-notice", text: "peer data ".repeat(80) },
+      ];
+      writer.appendTranscript("a1", { ...turnOpener(batch as never), role: "user", fromPerson: true, at: "t" });
+    }
+    const stored = new AgentRegistry(root).readTranscript("a1") as HistoryEntry[];
+    assert.equal(stored.length, 2);
+    for (const [i, key] of ["PIN", "CERT"].entries()) {
+      const entry = stored[i]!;
+      const expected = "🔎 use [secret:" + key + "]\n\nsecond";
+      assert.equal(personAuthoredText(entry), expected);
+      const spans = admittedText(entry)!;
+      assert.equal(spans.person, expected);
+      for (const marker of ["before", "host data", "peer data"]) assert.ok(spans.context.includes(marker));
+    }
+    const disk = readFileSync(writer.transcriptPathFor("a1"), "utf8");
+    assert.ok(!disk.includes(pin) && !disk.includes("BEGIN PRIVATE KEY"));
+  });
+});
+
+test("a replacement across speaker boundaries still hides the whole value without attributing context", t => {
+  t.after(() => setRedactionSource(undefined));
+  setRedactionSource(() => [{ name: "VALUE", value: "first half\n\nother half" }]);
+  const entry = { role: "user" as const, fromPerson: true as const, text: "first half\n\nother half host data", at: "t", personRanges: [[0, 10] as [number, number]] };
+  const saved = redactEntry(entry) as typeof entry;
+  assert.equal(saved.text, "[secret:VALUE] host data");
+  assert.equal(personAuthoredText(saved), undefined);
+  assert.deepEqual(entry.personRanges, [[0, 10]], "the live entry still indexes its original text");
 });
 
 test("a vault change shows on the next write without re-registering", async () => {

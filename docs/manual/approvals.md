@@ -4,7 +4,7 @@
      status: current
      covers: approval
      audience: user
-     updated: 2026-12-04
+     updated: 2026-12-15
 -->
 # Approvals
 
@@ -121,9 +121,22 @@ rule ([Rules reference](reference-rules.md)).
   plainly writes it (a redirection, `tee`, `cp`, `mv`). A program that writes such a file itself
   is not seen. A task at L1 or L2 is refused such a write instead of asking.
 
+**Task levels.** L3 aims for an intermediate result that a person finishes. L4 aims to
+complete more of the task. For both explicit levels, ordinary foreground and background
+shell commands in a sandbox run offline by default. Requests for network access need
+applicable authorization. Commands asking for desktop access or credentials also go
+through separate checks. An automatic default level does not by itself impose that
+offline launch policy. Other restrictions still apply. The level alone cannot guarantee
+network isolation for the entire sandbox.
+
 **Browser confirmation.** Managed Docker and Kubernetes sandboxes receive the host verification key at creation. Update existing sandboxes before using browser approvals. On a separately managed sandbox, set `BOXD_BROWSER_APPROVAL_KEY` to the base64 DER public key (SPKI) exported from the host's `browser-consent.pem`. Keep the private key on the host. Update the public key when the host key changes.
 
 The sandbox verifies the host signature for one request, one daemon start and a limited time. Check the destination again if the page changes. Page labels alone cannot establish what a website will do. This check covers the browser tool only.
+
+Programs with root access in the sandbox can operate the browser outside this tool.
+If the server also runs inside that sandbox, its signing key is within reach of the
+same programs. Keep the server and any browser requiring independent approval in a
+separate environment from workloads you do not trust.
 
 ## Next
 

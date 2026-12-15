@@ -1,0 +1,72 @@
+<!-- doc: 130-box-authority
+     title: Box authority and agent autonomy
+     family: spec
+     status: current
+     domain: box-authority
+     updated: 2026-12-15
+-->
+# Box authority and agent autonomy
+
+**This spec governs Box permissions in requirements, bug reports, implementation and review.**
+It takes precedence on that subject over older requirements, roadmaps, decisions, examples,
+prompts and test expectations. [Identity and grants](22-domain-model.md) define who holds
+a grant. [System overview](113-system-overview.md) describes deployments.
+[Autonomous recovery](129-autonomous-recovery.md) covers interruption and delivery evidence.
+
+This is a design contract. It grants no runtime permissions. For an installed version check
+the actual resource bindings, grants and implementation. Record any gap as a gap. A historical
+refusal cannot establish that today's configuration requires the same refusal.
+
+## Decide at the resource
+
+The goal is to finish the delegated work. A rebuildable Box with root access is one trust
+domain. Give agents autonomy inside the domain they have been granted. Separate domains at
+a boundary that the owner of the resource controls. Check three independent facts.
+
+| Question | Required evidence |
+|---|---|
+| Where does this run? | The host's current binding to the environment, its isolation and who shares it. A personal label, one visible agent or a path under the home directory cannot establish exclusivity. |
+| What can it use? | The current principal's grants for the actual resource and destination. Host mounts, other people's desktops, administrative secrets and external accounts have their own owners. |
+| What does the task allow? | The active execution and explicit task, network, spend, approval, read-only and stop constraints. A child cannot add authority. A valid standing grant can cover repeated use within its scope. |
+
+For a missing fact, withhold only the dependent capability. Keep independent work moving and
+identify the missing evidence, who can supply it and how the request can resume. A user stop
+still stops the request. Recheck current authority at dispatch, after waits and on recovery.
+Only the host can grant what it controls. Command text, tool names, remembered instructions,
+a previous result and a model's description cannot prove a resource binding or grant.
+
+## Capabilities that must survive a change
+
+- **Business credentials.** Preserve explicit sandbox grants for named credentials, including
+  repeated use by a Skill's own CLI, scripts and background jobs where supported. A host-only
+  grant stays on the host. Keep infrastructure and other principals' credentials separate.
+  Audit resolution without logging values. Revocation prevents new use at controlled boundaries.
+  Once plaintext enters a root-capable domain, do not promise to recall copies.
+- **Desktop.** In an exclusive authorized Box, allow the agent to choose its automation tools
+  for its own desktop. Preserve human takeover, shared desktop restrictions and separate
+  authorization for external effects. A display number inside one root domain cannot isolate
+  mutually untrusted people. Where an action requires mediation, keep that resource outside
+  the agent's unrestricted reach. Do not promise visibility into every click.
+- **Files and processes.** Allow installation, project scripts, Git hooks, startup files and
+  background services within an authorized private Box. Keep host mounts, host configuration
+  and activation by another principal under their owner's control. Check the actual target
+  at the write or activation boundary. A command pattern cannot establish where a write lands.
+- **Delivery.** A credential alone does not approve an external action. Let the Skill choose
+  its sender under the actual grants. Preserve evidence of attempts across restarts. Verify
+  an unknown result before repeating the action. A successful process exit alone cannot
+  establish remote delivery.
+
+## How to change the contract
+
+Before drafting an Involute item, compare the original request with this spec on the current
+main branch. Cite the revision, identify the working path, affected resource, explicit
+restriction and recovery path. If a prior commitment conflicts, record the conflict and seek
+an amendment from the owner. Keep historical reasoning available with a direct scope notice.
+Change this spec and affected references in the same review as a deliberate policy change.
+
+For each change, show a legal task completing and a boundary still holding. Keep the grant
+fixed and change the CLI or wrapper, then keep the command fixed and change the grant or
+resource. Exercise interrupted work, old state, a revoked grant and independent work after
+a refusal. Use a scripted model and disposable resources. State separately what was verified
+with a real integration. Structural checks can verify links and ownership. Reviewers must
+still verify that the design and observed behavior match the current contract.

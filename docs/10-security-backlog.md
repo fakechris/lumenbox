@@ -6,6 +6,10 @@
 -->
 # Security backlog
 
+> **Scope notice.** The credential discussion below records its original context.
+> [Box authority](130-box-authority.md) governs sandbox grants today. The historical
+> host-only examples cannot rule out explicitly granted business credentials.
+
 Deferred on purpose, in favour of correctness and long-task success. Written down so the deferral is
 a decision with a record rather than something nobody got round to. Each item says what is exposed
 today, so a deployment decision can be made with the actual facts.

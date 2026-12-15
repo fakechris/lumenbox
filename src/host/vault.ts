@@ -168,6 +168,7 @@ export function grantCovers(
   // A sandbox command is covered only by a grant the person opened to the sandbox (INV-2496).
   if (where === "sandbox" && grant.sandbox !== true) return false;
   if (grant.expiresAt !== undefined) {
+    if (typeof grant.expiresAt !== "string") return false;
     const expiry = Date.parse(grant.expiresAt);
     // An unreadable expiry is treated as expired: a credential that cannot prove it is
     // still live should not be handed out on the strength of a typo.
@@ -221,7 +222,8 @@ export class Vault {
           value: raw.value,
           grants: Array.isArray(raw.grants)
             ? raw.grants
-                .filter((g): g is Grant => typeof g?.holder === "string")
+                // Omit only the malformed grant. Dropping its expiry would make it permanent.
+                .filter((g): g is Grant => typeof g?.holder === "string" && (g.expiresAt === undefined || typeof g.expiresAt === "string"))
                 .map(g => ({
                   holder: g.holder,
                   ...(typeof g.expiresAt === "string" ? { expiresAt: g.expiresAt } : {}),

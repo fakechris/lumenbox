@@ -13,7 +13,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import * as awaitImported from "./docs-lint.mjs";
-import { lintDocs, parseHeader, renderIndex, titleOf } from "./docs-lint.mjs";
+import { boxAuthorityProblems, lintDocs, parseHeader, renderIndex, titleOf } from "./docs-lint.mjs";
 
 const root = join(fileURLToPath(new URL(".", import.meta.url)), "..");
 const docs = join(root, "docs");
@@ -21,6 +21,21 @@ const docs = join(root, "docs");
 test("every document says what it is, and nothing contradicts anything", () => {
   const { problems } = lintDocs(docs);
   assert.deepEqual(problems, [], problems.join("\n"));
+});
+
+test("a proposal, review or old requirement leads to the same current Box authority", () => {
+  const { docs: headers } = lintDocs(docs);
+  const read = path => readFileSync(join(root, path), "utf8");
+  assert.deepEqual(boxAuthorityProblems(headers, read), []);
+  const [owner, spec] = [...headers].find(([, h]) => h.domain === "box-authority" && h.status === "current");
+  const retired = new Map(headers).set(owner, { ...spec, status: "superseded" });
+  assert.ok(boxAuthorityProblems(retired, read).length, "a retired spec cannot own the boundary");
+  for (const path of ["AGENTS.md", "docs/04-design.md", "docs/INDEX.md", ".github/pull_request_template.md"]) {
+    const stale = file => file === path ? read(file).replaceAll(owner, "33-mcp-face") : read(file);
+    const problems = boxAuthorityProblems(headers, stale);
+    assert.equal(problems.length, 1, path);
+    assert.ok(problems[0].startsWith(path));
+  }
 });
 
 test("docs/INDEX.md is what the headers say", () => {

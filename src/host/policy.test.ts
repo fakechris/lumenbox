@@ -896,7 +896,7 @@ test("ask forces an approval with the rule on the card; allow lifts the operator
     const dir = join(path, "..", "rules");
     const rules = rulesIn(dir, {
       "ask-deploy": "---\neffect: ask\ntool: bash\ncommand: ./deploy\n---\nDeploys are a person's call.\n",
-      "allow-jira": "---\neffect: allow\ntool: bash, RunOnHost, browser_act\ncommand: jira comment\n---\nCommenting on Jira is routine here.\n",
+      "allow-jira": "---\neffect: allow\ntool: bash, RunOnHost, browser_act\ncommand: jira comment X-1 done\n---\nCommenting on Jira is routine here.\n",
     });
     const gate = new PolicyGate({
       path,
@@ -1087,7 +1087,7 @@ test("on a host box a write asks by default, a look does not, and an operator's 
   try {
     const rules = rulesIn(join(path, "..", "rules"), {
       "notes-dir": "---\neffect: allow\ntool: write_file, edit_file\npath: /Users/p/proj/notes\n---\nThe notes directory is the agent's own.\n",
-      "tests": "---\neffect: allow\ntool: bash\ncommand: npm test\n---\nRunning the tests is routine.\n",
+      "tests": "---\neffect: allow\ntool: bash\ncommand: npm test, find ., env, git log, git status\n---\nRunning the tests is routine.\n",
     });
     const gate = new PolicyGate({ path, limits: { budgetWindowHours: 24, wakesPerWindow: 30, wakeWindowMinutes: 10, approvalRequiredTools: [], approvalRequiredCommands: [], tierGate: "off" }, rules });
     const onHost = (tool: string, input: Record<string, unknown>): PolicyRequest => ({ kind: "tool", agentId: "agent-1", agentName: "Ada", tool, input, onHostBox: true });
@@ -1098,7 +1098,10 @@ test("on a host box a write asks by default, a look does not, and an operator's 
     assert.equal(gate.check(onHost("bash", { command: "rm -rf /Users/p/proj" })).allow, false, "a destructive command asks");
     assert.equal(gate.check(onHost("write_file", { path: "/Users/p/proj/src/a.ts", content: "x" })).allow, false, "a file write asks");
     // An inspection hint can never provide the missing authority, even for a new command.
-    for (const command of ["git status", "ls -la", "cat README.md", "git status && ls -la", "sed -n '1e tool'", "sort -o out", "git log --output=out", "rg --pre tool", "new-program"]) {
+    for (const command of [
+      "git status --short", "find . -delete", "env helper", "npm test -- --reporter=./x", "git log --output=out",
+      "ls -la", "cat README.md", "git status && ls -la", "sed -n '1e tool'", "sort -o out", "rg --pre tool", "new-program",
+    ]) {
       const decision = gate.check(onHost("bash", { command }));
       assert.ok(!decision.allow && decision.approval, command);
     }
@@ -1107,6 +1110,7 @@ test("on a host box a write asks by default, a look does not, and an operator's 
     assert.equal(gate.check(onHost("write_file", { path: "/Users/p/proj/notes/today.md", content: "x" })).allow, true, "the allowed directory is lifted");
     assert.equal(gate.check(onHost("write_file", { path: "/Users/p/proj/notes/../src/a.ts", content: "x" })).allow, false, "judged where the path lands");
     assert.equal(gate.check(onHost("bash", { command: "npm test && other" })).allow, false);
+    assert.equal(gate.check(onHost("bash", { command: "git status" })).allow, true);
     assert.equal(gate.check(onHost("bash", { command: "npm test" })).allow, true, "the allowed command is lifted");
 
     assert.equal(gate.check({ kind: "tool", agentId: "agent-1", agentName: "Ada", tool: "bash", input: { command: "echo x > /home/box/work/a" } }).allow, true, "in a Docker box nothing changes");

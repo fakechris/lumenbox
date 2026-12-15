@@ -42,6 +42,35 @@ sys.exit(code if code >= 0 else 128-code)
 
 const receipts = new WeakMap<ChildProcess, Promise<boolean>>();
 const supervisors = new Map<number, Duplex>();
+const drains = new WeakMap<ChildProcess, Promise<boolean>>();
+export function drainFor(child: ChildProcess) { return drains.get(child); }
+
+// A scoped macOS command inherits a separate descriptor. A background child holding it
+// after leaving the original process group keeps EOF from arriving, even with stdio
+// redirected. EOF is only evidence about that descriptor. It cannot establish the exit
+// of programs that explicitly closed it or handed work to a service.
+function observeDrain(child: ChildProcess, pipe: Duplex) {
+  drains.set(child, new Promise<boolean>(resolve => {
+    let timer: NodeJS.Timeout | undefined;
+    let done = false;
+    const finish = (ok: boolean) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      resolve(ok);
+      pipe.destroy();
+    };
+    // Let the original group drain on leader exit, but do not wait for an escaped
+    // process forever. A timeout is an absent receipt, never evidence of exit.
+    child.once("exit", () => {
+      if (!done) timer = setTimeout(() => finish(false), 750);
+    });
+    pipe.once("end", () => finish(true));
+    pipe.once("error", () => finish(false));
+    pipe.once("close", () => finish(false));
+    pipe.resume();
+  }));
+}
 export function receiptFor(child: ChildProcess) { return receipts.get(child); }
 export function stopSupervisor(pid: number): boolean {
   const pipe = supervisors.get(pid);
@@ -54,10 +83,12 @@ export function stopSupervisor(pid: number): boolean {
 
 export function scopedSpawn(scoped: boolean, command: string, args: string[], options: SpawnOptions & { stdio: ["pipe" | "ignore", "pipe", "pipe"] }) {
   const launch = scoped && process.platform === "linux";
+  const observe = scoped && process.platform === "darwin";
   const child = launch
     ? spawn("/usr/bin/python3", ["-I", "-S", "-c", supervisor, String(process.pid), command, ...args],
       { ...options, env: {}, stdio: [...options.stdio, "pipe"] })
-    : spawn(command, args, options);
+    : spawn(command, args, observe ? { ...options, stdio: [...options.stdio, "pipe"] } : options);
+  if (observe && child.pid) observeDrain(child, child.stdio[3] as Duplex);
   if (process.platform === "darwin" && options.detached && child.pid) {
     // A fork racing a group signal can inherit the output pipes. Drain the original
     // group at leader exit, before waiting for pipe close. Never signal a joined group.
