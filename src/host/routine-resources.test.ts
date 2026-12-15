@@ -74,14 +74,54 @@ test("stop during a sandbox capability check prevents the internal desktop POST"
   const box = new BoxClient({ baseUrl: "http://127.0.0.1:1", token: "fixture" });
   let posts = 0, stopped = false;
   Object.assign(box, {
+    executionScope: async () => ({ id: "boot/desktop", confirmed: true }),
     health: async () => {
       stopped = true;
       return { protocol: BOXD_PROTOCOL, desktop_contract: { version: 1, snapshot_refs: true, final_observation: true, batch_progress: true } };
     },
     post: async () => { posts++; },
   });
-  const resources = new RoutineResources({}, () => true);
+  const resources = new RoutineResources({ activity: () => {} }, () => true);
   const scoped = resources.bind({ agent: { id: "ada" }, box } as unknown as ToolContext, () => stopped);
   await assert.rejects(scoped.box!.computer([{ action: "click", coordinate: [1, 2] }]), /stopped/);
   assert.equal(posts, 0);
+  await resources.close();
+});
+
+test("revocation after enqueue fences desktop and browser work without stopping a sibling", async () => {
+  const { DesktopOperations } = await import("../boxd/desktop-operations.ts");
+  const { ExecutionScopes } = await import("../boxd/execution-scopes.ts");
+  const { BoxClient } = await import("../box/client.ts");
+  const queue = new DesktopOperations(), scopes = new ExecutionScopes("daemon");
+  const box = new BoxClient({ baseUrl: "http://127.0.0.1:1", token: "fixture" });
+  const resources = new RoutineResources({ activity: () => {} }, () => true);
+  const sent: string[] = [], ran: string[] = [];
+  let release!: () => void, ready!: () => void;
+  const queued = new Promise<void>(resolve => { ready = resolve; });
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const held = queue.run(1, () => gate);
+  Object.assign(box, {
+    executionScope: async (action: string, id: string) => action === "open" ? { id: scopes.open() } : { confirmed: await scopes.close(id) },
+    post: async (route: string, body: { executionScope: string }) => {
+      assert.ok(body.executionScope);
+      const classified = queue.classify("POST", route);
+      assert.ok(classified.scopedDesktop && classified.resourceRoute);
+      assert.equal(classified.route, "POST " + route.split("/scoped")[0]);
+      sent.push(route);
+      if (sent.length === 3) ready();
+      return queue.run(1, async () => { scopes.assertActive(body.executionScope); ran.push(route); });
+    },
+  });
+  const branch = (signal: AbortSignal) => resources.bind({ box, signal, agent: { id: "ada" } } as unknown as ToolContext, () => false).box!;
+  const stop = new AbortController(), child = branch(stop.signal);
+  const results = Promise.allSettled([child.computer([{ action: "screenshot" }]), child.browser({ op: "act" }),
+    branch(new AbortController().signal).browser({ op: "open" })]);
+  await queued;
+  stop.abort();
+  release();
+  await held;
+  assert.deepEqual((await results).map(result => result.status), ["rejected", "rejected", "fulfilled"]);
+  assert.deepEqual(sent.sort(), ["/browser/scoped", "/browser/scoped", "/computer/scoped"]);
+  assert.deepEqual(ran, ["/browser/scoped"]);
+  assert.ok(await resources.close());
 });
