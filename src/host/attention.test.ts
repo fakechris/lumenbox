@@ -573,3 +573,12 @@ test("a credential hold and its private reminder lead to one item for the same a
   assert.equal(mine.length, 2);
   assert.deepEqual(mine.find(item => item.ref === "two")?.place, { view: "auto", routine: "sync", boxId: "two" });
 });
+
+test("duty context identifies its original run and keeps the operator's actual question", () => {
+  const at = new Date(T0).toISOString();
+  const { mine } = attentionFor({ principalId: "p", identities: [], tasks: [], questions: [], nameOf: id => id,
+    notices: [{ id: "notice", subject: "watch@other", reason: "risk", attempt: 1, firstAt: at, help: { kind: "risk", owner: "p",
+      origin: { runId: "r1" }, alertId: "A", duty: [{ action: "ask", at, by: "p", question: "Which item?" }] } }] });
+  assert.deepEqual(mine[0]?.duty, { process: "watch", kind: "risk", alertId: "A", version: 1, runId: "r1", at, question: "Which item?" });
+  assert.deepEqual(mine[0]?.place, { view: "auto", routine: "watch", boxId: "other" });
+});

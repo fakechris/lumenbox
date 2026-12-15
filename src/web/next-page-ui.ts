@@ -289,7 +289,17 @@ header.bar { position: relative; }
 #work-find { width: 180px; padding: 5px 10px; border-radius: 8px; border: 1px solid var(--border); background: var(--surface); font: inherit; font-size: 13px; }
 .row .under { flex-basis: 100%; display: flex; gap: 8px; align-items: flex-start; }
 .row .under:empty { display: none; } .row .decide { flex: 1; display: flex; flex-direction: column; gap: 6px; padding-left: 42px; } .row .decide .why { white-space: normal; }
-.row:has(.under:not(:empty)) { flex-wrap: wrap; }
+.row[data-inbox] { flex-wrap: wrap; }
+.row[data-duty] .body > div, .list h2.group { white-space: normal; overflow-wrap: anywhere; }
+.row[data-duty] .open { align-items: flex-start; }
+.row[data-duty] .why { line-height: 1.55; }
+.row[data-duty] .duty-meta { margin-top: 4px; color: var(--soft); font-size: 12px; }
+.row[data-duty] .under { border-top: 1px solid var(--border); padding: 12px 0 2px 42px; gap: 10px; }
+.row[data-duty] .under :is(select, textarea) { min-width: 0; max-width: 100%; width: 100%; font: inherit; }
+.row[data-duty] .under select { border: 1px solid var(--border-strong); border-radius: 8px; color: inherit; padding: 7px; background: var(--surface); }
+.row[data-duty] .under .acts { align-items: center; gap: 10px; }
+.row[data-duty] .under .duty-more { width: auto; border-color: transparent; color: var(--muted); cursor: pointer; font-size: 13px; }
+@media (max-width: 660px) { .row[data-duty] .under { padding-left: 0; } }
 .row .under textarea, .row .under input { flex: 1; padding: 7px 10px; border-radius: 8px; border: 1px solid var(--border-strong); background: var(--bg); font: inherit; }
 .row .under textarea { min-height: 90px; }
 .row[data-direct] .under { flex-direction: column; min-width: 0; align-items: stretch; }
