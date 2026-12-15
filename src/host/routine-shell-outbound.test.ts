@@ -257,7 +257,7 @@ test("partial approval, withdrawal, a different box and a stop cannot unlock an 
   assert.equal((await dispatchTool("bash", { command: "worker", network: true }, foreign)).isError, true);
   const { routinePeerScope } = await import("./child-scope.ts");
   const constraints = routinePeerScope({ ...w.context, routineRunId: "current", childTools: ["bash"] });
-  const parentRun: RoutineRunMarks = { state: "taken" };
+  const parentRun: RoutineRunMarks & { id: string } = { id: "current", routineSlug: "ops-watch", state: "taken" };
   const peer = { ...w.context, routineOriginOf: () => parentRun, conversation: "main", agent: { ...w.context.agent, id: "peer" }, routineParent: constraints?.routineParent };
   const requireNetwork = () => dispatchTool("bash", { command: "work", network: true }, peer);
   assert.equal((await requireNetwork()).isError, true, "the origin's grant is not the peer's");
