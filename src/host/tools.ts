@@ -1,7 +1,7 @@
 import { connectorTool, readCaller } from "./connector-tools.ts";
 import { beginComparison } from "./artifact-check.ts";
 import { offlineRefusal, taskCommand } from "./offline-task.ts";
-import { deliveryTool, reviewerInspectionRefusal } from "./task-delivery-tools.ts"; import { PROPOSED_INSTEAD } from "./turn-standing.ts";
+import { deliveryTool } from "./task-delivery-tools.ts"; import { PROPOSED_INSTEAD } from "./turn-standing.ts";
 import { isDeliveryAction } from "./task-delivery.ts"; import { evidenceDigest } from "./review-dispatch.ts";
 import { executionTarget } from "./tool-roster.ts"; import { resolveAllowedMcpTools, type AllowedMcpTools } from "./mcp-view.ts";
 import { TASK_PROGRESS_TOOL, runTaskProgressTool } from "./task-progress-tool.ts";
@@ -15,7 +15,7 @@ import { parseBrowserBatch, runBrowserActBatch } from "./browser-batch.ts";
 export type { ToolOutcome } from "./tool-outcome.ts";
 import { isComputerWrite } from "../cua/execution.ts";
 import { inputValueHash, parseSensitiveInput, SENSITIVE_INPUT_TTL_MS } from "../protocol/sensitive-input.ts";
-import { approvalOf, computerWithVision, desktopGuard, visionActionSchema, visionExpectSchema } from "./computer-vision.ts";
+import { approvalOf, computerWithVision, visionActionSchema, visionExpectSchema } from "./computer-vision.ts";
 import { deliveryLine, deliveryOf } from "../cua/delivery.ts";
 import { formatExec } from "./exec-format.ts";
 import { type TellContext, tellTool, withTellTool } from "./tell.ts"; import { reminderTool, withReminderTool } from "./reminders.ts"; import { searchHistoryTool, withSearchHistoryTool } from "./search-history-tool.ts";
@@ -96,7 +96,7 @@ import { delegateRoute, routinePeerScope, routedScope, workerFields, runtimeId }
 import type { ModelRelay } from "./model-relay.ts";
 import { type OAuthGate, type OAuthProvider, oauthProvider, scrubToken, tokenHeaders } from "./oauth.ts";
 import { dingtalkWrite, feishuWrite } from "./office-write-tools.ts"; import { officeConnector } from "./office-write.ts";
-import { runOperationTool, withOperationTool } from "./operation-tool.ts"; import { ORG_CORRECTION_TOOL, runOrgCorrectionTool, withOrgCorrectionTool } from "./org-correction-tool.ts"; import { OUTBOX_TOOL, runOutboxTool, withOutboxTool } from "./outbox-tool.ts"; import type { OutboxDrafts } from "./outbox-drafts.ts";
+import { prepareDesktop, withOperationTool } from "./operation-tool.ts"; import { ORG_CORRECTION_TOOL, runOrgCorrectionTool, withOrgCorrectionTool } from "./org-correction-tool.ts"; import { OUTBOX_TOOL, runOutboxTool, withOutboxTool } from "./outbox-tool.ts"; import type { OutboxDrafts } from "./outbox-drafts.ts";
 import { type Orchestrations, parsePlan } from "./orchestrate.ts";
 import type { PendingWork } from "./pending-work.ts";
 import { awaitForkConsent } from "./fork-consent.ts";
@@ -328,12 +328,7 @@ export interface ToolContext extends TellContext {
    */
   toolUseId?: string;
   /**
-   * The tools this turn has called so far, this one included. A reviewer accepting a task
-   * with nothing here but `Tasks` has read the assignee's summary and checked nothing.
-   */
-  toolsUsedThisTurn?: ReadonlySet<string>;
-  /**
-   * The same calls, one line each, in order — what a reviewer's acceptance is recorded
+   * Calls on this turn, one line each, in order — what a reviewer's acceptance is recorded
    * against: "read_file src/app.ts", "bash npm test". The evidence a later reader can
    * check, where the reviewer's prose is what it thought of it.
    */
@@ -1092,8 +1087,7 @@ export function buildTools(
           "person taps. Never number choices in your prose and wait for a digit; that is this " +
           "tool's job. Each option is one plain string.\n\n" +
           "Name a `default`: what you do if they say something else or nothing. The person can " +
-          "move past a question, and you then proceed on that default. Two questions in a row is " +
-          "the most this tool allows; a third is refused and you decide.",
+          "move past a question. Group related questions and avoid unnecessary interruptions. Defaults never grant consent.",
         input_schema: {
           type: "object",
           properties: {
@@ -2387,41 +2381,6 @@ export function describeCall(tool: string, input: Record<string, unknown>): stri
 }
 
 /**
- * How many of the agent's most recent turns in this conversation were nothing but a question.
- * Read from the transcript: an assistant blocks entry whose only tool call is AskUser, with
- * the person's reply between. Stops at the first turn that did anything else.
- */
-export function consecutiveQuestions(context: ToolContext): number {
-  let entries: unknown[];
-  try {
-    entries = context.registry.readTranscript(context.agent.id, context.conversation ?? MAIN_CONVERSATION) as unknown[];
-  } catch {
-    return 0;
-  }
-  let count = 0;
-  // A trailing `blocks` entry with no results after it is the batch being run right now — it
-  // is on disk before its tools run (INV-774) — and this call is one of it, not a turn before it.
-  const last = entries[entries.length - 1] as { kind?: string } | undefined;
-  const from = last?.kind === "blocks" ? entries.length - 2 : entries.length - 1;
-  for (let index = from; index >= 0; index -= 1) {
-    const entry = entries[index] as { role?: string; kind?: string; blocks?: { type?: string; name?: string }[]; text?: string };
-    if (entry.role !== "assistant") continue;
-    if (entry.kind === "blocks" && Array.isArray(entry.blocks)) {
-      const calls = entry.blocks.filter(block => block.type === "tool_use");
-      if (calls.length > 0) {
-        if (calls.every(block => block.name === "AskUser")) { count += 1; continue; }
-        return count;
-      }
-      continue;
-    }
-    // Plain prose after a question is the agent's "asked, waiting" line, not work.
-    if (entry.kind === undefined && typeof entry.text === "string") continue;
-    return count;
-  }
-  return count;
-}
-
-/**
  * Assigning a task is telling someone. Bot Boss put t158 on dr eggbot and nothing woke dr
  * eggbot, so the board said "assigned" and the work sat for an hour (2026-09-08). The note is
  * carried by the host, not relayed, so the assignee's prose answer comes back to the requester.
@@ -2535,6 +2494,13 @@ export async function dispatchTool(
       { box: boxOfAgent(context), unavailable: HOST_EXECUTION_UNAVAILABLE, ...callFor(context) }));
   }
   // SendRoutineMessage checks the same request once it has the verified definition and destination.
+  const batch = name === "computer" || name === "RunOperation" ? await prepareDesktop(name, context, input, boxOfAgent(context)?.id) : {};
+  if ("text" in batch) return batch;
+  if (expired()) return stopped;
+  if (batch.finding) {
+    if (!context.policy) return { text: "Desktop input requires approval.", isError: true };
+    gated.request.irreversible = batch.finding; gated.request.desktopBatch = true;
+  }
   const gateRequest = gated.request, decision = name === ROUTINE_OUTBOUND_TOOL ? undefined : context.policy?.check(gateRequest);
   if (decision !== undefined && !decision.allow) {
     if (isForkConversation(context.conversation) && decision.approval !== undefined && context.policy !== undefined) {
@@ -2566,13 +2532,14 @@ export async function dispatchTool(
     owner.reconcile = true;
     return invokeTool(name, input, context, gated);
   }
-  return routineAction(owner, name, input, () => invokeTool(name, input, context, gated));
+  return routineAction(owner, name, input, () => invokeTool(name, input, context, gated, batch.run));
 }
 
 async function invokeTool(name: string, input: Record<string, unknown>, context: ToolContext,
-  gated: Exclude<Awaited<ReturnType<typeof routineShellGate>>, { refused: string }>): Promise<ToolOutcome> {
+  gated: Exclude<Awaited<ReturnType<typeof routineShellGate>>, { refused: string }>, run?: () => Promise<ToolOutcome>): Promise<ToolOutcome> {
   context.orchestrations?.beforeAction(context.conversation ?? MAIN_CONVERSATION, executionTarget(name, input), input);
   switch (name) {
+    case "RunOperation": return run ? run() : { text: "Missing operation.", isError: true };
     case "TaskProgress": return runTaskProgressTool(input, context);
     // Reached only when the turn engine did not intercept it, which means it was not offered:
     // a forged or replayed call on a turn a person is waiting on. The engine ends the turn
@@ -2653,7 +2620,7 @@ async function invokeTool(name: string, input: Record<string, unknown>, context:
       try {
         result = await computerWithVision(box, actions, {
           display: context.displayIndex,
-          owner: context.boxOwner, guard: desktopGuard(context, name, input),
+          owner: context.boxOwner, guard: gated.request.irreversible ? () => ({ allow: true }) : undefined,
           expect: input.expect as import("../protocol/index.ts").DesktopExpectation | undefined,
         });
       } catch (error) {
@@ -3287,17 +3254,6 @@ async function invokeTool(name: string, input: Record<string, unknown>, context:
         : undefined;
       // The schema requires a default and so does this, before anything is sent (INV-2975): it is what the person is shown they get by moving on.
       const fallback = typeof input.default === "string" && input.default.trim() !== "" ? input.default.trim() : undefined;
-      // The budget (docs/42 §5). dr eggbot asked five questions in a row for an agent that
-      // did not exist yet; each was a stall. Two consecutive question-only turns in this
-      // conversation is the most; the third is refused with the instruction to decide.
-      if (consecutiveQuestions(context) >= 2) {
-        return {
-          text:
-            "Not asked: your last two turns here were questions. Decide this one yourself, say " +
-            "plainly which way you went and why, and go on — the person can correct you.",
-          isError: true,
-        };
-      }
       if (context.askUser === undefined) {
         return {
           text:
@@ -3657,7 +3613,7 @@ async function invokeTool(name: string, input: Record<string, unknown>, context:
     }
 
     case "Tell": return tellTool(context, input); case "Reminder": return reminderTool(context, input); case "SearchHistory": return searchHistoryTool(context, input); // a note for later (INV-1878); search (INV-1751)
-    case "DeliverFile": return deliverFileTool(context, input); case VERIFY_TOOL: return verifyTool(context, input); case "Promote": return promoteTool(context, input); case "RunOperation": return runOperationTool(context, input); case ORG_CORRECTION_TOOL: return runOrgCorrectionTool(context, input); case OUTBOX_TOOL: return runOutboxTool(context, input); // INV-1663; INV-1378; INV-1730; INV-1739
+    case "DeliverFile": return deliverFileTool(context, input); case VERIFY_TOOL: return verifyTool(context, input); case "Promote": return promoteTool(context, input); case ORG_CORRECTION_TOOL: return runOrgCorrectionTool(context, input); case OUTBOX_TOOL: return runOutboxTool(context, input); // INV-1663; INV-1378; INV-1730; INV-1739
     case "browser_verify_write":
       return { text: writePaths.verify(writePathKey(context.agent.id, context.conversation), String(input.mark ?? ""), (["done", "not_done", "unknown"] as const).find(v => v === input.verdict) ?? "unknown", String(input.evidence ?? "").slice(0, 300)) };
     case "browser_open":
@@ -4715,8 +4671,6 @@ async function invokeTool(name: string, input: Record<string, unknown>, context:
             context.delegation?.declare(board, target, input.brief)) return { text: "Constraints recorded. Continue the task." };
           return { isError: true, text: "Invalid or unsolicited brief. Supply all five boolean fields for the current request only." };
         }
-        const refusal = status === "done" ? reviewerInspectionRefusal(target, context.agent.id, context.toolsUsedThisTurn) : undefined;
-        if (refusal) return { text: refusal, isError: true };
         const assigneeRaw = String(input.assignee ?? "").trim();
         const assigneeId = assigneeRaw === "" ? undefined : resolveAssignee(assigneeRaw);
         if (assigneeRaw !== "" && assigneeId === undefined) {

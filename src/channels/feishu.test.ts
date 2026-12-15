@@ -235,6 +235,19 @@ test("a thread is the conversation; a direct chat still is", () => {
   );
 });
 
+test("error wording is not evidence that Feishu rejected a write", async () => {
+  for (const chat of ["feishu:oc_room", "feishu:oc_room:om_root"]) {
+    const adapter = new FeishuChannel("a", "b", () => {});
+    let calls = 0;
+    (adapter as unknown as { post: unknown }).post = async () => {
+      calls++;
+      throw new Error("invalid content in acknowledgement");
+    };
+    await assert.rejects(adapter.sendToChat(chat, "**bold** plan"), /invalid content/);
+    assert.equal(calls, 1);
+  }
+});
+
 test("a push to a topic thread rides as a reply to its root", async () => {
   // conversationKeyFor mints `feishu:{chatId}:{rootId}` for a topic; a push to that key
   // must land in the thread, not at the bottom of the room. The room-level key keeps

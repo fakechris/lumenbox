@@ -555,10 +555,10 @@ export interface ChannelManagerDeps extends ReplyOutcomeDeps {
    * pending, "upgrade" is somebody talking about upgrading.
    */
   upgrade?: {
-    /** The image waiting on a decision, or undefined when nothing is. */
+    /** The notice id waiting on a decision, or undefined when nothing is. */
     waiting: () => string | undefined;
     /** Records this person's approval of the waiting image. Returns the line the chat sees. */
-    approve: (identity: string) => string;
+    approve: (identity: string, noticeId: string) => string;
   };
   /**
    * This chat's scope binding: what bounds every task the chat drives. Each returns
@@ -1483,16 +1483,11 @@ export class ChannelManager {
     const consent = this.waitCards.answerApprovalText(adapter.name, message, this.awaitingApproval, pending, this.deps.answerApproval);
     if (consent !== undefined) return consent;
 
-    // The one verb that authorises destroying something. Three gates, in this order:
-    // there has to be a question pending (otherwise the word is somebody talking about
-    // upgrading, not answering), the person has to be an admin (a driver commands agents
-    // inside the rules; replacing the machine they run on is changing the rules), and
-    // only then is the decision recorded. Checked before the running-work routing, like
-    // every other verb, so answering while a task runs is not read as steering it.
-    if (parseUpgradeApproval(message.text) && this.deps.upgrade !== undefined) {
-      if (this.deps.upgrade.waiting() === undefined) return NO_UPGRADE_WAITING;
-      if (this.deps.mayAdmin?.(message.identity) !== true) return UPGRADE_IS_ADMIN_CALL;
-      return this.deps.upgrade.approve(message.identity);
+    const notice = parseUpgradeApproval(message.text);
+    if (notice !== undefined) {
+      if (message.admittedByDoor || this.deps.mayAdmin?.(message.identity) !== true) return UPGRADE_IS_ADMIN_CALL;
+      if (this.deps.upgrade?.waiting() !== notice) return NO_UPGRADE_WAITING;
+      return this.deps.upgrade.approve(message.identity, notice);
     }
 
     // The scope verbs change what every task in this chat may do: reading is open,

@@ -31,7 +31,7 @@ import { forkedFrom, ownRun, type RunResult } from "./run-result.ts";
 import { type LiveOwedWorld, settleWork, workOfRun } from "./work-owed.ts";
 
 /** `found`: what the run told a person — its report as its chat got it, or with no chat what it said — for the event it is (event-intake.ts). */
-export type RoutineEnd = { result: RunResult; reason?: string; code?: string; tokens?: number; said?: string; found?: string };
+export type RoutineEnd = { result: RunResult; reason?: string; code?: string; modelFailure?: string; tokens?: number; said?: string; found?: string };
 
 /** What a run needs from the host around it, narrowed so an episode on the real stack can stand in for the orchestrator. */
 /** The last lines a chat's conversation holds, oldest first: what the routine judge reads (INV-776). */
@@ -176,7 +176,7 @@ async function during(host: RoutineRunHost, run: RoutineRunInput, record: AgentR
   } else {
     await host.settleIn(agentId, conversation);
   }
-  const unstarted = run.origin !== undefined ? undefined : routineNotStarted(host.bus, agentId, conversation, run.prompt, record.profile.name);
+  const unstarted = run.origin !== undefined ? undefined : routineNotStarted(host.bus, agentId, conversation, messageId, record.profile.name);
   const entries = host.registry.readTranscript(agentId, conversation);
   const ended = (): RoutineEnd => ownRun(host.turns, host.usage, messageId, { agentId, conversations: forkedFrom(host.forks?.(agentId) ?? [], conversation, sinceMs), sinceMs });
   const stale = (): boolean => stamp !== undefined && host.generations!.stale(stamp, `routine ${run.slug ?? run.identity ?? "ad-hoc"} delivery`);

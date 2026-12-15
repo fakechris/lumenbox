@@ -561,18 +561,34 @@ export class Rememberer {
       return refused === undefined;
     });
     if (fresh.length > 0 || confirms.length > 0) {
-      const judged = fresh.length > 0 ? await this.judge(agentId, combined, fresh, known, principal) : dispose([], [], known);
+      const targets = new Map(items.flatMap(item => item.op === "correct" && item.target ? [[item.text, item.target] as const] : []));
+      const judged = fresh.length > 0 ? await this.judge(agentId, combined, fresh, live, targets, principal) : dispose([], [], live);
       if (!guard()) return;
       for (const line of judged.log) this.log(`memory judge: ${line}`);
-      // A correction withdraws its line only when its replacement was kept: a held replacement
-      // waits for a person, and the old line stands until then.
+      // The offered note must still be the same live version when the judge returns.
+      // A deliberate fact, deleted line or newer correction cannot be replaced.
+      const current = new Map(dedupe(this.deps.registry.readMemoryRecords(agentId)).map(record => [dedupeKey(record.text), record]));
+      const unchanged = (target: MemoryRecord) => JSON.stringify(current.get(dedupeKey(target.text))) === JSON.stringify(target);
+      const withdrawn = new Set<string>();
+      judged.keep = judged.keep.filter(record => {
+        const target = targets.get(record.text);
+        if (!target) return !current.has(dedupeKey(record.text));
+        const key = dedupeKey(target.text);
+        if (target.kind !== "note" || !unchanged(target) || withdrawn.has(key) || current.has(dedupeKey(record.text))) {
+          judged.held.push({ ...record, held: { question: "contradicts", confidence: 0 } });
+          return false;
+        }
+        withdrawn.add(key);
+        return true;
+      });
       const keptTexts = new Set(judged.keep.map(record => record.text));
-      const withdrawn = new Set(judged.retractions.map(record => dedupeKey(record.text)));
-      const retractions = corrections.filter(correction => keptTexts.has(correction.record.text) && !withdrawn.has(dedupeKey(correction.retraction.text))).map(correction => correction.retraction);
-      for (const retraction of retractions) withdrawn.add(dedupeKey(retraction.text));
-      // A line withdrawn in this batch is not brought back by a confirm in the same batch.
-      const confirmed = confirms.filter(record => !withdrawn.has(dedupeKey(record.text)));
-      const writes = [...retractions, ...judged.retractions, ...judged.keep, ...judged.refreshed, ...confirmed, ...judged.held];
+      const retractions = corrections.filter(correction => keptTexts.has(correction.record.text)).map(correction => correction.retraction);
+      const confirmed = [...confirms, ...judged.refreshed].filter(record => {
+        const key = dedupeKey(record.text);
+        const target = live.find(line => line.text === record.text);
+        return target?.kind === "note" && !withdrawn.has(key) && unchanged(target);
+      });
+      const writes = [...retractions, ...judged.keep, ...confirmed, ...judged.held];
       if (writes.length > 0) this.deps.registry.appendMemoryRecords(agentId, writes);
       if (judged.keep.length > 0) this.deps.onKept?.(agentId, judged.keep, principal);
       const also = [
@@ -704,7 +720,7 @@ export class Rememberer {
    * The four questions, then what becomes of each candidate. A judge that cannot answer holds
    * everything it was asked about: a candidate nobody judged is not a candidate anybody cleared.
    */
-  private async judge(agentId: string, conversation: string, candidates: MemoryRecord[], known: readonly MemoryRecord[], principal?: string): Promise<ReturnType<typeof dispose>> {
+  private async judge(agentId: string, conversation: string, candidates: MemoryRecord[], known: readonly MemoryRecord[], targets: ReadonlyMap<string, MemoryRecord>, principal?: string): Promise<ReturnType<typeof dispose>> {
     const own = this.deps.judge ?? modelJudge(prompt => this.ask(agentId, prompt, principal, 2048));
     const input = { conversation, candidates: candidates.map(record => record.text), known: known.map(record => record.text) };
     try {
@@ -720,7 +736,7 @@ export class Rememberer {
         this.deps.judges?.record({ at, agent: agentId, ...provenanceOf(item.question, named, item.digest), judged: item.verdict, confidence });
       });
       const judge = by.path === "jev" ? "jev" as const : "memory-judge" as const;
-      return dispose(candidates, verdicts, known, new Date(), question => this.deps.judges?.handsBack(judge, `memory-judge:${question}`) === true);
+      return dispose(candidates, verdicts, known, new Date(), question => this.deps.judges?.handsBack(judge, `memory-judge:${question}`) === true, targets);
     } catch (error) {
       this.log(`the memory judge did not answer (${error instanceof Error ? error.message : String(error)}); holding ${candidates.length} candidate(s)`);
       return dispose(candidates, [], known);

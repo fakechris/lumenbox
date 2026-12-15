@@ -10,6 +10,8 @@
 import type { BoxClient } from "../box/client.ts";
 import { MAIN_CONVERSATION } from "../agents/registry.ts";
 import { currentTaskOf, handsBack, keepsOwnWork } from "./autonomy-level.ts";
+import { hasFileTarget } from "./rules.ts";
+import { resolveChildToolPath } from "./worktree-isolation.ts";
 import { memoryDir, orgSkillsDir, skillsDir, standingRoot, templatesDir, workDir } from "./box-paths.ts";
 import { splitWhy } from "./consent-case.ts";
 import type { PolicyRequest } from "./policy.ts";
@@ -49,7 +51,9 @@ export function toolGateRequest(name: string, input: Record<string, unknown>, co
     agentId: context.agent.id,
     agentName: context.agent.profile.name,
     tool: name, ...(gateway ? { gateway } : {}),
-    input: asked,
+    ...(external ? { external: true as const } : {}),
+    input: !external && hasFileTarget(name) && name !== "browser_upload" && typeof asked.path === "string"
+      ? { ...asked, path: resolveChildToolPath(asked.path, context.defaultCwd) } : asked,
     ...(annotatedWhy !== undefined ? { why: annotatedWhy } : {}),
     ...(inFork ? { harnessResumes: true } : {}),
     // Whose turn this is, so a rule a person wrote about their own routine work applies from whichever door they drove it (INV-156).

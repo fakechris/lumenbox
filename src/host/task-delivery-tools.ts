@@ -1,18 +1,11 @@
-import type { Task, TaskStore } from "./tasks.ts";
+import type { TaskStore } from "./tasks.ts";
 import { isDeliveryAction } from "./task-delivery.ts";
 import type { WorkStamp } from "../agents/work-attention.ts";
 
-export function reviewerInspectionRefusal(task: Task | undefined, by: string, tools: ReadonlySet<string> | undefined): string | undefined {
-  return task?.reviewerId === by && task.assigneeId !== by && tools !== undefined && [...tools].every(tool => tool === "Tasks")
-    ? `Not accepted: you are the reviewer of ${task.id} and this turn has checked nothing yet — no file read, no command run, no page opened. Inspect the work first, then accept or send it back with evidence.` : undefined;
-}
-
-export function deliveryTool(board: TaskStore, input: Record<string, unknown>, context: { agent: { id: string }; turnId?: string; toolsUsedThisTurn?: ReadonlySet<string>; callsThisTurn?: readonly string[]; work?: WorkStamp }) {
+export function deliveryTool(board: TaskStore, input: Record<string, unknown>, context: { agent: { id: string }; turnId?: string; callsThisTurn?: readonly string[]; work?: WorkStamp }) {
   if (!isDeliveryAction(input.action)) return { text: "Unknown delivery action.", isError: true };
   const id = String(input.id ?? ""), task = board.get(id);
   if (context.work && task?.workRoot && context.work.id !== task.workRoot.state.id) return { text: "This result belongs to another work request; use its own execution context.", isError: true };
-  const refusal = input.action === "accept" ? reviewerInspectionRefusal(task, context.agent.id, context.toolsUsedThisTurn) : undefined;
-  if (refusal) return { text: refusal, isError: true };
   const result = board.deliveryCommand(id, input.action, context.agent.id, {
     ...(typeof input.note === "string" ? { note: input.note } : {}),
     ...(Array.isArray(input.evidence) ? { evidence: input.evidence.filter((e): e is string => typeof e === "string") } : {}),

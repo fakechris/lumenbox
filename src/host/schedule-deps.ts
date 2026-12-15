@@ -9,7 +9,7 @@ import type { Urgency } from "./event-urgency.ts";
 import type { DeliverWhen } from "./routine-resolve.ts";
 import type { RunResult } from "./run-result.ts";
 /** How one run ended, as its runner tells it: the result, why, a code, its own turns' tokens (INV-2153), and what it reported in one line (INV-2641). */
-export type RunEnd = { result: RunResult; reason?: string; code?: string; tokens?: number; said?: string; found?: string };
+export type RunEnd = { result: RunResult; reason?: string; code?: string; modelFailure?: string; tokens?: number; said?: string; found?: string };
 export interface SchedulerDeps {
   scopeBox?: (agent: string) => import("./routine-resources.ts").ScopeBox | undefined;
   allowed?: (skill: { slug: string; boxId?: string }) => boolean;
@@ -86,7 +86,7 @@ export interface SchedulerDeps {
    * Who the host saw write this skill, when it saw anyone (skill-provenance.ts). What lets a skill
    * run as the agent that wrote it, and nobody else.
    */
-  writerOf?: (slug: string) => { agentId: string; agentName: string } | undefined;
+  writerOf?: (slug: string, boxId?: string) => { agentId: string; agentName: string } | undefined;
   now?: () => Date;
   log?: (line: string) => void;
   /** What an agent has been billed since a moment, so each run's cost goes on its record. */
