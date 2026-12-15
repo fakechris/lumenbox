@@ -1,0 +1,103 @@
+/** Reading a help request is passive. Each response has its own review step and draft. */
+export const NEXT_DUTY_JS = `
+function dutyControls(item, node, open, body, acts, under) {
+  var duty = item.duty, key = "duty:" + item.ref + ":" + duty.version;
+  function label(name) { return t("ui.next.duty." + name); }
+  node.dataset.duty = duty.kind;
+  var meta = [duty.at && new Date(duty.at).toLocaleString(document.documentElement.lang || undefined, { dateStyle: "short", timeStyle: "short" }), duty.alertId && label("alert") + " " + duty.alertId];
+  body.appendChild(el("div", "duty-meta", meta.filter(Boolean).join(" · ")));
+  var handle = el("button", "act");
+  function expanded(yes) {
+    handle.textContent = label(yes ? "collapse" : "handle");
+    [open, handle].forEach(function (b) { b.setAttribute("aria-expanded", String(yes)); });
+  }
+  function option(select, value, name) {
+    var opt = el("option", "", name); opt.value = value; select.appendChild(opt);
+  }
+  function draw(draft) {
+    under.replaceChildren();
+    expanded(true);
+    var action = draft.action, buttons = el("div", "acts");
+    function choose(name) { draft.action = name; draw(draft); under.querySelector("textarea, select:not(.duty-more), button")?.focus(); }
+    function button(caption, style, fn) {
+      var b = el("button", style, caption);
+      b.addEventListener("click", fn); buttons.appendChild(b); return b;
+    }
+    if (!action) {
+      var primary = duty.kind === "input" ? "answer" : duty.kind === "risk" ? "ask" : draft.canRepair ? "resume" : "";
+      if (draft.report) under.appendChild(el("div", "why", draft.report));
+      var hint = duty.kind === "credential" ? t("ui.next.duty.repair") : duty.kind === "risk" && !duty.question && !draft.report
+        ? t("ui.next.duty.missing") : t("ui.next.duty.guide." + duty.kind);
+      under.appendChild(el("div", "why", hint));
+      if (primary) button(t("ui.next.duty.start." + primary), "act-primary", function () { choose(primary); });
+      var more = el("select", "duty-more");
+      more.setAttribute("aria-label", label("more")); option(more, "", label("more"));
+      if (duty.kind === "input") option(more, "ask", label("ask"));
+      if (duty.kind !== "credential") option(more, "decline", label("decline"));
+      if (draft.choices.length) option(more, "handoff", label("handoff"));
+      option(more, "dismiss", label("dismiss"));
+      more.addEventListener("change", function () { if (more.value) choose(more.value); });
+      buttons.appendChild(more);
+    } else {
+      var instruction = t("ui.next.duty.confirm." + action);
+      under.appendChild(el("div", "why", instruction));
+      var field;
+      if (action === "handoff") {
+        field = el("select"); option(field, "", label("person"));
+        draft.choices.forEach(function (p) { option(field, p.id, p.name + " · " + p.id); });
+      } else if (action !== "resume" && action !== "dismiss") {
+        field = el("textarea"); field.maxLength = 2000; field.placeholder = label("note");
+        if (action === "ask" && draft.ask === undefined && duty.kind === "risk") draft.ask = label("riskQuestion");
+      }
+      if (field) {
+        field.setAttribute("aria-label", instruction); field.value = draft[action] || ""; field.dataset.editKey = key + ":" + action;
+        field.addEventListener("input", function () { draft[action] = field.value; validate(); });
+        under.appendChild(field);
+      }
+      var submit = button(label(action), action === "dismiss" ? "act-danger" : "act-primary", function () {
+        if (draft.sending || submit.disabled) return;
+        draft.sending = true; draw(draft);
+        var payload = { id: item.ref, version: duty.version, action: action };
+        if (action === "handoff") payload.target = field.value;
+        else if (field) payload.text = field.value.trim();
+        postJson("/api/exceptions/" + (action === "dismiss" ? "dismiss" : "duty"), payload).then(function (result) {
+          delete store.ui.forms[key];
+          var message = result && result.repaired ? label("repaired") : t("ui.next.duty.saved." + action);
+          settle(node, message);
+          toast(message);
+        }, function (error) { draft.sending = false; failed(error); render(); });
+      });
+      function validate() { submit.disabled = !!draft.sending || !!(field && action !== "decline" && !field.value.trim()); }
+      validate();
+      button(label("back"), "act", function () { choose(""); });
+    }
+    under.appendChild(buttons);
+    open.disabled = handle.disabled = !!draft.sending;
+    if (draft.sending) under.querySelectorAll("button,select,textarea").forEach(function (b) { b.disabled = true; });
+  }
+  function toggle() {
+    var draft = store.ui.forms[key];
+    if (draft && !draft.collapsed) { draft.collapsed = true; expanded(false); under.replaceChildren(); return; }
+    open.disabled = handle.disabled = true;
+    getJson("/api/exceptions").then(function (data) {
+      if (!node.isConnected) return;
+      var choices = (data.shifts || {})[item.ref];
+      if (!choices) { open.disabled = handle.disabled = false; refresh(); return; }
+      draft = store.ui.forms[key] = { ...draft, action: "", collapsed: false, choices: choices, canRepair: data.canRepair };
+      draw(draft);
+      if (!duty.question && duty.runId && item.place?.routine) {
+        var scope = { slug: item.place.routine, boxId: item.place.boxId };
+        getJson(runsPath(scope)).then(function (data) {
+          var run = (data.runs || []).find(function (r) { return r.run === duty.runId; });
+          if (!run?.said || store.ui.forms[key] !== draft || draft.action || draft.collapsed) return;
+          draft.report = run.said;
+          if (node.isConnected) draw(draft);
+        }, function () { /* No matching readable report. Keep the clarification path available. */ });
+      }
+    }, function (error) { open.disabled = handle.disabled = false; failed(error); });
+  }
+  var held = store.ui.forms[key];
+  if (held && !held.collapsed) draw(held); else expanded(false);
+  handle.addEventListener("click", toggle); open.addEventListener("click", toggle); acts.appendChild(handle);
+}
+`;

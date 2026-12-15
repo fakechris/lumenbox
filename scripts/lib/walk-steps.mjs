@@ -152,6 +152,65 @@ export const STEPS = [
     needs: 0,
   },
   {
+    name: "duty review keeps the request readable and asks for one decision at a time (INV-3119)",
+    act: async c => {
+      const page = c.page, posts = [], size = page.viewportSize();
+      const item = { ref: "desk-review", kind: "exception", title: "watch@box_internal — A serious risk needs review.", detail: "Review the routine in Automations.",
+        with: "Ada", ignored: { code: "failure-stays" }, decision: true, place: { view: "auto", routine: "watch", boxId: "box_internal" },
+        duty: { process: "watch", kind: "risk", version: 2, alertId: "long-alert-id-".repeat(5), runId: "original" } };
+      const routes = [
+        ["**/api/attention*", r => r.fulfill({ json: { mine: [item], unread: [] } })],
+        [/\/api\/exceptions(?:\/.*)?$/, r => {
+          if (r.request().method() === "POST") posts.push(r.request().postDataJSON());
+          return r.fulfill({ json: { shifts: { "desk-review": [{ id: "lee", name: "Lee" }] } } });
+        }],
+        ["**/api/schedules/runs?*", r => r.fulfill({ json: { runs: [{ run: "later", said: "Other run" }] } })],
+      ];
+      for (const [pattern, serve] of routes) await page.route(pattern, serve);
+      try {
+        await c.open();
+        await page.locator("#needs").click();
+        const row = page.locator("#view .row[data-duty=risk]"), handle = row.locator(":scope > .acts button");
+        await handle.click();
+        await row.locator(".duty-more").waitFor({ timeout: 4000 });
+        c.dutyReview = [];
+        for (const width of [size.width, 420]) {
+          await page.setViewportSize({ width, height: size.height });
+          const readable = await row.evaluate(node => {
+            const rect = s => node.querySelector(s).getBoundingClientRect();
+            return rect(".body").width > node.clientWidth / 2 && rect(".under").top >= rect(".open").bottom &&
+              rect(".open").right <= rect(":scope > .acts").left + 1 || (rect(".body").width > node.clientWidth / 2 &&
+              rect(":scope > .acts").top >= rect(".open").bottom && rect(".under").top >= rect(":scope > .acts").bottom);
+          });
+          c.dutyReview.push(...want(readable && await row.evaluate(n => n.scrollWidth <= n.clientWidth + 1), "duty controls overlap or overflow at " + width));
+        }
+        const initial = await row.innerText();
+        c.dutyReview.push(...want(inc(initial, c.t("ui.next.duty.missing")) && !/box_internal|Other run|Review the routine/.test(initial)
+          && !await row.locator("textarea").count(), "review must give a next step without a blank form or a different run"));
+        await row.locator(".act-primary").click();
+        c.dutyReview.push(...want(await row.locator("textarea").inputValue() === c.t("ui.next.duty.riskQuestion"), "question needs an editable preview"));
+        await row.locator("textarea").fill("private question");
+        await row.getByText(c.t("ui.next.duty.back"), { exact: true }).click();
+        await row.locator(".duty-more").selectOption("decline");
+        c.dutyReview.push(...want(!await row.locator("textarea").inputValue(), "draft reused for another decision"));
+        await handle.click();
+        c.dutyReview.push(...want(!await row.locator(".under *").count() && posts.length === 0, "review or collapse took action"));
+        await handle.click();
+        await row.locator(".act-primary").click();
+        const replied = page.waitForResponse(r => r.url().endsWith("/api/exceptions/duty"));
+        await row.getByRole("button", { name: c.t("ui.next.duty.ask"), exact: true }).click();
+        await replied;
+        c.dutyReview.push(...want(posts.length === 1 && posts[0].id === item.ref && posts[0].version === 2 &&
+          posts[0].text === "private question" && posts[0].action === "ask", "submission did not use the reviewed version and question"));
+      } finally {
+        for (const [pattern, serve] of routes) await page.unroute(pattern, serve);
+        await page.setViewportSize(size);
+        await c.open();
+      }
+    },
+    expect: async c => c.dutyReview, needs: 0,
+  },
+  {
     name: "the sidebar heads a personal desktop install's sandbox as yours",
     act: async () => {},
     expect: async (c, seen) => want(inc(seen.sidebar, c.t("ui.first.yours") + " · "), `the sidebar does not start "${c.t("ui.first.yours")} · …": "${seen.sidebar.slice(0, 80)}"`),
