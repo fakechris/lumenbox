@@ -1,3 +1,4 @@
+import { personalDockerInstance } from "./personal-instance.ts";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { readFileSync } from "node:fs";
@@ -25,6 +26,7 @@ export function personalBoxConfig(record: PersonalBoxRecord, token?: string): Bo
   };
 }
 export class PersonalDocker implements PersonalBoxDriver {
+  readonly isolatedInstance = (record: PersonalBoxRecord, endpoint: string) => personalDockerInstance(record, endpoint);
   get image(): string { return defaultBoxImage(); }
 
   async start(record: PersonalBoxRecord): Promise<string> {

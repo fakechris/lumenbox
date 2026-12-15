@@ -27,6 +27,7 @@
  */
 
 import { createHash } from "node:crypto";
+import { personalPodInstance } from "./personal-pod.ts";
 import { BOXD_PORT, UI_PORT } from "../protocol/index.ts";
 import type { BoxSpec } from "./allocator.ts";
 import { DEFAULT_RELAY_PROVIDER } from "./allocator.ts";
@@ -194,6 +195,12 @@ export class KubeBoxes {
   /** The caller's volumes, with their mount paths, in `VOLUMES` order. */
   private get mounted(): readonly (typeof VOLUMES)[number][] {
     return VOLUMES.filter(({ name }) => this.options.volumes.includes(name));
+  }
+
+  async isolatedInstance(placement: KubeBoxPlacement, boxId: string, endpoint: string): Promise<string | undefined> {
+    if (endpoint !== this.boxdUrlFor(placement.name) || this.options.requireHostdReady ||
+        this.mounted.length !== 2 || !this.options.volumes.includes("config")) return;
+    return personalPodInstance(this.options.api, boxId, this.manifests(placement));
   }
 
   /** The addresses never move — that is the entire reason the Service exists. */
