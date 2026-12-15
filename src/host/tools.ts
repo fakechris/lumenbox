@@ -122,7 +122,7 @@ import {
   TEMPLATE_SOURCE_PREFIX,
 } from "./template.ts";
 import { describeDeferred } from "./tool-roster.ts";
-import { guardShellCommand } from "./ui-automation-guard.ts";
+import { bindPrivateAction, privateRefusal, PRIVATE_WORKSPACE } from "./box-authority.ts"; import { guardShellCommand } from "./ui-automation-guard.ts";
 import { runLaterContentCheck, toolGateRequest } from "./run-later-gate.ts";
 import type { Vault } from "./vault.ts";
 import { canSearch, type FetchedPage, fetchPage, guardUrl, isSearchEngine, MAX_TEXT, pageReadOutcome, searchWeb, WebError } from "./web.ts";
@@ -277,7 +277,7 @@ export interface ToolContext extends TellContext {
    * The box refuses input for a desktop bound to someone else, which is what keeps one
    * agent out of another's screen — see AgentRegistry.boxOwnerTokenFor.
    */
-  boxOwner?: string;
+  boxOwner?: string; boxAuthority?: import("./box-authority.ts").BoxAuthority; privateAction?: symbol; verifyPrivate?: () => Promise<void>;
   /**
    * Guards one desktop against two agents. Normally moot now that displays are
    * per-agent, and kept for the case where two are deliberately pointed at one.
@@ -2483,6 +2483,7 @@ export async function dispatchTool(
     return { text: `${name} is unavailable without a live person on this turn. Continue without creating a request or card.`, isError: true };
   }
   const gated = await routineShellGate(toolGateRequest(name, input, context), context); if ("refused" in gated) return { text: gated.refused, isError: true, outcome: "refused" };
+  context = await bindPrivateAction(context, gated.request, !!owner?.resources);
   if (owner?.resources) context = owner.resources.bind(context, expired, async () => {
     if (gated.offline) return true;
     const latest = await routineShellGate(toolGateRequest(name, input, context), context);
@@ -2533,7 +2534,7 @@ export async function dispatchTool(
     owner.reconcile = true;
     return invokeTool(name, input, context, gated);
   }
-  return routineAction(owner, name, input, () => invokeTool(name, input, context, gated, batch.run));
+  return routineAction(owner, name, input, () => invokeTool(name, input, context, gated, batch.run).catch(privateRefusal));
 }
 
 async function invokeTool(name: string, input: Record<string, unknown>, context: ToolContext,
@@ -2697,10 +2698,7 @@ async function invokeTool(name: string, input: Record<string, unknown>, context:
       // Attributed before it runs: a write attempt into a skill is the fact that matters, whether or not the command then succeeded.
       const command = String(input.command ?? "");
       const wrote = context.skillProvenance?.noteCommand({ command, agentId: context.agent.id, agentName: context.agent.profile.name, skills: skillsOf(context) }) ?? [];
-      // Before the box is even required: a shell that drives the browser or the screen
-      // directly reaches the same outcome as the tools while passing none of the checks
-      // attached to them, and that is true whether or not a box is up.
-      const guarded = guardShellCommand(command, probe => context.bus.reportProbe(context.agent.id, probe)); if (guarded.refusal !== undefined) return { text: guarded.refusal, isError: true };
+      const guarded = guardShellCommand(command, probe => context.bus.reportProbe(context.agent.id, probe), context.privateAction === PRIVATE_WORKSPACE); if (guarded.refusal !== undefined) return { text: guarded.refusal, isError: true };
       const box = requireBox(context);
       // Secrets the person let this agent's sandbox use, for this one command (INV-2496); refused: not run.
       const held = sandboxSecretsFor(context, input.secrets, input.secret_stdin, command, input.background === true);

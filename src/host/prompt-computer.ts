@@ -116,8 +116,7 @@ When you find out something about a site the next visit will need — a control 
 works one way, a step it wants first, a thing that looked done and was not — keep it with
 \`NoteSiteLearning\`; every open of that site shows the notes, yours and your teammates'.
 
-Driving the browser from \`bash\` is refused: no attaching to its debugging port, no
-Playwright or Puppeteer, no \`xdotool\`.
+In a verified exclusive Box you may run your own browser tests. Otherwise use the offered browser tools.
 Start it by hand with \`box-chrome\` if you want a window open for a
 person to look at; never \`chromium\` directly, which fails for container reasons that have
 nothing to do with your task.`;

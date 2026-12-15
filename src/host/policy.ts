@@ -30,7 +30,7 @@ import type { WorkReturn } from "../agents/work-attention.ts";
  * architecture exists to avoid. Limits arrive as configuration; enforcement is local.
  */
 
-import { hostBoxWrite } from "./host-box.ts"; import { runLaterOf, type RunLaterFinding } from "./run-later-paths.ts"; import { runLaterAction } from "./run-later-words.ts";
+import { PRIVATE_WORKSPACE } from "./box-authority.ts"; import { hostBoxWrite } from "./host-box.ts"; import { runLaterOf, type RunLaterFinding } from "./run-later-paths.ts"; import { runLaterAction } from "./run-later-words.ts";
 import { SENSITIVE_INPUT_TTL_MS, type SensitiveInput } from "../protocol/sensitive-input.ts";
 import { envNumber } from "../config.ts";
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
@@ -117,7 +117,7 @@ export type PolicyRequest =
        */
       desktopBatch?: true; irreversible?: string; taskLevel?: 1 | 2 | 3 | 4 | 5; why?: string; // why (INV-1651): the agent's one-line case, shown as its claim, never in the fingerprint; taskLevel (INV-1650): the level of the task this call serves; outward calls ask below L5 and are refused below L3; set by dispatch from the board
       /** The agent lives on the person's own machine (INV-438): a write there asks unless an operator's allow rule lifts it (INV-1700). Set by dispatch, never by the model. */
-      onHostBox?: true; returnTo?: WorkReturn; runLater?: RunLaterFinding; // runLater (INV-1861): a file that is run later, found by its contents (a package.json's scripts); set by dispatch — a path alone is judged here
+      privateAction?: symbol; onHostBox?: true; returnTo?: WorkReturn; runLater?: RunLaterFinding;
       /** The turn this call belongs to, for the taint rule (INV-1309): set by dispatch, never by the model. */
       turnId?: string; reviewAsks?: string; // reviewAsks (INV-1773): what an auto-review that may not refuse alone found; asks a person. Set by dispatch
       /** Host-verified routine outbound metadata (INV-2961), never set by the model. */
@@ -536,7 +536,7 @@ export class PolicyGate {
     this.lastTaint = taintOf(request, this.taint, this.egressAllow(request.agentId));
     // What the call does to the world (INV-691). The box's finding outranks the declaration:
     // a click is `self` until the box says this click pays.
-    const effect = sideEffectOf(request.tool, request.input); const later = request.runLater ?? runLaterOf(request.tool, request.input); // a write to a file that is run later is its own tier (INV-1861)
+    const effect = sideEffectOf(request.tool, request.input); const later = request.runLater ?? (request.privateAction === PRIVATE_WORKSPACE ? undefined : runLaterOf(request.tool, request.input));
     const tier: SideEffectTier = request.irreversible !== undefined ? "irreversible" : later !== undefined ? "run-later" : effect.tier;
     this.lastTier = tier;
     this.lastWouldAsk = false;

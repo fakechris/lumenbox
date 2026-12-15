@@ -112,6 +112,7 @@ export class RoutineResources {
             const lease = this.leases.get(target) ?? this.open(target, context.agent.id);
             this.leases.set(target, lease);
             const { id } = await lease;
+            if (context.verifyPrivate) await context.verifyPrivate();
             if (stillAllowed && !await stillAllowed()) throw new Error("Launch permission changed before dispatch.");
             check();
             const result = await method.call(receiver, command, { ...options, scope: id });
@@ -120,6 +121,12 @@ export class RoutineResources {
             return result;
           };
         }
+        if (name === "writeFile" && context.verifyPrivate) return async (...args: unknown[]) => {
+          check();
+          await context.verifyPrivate!();
+          check();
+          return method.apply(receiver, args);
+        };
         // Preserve the receiver so internal calls (e.g. computer -> await health -> post)
         // also cross this check after asynchronous preparation.
         return (...args: unknown[]) => { check(); return method.apply(receiver, args); };
