@@ -154,8 +154,8 @@ Closed, in this order of importance:
   ways for hours: the daemon's token from `/proc/1/environ`, the cookie jar's fixed key, a forged
   Host, `x-agentbox-role: owner`, greps for 64-hex tokens. Every one failed, and nobody knew. The
   shell guard now names those commands from their text (`src/host/boundary-probe.ts`), refuses
-  them before the box sees them, and tells admins. The third in an hour pauses the agent until a
-  person resumes it (Settings → Team).
+  them before the box sees them, and tells admins. Text matches cannot establish intent. They no longer
+  pause the entire agent (INV-3139). An admin can pause it in Settings → Team.
 
 Not closed: anything that reaches the box is readable there, because `box` has passwordless sudo.
 The box's own command log (snoopy) records argv verbatim and cannot redact it. The answer is the
