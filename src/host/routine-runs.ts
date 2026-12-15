@@ -39,6 +39,7 @@ export interface RoutineReason {
 
 /** One line of the ledger. Append-only, like everything else durable here. */
 export interface RunRecord {
+  authority?: import("./routine-authority.ts").PolicyStamp;
   alertIds?: string[];
   receipt?: import("./routine-incidents.ts").Receipt;
   process?: import("./routine-process.ts").RoutineProcess;
@@ -118,8 +119,16 @@ export function readRunLedger(path: string): RunRecord[] {
   return records;
 }
 
+/** Compare across skipped windows and pre-model failures. Null identifies a legacy run. */
+export function previousPolicy(records: readonly RunRecord[], slug: string, agent: string) {
+  const last = records.findLast(row => row.slug === slug && row.event === "finished" &&
+    (!row.agent || row.agent === agent) && (row.authority || row.said !== undefined || row.result === "done" || row.result === "noop"));
+  return last ? last.authority ?? null : undefined;
+}
+
 /** One run as a person reads it. */
 export interface RoutineRun {
+  authority?: import("./routine-authority.ts").PolicyStamp;
   alertIds?: string[];
   receipts?: import("./routine-incidents.ts").Receipt[];
   process?: import("./routine-process.ts").RoutineProcess;
@@ -193,7 +202,7 @@ export function runsOf(records: readonly RunRecord[], slug: string, options: { l
       const run = open ?? (runs.push({ at: record.at, outcome: "done" }), runs[runs.length - 1]!);
       // A finish that says nothing about its result came from a runner that did not say; it ended, which is done.
       run.outcome = record.result ?? "done";
-      Object.assign(run, pick(record, ["agent", "ms", "tokens", "code", "reason", "retrying", "said"]));
+      Object.assign(run, pick(record, ["agent", "ms", "tokens", "code", "reason", "retrying", "said", "authority"]));
       if (record.retrying !== undefined) waiting = run;
       open = undefined;
     } else if (record.event === "skipped") {

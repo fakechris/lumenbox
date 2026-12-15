@@ -25,6 +25,7 @@
  * window is, to its routines, a host that was not running (`gap`).
  */
 
+import type { AuthorityCarrier } from "./routine-authority.ts";
 import type { MissedEvents } from "./event-undelivered.ts";
 import type { Urgency } from "./event-urgency.ts";
 import { buildNamedFailure, type NamedFailure, passingFailure, ROUTINE_RETRIES, routineRetryDelayMs } from "./routine-retry.ts";
@@ -44,7 +45,7 @@ type Started = { ok: true } | { ok: false; reason: string };
  * see a run over cannot both count it. `missed`: the urgent events its routine could not take, as this run's prompt was
  * told of them — given up when the run ends having started, and by no other run.
  */
-export interface Run {
+export interface Run extends AuthorityCarrier {
   onAdmitted?: () => void;
   reconcile?: boolean;
   routineSlug?: string;

@@ -8,6 +8,7 @@
  * `unreported` rather than `done` — never by parsing model prose or guessing from tool errors.
  */
 
+import type { AuthorityCarrier } from "./routine-authority.ts";
 import { helpText, isHelpKind, type HelpKind } from "./routine-help.ts";
 import type Anthropic from "@anthropic-ai/sdk";
 import { isRoutineConversation } from "./routine-session.ts";
@@ -46,8 +47,8 @@ export function routineOutcomeToolDefinition(): Anthropic.Tool {
       properties: {
         outcome: {
           type: "string",
-          enum: ["done", "noop", "blocked", "failed"],
-          description: "Final structured outcome of this routine run.",
+          enum: ["done", "noop", "blocked", "failed", "inspect"],
+          description: "Final structured outcome, or inspect for a read-only view of the current permission snapshot.",
         },
         alertIds: { type: "array", items: { type: "string" }, description: "Alert IDs covered by this outcome only. For partial work name only those handled, or only those needing help." },
         needsHuman: { type: "string", enum: Object.keys(helpText), description: "Only for blocked. Omit reason. Never ask for credentials in chat." },
@@ -100,7 +101,7 @@ export function parseRoutineOutcomeInput(
  * declared, and a send the host held in the Outbox. Read when the run settles; never read back from the transcript,
  * whose indices a compaction or a rollover in the middle of the run moves.
  */
-export interface RoutineRunMarks {
+export interface RoutineRunMarks extends AuthorityCarrier {
   source?: import("./routine-process.ts").RoutineOrigin;
   alertIds?: string[];
   readonly trigger?: import("./routine-runs-live.ts").RunTrigger;
@@ -141,6 +142,11 @@ export function dispatchRoutineOutcome(
       text: `${ROUTINE_OUTCOME_TOOL} is only available inside a routine run.`,
       isError: true,
     };
+  }
+  if (input.outcome === "inspect") {
+    const active = runOf?.(conversation);
+    return active?.state === "taken" && active.authority ? { text: active.authority.text }
+      : { text: "No active permission snapshot.", isError: true };
   }
   const parsed = parseRoutineOutcomeInput(input);
   if (!parsed.ok) return { text: parsed.error, isError: true };

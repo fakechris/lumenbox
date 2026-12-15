@@ -6,6 +6,7 @@ import { isDeliveryAction } from "./task-delivery.ts"; import { evidenceDigest }
 import { executionTarget } from "./tool-roster.ts"; import { resolveAllowedMcpTools, type AllowedMcpTools } from "./mcp-view.ts";
 import { TASK_PROGRESS_TOOL, runTaskProgressTool } from "./task-progress-tool.ts";
 import { noteRoutineAction } from "./routine-retry-policy.ts";
+import { policySource } from "./routine-authority.ts";
 import { ROUTINE_OUTCOME_TOOL, type RoutineRunOf, dispatchRoutineOutcome, routineOutcomeToolDefinition } from "./routine-outcome.ts";
 import { ROUTINE_OUTBOUND_TOOL, type RoutineOutboundBridge, dispatchRoutineOutbound, routineOutboundToolDefinition } from "./routine-outbound.ts"; import { routineShellGate } from "./routine-shell-outbound.ts";
 import { boxErrorOutcome, type ToolOutcome } from "./tool-outcome.ts";
@@ -4258,7 +4259,7 @@ export async function dispatchTool(
       if (rejected !== undefined) return { text: inBox(rejected.reason, boxOf(context)), isError: true };
       const partial = input.partial !== false;
       const state = context.registry.readDurableState(context.agent.id, context.conversation);
-      const next = withCheckpoint(state.checkpoints, { name, value, at: new Date().toISOString(), partial });
+      const next = withCheckpoint(state.checkpoints, { ...policySource(context), name, value, at: new Date().toISOString(), partial });
       context.registry.writeCheckpoints(context.agent.id, next, context.conversation);
       return {
         text:
@@ -4852,7 +4853,7 @@ export async function dispatchTool(
       // template's conventions, not something the person driving the import told this agent.
       const fromTemplate = context.templateSetup !== undefined;
       const record = {
-        at: new Date().toISOString(),
+        ...policySource(context), at: new Date().toISOString(),
         kind: "fact" as const,
         text: fact,
         source: fromTemplate ? `${TEMPLATE_SOURCE_PREFIX}${context.templateSetup}` : "RememberFact",

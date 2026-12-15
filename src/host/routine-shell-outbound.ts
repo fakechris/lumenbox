@@ -6,6 +6,7 @@ import type { PolicyGate, PolicyRequest } from "./policy.ts";
 import { routineStateDir } from "./box-paths.ts";
 import { markRoutineParked } from "./routine-outcome.ts";
 import { routineOfConversation } from "./routine-session.ts";
+import { sameRoutes } from "./routine-authority.ts";
 import type { ToolContext } from "./tools.ts";
 
 type ToolRequest = Extract<PolicyRequest, { kind: "tool" }>;
@@ -65,9 +66,7 @@ export async function routineShellGate(request: ToolRequest, context: LaunchCont
     return restricted("The originating routine run is no longer active.");
   const boxId = context.check?.boxId ?? context.registry?.boxOf?.(agent.id)?.id;
   if (!policy?.checkRoutineOutbound || !declared?.length || !resolved?.contentHash || resolved.unverified || resolved.slug !== slug ||
-      (boxId && resolved.boxId !== boxId) || declared.length !== resolved.declared?.length ||
-      declared.some(({ action, channel, target }) => !resolved.declared?.some(d =>
-        d.action === action && d.channel === channel && d.target === target))) {
+      (boxId && resolved.boxId !== boxId) || !resolved.declared || !sameRoutes(declared, resolved.declared)) {
     return restricted(unreadable);
   }
   // The shell is opaque. A partial grant cannot unlock it. Target-level enforcement

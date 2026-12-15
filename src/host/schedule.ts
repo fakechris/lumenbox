@@ -38,7 +38,7 @@ import { envNumber } from "../config.ts";
 import { waitForWebhookRun, webhookPrompt } from "./webhooks.ts";
 import { RunLedger, type RoutinePlace } from "./routine-ledger.ts";
 import { MISSING_CREDENTIALS } from "./credential-coverage.ts";
-import { RoutineHolds, runsOf, tookNothing, type RoutineHold, type RoutineReason, type RoutineRun, type RunRecord } from "./routine-runs.ts";
+import { RoutineHolds, previousPolicy, runsOf, tookNothing, type RoutineHold, type RoutineReason, type RoutineRun, type RunRecord } from "./routine-runs.ts";
 import { upcomingFires } from "./schedule-time.ts";
 import { backedOffUntil, laterOf } from "./routine-backoff.ts";
 import { IDLE_OWNER, idleDays, idleReason, type IdledRoutine } from "./routine-idle.ts";
@@ -73,11 +73,7 @@ export { ONCE_GRACE_MS, describeSchedule, isDue, knownTimezone, nextFire, parseS
 
 // ── running them ──────────────────────────────────────────────────────────────────────
 
-/**
- * Where a schedule's run history lives.
- *
- * Kept next to the transcripts and the usage log: same lifetime, same volume, same backup.
- */
+/** The run ledger shares the transcripts' and usage log's lifetime, volume and backup. */
 export function scheduleLogPath(): string {
   return process.env.AGENTBOX_SCHEDULE_LOG ?? join(agentboxHome(), "schedules.jsonl");
 }
@@ -396,6 +392,7 @@ export class Scheduler {
     const conversation = routineConversation(skill.slug);
     run.conversation = conversation;
     run.routineSlug = skill.slug;
+    run.previousAuthority = previousPolicy(this.records, run.key, agent);
     run.hostOutbound = this.routes.required(run.key, skill.hostOutbound);
     if (this.routes.unavailable) start = async () => ({ result: "failed", code: "definition_unavailable", reason: "Cannot verify outbound permissions. Restore the host routine ledger." });
     run.toolScope = routineOffered(skill.allowedTools);
@@ -449,6 +446,7 @@ export class Scheduler {
         const retrying = inspect || tookNothing(outcome.code) ? undefined : this.live.retryOwed(run.key, outcome, started.retry);
         const ids = this.checks.covered(started, assigned, outcome.result, run.declared?.alertIds);
         this.record(run.key, "finished", {
+          ...(run.authority ? { authority: run.authority.stamp } : {}),
           ...(assigned.length || ids.length ? { outcomeAlerts: ids } : {}),
           run: run.id, ...(retrying !== undefined ? { retrying } : {}),
           agent,
