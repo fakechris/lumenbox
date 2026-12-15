@@ -3215,7 +3215,7 @@ ${outcome.text}`;
      * ledger past the end of the batch: it closes when the person answers, so a restart in
      * the meantime parks on the answer instead of continuing as if nothing were pending.
      */
-    const awaitingPerson = new Set<string>();
+    const awaitingPerson = new Set<string>(), replayed = new Set<string>();
     const runOne = async (
       toolUse: Anthropic.ToolUseBlock
     ): Promise<{ block: Anthropic.ToolResultBlockParam } & Pick<ToolOutcome, "recordAs" | "commit" | "afterPersist">> => {
@@ -3333,9 +3333,10 @@ ${outcome.text}`;
         // disk leaves this call open in the ledger, which is what lets a restart continue
         // this turn instead of guessing at it.
         deps.steps?.pending(turnId, toolUse.id, toolUse.name);
-        // An identical call past the budget's repeats is answered from the last run (INV-1354).
+        // Refusals are not fresh observations (INV-3181).
         const replay = needsFreshObservation(toolUse.name, (toolUse.input ?? {}) as Record<string, unknown>, allowedMcp) ? undefined : budget.replayFor(toolUse.name, toolUse.input ?? {});
         if (replay !== undefined) {
+          replayed.add(toolUse.id);
           const previous = (Array.isArray(replay) ? replay : []).find((part): part is Anthropic.TextBlockParam => (part as { type?: string }).type === "text");
           outcome = { isError: true, text: `Outcome: refused — repeat limit reached; this call was not executed. Current effects are unverified; reconcile the target before further action. Historical result:\n${previous?.text ?? ""}\n\n${replayNote(toolUse.name, budget.repeatsOf(toolUse.name, toolUse.input ?? {}) + 1, chinese)}` };
           toolSpan?.end({}, new Error("repeat limit reached"));
@@ -3520,7 +3521,8 @@ ${outcome.text}`;
     for (const entry of done) {
       results.push(redactResult(entry.block, redactHost));
     }
-    // The 80% warning rides on the last result of the round, once (INV-1354).
+    const observed = results.filter(result => !replayed.has(result.tool_use_id));
+    const resultHash = observed.length ? resultHashOf(observed) : undefined;
     if ((budgetWarningDue || spendWarning !== undefined) && results.length > 0) {
       const lines = [...(budgetWarningDue ? [budgetWarning(budget, chinese)] : []), ...(spendWarning !== undefined ? [spendWarning] : [])]; budgetWarningDue = false; spendWarning = undefined; // and the spend reminder, the same way (INV-1615)
       const last = results[results.length - 1]!;
@@ -3594,15 +3596,11 @@ ${outcome.text}`;
     messages.push({ role: "user", content: readLoadNote === undefined ? results : [...results, readLoadNote] });
     if (step.pending) continue;
 
-    // What this round did, reduced to what decides whether anything is happening. Recorded after the
-    // tools ran, so a todo ticked off during the round counts as the change it is.
     rounds.push({
       signatures: toolUses.map(use => signatureOf(use.name, use.input)),
-      stateHash: stateHashOf(registry.readDurableState(agent.id, conversation)), resultHash: resultHashOf(results),
+      stateHash: stateHashOf(registry.readDurableState(agent.id, conversation)), resultHash,
     });
 
-    // Detected as it starts rather than at the limit. An agent repeating one call has already wasted
-    // every round since the second; there is nothing to learn from letting it do three hundred more.
     const loop = detectLoop(rounds);
     if (loop !== undefined) {
       const report = withCheckpoints(loopReport(loop, round + 1), registry.readDurableState(agent.id, conversation));
