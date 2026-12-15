@@ -372,6 +372,10 @@ export class BoxClient {
     return this.post<EnsureDisplayResult>("/displays/ensure", { index, owner }, 120_000);
   }
 
+  executionScope(action: "open" | "renew" | "close", id?: string) {
+    return this.post<{ id?: string; confirmed?: boolean }>("/jobs/scope", { action, id }, 5000);
+  }
+
   exec(
     command: string,
     options: {
@@ -386,6 +390,7 @@ export class BoxClient {
       call?: string;
       /** Answer after this long with the command still running as a job (INV-1461). */
       foregroundMs?: number;
+      scope?: string;
       /** Variables for this command only, over the box's own (a granted secret, INV-2394). */
       env?: Record<string, string>;
       /** A name in `env` whose value is also the command's stdin (INV-2496). */
@@ -396,9 +401,9 @@ export class BoxClient {
   ): Promise<ExecResult> {
     const commandTimeout = options.timeoutMs ?? 120_000;
     return this.post<ExecResult>(
-      "/exec",
+      options.scope ? "/exec/scoped" : "/exec",
       {
-        command,
+        command, scope: options.scope,
         cwd: options.cwd,
         timeout_ms: commandTimeout,
         ...(options.foregroundMs !== undefined ? { foreground_ms: options.foregroundMs } : {}),
@@ -425,10 +430,10 @@ export class BoxClient {
    */
   startJob(
     command: string,
-    options: { cwd?: string; env?: Record<string, string>; display?: number; owner?: string; jobId?: string; call?: string; actor?: string } = {}
+    options: { cwd?: string; env?: Record<string, string>; display?: number; owner?: string; jobId?: string; call?: string; actor?: string; scope?: string } = {}
   ): Promise<JobStartedResult> {
-    return this.post<JobStartedResult>("/exec", {
-      command,
+    return this.post<JobStartedResult>(options.scope ? "/exec/scoped" : "/exec", {
+      command, scope: options.scope,
       background: true,
       cwd: options.cwd,
       env: options.env,

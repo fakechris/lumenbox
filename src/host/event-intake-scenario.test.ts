@@ -191,6 +191,11 @@ test("while a routine is mid-run a simple group question is answered at once; a 
       await world.settled();
       await bus.idle();
 
+      assert.ok(!world.ledger().some(event => /Queue is empty/.test(event.subject)), "old owner cannot publish a late result");
+      await host.scheduler.tick();
+      assert.ok((await host.scheduler.runNow("queue-check")).ok);
+      await until(() => world.ledger().some(event => /Queue is empty/.test(event.subject)), "a new execution reports its result");
+
       // The ledger, as a third process would read it: each event and what was done about it.
       const events = world.ledger();
       const steps = (subject: RegExp) => events.find(event => subject.test(event.subject))?.steps.map(step => step.how);

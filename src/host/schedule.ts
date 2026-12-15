@@ -59,6 +59,7 @@ import { type MissedEvents, notRun, OBSERVING, type Refused, standsDown } from "
 import { listenerMatches } from "./routine-kinds.ts";
 export { listenerMatches, type Hooked, type Listening, type RoutineMode, type Scheduled } from "./routine-kinds.ts";
 
+import { RoutineResources } from "./routine-resources.ts";
 import { preserveRoutineRun } from "./routine-retry-policy.ts";
 import type { NamedFailure } from "./routine-retry.ts";
 import type { RoutineLifecycleEvent, RoutineLifecycleListener } from "./routine-lifecycle.ts";
@@ -153,19 +154,16 @@ export class Scheduler {
       this.log(`could not read the run history: ${error instanceof Error ? error.message : String(error)}`);
       return;
     }
-    // A run that started and has no end. Said, because it is the one thing a person cannot work out from the
-    // outcome: the run did not fail and did not finish. It is not marked running — the process that owned it is
-    // gone — and it is not replayed, because the window it belonged to has passed.
     for (const slug of this.live.unfinished()) this.log(`${slug}: a previous run was interrupted by a restart; not resumed, not repeated`);
   }
 
   readonly incidents = new RoutineIncidents((origin, receipt) => {
-    this.record(origin.key, "receipt", { run: origin.run, agent: origin.agent, alertIds: origin.ids, receipt });
+    if (!this.record(origin.key, "receipt", { run: origin.run, agent: origin.agent, alertIds: origin.ids, receipt })) throw new Error("Receipt owner changed");
   });
 
   private remember(record: RunRecord): void {
-    if (record.event === "execution") { this.live.note(record); return; }
     this.incidents.note(record);
+    if (record.event === "execution") { this.live.note(record); return; }
     if (record.receipt?.kind === "notification" && record.receipt.status === "dismissed" && record.receipt.alertId)
       this.checks.dismiss(record.slug, record.receipt.alertId);
     if (record.event !== "receipt" && !(record.event === "skipped" && record.alertIds?.length)) {
@@ -176,9 +174,11 @@ export class Scheduler {
     this.records.push(record);
     if (this.records.length > 20_000) this.records.splice(0, this.records.length - 10_000);
   }
+  isolationPending(key: string) { return this.live.isolationPending(key); }
+  attestIsolation(key: string, run: string, by: string) { return this.live.attestIsolation(key, run, by); }
   get executions() { return this.live.executions; }
   private record(key: string, event: RunRecord["event"], extra: Omit<RunRecord, "slug" | "at" | "event"> = {}) {
-    return this.executions.write(key, event, extra, fields =>
+    return this.live.persist(key, event, extra, fields =>
       this.remember(this.ledger.append(key, event, this.now().toISOString(), fields)));
   }
   /** A routine's key in all of the scheduler's state: its slug in the installation's own box, else its slug and box. */
@@ -292,6 +292,11 @@ export class Scheduler {
    * window until then would be the same line on the run list forty times.
    */
   private async refusal(skill: { slug: string; name: string; boxId?: string }, agent: string, manual?: boolean, channel?: "webhook" | "listener"): Promise<Refused | undefined> {
+    if (this.incidents.reviewRequired(this.key(skill))) {
+      const why = { code: "delivery_unconfirmed", text: "Previous action unconfirmed. Verify the result in Automations before retrying." };
+      this.skip(skill, why, agent, manual);
+      return why;
+    }
     if (this.deps.precheck === undefined) return undefined;
     let reason: RoutineReason | undefined;
     try {
@@ -372,7 +377,7 @@ export class Scheduler {
   ): Promise<{ completion: Promise<Partial<RunEnd>> }> {
     // Await admission so callers can observe the run immediately, never the agent's work.
     const declined = () => { this.live.end(run); return { completion: Promise.resolve({} as Partial<RunEnd>) }; };
-    if (this.deps.allowed?.(skill) === false) return declined();
+    if (this.deps.allowed?.(skill) === false || this.incidents.reviewRequired(run.key)) return declined();
     const definition = this.deps.definition
       ? await this.deps.definition(agent, skill.slug, skill.process?.revision).catch(() => undefined) : undefined;
     if (run.state === "ended" || this.deps.allowed?.(skill) === false) return declined();
@@ -413,6 +418,7 @@ export class Scheduler {
       ...(assigned.length ? { alertIds: assigned } : {}), ...started })) return declined();
     const boot = this.executions.boot;
     run.execution = { root: run.id, id: run.id, boot };
+    run.resources = new RoutineResources(run, () => this.executions.decision(run.id) === "active" && this.deps.allowed?.(skill) !== false);
     run.activity = activity => {
       if (!this.record(run.key, "execution", { run: run.id, boot, activity })) throw new Error("Routine execution is no longer active.");
     };
@@ -432,7 +438,14 @@ export class Scheduler {
         this.log(`${skill.name}: run failed — ${reason}`);
         outcome = { result: "failed", reason };
       })
-      .finally(() => {
+      .finally(async () => {
+        if (!await run.resources!.close()) {
+          const reason = "Could not confirm process exit. Reconnect the sandbox and verify isolation before retrying.";
+          this.live.fault(run.key, agent, reason);
+          outcome = { result: "failed", code: "isolation_unconfirmed", reason };
+          this.live.end(run);
+          return;
+        }
         if (run.clarifying && (outcome.result === "done" || outcome.result === "noop")) {
           outcome = { ...outcome, result: "blocked", code: "awaiting_clarification", reason: "Waiting for clarification." };
         }
@@ -455,7 +468,11 @@ export class Scheduler {
           ms: this.now().getTime() - startedAt.getTime(),
           // The run's own turns' tokens when it says (INV-2153); the agent's since the start only for a runner that cannot.
           ...(outcome.tokens !== undefined ? { tokens: outcome.tokens } : this.deps.spentSinceAgent !== undefined ? { tokens: this.deps.spentSinceAgent(startedAt.getTime(), agent) } : {}),
-        }) || !this.live.end(run, outcome)) return;
+        })) {
+          outcome = { result: "failed", code: "journal_unavailable", reason: this.live.faultOf(run.key) ?? "Lost execution ownership." };
+          return;
+        }
+        if (!this.live.end(run, outcome)) return;
         if (retrying !== undefined) this.live.retryLater(skill, run.key);
         else this.live.finish(skill, run.key, agent, outcome, started.deliver, original, run.id, ids, inspect, !!response);
       })
@@ -586,11 +603,11 @@ export class Scheduler {
     const routineOf = (key: string) => scheduled.find(skill => this.key(skill) === key) ?? (place => ({ ...place, name: place.slug }))(this.ledger.place(key));
     this.live.closeOrphans(routineOf);
     // And a run that had started and not ended (INV-2850): ended as cut by the restart, once, on the record and to a person.
-    this.live.closeCut(routineOf);
+    await this.live.closeCut(routineOf, this.deps.scopeBox);
     // Said, not silent. An hourly job taking seventy minutes meets its own next fire, and piling
     // a second run on top turns a slow problem into an avalanche — but a skip nobody is told
     // about is indistinguishable from a schedule that stopped working.
-    const overlapped = (skill: Scheduled): void => { this.skip(skill, { code: "overlap_in_flight", text: "the previous run has not finished" }); this.stalled(skill, this.runnerDecision(skill).agent); };
+    const overlapped = (skill: Scheduled): void => { this.skip(skill, { code: "overlap_in_flight", text: this.live.faultOf(this.key(skill)) ?? "the previous run has not finished" }); this.stalled(skill, this.runnerDecision(skill).agent); };
     // The windows that passed while nothing was looking (INV-2846): the host was not running, or was asleep or stuck for more than two ticks.
     const gap = this.live.gap(this.now(), this.tickMs), alive = gap?.since ?? this.stalls.aliveAt;
     if (gap !== undefined) for (const skill of scheduled) this.catchUp(skill, alive);
@@ -726,28 +743,7 @@ export class Scheduler {
     ];
   }
 
-  /**
-   * Which agent a scheduled skill may run as.
-   *
-   * `agent:` in a skill's frontmatter is a *request*, not an authority. A skill file is
-   * ordinary content in the box, writable by any agent holding `write_file` or `bash` —
-   * so an agent confined to one chat could write `schedule: "@every 1m"` and
-   * `agent: <someone with more tools>`, and the scheduler would have run it, unattended,
-   * in the main conversation where the confining chat scope no longer applies. That is a
-   * privilege escalation with a one-minute clock on it (audit 2026-09-01, #2).
-   *
-   * Nothing else in the file can gate it: `owner` and `authored_by` are frontmatter too,
-   * so an attacker declares whatever the rule asks for. The only anchor a writer cannot
-   * forge is who this installation's default agent is, which is decided outside the box.
-   * So: a schedule runs as the default agent, and a request for anyone else is refused
-   * and said out loud rather than honoured or silently downgraded.
-   *
-   * This is deliberately blunter than it should be. The real fix is provenance — the
-   * host recording who wrote a skill, or scheduled skills living in host-owned state
-   * rather than in the box's filesystem — and that is a design change, not a patch
-   * (docs/13). Until then this errs towards refusing work rather than running somebody
-   * else's.
-   */
+  /** Bind the runner by host provenance (docs/13). */
   runnerDecision(skill: { slug: string; runAs?: string; boxId?: string }, display: (id: string) => string = id => id): { agent?: string; reason?: string; seen?: string } {
     return decideRunner(this.deps, skill, display);
   }
@@ -789,7 +785,7 @@ export class Scheduler {
     // Refused rather than queued: a shortcut pressed twice on a train should not stack two runs
     // of the same routine, and the second press is nearly always the same content.
     // An urgent call does not wait behind this routine's own run: that run makes way for it.
-    this.live.closeCut(() => skill, key);
+    await this.live.closeCut(() => skill, this.deps.scopeBox, key);
     const alertId = webhookAlert(body);
     const duplicate = () => this.incidents.ignored(key, alertId, this.live.activeFor(key));
     const skip = duplicate();
@@ -934,7 +930,7 @@ export class Scheduler {
     const held = this.holds.holdOf(key);
     if (held !== undefined) return { ok: false, reason: `${skill.name} is paused (${held.reason}); resume it first.` };
     const going = { ok: false as const, reason: `${skill.name} is already running.` };
-    if (this.live.running(key)) return going;
+    if (this.live.running(key)) return { ...going, reason: this.live.faultOf(key) ?? going.reason };
     // An ended routine is closed to a run by hand too, and to a retry, but for the retry of the run that was its last by count: that is that run still.
     const ended = this.ended(skill);
     if (ended !== undefined && ended.code !== MISSED && (retry === undefined || ended.code !== "max_runs")) return { ok: false, reason: `${skill.name} has ended: ${ended.reason}. Change the end in its file to run it again.` };
@@ -942,7 +938,7 @@ export class Scheduler {
     if (agent === undefined) return { ok: false, reason: `No agent to run ${skill.name}.` };
     const refused = await this.refusal(skill, agent, retry === undefined);
     if (this.deps.allowed?.(skill) === false) return { ok: false, reason: "This automation entry was disabled by the operator." };
-    if (refused !== undefined) return { ok: false, reason: `${skill.name} did not run and is paused: ${refused.text}` };
+    if (refused !== undefined) return { ok: false, reason: refused.code === "delivery_unconfirmed" ? refused.text : `${skill.name} did not run and is paused: ${refused.text}` };
     const busy = this.deps.busy?.(skill, agent);
     if (busy !== undefined) return { ok: false, reason: `${skill.name} did not run: ${busy.text}` };
     // Taken here, with nothing awaited before the start: a window that was waiting for its check has it, or this run does.
@@ -968,6 +964,8 @@ export class Scheduler {
       ...(retry !== undefined ? { retry, ...(retryOf !== undefined ? { retryOf } : {}) } : { manual: true }),
     });
     void completion.then(end => this.found(skill, agent, end));
+    const fault = this.live.faultOf(key);
+    if (fault) return { ok: false, reason: fault };
     return { ok: true };
   }
 

@@ -12,10 +12,12 @@ export interface ExecutionRef {
   parent?: string;
 }
 export type Activity =
+  | { kind: "scope"; scope: import("./routine-resources.ts").ProcessScope }
   | { kind: "policy"; stamp: PolicyStamp }
   | { kind: "attempt"; tool: string; id: string }
   | { kind: "fork" | "job"; ref: ExecutionRef };
 export interface ExecutionOwner {
+  resources?: import("./routine-resources.ts").RoutineResources;
   execution?: ExecutionRef;
   activity?: (event: Activity) => void;
 }
@@ -63,7 +65,8 @@ export class RoutineExecutions {
     if (!start || row.run !== start.run) return;
     if (row.event === "execution") {
       if (start.boot !== row.boot) return;
-      const updated = { ...start, ...(row.activity?.kind === "attempt" ? { effect: "unknown" as const } : {}),
+      const updated = { ...start,
+        ...(row.activity?.kind === "scope" ? { scopes: [...(start.scopes ?? []), row.activity.scope] } : {}), ...(row.activity?.kind === "attempt" ? { effect: "unknown" as const } : {}),
         ...(row.activity?.kind === "policy" ? { authority: row.activity.stamp } : {}) };
       this.running.set(key, updated);
       if (row.run) this.byId.set(row.run, updated);
@@ -96,7 +99,7 @@ export class RoutineExecutions {
       const recovery = current.boot !== this.boot;
       if (recovery && (event !== "finished" || extra.code !== "interrupted")) return false;
       commit({ ...extra, boot: this.boot, ...(current.execution ? { execution: current.execution } : {}),
-        ...(recovery ? { recovered: true, ...(current.authority ? { authority: current.authority } : {}),
+        ...(recovery || extra.code === "interrupted" ? { recovered: true, ...(current.authority ? { authority: current.authority } : {}),
           ...(current.effect || !current.execution ? { effect: "unknown" as const } : {}) } : {}) });
     } else commit(extra);
     return true;
@@ -104,9 +107,11 @@ export class RoutineExecutions {
 }
 
 type Context = import("./tools.ts").ToolContext;
-export function routineOwner(context: Pick<Context, "routineParent" | "routineOriginOf" | "routineRunOf" | "conversation">) {
+export function routineOwner(context: Pick<Context, "routineParent" | "routineOriginOf" | "routineRunOf" | "routineRunId" | "conversation">) {
   const parent = context.routineParent;
-  return parent ? context.routineOriginOf?.(parent.conversation) : context.routineRunOf?.(context.conversation ?? "");
+  const run = parent ? context.routineOriginOf?.(parent.conversation) : context.routineRunOf?.(context.conversation ?? "");
+  const id = parent?.runId ?? context.routineRunId;
+  return id && run?.execution && run.execution.root !== id ? undefined : run;
 }
 
 export function childExecution(context: Context, kind: "job" | "fork", id: string) {

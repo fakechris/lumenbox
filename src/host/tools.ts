@@ -2488,10 +2488,12 @@ export async function dispatchTool(
   context: ToolContext
 ): Promise<ToolOutcome> {
   const owner = routineOwner(context);
-  const expired = () => (context.routineParent?.runId || context.routineRunId) && (owner?.state !== "taken" || routineOwner(context) !== owner);
+  const expired = () => !!(context.routineParent?.runId || context.routineRunId) && (owner?.state !== "taken" || owner.resources?.active === false || routineOwner(context) !== owner);
   const stopped = { text: "Routine execution is no longer active.", outcome: "refused", isError: true } as const;
   if (expired()) return stopped;
   const scope = owner?.toolScope;
+  if (owner && context.routineParent && context.childTools && !context.childTools.includes(executionTarget(name, input)) &&
+      !(name === "FindMcpTool" && routineAllowsGatewayTool(name, new Set(context.childTools), context.deferredTools ?? []))) return stopped;
   if (scope && !scope.includes(executionTarget(name, input)) &&
       !(name === "FindMcpTool" && routineAllowsGatewayTool(name, new Set(scope), context.deferredTools ?? [])))
     return { text: "This tool is outside the current routine's scope.", outcome: "refused", isError: true };
@@ -2517,6 +2519,11 @@ export async function dispatchTool(
     return { text: `${name} is unavailable without a live person on this turn. Continue without creating a request or card.`, isError: true };
   }
   const gated = await routineShellGate(toolGateRequest(name, input, context), context); if ("refused" in gated) return { text: gated.refused, isError: true };
+  if (owner?.resources) context = owner.resources.bind(context, expired, async () => {
+    if (gated.offline) return true;
+    const latest = await routineShellGate(toolGateRequest(name, input, context), context);
+    return !("refused" in latest) && !latest.offline;
+  });
   // This computer's tools ask the gate themselves, once, after deciding what is reachable (local-tools.ts); never in a fork.
   if (isLocalCall(name) && !isForkConversation(context.conversation)) {
     if (expired()) return stopped;

@@ -39,6 +39,7 @@ export interface RoutineReason {
 
 /** One line of the ledger. Append-only, like everything else durable here. */
 export interface RunRecord {
+  scopes?: import("./routine-resources.ts").ProcessScope[];
   boot?: string;
   execution?: import("./routine-execution.ts").ExecutionRef;
   activity?: import("./routine-execution.ts").Activity;

@@ -1,3 +1,4 @@
+import { personMessage } from "./work-attention.ts";
 import type { InboundMessage } from "./admitted-message.ts";
 
 /** Reserved scheduler namespace. Forks and ordinary conversations have separate owners. */
@@ -19,5 +20,5 @@ export function inheritedRoutine(row: { parent: string; data?: Record<string, un
  * continuation, even after closing its turn ledger. Neither owns recovery. */
 export function schedulerAdmission(message: InboundMessage): boolean {
   return message.routineRunId !== undefined || !!message.childScope?.routineParent ||
-    legacyRoutineLane(message.conversation ?? "");
+    (!personMessage(message) && legacyRoutineLane(message.conversation ?? ""));
 }

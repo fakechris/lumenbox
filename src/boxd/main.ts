@@ -87,6 +87,7 @@ import { CALL_ENV, CallRegistry, callEnvironment } from "../egress/call.ts";
 import { RecordService, RECORDINGS_DIR, recordingRetentionFrom } from "./record-service.ts";
 import { AGENT_NICE, reapSpool, runShell, withoutBoxToken } from "./shell-service.ts";
 import { AcpOpenError, AcpService } from "./acp-service.ts";
+import { ExecutionScopes } from "./execution-scopes.ts";
 import { JobService } from "./job-service.ts"; import { JobLimitError, jobLimitsFrom } from "./job-limits.ts"; import { logLimitsFrom } from "./log-retention.ts"; import { diskSpace, outputLimitsFrom } from "./job-output-guard.ts";
 import { BrowserService, StaleSnapshotError, IrreversibleActionError } from "./browser-service.ts";
 import { handleSiteSessionOp } from "./browser-session-handoff.ts";
@@ -393,6 +394,7 @@ function proxyVnc(req: IncomingMessage, res: ServerResponse, path: string): void
 type Handler = (body: any) => Promise<unknown>;
 
 /** Background jobs live for the life of the daemon, like the shell sessions do. */
+const scopes = new ExecutionScopes(BOOT_ID);
 const jobs = new JobService(undefined, jobLimitsFrom(process.env), logLimitsFrom(process.env), outputLimitsFrom(process.env), diskSpace); jobs.watchMemory(); jobs.watchLogs(); // per-job memory and per-agent limits (INV-1557)
 /** Delegated engines kept alive between prompts (INV-1234); same directory as the jobs. */
 const acp = new AcpService();
@@ -618,7 +620,9 @@ const routes: Record<string, Handler> = {
     }
   },
   "POST /computer": (body: ComputerRequest) => desktopOperations.run(body.display ?? defaultDisplayIndex, () => handleComputer(body)),
-  "POST /exec": async (body: ExecRequest): Promise<ExecResult | JobStartedResult> => {
+  ...scopes.routes(body => routes["POST /exec"]!(body)),
+  "POST /exec": async (body: ExecRequest & { scope?: string }): Promise<ExecResult | JobStartedResult> => {
+    const track = body.scope ? scopes.tracker(body.scope) : undefined;
     // A shell on someone else's desktop can do everything computer-use can — start a
     // window on it, type with xdotool — so it is gated the same way.
     if (body.display !== undefined) {
@@ -628,17 +632,14 @@ const routes: Record<string, Handler> = {
       displays.assertAgentControls(body.display);
     }
     displays.markWorkload(body.display ?? defaultDisplayIndex);
-    // Every shell command, with who asked for it. Nothing recorded this before, so the
-    // box could not answer "who ran that" for the one endpoint where the answer matters
-    // most. Truncated because a log is not a transcript; the spool files hold output.
+    // Truncate command text in the audit log.
     log(`exec [${body.actor ?? "unlabelled"}]${body.background === true ? " (background)" : ""}: ${body.command.replace(/\s+/g, " ").slice(0, 200)}`);
-    // Vouched for to the egress proxy for as long as the command runs (INV-784), so the
-    // relay's record says which call opened each connection. A job is vouched for until
-    // it ends, which is when its connections end.
+    // An adopted job retains its egress call until it ends.
     const release = body.call !== undefined ? calls.begin(body.call) : () => {};
     if (body.background === true) {
       try {
         return jobs.start({
+          ...(track ? { onSpawn: track } : {}),
           command: body.command,
           ...(body.cwd !== undefined ? { cwd: body.cwd } : {}),
           env: { ...body.env, ...environmentForCall(body.call) },
@@ -656,7 +657,9 @@ const routes: Record<string, Handler> = {
     try {
       // A command past its foreground window is adopted as a job (INV-1461); the call stays vouched for until that job ends.
       let adopted = false;
-      const result = await runShell(body, environmentForCall(body.call), input => { const job = jobs.adopt({ ...input, onSettled: release, ...(body.actor !== undefined ? { actor: body.actor } : {}) }); adopted = true; return job; }, confinement);
+      const result = await runShell(body, environmentForCall(body.call), input => {
+        const job = jobs.adopt({ ...input, onSettled: release, ...(body.actor !== undefined ? { actor: body.actor } : {}) }); adopted = true; return job;
+      }, confinement, track);
       if (adopted) return result;
       release();
       return result;
@@ -1051,7 +1054,7 @@ const server = createServer((req, res) => {
       const body = req.method === "GET" ? {} : await readBody(req);
       // Hold before any queue or OS await. The stop's final authorization observes
       // this generation change; a stop already committed finishes before new effects.
-      const resourceRoute = ["POST /computer", "POST /browser", "POST /exec", "POST /clipboard/read", "POST /clipboard/write", "POST /record/start", "POST /record/stop", "POST /displays/ensure", "POST /displays/control", "POST /displays/pin"].includes(route);
+      const resourceRoute = ["POST /computer", "POST /browser", "POST /exec", "POST /exec/scoped", "POST /clipboard/read", "POST /clipboard/write", "POST /record/start", "POST /record/stop", "POST /displays/ensure", "POST /displays/control", "POST /displays/pin"].includes(route);
       const scopedBody = typeof body === "object" && body !== null ? body as Record<string, unknown> : {};
       const candidate = route.startsWith("POST /displays/") ? scopedBody.index : (scopedBody.display ?? defaultDisplayIndex);
       const index = typeof candidate === "number" ? candidate : Number.NaN;

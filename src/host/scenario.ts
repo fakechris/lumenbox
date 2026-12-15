@@ -144,6 +144,7 @@ export interface EpisodeResult {
 /** A box that keeps its files in a Map, so a scenario can assert on what landed. */
 function memoryBox(files: Map<string, string>, overrides: Partial<BoxClient> = {}, wrote?: (path: string, content: string) => void, shell?: BoxClient["exec"]): BoxClient {
   const box = {
+    executionScope: async (action: string) => action === "open" ? { id: crypto.randomUUID() } : { confirmed: true },
     ...overrides,
     exec: async (command: string) => {
       // Enough shell for a scenario: mkdir and echo-into-file are what agents actually reach for.

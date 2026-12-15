@@ -135,7 +135,7 @@ export function runRecord(runs: readonly RoutineRun[]): string {
   const ended = runs.filter(run => run.outcome !== "running" && run.outcome !== "skipped").slice(0, RECORD_RUNS);
   const lines = ended.map(run => {
     const how = run.outcome === "interrupted" ? "interrupted by a restart" : run.outcome;
-    const cause = run.code && causes.get(run.code);
+    const cause = run.effect === "unknown" ? "external result was unknown at interruption, check receipts before retrying" : run.code && causes.get(run.code);
     return `- ${run.at.slice(0, 16).replace("T", " ")}Z: ${how}${cause ? " (" + run.code + ", " + cause + ")" : ""} [policy ${run.authority?.generation ?? "legacy"}]`;
   });
   return [

@@ -681,6 +681,7 @@ export class Orchestrator {
   });
 
   readonly scheduler = new Scheduler({
+    scopeBox: agent => this.boxFor(agent),
     allowed: skill => !this.governance.revoked(routineResource(skill)),
     homeBox: () => this.registry.box.id, // its routines keep their bare slug in the run ledger; another box's are told apart (INV-2756)
     precheck: async (skill, agent) => this.credentials.forRoutine(skill, agent), // skipped and held with missing_credentials (INV-1666)
