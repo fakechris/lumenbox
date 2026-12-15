@@ -15,7 +15,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { BOXD_PORT, UI_PORT } from "../protocol/index.ts";
-import { boxNetworkArguments, describeOutbound, gateNameFor, networkNameFor, outboundPlan, prepareBoxNetwork, removeGate, startGate, stopGate, type OutboundPlan } from "./box-network.ts";
+import { inspectOptional, boxNetworkArguments, describeOutbound, gateNameFor, networkNameFor, outboundPlan, prepareBoxNetwork, removeGate, startGate, stopGate, type OutboundPlan } from "./box-network.ts";
 import { assertCompatible, BoxClient } from "./client.ts"; import { ensureCpuLimit } from "./box-cpus.ts"; import { secretsOutOfArgs } from "./secret-env.ts"; import { runContainer } from "./run-container.ts";
 import { DockerError, RecreateRefusedError } from "./docker-error.ts";
 import { withContainerIntent } from "./container-intent.ts";
@@ -481,23 +481,9 @@ export class BoxManager {
   }
 
   async state(): Promise<ContainerState> {
-    try {
-      const out = await docker(
-        [
-          "inspect",
-          "--format",
-          "{{.State.Status}}",
-          this.config.containerName,
-        ],
-        20_000
-      );
-      return (out || "missing") as ContainerState;
-    } catch (error) {
-      if (error instanceof DockerError && /No such object|no such container/i.test(error.stderr)) {
-        return "missing";
-      }
-      throw error;
-    }
+    const out = await inspectOptional(docker, ["inspect", "--format", "{{.State.Status}}", this.config.containerName]);
+    if (out === "") throw new DockerError("Docker returned no container state", "");
+    return (out ?? "missing") as ContainerState;
   }
 
   /** Resolves the host port Docker assigned to a container port: on the box, or on the gate that publishes for a confined one. */

@@ -14,7 +14,7 @@ import { spawn } from "node:child_process";
 import { createServer, connect, type AddressInfo } from "node:net";
 import { once } from "node:events";
 import {
-  GATE_SCRIPT,
+  GATE_SCRIPT, inspectOptional,
   boxNetworkArguments,
   describeOutbound,
   gateForwards,
@@ -118,6 +118,7 @@ function engine(answers: Record<string, string | undefined>): { run: DockerRunne
   const calls: string[] = [];
   const run: DockerRunner = async args => {
     const key = args.filter(argument => !argument.startsWith("{{") && argument !== "--format").join(" ");
+    if (args.includes("ls") || args[0] === "ps") return "";
     if (args.includes("inspect")) {
       const answer = answers[key];
       if (answer === undefined) throw new Error(`Error response from daemon: No such object: ${key}`);
@@ -175,4 +176,17 @@ test("the startup line says what the engine has, not what was asked for", async 
 
   assert.match(await describeOutbound(stale.run, "box-a", outboundPlan({}, {})), /^outbound: not confined — no egress relay is named/);
   assert.match(await describeOutbound(stale.run, "box-a", outboundPlan({}, { ...RELAY, AGENTBOX_EGRESS_ENFORCE: "off" })), /AGENTBOX_EGRESS_ENFORCE=off/);
+});
+
+test("only engine state decides absence even when diagnostics contradict it", async () => {
+  for (const message of ["no such object", "network not found", "unavailable"]) {
+    for (const listing of ["", "same-other", "same"]) {
+      const check = inspectOptional(async args => {
+        if (args[0] === "ps") return listing;
+        throw new Error(message);
+      }, ["inspect", "same"]);
+      if (listing === "same") await assert.rejects(check);
+      else assert.equal(await check, undefined);
+    }
+  }
 });
