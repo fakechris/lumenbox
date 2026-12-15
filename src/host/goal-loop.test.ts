@@ -484,6 +484,27 @@ test("three continuations without a working tool pause the goal as anti_spin, an
   } finally { h.cleanup(); }
 });
 
+test("INV-3200: a change of exit code resets a goal stall, changing elapsed times and repeat counts do not", async () => {
+  const { activityHash } = await import("./progress.ts");
+  const h = harness({ manifest: async () => new Map() });
+  try {
+    const run = async (exit: number) => {
+      h.loop.onTurnFinished("nova"); h.fire();
+      const wake = h.wakes.at(-1)!;
+      h.loop.turnStarting("nova", CONV, [{ id: `g${h.wakes.length}`, fromId: "user", fromName: "user", text: wake.text, priority: false, receivedAt: "", synthetic: true, goal: wake.goal }]);
+      const activity = activityHash(Array.from({ length: h.wakes.length }, (_, i) =>
+        ({ signatures: ["op"], statuses: ["op:" + exit], resultHash: "duration " + i, stateHash: "fixed" })));
+      await h.loop.turnEnded({ marker: wake.goal!, how: "done", worked: true, activity });
+    };
+    await run(1); await run(1);
+    assert.equal(h.pursuit().spent.stallStreak, 1);
+    await run(0);
+    assert.equal(h.pursuit().spent.stallStreak, 0);
+    for (let i = 0; i < STALL_LIMIT; i++) await run(0);
+    assert.equal(h.pursuit().pausedReason, "stalled");
+  } finally { h.cleanup(); }
+});
+
 test("a working continuation resets the idle streak; an unchanged plan, todos and workspace across continuations is a stall", async () => {
   let manifest = new Map([["/home/box/work/a.md", "aaa"]]);
   const h = harness({ manifest: async () => manifest });

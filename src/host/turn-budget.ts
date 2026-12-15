@@ -60,11 +60,14 @@ export class TurnBudget {
     return this.used;
   }
 
+  /** The lifetime allowance for an identical call, even when its output keeps changing. */
+  get repeatCeiling(): number { return this.limits.repeats * TOTAL_FACTOR; }
+
   /** The replay for a call seen too often, or undefined when the call should run. */
   replayFor(tool: string, input: unknown): Anthropic.ToolResultBlockParam["content"] | undefined {
     const entry = this.seen.get(signatureOf(tool, input));
     if (entry === undefined || entry.result === undefined) return undefined;
-    return entry.count >= this.limits.repeats || entry.total >= this.limits.repeats * TOTAL_FACTOR ? entry.result : undefined;
+    return entry.count >= this.limits.repeats || entry.total >= this.repeatCeiling ? entry.result : undefined;
   }
 
   /** A call that ran, and what it returned, so the next identical one can be answered from here. */
