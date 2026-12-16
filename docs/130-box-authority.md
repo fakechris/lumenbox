@@ -47,10 +47,16 @@ a previous result and a model's description cannot prove a resource binding or g
   authorization for external effects. A display number inside one root domain cannot isolate
   mutually untrusted people. Where an action requires mediation, keep that resource outside
   the agent's unrestricted reach. Do not promise visibility into every click.
+  Known limit on shared and non-personal Boxes: the shell command filter does not isolate a
+  reachable browser debug endpoint. A mediated desktop needs a separate trust domain.
 - **Files and processes.** Allow installation, project scripts, Git hooks, startup files and
   background services within an authorized private Box. Keep host mounts, host configuration
   and activation by another principal under their owner's control. Check the actual target
   at the write or activation boundary. A command pattern cannot establish where a write lands.
+  Waiting for a tracked routine job keeps its owning run active until completion or interruption.
+  A process group and inherited pipe only confirm the observed group is empty and the pipe
+  closed. A daemon can leave both. This is weaker evidence than Linux subreaper accounting.
+  Neither receipt establishes external delivery or revocation of a copied credential.
 - **Delivery.** A credential alone does not approve an external action. Let the Skill choose
   its sender under the actual grants. Preserve evidence of attempts across restarts. Verify
   an unknown result before repeating the action. A successful process exit alone cannot

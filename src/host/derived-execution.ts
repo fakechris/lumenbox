@@ -1,0 +1,159 @@
+/** The durable references an async handoff needs. No outcome is cached here.
+ * A WorkStamp is checked by WorkAttention, a goal by its board and a Run by
+ * its scheduler. A later turn must never resolve a stale ID to today's work. */
+import type { InboundMessage } from "../agents/bus.ts";
+import { sameRequest, type WorkStamp } from "../agents/work-attention.ts";
+import { conversationIdFor, MAIN_CONVERSATION } from "../agents/registry.ts";
+import type { ChildScope } from "./child-scope.ts";
+import { type GoalMarker, matchesVerification } from "./goal-mode.ts";
+import { dispatchablePursuit, sameContinuation } from "./request-settlement.ts";
+import { isLive, type TaskStore } from "./tasks.ts";
+import { narrowTools, toolAllowed } from "./scopes.ts";
+import type { TurnDeps } from "./turn.ts";
+import type { ToolContext } from "./tools.ts";
+
+interface Participant {
+  agent: string;
+  conversation: string;
+  box: string;
+}
+export interface Lineage {
+  id: string;
+  work?: WorkStamp;
+  /** An owner-set, independently scheduled Reminder is still revocable by its origin. */
+  scheduledBy?: WorkStamp;
+  goal?: { agent: string; conversation: string; marker: GoalMarker };
+  task?: { agent: string; conversation: string; id: string; followUp?: string };
+  participants: Participant[];
+}
+
+type World = Pick<TurnDeps, "registry" | "bus" | "tasks" | "policy" | "scopes" | "routineRunOf">;
+
+function currentTools(host: World, agent: string, conversation: string) {
+  const profile = host.registry.tryGet(agent)?.profile;
+  if (!profile) return [];
+  const own = host.scopes?.get(profile.scopeId)?.tools ?? profile.tools;
+  return narrowTools(own, conversation === MAIN_CONVERSATION ? undefined : host.scopes?.boundTo(conversation, conversationIdFor)?.tools);
+}
+
+function ownsGoal(host: World, {agent, conversation, marker}: NonNullable<Lineage["goal"]>) {
+  const task = host.tasks?.get(marker.taskId);
+  if (marker.verify) return matchesVerification(task, marker, agent, conversation);
+  return !!task && task.assigneeId === agent && task.conversation === conversation &&
+    sameContinuation(task, marker) && dispatchablePursuit(task);
+}
+
+export function taskCurrent(tasks: TaskStore | undefined, id: string, agent: string, conversation: string) {
+  const task = tasks?.get(id);
+  return !!task && task.proposedBy === undefined && isLive(task.status) && task.assigneeId === agent &&
+    (task.conversation ?? MAIN_CONVERSATION) === conversation;
+}
+
+export function lineageCurrent(host: World, lineage: Lineage, target: string): boolean {
+  if (!lineage.id || !lineage.participants?.length) return false;
+  if (lineage.work && !host.bus.workAttention?.valid(lineage.work, target)) return false;
+  if (lineage.scheduledBy) {
+    const stamp = lineage.scheduledBy, board = host.bus.workAttention, origin = board?.byId(stamp.id);
+    if (!origin || !sameRequest(stamp, origin) || origin.unresolved || origin.status === "cancelled" ||
+        board!.cancelled(stamp.id) || board!.epoch(stamp.owner, stamp.conversation) !== stamp.epoch) return false;
+  }
+  if (lineage.goal && !ownsGoal(host, lineage.goal)) return false;
+  if (lineage.task && !taskCurrent(host.tasks, lineage.task.id, lineage.task.agent, lineage.task.conversation)) {
+    const { id, agent, conversation, followUp } = lineage.task;
+    const card = host.tasks?.get(id);
+    if (!followUp || !lineage.work || card?.status !== "done" || card.assigneeId !== agent ||
+        (card.conversation ?? MAIN_CONVERSATION) !== conversation || !card.workRoot ||
+        !sameRequest(lineage.work, card.workRoot.state) ||
+        !card.workRoot.requests?.some(r => r.id === followUp && r.relation === "explicit" && r.selectionTaskId === id)) return false;
+  }
+  return lineage.participants.every(({agent, box}) => host.registry.has(agent) && host.registry.boxOf(agent).id === box &&
+    (!lineage.work || !!host.bus.workAttention?.valid(lineage.work, agent)));
+}
+
+export function parentCurrent(host: World, agent: string, scope: ChildScope) {
+  if (scope.lineage && (!lineageCurrent(host, scope.lineage, agent) ||
+    scope.lineage.participants.some(parent => host.policy?.isStopped(parent.agent)))) return false;
+  const parent = scope.routineParent;
+  if (!parent) return true;
+  const run = parent.runId && host.routineRunOf?.(parent.conversation, parent.runId);
+  return !!run && run.id === parent.runId && run.state === "taken" && run.resources?.active !== false;
+}
+
+export interface ExecutionCheck {
+  lineage: Lineage;
+  automaticRoot?: boolean;
+  current(): boolean;
+  tools(): readonly string[] | undefined;
+}
+
+/** Capture once at admission. Compare again at model return, dispatch and the actual resource call. */
+export function bindExecution(host: World, agent: string, conversation: string, inbound: readonly InboundMessage[], id: string, work?: WorkStamp): ExecutionCheck {
+  const first = inbound[0]!, scope = first.childScope, prior = scope?.lineage;
+  const source = prior?.work ?? first.work ?? work;
+  const root = first.routineRunId;
+  const parents = prior?.participants ?? [];
+  const here = { agent, conversation, box: host.registry.boxOf(agent).id };
+  const participants = parents.some(p => p.agent === agent && p.conversation === conversation) ? parents : [...parents, here];
+  const lineage: Lineage = {
+    ...prior, id: prior?.id ?? id, participants,
+    ...(source ? { work: source } : {}),
+    ...(first.goal ? { goal: { agent, conversation, marker: first.goal } } : {}),
+    ...(first.taskBinding?.role === "executor" && !first.goal && !prior?.task
+      ? { task: { agent, conversation, id: first.taskBinding.taskId,
+        ...(first.execution?.source === "person" && host.tasks?.get(first.taskBinding.taskId)?.status === "done" ? { followUp:first.id } : {}) } } : {}),
+  };
+  const valid = () => {
+    if (scope && !parentCurrent(host, agent, scope)) return false;
+    if (prior?.work && first.work && !sameRequest(prior.work, first.work)) return false;
+    if (root && host.routineRunOf) {
+      const run = host.routineRunOf(conversation, root);
+      if (!run || run.id !== root || run.state !== "taken" || run.resources?.active === false) return false;
+    }
+    return lineageCurrent(host, lineage, agent);
+  };
+  const card = lineage.task && host.tasks?.get(lineage.task.id);
+  const automaticRoot = !!card?.workRoot?.automatic && !!source && source.taskId === card.id &&
+    sameRequest(card.workRoot.state, source) && !prior;
+  return { lineage, automaticRoot, current: valid, tools: () => participants.reduce<readonly string[] | undefined>(
+    (tools, participant) => narrowTools(tools, currentTools(host, participant.agent, participant.conversation)), scope?.tools) };
+}
+
+/** Persist references and the maximum scope, never a live predicate or an approver's credentials. */
+export function followScope(context: Pick<ToolContext, "executionCheck" | "childTools" | "caller" | "routineParent" | "routineRunId" | "agent" | "conversation">): ChildScope | undefined {
+  if (!context.executionCheck) return undefined;
+  const parent = context.routineParent ?? (context.routineRunId
+    ? { agentId: context.agent.id, conversation: context.conversation ?? MAIN_CONVERSATION, runId: context.routineRunId } : undefined);
+  return { lineage: context.executionCheck.lineage,
+    ...(context.childTools ? { tools: [...context.childTools] } : {}),
+    ...(context.caller?.userId ? { principalId: context.caller.userId } : {}),
+    ...(context.caller?.orgReader ? { orgReader: context.caller.orgReader } : {}),
+    ...(parent ? { routineParent: parent } : {}) };
+}
+
+/** Only the owner's explicit schedule can outlive an answer. Callback reminders,
+ * peer requests, tasks and routine reminders keep their original lifetime. */
+export function scheduleScope(context: Parameters<typeof followScope>[0]) {
+  const scope = followScope(context), lineage = scope?.lineage;
+  if (!lineage?.work || scope?.routineParent || (lineage.task && !context.executionCheck?.automaticRoot) || lineage.goal || lineage.participants.length !== 1 ||
+    lineage.work.owner !== context.agent.id || lineage.work.conversation !== (context.conversation ?? MAIN_CONVERSATION)) return scope;
+  const { work, task: _automaticCard, ...refs } = lineage;
+  return { ...scope, lineage: { ...refs, scheduledBy: work } };
+}
+
+/** A result goes back to the sender, never under the child's worker profile.
+ * Restore the run role only in the exact owner's context. */
+export function resultScope(scope: ChildScope | undefined, agent: string, conversation: string):
+    Pick<InboundMessage, "childScope" | "routineRunId" | "principalId" | "orgReader"> {
+  if (!scope) return {};
+  const { lineage, tools, principalId, orgReader, routineParent: parent } = scope;
+  const owner = parent && parent.agentId === agent && parent.conversation === conversation;
+  return {
+    childScope: { lineage, tools, principalId, orgReader, ...(parent && !owner ? { routineParent: parent } : {}) },
+    ...(owner ? { routineRunId: parent.runId } : {}),
+    principalId, orgReader,
+  };
+}
+
+export function currentExecution(check?: ExecutionCheck, target?: string) {
+  return !check || (check.current() && (target === undefined || toolAllowed(check.tools(), target)));
+}

@@ -240,9 +240,14 @@ test("a goal continuation turn: the pursuit's workId, a host inbound entry, unde
       message([textBlock("做完了 1 和 2；3 还差数据。")]),
     ], capture);
     const reports: GoalTurnReport[] = [];
-    const marker: GoalMarker = { taskId: "t1", workId: "work-goal-1", seq: 1, personSeq: 0 };
+    const { TaskStore } = await import("./tasks.ts");
+    const { newPursuit } = await import("./goal-mode.ts");
+    const tasks = new TaskStore(join(home, "tasks.jsonl"));
+    const task = tasks.create({ title: "quarterly", requester: "principal-user", assigneeId: ada.id, conversation: "main",
+      pursuit: newPursuit({ objective: "quarterly report", workId: "work-goal-1", chatKey: "app" }) })!;
+    const marker: GoalMarker = { taskId: task.id, workId: "work-goal-1", seq: 1, personSeq: 0 };
     const inbound = (goal: GoalMarker, text: string) => [{ id: `g-${goal.seq}`, fromId: "user", fromName: "user", text, priority: false, receivedAt: "", synthetic: true, goal }];
-    await runTurn(ada, inbound(marker, "<host_notification source=\"goal\">continue</host_notification>"), new AbortController().signal, { client, registry, bus, box: undefined, resolution: undefined, turns, onGoalTurn: report => reports.push(report) });
+    await runTurn(ada, inbound(marker, "<host_notification source=\"goal\">continue</host_notification>"), new AbortController().signal, { client, registry, bus, box: undefined, resolution: undefined, tasks, turns, onGoalTurn: report => reports.push(report) });
 
     const transcript = registry.readTranscript(ada.id) as { role: string; kind?: string; text?: string; host?: true; silent?: { reason: string }; blocks?: { text?: string }[] }[];
     const opener = transcript.find(entry => entry.role === "user" && entry.kind === undefined)!;
@@ -259,7 +264,7 @@ test("a goal continuation turn: the pursuit's workId, a host inbound entry, unde
 
     // Finish-only: one response, tools withheld by tool_choice on round 0, the last-round note given.
     const finish: GoalMarker = { ...marker, seq: 2, finishOnly: true, reason: "continuations" };
-    await runTurn(ada, inbound(finish, "<host_notification source=\"goal\">pausing</host_notification>"), new AbortController().signal, { client, registry, bus, box: undefined, resolution: undefined, turns, onGoalTurn: report => reports.push(report) });
+    await runTurn(ada, inbound(finish, "<host_notification source=\"goal\">pausing</host_notification>"), new AbortController().signal, { client, registry, bus, box: undefined, resolution: undefined, tasks, turns, onGoalTurn: report => reports.push(report) });
     const last = capture.params.at(-1)!;
     assert.deepEqual(last.tool_choice, { type: "none" }, "no tools on a finish-only turn");
     assert.match(JSON.stringify(last.messages.at(-1)?.content), /\[last round\] You have one response left/);
@@ -270,7 +275,7 @@ test("a goal continuation turn: the pursuit's workId, a host inbound entry, unde
     const { box } = stubBox();
     let asked = false;
     await runTurn(ada, inbound({ ...marker, seq: 3 }, "continue"), new AbortController().signal, {
-      client: waiting.client, registry, bus, box, resolution: undefined, turns,
+      client: waiting.client, registry, bus, box, resolution: undefined, tasks, turns,
       askUser: async () => { asked = true; return "in the app"; }, onGoalTurn: report => reports.push(report),
     });
     assert.ok(asked, "the continuation delivered its question");
@@ -279,7 +284,7 @@ test("a goal continuation turn: the pursuit's workId, a host inbound entry, unde
     const needsSecret = stubClient([message([toolUseBlock("AskSecret", { id: "SERVICE_KEY", description: "Needed for the report." })], "tool_use"), message([])], { params: [] });
     let requested = false;
     await runTurn(ada, inbound({ ...marker, seq: 4 }, "continue"), new AbortController().signal, {
-      client: needsSecret.client, registry, bus, box, resolution: undefined, turns,
+      client: needsSecret.client, registry, bus, box, resolution: undefined, tasks, turns,
       askSecret: () => { requested = true; return "in the app"; }, onGoalTurn: report => reports.push(report),
     });
     assert.ok(requested, "the continuation requested the secret");

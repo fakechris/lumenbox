@@ -2215,15 +2215,13 @@ export class ChannelManager {
         }
         else if (review.mode() === "shadow") void review.review(input).catch(() => {});
       }
-      // A routine result judged not worth an interruption rides along here, under the reply the person was waiting for anyway (INV-776).
+      // Consume attachments only after the wait, with their current grants.
+      if (reply.trim() === interim) await interimDelivery;
       const attached = this.deps.attachToReply?.(targetChatKey) ?? this.deps.attachToReply?.(chatKey), ofTask = taskId !== undefined ? [this.deps.forkTally?.(taskId), this.deps.owedUnderReply?.(taskId, reply)] : [];
       const trailer = [suggestion, attached, ...ofTask].filter((part): part is string => part !== undefined).join("\n\n");
       if (reply.trim() !== interim) {
         await deliver(`${reply.trim() === "" ? EMPTY_REPLY_NOTE : reply}${trailer === "" ? "" : `\n\n${trailer}`}`);
-      } else {
-        await interimDelivery;
-        if (trailer !== "") await deliver(trailer);
-      }
+      } else if (trailer !== "") await deliver(trailer);
       replied(this.deps, message);
       // Whatever the turn left in the chat's outbox follows the reply — images shown
       // as images, everything else as a file. What was pushed is marked delivered;

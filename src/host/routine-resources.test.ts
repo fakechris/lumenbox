@@ -189,3 +189,15 @@ test("native shell dispatch cannot clear a routine lease while an off-group proc
     scopes: rows.flatMap(row => row.kind === "scope" ? [row.scope] : []),
   }, () => box), false);
 });
+
+test("limited cleanup evidence identifies its basis without claiming detached processes stopped", async t => {
+  const { revoke } = await import("./routine-resources.ts");
+  const log = t.mock.method(console, "warn", () => {});
+  for (const confirmationBasis of ["linux-subreaper", "group-and-pipe", "process-group"] as const) {
+    const box = { executionScope: async () => ({ confirmed: true, confirmationBasis }) };
+    assert.equal(await revoke([{ agent: "a", id: "scope" }], () => box), true);
+  }
+  assert.equal(log.mock.callCount(), 2);
+  assert.match(String(log.mock.calls[0]?.arguments[0]), /group-and-pipe/);
+  assert.match(String(log.mock.calls[1]?.arguments[0]), /process-group/);
+});

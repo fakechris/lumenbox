@@ -53,7 +53,7 @@ export function buildRoutineHost(host: {
   routineResults: ReturnType<NonNullable<RoutineRunHost["delivery"]>>["ledger"];
   recentChatLines: (agentId: string, conversation: string, count: number) => string[];
   deliverToChat?: ReturnType<NonNullable<RoutineRunHost["delivery"]>>["deliverToChat"];
-  routineAttachments: { add: (chatKey: string, text: string) => void };
+  routineAttachments: Pick<import("./routine-resolve.ts").PendingAttachments, "add">;
   askCheaply: (record: AgentRecord, question: string) => Promise<string | undefined>;
 }): RoutineRunHost {
   const log = (line: string) => console.error(`[routine] ${line}`);
@@ -63,7 +63,7 @@ export function buildRoutineHost(host: {
     delivery: record => ({
       ledger: host.routineResults, recentChat: (chatKey, count) => host.recentChatLines(record.id, conversationIdFor(chatKey), count),
       deliverToChat: host.deliverToChat,
-      attachNext: (chatKey, text) => host.routineAttachments.add(chatKey, text), mode: routineResolveMode(), ask: question => host.askCheaply(record, question), log,
+      attachNext: (chatKey, text, _agent, current) => host.routineAttachments.add(chatKey, text, current), mode: routineResolveMode(), ask: question => host.askCheaply(record, question), log,
     }),
   };
 }
@@ -109,6 +109,8 @@ export interface RoutineRunHost {
 type Unstarted = { result: "failed"; code: string; reason: string };
 
 export interface RoutineRunInput {
+  scope?: import("./child-scope.ts").ChildScope;
+  current?: () => boolean;
   agent: string;
   prompt: string;
   deliver?: string | undefined;
@@ -154,11 +156,13 @@ async function during(host: RoutineRunHost, run: RoutineRunInput, record: AgentR
   const stamp = host.generations?.stamp(host.registry.boxOf(agentId).id);
   // Taken before the turn: "what it said" is everything past this point, and why a reply survives a restart.
   const before = host.registry.readTranscript(agentId, conversation).length;
+  if (run.current?.() === false) throw new Error("Reminder request no longer active");
   await host.prompt(run.agent, run.prompt, {
+    ...(run.scope ? { childScope: run.scope, orgReader: run.scope.orgReader } : {}),
     ...(run.run?.onAdmitted ? { onAdmitted: run.run.onAdmitted } : {}),
     steerable: false,
     lane: "background",
-    execution: routine !== undefined ? {kind:"derived",source:"routine",id:runId} : {kind:"root",source:"scheduler",subject:agentId},
+    execution: run.scope?.lineage ? { kind:"derived", source:"child", id:run.scope.lineage.id } : routine !== undefined ? {kind:"derived",source:"routine",id:runId} : {kind:"root",source:"scheduler",subject:agentId},
     synthetic: true, // model-text: routine
     conversation,
     messageId,
@@ -239,7 +243,7 @@ export async function runRoutine(host: RoutineRunHost, run: RoutineRunInput): Pr
   // Execute is over. What it said is written down and a resolve step decides whether the chat hears it (INV-776).
   const deliver = run.deliver;
   const resolved = await finishRoutineRun(
-    { ...source, slug, result: end.result, agentId, agentName: record.profile.name, deliver,
+    { ...source, slug, result: end.result, agentId, agentName: record.profile.name, deliver, current: run.current,
       ...(run.run?.source?.key === slug && host.registry.listBoxes?.().length === 1 ? { singleSandbox: true } : {}),
       ...(run.deliverWhen !== undefined ? { deliverWhen: run.deliverWhen } : {}), said, ...(silent ?? {}) },
     {

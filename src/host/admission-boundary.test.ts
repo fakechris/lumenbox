@@ -95,7 +95,7 @@ test("every production user admission exposes its reviewed source and execution 
     }
     assert.deepEqual(rows.sort(), reviewed.slice().sort());
     const expected = Object.entries({
-      "host/fork-recovery.ts": 1, "host/fork-tool.ts": 6, "host/orchestrator.ts": 7,
+      "host/fork-recovery.ts": 1, "host/fork-tool.ts": 6, "host/orchestrator.ts": 3, "host/execution-handoff.ts": 1,
       "host/scenario.ts": 2, "host/task-attention.ts": 1, "host/tools.ts": 2,
       "web/approval-answer.ts": 3, "web/secret-requests.ts": 1, "web/server.ts": 4,
     }).flatMap(([file, count]) => Array<string>(count).fill(file));

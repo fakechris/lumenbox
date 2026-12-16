@@ -1393,13 +1393,14 @@ test("failed text or attachment delivery never closes the task as done", async (
     const adapter = cardAdapter();
     const closed: string[] = [];
     const delivered: string[] = [];
-    let fileAttempts = 0;
+    let fileAttempts = 0, taken = 0;
     adapter.sendToChat = async (_chat, text) => {
       if (failure === "text" || (failure === "interim" && text === "same final")) throw new Error("unconfirmed send");
     };
     adapter.sendFile = async () => { fileAttempts++; throw new Error("timeout after possible send"); };
     const manager = new ChannelManager({
       mayDrive: () => true, log() {},
+      attachToReply: () => { taken++; return "queued reminder"; },
       ask: async (_agent, _text, _identity, _chat, _progress, _thread, _task, onInterim) => {
         if (failure === "interim") { onInterim?.("same final"); return "same final"; }
         return "result";
@@ -1412,6 +1413,7 @@ test("failed text or attachment delivery never closes the task as done", async (
     await adapter.inject({ identity: "feishu:one", chatKey: "feishu:room", senderLabel: "one", text: "make report" });
     await manager.idle();
     assert.deepEqual(closed, ["failed"], failure);
+    if (failure === "interim") assert.equal(taken, 0, "check queued reminders only after the interim delivery finishes");
     assert.deepEqual(delivered, [], "unconfirmed files stay in the outbox");
     assert.equal(fileAttempts, failure === "file" ? 1 : 0);
     manager.stop();

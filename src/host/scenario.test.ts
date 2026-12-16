@@ -1,3 +1,4 @@
+import { parentCurrent } from "./derived-execution.ts";
 import { fixtureAdmission } from "../testing/admission.ts";
 import { GovernanceLedger, WorkGovernance, resourceKey } from "./work-governance.ts";
 import { writePause, clearPause } from "../agents/pause.ts";
@@ -6300,6 +6301,7 @@ test("a member sets itself a reminder in a chat: it fires once at its time as th
         const reported: string[] = [];
         /** One process's effects over the ledger file, wired as the orchestrator wires them: a note goes to the inbox, a report runs a turn and goes out by the room's door. */
         const host = () => new Effects({
+          current: (agent, scope) => parentCurrent({ registry, bus, policy }, agent, scope),
           pendingWork: new PendingWork(ledgerPath), policy, mcp: () => undefined,
           deliver: (agentId, text, conversation, workId) => bus.deliverSystem(agentId, text, conversation, workId) !== undefined || bus.inboxless,
           report: due => (reporting = (async () => {
@@ -7200,8 +7202,10 @@ test("a person's Stop ends the turn at once mid-stream, mid-command and mid-wait
 test("a person's message preempts a Goal's running host command without waiting for its timeout (INV-2497)", { timeout: 3000 }, async () => {
   let began!: (signal: AbortSignal | undefined) => void, release!: () => void;
   const started = new Promise<AbortSignal | undefined>(resolve => { began = resolve; });
+  const { TaskStore } = await import("./tasks.ts"), { newPursuit } = await import("./goal-mode.ts");
+  const tasks = new TaskStore(join(tempDir("goal-preempt-"), "tasks.jsonl"));
   const result = await runEpisode({
-    team: [{ name: "Ada" }], says: [],
+    team: [{ name: "Ada" }], says: [], tasks,
     hostRunner: {
       enabled: true,
       unavailableReason: () => undefined,
@@ -7224,7 +7228,9 @@ test("a person's message preempts a Goal's running host command without waiting 
       return { say: "October has 31 days." };
     },
     drive: async ({ bus, frontId, registry }) => {
-      bus.sendFromUser(frontId, "Monthly report", fixtureAdmission({ synthetic: true, steerable: false, lane: "background", goal: { taskId: "t1", workId: "goal", seq: 1, personSeq: 0 } }));
+      const task = tasks.create({ title: "Monthly report", assigneeId: frontId, conversation: "main", requester: "principal-user",
+        pursuit: newPursuit({ objective: "Monthly report", workId: "goal" }) })!;
+      bus.sendFromUser(frontId, "Monthly report", fixtureAdmission({ synthetic: true, steerable: false, lane: "background", goal: { taskId: task.id, workId: "goal", seq: 1, personSeq: 0 } }));
       const running = bus.wake(frontId);
       const signal = await Promise.race([started, running.then(() => undefined)]);
       try {
@@ -7803,7 +7809,9 @@ test("a reminder opens its registered turn regardless of the words in the final 
         return steps.shift() ?? { say: "Noted." };
       },
       drive: async ({ bus, registry, frontId, say }) => {
-        const effects = new Effects({ pendingWork, policy, mcp: () => undefined, deliver: (agentId, text, conversation, workId) => bus.deliverSystem(agentId, text, conversation, workId) !== undefined || bus.inboxless });
+        const effects = new Effects({ pendingWork, policy, mcp: () => undefined,
+          current: (agent, scope) => parentCurrent({ registry, bus, policy }, agent, scope),
+          deliver: (agentId, text, conversation, workId) => bus.deliverSystem(agentId, text, conversation, workId) !== undefined || bus.inboxless });
         const replies = () => (registry.readTranscript(frontId) as { role?: string; kind?: string; text?: string }[]).filter(entry => entry.role === "assistant" && entry.kind === undefined).map(entry => entry.text);
 
         steps.push(remind("再看一下 PR 412：CI 是否通过、评审是否有新意见。", "3d"), {say:"Noted."});

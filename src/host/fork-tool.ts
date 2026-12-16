@@ -18,6 +18,7 @@ import { type CommitHow, forkTag } from "./pending-work.ts";
 import { holdThroughUrgent } from "./urgent-hold.ts";
 import type { ToolOutcome } from "./tool-outcome.ts";
 import { childAdmission, childScope, routedScope, workerFields } from "./child-scope.ts";
+import { resultScope } from "./derived-execution.ts";
 import { childExecution, routineOwner } from "./routine-execution.ts";
 import { collectForkConfigurationNotices, FORK_PREFIX, MAX_FORKS, SILENCE_TOOL, type ToolContext } from "./tools.ts";
 import { TURN_FAILED_LEAD } from "./transient.ts";
@@ -350,7 +351,7 @@ export async function cancelForkById(
  * restart): it continues when they answer, and nothing is read before then.
  */
 export function reportWhenDone(
-  context: Pick<ToolContext, "agent" | "bus" | "registry" | "pendingWork" | "work" | "workId" | "routineRunId" | "routineParent" | "routineRunOf" | "routineOriginOf" | "conversation"> & { box?: ToolContext["box"] },
+  context: Pick<ToolContext, "agent" | "bus" | "registry" | "pendingWork" | "work" | "workId" | "routineRunId" | "routineParent" | "routineRunOf" | "routineOriginOf" | "conversation" | "executionCheck"> & { box?: ToolContext["box"] },
   target: { id: string; child: string; parent: string },
   childOpen?: () => boolean
 ): Promise<void> {
@@ -367,12 +368,13 @@ export function reportWhenDone(
   const cancelled = (): boolean => CANCELLED_FORKS.has(target.id);
   const tell = (status: Handoff["status"] | "failed", result: string): void => {
     const scope = context.pendingWork?.forks?.get(target.id)?.childScope;
-    if ((context.routineRunId || scope?.routineParent?.runId) && (routineOwner(context)?.state !== "taken" || routineOwner(context)?.resources?.active === false)) {
+    if (context.executionCheck?.current() === false || (context.routineRunId || scope?.routineParent?.runId) &&
+        (routineOwner(context)?.state !== "taken" || routineOwner(context)?.resources?.active === false)) {
       context.pendingWork?.commit([{ id: target.id, how: "late" }]);
       return;
     }
-    const delivery = bus.deliverSystem(agent.id, parentWakeMessage(target.id, status, result), target.parent, context.work ?? context.workId,
-      undefined, undefined, scope?.principalId, { orgReader: scope?.orgReader, forkReceipt: target.id, routineRunId: scope?.routineParent?.runId });
+    const delivery = bus.deliverSystem(agent.id, parentWakeMessage(target.id, status, result), target.parent, scope?.lineage ? scope.lineage.work : context.work ?? context.workId,
+      undefined, undefined, scope?.principalId, { ...resultScope(scope, agent.id, target.parent), forkReceipt: target.id });
     context.pendingWork?.commit([{ id: target.id, how: status === "failed" ? "failed" : "late", ...closeNote(delivery) }]);
   };
   if (context.work) bus.workAttention?.hold(context.work, target.child);
@@ -408,7 +410,7 @@ export function reportWhenDone(
       const steeredSince = read > 0 && waiting.get(target.id) === true;
       waiting.delete(target.id);
       if (context.work) bus.workAttention?.release(context.work, target.child);
-      if (!steeredSince || cancelled()) return;
+      if (!steeredSince || cancelled() || context.executionCheck?.current() === false) return;
       // Its record was settled by the report just made; the steer queued behind it is a new start of the same fork.
       try {
         context.pendingWork?.reopen({ id: target.id, agentId: agent.id, parent: target.parent, child: target.child, brief: context.pendingWork.forks?.get(target.id)?.brief ?? "" });

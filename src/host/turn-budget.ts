@@ -128,7 +128,7 @@ export function budgetReport(budget: TurnBudget, calls: readonly string[], chine
 }
 
 /** The final tool call can already have submitted the result. A slice limit says nothing about acceptance. */
-function deliveryAtLimit(task: import("./tasks.ts").Task | undefined, turnId: string, chinese: boolean): string | undefined {
+export function deliveryReceipt(task: import("./tasks.ts").Task | undefined, turnId: string, chinese: boolean): string | undefined {
   if (task?.delivery?.deliveredTurn !== turnId || task.delivery.action === "handoff") return;
   if (task.status === "done") return chinese ? "结果已提交，任务已结单。" : "Result submitted. The task is closed.";
   if (task.status === "review") return chinese ? "结果已提交，当前处于验收阶段。" : "Result submitted for review.";
@@ -140,7 +140,7 @@ export function turnLimitReport(
 ): { note: string; reason?: "spend_limit" | "goal_budget" | "turn_budget" } {
   if (spend) return { note: spend.report, reason: "spend_limit" };
   if (goalCap) return { note: "The Goal budget has been reached. Progress is saved; only a final progress report can still run.", reason: "goal_budget" };
-  const submitted = deliveryAtLimit(task, turnId, chinese);
+  const submitted = deliveryReceipt(task, turnId, chinese);
   if (submitted) return { note: submitted };
   return { note: budgetReport(budget, calls, chinese, continued), reason: "turn_budget" };
 }
