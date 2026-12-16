@@ -118,10 +118,10 @@ test("only the owning boot can finish a routine, and an attempted effect survive
   const next = scheduler();
   const [unknown] = next.incidents.waiting("watch");
   assert.equal(unknown?.run, run.id);
-  assert.deepEqual(await next.runNow("watch"), { ok: false, reason: "Previous action unconfirmed. Verify the result in Automations before retrying." });
+  assert.equal((await next.runNow("watch")).ok, false, "manual rerun still waits for verification");
   assert.ok(next.incidents.confirm("watch", run.id, unknown!.receipt.id, false, "owner", () => true));
   const verified = scheduler();
-  assert.equal(verified.incidents.reviewRequired("watch"), false);
+  assert.deepEqual(verified.incidents.waiting("watch"), []);
   const { runRecord } = await import("./routine-session.ts");
   assert.match(runRecord(verified.runs("watch")), /"request","not-delivered"/);
   assert.equal(first.liveRunIn("routine/watch"), undefined);
@@ -301,7 +301,7 @@ test("two live runs with a shared conversation require a matching execution iden
     for (const id of started) assert.equal(scheduler.liveRunIn("routine/watch", id)?.id, id);
   } finally { release(); }
 });
-test("an unconfirmed operation blocks new windows and other alert ids until each attempt is verified", async () => {
+test("a new webhook and a later window retain each unresolved attempt without replaying it", async () => {
   const { routineAction } = await import("./routine-retry-policy.ts");
   const path = join(tempDir("uncertain-"), "ledger");
   const hook = { slug: "collect", name: "Collect", path: "/p", webhook: true };
@@ -325,7 +325,8 @@ test("an unconfirmed operation blocks new windows and other alert ids until each
   const fire = (s: Scheduler, alertId: string) => s.fireWebhook(hook, JSON.stringify({ alertId }), undefined, { wait: true });
   await fire(make(), "A1");
   const second = make();
-  assert.equal((await fire(second, "A2")).ok, false);
+  assert.equal((await fire(second, "A2")).ok, true);
+  assert.equal(starts, 2);
   const held = second.incidents.waiting("collect");
   assert.deepEqual(held.map(row => row.receipt.action), ["edit_file", "bash"]);
   assert.notEqual(held[0]!.receipt.id, held[1]!.receipt.id);
@@ -335,12 +336,12 @@ test("an unconfirmed operation blocks new windows and other alert ids until each
   now += 120_000;
   const third = make();
   await third.tick();
-  assert.equal(starts, 1);
+  assert.equal(starts, 3);
   assert.equal(third.incidents.done("collect", "A1"), false);
   assert.deepEqual(third.incidents.waiting("collect"), held.slice(0, 1));
   assert.ok(confirm(third, held[0]!));
-  assert.equal((await fire(make(), "A2")).ok, true);
-  assert.equal(starts, 2);
+  assert.equal((await fire(make(), "A3")).ok, true);
+  assert.equal(starts, 4);
 });
 
 test("restart folds only unmatched attempts, including two calls of the same tool", async () => {

@@ -19,6 +19,7 @@ test("queued messages survive restart and pause; admission consumes only the mat
   const d = deps();
   const first = new Scheduler(d);
   await first.heard(message("1"));
+  first.liveRunIn("routine/receive")!.activity!({ kind: "attempt", id: "opaque-1", tool: "bash" });
   for (const id of ["2", "2", "3"]) await first.heard(message(id));
   const seen: string[] = [];
   let paused = true;
@@ -34,6 +35,7 @@ test("queued messages survive restart and pause; admission consumes only the mat
   await last.tick();
   await last.heard(message("3"));
   assert.equal(seen.length, 2);
+  assert.deepEqual(last.incidents.waiting("receive").map(item => item.receipt.detail), ["opaque-1"]);
 });
 
 test("catalog outages keep webhook inputs in order, including their original wait time", async () => {

@@ -95,6 +95,14 @@ a previous result and a model's description cannot prove a resource binding or g
   its sender under the actual grants. Preserve evidence of attempts across restarts. Verify
   an unknown result before repeating the action. A successful process exit alone cannot
   establish remote delivery.
+- **Fresh work after an uncertain action.** A scheduled window or new event gets a new
+  execution under current grants. Keep the old attempt visible and do not automatically
+  replay it. Manual reruns still require verification. The host cannot tell whether a
+  fresh CLI invocation repeats an earlier business action. For consequential effects,
+  persist the intended operation before dispatch and reconcile by stable identity.
+  Use provider idempotency or independent evidence of final acceptance or rejection.
+  A missing search result can be a delayed commit. Keep ambiguous attempts unresolved.
+  A Skill's own readback does not by itself settle the host audit record.
 
 ## How to change the contract
 

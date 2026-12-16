@@ -39,6 +39,7 @@ test("two overlaps yield one follow-up after restart, respecting pause, ownershi
     await first.tick();
     for (let i = 0; i < 2; i++) { clock += 900_000; await first.tick(); }
     assert.equal(prompts.length, 1);
+    first.liveRunIn("routine/work")!.activity!({ kind: "attempt", id: "00112233-4455-4677-8899-aabbccddeeff", tool: "bash" });
     const read = first.liveRunIn("routine/work")!.readFacts!;
     assert.ok(read("ada", "home")!.includes("buffered=" + (sample ? 0 : 2)));
     clock += 180_000;
@@ -55,6 +56,7 @@ test("two overlaps yield one follow-up after restart, respecting pause, ownershi
     await Promise.all([next.tick(), next.tick()]);
     await turn();
     if (!sample) {
+      assert.match(projected[1]!, /00112233-4455-4677-8899-aabbccddeeff/);
       assert.match(projected[1]!, /coalesced into this run=2; buffered=0/);
       assert.match(prompts[1]!, /Coalesced overlapping triggers: 2/);
       assert.doesNotMatch(prompts[1]!, /Nothing ran in that time|undefined/);

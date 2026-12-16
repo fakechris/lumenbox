@@ -268,11 +268,6 @@ export class Scheduler {
    * window until then would be the same line on the run list forty times.
    */
   private async refusal(skill: { slug: string; name: string; boxId?: string }, agent: string, manual?: boolean, channel?: "webhook" | "listener"): Promise<Refused | undefined> {
-    if (this.incidents.reviewRequired(this.key(skill))) {
-      const why = { code: "delivery_unconfirmed", text: "Previous action unconfirmed. Verify the result in Automations before retrying." };
-      this.skip(skill, why, agent, manual);
-      return why;
-    }
     if (this.deps.precheck === undefined) return undefined;
     let reason: RoutineReason | undefined;
     try {
@@ -357,7 +352,7 @@ export class Scheduler {
       const reason = this.live.faultOf(run.key) ?? "Routine admission expired before launch.";
       return { declined: reason, completion: Promise.resolve({ result: "failed", code: "turn_not_started", reason } as Partial<RunEnd>) };
     };
-    if ((started.pushId && this.stopped) || this.deps.allowed?.(skill) === false || this.incidents.reviewRequired(run.key)) return declined();
+    if ((started.pushId && this.stopped) || this.deps.allowed?.(skill) === false) return declined();
     const definition = this.deps.definition
       ? await this.deps.definition(agent, skill.slug, skill.process?.revision).catch(() => undefined) : undefined;
     if (run.state === "ended" || (started.pushId && (this.stopped || this.holds.holdOf(run.key))) || this.deps.allowed?.(skill) === false) return declined();
@@ -503,7 +498,7 @@ export class Scheduler {
   private stopped = false;
   private drain(key?: string) {
     return this.pushes.drain(async push => {
-      if (this.stopped || this.live.running(push.key) || this.holds.holdOf(push.key) || this.incidents.reviewRequired(push.key)) return;
+      if (this.stopped || this.live.running(push.key) || this.holds.holdOf(push.key)) return;
       const skill = await this.pushes.resolve(push, this.deps, s => this.keyOf(s), s => this.runnerDecision(s).agent,
         reason => { this.record(push.key, "skipped", { pushId: push.id, agent: push.agent, code: "subscription_changed", reason }); });
       if (!skill || this.stopped) return;
@@ -619,7 +614,7 @@ export class Scheduler {
       if (this.deps.allowed?.(skill) === false || skill.paused === true || skill.mode === "off" || this.holds.holdOf(key) !== undefined || this.over(skill)) continue;
       const due = this.oneTime.due(key, skill.schedule, this.now(), this.live.lastRun(key), skill.timezone);
       const owed = this.overlap.owed(skill, key, this.runnerDecision(skill).agent);
-      if (!due && (!owed || this.live.running(key) || this.incidents.reviewRequired(key))) continue;
+      if (!due && (!owed || this.live.running(key))) continue;
       if ((this.backedOff(skill, key)?.getTime() ?? 0) > this.now().getTime()) continue; // failing: its next window waits (INV-3003)
 
       if (this.live.running(key)) { if (due) overlapped(skill); continue; }
@@ -764,7 +759,7 @@ export class Scheduler {
     return decision.agent;
   }
 
-  /** A queued direct reply retains its original delivery contract (docs/44). */
+  /** Webhooks share timer execution accounting. Queued direct replies keep their delivery contract (docs/44). */
   fireWebhook(place: RoutinePlace, body: string, from?: string, options: { wait?: true | number } = {}) { return this.webhook(place, body, from, options); }
   private async webhook({ slug, boxId }: RoutinePlace, body: string, from: string | undefined, options: { wait?: true | number }, push?: PendingPush, resolved?: Hooked): Promise<WebhookReply> {
     const receivedAt = push?.receivedAt ?? this.now().toISOString();
@@ -941,7 +936,7 @@ export class Scheduler {
     if (agent === undefined) return { ok: false, reason: `No agent to run ${skill.name}.` };
     const refused = await this.refusal(skill, agent, retry === undefined);
     if (this.deps.allowed?.(skill) === false) return { ok: false, reason: "This automation entry was disabled by the operator." };
-    if (refused !== undefined) return { ok: false, reason: refused.code === "delivery_unconfirmed" ? refused.text : `${skill.name} did not run and is paused: ${refused.text}` };
+    if (refused !== undefined) return { ok: false, reason: `${skill.name} did not run and is paused: ${refused.text}` };
     const busy = this.deps.busy?.(skill, agent);
     if (busy !== undefined) return { ok: false, reason: `${skill.name} did not run: ${busy.text}` };
     // Taken here, with nothing awaited before the start: a window that was waiting for its check has it, or this run does.

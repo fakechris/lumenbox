@@ -283,10 +283,6 @@ export class RoutineIncidents {
     return [...waiting.values()];
   }
 
-  reviewRequired(key: string) {
-    return [...this.reports.values()].some(r => r.origin.key === key && r.receipt.kind === "effect" && r.receipt.status === "pending");
-  }
-
   unresolved(key: string, ids: string[]): boolean {
     return ids.some(id => {
       const entry = this.alerts.get(identity(key, id));

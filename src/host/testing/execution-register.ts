@@ -46,7 +46,7 @@ export const recovery = [
   ["missing required credential", "person", false],
   ["idle owner", "activity", false],
   ["overlapping execution", "scheduler", false],
-  ["unconfirmed opaque effect holding subsequent work", "person", true],
+  ["manual rerun with unverified receipt", "person", true],
   ["interrupted execution without outstanding effects", "scheduler", true],
   ["transient busy admission", "scheduler", false],
 ] as const;
