@@ -9,13 +9,13 @@ import { syncBuiltinESMExports } from "node:module";
 import { join } from "node:path";
 import { API } from "typescript/unstable/sync";
 import type { Node, SourceFile } from "typescript/unstable/ast";
-import { isCallExpression, isIdentifier, isImportSpecifier, isPropertyAccessExpression, isStringLiteral } from "typescript/unstable/ast/is";
+import { isClassDeclaration, isCallExpression, isIdentifier, isImportSpecifier, isPropertyAccessExpression, isStringLiteral } from "typescript/unstable/ast/is";
 
 import { otherWriters } from "./other-writers.ts";
 
 const root = join(import.meta.dirname, "../..");
 const writes = new Set(["archiveSettled", "appendLine", "appendLineDurably", "appendFileSync", "writeFileSync", "renameSync", "writeSync", "fsyncSync", "appendFile", "writeFile", "rename", "createWriteStream"]);
-type Site = { id: string; file: string; line: number; first: number; last: number; method: string };
+type Site = { scope: string; id: string; file: string; line: number; first: number; last: number; method: string };
 
 function inventory(file: string, tree: SourceFile) {
   const sites: Site[] = [];
@@ -26,7 +26,8 @@ function inventory(file: string, tree: SourceFile) {
     node.forEachChild(imports);
   }
   imports(tree);
-  function visit(node: Node) {
+  function visit(node: Node, scope = "module") {
+    if (isClassDeclaration(node) && node.name) scope = node.name.text;
     if (isCallExpression(node)) {
       const expression = node.expression;
       function find(callee: Node) {
@@ -37,13 +38,13 @@ function inventory(file: string, tree: SourceFile) {
           const end = tree.getLineAndCharacterOfPosition(expression.end);
           const line = start.line + 1, first = start.character + 1;
           const id = file + ":" + line + ":" + first + " " + method;
-          sites.push({ file, line, first, last: end.character + 1, method, id });
+          sites.push({ scope, file, line, first, last: end.character + 1, method, id });
         } else if (isPropertyAccessExpression(callee)) find(callee.name);
         else if (!isCallExpression(callee)) callee.forEachChild(find);
       }
       find(node.expression);
     }
-    node.forEachChild(visit);
+    node.forEachChild(child => visit(child, scope));
   }
   visit(tree);
   return sites;

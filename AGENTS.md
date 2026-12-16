@@ -28,6 +28,13 @@ Use this **before the first draft**, before filing a bug (it commits immediately
 every revision or split. It applies to host decisions about tools, permissions, scheduling,
 continuation, completion and delivery. Ordinary changes need no extra form.
 
+Start each such proposal with the five recovery questions in
+[docs/130](docs/130-box-authority.md#recovery-belongs-in-the-requirement).
+Try deleting the obstruction first. Record the affected operation, independent evidence,
+working control, refusal and recovery, and any new state ownership. State what the host
+cannot guarantee. Review the execution register diff and explain any additional authority
+or human-only recovery before accepting the requirement.
+
 1. Read the original request and an existing working path. In the work item's **outcome**,
    state what the person must still be able to finish. In **constraints**, identify who owns
    the action, the identity it uses, and the resource or authority the host controls.
