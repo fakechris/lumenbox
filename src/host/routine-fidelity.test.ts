@@ -188,6 +188,7 @@ test("the source index keeps current, unambiguous observations within the offere
     ...read("duplicate", "/ambiguous"), ...read("duplicate", "/other"));
   const shown = routineSources(rows, "b", both);
   assert.match(shown, /"call":"later"/);
+  assert.match(shown, /"read_file" ×5 #1–#5/);
   assert.doesNotMatch(shown, /secret|before|original|\/missing|ambiguous|duplicate|do not copy/);
   assert.equal(routineSources(rows, "b", []), "");
   assert.equal(routineSources(rows, "absent", both), "");

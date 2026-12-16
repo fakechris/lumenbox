@@ -35,7 +35,7 @@
  */
 
 import type Anthropic from "@anthropic-ai/sdk";
-import { activeWindow, CHARS_PER_TOKEN, estimateRequestTokens, estimateTokens, knownContextWindow, type HistoryEntry, policyForModel } from "./compaction.ts";
+import { activeWindow, calibratedTokens, CHARS_PER_TOKEN, estimateRequestTokens, estimateTokens, knownContextWindow, type HistoryEntry, policyForModel } from "./compaction.ts";
 import type { ProviderProfile } from "./provider.ts";
 import { isReadTool } from "./read-load.ts";
 import type { FoundResult } from "./results.ts";
@@ -87,7 +87,7 @@ export function isClearableTool(name: string | undefined): boolean {
 export function clearedResultText(input: { tool: string; toolUseId: string; chars: number }): string {
   return (
     `[older ${input.tool} output (${input.chars.toLocaleString("en-US")} chars) left out of this request; ` +
-    `the record keeps it. ReadKept with call "${input.toolUseId}" returns it — do not run the call again to see it.]`
+    `optional ReadKept with call "${input.toolUseId}" for missing details. Do not repeat an action to retrieve evidence.]`
   );
 }
 
@@ -239,43 +239,57 @@ export function recordedResult(transcript: readonly unknown[], toolUseId: string
   return undefined;
 }
 
-/**
- * A pressure refresh can run between receipt and the very first model read.
- * Reuse only text from that live request, with the same call AND stored digest.
- * No filesystem lookups, no rehydration on restart or of withheld results.
- * Bound the extra text by the smaller of the trigger's reserve and the
- * model's remaining input space. Oversized groups keep their replay pointers.
- */
-export function keepFreshResults(
-  live: Anthropic.MessageParam | undefined,
+/** Expand only verified text already in this live turn. The transcript stays
+ * compact. No archive access, tool execution or recovery of withheld bytes.
+ * Preserve first observation before spending remaining room on older reads. */
+export function retainLiveResults(
+  live: readonly Anthropic.MessageParam[],
   messages: Anthropic.MessageParam[],
-  provider: Pick<ProviderProfile, "model" | "maxTokens">,
+  provider: Pick<ProviderProfile, "model" | "maxTokens" | "label" | "baseUrl">,
   system: readonly { text?: string }[],
   tools: readonly unknown[]
 ): void {
-  const rebuilt = messages.at(-1);
-  if (live?.role !== "user" || rebuilt?.role !== "user" ||
-      !Array.isArray(live.content) || !Array.isArray(rebuilt.content)) return;
-  const fresh = new Map<string, string>();
-  for (const block of live.content) {
-    if (block.type !== "tool_result") continue;
-    const value = textOnly(block);
-    if (value !== undefined) fresh.set(block.tool_use_id, value);
+  const seen = new Map<string, string | undefined>();
+  for (const message of live) {
+    if (message.role !== "user" || !Array.isArray(message.content)) continue;
+    for (const block of message.content) {
+      if (block.type !== "tool_result") continue;
+      const key = block.tool_use_id;
+      seen.set(key, seen.has(key) ? undefined : textOnly(block));
+    }
   }
-  let extra = 0;
-  const candidate = rebuilt.content.map(block => {
-    if (block.type !== "tool_result") return block;
-    const body = fresh.get(block.tool_use_id);
-    const stored = textOnly(block);
-    if (!body || !stored || body.length <= stored.length) return block;
-    const pointer = parseKeptPointer(stored);
-    if (!pointer || pointer.chars !== body.length || pointer.sha256 !== sha256(body)) return block;
-    extra += body.length - stored.length;
-    return { ...block, content: [{ type: "text" as const, text: body }] };
-  });
-  if (!extra) return;
   const window = knownContextWindow(provider.model);
-  const reserve = policyForModel(provider.model).triggerTokens / 2;
-  const room = window === undefined ? reserve : window - provider.maxTokens - estimateRequestTokens({ messages, system, tools }).total;
-  if (extra <= Math.min(room, reserve) * CHARS_PER_TOKEN) rebuilt.content = candidate;
+  const trigger = policyForModel(provider.model).triggerTokens;
+  const estimate = estimateRequestTokens({ messages, system, tools });
+  const wire = provider.label + "|" + (provider.baseUrl ?? "");
+  // Never enlarge the budget on the strength of an optimistic calibration.
+  const scale = Math.max(1, calibratedTokens(wire, 10000) / 10000);
+  const available = window === undefined ? Infinity : (window - provider.maxTokens) / scale - estimate.total;
+  // The trigger schedules a fold. Only the model window is a hard limit.
+  // Share the existing first-observation reserve across the entire replay.
+  let left = Math.floor(Math.min(available, trigger / 2) * CHARS_PER_TOKEN);
+  for (let i = messages.length - 1; i >= 0 && left > 0; i--) {
+    const message = messages[i]!;
+    if (message.role !== "user" || !Array.isArray(message.content)) continue;
+    const latest = i === messages.length - 1;
+    message.content = message.content.map(block => {
+      if (block.type !== "tool_result") return block;
+      const body = seen.get(block.tool_use_id);
+      const stored = textOnly(block);
+      if (!body || !stored || body.length <= stored.length || !stored.includes("[full output kept:")) return block;
+      const pointer = parseKeptPointer(stored);
+      if (!pointer || pointer.chars !== body.length || pointer.sha256 !== sha256(body)) return block;
+      const budget = stored.length + left;
+      let text = body;
+      if (body.length > budget || (!latest && body.length > 8192)) {
+        // Preserve the labelled excerpt and lookup handle, never a false full-read header.
+        const n = Math.min(1024, body.length - stored.length);
+        const tail = body.slice(-n).replace(/^[\uDC00-\uDFFF]/, "");
+        text = stored + "\n[… omitted middle …]\n" + tail;
+        if (text.length > budget) return block;
+      }
+      left -= text.length - stored.length;
+      return { ...block, content: [{ type: "text" as const, text }] };
+    });
+  }
 }
