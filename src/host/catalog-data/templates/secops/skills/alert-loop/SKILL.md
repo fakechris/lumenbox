@@ -61,6 +61,46 @@ Never invent an alert, a number or a fact. When the source fails, say so and sto
    Ask for help if verification needs a person. Only confirmed non-delivery permits
    another attempt under the same key, after rechecking eligibility and permission.
 
+### CLI notifications in an authorized act routine
+
+Use `delivery.py` next to this SKILL.md for the routine's own CLI. It does not
+authorize sending or replace host delivery. Use the same persistent journal in
+this Box across runs, by default `/home/box/work/alert-loop/delivery.sqlite3`.
+On first adoption check the old receipts and pending work too. A new journal
+cannot clear old uncertainty. Never switch journals to bypass a pending key.
+
+Choose one stable key per action, occurrence and destination. Reuse it through
+edits, retries and regrouping. Exclude message wording, clock time, credentials
+and run IDs. From this skill's directory, for example:
+
+```sh
+python3 delivery.py pending
+python3 delivery.py status --key notify/A1@7/ops
+python3 delivery.py send --key notify/A1@7/ops --payload report.txt -- PROGRAM ARGS
+```
+
+Replace PROGRAM ARGS with the authorized foreground sender that reads the exact
+body from stdin. Supply one `--key` per occurrence in a single indivisible message.
+Prefer the provider's idempotency option when available. The wrapper commits all
+keys before launch and passes through the sender's output and exit status.
+A reservation conflict (exit 3 with an existing record) launches nothing. Check
+status on any error or interruption. Rebuild mixed batches using only independent
+eligible items. Never infer non-delivery from an empty search, timeout or exit code.
+
+Match the sender's final receipt or independent readback to this exact batch,
+destination and payload. Use the attempt ID and SHA-256 revision from status.
+Record a non-secret evidence reference:
+
+```sh
+python3 delivery.py verify --attempt UUID --revision SHA256 --outcome sent --evidence channel/msg-42
+```
+
+Use `not-delivered` only for authoritative final rejection of the entire attempt,
+after the sender stopped and no delayed acceptance is possible. Partial, missing
+or conflicting evidence stays pending. Verification records your finding, does
+not validate evidence itself, never sends and does not settle the host audit.
+Only cooperating callers using this journal share protection.
+
 Example history for one delivery (illustrative values only)
 
 ```json
