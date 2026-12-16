@@ -13,7 +13,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type Anthropic from "@anthropic-ai/sdk";
-import { type HistoryEntry, activeWindow, estimateTokens, noteContextWindow, policyForModel, buildSummaryPrompt, clampSummaryToBudget, summaryEntry } from "./compaction.ts";
+import { type HistoryEntry, SUMMARY_WORD_CAP, activeWindow, estimateTokens, noteContextWindow, policyForModel, buildSummaryPrompt, clampSummaryToBudget, summaryEntry } from "./compaction.ts";
 import { compactHistory, historyToMessages, type CompactedEvent, type TranscriptEntry } from "./turn.ts";
 import type { ProviderProfile } from "./provider.ts";
 import type { AgentRegistry } from "../agents/registry.ts";
@@ -259,6 +259,6 @@ test("short results donate excerpt space and a longer history allows more refere
   assert.match(clipped, /clipped, call abc/);
   assert.match(clipped, /RECEIPT/);
   assert.match(buildSummaryPrompt([long, result("small", "ok")]), /MIDDLE/);
-  const large = buildSummaryPrompt([user("x".repeat(60000)) as HistoryEntry]);
-  assert.ok(Number(large.match(/Under (\d+) words/)?.[1]) > 400);
+  const large = buildSummaryPrompt([user("x".repeat(110000)) as HistoryEntry]);
+  assert.equal(Number(large.match(/Under (\d+) words/)?.[1]), SUMMARY_WORD_CAP * 2);
 });

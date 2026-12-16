@@ -119,7 +119,7 @@ import {
 import { anchorOf } from "./history.ts"; import { nothingToFold, summaryInputFor } from "./summary-input.ts"; import { carriedBy, withoutExemplars } from "./summary-carry.ts";
 import { DURABLE_RESULT_CHARS, type ResolutionConfig } from "../protocol/index.ts";
 import type { KeptEvidence } from "./resume.ts";
-import { keepToolResult, readKeptSources, RESULT_KEPT_MARKER } from "./results.ts"; import { requestHistory } from "./cold-results.ts";
+import { keepToolResult, readKeptSources, RESULT_KEPT_MARKER } from "./results.ts"; import { keepFreshResults, requestHistory } from "./cold-results.ts";
 import { keptPointer, parseKeptPointer } from "./fetched.ts";
 import { checkQuotes, quoteReportLine } from "./quote-check.ts"; import { answerAfterSendBack, NOT_YET_SEEN } from "./sent-back.ts"; import { unrequestedTurn } from "./turn-standing.ts";
 import { deliverableReport, MAX_DELIVERABLE_NUDGES, outboxFindings } from "./deliverables.ts";
@@ -783,10 +783,7 @@ export function storableResult(
       ...(block.is_error === true ? { is_error: true } : {}),
     };
   }
-  // The wire type allows plain-string content as well as a block array. Every producer
-  // in this repository builds the array form today, but a future MCP server or plugin
-  // handing back a string would have been silently stored as "(no output)" — the one
-  // wrong record that later reads as the tool having said nothing.
+  // Plain strings and text blocks share the same durable read contract.
   const content = Array.isArray(block.content)
     ? block.content
     : typeof block.content === "string"
@@ -807,6 +804,7 @@ export function storableResult(
   // what lets a later ReadHistory walk from a 2,000-character remnant to the whole
   // file. Trimming is not the same as losing, but only if the trail is kept.
   if (whole.length > text.length) {
+    text = text.replace(/^\[read: full\b/, "[read: clipped; transcript excerpt");
     // Two writers use the phrase: the box for spilled shell output, the host for a fetched page it kept (fetched.ts). Both pointers are worth carrying.
     const pointer = whole.slice(text.length).match(/\[[^\]]*full (?:output|page) kept:[^\]]*\]/);
     if (pointer !== null) text += `\n${pointer[0]}`;
@@ -2263,7 +2261,7 @@ ${outcome.text}`;
       onCompacted: event => { if (routineContext) readLoad.nudged = false; emit({ ...event, agentId: agent.id }); }, conversation: historyConversation, meter,
       ...(deps.onSummarised === undefined ? {} : { onSummarised: entries => deps.onSummarised?.(agent.id, conversation, entries) }),
     });
-    // Completed tool pairs and their full-result pointers are on disk before this boundary.
+    const fresh = messages.at(-1);
     messages.length = 0;
     messages.push(...historyToMessages(requestHistory(history, answering, readKept))); // cleared as the turn's first request was (cold-results.ts)
     const rebuilt = buildParts(memoryRecall).volatile + forkLine;
@@ -2272,6 +2270,7 @@ ${outcome.text}`;
       if (last?.role === "user") last.content = typeof last.content === "string" ? `${last.content}\n\n${hostContext(rebuilt)}` : [...last.content, { type: "text", text: hostContext(rebuilt) }];
       else messages.push({ role: "user", content: hostContext(rebuilt) });
     } else system[1] = { type: "text", text: rebuilt, ...cache };
+    keepFreshResults(fresh, messages, answering, system, tools);
     if (signal.aborted) throw new TurnAborted();
   }
 

@@ -35,11 +35,11 @@
  */
 
 import type Anthropic from "@anthropic-ai/sdk";
-import { activeWindow, CHARS_PER_TOKEN, estimateTokens, type HistoryEntry, policyForModel } from "./compaction.ts";
+import { activeWindow, CHARS_PER_TOKEN, estimateRequestTokens, estimateTokens, knownContextWindow, type HistoryEntry, policyForModel } from "./compaction.ts";
 import type { ProviderProfile } from "./provider.ts";
 import { isReadTool } from "./read-load.ts";
 import type { FoundResult } from "./results.ts";
-import { sha256 } from "./fetched.ts";
+import { parseKeptPointer, sha256 } from "./fetched.ts";
 
 /**
  * How long the provider keeps a cached prefix, or undefined when we do not know of one.
@@ -235,4 +235,45 @@ export function recordedResult(transcript: readonly unknown[], toolUseId: string
     return { text, path: "", tool: tool!, at: entry.at, sha256: sha256(text), chars: text.length };
   }
   return undefined;
+}
+
+/**
+ * A pressure refresh can run between receipt and the very first model read.
+ * Reuse only text from that live request, with the same call AND stored digest.
+ * No filesystem lookups, no rehydration on restart or of withheld results.
+ * Bound the extra text by the smaller of the trigger's reserve and the
+ * model's remaining input space. Oversized groups keep their replay pointers.
+ */
+export function keepFreshResults(
+  live: Anthropic.MessageParam | undefined,
+  messages: Anthropic.MessageParam[],
+  provider: Pick<ProviderProfile, "model" | "maxTokens">,
+  system: readonly { text?: string }[],
+  tools: readonly unknown[]
+): void {
+  const rebuilt = messages.at(-1);
+  if (live?.role !== "user" || rebuilt?.role !== "user" ||
+      !Array.isArray(live.content) || !Array.isArray(rebuilt.content)) return;
+  const fresh = new Map<string, string>();
+  for (const block of live.content) {
+    if (block.type !== "tool_result") continue;
+    const value = textOnly(block);
+    if (value !== undefined) fresh.set(block.tool_use_id, value);
+  }
+  let extra = 0;
+  const candidate = rebuilt.content.map(block => {
+    if (block.type !== "tool_result") return block;
+    const body = fresh.get(block.tool_use_id);
+    const stored = textOnly(block);
+    if (!body || !stored || body.length <= stored.length) return block;
+    const pointer = parseKeptPointer(stored);
+    if (!pointer || pointer.chars !== body.length || pointer.sha256 !== sha256(body)) return block;
+    extra += body.length - stored.length;
+    return { ...block, content: [{ type: "text" as const, text: body }] };
+  });
+  if (!extra) return;
+  const window = knownContextWindow(provider.model);
+  const reserve = policyForModel(provider.model).triggerTokens / 2;
+  const room = window === undefined ? reserve : window - provider.maxTokens - estimateRequestTokens({ messages, system, tools }).total;
+  if (extra <= Math.min(room, reserve) * CHARS_PER_TOKEN) rebuilt.content = candidate;
 }
