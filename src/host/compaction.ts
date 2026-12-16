@@ -98,20 +98,11 @@ export const DEFAULT_POLICY: CompactionPolicy = {
  * throws away 94% of the usable context and summarises work that would have fitted, and against a
  * 200,000-token one it may still be too generous once the system prompt and tools are counted.
  *
- * Providers report the window in their usage. Cached per model for the life of the process, because
- * it does not change and the first response of a run is enough to learn it. Nothing here fails when
- * a provider does not report it — the configured constants stand in.
+ * Window observations belong to one provider route. The configured profile
+ * is available even before the first response.
  */
-const windowByModel = new Map<string, number>();
-
-export function noteContextWindow(model: string, maxTokens: number | undefined): void {
-  if (maxTokens === undefined || !Number.isFinite(maxTokens) || maxTokens <= 0) return;
-  windowByModel.set(model, maxTokens);
-}
-
-export function knownContextWindow(model: string): number | undefined {
-  return windowByModel.get(model);
-}
+import { knownContextWindow, type WindowRoute } from "./context-window.ts";
+export { knownContextWindow, noteContextWindow } from "./context-window.ts";
 
 /**
  * Fraction of the window that may be occupied before compaction starts, and the share kept as tail.
@@ -128,7 +119,7 @@ const TAIL_FRACTION = envNumber("AGENTBOX_COMPACT_TAIL_FRACTION", 0.3);
  *
  * An explicit `AGENTBOX_COMPACT_AT_TOKENS` always wins: someone who set a number meant it.
  */
-export function policyForModel(model: string): CompactionPolicy {
+export function policyForModel(model: WindowRoute): CompactionPolicy {
   if (process.env.AGENTBOX_COMPACT_AT_TOKENS !== undefined) return DEFAULT_POLICY;
   const window = knownContextWindow(model);
   if (window === undefined) return DEFAULT_POLICY;
@@ -1123,7 +1114,7 @@ function pruneBlock(block: unknown, shouldDrop: () => boolean): unknown {
  */
 export function shouldPruneImages(
   estimatedTokens: number,
-  model: string,
+  model: WindowRoute,
   policy: CompactionPolicy = policyForModel(model)
 ): boolean {
   return estimatedTokens > policy.triggerTokens;
