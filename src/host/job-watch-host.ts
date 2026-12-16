@@ -101,6 +101,11 @@ export function createJobWatch(host: WatchHost, box: JobWatchDeps["box"],
     ledger: () => { again(undefined); return host.pendingWork; }, // the ledger is opened after the watch is built: its settled records are heard from its first use
     generation: id => host.generations.current(host.registry.boxOf(id).id),
     log: line => console.error(`[jobs] ${line}`),
+    exitReceipt: (job, client, receipt) => {
+      if (!job.execution) return;
+      const run = host.scheduler?.liveRunIn(job.scope?.routineParent?.conversation ?? job.conversation, job.execution.root);
+      if (run?.state === "taken" && run.execution?.boot === job.execution.boot) run.resources?.observeExits(client, [receipt]);
+    },
     observed: (job, end) => {
       if (end.exit_code === undefined && !end.interrupted) return;
       const commands = host.pendingWork?.open().filter(row => row.kind === "command" && row.child === job.jobId && row.workId === job.work?.id);

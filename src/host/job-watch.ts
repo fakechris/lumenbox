@@ -66,7 +66,9 @@ export interface WatchedJob {
 }
 
 export interface JobWatchBox {
-  waitForJob(request: { job_id: string; timeout_ms?: number }, signal?: AbortSignal): Promise<{ running: boolean; exit_code?: number; interrupted?: boolean; log_path: string; tail: string; reason: string }>;
+  waitForJob(request: { job_id: string; timeout_ms?: number }, signal?: AbortSignal): Promise<{
+    job_id?: string; pid?: number; exitUnknown?: true; running: boolean; exit_code?: number; interrupted?: boolean; log_path: string; tail: string; reason: string;
+  }>;
   killJob(jobId: string): Promise<unknown>;
 }
 
@@ -91,6 +93,7 @@ export async function stopAndConfirmJob(box: JobWatchBox, jobId: string, timeout
 }
 
 export interface JobWatchDeps {
+  exitReceipt?: (job: WatchedJob, box: JobWatchBox, receipt: Awaited<ReturnType<JobWatchBox["waitForJob"]>>) => void;
   observed?: (job:WatchedJob,end:JobEnd) => void;
   isCancelled?: (workId: string) => boolean;
   started?: (job: WatchedJob) => void; released?: (job: WatchedJob) => void;
@@ -512,6 +515,7 @@ export class JobWatch {
         this.noteUnconfirmedStop(job.agentId, job.conversation, `job ${job.jobId} ended without a recorded exit`);
       }
       if (this.staleNow(job)) return;
+      if (waited.reason === "exited" && waited.job_id === job.jobId) this.deps.exitReceipt?.(job, box, waited);
       await this.settle(job, waited, false);
       return;
     }

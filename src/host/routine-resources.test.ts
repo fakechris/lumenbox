@@ -201,3 +201,35 @@ test("limited cleanup evidence identifies its basis without claiming detached pr
   assert.match(String(log.mock.calls[0]?.arguments[0]), /group-and-pipe/);
   assert.match(String(log.mock.calls[1]?.arguments[0]), /process-group/);
 });
+
+test("process observation persists before teardown, only for the exact launch, once even if observed again", async () => {
+  for (const code of [0, 9]) {
+    const events: Activity[] = [];
+    const resources = new RoutineResources({ activity: r => events.push(r) }, () => true);
+    const launch = { job_id: "job", pid: 42, log_path: "/log" };
+    const receipt = { ...launch, running: false, reason: "exited", exit_code: code };
+    let lists = 0;
+    const box = {
+      executionScope: async () => ({ id: "scope", confirmed: true }),
+      startJob: async () => launch, waitForJob: async () => receipt,
+      jobs: async () => { lists++; throw Error("endpoint unavailable"); },
+    };
+    const bound = resources.bind({ agent: { id: "ada" }, box } as unknown as ToolContext, () => false).box!;
+    const job = await bound.startJob("build", {});
+    if (code === 0) resources.awaitExit("effect", job);
+    const results = () => events.filter(r => r.kind === "result");
+    resources.observeExits({ ...box }, [receipt]);
+    resources.observeExits(box, [receipt, receipt]);
+    for (const diff of [{ pid: 43 }, { log_path: "/other" }, { running: true }, { exitUnknown: true as const }, { interrupted: true }, { exit_code: -1 }]) {
+      resources.observeExits(box, [{ ...receipt, ...diff }]);
+    }
+    assert.equal(results().length, 0);
+    await bound.waitForJob({ job_id: "job" });
+    if (code !== 0) resources.awaitExit("effect", job);
+    assert.deepEqual(results(), [{ kind: "result", id: "effect", outcome: code === 0 ? "ok" : "failed" }]);
+    resources.observeExits(box, [receipt]);
+    assert.ok(await resources.close());
+    assert.equal(lists, 0);
+    assert.equal(results().length, 1);
+  }
+});

@@ -5,6 +5,9 @@ import type { ToolContext } from "./tools.ts";
 import type { ExecutionOwner } from "./routine-execution.ts";
 import type { RunRecord } from "./routine-runs.ts";
 
+type Launch = import("../protocol/index.ts").JobStartedResult;
+type ExitObservation = Pick<import("../protocol/index.ts").JobStatus, "running" | "exit_code" | "log_path" | "pid" | "interrupted" | "exitUnknown"> & { job_id?: string };
+
 export type ProcessScope = { agent: string; id: string };
 export type ScopeBox = Pick<BoxClient, "executionScope">;
 
@@ -29,28 +32,50 @@ export class RoutineResources {
   private closing = false;
   // Keep the originating client with the actual launch receipt, never look it up
   // by job id alone. A replacement Box must not discharge an earlier attempt.
-  private readonly launched = new WeakMap<object, BoxClient>();
-  private readonly pending = new Map<string, import("../protocol/index.ts").JobStartedResult>();
-  awaitExit(id: string, job: import("../protocol/index.ts").JobStartedResult) {
-    if (!this.closing && this.launched.has(job)) this.pending.set(id, job);
+  private readonly pending = new Map<Launch, { client: BoxClient; id?: string; outcome?: "ok" | "failed" }>();
+
+  // A very short job can finish before the tool returns its receipt to routineAction.
+  awaitExit(id: string, job: Launch) {
+    const slot = this.pending.get(job);
+    if (!slot || this.closing || slot.id !== undefined) return;
+    slot.id = id;
+    this.persistExit(job);
+  }
+
+  private persistExit(job: Launch) {
+    const slot = this.pending.get(job);
+    if (!slot?.id || !slot.outcome) return;
+    this.owner.activity?.({ kind: "result", id: slot.id, outcome: slot.outcome });
+    this.pending.delete(job);
+  }
+
+  // Only the launching client and a matching process receipt can settle a launch.
+  // A process exit says nothing about the external effect of its command.
+  observeExits(client: object, rows: readonly ExitObservation[]) {
+    if (this.active) this.recordExits(client, rows);
+  }
+
+  private recordExits(client: object, rows: readonly ExitObservation[]) {
+    for (const [job, slot] of this.pending) {
+      if (slot.client !== client) continue;
+      const matches = rows.filter(row => row.job_id === job.job_id);
+      const row = matches.length === 1 ? matches[0] : undefined;
+      if (!row || !Number.isSafeInteger(job.pid) || job.pid <= 0 || row.exitUnknown || row.pid !== job.pid || row.log_path !== job.log_path || row.running !== false ||
+          row.interrupted || !Number.isInteger(row.exit_code) || row.exit_code! < 0) continue;
+      slot.outcome ??= row.exit_code === 0 ? "ok" : "failed";
+      this.persistExit(job);
+    }
   }
 
   private async collectExits() {
-    const queries = new Map<BoxClient, ReturnType<BoxClient["jobs"]>>();
+    const clients = new Set([...this.pending.values()].map(slot => slot.client));
     let timer: number | NodeJS.Timeout | undefined;
     const deadline = new Promise<undefined>(resolve => { timer = setTimeout(resolve, 1500); });
     try {
-      await Promise.all([...this.pending].map(async ([id, job]) => {
+      await Promise.all([...clients].map(async box => {
         try {
-          const box = this.launched.get(job)!;
-          const query = queries.get(box) ?? box.jobs();
-          queries.set(box, query);
-          const exits = await Promise.race([query, deadline]);
-          const matches = exits?.jobs.filter(row => row.job_id === job.job_id);
-          const row = matches?.length === 1 ? matches[0] : undefined;
-          if (!row || !Number.isSafeInteger(job.pid) || job.pid <= 0 || row.exitUnknown || row.pid !== job.pid || row.log_path !== job.log_path || row.running !== false ||
-              row.interrupted || !Number.isInteger(row.exit_code) || row.exit_code! < 0) return;
-          this.owner.activity?.({ kind: "result", id, outcome: row.exit_code === 0 ? "ok" : "failed" });
+          const exits = await Promise.race([box.jobs(), deadline]);
+          if (exits) this.recordExits(box, exits.jobs);
         } catch { /* No trustworthy, durable receipt. The attempt remains pending. */ }
       }));
     } finally { clearTimeout(timer); this.pending.clear(); }
@@ -99,6 +124,13 @@ export class RoutineResources {
       get: (target, name, receiver) => {
         const method = Reflect.get(target, name);
         if (typeof method !== "function") return method;
+        if (name === "waitForJob" || name === "jobs") return async (...args: unknown[]) => {
+          check();
+          const result = await method.apply(receiver, args);
+          if (name === "jobs") this.observeExits(client, result.jobs);
+          else if (result.reason === "exited" && result.job_id === (args[0] as { job_id: string }).job_id) this.observeExits(client, [result]);
+          return result;
+        };
         if (name === "browser" || name === "computer") {
           return async (input: unknown, options = {}) => {
             check();
@@ -138,7 +170,7 @@ export class RoutineResources {
             check();
             const result = await method.call(receiver, command, { ...options, scope: id });
             const job = name === "startJob" ? result : result?.still_running;
-            if (job) this.launched.set(job, client);
+            if (job) this.pending.set(job, { client });
             return result;
           };
         }

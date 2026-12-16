@@ -24,7 +24,7 @@ const until = async (reached: () => boolean): Promise<void> => { for (let tries 
 const PERSON = "principal-chris";
 
 /** A host as `createJobWatch` is given one: the real board, work roots kept on it, the real ledger; a bus that records what it is asked. */
-function host(box: () => JobWatchBox | undefined) {
+function host(box: () => JobWatchBox | undefined, scheduler?: Parameters<typeof createJobWatch>[0]["scheduler"]) {
   const dir = tempDir("agentbox-watch-host-");
   const tasks = new TaskStore(null), attention = new WorkAttention(undefined, undefined, tasks.workRoots), ledger = new PendingWork(join(dir, "pending-work.jsonl"));
   const woken: string[] = [], sent: string[] = [];
@@ -34,6 +34,7 @@ function host(box: () => JobWatchBox | undefined) {
     sendFromUser: (_agent: string, text: string) => { sent.push(text); }, runExclusive: async () => {},
   };
   const watch = createJobWatch({
+    ...(scheduler ? { scheduler } : {}),
     bus: bus as never, exceptions: new ExceptionLedger(join(dir, "exceptions.jsonl")), pendingWork: ledger, generations: { current: () => 1 },
     registry: { boxOf: () => ({ id: "box-1" }), withContext: async (_agent: string, _conversation: string, run: () => Promise<void>) => run() } as never,
     policy: { pending: () => [] }, tasks,
@@ -169,4 +170,22 @@ test("a job started while no box is connected marks its work as lacking its comp
   assert.deepEqual(h.watch.workJobs(stamp.id), []);
   assert.equal(h.ledger.open().filter(row => row.kind === "job-wake").length, 1, "and the wake stays owed");
   h.watch.stop();
+});
+
+test("a current routine's recorded end forwards the actual client and receipt without a wake", async () => {
+  const got: unknown[] = [];
+  const receipt = { job_id: "job-1", running: false, pid: 41, exit_code: 0, log_path: "/jobs/job-1.log", tail: "", reason: "exited" };
+  const box = { waitForJob: async () => receipt, killJob: async () => {} };
+  const h = host(() => box, { liveRunIn: (conversation, root) => {
+    assert.equal(root, "run");
+    assert.equal(conversation, "routine/x");
+    return { state: "taken", execution: { boot: "current" }, resources: { observeExits: (...args: unknown[]) => got.push(...args) } } as never;
+  } });
+  try {
+    h.watch.watch({ agentId: "mia", conversation: "routine/x", execution: { root: "run", id: "child", boot: "current" }, jobId: "job-1", command: "build", onEnd: "record" });
+    await until(() => got.length > 0);
+    assert.equal(got[0], box);
+    assert.deepEqual(got[1], [receipt]);
+    assert.equal(h.sent.length, 0);
+  } finally { h.watch.stop(); }
 });
