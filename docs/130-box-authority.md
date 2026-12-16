@@ -54,6 +54,11 @@ a previous result and a model's description cannot prove a resource binding or g
   and activation by another principal under their owner's control. Check the actual target
   at the write or activation boundary. A command pattern cannot establish where a write lands.
   Waiting for a tracked routine job keeps its owning run active until completion or interruption.
+  An explicit named service in a verified personal Box has a different lifetime. The agent
+  owns the Box job. Its launch receipt releases the routine, with no callback into the
+  originating execution. Use Jobs to check or stop it. Reusing the name does not replace
+  a running command. A persistent listener that must restart on boot belongs in a Skill
+  daemon declaration. A launch receipt proves neither readiness nor external delivery.
   A process group and inherited pipe only confirm the observed group is empty and the pipe
   closed. A daemon can leave both. This is weaker evidence than Linux subreaper accounting.
   Neither receipt establishes external delivery or revocation of a copied credential.

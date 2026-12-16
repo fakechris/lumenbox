@@ -450,3 +450,47 @@ test("explicit L3 and L4 sandbox jobs stay offline or request network approval. 
     assert.equal(ran.length, level === undefined ? 2 : 1);
   }
 });
+
+test("an authorized service survives its run, is reused next window and stops through Jobs", async t => {
+  const { JobService } = await import("../boxd/job-service.ts");
+  const { RoutineResources } = await import("./routine-resources.ts");
+  const jobs = new JobService(tempDir("box-service-"));
+  t.after(() => { for (const job of jobs.list()) if (job.running) jobs.kill(job.job_id); });
+  const w = world(), events: string[] = [];
+  const box = Object.assign(w.box, {
+    jobs: async () => ({ jobs: jobs.list() }),
+    startJob: async (command: string, options: { jobId: string; actor: string; scope?: string }) => {
+      assert.equal(options.scope, undefined);
+      return jobs.start({command, jobId:options.jobId, actor:options.actor, nice:0, scrubbedEnv:process.env});
+    },
+    killJob: async (id: string) => jobs.kill(id),
+    waitForJob: (args: Parameters<typeof jobs.wait>[0]) => jobs.wait(args),
+  });
+  const context = {...w.context, box:box as never, boxKind:"attached" as const, boxAuthority: async (p:string) => p === "owner" ? "instance" : undefined};
+  Object.assign(context.registry, {boxOf: () => ({id:"box-1", members:["owner"]})});
+  const input = { command:"sleep 60", service:"preview", background:true, network:true };
+  const launch = async (id:string) => {
+    const live: RoutineRunMarks = {id, state:"taken", routineSlug:"ops-watch", activity:e => events.push(e.kind)};
+    const resources = new RoutineResources(live, () => true);
+    live.resources = resources;
+    const result = await dispatchTool("bash", input, { ...context, routineRunId:id, routineRunOf:() => live });
+    assert.ok(await resources.close());
+    return result;
+  };
+  assert.equal((await launch("unapproved")).isError, true);
+  assert.equal(jobs.list().length, 0);
+  const {contentHash} = (await context.routineOutbound!.resolve("ops-watch", "agent-ada"))!;
+  w.routineGrants.approve({agentId:"agent-ada", slug:"ops-watch", by:"user:owner", contentHash, grants:w.skill.outbound!});
+  for (const id of ["first","second"]) {
+    const reply = await launch(id);
+    assert.equal(reply.outcome, "ok", reply.text);
+    assert.equal(reply.pendingJob, undefined);
+    assert.equal(jobs.list().length, 1);
+    assert.ok(jobs.list()[0]?.running);
+  }
+  assert.deepEqual(events, ["attempt","result","attempt","result"]);
+  const job_id = jobs.list()[0]!.job_id;
+  const result = await dispatchTool("Jobs", {action:"kill",job_id}, {...context, routineRunOf:undefined});
+  assert.ok(!result.isError,result.text);
+  assert.equal(jobs.get(job_id)?.running,false);
+});

@@ -21,6 +21,7 @@ export const ON_END_VALUES: readonly OnEnd[] = ["wake", "wake_on_failure", "reco
 /** The schema fragment the bash tool spreads into its properties. */
 export function onEndSchema(): Record<string, unknown> {
   return {
+    service: { type: "string", description: "With background:true on a personal Box, start or reuse a named service beyond this run. Check readiness and stop with Jobs." },
     on_end: {
       type: "string",
       enum: [...ON_END_VALUES],
@@ -28,7 +29,7 @@ export function onEndSchema(): Record<string, unknown> {
         "For foreground overruns, active work defaults to `wake`, otherwise `wake_on_failure`. " +
         "The latter wakes you only on a non-zero exit, or when the output matches " +
         "`wake_when`; `wake` wakes you whatever the exit; `record` never wakes you — the end is noted in your next " +
-        "turn. A `background: true` job is not watched unless you pass this. To wait for a result you need now, " +
+        "turn. Background jobs default to record. To wait for a result you need now, " +
         "use `Jobs wait` instead of a sleep: it costs nothing while it waits.",
     },
     wake_when: {
