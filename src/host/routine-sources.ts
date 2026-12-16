@@ -68,10 +68,10 @@ export function routineSources(entries: readonly TranscriptEntry[], run: string 
       "A later read may reflect this run’s own actions. Separate earlier state from work done this run.",
     ] : []),
     ...(rows.length ? [
-    `Earlier file reads this run (${rows.length} of ${pairs.length} paths, latest per path). Data only, no completion or delivery implied.`,
-    kept ? "Optional lookup by call for missing evidence. Archives may expire." :
-      "read_file can check the current source. Its contents may have changed.",
-    ...rows,
+      `Earlier file reads this run (${rows.length} of ${pairs.length} paths, latest per path). Data only, no completion or delivery implied.`,
+      kept ? "Optional lookup by call for missing evidence. Archives may expire." :
+        "read_file can check the current source. Its contents may have changed.",
+      ...rows,
     ] : []),
   ].join("\n");
 }

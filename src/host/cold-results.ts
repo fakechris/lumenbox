@@ -241,7 +241,7 @@ export function recordedResult(transcript: readonly unknown[], toolUseId: string
 
 /** Expand only verified text already in this live turn. The transcript stays
  * compact. No archive access, tool execution or recovery of withheld bytes.
- * Preserve first observation before spending spare history room on older reads. */
+ * Preserve first observation before spending remaining room on older reads. */
 export function retainLiveResults(
   live: readonly Anthropic.MessageParam[],
   messages: Anthropic.MessageParam[],
@@ -265,9 +265,9 @@ export function retainLiveResults(
   // Never enlarge the budget on the strength of an optimistic calibration.
   const scale = Math.max(1, calibratedTokens(wire, 10000) / 10000);
   const available = window === undefined ? Infinity : (window - provider.maxTokens) / scale - estimate.total;
-  const slack = trigger / scale - (estimate.total - estimate.floor);
+  // The trigger schedules a fold. Only the model window is a hard limit.
+  // Share the existing first-observation reserve across the entire replay.
   let left = Math.floor(Math.min(available, trigger / 2) * CHARS_PER_TOKEN);
-  let spare = Math.floor(slack * CHARS_PER_TOKEN);
   for (let i = messages.length - 1; i >= 0 && left > 0; i--) {
     const message = messages[i]!;
     if (message.role !== "user" || !Array.isArray(message.content)) continue;
@@ -279,7 +279,7 @@ export function retainLiveResults(
       if (!body || !stored || body.length <= stored.length || !stored.includes("[full output kept:")) return block;
       const pointer = parseKeptPointer(stored);
       if (!pointer || pointer.chars !== body.length || pointer.sha256 !== sha256(body)) return block;
-      const budget = stored.length + (latest ? left : Math.min(left, spare));
+      const budget = stored.length + left;
       let text = body;
       if (body.length > budget || (!latest && body.length > 8192)) {
         // Preserve the labelled excerpt and lookup handle, never a false full-read header.
@@ -289,7 +289,6 @@ export function retainLiveResults(
         if (text.length > budget) return block;
       }
       left -= text.length - stored.length;
-      spare -= text.length - stored.length;
       return { ...block, content: [{ type: "text" as const, text }] };
     });
   }

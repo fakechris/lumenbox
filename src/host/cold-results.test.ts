@@ -227,6 +227,13 @@ test("live replay keeps earlier evidence within budget, preserving the record an
     return JSON.stringify(view);
   };
   assert.match(replay(full, [msg(full)]), /receipt-1/);
+  // Crossing the fold trigger is not exhaustion of the model window.
+  const overTrigger = [build(full), msg("x".repeat(160000), "other")];
+  retainLiveResults([msg(full)], overTrigger, provider, [], []);
+  assert.match(JSON.stringify(overTrigger), /receipt-1/);
+  const refreshed = [build(full), msg("latest", "other")];
+  retainLiveResults(overTrigger, refreshed, provider, [], []);
+  assert.match(JSON.stringify(refreshed), /receipt-1/);
   assert.doesNotMatch(replay(full, [msg(full, "different")]), /receipt-1/);
   assert.doesNotMatch(replay(full, [msg(full), msg(full)]), /receipt-1/);
   assert.doesNotMatch(replay(full, [msg(full.replace("start", "wrong"))]), /receipt-1/);
