@@ -33,6 +33,7 @@ export { listenerMatches, type Hooked, type Listening, type RoutineMode, type Sc
 
 import { RoutineOverlap, timerFacts } from "./routine-overlap.ts";
 import { RoutinePushes, type ListenerMessage, type PendingPush } from "./routine-push.ts";
+import { bindFacts } from "./routine-facts.ts";
 import { RoutineResources } from "./routine-resources.ts";
 import { preserveRoutineRun } from "./routine-retry-policy.ts";
 import type { NamedFailure } from "./routine-retry.ts";
@@ -69,10 +70,7 @@ export class Scheduler {
   private readonly records: RunRecord[] = [];
   /** Routines the host stopped, and the failure streaks that stop them (INV-1665). */
   readonly holds = new RoutineHolds();
-  /**
-   * The run each routine has going *in this process*, held by that run — the whole of the overlap answer — the retry it waits
-   * for, and when a window of it was last accounted for, folded from the ledger (routine-runs-live.ts, INV-2844, INV-2843, INV-2846).
-   */
+  /** Sole current-process owner of active runs, retries and accounted windows (routine-runs-live.ts). */
   private readonly live: LiveRuns = new LiveRuns({ holds: this.holds, now: () => this.now(), log: line => this.log(line), record: (key, event, extra) => this.record(key, event, extra),
     failed: failure => { this.failExplain?.(failure); this.onLifecycle?.({ kind: "failed", failure }); }, retry: (skill, n, of) => this.runNow(skill.slug, skill.boxId, n, of),
     noted: (skill, agent, outcome, ids, run, inspect) => this.deps.finished?.(skill, agent, outcome.result, outcome.reason, outcome.code, ids, run, inspect),
@@ -345,7 +343,7 @@ export class Scheduler {
    * routine taken for this run (`LiveRuns.begin`), which the run gives back as it ends.
    */
   private async launch(
-    skill: { allowedTools?: readonly string[]; hostOutbound?: boolean; process?: import("./routine-process.ts").RoutineProcess; slug: string; name: string; boxId?: string; urgency?: Urgency; escalate?: string },
+    skill: Scheduled | Hooked | Listening,
     agent: string,
     run: RunToken,
     prompt: string,
@@ -401,6 +399,9 @@ export class Scheduler {
     const boot = this.executions.boot;
     run.execution = { root: run.id, id: run.id, boot };
     run.resources = new RoutineResources(run, () => this.executions.decision(run.id) === "active" && this.deps.allowed?.(skill) !== false);
+    run.readFacts = bindFacts(run, skill, agent, {
+      executions: this.executions, incidents: this.incidents, pushes: this.pushes, overlap: this.overlap, deps: this.deps,
+    });
     run.activity = activity => {
       if (!this.record(run.key, "execution", { run: run.id, boot, activity })) throw new Error("Routine execution is no longer active.");
     };
@@ -656,6 +657,7 @@ export class Scheduler {
       const check = await this.checks.before(skill, agent, this.stalls.of(key)).catch((error: unknown) => { this.live.end(run); throw error; });
       if (check.stop !== undefined) { this.live.end(run); this.stalled(skill, agent, check.stop[0], check.stop[1]); continue; }
       this.log(`${skill.name}: firing (${describeSchedule(skill.schedule)})`);
+      if (owed) run.coalesced = owed.count;
       const facts = timerFacts(skill, observed, owed);
       const opening = this.opening(skill, agent, run, (check.note ?? this.checks.owed(key)) + facts.note);
       void (await this.launch(skill, agent, run, opening, input => this.deps.run(

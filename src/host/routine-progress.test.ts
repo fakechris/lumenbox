@@ -71,13 +71,24 @@ test("a routine can checkpoint before compaction and see its exact note after a 
     return {id: "r", type:"message", model:"test", role:"assistant", content, stop_reason: stop, stop_sequence: null, usage:{input_tokens:estimate.total,output_tokens:10}} as Anthropic.Message;
   };
   const mark = "receipt 00042 awaiting confirmation";
+  let initial = "", rebuilt = "";
   const client = fakeModel(({params}) => {
     const shown = JSON.stringify([params.messages, params.system]);
+    if (!initial) initial = shown;
+    if (shown.includes("LIMITED_SUMMARY")) rebuilt = shown;
     if (shown.includes("LIMITED_SUMMARY") && shown.includes("**progress**") && shown.includes(mark)) recovered = true;
     if (++rounds > 28 || recovered) return answer(params, [{type:"text", text:"Finished."}], "end_turn");
     const last = JSON.stringify(params.messages.at(-1));
     const hint = [true,false].some(chinese => last.includes(JSON.stringify(progressReminder(chinese)).slice(1,-1)));
-    if (hint) hints++;
+    if (hint) {
+      hints++;
+      host.outboxDrafts.record({
+        id: "ob-12345678", agentId: agent.id, agentName: "Nova", conversation: "main", kind: "message", body: "hidden-body",
+        target: "hidden-chat", why: "hidden-reason", approvalId: "approval",
+        routine: { slug, boxId: registry.boxOf(agent.id).id, contentHash: "v1", reason: "no_grant",
+          declaration: { action: "send_message", channel: "chat", target: "hidden-chat" } },
+      });
+    }
     const input = hint ? {name:"progress",value:mark} : {name:"intermediate", value: String(rounds) + "section ".repeat(220)};
     return answer(params, [{type:"tool_use", id:"call"+rounds,name:"Checkpoint",input}], "tool_use");
   }, {create: ({params}) => {
@@ -89,5 +100,9 @@ test("a routine can checkpoint before compaction and see its exact note after a 
   assert.deepEqual(await host.scheduler.runNow(slug), {ok:true});
   for (let i = 0; i < 500 && host.scheduler.runs(slug)[0]?.outcome === "running"; i++) await new Promise(resolve => setTimeout(resolve, 10));
   await host.settle();
+  assert.match(initial, /## Current host records/);
+  assert.doesNotMatch(initial, /ob-12345678/);
+  assert.match(rebuilt, /awaiting approval=1 .*ob-12345678/);
+  assert.doesNotMatch(rebuilt, /hidden-(body|chat|reason)/);
   assert.deepEqual({hints, summaries, recovered}, {hints:1,summaries:1,recovered:true});
 });

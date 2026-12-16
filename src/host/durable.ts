@@ -58,6 +58,7 @@ export const MAX_TODOS = 40;
 export const MAX_TODO_CHARS = 200;
 
 export interface DurableState {
+  hostRecords?: string | undefined;
   /** Markdown the agent wrote. Empty or absent means there is no plan, not an empty plan. */
   plan?: string;
   todos?: readonly TodoItem[];
@@ -211,7 +212,7 @@ const PLACEMENT: readonly DurableBlockId[] = ["plan", "todos", "checkpoints"];
 /** Renders whatever is present, joined. Empty string when there is nothing, so callers can concat. */
 export function renderDurableBlocks(state: DurableState): string {
   const order: readonly DurableBlockId[] = state.checkpoints?.[0]?.progressScope ? ["checkpoints", "plan", "todos"] : PLACEMENT;
-  return order.map(id => RENDERERS[id](state))
+  return [state.hostRecords, ...order.map(id => RENDERERS[id](state))]
     .filter((text): text is string => text !== undefined && text !== "")
     .join("\n\n");
 }

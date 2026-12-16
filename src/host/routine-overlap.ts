@@ -1,3 +1,4 @@
+import { sameSource } from "./routine-facts.ts";
 import type { Scheduled } from "./routine-kinds.ts";
 import type { RunRecord } from "./routine-runs.ts";
 import { nextFire } from "./schedule-time.ts";
@@ -34,6 +35,12 @@ export class RoutineOverlap {
       samples.push(Date.parse(row.at) > Date.parse(active.deadline));
       this.samples.set(key, samples.slice(-20));
     }
+  }
+  // A listener or webhook can read the number buffered for the same skill.
+  // Only owed() can release a window, after checking the full schedule binding.
+  countFor(key: string, agent: string, skill: Pick<Scheduled, "boxId" | "path">) {
+    const pending = this.pending.get(key);
+    return pending && sameSource(pending.binding, skill, agent) ? pending.count : 0;
   }
   owed(skill: Scheduled, key: string, agent?: string) {
     const pending = this.pending.get(key);
