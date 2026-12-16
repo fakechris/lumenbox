@@ -1040,12 +1040,12 @@ export async function compactHistory(options: {
       ...(words.length > 0 ? { personWords: words, ...(omitted > 0 ? { personWordsOmitted: omitted } : {}) } : {}),
     };
   };
-  // Derived from the model's real window once one response has reported it, so the same code is
-  // right for a 200k model and a 1M one.
   const policy = policyForModel(provider.model);
   // Measure the request projection. Cut and summarise the original evidence.
-  const urgency = compactionUrgency(options.readKept ? requestHistory(active, provider, true, Date.now(), false) : active, policy);
-  if (urgency === "none") {
+  const view = options.readKept ? requestHistory(active, provider, true, Date.now(), false) : active;
+  const urgency = compactionUrgency(view, policy);
+  // A pruned view that fits needs no speculative fold of the larger original.
+  if (urgency === "none" || (view !== active && urgency === "background")) {
     pendingSummaries.delete(summaryKey);
     return history;
   }

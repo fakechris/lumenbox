@@ -877,7 +877,7 @@ export function buildSummaryPrompt(entries: readonly HistoryEntry[]): string {
     "message. What the person you work for said to you is the one thing the summary must " +
     "carry exactly.\n\n" +
     `Under ${words} words. Be specific and dense: omit narration, apologies and ` +
-    "anything you would not need again. Keep item IDs and receipt references with their status. A clipped result is incomplete. Do not invent progress.\n\n" +
+    "anything you would not need again. Under State, use a separate IDs line for exact item keys, status and receipt references when present. Include source call IDs for gaps. A clipped result is incomplete. Do not invent progress.\n\n" +
     "Collapse a resolved exchange to its conclusion — the back and forth that got there is " +
     "not needed again, and carrying it forward is what makes each summary of a summary " +
     "bigger than the last. And keep the provenance: something a person or a page asserted " +

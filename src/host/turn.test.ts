@@ -1307,7 +1307,9 @@ test("a request that cannot be made to fit fails with a usable message", async (
   }
 });
 
-test("a summary is prepared in the background and adopted without a wait", async () => {
+for (const prune of [true, false]) test(prune
+  ? "a pruned request in the background band needs no speculative summary"
+  : "a summary is prepared in the background and adopted without a wait", async () => {
   const { registry, cleanup } = fixture();
   const previousTrigger = DEFAULT_POLICY.triggerTokens;
   const previousKeep = DEFAULT_POLICY.keepTailTokens;
@@ -1315,7 +1317,7 @@ test("a summary is prepared in the background and adopted without a wait", async
     const ada = registry.create({ name: "Ada" });
     const bus = new TestBus(registry, async () => {});
 
-    const entries = bulkyHistory(12, 400);
+    const entries = bulkyHistory(12, prune ? 400 : 130);
     for (const entry of entries) {
       registry.appendTranscript(ada.id, entry as never);
     }
@@ -1323,7 +1325,7 @@ test("a summary is prepared in the background and adopted without a wait", async
     // background band (above 75% of the trigger, below the trigger) regardless of how estimation
     // changes later. Guessing a constant here is how a test starts passing for the wrong reason.
     const projected = clearColdResults(entries as HistoryEntry[], { now: Date.now(), pressure: true, readKept: true });
-    assert.ok(projected.cleared > 0);
+    assert.equal(projected.cleared > 0, prune);
     const measured = estimateTokens(projected.entries);
     DEFAULT_POLICY.triggerTokens = Math.ceil(measured / 0.85);
     DEFAULT_POLICY.keepTailTokens = Math.ceil(measured / 4);
@@ -1358,6 +1360,11 @@ test("a summary is prepared in the background and adopted without a wait", async
     // Turn one: in the background band. It must complete while the summariser is still blocked.
     await runTurn(ada, [first], new AbortController().signal, deps);
     assert.equal(capture.params.length, 1, "the turn went out");
+    if (prune) {
+      released?.();
+      assert.equal(summaryCalls, 0);
+      return;
+    }
     assert.equal(summaryCalls, 1, "and a summary was started");
 
     const stored = registry.readTranscript(ada.id) as TranscriptEntry[];
