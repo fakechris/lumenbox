@@ -51,6 +51,7 @@ test("a routine's runs keep their cursor in its own conversation through a repla
       policies.push(JSON.stringify(params.system));
       return reply([
         { type: "tool_use", id: `c${cursors.length}`, name: "Checkpoint", input: { name: "cursor", value: String(cursors.length), partial: false } },
+        { type: "tool_use", id: `p${cursors.length}`, name: "Checkpoint", input: { name: "progress", value: `recheck receipt #${cursors.length}#` } },
         { type: "tool_use", id: `o${cursors.length}`, name: "ReportRoutineOutcome", input: { outcome: "done", summary: `checked ${cursors.length}` } },
       ], "tool_use");
     });
@@ -96,6 +97,11 @@ test("a routine's runs keep their cursor in its own conversation through a repla
     const before = registry.readTranscript(mia.id, session).length;
     assert.equal((await run())?.outcome, "done");
     const request = policies.at(-1)! + openings.at(-1)!;
+    for (let n = 1; n <= runs; n++) {
+      const shown = policies[n]! + openings[n]!;
+      assert.ok(shown.includes(`recheck receipt #${n}#`), `missing progress from run ${n}`);
+      assert.ok(shown.indexOf("**progress**") < shown.indexOf("**cursor**"));
+    }
     assert.match(request, /\[prior policy old\] \*\*receipt\*\*.*Receipt A remains uncertain. Old relay only\./);
     assert.match(request, /Permissions changed since the previous run: tools/);
     assert.doesNotMatch(request, /Prior refusal|Never send from this routine/);

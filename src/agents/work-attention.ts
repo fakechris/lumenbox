@@ -847,7 +847,7 @@ export function workRegistry(
   return new Proxy(base, {
     get(target, key) {
       if (key === "readTranscript") return (agent: string, thread?: string) => target.readTranscript(agent, historyOf(agent, thread));
-      if (key === "readDurableState") return (agent: string, thread?: string) => target.readDurableState(agent, stateOf(agent, thread));
+      if (key === "readDurableState") return (a: string, t?: string, scope?: string) => target.readDurableState(a, stateOf(a, t), scope);
       if (key === "writePlan")
         return (agent: string, text: string, thread?: string) => target.writePlan(agent, text, stateOf(agent, thread));
       if (key === "writeTodos")

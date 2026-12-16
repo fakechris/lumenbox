@@ -20,12 +20,12 @@
  */
 
 import { randomUUID } from "node:crypto";
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync } from "node:fs";
 import { dirname } from "node:path";
 import type { AgentBus } from "../agents/bus.ts";
 import { type AgentRegistry, conversationIdFor } from "../agents/registry.ts";
 import type { HistoryEntry } from "./compaction.ts";
-import type { Checkpoint } from "./durable.ts";
+import { checkpointsAt } from "../agents/checkpoints.ts";
 import { isRoutineTrigger } from "./legacy-host-prompts.ts";
 import type { RoutineRun } from "./routine-runs.ts";
 
@@ -57,16 +57,6 @@ export function sessionSpent(entries: readonly unknown[]): "runs" | "entries" | 
 }
 
 type Sessions = Pick<AgentRegistry, "readTranscript" | "contextStore" | "readDurableState" | "writeCheckpoints">;
-
-function checkpointsAt(path: string): Checkpoint[] {
-  if (!existsSync(path)) return [];
-  try {
-    const parsed = JSON.parse(readFileSync(path, "utf8")) as unknown;
-    return Array.isArray(parsed) ? (parsed as Checkpoint[]).filter(entry => typeof entry?.name === "string" && typeof entry?.value === "string" && typeof entry?.at === "string") : [];
-  } catch {
-    return []; // a torn file is no checkpoints, as it is for the prompt
-  }
-}
 
 /**
  * Brings what the agent wrote down into a stretch that has nothing yet. Separate from opening the
