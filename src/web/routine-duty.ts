@@ -1,3 +1,4 @@
+import { dutyDisplayFilter, type DutyState } from "../host/duty-display.ts";
 import { redactText } from "../host/secret-redaction.ts";
 import type { Principal } from "../host/principals.ts";
 import { handler } from "../host/routine-help.ts";
@@ -76,22 +77,6 @@ export async function dutyAction(entry: ExceptionEntry, body: Record<string, unk
     return { status: 200, body: { ok: true, repaired: true } };
   }
   return result.ok ? ok : denied;
-}
-
-type DutyState = Pick<Scheduler, "holds" | "executions"> & { incidents: Pick<Scheduler["incidents"], "waiting" | "reviewRequired"> };
-
-/** One synchronous read per scope, valid only for this render or this commit. */
-export function dutyDisplayFilter(state: DutyState) {
-  const blocked = new Map<string, "all" | Set<string>>();
-  return (entry: ExceptionEntry) => {
-    const key = entry.subject, run = entry.help?.origin?.runId;
-    if (!blocked.has(key)) {
-      const all = !!state.holds.holdOf(key) || state.incidents.reviewRequired(key);
-      blocked.set(key, all ? "all" : new Set(state.incidents.waiting(key).flatMap(item => item.ids)));
-    }
-    const held = blocked.get(key)!;
-    return held !== "all" && (!entry.help?.alertId || !held.has(entry.help.alertId)) && (!run || state.executions.decision(run) !== "active");
-  };
 }
 
 /** The chosen action is a view preference. It cannot admit work or resolve a help request. */

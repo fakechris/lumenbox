@@ -15,20 +15,21 @@ function dutySections(list, rows, history) {
     var chosen = items.filter(function (item) { return item.dutyView && item.dutyView.hidden === history; });
     if (!next.readOnly && chosen.length) {
       var action = history ? "restore" : "archive", n = chosen.length;
-      var button = el("button", "act duty-" + action, t("ui.next.inbox." + action, { n: n }));
+      var button = el("button", "act", t("ui.next.inbox." + action, { n: n }));
+      button.classList.add("duty-" + action);
       var snapshot = chosen.map(function (item) { return { id: item.ref, snapshot: item.dutyView.snapshot }; });
       button.addEventListener("click", async function () {
         if (button.disabled) return;
-        if (!history && chosen.some(function (item) {
+        var reviewed = chosen.filter(function (item) {
           var draft = store.ui.forms["duty:" + item.ref + ":" + item.duty.version];
-          return draft && (draft.sending || !draft.collapsed || draft.answer || draft.ask || draft.decline || draft.handoff);
-        })) {
-          toast(t("ui.next.inbox.hasDraft")); return;
-        }
-        var summary = ["input", "credential", "risk"].map(function (kind) {
-          var count = chosen.filter(function (item) { return item.duty.kind === kind; }).length;
-          return count ? t("ui.next.duty." + kind) + " (" + count + ")" : "";
-        }).filter(Boolean).join(" · ");
+          return history || !draft || (draft.collapsed && !draft.sending && !draft.answer && !draft.ask && !draft.decline && !draft.handoff);
+        });
+        if (reviewed.length !== chosen.length) { toast(t("ui.next.inbox.hasDraft")); return; }
+        var counts = new Map();
+        chosen.forEach(function (item) { counts.set(item.duty.kind, (counts.get(item.duty.kind) || 0) + 1); });
+        var summary = Array.from(counts, function (pair) { return t("ui.next.duty." + pair[0]) + " (" + pair[1] + ")"; }).join(" · ");
+        var times = chosen.map(function (item) { return Date.parse(item.duty.at); }).filter(Number.isFinite).sort(function (a,b) { return a-b; });
+        if (times.length) summary += "\\n" + new Date(times[0]).toLocaleString() + " – " + new Date(times[times.length - 1]).toLocaleString();
         if (!window.confirm(t("ui.next.inbox.confirm." + action, { name: name, n: n }) + "\\n" + summary)) return;
         button.disabled = true;
         try { await postJson("/api/exceptions/duty", { action: action, items: snapshot }); }

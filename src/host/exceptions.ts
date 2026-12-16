@@ -27,6 +27,7 @@
  * which is what the history half of the view shows, and then fall off.
  */
 
+import { dutySnapshot } from "./duty-display.ts";
 import { createHash, randomUUID } from "node:crypto";
 import { handler, shiftNotice, type DutyEvent, helpText, isHelpCode, type RoutineHelp, type HelpKind } from "./routine-help.ts";
 import { canRetryException, type RoutineWork } from "./routine-retry-policy.ts";
@@ -89,14 +90,6 @@ export interface ExceptionEntry {
   /** How a routine run that failed ended, as its outcome said (INV-3000): what the help event for the episode is called. */
   outcome?: RunOutcome;
   work?: RoutineWork;
-}
-
-/** A view change is only available to the current handler of an ordinary, unlinked help notice. */
-export function dutySnapshot(entry: ExceptionEntry, by: string) {
-  if (entry.kind !== "routine" || !entry.agent || !entry.notice || !entry.help?.owner || handler(entry.help) !== by ||
-      entry.urgent || entry.resolvedAt || entry.task || entry.handedAt || entry.work || entry.skip || entry.help.duty?.at(-1)?.question) return;
-  return createHash("sha256").update(JSON.stringify([by, entry.id, entry.agent, entry.subject, entry.attempt,
-    entry.at, entry.help.duty?.length, entry.display?.version])).digest("hex");
 }
 
 export type RunOutcome = "failed" | "blocked" | "unreported";

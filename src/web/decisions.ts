@@ -13,8 +13,8 @@
 import type { PausedChain } from "../agents/bus.ts";
 import { type Attention, type AttentionItem, type SecretAsked, type UnsentStanding, attentionFor, fileItems, listedItem } from "../host/attention.ts";
 import { maySeeHelp } from "../host/routine-help.ts";
-import { dutyDisplayFilter } from "./routine-duty.ts";
-import { dutySnapshot, type ExceptionEntry } from "../host/exceptions.ts";
+import { dutyDisplayFilter, dutySnapshot } from "../host/duty-display.ts";
+import type { ExceptionEntry } from "../host/exceptions.ts";
 import { HOST_DOWN } from "../host/routine-stall.ts";
 import { routineKeyIn, routineOfKey } from "../host/routine-ledger.ts";
 import type { UnsentReply } from "../host/delivery-recovery.ts";
