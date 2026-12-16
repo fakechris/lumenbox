@@ -359,7 +359,7 @@ import { type Handover, handBack, handOverFor } from "./handover-requests.ts";
 import { agentRemoved, broadcastWaits, questionExpired } from "./wait-events.ts";
 import { PersonWaits } from "../host/person-waits.ts";
 import type { SentWaitCard } from "../channels/wait-cards.ts";
-import { carryDraft, unsendDraft } from "../host/outbox-carry.ts";
+import { draftTransport } from "../host/outbox-carry.ts";
 import { owedBlockersOf, replyViewsOf, tellOfUnsent } from "./unsent-replies.ts";
 import { replyClaimsOf } from "./reply-claims.ts";
 import { personActions, personMessage } from "./person-actions.ts";
@@ -2042,7 +2042,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
     }
   const help = startHelpWebhook({ home: agentboxHome(), envUrl: process.env.AGENTBOX_ROUTINE_HELP_WEBHOOK, origin: () => configuredPublicUrl(), host: orchestrator, registry, outbox, sender: outboxSender,
     enabled: organisationOps, turns: channelTurnListeners, chatDoor: key => channels.adapterFor(key), started: startGate.opened, log }); // INV-3000
-  chats = channels; const stopNotices = routineNotices(orchestrator.scheduler, { eventsPath: join(agentboxHome(), "events.jsonl"), started: startGate.opened, followUps, pushBudget, channels, reach, principals, registry, localeOfPerson, broadcast, log, orchestrator, vault }); orchestrator.outboxDrafts.connect({ chatFor: draftChatFor(channels, conversations), deliver: carryDraft({ channelBox, push: (...sent) => channels.tryPushToChat(...sent), outbox }), unsent: draft => unsendDraft(outbox, draft), tell: (agentId, conversation, text, work) => { orchestrator.bus.deliverSystem(agentId, text, conversation,work?.id); }, note: (taskId, text) => { orchestrator.tasks?.update(taskId, { note: text }, "outbox"); }, log });
+  chats = channels; const stopNotices = routineNotices(orchestrator.scheduler, { eventsPath: join(agentboxHome(), "events.jsonl"), started: startGate.opened, followUps, pushBudget, channels, reach, principals, registry, localeOfPerson, broadcast, log, orchestrator, vault }); orchestrator.outboxDrafts.connect({ chatFor: draftChatFor(channels, conversations), ...draftTransport({ channelBox, push: (...sent) => channels.tryPushToChat(...sent), outbox }), tell: (agentId, conversation, text, work) => { orchestrator.bus.deliverSystem(agentId, text, conversation,work?.id); }, note: (taskId, text) => { orchestrator.tasks?.update(taskId, { note: text }, "outbox"); }, log });
   orchestrator.heldAnswers.hold(); // an approval answered in a chat before the parked turns are restored is kept for them (INV-2849)
   channels.start();
   // What was still on its way when the process last stopped goes again (INV-1460).

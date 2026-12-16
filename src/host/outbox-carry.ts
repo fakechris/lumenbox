@@ -10,8 +10,8 @@
  */
 
 import { describePurpose, type OutboundPurpose } from "./outbound.ts";
-import type { Outbox } from "./outbox.ts";
-import type { Draft } from "./outbox-drafts.ts";
+import { outboundId, type Outbox } from "./outbox.ts";
+import type { Draft, OutboxWorld } from "./outbox-drafts.ts";
 
 export interface DraftCarrier {
   channelBox?: (channel: string) => string | undefined;
@@ -40,5 +40,23 @@ export function carryDraft(deps: DraftCarrier): (draft: Draft, chatKey: string) 
       return { delivered: false, uncertain: true, detail: "Verify delivery at the destination before retrying." };
     if (!result.delivered) unsendDraft(deps.outbox, draft);
     return { delivered: result.delivered, ...(result.why !== undefined ? { detail: result.why } : {}) };
+  };
+}
+
+/** Only the original, approved payload can adopt the sender's independent acknowledgement.
+ * An old receipt is evidence of a past send. It needs no live channel or new permission. */
+export function draftTransport(deps: DraftCarrier & { outbox: Outbox }): Pick<OutboxWorld, "deliver" | "unsent" | "sentReceipt"> {
+  return {
+    deliver: carryDraft(deps),
+    unsent: draft => unsendDraft(deps.outbox, draft),
+    sentReceipt(draft) {
+      if (!draft.routine || draft.status !== "approved" || draft.kind !== "message") return;
+      const { channel, target } = draft.routine.declaration;
+      if (draft.target !== channel + ":" + target) return;
+      const purpose = describePurpose(purposeOf(draft));
+      const id = outboundId(draft.target, purpose, draft.body);
+      const row = deps.outbox.get(id);
+      if (row?.status === "sent" && row.chatKey === draft.target && row.purpose === purpose && !row.incident) return id;
+    },
   };
 }
