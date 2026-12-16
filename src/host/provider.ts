@@ -471,7 +471,7 @@ export function fixedProvider(): ProviderProfile {
  * `AGENTBOX_MODEL` overrides the preset's model, so a different model on the same
  * endpoint does not need a new preset.
  */
-export function resolveProvider(name?: string, configuredDefault?: string): ProviderProfile {
+export function resolveProvider(name?: string, configuredDefault?: string, defaultWindow = true): ProviderProfile {
   const requested = (name ?? process.env.AGENTBOX_PROVIDER ?? configuredDefault ?? "").toLowerCase();
 
   // A bare base URL with no provider named is unambiguous enough to act on.
@@ -499,7 +499,7 @@ export function resolveProvider(name?: string, configuredDefault?: string): Prov
   if (model !== profile.model || endpoint !== profile.baseUrl) delete profile.contextWindow;
   profile.model = model;
   const window = envNumber("AGENTBOX_CONTEXT_WINDOW", 0);
-  if (Number.isSafeInteger(window) && window > 0) profile.contextWindow = window;
+  if (defaultWindow && Number.isSafeInteger(window) && window > 0) profile.contextWindow = window;
   if (process.env.AGENTBOX_BASE_URL) profile.baseUrl = process.env.AGENTBOX_BASE_URL;
 
   // Capabilities follow the model, not the endpoint: switching model on the same
@@ -893,7 +893,7 @@ const CHEAPER_MODEL_FOR: Record<string, string | undefined> = {
 export function resolveSummaryProvider(agentProfile: ProviderProfile): ProviderProfile {
   const named = process.env.AGENTBOX_SUMMARY_PROVIDER;
   if (named !== undefined && named.trim() !== "") {
-    const profile = resolveProvider(named);
+    const profile = resolveProvider(named, undefined, false);
     if (process.env.AGENTBOX_SUMMARY_MODEL) selectModel(profile, process.env.AGENTBOX_SUMMARY_MODEL);
     return profile;
   }

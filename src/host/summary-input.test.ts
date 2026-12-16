@@ -58,3 +58,13 @@ test("a summariser working past a carried summary is told one exists, and is not
   assert.deepEqual([written?.covers, written?.replaced?.generation], [1, 1], "over the same range, as a first summary of what follows the carried one");
   assert.doesNotMatch(buildSummaryPrompt(summaryInputFor([said(1, 10)], MODEL).entries), /An earlier summary/, "a pass with nothing carried is told nothing of the kind");
 });
+
+test("a migrated history below four triggers still has to fit the actual summary route", () => {
+  const entries = Array.from({ length: 1200 }, (_, i) => said(i, 2300));
+  const route = { label: "fixture", model: "long", contextWindow: 1_000_000 };
+  assert.ok(estimateTokens(entries) > route.contextWindow);
+  const bounded = summaryInputFor(entries, route);
+  assert.ok(bounded.omitted > 0);
+  assert.ok(estimateTokens(bounded.entries) <= 650_200);
+  assert.equal(bounded.entries.at(-1), entries.at(-1));
+});

@@ -13,16 +13,19 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type Anthropic from "@anthropic-ai/sdk";
-import { type HistoryEntry, SUMMARY_WORD_CAP, activeWindow, estimateTokens, noteContextWindow, policyForModel, buildSummaryPrompt, clampSummaryToBudget, summaryEntry } from "./compaction.ts";
+import { type HistoryEntry, SUMMARY_WORD_CAP, activeWindow, estimateTokens, DEFAULT_POLICY, policyForModel, buildSummaryPrompt, clampSummaryToBudget, summaryEntry } from "./compaction.ts";
 import { compactHistory, historyToMessages, type CompactedEvent, type TranscriptEntry } from "./turn.ts";
 import type { ProviderProfile } from "./provider.ts";
 import type { AgentRegistry } from "../agents/registry.ts";
 import type { AgentRecord } from "../agents/registry.ts";
 
 const MODEL = "fixture-compaction-model";
-noteContextWindow(MODEL, 3_000); // trigger ≈ 1950 tokens, tail ≈ 585
+// Force the original 1,950/1,000 cut without pretending the faithful
+// summariser has only 3k capacity for the deliberately oversized history.
+DEFAULT_POLICY.triggerTokens = 1_950;
+DEFAULT_POLICY.keepTailTokens = 1_000;
 
-const profile = { label: "fixture", model: MODEL, contextWindow: 3_000, maxTokens: 1_000, keyEnv: "FIXTURE_KEY", vision: false } as unknown as ProviderProfile;
+const profile = { label: "fixture", model: MODEL, maxTokens: 1_000, keyEnv: "FIXTURE_KEY", vision: false } as unknown as ProviderProfile;
 
 const CONSTRAINT = "CONSTRAINT: never push to main; the budget cap is $50";
 const PENDING = "PENDING: waiting on Chris to choose plan A or plan B";

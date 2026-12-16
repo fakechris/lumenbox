@@ -99,7 +99,7 @@ import { BackupSchedule, backupRoot } from "../host/backup.ts";
 import { ALL_TOOLS, Orchestrator } from "../host/orchestrator.ts";
 import { installationBoxRuns, runnableAgents, startsWithStarterTeam, strandedAgentsRoute } from "./installation-box-here.ts";
 import { setupRoute, yoursOf } from "./first-screen-route.ts"; import { agentTargetOf } from "./agent-target-route.ts";
-import { describeProvider, providerApiKey, providerNames, resolveProvider, resolveProviderPreset, testProvider, type ProviderProfile } from "../host/provider.ts";
+import { effectiveProviderFor, describeProvider, providerApiKey, providerNames, resolveProvider, resolveProviderPreset, testProvider, type ProviderProfile } from "../host/provider.ts";
 import { modelConfigured } from "../host/model-readiness.ts";
 import { modelReady, modelReadinessRoute } from "./model-readiness.ts";
 import { slotEnv, customSlotSave, customSlotTest, fallbackPresets, modelPresets, modelProbeProfile, modelSettingsEnv, modelTestError, parseWireSetting, sameProviderRuntime, savedModelSettings, searchSettingsEnv, userAgentSettings, visibleCustomSlots } from "./model-settings.ts";
@@ -1138,7 +1138,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
   const steward = new ContextSteward({
     registry,
     ask: (agentId, request) => orchestrator.askBounded(agentId, request),
-    triggerTokens: () => policyForModel(orchestrator.provider).triggerTokens,
+    triggerTokens: id => policyForModel(effectiveProviderFor(registry.get(id).profile, orchestrator.provider)).triggerTokens,
     followUps,
     push: async (chatKey, text) => (chats === undefined ? { delivered: false } : chats.tryPushToChat(chatKey, text, { kind: "notice", about: "context steward" })),
     log,

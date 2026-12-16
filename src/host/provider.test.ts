@@ -510,6 +510,7 @@ test("a preset's connection test stays the one plain request (INV-2963)", async 
 });
 
 test("Go's published window belongs to the exact route and is available before the first call", async () => {
+  const { resolveSummaryProvider } = await import("./provider.ts");
   const { policyForModel, noteContextWindow, knownContextWindow } = await import("./compaction.ts");
   withEnv({ ...CLEAN, AGENTBOX_CONTEXT_WINDOW: undefined }, () => {
     const go = resolveProvider("opencode-go");
@@ -529,6 +530,9 @@ test("Go's published window belongs to the exact route and is available before t
     const go = resolveProvider("opencode-go");
     assert.equal(policyForModel(go).triggerTokens, 78_000);
     assert.equal(effectiveProviderFor({ provider: "deepseek" }, go).contextWindow, undefined);
+  });
+  withEnv({ ...CLEAN, AGENTBOX_CONTEXT_WINDOW: "120000", AGENTBOX_SUMMARY_PROVIDER: "opencode-go", AGENTBOX_SUMMARY_MODEL: undefined }, () => {
+    assert.equal(resolveSummaryProvider(resolveProvider("deepseek")).contextWindow, 1_000_000);
   });
   for (const vars of [{ AGENTBOX_BASE_URL: "https://relay.invalid" }, { AGENTBOX_MODEL: "other" }]) {
     withEnv({ ...CLEAN, ...vars, AGENTBOX_CONTEXT_WINDOW: "-1" }, () => {

@@ -15,7 +15,7 @@
  * updating it is what a summary call does.
  */
 
-import { CHARS_PER_TOKEN, estimateTokens, policyForModel, replacedRange, summaryEntry, type HistoryEntry, type SummaryEntry } from "./compaction.ts";
+import { CHARS_PER_TOKEN, estimateTokens, knownContextWindow, policyForModel, replacedRange, summaryEntry, type HistoryEntry, type SummaryEntry } from "./compaction.ts";
 import { atGenerationBound, foldable } from "./summary-carry.ts";
 
 export interface SummaryInput {
@@ -77,8 +77,12 @@ export function summaryInputFor(all: readonly HistoryEntry[], model: import("./c
     ? { ...input, entries: [{ role: "user", host: true, text: CARRIED_NOTE, at: input.entries[0]?.at ?? "" }, ...input.entries] }
     : input;
   const trigger = policyForModel(model).triggerTokens;
-  if (estimateTokens(entries) <= pathologicalSummaryTokens(trigger)) return told({ entries, omitted: 0 });
-  const bounded = boundSummaryInput(entries, trigger);
+  // A migrated history can be several windows long. Keep room for prompt and output
+  // even when the configured trigger is itself larger than the summariser's window.
+  const window = knownContextWindow(model);
+  const ceiling = window ? Math.floor(window * 0.9) : Infinity;
+  if (estimateTokens(entries) <= Math.min(ceiling, pathologicalSummaryTokens(trigger))) return told({ entries, omitted: 0 });
+  const bounded = boundSummaryInput(entries, Math.min(trigger, ceiling));
   if (bounded.omitted > 0) console.error(`[compaction] summarising the most recent part only: ${bounded.omitted} older entr${bounded.omitted === 1 ? "y" : "ies"} left out (about ${Math.round(trigger * CHARS_PER_TOKEN / 1000)}k characters fit)`);
   return told(bounded);
 }
