@@ -1,4 +1,3 @@
-import { personRoot } from "../agents/principal-root.ts";
 import type { ProgressSourceAccess } from "../host/task-progress.ts";
 /**
  * The person's side door, as tools (docs/14, INV-1358): what an outside MCP client — another
@@ -12,7 +11,7 @@ import type { Orchestrator } from "../host/orchestrator.ts";
 import type { StageWorld } from "../host/task-stage.ts";
 import { describeTask, isLive, type Task, type TaskStore } from "../host/tasks.ts";
 import type { TurnEvent } from "../host/turn.ts";
-import { describeOutcome, outcomeOf } from "./mcp-contract.ts";
+import { describeOutcome, mcpRequest, outcomeOf } from "./mcp-contract.ts";
 import { fetchDeliverableTool } from "./mcp-deliverable-tool.ts";
 import { agentNamed, coordinatorOf, mcpGoalTools } from "./mcp-goal-tools.ts";
 import { taskRecord } from "./mcp-record.ts";
@@ -116,7 +115,7 @@ export function mcpServerTools(deps: McpToolsDeps): McpServerTool[] {
         // The reply is read by the message's own id, so a turn queued beside it is never taken for its answer.
         const messageId = randomUUID();
         void orchestrator
-          .prompt(agent.id, brief, { userId: principalId }, { execution: personRoot(principalId), lane: "agent", messageId, ...(task ? { taskBinding: { taskId: task.id, role: "executor" as const } } : {}) })
+          .prompt(agent.id, brief, { userId: principalId }, { ...mcpRequest(principalId), messageId, ...(task ? { taskBinding: { taskId: task.id, role: "executor" as const } } : {}) })
           .then(() => {
             if (task === undefined) return;
             const said = orchestrator.replyForMessage(agent.id, messageId);

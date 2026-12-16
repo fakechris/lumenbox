@@ -6,7 +6,8 @@ import { API } from "typescript/unstable/sync";
 import type { Node } from "typescript/unstable/ast";
 import { SyntaxKind } from "typescript/unstable/ast";
 import {
-  isCallExpression, isElementAccessExpression, isIdentifier, isObjectLiteralExpression,
+  isCallExpression, isElementAccessExpression, isIdentifier, isImportDeclaration, isImportSpecifier,
+  isNamedImports, isNoSubstitutionTemplateLiteral, isObjectLiteralExpression,
   isPropertyAccessExpression, isPropertyAssignment, isSpreadAssignment, isStringLiteral,
 } from "typescript/unstable/ast/is";
 
@@ -71,6 +72,41 @@ function inventory(file: string, tree: Node, systems: string[]) {
   return rows;
 }
 
+// A verifier may check a seal but must never mint one. Direct named imports
+// keep re-exports, namespace imports and aliases out of these exceptions.
+// Review new issuance sites even when the file already authenticates callers.
+const issuers: Record<string, number> = {
+  "cli.ts": 2, "web/server.ts": 2, "web/person-actions.ts": 1, "web/send-message.ts": 1,
+  "host/scenario.ts": 1, "testing/admission.ts": 1,
+};
+
+function principalImports(file: string, tree: Node) {
+  const expected = file === "agents/bus.ts" ? "issuedHere" :
+    file === "agents/execution-ref.ts" ? "VerifiedPrincipal" : issuers[file] ? "personRoot" : undefined;
+  let calls = 0;
+  function visit(node: Node, parent?: Node) {
+    if (isStringLiteral(node) || isNoSubstitutionTemplateLiteral(node)) {
+      const name = node.text.replaceAll("\\", "/").split(/[?#]/)[0]!;
+      if (/(^|\/)principal-root(?:\.[jt]s)?$/.test(name)) {
+        assert.ok(expected && parent && isImportDeclaration(parent), file + ": unreviewed principal import");
+        const clause = parent.importClause, bindings = clause?.namedBindings;
+        assert.ok(!clause?.name && bindings && isNamedImports(bindings), file + ": named principal imports only");
+        const imports = bindings.elements.map(item => [item.propertyName?.text ?? item.name.text, item.name.text]);
+        assert.deepEqual(imports, [[expected, expected]], file + ": only the reviewed principal binding may be imported");
+      }
+      if (/(^|\/)testing\/admission(?:\.[jt]s)?$/.test(name))
+        assert.ok(file.includes("/testing/"), file + ": test credentials are for fixtures only");
+    }
+    if (isIdentifier(node) && node.text === "personRoot" && parent && !isImportSpecifier(parent)) {
+      assert.ok(parent && isCallExpression(parent) && parent.expression === node, file + ": do not alias or re-export the principal issuer");
+      calls++;
+    }
+    node.forEachChild(child => visit(child, node));
+  }
+  visit(tree);
+  assert.equal(calls, issuers[file] ?? 0, file + ": review each human issuer call");
+}
+
 test("every production user admission exposes its reviewed source and execution evidence", () => {
   const root = join(import.meta.dirname, ".."), api = new API();
   try {
@@ -81,15 +117,11 @@ test("every production user admission exposes its reviewed source and execution 
     for (const path of program.getSourceFileNames()) {
       const file = relative(root, path).replaceAll("\\", "/");
       if (file.startsWith("../") || !file.endsWith(".ts") || file.endsWith(".test.ts") ||
-          file.endsWith(".sweep.ts") || file.includes("/testing/")) continue;
+          file.endsWith(".sweep.ts")) continue;
       const source = readFileSync(path, "utf8");
-      if (file !== "testing/admission.ts") {
-        assert.ok(!source.includes("/testing/admission.ts"), file + ": test credentials are for fixtures only");
-        if (source.includes("principal-root") && !["agents/bus.ts", "agents/execution-ref.ts"].includes(file)) {
-          assert.ok(["cli.ts", "host/scenario.ts", "web/server.ts", "web/mcp-tools.ts", "web/mcp-goal-tools.ts",
-            "web/person-actions.ts", "web/send-message.ts"].includes(file), file + ": review this new principal issuer");
-        }
-      }
+      if (file !== "agents/principal-root.ts" && (issuers[file] || /principal-root|personRoot|testing\/admission|\\[ux]/.test(source)))
+        principalImports(file, program.getSourceFile(path)!);
+      if (file.includes("/testing/")) continue;
       if (!/sendFromUser|admitFromUser|deliverSystem/.test(source)) continue;
       rows.push(...inventory(file, program.getSourceFile(path)!, systems));
     }

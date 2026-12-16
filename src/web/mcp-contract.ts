@@ -17,6 +17,15 @@
 
 import type { Task } from "../host/tasks.ts";
 
+/** A token supplies the requester, never proof of who wrote the content.
+ * Separate submissions must not merge into the same turn or steer another request. */
+export function mcpRequest(principalId: string) {
+  return {
+    execution: { kind: "root", source: "integration", subject: principalId },
+    origin: "integration:mcp", lane: "agent", steerable: false,
+  } as const;
+}
+
 export type TaskState = "in_progress" | "completed" | "failed" | "incomplete" | "cancelled";
 export type IncompleteReason = "turn_budget" | "rounds" | "continuations" | "partial" | "held_for_review";
 

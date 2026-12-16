@@ -21,7 +21,8 @@ export function validateExecution(m: SendFromUserOptions): boolean {
   if (ref.kind === "root") {
     if (typeof ref.subject !== "string" || !ref.subject.trim() || m.routineRunId || m.goal || m.resumeOf || m.childScope || m.jobBatch || m.audit) return false;
     if (ref.source === "person") return !m.synthetic && m.origin === undefined && ref.subject === (m.principalId ?? "local-owner");
-    return ["template", "scheduler", "integration", "improve", "operator"].includes(ref.source);
+    if (ref.source === "integration") return m.principalId === undefined || ref.subject === m.principalId;
+    return ["template", "scheduler", "improve", "operator"].includes(ref.source);
   }
   if (ref.kind !== "derived" || typeof ref.id !== "string" || !ref.id.trim()) return false;
   switch (ref.source) {
