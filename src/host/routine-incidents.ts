@@ -116,12 +116,22 @@ export class RoutineIncidents {
     }
   }
 
+  pendingTransports() { return this.transports.keys(); }
+
   connect(outbox: import("./outbox.ts").Outbox, budget: import("./push-budget.ts").PushBudget): void {
     this.outbox = outbox;
     for (const row of outbox.entries()) {
-      if (!row.incident) continue;
+      const item = this.transports.get(row.id);
+      if (!row.incident || !item || row.chatKey !== item.receipt.destination || this.pending.has(item.receipt.id)) continue;
+      // A previous host opened this exact outbox reservation but never crossed dispatch.
+      // Retire it before releasing the incident. Missing or legacy evidence stays unknown.
+      if (row.status === "pending" && row.uncertain === false && row.attempts === 0 &&
+          item.receipt.status === "pending" && item.receipt.digest === hash([row.text])) {
+        outbox.dropped(row.id, "Interrupted before dispatch");
+        this.settle(row.id, "not-delivered");
+      }
       if (row.status === "sent") this.settle(row.id, "delivered");
-      if (row.status === "dropped") this.settle(row.id, "not-delivered");
+      if (row.status === "dropped" && row.uncertain === false) this.settle(row.id, "not-delivered");
     }
     budget.onRelease(id => this.settle(id, "delivered"));
   }
@@ -217,6 +227,18 @@ export class RoutineIncidents {
         if (result.notSent) { record("not-delivered"); return result; }
       } catch { /* No durable confirmation. The remote end may have received it. */ }
       finally { this.pending.delete(id); }
+      // The door can finish after dispatch even when the caller loses its return value.
+      try {
+        const proof = this.outbox?.get(transport);
+        if (proof?.incident && proof.chatKey === destination && proof.status === "sent") {
+          record("delivered");
+          return { delivered: true };
+        }
+        if (proof?.incident && proof.chatKey === destination && proof.status === "dropped" && proof.uncertain === false) {
+          record("not-delivered");
+          return { delivered: false, notSent: true };
+        }
+      } catch { /* Transport or journal unavailable. Preserve the original hold. */ }
     }
     const why = "Delivery is unconfirmed. Check the recipient's receipt before retrying.";
     run.requestHelp?.("risk", ids);
@@ -260,7 +282,7 @@ export class RoutineIncidents {
     if (current?.status !== "pending" || current.attempt !== run) return false;
     if (current.transport && this.outbox?.get(current.transport)?.status === "pending") {
       if (delivered) this.outbox.sent(current.transport);
-      else this.outbox.dropped(current.transport, "The owner verified non-delivery");
+      else this.outbox.dropped(current.transport, "The owner verified non-delivery", "rejected");
     }
     this.write(origin, { ...current, by, status: delivered ? "delivered" : "not-delivered" });
     return true;

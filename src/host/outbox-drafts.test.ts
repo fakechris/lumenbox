@@ -260,3 +260,56 @@ test("approval of a routine draft cannot substitute a channel in another sandbox
     assert.deepEqual(disk.attention(), []);
   } finally { w.cleanup(); }
 });
+
+test("an uncertain approved routine draft adopts only its own durable transport proof, without redelivery", async () => {
+  const { outboundId } = await import("./outbox.ts");
+  const { describePurpose } = await import("./outbound.ts");
+  const { deliveryOutbox, draftTransport } = await import("./outbox-carry.ts");
+  const w = world();
+  try {
+    const target = "feishu:oc_customer";
+    const draft = w.draft({ target, routine: { slug: "brief", boxId: "original", contentHash: "v1", reason: "no_grant",
+      declaration: { action: "send_message", channel: "feishu", target: "oc_customer" } } });
+    const outbox = deliveryOutbox(join(w.root, "transport.jsonl"), {
+      outboxDrafts: w.drafts, scheduler: { incidents: { pendingTransports: () => [] } },
+    });
+    const purpose = describePurpose({ kind: "draft", id: draft.id });
+    const body = "Edited by the owner";
+    const told: string[] = [];
+    const open = () => {
+      const drafts = new OutboxDrafts(join(w.root, "outbox-drafts.jsonl"));
+      drafts.connect({ chatFor: () => undefined,
+        ...draftTransport({ outbox, push: async () => assert.fail("must never redeliver") }),
+        tell: (_agent, _chat, text) => told.push(text) });
+      return drafts;
+    };
+    w.drafts.connect({ chatFor: () => target, deliver: async () => ({ delivered: false, uncertain: true }), tell: () => {} });
+    w.drafts.decide(draft.id, { decision: "edit", body }, "owner");
+    await w.drafts.settled(draft.approvalId, { how: "allowed", scope: "once", by: "owner" });
+    const send = (chatKey: string, text: string, why: string) => {
+      const id = outboundId(chatKey, why, text);
+      outbox.enqueue({ id, chatKey, text, purpose: why });
+      assert.ok(outbox.dispatch(id));
+      return id;
+    };
+    outbox.sent(send(target, draft.body, purpose));
+    outbox.sent(send(target, body, purpose + "-other"));
+    outbox.sent(send("feishu:another", body, purpose));
+    const exact = send(target, body, purpose);
+    assert.deepEqual(await open().resumeApproved(), []);
+    assert.equal(open().attention()[0]?.delivery?.uncertain, true);
+    assert.equal(told.length, 0);
+    // An acknowledgement at the compaction boundary must survive a crash before adoption.
+    for (let i = 0; i < 496; i++) outbox.sent("unrelated-" + i);
+    outbox.sent(exact);
+    assert.deepEqual(outbox.entries().map(row => [row.id, row.text]), [[exact, ""]]);
+    assert.deepEqual(await open().resumeApproved(), [draft.id]);
+    assert.equal(open().get(draft.id)?.delivery?.delivered, true);
+    assert.equal(open().get(draft.id)?.delivery?.receipt, exact);
+    assert.deepEqual(open().attention(), []);
+    assert.deepEqual(await open().resumeApproved(), []);
+    assert.equal(told.length, 1);
+    for (let i = 0; i < 500; i++) outbox.sent("more-" + i);
+    assert.deepEqual(outbox.entries(), [], "an adopted acknowledgement need not stay in the sender queue");
+  } finally { w.cleanup(); }
+});

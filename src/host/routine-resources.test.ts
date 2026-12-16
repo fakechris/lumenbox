@@ -153,6 +153,11 @@ test("routine jobs settle only from the same launch's exit receipt before cleanu
         ? { text: "started", pendingJob: await bound.startJob("build", {}), outcome: "unknown" }
         : { text: "adopted", ...shellDisposition(await bound.exec("build", {})) });
     }
+    // A replacement client can show the same job id, pid and path. Its exit is not
+    // evidence about the original launch. Close must still consult the original Box.
+    const reconnected = { ...box, jobs: async () => ({ jobs: [job, promoted].map(j => ({ ...j, running: false, exit_code: 0 })) }) };
+    const afterReconnect = resources.bind({ agent: { id: "ada" }, box: reconnected } as unknown as ToolContext, () => false).box!;
+    await afterReconnect.jobs();
     assert.equal(rows.filter(r => r.kind === "result").length, 0);
     assert.ok(await resources.close());
     const results = rows.filter(r => r.kind === "result");

@@ -151,7 +151,7 @@ export class OutboxSender {
           return { delivered: false, why: note };
         }
         if (error.permanent || receipt.incident) {
-          this.outbox.dropped(id, why);
+          this.outbox.dropped(id, why, "rejected");
           this.noted("dropped", { id, chatKey: input.chatKey, attempts: tried + 1, error: why });
           this.log(`outbox: ${id} dropped; ${why}`);
           return { delivered: false, notSent: true, why };

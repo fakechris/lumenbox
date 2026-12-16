@@ -9,7 +9,8 @@
  *
  * Append-only and replayed, like the other ledgers here: `open` carries the text (it is what
  * a retry after a restart needs), `sent`, `failed` and `dropped` settle or count against it.
- * Only pending receipts keep their text once compacted; a sent message's words are the
+ * Only pending receipts keep their text once compacted. Keep terminal evidence until its
+ * owner has recorded it. A sent message's words are the
  * transcript's business. Dropped is a verdict, never a timeout: the door said the conversation
  * cannot take it, so no retry will change the answer.
  */
@@ -49,7 +50,7 @@ type Line =
   | { event: "open"; receipt: Omit<Receipt, "status" | "attempts"> }
   | { event: "sent"; id: string; sentId?: string; at: string }
   | { event: "failed"; certain?: true; id: string; error: string; at: string }
-  | { event: "dropped"; id: string; reason: string; at: string };
+  | { event: "dropped"; certain?: true; id: string; reason: string; at: string };
 
 /**
  * The id a message is sent under: the chat, the purpose and the words. A notice adds the day,
@@ -74,7 +75,8 @@ const COMPACT_AT = 500;
 export class Outbox {
   private settled = 0;
 
-  constructor(private readonly path: string, private readonly now: () => Date = () => new Date()) {
+  constructor(private readonly path: string, private readonly now: () => Date = () => new Date(),
+    private readonly unresolved?: () => ReadonlySet<string>) {
     mkdirSync(dirname(path), { recursive: true });
   }
 
@@ -109,8 +111,8 @@ export class Outbox {
     this.append({ event: "failed", ...(proof === "rejected" ? { certain: true } : {}), id, error: error.slice(0, 300), at: this.now().toISOString() });
   }
 
-  dropped(id: string, reason: string): void {
-    this.append({ event: "dropped", id, reason: reason.slice(0, 300), at: this.now().toISOString() });
+  dropped(id: string, reason: string, proof?: "rejected"): void {
+    this.append({ event: "dropped", ...(proof ? { certain: true } : {}), id, reason: reason.slice(0, 300), at: this.now().toISOString() });
     this.settle();
   }
 
@@ -138,7 +140,9 @@ export class Outbox {
       try {
         record = JSON.parse(line) as Line;
       } catch {
-        continue; // A torn last line is what a crash leaves; skipping it is the recovery.
+        // Damage could have hidden a dispatch. Do not infer non-delivery from its absence.
+        for (const row of receipts.values()) if (row.incident && row.status === "pending") row.uncertain = true;
+        continue;
       }
       if (record.event === "open") {
         receipts.set(record.receipt.id, { ...record.receipt, uncertain: record.receipt.uncertain !== false, status: "pending", attempts: 0 });
@@ -151,7 +155,7 @@ export class Outbox {
       else if (record.event === "release") receipt.uncertain = false;
       else if (record.event === "sent") Object.assign(receipt, { uncertain: false, status: "sent", ...(record.sentId !== undefined ? { sentId: record.sentId } : {}), text: "" });
       else if (record.event === "failed") Object.assign(receipt, { uncertain: !record.certain, attempts: receipt.attempts + 1, lastError: record.error });
-      else if (record.event === "dropped") Object.assign(receipt, { status: "dropped", reason: record.reason, text: "" });
+      else if (record.event === "dropped") Object.assign(receipt, { ...(record.certain ? { uncertain: false } : {}), status: "dropped", reason: record.reason, text: "" });
     }
     return receipts;
   }
@@ -163,15 +167,22 @@ export class Outbox {
   private settle(): void {
     this.settled += 1;
     if (this.settled < COMPACT_AT) return;
-    // Pending receipts are rewritten whole, with their failures counted into one line each;
-    // what went or was dropped is of no further interest here.
-    const kept = this.pending().flatMap(receipt => [
-      JSON.stringify({ event: "open", receipt: { uncertain: receipt.uncertain, id: receipt.id, chatKey: receipt.chatKey, purpose: receipt.purpose, text: receipt.text, at: receipt.at,
-        ...(receipt.incident ? { incident: true } : {}), ...(receipt.routine ? { routine: receipt.routine } : {}), ...(receipt.help ? { help: receipt.help } : {}) } }),
-      ...Array.from({ length: receipt.attempts }, () => JSON.stringify({ event: "failed", certain: !receipt.uncertain, id: receipt.id, error: receipt.lastError ?? "", at: receipt.at })),
-    ]);
+    // A sender can finish before the owner journals its result. Preserve those
+    // terminal receipts without their text until the owner has consumed them.
+    const pins = this.unresolved?.();
+    const kept = this.entries().flatMap(receipt => {
+      if (receipt.status !== "pending" && !pins?.has(receipt.id)) return [];
+      const { id, at } = receipt;
+      const lines = [JSON.stringify({ event: "open", receipt: { uncertain: receipt.uncertain, id, chatKey: receipt.chatKey, purpose: receipt.purpose, text: receipt.text, at,
+        ...(receipt.incident ? { incident: true } : {}), ...(receipt.routine ? { routine: receipt.routine } : {}), ...(receipt.help ? { help: receipt.help } : {}) } })];
+      if (receipt.status === "sent") lines.push(JSON.stringify({ event: "sent", id, at, sentId: receipt.sentId }));
+      else if (receipt.status === "dropped") lines.push(JSON.stringify({ event: "dropped", id, at, reason: receipt.reason }));
+      else for (let i = 0; i < receipt.attempts; i++)
+        lines.push(JSON.stringify({ event: "failed", certain: !receipt.uncertain, id, error: receipt.lastError ?? "", at }));
+      return lines;
+    });
     const temporary = `${this.path}.tmp`;
-    writeFileSync(temporary, kept.map(line => `${line}\n`).join(""), { mode: 0o600 });
+    writeFileSync(temporary, kept.map(line => `${line}\n`).join(""), { mode: 0o600, flush: true });
     renameSync(temporary, this.path);
     this.settled = 0;
   }

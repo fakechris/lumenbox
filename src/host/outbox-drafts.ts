@@ -32,7 +32,7 @@ import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { type ApprovalEnding, unreachable } from "./approval-ending.ts";
-import { appendLine, type LedgerKind } from "./jsonl.ts";
+import { appendLineDurably, type LedgerKind } from "./jsonl.ts";
 import type { RoutineOutboundDeclaration } from "./routine-grants.ts";
 
 export const LEDGER_KIND: LedgerKind = "record";
@@ -60,6 +60,8 @@ export interface DraftRoutine {
 export interface Delivery {
   delivered: boolean;
   uncertain?: true;
+  /** The independent transport record used to repair a lost confirmation. */
+  receipt?: string;
   /** The chat it went to, when it went. */
   where?: string;
   /** Why it did not go, or what the door said. */
@@ -112,6 +114,7 @@ export interface OutboxWorld {
   chatFor: (draft: Draft) => string | undefined;
   /** Carries it. An answer of "not delivered" is final: nothing is left that could still send it (outbox-carry.ts). */
   deliver: (draft: Draft, chatKey: string) => Promise<{ delivered: boolean; uncertain?: true; detail?: string }>;
+  sentReceipt?: (draft: Draft) => string | undefined;
   /** The draft is reported as not sent without being tried: whatever could still send it is taken back. */
   unsent?: (draft: Draft) => void;
   tell: (agentId: string, conversation: string, text: string, work?:WorkStamp) => void;
@@ -266,7 +269,15 @@ export class OutboxDrafts {
     if (world === undefined) return [];
     const finished: string[] = [];
     for (const draft of this.list()) {
-      if (draft.status !== "approved" || draft.delivery !== undefined) continue;
+      if (draft.status !== "approved" || (draft.delivery && !draft.delivery.uncertain)) continue;
+      // Evidence can arrive after a failed carry. Never ask the current route to send it again.
+      const receipt = world.sentReceipt?.(draft);
+      if (receipt) {
+        this.recordDelivery(draft, draft.target, world, { delivered: true, receipt });
+        finished.push(draft.id);
+        continue;
+      }
+      if (draft.delivery) continue;
       const chat = world.chatFor(draft);
       if (chat === undefined) {
         if (draft.routine) { await this.carry(draft, draft.target, world, "No host channel for this routine target."); finished.push(draft.id); }
@@ -281,8 +292,7 @@ export class OutboxDrafts {
   }
 
   /** Carries an approved draft to its chat, writes down what came of it, and tells its agent and its task. `instead`: why it is not sent at all. */
-  private async carry(approved: Draft, chat: string, world: OutboxWorld, instead?: string): Promise<Draft> {
-    let draft = approved;
+  private async carry(draft: Draft, chat: string, world: OutboxWorld, instead?: string): Promise<Draft> {
     let result: { delivered: boolean; uncertain?: true; detail?: string };
     try {
       result = instead === undefined ? await world.deliver(draft, chat) : { delivered: false, detail: instead };
@@ -290,7 +300,12 @@ export class OutboxDrafts {
     } catch (error) {
       result = { delivered: false, uncertain: true, detail: error instanceof Error ? error.message : String(error) };
     }
-    const delivery: Delivery = { delivered: result.delivered,
+    const receipt = result.uncertain ? world.sentReceipt?.(draft) : undefined;
+    return this.recordDelivery(draft, chat, world, receipt ? { delivered: true, receipt } : result);
+  }
+
+  private recordDelivery(draft: Draft, chat: string, world: OutboxWorld, result: Omit<Delivery, "at" | "where">): Draft {
+    const delivery: Delivery = { delivered: result.delivered, ...(result.receipt ? { receipt: result.receipt } : {}),
        ...(result.uncertain ? { uncertain: true } : {}), ...(result.delivered ? { where: chat } : {}), ...(result.detail !== undefined ? { detail: result.detail.slice(0, 300) } : {}), at: this.now().toISOString() };
     this.append({ event: "delivered", id: draft.id, delivery });
     draft = this.get(draft.id)!;
@@ -327,7 +342,7 @@ export class OutboxDrafts {
 
   private append(line: Line): void {
     mkdirSync(dirname(this.path), { recursive: true }); // on the first draft, not at construction: a host that never drafts writes nothing
-    appendLine(this.path, JSON.stringify(line));
+    appendLineDurably(this.path, JSON.stringify(line));
   }
 }
 

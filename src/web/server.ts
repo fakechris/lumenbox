@@ -202,7 +202,6 @@ import { outboundRedactor } from "../host/redact-outbound.ts";
 import { blockedQuestion, describePurpose, outboundVerdict } from "../host/outbound.ts";
 import { decidePart, partIn, type PartKey, partViews, strayOverrides } from "../host/prompt-parts.ts";
 import { ownerOf } from "../host/follow-up.ts";
-import { Outbox } from "../host/outbox.ts";
 import { OutboxSender } from "../channels/outbox-sender.ts";
 import { SentLedger } from "../channels/sent-ledger.ts";
 import { withSent } from "./sent-in-thread.ts";
@@ -359,7 +358,7 @@ import { type Handover, handBack, handOverFor } from "./handover-requests.ts";
 import { agentRemoved, broadcastWaits, questionExpired } from "./wait-events.ts";
 import { PersonWaits } from "../host/person-waits.ts";
 import type { SentWaitCard } from "../channels/wait-cards.ts";
-import { carryDraft, unsendDraft } from "../host/outbox-carry.ts";
+import { deliveryOutbox, draftTransport } from "../host/outbox-carry.ts";
 import { owedBlockersOf, replyViewsOf, tellOfUnsent } from "./unsent-replies.ts";
 import { replyClaimsOf } from "./reply-claims.ts";
 import { personActions, personMessage } from "./person-actions.ts";
@@ -1146,7 +1145,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
   });
 
   const acked = new Set<string>();
-  const outbox = new Outbox(join(agentboxHome(), "outbox.jsonl"));
+  const outbox = deliveryOutbox(join(agentboxHome(), "outbox.jsonl"), orchestrator);
   const replyRecovery: DeliveryRecovery = new DeliveryRecovery({
     deliveries, outbox, revoked: id => !!orchestrator.governance.revoked(resourceKey("reply", id)), decisionsPath: join(agentboxHome(), "delivery-dispositions.jsonl"),
     workingSnapshot: inHand.turns, task: id => orchestrator.tasks?.get(id), isWorking: row => inHand.turn(row.agentId, row.conversation), // the evidence the rescue reads too (INV-2852)
@@ -2042,7 +2041,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
     }
   const help = startHelpWebhook({ home: agentboxHome(), envUrl: process.env.AGENTBOX_ROUTINE_HELP_WEBHOOK, origin: () => configuredPublicUrl(), host: orchestrator, registry, outbox, sender: outboxSender,
     enabled: organisationOps, turns: channelTurnListeners, chatDoor: key => channels.adapterFor(key), started: startGate.opened, log }); // INV-3000
-  chats = channels; const stopNotices = routineNotices(orchestrator.scheduler, { eventsPath: join(agentboxHome(), "events.jsonl"), started: startGate.opened, followUps, pushBudget, channels, reach, principals, registry, localeOfPerson, broadcast, log, orchestrator, vault }); orchestrator.outboxDrafts.connect({ chatFor: draftChatFor(channels, conversations), deliver: carryDraft({ channelBox, push: (...sent) => channels.tryPushToChat(...sent), outbox }), unsent: draft => unsendDraft(outbox, draft), tell: (agentId, conversation, text, work) => { orchestrator.bus.deliverSystem(agentId, text, conversation,work?.id); }, note: (taskId, text) => { orchestrator.tasks?.update(taskId, { note: text }, "outbox"); }, log });
+  chats = channels; const stopNotices = routineNotices(orchestrator.scheduler, { eventsPath: join(agentboxHome(), "events.jsonl"), started: startGate.opened, followUps, pushBudget, channels, reach, principals, registry, localeOfPerson, broadcast, log, orchestrator, vault }); orchestrator.outboxDrafts.connect({ chatFor: draftChatFor(channels, conversations), ...draftTransport({ channelBox, push: (...sent) => channels.tryPushToChat(...sent), outbox }), tell: (agentId, conversation, text, work) => { orchestrator.bus.deliverSystem(agentId, text, conversation,work?.id); }, note: (taskId, text) => { orchestrator.tasks?.update(taskId, { note: text }, "outbox"); }, log });
   orchestrator.heldAnswers.hold(); // an approval answered in a chat before the parked turns are restored is kept for them (INV-2849)
   channels.start();
   // What was still on its way when the process last stopped goes again (INV-1460).

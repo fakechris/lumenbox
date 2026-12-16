@@ -10,8 +10,8 @@
  */
 
 import { describePurpose, type OutboundPurpose } from "./outbound.ts";
-import type { Outbox } from "./outbox.ts";
-import type { Draft } from "./outbox-drafts.ts";
+import { outboundId, Outbox } from "./outbox.ts";
+import type { Draft, OutboxWorld } from "./outbox-drafts.ts";
 
 export interface DraftCarrier {
   channelBox?: (channel: string) => string | undefined;
@@ -40,5 +40,45 @@ export function carryDraft(deps: DraftCarrier): (draft: Draft, chatKey: string) 
       return { delivered: false, uncertain: true, detail: "Verify delivery at the destination before retrying." };
     if (!result.delivered) unsendDraft(deps.outbox, draft);
     return { delivered: result.delivered, ...(result.why !== undefined ? { detail: result.why } : {}) };
+  };
+}
+
+function approvedTransport(draft: Draft) {
+  if (!draft.routine || draft.status !== "approved" || draft.kind !== "message") return;
+  const { channel, target } = draft.routine.declaration;
+  if (draft.target !== channel + ":" + target) return;
+  const purpose = describePurpose(purposeOf(draft));
+  return { purpose, id: outboundId(draft.target, purpose, draft.body) };
+}
+
+/** Keep proof across sender compaction in the crash window before the owning journal catches up. */
+export function deliveryOutbox(path: string, host: {
+  outboxDrafts: { list(): Draft[] };
+  scheduler: { incidents: { pendingTransports(): Iterable<string> } };
+}) {
+  return new Outbox(path, undefined, () => {
+    const pending = new Set(host.scheduler.incidents.pendingTransports());
+    for (const draft of host.outboxDrafts.list()) {
+      if (draft.delivery && !draft.delivery.uncertain) continue;
+      const bound = approvedTransport(draft);
+      if (bound) pending.add(bound.id);
+    }
+    return pending;
+  });
+}
+
+/** Only the original, approved payload can adopt the sender's independent acknowledgement.
+ * An old receipt is evidence of a past send. It needs no live channel or new permission. */
+export function draftTransport(deps: DraftCarrier & { outbox: Outbox }): Pick<OutboxWorld, "deliver" | "unsent" | "sentReceipt"> {
+  return {
+    deliver: carryDraft(deps),
+    unsent: draft => unsendDraft(deps.outbox, draft),
+    sentReceipt(draft) {
+      const bound = approvedTransport(draft);
+      if (!bound) return;
+      const { id, purpose } = bound;
+      const row = deps.outbox.get(id);
+      if (row?.status === "sent" && row.chatKey === draft.target && row.purpose === purpose && !row.incident) return id;
+    },
   };
 }
