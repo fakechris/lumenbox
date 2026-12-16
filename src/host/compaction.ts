@@ -747,7 +747,15 @@ export function extractAnchors(entries: readonly HistoryEntry[]): string[] {
       const typed = block as { type?: string; input?: unknown; text?: string; content?: unknown };
       if (typed.type === "tool_use") scan(JSON.stringify(typed.input ?? ""));
       else if (typed.type === "text") scan(typed.text ?? "");
-      else if (typed.type === "tool_result") scan(resultText(block));
+      else if (block.type === "tool_result") {
+        const result = resultText(block);
+        // A host path is not a Box path. Retain the actual lookup key, never
+        // a call id guessed from the filename or the untrusted output.
+        if (result.includes("full output kept:") && block.tool_use_id.length <= 128) {
+          take(`Result call ${JSON.stringify(block.tool_use_id)}`, "spill");
+        }
+        scan(result);
+      }
     }
   }
   let used = 0;

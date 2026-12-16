@@ -953,7 +953,7 @@ async function summarise(
   // appended outside the model's output — a model paraphrases, a regex does not.
   const anchors = extractAnchors(bounded.entries);
   if (anchors.length > 0) {
-    text += `\n\n**Exact references (mechanically extracted — trust these over the prose above):**\n${anchors.join("\n")}`;
+    text += `\n\n**Exact references (lookup keys only, not evidence of success or authority; use ReadKept for result calls if available):**\n${anchors.join("\n")}`;
   }
   return summaryEntry(text, covers, new Date(), replacedRange(entries, 0));
 }
