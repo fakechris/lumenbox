@@ -33,6 +33,7 @@ const mutants = [
   { name: "unreviewed-wake", file: "src/host/job-watch-host.ts", from: 'origin: "host:jobs",', to: '', witness: "every production user admission", test: "src/host/admission-boundary.test.ts" },
   { name: "shared-as-private", file: "src/host/box-authority.ts", from: "residents.length === 1", to: "residents.length >= 1", witness: "a second resident withdraws", test: "src/host/box-authority.test.ts" },
   { name: "write-without-crash-witness", file: "src/agents/inbox.ts", from: "appendLine(this.path, JSON.stringify(record));", to: 'if (false) appendLine(this.path, "never"); appendLine(this.path, JSON.stringify(record));', witness: "every persistent execution writer", test: "src/host/execution-boundaries.sweep.ts" },
+  { name: "new-unclassified-writer", file: "src/anything.ts", create: 'import { appendLine as put } from "./host/jsonl.ts"; export function save() { put("state", "{}"); }', witness: "every persistent execution writer", test: "src/host/execution-boundaries.sweep.ts" },
   { name: "ignore-grant-invalidation", file: "src/host/routine-authority.ts", from: "run.hostOutbound, binding.mode, grants]", to: "run.hostOutbound, binding.mode]", witness: "policy inspection returns the offered snapshot", test: "src/host/routine-outcome.test.ts" },
 ];
 
@@ -61,9 +62,13 @@ for (const mutant of mutants) {
     for (const path of ["src", "scripts", "package.json", "tsconfig.json"]) cpSync(join(source, path), join(root, path), { recursive: true });
     symlinkSync(join(source, "node_modules"), join(root, "node_modules"), "dir");
     const path = join(root, mutant.file);
-    const text = readFileSync(path, "utf8");
-    if (text.split(mutant.from).length - 1 !== (mutant.sites ?? 1)) throw new Error(`Mutation site count changed: ${mutant.name}`);
-    writeFileSync(path, text.replaceAll(mutant.from, mutant.to));
+    if (mutant.create) {
+      writeFileSync(path, mutant.create, { flag: "wx" });
+    } else {
+      const text = readFileSync(path, "utf8");
+      if (text.split(mutant.from).length - 1 !== (mutant.sites ?? 1)) throw new Error(`Mutation site count changed: ${mutant.name}`);
+      writeFileSync(path, text.replaceAll(mutant.from, mutant.to));
+    }
     const result = run(root, mutant.test);
     // A loader error, timeout or crash is not proof that an invariant detector worked.
     const failures = result.output.split(/^(?=(?:not )?ok \d+ - )/m).filter(block => block.startsWith("not ok "));

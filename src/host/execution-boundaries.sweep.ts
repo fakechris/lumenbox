@@ -22,6 +22,7 @@ import { archiveEnded } from "./task-archive.ts";
 import { checkpointTasks, retireClosed } from "./task-progress-storage.ts";
 import { TaskStore } from "./tasks.ts";
 import { fixture, machine, restart } from "./testing/execution-upgrade.ts";
+import { exerciseOwners } from "./testing/more-execution-writes.ts";
 import { captureWrites, executionWrites } from "./testing/execution-writes.ts";
 import { GovernanceLedger } from "./work-governance.ts";
 
@@ -69,6 +70,8 @@ async function episode(root: string, progress: { attempted: boolean; dispatched:
   const id = pending.prepare({ kind: "fork", agentId, parent: "routine/watch", child: "fork/next", brief: "Compare data" });
   pending.noted(id, { background: true });
   pending.dropped(id, "restart");
+  // Capture the main pending-work store before a separate plan writes its own.
+  const checkOwners = await exerciseOwners(root);
   const steps = new StepLedger(join(root, "turn-steps.jsonl"));
   steps.beginTracking("parent-turn");
   steps.markSource("parent-turn", "outside");
@@ -111,6 +114,7 @@ async function episode(root: string, progress: { attempted: boolean; dispatched:
     assert.equal(turns.left({ includeForks: true }).length, 0);
     compact(turns);
   } finally { host.close(); }
+  return checkOwners;
 }
 
 test("every persistent execution writer has a restart witness", async t => {
@@ -122,18 +126,20 @@ test("every persistent execution writer has a restart witness", async t => {
   const previous = process.env.AGENTBOX_HOME;
   t.after(() => { if (previous === undefined) delete process.env.AGENTBOX_HOME; else process.env.AGENTBOX_HOME = previous; });
   process.env.AGENTBOX_HOME = root;
+  let checkOwners!: Awaited<ReturnType<typeof exerciseOwners>>;
   await captureWrites(sites, site => {
     if (cuts.has(site)) return;
     const image = tempDir("execution-image-");
     cpSync(root, image, { recursive: true });
     cuts.set(site, { image, ...progress });
-  }, () => episode(root, progress));
+  }, async () => { checkOwners = await episode(root, progress); });
   assert.deepEqual(sites.filter(s => !cuts.has(s.id)).map(s => s.id), [], "untested production writes need crash scenarios");
 
   assert.ok([...cuts.values()].some(c => c.dispatched && c.attempted));
   for (const [site, { image, dispatched, attempted }] of cuts) {
     process.env.AGENTBOX_HOME = image;
     const after = await restart(image, false);
+    await checkOwners(site, image);
     assert.equal(after.legacy, "interrupted", site);
     for (const causes of after.begins) assert.deepEqual(causes, ["human-request"], site);
     assert.equal(after.jobs, 0, site);
