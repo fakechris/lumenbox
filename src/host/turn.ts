@@ -996,6 +996,7 @@ export interface CompactedEvent {
 }
 
 export async function compactHistory(options: {
+  readKept?: boolean;
   history: TranscriptEntry[];
   agent: AgentRecord;
   registry: AgentRegistry;
@@ -1042,7 +1043,8 @@ export async function compactHistory(options: {
   // Derived from the model's real window once one response has reported it, so the same code is
   // right for a 200k model and a 1M one.
   const policy = policyForModel(provider.model);
-  const urgency = compactionUrgency(active, policy);
+  // Measure the request projection. Cut and summarise the original evidence.
+  const urgency = compactionUrgency(options.readKept ? requestHistory(active, provider, true, Date.now(), false) : active, policy);
   if (urgency === "none") {
     pendingSummaries.delete(summaryKey);
     return history;
@@ -1963,39 +1965,6 @@ ${outcome.text}`;
   // Ends of jobs this conversation was not woken for (INV-1613): said once, beside the message, not in the transcript.
   const endedNote = continuing ? undefined : recordedEndsNote(deps.jobWatch?.takeRecorded(agent.id, conversation, openingRun?.id ?? work?.id) ?? []);
 
-  if (!audit && deps.hooks?.has("PreCompact")) {
-    await deps.hooks.run("PreCompact", { session_id: turnId, agent_name: agent.profile.name, trigger: "auto" });
-  }
-  if (!audit) history = await compactHistory({
-    history,
-    agent,
-    registry,
-    client,
-    provider,
-    log: line => console.error(`[compaction] ${agent.profile.name}: ${line}`),
-    onCompacted: event => emit({ ...event, agentId: agent.id }),
-    ...(deps.onSummarised !== undefined
-      ? { onSummarised: (entries: readonly TranscriptEntry[]) => deps.onSummarised?.(agent.id, conversation, entries) }
-      : {}),
-    conversation: historyConversation,
-    meter,
-  });
-
-  if (!continuing) registry.appendTranscript(agent.id, {
-    role: "user",
-    ...openerText,
-    at: new Date().toISOString(),
-    // Preserve the exact triggering admissions and fork receipts as metadata, never as text.
-    ...(routineContext ? { routineRunId: workId } : {}),
-    causedBy: inbound.map(message => message.id),
-    ...(inbound.some(m => m.forkReceipt) ? { forkReceipts: inbound.flatMap(m => m.forkReceipt ? [{ id: m.forkReceipt, message: m.id }] : []) } : {}),
-    ...(personOpened ? { fromPerson: true as const } : {}), ...speakersOf(inbound),
-    ...(chainHops > 0 ? { hops: chainHops } : {}),
-    // A continuation wake is the host's text; compaction must never pin it as the ask (INV-766).
-    ...(goal !== undefined || (inbound.length > 0 && inbound.every(message => message.origin !== undefined)) ? { host: true as const } : {}), // and a turn only the host's prompts opened (INV-1571)
-    turnId,
-  } satisfies TranscriptEntry, conversation);
-
   const unattended = !personOpened && inbound.length > 0 && inbound.every(m => m.fromId === "user" && m.synthetic === true && laneOf(m) === "background");
 
   const routineRun = openingRun ? deps.routineRunOf?.(conversation, workId) : undefined;
@@ -2048,6 +2017,40 @@ ${outcome.text}`;
     .filter(tool => routineAllowsGatewayTool(tool.name, routineScope, deferred))
     .filter(tool => !audit || AUDIT_READ_TOOLS.has(tool.name));
 
+  const readKept = [...tools, ...deferred].some(tool => tool.name === "ReadKept"); // old results clear only with the way back (INV-2008)
+  if (!audit && deps.hooks?.has("PreCompact")) {
+    await deps.hooks.run("PreCompact", { session_id: turnId, agent_name: agent.profile.name, trigger: "auto" });
+  }
+  if (!audit) history = await compactHistory({
+    history, readKept,
+    agent,
+    registry,
+    client,
+    provider,
+    log: line => console.error(`[compaction] ${agent.profile.name}: ${line}`),
+    onCompacted: event => emit({ ...event, agentId: agent.id }),
+    ...(deps.onSummarised !== undefined
+      ? { onSummarised: (entries: readonly TranscriptEntry[]) => deps.onSummarised?.(agent.id, conversation, entries) }
+      : {}),
+    conversation: historyConversation,
+    meter,
+  });
+
+  if (!continuing) registry.appendTranscript(agent.id, {
+    role: "user",
+    ...openerText,
+    at: new Date().toISOString(),
+    // Preserve the exact triggering admissions and fork receipts as metadata, never as text.
+    ...(routineContext ? { routineRunId: workId } : {}),
+    causedBy: inbound.map(message => message.id),
+    ...(inbound.some(m => m.forkReceipt) ? { forkReceipts: inbound.flatMap(m => m.forkReceipt ? [{ id: m.forkReceipt, message: m.id }] : []) } : {}),
+    ...(personOpened ? { fromPerson: true as const } : {}), ...speakersOf(inbound),
+    ...(chainHops > 0 ? { hops: chainHops } : {}),
+    // A continuation wake is the host's text; compaction must never pin it as the ask (INV-766).
+    ...(goal !== undefined || (inbound.length > 0 && inbound.every(message => message.origin !== undefined)) ? { host: true as const } : {}), // and a turn only the host's prompts opened (INV-1571)
+    turnId,
+  } satisfies TranscriptEntry, conversation);
+
   if (bound && routineRun === openingRun && policyView) {
     routineRun.authority = policyView.describe([...tools, ...deferred, ...(mcpOverBudget && tools.some(t => t.name === "UseMcpTool") ? allowedMcp : [])]);
     routineRun.activity?.({ kind: "policy", stamp: routineRun.authority.stamp });
@@ -2061,7 +2064,6 @@ ${outcome.text}`;
   // never replayed), then — without breakpoints — the volatile tier, then the reminder last, beside
   // the request, as docs/31 measured. The transcript keeps only what the person said.
   const tail = volatileInTail ? hostContext(promptParts.volatile + forkLine) : undefined;
-  const readKept = [...tools, ...deferred].some(tool => tool.name === "ReadKept"); // old results clear only with the way back (INV-2008)
   const messages: Anthropic.MessageParam[] = continuing
     ? historyToMessages(requestHistory(history, provider, readKept))
     : [
@@ -2256,7 +2258,7 @@ ${outcome.text}`;
     if (audit) return; // A check has no unbudgeted summarizer or memory-selection calls.
     if (deps.hooks?.has("PreCompact")) await deps.hooks.run("PreCompact", { session_id: turnId, agent_name: agent.profile.name, trigger: "auto" });
     history = await compactHistory({
-      history: readHistory(), agent, registry, client, provider: answering,
+      history: readHistory(), readKept, agent, registry, client, provider: answering,
       log: line => console.error(`[compaction] ${agent.profile.name}: ${line}`),
       onCompacted: event => { if (routineContext) readLoad.nudged = false; emit({ ...event, agentId: agent.id }); }, conversation: historyConversation, meter,
       ...(deps.onSummarised === undefined ? {} : { onSummarised: entries => deps.onSummarised?.(agent.id, conversation, entries) }),

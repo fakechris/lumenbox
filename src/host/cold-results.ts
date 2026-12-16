@@ -202,13 +202,14 @@ export function requestHistory<T>(
   history: readonly T[],
   provider: Pick<ProviderProfile, "promptCaching" | "implicitCaching" | "model">,
   readKept: boolean,
-  now = Date.now()
+  now = Date.now(),
+  report = true
 ): T[] {
   const entries = history as unknown as readonly HistoryEntry[];
   const pressure = estimateTokens(activeWindow(entries)) >= PRESSURE_SHARE * policyForModel(provider.model).triggerTokens;
   const ttlMs = promptCacheTtlMs(provider);
   const result = clearColdResults(entries, { now, pressure, readKept, ...(ttlMs !== undefined ? { ttlMs } : {}) });
-  if (result.cleared > 0) {
+  if (report && result.cleared > 0) {
     console.error(`[compaction] left ${result.cleared} older tool result(s) out of the request (${result.savedChars} chars); the record is unchanged`);
   }
   return result.entries as unknown as T[];
