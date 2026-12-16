@@ -201,3 +201,31 @@ test("the source index keeps current, unambiguous observations within the offere
   assert.match(bounded, /"call":"later"/);
   assert.match(bounded, /"call":"call99"/);
 });
+
+test("compaction preserves current result times and optional read-back keys without copying outputs or deciding delivery", async () => {
+  const { routineSources } = await import("./routine-sources.ts");
+  const at = "2026-12-16T09:00:00Z";
+  const start = (routineRunId: string) => ({ role: "user" as const, text: "work", routineRunId, at });
+  const pair = (name: string, id: string, is_error = false) => [
+    { role: "assistant" as const, kind: "blocks" as const, at,
+      blocks: [{ type: "tool_use" as const, name, id, input: { command: "private-argument" } }] },
+    { role: "user" as const, kind: "results" as const, at,
+      blocks: [{ type: "tool_result" as const, tool_use_id: id, is_error, content: "private-result" }] },
+  ];
+  const compact = { role: "user" as const, kind: "summary" as const, at, covers: 3, text: "prior-claim" };
+  const rows = [start("a"), ...pair("bash","previous"), start("b"), ...pair("bash","first"),
+    ...pair("write_file","w"), compact, ...pair("bash","last",true), ...pair("hidden","secret")];
+  const tools = [{ name: "bash" },{ name: "write_file" },{ name: "ReadKept" }];
+  const shown = routineSources(rows,"b",tools);
+  assert.match(shown, /"n":1,"tool":"bash","at":"2026-12-16T09:00:00Z","error":false,"call":"first"/);
+  assert.match(shown, /"n":2,"tool":"write_file"/);
+  assert.match(shown, /"n":3,.*"error":true,"call":"last"/);
+  assert.doesNotMatch(shown, /private|previous|secret|hidden|prior-claim|"call":"w"/);
+  assert.doesNotMatch(routineSources(rows,"b",tools.slice(0,2)), /"call":|ReadKept/);
+  rows.push(...pair("bash","first"));
+  assert.doesNotMatch(routineSources(rows,"b",tools), /"call":"first"/);
+  for (let i=0; i<100; i++) rows.push(...pair("bash","ref-"+i));
+  const long = routineSources(rows,"b",tools);
+  assert.ok(long.length < 2000);
+  assert.match(long, /"call":"ref-99"/);
+});
