@@ -105,7 +105,8 @@ test("a turn that fails before it takes its messages keeps them for recovery, co
     const told = (bus: AgentBus) => bus.pendingCount(w.bob.id) + new Inbox<InboundMessage>(w.path).pending().filter(item => item.agentId === w.bob.id).length;
     const attempts = () => w.records().filter(record => record.event === "attempted").length;
     w.scripts.set("fail early", async () => { throw new Error("the turn ledger cannot be written"); });
-    w.bus.send({ fromId: w.bob.id, toId: w.mia.id, text: "fail early" });
+    w.bus.send({ fromId: w.bob.id, toId: w.mia.id, text: "fail early",
+      childScope: { lineage: { id: "bob-request", participants: [{ agent: w.bob.id, conversation: "main", box: w.registry.boxOf(w.bob.id).id }] } } });
     await w.bus.idle().catch(() => {});
     // First failure: failed while opening, kept, counted; the sender is told nothing yet, because it will be tried again.
     const first = w.ended()[0]!;

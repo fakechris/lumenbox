@@ -102,7 +102,7 @@ for (const [name, tail] of [["anthropic", false], ["deepseek", true]] as const) 
       registry.appendTranscript(ada.id, { role: "user", text: "summarise the release notes", at, fromPerson: true, turnId: "t1", causedBy: ["m1"] }, ROOM);
       registry.appendTranscript(ada.id, { role: "assistant", kind: "blocks", blocks: [{ type: "tool_use", id: "c1", name: "read_file", input: { path: "notes.md" } }], at, turnId: "t1" }, ROOM);
       registry.appendTranscript(ada.id, { role: "user", kind: "results", blocks: [{ type: "tool_result", tool_use_id: "c1", content: [{ type: "text", text: "# Notes" }] }], at, turnId: "t1" }, ROOM);
-      new TurnLedger(turnsPath).begin({ id: "t1", agentId: ada.id, about: "summarise the release notes", conversation: ROOM, causedBy: ["m1"], taskBinding: { taskId: task.id, role: "executor" } });
+      new TurnLedger(turnsPath).begin({ recoveryOwner: { kind: "request", scope: { lineage: { id: "t1", participants: [{ agent: ada.id, conversation: ROOM, box: registry.boxOf(ada.id).id }] } } }, id: "t1", agentId: ada.id, about: "summarise the release notes", conversation: ROOM, causedBy: ["m1"], taskBinding: { taskId: task.id, role: "executor" } });
       const steps = new StepLedger(stepsPath);
       steps.pending("t1", "c1", "read_file");
       steps.settled("t1", "c1");

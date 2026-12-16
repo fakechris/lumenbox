@@ -45,6 +45,7 @@ import type { DisplayLease } from "../box/display-lease.ts";
 import { STOPPED_REASON, type PolicyGate } from "./policy.ts";
 import type { Claims } from "./claims.ts";
 import type { FileVersions } from "./files.ts";
+import { recoveryOwnerOf } from "./resume-shape.ts";
 import type { StepLedger, TurnLedger, ResumeMarker } from "./resume.ts";
 import { approvalOutcomeResult, changedPromptSegments, notStartedResult, outcomeUnknownResult, type PromptFingerprint } from "./resume.ts";
 import { safeToReplay } from "./replay-safety.ts";
@@ -2154,8 +2155,7 @@ ${outcome.text}`;
     ...(deps.caller?.userId !== undefined ? { principalId: deps.caller.userId } : {}),
     ...(personCanAnswer ? { personCanAnswer: true } : {}),
     about: inbound.map(message => message.text).join(" / "),
-    recoveryOwner: inbound[0]?.childScope ? { kind: "child", scope: inbound[0].childScope } :
-      personOpened ? { kind: "person" } : deps.resumeOf?.recoveryOwner,
+    recoveryOwner: recoveryOwnerOf(inbound[0], executionCheck.lineage, childTools),
     workId, ...(rootRun ? { routineRunId: rootRun } : {}), ...(goal === undefined ? {} : { goal }),
     ...(conversation !== MAIN_CONVERSATION ? { conversation } : {}),
     ...(deps.resumeOf !== undefined

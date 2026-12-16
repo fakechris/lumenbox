@@ -7,7 +7,7 @@ import { messageWorkId, WorkAttention, personMessage, peerWorkConversation, type
 import { validateExecution, type Admission } from "./execution-ref.ts";
 import { issuedHere } from "./principal-root.ts";
 import type { Lane } from "./admission-options.ts";
-import { schedulerAdmission } from "./routine-identity.ts";
+import { recoverAdmission, type RecoveryStop } from "./recovery-identity.ts";
 import type { InboundMessage } from "./admitted-message.ts";
 import { requestInterrupt, type ActiveTurn, type CurrentTurn } from "./active-turn.ts";
 import { InFlight, workerKey } from "./in-flight.ts";
@@ -138,6 +138,7 @@ export class AgentBus {
   discardRevoked(): void { for (const id of this.pending.keys()) this.dropStaleWork(id); }
   private ownFrom: number | undefined; // the first admission this process made
   /** Set by a host that is still recovering (start-gate.ts, INV-2852): no turn runs before it resolves, and what is admitted meanwhile stays queued. */ holdUntil?: Promise<unknown>;
+  recoveryStopped?: RecoveryStop;
   private inboxReplayed = false;
   /** Requeue unstarted admissions once at startup, retaining their original owner. */
   recover(): number {
@@ -147,12 +148,13 @@ export class AgentBus {
       if (this.registry.tryGet(item.agentId) === undefined) continue;
       // What this process admitted is already in its hands — queued, or taken by a turn that has not acknowledged it yet (a note the startup sweep delivered): replayed, it would run twice.
       if (this.ownFrom !== undefined && item.seq >= this.ownFrom) continue;
-      if (schedulerAdmission(item.message)) { this.inbox?.drop(item.seq, "routine-interrupted"); continue; }
       if(!this.resourceAllowed(item.message) || this.workAttention?.cancelledMessage(item.message)){this.inbox?.drop(item.seq);continue;}
       const queue = this.pending.get(item.agentId) ?? [];
-      const prepared=this.userWork?.prepare(item.agentId,item.message);
+      const verified = recoverAdmission(item, this.inbox, this.workAttention, this.recoveryStopped);
+      if (!verified) continue;
+      const prepared=this.userWork?.prepare(item.agentId,verified);
       if (prepared && "how" in prepared) { this.inbox?.drop(item.seq, prepared.code); continue; } // its work refuses it now: not replayed, and said why
-      const message=prepared?.message??item.message;
+      const message=prepared?.message??verified;
       this.userWork?.committed(message,item.seq);
       if(queue.some(row=>row.id===message.id))continue;
       queue.push({ ...message, admission: item.seq });

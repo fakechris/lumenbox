@@ -49,7 +49,7 @@ test("a turn this host is running is not resumed as if an earlier run had left i
   const ada = registry.create({ name: "Ada" });
   const turnsPath = join(home, "turns.jsonl");
   // An earlier run left one turn open; this run has one of its own in flight when it reads the ledger.
-  new TurnLedger(turnsPath).begin({ id: "t-old", agentId: ada.id, about: "an earlier request", conversation: "feishu-oc_room" });
+  new TurnLedger(turnsPath).begin({ recoveryOwner: { kind: "person" }, id: "t-old", agentId: ada.id, about: "an earlier request", conversation: "feishu-oc_room" });
   const answering = signal(), finish = signal();
   let calls = 0;
   const turns = new TurnLedger(turnsPath);

@@ -1,3 +1,4 @@
+import { parentScope } from "./testing/recovery-owner.ts";
 // The host's own wiring of the job watch (INV-2851): a settled record or a released hold has its work looked at again,
 // at once; the minute's look sweeps and takes up owed wakes nobody watches; a job whose computer cannot be asked is
 // not read as running; and a work that ends because nothing is owed to it reads that way everywhere a person looks.
@@ -86,8 +87,8 @@ test("a job that ends quietly ends the work that waited on it, at once, and a pe
 test("a record of the work settled on the ledger has the work looked at again, with no wait; a turn running or anything still owed keeps it", () => {
   const h = host(() => exits(0));
   const { stamp } = h.request("m1");
-  const first = h.ledger.prepare({ agentId: "mia", kind: "fork", parent: "main", child: "fork/main-1", brief: "look it up", workId: stamp.id });
-  const second = h.ledger.prepare({ agentId: "mia", kind: "fork", parent: "main", child: "fork/main-2", brief: "and this", workId: stamp.id });
+  const first = h.ledger.prepare({ data: { scope: parentScope("mia", "side") }, agentId: "mia", kind: "fork", parent: "main", child: "fork/main-1", brief: "look it up", workId: stamp.id });
+  const second = h.ledger.prepare({ data: { scope: parentScope("mia", "side") }, agentId: "mia", kind: "fork", parent: "main", child: "fork/main-2", brief: "and this", workId: stamp.id });
   h.watch.recover(); // the watch reads the ledger: from here its settled records are heard
   h.waits(stamp);
   h.ledger.commit([{ id: first, how: "late" }]);
@@ -96,7 +97,7 @@ test("a record of the work settled on the ledger has the work looked at again, w
   h.ledger.commit([{ id: second, how: "late" }]);
   assert.equal(h.attention.byId(stamp.id)!.status, "waiting", "the turn its note started is running: that turn settles the work");
   h.setActive(false);
-  const third = h.ledger.prepare({ agentId: "mia", kind: "fork", parent: "main", child: "fork/main-3", brief: "last", workId: stamp.id });
+  const third = h.ledger.prepare({ data: { scope: parentScope("mia", "side") }, agentId: "mia", kind: "fork", parent: "main", child: "fork/main-3", brief: "last", workId: stamp.id });
   h.ledger.dropped(third, "cancelled");
   assert.equal(h.attention.byId(stamp.id)!.status, "answered", "settled in the same call that dropped the record");
   h.watch.stop();
@@ -113,7 +114,7 @@ test("the minute's look ends a work found waiting on nothing the second time, an
   assert.equal(h.attention.byId(stamp.id)!.status, "answered");
 
   // A wake written down by a process that is gone, for a job nobody here watches.
-  h.ledger.prepare({ agentId: "mia", kind: "job-wake", parent: "side", child: "wake:job-left", brief: "make", data: { jobId: "job-left", command: "make", startedAt: at(0).getTime(), onEnd: "wake" } });
+  h.ledger.prepare({ agentId: "mia", kind: "job-wake", parent: "side", child: "wake:job-left", brief: "make", data: { scope: parentScope("mia", "side"), jobId: "job-left", command: "make", startedAt: at(0).getTime(), onEnd: "wake" } });
   assert.equal(h.watch.snapshot().length, 0);
   h.tick(at(120));
   await until(() => asked.includes("job-left"));

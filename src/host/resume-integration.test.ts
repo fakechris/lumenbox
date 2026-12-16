@@ -51,7 +51,7 @@ test("an interrupted turn comes back as a turn, carrying what it may not assume"
   try {
     const ada = registry.create({ name: "Ada" });
     // The process that died mid-turn.
-    ledger().begin({ id: "t1", agentId: ada.id, about: "deploy the release" });
+    ledger().begin({ recoveryOwner: { kind: "person" }, id: "t1", agentId: ada.id, about: "deploy the release" });
 
     const orch = orchestrator();
     assert.deepEqual(orch.resumeInterrupted(), { resumed: 1, abandoned: 0 });
@@ -81,7 +81,7 @@ test("a turn that keeps killing the process is eventually left alone", () => {
   try {
     const ada = registry.create({ name: "Ada" });
     // Already resumed as many times as it is allowed to be.
-    ledger().begin({
+    ledger().begin({ recoveryOwner: { kind: "person" },
       id: "t9",
       agentId: ada.id,
       about: "the allocation that will not fit",
@@ -106,7 +106,7 @@ test("a turn that keeps killing the process is eventually left alone", () => {
 test("a turn belonging to a deleted agent is closed, not resurrected", () => {
   const { ledger, orchestrator, cleanup } = fixture();
   try {
-    ledger().begin({ id: "t1", agentId: "an-agent-that-is-gone", about: "whatever it was" });
+    ledger().begin({ recoveryOwner: { kind: "person" }, id: "t1", agentId: "an-agent-that-is-gone", about: "whatever it was" });
     const orch = orchestrator();
     assert.deepEqual(orch.resumeInterrupted(), { resumed: 0, abandoned: 0 });
     assert.deepEqual(ledger().interrupted(), [], "closed rather than retried forever");
@@ -122,7 +122,7 @@ test("a second interruption counts as a second attempt, which is what ends the l
   const { registry, ledger, ledgerPath, cleanup } = fixture();
   try {
     const ada = registry.create({ name: "Ada" });
-    ledger().begin({ id: "t1", agentId: ada.id, about: "the thing that kills us" });
+    ledger().begin({ recoveryOwner: { kind: "person" }, id: "t1", agentId: ada.id, about: "the thing that kills us" });
 
     // A client that never returns, standing in for the process dying inside the turn.
     const wedged = {
@@ -187,7 +187,7 @@ test("a resumed turn actually runs, not just sits in the queue", async () => {
   const { registry, ledger, ledgerPath, cleanup } = fixture();
   try {
     const ada = registry.create({ name: "Ada" });
-    ledger().begin({ id: "t1", agentId: ada.id, about: "finish the deploy" });
+    ledger().begin({ recoveryOwner: { kind: "person" }, id: "t1", agentId: ada.id, about: "finish the deploy" });
 
     let ran: string[] = [];
     const orch = new Orchestrator({
@@ -427,7 +427,7 @@ test("killed after dispatch and before the result: the same turn continues, and 
   try {
     const ada = f.registry.create({ name: "Ada" });
     leave(f.registry, ada.id, "t1", [blocks("t1", { id: "c1", name: "bash", input: { command: "make deploy" } })]);
-    f.ledger().begin({ id: "t1", agentId: ada.id, about: "deploy the release" });
+    f.ledger().begin({ recoveryOwner: { kind: "person" }, id: "t1", agentId: ada.id, about: "deploy the release" });
     f.steps().pending("t1", "c1", "bash");
 
     const orch = await f.restart(() => say("checked the deploy log; it went out"));
@@ -467,7 +467,7 @@ test("settled steps are never re-run; a pending read is answered fresh", async (
       results("t1", ["c1", "A"]),
       blocks("t1", { id: "c2", name: "read_file", input: { path: "/home/box/work/b.txt" } }, { id: "c3", name: "bash", input: { command: "rm b" } }),
     ]);
-    f.ledger().begin({ id: "t1", agentId: ada.id, about: "deploy the release" });
+    f.ledger().begin({ recoveryOwner: { kind: "person" }, id: "t1", agentId: ada.id, about: "deploy the release" });
     const steps = f.steps();
     steps.pending("t1", "c1", "read_file");
     steps.settled("t1", "c1");
@@ -502,7 +502,7 @@ test("an operation_id on a bash call does not make it replayable: no executor ho
         { id: "c2", name: "bash", input: { command: "echo bare" } }
       ),
     ]);
-    f.ledger().begin({ id: "t1", agentId: ada.id, about: "deploy the release" });
+    f.ledger().begin({ recoveryOwner: { kind: "person" }, id: "t1", agentId: ada.id, about: "deploy the release" });
     f.steps().pending("t1", "c1", "bash");
     f.steps().pending("t1", "c2", "bash");
 
@@ -529,7 +529,7 @@ test("a resumed read whose policy now says ask is put before a person, not run (
     const ada = f.registry.create({ name: "Ada" });
     f.files.set("/home/box/work/secret.txt", "S");
     leave(f.registry, ada.id, "t1", [blocks("t1", { id: "c1", name: "read_file", input: { path: "/home/box/work/secret.txt" } })]);
-    f.ledger().begin({ id: "t1", agentId: ada.id, about: "deploy the release" });
+    f.ledger().begin({ recoveryOwner: { kind: "person" }, id: "t1", agentId: ada.id, about: "deploy the release" });
     f.steps().pending("t1", "c1", "read_file");
 
     const orch = await f.restart(() => say("waiting on you"));
@@ -558,7 +558,7 @@ test("a resumed read whose policy now says deny is refused, not run (INV-798)", 
     writeFileSync(join(rules, "no-reads.md"), "---\nname: no-reads\neffect: deny\ntool: read_file\n---\nNo agent reads files here.\n");
     f.files.set("/home/box/work/a.txt", "A");
     leave(f.registry, ada.id, "t1", [blocks("t1", { id: "c1", name: "read_file", input: { path: "/home/box/work/a.txt" } })]);
-    f.ledger().begin({ id: "t1", agentId: ada.id, about: "deploy the release" });
+    f.ledger().begin({ recoveryOwner: { kind: "person" }, id: "t1", agentId: ada.id, about: "deploy the release" });
     f.steps().pending("t1", "c1", "read_file");
 
     const orch = await f.restart(() => say("understood"));
@@ -651,7 +651,7 @@ test("killed while awaiting approval: the turn parks on the answer and continues
     assert.ok(!asked.allow && asked.approval !== undefined);
     const approvalId = (!asked.allow && asked.approval?.id) as string;
     leave(f.registry, ada.id, "t1", [blocks("t1", { id: "c1", name: "bash", input: { command: "rm -rf build" } })]);
-    f.ledger().begin({ id: "t1", agentId: ada.id, about: "deploy the release" });
+    f.ledger().begin({ recoveryOwner: { kind: "person" }, id: "t1", agentId: ada.id, about: "deploy the release" });
     f.steps().pending("t1", "c1", "bash");
     f.steps().awaitingApproval("t1", "c1", approvalId);
 
@@ -679,7 +679,7 @@ test("a refusal while parked continues the turn with the refusal as the call's r
     const asked = before.policy.check({ kind: "tool", agentId: ada.id, agentName: "Ada", tool: "bash", input: { command: "rm -rf build" }, irreversible: "deletes the build" });
     const approvalId = (!asked.allow && asked.approval?.id) as string;
     leave(f.registry, ada.id, "t1", [blocks("t1", { id: "c1", name: "bash", input: { command: "rm -rf build" } })]);
-    f.ledger().begin({ id: "t1", agentId: ada.id, about: "deploy the release" });
+    f.ledger().begin({ recoveryOwner: { kind: "person" }, id: "t1", agentId: ada.id, about: "deploy the release" });
     f.steps().pending("t1", "c1", "bash");
     f.steps().awaitingApproval("t1", "c1", approvalId);
 
@@ -701,7 +701,7 @@ test("killed mid model stream: the turn continues with no results to invent and 
       blocks("t1", { id: "c1", name: "read_file", input: { path: "/x" } }),
       results("t1", ["c1", "X"]),
     ]);
-    f.ledger().begin({ id: "t1", agentId: ada.id, about: "deploy the release" });
+    f.ledger().begin({ recoveryOwner: { kind: "person" }, id: "t1", agentId: ada.id, about: "deploy the release" });
     f.steps().pending("t1", "c1", "read_file");
     f.steps().settled("t1", "c1");
 
@@ -726,7 +726,7 @@ test("a turn the step ledger never saw keeps the resume-prompt path", async () =
   try {
     const ada = f.registry.create({ name: "Ada" });
     leave(f.registry, ada.id, "t1", [blocks("t1", { id: "c1", name: "bash", input: { command: "make" } })]);
-    f.ledger().begin({ id: "t1", agentId: ada.id, about: "deploy the release" });
+    f.ledger().begin({ recoveryOwner: { kind: "person" }, id: "t1", agentId: ada.id, about: "deploy the release" });
 
     const orch = await f.restart(() => say("ok"));
     assert.deepEqual(orch.resumeInterrupted(), { resumed: 1, abandoned: 0 });
@@ -741,7 +741,7 @@ test("a checkpointed turn is still given up after MAX_RESUMES, and its steps are
   try {
     const ada = f.registry.create({ name: "Ada" });
     leave(f.registry, ada.id, "t1", [blocks("t1", { id: "c1", name: "bash", input: { command: "make" } })]);
-    f.ledger().begin({ id: "t1", agentId: ada.id, about: "the thing that kills us", attempt: MAX_RESUMES });
+    f.ledger().begin({ recoveryOwner: { kind: "person" }, id: "t1", agentId: ada.id, about: "the thing that kills us", attempt: MAX_RESUMES });
     f.steps().pending("t1", "c1", "bash");
 
     const orch = await f.restart(() => say("never"));
@@ -814,7 +814,7 @@ test("interrupted writes preserve intervening changes and remain unknown (INV-31
         { id: "e1", name: "edit_file", input: { path: "/home/box/work/notes.md", old_string: "a", new_string: "b" } }
       ),
     ]);
-    f.ledger().begin({ id: "t1", agentId: ada.id, about: "write the report" });
+    f.ledger().begin({ recoveryOwner: { kind: "person" }, id: "t1", agentId: ada.id, about: "write the report" });
     f.steps().pending("t1", "w1", "write_file");
     f.steps().pending("t1", "e1", "edit_file");
 
@@ -907,7 +907,7 @@ test("INV-948: an obsolete approval before a live one does not bypass parking", 
       { id: "a", name: "bash", input: { command: "rm -rf a" } },
       { id: "b", name: "bash", input: { command: "rm -rf b" } },
     )]);
-    f.ledger().begin({ id: "t1", agentId: ada.id, about: "clean both" });
+    f.ledger().begin({ recoveryOwner: { kind: "person" }, id: "t1", agentId: ada.id, about: "clean both" });
     f.steps().pending("t1", "a", "bash");
     f.steps().awaitingApproval("t1", "a", "obsolete");
     f.steps().pending("t1", "b", "bash");
@@ -968,7 +968,7 @@ test("a read no longer offered to this agent cannot resume (INV-3134)", async ()
   try {
     const ada = f.registry.create({ name: "Ada", tools: ["list_dir"] });
     leave(f.registry, ada.id, "t1", [blocks("t1", { id: "r1", name: "read_file", input: { path: "/home/box/work/private.md" } })]);
-    f.ledger().begin({ id: "t1", agentId: ada.id, about: "read report" });
+    f.ledger().begin({ recoveryOwner: { kind: "person" }, id: "t1", agentId: ada.id, about: "read report" });
     f.steps().pending("t1", "r1", "read_file");
     const orch = await f.restart(() => say("verify"));
     assert.equal(orch.resumeInterrupted().resumed, 1);

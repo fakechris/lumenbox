@@ -104,7 +104,7 @@ test("a task whose interrupted turn is resumed is not rescued, and its chat gets
   f.registry.appendTranscript(f.ada.id, { role: "user", text: "summarise the release notes", at, fromPerson: true, turnId: "t1", causedBy: ["m1"] }, ROOM);
   f.registry.appendTranscript(f.ada.id, { role: "assistant", kind: "blocks", blocks: [{ type: "tool_use", id: "c1", name: "read_file", input: { path: "notes.md" } }], at, turnId: "t1" }, ROOM);
   f.registry.appendTranscript(f.ada.id, { role: "user", kind: "results", blocks: [{ type: "tool_result", tool_use_id: "c1", content: [{ type: "text", text: "# Notes" }] }], at, turnId: "t1" }, ROOM);
-  f.ledger().begin({ id: "t1", agentId: f.ada.id, about: "summarise the release notes", conversation: ROOM, causedBy: ["m1"], taskBinding: { taskId: task.id, role: "executor" } });
+  f.ledger().begin({ recoveryOwner: { kind: "person" }, id: "t1", agentId: f.ada.id, about: "summarise the release notes", conversation: ROOM, causedBy: ["m1"], taskBinding: { taskId: task.id, role: "executor" } });
   f.steps().pending("t1", "c1", "read_file");
   f.steps().settled("t1", "c1");
   f.deliveries.open({ id: "d1", recoveryVersion: 1, kind: "request", messageId: "m1", chatKey: CHAT, conversation: ROOM, agentId: f.ada.id, before: 0, taskId: task.id, at: new Date().toISOString() });
@@ -172,7 +172,7 @@ test("a sweep after the continuation is queued and before it begins does not sen
   f.registry.appendTranscript(f.ada.id, { role: "assistant", text: "I'll check the logs now.", at, turnId: "t1" }, ROOM);
   f.registry.appendTranscript(f.ada.id, { role: "assistant", kind: "blocks", blocks: [{ type: "tool_use", id: "c1", name: "read_file", input: { path: "app.log" } }], at, turnId: "t1" }, ROOM);
   f.registry.appendTranscript(f.ada.id, { role: "user", kind: "results", blocks: [{ type: "tool_result", tool_use_id: "c1", content: [{ type: "text", text: "ok" }] }], at, turnId: "t1" }, ROOM);
-  f.ledger().begin({ id: "t1", agentId: f.ada.id, about: "check the logs", conversation: ROOM, causedBy: ["m1"], taskBinding: { taskId: task.id, role: "executor" } });
+  f.ledger().begin({ recoveryOwner: { kind: "person" }, id: "t1", agentId: f.ada.id, about: "check the logs", conversation: ROOM, causedBy: ["m1"], taskBinding: { taskId: task.id, role: "executor" } });
   f.steps().pending("t1", "c1", "read_file");
   f.steps().settled("t1", "c1");
   f.deliveries.open({ id: "d1", recoveryVersion: 1, kind: "request", messageId: "m1", chatKey: CHAT, conversation: ROOM, agentId: f.ada.id, before: 0, taskId: task.id, at: new Date().toISOString() });

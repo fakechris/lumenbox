@@ -1,3 +1,4 @@
+import { parentScope } from "./testing/recovery-owner.ts";
 /** Seeded fault schedules over the existing ledgers, not a second runtime scheduler. */
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -47,7 +48,7 @@ for (const seed of [884, 42, 1, 65535]) {
         const path = join(root, `${point}-work.jsonl`);
         const inboxPath = join(root, `${point}-inbox.jsonl`);
         const ledger = new PendingWork(path);
-        const id = ledger.prepare({ agentId: "ada", parent: "main", child: "fork/one", brief: "source check" });
+        const id = ledger.prepare({ data: { scope: parentScope("ada", "main") }, agentId: "ada", parent: "main", child: "fork/one", brief: "source check" });
         ledger.admitted(id, 1);
         const inbox = () => new Inbox<{ text: string; forkReceipt?: string }>(inboxPath);
         const deps: SweepDeps = {
@@ -84,7 +85,7 @@ test("cancellation is terminal: a delayed delegation result cannot revive or ove
   try {
     const path = join(root, "work.jsonl");
     const ledger = new PendingWork(path);
-    ledger.prepare({ kind: "delegate", agentId: "ada", parent: "main", child: "job-1", brief: "source check" });
+    ledger.prepare({ data: { scope: parentScope("ada", "main") }, kind: "delegate", agentId: "ada", parent: "main", child: "job-1", brief: "source check" });
     assert.equal(ledger.commitDelegate("job-1", "aborted"), true);
     const restart = new PendingWork(path);
     assert.equal(restart.commitDelegate("job-1", "done"), false);

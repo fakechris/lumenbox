@@ -23,6 +23,7 @@ import type { WorkStamp, StopResource } from "../agents/work-attention.ts";
  * the record for the next turn is still in memory: nobody was promised a wake for it.
  */
 
+import { recordedParent } from "../agents/recovery-identity.ts";
 import { inheritedRoutine } from "../agents/routine-identity.ts";
 import { type JobEnd, type OnEnd, wakesFor } from "./job-end.ts";
 import { type JobReceipt, mergedEndsNote, sameJobWork } from "../agents/job-receipt.ts";
@@ -294,6 +295,10 @@ export class JobWatch {
       if (row.kind !== JOB_WAKE || typeof data.jobId !== "string" || this.open.has(data.jobId)) continue;
       if (inheritedRoutine(row)) {
         this.deps.ledger?.()?.dropped(row.id, "restart");
+        continue;
+      }
+      if (!recordedParent(data.scope, row.agentId, row.parent) || row.child !== "wake:" + data.jobId) {
+        this.deps.ledger?.()?.dropped(row.id, "unverified-owner");
         continue;
       }
       const onEnd = data.onEnd === "wake" || data.onEnd === "wake_on_failure" ? data.onEnd : undefined;

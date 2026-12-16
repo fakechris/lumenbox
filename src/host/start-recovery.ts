@@ -101,7 +101,7 @@ export async function recoverThenOpen(deps: StartRecovery): Promise<Recovered> {
     await deps.stoppedWork?.();
     // Forks before their admissions replay (docs/32 §1): this ends what the turn ledger would otherwise resume.
     const forksDropped = await host.sweepPendingWork();
-    if (forksDropped > 0) log(`dropped ${plural(forksDropped, "fork")} left open by the last restart; their parents were told`);
+    if (forksDropped > 0) log(`dropped ${plural(forksDropped, "fork")} left open by the last restart`);
     // Effects next (INV-861): a note about a lost background job is queued before the inbox replays.
     const effects = await host.recoverEffects();
     if (effects.resumedJobs + effects.lostJobs + effects.closedPauses > 0) {
@@ -114,7 +114,7 @@ export async function recoverThenOpen(deps: StartRecovery): Promise<Recovered> {
     if (messages > 0) log(`resumed ${plural(messages, "message")} accepted before the last restart and never started`);
     const turns = host.resumeInterrupted();
     if (turns.resumed > 0) log(`picking up ${plural(turns.resumed, "turn")} interrupted by a restart`);
-    if (turns.abandoned > 0) log(`${plural(turns.abandoned, "interrupted turn")} not picked up again after repeated failures; said so in the transcript`);
+    if (turns.abandoned > 0) log(`${plural(turns.abandoned, "interrupted turn")} not picked up again`);
     const forks = host.resumeForks(); // background forks go on, or end with what they had (INV-2644)
     if (forks.continued + forks.failed > 0) log(`background forks after restart: ${forks.continued} continued, ${forks.failed} ended with what they had`);
     const goals = host.rearmGoals();

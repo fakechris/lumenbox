@@ -224,7 +224,7 @@ type LedgerRecord = BeginRecord | EndRecord | CleanRecord | EndingRecord | Execu
 /** How the approval a turn was parked on ended, for the result its waiting call is given. `gone`: it no longer waits and nothing says how. */
 export interface InterruptedTurnApproval { id: string; how: "allowed" | "refused" | "expired" | "gone" }
 
-export type RecoveryOwner = { kind: "person" } | { kind: "child"; scope: import("./child-scope.ts").ChildScope };
+export type RecoveryOwner = { kind: "person" } | { kind: "child" | "request"; scope: import("./child-scope.ts").ChildScope };
 
 /** Persisted on the recovery admission, so a second restart retains its lineage. */
 export interface ResumeMarker {
