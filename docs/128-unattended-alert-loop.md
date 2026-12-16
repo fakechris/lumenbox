@@ -39,7 +39,7 @@ normal command policy without declaring a host route. Verify delivery with the s
 
 New installations include `delivery.py` in the Alert loop skill. An authorized CLI
 sender can reserve each action, occurrence and destination before dispatch. The
-wrapper commits a batch to one SQLite journal in the Box. Any pending or sent key
+wrapper commits a batch to one SQLite journal in the sandbox. Any pending or sent key
 prevents launching that batch. Independent alerts may form a separate batch.
 Only verified final rejection of the whole attempt allows another try. The wrapper
 cannot authenticate evidence or cover sends outside that journal. Existing
