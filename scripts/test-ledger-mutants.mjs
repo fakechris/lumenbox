@@ -32,6 +32,7 @@ const mutants = [
   { name: "reinject-previous-report", file: "src/host/routine-session.ts", from: "[policy ${run.authority", to: "${run.said} [policy ${run.authority", witness: "the run record is a few lines", test: "src/host/routine-session.test.ts" },
   { name: "unreviewed-wake", file: "src/host/job-watch-host.ts", from: 'origin: "host:jobs",', to: '', witness: "every production user admission", test: "src/host/admission-boundary.test.ts" },
   { name: "shared-as-private", file: "src/host/box-authority.ts", from: "residents.length === 1", to: "residents.length >= 1", witness: "a second resident withdraws", test: "src/host/box-authority.test.ts" },
+  { name: "write-without-crash-witness", file: "src/agents/inbox.ts", from: "appendLine(this.path, JSON.stringify(record));", to: 'if (false) appendLine(this.path, "never"); appendLine(this.path, JSON.stringify(record));', witness: "every persistent execution writer", test: "src/host/execution-boundaries.sweep.ts" },
   { name: "ignore-grant-invalidation", file: "src/host/routine-authority.ts", from: "run.hostOutbound, binding.mode, grants]", to: "run.hostOutbound, binding.mode]", witness: "policy inspection returns the offered snapshot", test: "src/host/routine-outcome.test.ts" },
 ];
 

@@ -1,0 +1,11 @@
+[
+  {
+    "id": "box_9e37f770-7df0-4e26-91c8-a2fef12fab3f",
+    "name": "agentbox-box",
+    "kind": "docker",
+    "displayFloor": 1,
+    "workDir": "/home/box/work",
+    "members": "everyone",
+    "createdAt": "2026-12-15T23:15:36.580Z"
+  }
+]
