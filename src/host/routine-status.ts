@@ -6,6 +6,7 @@ import type { RoutineHold } from "./routine-runs.ts";
 
 export interface RoutineStatus {
   pendingPushes?: number;
+  oldestPushMs?: number;
   bufferedWindows?: number;
   windowTiming?: { completed: number; over: number };
   historyUnavailable?: true;

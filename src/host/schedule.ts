@@ -145,7 +145,7 @@ export class Scheduler {
     if (record.event === "execution") { this.live.note(record); return; }
     if (record.receipt?.kind === "notification" && record.receipt.status === "dismissed" && record.receipt.alertId)
       this.checks.dismiss(record.slug, record.receipt.alertId);
-    if (record.event !== "receipt" && !(record.event === "skipped" && record.alertIds?.length)) {
+    if (record.event !== "receipt" && !(record.event === "skipped" && (record.pushId || record.alertIds?.length))) {
       this.live.note(record);
       // The line that closes a retry which never started is no run and no window: only the run list and the failure count read it.
       if (!closesRetry(record)) { this.stalls.note(record); this.ends.note(record); this.checks.note(record); this.oneTime.note(record); }
@@ -503,17 +503,21 @@ export class Scheduler {
   private drain(key?: string) {
     return this.pushes.drain(async push => {
       if (this.stopped || this.live.running(push.key) || this.holds.holdOf(push.key) || this.incidents.reviewRequired(push.key)) return;
-      if (push.kind === "listener") await this.listen(push.message, push);
-      else if (!push.direct || this.deps.runAndSay) await this.webhook(this.ledger.place(push.key), push.body, push.from, push.direct ? { wait: 0 } : {}, push);
+      const skill = await this.pushes.resolve(push, this.deps, s => this.keyOf(s), s => this.runnerDecision(s).agent,
+        reason => { this.record(push.key, "skipped", { pushId: push.id, agent: push.agent, code: "subscription_changed", reason }); });
+      if (!skill || this.stopped) return;
+      if (push.kind === "listener" && "match" in skill) await this.listen(push.message, push, skill);
+      if (push.kind === "webhook" && (!push.direct || this.deps.runAndSay))
+        await this.webhook(this.ledger.place(push.key), push.body, push.from, push.direct ? { wait: 0 } : {}, push, skill);
     }, this.log, key);
   }
   heard(message: ListenerMessage) { return this.listen(message); }
-  private async listen(message: ListenerMessage, push?: PendingPush): Promise<string[]> {
+  private async listen(message: ListenerMessage, push?: PendingPush, resolved?: Listening): Promise<string[]> {
     const receivedAt = push?.receivedAt ?? this.now().toISOString();
     if (this.deps.listeners === undefined) return [];
     let listening: readonly Listening[];
     try {
-      listening = await this.deps.listeners();
+      listening = resolved ? [resolved] : await this.deps.listeners();
     } catch (error) {
       this.log(`could not read listeners: ${error instanceof Error ? error.message : String(error)}`);
       return [];
@@ -524,7 +528,7 @@ export class Scheduler {
       if (skill.chat !== undefined && skill.chat !== message.chatKey && !message.chatKey.startsWith(`${skill.chat}/`)) continue;
       const receipt = listenerReceipt(this.key(skill), message.chatKey, message.messageId);
       if (receipt && (this.heardIds.has(receipt) || (!push && this.pushes.duplicate(this.key(skill), receipt)))) continue;
-      if (!listenerMatches(skill.match, message.text, () => this.log(skill.name + ": invalid or timed-out listener pattern"))) continue;
+      if (!push && !listenerMatches(skill.match, message.text, () => this.log(skill.name + ": invalid or timed-out listener pattern"))) continue;
       const agent = this.runnerFor(skill);
       if (agent === undefined) continue;
       const key = this.key(skill);
@@ -718,7 +722,7 @@ export class Scheduler {
           slug: skill.slug,
           name: skill.name,
           described: event.kind === "webhook" ? "when its webhook is called" : event.skill.match,
-          schedule: kind, ...(this.pushes.count(k(skill)) ? { pendingPushes: this.pushes.count(k(skill)) } : {}),
+          schedule: kind, ...this.pushes.status(k(skill), this.now()),
           agent: skill.runAs,
           ...(this.routes.required(k(skill), skill.hostOutbound) ? { hostOutbound: true } : {}), ...(skill.process ? { process: skill.process } : {}), ...(this.revisions.unavailable || this.routes.unavailable ? { historyUnavailable: true as const } : {}),
           timezone: undefined,
@@ -758,19 +762,12 @@ export class Scheduler {
     return decision.agent;
   }
 
-  /**
-   * Fires a webhook routine with the body that arrived.
-   *
-   * Same bookkeeping as every other run — the pause switch, the "already running" guard, the
-   * records the automations page reads — because to a person this is the same object as a timer,
-   * differing only in what starts it. The URL names one box's routine (INV-2784).
-   * `wait` asks for the caller's own reply, optionally until a monotonic deadline; refusal
-   * checks must still finish before telling the caller that a run was accepted.
-   */
+  /** A queued direct reply retains its original delivery contract (docs/44). */
   fireWebhook(place: RoutinePlace, body: string, from?: string, options: { wait?: true | number } = {}) { return this.webhook(place, body, from, options); }
-  private async webhook({ slug, boxId }: RoutinePlace, body: string, from: string | undefined, options: { wait?: true | number }, push?: PendingPush): Promise<WebhookReply> {
+  private async webhook({ slug, boxId }: RoutinePlace, body: string, from: string | undefined, options: { wait?: true | number }, push?: PendingPush, resolved?: Hooked): Promise<WebhookReply> {
     const receivedAt = push?.receivedAt ?? this.now().toISOString();
-    const hooked = (this.deps.hooked === undefined ? [] : await this.deps.hooked().catch(() => [])).filter(candidate => candidate.slug === slug && (boxId === undefined || this.keyOf(candidate) === this.keyOf({ slug, boxId })));
+    const hooked = resolved ? [resolved] : (await this.deps.hooked?.().catch(() => []) ?? [])
+      .filter(candidate => candidate.slug === slug && (boxId === undefined || this.keyOf(candidate) === this.keyOf({ slug, boxId })));
     if (hooked.length > 1) return { ok: false, reason: `More than one box has a webhook routine "${slug}"; its URL must name the box.` };
     const skill = hooked[0];
     if (skill === undefined) return { ok: false, reason: `No webhook routine "${slug}".` };
