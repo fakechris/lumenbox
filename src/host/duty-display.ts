@@ -11,7 +11,7 @@ export function dutySnapshot(entry: ExceptionEntry, by: string) {
     entry.at, entry.help.duty?.length, entry.display?.version])).digest("hex");
 }
 
-export type DutyState = Pick<Scheduler, "holds" | "executions"> & { incidents: Pick<Scheduler["incidents"], "waiting" | "reviewRequired"> };
+export type DutyState = Pick<Scheduler, "holds" | "executions"> & { incidents: Pick<Scheduler["incidents"], "waiting"> };
 
 /** One synchronous read per scope, valid only for this render or this commit. */
 export function dutyDisplayFilter(state: DutyState) {
@@ -19,8 +19,9 @@ export function dutyDisplayFilter(state: DutyState) {
   return (entry: ExceptionEntry) => {
     const key = entry.subject, run = entry.help?.origin?.runId;
     if (!blocked.has(key)) {
-      const all = !!state.holds.holdOf(key) || state.incidents.reviewRequired(key);
-      blocked.set(key, all ? "all" : new Set(state.incidents.waiting(key).flatMap(item => item.ids)));
+      const pending = state.incidents.waiting(key);
+      const all = !!state.holds.holdOf(key) || pending.some(item => item.receipt.kind === "effect");
+      blocked.set(key, all ? "all" : new Set(pending.flatMap(item => item.ids)));
     }
     const held = blocked.get(key)!;
     return held !== "all" && (!entry.help?.alertId || !held.has(entry.help.alertId)) && (!run || state.executions.decision(run) !== "active");
