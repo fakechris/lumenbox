@@ -4,6 +4,7 @@
  */
 export const UI_NEXT_WORKSPACE: Record<string, readonly [zh: string, en: string]> = {
   "ui.next.inbox.unsent": ["已过期，未发送", "Expired without sending"],
+  "ui.next.auto.pendingPushes": ["有{n}条事件等待执行，需原负责人和触发配置仍有效", "{n} events waiting for the original runner and trigger settings"],
   "ui.next.inbox.readGroup": ["将这{n}条标为已读，不补发", "Mark these {n} as read without sending"],
   "ui.next.resolve.task": ["任务已结束 · {title}", "Task closed · {title}"],
   "ui.next.resolve.taskDetail": ["无需处理。", "No action needed."],

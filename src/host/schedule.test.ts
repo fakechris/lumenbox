@@ -1252,7 +1252,7 @@ test("an urgent call to a routine that is still running takes its place instead 
 
     assert.deepEqual(await scheduler.fireWebhook({ slug: "intake" }, "first"), { ok: true });
     const second = await scheduler.fireWebhook({ slug: "intake" }, "second");
-    assert.match(!second.ok ? second.reason : "", /Intake is already running/, "an ordinary routine does not make way for itself");
+    assert.deepEqual(second, { ok: true, pending: true }, "the ordinary run retains ownership while the next call waits");
 
     for (let call = 0; call < 4; call++) assert.deepEqual(await scheduler.fireWebhook({ slug: "disk-alert" }, `db-1 at 9${call}%`), { ok: true }, "each alert is taken");
     assert.equal(runs, 5, "one run of the ordinary routine, and one for every alert");
@@ -1263,7 +1263,7 @@ test("an urgent call to a routine that is still running takes its place instead 
     assert.deepEqual(events.map(event => [event.source, event.slug, event.subject, event.work]), [
       ["webhook", "intake", "first", true],
       ...[0, 1, 2, 3].map(call => ["webhook", "disk-alert", `db-1 at 9${call}%`, true]),
-    ], "every call that started work went through the one intake; the refused second press did not start any");
+    ], "every call that started work went through the one intake; the queued second press did not start any");
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -1505,7 +1505,7 @@ test("a run by hand while the tick waits for the routine's check is refused, and
   assert.equal(ends.length, 2, "the change the cut-short window found is still owed, so this one ran");
 });
 
-test("two webhook calls that pass the check before a run together start one run; the other is told it is already running", async () => {
+test("two concurrent webhook calls start one run and serially admit the second", async () => {
   let open = (): void => {}, runs = 0;
   const gate = new Promise<void>(resolve => { open = resolve; }), ends: (() => void)[] = [];
   const scheduler = new Scheduler({
@@ -1518,10 +1518,13 @@ test("two webhook calls that pass the check before a run together start one run;
   open();
   const [first, second] = await Promise.all(calls);
   assert.deepEqual(first, { ok: true });
-  assert.match(!second!.ok ? second!.reason : "started a second run", /Intake is already running/);
+  assert.deepEqual(second, { ok: true, pending: true });
   assert.equal(runs, 1);
   assert.equal((await scheduler.status())[0]?.running, true);
   ends[0]!();
+  await turn();
+  assert.equal(runs, 2);
+  ends[1]!();
   await turn();
   assert.equal((await scheduler.status())[0]?.running, false);
   assert.deepEqual(await scheduler.fireWebhook({ slug: "intake" }, "third"), { ok: true }, "and the routine is free again once that run ends");
