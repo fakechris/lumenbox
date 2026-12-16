@@ -1,0 +1,4 @@
+section: Upgrading
+inv: INV-3227
+New automation windows and push events can run while an earlier action awaits verification. Manual reruns still require verification. Before upgrading, check Skills that perform external writes. The host cannot prevent a new CLI call from repeating a business action. Save intent before sending and reconcile by operation ID. An empty lookup alone does not prove rejection.
+In a scripted crash drill with a simulated receiver, blind retries duplicated 12 of 18 uncertain items (67%). Treating an empty lookup as failure duplicated 6 of 18 (33%). Checking for conclusive evidence before retrying duplicated 0 of 18 and left 6 unresolved. All 72 independent new items in that group arrived, up from 0 on 0.5.6. These are controlled cases, not estimated production rates.
