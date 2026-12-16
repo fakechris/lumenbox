@@ -6,7 +6,7 @@ import { register, recovery } from "./testing/execution-register.ts";
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { executionWrites } from "./testing/execution-writes.ts";
+import { executionWrites, inventory } from "./testing/execution-writes.ts";
 
 type Writer = Pick<ReturnType<typeof executionWrites>[number], "file" | "scope" | "method">;
 function check(sites: Writer[]) {
@@ -42,6 +42,17 @@ test("report routine control flow and reviewed recovery limits", () => {
   try {
     const snapshot = api.updateSnapshot({ openProjects: [join(import.meta.dirname, "../../tsconfig.json")] });
     const program = snapshot.getProjects()[0]!.program;
+    // Scan inert fixtures in this very source file. Moving an existing write into
+    // either form of class must change its registered owner even at equal counts.
+    const example = (writeFileSync: () => void) => [
+      class Named { save() { writeFileSync(); } },
+      class { save() { writeFileSync(); } },
+    ];
+    assert.equal(example(() => assert.fail()).length, 2);
+    const fixture = program.getSourceFile(import.meta.filename)!;
+    const scopes = inventory("fixture", fixture).map(s => s.scope);
+    assert.equal(scopes[0], "Named");
+    assert.match(scopes[1]!, /^anonymous@/);
     const calls = new Map<string, number>();
     const branches: Record<string, number> = {};
     for (const name of ["schedule", "routine-runs-live", "routine-execution", "routine-runs"]) {

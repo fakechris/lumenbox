@@ -9,7 +9,7 @@ import { syncBuiltinESMExports } from "node:module";
 import { join } from "node:path";
 import { API } from "typescript/unstable/sync";
 import type { Node, SourceFile } from "typescript/unstable/ast";
-import { isClassDeclaration, isCallExpression, isIdentifier, isImportSpecifier, isPropertyAccessExpression, isStringLiteral } from "typescript/unstable/ast/is";
+import { isClassDeclaration, isClassExpression, isCallExpression, isIdentifier, isImportSpecifier, isPropertyAccessExpression, isStringLiteral } from "typescript/unstable/ast/is";
 
 import { otherWriters } from "./other-writers.ts";
 
@@ -17,7 +17,7 @@ const root = join(import.meta.dirname, "../..");
 const writes = new Set(["archiveSettled", "appendLine", "appendLineDurably", "appendFileSync", "writeFileSync", "renameSync", "writeSync", "fsyncSync", "appendFile", "writeFile", "rename", "createWriteStream"]);
 type Site = { scope: string; id: string; file: string; line: number; first: number; last: number; method: string };
 
-function inventory(file: string, tree: SourceFile) {
+export function inventory(file: string, tree: SourceFile) {
   const sites: Site[] = [];
   const aliases = new Map<string, string>();
   function imports(node: Node) {
@@ -27,7 +27,10 @@ function inventory(file: string, tree: SourceFile) {
   }
   imports(tree);
   function visit(node: Node, scope = "module") {
-    if (isClassDeclaration(node) && node.name) scope = node.name.text;
+    if (isClassDeclaration(node) || isClassExpression(node)) {
+      const name = node.name?.text ?? "anonymous@" + node.getStart(tree);
+      scope = scope === "module" ? name : scope + "." + name;
+    }
     if (isCallExpression(node)) {
       const expression = node.expression;
       function find(callee: Node) {
