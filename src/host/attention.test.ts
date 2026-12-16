@@ -625,8 +625,8 @@ test("only terminal information with a known timestamp retires after one day and
   assert.equal(read(86400000).retireInMs, undefined);
   const reopened = attentionFor({
     principalId: "p", identities: [], all: true, questions: [], nameOf, now: new Date(T0 + 86400000),
-    tasks: [task({ status: "done", history: [{ status: "open", at: new Date(T0 + 1000).toISOString(), by: "p" }] })],
-    notices: [{ ...notice, id: "again", at: new Date(T0 + 2000).toISOString(), task: "t1" }],
+    tasks: [task({ status: "done", updatedAt: new Date(T0 + 2000).toISOString() })],
+    notices: [{ ...notice, id: "again", task: "t1" }],
   });
   assert.equal(reopened.retireInMs, 2000);
   assert.ok(reopened.unread.some(x => x.ref === "again"));

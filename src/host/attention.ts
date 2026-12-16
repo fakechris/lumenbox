@@ -180,7 +180,7 @@ export interface AttentionInput {
   /** Urgent events nobody has dismissed (exceptions.ts `noteUrgentEvent`, INV-2643): the host's own sentence about each. */
   urgentEvents?: readonly { id: string; reason: string; attempt: number; agent?: string }[];
   /** Notices no chat door could carry to a person (exceptions.ts `noteForPeople`, INV-2680): the host's sentence about each, until dismissed. */
-  notices?: readonly { firstAt?: string; at?: string; task?: string; id: string; reason: string; attempt: number; agent?: string; subject?: string; help?: import("./routine-help.ts").RoutineHelp }[];
+  notices?: readonly { firstAt?: string; task?: string; id: string; reason: string; attempt: number; agent?: string; subject?: string; help?: import("./routine-help.ts").RoutineHelp }[];
   /**
    * No person: the installation's own credential, which is the operator. They get
    * everything with a clock on it rather than nothing — an empty page for the one caller
@@ -501,13 +501,11 @@ export function attentionFor(input: AttentionInput): Attention {
     if (key && !entry.help?.owner && entry.help?.kind === "credential" && input.routinesHeld?.some(h => (h.key ?? h.slug) === key && h.code === "missing_credentials")) continue;
     const routine = key ? routineOfKey(key) : undefined;
     const who = entry.agent !== undefined ? input.nameOf(entry.agent) : undefined;
-    // A repeated notice cannot extend the same episode. A recorded reopening followed
-    // by a new closure has a new notice even if the earlier one was never dismissed.
+    // Repeated notices cannot keep a task in the inbox. Give a newly closed
+    // (including reopened then closed) task a full day from its latest update.
     let destination = mine;
     if (!entry.help && !urgent.has(entry) && task && !isLive(task)) {
-      const reopened = task.history.some(change => change.status && change.status !== "done" &&
-        change.status !== "dropped" && Date.parse(change.at) > Date.parse(entry.firstAt ?? ""));
-      destination = noticesAt(reopened ? entry.at : entry.firstAt);
+      destination = noticesAt(Date.parse(task.updatedAt) > Date.parse(entry.firstAt ?? "") ? task.updatedAt : entry.firstAt);
     }
     destination.push({
       kind: "exception", ref: entry.id, title: entry.reason, ...(urgent.has(entry) ? { urgent: true as const } : {}), decision: !!entry.help, ignored: entry.help ? { code: "failure-stays" } : { code: "nothing" },
