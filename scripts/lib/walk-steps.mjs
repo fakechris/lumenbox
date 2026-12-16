@@ -165,7 +165,8 @@ export const STEPS = [
         expired: { unsent: true, target: "group", boxId: "one", at: "2026-12-01T00:00:00Z" } }));
       const seen = [];
       const routes = [
-        ["**/api/attention*", r => r.fulfill({ json: { mine: [item, ...repeat], unread: expired.filter(x => !seen.includes(x.ref)) } })],
+        ["**/api/attention*", r => r.fulfill({ json: { mine: [item, ...repeat], unread: expired.filter(x => !seen.includes(x.ref)),
+          history: [{ ...expired[0], ref: "past" }] } })],
         ["**/api/outbox/decide", r => {
           const b = r.request().postDataJSON();
           seen.push(b.decision === "acknowledge" ? b.id : "unexpected");
@@ -184,6 +185,11 @@ export const STEPS = [
         const groups = page.locator("#view details.inbox-cluster");
         await groups.first().waitFor({ timeout: 5000 });
         c.dutyReview = want(await groups.count() === 2 && await groups.locator("summary:visible").count() === 2, "recurring requests not folded");
+        const history = page.locator("#view details.inbox-history");
+        c.dutyReview.push(...want(inc(await page.locator("#needs").innerText(), c.t("ui.next.side.needs", { n: 2 })) &&
+          !await history.locator(".row").isVisible(), "history or repeated requests counted as extra decisions"));
+        await history.locator("summary").click();
+        c.dutyReview.push(...want(await history.locator(".row").isVisible(), "past receipt not reachable"));
         const receipts = page.locator("#view details.inbox-cluster[data-to-read]");
         await receipts.locator("summary").click();
         await receipts.locator(":scope > button").click();

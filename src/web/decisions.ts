@@ -15,7 +15,7 @@ import { type Attention, type AttentionItem, type SecretAsked, type UnsentStandi
 import { maySeeHelp } from "../host/routine-help.ts";
 import type { ExceptionEntry } from "../host/exceptions.ts";
 import { HOST_DOWN } from "../host/routine-stall.ts";
-import { routineKeyIn } from "../host/routine-ledger.ts";
+import { routineKeyIn, routineOfKey } from "../host/routine-ledger.ts";
 import type { UnsentReply } from "../host/delivery-recovery.ts";
 import type { Draft } from "../host/outbox-drafts.ts";
 import type { Principals, Role } from "../host/principals.ts";
@@ -33,6 +33,7 @@ export interface DecisionWorld {
   drafts(): readonly Draft[];
   paused(): readonly PausedChain[];
   exceptions(): readonly ExceptionEntry[];
+  receiptReviews?(viewer: Viewer): AttentionItem[];
   /** Routines the host stopped, with the box each runs in (undefined: the installation's own). */
   routinesHeld(): Promise<readonly { slug: string; name: string; at: string; by: string; code: string; reason: string; boxId?: string; agentId?: string }[]>;
   undeliverable(): readonly { id: string; chatKey: string; purpose: string; attempts: number; lastError?: string }[];
@@ -153,8 +154,34 @@ export async function decisionsFor(world: DecisionWorld, viewer: Viewer, now?: D
     ...(all ? { all: true } : {}), ...(now !== undefined ? { now } : {}),
   });
   fileItems(found, world.listed?.(viewer) ?? []);
+  fileItems(found, world.receiptReviews?.(viewer) ?? []);
   if (!all && !mayActOnAttention(viewer.role)) return {
     ...found, readOnly: true, mine: [], unread: [...found.unread, ...found.mine.map(item => ({ ...item, decision: false }))],
   };
   return found;
+}
+
+/** Use the same pending receipts as Automations, independently of dismissed or expired notices. */
+export function routineAttention(
+  scheduler: { status(options: { includeListeners: true }): Promise<readonly import("../host/routine-status.ts").RoutineStatus[]>;
+    incidents: Pick<import("../host/routine-incidents.ts").RoutineIncidents, "reviewCounts"> },
+  owner: (agent: string) => string | undefined, home: () => string, agentOf: (id: string) => { id: string; name: string } | undefined
+): Pick<DecisionWorld, "routinesHeld" | "receiptReviews"> {
+  return {
+    routinesHeld: async () => (await scheduler.status({ includeListeners: true })).flatMap(entry => entry.hold ? [{
+      slug: entry.slug, name: entry.name, ...entry.hold, ...(entry.boxId ? { boxId: entry.boxId } : {}), ...(entry.agent ? { agentId: entry.agent } : {}),
+    }] : []),
+    receiptReviews: viewer => scheduler.incidents.reviewCounts().flatMap(({ key, agent, count }) => {
+      const { slug, boxId } = routineOfKey(key), member = agentOf(agent);
+      if (!member || !viewer.sees.box(boxId ?? home()) || !viewer.sees.agent(member.id)) return [];
+      const responsible = owner(member.id);
+      if (!viewer.all && (responsible ? viewer.principalId !== responsible : viewer.role !== "admin")) return [];
+      return [{
+        kind: "exception", ref: "verify:" + JSON.stringify([key, member.id]), agentId: member.id, with: member.name, ignored: { code: "stays-open" },
+        title: slug + " has unverified actions (" + count + ")",
+        detail: "Check the original records in Automations and confirm the outcome. Manual reruns wait for verification.",
+        place: { view: "auto", routine: slug, ...(boxId ? { boxId } : {}) }, receiptCheck: { routine: slug, count },
+      }];
+    }),
+  };
 }

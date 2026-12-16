@@ -101,7 +101,7 @@ export interface ListSlice {
 }
 /** One thing that waits on the person, as `GET /api/attention` lists it. */
 export interface NeedRow { kind: string; ref: string; [field: string]: unknown }
-export interface AttentionSnapshot { position?: string; mine?: NeedRow[]; unread?: NeedRow[]; readOnly?: boolean }
+export interface AttentionSnapshot { position?: string; mine?: NeedRow[]; unread?: NeedRow[]; history?: NeedRow[]; readOnly?: boolean }
 export interface AgentRow { id: string; [field: string]: unknown }
 export interface StateSnapshot { agents?: AgentRow[]; flight?: FlightSnapshot }
 export interface CardRow { id: string; waitId?: string; agentId?: string; [field: string]: unknown }
@@ -115,7 +115,7 @@ export interface PageStore {
   tasks: TasksSlice;
   /** The lists read whole, by name: "attention", "state", "cards". */
   lists: Record<string, ListSlice>;
-  attention: { mine: NeedRow[]; unread: NeedRow[]; readOnly: boolean };
+  attention: { mine: NeedRow[]; unread: NeedRow[]; history?: NeedRow[]; readOnly: boolean };
   agents: Record<string, AgentRow>;
   cards: { approvals: CardRow[]; secrets: CardRow[]; handovers: CardRow[] };
   /**
@@ -482,7 +482,8 @@ function storeListsEvent(store: PageStore, event: StoreEvent, seq: number, chang
 function storeInstallAttention(store: PageStore, snapshot: AttentionSnapshot): "installed" | "stale" | "again" {
   const list = store.lists.attention!, how = storeListAdmit(store, list, snapshot && snapshot.position);
   if (how !== "installed") return how;
-  store.attention = { mine: (snapshot.mine || []).filter(function (item) { return list.gone[item.kind + ":" + item.ref] === undefined; }), unread: snapshot.unread || [], readOnly: snapshot.readOnly === true };
+  store.attention = { mine: (snapshot.mine || []).filter(function (item) { return list.gone[item.kind + ":" + item.ref] === undefined; }), unread: snapshot.unread || [],
+    ...(snapshot.history?.length ? { history: snapshot.history } : {}), readOnly: snapshot.readOnly === true };
   return how;
 }
 

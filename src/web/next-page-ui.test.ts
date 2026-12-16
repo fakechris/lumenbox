@@ -4033,6 +4033,7 @@ test("top floating pill opens centered focus decision popover, inline checkpoint
   // Where an item is, and which entry of its agent's pill stands for it (INV-2871): what the sidebar opens when it has no message and no place.
   const itemRow = pageFunction("itemRow", { next: side, isTask: pageFunction("isTask", {}) }), itemEntryId = pageFunction("itemEntryId", {});
   const sideWorld = {
+    inboxGroups: pageFunction("inboxGroups", {}),
     el: fakeEl, t, putOff: (row: { snoozeUntil?: string }) => !!row.snoozeUntil, owedText: () => "", itemTitle: titleOf("en", () => "Routine Watch is not running"),
     $: (id: string) => ({ "needs-box": sideBox, needs: sideNeeds, "needs-list": sideList, "needs-meta": sideMeta }[id] ?? null),
     next: side, chat: { agentId: "ada", conversation: "main" },
@@ -4065,7 +4066,7 @@ test("top floating pill opens centered focus decision popover, inline checkpoint
   renderSideNeeds();
   // The same jump as the inbox and the pill (INV-2739): its message when it has one, else the place that resolves it.
   const sideNext = { mine: [{ ref: "t1", title: "a", at: { agentId: "ada", conversation: "main", turn: "x" } }, { ref: "r", title: "b", place: { view: "auto" } }], rows: [] };
-  (pageFunction("renderSideNeeds", { el: fakeEl, t, putOff: () => false, owedText: () => "", itemTitle: titleOf(), next: sideNext, goToItem,
+  (pageFunction("renderSideNeeds", { inboxGroups: pageFunction("inboxGroups", {}), el: fakeEl, t, putOff: () => false, owedText: () => "", itemTitle: titleOf(), next: sideNext, goToItem,
     $: (id: string) => ({ "needs-box": sideBox, needs: sideNeeds, "needs-list": sideList, "needs-meta": sideMeta }[id] ?? null) }) as () => void)();
   jumped.length = 0;
   for (const kid of sideList.kids) kid.press!();

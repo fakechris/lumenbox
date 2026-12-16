@@ -274,7 +274,7 @@ function autoRuns(routine) {
       confirm.addEventListener("click", function () {
         confirm.disabled = true;
         postJson("/api/schedules/receipt", { slug: routine.slug, boxId: routine.boxId, run: run.run, id: item.id, delivered: delivered }).then(function () {
-          auto.runs = null; reloadAuto();
+          auto.runs = null; reloadAuto(); readAgain(["attention", "state"]);
         }, function (error) { confirm.disabled = false; failed(error); });
       });
       line.appendChild(confirm);

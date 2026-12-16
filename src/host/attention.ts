@@ -91,6 +91,7 @@ export interface AttentionItem {
   /** An Outbox draft (INV-1739), whole: the page shows the words, the target, the background and the case. */
   /** The member's own request, read from its note (INV-1923): what is in the way, the action, the sentences. */
   ask?: PersonAsk;
+  receiptCheck?: { routine: string; count: number };
   expired?: { target: string; at: string; boxId?: string; unsent?: true };
   draft?: Pick<Draft, "id" | "kind" | "target" | "body" | "why" | "background" | "taskId" | "level" | "agentName" | "createdAt" | "routine">;
   /** Routine identity when this item can rerun a missed/blocked routine window from Needs you (INV-2960). */
@@ -133,6 +134,8 @@ export interface Attention {
   mine: AttentionItem[];
   /** For my information (docs/121 §3): what I may read, each with the default that applies if I do nothing. Never counted under "Needs you". */
   unread: AttentionItem[];
+  /** Past information, still readable. Never an approval, outstanding question or uncertain delivery. */
+  history?: AttentionItem[];
   /** Waiting on somebody else, for me. */
   theirs: AttentionItem[];
 }
@@ -337,7 +340,9 @@ export type UnsentStanding = "owner" | "unowned" | "operational";
 
 export function attentionFor(input: AttentionInput): Attention {
   const now = (input.now ?? new Date()).getTime();
-  const mine: AttentionItem[] = [];
+  const mine: AttentionItem[] = [], history: AttentionItem[] = [];
+  // Presentation only. The terminal record must exist and its timestamp must be known.
+  const noticesAt = (at?: string) => at && now - Date.parse(at) >= 24 * 60 * 60_000 ? history : mine;
   const theirs: AttentionItem[] = [];
   const isMe = (id: string | undefined): boolean =>
     input.all === true || (id !== undefined && (id === input.principalId || input.identities.includes(id)));
@@ -350,7 +355,8 @@ export function attentionFor(input: AttentionInput): Attention {
       if (draft.routine && missedRoutineSend(draft)) {
         const { slug, reason } = draft.routine;
         const failed = draft.delivery?.delivered === false;
-        mine.push({ kind: "exception", decision: false, ref: draft.id, agentId: draft.agentId, with: draft.agentName,
+        const destination = draft.status === "expired" && !draft.delivery ? noticesAt(draft.decidedAt) : mine;
+        destination.push({ kind: "exception", decision: false, ref: draft.id, agentId: draft.agentId, with: draft.agentName,
           ...(draft.unowned ? { unowned: true as const } : {}), ignored: { code: "nothing" },
           title: slug + (failed ? " delivery unconfirmed to " : " was not sent to ") + draft.target,
           detail: failed ? "Delivery unconfirmed. Verify the original sender and group before retrying." : "Approval expired. Nothing was sent.",
@@ -486,7 +492,8 @@ export function attentionFor(input: AttentionInput): Attention {
     if (key && !entry.help?.owner && entry.help?.kind === "credential" && input.routinesHeld?.some(h => (h.key ?? h.slug) === key && h.code === "missing_credentials")) continue;
     const routine = key ? routineOfKey(key) : undefined;
     const who = entry.agent !== undefined ? input.nameOf(entry.agent) : undefined;
-    mine.push({
+    const destination = !entry.help && !urgent.has(entry) && task && !isLive(task) ? noticesAt(entry.firstAt) : mine;
+    destination.push({
       kind: "exception", ref: entry.id, title: entry.reason, ...(urgent.has(entry) ? { urgent: true as const } : {}), decision: !!entry.help, ignored: entry.help ? { code: "failure-stays" } : { code: "nothing" },
       ...(!entry.help ? { resolution: entry.task ? { kind: "task" as const, subject: task && task.title || entry.task } : { kind: "notice" as const } } :
         !entry.help.owner ? { resolution: { kind: "help" as const, subject: routine?.slug, help: entry.help.kind } } : {}),
@@ -725,7 +732,7 @@ export function attentionFor(input: AttentionInput): Attention {
   // What is urgent leads (INV-2643); the rest keep the order above.
   const urgentFirst = (a: AttentionItem, b: AttentionItem): number => Number(b.urgent === true) - Number(a.urgent === true) || byDeadline(a, b);
   const sorted = mine.sort(urgentFirst);
-  return { stages, mine: sorted.filter(isDecision), unread: sorted.filter(item => !isDecision(item)), theirs: theirs.sort(byDeadline) };
+  return { stages, ...(history.length ? { history } : {}), mine: sorted.filter(isDecision), unread: sorted.filter(item => !isDecision(item)), theirs: theirs.sort(byDeadline) };
 }
 
 /** What a result set up to be accepted does with no word (review-settle.ts): it lapses, unless other work waits on it. */

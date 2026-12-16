@@ -4,6 +4,10 @@
  */
 export const UI_NEXT_WORKSPACE: Record<string, readonly [zh: string, en: string]> = {
   "ui.next.inbox.unsent": ["已过期，未发送", "Expired without sending"],
+  "ui.next.inbox.history": ["历史提醒（{n}）", "Past notices ({n})"],
+  "ui.next.inbox.historyHint": ["已结束的任务通知和过期未发送的草稿在一天后收起。收起不会标为已读，也不会补发。", "Notices for closed work and expired unsent drafts move here after a day. This does not mark them read or send anything."],
+  "ui.next.inbox.verify": ["{name}有{n}项操作待核实", "{name} has unverified actions ({n})"],
+  "ui.next.inbox.verifyDetail": ["请在自动化中核对原始记录，再确认结果。核实前无法手动重跑，其他工作可继续。", "Check the original records in Automations and confirm the outcome. Manual reruns wait for verification. Independent work can continue."],
   "ui.next.inbox.readGroup": ["将这{n}条标为已读，不补发", "Mark these {n} as read without sending"],
   "ui.next.resolve.task": ["任务已结束 · {title}", "Task closed · {title}"],
   "ui.next.resolve.taskDetail": ["无需处理。", "No action needed."],
