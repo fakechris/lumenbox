@@ -85,7 +85,7 @@ test("what the cut took can be asked for again, by the call that produced it", a
     const parsed = parseReadOutcome(back.text);
     assert.equal(parsed?.completeness, "clipped", "still bounded: being read back is not an exemption");
     assert.match(back.text, /browser_read returned this at 2026-/);
-    assert.match(back.text, /ask for another range/);
+    assert.match(back.text, /from 0 to \d+ exclusive of \d+, output limit reached/);
     assert.match(back.text, /the page went on at some length/);
     // No host path is handed over.
     assert.doesNotMatch(back.text, /agentbox-readkept-/);
@@ -110,6 +110,10 @@ test("a range comes back as a range, and the whole of a short one comes back as 
     assert.equal(parseReadOutcome(part.text)?.completeness, "clipped");
     assert.match(part.text, new RegExp(`${text.length}`), "and says how much there was");
     assert.ok(part.text.endsWith("two three"));
+    assert.match(part.text, /from 4 to 13 exclusive of \d+, requested range only/);
+    const empty = await dispatchTool("ReadKept", { call: "toolu_short", to: -1 }, contextFor(nova));
+    assert.match(empty.text, /from 0 to 0 exclusive/);
+    assert.ok(!empty.text.includes("two three"));
   } finally {
     cleanup();
   }

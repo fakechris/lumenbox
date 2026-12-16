@@ -264,3 +264,11 @@ test("an epoch-qualified anchor written before a /new still opens the original e
   assert.ok(result.lines.some(line => line.startsWith("e0#0 ") && line.includes("the original constraint")));
   assert.ok(!result.lines.some(line => line.includes("the handoff")), "not redirected to the newest epoch");
 });
+
+test("an archived result keeps its lookup key even if the marker falls outside the history excerpt", () => {
+  const marker = `[full output kept: /tmp/Agent Box/result.txt — 4,000 chars, sha256 ${"a".repeat(64)}, kept 2026-08-20T10:00:02.000Z]`;
+  const full = renderEntry(returned(marker), 6);
+  assert.match(full, /call "t1"/);
+  assert.ok(!full.includes("Agent Box"));
+  assert.match(renderEntry(returned("x".repeat(5000) + marker), 6), /call "t1"/);
+});
