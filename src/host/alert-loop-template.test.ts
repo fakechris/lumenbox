@@ -61,6 +61,19 @@ test("the alert loop routine declares what starts it, its check, minimal tools w
   assert.match(method, /needsHuman/);
 });
 
+test("the installed delivery example keeps the same action and revision through confirmation (INV-3220)", () => {
+  const method = secops().skills.find(skill => skill.slug === "alert-loop")!.files["SKILL.md"]!;
+  const example = /```json\s+([\s\S]*?)```/.exec(method);
+  assert.ok(example);
+  const [before, after] = JSON.parse(example[1]!);
+  assert.equal(before.status, "pending");
+  assert.ok(before.key && before.revision && !before.receipt);
+  assert.equal(after.key, before.key);
+  assert.equal(after.revision, before.revision);
+  assert.equal(after.status, "sent");
+  assert.ok(after.receipt);
+});
+
 test("the alert loop's check says what is new once, keeps its cursor in its own directory, and fails loudly when the source does (INV-3004)", () => {
   const template = secops();
   const routine = template.routines.find(candidate => candidate.slug === "alert-loop-watch")!;
