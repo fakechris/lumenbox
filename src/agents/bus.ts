@@ -88,6 +88,7 @@ interface UserWork {
   committed(message: InboundMessage, seq: number | undefined): void;
 }
 
+interface Unattended { told: boolean; took?: string[]; batch?: Set<string> }
 /** What one pass through the exclusive section has got to: the messages it took, and the turn it started. */
 interface OpeningTurn { inbound: InboundMessage[]; custody?: TurnCustody; started?: StartedTurn }
 
@@ -107,7 +108,7 @@ export class AgentBus {
   readonly flight = new InFlight();
   private get active(): ReadonlyMap<string, ActiveTurn> { return this.flight.byQueue; }
   /** Worker loops already running, by workerKey, so a burst collapses into one turn. */
-  private readonly wakeScheduled = new Set<string>();
+  private readonly wakeScheduled = new Map<string, Set<string>>();
   /**
    * Who is waiting to hear that steering arrived, by workerKey.
    *
@@ -692,11 +693,11 @@ export class AgentBus {
     for (const [key, turn] of this.active) if (agentOfKey(key) === agentId && (turn.forPerson || turn.userDriven)) return [];
     return (this.pending.get(agentId) ?? []).filter(message => isSideWork(this.workAttention, agentId, message));
   }
-  private readyCount(agentId: string, conversation: string): number {
-    if (conversation === SIDE_LANE) return this.sideReady(agentId).length;
-    return (this.pending.get(agentId) ?? []).filter(message => (message.conversation ?? MAIN_CONVERSATION) === conversation && (this.workAttention?.eligible(agentId, conversation, message) ?? true)).length;
+  private ready(agentId: string, conversation: string): InboundMessage[] {
+    if (conversation === SIDE_LANE) return this.sideReady(agentId);
+    return (this.pending.get(agentId) ?? []).filter(message => (message.conversation ?? MAIN_CONVERSATION) === conversation && (this.workAttention?.eligible(agentId, conversation, message) ?? true));
   }
-  heldCount(agentId: string, conversation: string): number { return this.queuedCount(agentId, conversation) - this.readyCount(agentId, conversation); }
+  heldCount(agentId: string, conversation: string): number { return this.queuedCount(agentId, conversation) - this.ready(agentId, conversation).length; }
   relatedPending(agentId: string, stamp: WorkStamp): number { return (this.pending.get(agentId) ?? []).filter(message => message.work?.id === stamp.id && message.work.generation === stamp.generation).length; }
 
   /** Whether a turn holds this conversation: taken from its queue or running in it, so nothing else may start here. The conversation is always named (INV-2850). */
@@ -870,7 +871,7 @@ export class AgentBus {
    */
   async runExclusive(
     agentId: string,
-    options: { userDriven?: boolean; conversation?: string; unattended?: { told: boolean; took?: string[] } } = {}
+    options: { userDriven?: boolean; conversation?: string; unattended?: Unattended } = {}
   ): Promise<void> {
     const agent = this.registry.tryGet(agentId);
     if (!agent) throw new AgentNotFoundError(agentId);
@@ -885,6 +886,8 @@ export class AgentBus {
       await previous;
       if (this.pauseOf(agentId) !== undefined) return; // paused: its messages stay queued until a person resumes it (INV-1554)
 
+      const wake = options.unattended;
+      if (wake) wake.batch ??= new Set(this.ready(agentId, conversation).map(message => message.id));
       const turn: OpeningTurn = { inbound: [] };
       // How it ended is the value the runner returned; a throw from anywhere in the turn, its opening included, is a failure (INV-2850).
       let outcome = await this.runOne(agent, key, conversation, turn).catch(failed);
@@ -908,50 +911,52 @@ export class AgentBus {
 
     await run;
 
-    // Anything that landed for this conversation during the turn — or the priority
-    // message that cut it short — deserves a follow-up. When this call came from a
-    // worker loop, that loop handles it and the guard makes this a no-op.
-    if (this.readyCount(agentId, conversation) > 0 || this.readyCount(agentId, SIDE_LANE) > 0) {
+    // Follow up on arrivals and priority interrupts. Existing workers coalesce the wake.
+    if (this.ready(agentId, conversation).length > 0 || this.ready(agentId, SIDE_LANE).length > 0) {
       void this.wake(agentId);
     }
   }
 
-  /**
-   * Drives turns for an agent, one worker loop per conversation, concurrently.
-   *
-   * Each conversation with queued messages gets its own loop that drains that
-   * conversation until it is empty — so a long team-room task and a quick Telegram
-   * question progress at the same time rather than one waiting on the other. A loop
-   * is guarded by its workerKey, so a burst in one conversation still collapses into
-   * a single turn there, and the loop is what makes a priority interrupt safe: it
-   * re-runs after the aborted turn unwinds without dropping the message that caused it.
-   */
+  // One worker per conversation. Coalesce wakes without losing new root work.
   async wake(agentId: string): Promise<void> {
     this.dropStaleWork(agentId);
     const loops: Promise<void>[] = [];
     for (const conversation of this.pendingConversations(agentId)) {
       const key = workerKey(agentId, conversation);
-      if (this.wakeScheduled.has(key)) continue;
-      this.wakeScheduled.add(key);
+      const pendingWake = this.wakeScheduled.get(key);
+      if (pendingWake) {
+        // A concurrent wake for a fresh root survives failure. Derived messages
+        // from the failing turn cannot perpetually schedule their own retries.
+        for (const m of this.ready(agentId, conversation)) if (m.execution?.kind === "root") pendingWake.add(m.id);
+        continue;
+      }
+      const roots = new Set<string>();
+      this.wakeScheduled.set(key, roots);
 
       loops.push(
         (async () => {
           try {
-            // A paused agent's queue waits for a person, not for this loop (INV-1554): spinning on it would never end.
-            while (this.readyCount(agentId, conversation) > 0 && this.pauseOf(agentId) === undefined) {
-              const unattended: { told: boolean; took?: string[] } = { told: false };
+            // A failure can advance through existing admissions but cannot renew its own batch.
+            let remaining: Set<string> | undefined;
+            while (this.pauseOf(agentId) === undefined) {
+              const ready = this.ready(agentId, conversation);
+              const batch = remaining;
+              if (!ready.length || (batch && !ready.some(message => batch.has(message.id)))) return;
+              const unattended: Unattended = { told: false, batch };
               try {
                 await this.runExclusive(agentId, { userDriven: false, conversation, unattended });
+                remaining = undefined;
+                roots.clear();
               } catch (error) {
-                // Stop this conversation's loop, keep its queue. Anything still here arrived *after*
-                // the failed turn started — the message that turn was given was taken off the queue
-                // before it ran — so draining discarded work whose sender had already been told
-                // "Sent". The loop stops because a turn that fails without consuming anything would
-                // otherwise retry forever; stopping and forgetting are not the same thing. A started turn's failure
-                // was told with its end (turn-exit.ts); only a failure to start any turn is told from here.
+                // A started turn reports its own failure (turn-exit.ts).
                 const said = error instanceof Error ? error.message : String(error); // of no turn: the conversation's own failure, and it says so (INV-2853)
                 if (!unattended.told) this.onEvent({ type: "turn_failed", agentId, conversation, scope: "conversation", messageIds: unattended.took ?? [], error: said, waiting: this.queuedCount(agentId, conversation) });
-                return;
+                const left = unattended.batch;
+                if (!left || !unattended.took?.some(id => left.has(id))) return;
+                for (const id of roots) left.add(id);
+                roots.clear();
+                for (const id of unattended.took) left.delete(id);
+                remaining = left;
               }
             }
           } finally {
@@ -960,10 +965,7 @@ export class AgentBus {
         })()
       );
     }
-    // Await the conversation loops this call started, so `await wake()` still means
-    // "this agent's queued work has drained" — while different conversations drained
-    // concurrently. A loop already running for a conversation (guarded above) is not
-    // awaited here; whoever started it awaits it.
+    // Await only loops started here. Concurrent callers await their own loops.
     await Promise.all(loops);
   }
 
@@ -988,7 +990,7 @@ export class AgentBus {
 
   private totalPending(): number {
     let total = 0;
-    for (const agentId of this.pending.keys()) for (const conversation of this.pendingConversations(agentId)) total += this.readyCount(agentId, conversation);
+    for (const agentId of this.pending.keys()) for (const conversation of this.pendingConversations(agentId)) total += this.ready(agentId, conversation).length;
     return total;
   }
 }
