@@ -262,15 +262,17 @@ test("approval of a routine draft cannot substitute a channel in another sandbox
 });
 
 test("an uncertain approved routine draft adopts only its own durable transport proof, without redelivery", async () => {
-  const { Outbox, outboundId } = await import("./outbox.ts");
+  const { outboundId } = await import("./outbox.ts");
   const { describePurpose } = await import("./outbound.ts");
-  const { draftTransport } = await import("./outbox-carry.ts");
+  const { deliveryOutbox, draftTransport } = await import("./outbox-carry.ts");
   const w = world();
   try {
     const target = "feishu:oc_customer";
     const draft = w.draft({ target, routine: { slug: "brief", boxId: "original", contentHash: "v1", reason: "no_grant",
       declaration: { action: "send_message", channel: "feishu", target: "oc_customer" } } });
-    const outbox = new Outbox(join(w.root, "transport.jsonl"));
+    const outbox = deliveryOutbox(join(w.root, "transport.jsonl"), {
+      outboxDrafts: w.drafts, scheduler: { incidents: { pendingTransports: () => [] } },
+    });
     const purpose = describePurpose({ kind: "draft", id: draft.id });
     const body = "Edited by the owner";
     const told: string[] = [];
@@ -297,12 +299,17 @@ test("an uncertain approved routine draft adopts only its own durable transport 
     assert.deepEqual(await open().resumeApproved(), []);
     assert.equal(open().attention()[0]?.delivery?.uncertain, true);
     assert.equal(told.length, 0);
+    // An acknowledgement at the compaction boundary must survive a crash before adoption.
+    for (let i = 0; i < 496; i++) outbox.sent("unrelated-" + i);
     outbox.sent(exact);
+    assert.deepEqual(outbox.entries().map(row => [row.id, row.text]), [[exact, ""]]);
     assert.deepEqual(await open().resumeApproved(), [draft.id]);
     assert.equal(open().get(draft.id)?.delivery?.delivered, true);
     assert.equal(open().get(draft.id)?.delivery?.receipt, exact);
     assert.deepEqual(open().attention(), []);
     assert.deepEqual(await open().resumeApproved(), []);
     assert.equal(told.length, 1);
+    for (let i = 0; i < 500; i++) outbox.sent("more-" + i);
+    assert.deepEqual(outbox.entries(), [], "an adopted acknowledgement need not stay in the sender queue");
   } finally { w.cleanup(); }
 });

@@ -32,7 +32,7 @@ import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { type ApprovalEnding, unreachable } from "./approval-ending.ts";
-import { appendLine, type LedgerKind } from "./jsonl.ts";
+import { appendLineDurably, type LedgerKind } from "./jsonl.ts";
 import type { RoutineOutboundDeclaration } from "./routine-grants.ts";
 
 export const LEDGER_KIND: LedgerKind = "record";
@@ -342,7 +342,7 @@ export class OutboxDrafts {
 
   private append(line: Line): void {
     mkdirSync(dirname(this.path), { recursive: true }); // on the first draft, not at construction: a host that never drafts writes nothing
-    appendLine(this.path, JSON.stringify(line));
+    appendLineDurably(this.path, JSON.stringify(line));
   }
 }
 

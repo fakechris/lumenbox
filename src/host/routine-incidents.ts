@@ -116,6 +116,8 @@ export class RoutineIncidents {
     }
   }
 
+  pendingTransports() { return this.transports.keys(); }
+
   connect(outbox: import("./outbox.ts").Outbox, budget: import("./push-budget.ts").PushBudget): void {
     this.outbox = outbox;
     for (const row of outbox.entries()) {
