@@ -68,8 +68,11 @@ the app, where the person is.
 the endpoint cannot be used to find out what runs on this machine. Only the ledger knows which
 it was.
 
-**A second press is refused, not queued.** A shortcut pressed twice on a train is the same
-content twice. The reason comes back as a 409 rather than a 500, so the sender is told.
+**Overlapping calls.** An ordinary call arriving during a run is recorded in the
+local schedule ledger (including the body) before HTTP 202. It waits for the original
+runner and trigger settings, then passes the current checks. A queued direct reply stays
+direct even after restart. Check Automations for pending work. Two requests without a
+stable incident ID are separate inputs, even if their bodies match. Avoid retrying on 202.
 
 **64 KB.** Beyond that it is a file transfer, which is not what a trigger is for. Send a link.
 

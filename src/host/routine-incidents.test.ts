@@ -314,3 +314,38 @@ test("waiting webhooks expose only settled success and keep failure detail priva
     }
   }
 });
+
+test("restart reconciles a routine transport before dispatch but preserves a lost acknowledgement", async () => {
+  for (const dispatched of [false, true]) {
+    const start = deliveryFixture(), first = start("first");
+    let id = "";
+    await first.action.send("chat", "alert", "report", async transport => {
+      id = transport;
+      first.outbox.enqueue({ id, incident: true, chatKey: "chat", purpose: "notice", text: "report" });
+      if (dispatched) assert.ok(first.outbox.dispatch(id));
+      throw Error("interrupted");
+    });
+    const next = start("second");
+    assert.equal(next.incidents.waiting("watch").length, dispatched ? 1 : 0);
+    assert.equal(next.outbox.get(id)?.status, dispatched ? "pending" : "dropped");
+    assert.equal(start("third").incidents.unresolved("watch", ["A"]), dispatched);
+  }
+});
+
+test("an independent transport receipt repairs a lost return, but discarding a pending dispatch proves nothing", async () => {
+  for (const proof of ["sent", "discard", "rejected"]) {
+    const start = deliveryFixture(), first = start("first");
+    const outcome = await first.action.send("chat", "alert", "report", async id => {
+      first.outbox.enqueue({ id, incident: true, chatKey: "chat", purpose: "notice", text: "report" });
+      assert.ok(first.outbox.dispatch(id));
+      if (proof === "sent") first.outbox.sent(id);
+      else first.outbox.dropped(id, "closed", proof === "rejected" ? "rejected" : undefined);
+      throw Error("caller lost the result");
+    });
+    assert.equal(outcome.delivered, proof === "sent");
+    assert.equal(!!outcome.notSent, proof === "rejected");
+    const after = start("second");
+    assert.equal(after.incidents.unresolved("watch", ["A"]), proof === "discard");
+    if (proof === "sent") assert.ok((await after.action.send("chat", "alert", "report", async () => assert.fail("duplicate"))).delivered);
+  }
+});

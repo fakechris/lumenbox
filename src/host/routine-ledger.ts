@@ -88,13 +88,13 @@ export class RunLedger {
     if (this.path !== undefined) {
       try {
         mkdirSync(dirname(this.path), { recursive: true });
-        (extra.execution || extra.recovered || event === "receipt" ? appendLineDurably : appendLine)(this.path, JSON.stringify({ slug, ...(boxId !== undefined ? { box: boxId } : {}), at, event, ...extra }));
+        (extra.execution || extra.recovered || extra.push || extra.pushId || event === "receipt" ? appendLineDurably : appendLine)(this.path, JSON.stringify({ slug, ...(boxId !== undefined ? { box: boxId } : {}), at, event, ...extra }));
       } catch (error) {
         if (event === "execution" && extra.activity?.kind === "usage") {
           appendLineDurably(this.path + ".usage", JSON.stringify({ slug, at, event, ...extra }));
           return { slug: key, at, event, ...extra };
         }
-        if (extra.execution || extra.recovered || event === "receipt") throw error;
+        if (extra.execution || extra.recovered || extra.push || extra.pushId || event === "receipt") throw error;
         this.log(`${slug}: could not write the run history (${error instanceof Error ? error.message : String(error)})`);
       }
     }
