@@ -3,7 +3,7 @@
      family: guide
      status: current
      audience: user
-     updated: 2026-12-11
+     updated: 2026-12-16
 -->
 # The unattended alert loop: setting it up, and how its acceptance was tested
 
@@ -36,6 +36,15 @@ routine version using the Outbox or Automation settings. Until all declared rout
 sandbox shell commands run offline. A command requiring the network (`network: true`) is refused
 before launch and the run records the block. A skill with its own CLI can instead keep its
 normal command policy without declaring a host route. Verify delivery with the sender’s receipt.
+
+New installations include `delivery.py` in the Alert loop skill. An authorized CLI
+sender can reserve each action, occurrence and destination before dispatch. The
+wrapper commits a batch to one SQLite journal in the Box. Any pending or sent key
+prevents launching that batch. Independent alerts may form a separate batch.
+Only verified final rejection of the whole attempt allows another try. The wrapper
+cannot authenticate evidence or cover sends outside that journal. Existing
+installations are unchanged. See the skill's `SKILL.md` for usage.
+
 Apply the template to every agent that should run the
 loop: each agent has its own computer, so each has its own routine, cursor and run history.
 
