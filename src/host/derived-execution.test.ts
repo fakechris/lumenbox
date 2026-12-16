@@ -105,3 +105,22 @@ test("a routine result restores only the owner, never the child worker profile",
     assert.equal(downstream.childScope?.routineParent?.runId, "r");
   }
 });
+
+test("owner reminders on automatic cards survive answers and drain with separate tool ceilings", () => {
+  const {host, owner, request} = fixture();
+  const attention = new WorkAttention(undefined, () => 0, host.tasks.workRoots);
+  const bus = new TestBus(host.registry, async () => {}, () => {}, undefined, false, undefined, attention);
+  bus.holdUntil = new Promise(() => {});
+  const world = {...host, bus};
+  const admitted = host.tasks.workRoots.admission(attention).prepare(owner.id, request);
+  assert.ok("message" in admitted);
+  const work = attention.begin(owner.id, "main", [admitted.message])!;
+  const executionCheck = bindExecution(world, owner.id, "main", [admitted.message], work.id, work);
+  const scopes = ["read_file", "write_file"].map(tool => scheduleScope({agent:owner, conversation:"main", executionCheck, childTools:[tool]})!);
+  attention.settle(work, "answered");
+  for (const childScope of scopes) {
+    assert.ok(parentCurrent(world, owner.id, childScope));
+    bus.deliverSystem(owner.id, "due", "main", undefined, undefined, undefined, undefined, {childScope});
+  }
+  for (const scope of scopes) assert.deepEqual(bus.drain(owner.id, "main").map(m => m.childScope?.tools), [scope.tools]);
+});

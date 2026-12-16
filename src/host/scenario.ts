@@ -640,7 +640,7 @@ export async function runEpisode(options: EpisodeOptions): Promise<EpisodeResult
   const acpDelegates =
     options.pendingWork !== undefined
       ? new AcpDelegates({
-          current: (agent, scope) => parentCurrent({registry, bus, tasks: options.tasks, policy: options.policy}, agent, scope),
+          current: (agent, scope) => parentCurrent({registry, bus, tasks: options.tasks, policy: options.policy, routineRunOf: c => scenarioRunOf(bus, c)}, agent, scope),
           pendingWork: options.pendingWork,
           ...(options.policy !== undefined ? { policy: options.policy } : {}),
           deliver: (agentId, text, conv, workId) => {

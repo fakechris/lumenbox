@@ -53,7 +53,7 @@ export function buildRoutineHost(host: {
   routineResults: ReturnType<NonNullable<RoutineRunHost["delivery"]>>["ledger"];
   recentChatLines: (agentId: string, conversation: string, count: number) => string[];
   deliverToChat?: ReturnType<NonNullable<RoutineRunHost["delivery"]>>["deliverToChat"];
-  routineAttachments: { add: (chatKey: string, text: string) => void };
+  routineAttachments: Pick<import("./routine-resolve.ts").PendingAttachments, "add">;
   askCheaply: (record: AgentRecord, question: string) => Promise<string | undefined>;
 }): RoutineRunHost {
   const log = (line: string) => console.error(`[routine] ${line}`);
@@ -63,7 +63,7 @@ export function buildRoutineHost(host: {
     delivery: record => ({
       ledger: host.routineResults, recentChat: (chatKey, count) => host.recentChatLines(record.id, conversationIdFor(chatKey), count),
       deliverToChat: host.deliverToChat,
-      attachNext: (chatKey, text) => host.routineAttachments.add(chatKey, text), mode: routineResolveMode(), ask: question => host.askCheaply(record, question), log,
+      attachNext: (chatKey, text, _agent, current) => host.routineAttachments.add(chatKey, text, current), mode: routineResolveMode(), ask: question => host.askCheaply(record, question), log,
     }),
   };
 }
@@ -243,14 +243,13 @@ export async function runRoutine(host: RoutineRunHost, run: RoutineRunInput): Pr
   // Execute is over. What it said is written down and a resolve step decides whether the chat hears it (INV-776).
   const deliver = run.deliver;
   const resolved = await finishRoutineRun(
-    { ...source, slug, result: end.result, agentId, agentName: record.profile.name, deliver,
+    { ...source, slug, result: end.result, agentId, agentName: record.profile.name, deliver, current: run.current,
       ...(run.run?.source?.key === slug && host.registry.listBoxes?.().length === 1 ? { singleSandbox: true } : {}),
       ...(run.deliverWhen !== undefined ? { deliverWhen: run.deliverWhen } : {}), said, ...(silent ?? {}) },
     {
       ...doors, ...(reconcile !== undefined ? { reconcile } : {}),
       // No door configured is not a delivery: the result stays retryable.
       deliverToChat: async (chatKey, text, fromAgentId) => {
-        if (run.current?.() === false) return { delivered: false, notSent: true, why: "Reminder request ended" };
         if (!door) return { delivered: false, why: "no chat door is configured" };
         if (run.run) run.run.reconcile = true;
         const send = (incident?: string) => door(chatKey, text, fromAgentId, urgent, incident);

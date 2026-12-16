@@ -23,7 +23,7 @@ export interface Lineage {
   /** An owner-set, independently scheduled Reminder is still revocable by its origin. */
   scheduledBy?: WorkStamp;
   goal?: { agent: string; conversation: string; marker: GoalMarker };
-  task?: { agent: string; conversation: string; id: string };
+  task?: { agent: string; conversation: string; id: string; followUp?: string };
   participants: Participant[];
 }
 
@@ -58,7 +58,14 @@ export function lineageCurrent(host: World, lineage: Lineage, target: string): b
         board!.cancelled(stamp.id) || board!.epoch(stamp.owner, stamp.conversation) !== stamp.epoch) return false;
   }
   if (lineage.goal && !ownsGoal(host, lineage.goal)) return false;
-  if (lineage.task && !taskCurrent(host.tasks, lineage.task.id, lineage.task.agent, lineage.task.conversation)) return false;
+  if (lineage.task && !taskCurrent(host.tasks, lineage.task.id, lineage.task.agent, lineage.task.conversation)) {
+    const { id, agent, conversation, followUp } = lineage.task;
+    const card = host.tasks?.get(id);
+    if (!followUp || !lineage.work || card?.status !== "done" || card.assigneeId !== agent ||
+        (card.conversation ?? MAIN_CONVERSATION) !== conversation || !card.workRoot ||
+        !sameRequest(lineage.work, card.workRoot.state) ||
+        !card.workRoot.requests?.some(r => r.id === followUp && r.relation === "explicit" && r.selectionTaskId === id)) return false;
+  }
   return lineage.participants.every(({agent, box}) => host.registry.has(agent) && host.registry.boxOf(agent).id === box &&
     (!lineage.work || !!host.bus.workAttention?.valid(lineage.work, agent)));
 }
@@ -74,6 +81,7 @@ export function parentCurrent(host: World, agent: string, scope: ChildScope) {
 
 export interface ExecutionCheck {
   lineage: Lineage;
+  automaticRoot?: boolean;
   current(): boolean;
   tools(): readonly string[] | undefined;
 }
@@ -91,7 +99,8 @@ export function bindExecution(host: World, agent: string, conversation: string, 
     ...(source ? { work: source } : {}),
     ...(first.goal ? { goal: { agent, conversation, marker: first.goal } } : {}),
     ...(first.taskBinding?.role === "executor" && !first.goal && !prior?.task
-      ? { task: { agent, conversation, id: first.taskBinding.taskId } } : {}),
+      ? { task: { agent, conversation, id: first.taskBinding.taskId,
+        ...(first.execution?.source === "person" && host.tasks?.get(first.taskBinding.taskId)?.status === "done" ? { followUp:first.id } : {}) } } : {}),
   };
   const valid = () => {
     if (scope && !parentCurrent(host, agent, scope)) return false;
@@ -102,7 +111,10 @@ export function bindExecution(host: World, agent: string, conversation: string, 
     }
     return lineageCurrent(host, lineage, agent);
   };
-  return { lineage, current: valid, tools: () => participants.reduce<readonly string[] | undefined>(
+  const card = lineage.task && host.tasks?.get(lineage.task.id);
+  const automaticRoot = !!card?.workRoot?.automatic && !!source && source.taskId === card.id &&
+    sameRequest(card.workRoot.state, source) && !prior;
+  return { lineage, automaticRoot, current: valid, tools: () => participants.reduce<readonly string[] | undefined>(
     (tools, participant) => narrowTools(tools, currentTools(host, participant.agent, participant.conversation)), scope?.tools) };
 }
 
@@ -122,9 +134,9 @@ export function followScope(context: Pick<ToolContext, "executionCheck" | "child
  * peer requests, tasks and routine reminders keep their original lifetime. */
 export function scheduleScope(context: Parameters<typeof followScope>[0]) {
   const scope = followScope(context), lineage = scope?.lineage;
-  if (!lineage?.work || scope?.routineParent || lineage.task || lineage.goal || lineage.participants.length !== 1 ||
+  if (!lineage?.work || scope?.routineParent || (lineage.task && !context.executionCheck?.automaticRoot) || lineage.goal || lineage.participants.length !== 1 ||
     lineage.work.owner !== context.agent.id || lineage.work.conversation !== (context.conversation ?? MAIN_CONVERSATION)) return scope;
-  const { work, ...refs } = lineage;
+  const { work, task: _automaticCard, ...refs } = lineage;
   return { ...scope, lineage: { ...refs, scheduledBy: work } };
 }
 

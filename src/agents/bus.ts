@@ -633,7 +633,7 @@ export class AgentBus {
         : options?.forkReceipt ? {kind:"derived", source:"child", id: options.forkReceipt}
         : options?.childScope?.lineage?.id ? {kind:"derived", source:"child", id:options.childScope.lineage.id}
         : {kind:"host", source:"notice"},
-      ...(!work && !options?.childScope?.lineage?.id && !options?.routineRunId && !options?.taskBinding && !options?.forkReceipt ? { toolScope: [], steerable: false } : {}),
+      ...(!work && !options?.childScope?.lineage?.id && !options?.routineRunId && !options?.taskBinding && !options?.forkReceipt ? { toolScope: [] } : {}), steerable: false,
       ...(work ? {work} : {}),
       id: randomUUID(),
       fromId: SYSTEM_SENDER,

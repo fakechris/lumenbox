@@ -518,3 +518,22 @@ test("new admissions require a live issuer and do not turn unowned text into hum
   assert.equal(admitted.admissionKind, "person");
   assert.ok(admitted.work);
 });
+
+for (const status of ["done", "dropped"] as const) test("stale focus after " + status + " cannot capture fresh input or revive a task", () => {
+	const f = fixture();
+	try {
+		const admission = f.tasks.workRoots.admission(f.focus);
+		const first = admission.prepare(f.agent.id, human("first"));
+		assert.ok("message" in first);
+		const task = first.message.taskBinding!.taskId;
+		f.tasks.update(task, { status }, status === "dropped" ? "p" : f.agent.id);
+		assert.equal(f.tasks.get(task)?.status, status);
+		const continued = admission.prepare(f.agent.id, { ...human("explicit"), workRelation: "continue" });
+		assert.ok("how" in continued && continued.how === "not_started");
+		const next = admission.prepare(f.agent.id, human("fresh"));
+		assert.ok("message" in next);
+		assert.equal(next.message.work?.id, "fresh");
+		assert.notEqual(next.message.taskBinding?.taskId, task);
+		assert.equal(f.tasks.get(task)?.status, status);
+	} finally { f.cleanup(); }
+});

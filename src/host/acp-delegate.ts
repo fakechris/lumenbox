@@ -77,6 +77,14 @@ export interface SessionData {
   report?: string;
 }
 
+interface BriefOwner {
+  scope?: Scope;
+  workId?: string;
+  authorized?: () => boolean;
+}
+
+type BriefInput = BriefOwner & { engine: string; turnId?: string; box?: AcpBox };
+
 interface Watch {
   jobId: string;
   agentId: string;
@@ -87,15 +95,14 @@ interface Watch {
   cwd: string;
   report: string;
   /** The brief in flight, if any: its prompt's rpc id and what the engine has said so far. */
-  inFlight?: { scope?: Scope; workId?: string; promptRpcId: number; brief: string; text: string };
+  inFlight?: BriefOwner & { promptRpcId: number; brief: string; text: string };
   since: number;
   stopped: boolean;
   closing?: Promise<void>;
   admitting?: Promise<void>;
 }
 
-export interface StartInput {
-  scope?: Scope;
+export interface StartInput extends BriefOwner {
   box: AcpBox;
   agentId: string;
   agentName: string;
@@ -108,7 +115,6 @@ export interface StartInput {
   prompt: string;
   /** The report file the prompt names (box-paths.ts). */
   report: string;
-  workId?: string;
   turnId?: string;
   call?: string;
   display?: number;
@@ -180,7 +186,7 @@ export class AcpDelegates {
     };
     this.watches.set(jobId, watch);
     try {
-      await this.brief(watch, input.prompt, { engine: input.engine, workId: input.workId, turnId: input.turnId, scope: input.scope }, opening);
+      await this.brief(watch, input.prompt, input, opening);
       if(opening)this.deps.pendingWork?.dropped(opening,"unrecorded");
     } catch (error) {
       this.watches.delete(jobId);
@@ -191,18 +197,24 @@ export class AcpDelegates {
     return { jobId, engineSessionId: opened.engine_session_id, logPath: opened.log_path };
   }
 
-  /** A further brief on an open session: refused while one is in flight. */
-  private stale(agent: string, info: { workId?: string; scope?: Scope }) {
+  /** The relay lives with the engine but only a current brief can spend on it. */
+  canRelay(jobId: string): boolean {
+    const watch = this.watches.get(jobId);
+    return !!watch?.inFlight && !watch.stopped && !watch.closing && !this.stale(watch.agentId, watch.inFlight);
+  }
+
+  private stale(agent: string, info: BriefOwner) {
+    if (info.authorized?.() === false) return true;
     return !!(info.workId && this.deps.isCancelled?.(info.workId)) || !!(info.scope && !this.deps.current?.(agent, info.scope));
   }
-  async continueWith(jobId: string, prompt: string, extra: { engine: string; scope?: Scope; workId?: string; turnId?: string }): Promise<void> {
+  async continueWith(jobId: string, prompt: string, extra: BriefInput): Promise<void> {
     const watch = this.watches.get(jobId);
     if (watch === undefined) throw new Error(`${jobId} is not an open delegate session on this host`);
     if (watch.inFlight !== undefined) throw new Error(`${jobId} is still working on its current brief; steer it, or wait for it to finish`);
     await this.brief(watch, prompt, extra);
   }
 
-  private async brief(watch: Watch, prompt: string, extra: { engine: string; scope?: Scope; workId?: string; turnId?: string }, opening?: string): Promise<void> {
+  private async brief(watch: Watch, prompt: string, extra: BriefInput, opening?: string): Promise<void> {
     if (watch.closing || watch.stopped) throw new Error(`${watch.jobId} is closing or closed; start a new session for new work`);
     if (this.stale(watch.agentId, extra)) throw new Error("Work cancelled");
     // Reserve ownership before transport yields: cancellation of an older work must
@@ -212,7 +224,9 @@ export class AcpDelegates {
       workId: extra.workId, turnId: extra.turnId, brief: `${extra.engine}: sending ${prompt}`,
       data: { scope: extra.scope, mode: "opening-session", engine: extra.engine, cwd: watch.cwd },
     });
-    const reservation = { scope: extra.scope, workId: extra.workId, promptRpcId: -1, brief: `${extra.engine}: ${prompt}`, text: "" };
+    // The engine persists. The guarded client belongs only to this brief.
+    if (extra.box) watch.box = extra.box;
+    const reservation = { authorized: extra.authorized, scope: extra.scope, workId: extra.workId, promptRpcId: -1, brief: `${extra.engine}: ${prompt}`, text: "" };
     watch.inFlight = reservation;
     watch.admitting = (async () => {
     const sent = await watch.box.acpSend({
@@ -342,7 +356,7 @@ export class AcpDelegates {
    * session id in its stored cwd — the brief that was in flight is then unknown, because the
    * engine's answer to it is gone with the old process; a load the engine refuses is failed.
    */
-  async reattach(box: AcpBox, items: { workId?: string; agentId: string; agentName: string; conversation: string; jobId: string; brief: string; data: SessionData & { engine: string } }[]): Promise<void> {
+  async reattach(box: AcpBox, items: { recordId?: string; workId?: string; agentId: string; agentName: string; conversation: string; jobId: string; brief: string; data: SessionData & { engine: string } }[]): Promise<void> {
     if (items.length === 0) return;
     let sessions: Awaited<ReturnType<AcpBox["acpSessions"]>>["sessions"];
     try {
@@ -352,9 +366,18 @@ export class AcpDelegates {
       return;
     }
     for (const item of items) {
-      if (this.stale(item.agentId, { workId: item.workId, scope: item.data.scope })) { await box.acpClose({session_id:item.jobId}).catch(() => undefined); continue; }
       if (this.watches.has(item.jobId)) continue;
       const known = sessions.find(s => s.session_id === item.jobId);
+      if (this.stale(item.agentId, { workId: item.workId, scope: item.data.scope })) {
+        if (known) {
+          try {
+            const closed = await cleanupBox(box).acpClose({session_id:item.jobId});
+            if (closed?.session_id !== item.jobId || closed.running !== false) continue;
+          } catch { continue; } // Leave an unconfirmed close for the next recovery.
+        }
+        if (item.recordId) this.deps.pendingWork?.commit([{id:item.recordId, how:"late", why:"Delegate scope ended before recovery"}]);
+        continue;
+      }
       const watch: Watch = {
         jobId: item.jobId,
         agentId: item.agentId,
@@ -405,7 +428,8 @@ export class AcpDelegates {
       if (box === undefined || agentName === undefined) continue;
       await this.reattach(
         box,
-        items.map(item => ({ agentId, agentName, conversation: item.parent, jobId: item.child, brief: item.brief, workId: item.workId, data: item.data as unknown as SessionData & { engine: string } }))
+        items.map(item => ({ recordId: item.id, agentId, agentName, conversation: item.parent, jobId: item.child,
+          brief: item.brief, workId: item.workId, data: item.data as unknown as SessionData & { engine: string } }))
       );
     }
   }
@@ -506,7 +530,7 @@ export class AcpDelegates {
       return typeof id === "string" && id && options.filter(o => o?.optionId === id).length === 1 ? id : undefined;
     };
     const allowOnce = choice("allow_once"), deny = choice("reject_once");
-    const reply = (optionId?: string) => watch.box.acpReply({ session_id: watch.jobId, rpc_id: rpcId,
+    const reply = (optionId?: string) => (optionId && optionId === allowOnce ? watch.box : cleanupBox(watch.box)).acpReply({ session_id: watch.jobId, rpc_id: rpcId,
       result: { outcome: optionId ? { outcome: "selected", optionId } : { outcome: "cancelled" } } }).catch(() => undefined);
     const flight = watch.inFlight;
     const cancelled = () => !!watch.closing || watch.stopped || watch.inFlight !== flight || (!!flight && this.stale(watch.agentId, flight));
@@ -537,14 +561,14 @@ export class AcpDelegates {
   }
 
   private settle(watch: Watch, outcome: "done" | "failed" | "aborted" | "unknown", why: string): void {
-    const inFlight = watch.inFlight;
+    const { inFlight, box } = watch;
     watch.inFlight = undefined;
     if (inFlight === undefined) return;
     // Asked after the engine's word, never instead of it (INV-1258); the commit waits for git.
     void (async () => {
-      const worktree = !this.stale(watch.agentId, inFlight) && watch.box.exec !== undefined ? await worktreeState(watch.box as Pick<BoxClient, "exec">, watch.cwd) : undefined;
+      const worktree = !this.stale(watch.agentId, inFlight) && box.exec !== undefined ? await worktreeState(box as Pick<BoxClient, "exec">, watch.cwd) : undefined;
       // The report comes back as a file in the session form (INV-1261); read before the event decides.
-      const delivery = !this.stale(watch.agentId, inFlight) && watch.box.readFile !== undefined ? await readReportFile(watch.box as Pick<BoxClient, "readFile">, watch.report) : undefined;
+      const delivery = !this.stale(watch.agentId, inFlight) && box.readFile !== undefined ? await readReportFile(box as Pick<BoxClient, "readFile">, watch.report) : undefined;
       const judged = judgeWithReport({ outcome, why }, delivery);
       const committed = this.deps.pendingWork?.commitDelegate(watch.jobId, judged.outcome, { why: judged.why, ...(worktree !== undefined ? { worktree: describeWorktree(worktree) } : {}) }) ?? true;
       if (!committed || this.stale(watch.agentId, inFlight)) return;

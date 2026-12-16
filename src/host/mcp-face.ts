@@ -382,16 +382,19 @@ export class McpFace {
    * `{"behavior":"deny","message":…}`.
    */
   private async permit(route: McpRoute, engineTool: string, input: Record<string, unknown>): Promise<string> {
-    if (this.expired(route)) return JSON.stringify({behavior:"deny", message:"Delegation ended"});
+    // An engine identifier can require additional scope, never grant it.
+    const targets = engineToolNames(engineTool) ?? [`engine:${engineTool}`];
+    const cancelled = () => targets.some(target => this.expired(route, target));
     const allow = JSON.stringify({ behavior: "allow", updatedInput: input });
     const deny = (message: string) => JSON.stringify({ behavior: "deny", message });
+    if (cancelled()) return deny("Delegation ended or operation outside its scope");
     // The waiting is shared with the ACP session's permission question (delegated-consent.ts).
     const consent = await awaitDelegatedConsent(
       this.deps.policy,
       { agentId: route.agentId, agentName: route.agentName, ...(route.jobId !== undefined ? { jobId: route.jobId } : {}), engineTool, input, ...(route.workId ? {returnTo:this.deps.returnFor?.(route.agentId,route.conversation,route.workId)} : {}) },
-      { cancelled: () => this.expired(route), now: () => this.now(), pollMs: this.deps.pollMs, log: line => this.deps.log?.(`route ${route.key}: ${line}`), by: "mcp-face" }
+      { cancelled, now: () => this.now(), pollMs: this.deps.pollMs, log: line => this.deps.log?.(`route ${route.key}: ${line}`), by: "mcp-face" }
     );
-    return consent.allow ? (this.expired(route) ? deny("Work cancelled") : allow) : deny(consent.reason);
+    return consent.allow ? (cancelled() ? deny("Work cancelled") : allow) : deny(consent.reason);
   }
 
   private async call(route: McpRoute, name: string, input: Record<string, unknown>): Promise<string> {
@@ -439,6 +442,7 @@ export class McpFace {
           is_error: false,
           delegated: true,
         });
+        if (this.expired(route, name)) throw new Error("Delegation ended after the call");
         if (hook.blocked && hook.reason) text = `${text}\n\n[PostToolUse hook] ${hook.reason}`;
       }
       ok = true;
