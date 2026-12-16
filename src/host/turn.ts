@@ -119,7 +119,7 @@ import {
 import { anchorOf } from "./history.ts"; import { nothingToFold, summaryInputFor } from "./summary-input.ts"; import { carriedBy, withoutExemplars } from "./summary-carry.ts";
 import { DURABLE_RESULT_CHARS, type ResolutionConfig } from "../protocol/index.ts";
 import type { KeptEvidence } from "./resume.ts";
-import { keepToolResult, readKeptSources, RESULT_KEPT_MARKER } from "./results.ts"; import { keepFreshResults, requestHistory } from "./cold-results.ts";
+import { keepToolResult, readKeptSources, RESULT_KEPT_MARKER } from "./results.ts"; import { retainLiveResults, requestHistory } from "./cold-results.ts";
 import { routineSources } from "./routine-sources.ts";
 import { previousSummary, showEvidence } from "./evidence-view.ts";
 import { keptPointer, parseKeptPointer } from "./fetched.ts";
@@ -2268,8 +2268,7 @@ ${outcome.text}`;
       onCompacted: event => { if (routineContext) readLoad.nudged = false; emit({ ...event, agentId: agent.id }); }, conversation: historyConversation, meter,
       ...(deps.onSummarised === undefined ? {} : { onSummarised: entries => deps.onSummarised?.(agent.id, conversation, entries) }),
     });
-    const fresh = messages.at(-1);
-    messages.length = 0;
+    const fresh = messages.splice(0);
     messages.push(...historyToMessages(requestHistory(history, answering, readKept))); // cleared as the turn's first request was (cold-results.ts)
     const rebuilt = [sources(), buildParts(memoryRecall).volatile + forkLine].filter(Boolean).join("\n\n");
     if (volatileInTail) {
@@ -2277,7 +2276,7 @@ ${outcome.text}`;
       if (last?.role === "user") last.content = typeof last.content === "string" ? `${last.content}\n\n${hostContext(rebuilt)}` : [...last.content, { type: "text", text: hostContext(rebuilt) }];
       else messages.push({ role: "user", content: hostContext(rebuilt) });
     } else system[1] = { type: "text", text: rebuilt, ...cache };
-    keepFreshResults(fresh, messages, answering, system, tools);
+    retainLiveResults(fresh, messages, answering, system, tools);
     showEvidence(messages, readKept);
     if (signal.aborted) throw new TurnAborted();
   }
