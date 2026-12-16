@@ -233,3 +233,24 @@ test("process observation persists before teardown, only for the exact launch, o
     assert.equal(results().length, 1);
   }
 });
+
+test("a failed receipt write leaves the watch its exit and the routine its pending attempt", async t => {
+  const log = t.mock.method(console, "warn", () => {});
+  const results: Activity[] = [];
+  const resources = new RoutineResources({ activity: event => {
+    if (event.kind === "result" && results.push(event) === 1) throw Error("disk unavailable");
+  } }, () => true);
+  const launch = { job_id: "j", pid: 42, log_path: "/log" };
+  const receipt = { ...launch, running: false, reason: "exited", exit_code: 0 };
+  const box = {
+    executionScope: async () => ({ id: "scope", confirmed: true }),
+    startJob: async () => launch, jobs: async () => ({ jobs: [receipt] }),
+  };
+  const bound = resources.bind({ agent: { id: "ada" }, box } as unknown as ToolContext, () => false).box!;
+  resources.awaitExit("effect", await bound.startJob("build", {}));
+  assert.doesNotThrow(() => resources.observeExits(box, [receipt]));
+  assert.equal(log.mock.callCount(), 1);
+  assert.equal(results.length, 1);
+  assert.ok(await resources.close());
+  assert.deepEqual(results, Array(2).fill({ kind: "result", id: "effect", outcome: "ok" }));
+});

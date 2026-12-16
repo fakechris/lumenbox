@@ -45,7 +45,13 @@ export class RoutineResources {
   private persistExit(job: Launch) {
     const slot = this.pending.get(job);
     if (!slot?.id || !slot.outcome) return;
-    this.owner.activity?.({ kind: "result", id: slot.id, outcome: slot.outcome });
+    try {
+      this.owner.activity?.({ kind: "result", id: slot.id, outcome: slot.outcome });
+    } catch {
+      // Keep the attempt pending for reconciliation without losing the watch's own end.
+      console.warn("[routine] Could not journal job exit. The attempt remains pending.");
+      return;
+    }
     this.pending.delete(job);
   }
 
