@@ -42,6 +42,8 @@ export interface RunRecord {
   listenerReceipt?: string;
   push?: import("./routine-push.ts").PendingPush;
   pushId?: string;
+  deferredWindow?: import("./routine-overlap.ts").DeferredWindow;
+  nextWindow?: string;
   scopes?: import("./routine-resources.ts").ProcessScope[];
   boot?: string;
   execution?: import("./routine-execution.ts").ExecutionRef;

@@ -130,17 +130,11 @@ export interface Skill {
   authoredBy?: string;
   /** Why it exists, in the author's words. Shown wherever the routine is listed. */
   because?: string;
-  /**
-   * Off until a person turns it on.
-   *
-   * `paused: true` in the frontmatter. A routine that arrived from a template starts this way
-   * (docs/29): the host writes the line if the importing bot forgot it, the scheduler and the
-   * listener skip it, and the automations row is where it is switched on. One line, no second
-   * store — the same reason a schedule is a line and not an object.
-   */
+  /** A template routine starts paused in its frontmatter. Automations changes that same line (docs/29). */
   paused?: boolean;
   /** `when_idle: run` — it runs however long nobody has written to the box (INV-741); a weekly report, say. `pause` is said explicitly, which holds an organisation's routine too (INV-3001). */
   whenIdle?: "run" | "pause";
+  overlap?: "coalesce" | "skip";
   /** How the routine may act (INV-1458); absent means auto. */
   mode?: "off" | "observe" | "auto";
   /** `urgency: urgent` — what this routine is fired by, finds, or stops for takes attention (event-intake.ts, INV-2643). */
@@ -317,6 +311,7 @@ export const SKILL_FRONTMATTER_KEYS: ReadonlySet<string> = new Set([
   "match",
   "chat",
   "paused",
+  "overlap",
   "when_idle",
   "urgency",
   "until",
@@ -555,6 +550,10 @@ export function skillFrom(
   }
 
   // Whether it runs when nobody has written to the box for days (INV-741, routine-idle.ts). Absent is pause.
+  const overlap = parsed.meta.overlap?.trim();
+  if (overlap && (!schedule || schedule.at !== undefined || (overlap !== "coalesce" && overlap !== "skip"))) {
+    return { problem: slug + ': overlap requires a recurring schedule and "coalesce" or "skip".' };
+  }
   const whenIdle = parsed.meta.when_idle?.trim();
   if (whenIdle !== undefined && whenIdle !== "" && whenIdle !== "run" && whenIdle !== "pause") {
     return { problem: `${slug}: when_idle must be "run" or "pause", not "${whenIdle}".` };
@@ -594,6 +593,7 @@ export function skillFrom(
       ...(parsed.meta.authored_by ? { authoredBy: parsed.meta.authored_by.trim() } : {}),
       ...(parsed.meta.because ? { because: parsed.meta.because.trim() } : {}),
       ...(parsed.meta.paused?.trim() === "true" ? { paused: true } : {}),
+      ...(overlap === "coalesce" || overlap === "skip" ? { overlap } : {}),
       ...(whenIdle === "run" || whenIdle === "pause" ? { whenIdle } : {}),
       ...(mode !== undefined ? { mode } : {}),
       ...(urgency === "urgent" ? { urgency } : {}),

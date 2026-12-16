@@ -254,7 +254,8 @@ export function skippedNote(stall: RoutineStall | undefined): string {
   if (stall === undefined) return "";
   const causes = Object.entries(stall.causes).map(([code, cause]) => `${cause.windows} because ${causeForAgent(code, cause)}`).join("; ");
   return `\n\n[host] Since this routine last ran, ${windowsOf(stall.count)} of it ${stall.count === 1 ? "was" : "were"} skipped, the first at ${minute(stall.since)}: ${causes}. ` +
-    "Nothing ran in that time. Do not report results for it, and if what you find now depends on what was missed, say so.";
+    (stall.causes[OVERLAP] ? "No separate run started at those triggers. Check confirmed coverage before repeating work." :
+      "Nothing ran in that time. Do not report results for it, and if what you find now depends on what was missed, say so.");
 }
 
 /**

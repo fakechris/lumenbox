@@ -47,6 +47,7 @@ export interface Scheduled {
   paused?: boolean;
   /** Runs however long nobody has written to its box (INV-741); absent, it pauses with the rest, except on an organisation (INV-3001); `pause` always holds. */
   whenIdle?: "run" | "pause";
+  overlap?: "coalesce" | "skip";
   /** Which box the file lives in (docs/30); the run goes to an agent of that box. */
   boxId?: string;
   /** The tools the skill says it needs (INV-691); an unattended run is narrowed to them. */
@@ -166,6 +167,7 @@ export function routinesOf(boxId: string, skills: readonly Skill[]): { scheduled
     scheduled: skills.filter(skill => skill.schedule !== undefined).map(skill => ({
       ...shared(boxId, skill), ...reported(skill), schedule: skill.schedule!,
       ...(skill.timezone !== undefined ? { timezone: skill.timezone } : {}),
+      ...(skill.overlap ? { overlap: skill.overlap } : {}),
       ...(skill.whenIdle !== undefined ? { whenIdle: skill.whenIdle } : {}),
       ...(skill.end !== undefined ? { end: skill.end } : {}),
       ...(skill.handling ? { handling: skill.handling } : {}),
