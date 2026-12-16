@@ -120,6 +120,7 @@ import { anchorOf } from "./history.ts"; import { nothingToFold, summaryInputFor
 import { DURABLE_RESULT_CHARS, type ResolutionConfig } from "../protocol/index.ts";
 import type { KeptEvidence } from "./resume.ts";
 import { keepToolResult, readKeptSources, RESULT_KEPT_MARKER } from "./results.ts"; import { keepFreshResults, requestHistory } from "./cold-results.ts";
+import { routineSources } from "./routine-sources.ts";
 import { previousSummary, showEvidence } from "./evidence-view.ts";
 import { keptPointer, parseKeptPointer } from "./fetched.ts";
 import { checkQuotes, quoteReportLine } from "./quote-check.ts"; import { answerAfterSendBack, NOT_YET_SEEN } from "./sent-back.ts"; import { unrequestedTurn } from "./turn-standing.ts";
@@ -2016,7 +2017,8 @@ ${outcome.text}`;
     .filter(tool => routineAllowsGatewayTool(tool.name, routineScope, deferred))
     .filter(tool => !audit || AUDIT_READ_TOOLS.has(tool.name));
 
-  const readKept = [...tools, ...deferred].some(tool => tool.name === "ReadKept"); // old results clear only with the way back (INV-2008)
+  const rosterTools = [...tools, ...deferred];
+  const readKept = rosterTools.some(tool => tool.name === "ReadKept");
   if (!audit && deps.hooks?.has("PreCompact")) {
     await deps.hooks.run("PreCompact", { session_id: turnId, agent_name: agent.profile.name, trigger: "auto" });
   }
@@ -2062,6 +2064,12 @@ ${outcome.text}`;
   // The API copy of the turn's message: what was said, the standing-file diff (INV-777, given once,
   // never replayed), then — without breakpoints — the volatile tier, then the reminder last, beside
   // the request, as docs/31 measured. The transcript keeps only what the person said.
+  const sources = () => routineSources(history, policyView?.progressScope ? workId : undefined, rosterTools);
+  const initialSources = sources();
+  if (initialSources) {
+    promptParts.volatile = initialSources + "\n\n" + promptParts.volatile;
+    if (!volatileInTail) system[1] = { type: "text", text: promptParts.volatile + forkLine, ...cache };
+  }
   const tail = volatileInTail ? hostContext(promptParts.volatile + forkLine) : undefined;
   const messages: Anthropic.MessageParam[] = continuing
     ? historyToMessages(requestHistory(history, provider, readKept))
@@ -2070,9 +2078,7 @@ ${outcome.text}`;
         { role: "user", content: [turnText, endedNote, standingNotice, tail, opener].filter(part => part !== undefined).join("\n\n") },
       ];
   showEvidence(messages, readKept);
-  // A continuation already has its next observation, unless its history
-  // ends on the model's own words — a filed answer written before the call was — where the
-  // wire needs a user message; a one-line host note is the least that satisfies it.
+  // A continuation ending on the model’s own words needs a user message.
   if (continuing && messages[messages.length - 1]?.role !== "user") {
     messages.push({ role: "user", content: "[The host restarted while you were working. Carry on.]" });
   }
@@ -2265,7 +2271,7 @@ ${outcome.text}`;
     const fresh = messages.at(-1);
     messages.length = 0;
     messages.push(...historyToMessages(requestHistory(history, answering, readKept))); // cleared as the turn's first request was (cold-results.ts)
-    const rebuilt = buildParts(memoryRecall).volatile + forkLine;
+    const rebuilt = [sources(), buildParts(memoryRecall).volatile + forkLine].filter(Boolean).join("\n\n");
     if (volatileInTail) {
       const last = messages.at(-1);
       if (last?.role === "user") last.content = typeof last.content === "string" ? `${last.content}\n\n${hostContext(rebuilt)}` : [...last.content, { type: "text", text: hostContext(rebuilt) }];

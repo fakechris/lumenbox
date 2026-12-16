@@ -130,13 +130,9 @@ for (const save of [true, false]) {
         const note = /\*\*progress\*\*[^\n]*?Batch=(\[.*\])/.exec(shown)?.[1];
         if (note) observed.push(note);
         else {
-          // Derive the reference only from the rebuilt request. The second cut may
-          // carry the intervening ReadKept call instead of the original read.
-          const blocks = params.messages.flatMap(m => typeof m.content === "string" ? [] : m.content);
-          const calls = blocks.filter((block): block is Anthropic.ToolUseBlock => block.type === "tool_use");
-          const prior = calls.find(c => c.name === "ReadKept")?.input;
-          const pointer = calls.find(c => c.name === "read_file")?.id ??
-            (prior && typeof prior === "object" && "call" in prior ? String(prior.call) : "");
+          // No exemplar or earlier ReadKept argument is used. Recover from
+          // the current run's source index even after a second lossy fold.
+          const pointer = /"path":"\/home\/box\/work\/batch.json","call":"([^"]+)"/.exec(shown)?.[1] ?? "";
           lookups.push(pointer);
           awaitingRead = true;
           return use("ReadKept", { call: pointer });
@@ -173,3 +169,31 @@ for (const save of [true, false]) {
     assert.deepEqual(host.outboxDrafts.list(), []);
   });
 }
+
+test("the source index keeps current, unambiguous observations within the offered read capabilities", async () => {
+  const { routineSources } = await import("./routine-sources.ts");
+  const at = new Date().toISOString();
+  const start = (routineRunId: string) => ({ role: "user" as const, text: "work", routineRunId, at });
+  const read = (id: string, path: string, is_error = false) => [
+    { role: "assistant" as const, kind: "blocks" as const, at,
+      blocks: [{ type: "tool_use" as const, id, name: "read_file", input: { path } }] },
+    { role: "user" as const, kind: "results" as const, at,
+      blocks: [{ type: "tool_result" as const, tool_use_id: id, is_error, content: "do not copy this body" }] },
+  ];
+  const compact = { role: "user" as const, kind: "summary" as const, at, covers: 1, text: "incomplete" };
+  const rows = [start("a"), ...read("before", "/secret"), compact, start("b"), ...read("original", "/batch")];
+  const both = [{ name: "ReadKept" }, { name: "read_file" }];
+  assert.equal(routineSources(rows, "b", both), "");
+  rows.push(...read("later", "/batch"), ...read("fail", "/missing", true), compact,
+    ...read("duplicate", "/ambiguous"), ...read("duplicate", "/other"));
+  const shown = routineSources(rows, "b", both);
+  assert.match(shown, /"call":"later"/);
+  assert.doesNotMatch(shown, /secret|before|original|\/missing|ambiguous|duplicate|do not copy/);
+  assert.equal(routineSources(rows, "b", []), "");
+  assert.equal(routineSources(rows, "absent", both), "");
+  const sourceOnly = routineSources(rows, "b", [{ name: "read_file" }]);
+  assert.match(sourceOnly, /"path":"\/batch"/);
+  assert.doesNotMatch(sourceOnly, /ReadKept|"call":/);
+  for (let i = 0; i < 100; i++) rows.push(...read("call" + i, "/" + "x".repeat(99) + i));
+  assert.ok(routineSources(rows, "b", both).length < 1700);
+});

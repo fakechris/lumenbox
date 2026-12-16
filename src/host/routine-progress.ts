@@ -5,8 +5,8 @@ import type { ToolContext } from "./tools.ts";
 /** Optional handoff. Nothing here is a receipt or an authorization source. */
 export function progressReminder(chinese: boolean): string {
   return chinese
-    ? '[宿主提示] 上下文可能很快压缩。需要交接时，可用 Checkpoint 保存名为 "progress" 的短记录，写下已核实的事实、游标、回执编号或路径、待核实事项和下一步。保留已有证据。笔记本身不证明送达或授权。'
-    : '[host] Context may be compacted soon. For continuity you can save a short Checkpoint named "progress" with verified facts, cursor, ' +
+    ? '[宿主提示] 上下文可能很快压缩。需要交接时，可用 Checkpoint 保存名为 "progress" 的短记录，逐项保留精确编号、核实状态、关联回执或路径、未决项和下一步。保留已有证据。笔记本身不证明送达或授权。'
+    : '[host] Context may be compacted soon. For continuity you can save a short Checkpoint named "progress" with exact item keys and their status, cursor, ' +
       'receipt IDs or paths, unresolved attempts and next step. Keep existing evidence. A note cannot prove delivery or grant permission.';
 }
 
