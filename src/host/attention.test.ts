@@ -582,3 +582,21 @@ test("duty context identifies its original run and keeps the operator's actual q
   assert.deepEqual(mine[0]?.duty, { process: "watch", kind: "risk", alertId: "A", version: 1, runId: "r1", at, question: "Which item?" });
   assert.deepEqual(mine[0]?.place, { view: "auto", routine: "watch", boxId: "other" });
 });
+
+test("only definitively unsent drafts can be grouped for acknowledgment", () => {
+  const shared = {
+    agentId: "a", agentName: "Ada", conversation: "routine/watch", kind: "message" as const,
+    target: "feishu:group", body: "report", why: "daily", approvalId: "ap",
+    createdAt: new Date(T0).toISOString(), principalId: "p",
+    routine: { slug: "watch", boxId: "box-1", contentHash: "a".repeat(64),
+      declaration: { action: "send_message", channel: "feishu", target: "group" }, reason: "no_grant" } as const,
+  };
+  const { unread } = attentionFor({
+    principalId: "p", identities: [], all: true, tasks: [], questions: [], nameOf: id => id,
+    outbox: [{ ...shared, id: "expired", status: "expired" },
+      { ...shared, id: "unknown", status: "approved", delivery: { delivered: false, uncertain: true, at: new Date(T0).toISOString() } }],
+  });
+  assert.equal(unread.length, 2);
+  assert.equal(unread.find(x => x.ref === "expired")?.expired?.boxId, "box-1");
+  assert.deepEqual(unread.filter(x => x.expired?.unsent).map(x => x.ref), ["expired"]);
+});
