@@ -6,33 +6,38 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
-import { join, relative } from "node:path";
+import { join } from "node:path";
 import { API } from "typescript/unstable/sync";
 import type { Node, SourceFile } from "typescript/unstable/ast";
 import { isCallExpression, isIdentifier, isImportSpecifier, isPropertyAccessExpression, isStringLiteral } from "typescript/unstable/ast/is";
 
+import { otherWriters } from "./other-writers.ts";
+
 const root = join(import.meta.dirname, "../..");
-// Scope is the durable execution state, including queue/ledger compaction. Also pick
-// up new admission, execution and recovery modules without editing the tests.
-const scope = /^(?:agents\/(?:bus|inbox|work-attention|routine-identity|turn-custody|turn-exit)|host\/(?:tasks|task-archive|task-progress-storage|pending-work|fork-events|fork-tool|routine-ledger|routine-runs(?:-live)?|schedule|work-governance|work-owed|event-intake|exceptions|job-watch(?:-host)?|deliveries|outbox|turn|request-settlement|work-executor|long-request|child-scope|goal-loop)|(?:agents|host)\/[^/]*(?:execution|recovery|admission|resume|replay)[^/]*)\.ts$/;
 const writes = new Set(["archiveSettled", "appendLine", "appendLineDurably", "appendFileSync", "writeFileSync", "renameSync", "writeSync", "fsyncSync", "appendFile", "writeFile", "rename", "createWriteStream"]);
 type Site = { id: string; file: string; line: number; first: number; last: number; method: string };
 
 function inventory(file: string, tree: SourceFile) {
   const sites: Site[] = [];
+  const aliases = new Map<string, string>();
+  function imports(node: Node) {
+    if (isImportSpecifier(node) && node.propertyName && writes.has(node.propertyName.text))
+      aliases.set(node.name.text, node.propertyName.text);
+    node.forEachChild(imports);
+  }
+  imports(tree);
   function visit(node: Node) {
-    if (isImportSpecifier(node) && node.propertyName && writes.has(node.propertyName.text)) {
-      assert.fail(file + ": expose the ledger writer directly for crash coverage");
-    }
     if (isCallExpression(node)) {
       const expression = node.expression;
       function find(callee: Node) {
-        if ((isIdentifier(callee) || isStringLiteral(callee)) && writes.has(callee.text)) {
+        if (isIdentifier(callee) || isStringLiteral(callee)) {
+          const method = aliases.get(callee.text) ?? callee.text;
+          if (!writes.has(method)) return;
           const start = tree.getLineAndCharacterOfPosition(node.getStart(tree));
           const end = tree.getLineAndCharacterOfPosition(expression.end);
           const line = start.line + 1, first = start.character + 1;
-          const id = file + ":" + line + ":" + first + " " + callee.text;
-          sites.push({ file, line, first, last: end.character + 1, method: callee.text, id });
+          const id = file + ":" + line + ":" + first + " " + method;
+          sites.push({ file, line, first, last: end.character + 1, method, id });
         } else if (isPropertyAccessExpression(callee)) find(callee.name);
         else if (!isCallExpression(callee)) callee.forEachChild(find);
       }
@@ -50,12 +55,27 @@ export function executionWrites(): Site[] {
     const snapshot = api.updateSnapshot({ openProjects: [join(root, "..", "tsconfig.json")] });
     const program = snapshot.getProjects()[0]!.program;
     const sites = [];
-    for (const path of program.getSourceFileNames()) {
-      const file = relative(root, path).replaceAll("\\", "/");
-      if (!scope.test(file) || /\.(?:test|sweep)\.ts$/.test(file)) continue;
-      sites.push(...inventory(file, program.getSourceFile(path)!));
+    const other = new Map(otherWriters);
+    // Match scripts/arch-ratchet.mjs. A tsconfig exclusion cannot hide new production files.
+    for (const entry of fs.readdirSync(root, { recursive: true, encoding: "utf8" })) {
+      const file = entry.replaceAll("\\", "/");
+      if (!file.endsWith(".ts") || /(^|\/)(testing|fixtures)\/|\.(?:test|sweep|d)\.ts$/.test(file)) continue;
+      const tree = program.getSourceFile(join(root, entry));
+      assert.ok(tree, file + ": production file missing from TypeScript project");
+      const found = inventory(file, tree);
+      const reviewed = other.get(file);
+      if (!reviewed) {
+        sites.push(...found);
+        continue;
+      }
+      const counts = new Map<string, number>();
+      for (const {method} of found) counts.set(method, (counts.get(method) ?? 0) + 1);
+      const methods = [...counts.keys()].sort().map(m => counts.get(m) === 1 ? m : m + ":" + counts.get(m));
+      assert.equal(methods.join(" "), reviewed, file + ": changed persistence needs a restart witness or explicit review");
+      other.delete(file);
     }
     snapshot.dispose();
+    assert.deepEqual([...other.keys()], [], "obsolete exclusions must be removed");
     assert.ok(sites.length > 0);
     return sites;
   } finally { api.close(); }
@@ -79,7 +99,7 @@ export async function captureWrites(sites: Site[], cut: (site: string) => void, 
           const helper = frames[0]?.includes("/host/jsonl.ts:");
           const archive = helper && key === "appendFileSync" && frames[1]?.includes("/host/jsonl.ts:");
           const writer = archive ? "archiveSettled" : helper && key === "fsyncSync" ? "appendLineDurably" : helper && key === "appendFileSync" ? "appendLine" : key;
-          const location = frames[archive ? 2 : helper ? 1 : 0]?.match(/\/src\/((?:agents|host)\/[^/]+\.ts):(\d+):(\d+)\)?$/);
+          const location = frames[archive ? 2 : helper ? 1 : 0]?.match(/.*\/src\/(.+\.ts):(\d+):(\d+)\)?$/);
           if (location) {
             const [, file, line, col] = location;
             const site = sites.find(s => s.file === file && s.method === writer && s.line === Number(line) && s.first <= Number(col) && s.last >= Number(col));
