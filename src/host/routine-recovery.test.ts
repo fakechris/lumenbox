@@ -68,8 +68,9 @@ test("step cleanup can retry without ever resuming the routine or losing ordinar
   const dir = tempDir("routine-close-"), path = join(dir, "steps"), saved = join(dir, "saved");
   const turns = () => new TurnLedger(join(dir, "turns"));
   const old = turns();
-  for (const id of ["routine/watch", "main"]) old.begin({ id, conversation: id, agentId: "ada", about: "identical request" });
-  old.begin({ id: "child", conversation: "other", agentId: "ada", routineRunId: "old", about: "identical request" });
+  old.begin({ id: "routine/watch", conversation: "routine/watch", agentId: "ada", about: "identical request" });
+  old.begin({ id: "main", conversation: "main", agentId: "ada", recoveryOwner: { kind: "person" }, about: "identical request" });
+  old.begin({ id: "child", conversation: "other", agentId: "ada", recoveryOwner: { kind: "person" }, routineRunId: "old", about: "identical request" });
   new StepLedger(path).pending("routine/watch", "tool", "write_file");
   renameSync(path, saved);
   mkdirSync(path);
@@ -178,7 +179,7 @@ test("a human request queued beside a retired routine admission survives restart
   const inbox = () => new Inbox<InboundMessage>(join(dir, "inbox"));
   const old = inbox();
   const base = { fromId: "user", fromName: "user", conversation: "routine/watch", priority: false, receivedAt: new Date().toISOString(), text: "same" };
-  old.admit(agent, { ...base, admissionKind: "person", id: "person" });
+  old.admit(agent, { ...base, id: "person", admissionKind: "person" });
   old.admit(agent, { ...base, id: "trigger", routineRunId: "old" });
   old.admit(agent, { ...base, id: "host", synthetic: true });
   const bus = new TestBus(registry, async () => assert.fail(), undefined, inbox());
@@ -374,7 +375,7 @@ test("durable owners distinguish human prompts, child scopes and retired routine
   const base = { agentId: "ada", conversation: "routine/watch", about: "same" };
   old.begin({ ...base, id: "legacy" });
   old.begin({ ...base, id: "person", recoveryOwner: { kind: "person" } });
-  const scope = { tools: ["read_file"], principalId: "chris" };
+  const scope = { tools: ["read_file"], principalId: "chris", lineage: { id: "root", participants: [{ agent: "ada", conversation: "routine/watch", box: "b" }] } };
   old.begin({ ...base, id: "child", recoveryOwner: { kind: "child", scope } });
   old.begin({ ...base, id: "retired", routineRunId: "gone", recoveryOwner: { kind: "person" } });
   const { resumeMarkerOf } = await import("./resume-shape.ts");
@@ -394,4 +395,17 @@ test("a legacy interrupted run without a scope journal differs from a journal pr
   const start = { event: "started" as const, slug: "watch", at: new Date().toISOString(), agent: "ada", run: "legacy" };
   assert.equal(await retireProcesses(start), false);
   assert.equal(await retireProcesses({ ...start, scopes: [] }), true);
+});
+
+test("recovery requires consistent custody and keeps host notices tool-free", async () => {
+  const { recoveredMessage } = await import("../agents/recovery-identity.ts");
+  const base: InboundMessage = { id: "one", fromId: "user", fromName: "user", priority: false, receivedAt: new Date().toISOString(), text: "same" };
+  const human = { ...base, admissionKind: "person", execution: { kind: "root", source: "person", subject: "local-owner" } } as const;
+  assert.equal(recoveredMessage("a", human), human);
+  assert.equal(recoveredMessage("a", { ...human, admissionKind: "host" }), undefined);
+  for (const source of ["peer", "child", "steer"] as const)
+    assert.equal(recoveredMessage("a", { ...base, execution: { kind: "derived", source, id: "one" } }), undefined);
+  const notice = recoveredMessage("a", { ...base, execution: { kind: "host", source: "notice" } });
+  assert.deepEqual(notice?.toolScope, []);
+  assert.equal(notice?.steerable, false);
 });

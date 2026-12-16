@@ -1,4 +1,3 @@
-import { personMessage } from "./work-attention.ts";
 import type { InboundMessage } from "./admitted-message.ts";
 
 /** Reserved scheduler namespace. Forks and ordinary conversations have separate owners. */
@@ -7,13 +6,10 @@ export function isRoutineConversation(conversation: string): boolean {
   return conversation.startsWith(ROUTINE_PREFIX);
 }
 
-/** Legacy namespace is evidence to retire work only, never proof of authority. */
-export function legacyRoutineLane(conversation: string): boolean {
-  return isRoutineConversation(conversation) || conversation.startsWith("fork/" + ROUTINE_PREFIX);
-}
-
-export function inheritedRoutine(row: { parent: string; data?: Record<string, unknown> }) {
-  return row.data?.execution !== undefined || (row.data?.owner !== "ordinary" && legacyRoutineLane(row.parent));
+/** Only a recorded execution can assign scheduler ownership. Unbound records
+ * go through the same migration review in every conversation. */
+export function inheritedRoutine(row: { data?: Record<string, unknown> }) {
+  return row.data?.execution !== undefined;
 }
 
 /** A previous boot can leave an original admission or an already queued
@@ -21,7 +17,6 @@ export function inheritedRoutine(row: { parent: string; data?: Record<string, un
 export function schedulerAdmission(message: InboundMessage): boolean {
   const owner = message.resumeOf?.recoveryOwner;
   if (message.routineRunId || message.resumeOf?.routineRunId || message.childScope?.routineParent ||
-      (owner?.kind === "child" && owner.scope.routineParent)) return true;
-  if (owner || message.childScope || personMessage(message)) return false;
-  return legacyRoutineLane(message.conversation ?? "");
+      (owner && owner.kind !== "person" && owner.scope?.routineParent)) return true;
+  return false;
 }

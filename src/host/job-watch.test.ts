@@ -1,3 +1,4 @@
+import { parentScope } from "./testing/recovery-owner.ts";
 /** The watch on a command a turn let go of (INV-1461): its end wakes the agent under the job's policy (INV-1613), ends close together share one wake, the cap kills it, a chosen job is never touched. */
 
 import { test } from "node:test";
@@ -176,9 +177,9 @@ test("the wake a job's end owes is written down as the watch begins and outlives
     // The first process starts watching a build and dies before it ends.
     const stillRunning: JobWatchBox = { waitForJob: () => new Promise(() => {}), killJob: async () => {} };
     const first = host(stillRunning);
-    first.watch({ agentId: "a1", conversation: "feishu-oc_1", jobId: "job-build", command: "npm run build", onEnd: "wake" });
+    first.watch({ scope: parentScope("a1", "feishu-oc_1"), agentId: "a1", conversation: "feishu-oc_1", jobId: "job-build", command: "npm run build", onEnd: "wake" });
     first.watch({ agentId: "a1", conversation: "feishu-oc_1", jobId: "job-poll", command: "sleep 20; curl -s http://host/api", onEnd: "record" });
-    first.watch({ agentId: "a1", conversation: "main", jobId: "job-gone", command: "make deploy" });
+    first.watch({ scope: parentScope("a1", "main"), agentId: "a1", conversation: "main", jobId: "job-gone", command: "make deploy" });
     assert.deepEqual(owed(), ["job-build", "job-gone"], "durable before the turn moves on; an end that only goes on the record owes no wake");
 
     // The box returned an exit to Jobs, but the host died before persisting the tool result.
@@ -189,7 +190,7 @@ test("the wake a job's end owes is written down as the watch begins and outlives
       () => false);
     assert.ok(result.afterPersist);
     first.watch({ agentId: "a1", conversation: "routine/old", jobId: "legacy", command: "task", onEnd: "wake" });
-    first.watch({ agentId: "a1", conversation: "child", jobId: "inherited", command: "task", onEnd: "wake",
+    first.watch({ scope: parentScope("a1", "child"), agentId: "a1", conversation: "child", jobId: "inherited", command: "task", onEnd: "wake",
       execution: { root: "run", boot: "old", id: "inherited", parent: "turn" } });
     first.stop();
     assert.deepEqual(owed(), ["job-build", "job-gone", "legacy", "inherited"]);
@@ -213,7 +214,7 @@ test("the wake a job's end owes is written down as the watch begins and outlives
 
     // A box that is not connected yet: the wake stays owed for the next start.
     const third = host(stillRunning);
-    third.watch({ agentId: "a1", conversation: "main", jobId: "job-later", command: "npm test", onEnd: "wake" });
+    third.watch({ scope: parentScope("a1", "main"), agentId: "a1", conversation: "main", jobId: "job-later", command: "npm test", onEnd: "wake" });
     const waiting = host(undefined, 60_000);
     assert.equal(waiting.recover(), 1);
     await settle();
@@ -347,10 +348,10 @@ test("a fourth notification remains owed after restart (INV-2814)", async () => 
     // The first host: three polls end and wake the agent, which starts a fourth; the host stops while that one runs.
     const first = host(id => id !== "j4");
     for (const id of ["j1", "j2", "j3"]) {
-      first.watch({ agentId: "a1", conversation: "main", work, jobId: id, command: "timeout 45 curl -s x", onEnd: "wake" });
+      first.watch({ scope: parentScope("a1", "main"), agentId: "a1", conversation: "main", work, jobId: id, command: "timeout 45 curl -s x", onEnd: "wake" });
       await settle(() => woken.length === Number(id.slice(1)));
     }
-    first.watch({ agentId: "a1", conversation: "main", work, jobId: "j4", command: "timeout 45 curl -s x", onEnd: "wake" });
+    first.watch({ scope: parentScope("a1", "main"), agentId: "a1", conversation: "main", work, jobId: "j4", command: "timeout 45 curl -s x", onEnd: "wake" });
     first.stop();
     assert.equal(woken.length, 3);
 

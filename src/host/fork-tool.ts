@@ -413,7 +413,8 @@ export function reportWhenDone(
       if (!steeredSince || cancelled() || context.executionCheck?.current() === false) return;
       // Its record was settled by the report just made; the steer queued behind it is a new start of the same fork.
       try {
-        context.pendingWork?.reopen({ id: target.id, agentId: agent.id, parent: target.parent, child: target.child, brief: context.pendingWork.forks?.get(target.id)?.brief ?? "" });
+        const previous = context.pendingWork?.forks?.get(target.id);
+        context.pendingWork?.reopen({ id: target.id, agentId: agent.id, parent: target.parent, child: target.child, brief: previous?.brief ?? "", scope: previous?.childScope });
       } catch { /* unrecorded, it still runs and reports in this process; only a restart would lose it */ }
       context.pendingWork?.forks?.resumed(agent.id, target.child, "parent-steer");
       void reportWhenDone(context, target, childOpen);
@@ -583,6 +584,7 @@ export async function runForkTool(input: Record<string, unknown>, context: ToolC
     }
     try {
       context.pendingWork?.reopen({
+        scope: inherited ?? childScope(context),
         id: target.id,
         agentId: context.agent.id,
         parent: target.parent,

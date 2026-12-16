@@ -20,6 +20,7 @@
  * and each pick-up is counted (`resumed`) so it is not picked up forever.
  */
 
+import { recordedParent } from "../agents/recovery-identity.ts";
 import { inheritedRoutine } from "../agents/routine-identity.ts";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -52,7 +53,7 @@ export interface CommitNote {
   /** The repository's state after the run, in words (INV-1258). */
   worktree?: string;
 }
-export type DropWhy = "restart" | "unrecorded" | "refused" | "cancelled" | "expired" | "withdrawn"; // the last two: a plan whose confirmation ended with no answer (INV-2849)
+export type DropWhy = "unverified-owner" | "restart" | "unrecorded" | "refused" | "cancelled" | "expired" | "withdrawn"; // the last two: a plan whose confirmation ended with no answer (INV-2849)
 
 /**
  * `fork` and `delegate` are the fork ledger's own (docs/32). `pause`, `ext-job` and `reminder`
@@ -166,6 +167,7 @@ export class PendingWork {
   private lines = 0;
   /** What a person sees of the same forks (INV-1667): told of every commit and drop, and reachable from wherever the ledger is. */
   forks: ForkEvents | undefined;
+  recoveryStopped?: import("../agents/recovery-identity.ts").RecoveryStop;
 
   constructor(
     path: string | null = pendingWorkPath(),
@@ -250,9 +252,9 @@ export class PendingWork {
    * throws and the caller must not start it — a fork running with no record is the one a restart
    * loses without a word (INV-2644).
    */
-  reopen(fork: { id: string; agentId: string; parent: string; child: string; brief: string; workId?: string }, now = new Date()): void {
+  reopen(fork: { scope?: import("./child-scope.ts").ChildScope; id: string; agentId: string; parent: string; child: string; brief: string; workId?: string }, now = new Date()): void {
     const open = this.open().find(item => item.id === fork.id);
-    if (open === undefined) this.prepare({ ...fork, data: { background: true }, now });
+    if (open === undefined) this.prepare({ ...fork, data: { background: true, scope: fork.scope }, now });
     else if (!open.background) this.detached(fork.id, now);
   }
 
@@ -276,6 +278,11 @@ export class PendingWork {
   }
 
   dropped(id: string, why: DropWhy, now = new Date()): void {
+    if (why === "unverified-owner") {
+      const item = this.open().find(row => row.id === id);
+      if (item && (item.kind === "fork" || item.kind === "delegate" || item.kind === "job-wake"))
+        this.recoveryStopped?.(item.kind, item.agentId, id);
+    }
     const ending = this.settling([id]);
     this.append({ event: "dropped", id, why, at: now.toISOString() });
     this.forks?.settled(id, "dropped", why, now);
@@ -371,7 +378,7 @@ export class PendingWork {
     const kept = new Map<string, OpenFork>();
     const refused = new Map<string, string>();
     for (const fork of this.open()) {
-      if (fork.kind !== "fork" || inheritedRoutine(fork) || !fork.background || deps.refusal === undefined) continue;
+      if (fork.kind !== "fork" || inheritedRoutine(fork) || !recordedParent(fork.data?.scope, fork.agentId, fork.parent) || !fork.background || deps.refusal === undefined) continue;
       if (!deps.agentExists(fork.agentId) || deps.noteQueued(fork.agentId, fork.parent, fork.id)) continue;
       const why = deps.refusal(fork);
       if (why === undefined) kept.set(fork.child, fork);
@@ -388,6 +395,11 @@ export class PendingWork {
       if (inheritedRoutine(fork)) {
         // Keep its evidence, but no continuation or partial-result wake into a later window.
         this.dropped(fork.id, "restart", now);
+        dropped.push(fork);
+        continue;
+      }
+      if (!recordedParent(fork.data?.scope, fork.agentId, fork.parent)) {
+        this.dropped(fork.id, "unverified-owner", now);
         dropped.push(fork);
         continue;
       }

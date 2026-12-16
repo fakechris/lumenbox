@@ -38,7 +38,7 @@ test("scenario: accepted request remains recoverable while turn setup waits on s
 test("recovery admission failure leaves the old turn open for a later retry", async t => {
   const f = fixture();
   try {
-    new TurnLedger(f.turnsPath).begin({ id: "old", agentId: f.agent.id, about: "hello", principalId: "alice" });
+    new TurnLedger(f.turnsPath).begin({ recoveryOwner: { kind: "person" }, id: "old", agentId: f.agent.id, about: "hello", principalId: "alice" });
     const failure = t.mock.method(f.inbox, "admit", () => { throw new Error("injected disk failure"); });
     assert.throws(() => f.orch.resumeInterrupted(), /injected disk failure/);
     assert.deepEqual(new TurnLedger(f.turnsPath).interrupted().map(x => x.id), ["old"]);
@@ -99,7 +99,7 @@ test("a real startup resumption retains Goal accounting rather than becoming an 
   const f = fixture(root, tasks);
   const task = tasks.create({ title: "bounded goal", requester: "alice", assigneeId: f.agent.id, conversation: "main", pursuit: newPursuit({ objective: "Finish the bounded task", workId: "resumed-goal-work" }) })!;
   try {
-    new TurnLedger(f.turnsPath).begin({ id: "old-goal", agentId: f.agent.id, about: "Goal continuation", workId: "resumed-goal-work" });
+    new TurnLedger(f.turnsPath).begin({ recoveryOwner: { kind: "person" }, id: "old-goal", agentId: f.agent.id, about: "Goal continuation", workId: "resumed-goal-work" });
     assert.equal(f.orch.resumeInterrupted().resumed, 1);
     await f.orch.settle();
     await new Promise(resolve => setImmediate(resolve));

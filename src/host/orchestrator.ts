@@ -76,6 +76,7 @@ import {
   type InterruptedTurnApproval,
   openTurnFor,
 } from "./resume.ts";
+import { reconcileCustody, recoveryReporter } from "./recovery-interrupt.ts";
 import { cutBeforeFirstStep, resumeMarkerOf, recoveryTurns } from "./resume-shape.ts";
 import { approvalsHolding, describeHolding, openTurnsOf } from "./approval-wait.ts"; import { OUTBOX_FILE, OutboxDrafts } from "./outbox-drafts.ts";
 import { workReviewer } from "./work-brief.ts";
@@ -998,20 +999,7 @@ export class Orchestrator {
     this.pendingWork?.onSettled(item => { if (item.kind === "delegate" && !item.data?.mode) this.modelRelay.endJob(item.child); });
     const inbox = options.inbox === null ? undefined : (options.inbox ??
       new Inbox<InboundMessage>(inboxPath(), line => console.error(`[inbox] ${line}`)));
-    // A crash between turn.begin and inbox.start leaves both records. The turn owns
-    // these exact messages; remove the replay copy before any startup sweep closes it.
-    const ownershipKey = (agentId: string, conversation: string | undefined, messageId: string) =>
-      JSON.stringify([agentId, conversation ?? MAIN_CONVERSATION, messageId]);
-    const ownedMessages = new Set((this.turns?.interrupted({ includeForks: true }) ?? [])
-      .flatMap(turn => {
-        const entries = this.registry.tryGet(turn.agentId) === undefined ? [] :
-          this.registry.readTranscript(turn.agentId, turn.conversation ?? MAIN_CONVERSATION) as { turnId?: string; causedBy?: string[] }[];
-        const ids = [...(turn.causedBy ?? []), ...entries.filter(entry => entry.turnId === turn.id).flatMap(entry => entry.causedBy ?? [])];
-        return ids.map(id => ownershipKey(turn.agentId, turn.conversation, id));
-      }));
-    inbox?.start(inbox.pending().filter(item =>
-      ownedMessages.has(ownershipKey(item.agentId, item.message.conversation, item.message.id))
-    ).map(item => item.seq));
+    reconcileCustody(this.registry, this.turns, inbox);
     const workFocus=new WorkAttention(join(agentboxHome(),"work-attention.json"),(agent,conversation)=>this.registry.contextStore(agent,conversation).current().epoch,this.tasks?.workRoots,line=>console.error(`[work] ${line}`));
     this.bus = new AgentBus(
       this.registry,
@@ -1023,6 +1011,8 @@ export class Orchestrator {
       inbox,
       true, (agentId, message) => admitProgressMessage(this.tasks, agentId, message), workFocus, this.tasks?.workRoots.admission(workFocus)
     );
+    this.bus.recoveryStopped = recoveryReporter(this.exceptions);
+    if (this.pendingWork) this.pendingWork.recoveryStopped = this.bus.recoveryStopped;
     this.bus.resourcePause = id => this.governance.pendingPause(id); this.bus.heard = new HeardRecord(join(agentboxHome(), "heard"));
     this.bus.resourceAllowed = message => this.governance.allows(message);
     this.goalLoop = this.tasks === undefined ? undefined : new GoalLoop({ modelRecoveryRoot: this.registry.root,
@@ -1800,7 +1790,7 @@ export class Orchestrator {
     acknowledge: () => void, { turnId, executionId }: Pick<TurnDeps, "turnId" | "executionId">
   ): Promise<TurnOutcome> {
     const first = inbound[0], owner = first?.resumeOf?.recoveryOwner;
-    if (first && owner?.kind === "child") {
+    if (first && owner && owner.kind !== "person") {
       const ref = first.resumeOf?.taskBinding?.parent?.forkId ?? first.resumeOf!.id;
       inbound = [{ ...first, ...childAdmission(owner.scope, ref) }, ...inbound.slice(1)];
     }
@@ -2020,7 +2010,7 @@ export class Orchestrator {
   }
 
   resumeInterrupted(only?: (turn: InterruptedTurn) => boolean): { resumed: number; abandoned: number; parked?: number } {
-    const outstanding = recoveryTurns(this.turns, this.steps, only, this.scheduler.executions);
+    const outstanding = recoveryTurns(this.turns, this.steps, only, this.scheduler.executions, this.bus.recoveryStopped);
     let resumed = 0;
     let abandoned = 0;
     let parked = 0;
