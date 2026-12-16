@@ -70,6 +70,8 @@ test("the block is offered only when something was actually summarised", () => {
   assert.match(rendered, /127 entries replaced/);
   assert.match(rendered, /The originals were not deleted/);
   assert.match(rendered, /ReadHistory/);
+  assert.match(rendered, /ReadKept/);
+  assert.doesNotMatch(rendered, /still on the box/i);
   // The reason to bother, said plainly: the two mistakes it prevents.
   assert.match(rendered, /before you conclude something never happened/);
   assert.match(rendered, /repeat work you may already have/);

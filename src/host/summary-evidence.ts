@@ -1,3 +1,4 @@
+import { archiveView } from "./evidence-view.ts";
 import type { HistoryEntry } from "./compaction.ts";
 
 type Result = Extract<HistoryEntry, { kind: "results" }>["blocks"][number];
@@ -30,5 +31,5 @@ export function resultExcerpts(entries: readonly HistoryEntry[]): (block: Result
     remaining -= length;
     count--;
   }
-  return block => `result${block.is_error ? " (error)" : ""}: ${excerpt(output(block), block.tool_use_id, limit)}`;
+  return block => `result${block.is_error ? " (error)" : ""}: ${excerpt(archiveView(output(block)), block.tool_use_id, limit)}`;
 }

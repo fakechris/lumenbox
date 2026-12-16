@@ -1,3 +1,4 @@
+import { archiveView } from "./evidence-view.ts";
 /**
  * Reading back what compaction summarised away.
  *
@@ -118,7 +119,7 @@ export function renderEntry(entry: unknown, index: number, epoch?: number, limit
               .map(part => (part as { text?: string }).text ?? "")
               .join(" ")
           : "";
-    return `${block.is_error === true ? "failed" : "result"}: ${clamp(text)}`;
+    return `${block.is_error === true ? "failed" : "result"}: ${clamp(archiveView(text))}`;
   });
   return `${head} ${results.join(" | ")}`;
 }
@@ -329,15 +330,12 @@ export function renderHistoryBlock(entries: readonly unknown[]): string {
     "## Your earlier history is still there",
     "",
     `The start of this conversation was summarised to fit — ${covered} entries replaced by the`,
-    "summary you can see above. **The originals were not deleted.** Use `ReadHistory` to search or",
-    "read them: what you actually ran, what actually came back, what you were told and when.",
+    "summary you can see above. **The originals were not deleted.** If offered, ReadHistory",
+    "can search earlier entries. Check missing evidence before you conclude something never happened",
+    "or repeat work you may already have done. A history excerpt can itself be incomplete.",
     "",
-    "Worth doing before you conclude something never happened, or repeat work you may already have",
-    "done. A summary is a paraphrase, and the thing it left out is exactly the thing you are missing.",
-    "",
-    "One more hop is available when you need it. A command that printed more than a tool result can",
-    "hold says so where it was cut, and names a file holding all of it — `full output kept: <path>`.",
-    "That file is still on the box, so a truncated build log or a huge listing is one `read_file`",
-    "away rather than gone.",
+    "Host archives are outside the sandbox. If offered, use ReadKept with the original call ID",
+    "and optional from/to character range. Only a sandbox file can be opened with read_file.",
+    "If the recording is unavailable, a fresh source read may differ. Do not repeat an action to retrieve its result.",
   ].join("\n");
 }

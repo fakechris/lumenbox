@@ -23,6 +23,7 @@
  * cannot answer.
  */
 
+import { archiveView, previousSummary } from "./evidence-view.ts";
 import { excerpt, resultExcerpts } from "./summary-evidence.ts";
 import { envNumber } from "../config.ts";
 import { AGENT_WAKE_CUE } from "../agents/bus.ts";
@@ -740,7 +741,7 @@ export function extractAnchors(entries: readonly HistoryEntry[]): string[] {
       continue;
     }
     if (entry.kind === "summary") {
-      scan(entry.text);
+      scan(previousSummary(entry.text));
       continue;
     }
     for (const block of entry.blocks) {
@@ -754,7 +755,7 @@ export function extractAnchors(entries: readonly HistoryEntry[]): string[] {
         if (result.includes("full output kept:") && block.tool_use_id.length <= 128) {
           take(`Result call ${JSON.stringify(block.tool_use_id)}`, "spill");
         }
-        scan(result);
+        scan(archiveView(result));
       }
     }
   }
@@ -824,7 +825,7 @@ export function buildSummaryPrompt(entries: readonly HistoryEntry[]): string {
         // The previous summary is an *update input*, not one more event: the model
         // merges into it rather than re-telling it, which is what stops each summary
         // of a summary growing and drifting (the T5000 incident's mechanism).
-        return `PREVIOUS SUMMARY — update it; preserve its facts, decisions and paths:\n${entry.text}`;
+        return `PREVIOUS SUMMARY — update it; preserve its facts, decisions and paths:\n${previousSummary(entry.text)}`;
       }
       if (entry.kind === "blocks") {
         return entry.blocks

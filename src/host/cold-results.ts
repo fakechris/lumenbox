@@ -232,6 +232,8 @@ export function recordedResult(transcript: readonly unknown[], toolUseId: string
     const block = entry.blocks.find(candidate => candidate.tool_use_id === toolUseId);
     const text = block === undefined ? undefined : textOnly(block);
     if (text === undefined) continue;
+    // An expired host archive is not a whole result just because the excerpt survived.
+    if (parseKeptPointer(text) && text.includes("[full output kept:")) return undefined;
     return { text, path: "", tool: tool!, at: entry.at, sha256: sha256(text), chars: text.length };
   }
   return undefined;
