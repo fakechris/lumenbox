@@ -42,7 +42,10 @@ test("catalog outages keep webhook inputs in order, including their original wai
   d.now = () => new Date(now);
   const first = new Scheduler(d);
   await first.fireWebhook(hook, "start");
-  for (const id of ["A", "A", "B"]) assert.deepEqual(await first.fireWebhook(hook, JSON.stringify({ alertId: id }), undefined, { wait: true }), { ok: true, pending: true });
+  for (const id of ["A", "A", "B"]) {
+    if (id === "B") now -= 30_000; // older arrival admitted last
+    assert.deepEqual(await first.fireWebhook(hook, JSON.stringify({ alertId: id }), undefined, { wait: true }), { ok: true, pending: true });
+  }
   const seen: string[] = [];
   let offline = true;
   const next = new Scheduler({ ...d, hooked: async () => { if (offline) throw Error("offline"); return [hook]; },

@@ -52,9 +52,15 @@ export class RoutinePushes {
 
   count(key: string) { return this.pending.get(key)?.size ?? 0; }
   status(key: string, now: Date) {
-    const head = this.head(key);
-    if (!head) return {};
-    const age = now.getTime() - Date.parse(head.receivedAt);
+    const queue = this.pending.get(key);
+    if (!queue?.size) return {};
+    // Concurrent admissions can finish catalog lookup out of arrival order.
+    let oldest = Infinity;
+    for (const item of queue.values()) {
+      const time = Date.parse(item.receivedAt);
+      if (time < oldest) oldest = time;
+    }
+    const age = now.getTime() - oldest;
     return { pendingPushes: this.count(key), ...(Number.isFinite(age) ? { oldestPushMs: Math.max(0, age) } : {}) };
   }
 

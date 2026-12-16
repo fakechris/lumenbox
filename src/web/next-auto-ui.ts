@@ -330,6 +330,30 @@ function autoRuns(routine) {
   return box;
 }
 
+// Runs and the push backlog change independently. Refresh only queue facts so
+// a background read cannot replace an open form or reset the run-history poll.
+function pollAutoQueues() {
+  if (auto.queuePoll || next.view !== "auto" || auto.draft || !settings.routines ||
+      !settings.routines.some(function (row) { return row.kind === "webhook" || row.kind === "message"; })) return;
+  auto.queuePoll = setTimeout(function () {
+    var rows = settings.routines;
+    function active() { return next.view === "auto" && !auto.draft && rows && rows === settings.routines; }
+    function again() { auto.queuePoll = null; pollAutoQueues(); }
+    if (!active()) { again(); return; }
+    getJson("/api/schedules").then(function (got) {
+      if (!active()) return;
+      var latest = new Map(), changed = false;
+      (got.schedules || []).forEach(function (row) { latest.set(JSON.stringify([row.boxId, row.slug, row.kind]), row); });
+      rows.forEach(function (row) {
+        var fresh = latest.get(JSON.stringify([row.boxId, row.slug, row.kind]));
+        if (!fresh || (row.pendingPushes === fresh.pendingPushes && row.oldestPushMs === fresh.oldestPushMs)) return;
+        row.pendingPushes = fresh.pendingPushes; row.oldestPushMs = fresh.oldestPushMs; changed = true;
+      });
+      if (changed) render();
+    }, function () {}).then(again, again);
+  }, 17000);
+}
+
 function renderAuto(view) {
   if (!settings.routines) {
     var read = ++auto.read;
@@ -340,6 +364,7 @@ function renderAuto(view) {
     }, function (error) { if (read === auto.read) failed(error); });
     return;
   }
+  pollAutoQueues();
   if (auto.targetBox) {
     auto.open = autoKey({ slug: auto.open, boxId: auto.targetBox });
     auto.targetBox = "";
