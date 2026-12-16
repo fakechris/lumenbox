@@ -9,7 +9,7 @@ test("restored evidence cannot trigger a fold by itself but new input and reduce
   const pressure = new RefreshPressure(row => events.push(row));
   pressure.observe(p, {});
   pressure.observe(p, { context_window: 10000 });
-  const { triggerTokens, maxEntries } = policyForModel(p.model);
+  const { triggerTokens, maxEntries } = policyForModel(p);
   const size = { floor: 500, total: triggerTokens + 700 };
   assert.ok(pressure.needed(p, size, 2));
   pressure.refreshed(p, size, 500, "history");
@@ -18,7 +18,10 @@ test("restored evidence cannot trigger a fold by itself but new input and reduce
   }
   assert.ok(pressure.needed(p, { ...size, total: size.total + 301 }, 9));
   assert.ok(pressure.needed(p, size, maxEntries));
-  assert.ok(pressure.needed({ ...p, model: p.model, baseUrl: "other" }, size, 3));
+  const other = { ...p, baseUrl: "other" };
+  assert.equal(policyForModel(other).triggerTokens, 60000);
+  pressure.observe(other, { context_window: 10000 });
+  assert.ok(pressure.needed(other, size, 3));
   assert.ok(pressure.needed(p, { ...size, floor: 600 }, 3));
   pressure.observe(p, { context_window: 9900 });
   assert.ok(pressure.needed(p, size, 2));

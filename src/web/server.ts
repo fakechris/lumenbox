@@ -1138,7 +1138,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
   const steward = new ContextSteward({
     registry,
     ask: (agentId, request) => orchestrator.askBounded(agentId, request),
-    triggerTokens: () => policyForModel(orchestrator.provider.model).triggerTokens,
+    triggerTokens: () => policyForModel(orchestrator.provider).triggerTokens,
     followUps,
     push: async (chatKey, text) => (chats === undefined ? { delivered: false } : chats.tryPushToChat(chatKey, text, { kind: "notice", about: "context steward" })),
     log,

@@ -123,7 +123,7 @@ export async function replay(group, provider, client, decide, { extraRequest = f
   const registry = { contextVersion: () => 0, appendTranscript: (...args) => appended.push(args) };
   const agent = { id: crypto.randomUUID(), profile: { name: "fixture" } };
   async function fold(stage) {
-    const policy = policyForModel(provider.model);
+    const policy = policyForModel(provider);
     if (policy.triggerTokens > 8000) throw Error("Use a dedicated process with a small evaluation trigger");
     // Deterministic archival noise and a retained tail. Do not ask the agent
     // to keep working to manufacture a second compression.
@@ -199,7 +199,7 @@ export const fake = { messages: { create: async () => ({
   usage: { input_tokens: 1, output_tokens: 1 },
 }) } };
 export const fixture = { model: "closeout-fixture", label: "fixture", maxTokens: 2048, keyEnv: "FIXTURE_KEY" };
-noteContextWindow(fixture.model, 6000);
+noteContextWindow(fixture, 6000);
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const live = process.argv.includes("--live");

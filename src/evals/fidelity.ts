@@ -167,7 +167,7 @@ export async function runFidelity(options: RunFidelityOptions): Promise<Fidelity
   const windowTokens = options.windowTokens ?? FIDELITY_WINDOW_TOKENS;
   const log = options.log ?? (() => {});
   const last = checkpoints.at(-1) ?? 0;
-  stack.noteContextWindow(models.summariser.profile.model, windowTokens);
+  stack.noteContextWindow(models.summariser.profile, windowTokens);
 
   const registry = new stack.AgentRegistry(options.dir);
   const agent = registry.create({ name: "Fidelity", boxId: registry.box.id }) as AgentRecord;

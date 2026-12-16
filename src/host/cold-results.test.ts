@@ -184,7 +184,7 @@ test("a saving too small to matter leaves the request alone", () => {
 
 test("near the compaction trigger a warm request is cleared too", () => {
   const history = shellHeavyTurn(140);
-  const anthropic = resolveProvider("anthropic");
+  const anthropic = { ...resolveProvider("anthropic"), contextWindow: 90_000 };
   const warm = requestHistory(history, anthropic, true, lastAt(history) + MIN);
   assert.ok(JSON.stringify(warm).includes("left out of this request"));
   const withheld = requestHistory(history, anthropic, false, lastAt(history) + 3 * 60 * MIN);
@@ -242,6 +242,6 @@ test("live replay keeps earlier evidence within budget, preserving the record an
   const shown = replay(big, [msg(big)]);
   assert.match(shown, /head.*omitted middle.*tail/);
   assert.doesNotMatch(shown, /hidden/);
-  noteContextWindow(provider.model, 4000);
+  noteContextWindow(provider, 4000);
   assert.doesNotMatch(replay(full, [msg(full)], "floor".repeat(2000)), /receipt-1/);
 });

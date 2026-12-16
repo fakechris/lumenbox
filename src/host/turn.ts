@@ -909,7 +909,7 @@ async function summarise(
   log: (line: string) => void,
   meter?: Meter
 ): Promise<SummaryEntry | undefined> {
-  const bounded = summaryInputFor(entries, summaryProvider.model); const none = nothingToFold(bounded, entries, covers); if (none) return none;
+  const bounded = summaryInputFor(entries, summaryProvider); const none = nothingToFold(bounded, entries, covers); if (none) return none;
   const ask = async (extra?: string): Promise<string> => { // within the summary model's budget (INV-1570)
     log(JSON.stringify({ phase: "summary-request", model: summaryProvider.model, covers }));
     const response = await client.messages.create({
@@ -1042,7 +1042,7 @@ export async function compactHistory(options: {
       ...(words.length > 0 ? { personWords: words, ...(omitted > 0 ? { personWordsOmitted: omitted } : {}) } : {}),
     };
   };
-  const policy = policyForModel(provider.model);
+  const policy = policyForModel(provider);
   // Measure the request projection. Cut and summarise the original evidence.
   const view = options.readKept ? requestHistory(active, provider, true, Date.now(), false) : active;
   const urgency = compactionUrgency(view, policy);
@@ -2421,7 +2421,7 @@ ${outcome.text}`;
     const wire = `${answering.label}|${answering.baseUrl ?? ""}`;
     let estimated = calibratedTokens(wire, requestEstimate.total);
     const historySize = estimated - calibratedTokens(wire, requestEstimate.floor);
-    const trigger = policyForModel(answering.model).triggerTokens;
+    const trigger = policyForModel(answering).triggerTokens;
     // Advisory only. A large result can skip this band; never postpone a needed compaction.
     if (round > 0 && routineOutcomeOffered && policyView?.progressScope && !readLoad.nudged &&
         !closingReply && !forceTools && nearCompaction(historySize, trigger) &&
@@ -2452,7 +2452,7 @@ ${outcome.text}`;
     // floor on a CJK-heavy prompt under-warns exactly where the warning matters.
     if (
       !floorWarned &&
-      calibratedTokens(wire, requestEstimate.floor) > policyForModel(provider.model).triggerTokens
+      calibratedTokens(wire, requestEstimate.floor) > policyForModel(answering).triggerTokens
     ) {
       floorWarned = true;
       console.error(
@@ -2462,7 +2462,7 @@ ${outcome.text}`;
           `is the fix.`
       );
     }
-    if (shouldPruneImages(estimated, answering.model)) {
+    if (shouldPruneImages(estimated, answering)) {
       const pruned = pruneOldImages(messages, KEEP_IMAGES);
       if (pruned.dropped > 0) {
         pressure.reset("image-relief");
@@ -3594,7 +3594,7 @@ ${outcome.text}`;
     }
 
     const readLoadNote = routineContext ? undefined : readLoadSignal(readLoad, results, toolUses, {
-      estimated, trigger: policyForModel(provider.model).triggerTokens, fork: isForkConversation(conversation),
+      estimated, trigger: policyForModel(answering).triggerTokens, fork: isForkConversation(conversation),
       goal: goal !== undefined, name: agent.profile.name, chinese,
     });
     messages.push({ role: "user", content: readLoadNote === undefined ? results : [...results, readLoadNote] });

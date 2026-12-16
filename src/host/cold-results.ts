@@ -206,7 +206,7 @@ export function requestHistory<T>(
   report = true
 ): T[] {
   const entries = history as unknown as readonly HistoryEntry[];
-  const pressure = estimateTokens(activeWindow(entries)) >= PRESSURE_SHARE * policyForModel(provider.model).triggerTokens;
+  const pressure = estimateTokens(activeWindow(entries)) >= PRESSURE_SHARE * policyForModel(provider).triggerTokens;
   const ttlMs = promptCacheTtlMs(provider);
   const result = clearColdResults(entries, { now, pressure, readKept, ...(ttlMs !== undefined ? { ttlMs } : {}) });
   if (report && result.cleared > 0) {
@@ -258,8 +258,8 @@ export function retainLiveResults(
       seen.set(key, seen.has(key) ? undefined : textOnly(block));
     }
   }
-  const window = knownContextWindow(provider.model);
-  const trigger = policyForModel(provider.model).triggerTokens;
+  const window = knownContextWindow(provider);
+  const trigger = policyForModel(provider).triggerTokens;
   const estimate = estimateRequestTokens({ messages, system, tools });
   const wire = provider.label + "|" + (provider.baseUrl ?? "");
   // Never enlarge the budget on the strength of an optimistic calibration.

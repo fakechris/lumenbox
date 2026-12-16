@@ -16,24 +16,24 @@ export class RefreshPressure {
     const u = usage as { max_tokens?: number; context_window?: number };
     const source = u.max_tokens != null ? "usage.max_tokens" : u.context_window != null ? "usage.context_window" :
       p.contextWindow != null ? "profile" : "unreported";
-    noteContextWindow(p.model, u.max_tokens ?? u.context_window ?? p.contextWindow);
-    const window = knownContextWindow(p.model) ?? null;
-    const info = { model: p.model, provider: p.label, source, window, trigger: policyForModel(p.model).triggerTokens };
+    noteContextWindow(p, u.max_tokens ?? u.context_window);
+    const window = knownContextWindow(p) ?? null;
+    const info = { model: p.model, provider: p.label, source, window, trigger: policyForModel(p).triggerTokens };
     const signature = JSON.stringify(info);
     if (signature !== this.observed) this.log({ phase: "window", ...info });
     this.observed = signature;
   }
 
   refreshed(p: Route, size: Size, restored: number, reason: string) {
-    this.prior = { route: p, window: knownContextWindow(p.model), trigger: policyForModel(p.model).triggerTokens, restored, floor: size.floor };
+    this.prior = { route: p, window: knownContextWindow(p), trigger: policyForModel(p).triggerTokens, restored, floor: size.floor };
     this.log({ phase: "refresh", reason, model: p.model, restored, ...size, calibrated: calibratedTokens(wire(p), size.total) });
   }
 
   reset(reason: string) { delete this.prior; this.log({ phase: "relief", reason }); }
 
   needed(p: Route, size: Size, entries: number) {
-    const { triggerTokens: trigger, maxEntries } = policyForModel(p.model);
-    const window = knownContextWindow(p.model);
+    const { triggerTokens: trigger, maxEntries } = policyForModel(p);
+    const window = knownContextWindow(p);
     const previous = this.prior;
     const adjusted = (n: number) => calibratedTokens(wire(p), n);
     const total = adjusted(size.total);

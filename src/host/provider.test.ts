@@ -508,3 +508,31 @@ test("a preset's connection test stays the one plain request (INV-2963)", async 
     await endpoint.close();
   }
 });
+
+test("Go's published window belongs to the exact route and is available before the first call", async () => {
+  const { policyForModel, noteContextWindow, knownContextWindow } = await import("./compaction.ts");
+  withEnv({ ...CLEAN, AGENTBOX_CONTEXT_WINDOW: undefined }, () => {
+    const go = resolveProvider("opencode-go");
+    assert.equal(go.contextWindow, 1_000_000);
+    assert.equal(policyForModel(go).triggerTokens, 650_000);
+    const alternate = effectiveProviderFor({ model: "new-model" }, go);
+    assert.equal(knownContextWindow(alternate), undefined);
+    const custom = { ...alternate, baseUrl: "https://test.invalid", model: go.model };
+    noteContextWindow(custom, 12_000);
+    assert.equal(knownContextWindow({ ...custom }), 12_000);
+    assert.equal(knownContextWindow({ ...custom, label: "other" }), undefined);
+    assert.equal(knownContextWindow({ ...custom, baseUrl: "https://another.invalid" }), undefined);
+    assert.equal(knownContextWindow(go), 1_000_000);
+    assert.equal(knownContextWindow(go.model), undefined);
+  });
+  withEnv({ ...CLEAN, AGENTBOX_CONTEXT_WINDOW: "120000" }, () => {
+    const go = resolveProvider("opencode-go");
+    assert.equal(policyForModel(go).triggerTokens, 78_000);
+    assert.equal(effectiveProviderFor({ provider: "deepseek" }, go).contextWindow, undefined);
+  });
+  for (const vars of [{ AGENTBOX_BASE_URL: "https://relay.invalid" }, { AGENTBOX_MODEL: "other" }]) {
+    withEnv({ ...CLEAN, ...vars, AGENTBOX_CONTEXT_WINDOW: "-1" }, () => {
+      assert.equal(policyForModel(resolveProvider("opencode-go")).triggerTokens, 60_000);
+    });
+  }
+});

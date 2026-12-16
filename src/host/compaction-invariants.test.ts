@@ -22,7 +22,7 @@ import type { AgentRecord } from "../agents/registry.ts";
 const MODEL = "fixture-compaction-model";
 noteContextWindow(MODEL, 3_000); // trigger ≈ 1950 tokens, tail ≈ 585
 
-const profile = { label: "fixture", model: MODEL, maxTokens: 1_000, keyEnv: "FIXTURE_KEY", vision: false } as unknown as ProviderProfile;
+const profile = { label: "fixture", model: MODEL, contextWindow: 3_000, maxTokens: 1_000, keyEnv: "FIXTURE_KEY", vision: false } as unknown as ProviderProfile;
 
 const CONSTRAINT = "CONSTRAINT: never push to main; the budget cap is $50";
 const PENDING = "PENDING: waiting on Chris to choose plan A or plan B";

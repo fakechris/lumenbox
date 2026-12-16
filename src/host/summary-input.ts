@@ -69,7 +69,7 @@ const CARRIED_NOTE = "[An earlier summary of what came before this history is ke
  * When one is carried the input says so, and when nothing but it is left the input is empty:
  * `nothingToFold` answers that without a model call.
  */
-export function summaryInputFor(all: readonly HistoryEntry[], model: string): SummaryInput {
+export function summaryInputFor(all: readonly HistoryEntry[], model: import("./context-window.ts").WindowRoute): SummaryInput {
   const entries = foldable(all);
   if (entries.length === 0) return { entries, omitted: 0 };
   const carried = entries.length < all.length;
