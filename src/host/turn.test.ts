@@ -1,3 +1,4 @@
+import { clearColdResults } from "./cold-results.ts";
 import { fixtureAdmission } from "../testing/admission.ts";
 /**
  * Integration tests for the turn loop, with the model and the box stubbed.
@@ -1320,11 +1321,13 @@ test("a summary is prepared in the background and adopted without a wait", async
     // The trigger is derived from what this history actually measures, so the test lands in the
     // background band (above 75% of the trigger, below the trigger) regardless of how estimation
     // changes later. Guessing a constant here is how a test starts passing for the wrong reason.
-    const measured = estimateTokens(entries as HistoryEntry[]);
+    const projected = clearColdResults(entries as HistoryEntry[], { now: Date.now(), pressure: true, readKept: true });
+    assert.ok(projected.cleared > 0);
+    const measured = estimateTokens(projected.entries);
     DEFAULT_POLICY.triggerTokens = Math.ceil(measured / 0.85);
     DEFAULT_POLICY.keepTailTokens = Math.ceil(measured / 4);
     assert.equal(
-      compactionUrgency(entries as HistoryEntry[], DEFAULT_POLICY),
+      compactionUrgency(projected.entries, DEFAULT_POLICY),
       "background",
       "the fixture has to sit in the band this test is about"
     );
