@@ -1689,7 +1689,10 @@ async function runContextTurn(agent: AgentRecord, inbound: readonly InboundMessa
       heard: isolated || work ? [] : registry.readHeard(agent.id, conversation),
       // Read fresh, which is what makes the plan and the todo list survive a compaction: they are in
       // the prompt rather than in the history a summary replaces.
-      durable: isolated ? {} : historicalState(registry.readDurableState(agent.id, conversation, policyView?.progressScope), generation),
+      durable: isolated ? {} : {
+        ...historicalState(registry.readDurableState(agent.id, conversation, policyView?.progressScope), generation),
+        hostRecords: policyView?.facts(registry.boxOf(agent.id)?.id),
+      },
       tasks: isolated ? [] : deps.tasks?.forAgent(agent.id).filter(task => !(sideWork && task.workRoot?.state.owner === agent.id && task.workRoot.state.status !== "answered" && task.workRoot.state.status !== "cancelled")).filter(task => (!work || task.id === taskBinding?.taskId || !!task.pursuit && task.conversation === conversation && !["complete", "cleared"].includes(task.pursuit.status)) && ( registry.contextVersion(agent.id, conversation) === 0 || (task.conversation ?? MAIN_CONVERSATION) === conversation)), ...(deps.tasks !== undefined ? { taskBoard: deps.tasks } : {}),
       resolution: deps.resolution,
       ...(deps.boxAccess !== undefined ? { boxAccess: deps.boxAccess } : {}),

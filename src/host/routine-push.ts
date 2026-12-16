@@ -1,3 +1,4 @@
+import { sameSource } from "./routine-facts.ts";
 import { randomUUID } from "node:crypto";
 import type { RunRecord } from "./routine-runs.ts";
 import type { Hooked, Listening } from "./routine-kinds.ts";
@@ -50,6 +51,15 @@ export class RoutinePushes {
     }
   }
 
+  // One skill can have a webhook, a listener and a timer. Include its other
+  // queued triggers without treating them as admitted under today's subscription.
+  countFor(key: string, agent: string, skill: Subscription) {
+    let count = 0;
+    for (const push of this.pending.get(key)?.values() ?? []) {
+      if (push.agent === agent && sameSource(push.binding, skill)) count++;
+    }
+    return count;
+  }
   count(key: string) { return this.pending.get(key)?.size ?? 0; }
   status(key: string, now: Date) {
     const queue = this.pending.get(key);

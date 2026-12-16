@@ -12,6 +12,7 @@ export interface PolicyStamp {
   routes: string;
 }
 export interface AuthorityCarrier extends ExecutionOwner {
+  readFacts?: import("./routine-facts.ts").ReadFacts;
   previousAuthority?: PolicyStamp | null | undefined;
   authority?: { stamp: PolicyStamp; text: string; progressScope?: string };
 }
@@ -89,7 +90,7 @@ export async function routinePolicy(run: RoutineRunMarks, agentId: string, boxId
     ].join("\n");
     return { stamp, text, ...scope };
   }
-  return { stamp, describe, ...scope };
+  return { stamp, describe, ...scope, facts: (box?: string) => run.readFacts?.(agentId, box) };
 }
 
 export function policySource(context: ToolContext) {

@@ -685,7 +685,7 @@ export class Orchestrator {
   readonly scheduler = new Scheduler({
     scopeBox: agent => this.boxFor(agent),
     allowed: skill => !this.governance.revoked(routineResource(skill)),
-    homeBox: () => this.registry.box.id, // its routines keep their bare slug in the run ledger; another box's are told apart (INV-2756)
+    homeBox: () => this.registry.box.id, routineDrafts: () => this.outboxDrafts.list(),
     precheck: async (skill, agent) => this.credentials.forRoutine(skill, agent), // skipped and held with missing_credentials (INV-1666)
     check: boxCheck(this, () => routineOutboundForHost(this, this.options)),
     idle: { lastPersonAt: boxId => lastPersonMessage(this.bus.heard, this.registry.agentsIn(boxId ?? this.registry.box.id).map(agent => agent.id)), continuous: id => this.spendLimits?.alertsOnly(id) === true }, spentSinceAgent: (sinceMs, agentId) => this.usage.spentSinceAgent(sinceMs, agentId), workDirOf: agent => workDir(this.registry.tryGet(agent) !== undefined ? this.boxEntryOf(agent) : undefined), // the run's prompt names its box's (INV-1737)

@@ -56,6 +56,7 @@ export interface Run extends AuthorityCarrier {
   toolScope?: readonly string[];
   clarifying?: boolean;
   historyLength?: number;
+  coalesced?: number;
   resumedFrom?: string;
   alertIds?: string[];
   incident?: import("./routine-incidents.ts").IncidentActions;

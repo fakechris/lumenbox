@@ -247,8 +247,8 @@ export class RoutineIncidents {
   }
 
   /** A pending send remains actionable even after the originating run leaves the page. */
-  waiting(key: string) {
-    return this.pendingReceipts(key).map(({ key: _, ...item }) => item);
+  waiting(key: string, includeQueued = false) {
+    return this.pendingReceipts(key, includeQueued).map(({ key: _, ...item }) => item);
   }
 
   /** One pass for the inbox across all routines. Do not ask someone to confirm a send still in flight. */
@@ -264,18 +264,19 @@ export class RoutineIncidents {
     return [...groups.values()];
   }
 
-  private pendingReceipts(key?: string) {
+  private pendingReceipts(key?: string, includeQueued = false) {
+    const open = (r: Receipt) => r.status === "pending" || (includeQueued && r.status === "queued");
     const waiting = new Map<string, { key: string; run: string; agent: string; ids: string[]; receipt: Receipt }>();
     for (const entry of this.alerts.values()) {
       if ((key !== undefined && entry.last.key !== key) || entry.dismissed) continue;
       for (const receipt of entry.receipts.values()) {
-        if (receipt.kind !== "send" || receipt.status !== "pending" || !receipt.attempt) continue;
+        if (receipt.kind !== "send" || !open(receipt) || !receipt.attempt) continue;
         const original = this.origins.get(receipt.attempt);
         if (original) waiting.set(JSON.stringify([original.key, receipt.id]), { ...original, receipt });
       }
     }
     for (const { origin, receipt } of this.reports.values()) {
-      if ((key === undefined || origin.key === key) && receipt.status === "pending") {
+      if ((key === undefined || origin.key === key) && open(receipt)) {
         waiting.set(JSON.stringify([origin.key, receipt.id]), { ...origin, receipt });
       }
     }

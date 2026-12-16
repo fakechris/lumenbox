@@ -11,6 +11,7 @@ import type { RunResult } from "./run-result.ts";
 /** How one run ended, as its runner tells it: the result, why, a code, its own turns' tokens (INV-2153), and what it reported in one line (INV-2641). */
 export type RunEnd = { result: RunResult; reason?: string; code?: string; modelFailure?: string; tokens?: number; said?: string; found?: string };
 export interface SchedulerDeps {
+  routineDrafts?: () => readonly import("./outbox-drafts.ts").Draft[];
   scopeBox?: (agent: string) => import("./routine-resources.ts").ScopeBox | undefined;
   allowed?: (skill: { slug: string; boxId?: string }) => boolean;
   /** The installation's own box: its routines keep their bare slug as their key, on disk and in memory (routine-ledger.ts, INV-2756). */
