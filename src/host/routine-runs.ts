@@ -42,6 +42,9 @@ export interface RunRecord {
   listenerReceipt?: string;
   push?: import("./routine-push.ts").PendingPush;
   pushId?: string;
+  deferredWindow?: import("./routine-overlap.ts").DeferredWindow;
+  nextWindow?: string;
+  receivedAt?: string;
   scopes?: import("./routine-resources.ts").ProcessScope[];
   boot?: string;
   execution?: import("./routine-execution.ts").ExecutionRef;
@@ -140,6 +143,7 @@ export function previousPolicy(records: readonly RunRecord[], slug: string, agen
 
 /** One run as a person reads it. */
 export interface RoutineRun {
+  lastDeliveryMs?: number;
   effect?: "unknown";
   authority?: import("./routine-authority.ts").PolicyStamp;
   alertIds?: string[];
@@ -189,6 +193,7 @@ export const CUT_BY_RESTART = "the host restarted while it was running; it was n
 export function runsOf(records: readonly RunRecord[], slug: string, options: { limit?: number; running?: boolean } = {}): RoutineRun[] {
   const runs: RoutineRun[] = [];
   const byRun = new Map<string, RoutineRun>();
+  const received = new Map<string, number>();
   let open: RoutineRun | undefined;
   /** The run whose end said a retry was coming. It reads as retrying until that retry starts; not once another run took its place, or the retry was closed. */
   let waiting: RoutineRun | undefined;
@@ -199,6 +204,11 @@ export function runsOf(records: readonly RunRecord[], slug: string, options: { l
       if (target && record.receipt) {
         target.receipts ??= [];
         target.receipts.push(record.receipt);
+        const at = record.run && received.get(record.run);
+        if (typeof at === "number" && record.receipt.kind === "send" && record.receipt.status === "delivered" && !record.receipt.by) {
+          const elapsed = Date.parse(record.at) - at;
+          if (elapsed >= 0) target.lastDeliveryMs = Math.max(elapsed, target.lastDeliveryMs ?? 0);
+        }
       }
       continue;
     }
@@ -210,6 +220,7 @@ export function runsOf(records: readonly RunRecord[], slug: string, options: { l
       open = { at: record.at, outcome: "running", ...(record.process || record.alertIds ? pick(record, ["run", "trigger", "process", "source", "alertIds"]) : {}),
         ...pick(record, ["agent", "deliver", "manual", "retry", "conversation", "check", "checkSaid"]) };
       if (record.run) byRun.set(record.run, open);
+      if (record.run && record.receivedAt) received.set(record.run, Date.parse(record.receivedAt));
       runs.push(open);
     } else if (record.event === "finished") {
       const run = open ?? (runs.push({ at: record.at, outcome: "done" }), runs[runs.length - 1]!);

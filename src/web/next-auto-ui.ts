@@ -309,6 +309,7 @@ function autoRuns(routine) {
       });
     }
     // What the run cost and where it is (INV-2036): a run that did nothing shows it, not just "Done".
+    if (run.lastDeliveryMs != null) line.appendChild(el("span", "why", t("ui.next.auto.receiptTime", { s: Math.round(run.lastDeliveryMs / 1000) })));
     if (run.ms != null) line.appendChild(el("span", "why", t("ui.next.auto.took", { s: Math.round(run.ms / 1000), tokens: (run.tokens || 0).toLocaleString() })));
     if (run.agentId && !run.own && (run.outcome === "running" || run.tokens > 0)) { // a run that never started has no chat to open, nor has one in the routine's own conversation
       var go = el("button", "act", t("ui.next.auto.openRun", { name: run.agentName || "" }));
@@ -365,6 +366,8 @@ function renderAuto(view) {
     var toggle = el("button", "act", t(routine.paused ? "ui.app.turn-on" : "ui.next.auto.pause")), run = el("button", "act", t("ui.next.auto.run"));
     var when = routine.nextRun ? t("ui.next.auto.next", { when: new Date(routine.nextRun).toLocaleString() }) : routine.paused || routine.ended ? "" : t("ui.next.auto.event");
     body.appendChild(el("div", "title", routine.name || routine.slug));
+    if (routine.bufferedWindows) body.appendChild(el("div", "why", t("ui.next.auto.buffered", { n: routine.bufferedWindows })));
+    if (routine.windowTiming && routine.windowTiming.over) body.appendChild(el("div", "why", t("ui.next.auto.windowTiming", routine.windowTiming)));
     if (routine.pendingPushes) body.appendChild(el("div", "why", t("ui.next.auto.pendingPushes", { n: routine.pendingPushes })));
     body.appendChild(el("div", "why", [routine.described || routine.schedule || "", when].filter(Boolean).join(" · ")));
     if (routine.process) {

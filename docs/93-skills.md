@@ -147,6 +147,7 @@ refused, because the description is the only thing read when choosing a skill.
 | `match` | With `trigger: message`, a `/regex/flags` or a phrase matched case-insensitively. Fires once per matching message from a person and replies where it was said. | — | Missing with `trigger: message`; set without it; set with `trigger: webhook`; an invalid regex. |
 | `chat` | With `trigger: message`, the one chatKey (or its threads) to listen in. | Every chat. | — (ignored without a listener). |
 | `paused` | `true`: off until a person turns it on. | Not paused. Only the exact word `true` pauses. | — |
+| `overlap` | Recurring schedules only. `coalesce` retains one follow-up when scheduled windows find an active run. It checks the same agent, schedule and destination, and uses the ordinary pause, check and permission gates on the next available tick. The skill decides coverage from its own cursor. `skip` samples only at future due times. Neither replays pre-upgrade skips or downtime. | `coalesce` | Other values, one-shot or non-scheduled skills. |
 | `when_idle` | `run`: the routine keeps its schedule when nobody has written to the box for days (a weekly report). `pause`: it stops with the rest and resumes when a person writes (docs/04 §14, INV-741). | `pause`; on an organisation server `run`, and only a written `pause` holds it (INV-3001). | Any other word. |
 | `urgency` | `urgent`: what fires the routine, what it reports and that it stopped running take attention — background work makes way, the person is told at once past the quiet window and the daily allowance, and it leads "Needs you" (docs/118, INV-2643). Only a person sets it: an agent's write that adds the line loses it. | `normal`. | Any word but `normal` or `urgent`. |
 | `mode` | `off`, `observe` or `auto`: how a routine may act (§4). | `auto`. | Any other word — "observe" misspelt must not mean "run". |
@@ -355,8 +356,17 @@ a second mechanism.
 store: the difference between a recipe and an automation is a line of frontmatter. All of
 them are listed in the web app's Automations tab, and their runs go through the ordinary turn:
 the routine's agent, the policy gate, the budget, the same records. Runs of one routine never
-overlap (a fire that finds the last still going is skipped and logged), and a missed window is
-not caught up. A run is told it was started by a timer, a message or a webhook, not by a person.
+overlap. Listener and webhook events wait individually. Overlapping recurring timers keep
+one follow-up by default. Sampling routines can specify `overlap: skip`. A host restart
+preserves a recorded follow-up, without inventing work for downtime. The timer supplies
+the first and last observed trigger and the count. Check actual coverage against the skill's
+own durable progress. A missed trigger alone cannot prove a business operation is outstanding.
+Automations reports runs that finished after their next scheduled time among up to 20
+recently finished recurring runs. This is a timing signal only. It never stops a run or
+confirms an external delivery. Where a host send receipt exists, run history also
+reports time from the observed trigger (including queue time) to the last channel delivery
+receipt. Manual verification, process exits and model text supply no delivery timestamp.
+A timer observes a window, not the upstream business event's exact arrival time.
 
 Two switches, for two different reasons:
 

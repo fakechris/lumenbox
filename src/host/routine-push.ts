@@ -9,7 +9,7 @@ export interface ListenerMessage {
   messageId?: string;
   senderLabel?: string;
 }
-type Payload = { kind: "listener"; message: ListenerMessage } | { kind: "webhook"; body: string; from?: string; direct?: true };
+type Payload = { receivedAt: string } & ({ kind: "listener"; message: ListenerMessage } | { kind: "webhook"; body: string; from?: string; direct?: true });
 export type PendingPush = Payload & { id: string; key: string; agent: string; binding: string; receipt?: string };
 
 // A queued event is input, never a capability. Check the subscription again on dispatch.
