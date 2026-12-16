@@ -18,6 +18,9 @@ import { AgentBus } from "../agents/bus.ts";
 import { dispatchTool, type ToolContext } from "./tools.ts";
 import { parseReadOutcome } from "./read-outcome.ts";
 import { keepToolResult } from "./results.ts";
+import { previousSummary, showEvidence } from "./evidence-view.ts";
+import { extractAnchors, buildSummaryPrompt, type HistoryEntry } from "./compaction.ts";
+import { recordedResult } from "./cold-results.ts";
 import { storableResult } from "./turn.ts";
 
 import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
@@ -56,6 +59,27 @@ test("what the cut took can be asked for again, by the call that produced it", a
     );
     assert.ok((stored.content as { text: string }[])[0]!.text.length < LONG.length / 4, "it really was cut");
 
+    const record = JSON.stringify(stored);
+    const entries: HistoryEntry[] = [
+      { role: "assistant", kind: "blocks", blocks: [{ type: "tool_use", id: "toolu_01abc", name: "browser_read", input: {} }], at: "" },
+      { role: "user", kind: "results", blocks: [stored], at: "" },
+    ];
+    assert.ok(record.includes(root));
+    const references = extractAnchors(entries);
+    assert.ok(references.includes('Result call "toolu_01abc"'));
+    assert.ok(!JSON.stringify(references).includes(root));
+    assert.ok(!buildSummaryPrompt(entries).includes(root));
+    for (const canRead of [false, true]) {
+      const view = [{ role: "user" as const, content: [stored] }];
+      showEvidence(view, canRead);
+      const excerpt = JSON.stringify(view);
+      assert.ok(!excerpt.includes(root));
+      assert.equal(excerpt.includes("ReadKept"), canRead);
+      assert.equal(JSON.stringify(stored), record);
+    }
+    assert.equal(recordedResult(entries, "toolu_01abc"), undefined, "no intact fallback when the archive expires");
+    const alias = await dispatchTool("ReadKept", { call: "1-toolu_01abc" }, contextFor(nova));
+    assert.ok(alias.isError);
     const back = await dispatchTool("ReadKept", { call: "toolu_01abc" }, contextFor(nova));
     assert.ok(!back.isError, back.text.slice(0, 200));
     const parsed = parseReadOutcome(back.text);
@@ -156,4 +180,22 @@ test("past the retention window there is nothing to find, and it says where the 
   } finally {
     cleanup();
   }
+});
+
+
+test("old host paths are omitted from summary replay, real sandbox files still work", t => {
+  const before = process.env.AGENTBOX_HOME;
+  t.after(() => {
+    if (before === undefined) delete process.env.AGENTBOX_HOME;
+    else process.env.AGENTBOX_HOME = before;
+  });
+  process.env.AGENTBOX_HOME = "/state";
+  const sandbox = "/home/box/work/results/2026-12/notes.txt";
+  const shown = previousSummary("full output kept: /state/results/2026-12/turn-id.txt\n" + sandbox);
+  assert.ok(!shown.includes("/state/results/"));
+  assert.ok(shown.includes(sandbox));
+  const spill = "[full output kept: /home/box/.spool/job.log — all 40000 bytes of stdout]";
+  const view = [{ role: "user" as const, content: [{ type: "tool_result" as const, tool_use_id: "shell", content: spill }] }];
+  showEvidence(view, true);
+  assert.equal(view[0]!.content[0]!.content, spill);
 });

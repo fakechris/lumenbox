@@ -248,9 +248,10 @@ export function findKeptResult(
         continue;
       }
       const head = readFrontmatter(text);
-      if (head.agent_id !== owner.agentId) return undefined;
+      // A filename suffix is only an index. Different call ids can share it.
+      if (head.tool_use_id !== toolUseId || head.agent_id !== owner.agentId) continue;
       // A result from another conversation is another room's, even for the same agent.
-      if (head.conversation !== undefined && head.conversation !== owner.conversation) return undefined;
+      if ((head.conversation ?? "main") !== (owner.conversation ?? "main")) continue;
       const end = text.indexOf("\n---\n", 4);
       const body = end === -1 ? "" : text.slice(end + 5).replace(/\n$/, "");
       return {

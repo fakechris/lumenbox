@@ -120,6 +120,7 @@ import { anchorOf } from "./history.ts"; import { nothingToFold, summaryInputFor
 import { DURABLE_RESULT_CHARS, type ResolutionConfig } from "../protocol/index.ts";
 import type { KeptEvidence } from "./resume.ts";
 import { keepToolResult, readKeptSources, RESULT_KEPT_MARKER } from "./results.ts"; import { keepFreshResults, requestHistory } from "./cold-results.ts";
+import { previousSummary, showEvidence } from "./evidence-view.ts";
 import { keptPointer, parseKeptPointer } from "./fetched.ts";
 import { checkQuotes, quoteReportLine } from "./quote-check.ts"; import { answerAfterSendBack, NOT_YET_SEEN } from "./sent-back.ts"; import { unrequestedTurn } from "./turn-standing.ts";
 import { deliverableReport, MAX_DELIVERABLE_NUDGES, outboxFindings } from "./deliverables.ts";
@@ -1297,7 +1298,7 @@ export function historyToMessages(
     if ("kind" in entry) {
       if (entry.kind === "summary") {
         // Carried summaries first, word for word (summary-carry.ts).
-        for (const one of [...carriedBy(entry as SummaryEntry), entry]) messages.push({ role: "user", content: one.text });
+        for (const one of [...carriedBy(entry as SummaryEntry), entry]) messages.push({ role: "user", content: previousSummary(one.text) });
         // The person's own words from the summarised range, verbatim (INV-1187).
         const words = (entry as SummaryEntry).personWords;
         if (words !== undefined && words.length > 0) {
@@ -2068,8 +2069,8 @@ ${outcome.text}`;
         ...historyToMessages(requestHistory(history, provider, readKept)),
         { role: "user", content: [turnText, endedNote, standingNotice, tail, opener].filter(part => part !== undefined).join("\n\n") },
       ];
-  // A continued turn appends nothing new for the model to answer: the next observation is the
-  // result it was waiting on, already in the history. The one exception is a history that
+  showEvidence(messages, readKept);
+  // A continuation already has its next observation, unless its history
   // ends on the model's own words — a filed answer written before the call was — where the
   // wire needs a user message; a one-line host note is the least that satisfies it.
   if (continuing && messages[messages.length - 1]?.role !== "user") {
@@ -2271,6 +2272,7 @@ ${outcome.text}`;
       else messages.push({ role: "user", content: hostContext(rebuilt) });
     } else system[1] = { type: "text", text: rebuilt, ...cache };
     keepFreshResults(fresh, messages, answering, system, tools);
+    showEvidence(messages, readKept);
     if (signal.aborted) throw new TurnAborted();
   }
 
