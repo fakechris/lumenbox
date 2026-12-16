@@ -83,7 +83,7 @@ function machine(root: string, shape: Shape, writes: string[], ready: boolean) {
 export async function completeHandoff(shape: Shape, root: string, interrupt: Interruption) {
   const writes: string[] = [];
   const before = machine(root, shape, writes, false);
-  const owner = before.registry.create({ name: "Ada" });
+  const owner = before.registry.create({ name: "Ada", boxId: before.registry.defaultBox().id });
   const agentId = owner.id;
   const parent = "main";
   const participant = { agent: agentId, conversation: parent, box: before.registry.boxOf(agentId).id };
@@ -92,10 +92,10 @@ export async function completeHandoff(shape: Shape, root: string, interrupt: Int
   before.bus.holdUntil = new Promise(() => {});
   let image: string;
   try {
-    const peer = area === "peer" ? before.registry.create({ name: "Ben" }) : undefined;
+    const peer = area === "peer" ? before.registry.create({ name: "Ben", boxId: before.registry.defaultBox().id }) : undefined;
     const childScope = peer ? { ...scope, lineage: { ...scope.lineage, participants: [{ agent: peer.id, conversation: parent, box: before.registry.boxOf(peer.id).id }] } } : scope;
     if (shape === "priority while busy") {
-      const second = before.registry.create({ name: "Chris" });
+      const second = before.registry.create({ name: "Chris", boxId: before.registry.defaultBox().id });
       before.bus.send({ fromId: second.id, toId: owner.id, text: "Await final figure", expectResult: false, childScope: { ...scope, lineage: { id: "second", participants: [{ agent: second.id, conversation: parent, box: before.registry.boxOf(second.id).id }] } } });
     }
     image = await interrupt(area === "peer" ? "agents/inbox.ts" : "host/pending-work.ts", async () => {
