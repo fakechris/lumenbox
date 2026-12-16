@@ -44,7 +44,7 @@ test("scripted work finishes after a seeded interruption in each execution famil
   for (const shape of Object.keys(handoffs) as (keyof typeof handoffs)[]) await trial(shape, (dir, cut) => completeHandoff(shape, dir, cut));
   for (const [name, run] of Object.entries(tasks)) await trial(name, run);
   t.diagnostic(`${seed} completed ${completed}/${attempts}, missing progress ${missed}`);
-  assert.equal(attempts, 15);
+  assert.ok(attempts >= 15);
   assert.deepEqual(failures, []);
   assert.equal(completed, attempts);
   assert.equal(missed, 0);

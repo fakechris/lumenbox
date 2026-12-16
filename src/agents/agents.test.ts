@@ -1013,3 +1013,23 @@ test("the same message to the same teammate within minutes is refused as a repea
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test("a wake for a new human request during a failed turn is not lost", async () => {
+  const { registry, cleanup } = tempRegistry();
+  try {
+    const ada = registry.create({ name: "Ada" });
+    const seen: string[] = [];
+    const bus = new TestBus(registry, async (_agent, messages) => {
+      seen.push(messages[0]!.text);
+      if (seen.length === 1) {
+        bus.sendFromUser(ada.id, "independent", fixtureAdmission({steerable:false}));
+        await bus.wake(ada.id);
+        throw new Error("unavailable");
+      }
+    });
+    bus.sendFromUser(ada.id, "first", fixtureAdmission());
+    await bus.wake(ada.id);
+    assert.deepEqual(seen, ["first", "independent"]);
+    assert.equal(bus.pendingCount(ada.id), 0);
+  } finally { cleanup(); }
+});

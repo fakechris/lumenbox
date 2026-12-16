@@ -108,7 +108,7 @@ export class AgentBus {
   readonly flight = new InFlight();
   private get active(): ReadonlyMap<string, ActiveTurn> { return this.flight.byQueue; }
   /** Worker loops already running, by workerKey, so a burst collapses into one turn. */
-  private readonly wakeScheduled = new Set<string>();
+  private readonly wakeScheduled = new Map<string, Set<string>>();
   /**
    * Who is waiting to hear that steering arrived, by workerKey.
    *
@@ -911,31 +911,27 @@ export class AgentBus {
 
     await run;
 
-    // Anything that landed for this conversation during the turn — or the priority
-    // message that cut it short — deserves a follow-up. When this call came from a
-    // worker loop, that loop handles it and the guard makes this a no-op.
+    // Follow up on arrivals and priority interrupts. Existing workers coalesce the wake.
     if (this.ready(agentId, conversation).length > 0 || this.ready(agentId, SIDE_LANE).length > 0) {
       void this.wake(agentId);
     }
   }
 
-  /**
-   * Drives turns for an agent, one worker loop per conversation, concurrently.
-   *
-   * Each conversation with queued messages gets its own loop that drains that
-   * conversation until it is empty — so a long team-room task and a quick Telegram
-   * question progress at the same time rather than one waiting on the other. A loop
-   * is guarded by its workerKey, so a burst in one conversation still collapses into
-   * a single turn there, and the loop is what makes a priority interrupt safe: it
-   * re-runs after the aborted turn unwinds without dropping the message that caused it.
-   */
+  // One worker per conversation. Coalesce wakes without losing new root work.
   async wake(agentId: string): Promise<void> {
     this.dropStaleWork(agentId);
     const loops: Promise<void>[] = [];
     for (const conversation of this.pendingConversations(agentId)) {
       const key = workerKey(agentId, conversation);
-      if (this.wakeScheduled.has(key)) continue;
-      this.wakeScheduled.add(key);
+      const pendingWake = this.wakeScheduled.get(key);
+      if (pendingWake) {
+        // A concurrent wake for a fresh root survives failure. Derived messages
+        // from the failing turn cannot perpetually schedule their own retries.
+        for (const m of this.ready(agentId, conversation)) if (m.execution?.kind === "root") pendingWake.add(m.id);
+        continue;
+      }
+      const roots = new Set<string>();
+      this.wakeScheduled.set(key, roots);
 
       loops.push(
         (async () => {
@@ -950,12 +946,15 @@ export class AgentBus {
               try {
                 await this.runExclusive(agentId, { userDriven: false, conversation, unattended });
                 remaining = undefined;
+                roots.clear();
               } catch (error) {
                 // A started turn reports its own failure (turn-exit.ts).
                 const said = error instanceof Error ? error.message : String(error); // of no turn: the conversation's own failure, and it says so (INV-2853)
                 if (!unattended.told) this.onEvent({ type: "turn_failed", agentId, conversation, scope: "conversation", messageIds: unattended.took ?? [], error: said, waiting: this.queuedCount(agentId, conversation) });
                 const left = unattended.batch;
                 if (!left || !unattended.took?.some(id => left.has(id))) return;
+                for (const id of roots) left.add(id);
+                roots.clear();
                 for (const id of unattended.took) left.delete(id);
                 remaining = left;
               }
