@@ -522,7 +522,7 @@ function appendInboxRows(list, items, unread) {
       parent = section;
     }
     rows.forEach(function (item) {
-      var row = inboxRow(item, unread && next.readOnly);
+      var row = inboxRow(item, unread && (next.readOnly || item.dutyView?.hidden));
       if (unread) row.dataset.toRead = "1";
       parent.appendChild(row);
     });
@@ -532,19 +532,13 @@ function appendInboxRows(list, items, unread) {
 function renderInbox(view) {
   if (next.mine.length === 0) view.appendChild(el("p", "empty", t("ui.next.inbox.empty")));
   var list = el("div", "list");
-  var shifts = new Map(), active = new Set();
+  var active = new Set();
   next.mine.forEach(function (item) {
     if (!item.duty) return;
     active.add("duty:" + item.ref + ":" + item.duty.version);
-    var process = item.duty.process;
-    if (!shifts.has(process)) shifts.set(process, []);
-    shifts.get(process).push(item);
   });
   Object.keys(store.ui.forms).forEach(function (key) { if (key.startsWith("duty:") && !active.has(key)) delete store.ui.forms[key]; });
-  shifts.forEach(function (items, process) {
-    list.appendChild(el("h2", "group", process));
-    appendInboxRows(list, items, false);
-  });
+  dutySections(list, next.mine.filter(function (item) { return item.duty; }), false);
   INBOX_GROUPS.forEach(function (name) {
     var items = next.mine.filter(function (item) { return !item.duty && nextInboxGroupOf(item.kind) === name; });
     if (items.length === 0) return;
@@ -563,7 +557,8 @@ function renderInbox(view) {
     history.dataset.foldKey = "notice-history";
     history.appendChild(el("summary", "group", t("ui.next.inbox.history", { n: next.noticeHistory.length })));
     history.appendChild(el("p", "why", t("ui.next.inbox.historyHint")));
-    appendInboxRows(history, next.noticeHistory, true);
+    dutySections(history, next.noticeHistory.filter(function (item) { return item.duty; }), true);
+    appendInboxRows(history, next.noticeHistory.filter(function (item) { return !item.duty; }), true);
     list.appendChild(history);
   }
   if (list.childNodes.length) view.appendChild(list);

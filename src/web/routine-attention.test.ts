@@ -2,7 +2,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { RoutineIncidents } from "../host/routine-incidents.ts";
 import { routineAttention, type Viewer } from "./decisions.ts";
-import type { RunRecord } from "../host/routine-runs.ts";
+import { RoutineExecutions } from "../host/routine-execution.ts";
+import { RoutineHolds, type RunRecord } from "../host/routine-runs.ts";
 
 test("receipt holds survive a restart independently of help cards, scoped to the person, agent and Box", () => {
   const records: RunRecord[] = [];
@@ -24,7 +25,7 @@ test("receipt holds survive a restart independently of help cards, scoped to the
   const viewer: Viewer = { principalId: "alice", role: "admin", identities: [], all: false,
     sees: { agent: id => id === "ada", box: id => id === "box", task: () => true } };
   const notices = (who = viewer, owner: string | null = "alice") => routineAttention(
-    { incidents: replay(), status: async () => [] }, () => owner ?? undefined, () => "home", id => ({ id, name: id })).receiptReviews!(who);
+    { incidents: replay(), holds: new RoutineHolds(), executions: new RoutineExecutions(), status: async () => [] }, () => owner ?? undefined, () => "home", id => ({ id, name: id })).receiptReviews!(who);
   const [row] = notices();
   assert.equal(notices().length, 1);
   assert.deepEqual(row?.place, { view: "auto", routine: "watch", boxId: "box" });

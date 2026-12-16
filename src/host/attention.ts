@@ -77,6 +77,7 @@ export interface AttentionItem {
   agentId?: string;
   /** The one person it waits on, when it is one person's: a question put to them, their own work's close or re-authorising (INV-2350). */
   for?: string;
+  dutyView?: { snapshot: string; hidden: boolean };
   duty?: { kind: import("./routine-help.ts").HelpKind; version: number; process: string; alertId?: string; question?: string; at?: string; runId?: string };
   /** The task's stage by the table in task-stage.ts (INV-1464), on items that are about a task. */
   stage?: TaskStage;
@@ -180,7 +181,7 @@ export interface AttentionInput {
   /** Urgent events nobody has dismissed (exceptions.ts `noteUrgentEvent`, INV-2643): the host's own sentence about each. */
   urgentEvents?: readonly { id: string; reason: string; attempt: number; agent?: string }[];
   /** Notices no chat door could carry to a person (exceptions.ts `noteForPeople`, INV-2680): the host's sentence about each, until dismissed. */
-  notices?: readonly { firstAt?: string; task?: string; id: string; reason: string; attempt: number; agent?: string; subject?: string; help?: import("./routine-help.ts").RoutineHelp }[];
+  notices?: readonly { dutyView?: AttentionItem["dutyView"]; firstAt?: string; task?: string; id: string; reason: string; attempt: number; agent?: string; subject?: string; help?: import("./routine-help.ts").RoutineHelp }[];
   /**
    * No person: the installation's own credential, which is the operator. They get
    * everything with a clock on it rather than nothing — an empty page for the one caller
@@ -507,7 +508,9 @@ export function attentionFor(input: AttentionInput): Attention {
     if (!entry.help && !urgent.has(entry) && task && !isLive(task)) {
       destination = noticesAt(Date.parse(task.updatedAt) > Date.parse(entry.firstAt ?? "") ? task.updatedAt : entry.firstAt);
     }
+    if (entry.dutyView?.hidden) destination = history;
     destination.push({
+      ...(entry.dutyView ? { dutyView: entry.dutyView } : {}),
       kind: "exception", ref: entry.id, title: entry.reason, ...(urgent.has(entry) ? { urgent: true as const } : {}), decision: !!entry.help, ignored: entry.help ? { code: "failure-stays" } : { code: "nothing" },
       ...(!entry.help ? { resolution: entry.task ? { kind: "task" as const, subject: task && task.title || entry.task } : { kind: "notice" as const } } :
         !entry.help.owner ? { resolution: { kind: "help" as const, subject: routine?.slug, help: entry.help.kind } } : {}),

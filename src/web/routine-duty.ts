@@ -2,6 +2,7 @@ import { redactText } from "../host/secret-redaction.ts";
 import type { Principal } from "../host/principals.ts";
 import { handler } from "../host/routine-help.ts";
 import type { ExceptionEntry } from "../host/exceptions.ts";
+import { routineOfKey } from "../host/routine-ledger.ts";
 import type { Scheduler } from "../host/schedule.ts";
 import { mayEnterBox } from "../box/membership.ts";
 import { apiError } from "./api-error.ts";
@@ -9,16 +10,17 @@ import type { ExceptionRouteDeps } from "./exception-routes.ts";
 
 export interface DutyDeps {
   people(): readonly Principal[];
-  onDuty: (agent: string, person: string, admin: boolean) => boolean;
-  scheduler: Pick<Scheduler, "resumeDuty">;
+  onDuty: (agent: string, person: string, admin: boolean, key?: string) => boolean;
+  scheduler: Pick<Scheduler, "resumeDuty"> & DutyState;
 }
 
 export function canReceiveDuty(people: Pick<import("../host/principals.ts").Principals, "byId">,
-  registry: Pick<import("../agents/registry.ts").AgentRegistry, "tryGet" | "boxOf">,
-  agent: string, id: string, admin: boolean) {
+  registry: Pick<import("../agents/registry.ts").AgentRegistry, "tryGet" | "boxOf"> & { box?: { id: string } },
+  agent: string, id: string, admin: boolean, key?: string) {
   const person = people.byId(id);
   return person?.id === id && person.identities.length > 0 && person.role !== "viewer" &&
-    (!admin || person.role === "admin") && !!registry.tryGet(agent) && mayEnterBox(registry.boxOf(agent), id);
+    (!admin || person.role === "admin") && !!registry.tryGet(agent) &&
+    (!key || (routineOfKey(key).boxId ?? registry.box?.id) === registry.boxOf(agent).id) && mayEnterBox(registry.boxOf(agent), id);
 }
 
 export function dutyChoices(entry: ExceptionEntry, deps: DutyDeps) {
@@ -74,4 +76,34 @@ export async function dutyAction(entry: ExceptionEntry, body: Record<string, unk
     return { status: 200, body: { ok: true, repaired: true } };
   }
   return result.ok ? ok : denied;
+}
+
+type DutyState = Pick<Scheduler, "holds" | "executions"> & { incidents: Pick<Scheduler["incidents"], "waiting" | "reviewRequired"> };
+
+/** One synchronous read per scope, valid only for this render or this commit. */
+export function dutyDisplayFilter(state: DutyState) {
+  const blocked = new Map<string, "all" | Set<string>>();
+  return (entry: ExceptionEntry) => {
+    const key = entry.subject, run = entry.help?.origin?.runId;
+    if (!blocked.has(key)) {
+      const all = !!state.holds.holdOf(key) || state.incidents.reviewRequired(key);
+      blocked.set(key, all ? "all" : new Set(state.incidents.waiting(key).flatMap(item => item.ids)));
+    }
+    const held = blocked.get(key)!;
+    return held !== "all" && (!entry.help?.alertId || !held.has(entry.help.alertId)) && (!run || state.executions.decision(run) !== "active");
+  };
+}
+
+/** The chosen action is a view preference. It cannot admit work or resolve a help request. */
+export function displayDuties(body: Record<string, unknown>, deps: ExceptionRouteDeps) {
+  const { duty, ledger } = deps, by = deps.viewer?.person;
+  const stale = { status: 409, body: apiError("duty-unavailable", {}) };
+  if (!by || !duty || !Array.isArray(body.items)) return stale;
+  const first = ledger.get(body.items[0]?.id);
+  if (!first?.agent || !first.help?.owner || handler(first.help) !== by || !deps.mayRead(first.agent)) return stale;
+  if (deps.refused(first.agent)) return { status: 0, body: null };
+  const available = dutyDisplayFilter(duty.scheduler);
+  const ok = ledger.displayDuties(by, body.action === "archive", body.items, entry =>
+    duty.onDuty(entry.agent!, by, false, entry.subject) && !startingDuty(deps, entry.id) && available(entry));
+  return ok ? { status: 200, body: { ok: true } } : stale;
 }
