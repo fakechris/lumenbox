@@ -7,6 +7,7 @@ import { executionTarget } from "./tool-roster.ts"; import { resolveAllowedMcpTo
 import { TASK_PROGRESS_TOOL, runTaskProgressTool } from "./task-progress-tool.ts";
 import { childExecution, routineOwner } from "./routine-execution.ts";
 import { routineAction, shellDisposition } from "./routine-retry-policy.ts";
+import { saveCheckpoint } from "./routine-progress.ts";
 import { policySource } from "./routine-authority.ts";
 import { ROUTINE_OUTCOME_TOOL, type RoutineRunOf, dispatchRoutineOutcome, routineOutcomeToolDefinition } from "./routine-outcome.ts";
 import { ROUTINE_OUTBOUND_TOOL, type RoutineOutboundBridge, dispatchRoutineOutbound, routineOutboundToolDefinition } from "./routine-outbound.ts"; import { routineShellGate } from "./routine-shell-outbound.ts";
@@ -73,7 +74,6 @@ import {
   validateCheckpoint,
   validatePlan,
   validateTodos,
-  withCheckpoint,
 } from "./durable.ts";
 import { jobsTool } from "./jobs-tool.ts";
 import { describeEnvShape, envShape, looksLikeEnvFile } from "./env-shape.ts";
@@ -4232,15 +4232,7 @@ async function invokeTool(name: string, input: Record<string, unknown>, context:
       const value = String(input.value ?? "");
       const rejected = validateCheckpoint(name, value);
       if (rejected !== undefined) return { text: inBox(rejected.reason, boxOf(context)), isError: true };
-      const partial = input.partial !== false;
-      const state = context.registry.readDurableState(context.agent.id, context.conversation);
-      const next = withCheckpoint(state.checkpoints, { ...policySource(context), name, value, at: new Date().toISOString(), partial });
-      context.registry.writeCheckpoints(context.agent.id, next, context.conversation);
-      return {
-        text:
-          `Checkpointed "${name}"${partial ? " (partial)" : " (final)"}. It is in your prompt from the next ` +
-          `round and goes to the person if this turn stops before you reply. ${next.length} checkpoint(s) held.`,
-      };
+      return { text: saveCheckpoint(context, name, value, input.partial !== false) };
     }
 
     case "SetTodos": {

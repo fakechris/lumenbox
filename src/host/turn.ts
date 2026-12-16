@@ -131,7 +131,8 @@ import { closingNudge, guardsEnabled, readsAsChinese } from "./guards.ts";
 import { malformedNudge, malformedOutput, sanitizeHistoryText } from "./output-integrity.ts";
 import { type GoalTurnReport, isWorkingTool } from "./goal-loop.ts";
 import { type BudgetSlice, sliceOrigin } from "./long-request.ts";
-import { isReadTool, readLoadNudge, readLoadNudgeDue } from "./read-load.ts";
+import { nearCompaction, progressReminder } from "./routine-progress.ts";
+import { readLoadSignal } from "./read-load.ts";
 import { commandIsConfirmed, type GoalGate } from "./goal-gate.ts"; import { recordedEndsNote } from "./job-end.ts";
 import { DEFAULT_TOKEN_WEIGHTS, weightedCost } from "./goal-mode.ts";
 import {
@@ -1688,7 +1689,7 @@ async function runContextTurn(agent: AgentRecord, inbound: readonly InboundMessa
       heard: isolated || work ? [] : registry.readHeard(agent.id, conversation),
       // Read fresh, which is what makes the plan and the todo list survive a compaction: they are in
       // the prompt rather than in the history a summary replaces.
-      durable: isolated ? {} : historicalState(registry.readDurableState(agent.id, conversation), generation),
+      durable: isolated ? {} : historicalState(registry.readDurableState(agent.id, conversation, policyView?.progressScope), generation),
       tasks: isolated ? [] : deps.tasks?.forAgent(agent.id).filter(task => !(sideWork && task.workRoot?.state.owner === agent.id && task.workRoot.state.status !== "answered" && task.workRoot.state.status !== "cancelled")).filter(task => (!work || task.id === taskBinding?.taskId || !!task.pursuit && task.conversation === conversation && !["complete", "cleared"].includes(task.pursuit.status)) && ( registry.contextVersion(agent.id, conversation) === 0 || (task.conversation ?? MAIN_CONVERSATION) === conversation)), ...(deps.tasks !== undefined ? { taskBoard: deps.tasks } : {}),
       resolution: deps.resolution,
       ...(deps.boxAccess !== undefined ? { boxAccess: deps.boxAccess } : {}),
@@ -2254,7 +2255,7 @@ ${outcome.text}`;
     history = await compactHistory({
       history: readHistory(), agent, registry, client, provider: answering,
       log: line => console.error(`[compaction] ${agent.profile.name}: ${line}`),
-      onCompacted: event => emit({ ...event, agentId: agent.id }), conversation: historyConversation, meter,
+      onCompacted: event => { if (routineContext) readLoad.nudged = false; emit({ ...event, agentId: agent.id }); }, conversation: historyConversation, meter,
       ...(deps.onSummarised === undefined ? {} : { onSummarised: entries => deps.onSummarised?.(agent.id, conversation, entries) }),
     });
     // Completed tool pairs and their full-result pointers are on disk before this boundary.
@@ -2409,7 +2410,18 @@ ${outcome.text}`;
     let requestEstimate = estimateRequestTokens({ messages, system, tools });
     const wire = `${provider.label}|${provider.baseUrl ?? ""}`;
     let estimated = calibratedTokens(wire, requestEstimate.total);
-    if (round > 0 && estimated - calibratedTokens(wire, requestEstimate.floor) > policyForModel(answering.model).triggerTokens) {
+    const historySize = estimated - calibratedTokens(wire, requestEstimate.floor);
+    const trigger = policyForModel(answering.model).triggerTokens;
+    // Advisory only. A large result can skip this band; never postpone a needed compaction.
+    if (round > 0 && routineOutcomeOffered && policyView?.progressScope && !readLoad.nudged &&
+        !closingReply && !forceTools && nearCompaction(historySize, trigger) &&
+        [...tools, ...deferred].some(t => t.name === "Checkpoint")) {
+      appendUserNudge(messages, progressReminder(chinese));
+      readLoad.nudged = true;
+      requestEstimate = estimateRequestTokens({ messages, system, tools });
+      estimated = calibratedTokens(wire, requestEstimate.total);
+    }
+    if (round > 0 && historySize > trigger) {
       await refreshContext();
       if (closingReply && !audit) appendUserNudge(messages, closingNudge(chinese, interimDelivered));
       if (deps.policy?.isStopped(agent.id)) return;
@@ -3576,31 +3588,10 @@ ${outcome.text}`;
       relayProseToPeer(text); finish("incomplete", "tool_unavailable"); return;
     }
 
-    // The read-load signal (INV-1222): once per turn, when the results so far are a lot or the
-    // context is most of the way to compaction while the turn is still reading, a host note
-    // joins this round's results — not a fork's turn (its whole point is to be heavy and
-    // disposable), not a goal continuation (the host already paces those).
-    readLoad.toolRounds += 1;
-    let readLoadNote: Anthropic.TextBlockParam | undefined;
-    for (const block of results) {
-      if (block.type !== "tool_result") continue;
-      readLoad.chars += typeof block.content === "string"
-        ? block.content.length
-        : (block.content ?? []).reduce((n, part) => n + (part.type === "text" ? part.text.length : 0), 0);
-    }
-    {
-      const load = {
-        chars: readLoad.chars,
-        toolRounds: readLoad.toolRounds,
-        share: policyForModel(provider.model).triggerTokens > 0 ? estimated / policyForModel(provider.model).triggerTokens : 0,
-        reading: toolUses.some(use => isReadTool(use.name)),
-      };
-      if (readLoadNudgeDue(load, { nudged: readLoad.nudged, fork: isForkConversation(conversation), goal: goal !== undefined })) {
-        readLoad.nudged = true;
-        readLoadNote = { type: "text", text: readLoadNudge(load, chinese) };
-        console.error(`[read-load] ${agent.profile.name}: ${Math.round(load.chars / 1000)}k chars over ${load.toolRounds} rounds, ${Math.round(load.share * 100)}% of the trigger; the model was told once`);
-      }
-    }
+    const readLoadNote = routineContext ? undefined : readLoadSignal(readLoad, results, toolUses, {
+      estimated, trigger: policyForModel(provider.model).triggerTokens, fork: isForkConversation(conversation),
+      goal: goal !== undefined, name: agent.profile.name, chinese,
+    });
     messages.push({ role: "user", content: readLoadNote === undefined ? results : [...results, readLoadNote] });
     if (step.pending) continue;
 

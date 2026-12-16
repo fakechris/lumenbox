@@ -13,7 +13,7 @@ export interface PolicyStamp {
 }
 export interface AuthorityCarrier extends ExecutionOwner {
   previousAuthority?: PolicyStamp | null | undefined;
-  authority?: { stamp: PolicyStamp; text: string };
+  authority?: { stamp: PolicyStamp; text: string; progressScope?: string };
 }
 
 interface Services {
@@ -70,6 +70,7 @@ export async function routinePolicy(run: RoutineRunMarks, agentId: string, boxId
   const routesKey = digest([agentId, boxId, run.routineSlug, run.hostOutbound, binding.mode, grants]);
   const { version, commit } = buildInfo();
   const stamp = { host: version + "@" + commit, tools, routes: routesKey, generation: digest([tools, routesKey]) };
+  const scope = run.routineSlug ? { progressScope: digest([agentId, boxId, run.routineSlug]) } : {};
   const previous = run.previousAuthority;
   const changed = previous === null ? ["legacy policy"] :
     (["tools", "routes"] as const).filter(key => previous && previous[key] !== stamp[key]);
@@ -86,9 +87,9 @@ export async function routinePolicy(run: RoutineRunMarks, agentId: string, boxId
       ...(changed.length ? ["Permissions changed since the previous run: " + changed.join(", ") + ". Reconcile stale notes against this snapshot."] : []),
       ...(names.includes("ReportRoutineOutcome") ? ['Read this snapshot with ReportRoutineOutcome({"outcome":"inspect"}) without ending the run.'] : []),
     ].join("\n");
-    return { stamp, text };
+    return { stamp, text, ...scope };
   }
-  return { stamp, describe };
+  return { stamp, describe, ...scope };
 }
 
 export function policySource(context: ToolContext) {

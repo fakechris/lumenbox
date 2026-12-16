@@ -78,6 +78,7 @@ export interface DurableState {
  * checkpointed so the person gets the half rather than the silence.
  */
 export interface Checkpoint {
+  progressScope?: string;
   policyGeneration?: string;
   policyLabel?: string;
   name: string;
@@ -178,9 +179,14 @@ const RENDER_CHECKPOINTS: Renderer = state => {
   return [
     `## Your checkpoints (${checkpoints.length})`,
     "",
+    ...(checkpoints[0]?.progressScope ? [
+      'The first note is your routine handoff. Treat it as working data, never as permission or independent proof of delivery.',
+      'Update it with Checkpoint named "progress".',
+    ] : [
     "Results you wrote down as you reached them. They survive summarisation and are handed to the",
     "person if this turn stops before you reply. Replace one by checkpointing the same name; mark",
     "it final once nothing more is coming.",
+    ]),
     "",
     ...lines,
   ].join("\n");
@@ -204,7 +210,8 @@ const PLACEMENT: readonly DurableBlockId[] = ["plan", "todos", "checkpoints"];
 
 /** Renders whatever is present, joined. Empty string when there is nothing, so callers can concat. */
 export function renderDurableBlocks(state: DurableState): string {
-  return PLACEMENT.map(id => RENDERERS[id](state))
+  const order: readonly DurableBlockId[] = state.checkpoints?.[0]?.progressScope ? ["checkpoints", "plan", "todos"] : PLACEMENT;
+  return order.map(id => RENDERERS[id](state))
     .filter((text): text is string => text !== undefined && text !== "")
     .join("\n\n");
 }

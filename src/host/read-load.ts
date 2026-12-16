@@ -1,3 +1,5 @@
+import type Anthropic from "@anthropic-ai/sdk";
+
 /**
  * How much a turn has read, told to the model once (INV-1222).
  *
@@ -80,4 +82,30 @@ export function readLoadNudge(load: ReadLoad, chinese: boolean): string {
     `on their own and reported back to Fork with background: true; for deep work inside a repository — many files ` +
     `read, edited and tested in a loop — hand it to Delegate. Your call; this note appears once per turn.`
   );
+}
+
+/** Ordinary turns still get one read-load hint. Routine pressure is measured separately. */
+export function readLoadSignal(
+  state: { chars: number; toolRounds: number; nudged: boolean },
+  results: readonly Anthropic.ToolResultBlockParam[],
+  toolUses: readonly { name: string }[],
+  turn: { estimated: number; trigger: number; fork: boolean; goal: boolean; name: string; chinese: boolean }
+): Anthropic.TextBlockParam | undefined {
+  if (state.nudged) return;
+  state.toolRounds++;
+  for (const block of results) {
+    state.chars += typeof block.content === "string"
+      ? block.content.length
+      : (block.content ?? []).reduce((n, part) => n + (part.type === "text" ? part.text.length : 0), 0);
+  }
+  const load = {
+    chars: state.chars,
+    toolRounds: state.toolRounds,
+    share: turn.trigger > 0 ? turn.estimated / turn.trigger : 0,
+    reading: toolUses.some(use => isReadTool(use.name)),
+  };
+  if (!readLoadNudgeDue(load, { nudged: state.nudged, fork: turn.fork, goal: turn.goal })) return;
+  state.nudged = true;
+  console.error(`[read-load] ${turn.name}: ${Math.round(load.chars / 1000)}k chars over ${load.toolRounds} rounds, ${Math.round(load.share * 100)}% of the trigger; the model was told once`);
+  return { type: "text", text: readLoadNudge(load, turn.chinese) };
 }
