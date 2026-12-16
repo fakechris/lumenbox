@@ -843,6 +843,7 @@ test("anchors are harvested from full blocks, deduped, and bounded", () => {
   assert.ok(anchors.includes("t42"));
   assert.ok(anchors.some(anchor => anchor.includes("/work/chats/room/outbox/progress.md")), "path beyond a 400-char clip survives");
   assert.ok(anchors.some(anchor => anchor.startsWith("full output kept:")), "spill pointers are anchors");
+  assert.ok(anchors.includes('Result call "a"'), "a Box cannot follow a host path, preserve the lookup id");
   assert.ok(anchors.some(anchor => anchor.startsWith("https://example.com")));
   assert.ok(anchors.includes("4611851ab"));
   assert.equal(anchors.filter(anchor => anchor === "/work/spill/abc.log").length, 1, "deduped");

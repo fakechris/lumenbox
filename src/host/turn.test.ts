@@ -1,3 +1,5 @@
+import { estimateRequestTokens } from "./compaction.ts";
+import { clearColdResults } from "./cold-results.ts";
 import { fixtureAdmission } from "../testing/admission.ts";
 /**
  * Integration tests for the turn loop, with the model and the box stubbed.
@@ -1320,11 +1322,13 @@ test("a summary is prepared in the background and adopted without a wait", async
     // The trigger is derived from what this history actually measures, so the test lands in the
     // background band (above 75% of the trigger, below the trigger) regardless of how estimation
     // changes later. Guessing a constant here is how a test starts passing for the wrong reason.
-    const measured = estimateTokens(entries as HistoryEntry[]);
+    const projected = clearColdResults(entries as HistoryEntry[], { now: Date.now(), pressure: true, readKept: true });
+    assert.ok(projected.cleared > 0);
+    const measured = estimateTokens(projected.entries);
     DEFAULT_POLICY.triggerTokens = Math.ceil(measured / 0.85);
     DEFAULT_POLICY.keepTailTokens = Math.ceil(measured / 4);
     assert.equal(
-      compactionUrgency(entries as HistoryEntry[], DEFAULT_POLICY),
+      compactionUrgency(projected.entries, DEFAULT_POLICY),
       "background",
       "the fixture has to sit in the band this test is about"
     );
@@ -4649,5 +4653,37 @@ test("request shedding requires an input rejection regardless of the echoed phra
     for (const status of [undefined, 400, 401, 403, 413, 422, 429, 500]) {
       assert.equal(rejectedInput(Object.assign(new Error(message), { status })), [400, 413, 422].includes(status ?? 0));
     }
+  }
+});
+
+test("a pressure rebuild before first observation retains the live read while the transcript labels its excerpt", async () => {
+  const { registry, cleanup } = fixture();
+  const previous = DEFAULT_POLICY.triggerTokens;
+  const home = process.env.AGENTBOX_HOME;
+  process.env.AGENTBOX_HOME = tempDir("agentbox-live-read-");
+  try {
+    DEFAULT_POLICY.triggerTokens = 6900;
+    const ada = registry.create({ name: "Ada", tools: ["read_file"] });
+    const bus = new TestBus(registry, async () => {});
+    const box = { readFile: async () => ({ content: "a".repeat(6200) + "END-7962", truncated: false, total_lines: 1 }) } as unknown as BoxClient;
+    const capture: Capture = { params: [] };
+    const client = fakeModel(({ index, params }) => {
+      const reply = index === 0
+      ? message([toolUseBlock("read_file", { path: "/a" }, "r1")], "tool_use")
+      : message([textBlock("done")]);
+      reply.usage.input_tokens = estimateRequestTokens(params).total;
+      return reply;
+    }, { capture });
+    await runTurn(ada, [{ id: "m-test", fromId: "user", fromName: "user", text: "x".repeat(14500), priority: false, receivedAt: "" }],
+      new AbortController().signal, { client, registry, bus, box, resolution: undefined, provider: { ...MINIMAX_PROFILE, label: "pressure", model: "short-pressure" } });
+    assert.match(JSON.stringify(capture.params[1]!.messages), /END-7962/);
+    const record = JSON.stringify(registry.readTranscript(ada.id));
+    assert.match(record, /read: clipped; transcript excerpt/);
+    assert.doesNotMatch(record, /END-7962/);
+  } finally {
+    DEFAULT_POLICY.triggerTokens = previous;
+    if (home === undefined) delete process.env.AGENTBOX_HOME;
+    else process.env.AGENTBOX_HOME = home;
+    cleanup();
   }
 });

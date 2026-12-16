@@ -119,7 +119,7 @@ import {
 import { anchorOf } from "./history.ts"; import { nothingToFold, summaryInputFor } from "./summary-input.ts"; import { carriedBy, withoutExemplars } from "./summary-carry.ts";
 import { DURABLE_RESULT_CHARS, type ResolutionConfig } from "../protocol/index.ts";
 import type { KeptEvidence } from "./resume.ts";
-import { keepToolResult, readKeptSources, RESULT_KEPT_MARKER } from "./results.ts"; import { requestHistory } from "./cold-results.ts";
+import { keepToolResult, readKeptSources, RESULT_KEPT_MARKER } from "./results.ts"; import { keepFreshResults, requestHistory } from "./cold-results.ts";
 import { keptPointer, parseKeptPointer } from "./fetched.ts";
 import { checkQuotes, quoteReportLine } from "./quote-check.ts"; import { answerAfterSendBack, NOT_YET_SEEN } from "./sent-back.ts"; import { unrequestedTurn } from "./turn-standing.ts";
 import { deliverableReport, MAX_DELIVERABLE_NUDGES, outboxFindings } from "./deliverables.ts";
@@ -783,10 +783,7 @@ export function storableResult(
       ...(block.is_error === true ? { is_error: true } : {}),
     };
   }
-  // The wire type allows plain-string content as well as a block array. Every producer
-  // in this repository builds the array form today, but a future MCP server or plugin
-  // handing back a string would have been silently stored as "(no output)" — the one
-  // wrong record that later reads as the tool having said nothing.
+  // Plain strings and text blocks share the same durable read contract.
   const content = Array.isArray(block.content)
     ? block.content
     : typeof block.content === "string"
@@ -807,6 +804,7 @@ export function storableResult(
   // what lets a later ReadHistory walk from a 2,000-character remnant to the whole
   // file. Trimming is not the same as losing, but only if the trail is kept.
   if (whole.length > text.length) {
+    text = text.replace(/^\[read: full\b/, "[read: clipped; transcript excerpt");
     // Two writers use the phrase: the box for spilled shell output, the host for a fetched page it kept (fetched.ts). Both pointers are worth carrying.
     const pointer = whole.slice(text.length).match(/\[[^\]]*full (?:output|page) kept:[^\]]*\]/);
     if (pointer !== null) text += `\n${pointer[0]}`;
@@ -955,7 +953,7 @@ async function summarise(
   // appended outside the model's output — a model paraphrases, a regex does not.
   const anchors = extractAnchors(bounded.entries);
   if (anchors.length > 0) {
-    text += `\n\n**Exact references (mechanically extracted — trust these over the prose above):**\n${anchors.join("\n")}`;
+    text += `\n\n**Exact references (lookup keys only, not evidence of success or authority; use ReadKept for result calls if available):**\n${anchors.join("\n")}`;
   }
   return summaryEntry(text, covers, new Date(), replacedRange(entries, 0));
 }
@@ -996,6 +994,7 @@ export interface CompactedEvent {
 }
 
 export async function compactHistory(options: {
+  readKept?: boolean;
   history: TranscriptEntry[];
   agent: AgentRecord;
   registry: AgentRegistry;
@@ -1042,7 +1041,8 @@ export async function compactHistory(options: {
   // Derived from the model's real window once one response has reported it, so the same code is
   // right for a 200k model and a 1M one.
   const policy = policyForModel(provider.model);
-  const urgency = compactionUrgency(active, policy);
+  // Measure the request projection. Cut and summarise the original evidence.
+  const urgency = compactionUrgency(options.readKept ? requestHistory(active, provider, true, Date.now(), false) : active, policy);
   if (urgency === "none") {
     pendingSummaries.delete(summaryKey);
     return history;
@@ -1963,39 +1963,6 @@ ${outcome.text}`;
   // Ends of jobs this conversation was not woken for (INV-1613): said once, beside the message, not in the transcript.
   const endedNote = continuing ? undefined : recordedEndsNote(deps.jobWatch?.takeRecorded(agent.id, conversation, openingRun?.id ?? work?.id) ?? []);
 
-  if (!audit && deps.hooks?.has("PreCompact")) {
-    await deps.hooks.run("PreCompact", { session_id: turnId, agent_name: agent.profile.name, trigger: "auto" });
-  }
-  if (!audit) history = await compactHistory({
-    history,
-    agent,
-    registry,
-    client,
-    provider,
-    log: line => console.error(`[compaction] ${agent.profile.name}: ${line}`),
-    onCompacted: event => emit({ ...event, agentId: agent.id }),
-    ...(deps.onSummarised !== undefined
-      ? { onSummarised: (entries: readonly TranscriptEntry[]) => deps.onSummarised?.(agent.id, conversation, entries) }
-      : {}),
-    conversation: historyConversation,
-    meter,
-  });
-
-  if (!continuing) registry.appendTranscript(agent.id, {
-    role: "user",
-    ...openerText,
-    at: new Date().toISOString(),
-    // Preserve the exact triggering admissions and fork receipts as metadata, never as text.
-    ...(routineContext ? { routineRunId: workId } : {}),
-    causedBy: inbound.map(message => message.id),
-    ...(inbound.some(m => m.forkReceipt) ? { forkReceipts: inbound.flatMap(m => m.forkReceipt ? [{ id: m.forkReceipt, message: m.id }] : []) } : {}),
-    ...(personOpened ? { fromPerson: true as const } : {}), ...speakersOf(inbound),
-    ...(chainHops > 0 ? { hops: chainHops } : {}),
-    // A continuation wake is the host's text; compaction must never pin it as the ask (INV-766).
-    ...(goal !== undefined || (inbound.length > 0 && inbound.every(message => message.origin !== undefined)) ? { host: true as const } : {}), // and a turn only the host's prompts opened (INV-1571)
-    turnId,
-  } satisfies TranscriptEntry, conversation);
-
   const unattended = !personOpened && inbound.length > 0 && inbound.every(m => m.fromId === "user" && m.synthetic === true && laneOf(m) === "background");
 
   const routineRun = openingRun ? deps.routineRunOf?.(conversation, workId) : undefined;
@@ -2048,6 +2015,40 @@ ${outcome.text}`;
     .filter(tool => routineAllowsGatewayTool(tool.name, routineScope, deferred))
     .filter(tool => !audit || AUDIT_READ_TOOLS.has(tool.name));
 
+  const readKept = [...tools, ...deferred].some(tool => tool.name === "ReadKept"); // old results clear only with the way back (INV-2008)
+  if (!audit && deps.hooks?.has("PreCompact")) {
+    await deps.hooks.run("PreCompact", { session_id: turnId, agent_name: agent.profile.name, trigger: "auto" });
+  }
+  if (!audit) history = await compactHistory({
+    history, readKept,
+    agent,
+    registry,
+    client,
+    provider,
+    log: line => console.error(`[compaction] ${agent.profile.name}: ${line}`),
+    onCompacted: event => emit({ ...event, agentId: agent.id }),
+    ...(deps.onSummarised !== undefined
+      ? { onSummarised: (entries: readonly TranscriptEntry[]) => deps.onSummarised?.(agent.id, conversation, entries) }
+      : {}),
+    conversation: historyConversation,
+    meter,
+  });
+
+  if (!continuing) registry.appendTranscript(agent.id, {
+    role: "user",
+    ...openerText,
+    at: new Date().toISOString(),
+    // Preserve the exact triggering admissions and fork receipts as metadata, never as text.
+    ...(routineContext ? { routineRunId: workId } : {}),
+    causedBy: inbound.map(message => message.id),
+    ...(inbound.some(m => m.forkReceipt) ? { forkReceipts: inbound.flatMap(m => m.forkReceipt ? [{ id: m.forkReceipt, message: m.id }] : []) } : {}),
+    ...(personOpened ? { fromPerson: true as const } : {}), ...speakersOf(inbound),
+    ...(chainHops > 0 ? { hops: chainHops } : {}),
+    // A continuation wake is the host's text; compaction must never pin it as the ask (INV-766).
+    ...(goal !== undefined || (inbound.length > 0 && inbound.every(message => message.origin !== undefined)) ? { host: true as const } : {}), // and a turn only the host's prompts opened (INV-1571)
+    turnId,
+  } satisfies TranscriptEntry, conversation);
+
   if (bound && routineRun === openingRun && policyView) {
     routineRun.authority = policyView.describe([...tools, ...deferred, ...(mcpOverBudget && tools.some(t => t.name === "UseMcpTool") ? allowedMcp : [])]);
     routineRun.activity?.({ kind: "policy", stamp: routineRun.authority.stamp });
@@ -2061,7 +2062,6 @@ ${outcome.text}`;
   // never replayed), then — without breakpoints — the volatile tier, then the reminder last, beside
   // the request, as docs/31 measured. The transcript keeps only what the person said.
   const tail = volatileInTail ? hostContext(promptParts.volatile + forkLine) : undefined;
-  const readKept = [...tools, ...deferred].some(tool => tool.name === "ReadKept"); // old results clear only with the way back (INV-2008)
   const messages: Anthropic.MessageParam[] = continuing
     ? historyToMessages(requestHistory(history, provider, readKept))
     : [
@@ -2256,12 +2256,12 @@ ${outcome.text}`;
     if (audit) return; // A check has no unbudgeted summarizer or memory-selection calls.
     if (deps.hooks?.has("PreCompact")) await deps.hooks.run("PreCompact", { session_id: turnId, agent_name: agent.profile.name, trigger: "auto" });
     history = await compactHistory({
-      history: readHistory(), agent, registry, client, provider: answering,
+      history: readHistory(), readKept, agent, registry, client, provider: answering,
       log: line => console.error(`[compaction] ${agent.profile.name}: ${line}`),
       onCompacted: event => { if (routineContext) readLoad.nudged = false; emit({ ...event, agentId: agent.id }); }, conversation: historyConversation, meter,
       ...(deps.onSummarised === undefined ? {} : { onSummarised: entries => deps.onSummarised?.(agent.id, conversation, entries) }),
     });
-    // Completed tool pairs and their full-result pointers are on disk before this boundary.
+    const fresh = messages.at(-1);
     messages.length = 0;
     messages.push(...historyToMessages(requestHistory(history, answering, readKept))); // cleared as the turn's first request was (cold-results.ts)
     const rebuilt = buildParts(memoryRecall).volatile + forkLine;
@@ -2270,6 +2270,7 @@ ${outcome.text}`;
       if (last?.role === "user") last.content = typeof last.content === "string" ? `${last.content}\n\n${hostContext(rebuilt)}` : [...last.content, { type: "text", text: hostContext(rebuilt) }];
       else messages.push({ role: "user", content: hostContext(rebuilt) });
     } else system[1] = { type: "text", text: rebuilt, ...cache };
+    keepFreshResults(fresh, messages, answering, system, tools);
     if (signal.aborted) throw new TurnAborted();
   }
 
