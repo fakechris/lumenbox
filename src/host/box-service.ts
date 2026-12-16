@@ -2,7 +2,7 @@
  * Boxd already serializes a caller-minted job id and stops jobs by agent. The
  * operation ends at the launch receipt. Health and external delivery are separate. */
 import { createHash } from "node:crypto";
-import type { BoxClient } from "../box/client.ts";
+import { BoxError, type BoxClient } from "../box/client.ts";
 import type { ToolContext } from "./tools.ts";
 import type { ToolOutcome } from "./tool-outcome.ts";
 import { currentExecution } from "./derived-execution.ts";
@@ -62,7 +62,7 @@ export async function ensureService(context: ToolContext, box: BoxClient, input:
         return { outcome: "ok", text: `Box accepted service ${jobId} (pid ${receipt.pid}). It outlives this run. Check readiness separately. Use Jobs to inspect or stop it. Log: ${receipt.log_path}` };
       }
     } catch (error) {
-      if (error instanceof ServiceNotStarted) return refuse(error.message);
+      if (error instanceof ServiceNotStarted || (error instanceof BoxError && error.kind === "refused")) return refuse(error.message);
       // Transport loss after dispatch does not prove non-execution.
     }
     finally { launches.delete(options); }

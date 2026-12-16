@@ -133,4 +133,11 @@ test("service ownership is checked again after listing jobs and a lost launch re
   assert.equal(calls, 0);
   assert.equal((await dispatchTool("bash", input, context)).outcome, "unknown");
   assert.equal(calls, 1);
+  const { BoxError } = await import("../box/client.ts");
+  context.box!.startJob = async () => { throw new BoxError("job cap", 429, "refused"); };
+  const refused = await dispatchTool("bash", input, context);
+  assert.equal(refused.outcome, "refused");
+  assert.match(refused.text, /job cap/);
+  context.box!.startJob = async () => { throw new BoxError("server error", 500, "crashed"); };
+  assert.equal((await dispatchTool("bash", input, context)).outcome, "unknown");
 });

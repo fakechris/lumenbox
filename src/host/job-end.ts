@@ -21,7 +21,7 @@ export const ON_END_VALUES: readonly OnEnd[] = ["wake", "wake_on_failure", "reco
 /** The schema fragment the bash tool spreads into its properties. */
 export function onEndSchema(): Record<string, unknown> {
   return {
-    service: { type: "string", description: "With background:true on a personal Box, start or reuse a named service beyond this run. Check readiness and stop with Jobs." },
+    service: { type: "string", description: "With background:true on a personal Box, start or reuse a named service beyond this run. Omit on_end and wake_when. No exit note or wake. Check readiness and stop with Jobs." },
     on_end: {
       type: "string",
       enum: [...ON_END_VALUES],
