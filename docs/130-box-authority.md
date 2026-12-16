@@ -3,7 +3,7 @@
      family: spec
      status: current
      domain: box-authority
-     updated: 2026-12-15
+     updated: 2026-12-16
 -->
 # Box authority and agent autonomy
 
@@ -16,6 +16,35 @@ a grant. [System overview](113-system-overview.md) describes deployments.
 This is a design contract. It grants no runtime permissions. For an installed version check
 the actual resource bindings, grants and implementation. Record any gap as a gap. A historical
 refusal cannot establish that today's configuration requires the same refusal.
+
+## Recovery belongs in the requirement
+
+The host provides execution, trustworthy facts and a way to continue after failure.
+Each restriction needs independent evidence, the narrowest possible scope and a tested
+recovery path. State the limits of a guarantee explicitly. A blanket stop cannot supply
+a missing guarantee. Keep user stops, consent and resource grants binding.
+
+Before proposing any restriction answer five questions.
+
+1. Can removing the obstruction solve this without another rule?
+2. Which independently observable fact or explicit completion contract decides it?
+3. Which operation depends on it, and which independent work can continue?
+4. Who can recover after failure? Pair a refusal with a working control and recovery
+   under the same boundary, including restart.
+5. Can an existing authority hold the evidence? Name the writer, terminal authority,
+   recovery owner and dependencies of any new durable state.
+
+The host records attempts and receipts. The Skill and agent interpret business progress.
+An uncertain operation is ineligible for automatic replay. A separately authorized new
+execution has its own identity. A receipt for one payload cannot establish the fate of
+a rewritten message. An opaque CLI needs a cooperating protocol for stronger guarantees.
+
+Measure outcomes independently. Count one unnecessary intervention per distinct decision
+referred to a person when, at referral time, available trusted evidence and existing
+authority already sufficed to resolve it. Exclude required consent, missing credentials
+and irreducible ambiguity. Record indeterminate cases separately. Keep the task set,
+denominator and evidence fixed across versions. Report completion, duplicate effects,
+overruns, time to delivery and recovery cost alongside interventions.
 
 ## Decide at the resource
 
