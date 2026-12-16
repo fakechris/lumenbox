@@ -56,5 +56,5 @@ export class RoutineOverlap {
 export function timerFacts(skill: Scheduled, at: Date, owed?: DeferredWindow) {
   const next = skill.schedule.at === undefined ? nextFire(skill.schedule, at, at, skill.timezone)?.toISOString() : undefined;
   const range = owed ? " Coalesced overlapping triggers: " + owed.count + " (" + owed.first + " through " + owed.last + "). Use confirmed progress to determine remaining work." : "";
-  return { started: next ? { nextWindow: next } : {}, note: next ? "\n\n[host] Window check " + at.toISOString() + ". Next scheduled window " + next + "." + range : range };
+  return { started: { receivedAt: owed?.first ?? at.toISOString(), ...(next ? { nextWindow: next } : {}) }, note: next ? "\n\n[host] Window check " + at.toISOString() + ". Next scheduled window " + next + "." + range : range };
 }

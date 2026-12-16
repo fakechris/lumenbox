@@ -309,6 +309,7 @@ function autoRuns(routine) {
       });
     }
     // What the run cost and where it is (INV-2036): a run that did nothing shows it, not just "Done".
+    if (run.lastDeliveryMs != null) line.appendChild(el("span", "why", t("ui.next.auto.receiptTime", { s: Math.round(run.lastDeliveryMs / 1000) })));
     if (run.ms != null) line.appendChild(el("span", "why", t("ui.next.auto.took", { s: Math.round(run.ms / 1000), tokens: (run.tokens || 0).toLocaleString() })));
     if (run.agentId && !run.own && (run.outcome === "running" || run.tokens > 0)) { // a run that never started has no chat to open, nor has one in the routine's own conversation
       var go = el("button", "act", t("ui.next.auto.openRun", { name: run.agentName || "" }));

@@ -363,7 +363,10 @@ the first and last observed trigger and the count. Check actual coverage against
 own durable progress. A missed trigger alone cannot prove a business operation is outstanding.
 Automations reports runs that finished after their next scheduled time among up to 20
 recently finished recurring runs. This is a timing signal only. It never stops a run or
-confirms an external delivery.
+confirms an external delivery. Where a host send receipt exists, run history also
+reports time from the observed trigger (including queue time) to the last channel delivery
+receipt. Manual verification, process exits and model text supply no delivery timestamp.
+A timer observes a window, not the upstream business event's exact arrival time.
 
 Two switches, for two different reasons:
 

@@ -350,7 +350,7 @@ export class Scheduler {
     run: RunToken,
     prompt: string,
     start: (input: string) => Promise<void | RunEnd>,
-    started: Pick<RunRecord, "nextWindow" | "pushId" | "listenerReceipt" | "deliver" | "manual" | "retry" | "retryOf" | "check" | "checkSaid"> = {},
+    started: Pick<RunRecord, "receivedAt" | "nextWindow" | "pushId" | "listenerReceipt" | "deliver" | "manual" | "retry" | "retryOf" | "check" | "checkSaid"> = {},
     response?: { duty: DutyResume; definition?: string }
   ): Promise<{ completion: Promise<Partial<RunEnd>>; declined?: string }> {
     // Await admission so callers can observe the run immediately, never the agent's work.
@@ -509,6 +509,7 @@ export class Scheduler {
   }
   heard(message: ListenerMessage) { return this.listen(message); }
   private async listen(message: ListenerMessage, push?: PendingPush): Promise<string[]> {
+    const receivedAt = push?.receivedAt ?? this.now().toISOString();
     if (this.deps.listeners === undefined) return [];
     let listening: readonly Listening[];
     try {
@@ -530,7 +531,7 @@ export class Scheduler {
       if (push && !this.pushes.eligible(push, key, agent, skill)) continue;
       const queue = () => {
         if (receipt && this.heardIds.has(receipt)) return;
-        if (!push && !this.pushes.enqueue(skill, agent, key, { kind: "listener", message: { text: message.text, chatKey: message.chatKey,
+        if (!push && !this.pushes.enqueue(skill, agent, key, { kind: "listener", receivedAt, message: { text: message.text, chatKey: message.chatKey,
           ...(message.messageId ? { messageId: message.messageId } : {}), ...(message.threadKey ? { threadKey: message.threadKey } : {}),
           ...(message.senderLabel ? { senderLabel: message.senderLabel } : {}) } }, receipt)) throw new Error("Listener queue unavailable");
       };
@@ -566,7 +567,7 @@ export class Scheduler {
         undefined,
         skill.urgency,
         run
-      ), { deliver, ...(push ? { pushId: push.id } : {}), ...(receipt ? { listenerReceipt: receipt } : {}) });
+      ), { receivedAt, deliver, ...(push ? { pushId: push.id } : {}), ...(receipt ? { listenerReceipt: receipt } : {}) });
       if (!launch.declined) fired.push(skill.slug);
       this.event({ ...heard, runId: run.id }, launch.completion);
     }
@@ -645,12 +646,13 @@ export class Scheduler {
       const run = this.live.begin(key);
       if (run === undefined) { if (due) overlapped(skill); continue; }
       // Marked before starting, so a slow first tick cannot be overtaken by the next one; the line its check leads to is what stays.
-      this.live.taking(key, this.now());
+      const observed = this.now();
+      this.live.taking(key, observed);
       // Its own check first (INV-2653): nothing new is its own line on the run list and no turn; a check that fails runs the turn and says so.
       const check = await this.checks.before(skill, agent, this.stalls.of(key)).catch((error: unknown) => { this.live.end(run); throw error; });
       if (check.stop !== undefined) { this.live.end(run); this.stalled(skill, agent, check.stop[0], check.stop[1]); continue; }
       this.log(`${skill.name}: firing (${describeSchedule(skill.schedule)})`);
-      const facts = timerFacts(skill, this.now(), owed);
+      const facts = timerFacts(skill, observed, owed);
       const opening = this.opening(skill, agent, run, (check.note ?? this.checks.owed(key)) + facts.note);
       void (await this.launch(skill, agent, run, opening, input => this.deps.run(
         agent, input, skill.deliver, skill.slug, skill.allowedTools, skill.deliverWhen, undefined, undefined, skill.urgency, run
@@ -767,6 +769,7 @@ export class Scheduler {
    */
   fireWebhook(place: RoutinePlace, body: string, from?: string, options: { wait?: true | number } = {}) { return this.webhook(place, body, from, options); }
   private async webhook({ slug, boxId }: RoutinePlace, body: string, from: string | undefined, options: { wait?: true | number }, push?: PendingPush): Promise<WebhookReply> {
+    const receivedAt = push?.receivedAt ?? this.now().toISOString();
     const hooked = (this.deps.hooked === undefined ? [] : await this.deps.hooked().catch(() => [])).filter(candidate => candidate.slug === slug && (boxId === undefined || this.keyOf(candidate) === this.keyOf({ slug, boxId })));
     if (hooked.length > 1) return { ok: false, reason: `More than one box has a webhook routine "${slug}"; its URL must name the box.` };
     const skill = hooked[0];
@@ -794,7 +797,7 @@ export class Scheduler {
     const queue = (): WebhookReply => {
       try {
         const direct = options.wait !== undefined && this.deps.runAndSay !== undefined;
-        if (push || this.pushes.enqueue(skill, agent, key, { kind: "webhook", body, ...(from ? { from } : {}), ...(direct ? { direct: true } : {}) }, alertId)) return { ok: true, pending: true };
+        if (push || this.pushes.enqueue(skill, agent, key, { kind: "webhook", receivedAt, body, ...(from ? { from } : {}), ...(direct ? { direct: true } : {}) }, alertId)) return { ok: true, pending: true };
       } catch { /* failed to commit */ }
       return { ok: false, reason: "Event not accepted: queue unavailable." };
     };
@@ -826,7 +829,7 @@ export class Scheduler {
       ...(skill.deliver !== undefined ? { deliver: skill.deliver } : {}),
       ...(skill.allowedTools !== undefined ? { offered: routineToolScope(skill.allowedTools) } : {}),
     }) + this.past(skill, taken);
-    const deliver = { ...(skill.deliver !== undefined ? { deliver: skill.deliver } : {}), ...(push ? { pushId: push.id } : {}) };
+    const deliver = { receivedAt, ...(skill.deliver !== undefined ? { deliver: skill.deliver } : {}), ...(push ? { pushId: push.id } : {}) };
 
     if (options.wait !== undefined && this.deps.runAndSay !== undefined) {
       const runAndSay = this.deps.runAndSay;

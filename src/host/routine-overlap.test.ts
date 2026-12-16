@@ -58,3 +58,13 @@ test("two overlaps yield one follow-up after restart, respecting pause, ownershi
     assert.equal(prompts.length, sample ? 1 : 2);
   }
 });
+
+test("delivery timing uses the original trigger and the same run's transport evidence, never its end or a manual decision", async () => {
+  const { runsOf } = await import("./routine-runs.ts");
+  const start = { slug: "timer", at: "2026-12-01T00:01:00Z", event: "started", run: "one", receivedAt: "2026-12-01T00:00:00Z" } as const;
+  const finished = { ...start, event: "finished", ms: 12 } as const;
+  const delivered = { ...start, event: "receipt", at: "2026-12-01T00:03:00Z", receipt: { kind: "send", status: "delivered", id: "t1" } } as const;
+  const records = [start, finished, { ...delivered, run: "other" }, { ...delivered, receipt: { ...delivered.receipt, by: "owner" } }];
+  assert.equal(runsOf(records, "timer")[0]?.lastDeliveryMs, undefined);
+  assert.equal(runsOf([...records, delivered], "timer")[0]?.lastDeliveryMs, 180000);
+});
