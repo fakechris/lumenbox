@@ -540,3 +540,28 @@ test("Go's published window belongs to the exact route and is available before t
     });
   }
 });
+
+test("catalog limits follow an exact preset through model changes without changing capabilities", () => {
+  withEnv({ ...CLEAN, AGENTBOX_CONTEXT_WINDOW: undefined }, () => {
+    const go = resolveProvider("opencode-go");
+    assert.equal(go.windowSource, "snapshot");
+    assert.equal(go.maxTokens, 32_000);
+    assert.equal(go.vision, false);
+    assert.equal(effectiveProviderFor({ model: "gemini-4-argon" }, go).contextWindow, 1_048_576);
+    assert.equal(effectiveProviderFor({ model: "deepseek-v4-pro" }, resolveProvider("deepseek")).contextWindow, undefined);
+    assert.equal(effectiveProviderFor({ model: "deepseek-v4-pro" }, go).contextWindow, 1_000_000);
+    assert.equal(resolveProvider("openrouter").contextWindow, 272_000);
+  });
+  withEnv({ ...CLEAN, AGENTBOX_MODEL: "deepseek-v4.1-flash", AGENTBOX_BASE_URL: "https://relay.invalid" }, () => {
+    const relay = resolveProvider("opencode-go");
+    assert.equal(effectiveProviderFor({ model: "glm-5.3" }, relay).contextWindow, undefined);
+  });
+  withEnv({ ...CLEAN, AGENTBOX_MAX_TOKENS: "80000", AGENTBOX_CONTEXT_WINDOW: "90000" }, () => {
+    const go = resolveProvider("opencode-go");
+    assert.equal(go.windowSource, "configured");
+    assert.equal(go.contextWindow, 90_000);
+    const small = effectiveProviderFor({ model: "gemini-4-argon" }, go);
+    assert.equal(small.maxTokens, 65_536);
+    assert.equal(effectiveProviderFor({ model: go.model }, small).maxTokens, 80_000);
+  });
+});
