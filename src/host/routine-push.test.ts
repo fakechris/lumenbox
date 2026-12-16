@@ -67,3 +67,20 @@ test("a failed enqueue cannot return accepted or run the event later", async () 
   assert.equal((await scheduler.fireWebhook(hook, "next")).ok, false);
   assert.equal((await scheduler.status())[0]?.pendingPushes, undefined);
 });
+
+test("a queued webhook with a direct reply never falls through to chat delivery", async () => {
+  const d = deps(), delivered: string[] = [];
+  d.hooked = async () => [{ ...hook, deliver: "chat" }];
+  d.runAndSay = async () => "direct";
+  const first = new Scheduler(d);
+  await first.fireWebhook(hook, "first");
+  assert.deepEqual(await first.fireWebhook(hook, "second", undefined, { wait: true }), { ok: true, pending: true });
+  const { runAndSay: _direct, ...offline } = d;
+  const unavailable = new Scheduler({ ...offline, run: async () => { delivered.push("chat"); } });
+  await unavailable.tick();
+  assert.equal((await unavailable.status())[0]?.pendingPushes, 1);
+  const next = new Scheduler({ ...d, run: async () => { delivered.push("chat"); }, runAndSay: async () => { delivered.push("direct"); return "done"; } });
+  await next.tick();
+  await tick();
+  assert.deepEqual(delivered, ["direct"]);
+});

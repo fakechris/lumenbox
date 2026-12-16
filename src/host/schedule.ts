@@ -501,7 +501,7 @@ export class Scheduler {
     return this.pushes.drain(async push => {
       if (this.stopped || this.live.running(push.key) || this.holds.holdOf(push.key) || this.incidents.reviewRequired(push.key)) return;
       if (push.kind === "listener") await this.listen(push.message, push);
-      else await this.webhook(this.ledger.place(push.key), push.body, push.from, {}, push);
+      else if (!push.direct || this.deps.runAndSay) await this.webhook(this.ledger.place(push.key), push.body, push.from, push.direct ? { wait: 0 } : {}, push);
     }, this.log, key);
   }
   heard(message: ListenerMessage) { return this.listen(message); }
@@ -783,7 +783,8 @@ export class Scheduler {
     if (skip) return skip;
     const queue = (): WebhookReply => {
       try {
-        if (push || this.pushes.enqueue(skill, agent, key, { kind: "webhook", body, ...(from ? { from } : {}) }, alertId)) return { ok: true, pending: true };
+        const direct = options.wait !== undefined && this.deps.runAndSay !== undefined;
+        if (push || this.pushes.enqueue(skill, agent, key, { kind: "webhook", body, ...(from ? { from } : {}), ...(direct ? { direct: true } : {}) }, alertId)) return { ok: true, pending: true };
       } catch { /* failed to commit */ }
       return { ok: false, reason: "Event not accepted: queue unavailable." };
     };
