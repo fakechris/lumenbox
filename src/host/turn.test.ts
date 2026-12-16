@@ -4694,3 +4694,41 @@ test("a pressure rebuild before first observation retains the live read while th
     cleanup();
   }
 });
+
+test("restored evidence stays visible across small follow-ups without repeated rebuilding", async t => {
+  const logs: string[] = [];
+  t.mock.method(console, "error", (...args: unknown[]) => logs.push(args.join(" ")));
+  const { registry, cleanup } = fixture();
+  const previous = DEFAULT_POLICY.triggerTokens;
+  const home = process.env.AGENTBOX_HOME;
+  process.env.AGENTBOX_HOME = tempDir("agentbox-live-read-");
+  try {
+    DEFAULT_POLICY.triggerTokens = 6900;
+    const ada = registry.create({ name: "Ada", tools: ["read_file"] });
+    const bus = new TestBus(registry, async () => {});
+    const box = { readFile: async (path: string) => ({ content: path !== "/a" ? "small" : "a".repeat(6200) + "END-7962", truncated: false, total_lines: 1 }) } as unknown as BoxClient;
+    const capture: Capture = { params: [] };
+    const client = fakeModel(({ index, params }) => {
+      const reply = index < 4
+      ? message([toolUseBlock("read_file", { path: ["/a","/b","/c","/d"][index] }, "r"+index)], "tool_use")
+      : message([textBlock("done")]);
+      reply.usage.input_tokens = estimateRequestTokens(params).total;
+      return reply;
+    }, { capture });
+    await runTurn(ada, [{ id: "m-test", fromId: "user", fromName: "user", text: "x".repeat(5700), priority: false, receivedAt: "" }],
+      new AbortController().signal, { client, registry, bus, box, resolution: undefined, provider: { ...MINIMAX_PROFILE, label: "pressure", model: "small-followup" } });
+    const pressure = logs.filter(line => line.includes("small-followup"));
+    assert.equal(pressure.filter(line => line.includes('"phase":"refresh"')).length, 1, pressure.join("\n"));
+    assert.ok(pressure.some(line => line.includes('"refresh":false')), pressure.join("\n"));
+    assert.equal(capture.params.length, 5);
+    for (const params of capture.params.slice(1)) assert.match(JSON.stringify(params.messages), /END-7962/);
+    const record = JSON.stringify(registry.readTranscript(ada.id));
+    assert.match(record, /read: clipped; transcript excerpt/);
+    assert.doesNotMatch(record, /END-7962/);
+  } finally {
+    DEFAULT_POLICY.triggerTokens = previous;
+    if (home === undefined) delete process.env.AGENTBOX_HOME;
+    else process.env.AGENTBOX_HOME = home;
+    cleanup();
+  }
+});

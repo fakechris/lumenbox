@@ -248,7 +248,7 @@ export function retainLiveResults(
   provider: Pick<ProviderProfile, "model" | "maxTokens" | "label" | "baseUrl">,
   system: readonly { text?: string }[],
   tools: readonly unknown[]
-): void {
+): number {
   const seen = new Map<string, string | undefined>();
   for (const message of live) {
     if (message.role !== "user" || !Array.isArray(message.content)) continue;
@@ -268,6 +268,7 @@ export function retainLiveResults(
   // The trigger schedules a fold. Only the model window is a hard limit.
   // Share the existing first-observation reserve across the entire replay.
   let left = Math.floor(Math.min(available, trigger / 2) * CHARS_PER_TOKEN);
+  const initial = left;
   for (let i = messages.length - 1; i >= 0 && left > 0; i--) {
     const message = messages[i]!;
     if (message.role !== "user" || !Array.isArray(message.content)) continue;
@@ -292,4 +293,5 @@ export function retainLiveResults(
       return { ...block, content: [{ type: "text" as const, text }] };
     });
   }
+  return Math.floor((initial - left) / CHARS_PER_TOKEN);
 }

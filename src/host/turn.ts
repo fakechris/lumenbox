@@ -88,7 +88,6 @@ import {
   pendingHasDrifted,
   pendingIsUsable,
   type PendingSummary,
-  noteContextWindow,
   policyForModel,
   repairPairs,
   noteRealInputTokens,
@@ -120,6 +119,7 @@ import { anchorOf } from "./history.ts"; import { nothingToFold, summaryInputFor
 import { DURABLE_RESULT_CHARS, type ResolutionConfig } from "../protocol/index.ts";
 import type { KeptEvidence } from "./resume.ts";
 import { keepToolResult, readKeptSources, RESULT_KEPT_MARKER } from "./results.ts"; import { retainLiveResults, requestHistory } from "./cold-results.ts";
+import { RefreshPressure } from "./refresh-pressure.ts";
 import { routineSources } from "./routine-sources.ts";
 import { previousSummary, showEvidence } from "./evidence-view.ts";
 import { keptPointer, parseKeptPointer } from "./fetched.ts";
@@ -906,10 +906,12 @@ async function summarise(
   covers: number,
   client: Anthropic,
   summaryProvider: ProviderProfile,
+  log: (line: string) => void,
   meter?: Meter
 ): Promise<SummaryEntry | undefined> {
   const bounded = summaryInputFor(entries, summaryProvider.model); const none = nothingToFold(bounded, entries, covers); if (none) return none;
   const ask = async (extra?: string): Promise<string> => { // within the summary model's budget (INV-1570)
+    log(JSON.stringify({ phase: "summary-request", model: summaryProvider.model, covers }));
     const response = await client.messages.create({
       model: summaryProvider.model,
       // Enough for a dense summary and no more; a summary that runs to pages defeats the purpose.
@@ -1044,6 +1046,8 @@ export async function compactHistory(options: {
   // Measure the request projection. Cut and summarise the original evidence.
   const view = options.readKept ? requestHistory(active, provider, true, Date.now(), false) : active;
   const urgency = compactionUrgency(view, policy);
+  if (view !== active) log(JSON.stringify({ phase: "prune", before: estimateTokens(active), after: estimateTokens(view) }));
+  if (urgency === "now") log(JSON.stringify({ phase: "trigger", reason: view.length > policy.maxEntries ? "entry-cap" : "tokens", entries: view.length, trigger: policy.triggerTokens }));
   // A pruned view that fits needs no speculative fold of the larger original.
   if (urgency === "none" || (view !== active && urgency === "background")) {
     pendingSummaries.delete(summaryKey);
@@ -1091,7 +1095,7 @@ export async function compactHistory(options: {
       pendingSummaries.set(summaryKey, {
         covers: cut.index,
         computedFrom: active.length,
-        promise: summarise(olderEntries, cut.index, summaryRuntime.client, summaryProvider, meter).catch(() => undefined),
+        promise: summarise(olderEntries, cut.index, summaryRuntime.client, summaryProvider, log, meter).catch(() => undefined),
       });
     }
     return history;
@@ -1112,7 +1116,7 @@ export async function compactHistory(options: {
   log(`compacting history: ${cut.reason}`);
   const startedAt = Date.now();
 
-  let entry: SummaryEntry;
+  let entry: SummaryEntry, summarised = true;
   try {
     const pending = pendingSummaries.get(summaryKey);
     let ready: SummaryEntry | undefined;
@@ -1125,7 +1129,7 @@ export async function compactHistory(options: {
     let produced = ready;
     if (produced === undefined) {
       try {
-        produced = await summarise(olderEntries, cut.index, summaryRuntime.client, summaryProvider, meter);
+        produced = await summarise(olderEntries, cut.index, summaryRuntime.client, summaryProvider, log, meter);
       } catch (error) {
         // The agent's own wire before a dropped-history marker (verification review):
         // a failing split provider is a configuration problem, and losing history to
@@ -1135,7 +1139,7 @@ export async function compactHistory(options: {
           `summary provider failed (${error instanceof Error ? error.message : String(error)}); ` +
             `retrying on the agent's own wire`
         );
-        produced = await summarise(olderEntries, cut.index, client, provider, meter);
+        produced = await summarise(olderEntries, cut.index, client, provider, log, meter);
       }
     }
     if (produced === undefined) throw new Error("the summariser returned no text");
@@ -1155,7 +1159,7 @@ export async function compactHistory(options: {
         estimateTokens([bare, ...active.slice(entry.covers)]) > policy.triggerTokens
       ) {
         log("the prepared summary no longer bounds the request; summarising the current cut instead");
-        const fresh = await summarise(olderEntries, cut.index, summaryRuntime.client, summaryProvider, meter);
+        const fresh = await summarise(olderEntries, cut.index, summaryRuntime.client, summaryProvider, log, meter);
         if (fresh === undefined) throw new Error("the summariser returned no text");
         entry = fresh;
         entry = withSurvivors(entry, active.slice(0, entry.covers), active.slice(entry.covers));
@@ -1204,6 +1208,7 @@ export async function compactHistory(options: {
     compactionGuard.noteFailure(summaryKey);
     // Loud, and told to the model: the alternative was a request that cannot fit, and the
     // alternative to that was dropping history with no trace of it having happened.
+    summarised = false;
     entry = droppedEntry(cut.index, reason);
     // Even a failed summarisation says what it stood in for. "These entries were dropped"
     // is a poor record; "entries 0 to 340 of turns … were dropped" is a usable one.
@@ -1237,6 +1242,7 @@ export async function compactHistory(options: {
     log(`could not record the compaction (${error instanceof Error ? error.message : String(error)}); sending uncompacted and trying again next turn`);
     return history;
   }
+  log(JSON.stringify({ phase: "adopt", covers: entry.covers, summarised }));
   return [...history, entry as TranscriptEntry];
 }
 
@@ -1466,6 +1472,7 @@ async function runContextTurn(agent: AgentRecord, inbound: readonly InboundMessa
     }
     return recoveries;
   };
+  const pressure = new RefreshPressure(record => console.error("[compaction]", JSON.stringify({ turnId, ...record })));
   const meter: Meter = (kind, profile, usage) => {
     if (goal !== undefined) {
       const cost = weightedCost({ inputTokens: usage.input_tokens, outputTokens: usage.output_tokens, cacheReadTokens: usage.cache_read_input_tokens ?? 0, cacheWriteTokens: usage.cache_creation_input_tokens ?? 0 }, profile.tokenWeights ?? DEFAULT_TOKEN_WEIGHTS);
@@ -2028,7 +2035,7 @@ ${outcome.text}`;
     registry,
     client,
     provider,
-    log: line => console.error(`[compaction] ${agent.profile.name}: ${line}`),
+    log: line => console.error(`[compaction] ${turnId} ${line}`),
     onCompacted: event => emit({ ...event, agentId: agent.id }),
     ...(deps.onSummarised !== undefined
       ? { onSummarised: (entries: readonly TranscriptEntry[]) => deps.onSummarised?.(agent.id, conversation, entries) }
@@ -2210,7 +2217,7 @@ ${outcome.text}`;
         host: true,
       } satisfies TranscriptEntry, conversation);
 
-      await refreshContext();
+      await refreshContext("continuation");
 
       rounds.length = 0; // a fresh budget means a fresh judgement about looping
     }
@@ -2259,12 +2266,12 @@ ${outcome.text}`;
   }
 
   /** Only completed rounds are rebuilt; full tool results retain their durable references. */
-  async function refreshContext(): Promise<void> {
+  async function refreshContext(reason: string): Promise<void> {
     if (audit) return; // A check has no unbudgeted summarizer or memory-selection calls.
     if (deps.hooks?.has("PreCompact")) await deps.hooks.run("PreCompact", { session_id: turnId, agent_name: agent.profile.name, trigger: "auto" });
     history = await compactHistory({
       history: readHistory(), readKept, agent, registry, client, provider: answering,
-      log: line => console.error(`[compaction] ${agent.profile.name}: ${line}`),
+      log: line => console.error(`[compaction] ${turnId} ${line}`),
       onCompacted: event => { if (routineContext) readLoad.nudged = false; emit({ ...event, agentId: agent.id }); }, conversation: historyConversation, meter,
       ...(deps.onSummarised === undefined ? {} : { onSummarised: entries => deps.onSummarised?.(agent.id, conversation, entries) }),
     });
@@ -2276,7 +2283,8 @@ ${outcome.text}`;
       if (last?.role === "user") last.content = typeof last.content === "string" ? `${last.content}\n\n${hostContext(rebuilt)}` : [...last.content, { type: "text", text: hostContext(rebuilt) }];
       else messages.push({ role: "user", content: hostContext(rebuilt) });
     } else system[1] = { type: "text", text: rebuilt, ...cache };
-    retainLiveResults(fresh, messages, answering, system, tools);
+    const restored = retainLiveResults(fresh, messages, answering, system, tools);
+    pressure.refreshed(answering, estimateRequestTokens({ messages, system, tools }), restored, reason);
     showEvidence(messages, readKept);
     if (signal.aborted) throw new TurnAborted();
   }
@@ -2408,18 +2416,9 @@ ${outcome.text}`;
     if (!auditValid()) return;
     emit({ type: "round", agentId: agent.id, round });
 
-    // Proactive guard, before the request rather than after it fails. Compaction of the *history*
-    // happened once, before this turn; it cannot help a turn that outgrows the window on its own,
-    // and a computer-use turn does exactly that — one screenshot per round, up to MAX_ROUNDS of
-    // them, all still being sent on the last one. Only the newest screen matters for deciding what
-    // to click; the rest is a claim about the past that the text already records.
-    //
-    // The whole request, not the history alone (docs/24 v3 P0 #5): the system prompt and
-    // tool schemas were invisible to every earlier estimate, so an incompressible floor
-    // produced rejected requests that no compaction could have prevented — and nothing
-    // said so. The estimate is calibrated by what this wire actually billed last time.
+    // Only restored bytes may be discounted, and only for the soft trigger.
     let requestEstimate = estimateRequestTokens({ messages, system, tools });
-    const wire = `${provider.label}|${provider.baseUrl ?? ""}`;
+    const wire = `${answering.label}|${answering.baseUrl ?? ""}`;
     let estimated = calibratedTokens(wire, requestEstimate.total);
     const historySize = estimated - calibratedTokens(wire, requestEstimate.floor);
     const trigger = policyForModel(answering.model).triggerTokens;
@@ -2432,8 +2431,8 @@ ${outcome.text}`;
       requestEstimate = estimateRequestTokens({ messages, system, tools });
       estimated = calibratedTokens(wire, requestEstimate.total);
     }
-    if (round > 0 && historySize > trigger) {
-      await refreshContext();
+    if (round > 0 && pressure.needed(answering, requestEstimate, messages.length)) {
+      await refreshContext("history");
       if (closingReply && !audit) appendUserNudge(messages, closingNudge(chinese, interimDelivered));
       if (deps.policy?.isStopped(agent.id)) return;
       requestEstimate = estimateRequestTokens({ messages, system, tools });
@@ -2463,9 +2462,10 @@ ${outcome.text}`;
           `is the fix.`
       );
     }
-    if (shouldPruneImages(estimated, provider.model)) {
+    if (shouldPruneImages(estimated, answering.model)) {
       const pruned = pruneOldImages(messages, KEEP_IMAGES);
       if (pruned.dropped > 0) {
+        pressure.reset("image-relief");
         messages.length = 0;
         messages.push(...pruned.messages);
         const note =
@@ -2584,6 +2584,7 @@ ${outcome.text}`;
       const overflow = !outputProduced && rejectedInput(error) ? classifyOverflow(error) : undefined;
       if (overflow !== undefined && shed < MAX_SHED_ATTEMPTS) {
         shed += 1;
+        pressure.reset("rejected-input");
         const relief = shedForRetry(messages, overflow, imageRefusalOf(error) ?? "");
         console.error(
           `[compaction] ${agent.profile.name}: request rejected (${overflow}); ` +
@@ -2725,15 +2726,7 @@ ${outcome.text}`;
       "agentbox.usage.cache_write_tokens": usage.cacheWriteTokens,
       ...(cacheShare !== undefined ? { "agentbox.usage.cache_read_share": cacheShare } : {}),
     });
-    // Learn the real context window while we are here. Providers report it under different names —
-    // Anthropic does not report it at all today, several OpenAI-compatible endpoints do — so this
-    // reads whatever is present and falls back to the configured constants when nothing is.
-    noteContextWindow(
-      provider.model,
-      (response.usage as { max_tokens?: number; context_window?: number }).max_tokens ??
-        (response.usage as { context_window?: number }).context_window ??
-        provider.contextWindow
-    );
+    pressure.observe(answering, response.usage);
     // Teach the estimator what this wire actually billed for the request we just
     // estimated — the calibration loop of docs/24 v3 P0 #5.
     {
@@ -2799,6 +2792,7 @@ ${outcome.text}`;
     // because degraded is better than dead and the truncation is at least visible.
     if (isTruncatedByContext(response, provider.maxTokens) && shed < MAX_SHED_ATTEMPTS) {
       shed += 1;
+      pressure.reset("truncated-response");
       const relief = shedForRetry(messages, "context-window");
       console.error(
         `[compaction] ${agent.profile.name}: response truncated by context ` +
