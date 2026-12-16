@@ -19,6 +19,7 @@ import { approvalOf, computerWithVision, visionActionSchema, visionExpectSchema 
 import { deliveryLine, deliveryOf } from "../cua/delivery.ts";
 import { formatExec } from "./exec-format.ts";
 import { type TellContext, tellTool, withTellTool } from "./tell.ts"; import { reminderTool, withReminderTool } from "./reminders.ts"; import { searchHistoryTool, withSearchHistoryTool } from "./search-history-tool.ts";
+import { ensureService } from "./box-service.ts";
 import { foregroundOnEnd, onEndSchema, parseOnEnd } from "./job-end.ts"; import { VERIFY_TOOL, verifyTool, withVerifyTool } from "./verification-report.ts"; import { currentTaskOf, parseLevel, type Level } from "./autonomy-level.ts"; import { splitWhy, WHY_FIELD } from "./consent-case.ts"; import { describeDiscovery, DISCOVERY_FIELDS, parseDiscovery } from "./discovery.ts"; import type { JobWatch } from "./job-watch.ts"; import { deliverFileTool, withDeliverFileTool } from "./deliver-file-tool.ts"; import { promoteTool, withPromoteTool } from "./promote-tool.ts";
 /**
  * Tool definitions and dispatch.
@@ -956,9 +957,7 @@ export function buildTools(
               description: "Kill the command after this long. Default 120000; never more than 600000.",
             },
             background: {
-              type: "boolean",
-              description:
-                "Start a long-running job. Use Jobs to wait, read its output or stop it.",
+              type: "boolean", description: "Start a job. Routines wait for its exit unless service is set.",
             }, ...onEndSchema(), // what its end is worth (INV-1613)
           },
           required: ["command"],
@@ -2718,6 +2717,7 @@ async function invokeTool(name: string, input: Record<string, unknown>, context:
       const secrets = held?.ok, stdinName = secrets?.stdin;
       const env = gated.stateDir ? { ...secrets?.env, LUMENBOX_ROUTINE_STATE: gated.stateDir } : secrets?.env;
       if (input.desktop === true) await context.ensureDesktop?.();
+      if (input.service !== undefined) return ensureService(context, box, input, taskCommand(command, context, gated), env);
       if (input.background === true) {
         const jobId = `job-${randomBytes(8).toString("hex")}`; // minted here so the call token can name the job before it exists (INV-784)
         const started = await box.startJob(taskCommand(command, context, gated), {

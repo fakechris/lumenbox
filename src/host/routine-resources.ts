@@ -1,3 +1,4 @@
+import { serviceLaunch, ServiceNotStarted } from "./box-service.ts";
 import { cleanupBox } from "./work-executor.ts";
 import type { BoxClient } from "../box/client.ts";
 import type { ToolContext } from "./tools.ts";
@@ -119,6 +120,15 @@ export class RoutineResources {
         }
         if (name === "exec" || name === "startJob") {
           return async (command: string, options = {}) => {
+            const service = name === "startJob" && serviceLaunch(options);
+            if (service) {
+              try {
+                check();
+                if (stillAllowed && !await stillAllowed() || !await service()) throw new ServiceNotStarted();
+                check();
+              } catch { throw new ServiceNotStarted("Launch permission changed before handoff. No service started."); }
+              return method.call(receiver, command, options);
+            }
             check();
             const lease = this.leases.get(client) ?? this.open(client, context.agent.id);
             this.leases.set(client, lease);

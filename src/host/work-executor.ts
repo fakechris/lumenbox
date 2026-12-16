@@ -1,3 +1,4 @@
+import { serviceLaunch } from "./box-service.ts";
 /** Re-check authority at the actual box call, including calls after asynchronous preparation. */
 import type {BoxClient} from "../box/client.ts";
 import type {AgentBus} from "../agents/bus.ts";
@@ -21,6 +22,8 @@ export function workBox(box: BoxClient | undefined, work: WorkStamp | undefined,
     if(typeof value!=="function")return value;
     return async(...args:unknown[])=>{
       if((work && !bus.workAttention?.valid(work,agentId)) || !currentExecution(check, tool))throw new Error("Work cancelled or superseded before execution");
+      // A verified Box service belongs to the agent, not the opening request.
+      if(name==="startJob" && serviceLaunch(args[1] as object)) return value.apply(target,args);
       let recorded: string|undefined;
       if(name==="startJob") {const id=(args[1] as {jobId?:string}|undefined)?.jobId;if(id)recorded=record(id);}
       let result: unknown;

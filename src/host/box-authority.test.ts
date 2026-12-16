@@ -120,3 +120,24 @@ test("a private grant stays dispatch local and routine leases survive failed rev
   }
   assert.deepEqual(events, ["open", "close"]);
 });
+
+test("service ownership is checked again after listing jobs and a lost launch receipt stays unknown", async () => {
+  const { context, state } = fixture();
+  const input = {command:"preview", service:"web", background:true};
+  let calls = 0;
+  Object.assign(context.box!, {
+    jobs: async () => { state.instance = "changed"; return { jobs:[] }; },
+    startJob: async () => { calls++; throw new Error("response lost"); },
+  });
+  assert.equal((await dispatchTool("bash", input, context)).outcome, "refused");
+  assert.equal(calls, 0);
+  assert.equal((await dispatchTool("bash", input, context)).outcome, "unknown");
+  assert.equal(calls, 1);
+  const { BoxError } = await import("../box/client.ts");
+  context.box!.startJob = async () => { throw new BoxError("job cap", 429, "refused"); };
+  const refused = await dispatchTool("bash", input, context);
+  assert.equal(refused.outcome, "refused");
+  assert.match(refused.text, /job cap/);
+  context.box!.startJob = async () => { throw new BoxError("server error", 500, "crashed"); };
+  assert.equal((await dispatchTool("bash", input, context)).outcome, "unknown");
+});
