@@ -7,7 +7,7 @@ export const UI_NEXT_WORKSPACE: Record<string, readonly [zh: string, en: string]
   "ui.next.auto.buffered": ["有{n}个窗口待合并执行一次", "{n} windows waiting for one catch-up run"],
   "ui.next.auto.receiptTime": ["触发至最近一次送达回执{s}秒", "{s}s from trigger to last delivery receipt"],
   "ui.next.auto.windowTiming": ["最近{completed}轮有{over}轮超过下次计划时间", "{over} of the last {completed} runs finished after the next scheduled time"],
-  "ui.next.auto.pendingPushes": ["有{n}条事件等待执行，需原负责人和触发配置仍有效", "{n} events waiting for the original runner and trigger settings"],
+  "ui.next.auto.pendingPushes": ["积压{n}条事件，最早一条已等待{age}秒", "{n} events queued, oldest waiting {age}s"],
   "ui.next.inbox.readGroup": ["将这{n}条标为已读，不补发", "Mark these {n} as read without sending"],
   "ui.next.inbox.history": ["历史提醒（{n}）", "Past notices ({n})"],
   "ui.next.inbox.historyHint": ["已结束的任务通知和过期未发送的草稿在一天后收起。收起不会标为已读，也不会补发。", "Notices for closed work and expired unsent drafts move here after a day. This does not mark them read or send anything."],

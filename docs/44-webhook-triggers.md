@@ -70,7 +70,10 @@ it was.
 
 **Overlapping calls.** An ordinary call arriving during a run is recorded in the
 local schedule ledger (including the body) before HTTP 202. It waits for the original
-runner and trigger settings, then passes the current checks. A queued direct reply stays
+runner and trigger settings, then passes the current checks. When the host can confirm
+that the binding changed or the routine switched to observe mode, it records the old
+input as skipped. A temporary catalog outage leaves the input queued. Automations
+shows queue length and the oldest wait. Age alone never expires an event. A queued direct reply stays
 direct even after restart. Check Automations for pending work. Two requests without a
 stable incident ID are separate inputs, even if their bodies match. Avoid retrying on 202.
 

@@ -377,7 +377,7 @@ function renderAuto(view) {
     body.appendChild(el("div", "title", routine.name || routine.slug));
     if (routine.bufferedWindows) body.appendChild(el("div", "why", t("ui.next.auto.buffered", { n: routine.bufferedWindows })));
     if (routine.windowTiming && routine.windowTiming.over) body.appendChild(el("div", "why", t("ui.next.auto.windowTiming", routine.windowTiming)));
-    if (routine.pendingPushes) body.appendChild(el("div", "why", t("ui.next.auto.pendingPushes", { n: routine.pendingPushes })));
+    if (routine.pendingPushes) body.appendChild(el("div", "why", t("ui.next.auto.pendingPushes", { n: routine.pendingPushes, age: routine.oldestPushMs == null ? "—" : Math.floor(routine.oldestPushMs / 1000) })));
     body.appendChild(el("div", "why", [routine.described || routine.schedule || "", when].filter(Boolean).join(" · ")));
     if (routine.process) {
       body.appendChild(el("div", "why", [routine.process.role, routine.agent || t("ui.next.auto.anyone")].filter(Boolean).join(" · ")));

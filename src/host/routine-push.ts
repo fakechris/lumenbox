@@ -18,6 +18,12 @@ function binding(skill: Listening | Hooked) {
   return JSON.stringify([skill.boxId, skill.path, ...("match" in skill ? [skill.chat, skill.match] : [skill.deliver])]);
 }
 
+type Subscription = Hooked | Listening;
+interface Catalog {
+  listeners?: (() => Promise<readonly Listening[]>) | undefined;
+  hooked?: (() => Promise<readonly Hooked[]>) | undefined;
+}
+
 export class RoutinePushes {
   private readonly pending = new Map<string, Map<string, PendingPush>>();
   private readonly draining = new Set<string>();
@@ -45,6 +51,37 @@ export class RoutinePushes {
   }
 
   count(key: string) { return this.pending.get(key)?.size ?? 0; }
+  status(key: string, now: Date) {
+    const head = this.head(key);
+    if (!head) return {};
+    const age = now.getTime() - Date.parse(head.receivedAt);
+    return { pendingPushes: this.count(key), ...(Number.isFinite(age) ? { oldestPushMs: Math.max(0, age) } : {}) };
+  }
+
+  // Resolve before applying the current listener's match. An absent or ambiguous
+  // catalog entry is not proof that a subscription changed.
+  async resolve(push: PendingPush, catalog: Catalog, key: (s: Subscription) => string,
+    runner: (s: Subscription) => string | undefined, retire: (reason: string) => void) {
+    const listener = push.kind === "listener";
+    const rows = listener ? await catalog.listeners?.() : await catalog.hooked?.();
+    if (!rows) return;
+    const entries = rows.filter(s => key(s) === push.key);
+    if (!entries.length) {
+      const other = listener ? await catalog.hooked?.() : await catalog.listeners?.();
+      if (other?.filter(s => key(s) === push.key).length === 1 && this.head(push.key) === push)
+        retire("Queued event skipped because the trigger type changed.");
+      return;
+    }
+    const skill = entries[0];
+    if (!skill || entries.length !== 1 || this.head(push.key) !== push) return;
+    if (skill.mode === "observe") return retire("Queued event skipped because the subscription now only observes.");
+    if (binding(skill) !== push.binding) return retire("Queued event skipped because the subscription settings changed.");
+    const agent = runner(skill);
+    if (!agent) return;
+    if (agent !== push.agent) return retire("Queued event skipped because the runner changed.");
+    return skill;
+  }
+
   duplicate(key: string, receipt?: string) {
     return !!receipt && [...this.pending.get(key)?.values() ?? []].some(push => push.receipt === receipt);
   }
