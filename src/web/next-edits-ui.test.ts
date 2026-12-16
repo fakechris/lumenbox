@@ -189,3 +189,18 @@ test("inbox folds only like routine requests and acknowledges just the displayed
   assert.match(sub.textContent, /r1r2/);
   assert.equal(all(sub).some(x => x.tagName === "BUTTON"), false);
 });
+
+test("an idle inbox refreshes at host notice retirement and replaces its prior deadline", () => {
+  const slot: { timer?: number } = {}, timers = new Map<number, () => void>(), reads: string[] = [];
+  const page = pageFunctions(["installAttention"], {
+    store: {}, storeRead: () => slot, storeInstallAttention: () => "installed", sliceSoon: (name: string) => reads.push(name),
+    clearTimeout: (id: number) => timers.delete(id), setTimeout: (fn: () => void, ms: number) => { timers.set(ms, fn); return ms; },
+  });
+  page.installAttention!({ retireInMs: 6000 });
+  page.installAttention!({ retireInMs: 100 });
+  assert.deepEqual([...timers.keys()], [1100]);
+  timers.get(1100)!();
+  assert.deepEqual(reads, ["attention"]);
+  page.installAttention!({});
+  assert.equal(timers.size, 0);
+});

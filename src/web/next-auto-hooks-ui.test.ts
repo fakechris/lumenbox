@@ -66,8 +66,9 @@ function page(role: "admin" | "driver" | "viewer", hook: Record<string, unknown>
   const draw = () => { vm.runInContext("render()", context); return view; };
   const row = (name: string) => view.all().find(node => node.cls === "row" && node.text().includes(name))!;
   const open = async (name: string) => { row(name).children[0]!.handlers.get("click")!(); await settle(); return view; };
+  const historical = () => vm.runInContext('next.mine = [{receiptCheck: { count: 1 }, place: { routine: "daily", boxId: "east" }}]', context);
   const land = () => { vm.runInContext('auto.open = "daily"; auto.targetBox = "east"; render()', context); };
-  return { reads, posts, toasts, copied, settle, draw, row, open, land, get view() { return view; } };
+  return { reads, posts, toasts, copied, settle, draw, row, open, land, historical, get view() { return view; } };
 }
 
 test("an Admin opens a webhook routine and sees its address; the secret only on Show, and New secret and Stop it now are asked first", async () => {
@@ -168,4 +169,13 @@ test("same-name processes and their open histories stay in their own sandbox", a
   assert.deepEqual(at.reads.filter(path => path.includes("/runs?")).map(path => new URL(path, URL_).searchParams.get("boxId")), ["west"]);
   await at.open("Collect east");
   assert.match(at.reads.at(-1)!, /boxId=east/);
+});
+
+test("a removed routine still opens the exact Box's receipt history without synthesizing a run action", async () => {
+  const at = page("admin", {}, []);
+  at.draw(); await at.settle();
+  at.historical(); at.land(); await at.settle();
+  assert.ok(at.reads.includes("/api/schedules/runs?slug=daily&boxId=east&limit=10"));
+  assert.equal(at.view.buttons(t("ui.next.auto.run")).length, 0);
+  assert.equal(at.posts.length, 0);
 });

@@ -136,6 +136,8 @@ export interface Attention {
   unread: AttentionItem[];
   /** Past information, still readable. Never an approval, outstanding question or uncertain delivery. */
   history?: AttentionItem[];
+  /** Relative to the host clock so an idle client can ask again without trusting its own clock. */
+  retireInMs?: number;
   /** Waiting on somebody else, for me. */
   theirs: AttentionItem[];
 }
@@ -178,7 +180,7 @@ export interface AttentionInput {
   /** Urgent events nobody has dismissed (exceptions.ts `noteUrgentEvent`, INV-2643): the host's own sentence about each. */
   urgentEvents?: readonly { id: string; reason: string; attempt: number; agent?: string }[];
   /** Notices no chat door could carry to a person (exceptions.ts `noteForPeople`, INV-2680): the host's sentence about each, until dismissed. */
-  notices?: readonly { firstAt?: string; task?: string; id: string; reason: string; attempt: number; agent?: string; subject?: string; help?: import("./routine-help.ts").RoutineHelp }[];
+  notices?: readonly { firstAt?: string; at?: string; task?: string; id: string; reason: string; attempt: number; agent?: string; subject?: string; help?: import("./routine-help.ts").RoutineHelp }[];
   /**
    * No person: the installation's own credential, which is the operator. They get
    * everything with a clock on it rather than nothing — an empty page for the one caller
@@ -342,7 +344,14 @@ export function attentionFor(input: AttentionInput): Attention {
   const now = (input.now ?? new Date()).getTime();
   const mine: AttentionItem[] = [], history: AttentionItem[] = [];
   // Presentation only. The terminal record must exist and its timestamp must be known.
-  const noticesAt = (at?: string) => at && now - Date.parse(at) >= 24 * 60 * 60_000 ? history : mine;
+  let nextRetirement = Infinity;
+  const noticesAt = (at?: string) => {
+    const remaining = Date.parse(at ?? "") + 24 * 60 * 60_000 - now;
+    if (!Number.isFinite(remaining)) return mine;
+    if (remaining <= 0) return history;
+    nextRetirement = Math.min(nextRetirement, remaining);
+    return mine;
+  };
   const theirs: AttentionItem[] = [];
   const isMe = (id: string | undefined): boolean =>
     input.all === true || (id !== undefined && (id === input.principalId || input.identities.includes(id)));
@@ -492,7 +501,14 @@ export function attentionFor(input: AttentionInput): Attention {
     if (key && !entry.help?.owner && entry.help?.kind === "credential" && input.routinesHeld?.some(h => (h.key ?? h.slug) === key && h.code === "missing_credentials")) continue;
     const routine = key ? routineOfKey(key) : undefined;
     const who = entry.agent !== undefined ? input.nameOf(entry.agent) : undefined;
-    const destination = !entry.help && !urgent.has(entry) && task && !isLive(task) ? noticesAt(entry.firstAt) : mine;
+    // A repeated notice cannot extend the same episode. A recorded reopening followed
+    // by a new closure has a new notice even if the earlier one was never dismissed.
+    let destination = mine;
+    if (!entry.help && !urgent.has(entry) && task && !isLive(task)) {
+      const reopened = task.history.some(change => change.status && change.status !== "done" &&
+        change.status !== "dropped" && Date.parse(change.at) > Date.parse(entry.firstAt ?? ""));
+      destination = noticesAt(reopened ? entry.at : entry.firstAt);
+    }
     destination.push({
       kind: "exception", ref: entry.id, title: entry.reason, ...(urgent.has(entry) ? { urgent: true as const } : {}), decision: !!entry.help, ignored: entry.help ? { code: "failure-stays" } : { code: "nothing" },
       ...(!entry.help ? { resolution: entry.task ? { kind: "task" as const, subject: task && task.title || entry.task } : { kind: "notice" as const } } :
@@ -732,7 +748,8 @@ export function attentionFor(input: AttentionInput): Attention {
   // What is urgent leads (INV-2643); the rest keep the order above.
   const urgentFirst = (a: AttentionItem, b: AttentionItem): number => Number(b.urgent === true) - Number(a.urgent === true) || byDeadline(a, b);
   const sorted = mine.sort(urgentFirst);
-  return { stages, ...(history.length ? { history } : {}), mine: sorted.filter(isDecision), unread: sorted.filter(item => !isDecision(item)), theirs: theirs.sort(byDeadline) };
+  return { stages, ...(history.length ? { history } : {}), ...(Number.isFinite(nextRetirement) ? { retireInMs: nextRetirement } : {}),
+    mine: sorted.filter(isDecision), unread: sorted.filter(item => !isDecision(item)), theirs: theirs.sort(byDeadline) };
 }
 
 /** What a result set up to be accepted does with no word (review-settle.ts): it lapses, unless other work waits on it. */

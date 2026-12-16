@@ -560,6 +560,7 @@ function renderInbox(view) {
   }
   if (next.noticeHistory && next.noticeHistory.length) {
     var history = el("details", "inbox-history");
+    history.dataset.foldKey = "notice-history";
     history.appendChild(el("summary", "group", t("ui.next.inbox.history", { n: next.noticeHistory.length })));
     history.appendChild(el("p", "why", t("ui.next.inbox.historyHint")));
     appendInboxRows(history, next.noticeHistory, true);
@@ -725,7 +726,14 @@ function installState(got) {
   if (got.flight && storeInstallFlight(store, got.flight) === "again") sliceSoon("state");
 }
 /** What waits on the person (page-store.ts): installed unless a later read is held; one from before a gap is read again. */
-function installAttention(got) { if (storeInstallAttention(store, got) === "again") sliceSoon("attention"); }
+function installAttention(got) {
+  var how = storeInstallAttention(store, got);
+  if (how === "again") sliceSoon("attention");
+  if (how !== "installed") return;
+  var clock = storeRead(store, "noticeRetirement");
+  if (clock.timer !== undefined) { clearTimeout(clock.timer); delete clock.timer; }
+  if (got.retireInMs > 0) clock.timer = setTimeout(function () { sliceSoon("attention"); }, Math.min(got.retireInMs + 1000, 2147483000));
+}
 /**
  * The work is held by id (page-store.ts): this read of the whole list is installed unless a later one is held, and what
  * an event named since the position it was true at is then read by id (taskRowsSoon).
