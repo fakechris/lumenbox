@@ -119,7 +119,11 @@ export function renderEntry(entry: unknown, index: number, epoch?: number, limit
               .map(part => (part as { text?: string }).text ?? "")
               .join(" ")
           : "";
-    return `${block.is_error === true ? "failed" : "result"}: ${clamp(archiveView(text))}`;
+    const shown = archiveView(text);
+    const id = block.tool_use_id;
+    const key = shown !== text && text.includes("[full output kept:") && typeof id === "string" && id.length <= 128
+      ? `call ${JSON.stringify(id)}: ` : "";
+    return `${block.is_error === true ? "failed" : "result"}: ${clamp(key + shown)}`;
   });
   return `${head} ${results.join(" | ")}`;
 }

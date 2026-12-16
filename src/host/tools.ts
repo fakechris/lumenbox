@@ -1526,12 +1526,9 @@ export function buildTools(
     {
       name: "ReadKept",
       description:
-        "Read back the whole of something you already read, when the copy in this conversation " +
-        "was cut. Any result over about two thousand characters is kept whole and replayed short, " +
-        "with a pointer where the rest was; this takes the id of the call that produced it, which " +
-        "is the id you used when you made the call. Reach for it instead of fetching a page again: " +
-        "the page may say something different now, and this is what you actually read. Only your " +
-        "own calls, only in this conversation.",
+        "Read missing evidence from a recorded tool result by original call ID. Only your own calls " +
+        "in this conversation. Omit both bounds for a whole read up to the output limit. A selected " +
+        "range is partial by design. Retrieve only what is missing for the next decision.",
       input_schema: {
         type: "object",
         properties: {
@@ -4400,11 +4397,9 @@ async function invokeTool(name: string, input: Record<string, unknown>, context:
         };
       }
 
-      const from = Math.max(0, typeof input.from === "number" ? Math.floor(input.from) : 0);
-      const to = typeof input.to === "number" ? Math.floor(input.to) : found.chars;
+      const from = Math.min(found.chars, Math.max(0, typeof input.from === "number" ? Math.floor(input.from) : 0));
+      const to = typeof input.to === "number" ? Math.max(0, Math.floor(input.to)) : found.chars;
       const slice = found.text.slice(from, Math.min(to, found.chars));
-      // Cut again if the caller asked for more than a result may show. Being read back does
-      // not exempt it from the limit that cut it in the first place.
       const clipped = slice.length > MAX_TEXT;
       const shown = clipped ? slice.slice(0, MAX_TEXT) : slice;
       const whole = from === 0 && shown.length === found.chars;
@@ -4418,7 +4413,10 @@ async function invokeTool(name: string, input: Record<string, unknown>, context:
               ...proseAndLinks(shown),
             },
             note: `${found.tool ?? "a tool"} returned this at ${found.at}`,
-            ...(whole ? {} : { hint: "ask for another range with from and to" }),
+            ...(whole ? {} : {
+              hint: `from ${from} to ${from + shown.length} exclusive of ${found.chars}, ` +
+                (clipped ? "output limit reached" : "requested range only"),
+            }),
           },
           shown
         ),

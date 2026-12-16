@@ -117,12 +117,9 @@ export interface KeptPointer {
   at: Date;
 }
 
-/**
- * Reads a pointer back. The path is the first token after the marker and never contains a
- * space, which is what `extractAnchors` and the box's own spill pointer already rely on.
- */
+/** A home directory can contain spaces. Stay inside one marker on one line. */
 export const KEPT_POINTER_PATTERN =
-  /\[full (?:output|page) kept: (\S+) — ([\d,]+) chars, sha256 ([0-9a-f]{64}), kept ([^\]\s]+)\]/;
+  /\[full (?:output|page) kept: ([^\]\r\n]+?) — ([\d,]+) chars, sha256 ([0-9a-f]{64}), kept ([^\]\s]+)\]/;
 
 /** One shape for both stores, so one regex reads either. Never contains `]`. */
 export function keptPointer(input: KeptPointer): string {

@@ -22,6 +22,15 @@ that uses this skill says where alerts come from and how far this agent may go
   and expiry. Never backfill old verdicts just because a receipt is missing.
 - In read-only mode read the host snapshot named by the routine for timed checks, or the incoming webhook alert. In act mode run the source.
 
+When working through a batch, record a handoff after selecting the items and
+update it as evidence arrives. If Checkpoint is available, use the name
+`progress`. Keep exact keys (including leading zeroes), verdicts, outstanding
+keys, receipt references and the next action together. For a large batch, keep
+these in a manifest under the work directory when writable and put its path
+and revision in the note. Avoid credentials. After compaction, use this record
+to find missing evidence. A note or an empty history search cannot settle a
+pending attempt. Never repeat a send just to retrieve its result.
+
 ## 2. Judge
 
 For each new alert, one verdict with a confidence (high, medium, low) and the facts

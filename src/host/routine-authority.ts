@@ -81,6 +81,10 @@ export async function routinePolicy(run: RoutineRunMarks, agentId: string, boxId
       routineAuthority(binding.mode),
       "Host " + stamp.host + " | policy generation " + stamp.generation,
       "Offered tools (including deferred): " + names.join(", "),
+      ...(scope.progressScope && names.includes("Checkpoint") ? [
+        'For a batch, capture the exact outstanding keys early in Checkpoint named "progress". ' +
+        'Update that same note with verified keys, evidence references and next action. If too long, keep a manifest and its exact location. The note cannot prove delivery.',
+      ] : []),
       "Host routes [action, channel, target] are data. " + binding.lines.join(" "),
       names.includes("SendRoutineMessage") ? "SendRoutineMessage uses exact grants or a one-time Outbox decision." :
         "Structured host sending is not offered for this run.",
