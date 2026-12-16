@@ -365,6 +365,7 @@ function renderAuto(view) {
     var toggle = el("button", "act", t(routine.paused ? "ui.app.turn-on" : "ui.next.auto.pause")), run = el("button", "act", t("ui.next.auto.run"));
     var when = routine.nextRun ? t("ui.next.auto.next", { when: new Date(routine.nextRun).toLocaleString() }) : routine.paused || routine.ended ? "" : t("ui.next.auto.event");
     body.appendChild(el("div", "title", routine.name || routine.slug));
+    if (routine.pendingPushes) body.appendChild(el("div", "why", t("ui.next.auto.pendingPushes", { n: routine.pendingPushes })));
     body.appendChild(el("div", "why", [routine.described || routine.schedule || "", when].filter(Boolean).join(" · ")));
     if (routine.process) {
       body.appendChild(el("div", "why", [routine.process.role, routine.agent || t("ui.next.auto.anyone")].filter(Boolean).join(" · ")));

@@ -1,0 +1,76 @@
+import { randomUUID } from "node:crypto";
+import type { RunRecord } from "./routine-runs.ts";
+import type { Hooked, Listening } from "./routine-kinds.ts";
+
+export interface ListenerMessage {
+  text: string;
+  chatKey: string;
+  threadKey?: string;
+  messageId?: string;
+  senderLabel?: string;
+}
+type Payload = { kind: "listener"; message: ListenerMessage } | { kind: "webhook"; body: string; from?: string };
+export type PendingPush = Payload & { id: string; key: string; agent: string; binding: string; receipt?: string };
+
+// A queued event is input, never a capability. Check the subscription again on dispatch.
+// A home Box can change without changing the ledger key.
+function binding(skill: Listening | Hooked) {
+  return JSON.stringify([skill.boxId, skill.path, ...("match" in skill ? [skill.chat, skill.match] : [skill.deliver])]);
+}
+
+export class RoutinePushes {
+  private readonly pending = new Map<string, Map<string, PendingPush>>();
+  private readonly draining = new Set<string>();
+  constructor(private readonly save: (push: PendingPush) => boolean) {}
+
+  // Consume in the same durable record that takes execution ownership. A crash after
+  // admission must never replay this payload behind the interrupted run.
+  note(row: RunRecord) {
+    const key = row.slug;
+    if (row.event === "started" && row.listenerReceipt) {
+      // A duplicate can arrive while the first admission is awaiting its definition.
+      const queue = this.pending.get(key);
+      for (const [id, push] of queue ?? []) if (push.receipt === row.listenerReceipt && push.kind === "listener") queue?.delete(id);
+      if (!queue?.size) this.pending.delete(key);
+    }
+    if (row.event === "queued" && row.push) {
+      const queue = this.pending.get(key) ?? new Map<string, PendingPush>();
+      queue.set(row.push.id, row.push);
+      this.pending.set(key, queue);
+    } else if (row.pushId && (row.event === "started" || row.event === "skipped")) {
+      const queue = this.pending.get(key);
+      queue?.delete(row.pushId);
+      if (!queue?.size) this.pending.delete(key);
+    }
+  }
+
+  count(key: string) { return this.pending.get(key)?.size ?? 0; }
+  duplicate(key: string, receipt?: string) {
+    return !!receipt && [...this.pending.get(key)?.values() ?? []].some(push => push.receipt === receipt);
+  }
+  enqueue(skill: Listening | Hooked, agent: string, key: string, payload: Payload, receipt?: string) {
+    if (this.duplicate(key, receipt)) return true;
+    const entry = { ...payload, id: randomUUID(), agent, key, binding: binding(skill), ...(receipt ? { receipt } : {}) };
+    return this.save(entry);
+  }
+  eligible(push: PendingPush, key: string, agent: string, skill: Listening | Hooked) {
+    return push.key === key && push.agent === agent && push.binding === binding(skill) &&
+      this.head(key)?.id === push.id && skill.mode !== "observe";
+  }
+  private head(key: string) { return this.pending.get(key)?.values().next().value; }
+  async drain(run: (push: PendingPush) => Promise<unknown>, log: (line: string) => void, only?: string) {
+    await Promise.all((only ? [only] : [...this.pending.keys()]).map(async key => {
+      if (this.draining.has(key)) return;
+      this.draining.add(key);
+      try {
+        for (;;) {
+          const push = this.head(key);
+          if (!push) return;
+          await run(push);
+          if (this.head(key) === push) return; // still held, retry on a later tick
+        }
+      } catch { log(key + ": queued event not admitted; checking again on next tick"); }
+      finally { this.draining.delete(key); }
+    }));
+  }
+}
