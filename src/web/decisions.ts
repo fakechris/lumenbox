@@ -13,6 +13,7 @@
 import type { PausedChain } from "../agents/bus.ts";
 import { type Attention, type AttentionItem, type SecretAsked, type UnsentStanding, attentionFor, fileItems, listedItem } from "../host/attention.ts";
 import { maySeeHelp } from "../host/routine-help.ts";
+import { dutyDisplayFilter, dutySnapshot } from "../host/duty-display.ts";
 import type { ExceptionEntry } from "../host/exceptions.ts";
 import { HOST_DOWN } from "../host/routine-stall.ts";
 import { routineKeyIn, routineOfKey } from "../host/routine-ledger.ts";
@@ -33,6 +34,7 @@ export interface DecisionWorld {
   drafts(): readonly Draft[];
   paused(): readonly PausedChain[];
   exceptions(): readonly ExceptionEntry[];
+  dutyFilter?(): ReturnType<typeof dutyDisplayFilter>;
   receiptReviews?(viewer: Viewer): AttentionItem[];
   /** Routines the host stopped, with the box each runs in (undefined: the installation's own). */
   routinesHeld(): Promise<readonly { slug: string; name: string; at: string; by: string; code: string; reason: string; boxId?: string; agentId?: string }[]>;
@@ -119,6 +121,7 @@ function waitsSeen<T extends MemberWait>(world: DecisionWorld, viewer: Viewer, w
 export async function decisionsFor(world: DecisionWorld, viewer: Viewer, now?: Date): Promise<Attention & { readOnly?: true }> {
   const { sees, all } = viewer;
   const agentOk = (agentId: string | undefined) => all || agentId === undefined || sees.agent(agentId);
+  const eligible = world.dutyFilter?.();
   const found = attentionFor({
     principalId: viewer.principalId,
     identities: viewer.identities,
@@ -139,7 +142,12 @@ export async function decisionsFor(world: DecisionWorld, viewer: Viewer, now?: D
     unsentReplies: world.unsentReplies?.(viewer.principalId, viewer.role) ?? [],
     exceptionsHanded: world.exceptions().filter(entry => entry.handedAt !== undefined && entry.skip === undefined && entry.urgent !== true && entry.notice !== true && entry.resolvedAt === undefined && agentOk(entry.agent)),
     // A notice no chat door could carry (INV-2680): it waits on a person from the moment it is left, until dismissed.
-    notices: world.exceptions().filter(entry => entry.notice === true && maySeeHelp(entry.help, viewer.principalId, viewer.role === "admin" || all) && entry.resolvedAt === undefined && agentOk(entry.agent)),
+    notices: world.exceptions().filter(entry => entry.notice === true && maySeeHelp(entry.help, viewer.principalId, viewer.role === "admin" || all) && entry.resolvedAt === undefined && agentOk(entry.agent))
+      .map(entry => {
+        const snapshot = eligible && entry.help && dutySnapshot(entry, viewer.principalId);
+        if (!snapshot || !eligible?.(entry) || !viewer.sees.box(routineOfKey(entry.subject).boxId ?? world.defaultBoxId())) return entry;
+        return { ...entry, dutyView: { snapshot, hidden: entry.display?.hidden === true } };
+      }),
     // An urgent event waits on a person from the moment it arrives (INV-2643), and leads the list.
     urgentEvents: world.exceptions().filter(entry => entry.urgent === true && entry.skip === undefined && entry.resolvedAt === undefined && agentOk(entry.agent)),
     // A routine's skipped windows wait on a person without anybody handing them over (INV-2646); the host having been down asks for nothing.
@@ -163,11 +171,11 @@ export async function decisionsFor(world: DecisionWorld, viewer: Viewer, now?: D
 
 /** Use the same pending receipts as Automations, independently of dismissed or expired notices. */
 export function routineAttention(
-  scheduler: { status(options: { includeListeners: true }): Promise<readonly import("../host/routine-status.ts").RoutineStatus[]>;
-    incidents: Pick<import("../host/routine-incidents.ts").RoutineIncidents, "reviewCounts"> },
+  scheduler: Pick<import("../host/schedule.ts").Scheduler, "holds" | "executions" | "incidents" | "status">,
   owner: (agent: string) => string | undefined, home: () => string, agentOf: (id: string) => { id: string; name: string } | undefined
-): Pick<DecisionWorld, "routinesHeld" | "receiptReviews"> {
+): Pick<DecisionWorld, "routinesHeld" | "receiptReviews" | "dutyFilter"> {
   return {
+    dutyFilter: () => dutyDisplayFilter(scheduler),
     routinesHeld: async () => (await scheduler.status({ includeListeners: true })).flatMap(entry => entry.hold ? [{
       slug: entry.slug, name: entry.name, ...entry.hold, ...(entry.boxId ? { boxId: entry.boxId } : {}), ...(entry.agent ? { agentId: entry.agent } : {}),
     }] : []),

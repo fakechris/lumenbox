@@ -27,7 +27,8 @@
  * which is what the history half of the view shows, and then fall off.
  */
 
-import { createHash } from "node:crypto";
+import { dutySnapshot } from "./duty-display.ts";
+import { createHash, randomUUID } from "node:crypto";
 import { handler, shiftNotice, type DutyEvent, helpText, isHelpCode, type RoutineHelp, type HelpKind } from "./routine-help.ts";
 import { canRetryException, type RoutineWork } from "./routine-retry-policy.ts";
 import { isRoutineSuccess } from "./run-result.ts";
@@ -49,7 +50,11 @@ export const KEEP_RESOLVED_MS = 7 * 24 * 60 * 60_000;
 /** Rewrite the file once it holds this many lines. */
 const COMPACT_AT = 2_000;
 
+/** Presentation only. Never an answer, notification receipt or incident resolution. */
+type DutyDisplay = { by: string; at: string; hidden: boolean; version: string };
+
 export interface ExceptionEntry {
+  display?: DutyDisplay;
   /** This episode of the failure: a new id when the same thing breaks again after it was resolved. */
   id: string;
   kind: ExceptionKind;
@@ -113,6 +118,7 @@ export interface Failure {
 }
 
 type Line =
+  | ({ e: "display"; entries: { key: string; id: string }[] } & DutyDisplay)
   | { e: "duty"; key: string; at: string; change: DutyEvent }
   | ({ e: "failed"; key: string; at: string } & Failure)
   | { e: "remaining"; key: string; at: string; ids: string[] }
@@ -161,6 +167,27 @@ export class ExceptionLedger {
     const at = this.now().toISOString();
     this.append({ e: "duty", key: this.keyOf(entry), at, change: { ...change, at } });
     if (change.action === "handoff") this.onHelp?.(this.get(id)!);
+    return true;
+  }
+
+  /** A single append for precisely the displayed questions. Recheck the whole set before changing any. */
+  displayDuties(by: string, hidden: boolean, items: unknown, allowed: (entry: ExceptionEntry) => boolean): boolean {
+    if (!by || !Array.isArray(items) || !items.length) return false;
+    const { current, keyOf } = this.replay();
+    const entries = new Map<string, string>();
+    let first: ExceptionEntry | undefined;
+    for (const item of items) {
+      const key = keyOf.get(item?.id);
+      if (!key) return false;
+      const entry = current.get(key);
+      if (!entry || entry.id !== item.id || entries.has(key) || !item.snapshot ||
+          dutySnapshot(entry, by) !== item.snapshot || !!entry.display?.hidden === hidden ||
+          (first && (first.agent !== entry.agent || first.subject !== entry.subject)) || !allowed(entry)) return false;
+      first ??= entry;
+      entries.set(key, entry.id);
+    }
+    this.append({ e: "display", by, at: this.now().toISOString(), hidden, version: randomUUID(),
+      entries: Array.from(entries, ([key, id]) => ({ key, id })) });
     return true;
   }
 
@@ -312,9 +339,18 @@ export class ExceptionLedger {
       } catch {
         continue; // A torn last line is what a crash leaves; skipping it is the recovery.
       }
+      if (line.e === "display") {
+        const { by, at, hidden, version } = line;
+        for (const { key, id } of line.entries) {
+          const entry = current.get(key);
+          if (entry?.id === id && !entry.resolvedAt && entry.help && handler(entry.help) === by) entry.display = { by, at, hidden, version };
+        }
+        continue;
+      }
       const open = current.get(line.key);
       if (line.e === "failed") {
         if (open !== undefined && open.resolvedAt === undefined) {
+          delete open.display; // new failure, even if this episode is still open
           Object.assign(open, { attempt: open.attempt + (line.again === true ? 0 : 1), at: line.at, reason: line.reason, ...(line.task !== undefined ? { task: line.task } : {}) });
           if (open.kind === "job" && open.jobIds && line.jobIds)
             open.jobIds = [...new Set([...open.jobIds, ...line.jobIds])];
@@ -343,6 +379,7 @@ export class ExceptionLedger {
         continue;
       }
       if (open === undefined || open.resolvedAt !== undefined) continue;
+      if (line.e !== "notified" && line.e !== "webhook") delete open.display;
       if (line.e === "resolved") Object.assign(open, { resolvedAt: line.at, resolution: line.how, ...(line.by !== undefined ? { resolvedBy: line.by } : {}), ...(line.reason !== undefined ? { reason: line.reason } : {}) });
       else if (line.e === "remaining") { if (open.kind === "job") open.jobIds = line.ids; else if (open.work) open.work.alertIds = line.ids; }
       else if (line.e === "duty") {
@@ -381,6 +418,7 @@ export class ExceptionLedger {
       if (entry.notifiedAt !== undefined) kept.push(JSON.stringify({ e: "notified", key, at: entry.notifiedAt }));
       if (entry.handedAt !== undefined) kept.push(JSON.stringify({ e: "handed", key, at: entry.handedAt, by: entry.handedBy }));
       if (entry.retriedAt !== undefined) kept.push(JSON.stringify({ e: "retried", key, at: entry.retriedAt, by: entry.retriedBy }));
+      if (entry.display) kept.push(JSON.stringify({ e: "display", entries: [{ key, id: entry.id }], ...entry.display }));
       if (entry.resolvedAt !== undefined) kept.push(JSON.stringify({ e: "resolved", key, at: entry.resolvedAt, how: entry.resolution, ...(entry.resolvedBy !== undefined ? { by: entry.resolvedBy } : {}) }));
     }
     const temporary = `${this.path}.tmp`;

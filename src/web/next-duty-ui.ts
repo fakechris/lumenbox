@@ -1,5 +1,47 @@
 /** Reading a help request is passive. Each response has its own review step and draft. */
 export const NEXT_DUTY_JS = `
+// Separate each agent and Box even if their routines use the same display name.
+function dutySections(list, rows, history) {
+  var grouped = new Map();
+  rows.forEach(function (item) {
+    var key = JSON.stringify([item.for, item.agentId, item.place?.boxId, item.place?.routine || item.duty.process]);
+    if (!grouped.has(key)) grouped.set(key, []);
+    grouped.get(key).push(item);
+  });
+  grouped.forEach(function (items) {
+    var first = items[0], routine = first.place?.routine || first.duty.process;
+    var name = [routine, first.with || first.agentId].filter(Boolean).join(" · ");
+    list.appendChild(el("h2", "group", name));
+    var chosen = items.filter(function (item) { return item.dutyView && item.dutyView.hidden === history; });
+    if (!next.readOnly && chosen.length) {
+      var action = history ? "restore" : "archive", n = chosen.length;
+      var button = el("button", "act", t("ui.next.inbox." + action, { n: n }));
+      button.classList.add("duty-" + action);
+      var snapshot = chosen.map(function (item) { return { id: item.ref, snapshot: item.dutyView.snapshot }; });
+      button.addEventListener("click", async function () {
+        if (button.disabled) return;
+        var reviewed = chosen.filter(function (item) {
+          var draft = store.ui.forms["duty:" + item.ref + ":" + item.duty.version];
+          return history || !draft || (draft.collapsed && !draft.sending && !draft.answer && !draft.ask && !draft.decline && !draft.handoff);
+        });
+        if (reviewed.length !== chosen.length) { toast(t("ui.next.inbox.hasDraft")); return; }
+        var counts = new Map();
+        chosen.forEach(function (item) { counts.set(item.duty.kind, (counts.get(item.duty.kind) || 0) + 1); });
+        var summary = Array.from(counts, function (pair) { return t("ui.next.duty." + pair[0]) + " (" + pair[1] + ")"; }).join(" · ");
+        var times = chosen.map(function (item) { return Date.parse(item.duty.at); }).filter(Number.isFinite).sort(function (a,b) { return a-b; });
+        if (times.length) summary += "\\n" + new Date(times[0]).toLocaleString() + " – " + new Date(times[times.length - 1]).toLocaleString();
+        if (!window.confirm(t("ui.next.inbox.confirm." + action, { name: name, n: n }) + "\\n" + summary)) return;
+        button.disabled = true;
+        try { await postJson("/api/exceptions/duty", { action: action, items: snapshot }); }
+        catch (error) { failed(error); }
+        finally { button.disabled = false; readAgain(["attention", "state"]); }
+      });
+      list.appendChild(button);
+    }
+    appendInboxRows(list, items, history);
+  });
+}
+
 function dutyControls(item, node, open, body, acts, under) {
   var duty = item.duty, key = "duty:" + item.ref + ":" + duty.version;
   function label(name) { return t("ui.next.duty." + name); }

@@ -11,7 +11,7 @@
  * agent (the box, a delivery the host sent) needs an admin.
  */
 
-import { dutyAction, startingDuty, dutyChoices, type DutyDeps } from "./routine-duty.ts";
+import { displayDuties, dutyAction, startingDuty, dutyChoices, type DutyDeps } from "./routine-duty.ts";
 import { maySeeHelp } from "../host/routine-help.ts";
 import { canRetryException } from "../host/routine-retry-policy.ts";
 import { type ExceptionEntry, type ExceptionLedger, groupExceptions, retryException, type RetryDeps } from "../host/exceptions.ts";
@@ -53,6 +53,7 @@ export async function exceptionRoute(route: string, deps: ExceptionRouteDeps): P
   if (action === undefined) return undefined;
   const body = await deps.readJson().catch(() => undefined);
   if (!body || typeof body !== "object" || Array.isArray(body)) return { status: 400, body: apiError("body-invalid") };
+  if (action === "duty" && (body.action === "archive" || body.action === "restore")) return displayDuties(body, deps);
   const id = String(body.id ?? "");
   const entry = deps.ledger.get(id);
   const operational = action === "dismiss" && entry?.help && deps.viewer?.admin && deps.viewer.person;

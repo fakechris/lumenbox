@@ -158,22 +158,27 @@ export const STEPS = [
       const item = { ref: "desk-review", kind: "exception", title: "watch@box_internal — A serious risk needs review.", detail: "Review the routine in Automations.",
         with: "Ada", ignored: { code: "failure-stays" }, decision: true, place: { view: "auto", routine: "watch", boxId: "box_internal" },
         duty: { process: "watch", kind: "risk", version: 2, alertId: "long-alert-id-".repeat(5), runId: "original" } };
-      const repeat = [1,2].map(i => ({ ...item, agentId: "ada", ref: "input-" + i,
+      let hidden = false;
+      const repeat = [1,2].map(i => ({ ...item, agentId: "ada", ref: "input-" + i, dutyView: { hidden: false, snapshot: "visible-" + i },
         duty: { process: "watch", kind: "input", version: 0, at: "2026-12-01T00:00:00Z" } }));
       const expired = [1,2].map(i => ({ kind: "exception", ref: "expired-" + i, title: "Expired", detail: "Not sent",
         agentId: "ada", decision: false, resolution: { kind: "expired", subject: "watch", help: "no_grant" },
         expired: { unsent: true, target: "group", boxId: "one", at: "2026-12-01T00:00:00Z" } }));
       const seen = [];
       const routes = [
-        ["**/api/attention*", r => r.fulfill({ json: { mine: [item, ...repeat], unread: expired.filter(x => !seen.includes(x.ref)),
-          history: [{ ...expired[0], ref: "past" }] } })],
+        ["**/api/attention*", r => r.fulfill({ json: { mine: hidden ? [item] : [item, ...repeat], unread: expired.filter(x => !seen.includes(x.ref)),
+          history: [{ ...expired[0], ref: "past" }, ...(hidden ? repeat.map((x, i) => ({ ...x, dutyView: { hidden: true, snapshot: "hidden-" + (i+1) } })) : [])] } })],
         ["**/api/outbox/decide", r => {
           const b = r.request().postDataJSON();
           seen.push(b.decision === "acknowledge" ? b.id : "unexpected");
           return r.fulfill({ json: { ok: true } });
         }],
         [/\/api\/exceptions(?:\/.*)?$/, r => {
-          if (r.request().method() === "POST") posts.push(r.request().postDataJSON());
+          if (r.request().method() === "POST") {
+            const body = r.request().postDataJSON();
+            posts.push(body);
+            if (body.action === "archive" || body.action === "restore") hidden = body.action === "archive";
+          }
           return r.fulfill({ json: { shifts: { "desk-review": [{ id: "lee", name: "Lee" }] } } });
         }],
         ["**/api/schedules/runs?*", r => r.fulfill({ json: { runs: [{ run: "later", said: "Other run" }] } })],
@@ -226,6 +231,19 @@ export const STEPS = [
         await replied;
         c.dutyReview.push(...want(posts.length === 1 && posts[0].id === item.ref && posts[0].version === 2 &&
           posts[0].text === "private question" && posts[0].action === "ask", "submission did not use the reviewed version and question"));
+        const archive = page.locator("#view .duty-archive"), restore = history.locator(".duty-restore");
+        page.once("dialog", dialog => dialog.dismiss());
+        await archive.click();
+        c.dutyReview.push(...want(posts.length === 1, "cancelled archive changed a request"));
+        for (const [button, action, prefix, nextButton] of [[archive, "archive", "visible-", restore], [restore, "restore", "hidden-", archive]]) {
+          page.once("dialog", dialog => dialog.accept());
+          await button.click();
+          await nextButton.waitFor({ state: "attached", timeout: 5000 });
+          const change = posts.at(-1);
+          c.dutyReview.push(...want(change.action === action && change.items.length === 2 &&
+            change.items.every((x,i) => x.id === "input-" + (i+1) && x.snapshot === prefix + (i+1)), "archive lost its reviewed scope or snapshot"));
+          if (action === "archive" && !await restore.isVisible()) await history.locator(":scope > summary").click();
+        }
       } finally {
         for (const [pattern, serve] of routes) await page.unroute(pattern, serve);
         await page.setViewportSize(size);
