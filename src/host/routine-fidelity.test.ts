@@ -195,5 +195,8 @@ test("the source index keeps current, unambiguous observations within the offere
   assert.match(sourceOnly, /"path":"\/batch"/);
   assert.doesNotMatch(sourceOnly, /ReadKept|"call":/);
   for (let i = 0; i < 100; i++) rows.push(...read("call" + i, "/" + "x".repeat(99) + i));
-  assert.ok(routineSources(rows, "b", both).length < 1700);
+  const bounded = routineSources(rows, "b", both);
+  assert.ok(bounded.length < 1700);
+  assert.match(bounded, /"call":"later"/);
+  assert.match(bounded, /"call":"call99"/);
 });

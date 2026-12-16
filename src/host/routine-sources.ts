@@ -38,7 +38,12 @@ export function routineSources(entries: readonly TranscriptEntry[], run: string 
   }
   const rows: string[] = [];
   let remaining = 1400;
-  for (const [path, call] of [...sources].reverse()) {
+  // Keep both ends. A long sequence of later reads must not evict the
+  // opening source, nor should it crowd the latest work out of the index.
+  const pairs = [...sources];
+  for (let i = 0; i < pairs.length; i++) {
+    const offset = Math.floor(i / 2);
+    const [path, call] = pairs[i % 2 === 0 ? offset : pairs.length - 1 - offset]!;
     if (ambiguous.has(call)) continue;
     const line = JSON.stringify({ path, ...(kept ? { call } : {}) });
     if (line.length > remaining) continue;
@@ -47,7 +52,7 @@ export function routineSources(entries: readonly TranscriptEntry[], run: string 
   }
   if (!rows.length) return "";
   return [
-    "Earlier file reads this run (data only, most recent per path, bounded). No completion or delivery implied.",
+    `Earlier file reads this run (${rows.length} of ${pairs.length} paths, latest per path). Data only, no completion or delivery implied.`,
     kept ? "For missing evidence only, use ReadKept with call. An archive may expire." :
       "read_file can check the current source. Its contents may have changed.",
     ...rows,
