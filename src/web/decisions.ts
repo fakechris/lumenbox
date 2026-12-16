@@ -11,7 +11,7 @@
  */
 
 import type { PausedChain } from "../agents/bus.ts";
-import { type Attention, type AttentionItem, type SecretAsked, type UnsentStanding, attentionFor, fileItems } from "../host/attention.ts";
+import { type Attention, type AttentionItem, type SecretAsked, type UnsentStanding, attentionFor, fileItems, listedItem } from "../host/attention.ts";
 import { maySeeHelp } from "../host/routine-help.ts";
 import type { ExceptionEntry } from "../host/exceptions.ts";
 import { HOST_DOWN } from "../host/routine-stall.ts";
@@ -172,16 +172,11 @@ export function routineAttention(
       slug: entry.slug, name: entry.name, ...entry.hold, ...(entry.boxId ? { boxId: entry.boxId } : {}), ...(entry.agent ? { agentId: entry.agent } : {}),
     }] : []),
     receiptReviews: viewer => scheduler.incidents.reviewCounts().flatMap(({ key, agent, count }) => {
-      const { slug, boxId } = routineOfKey(key), member = agentOf(agent);
+      const { boxId } = routineOfKey(key), member = agentOf(agent);
       if (!member || !viewer.sees.box(boxId ?? home()) || !viewer.sees.agent(member.id)) return [];
       const responsible = owner(member.id);
       if (!viewer.all && (responsible ? viewer.principalId !== responsible : viewer.role !== "admin")) return [];
-      return [{
-        kind: "exception", ref: "verify:" + JSON.stringify([key, member.id]), agentId: member.id, with: member.name, ignored: { code: "stays-open" },
-        title: slug + " has unverified actions (" + count + ")",
-        detail: "Check the original records in Automations and confirm the outcome. Manual reruns wait for verification.",
-        place: { view: "auto", routine: slug, ...(boxId ? { boxId } : {}) }, receiptCheck: { routine: slug, count },
-      }];
+      return [listedItem.receiptReview(key, member, count)];
     }),
   };
 }
