@@ -11,7 +11,7 @@ export function fixtureAdmission(options: SendFromUserOptions = {}): Admission {
     : options.audit ? {kind:"derived",source:"audit",id:options.audit.taskId}
     : options.childScope ? {kind:"derived",source:"child",id:options.childScope.workId ?? "fixture"}
     : options.jobBatch ? options.work ? {kind:"derived",source:"job",id:options.work.id} : {kind:"host",source:"notice"}
-    : options.synthetic || options.origin ? {kind:"root",source:"integration",subject:"fixture"}
+    : options.synthetic || options.origin ? {kind:"root",source:"integration",subject:options.principalId ?? "fixture"}
     : personRoot(options.principalId);
   return {...options, execution};
 }

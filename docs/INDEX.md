@@ -181,7 +181,7 @@ It takes precedence for this subject even where a historical decision still appl
 | [83-team-vs-single-eval](83-team-vs-single-eval.md) | Team versus one agent: the first measured comparison | current | 2026-11-01 |
 | [89-thesis](89-thesis.md) | The design of LumenBox: a team of agents, real machines, and one record | current | 2026-11-01 |
 | [89-thesis.zh](89-thesis.zh.md) | LumenBox 的设计：一支 agent 团队、一台台真机器、一套记录 | current | 2026-11-01 |
-| [90-outside-supervisor](90-outside-supervisor.md) | 外部监督者：一个委托人，不是一双手 | current | 2026-11-02 |
+| [90-outside-supervisor](90-outside-supervisor.md) | 外部监督者：一个委托人，不是一双手 | current | 2026-12-15 |
 | [95-two-installations](95-two-installations.md) | Two installations side by side: a personal one that is its Owner's alone, an organisation that is a server | current | 2026-11-06 |
 | [96-box-hosts](96-box-hosts.md) | Where a box runs is a second axis: personal machine, personal + organisation, organisation node | current | 2026-11-30 |
 | [97-guest-turns](97-guest-turns.md) | A guest turn: what an organisation's agent may do for someone who is not on the roster | current | 2026-11-27 |
