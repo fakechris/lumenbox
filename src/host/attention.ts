@@ -91,7 +91,7 @@ export interface AttentionItem {
   /** An Outbox draft (INV-1739), whole: the page shows the words, the target, the background and the case. */
   /** The member's own request, read from its note (INV-1923): what is in the way, the action, the sentences. */
   ask?: PersonAsk;
-  expired?: { target: string; at: string };
+  expired?: { target: string; at: string; boxId?: string; unsent?: true };
   draft?: Pick<Draft, "id" | "kind" | "target" | "body" | "why" | "background" | "taskId" | "level" | "agentName" | "createdAt" | "routine">;
   /** Routine identity when this item can rerun a missed/blocked routine window from Needs you (INV-2960). */
   routine?: { slug: string; boxId?: string; missed?: number; since?: string };
@@ -355,7 +355,8 @@ export function attentionFor(input: AttentionInput): Attention {
           title: slug + (failed ? " delivery unconfirmed to " : " was not sent to ") + draft.target,
           detail: failed ? "Delivery unconfirmed. Verify the original sender and group before retrying." : "Approval expired. Nothing was sent.",
           resolution: { kind: "expired", subject: slug, help: failed ? "unconfirmed" : reason },
-          expired: { target: draft.target, at: draft.delivery?.at ?? draft.createdAt } });
+          expired: { target: draft.target, at: draft.delivery?.at ?? draft.createdAt,
+            ...(draft.status === "expired" && !draft.delivery ? { unsent: true as const, ...(draft.routine.boxId ? { boxId: draft.routine.boxId } : {}) } : {}) } });
       }
       continue;
     }

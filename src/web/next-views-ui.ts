@@ -475,6 +475,55 @@ function inboxRow(item, readOnly) {
   return node;
 }
 
+// Bundle only after viewer filtering. A group never replaces a card's identity or a decision.
+function appendInboxRows(list, items, unread) {
+  var groups = new Map();
+  items.forEach(function (item) {
+    var key, d = item.duty, e = item.expired, r = item.resolution;
+    if (item.kind === "exception" && item.agentId && !item.urgent && !item.unowned) {
+      if (d && !d.question && !d.version && item.place && item.place.view === "auto" && item.place.routine) {
+        key = [item.agentId, item.for, item.place.boxId, item.place.routine, d.process, d.kind];
+      } else if (!d && item.decision === false && e && e.unsent && r && r.kind === "expired" && r.help !== "unconfirmed") {
+        key = [item.agentId, e.boxId, r.subject, e.target, r.help];
+      }
+    }
+    var id = key ? JSON.stringify(key) : item;
+    if (!groups.has(id)) groups.set(id, []);
+    groups.get(id).push(item);
+  });
+  groups.forEach(function (rows) {
+    var parent = list, first = rows[0];
+    if (rows.length > 1) {
+      var times = rows.map(function (x) { return Date.parse((x.duty || x.expired).at); }).filter(Number.isFinite).sort(function (a,b) { return a-b; });
+      var section = el("details", "inbox-cluster");
+      if (unread) section.dataset.toRead = "1";
+      var label = first.duty ? t("ui.next.duty." + first.duty.kind) : first.resolution.subject + " · " + first.expired.target + " · " + t("ui.next.inbox.unsent");
+      section.appendChild(el("summary", "group", label + " (" + rows.length + ")" + (times.length ? " · " + new Date(times[0]).toLocaleString() + " – " + new Date(times[times.length-1]).toLocaleString() : "")));
+      if (!first.duty && !next.readOnly) {
+        var button = el("button", "act", t("ui.next.inbox.readGroup", { n: rows.length }));
+        button.addEventListener("click", async function () {
+          button.disabled = true;
+          try {
+            for (var row of rows) {
+              var answer = await postJson("/api/outbox/decide", { id: row.ref, decision: "acknowledge" });
+              if (!answer.ok) throw new Error(t("ui.next.resolve.retryFailed"));
+            }
+          } catch (error) { failed(error); }
+          finally { readAgain(["attention", "state"]); }
+        });
+        section.appendChild(button);
+      }
+      list.appendChild(section);
+      parent = section;
+    }
+    rows.forEach(function (item) {
+      var row = inboxRow(item, unread && next.readOnly);
+      if (unread) row.dataset.toRead = "1";
+      parent.appendChild(row);
+    });
+  });
+}
+
 function renderInbox(view) {
   if (next.mine.length === 0) view.appendChild(el("p", "empty", t("ui.next.inbox.empty")));
   var list = el("div", "list");
@@ -489,20 +538,20 @@ function renderInbox(view) {
   Object.keys(store.ui.forms).forEach(function (key) { if (key.startsWith("duty:") && !active.has(key)) delete store.ui.forms[key]; });
   shifts.forEach(function (items, process) {
     list.appendChild(el("h2", "group", process));
-    items.forEach(function (item) { list.appendChild(inboxRow(item)); });
+    appendInboxRows(list, items, false);
   });
   INBOX_GROUPS.forEach(function (name) {
     var items = next.mine.filter(function (item) { return !item.duty && nextInboxGroupOf(item.kind) === name; });
     if (items.length === 0) return;
     list.appendChild(el("h2", "group", t("ui.next.group." + name)));
-    items.forEach(function (item) { list.appendChild(inboxRow(item)); });
+    appendInboxRows(list, items, false);
   });
   // What is only to read, under its own heading and counted nowhere: each says what happens by itself, with its one button (docs/121 §3).
   if (next.unread.length) {
     var told = el("h2", "group", t("ui.next.inbox.toRead"));
     told.dataset.toRead = "1";
     list.appendChild(told);
-    next.unread.forEach(function (item) { var row = inboxRow(item, next.readOnly); row.dataset.toRead = "1"; list.appendChild(row); });
+    appendInboxRows(list, next.unread, true);
   }
   if (list.childNodes.length) view.appendChild(list);
 }

@@ -158,8 +158,19 @@ export const STEPS = [
       const item = { ref: "desk-review", kind: "exception", title: "watch@box_internal — A serious risk needs review.", detail: "Review the routine in Automations.",
         with: "Ada", ignored: { code: "failure-stays" }, decision: true, place: { view: "auto", routine: "watch", boxId: "box_internal" },
         duty: { process: "watch", kind: "risk", version: 2, alertId: "long-alert-id-".repeat(5), runId: "original" } };
+      const repeat = [1,2].map(i => ({ ...item, agentId: "ada", ref: "input-" + i,
+        duty: { process: "watch", kind: "input", version: 0, at: "2026-12-01T00:00:00Z" } }));
+      const expired = [1,2].map(i => ({ kind: "exception", ref: "expired-" + i, title: "Expired", detail: "Not sent",
+        agentId: "ada", decision: false, resolution: { kind: "expired", subject: "watch", help: "no_grant" },
+        expired: { unsent: true, target: "group", boxId: "one", at: "2026-12-01T00:00:00Z" } }));
+      const seen = [];
       const routes = [
-        ["**/api/attention*", r => r.fulfill({ json: { mine: [item], unread: [] } })],
+        ["**/api/attention*", r => r.fulfill({ json: { mine: [item, ...repeat], unread: expired.filter(x => !seen.includes(x.ref)) } })],
+        ["**/api/outbox/decide", r => {
+          const b = r.request().postDataJSON();
+          seen.push(b.decision === "acknowledge" ? b.id : "unexpected");
+          return r.fulfill({ json: { ok: true } });
+        }],
         [/\/api\/exceptions(?:\/.*)?$/, r => {
           if (r.request().method() === "POST") posts.push(r.request().postDataJSON());
           return r.fulfill({ json: { shifts: { "desk-review": [{ id: "lee", name: "Lee" }] } } });
@@ -170,10 +181,17 @@ export const STEPS = [
       try {
         await c.open();
         await page.locator("#needs").click();
+        const groups = page.locator("#view details.inbox-cluster");
+        await groups.first().waitFor({ timeout: 5000 });
+        c.dutyReview = want(await groups.count() === 2 && await groups.locator("summary:visible").count() === 2, "recurring requests not folded");
+        const receipts = page.locator("#view details.inbox-cluster[data-to-read]");
+        await receipts.locator("summary").click();
+        await receipts.locator(":scope > button").click();
+        await receipts.waitFor({ state: "detached", timeout: 5000 });
+        c.dutyReview.push(...want(seen.join(",") === "expired-1,expired-2" && !posts.length, "group action touched a decision or missed a receipt"));
         const row = page.locator("#view .row[data-duty=risk]"), handle = row.locator(":scope > .acts button");
         await handle.click();
         await row.locator(".duty-more").waitFor({ timeout: 4000 });
-        c.dutyReview = [];
         for (const width of [size.width, 420]) {
           await page.setViewportSize({ width, height: size.height });
           const readable = await row.evaluate(node => {
