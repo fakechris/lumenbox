@@ -14,8 +14,8 @@ import { isCallExpression, isIdentifier, isImportSpecifier, isPropertyAccessExpr
 const root = join(import.meta.dirname, "../..");
 // Scope is the durable execution state, including queue/ledger compaction. Also pick
 // up new admission, execution and recovery modules without editing the tests.
-const scope = /^(?:agents\/(?:bus|inbox|work-attention|routine-identity|turn-custody|turn-exit)|host\/(?:tasks|task-progress-storage|pending-work|fork-events|fork-tool|routine-ledger|routine-runs(?:-live)?|schedule|work-governance|work-owed|event-intake|exceptions|job-watch(?:-host)?|deliveries|outbox|turn|request-settlement|work-executor|long-request|child-scope|goal-loop)|(?:agents|host)\/[^/]*(?:execution|recovery|admission|resume|replay)[^/]*)\.ts$/;
-const writes = new Set(["appendLine", "appendLineDurably", "appendFileSync", "writeFileSync", "renameSync", "writeSync", "fsyncSync", "appendFile", "writeFile", "rename", "createWriteStream"]);
+const scope = /^(?:agents\/(?:bus|inbox|work-attention|routine-identity|turn-custody|turn-exit)|host\/(?:tasks|task-archive|task-progress-storage|pending-work|fork-events|fork-tool|routine-ledger|routine-runs(?:-live)?|schedule|work-governance|work-owed|event-intake|exceptions|job-watch(?:-host)?|deliveries|outbox|turn|request-settlement|work-executor|long-request|child-scope|goal-loop)|(?:agents|host)\/[^/]*(?:execution|recovery|admission|resume|replay)[^/]*)\.ts$/;
+const writes = new Set(["archiveSettled", "appendLine", "appendLineDurably", "appendFileSync", "writeFileSync", "renameSync", "writeSync", "fsyncSync", "appendFile", "writeFile", "rename", "createWriteStream"]);
 type Site = { id: string; file: string; line: number; first: number; last: number; method: string };
 
 function inventory(file: string, tree: SourceFile) {
@@ -77,8 +77,9 @@ export async function captureWrites(sites: Site[], cut: (site: string) => void, 
           const result = Reflect.apply(original, fs, args);
           const frames = new Error().stack?.split("\n").slice(2) ?? [];
           const helper = frames[0]?.includes("/host/jsonl.ts:");
-          const writer = helper && key === "fsyncSync" ? "appendLineDurably" : helper && key === "appendFileSync" ? "appendLine" : key;
-          const location = frames[helper ? 1 : 0]?.match(/\/src\/((?:agents|host)\/[^/]+\.ts):(\d+):(\d+)\)?$/);
+          const archive = helper && key === "appendFileSync" && frames[1]?.includes("/host/jsonl.ts:");
+          const writer = archive ? "archiveSettled" : helper && key === "fsyncSync" ? "appendLineDurably" : helper && key === "appendFileSync" ? "appendLine" : key;
+          const location = frames[archive ? 2 : helper ? 1 : 0]?.match(/\/src\/((?:agents|host)\/[^/]+\.ts):(\d+):(\d+)\)?$/);
           if (location) {
             const [, file, line, col] = location;
             const site = sites.find(s => s.file === file && s.method === writer && s.line === Number(line) && s.first <= Number(col) && s.last >= Number(col));

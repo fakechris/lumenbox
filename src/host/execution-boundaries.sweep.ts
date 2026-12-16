@@ -18,7 +18,8 @@ import { Outbox } from "./outbox.ts";
 import { PendingWork } from "./pending-work.ts";
 import { StepLedger, TurnLedger } from "./resume.ts";
 import { RunLedger } from "./routine-ledger.ts";
-import { checkpointTasks } from "./task-progress-storage.ts";
+import { archiveEnded } from "./task-archive.ts";
+import { checkpointTasks, retireClosed } from "./task-progress-storage.ts";
 import { TaskStore } from "./tasks.ts";
 import { fixture, machine, restart } from "./testing/execution-upgrade.ts";
 import { captureWrites, executionWrites } from "./testing/execution-writes.ts";
@@ -73,8 +74,13 @@ async function episode(root: string, progress: { attempted: boolean; dispatched:
   steps.markSource("parent-turn", "outside");
   const taskPath = join(root, "tasks.jsonl");
   const store = new TaskStore(taskPath);
-  store.create({ title: "Metadata", requester: "alice", assigneeId: agentId });
-  checkpointTasks(taskPath, store.list().length, store.list());
+  const metadata = store.create({ title: "Metadata", requester: "alice", assigneeId: agentId })!;
+  const retired = store.create({ title: "Retired", requester: "alice", assigneeId: agentId })!;
+  for (const task of [metadata, retired]) store.update(task.id, { status: "dropped" }, "alice");
+  assert.equal(archiveEnded(store, task => task.id === metadata.id ? "internal" : "person", new Date(now)).archived, 1);
+  const closed = new Map([[retired.id, store.get(retired.id)!]]);
+  assert.equal(retireClosed(taskPath, closed, Infinity, new Date(now)), 1);
+  checkpointTasks(taskPath, Number(retired.id.slice(1)), store.list().filter(task => task.id !== retired.id));
 
   const { recovery, deliveries, outbox } = delivery(root, async () => assert.fail("unrequested transport"));
   deliveries.open({ id: "prior", agentId, conversation: "older", chatKey: "fixture:room", at: now, before: 0 });
