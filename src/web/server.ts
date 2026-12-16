@@ -345,7 +345,7 @@ import { receiptChecks } from "./routine-receipts.ts";
 import { routineChatDeliveries, routineNotices } from "./routine-notices.ts"; import { answerEvent } from "../host/event-intake.ts";
 import { SessionEpochs } from "./session-epochs.ts";
 import { OpenDesktops } from "./open-desktops.ts";
-import { type DecisionWorld, decisionNames, decisionsFor, viewerOf } from "./decisions.ts";
+import { type DecisionWorld, decisionNames, decisionsFor, viewerOf, routineAttention } from "./decisions.ts";
 import { type ApprovalAnswerDeps, type ChatAnswerDeps, answerApproval, answerFolderRequest, answerFromChat } from "./approval-answer.ts";
 import { broadcastSettlements, pendingEvent } from "./approval-broadcast.ts";
 import type { SecretAnswerDeps, SecretRequest } from "./secret-requests.ts"; import { secretAsker, secretRequestRoute } from "./secret-routes.ts";
@@ -2902,7 +2902,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
     waitStanding,
     tasks: () => orchestrator.tasks?.list() ?? [], questions: () => questions.list(), approvals: () => orchestrator.policy.pending(), drafts: () => orchestrator.outboxDrafts.attention(),
     paused: () => orchestrator.bus.pausedChains(), exceptions: () => orchestrator.exceptions.list(), undeliverable: help.problems, unsentReplies: replyViews.listFor, unanswered: () => involuteUnanswered,
-    routinesHeld: async () => (await orchestrator.scheduler.status()).filter(entry => entry.hold !== undefined).map(entry => ({ slug: entry.slug, name: entry.name, ...entry.hold!, ...(entry.boxId !== undefined ? { boxId: entry.boxId } : {}), ...(entry.agent !== undefined ? { agentId: entry.agent } : {}) })),
+    ...routineAttention(orchestrator.scheduler, id => reach.ownerOf(id)?.id ?? (!organisation() ? soleAdmin(principals.list()) : undefined), () => registry.box.id, runLookup(registry).agentOf),
     nameOf: decisionName, personIds: () => new Set(principals.list().flatMap(person => [person.id, ...person.identities])),
     agentIds: () => new Set(registry.list().map(agent => agent.id)), chatKeyOf: conversation => conversations.chatKeyFor(conversation), active: taskActive, checkPending,
     workOf: id => workRootOf(registry.tryGet(id) !== undefined ? registry.boxOf(id) : undefined), defaultBoxId: () => registry.box.id, secrets: () => pendingSecrets.list(), handovers: () => pendingHandovers.list(),

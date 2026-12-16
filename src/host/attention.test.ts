@@ -600,3 +600,41 @@ test("only definitively unsent drafts can be grouped for acknowledgment", () => 
   assert.equal(unread.find(x => x.ref === "expired")?.expired?.boxId, "box-1");
   assert.deepEqual(unread.filter(x => x.expired?.unsent).map(x => x.ref), ["expired"]);
 });
+
+test("only terminal information with a known timestamp retires after one day and remains readable", () => {
+  const at = new Date(T0).toISOString();
+  const notice = { firstAt: at, agent: "bot", reason: "ended", attempt: 2 };
+  const draft = {
+    agentId: "a", agentName: "Ada", conversation: "routine/watch", kind: "message" as const, status: "expired" as const,
+    target: "feishu:group", body: "sensitive", why: "daily", approvalId: "ap",
+    createdAt: new Date(T0 - 86400000).toISOString(), principalId: "p",
+    routine: { slug: "watch", boxId: "box-1", contentHash: "a".repeat(64),
+      declaration: { action: "send_message", channel: "feishu", target: "group" }, reason: "no_grant" } as const,
+  };
+  const read = (elapsed: number) => attentionFor({
+    principalId: "p", identities: [], all: true, tasks: [task({ status: "done" }), task({ id: "t2", status: "blocked" })],
+    questions: [], nameOf, now: new Date(T0 + elapsed),
+    notices: [{ ...notice, id: "past", task: "t1" }, { ...notice, id: "active", task: "t2" },
+      { ...notice, id: "missing", task: "gone" }, { ...notice, id: "duty", task: "t1", subject: "watch", help: { kind: "input", owner: "p" } }],
+    urgentEvents: [{ ...notice, id: "urgent" }],
+    outbox: [{ ...draft, id: "expired", decidedAt: at }, { ...draft, id: "missing-date" },
+      { ...draft, id: "unknown", status: "approved", decidedAt: at, delivery: { delivered: false, uncertain: true, at } }],
+  });
+  assert.equal(read(86400000 - 1).history, undefined);
+  assert.equal(read(86400000 - 1).retireInMs, 1);
+  assert.equal(read(86400000).retireInMs, undefined);
+  const reopened = attentionFor({
+    principalId: "p", identities: [], all: true, questions: [], nameOf, now: new Date(T0 + 86400000),
+    tasks: [task({ status: "done", updatedAt: new Date(T0 + 2000).toISOString() })],
+    notices: [{ ...notice, id: "again", task: "t1" }],
+  });
+  assert.equal(reopened.retireInMs, 2000);
+  assert.ok(reopened.unread.some(x => x.ref === "again"));
+  for (const elapsed of [86400000, 90 * 86400000]) {
+    const result = read(elapsed);
+    assert.deepEqual(result.history?.map(x => x.ref), ["expired", "past"]);
+    assert.equal(JSON.stringify(result.history).includes("sensitive"), false);
+    assert.ok(result.mine.some(x => x.ref === "duty"));
+    for (const id of ["active", "missing", "urgent", "missing-date", "unknown"]) assert.ok(result.unread.some(x => x.ref === id), id);
+  }
+});

@@ -14,6 +14,7 @@ ${PAGE_STORE_JS}
 function storeShowsLists(next) {
   Object.defineProperty(next, "agents", { get: function () { return store.agents; }, enumerable: true });
   Object.defineProperty(next, "mine", { get: function () { return store.attention.mine; }, enumerable: true });
+  Object.defineProperty(next, "noticeHistory", { get: function () { return store.attention.history; }, enumerable: true });
   Object.defineProperty(next, "unread", { get: function () { return store.attention.unread; }, enumerable: true });
   Object.defineProperty(next, "readOnly", { get: function () { return store.attention.readOnly; }, enumerable: true });
   return next;

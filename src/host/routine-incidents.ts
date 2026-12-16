@@ -248,17 +248,36 @@ export class RoutineIncidents {
 
   /** A pending send remains actionable even after the originating run leaves the page. */
   waiting(key: string) {
-    const waiting = new Map<string, { run: string; agent: string; ids: string[]; receipt: Receipt }>();
+    return this.pendingReceipts(key).map(({ key: _, ...item }) => item);
+  }
+
+  /** One pass for the inbox across all routines. Do not ask someone to confirm a send still in flight. */
+  reviewCounts() {
+    const groups = new Map<string, { key: string; agent: string; count: number }>();
+    for (const { key, agent, receipt } of this.pendingReceipts()) {
+      if (this.pending.has(receipt.id)) continue;
+      const group = JSON.stringify([key, agent]);
+      const row = groups.get(group) ?? { key, agent, count: 0 };
+      row.count++;
+      groups.set(group, row);
+    }
+    return [...groups.values()];
+  }
+
+  private pendingReceipts(key?: string) {
+    const waiting = new Map<string, { key: string; run: string; agent: string; ids: string[]; receipt: Receipt }>();
     for (const entry of this.alerts.values()) {
-      if (entry.last.key !== key || entry.dismissed) continue;
+      if ((key !== undefined && entry.last.key !== key) || entry.dismissed) continue;
       for (const receipt of entry.receipts.values()) {
         if (receipt.kind !== "send" || receipt.status !== "pending" || !receipt.attempt) continue;
         const original = this.origins.get(receipt.attempt);
-        if (original) waiting.set(receipt.id, { run: original.run, agent: original.agent, ids: original.ids, receipt });
+        if (original) waiting.set(JSON.stringify([original.key, receipt.id]), { ...original, receipt });
       }
     }
     for (const { origin, receipt } of this.reports.values()) {
-      if (origin.key === key && receipt.status === "pending") waiting.set(receipt.id, { run: origin.run, agent: origin.agent, ids: origin.ids, receipt });
+      if ((key === undefined || origin.key === key) && receipt.status === "pending") {
+        waiting.set(JSON.stringify([origin.key, receipt.id]), { ...origin, receipt });
+      }
     }
     return [...waiting.values()];
   }

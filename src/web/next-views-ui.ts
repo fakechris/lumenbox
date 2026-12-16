@@ -36,6 +36,7 @@ function ignoredLine(ignored) {
 
 /** What an inbox item asks, in the page's own words where the server's are bookkeeping. */
 function owedText(item) {
+  if (item.receiptCheck) return t("ui.next.inbox.verifyDetail");
   if (item.duty) return item.duty.question || t("ui.next.duty.hint." + item.duty.kind);
   if (item.requestWait === "handoff") return t("ui.wr.blocker.handoff");
   if (item.expired) return t("ui.next.resolve.expired." + item.resolution.help, { at: new Date(item.expired.at).toLocaleString() });
@@ -76,6 +77,7 @@ function titleVars(parts) {
   return vars;
 }
 function itemTitle(item) {
+  if (item.receiptCheck) return t("ui.next.inbox.verify", { name: item.receiptCheck.routine, n: item.receiptCheck.count });
   if (item.duty) return t("ui.next.duty." + item.duty.kind) + " · " + (item.with || item.place?.routine || item.duty.process);
   if (item.expired) return t(item.resolution.help === "unconfirmed" ? "ui.next.resolve.unconfirmed" : "ui.next.resolve.missed", { name: item.resolution.subject, target: item.expired.target });
   if (item.choice) return item.choice.question.split("\\n")[0];
@@ -476,7 +478,7 @@ function inboxRow(item, readOnly) {
 }
 
 // Bundle only after viewer filtering. A group never replaces a card's identity or a decision.
-function appendInboxRows(list, items, unread) {
+function inboxGroups(items) {
   var groups = new Map();
   items.forEach(function (item) {
     var key, d = item.duty, e = item.expired, r = item.resolution;
@@ -491,7 +493,10 @@ function appendInboxRows(list, items, unread) {
     if (!groups.has(id)) groups.set(id, []);
     groups.get(id).push(item);
   });
-  groups.forEach(function (rows) {
+  return Array.from(groups.values());
+}
+function appendInboxRows(list, items, unread) {
+  inboxGroups(items).forEach(function (rows) {
     var parent = list, first = rows[0];
     if (rows.length > 1) {
       var times = rows.map(function (x) { return Date.parse((x.duty || x.expired).at); }).filter(Number.isFinite).sort(function (a,b) { return a-b; });
@@ -552,6 +557,14 @@ function renderInbox(view) {
     told.dataset.toRead = "1";
     list.appendChild(told);
     appendInboxRows(list, next.unread, true);
+  }
+  if (next.noticeHistory && next.noticeHistory.length) {
+    var history = el("details", "inbox-history");
+    history.dataset.foldKey = "notice-history";
+    history.appendChild(el("summary", "group", t("ui.next.inbox.history", { n: next.noticeHistory.length })));
+    history.appendChild(el("p", "why", t("ui.next.inbox.historyHint")));
+    appendInboxRows(history, next.noticeHistory, true);
+    list.appendChild(history);
   }
   if (list.childNodes.length) view.appendChild(list);
 }
@@ -713,7 +726,14 @@ function installState(got) {
   if (got.flight && storeInstallFlight(store, got.flight) === "again") sliceSoon("state");
 }
 /** What waits on the person (page-store.ts): installed unless a later read is held; one from before a gap is read again. */
-function installAttention(got) { if (storeInstallAttention(store, got) === "again") sliceSoon("attention"); }
+function installAttention(got) {
+  var how = storeInstallAttention(store, got);
+  if (how === "again") sliceSoon("attention");
+  if (how !== "installed") return;
+  var clock = storeRead(store, "noticeRetirement");
+  if (clock.timer !== undefined) { clearTimeout(clock.timer); delete clock.timer; }
+  if (got.retireInMs > 0) clock.timer = setTimeout(function () { sliceSoon("attention"); }, Math.min(got.retireInMs + 1000, 2147483000));
+}
 /**
  * The work is held by id (page-store.ts): this read of the whole list is installed unless a later one is held, and what
  * an event named since the position it was true at is then read by id (taskRowsSoon).

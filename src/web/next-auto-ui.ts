@@ -235,7 +235,7 @@ function routineReviewPanel(box, routine) {
 /** How its recent runs ended, newest first. */
 function autoRuns(routine) {
   var box = el("div", "runs");
-  autoDetailHead(box, routine);
+  if (!routine.pastOnly) autoDetailHead(box, routine);
   if (routine.hostOutbound && !routine.historyUnavailable && canDriveAgents()) routineRoutePanel(box, routine);
   if (routine.historyUnavailable) box.appendChild(el("p", "warn", t("ui.next.review.unavailable")));
   else if (routine.process && canDriveAgents()) routineReviewPanel(box, routine);
@@ -274,7 +274,7 @@ function autoRuns(routine) {
       confirm.addEventListener("click", function () {
         confirm.disabled = true;
         postJson("/api/schedules/receipt", { slug: routine.slug, boxId: routine.boxId, run: run.run, id: item.id, delivered: delivered }).then(function () {
-          auto.runs = null; reloadAuto();
+          auto.runs = null; reloadAuto(); readAgain(["attention", "state"]);
         }, function (error) { confirm.disabled = false; failed(error); });
       });
       line.appendChild(confirm);
@@ -316,7 +316,7 @@ function autoRuns(routine) {
       go.addEventListener("click", function () { chat.loadedFor = ""; openChat(run.agentId); }); // read afresh: the run's turn is newer than a thread already open
       line.appendChild(go);
     }
-    if (needs && run.agentId) {
+    if (needs && run.agentId && !routine.pastOnly) {
       var now = el("button", "act", t("ui.local.run.now", { name: run.agentName || "" }));
       // The person's own message, in their conversation: an explicit button that writes what they would have typed.
       now.addEventListener("click", function () {
@@ -355,7 +355,16 @@ function renderAuto(view) {
     });
     view.appendChild(add);
   }
-  if (settings.routines.length === 0) { view.appendChild(el("p", "empty", t("ui.next.auto.empty"))); return; }
+  // A removed definition can still have a pending receipt. Show its records,
+  // without fabricating a runnable routine or exposing its launch controls.
+  var pending = (next.mine || []).find(function (row) {
+    return row.receiptCheck && row.place && autoKey({ slug: row.place.routine, boxId: row.place.boxId }) === auto.open;
+  });
+  if (pending && !settings.routines.some(function (entry) { return autoKey(entry) === auto.open; })) {
+    view.appendChild(el("h2", "group", pending.place.routine));
+    view.appendChild(autoRuns({ slug: pending.place.routine, boxId: pending.place.boxId || auto.home, pastOnly: true }));
+  }
+  if (settings.routines.length === 0) { if (!pending) view.appendChild(el("p", "empty", t("ui.next.auto.empty"))); return; }
   var list = el("div", "list");
   var created = settings.routines.find(function (routine) { return autoKey(routine) === auto.createdSlug; });
   var routines = created ? [created].concat(settings.routines.filter(function (routine) { return routine !== created; })) : settings.routines;
