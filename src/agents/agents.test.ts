@@ -356,6 +356,26 @@ test("a failing turn does not poison later turns for the same agent", async () =
   }
 });
 
+test("independent queued work drains after its predecessors fail without a new wake", async () => {
+  const { registry, cleanup } = tempRegistry();
+  try {
+    const ada = registry.create({ name: "Ada" });
+    const seen: string[] = [];
+    const bus = new TestBus(registry, async (_agent, inbound) => {
+      const text = inbound[0]!.text;
+      seen.push(text);
+      if (text === "first") bus.sendFromUser(ada.id, "new arrival", fixtureAdmission({ steerable: false }));
+      if (text === "first" || text === "second") throw new Error("provider refused this turn");
+    });
+    bus.sendFromUser(ada.id, "first", fixtureAdmission({ steerable: false }));
+    const drained = bus.wake(ada.id);
+    for (const text of ["second", "third"]) bus.sendFromUser(ada.id, text, fixtureAdmission({ steerable: false }));
+    await drained;
+    assert.deepEqual(seen, ["first", "second", "third", "new arrival"]);
+    assert.equal(bus.pendingCount(ada.id), 0);
+  } finally { cleanup(); }
+});
+
 test("a message that arrived during a failed turn is kept, not discarded", async () => {
   // The wake loop's failure handler used to drain the queue, reasoning that re-running a turn that
   // just failed would fail the same way. True of the message that turn was given — but that one was
