@@ -1,6 +1,7 @@
 // Synthetic snapshots only. No Box, real delivery tools or persistent agent home.
 // node --experimental-transform-types scripts/closeout-eval.mjs [--live]
 // Live mode uses the test provider for summaries and decisions, never for scoring.
+import { closeoutMetrics, measureRequest } from "./closeout-metrics.mjs";
 import { pathToFileURL } from "node:url";
 import { compactHistory, historyToMessages } from "../src/host/turn.ts";
 import { dispatchRoutineOutcome, routineOutcomeToolDefinition } from "../src/host/routine-outcome.ts";
@@ -213,14 +214,16 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     if (lane && lane !== "--trial=" + trial) continue;
     const variant = group === "reported" ? ["baseline","hint","split","both","baseline"][trial-1] : "baseline";
     const responses = [];
-    const measured = { messages: { create: async params => {
-      const result = await client.messages.create(params);
-      responses.push({ model: result.model, input: result.usage?.input_tokens, output: result.usage?.output_tokens, summary: !params.tools,
-        contextWindow: result.usage?.context_window ?? null, maxTokens: result.usage?.max_tokens ?? null });
-      return result;
-    } } };
-    const row = await replay(group, p, measured, live ? measured.messages.create : scripted(group), { variant });
-    console.log(JSON.stringify({ trial, live, responses, ...row }));
+    const measure = summary => params => measureRequest(request => client.messages.create(request), params, summary, responses);
+    const measured = { messages: { create: measure(true) } };
+    let row;
+    try {
+      row = await replay(group, p, measured, live ? measure(false) : scripted(group), { variant });
+    } catch {
+      console.log(JSON.stringify({ trial, live, group, variant, responses, metrics: closeoutMetrics(responses), ok: false, interrupted: true }));
+      throw new Error("Closeout evaluation interrupted. See the last metrics row.");
+    }
+    console.log(JSON.stringify({ trial, live, responses, metrics: closeoutMetrics(responses), ...row }));
     if (!row.ok) process.exitCode = 1;
   }
 }
