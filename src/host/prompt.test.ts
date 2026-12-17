@@ -800,7 +800,7 @@ test("house rules land after the box section and before the persona, and vanish 
 });
 
 test("the skills index is framed as a step before acting, and the turn reminder points at it only when there are skills (INV-715)", async () => {
-  const { renderSkills } = await import("./skills.ts");
+  const { renderSkills, parseSkillFile, skillFrom } = await import("./skills.ts");
   const index = renderSkills([{ name: "research-brief", slug: "research-brief", description: "Use when…", path: "/home/box/work/skills/research-brief/SKILL.md", scope: "global", helpers: [] }]);
   assert.match(index, /^## Skills — check this list before you start/);
   assert.match(index, /read_file` its SKILL\.md first/);
@@ -808,7 +808,9 @@ test("the skills index is framed as a step before acting, and the turn reminder 
   // INV-2655: the index says when a routine is the right tool on every turn; how one is written is in the skill for
   // writing them, and in the index only where a box has no such skill — so the keys are always one read away.
   const { ROUTINE_GUIDE, SKILL_AUTHORING } = await import("./skill-authoring-skill.ts");
-  const authoring = { name: "skill-authoring", slug: "skill-authoring", description: "Use when…", path: "/home/box/work/skills/skill-authoring/SKILL.md", scope: "global" as const, helpers: [] };
+  const parsed = skillFrom(SKILL_AUTHORING.slug, parseSkillFile(SKILL_AUTHORING.content));
+  assert.ok("skill" in parsed);
+  const authoring = parsed.skill;
   const pointed = renderSkills([authoring]);
   assert.match(index, /a routine is the right tool/, "when to write one is said either way");
   assert.match(pointed, /a routine is the right tool/);
@@ -824,6 +826,17 @@ test("the skills index is framed as a step before acting, and the turn reminder 
   }
   assert.match(SKILL_AUTHORING.content, /process that has to stay up/);
   assert.match(SKILL_AUTHORING.content, /重启后还要在/);
+  const heading = "## A routine that runs again and again";
+  const section = SKILL_AUTHORING.content.split(heading)[1]?.split("\n## ")[0];
+  assert.ok(section, "the authoring skill explains recurring runs");
+  const points = section.split(/^\d+\. /m).slice(1);
+  const topics = [/next one/, /finish/, /another trigger/, /resume/, /safe to repeat/, /carry forward/];
+  assert.equal(points.length, topics.length);
+  for (const topic of topics) assert.ok(points.some(point => topic.test(point)), String(topic));
+  for (const prompt of [ROUTINE_GUIDE, index, pointed]) {
+    assert.ok(!prompt.includes(heading), "the section is read on demand with or without the starter installed");
+    for (const point of points) assert.ok(!prompt.includes(point.trim()), "no recurring-run checklist in the index");
+  }
   const zh = turnReminderFor("MiniMax-M3", "帮我调研一下固态电池的进展", true)!;
   assert.match(zh, /Skills 清单/);
   assert.doesNotMatch(turnReminderFor("MiniMax-M3", "帮我调研一下固态电池的进展", false)!, /Skills/, "no skills, no line about them");

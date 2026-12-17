@@ -104,6 +104,8 @@ const DESCRIPTION =
 
 export const SKILL_AUTHORING_EVALS: readonly SkillEval[] = [
   { name: "save as a skill", kind: "trigger", says: "把这套流程写成一个 skill，以后每周一早上 9 点自动跑：1）看 A、B、C 三家竞品官网和博客这一周的更新；2）整理成一张对比表；3）发到飞书的产品群。" },
+  { name: "a recurring watch", kind: "trigger", says: "每 15 分钟查一次高危告警，有新的就发到钉钉群，做成例行任务。" },
+  { name: "maintain a local index", kind: "trigger", says: "把整理资料库做成例程，每周更新本地索引文件，不用通知我。" },
   { name: "running a skill is not writing one", kind: "no-trigger", instead: "weekly-retro", says: "帮我写一份这周的复盘，一页就行。" },
 ];
 
@@ -150,9 +152,8 @@ A scheduled, listening or webhook run starts cold: it gets the skill and nothing
 
 - Write out every name, path, id and threshold. Never "as above", "the one we discussed", "刚才那个".
 - Before creating anything that lasts — a task, a note, another routine — look for the one you made last time and update it. Name what you make the same way each run.
-- Record what you last reported before telling anyone, so the next run does not tell them again.
-  For change-only alerts, stay quiet when nothing changed. If the reader asked for every edition, set \`deliver_when: always\` and write the requested update even on a quiet day. Omit a change-only precheck that would skip that edition.
-- Say what to do when a source fails, and after how many failures to mention that coverage is thin.
+- For change-only alerts, stay quiet when nothing changed. If the reader asked for every edition, set \`deliver_when: always\` and write the requested update even on a quiet day. Omit a change-only precheck that would skip that edition.
+- If a source fails, say when to report the gap and who should hear about it.
 
 ## If it needs a program or a sign-in
 
@@ -197,6 +198,21 @@ restart: always
 ${ROUTINE_GUIDE}
 
 ${ROUTINE_CHECK_GUIDE}
+
+## A routine that runs again and again
+
+Use the questions that apply. Put the answers in the steps so a fresh run can follow them.
+Ask the person while writing if a missing decision would change the result.
+
+1. **Scope.** What belongs to this run, and what should wait for the next one?
+2. **Completion.** When has this run done enough to finish, including when there is nothing to do?
+3. **Overlap.** If another trigger arrives while this run is active, what work can be combined or
+   skipped, and what must still be handled?
+4. **Recovery.** If a step fails or the run is interrupted, what can continue and where should work resume?
+5. **Retries.** Which actions are safe to repeat? If the previous result is unknown, what evidence
+   would make another attempt safe?
+6. **State.** What progress should carry forward? How will a later run distinguish a past decision
+   from a standing rule?
 
 ## Before you save it
 
