@@ -94,6 +94,14 @@ test("optional tool arguments follow the saved Custom route, including default, 
     for (const name of ["default", "studio"]) {
       const body = { provider: "custom", customModelSlot: name, model: "demo", baseUrl: "https://example.test",
         createCustomModelSlot: name !== "default", key: "fixture", wire: "openai", nonStrictTools: true };
+      if (name === "default") {
+        for (const partial of [{ baseUrl: null }, { model: null }]) {
+          for (const check of [customSlotTest, customSlotSave]) {
+            assert.ok("refused" in check({ ...body, ...partial }, DEFAULT_CONFIG));
+            assert.ok(!("refused" in check({ ...body, ...partial, nonStrictTools: false }, DEFAULT_CONFIG)));
+          }
+        }
+      }
       const probe = customSlotTest(body, DEFAULT_CONFIG);
       assert.ok("profile" in probe && probe.profile.nonStrictTools);
       const saved = customSlotSave(body, DEFAULT_CONFIG);

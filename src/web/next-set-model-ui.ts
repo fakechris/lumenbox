@@ -187,6 +187,10 @@ function modelForm() {
     if (asked.provider === "custom") {
       body.customModelSlot = asked.customModelSlot;
       Object.assign(body, asked.options);
+      if (asked.options.nonStrictTools) {
+        body.model = asked.model.trim() || null;
+        body.baseUrl = asked.baseUrl.trim() || null;
+      }
       if (asked.createCustomModelSlot) body.createCustomModelSlot = true;
     }
     if (asked.key.trim()) body.key = asked.key.trim();

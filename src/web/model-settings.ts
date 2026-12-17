@@ -153,6 +153,8 @@ function customSlotEdit(body: Record<string, unknown>, config: AgentboxConfig): 
   const sameRoute = existing && existing.baseUrl === slot.baseUrl && existing.model === slot.model && existing.wire === slot.wire;
   if (slot.wire === "openai" && (body.nonStrictTools ?? (sameRoute && existing.nonStrictTools)) === true) slot.nonStrictTools = true;
   else delete slot.nonStrictTools;
+  // A temporary environment endpoint must never become a saved destination.
+  if (slot.nonStrictTools && (!slot.baseUrl || !slot.model)) return { refused: apiError("custom-tool-route") } as const;
   if (slot.name !== DEFAULT_CUSTOM_MODEL_SLOT) {
     const url = slot.baseUrl ? URL.parse(slot.baseUrl) : null;
     if (!slot.model || !slot.key || !url || !["http:", "https:"].includes(url.protocol) || url.username || url.password)
