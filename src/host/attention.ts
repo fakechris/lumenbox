@@ -78,7 +78,7 @@ export interface AttentionItem {
   /** The one person it waits on, when it is one person's: a question put to them, their own work's close or re-authorising (INV-2350). */
   for?: string;
   dutyView?: { snapshot: string; hidden: boolean };
-  duty?: { kind: import("./routine-help.ts").HelpKind; version: number; process: string; alertId?: string; question?: string; at?: string; runId?: string };
+  duty?: { kind: import("./routine-help.ts").HelpKind; version: number; process: string; alertId?: string; question?: string; asked?: string; at?: string; runId?: string };
   /** The task's stage by the table in task-stage.ts (INV-1464), on items that are about a task. */
   stage?: TaskStage;
   /** The request has no registered continuation and is back with its requester. */
@@ -517,9 +517,10 @@ export function attentionFor(input: AttentionInput): Attention {
       ...(entry.help?.owner ? { for: handler(entry.help)!, duty: { process: entry.help.origin?.process ?? routine?.slug ?? entry.subject ?? "", kind: entry.help.kind, version: entry.help.duty?.length ?? 0,
         ...(entry.firstAt ? { at: entry.firstAt } : {}), ...(entry.help.origin?.runId ? { runId: entry.help.origin.runId } : {}),
         ...(entry.help.duty?.at(-1)?.question ? { question: entry.help.duty.at(-1)!.question } : {}),
+        ...(entry.help.asked ? { asked: entry.help.asked } : {}),
         ...(entry.help.alertId ? { alertId: entry.help.alertId } : {}) } } : {}),
       place: routine ? { view: "auto", routine: routine.slug, ...(routine.boxId ? { boxId: routine.boxId } : {}) } : { view: "system" },
-      detail: entry.help ? entry.help.duty?.at(-1)?.question ?? "Review the routine in Automations. Retry when ready. Dismissing this message does not approve any action."
+      detail: entry.help ? entry.help.duty?.at(-1)?.question ?? entry.help.asked ?? "Review the routine in Automations. Retry when ready. Dismissing this message does not approve any action."
         : `${entry.attempt > 1 ? `${entry.attempt} such events since this was last dismissed; this is the latest. ` : ""}Dismiss it once you have seen it.`,
       ...(entry.agent !== undefined ? { agentId: entry.agent, with: who! } : {}),
     });

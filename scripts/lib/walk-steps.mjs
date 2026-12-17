@@ -202,7 +202,7 @@ export const STEPS = [
         c.dutyReview.push(...want(seen.join(",") === "expired-1,expired-2" && !posts.length, "group action touched a decision or missed a receipt"));
         const row = page.locator("#view .row[data-duty=risk]"), handle = row.locator(":scope > .acts button");
         await handle.click();
-        await row.locator(".duty-more").waitFor({ timeout: 4000 });
+        await row.locator(".duty-ways").waitFor({ timeout: 4000 });
         for (const width of [size.width, 420]) {
           await page.setViewportSize({ width, height: size.height });
           const readable = await row.evaluate(node => {
@@ -220,7 +220,7 @@ export const STEPS = [
         c.dutyReview.push(...want(await row.locator("textarea").inputValue() === c.t("ui.next.duty.riskQuestion"), "question needs an editable preview"));
         await row.locator("textarea").fill("private question");
         await row.getByText(c.t("ui.next.duty.back"), { exact: true }).click();
-        await row.locator(".duty-more").selectOption("decline");
+        await row.locator('[data-duty-way="decline"]').click();
         c.dutyReview.push(...want(!await row.locator("textarea").inputValue(), "draft reused for another decision"));
         await handle.click();
         c.dutyReview.push(...want(!await row.locator(".under *").count() && posts.length === 0, "review or collapse took action"));

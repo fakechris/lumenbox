@@ -71,7 +71,7 @@ export interface Run extends AuthorityCarrier {
   outcome?: Outcome;
   missed?: MissedEvents;
   /** What its tools recorded of its ending as they were called: the declared outcome, a send held in the Outbox (INV-2973). */
-  requestHelp?: (kind: import("./routine-help.ts").HelpKind, ids?: string[]) => void;
+  requestHelp?: (kind: import("./routine-help.ts").HelpKind, ids?: string[], asked?: string) => void;
   declared?: RoutineOutcomeDeclaration;
   parked?: { draftId?: string; reason: string };
 }

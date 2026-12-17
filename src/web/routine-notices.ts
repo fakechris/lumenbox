@@ -48,6 +48,8 @@ export interface RoutineNoticeDeps {
   broadcast: (event: { type: "error"; message: string; boxId: string; agentId?: string }) => void;
   localeOfPerson: (principalId: string) => Locale;
   log: (line: string) => void;
+  /** This installation's address as an operator configured it, for the link in a request for help (INV-3249). */
+  publicUrl?: () => string | undefined;
   /** The orchestrator, for the one intake of events (event-intake-wiring.ts); absent, nothing is taken and a stall is still told. */
   orchestrator?: IntakeHost;
   /** Where the event intake keeps its ledger (`events.jsonl`), given by the caller; required with `orchestrator`. */

@@ -10,6 +10,7 @@
 
 import type { AuthorityCarrier } from "./routine-authority.ts";
 import { helpText, isHelpKind, type HelpKind } from "./routine-help.ts";
+import { redactText } from "./secret-redaction.ts";
 import type Anthropic from "@anthropic-ai/sdk";
 import { isRoutineConversation } from "./routine-session.ts";
 import type { RunResult } from "./run-result.ts";
@@ -25,9 +26,14 @@ export const DECLARED_ROUTINE_OUTCOMES: ReadonlySet<DeclaredRoutineOutcome> = ne
   "failed",
 ]);
 
+/** A request for help says what it needs in at most this many characters. */
+export const ASKED_MAX = 400;
+
 export interface RoutineOutcomeDeclaration {
   outcome: DeclaredRoutineOutcome;
   needsHuman?: HelpKind;
+  /** What the run needs from the person, in its own words (INV-3249). Shown inside the installation only; never sent out. */
+  asked?: string;
   alertIds?: string[];
   reason?: string;
 }
@@ -52,6 +58,7 @@ export function routineOutcomeToolDefinition(): Anthropic.Tool {
         },
         alertIds: { type: "array", items: { type: "string" }, description: "Alert IDs covered by this outcome only. For partial work name only those handled, or only those needing help." },
         needsHuman: { type: "string", enum: Object.keys(helpText), description: "Only for blocked. Omit reason. Never ask for credentials in chat." },
+        question: { type: "string", description: "With needsHuman input or risk: one or two sentences saying exactly what you need from the person. Shown to them in this installation only. No secrets." },
         separateInput: { type: "boolean", description: "True only if input is needed in addition to an existing Outbox approval." },
         reason: {
           type: "string",
@@ -81,7 +88,9 @@ export function parseRoutineOutcomeInput(
   const scope = ids ? { alertIds: [...new Set<string>(ids)] } : {};
   if (input.needsHuman !== undefined) {
     if (outcome !== "blocked" || !isHelpKind(input.needsHuman)) return { ok: false, error: "Use blocked with needsHuman credential, risk or input." };
-    return { ok: true, declaration: { outcome, ...scope, needsHuman: input.needsHuman, reason: helpText[input.needsHuman].en } };
+    // What it needs, for the person who will answer: read inside the installation, so it is cut to size and passed through the vault's redaction.
+    const asked = input.needsHuman !== "credential" && typeof input.question === "string" ? redactText(input.question.replace(/\s+/g, " ").trim()).slice(0, ASKED_MAX) : "";
+    return { ok: true, declaration: { outcome, ...scope, needsHuman: input.needsHuman, ...(asked ? { asked } : {}), reason: helpText[input.needsHuman].en } };
   }
   const reason = typeof input.reason === "string" ? input.reason.trim() : "";
   if ((outcome === "blocked" || outcome === "failed") && reason === "") {
@@ -114,7 +123,7 @@ export interface RoutineRunMarks extends AuthorityCarrier {
   clarifying?: boolean;
   incident?: import("./routine-incidents.ts").IncidentActions;
   state: "taken" | "ended";
-  requestHelp?: (kind: HelpKind, ids?: string[]) => void;
+  requestHelp?: (kind: HelpKind, ids?: string[], asked?: string) => void;
   declared?: RoutineOutcomeDeclaration;
   /** Reservations and uncertain sends have run + purpose + destination identity. */
   deliveryHolds?: Map<string, "pending" | "unconfirmed" | "queued">;
@@ -169,7 +178,7 @@ export function dispatchRoutineOutcome(
   }
   if (parsed.declaration.needsHuman) {
     if (!run.requestHelp) return { text: "The host cannot record help for this run.", isError: true };
-    run.requestHelp(parsed.declaration.needsHuman, parsed.declaration.alertIds);
+    run.requestHelp(parsed.declaration.needsHuman, parsed.declaration.alertIds, parsed.declaration.asked);
   }
   run.declared = parsed.declaration;
   return {

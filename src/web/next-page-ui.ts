@@ -301,7 +301,9 @@ header.bar { position: relative; }
 .row[data-duty] .under :is(select, textarea) { min-width: 0; max-width: 100%; width: 100%; font: inherit; }
 .row[data-duty] .under select { border: 1px solid var(--border-strong); border-radius: 8px; color: inherit; padding: 7px; background: var(--surface); }
 .row[data-duty] .under .acts { align-items: center; gap: 10px; }
-.row[data-duty] .under .duty-more { width: auto; border-color: transparent; color: var(--muted); cursor: pointer; font-size: 13px; }
+.row[data-duty] .under .duty-ways { display: flex; flex-direction: column; align-items: stretch; gap: 8px; }
+.row[data-duty] .duty-way { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; } .row[data-duty] .duty-way button { flex: none; }
+.row[data-duty] .duty-asked { margin-top: 4px; }
 @media (max-width: 660px) { .row[data-duty] .under { padding-left: 0; } }
 .row .under textarea, .row .under input { flex: 1; padding: 7px 10px; border-radius: 8px; border: 1px solid var(--border-strong); background: var(--bg); font: inherit; }
 .row .under textarea { min-height: 90px; }

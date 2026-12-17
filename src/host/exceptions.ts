@@ -458,9 +458,11 @@ export function noteTurnEnd(ledger: ExceptionLedger, agentId: string, conversati
  * A run that ended without saying how it went is the owner's to look at too (INV-2973): it may have done nothing and said so
  * in prose only. One entry per failure window, as any failure: the next silent run counts on it.
  */
-export function noteRoutineHelp(ledger: ExceptionLedger, slug: string, agent: string, kind: HelpKind, owner?: string, alertIds?: string[], origin?: import("./routine-help.ts").HelpOrigin): void {
+export function noteRoutineHelp(ledger: ExceptionLedger, slug: string, agent: string, kind: HelpKind, owner?: string, alertIds?: string[],
+  origin?: import("./routine-help.ts").HelpOrigin, asked?: string): void {
   for (const alertId of alertIds?.length ? alertIds : [undefined]) {
-    ledger.failed({ kind: "routine", agent, subject: slug, notice: true, help: { kind, ...(origin ? { origin } : {}), ...(alertId ? { alertId } : {}), ...(owner ? { owner } : {}) }, reason: slug + " — " + helpText[kind].en });
+    const help = { kind, ...(origin ? { origin } : {}), ...(alertId ? { alertId } : {}), ...(owner ? { owner } : {}), ...(asked ? { asked } : {}) };
+    ledger.failed({ kind: "routine", agent, subject: slug, notice: true, help, reason: slug + " — " + helpText[kind].en });
   }
 }
 
@@ -626,7 +628,7 @@ export function noteForPeople(ledger: ExceptionLedger, task: { id: string; assig
 export function routineReports(ledger: () => ExceptionLedger, owner: (agent: string) => string | undefined,
   key: (skill: { slug: string; boxId?: string }) => string): Pick<import("./schedule-deps.ts").SchedulerDeps, "requestHelp" | "finished"> {
   return {
-    requestHelp: (name, agent, kind, ids, origin) => noteRoutineHelp(ledger(), name, agent, kind, owner(agent), ids, origin),
+    requestHelp: (name, agent, kind, ids, origin, asked) => noteRoutineHelp(ledger(), name, agent, kind, owner(agent), ids, origin, asked),
     finished: (skill, agent, result, reason, code, ids, run, inspect) => noteRoutineEnd(ledger(), key(skill), agent, result, reason, code, ids, run, inspect),
   };
 }

@@ -55,7 +55,7 @@ export interface SchedulerDeps {
   /** When a person last wrote to a box, so a routine nobody is around for pauses (INV-741, routine-idle.ts). Absent: never. */
   idle?: IdleOwner;
   /** Every run's end (INV-1741): the exception list counts a failed one and resolves on a success. */
-  requestHelp?: (key: string, agent: string, kind: import("./routine-help.ts").HelpKind, ids?: string[], origin?: import("./routine-help.ts").HelpOrigin) => void;
+  requestHelp?: (key: string, agent: string, kind: import("./routine-help.ts").HelpKind, ids?: string[], origin?: import("./routine-help.ts").HelpOrigin, asked?: string) => void;
   definition?: (agent: string, slug: string, revision: string | undefined) => Promise<string | undefined>;
   readInput?: (agent: string, conversation: string) => readonly unknown[];
   finished?: (skill: { slug: string; name: string }, agent: string, result: RunResult | undefined, reason: string | undefined, code?: string, ids?: string[], run?: string, inspect?: boolean) => void;
