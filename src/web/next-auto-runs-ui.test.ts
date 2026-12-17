@@ -1,0 +1,89 @@
+/**
+ * One row for a run wherever runs are listed (INV-3240): a routine's own history and a notice's "check runs" draw the same
+ * row, in the page's words. The notice used to show "date · agent · noop" and nothing of what the run did.
+ */
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import vm from "node:vm";
+import { NEXT_AUTO_JS } from "./next-auto-ui.ts";
+import { tr } from "../i18n/messages.ts";
+
+class Node {
+  children: Node[] = [];
+  disabled = false;
+  style = {};
+  classes: string[] = [];
+  classList = { add: (name: string) => { this.classes.push(name); } };
+  constructor(readonly tag: string, readonly cls = "", public textContent = "") {}
+  get firstChild(): Node | null { return this.children[0] ?? null; }
+  replaceChildren(...children: Node[]) { this.children = children; }
+  appendChild(child: Node) { this.children.push(child); }
+  insertBefore(child: Node, before: Node | null) { const at = before ? this.children.indexOf(before) : -1; if (at < 0) this.children.push(child); else this.children.splice(at, 0, child); }
+  addEventListener() {}
+  setAttribute() {}
+  all(): Node[] { return [this, ...this.children.flatMap(child => child.all())]; }
+  text(): string { return this.all().map(node => node.textContent).filter(Boolean).join(" | "); }
+}
+
+const OUTCOMES = ["done", "noop", "partial", "blocked", "unreported", "failed", "skipped", "observed", "running", "interrupted", "ended", "unchanged"];
+const RUNS = [
+  { run: "r3", at: "2026-12-16T14:20:01Z", outcome: "noop", trigger: "window", agentName: "Security operations", said: "No new alerts in the window.", ms: 42_000, tokens: 1800 },
+  { run: "r2", at: "2026-12-16T13:20:07Z", outcome: "unreported", trigger: "window", reason: "routine ended without calling ReportRoutineOutcome", ms: 61_000, tokens: 9000 },
+  { run: "r1", at: "2026-12-16T12:00:00Z", outcome: "done", manual: true, said: "Sent two alerts.", alertIds: ["A1"],
+    receipts: [{ kind: "send", id: "s1", destination: "dingtalk:ops", action: "send_alert", status: "delivered" }], ms: 5000, tokens: 10 },
+];
+
+function world(lang: "en" | "zh") {
+  const t = (key: string, args?: Record<string, unknown>) => tr(key, lang, args as Record<string, string>);
+  const MSG = Object.fromEntries(OUTCOMES.map(name => `ui.next.auto.outcome.${name}`).filter(key => tr(key, lang) !== key).map(key => [key, true]));
+  const context = vm.createContext({
+    settings: { routines: null, me: { role: "driver" } }, boxes: { state: {} }, next: { view: "inbox", agents: {} }, chat: {}, auto: {},
+    document: { documentElement: { lang } },
+    el: (tag: string, cls?: string, text?: string) => new Node(tag, cls, text ?? ""), t, MSG,
+    canOperateInstallation: () => false, canDriveAgents: () => true, failed: (error: Error) => { throw error; },
+    getJson: () => Promise.resolve({ runs: RUNS }), postJson: () => Promise.resolve({}), openChat: () => {},
+  });
+  vm.runInContext(NEXT_AUTO_JS, context);
+  return context;
+}
+
+test("every outcome a run can record has words in both languages", () => {
+  for (const name of ["done", "noop", "partial", "blocked", "unreported", "failed"]) {
+    for (const lang of ["en", "zh"] as const) assert.notEqual(tr(`ui.next.auto.outcome.${name}`, lang), `ui.next.auto.outcome.${name}`, `${name} in ${lang}`);
+  }
+  assert.equal(tr("ui.next.auto.outcome.noop", "zh"), "没有新情况");
+  assert.equal(tr("ui.next.auto.outcome.unreported", "zh"), "结束时没有说明结果");
+});
+
+test("a notice's runs are the history's rows: outcome in words, what started it, what it said, its receipts, and the run it is about marked", async () => {
+  const context = world("zh");
+  const under = new Node("div"), inspect = new Node("button");
+  Object.assign(context, { under, inspect, item: { resolution: { subject: "mdr-group-listener" }, routine: { slug: "mdr-group-listener", boxId: "ops", run: "r2" } } });
+  vm.runInContext("showNoticeRuns(item, inspect, under)", context);
+  for (let i = 0; i < 4; i++) await new Promise(resolve => setImmediate(resolve));
+  const rows = under.children.filter(node => node.cls === "fact");
+  assert.equal(rows.length, 3);
+  const [quiet, silent, sent] = rows.map(row => row.text());
+  assert.match(quiet!, /定时/);
+  assert.match(quiet!, /没有新情况 · No new alerts in the window\./);
+  assert.match(quiet!, /42\s?秒/);
+  assert.match(silent!, /结束时没有说明结果/);
+  assert.doesNotMatch(under.text(), /noop|unreported|ReportRoutineOutcome/, "no internal word reaches the page");
+  assert.match(sent!, /手动/);
+  assert.match(sent!, /完成 · Sent two alerts\./);
+  assert.match(sent!, /dingtalk:ops · send_alert · s1 · delivered/, "what was sent, where, and whether it arrived");
+  assert.deepEqual(rows.map(row => row.classes), [[], ["run-cause"], []], "the run the notice is about, and only that one");
+  assert.equal(rows[1]!.children[0]!.textContent, "这条提醒说的是这一次");
+  assert.doesNotMatch(quiet!, /\d{1,2}\/\d{1,2}\/\d{4}/, "a date in the page's language, not the browser's US form");
+
+  // The same function draws the routine's own history.
+  const direct = vm.runInContext("runLine", context) as (run: unknown, routine: unknown) => Node;
+  assert.equal(direct(RUNS[0], { slug: "mdr-group-listener", boxId: "ops", pastOnly: true }).text(), quiet);
+});
+
+test("in English the same rows read in English", async () => {
+  const context = world("en");
+  const line = (vm.runInContext("runLine", context) as (run: unknown, routine: unknown) => Node)(RUNS[1], { slug: "x", pastOnly: true });
+  assert.match(line.text(), /on schedule/);
+  assert.match(line.text(), /Ended without saying what happened/);
+});

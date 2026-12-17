@@ -401,6 +401,7 @@ button.row { width: 100%; text-align: left; }
 .setup-step { display: flex; align-items: center; gap: 10px; }
 .setup-done { color: var(--ok); width: 16px; } .setup-todo { color: var(--muted); width: 16px; }
 button.fact { width: 100%; text-align: left; }
+.fact.run-cause { box-shadow: inset 3px 0 0 var(--accent); padding-left: 8px; }
 .toolrows .toolrow { flex-direction: row; align-items: center; justify-content: space-between; gap: 12px; padding: 3px 0; font-size: 12.5px; color: var(--soft); }
 .toolrows select { padding: 3px 6px; font-size: 12.5px; }
 .toolrows h2.group { margin: 10px 0 2px; }

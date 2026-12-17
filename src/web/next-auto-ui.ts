@@ -40,13 +40,15 @@ function showNoticeRuns(item, inspect, under) {
     inspect.disabled = false;
     var runs = got.runs || [];
     under.replaceChildren(el("p", "why", t(runs.length ? "ui.next.resolve.recent" : "ui.next.auto.noRuns")));
+    // The same row as the routine's own history (INV-3240), with the run this notice is about marked.
+    var cause = item.routine && item.routine.run;
     runs.forEach(function (run) {
-      var key = "ui.next.auto.outcome." + run.outcome;
-      var outcome = MSG[key] ? t(key) : run.outcome;
-      var detail = el("details");
-      detail.appendChild(el("summary", "", [new Date(run.at).toLocaleString(), run.agentName, outcome].filter(Boolean).join(" · ")));
-      detail.appendChild(el("pre", "said", [run.reason, run.said].filter(Boolean).join("\\n") || outcome));
-      under.appendChild(detail);
+      var line = runLine(run, { slug: scope.slug, boxId: scope.boxId, pastOnly: true });
+      if (cause && run.run === cause) {
+        line.classList.add("run-cause");
+        line.insertBefore(el("span", "chip", t("ui.next.auto.cause")), line.firstChild);
+      }
+      under.appendChild(line);
     });
   }, function (error) { inspect.disabled = false; failed(error); });
 }
@@ -233,6 +235,75 @@ function routineReviewPanel(box, routine) {
 }
 
 /** How its recent runs ended, newest first. */
+/** When a run started, in the page's language: the browser's own locale wrote US dates on a Chinese page. */
+function runWhen(at) {
+  var lang = typeof document !== "undefined" && document.documentElement ? document.documentElement.lang : "";
+  return new Date(at).toLocaleString(lang || undefined, { dateStyle: "medium", timeStyle: "short" });
+}
+
+/** A run's outcome in words a person reads; a result with no words of its own is shown as recorded. */
+function runOutcome(run) {
+  var key = "ui.next.auto.outcome." + run.outcome;
+  return MSG[key] ? t(key) : run.outcome;
+}
+
+/** What started a run: a person, a retry, its schedule, or an event from outside. Empty where the record does not say. */
+function runStartedBy(run) {
+  if (run.manual) return t("ui.next.auto.byHand");
+  if (run.retry) return t("ui.next.auto.trigger.retry");
+  if (run.trigger === "window") return t("ui.next.auto.trigger.window");
+  if (run.trigger === "event") return t("ui.next.auto.trigger.event");
+  return "";
+}
+
+/** One run as a row, wherever runs are listed: the routine's history and a notice's "check runs" (INV-3240). */
+function runLine(run, routine) {
+  var line = el("div", "fact");
+  line.appendChild(el("span", "why", [runWhen(run.at), runStartedBy(run)].filter(Boolean).join(" · ")));
+  // A routine that needed a command on this computer (INV-2394, prototype I1): said in words, with a way to run it now (I2).
+  var needs = run.code === "needs-this-computer" && run.reason;
+  // What it reported is on the row (INV-2641): the run is in the routine's own conversation, which no chat on this page shows.
+  // The outcome in the page's words; a run that reported nothing says only that, not the host's note about which call was missing.
+  var said = [runOutcome(run), run.outcome === "unreported" ? "" : run.reason, run.said].filter(Boolean).join(" · ");
+  // What its check answered before the run (INV-2653): a run started although the check failed says so on its row.
+  if (run.check) said += " · " + t("ui.next.auto.check.run." + run.check, { said: run.checkSaid || "" });
+  line.appendChild(el("span", "", needs ? t("ui.local.run.needs", { command: run.reason }) : said));
+  if (run.process) {
+    var receipt = [run.process.name, run.process.role, run.agentName || run.agent, t("ui.next.auto.version") + " " + run.process.revision.slice(0, 12)];
+    if (run.process.guidanceInactive) receipt.push(t("ui.next.review.inactive"));
+    if (run.process.amendment) receipt.push(t("ui.next.review.revision") + " " + run.process.amendment.slice(0, 12));
+    if (run.source) receipt.push(t("ui.next.auto.input") + " " + run.source.messageId);
+    line.appendChild(el("span", "why", receipt.filter(Boolean).join(" · ")));
+  }
+  if (run.alertIds) {
+    line.appendChild(el("span", "why", t("ui.next.auto.alerts") + " · " + run.alertIds.join(", ")));
+    var receipts = new Map();
+    (run.receipts || []).forEach(function (item) { receipts.set(item.kind + "/" + item.id, item); });
+    receipts.forEach(function (item) {
+      line.appendChild(el("span", "why", [t("ui.next.auto.receipt." + item.kind), item.destination, item.action, item.id, item.status, item.detail, item.by].filter(Boolean).join(" · ")));
+
+    });
+  }
+  // What the run cost and where it is (INV-2036): a run that did nothing shows it, not just "Done".
+  if (run.lastDeliveryMs != null) line.appendChild(el("span", "why", t("ui.next.auto.receiptTime", { s: Math.round(run.lastDeliveryMs / 1000) })));
+  if (run.ms != null) line.appendChild(el("span", "why", t("ui.next.auto.took", { s: Math.round(run.ms / 1000), tokens: (run.tokens || 0).toLocaleString() })));
+  if (run.agentId && !run.own && (run.outcome === "running" || run.tokens > 0)) { // a run that never started has no chat to open, nor has one in the routine's own conversation
+    var go = el("button", "act", t("ui.next.auto.openRun", { name: run.agentName || "" }));
+    go.addEventListener("click", function () { chat.loadedFor = ""; openChat(run.agentId); }); // read afresh: the run's turn is newer than a thread already open
+    line.appendChild(go);
+  }
+  if (needs && run.agentId && !routine.pastOnly) {
+    var now = el("button", "act", t("ui.local.run.now", { name: run.agentName || "" }));
+    // The person's own message, in their conversation: an explicit button that writes what they would have typed.
+    now.addEventListener("click", function () {
+      now.disabled = true;
+      postJson("/api/prompt", { agent: run.agentId, text: t("ui.local.run.nowText", { command: run.reason }) }).then(function () { chat.loadedFor = ""; openChat(run.agentId); }, failed);
+    });
+    line.appendChild(now);
+  }
+  return line;
+}
+
 function autoRuns(routine) {
   var box = el("div", "runs");
   if (!routine.pastOnly) autoDetailHead(box, routine);
@@ -282,51 +353,7 @@ function autoRuns(routine) {
   });
   if (auto.runs.hold) box.appendChild(el("p", "why", auto.runs.hold.code === "idle_owner" ? t("ui.next.auto.heldIdle") : t("ui.next.auto.held", { reason: auto.runs.hold.reason || "" })));
   if (!(auto.runs.runs || []).length) box.appendChild(el("p", "why", t("ui.next.auto.noRuns")));
-  (auto.runs.runs || []).forEach(function (run) {
-    var line = el("div", "fact"), known = MSG["ui.next.auto.outcome." + run.outcome];
-    line.appendChild(el("span", "why", new Date(run.at).toLocaleString() + (run.manual ? " · " + t("ui.next.auto.byHand") : "")));
-    // A routine that needed a command on this computer (INV-2394, prototype I1): said in words, with a way to run it now (I2).
-    var needs = run.code === "needs-this-computer" && run.reason;
-    // What it reported is on the row (INV-2641): the run is in the routine's own conversation, which no chat on this page shows.
-    var said = (known ? t("ui.next.auto.outcome." + run.outcome) : run.outcome) + (run.reason ? " · " + run.reason : "") + (run.said ? " · " + run.said : "");
-    // What its check answered before the run (INV-2653): a run started although the check failed says so on its row.
-    if (run.check) said += " · " + t("ui.next.auto.check.run." + run.check, { said: run.checkSaid || "" });
-    line.appendChild(el("span", "", needs ? t("ui.local.run.needs", { command: run.reason }) : said));
-    if (run.process) {
-      var receipt = [run.process.name, run.process.role, run.agentName || run.agent, t("ui.next.auto.version") + " " + run.process.revision.slice(0, 12)];
-      if (run.process.guidanceInactive) receipt.push(t("ui.next.review.inactive"));
-      if (run.process.amendment) receipt.push(t("ui.next.review.revision") + " " + run.process.amendment.slice(0, 12));
-      if (run.source) receipt.push(t("ui.next.auto.input") + " " + run.source.messageId);
-      line.appendChild(el("span", "why", receipt.filter(Boolean).join(" · ")));
-    }
-    if (run.alertIds) {
-      line.appendChild(el("span", "why", t("ui.next.auto.alerts") + " · " + run.alertIds.join(", ")));
-      var receipts = new Map();
-      (run.receipts || []).forEach(function (item) { receipts.set(item.kind + "/" + item.id, item); });
-      receipts.forEach(function (item) {
-        line.appendChild(el("span", "why", [t("ui.next.auto.receipt." + item.kind), item.destination, item.action, item.id, item.status, item.detail, item.by].filter(Boolean).join(" · ")));
-
-      });
-    }
-    // What the run cost and where it is (INV-2036): a run that did nothing shows it, not just "Done".
-    if (run.lastDeliveryMs != null) line.appendChild(el("span", "why", t("ui.next.auto.receiptTime", { s: Math.round(run.lastDeliveryMs / 1000) })));
-    if (run.ms != null) line.appendChild(el("span", "why", t("ui.next.auto.took", { s: Math.round(run.ms / 1000), tokens: (run.tokens || 0).toLocaleString() })));
-    if (run.agentId && !run.own && (run.outcome === "running" || run.tokens > 0)) { // a run that never started has no chat to open, nor has one in the routine's own conversation
-      var go = el("button", "act", t("ui.next.auto.openRun", { name: run.agentName || "" }));
-      go.addEventListener("click", function () { chat.loadedFor = ""; openChat(run.agentId); }); // read afresh: the run's turn is newer than a thread already open
-      line.appendChild(go);
-    }
-    if (needs && run.agentId && !routine.pastOnly) {
-      var now = el("button", "act", t("ui.local.run.now", { name: run.agentName || "" }));
-      // The person's own message, in their conversation: an explicit button that writes what they would have typed.
-      now.addEventListener("click", function () {
-        now.disabled = true;
-        postJson("/api/prompt", { agent: run.agentId, text: t("ui.local.run.nowText", { command: run.reason }) }).then(function () { chat.loadedFor = ""; openChat(run.agentId); }, failed);
-      });
-      line.appendChild(now);
-    }
-    box.appendChild(line);
-  });
+  (auto.runs.runs || []).forEach(function (run) { box.appendChild(runLine(run, routine)); });
   return box;
 }
 
