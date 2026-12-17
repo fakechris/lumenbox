@@ -33,12 +33,36 @@ function fact(label, value) {
   return row;
 }
 
+/**
+ * A failure's reason in the page's words (INV-3241). A run that reported nothing says so, not which host call was missing; a
+ * service's error body is kept for the row's detail and its first words stand for it.
+ */
+function exceptionWhy(entry) {
+  if (entry.outcome === "unreported") return { words: t("ui.next.system.why.unreported") };
+  // The start of a JSON body, spelled without the character so this function's own braces stay paired for whoever reads it out.
+  var reason = String(entry.reason || ""), at = reason.indexOf(String.fromCharCode(123) + '"');
+  if (at < 0) return { words: reason };
+  var head = reason.slice(0, at).replace(/[\\s:：-]+$/, "");
+  return { words: head ? t("ui.next.system.why.service", { code: head }) : t("ui.next.system.why.serviceBare"), raw: reason };
+}
+
 function exceptionRow(entry) {
   var row = el("div", "row"), body = el("span", "body"), acts = el("span", "acts");
   // A routine's skipped windows say how many in their own sentence (INV-2646); a failure says its reason and how many times.
-  var why = entry.skip ? stallWay(entry.skip, agentName(entry.agent)) : entry.reason + (entry.attempt > 1 ? " ×" + entry.attempt : "");
-  body.appendChild(el("div", "title", entry.skip ? stallTitle(entry.skip) : entry.subject));
-  body.appendChild(el("div", "why", why + (entry.handedAt ? " · " + t("ui.next.system.handed", { name: entry.handedBy || "" }) : "")));
+  var said = entry.skip ? { words: "" } : exceptionWhy(entry);
+  var why = entry.skip ? stallWay(entry.skip, agentName(entry.agent)) : said.words + (entry.attempt > 1 ? " ×" + entry.attempt : "");
+  // The routine's name; which sandbox it is in is the row's hover, not slug@box in its title (INV-3241).
+  var subject = String(entry.subject || ""), named = el("div", "title", entry.skip ? stallTitle(entry.skip) : subject.split("@")[0]);
+  if (!entry.skip && subject.indexOf("@") > 0) named.title = subject;
+  body.appendChild(named);
+  var handed = !entry.handedAt ? "" : entry.handedBy === "host" || !entry.handedBy ? t("ui.next.system.handedHost") : t("ui.next.system.handed", { name: entry.handedBy });
+  body.appendChild(el("div", "why", why + (handed ? " · " + handed : "")));
+  if (!entry.skip && said.raw) { // what the service answered, word for word, for whoever diagnoses it
+    var more = el("details");
+    more.appendChild(el("summary", "", t("ui.next.system.why.detail")));
+    more.appendChild(el("pre", "said", said.raw));
+    body.appendChild(more);
+  }
   row.appendChild(el("span", "who", initial(agentName(entry.agent))));
   row.appendChild(body);
   // The card a routine waits behind opens from the entry that names it (INV-2676): it is stopped on its panel.

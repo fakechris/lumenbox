@@ -250,7 +250,7 @@ function parkRoutineDraft(
     agentName: context.agent.profile.name,
     description,
     action: `send a message for routine ${input.routine.slug}`,
-    phrase: { en: `send a message for routine ${input.routine.slug}`, zh: `代表例行任务「${input.routine.slug}」对外发送消息` },
+    phrase: { en: `send a message for routine ${input.routine.slug}`, zh: `代表定时任务「${input.routine.slug}」对外发送消息` },
     why: input.why,
     ...(task?.level !== undefined ? { taskLevel: task.level as 1 | 2 | 3 | 4 | 5 } : {}),
   });

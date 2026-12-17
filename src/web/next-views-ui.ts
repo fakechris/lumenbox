@@ -159,7 +159,7 @@ function workCard(row, notMine) {
   return card;
 }
 
-var WORK_GROUPS = ["running", "you", "others", "done"];
+var WORK_GROUPS = ["running", "you", "waitingElse", "shelved", "done"];
 
 /** Looking for a piece of work by its words: the server searches every record, ended and answered ones too. */
 function findWork(text) {
@@ -209,7 +209,7 @@ function renderWork(view) {
   }
   var rows = system ? next.system || [] : taskRows();
   // "Waiting on you" is what waits on this person, as /api/v1's waitsOnMe says (INV-2773): read off what needs them.
-  var groups = nextWorkGroups(rows, next.mine);
+  var groups = nextWorkSections(nextWorkGroups(rows, next.mine), Date.now()); // by what each waits on (INV-3242)
   if (!system) groups.done = groups.done.slice(0, 10);
   if (rows.length === 0) {
     view.appendChild(el("p", "empty", t(!system ? "ui.next.work.empty" : next.system ? "ui.next.work.systemEmpty" : "ui.next.work.searching")));
@@ -218,10 +218,13 @@ function renderWork(view) {
   }
   var holder = el("div", next.layout === "board" ? "board" : "list");
   WORK_GROUPS.forEach(function (name) {
-    if (next.layout === "list" && groups[name].length === 0) return;
+    var folded = name === "shelved" ? groups.older : [], notMine = name === "waitingElse" || name === "shelved";
+    if (next.layout === "list" && groups[name].length === 0 && folded.length === 0) return;
     var into = next.layout === "board" ? el("div", "col") : holder;
-    into.appendChild(el("h2", "group", t("ui.next.group." + name) + (next.layout === "board" ? " " + groups[name].length : "")));
-    groups[name].forEach(function (row) { into.appendChild(next.layout === "board" ? workCard(row, name === "others") : workRow(row, name === "others")); });
+    var draw = function (row) { return next.layout === "board" ? workCard(row, notMine) : workRow(row, notMine); };
+    into.appendChild(el("h2", "group", t("ui.next.group." + name) + (next.layout === "board" ? " " + (groups[name].length + folded.length) : "")));
+    groups[name].forEach(function (row) { into.appendChild(draw(row)); });
+    if (folded.length) into.appendChild(workOlderFold(folded, draw)); // next-line-ui.ts
     if (into !== holder) holder.appendChild(into);
   });
   view.appendChild(holder);

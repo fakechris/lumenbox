@@ -62,7 +62,7 @@ export const SETTINGS_PANES: readonly SettingsPane[] = [
     title: "Team",
     titleZh: "团队",
     about: "Scopes, secrets, people and invites, service tokens for /api/v1, MCP servers, and the team's limits: paused agents, push budgets, spend limits, routines that keep failing, shared-memory review.",
-    aboutZh: "权限范围、密钥、人员与邀请、/api/v1 的服务令牌、MCP 服务器，以及团队的各项上限：暂停的 agent、推送额度、花费上限、反复失败的例行任务、共享记忆审核。",
+    aboutZh: "权限范围、密钥、人员与邀请、/api/v1 的服务令牌、MCP 服务器，以及团队的各项上限：暂停的 agent、推送额度、花费上限、反复失败的定时任务、共享记忆审核。",
     config: ["mcpServers", "teamMemoryReview"],
     apis: ["/api/scopes", "/api/vault", "/api/principals", "/api/mcp", "/api/extensions/reload", "/api/agents/pauses", "/api/agents/push-budget", "/api/agents/spend-limits", "/api/schedules/runs", "/api/memory/team-review",
       "/api/client-tokens"],
