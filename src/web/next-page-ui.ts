@@ -292,6 +292,7 @@ header.bar { position: relative; }
 .row .under { flex-basis: 100%; display: flex; gap: 8px; align-items: flex-start; }
 .row .under:empty { display: none; } .row .decide { flex: 1; display: flex; flex-direction: column; gap: 6px; padding-left: 42px; } .row .decide .why { white-space: normal; }
 .row.inbox-row, .row.memory-correction { flex-wrap: wrap; }
+.row.inbox-row.inbox-focus { box-shadow: 0 0 0 2px var(--accent); }
 .row[data-duty] .body > div, .list h2.group { white-space: normal; overflow-wrap: anywhere; }
 .row[data-duty] .open { align-items: flex-start; }
 .row[data-duty] .why { line-height: 1.55; }

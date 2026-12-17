@@ -304,6 +304,7 @@ function inboxRow(item, readOnly) {
   var node = el("div", "row inbox-row"), open = el("button", "open"), body = el("span", "body"), acts = el("span", "acts"), under = el("div", "under");
   if (item.kind === "question" && item.answer && item.answer.questionId) node.dataset.questionId = item.answer.questionId;
   if (item.choice || item.resolution || item.duty) node.dataset.direct = "1";
+  if (node.dataset) node.dataset.item = (item.kind || "") + ":" + (item.ref || ""); // the same words as inboxRowKey (next-land-ui.ts), which finds this row
   var headline = el("div", "title", itemTitle(item)), explanation = readOnly ? item.detail : owedText(item);
   if (item.choice || item.resolution) headline.style.whiteSpace = "normal";
   body.appendChild(headline);
@@ -562,6 +563,24 @@ function renderInbox(view) {
     list.appendChild(history);
   }
   if (list.childNodes.length) view.appendChild(list);
+  markInboxFocus(list);
+}
+
+/** The row a press elsewhere asked for (INV-3239): marked, its cluster opened, brought into view. Asked once. */
+function markInboxFocus(list) {
+  var key = next.inboxFocus;
+  if (!key) return;
+  var arriving = next.inboxFocusFresh; // marked while the inbox stays open; scrolled to once, or every poll would pull the page back
+  next.inboxFocusFresh = false;
+  var rows = typeof list.querySelectorAll === "function" ? list.querySelectorAll(".inbox-row") : [];
+  for (var i = 0; i < rows.length; i++) {
+    var row = rows[i];
+    if (!row.dataset || row.dataset.item !== key) continue;
+    row.classList.add("inbox-focus");
+    for (var up = row.parentNode; up && up !== list; up = up.parentNode) if (up.tagName === "DETAILS") up.open = true;
+    if (arriving && typeof row.scrollIntoView === "function") row.scrollIntoView({ block: "center" });
+    return;
+  }
 }
 
 /**
@@ -836,6 +855,7 @@ function selectView(view, pane) {
 
 function navigateView(view, pane) {
   if (view === "settings" && typeof next !== "undefined" && next.view !== "settings") settings.returnView = next.view || "chat";
+  if (view !== "inbox" && typeof next !== "undefined") next.inboxFocus = "";
   selectView(view, pane);
   document.body.dataset.open = "1"; writeViewAddress(view, settings.pane); renderOpenedView();
 }
