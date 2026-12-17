@@ -18,6 +18,7 @@ import { NEXT_CHAT_JS } from "./next-chat-ui.ts";
 import { NEXT_CHAT_PATH_LINKIFIER_JS } from "./next-chat-path-linkifier-ui.ts";
 import { NEXT_DIAGNOSTICS_JS } from "./next-diagnostics-ui.ts";
 import { NEXT_SCREEN_JS } from "./next-screen-ui.ts";
+import { NEXT_AGENT_OVERVIEW_JS } from "./next-agent-overview-ui.ts";
 import { NEXT_FILES_JS } from "./next-files-ui.ts";
 import { NEXT_FILE_ICONS_JS } from "./next-file-icons-ui.ts";
 import { NEXT_SETTINGS_JS } from "./next-settings-ui.ts";
@@ -271,7 +272,8 @@ header.bar { position: relative; }
 #screen-toggle[aria-pressed="true"] { background: var(--text); color: var(--bg); border-color: var(--text); }
 .screen { width: min(46vw, 640px); flex: none; border-left: 1px solid var(--border); display: flex; flex-direction: column; min-height: 0; background: var(--surface); }
 .screen > header { display: flex; align-items: center; padding: 10px 14px; border-bottom: 1px solid var(--border); min-height: 52px; }
-.screen > header .x { margin-left: auto; font-size: 20px; color: var(--muted); width: 28px; }
+.screen > header .x { margin-left: auto; font-size: 20px; color: var(--muted); width: 28px; flex: none; }
+.screen > header .tabs { min-width: 0; overflow-x: auto; scrollbar-width: none; } .screen > header .tabs .seg { flex: none; }
 .screen-body { flex: 1; min-height: 0; overflow: auto; padding: 12px; display: flex; flex-direction: column; gap: 8px; }
 .screen-body iframe { flex: 1; min-height: 320px; width: 100%; border: 0; border-radius: 10px; background: #000; }
 .screen-offline { margin: auto; max-width: 360px; padding: 16px; text-align: center; overflow-wrap: anywhere; }
@@ -615,10 +617,11 @@ ${NEXT_SET_SKILLS_CSS}${NEXT_SET_ORG_CONNECTORS_CSS}${NEXT_SET_TOPOLOGY_CSS}${NE
 <aside class="screen" id="screen" aria-label="{{ui.next.screen.label}}" hidden>
   <header>
     <span class="tabs">
-      <button class="seg" data-screen="desktop" aria-pressed="true">{{ui.next.screen.desktop}}</button>
+      <button class="seg" data-screen="overview" aria-pressed="true">{{ui.next.screen.overview}}</button>
+      <button class="seg" data-screen="desktop" aria-pressed="false">{{ui.next.screen.desktop}}</button>
       <button class="seg" data-screen="files" aria-pressed="false">{{ui.next.screen.files}}</button>
       <button class="seg" data-screen="review" aria-pressed="false">{{ui.next.screen.review}}</button>
-      <button class="seg" data-screen="worker" aria-pressed="false" hidden>{{ui.next.screen.worker}}</button>
+      <button class="seg" data-screen="worker" aria-pressed="false">{{ui.next.screen.worker}}</button>
     </span>
     <button class="x" id="screen-close" aria-label="{{ui.next.act.close}}">×</button>
   </header>
@@ -694,6 +697,7 @@ ${NEXT_PANEL_JS}
 ${NEXT_DIAGNOSTICS_JS}
 ${NEXT_FILE_ICONS_JS}
 ${NEXT_SCREEN_JS}
+${NEXT_AGENT_OVERVIEW_JS}
 ${NEXT_FILES_JS}
 ${NEXT_SETTINGS_WORKSPACE_JS}
 ${NEXT_SETTINGS_JS}

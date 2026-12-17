@@ -7,7 +7,7 @@
  */
 export const NEXT_SCREEN_JS = `
 var screen2 = {
-  open: false, tab: "desktop", box: "", dir: "", root: "", entries: [], error: "", filesRequest: 0,
+  open: false, tab: "overview", box: "", dir: "", root: "", entries: [], error: "", filesRequest: 0,
   mine: {}, recording: {}, pinned: {}, preview: "", previewRequest: 0, previewRaw: false,
   previewLoading: false, previewError: "", previewTruncated: false, previewObjectUrl: "", previewObjectUrlUsed: false, text: null, reviewRef: "", reviewOpen: {}, reviewSig: ""
 };
@@ -374,9 +374,10 @@ function renderScreen() {
   $("screen-toggle").setAttribute("aria-pressed", String(shown));
   if (!shown) { body.replaceChildren(); return; }
   document.querySelectorAll("[data-screen]").forEach(function (button) {
-    if (button.dataset.screen === "worker") button.hidden = !(chat.forks && chat.forks.length) && screen2.tab !== "worker";
     button.setAttribute("aria-pressed", String(button.dataset.screen === screen2.tab));
   });
+  // What is bound to this agent comes first (INV-3243); the tabs are the same for every agent.
+  if (screen2.tab === "overview") { body.replaceChildren(agentOverviewBlock(agent)); return; }
   if (screen2.tab === "worker") {
     body.replaceChildren(typeof forkInspectorBlock === "function" ? forkInspectorBlock(agent) : el("p", "empty", t("ui.next.fork.empty")));
     return;

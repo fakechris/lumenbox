@@ -371,7 +371,9 @@ function forkInspectorBlock(agent) {
   var agentName = (agent && agent.name) || "";
   var head = el("div", "fork-pane-head");
   var top = el("div", "fork-pane-top");
-  top.appendChild(el("h3", "", fork.title || fork.brief));
+  // A name for it, not the whole of what it was told (INV-3243): the brief is one unfold below, under what was handed over.
+  var brief = String(fork.brief || "").replace(/\\s+/g, " ").trim();
+  top.appendChild(el("h3", "", fork.title || (brief.length > 60 ? brief.slice(0, 60) + "…" : brief)));
   var display = forkDisplay(fork);
   var badge = el("span", "fork-chip-badge", forkStatusLabel(display.status));
   top.appendChild(badge);
@@ -444,6 +446,8 @@ function forkInspectorBlock(agent) {
     acts.appendChild(guideBtn);
   }
   if (acts.childNodes.length) head.appendChild(acts);
+  // Who sent it out (INV-3243): a run nobody can place reads as noise.
+  head.appendChild(el("p", "why", t("ui.next.fork.from", { agent: agentName })));
   pane.appendChild(head);
 
   // Pinned collapsible Handoff Contract header
