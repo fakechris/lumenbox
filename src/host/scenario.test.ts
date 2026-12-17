@@ -1351,6 +1351,30 @@ test("changing file progress is read fresh after repeated observations, while wr
   } finally { episode.cleanup(); }
 });
 
+test("INV-3235: a foreground check with empty optional fields reaches the Box once and can finish", async () => {
+  const commands: string[] = [];
+  let rounds = 0;
+  const episode = await runEpisode({
+    team: [{ name: "Nova" }], says: ["Check the connection."],
+    shell: async command => {
+      commands.push(command);
+      return { stdout: "CONNECTION_OK", stderr: "", exit_code: 0, timed_out: false };
+    },
+    script: ({ messages }) => {
+      rounds++;
+      if (JSON.stringify(messages).includes("CONNECTION_OK")) return { say: "Connected." };
+      return { call: "bash", input: {
+        command: "check-connection", network: true, background: false, service: "", on_end: "wake",
+        wake_when: "", check: [], secrets: [], secret_stdin: "", timeout_ms: 15000,
+      } };
+    },
+  });
+  try {
+    assert.deepEqual(commands, ["check-connection"]);
+    assert.equal(rounds, 2);
+  } finally { episode.cleanup(); }
+});
+
 test("INV-3200: a scripted model repeating the same failed command with volatile diagnostics stops at the loop threshold", async () => {
   let rounds = 0, executed = 0;
   const episode = await runEpisode({
