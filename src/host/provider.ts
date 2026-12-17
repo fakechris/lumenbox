@@ -91,6 +91,7 @@ export interface ProviderProfile {
    * OpenAI, OpenRouter and SiliconFlow sit in the same catalog as everyone else.
    */
   wire?: "anthropic" | "openai";
+  nonStrictTools?: boolean;
   /**
    * The header in which the endpoint asks for the conversation's session id (INV-2325): OpenCode Go's
    * `x-opencode-session`. Absent everywhere else, so no other vendor is told which conversation a
@@ -400,6 +401,7 @@ function compatible(): ProviderProfile {
 export function providerForCustomSlot(slot: CustomModelSlot): ProviderProfile {
   if (!slot.baseUrl) throw new Error("The selected Custom model slot has no endpoint.");
   return {
+    ...(slot.nonStrictTools && slot.wire === "openai" ? { nonStrictTools: true } : {}),
     label: "custom", customModelSlot: slot.name, model: slot.model ?? "unknown", baseUrl: slot.baseUrl,
     wire: slot.wire ?? "anthropic", keyEnv: customSlotKeyRef(slot.name), auth: slot.auth ?? "bearer",
     maxTokens: slot.maxTokens ?? 32000, ...(slot.contextWindow ? { contextWindow: slot.contextWindow } : {}),
@@ -483,7 +485,7 @@ export function resolveProvider(name?: string, configuredDefault?: string, defau
   const slot = (chosen === "custom" || chosen === "compatible") ? appliedCustomSlot() : undefined;
   if (slot) {
     const profile = providerForCustomSlot(slot);
-    if (configCredentialSource("AGENTBOX_MODEL") === "environment") profile.model = process.env.AGENTBOX_MODEL!;
+    if (configCredentialSource("AGENTBOX_MODEL") === "environment") selectModel(profile, process.env.AGENTBOX_MODEL!);
     return profile;
   }
 
@@ -518,6 +520,7 @@ export function resolveProvider(name?: string, configuredDefault?: string, defau
    * thinking off and produced an agent that could not see its own screen.
    */
   if (process.env.AGENTBOX_KEY_ENV) profile.keyEnv = process.env.AGENTBOX_KEY_ENV;
+  if (chosen === "custom" || chosen === "compatible") applyDefaultToolMode(profile);
   return withInstallationOverrides(profile);
 }
 
@@ -565,8 +568,14 @@ export function effectiveProviderFor(
   return profile;
 }
 
+function applyDefaultToolMode(profile: ProviderProfile) {
+  const slot = agentSlot("default");
+  if (slot?.nonStrictTools && slot.wire === "openai" && profile.wire === slot.wire &&
+      profile.baseUrl === slot.baseUrl && profile.model === slot.model) profile.nonStrictTools = true;
+}
+
 function selectModel(profile: ProviderProfile, model: string) {
-  if (profile.model !== model) delete profile.contextWindow;
+  if (profile.model !== model) { delete profile.contextWindow; delete profile.nonStrictTools; }
   profile.model = model;
 }
 
@@ -581,9 +590,10 @@ export function providerForChoice(name: string, active: ProviderProfile): Provid
     const profile = compatible();
     if (slot?.baseUrl && configCredentialSource("AGENTBOX_BASE_URL") !== "environment") profile.baseUrl = slot.baseUrl;
     if (slot?.wire && configCredentialSource("AGENTBOX_WIRE") !== "environment") profile.wire = slot.wire;
-    if (configCredentialSource("AGENTBOX_MODEL") === "environment") profile.model = process.env.AGENTBOX_MODEL!;
+    if (configCredentialSource("AGENTBOX_MODEL") === "environment") selectModel(profile, process.env.AGENTBOX_MODEL!);
     else if (slot?.model) profile.model = slot.model;
     else if (!active.customModelSlot && profile.label === active.label && profile.baseUrl === active.baseUrl) profile.model = active.model;
+    applyDefaultToolMode(profile);
     return profile;
   }
   const preset = resolveProviderPreset(name.toLowerCase());
@@ -728,7 +738,8 @@ function wireClientFor(
   if (profile.wire === "openai") {
     if (!key) throw new MissingCredentialError(profile);
     if (!profile.baseUrl) throw new Error(`${profile.label}: no base URL configured.`);
-    return new OpenAIWireClient({ baseURL: profile.baseUrl, key, auth: profile.auth }) as unknown as Anthropic;
+    return new OpenAIWireClient({ baseURL: profile.baseUrl, key, auth: profile.auth,
+      nonStrictModel: profile.nonStrictTools ? profile.model : undefined }) as unknown as Anthropic;
   }
 
   // First-party Anthropic can also authenticate from an `ant auth login` profile,

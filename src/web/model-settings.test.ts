@@ -84,3 +84,37 @@ test("named endpoints own their capabilities, legacy agents stay on the pre-swit
     else process.env.AGENTBOX_CACHING = old;
   }
 });
+
+test("optional tool arguments follow the saved Custom route, including default, until disabled or replaced", async () => {
+  const { customSlotSave, customSlotTest, visibleCustomSlots } = await import("./model-settings.ts");
+  const { DEFAULT_CONFIG, applyConfigEnv, resetConfigEnvForTests } = await import("../config.ts");
+  const { savedCustomSlots } = await import("../config-custom-models.ts");
+  const { resolveProvider, effectiveProviderFor, providerForChoice } = await import("../host/provider.ts");
+  try {
+    for (const name of ["default", "studio"]) {
+      const body = { provider: "custom", customModelSlot: name, model: "demo", baseUrl: "https://example.test",
+        createCustomModelSlot: name !== "default", key: "fixture", wire: "openai", nonStrictTools: true };
+      const probe = customSlotTest(body, DEFAULT_CONFIG);
+      assert.ok("profile" in probe && probe.profile.nonStrictTools);
+      const saved = customSlotSave(body, DEFAULT_CONFIG);
+      assert.ok(saved.changes);
+      const slots = savedCustomSlots(saved.changes.customModelSlots);
+      const config = { ...DEFAULT_CONFIG, provider: "custom", customModelSlot: name, customModelSlots: slots,
+        ...(name === "default" ? { model: body.model, baseUrl: body.baseUrl, wire: "openai" as const } : {}) };
+      applyConfigEnv(config);
+      assert.equal(visibleCustomSlots(config).find(s => s.name === name)?.nonStrictTools, true);
+      const live = resolveProvider("custom");
+      assert.equal(live.nonStrictTools, true);
+      assert.equal(providerForChoice("custom:" + name, live).nonStrictTools, true);
+      assert.equal(effectiveProviderFor({ model: "other" }, live).nonStrictTools, undefined);
+      for (const change of [{ nonStrictTools: false }, { wire: "anthropic" }, { model: "other" }, { baseUrl: "https://other.test" }]) {
+        const preview = customSlotTest({ customModelSlot: name, ...change }, config);
+        assert.ok("profile" in preview && !preview.profile.nonStrictTools);
+        const next = customSlotSave({ customModelSlot: name, ...change }, config);
+        assert.ok(next.changes);
+        assert.equal(next.changes.customModelSlots?.find(s => s.name === name)?.nonStrictTools, undefined);
+      }
+      resetConfigEnvForTests();
+    }
+  } finally { resetConfigEnvForTests(); }
+});

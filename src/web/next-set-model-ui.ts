@@ -85,6 +85,12 @@ function modelForm() {
   var searchProvider = selectOf([["", t("ui.next.model.noSearch")]].concat(search.map(function (row) { return [row.name, row.name]; })), searchWas);
   name.value = chosen === overridesProvider ? saved.model || "" : ""; summary.value = (config.settings || {}).summaryModel || "";
   key.type = "password"; searchKey.type = "password"; key.autocomplete = "off"; searchKey.autocomplete = "off"; list.id = "model-names"; name.setAttribute("list", list.id);
+  var relaxed = el("input"); relaxed.type = "checkbox";
+  var relaxedLabel = labelled(t("ui.next.model.nonStrictTools"), relaxed);
+  [name, address, wire].forEach(function (control) {
+    control.addEventListener("input", function () { relaxed.checked = false; });
+  });
+  wire.addEventListener("change", function () { relaxedLabel.hidden = wire.value !== "openai"; });
   var advanced = el("details"), fields = {}, removeSlot = el("button", "act", t("ui.next.model.removeSlot"));
   advanced.appendChild(el("summary", "", t("ui.next.model.endpointOptions")));
   ["auth", "contextWindow", "maxTokens", "promptCaching", "adaptiveThinking", "effort", "allowWorkers"].forEach(function (key) {
@@ -101,6 +107,7 @@ function modelForm() {
   var selectedSlot = function () { return customSlots.find(function (row) { return row.name === slot.value; }) || {}; };
   var fillSlot = function () {
     var selected = selectedSlot();
+    relaxed.checked = !!selected.nonStrictTools;
     vision.value = slot.value === "default" ? (config.settings || {}).vision || "auto" : selected.vision ? "on" : "off";
     Object.keys(fields).forEach(function (key) {
       var field = fields[key];
@@ -113,6 +120,7 @@ function modelForm() {
     var preset = presets.filter(function (row) { return row.name === provider.value; })[0] || {};
     var isCustom = provider.value === "custom";
     addressLabel.hidden = wireLabel.hidden = slotLabel.hidden = slotHint.hidden = !isCustom;
+    relaxedLabel.hidden = !isCustom || wire.value !== "openai";
     slotNameLabel.hidden = !isCustom || slot.value !== "";
     advanced.hidden = !isCustom || slot.value === "default";
     removeSlot.hidden = advanced.hidden || !slot.value || ((saved.provider === "custom" || saved.provider === "compatible") && slot.value === saved.customModelSlot);
@@ -141,7 +149,7 @@ function modelForm() {
   // Named, because the first-run acceptance drives these four through the window (scripts/onboarding-e2e.mjs).
   provider.id = "set-provider"; key.id = "set-key";
   var form = function () {
-    var options = {};
+    var options = { nonStrictTools: wire.value === "openai" && relaxed.checked };
     if (provider.value === "custom" && slot.value !== "default") Object.keys(fields).forEach(function (key) {
       var field = fields[key];
       options[key] = field.type === "checkbox" ? field.checked : field.type === "number" ? Number(field.value) || null : field.value;
@@ -155,7 +163,7 @@ function modelForm() {
     };
   };
   [labelled(t("ui.next.config.provider"), provider), slotLabel, slotNameLabel, slotHint, removeSlot, advanced, labelled(t("ui.next.model.name"), name),
-    addressLabel, wireLabel, wireWhy, labelled(t("ui.next.model.key"), key), keyNote,
+    addressLabel, wireLabel, wireWhy, relaxedLabel, labelled(t("ui.next.model.key"), key), keyNote,
     labelled(t("ui.next.model.vision"), vision), labelled(t("ui.next.model.summary"), summary), labelled(t("ui.next.model.search"), searchProvider),
     labelled(t("ui.next.model.searchKey"), searchKey), labelled(t("ui.next.model.userAgent"), userAgent), el("p", "why", t("ui.next.model.userAgentNote")), list].forEach(function (node) { box.appendChild(node); });
   var acts = el("div", "acts"), save = el("button", "act-primary", t("ui.next.settings.save")), test = el("button", "act", t("ui.next.model.test"));

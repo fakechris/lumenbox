@@ -25,7 +25,7 @@ export function parseWireSetting(value: unknown): { wire: "anthropic" | "openai"
 export function sameProviderRuntime(live: ProviderProfile, next: ProviderProfile): boolean {
   return (
     live.label === next.label && live.model === next.model && live.baseUrl === next.baseUrl &&
-    live.auth === next.auth && live.contextWindow === next.contextWindow && live.promptCaching === next.promptCaching &&
+    live.nonStrictTools === next.nonStrictTools && live.auth === next.auth && live.contextWindow === next.contextWindow && live.promptCaching === next.promptCaching &&
     live.adaptiveThinking === next.adaptiveThinking && live.effort === next.effort && live.keyEnv === next.keyEnv && live.vision === next.vision && live.maxTokens === next.maxTokens &&
     (live.wire ?? "anthropic") === (next.wire ?? "anthropic")
   );
@@ -150,6 +150,9 @@ function customSlotEdit(body: Record<string, unknown>, config: AgentboxConfig): 
     wire: wire.wire === undefined ? existing?.wire : wire.wire ?? undefined,
     key: field(body.key, existing?.key),
   };
+  const sameRoute = existing && existing.baseUrl === slot.baseUrl && existing.model === slot.model && existing.wire === slot.wire;
+  if (slot.wire === "openai" && (body.nonStrictTools ?? (sameRoute && existing.nonStrictTools)) === true) slot.nonStrictTools = true;
+  else delete slot.nonStrictTools;
   if (slot.name !== DEFAULT_CUSTOM_MODEL_SLOT) {
     const url = slot.baseUrl ? URL.parse(slot.baseUrl) : null;
     if (!slot.model || !slot.key || !url || !["http:", "https:"].includes(url.protocol) || url.username || url.password)
@@ -202,7 +205,8 @@ export function customSlotTest(body: Record<string, unknown>, config: AgentboxCo
   const { slot } = edit;
   if (slot.name !== DEFAULT_CUSTOM_MODEL_SLOT) return { profile: providerForCustomSlot(slot), key: slot.key };
   const profile = resolveProviderPreset("custom")!;
-  return { profile: { ...profile, model: slot.model ?? profile.model, baseUrl: slot.baseUrl ?? profile.baseUrl, wire: slot.wire ?? profile.wire }, key: slot.key };
+  return { profile: { ...profile, nonStrictTools: slot.nonStrictTools,
+    model: slot.model ?? profile.model, baseUrl: slot.baseUrl ?? profile.baseUrl, wire: slot.wire ?? profile.wire }, key: slot.key };
 }
 
 export function modelTestError(provider: string, error: unknown, key?: string) {

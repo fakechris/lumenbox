@@ -361,3 +361,27 @@ test("tool_choice crosses the wire: any is required, a named tool is a function 
   assert.equal(toOpenAIRequest({ ...base, tool_choice: { type: "auto" } }).tool_choice, "auto");
   assert.equal(toOpenAIRequest({ ...base, tool_choice: { type: "none" } }).tool_choice, "none");
 });
+
+test("an opted-in Chat route sends strict false on every tool, scoped to its model on both paths", async t => {
+  const { routineOutcomeToolDefinition, parseRoutineOutcomeInput } = await import("./routine-outcome.ts");
+  const { PROBE_TOOL } = await import("./wire-probe.ts");
+  const tools = [routineOutcomeToolDefinition(), PROBE_TOOL];
+  const observed: unknown[] = [];
+  t.mock.method(globalThis, "fetch", async (_url: string, init: RequestInit) => {
+    const req = JSON.parse(String(init.body));
+    observed.push(req.tools.map((tool: { function: { strict?: boolean } }) => tool.function.strict));
+    assert.deepEqual(req.tools[0].function.parameters, tools[0]?.input_schema);
+    return req.stream ? new Response("data: [DONE]\\n\\n") : Response.json({ choices: [] });
+  });
+  for (const [model, nonStrictModel] of [["a", "a"], ["b", "a"], ["a", undefined]] as const) {
+    const client = new OpenAIWireClient({ baseURL: "https://compatible.example/v1", nonStrictModel });
+    const request = { model, tools, max_tokens: 128, messages: [{ role: "user" as const, content: "done" }] };
+    await client.messages.create(request);
+    await client.messages.stream(request).finalMessage();
+    const value = model === nonStrictModel ? false : undefined;
+    assert.deepEqual(observed.splice(0), [[value, value], [value, value]]);
+  }
+  assert.equal(parseRoutineOutcomeInput({ outcome: "done" }).ok, true);
+  assert.equal(parseRoutineOutcomeInput({ outcome: "done", needsHuman: "input" }).ok, false);
+  assert.equal(parseRoutineOutcomeInput({ outcome: "blocked", needsHuman: "input" }).ok, true);
+});
