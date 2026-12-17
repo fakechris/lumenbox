@@ -343,7 +343,7 @@ export class Scheduler {
     run: RunToken,
     prompt: string,
     start: (input: string) => Promise<void | RunEnd>,
-    started: Pick<RunRecord, "receivedAt" | "nextWindow" | "pushId" | "listenerReceipt" | "deliver" | "manual" | "retry" | "retryOf" | "check" | "checkSaid"> = {},
+    started: Pick<RunRecord, "deferredWindow" | "receivedAt" | "nextWindow" | "pushId" | "listenerReceipt" | "deliver" | "manual" | "retry" | "retryOf" | "check" | "checkSaid"> = {},
     response?: { duty: DutyResume; definition?: string }
   ): Promise<{ completion: Promise<Partial<RunEnd>>; declined?: string }> {
     // Await admission so callers can observe the run immediately, never the agent's work.
@@ -442,6 +442,7 @@ export class Scheduler {
           ...(assigned.length || ids.length ? { outcomeAlerts: ids } : {}),
           run: run.id, ...(retrying !== undefined ? { retrying } : {}),
           agent,
+          ...(outcome.result === "blocked" && run.declared?.outcome === "blocked" ? { declaredBlocked: true } : {}),
           ...(outcome.result !== undefined ? { result: outcome.result } : {}),
           ...(outcome.code !== undefined ? { code: outcome.code } : {}), ...(outcome.reason !== undefined ? { reason: outcome.reason.slice(0, 300) } : {}),
           ...(outcome.said !== undefined ? { said: outcome.said } : {}),
@@ -614,7 +615,7 @@ export class Scheduler {
       if (this.deps.allowed?.(skill) === false || skill.paused === true || skill.mode === "off" || this.holds.holdOf(key) !== undefined || this.over(skill)) continue;
       const due = this.oneTime.due(key, skill.schedule, this.now(), this.live.lastRun(key), skill.timezone);
       const owed = this.overlap.owed(skill, key, this.runnerDecision(skill).agent);
-      if (!due && (!owed || this.live.running(key))) continue;
+      if (!due && (!owed || !this.overlap.ready(owed) || this.live.running(key))) continue;
       if ((this.backedOff(skill, key)?.getTime() ?? 0) > this.now().getTime()) continue; // failing: its next window waits (INV-3003)
 
       if (this.live.running(key)) { if (due) overlapped(skill); continue; }

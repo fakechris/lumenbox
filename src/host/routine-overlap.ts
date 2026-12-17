@@ -1,3 +1,4 @@
+import { isRoutineSuccess } from "./run-result.ts";
 import { sameSource } from "./routine-facts.ts";
 import type { Scheduled } from "./routine-kinds.ts";
 import type { RunRecord } from "./routine-runs.ts";
@@ -14,7 +15,10 @@ function binding(skill: Scheduled, agent: string) {
 export class RoutineOverlap {
   private readonly pending = new Map<string, DeferredWindow>();
   private readonly samples = new Map<string, boolean[]>();
-  private readonly active = new Map<string, { run: string; deadline: string }>();
+  private readonly active = new Map<string, { run: string; deadline?: string; taken?: DeferredWindow; later?: string }>();
+  private readonly waitForDue = new WeakSet<DeferredWindow>();
+
+  ready(window: DeferredWindow) { return !this.waitForDue.has(window); }
 
   note(row: RunRecord) {
     const key = row.slug;
@@ -23,14 +27,34 @@ export class RoutineOverlap {
       this.active.delete(key);
       this.pending.delete(key);
     }
-    if (row.event === "skipped" && row.deferredWindow) this.pending.set(key, row.deferredWindow);
-    if ((row.event === "started" && row.trigger === "window" && !row.manual && !row.retry) ||
-        row.event === "unchanged" || row.event === "ended") this.pending.delete(key);
-    if (row.event === "started" && row.run && row.nextWindow) this.active.set(key, { run: row.run, deadline: row.nextWindow });
-    const active = this.active.get(key);
+    const pending = this.pending.get(key), active = this.active.get(key);
+    if (row.event === "ended" || row.event === "unchanged") this.pending.delete(key);
+    if (row.event === "started" && row.run) {
+      // Before the explicit snapshot, timerFacts recorded the first trigger in receivedAt.
+      const admitted = row.deferredWindow ? row.deferredWindow.binding === pending?.binding : row.receivedAt === pending?.first;
+      const taken = admitted && row.trigger === "window" && !row.manual && !row.retry ? pending : undefined;
+      this.active.set(key, { run: row.run, deadline: row.nextWindow, taken });
+    }
+    if (row.event === "skipped" && row.deferredWindow) {
+      const next = row.deferredWindow;
+      if (active?.taken?.binding === next.binding) active.later ??= next.last;
+      // Older writers restarted the count at one after launch, even when that launch failed.
+      this.pending.set(key, pending?.binding === next.binding && next.first !== pending.first
+        ? { ...pending, last: next.last, count: pending.count + 1 } : next);
+    }
     if (row.event === "finished" && active && active.run === row.run) {
       this.active.delete(key);
-      if (row.code === "interrupted") return;
+      const taken = active.taken;
+      if (taken && pending?.binding === taken.binding) {
+        if (row.code !== "interrupted" && (isRoutineSuccess(row.result) || row.result === undefined || row.declaredBlocked)) {
+          if (active.later) this.pending.set(key, { ...pending, first: active.later, count: pending.count - taken.count });
+          else this.pending.delete(key);
+        } else {
+          // Keep the whole range, without launching a failed catch-up again on every tick.
+          this.waitForDue.add(pending);
+        }
+      }
+      if (!active.deadline || row.code === "interrupted") return;
       const samples = this.samples.get(key) ?? [];
       samples.push(Date.parse(row.at) > Date.parse(active.deadline));
       this.samples.set(key, samples.slice(-20));
@@ -40,7 +64,9 @@ export class RoutineOverlap {
   // Only owed() can release a window, after checking the full schedule binding.
   countFor(key: string, agent: string, skill: Pick<Scheduled, "boxId" | "path">) {
     const pending = this.pending.get(key);
-    return pending && sameSource(pending.binding, skill, agent) ? pending.count : 0;
+    const taken = this.active.get(key)?.taken;
+    if (!pending || !sameSource(pending.binding, skill, agent)) return 0;
+    return pending.count - (taken?.binding === pending.binding ? taken.count : 0);
   }
   owed(skill: Scheduled, key: string, agent?: string) {
     const pending = this.pending.get(key);
@@ -63,5 +89,5 @@ export class RoutineOverlap {
 export function timerFacts(skill: Scheduled, at: Date, owed?: DeferredWindow) {
   const next = skill.schedule.at === undefined ? nextFire(skill.schedule, at, at, skill.timezone)?.toISOString() : undefined;
   const range = owed ? " Coalesced overlapping triggers: " + owed.count + " (" + owed.first + " through " + owed.last + "). Use confirmed progress to determine remaining work." : "";
-  return { started: { receivedAt: owed?.first ?? at.toISOString(), ...(next ? { nextWindow: next } : {}) }, note: next ? "\n\n[host] Window check " + at.toISOString() + ". Next scheduled window " + next + "." + range : range };
+  return { started: { ...(owed ? { deferredWindow: owed } : {}), receivedAt: owed?.first ?? at.toISOString(), ...(next ? { nextWindow: next } : {}) }, note: next ? "\n\n[host] Window check " + at.toISOString() + ". Next scheduled window " + next + "." + range : range };
 }
