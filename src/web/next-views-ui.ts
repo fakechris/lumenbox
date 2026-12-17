@@ -507,7 +507,7 @@ function appendInboxRows(list, items, unread) {
       var section = el("details", "inbox-cluster");
       if (unread) section.dataset.toRead = "1";
       var label = first.duty ? t("ui.next.duty." + first.duty.kind) : first.resolution.subject + " · " + first.expired.target + " · " + t("ui.next.inbox.unsent");
-      section.appendChild(el("summary", "group", label + " (" + rows.length + ")" + (times.length ? " · " + new Date(times[0]).toLocaleString() + " – " + new Date(times[times.length-1]).toLocaleString() : "")));
+      section.appendChild(el("summary", "group", label + " (" + rows.length + ")" + (times.length ? " · " + runWhen(times[0]) + " – " + runWhen(times[times.length-1]) : "")));
       if (!first.duty && !next.readOnly) {
         var button = el("button", "act", t("ui.next.inbox.readGroup", { n: rows.length }));
         button.addEventListener("click", async function () {

@@ -29,7 +29,7 @@ function dutySections(list, rows, history) {
         chosen.forEach(function (item) { counts.set(item.duty.kind, (counts.get(item.duty.kind) || 0) + 1); });
         var summary = Array.from(counts, function (pair) { return t("ui.next.duty." + pair[0]) + " (" + pair[1] + ")"; }).join(" · ");
         var times = chosen.map(function (item) { return Date.parse(item.duty.at); }).filter(Number.isFinite).sort(function (a,b) { return a-b; });
-        if (times.length) summary += "\\n" + new Date(times[0]).toLocaleString() + " – " + new Date(times[times.length - 1]).toLocaleString();
+        if (times.length) summary += "\\n" + runWhen(times[0]) + " – " + runWhen(times[times.length - 1]);
         if (!window.confirm(t("ui.next.inbox.confirm." + action, { name: name, n: n }) + "\\n" + summary)) return;
         button.disabled = true;
         try { await postJson("/api/exceptions/duty", { action: action, items: snapshot }); }
