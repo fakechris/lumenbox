@@ -420,6 +420,18 @@ function renderAuto(view) {
   var list = el("div", "list");
   var created = settings.routines.find(function (routine) { return autoKey(routine) === auto.createdSlug; });
   var routines = created ? [created].concat(settings.routines.filter(function (routine) { return routine !== created; })) : settings.routines;
+  // One agent's routines at a time, when more than one agent has any (INV-3243). The open routine is always kept in the list.
+  var owners = settings.routines.map(function (routine) { return routine.agent || ""; }).filter(function (name, index, all) { return name && all.indexOf(name) === index; });
+  if (owners.length > 1) {
+    var who = el("select", "auto-owner"), any = el("option", "", t("ui.next.team.all"));
+    any.value = ""; who.appendChild(any);
+    owners.forEach(function (name) { var option = el("option", "", name); option.value = name; who.appendChild(option); });
+    who.value = owners.indexOf(auto.agent) >= 0 ? auto.agent : "";
+    who.setAttribute("aria-label", t("ui.next.auto.who"));
+    who.addEventListener("change", function () { auto.agent = who.value; render(); });
+    view.appendChild(who);
+    if (who.value) routines = routines.filter(function (routine) { return routine.agent === who.value || autoKey(routine) === auto.open; });
+  }
   var expanded = false;
   autoGroups(routines).forEach(function (routine) {
     if (routine.heading) { list.appendChild(el("h2", "group", routine.heading)); return; }

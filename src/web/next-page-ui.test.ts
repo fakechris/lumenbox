@@ -4265,10 +4265,17 @@ test("in-conversation entity pills, structured Review / Diff pane, and local hos
   // Conversation-wide view (empty reviewRef) shows only applied diffs, excluding error & incomplete edits.
   screen2.reviewRef = "";
   const allChanges = reviewBlock({ id: "ada", name: "Ada" });
-  assert.equal(allChanges.kids[2]!.kids.length, 2, "only the 1 applied diff file (heading + 1 details), excluding error & pending edits");
+  assert.equal(allChanges.kids[2]!.kids.length, 3, "only the 1 applied diff file (heading + 1 details + where they were made), excluding error & pending edits");
   const diffDetails = allChanges.kids[2]!.kids[1]!;
   assert.equal(diffDetails.cls, "diff-file");
-  assert.deepEqual(diffDetails.kids[0]!.kids.map(k => k.text), ["src/web/next-review-ui.ts", "+2", "-1"]);
+  // Each file says how many edits made it, and the section says which conversation they were made in (INV-3243).
+  const fileSummary = diffDetails.kids[0]!.kids.map(k => k.text);
+  assert.deepEqual(fileSummary.slice(0, 3), ["src/web/next-review-ui.ts", "+2", "-1"]);
+  assert.match(fileSummary[3]!, /^ui\.next\.review\.steps\(1\)/);
+  assert.match(allChanges.kids[2]!.kids[2]!.text, /^ui\.next\.review\.ofTalk\(/);
+  // The work a review is of opens from its head.
+  const workLink = allChanges.kids[0]!.kids.find(k => k.dataset && k.dataset.reviewWork);
+  assert.ok(workLink && /^ui\.next\.review\.ofWork\(/.test(workLink.text));
   const sig1 = (reviewGlobals.reviewSignature as (a: unknown) => string)({ id: "ada" });
   assert.equal(sig1, (reviewGlobals.reviewSignature as (a: unknown) => string)({ id: "ada" }), "signature stays stable across unrelated renders");
 
