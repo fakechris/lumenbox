@@ -186,3 +186,44 @@ test("old ledgers keep work without a result and only a matching window can ackn
   p.note({ slug, at, event: "finished", run: "c", result: "blocked", declaredBlocked: true });
   assert.equal(p.owed(skill, slug, "ada"), undefined);
 });
+
+for (const quiet of [false, true]) test("windows arriving during preflight survive restart, quiet=" + quiet, async () => {
+  const parsed = parseSchedule("@every 15m");
+  if ("problem" in parsed) throw Error(parsed.problem);
+  let clock = Date.parse("2026-12-01T13:30:00Z"), release = () => {}, resume = () => {}, checking = () => {};
+  const entered = new Promise<void>(r => { checking = r; });
+  const skill = { slug: "check", name: "Check", path: "/p", schedule: parsed.schedule, check: "probe" };
+  const prompts: string[] = [];
+  let probes = 0;
+  const options = {
+    due: async () => [skill], defaultAgent: () => "ada", path: join(tempDir("during-"), "runs.jsonl"),
+    now: () => new Date(clock), check: async () => {
+      if (++probes === 2) {
+        checking(); await new Promise<void>(r => { resume = r; });
+        if (quiet) return { verdict: "unchanged" as const };
+      }
+      return { verdict: "changed" as const };
+    },
+    run: async (_agent: string, prompt: string) => {
+      prompts.push(prompt);
+      if (prompts.length === 1) await new Promise<void>(r => { release = r; });
+      return { result: "done" as const };
+    },
+  };
+  const s = new Scheduler(options);
+  for (const check of ["changed", "unchanged"] as const) s.checks.note({ slug: skill.slug, event: "tried", check, at: new Date(clock).toISOString() });
+  await s.tick();
+  clock += 900000; await s.tick();
+  release(); await turn();
+  const waiting = s.tick(); await entered;
+  for (let n = 0; n < 2; n++) { clock += 900000; await s.tick(); }
+  resume(); await waiting; await turn();
+  if (quiet) assert.equal(prompts.length, 1);
+  else assert.match(prompts[1]!, /Coalesced overlapping triggers: 1/);
+  assert.equal((await s.status())[0]?.bufferedWindows, 2);
+  const restored = new Scheduler(options);
+  assert.equal((await restored.status())[0]?.bufferedWindows, 2);
+  for (const check of ["changed", "unchanged"] as const) restored.checks.note({ slug: skill.slug, event: "tried", check, at: new Date(clock).toISOString() });
+  await restored.tick(); await turn();
+  assert.match(prompts[quiet ? 1 : 2]!, /2 \(2026-12-01T14:00:00.000Z through 2026-12-01T14:15:00.000Z\)/);
+});

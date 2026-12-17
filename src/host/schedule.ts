@@ -390,7 +390,7 @@ export class Scheduler {
     if (!this.record(run.key, "started", { run: run.id, agent, conversation, ...(definition ? { definition } : {}), ...(run.toolScope ? { scope: run.toolScope } : {}), trigger: run.trigger, ...(run.source ? { source: run.source } : {}),
       ...(skill.process ? { process: { ...skill.process, ...(definition ? { definition } : {}), ...(amendment ? { amendment: amendment.id } :
         definition && this.revisions.inactive({ key: run.key, agent, base: definition }) ? { guidanceInactive: true } : {}) } } : {}),
-      ...(assigned.length ? { alertIds: assigned } : {}), ...started })) return declined();
+      ...(assigned.length ? { alertIds: assigned } : {}), ...started, ...this.overlap.admission(started.deferredWindow) })) return declined();
     const boot = this.executions.boot;
     run.execution = { root: run.id, id: run.id, boot };
     run.resources = new RoutineResources(run, () => this.executions.decision(run.id) === "active" && this.deps.allowed?.(skill) !== false);
@@ -643,14 +643,14 @@ export class Scheduler {
       }
 
       // The routine is taken before its check is waited for (INV-2844): a run by hand meanwhile is refused as already running.
-      if (!due && this.overlap.owed(skill, key, agent) !== owed) continue;
+      if (this.overlap.owed(skill, key, agent) !== owed) continue;
       const run = this.live.begin(key);
       if (run === undefined) { if (due) overlapped(skill); continue; }
       // Marked before starting, so a slow first tick cannot be overtaken by the next one; the line its check leads to is what stays.
       const observed = this.now();
       this.live.taking(key, observed);
       // Its own check first (INV-2653): nothing new is its own line on the run list and no turn; a check that fails runs the turn and says so.
-      const check = await this.checks.before(skill, agent, this.stalls.of(key)).catch((error: unknown) => { this.live.end(run); throw error; });
+      const check = await this.checks.before(skill, agent, this.stalls.of(key), () => this.overlap.quiet(key, owed)).catch((error: unknown) => { this.live.end(run); throw error; });
       if (check.stop !== undefined) { this.live.end(run); this.stalled(skill, agent, check.stop[0], check.stop[1]); continue; }
       this.log(`${skill.name}: firing (${describeSchedule(skill.schedule)})`);
       if (owed) run.coalesced = owed.count;
