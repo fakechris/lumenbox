@@ -164,6 +164,7 @@ const budgetPrompt = lang === "zh" ? "请生成五份草稿" : "Write five draft
 const stopPrompt = lang === "zh" ? "请持续写草稿，等我叫停" : "Keep writing drafts until I stop you";
 const memberPrompt = lang === "zh" ? "请创建一个值班助手" : "Create a duty assistant";
 const resumePrompt = lang === "zh" ? "请在五份草稿上完成交付" : "Finish a delivery from five drafts";
+let routineResultRun = 0;
 /** The board as the server has it now: the tasks the person's messages became, with their titles. */
 async function board(): Promise<{ id: string; title: string }[]> {
   const got = await (await fetch(`${base}/api/tasks`, { headers: { authorization: "Bearer walk", "x-agentbox-user": "web:chris" } })).json();
@@ -182,6 +183,13 @@ async function answer(body: { messages: { role: string; content: unknown }[]; to
     break;
   }
   const said = i >= 0 ? textOf(msgs[i]!.content) : "";
+  if (said.includes("WALK-ROUTINE-RESULT") && Array.isArray(body.tools)) {
+    if (rounds === 0) {
+      routineResultRun++;
+      return [{ type: "tool_use", id: "walk-routine-outcome", name: "ReportRoutineOutcome", input: { outcome: "done" } }];
+    }
+    return [{ type: "text", text: `Result from run ${routineResultRun}` }];
+  }
   if (said === memberPrompt && Array.isArray(body.tools)) {
     return rounds === 0 ? [{ type: "tool_use", id: "walk-member-approval", name: "CreateAgent", input: { name: "OpsOne", role: "Ops" } }]
       : [{ type: "text", text: lang === "zh" ? "请先处理审批。" : "Please answer the approval first." }];

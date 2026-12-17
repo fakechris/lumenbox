@@ -219,8 +219,8 @@ export function runsOf(records: readonly RunRecord[], slug: string, options: { l
     if (record.event === "finished" && record.retry !== undefined) continue;
     if (record.event === "started") {
       if (open !== undefined) open.outcome = "interrupted";
-      open = { at: record.at, outcome: "running", ...(record.process || record.alertIds ? pick(record, ["run", "trigger", "process", "source", "alertIds"]) : {}),
-        ...pick(record, ["agent", "deliver", "manual", "retry", "conversation", "check", "checkSaid"]) };
+      open = { at: record.at, outcome: "running", ...(record.process || record.alertIds ? pick(record, ["trigger", "process", "source", "alertIds"]) : {}),
+        ...pick(record, ["run", "agent", "deliver", "manual", "retry", "conversation", "check", "checkSaid"]) };
       if (record.run) byRun.set(record.run, open);
       if (record.run && record.receivedAt) received.set(record.run, Date.parse(record.receivedAt));
       runs.push(open);

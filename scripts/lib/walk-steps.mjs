@@ -2448,6 +2448,43 @@ export const STEPS = [
     needs: 0,
   },
   {
+    name: "routine result and delivery belongs to the selected run even when runs finish close together",
+    act: async c => {
+      const name = "WALK-ROUTINE-RESULT";
+      const { slug } = await c.api("/api/automations", {
+        name, body: "Report the synthetic result.", triggerType: "schedule", schedule: "0 0 1 1 *", timezone: "UTC", agent: c.meta.agent,
+      });
+      await c.api("/api/schedules/resume", { slug });
+      const runs = () => c.get("/api/schedules/runs?slug=" + encodeURIComponent(slug));
+      for (const n of [1, 2]) {
+        await c.api("/api/schedules/run", { slug });
+        if (!await until(c.page, async () => (await runs()).runs?.[0]?.said === `Result from run ${n}`, 10000, 100)) throw new Error(`routine run ${n} did not record its result`);
+      }
+      const [newer, older] = (await runs()).runs;
+      c.routineResultsClose = Date.parse(newer.at) - Date.parse(older.at) < 120000;
+      await c.page.evaluate(() => navigateView("auto"));
+      await c.page.locator("#view .row button.open").filter({ hasText: name }).click();
+      const rows = c.page.locator("#view .runs .fact");
+      c.routineResultTexts = [];
+      for (const n of [2, 1]) {
+        const row = rows.filter({ hasText: `Result from run ${n}` });
+        const show = row.getByRole("button", { name: c.t("ui.next.auto.sent.show"), exact: true });
+        const result = row.locator(".run-sent");
+        if (!await until(c.page, async () => {
+          if (await show.isVisible() && await show.isEnabled()) await show.click({ timeout: 1000 });
+          return (await result.allTextContents()).some(Boolean);
+        }, 5000)) throw new Error(`routine run ${n} did not show a result or delivery status`);
+        const text = (await result.locator("pre").allTextContents())[0];
+        c.routineResultTexts.unshift(text ?? (await result.allTextContents())[0]);
+      }
+      await c.api("/api/schedules/pause", { slug });
+      await c.open();
+    },
+    expect: async c => want(c.routineResultsClose && c.routineResultTexts.join("|") === "Result from run 1|Result from run 2",
+      `each run must show its own result: ${JSON.stringify(c.routineResultTexts)}`),
+    needs: 0,
+  },
+  {
     // INV-2646: an agent paused under its routines left a line per skipped window in a ledger and nothing on the page.
     // Last, so no step after it moves in time.
     name: "the agent is paused under a routine that comes due: Needs you says 1, and its row says which routine and that resuming the agent ends it",

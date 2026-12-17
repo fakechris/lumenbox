@@ -13,13 +13,14 @@ class Node {
   disabled = false;
   style = {};
   classes: string[] = [];
+  clicks: (() => void)[] = [];
   classList = { add: (name: string) => { this.classes.push(name); } };
   constructor(readonly tag: string, readonly cls = "", public textContent = "") {}
   get firstChild(): Node | null { return this.children[0] ?? null; }
   replaceChildren(...children: Node[]) { this.children = children; }
   appendChild(child: Node) { this.children.push(child); }
   insertBefore(child: Node, before: Node | null) { const at = before ? this.children.indexOf(before) : -1; if (at < 0) this.children.push(child); else this.children.splice(at, 0, child); }
-  addEventListener() {}
+  addEventListener(event: string, listener: () => void) { if (event === "click") this.clicks.push(listener); }
   setAttribute() {}
   all(): Node[] { return [this, ...this.children.flatMap(child => child.all())]; }
   text(): string { return this.all().map(node => node.textContent).filter(Boolean).join(" | "); }
@@ -81,6 +82,26 @@ test("a notice's runs are the history's rows: outcome in words, what started it,
   assert.equal(direct(RUNS[0], { slug: "mdr-group-listener", boxId: "ops", pastOnly: true }).text(), quiet);
 });
 
+test("a notice without a box uses the box resolved by run history to read its result", async () => {
+  const context = world("en");
+  const under = new Node("div"), inspect = new Node("button");
+  const paths: string[] = [];
+  Object.assign(context, { under, inspect, item: { resolution: { subject: "mdr" } }, getJson: (path: string) => {
+    paths.push(path);
+    return Promise.resolve(path.includes("/runs?") ? { runs: [RUNS[2]], boxId: "ops" } : { results: [] });
+  } });
+  vm.runInContext("showNoticeRuns(item, inspect, under)", context);
+  await new Promise(resolve => setImmediate(resolve));
+  const show = under.all().find(node => node.tag === "button" && node.clicks.length > 0);
+  assert.ok(show);
+  show.clicks[0]!();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(paths, [
+    "/api/schedules/runs?slug=mdr&boxId=&limit=10",
+    "/api/schedules/results?slug=mdr&boxId=ops&run=" + RUNS[2].run + "&limit=1",
+  ]);
+});
+
 test("in English the same rows read in English", async () => {
   const context = world("en");
   const line = (vm.runInContext("runLine", context) as (run: unknown, routine: unknown) => Node)(RUNS[1], { slug: "x", pastOnly: true });
@@ -94,28 +115,41 @@ test("a run says what it sent: a receipt, the result text on a press, or plainly
     { at: "2026-12-16T12:00:04Z", deliver: "dingtalk:ops", delivered: true, text: "两条高危告警已通知。" },
     { at: "2026-12-16T09:00:00Z", deliver: "dingtalk:ops", delivered: false, deliveryError: "群不存在", text: "旧的一次" },
   ];
-  Object.assign(context, { getJson: (path: string) => { assert.match(path, /^\/api\/schedules\/results\?slug=mdr&limit=50$/); return Promise.resolve({ results }); } });
+  Object.assign(context, { getJson: (path: string) => {
+    assert.match(path, /^\/api\/schedules\/results\?slug=mdr&boxId=ops&run=(r9|r10)&limit=1$/);
+    return Promise.resolve({ results: path.includes("run=r9") ? [results[0]] : [] });
+  } });
   const runLine = vm.runInContext("runLine", context) as (run: unknown, routine: unknown) => Node;
   // Sent through the host: the receipt is on the row without naming an alert, and no note about a missing receipt.
   const hosted = runLine({ ...RUNS[2], alertIds: undefined }, { slug: "mdr", pastOnly: true });
   assert.match(hosted.text(), /dingtalk:ops · send_alert · s1 · delivered/);
   assert.doesNotMatch(hosted.text(), /没有这次运行的发送回执/);
   // Done with no receipt: said plainly, and never as delivered.
-  const byCommand = runLine({ run: "r9", at: "2026-12-16T12:00:00Z", outcome: "done", said: "已用命令行发到群里。", ms: 5000 }, { slug: "mdr", pastOnly: true });
+  const scope = { slug: "mdr", boxId: "ops", pastOnly: true };
+  const byCommand = runLine({ run: "r9", at: "2026-12-16T12:00:00Z", outcome: "done", said: "已用命令行发到群里。", ms: 5000 }, scope);
   assert.match(byCommand.text(), /已用命令行发到群里。/);
   assert.match(byCommand.text(), /系统没有这次运行的发送回执。用命令行工具从沙盒里发出的内容不在这里记录/);
   assert.doesNotMatch(byCommand.text(), /已送达/);
   // A quiet run has nothing to say about sending.
   assert.doesNotMatch(runLine(RUNS[0], { slug: "mdr", pastOnly: true }).text(), /发送回执/);
-  // The result and how its delivery stands, read on a press: the one written during this run, not an older one.
-  const press = byCommand.children.find(node => node.tag === "button" && node.textContent === "看这次的结果和发送情况") as Node & { clicks?: (() => void)[] };
-  assert.ok(press);
+  // The result and how its delivery stands, read on a press: only the record for that run.
+  const press = async (row: Node) => {
+    const button = row.children.find(node => node.tag === "button" && node.textContent === "看这次的结果和发送情况");
+    assert.ok(button);
+    button.clicks[0]!();
+    await new Promise(resolve => setImmediate(resolve));
+  };
   const words = vm.runInContext("runDeliveryWords", context) as (result: unknown) => string;
   assert.equal(words(results[0]), "已送达 dingtalk:ops");
   assert.equal(words(results[1]), "发到 dingtalk:ops 失败：群不存在");
   assert.match(words({ text: "x" }), /没有设置发送目的地/);
   assert.match(words({ deliver: "dingtalk:ops", silent: { reason: "和上次相同" } }), /这次没有发送：和上次相同/);
-  const pick = vm.runInContext("runResultOf", context) as (run: unknown, all: unknown[]) => unknown;
-  assert.equal(pick({ at: "2026-12-16T12:00:00Z", ms: 5000 }, results), results[0]);
-  assert.equal(pick({ at: "2026-12-16T15:00:00Z", ms: 5000 }, results), null, "no result of another run is shown as this one's");
+  await press(byCommand);
+  assert.match(byCommand.text(), /已送达 dingtalk:ops.*两条高危告警已通知。/);
+  for (const run of ["r10", undefined]) {
+    const missing = runLine({ run, at: "2026-12-16T12:00:00Z", outcome: "done", ms: 5000 }, scope);
+    await press(missing);
+    assert.match(missing.text(), /没有这次运行的结果记录。/);
+    assert.doesNotMatch(missing.text(), /已送达|两条高危告警/, "no result of another run is shown as this one's");
+  }
 });
