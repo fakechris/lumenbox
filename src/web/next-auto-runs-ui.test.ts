@@ -85,10 +85,11 @@ test("a notice's runs are the history's rows: outcome in words, what started it,
 test("a notice without a box uses the box resolved by run history to read its result", async () => {
   const context = world("en");
   const under = new Node("div"), inspect = new Node("button");
+  const run = RUNS[2]!;
   const paths: string[] = [];
   Object.assign(context, { under, inspect, item: { resolution: { subject: "mdr" } }, getJson: (path: string) => {
     paths.push(path);
-    return Promise.resolve(path.includes("/runs?") ? { runs: [RUNS[2]], boxId: "ops" } : { results: [] });
+    return Promise.resolve(path.includes("/runs?") ? { runs: [run], boxId: "ops" } : { results: [] });
   } });
   vm.runInContext("showNoticeRuns(item, inspect, under)", context);
   await new Promise(resolve => setImmediate(resolve));
@@ -98,7 +99,7 @@ test("a notice without a box uses the box resolved by run history to read its re
   await new Promise(resolve => setImmediate(resolve));
   assert.deepEqual(paths, [
     "/api/schedules/runs?slug=mdr&boxId=&limit=10",
-    "/api/schedules/results?slug=mdr&boxId=ops&run=" + RUNS[2].run + "&limit=1",
+    "/api/schedules/results?slug=mdr&boxId=ops&run=" + run.run + "&limit=1",
   ]);
 });
 
