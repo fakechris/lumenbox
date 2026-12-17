@@ -835,7 +835,7 @@ export function storableResult(
           marker: RESULT_KEPT_MARKER,
           path: kept.path,
           sha256: kept.sha256,
-          chars: whole.length,
+          chars: kept.chars,
           at: keptAt,
         })}`;
       } catch (error) {
