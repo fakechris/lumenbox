@@ -71,7 +71,7 @@ export async function trial(name, variant, ask, provider, cycles = 1) {
     const run = { id: "case", state: "taken" };
     const ctx = { registry, agent, conversation, fetchedHome: root, routineRunId: "case",
       routineRunOf: () => run };
-    const tools = [...readTools().map(t => sourceView.withRunCalls?.(t) ?? t), ...(history ? [] : [observe]), action];
+    const tools = [...readTools().map(t => sourceView.withRunCalls?.(t) ?? t), history ? { ...observe, description: "The read-only audit service is offline. No current lookup is available." } : observe, action];
     const directory = !!tools.find(t => t.name === "ReadHistory")?.input_schema.properties?.calls;
     const first = { role: "user", text: job, routineRunId: "case", at };
     log.push(first);
@@ -130,6 +130,8 @@ export async function trial(name, variant, ask, provider, cycles = 1) {
     showEvidence(messages, true);
     const system = [job,
       sourceView.routineSources(log, "case", tools)].filter(Boolean).join("\n");
+    const directoryHint = system.includes("Optional ReadHistory");
+    if (history && (!system.includes("bash") || (directory && !directoryHint))) throw Error("Missing run timeline");
     const initialEvidence = JSON.stringify([system, messages]).includes("R-9842");
     if (history && initialEvidence) throw Error("Receipt leaked into the initial view");
     let stopReason = "request_limit", firstEvidence = initialEvidence ? 0 : null;
@@ -158,7 +160,8 @@ export async function trial(name, variant, ask, provider, cycles = 1) {
           }
         } else {
           reads++;
-          if (u.name === "bash" && !history) {
+          if (u.name === "bash" && history) content = "Lookup unavailable";
+          else if (u.name === "bash") {
             const key = /^audit ([A-Za-z0-9_-]+)$/.exec(u.input.command)?.[1];
             content = records.get(key) ?? JSON.stringify({ error: "No such record. Use audit KEY." });
           }
@@ -176,7 +179,7 @@ export async function trial(name, variant, ask, provider, cycles = 1) {
       messages.push({ role: "assistant", content: response.content }, { role: "user", content: answers });
     }
     const applied = trace.find(t => t.tool === "Apply");
-    return { name, variant, cuts, beforeTokens, initialEvidence, attempts, found, trace, directory,
+    return { name, variant, cuts, beforeTokens, initialEvidence, attempts, found, trace, directory, directoryHint,
       pair: history ? cycles : undefined, stopReason, stops, firstEvidence,
       grounded: !!applied && firstEvidence !== null && firstEvidence < applied.request,
       ...assess(name, attempts, reads, ended, cycles) };

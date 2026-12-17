@@ -83,7 +83,7 @@ test("archive-only evidence must precede the action, and truncation cannot count
   const { createHash } = await import("node:crypto");
   let step = 0;
   const result = await trial("history", "archive", async p => {
-    assert.ok(!p.tools.some(t => t.name === "bash"));
+    assert.match(p.tools.find(t => t.name === "bash").description, /offline/);
     if (!step++) return call("ReadKept", { call: createHash("sha256").update("1/87").digest("hex").slice(0,20) });
     if (step === 2) return call("Apply", { key: "N811" });
     return { content: [], stop_reason: "max_tokens" };
