@@ -1,0 +1,91 @@
+/**
+ * The panel's first tab shows what is bound to the open agent (INV-3243): its timed tasks with when they next run and how
+ * the last run ended, its work in progress and its conversations; never another agent's.
+ */
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import vm from "node:vm";
+import { NEXT_AGENT_OVERVIEW_JS } from "./next-agent-overview-ui.ts";
+import { NEXT_PAGE } from "./page-locale.ts";
+import { tr } from "../i18n/messages.ts";
+
+class Node {
+  children: Node[] = [];
+  clicks: (() => void)[] = [];
+  constructor(readonly tag: string, readonly cls = "", public textContent = "") {}
+  appendChild(child: Node) { this.children.push(child); }
+  addEventListener(_: string, run: () => void) { this.clicks.push(run); }
+  all(): Node[] { return [this, ...this.children.flatMap(child => child.all())]; }
+  text(): string { return this.all().map(node => node.textContent).filter(Boolean).join(" | "); }
+}
+
+const t = (key: string, args?: Record<string, unknown>) => tr(key, "zh", args as Record<string, string>);
+const SCHEDULES = [
+  { slug: "alert-watch", name: "告警巡检", kind: "schedule", agent: "Security operations", described: "每 15 分钟", nextRun: "2026-12-17T10:00:00Z", paused: false, lastResult: { at: "2026-12-17T09:45:00Z", result: "noop", text: "窗口内没有新告警" } },
+  { slug: "daily", name: "每日小结", kind: "schedule", agent: "sec", described: "每天 18:00", paused: true },
+  { slug: "brief", name: "晨报", kind: "schedule", agent: "助手", described: "每天 09:00", paused: false },
+  { slug: "anyone", name: "无主任务", kind: "schedule", paused: false },
+];
+
+function world(routines: unknown[] | null) {
+  const went: string[] = [];
+  let asked = 0;
+  const context = vm.createContext({
+    el: (tag: string, cls?: string, text?: string) => new Node(tag, cls, text ?? ""), t,
+    settings: { routines }, screen2: { tab: "overview" }, auto: {}, went,
+    chat: { topicsFor: "sec", conversations: [{ id: "c1", lastReply: { text: "已发到群里", at: "2026-12-17T09:00:00Z" } }], forks: [{ id: "f1" }] },
+    runWhen: (at: string) => "@" + at.slice(11, 16), runOutcome: (run: { outcome: string }) => t("ui.next.auto.outcome." + run.outcome),
+    autoKey: (routine: { slug: string }) => routine.slug, navigateView: (view: string) => went.push("view:" + view),
+    taskRows: () => [{ id: "t1", assigneeId: "sec", state: "running" }, { id: "t2", assigneeId: "sec", state: "done" }, { id: "t3", assigneeId: "other", state: "running" }],
+    nextStateOf: (row: { state: string }) => ({ key: row.state }), nextGroupOf: (key: string) => (key === "done" ? "done" : "running"),
+    workRow: (row: { id: string }) => new Node("div", "row", "work " + row.id),
+    conversationLabel: (id: string) => "对话 " + id, showConversation: (agent: string, id: string) => went.push("talk:" + agent + "/" + id),
+    agoText: () => "1 小时前", renderScreen: () => went.push("render"),
+    getJson: () => { asked++; return Promise.resolve({ schedules: SCHEDULES, defaultBox: "ops", boxes: [], runnerAgents: [] }); },
+  });
+  vm.runInContext(NEXT_AGENT_OVERVIEW_JS, context);
+  return { context, went, asked: () => asked, draw: () => vm.runInContext('agentOverviewBlock({ id: "sec", name: "Security operations" })', context) as Node };
+}
+
+test("an agent's overview lists its own timed tasks, work and conversations, and nobody else's", () => {
+  const at = world(SCHEDULES);
+  const pane = at.draw(), text = pane.text();
+  assert.match(text, /它的定时任务 · 2/, "named by its name or by its id");
+  assert.match(text, /告警巡检 \| 每 15 分钟 · 下一次 ?@10:00 \| 上次结果 · @09:45 · 没有新情况 · 窗口内没有新告警 \| 已启用/);
+  assert.match(text, /每日小结 \| 每天 18:00 \| 已暂停/);
+  assert.doesNotMatch(text, /晨报|无主任务/, "another agent's routine, and one no agent is named for, are not this agent's");
+  assert.match(text, /它手上的工作 · 1 \| work t1/);
+  assert.doesNotMatch(text, /work t2|work t3/, "finished work and another agent's are left out");
+  assert.match(text, /它的对话 · 1 \| 对话 c1 \| 已发到群里 \| 1 小时前/);
+  assert.match(text, /后台运行 · 1/);
+  assert.equal(at.asked(), 0, "the list the page already holds is not read again");
+
+  const rows = pane.all().filter(node => node.tag === "button" && node.cls === "open");
+  rows[0]!.clicks[0]!();
+  assert.deepEqual([at.went, (at.context.auto as { open?: string }).open], [["view:auto"], "alert-watch"], "a routine opens its own row on the routines page");
+  rows[2]!.clicks[0]!();
+  assert.equal(at.went[1], "talk:sec/c1");
+  pane.all().find(node => node.tag === "button" && node.cls === "act")!.clicks[0]!();
+  assert.equal((at.context.screen2 as { tab: string }).tab, "worker");
+});
+
+test("the routines are read once when the page has not read them, and an agent with none says so", async () => {
+  const at = world(null);
+  assert.match(at.draw().text(), /它的定时任务 \| 正在读取/);
+  at.draw();
+  assert.equal(at.asked(), 1, "one request, however often the panel is redrawn meanwhile");
+  await new Promise(resolve => setImmediate(resolve));
+  assert.ok(at.went.includes("render"));
+  assert.equal((at.context.settings as { routines: unknown[] }).routines.length, 4, "kept where the routines page reads it");
+  const other = vm.runInContext('agentOverviewBlock({ id: "nobody", name: "Nobody" })', at.context) as Node;
+  assert.match(other.text(), /这个智能体没有定时任务。/);
+  assert.match(other.text(), /现在没有进行中的工作。/);
+});
+
+test("every agent's panel has the same tabs, the overview first, and the button is not named for the screen", () => {
+  const page = NEXT_PAGE("zh");
+  const tabs = [...page.matchAll(/data-screen="(\w+)"([^>]*)>/g)].map(match => [match[1], / hidden/.test(match[2]!)]);
+  assert.deepEqual(tabs, [["overview", false], ["desktop", false], ["files", false], ["review", false], ["worker", false]]);
+  assert.equal(tr("ui.next.screen.toggle", "zh"), "工作区");
+  assert.doesNotMatch(tr("ui.next.fork.modeExecute", "zh") + tr("ui.next.fork.contract", "zh"), /隔离执行|交接契约/);
+});
