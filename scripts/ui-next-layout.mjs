@@ -289,7 +289,7 @@ try {
     await sales.locator("button.act").click();
     const notice = making.locator("#made-notice");
     await notice.waitFor();
-    assert.match(await notice.textContent(), lang === "en" ? /The mcp:crm connector is missing\.These routines do not run yet: Morning sales brief\./ : /缺少 mcp:crm 连接器。这些例行任务暂时不会运行：Morning sales brief。/, `${where}: the notice does not name the connector and the routine`);
+    assert.match(await notice.textContent(), lang === "en" ? /The mcp:crm connector is missing\.These routines do not run yet: Morning sales brief\./ : /缺少 mcp:crm 连接器。这些定时任务暂时不会运行：Morning sales brief。/, `${where}: the notice does not name the connector and the routine`);
     for (const part of [notice, ...await notice.locator("button").all()]) {
       const b = await part.boundingBox();
       assert.ok(b.x >= panel.x && b.x + b.width <= panel.x + panel.w + 1 && b.y + b.height <= height + 1, `${where}: the notice leaves the panel`);

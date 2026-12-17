@@ -2000,6 +2000,25 @@ test("a draft, a proposal to close, and a nudge are decided on their own inbox r
   assert.deepEqual(opened, ["panel t12"], "the entry that names a card opens it");
   assert.equal(goes({ id: "x2", agent: "mia", at: "", skip: pausedStall }).length, 0, "an entry that names no card offers none");
 
+  // A failure's row says what happened in the page's words (INV-3241): not which host call a run left out, not a service's JSON
+  // body, not `slug@box_…`, and not "host" as the name of whoever took it.
+  const plainRow = pageFunction("exceptionRow", {
+    el, t: said, stallWay, stallTitle, agentName: () => "Mia", initial: () => "M", agoText: () => "3 h ago", isTask: () => false,
+    exceptionWhy: pageFunction("exceptionWhy", { t: said }), system: { exceptions: {} },
+    openPanel: () => {}, postJson: () => Promise.resolve({}), loadSystem: () => {}, failed: () => {},
+  }) as (entry: unknown) => Fake;
+  const silent = plainRow({ id: "e1", agent: "mia", at: "", subject: "mdr-group-listener@box_1369d81d", reason: "routine ended without calling ReportRoutineOutcome", outcome: "unreported", handedAt: "x", handedBy: "host" });
+  const silentBody = silent.kids[1]!;
+  assert.deepEqual([silentBody.kids[0]!.text, (silentBody.kids[0] as unknown as { title?: string }).title, silentBody.kids[1]!.text],
+    ["mdr-group-listener", "mdr-group-listener@box_1369d81d", "ui.next.system.why.unreported · ui.next.system.handedHost"]);
+  assert.equal(silentBody.kids.length, 2, "nothing raw to unfold");
+  const refused = plainRow({ id: "e2", agent: "mia", at: "", subject: "daily-owner-summary@box_1", attempt: 3, reason: '429 {"type":"error","error":{"type":"GoUsageLimitError"}}' });
+  const refusedBody = refused.kids[1]!;
+  assert.equal(refusedBody.kids[1]!.text, "ui.next.system.why.service(429) ×3");
+  assert.deepEqual([refusedBody.kids[2]!.kids[0]!.text, refusedBody.kids[2]!.kids[1]!.text], ["ui.next.system.why.detail", '429 {"type":"error","error":{"type":"GoUsageLimitError"}}'], "the body, word for word, is one unfold away");
+  const told = plainRow({ id: "e3", agent: "mia", at: "", subject: "watch", reason: "The feed did not answer.", handedAt: "x", handedBy: "Chris" });
+  assert.equal(told.kids[1]!.kids[1]!.text, "The feed did not answer. · ui.next.system.handed(Chris)", "a reason in words, and a person who took it, read as before");
+
   const questionRoute: string[] = [];
   const questionRow = pageFunction("inboxRow", {
     el, t: (key: string) => key, itemTitle: titleOf(), owedText: () => "", initial: () => "A", isTask: () => true, openPanel: () => questionRoute.push("task"), openChat: () => {},
@@ -4972,13 +4991,13 @@ test("the page words a title the host composed in its own language; a title that
   assert.equal(en(draft), draft.title);
   // A count's plural is English's alone.
   const failed = (n: number) => ({ title: "", titleParts: { code: "retry", kind: "routine", n, what: "nightly" } });
-  assert.deepEqual([zh(failed(3)), en(failed(3)), en(failed(1))], ["重试或忽略：例行任务失败了 3 次：nightly", "Retry or dismiss: routine failed 3 times: nightly", "Retry or dismiss: routine failed 1 time: nightly"]);
+  assert.deepEqual([zh(failed(3)), en(failed(3)), en(failed(1))], ["重试或忽略：定时任务失败了 3 次：nightly", "Retry or dismiss: routine failed 3 times: nightly", "Retry or dismiss: routine failed 1 time: nightly"]);
   // The words the host gives are what is shown, whatever they hold: a task titled "{who}" is not filled in.
   assert.equal(zh({ title: "", titleParts: { code: "stop-or-keep", title: "{who} 清理 $&" } }), "停掉或留着：{who} 清理 $&");
   // What is nobody's but the person's own, or a code a newer host sent that this page lacks, is shown as it came; a stalled routine's has its own.
   assert.equal(zh({ title: "登录供应商后台，下载十月发票" }), "登录供应商后台，下载十月发票");
   assert.equal(zh({ title: "Disk at 97%", titleParts: { code: "from-a-newer-host" } }), "Disk at 97%");
-  assert.equal(titleOf("zh", () => "例行任务没有在运行")({ title: "Routine Watch is not running", titleParts: { code: "box-update" }, stall: { name: "Watch" } }), "例行任务没有在运行");
+  assert.equal(titleOf("zh", () => "定时任务没有在运行")({ title: "Routine Watch is not running", titleParts: { code: "box-update" }, stall: { name: "Watch" } }), "定时任务没有在运行");
 
   // A row draws it: the zh sentence, not the server's English, in the inbox row, the held line and the sidebar list.
   type Fake = { text: string; kids: Fake[]; childNodes: Fake[]; appendChild(kid: Fake): void; addEventListener(): void };

@@ -7106,7 +7106,7 @@ test("an agent uses a folder on this computer: reads inside, is refused outside,
     if (/The person refused it/.test(text)) return { say: "好的，不跑了。" };
     if (/The person allowed it/.test(text) && lastCall !== undefined) return lastCall; // the person allowed it: the same call again
     if (/\[scheduled\]/.test(text)) return { call: "local_run", input: { command: "npm test" } };
-    if (/A scheduled routine does not run commands/.test(text)) return { say: "例行任务不能在本机运行命令，已记下。" };
+    if (/A scheduled routine does not run commands/.test(text)) return { say: "定时任务不能在本机运行命令，已记下。" };
     const next = plan.shift();
     if (next !== undefined) { lastCall = next; return next; }
     return { say: "完成。" };
@@ -7767,7 +7767,7 @@ test("a routine behind a paused agent, then behind a waiting card, is one entry 
         assert.match(needsYou()[0]!.detail, /Ada is paused by LumenBox \(spend limit\)\. Resume Ada and it runs at its next window\./, "which says who paused it and that resuming is the way out");
         assert.equal(told.length, 1, "one message in four hours, not one per window");
         assert.match(told[0]!.en, /Routine Inbox watch is not running: Ada is paused by LumenBox \(spend limit\)\. Every window since 2026-12-03 04:10Z has been skipped\. Resume Ada/);
-        assert.match(told[0]!.zh, /例行任务「Inbox watch」没有在运行：Ada 被暂停了（由 LumenBox \(spend limit\) 暂停）。.*恢复 Ada 后/);
+        assert.match(told[0]!.zh, /定时任务「Inbox watch」没有在运行：Ada 被暂停了（由 LumenBox \(spend limit\) 暂停）。.*恢复 Ada 后/);
 
         // 08:00. Somebody resumes it: the entry clears itself and the run is told what it missed.
         clearPause(registry.dirFor(frontId));

@@ -2,7 +2,7 @@ export const UI_WORK_MANAGEMENT: Record<string, readonly [string, string]> = {
   "ui.wg.outbound": ["待发送消息", "Pending outbound message"],
   "ui.wg.transport": ["消息投递记录", "Message transport record"],
   "ui.wg.catalogBoundary": [
-    "自动化规则使用最近可读清单；离线期间新增或修改的规则可能尚未读到。",
+    "定时任务规则使用最近可读清单；离线期间新增或修改的规则可能尚未读到。",
     "Automation rules use the last readable catalog; changes made while offline may be unread.",
   ],
   "ui.wg.active": ["目标允许继续执行", "Goal may continue"],
@@ -96,7 +96,7 @@ export const UI_WORK_MANAGEMENT: Record<string, readonly [string, string]> = {
   "ui.wg.recovery": ["重启恢复项", "Restart recovery"],
   "ui.wg.pending": ["待完成回调", "Pending callback"],
   "ui.wg.reminder": ["提醒", "Reminder"],
-  "ui.wg.routine": ["自动化入口", "Automation entry"],
+  "ui.wg.routine": ["定时任务入口", "Automation entry"],
   "ui.wg.external": ["外部工作入口", "External work entry"],
   "ui.wg.reply": ["旧回复", "Old reply"],
   "ui.wg.member": ["智能体", "Agent"],
@@ -169,7 +169,7 @@ export const UI_WORK_MANAGEMENT: Record<string, readonly [string, string]> = {
     "Stop this record’s future callback or reminder; external processes are not automatically killed.",
   ],
   "ui.wg.triggerOnly": [
-    "永久阻止这项自动化的定时、外部调用和消息规则发起新执行，不自动取消已启动工作。",
+    "永久阻止这项定时任务的定时、外部调用和消息规则发起新执行，不自动取消已启动工作。",
     "Permanently block this automation’s schedule, webhook and message triggers; existing work is not automatically cancelled.",
   ],
   "ui.wg.externalEntryOnly": [
@@ -225,7 +225,7 @@ export const UI_WORK_MANAGEMENT: Record<string, readonly [string, string]> = {
     "This is a temporary pause, not permanent cancellation. Inspect old queues before resuming.",
   ],
   "ui.wg.automationUnavailable": [
-    "自动化清单读取未完成，不能判断没有未来触发。",
+    "定时任务清单读取未完成，不能判断没有未来触发。",
     "Automation inventory is incomplete; absence of future triggers cannot be asserted.",
   ],
   "ui.wg.offlineBoxUnknown": [
