@@ -256,6 +256,45 @@ function runStartedBy(run) {
   return "";
 }
 
+/** The result a run left on the results ledger: the one written while it ran or within two minutes of its end. */
+function runResultOf(run, results) {
+  var from = Date.parse(run.at), to = from + (run.ms || 0) + 120000;
+  return (results || []).filter(function (entry) { var at = Date.parse(entry.at); return at >= from && at <= to; })[0] || null;
+}
+
+/** How a result's delivery stands, in words: sent, failed, waiting, withheld, or kept here and sent nowhere. */
+function runDeliveryWords(result) {
+  if (result.silent) return t("ui.next.auto.sent.silent", { reason: result.silent.reason || "" });
+  if (!result.deliver) return t("ui.next.auto.sent.nowhere");
+  if (result.delivered === true) return t("ui.next.auto.sent.delivered", { to: result.deliver });
+  if (result.delivered === false) return t("ui.next.auto.sent.failed", { to: result.deliver, why: result.deliveryError || "" });
+  return t(result.queued ? "ui.next.auto.sent.queued" : "ui.next.auto.sent.pending", { to: result.deliver });
+}
+
+/**
+ * What a run sent (INV-3244). A send through the host has a receipt, shown above, and a text on the results ledger, read
+ * on a press. A run that finished with no receipt says so: what a command sent from the sandbox is not recorded here, and
+ * the run's own words are all there is. Never "delivered" without a receipt.
+ */
+function runSends(line, run, routine, receipts) {
+  var sent = false;
+  receipts.forEach(function (item) { if (item.kind === "send" || item.kind === "notification") sent = true; });
+  if (run.outcome === "done" && !sent && run.lastDeliveryMs == null) line.appendChild(el("span", "why", t("ui.next.auto.sent.noReceipt")));
+  if (!routine || !routine.slug || run.outcome === "running" || run.outcome === "skipped" || run.outcome === "unchanged") return;
+  var show = el("button", "act", t("ui.next.auto.sent.show")), into = el("div", "run-sent");
+  show.setAttribute("data-run-sent", run.run || run.at);
+  show.addEventListener("click", function () {
+    show.disabled = true;
+    getJson("/api/schedules/results?slug=" + encodeURIComponent(routine.slug) + "&limit=50").then(function (got) {
+      var result = runResultOf(run, got.results);
+      into.replaceChildren(el("span", "why", result ? runDeliveryWords(result) : t("ui.next.auto.sent.none")));
+      if (result && result.text) into.appendChild(el("pre", "said", result.text));
+      show.hidden = true;
+    }, function (error) { show.disabled = false; failed(error); });
+  });
+  line.appendChild(show); line.appendChild(into);
+}
+
 /** One run as a row, wherever runs are listed: the routine's history and a notice's "check runs" (INV-3240). */
 function runLine(run, routine) {
   var line = el("div", "fact");
@@ -275,15 +314,14 @@ function runLine(run, routine) {
     if (run.source) receipt.push(t("ui.next.auto.input") + " " + run.source.messageId);
     line.appendChild(el("span", "why", receipt.filter(Boolean).join(" · ")));
   }
-  if (run.alertIds) {
-    line.appendChild(el("span", "why", t("ui.next.auto.alerts") + " · " + run.alertIds.join(", ")));
-    var receipts = new Map();
-    (run.receipts || []).forEach(function (item) { receipts.set(item.kind + "/" + item.id, item); });
-    receipts.forEach(function (item) {
-      line.appendChild(el("span", "why", [t("ui.next.auto.receipt." + item.kind), item.destination, item.action, item.id, item.status, item.detail, item.by].filter(Boolean).join(" · ")));
-
-    });
-  }
+  if (run.alertIds) line.appendChild(el("span", "why", t("ui.next.auto.alerts") + " · " + run.alertIds.join(", ")));
+  // What it sent and whether that arrived, whether or not the run named alerts (INV-3244).
+  var receipts = new Map();
+  (run.receipts || []).forEach(function (item) { receipts.set(item.kind + "/" + item.id, item); });
+  receipts.forEach(function (item) {
+    line.appendChild(el("span", "why", [t("ui.next.auto.receipt." + item.kind), item.destination, item.action, item.id, item.status, item.detail, item.by].filter(Boolean).join(" · ")));
+  });
+  runSends(line, run, routine, receipts);
   // What the run cost and where it is (INV-2036): a run that did nothing shows it, not just "Done".
   if (run.lastDeliveryMs != null) line.appendChild(el("span", "why", t("ui.next.auto.receiptTime", { s: Math.round(run.lastDeliveryMs / 1000) })));
   if (run.ms != null) line.appendChild(el("span", "why", t("ui.next.auto.took", { s: Math.round(run.ms / 1000), tokens: (run.tokens || 0).toLocaleString() })));

@@ -87,3 +87,35 @@ test("in English the same rows read in English", async () => {
   assert.match(line.text(), /on schedule/);
   assert.match(line.text(), /Ended without saying what happened/);
 });
+
+test("a run says what it sent: a receipt, the result text on a press, or plainly that the system has no receipt (INV-3244)", async () => {
+  const context = world("zh");
+  const results = [
+    { at: "2026-12-16T12:00:04Z", deliver: "dingtalk:ops", delivered: true, text: "两条高危告警已通知。" },
+    { at: "2026-12-16T09:00:00Z", deliver: "dingtalk:ops", delivered: false, deliveryError: "群不存在", text: "旧的一次" },
+  ];
+  Object.assign(context, { getJson: (path: string) => { assert.match(path, /^\/api\/schedules\/results\?slug=mdr&limit=50$/); return Promise.resolve({ results }); } });
+  const runLine = vm.runInContext("runLine", context) as (run: unknown, routine: unknown) => Node;
+  // Sent through the host: the receipt is on the row without naming an alert, and no note about a missing receipt.
+  const hosted = runLine({ ...RUNS[2], alertIds: undefined }, { slug: "mdr", pastOnly: true });
+  assert.match(hosted.text(), /dingtalk:ops · send_alert · s1 · delivered/);
+  assert.doesNotMatch(hosted.text(), /没有这次运行的发送回执/);
+  // Done with no receipt: said plainly, and never as delivered.
+  const byCommand = runLine({ run: "r9", at: "2026-12-16T12:00:00Z", outcome: "done", said: "已用命令行发到群里。", ms: 5000 }, { slug: "mdr", pastOnly: true });
+  assert.match(byCommand.text(), /已用命令行发到群里。/);
+  assert.match(byCommand.text(), /系统没有这次运行的发送回执。用命令行工具从沙盒里发出的内容不在这里记录/);
+  assert.doesNotMatch(byCommand.text(), /已送达/);
+  // A quiet run has nothing to say about sending.
+  assert.doesNotMatch(runLine(RUNS[0], { slug: "mdr", pastOnly: true }).text(), /发送回执/);
+  // The result and how its delivery stands, read on a press: the one written during this run, not an older one.
+  const press = byCommand.children.find(node => node.tag === "button" && node.textContent === "看这次的结果和发送情况") as Node & { clicks?: (() => void)[] };
+  assert.ok(press);
+  const words = vm.runInContext("runDeliveryWords", context) as (result: unknown) => string;
+  assert.equal(words(results[0]), "已送达 dingtalk:ops");
+  assert.equal(words(results[1]), "发到 dingtalk:ops 失败：群不存在");
+  assert.match(words({ text: "x" }), /没有设置发送目的地/);
+  assert.match(words({ deliver: "dingtalk:ops", silent: { reason: "和上次相同" } }), /这次没有发送：和上次相同/);
+  const pick = vm.runInContext("runResultOf", context) as (run: unknown, all: unknown[]) => unknown;
+  assert.equal(pick({ at: "2026-12-16T12:00:00Z", ms: 5000 }, results), results[0]);
+  assert.equal(pick({ at: "2026-12-16T15:00:00Z", ms: 5000 }, results), null, "no result of another run is shown as this one's");
+});
