@@ -23,7 +23,11 @@ export const UI_NEXT_LINE: Record<string, readonly [string, string]> = {
   "ui.next.line.waiting-on-other": ["在等其他人", "Waiting on someone else"],
   "ui.next.line.waiting-for-response": ["等待处理", "Waiting for a response"],
   // The work view's section for work that needs a person who is not the one looking (INV-2773): never under "Waiting on you".
-  "ui.next.group.others": ["不在等你", "Not waiting on you"],
+  "ui.next.group.waitingElse": ["在等别人", "Waiting on someone else"],
+  "ui.next.group.shelved": ["已搁置", "Set aside"],
+  "ui.next.work.older": ["更早搁置的 · {n}", "Set aside earlier · {n}"],
+  "ui.next.panel.sliceOver": ["已到自动续跑的上限（{max}片）", "Reached the limit of {max} automatic slices"],
+  "ui.next.panel.pausedHow": ["它不会自己继续。在原对话里单独发送「继续」即可接着做。", "It will not go on by itself. Send “continue” in its conversation to resume."],
   "ui.next.line.reason.proposal": ["等你同意后才开始", "Starts once you agree to it"],
   "ui.next.line.reason.queued": ["排着队，还没开始", "Queued, not started yet"],
   "ui.next.line.reason.working": ["正在做", "Working on it"],

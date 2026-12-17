@@ -102,6 +102,10 @@ function needBlock(task) {
     // The agent's request and its buttons, drawn by the same code as the card in the conversation (next-need-ui.ts).
     if (task.ask) box.appendChild(el("b", "", task.ask.title));
     needInto(box, task, true);
+  } else if (typeof goalPauseOf === "function" && goalPauseOf(task) && MSG["ui.tf.pause." + goalPauseOf(task)]) {
+    // Why it stopped, in the page's words, and how it goes on (INV-3242): the note the host keeps reads "paused: continuations".
+    box.appendChild(el("div", "", t("ui.tf.pause." + goalPauseOf(task))));
+    box.appendChild(el("div", "why", t("ui.next.panel.pausedHow")));
   } else if ((stage === "person/answer" || stage === "person/blocked") && last.note) box.appendChild(el("div", "", last.note));
   if (acts.childNodes.length) box.appendChild(acts);
   return box.childNodes.length ? box : null;
@@ -162,7 +166,9 @@ function progressBlock(task) {
   if (counts.childNodes.length) box.appendChild(counts);
   if (pursuit) {
     var budget = el("div", "budget");
-    budget.appendChild(el("span", "", t("ui.next.panel.slice", { n: pursuit.spent.continuations + 1, max: pursuit.limits.continuations + 1 })));
+    // Past its limit the pair of numbers contradicts itself ("slice 3572 of at most 31"): the limit is what there is to say (INV-3242).
+    var slice = pursuit.spent.continuations + 1, most = pursuit.limits.continuations + 1;
+    budget.appendChild(el("span", "", slice > most ? t("ui.next.panel.sliceOver", { max: most }) : t("ui.next.panel.slice", { n: slice, max: most })));
     budget.appendChild(el("span", "", t("ui.next.panel.active", { used: duration(pursuit.spent.activeMs), max: duration(pursuit.limits.activeMs) })));
     box.appendChild(budget);
   }

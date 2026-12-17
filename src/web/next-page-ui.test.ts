@@ -356,6 +356,29 @@ test("every word has a section, and the inbox sorts by what the person must do",
   assert.equal(nextLogic.nextInboxGroupOf("nudged"), "other");
 });
 
+test("work that does not wait on you is listed by what it does wait on, and what was set aside long ago is folded (INV-3242)", () => {
+  const now = Date.parse("2026-12-17T00:00:00Z"), day = 24 * 60 * 60 * 1000;
+  const iso = (daysAgo: number) => new Date(now - daysAgo * day).toISOString();
+  // Rows as the page has them: paused at a limit, left with no continuation, or needing somebody.
+  const row = (id: string, how: "paused" | "handoff" | "answer" | "stuck", updatedAt?: string) => ({ id, status: "blocked", ...(updatedAt ? { updatedAt } : {}),
+    reading: how === "paused" ? { phase: "waiting", pausedReason: "continuations" as const } : how === "handoff" ? { phase: "waiting", blocker: { kind: "handoff" } }
+      : how === "stuck" ? { phase: "waiting", blocker: { kind: "failed" } } : { phase: "needs" } });
+  const sections = nextLogic.nextWorkSections({ running: [row("r", "stuck")], you: [row("y", "answer")], done: [row("d", "answer")], others: [
+    row("ask", "answer", iso(30)), row("stuck", "stuck", iso(1)), row("paused-new", "paused", iso(2)), row("handoff-old", "handoff", iso(8)), row("paused-old", "paused", iso(9)), row("paused-undated", "paused"),
+  ] }, now);
+  const ids = (name: string) => sections[name]!.map(item => item.id);
+  assert.deepEqual(ids("waitingElse"), ["ask", "stuck"], "needing somebody else is not being set aside, however old");
+  assert.deepEqual(ids("shelved"), ["paused-new", "paused-undated"], "set aside lately; a row with no date is never folded away");
+  assert.deepEqual(ids("older"), ["handoff-old", "paused-old"]);
+  assert.deepEqual([ids("running"), ids("you"), ids("done")], [["r"], ["y"], ["d"]]);
+  const page = NEXT_PAGE("zh");
+  assert.doesNotMatch(page, /不在等你/, "a group is named for what it is");
+  for (const key of ["ui.next.group.waitingElse", "ui.next.group.shelved", "ui.next.work.older", "ui.next.panel.sliceOver", "ui.next.panel.pausedHow"]) {
+    for (const lang of ["zh", "en"] as const) assert.notEqual(tr(key, lang, { n: "1", max: "31" }), key);
+  }
+  assert.equal(tr("ui.next.panel.sliceOver", "zh", { max: "31" }), "已到自动续跑的上限（31 片）");
+});
+
 test("progress is shown only where something was counted, and never from a stale or verifying source", () => {
   assert.equal(nextLogic.nextProgressOf(undefined), undefined);
   assert.equal(nextLogic.nextProgressOf({ sources: [{ processed: 3, stale: true, total: 70 }] }), undefined);
