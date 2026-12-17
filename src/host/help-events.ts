@@ -98,10 +98,10 @@ export function channelConditions(problems: readonly { chatKey: string; at: stri
 }
 
 const WORDS: Record<HelpEventKind, { en: string; zh: string; place: "inbox" | "system" }> = {
-  "run.blocked": { en: "A routine run of {agent} ended blocked.", zh: "{agent} 的例行任务运行受阻。", place: "system" },
-  "run.unreported": { en: "A routine run of {agent} ended without saying how it went.", zh: "{agent} 的例行任务运行结束时没有说明结果。", place: "system" },
-  "run.failed": { en: "A routine run of {agent} failed.", zh: "{agent} 的例行任务运行失败。", place: "system" },
-  "run.needs_human": { en: "A routine of {agent} needs a person to continue.", zh: "{agent} 的例行任务需要有人处理才能继续。", place: "inbox" },
+  "run.blocked": { en: "A routine run of {agent} ended blocked.", zh: "{agent} 的定时任务运行受阻。", place: "system" },
+  "run.unreported": { en: "A routine run of {agent} ended without saying how it went.", zh: "{agent} 的定时任务运行结束时没有说明结果。", place: "system" },
+  "run.failed": { en: "A routine run of {agent} failed.", zh: "{agent} 的定时任务运行失败。", place: "system" },
+  "run.needs_human": { en: "A routine of {agent} needs a person to continue.", zh: "{agent} 的定时任务需要有人处理才能继续。", place: "inbox" },
   "approval.waiting": { en: "{agent} has been waiting for an approval for over 15 minutes.", zh: "{agent} 等待审批已超过 15 分钟。", place: "inbox" },
   "agent.stuck": { en: "{agent} stopped because it was going in circles.", zh: "{agent} 因反复兜圈子而停下。", place: "inbox" },
   "channel.down": { en: "A message to a chat could not be delivered.", zh: "有一条消息无法送达聊天。", place: "system" },

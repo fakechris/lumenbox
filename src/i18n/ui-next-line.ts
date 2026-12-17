@@ -17,7 +17,7 @@ export const UI_NEXT_LINE: Record<string, readonly [string, string]> = {
   "ui.next.line.await.provider-resting": ["模型服务暂时不可用，稍后会接着做", "The model service is resting; it carries on later"],
   "ui.next.line.await.outbox": ["写好了一条要发出的消息，等你确认", "Drafted something to send; waiting for you to confirm"],
   "ui.next.line.await.close-proposal": ["提议结束一项工作，等你表态", "Proposes closing a piece of work; waiting for your word"],
-  "ui.next.line.await.routine-paused": ["它的例行任务被暂停了，等你恢复", "Its routine is paused; waiting for you to resume it"],
+  "ui.next.line.await.routine-paused": ["它的定时任务被暂停了，等你恢复", "Its routine is paused; waiting for you to resume it"],
   "ui.next.line.await.other": ["等你", "Waiting for you"],
   "ui.next.line.waiting-on": ["在等{name}", "Waiting on {name}"],
   "ui.next.line.waiting-on-other": ["在等其他人", "Waiting on someone else"],
