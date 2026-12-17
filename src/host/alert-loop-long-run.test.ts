@@ -35,7 +35,7 @@ test("编程处理: a routine run that writes a program and runs it over 450 log
     const ran = w.commands.filter(command => command.startsWith(`sh ${SCAN} part-`)).length;
     assert.equal(ran, PARTS, "every part was scanned by the agent's own program: past 60 calls and past 400 rounds");
     const transcript = JSON.stringify(w.registry.readTranscript(w.frontId, "routine/alert-loop-watch"));
-    assert.match(transcript, /continuing in a fresh turn \(continuation 1\)/, "past the round limit as a fresh turn");
+    assert.match(transcript, /Requesting continuation 1[.]/, "past the round limit as a fresh turn");
     assert.doesNotMatch(transcript, /call budget|Stopped after/i, "and never cut for its count");
     assert.equal(w.feed.has("A1"), false);
   });

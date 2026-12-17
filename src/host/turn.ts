@@ -3651,7 +3651,7 @@ ${outcome.text}`;
     // A budget, not a wall. The plan and todo list are in the system prompt and unchanged, and the
     // history will be compacted on the way in — so a fresh turn resumes rather than restarts.
     const next = continuation + 1;
-    const note = run?.note ?? `Used all ${MAX_ROUNDS} rounds and was still making progress; continuing in a fresh turn (${next} of ${MAX_CONTINUATIONS}).`;
+    const note = run?.note ?? `Reached the limit of ${MAX_ROUNDS} tool rounds. Requesting continuation ${next} of ${MAX_CONTINUATIONS}.`;
     registry.appendTranscript(agent.id, {
       role: "assistant",
       text: note,
@@ -3682,10 +3682,9 @@ ${outcome.text}`;
   if (run?.stuck) emit({ type: "stuck", agentId: agent.id, reason: run.note });
   const note = withCheckpoints(
     run?.note ?? (outcome.kind === "progressing"
-      ? `Stopped after ${MAX_CONTINUATIONS} continuations. Work was still moving, so this is a ` +
-        `budget rather than a conclusion — say what is left.`
+      ? `Stopped at the limit of ${MAX_CONTINUATIONS} continuations. Say what remains, if anything.`
       : `Stopped after ${MAX_ROUNDS} rounds. Nothing repeated often enough to call it a loop, and ` +
-        `neither the plan nor the todo list changed, so it is not clear anything was achieved.`),
+        `neither the plan nor the todo list changed.`),
     registry.readDurableState(agent.id, conversation)
   );
   registry.appendTranscript(agent.id, {
