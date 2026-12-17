@@ -24,6 +24,23 @@ Each restriction needs independent evidence, the narrowest possible scope and a 
 recovery path. State the limits of a guarantee explicitly. A blanket stop cannot supply
 a missing guarantee. Keep user stops, consent and resource grants binding.
 
+### Recovering context
+
+The host should reduce the work it takes to resume a task and check what has already
+happened. Reconstruct observable facts, their sources and evidence from execution
+records. Leave business judgments to the Skill and agent.
+
+Compaction cannot grant authority, create obligations or establish execution facts.
+Describe gaps honestly and provide a verifiable path to the original when available.
+Avoid making the agent spend extra actions maintaining the host's memory. Offering
+a capability creates no obligation to use it.
+
+Pair a missing-evidence trial with a control where the task already has sufficient
+evidence. Compare unnecessary reads and repeated actions with the same task before
+the change. Keep recovery optional and independent work runnable.
+
+### Review questions
+
 Before proposing any restriction answer five questions.
 
 1. Can removing the obstruction solve this without another rule?

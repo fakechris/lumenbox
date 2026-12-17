@@ -82,7 +82,7 @@ import { ABSENT, type FileVersions, versionOf } from "./files.ts";
 import { executeForget, ForgetPlans, forgetOutcomeReport, forgetPlanReport, forgettable, inventory } from "./forget.ts";
 import type { GoalGate } from "./goal-gate.ts";
 import { checklistAdditions, describePursuit, MAX_VERIFY_REJECTIONS } from "./goal-mode.ts"; import { CLAIM_ACCOUNT_SCHEMA, claimAccountOf } from "./claim-account.ts";
-import { AROUND_ENTRY_CHARS, describeHistory, ENTRY_CHARS, readEpochHistory, readHistory } from "./history.ts";
+import { describeHistory, historyReading, readEpochHistory, readHistory } from "./history.ts";
 import type { HostRunner } from "./host-runner.ts";
 import { type HostOffer, withHostTools } from "./local-tool-defs.ts"; import { isLocalCall, localTool } from "./local-tools.ts"; import type { LocalReach } from "./local-reach.ts";
 import { sniffImage } from "./image-refusal.ts";
@@ -1489,7 +1489,7 @@ export function buildTools(
         "teammate actually did rather than taking their account of it. Returns a bounded, compact " +
         "reading with entry anchors (#42, or e1#42 once a conversation has started over with /new), " +
         "not the raw content, so it will not undo the summarising. Pass an anchor as around to read " +
-        "that entry in full with what was said just before and after it.",
+        "a longer excerpt and its neighbours. Only the transcript is searched.",
       input_schema: {
         type: "object",
         properties: {
@@ -4458,19 +4458,7 @@ async function invokeTool(name: string, input: Record<string, unknown>, context:
       };
       const whose = target.id === context.agent.id ? "" : `${target.profile.name}: `;
       const history = readEpochHistory(parts, query);
-      return {
-        text: withReadOutcome(
-          {
-            completeness: history.matched > history.lines.length ? "clipped" : "full",
-            shape: { entries: history.lines.length, totalEntries: history.matched },
-            note: history.around !== undefined
-              ? `${history.around} is shown up to ${AROUND_ENTRY_CHARS} chars, its neighbours to ${ENTRY_CHARS}`
-              : `each entry is cut to ${ENTRY_CHARS} chars`,
-            hint: "the transcript on disk holds the whole of every entry",
-          },
-          whose + describeHistory(history, query)
-        ),
-      };
+      return { text: historyReading(history, query, whose) };
     }
 
     case "Forget": {
