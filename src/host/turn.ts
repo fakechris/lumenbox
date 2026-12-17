@@ -1116,7 +1116,7 @@ export async function compactHistory(options: {
   log(`compacting history: ${cut.reason}`);
   const startedAt = Date.now();
 
-  let entry: SummaryEntry, summarised = true;
+  let entry: SummaryEntry, event: CompactedEvent, summarised = true;
   try {
     const pending = pendingSummaries.get(summaryKey);
     let ready: SummaryEntry | undefined;
@@ -1191,7 +1191,7 @@ export async function compactHistory(options: {
     } catch (flushError) {
       log(`pre-compaction memory flush failed (${flushError instanceof Error ? flushError.message : String(flushError)}); the summary stands`);
     }
-    onCompacted({
+    event = {
       type: "compacted",
       covers: entry.covers,
       summarised: true,
@@ -1200,7 +1200,7 @@ export async function compactHistory(options: {
       tokensAfter,
       ms: Date.now() - startedAt,
       prepared: ready !== undefined,
-    });
+    };
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error);
     // A refusing summariser buys a cooldown: asking again in ten seconds costs money
@@ -1218,7 +1218,7 @@ export async function compactHistory(options: {
     entry = withSurvivors(entry, olderEntries, active.slice(cut.index));
     const detail = `could not summarise (${reason}); dropped ${cut.index} entries instead`;
     log(detail);
-    onCompacted({
+    event = {
       type: "compacted",
       covers: cut.index,
       summarised: false,
@@ -1226,7 +1226,7 @@ export async function compactHistory(options: {
       tokensBefore: estimateTokens(olderEntries),
       tokensAfter: estimateTokens([entry]),
       ms: Date.now() - startedAt,
-    });
+    };
   } finally {
     // Consumed either way: a summary that was adopted must not be adopted twice, and one that
     // failed must not be retried forever.
@@ -1242,6 +1242,7 @@ export async function compactHistory(options: {
     log(`could not record the compaction (${error instanceof Error ? error.message : String(error)}); sending uncompacted and trying again next turn`);
     return history;
   }
+  onCompacted(event);
   log(JSON.stringify({ phase: "adopt", covers: entry.covers, summarised }));
   return [...history, entry as TranscriptEntry];
 }
@@ -2030,14 +2031,17 @@ ${outcome.text}`;
   if (!audit && deps.hooks?.has("PreCompact")) {
     await deps.hooks.run("PreCompact", { session_id: turnId, agent_name: agent.profile.name, trigger: "auto" });
   }
+  const onCompacted = (event: CompactedEvent) => {
+    if (routineContext) {
+      if (openingRun.window) openingRun.window.compactions++;
+      readLoad.nudged = false;
+    }
+    emit({ ...event, agentId: agent.id });
+  };
   if (!audit) history = await compactHistory({
-    history, readKept,
-    agent,
-    registry,
-    client,
-    provider,
+    history, readKept, agent, registry, client, provider,
     log: line => console.error(`[compaction] ${turnId} ${line}`),
-    onCompacted: event => emit({ ...event, agentId: agent.id }),
+    onCompacted,
     ...(deps.onSummarised !== undefined
       ? { onSummarised: (entries: readonly TranscriptEntry[]) => deps.onSummarised?.(agent.id, conversation, entries) }
       : {}),
@@ -2260,9 +2264,7 @@ ${outcome.text}`;
         ...(lastFinalText !== undefined ? { finalText: lastFinalText } : {}),
       });
     }
-    // Release the desktop however the turn ends — normally, by abort, or by
-    // throwing. A lease leaked here would lock every other agent out of the
-    // screen for the lifetime of the process.
+    // Always release the desktop lease, including on abort or throw.
     deps.display?.releaseAll(agent.id);
   }
 
@@ -2273,7 +2275,7 @@ ${outcome.text}`;
     history = await compactHistory({
       history: readHistory(), readKept, agent, registry, client, provider: answering,
       log: line => console.error(`[compaction] ${turnId} ${line}`),
-      onCompacted: event => { if (routineContext) readLoad.nudged = false; emit({ ...event, agentId: agent.id }); }, conversation: historyConversation, meter,
+      onCompacted, conversation: historyConversation, meter,
       ...(deps.onSummarised === undefined ? {} : { onSummarised: entries => deps.onSummarised?.(agent.id, conversation, entries) }),
     });
     const fresh = messages.splice(0);

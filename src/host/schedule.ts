@@ -343,7 +343,7 @@ export class Scheduler {
     run: RunToken,
     prompt: string,
     start: (input: string) => Promise<void | RunEnd>,
-    started: Pick<RunRecord, "receivedAt" | "nextWindow" | "pushId" | "listenerReceipt" | "deliver" | "manual" | "retry" | "retryOf" | "check" | "checkSaid"> = {},
+    started: Pick<RunRecord, "deferredWindow" | "receivedAt" | "nextWindow" | "pushId" | "listenerReceipt" | "deliver" | "manual" | "retry" | "retryOf" | "check" | "checkSaid"> = {},
     response?: { duty: DutyResume; definition?: string }
   ): Promise<{ completion: Promise<Partial<RunEnd>>; declined?: string }> {
     // Await admission so callers can observe the run immediately, never the agent's work.
@@ -390,7 +390,7 @@ export class Scheduler {
     if (!this.record(run.key, "started", { run: run.id, agent, conversation, ...(definition ? { definition } : {}), ...(run.toolScope ? { scope: run.toolScope } : {}), trigger: run.trigger, ...(run.source ? { source: run.source } : {}),
       ...(skill.process ? { process: { ...skill.process, ...(definition ? { definition } : {}), ...(amendment ? { amendment: amendment.id } :
         definition && this.revisions.inactive({ key: run.key, agent, base: definition }) ? { guidanceInactive: true } : {}) } } : {}),
-      ...(assigned.length ? { alertIds: assigned } : {}), ...started })) return declined();
+      ...(assigned.length ? { alertIds: assigned } : {}), ...started, ...this.overlap.admission(started.deferredWindow) })) return declined();
     const boot = this.executions.boot;
     run.execution = { root: run.id, id: run.id, boot };
     run.resources = new RoutineResources(run, () => this.executions.decision(run.id) === "active" && this.deps.allowed?.(skill) !== false);
@@ -442,6 +442,7 @@ export class Scheduler {
           ...(assigned.length || ids.length ? { outcomeAlerts: ids } : {}),
           run: run.id, ...(retrying !== undefined ? { retrying } : {}),
           agent,
+          ...(outcome.result === "blocked" && run.declared?.outcome === "blocked" ? { declaredBlocked: true } : {}),
           ...(outcome.result !== undefined ? { result: outcome.result } : {}),
           ...(outcome.code !== undefined ? { code: outcome.code } : {}), ...(outcome.reason !== undefined ? { reason: outcome.reason.slice(0, 300) } : {}),
           ...(outcome.said !== undefined ? { said: outcome.said } : {}),
@@ -614,7 +615,7 @@ export class Scheduler {
       if (this.deps.allowed?.(skill) === false || skill.paused === true || skill.mode === "off" || this.holds.holdOf(key) !== undefined || this.over(skill)) continue;
       const due = this.oneTime.due(key, skill.schedule, this.now(), this.live.lastRun(key), skill.timezone);
       const owed = this.overlap.owed(skill, key, this.runnerDecision(skill).agent);
-      if (!due && (!owed || this.live.running(key))) continue;
+      if (!due && (!owed || !this.overlap.ready(owed) || this.live.running(key))) continue;
       if ((this.backedOff(skill, key)?.getTime() ?? 0) > this.now().getTime()) continue; // failing: its next window waits (INV-3003)
 
       if (this.live.running(key)) { if (due) overlapped(skill); continue; }
@@ -642,18 +643,19 @@ export class Scheduler {
       }
 
       // The routine is taken before its check is waited for (INV-2844): a run by hand meanwhile is refused as already running.
-      if (!due && this.overlap.owed(skill, key, agent) !== owed) continue;
+      if (this.overlap.owed(skill, key, agent) !== owed) continue;
       const run = this.live.begin(key);
       if (run === undefined) { if (due) overlapped(skill); continue; }
       // Marked before starting, so a slow first tick cannot be overtaken by the next one; the line its check leads to is what stays.
       const observed = this.now();
       this.live.taking(key, observed);
       // Its own check first (INV-2653): nothing new is its own line on the run list and no turn; a check that fails runs the turn and says so.
-      const check = await this.checks.before(skill, agent, this.stalls.of(key)).catch((error: unknown) => { this.live.end(run); throw error; });
+      const check = await this.checks.before(skill, agent, this.stalls.of(key), () => this.overlap.quiet(key, owed)).catch((error: unknown) => { this.live.end(run); throw error; });
       if (check.stop !== undefined) { this.live.end(run); this.stalled(skill, agent, check.stop[0], check.stop[1]); continue; }
       this.log(`${skill.name}: firing (${describeSchedule(skill.schedule)})`);
       if (owed) run.coalesced = owed.count;
-      const facts = timerFacts(skill, observed, owed);
+      const facts = timerFacts(skill, observed, owed, due);
+      run.window = facts.window;
       const opening = this.opening(skill, agent, run, (check.note ?? this.checks.owed(key)) + facts.note);
       void (await this.launch(skill, agent, run, opening, input => this.deps.run(
         agent, input, skill.deliver, skill.slug, skill.allowedTools, skill.deliverWhen, undefined, undefined, skill.urgency, run

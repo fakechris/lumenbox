@@ -249,6 +249,9 @@ export function fromOpenAIResponse(body: {
     content.push({ type: "text", text, citations: null } as Anthropic.TextBlock);
   }
   for (const call of choice?.message?.tool_calls ?? []) {
+    if (typeof call?.function?.name !== "string" || !call.function.name.trim()) {
+      throw Object.assign(new Error("Missing tool name in chat completion."), { code: "wire_protocol_error" });
+    }
     let input: unknown = {};
     try {
       input = call.function.arguments === "" ? {} : JSON.parse(call.function.arguments);

@@ -344,3 +344,24 @@ test("INV-3007: early webhook help survives a timed noop and a single owed ID fo
   }
   assert.deepEqual(checks.assigned("watch", {}), []);
 });
+
+test("an unchanged check cannot erase an unsuccessful catch-up without check debt", async () => {
+  let release = () => {};
+  const w = world({
+    answers: [...TRIED, { verdict: "changed" }, { verdict: "failed", said: "temporarily unavailable" }, { verdict: "unchanged" }],
+    runs: [async () => new Promise<void>(r => { release = r; }), async () => ({ result: "failed" })],
+  });
+  await w.scheduler.checks.try("orders");
+  await w.window();
+  await w.window();
+  release(); await settle(); await settle();
+  await w.scheduler.tick(); await settle(); await settle();
+  assert.equal(w.prompts.length, 2);
+  assert.equal((await w.scheduler.status())[0]?.bufferedWindows, 1);
+  await w.window();
+  assert.equal(w.prompts.length, 3);
+  assert.match(w.prompts[2]!, /Coalesced overlapping triggers: 1/);
+  assert.equal((await w.scheduler.status())[0]?.bufferedWindows, undefined);
+  await w.window();
+  assert.equal(w.prompts.length, 3);
+});

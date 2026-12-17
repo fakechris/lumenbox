@@ -15,7 +15,18 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import type Anthropic from "@anthropic-ai/sdk";
 import { OpenAIWireClient, fromOpenAIResponse, toOpenAIRequest } from "./openai-wire.ts";
+
 import { priceOf, summariseSpend } from "./spend.ts";
+
+test("an unnamed call invalidates the batch before any tool is dispatched", () => {
+  const parse = (name: string) => fromOpenAIResponse({ choices: [{ finish_reason: "tool_calls",
+    message: { content: null, tool_calls: ["read_file", name].map((value, i) => ({
+      type: "function" as const, id: "c" + i, function: { name: value, arguments: '{"command":"echo hi","service":""}' },
+    })) },
+  }] });
+  for (const name of ["", "  "]) assert.throws(() => parse(name), { code: "wire_protocol_error" });
+  assert.equal(parse("bash").content.length, 2);
+});
 
 test("a full conversation round-trips: system, tools, tool results, screenshots", () => {
   const request = toOpenAIRequest({

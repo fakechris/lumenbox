@@ -13,8 +13,8 @@ type Sources = {
   executions: Pick<RoutineExecutions, "open">;
   incidents: Pick<RoutineIncidents, "waiting">;
   pushes: Pick<RoutinePushes, "countFor">;
-  overlap: Pick<RoutineOverlap, "countFor">;
-  deps: Pick<SchedulerDeps, "homeBox" | "routineDrafts">;
+  overlap: Pick<RoutineOverlap, "countFor" | "delivered">;
+  deps: Pick<SchedulerDeps, "homeBox" | "routineDrafts" | "now">;
 };
 
 // Push and window ledger bindings share the [box, path] source tuple. Only
@@ -64,10 +64,20 @@ export function bindFacts(run: Run, skill: Scheduled | Listening | Hooked, agent
     const pending = incidents.waiting(key, true).filter(item => item.agent === agent);
     const effects = pending.filter(item => item.receipt.kind === "effect");
     const sends = pending.filter(item => item.receipt.kind === "send");
+    const buffered = overlap.countFor(key, agent, skill);
+    const window = run.window, elapsed = window && Math.max(0, (deps.now?.().getTime() ?? Date.now()) - window.start);
+    const duration = window && elapsed !== undefined ? Math.floor(elapsed / 1000) + "s" +
+      (window.interval ? " (" + (elapsed / window.interval).toFixed(1) + " periods)" : "") : "";
     return [
       "## Current host records",
       "Run " + id(runId) + ". Queued pushes=" + pushes.countFor(key, agent, skill) +
-        ". Windows: coalesced into this run=" + count(run.coalesced) + "; buffered=" + count(overlap.countFor(key, agent, skill)),
+        ". Windows: coalesced into this run=" + count(run.coalesced) + "; buffered=" + count(buffered),
+      ...(window ? [
+        "Fixed cutoff for this run " + window.cutoff + ". Elapsed " + duration + ". History compactions=" + count(window.compactions) +
+        ". Host-channel receipt recorded=" + (overlap.delivered(key, runId) ? "yes" : "no") +
+        ". CLI sends are outside this record. Outcome declared=" + (run.declared ? "yes" : "no") + ".",
+        ...(buffered ? ["Later triggers are recorded. The scheduler will check them together after this run, subject to normal admission."] : []),
+      ] : []),
       group("Open attempts in this run", active.pendingEffects ?? [], attempt => id(attempt.id)),
       group("Unverified effects (run/attempt/receipt)", effects, item => [item.run, item.receipt.detail, item.receipt.id].map(id).join("/")),
       group("Open sends (status/run/receipt)", sends, item => (item.receipt.status === "queued" ? "queued/" : "pending/") + [item.run, item.receipt.id].map(id).join("/")),
