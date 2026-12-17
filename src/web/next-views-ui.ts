@@ -159,7 +159,25 @@ function workCard(row, notMine) {
   return card;
 }
 
-var WORK_GROUPS = ["running", "you", "others", "done"];
+var WORK_GROUPS = ["running", "you", "waitingElse", "shelved", "done"];
+/** Set aside this long with nothing new: folded under the group, as old notices are in the inbox. */
+var WORK_STALE_MS = 7 * 24 * 60 * 60 * 1000;
+
+/**
+ * What does not wait on the person looking, by what it does wait on (INV-3242). The one group "Not waiting on you" said what
+ * its rows were not: work that needs somebody else is apart from work set aside (paused at a limit, or left with no
+ * continuation), and what was set aside over a week ago is folded.
+ */
+function workSections(groups, now) {
+  var out = { running: groups.running, you: groups.you, waitingElse: [], shelved: [], older: [], done: groups.done };
+  (groups.others || []).forEach(function (row) {
+    var key = nextStateOf(row).key;
+    if (key !== "paused" && key !== "handoff") { out.waitingElse.push(row); return; }
+    var at = Date.parse(row.updatedAt || "");
+    (Number.isFinite(at) && now - at > WORK_STALE_MS ? out.older : out.shelved).push(row);
+  });
+  return out;
+}
 
 /** Looking for a piece of work by its words: the server searches every record, ended and answered ones too. */
 function findWork(text) {
@@ -209,7 +227,7 @@ function renderWork(view) {
   }
   var rows = system ? next.system || [] : taskRows();
   // "Waiting on you" is what waits on this person, as /api/v1's waitsOnMe says (INV-2773): read off what needs them.
-  var groups = nextWorkGroups(rows, next.mine);
+  var groups = workSections(nextWorkGroups(rows, next.mine), Date.now());
   if (!system) groups.done = groups.done.slice(0, 10);
   if (rows.length === 0) {
     view.appendChild(el("p", "empty", t(!system ? "ui.next.work.empty" : next.system ? "ui.next.work.systemEmpty" : "ui.next.work.searching")));
@@ -218,10 +236,19 @@ function renderWork(view) {
   }
   var holder = el("div", next.layout === "board" ? "board" : "list");
   WORK_GROUPS.forEach(function (name) {
-    if (next.layout === "list" && groups[name].length === 0) return;
+    var folded = name === "shelved" ? groups.older : [], notMine = name === "waitingElse" || name === "shelved";
+    if (next.layout === "list" && groups[name].length === 0 && folded.length === 0) return;
     var into = next.layout === "board" ? el("div", "col") : holder;
-    into.appendChild(el("h2", "group", t("ui.next.group." + name) + (next.layout === "board" ? " " + groups[name].length : "")));
-    groups[name].forEach(function (row) { into.appendChild(next.layout === "board" ? workCard(row, name === "others") : workRow(row, name === "others")); });
+    var draw = function (row) { return next.layout === "board" ? workCard(row, notMine) : workRow(row, notMine); };
+    into.appendChild(el("h2", "group", t("ui.next.group." + name) + (next.layout === "board" ? " " + (groups[name].length + folded.length) : "")));
+    groups[name].forEach(function (row) { into.appendChild(draw(row)); });
+    if (folded.length) {
+      var older = el("details", "work-older");
+      older.dataset.foldKey = "work-older";
+      older.appendChild(el("summary", "group", t("ui.next.work.older", { n: folded.length })));
+      folded.forEach(function (row) { older.appendChild(draw(row)); });
+      into.appendChild(older);
+    }
     if (into !== holder) holder.appendChild(into);
   });
   view.appendChild(holder);
