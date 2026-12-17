@@ -104,6 +104,7 @@ const DESCRIPTION =
 
 export const SKILL_AUTHORING_EVALS: readonly SkillEval[] = [
   { name: "a recurring watch", kind: "trigger", says: "每 15 分钟查一次高危告警，有新的就发到钉钉群，做成例行任务。" },
+  { name: "maintain a local index", kind: "trigger", says: "把整理资料库做成例程，每周更新本地索引文件，不用通知我。" },
   { name: "save as a skill", kind: "trigger", says: "把这套流程写成一个 skill，以后每周一早上 9 点自动跑：1）看 A、B、C 三家竞品官网和博客这一周的更新；2）整理成一张对比表；3）发到飞书的产品群。" },
   { name: "running a skill is not writing one", kind: "no-trigger", instead: "weekly-retro", says: "帮我写一份这周的复盘，一页就行。" },
 ];
@@ -155,9 +156,14 @@ A scheduled, listening or webhook run starts cold: it gets the skill and nothing
 
 ### Define one run
 
+Write the decisions that apply into the steps so a fresh run can follow them.
+
 1. **Finish.** Name the promised result, the evidence for it and when silence is correct.
-2. **Scope.** Specify the event or batch. For a timed scan, use the saved cursor and the cutoff at the start. Leave later arrivals for the next run.
-3. **Failure.** Distinguish a missing source from a failed optional check. Say when to deliver with caveats, stay silent or report a blocker. Resolve conflicting instructions across skills.
+2. **Scope and overlap.** Name the event or batch. For a timed scan, use the saved cursor and the starting cutoff.
+   If a trigger arrives during a run, what can be combined or skipped? Which items must be preserved for the next batch?
+3. **Failure and recovery.** Distinguish a missing source from a failed optional check. Say when to deliver with caveats, stay silent or report a blocker.
+   Specify who needs to hear about repeated coverage gaps and when. Resolve conflicting instructions across skills.
+   After an interruption, what can continue independently, and which confirmed step or cursor lets the next run resume?
 4. **Depth.** Describe the checks needed for this decision and where a deeper investigation belongs.
 5. **Records.** Distinguish five uses when saving or reading notes.
    - Facts identify the item, action, time and evidence, such as a receipt.
@@ -166,7 +172,10 @@ A scheduled, listening or webhook run starts cold: it gets the skill and nothing
    - Rules state the current policy and who authorized it. Include the scope of any delegated discretion.
    - Experience can guide the method. It can change the promised result only within explicitly delegated policy.
 6. **New findings.** Record useful leads and sources for follow-up in an allowed location or the report. Deliver independent work with uncertainties stated. Hold an affected result if it would be wrong or unsafe and explain why.
-7. **Delivery.** Key each action by item and destination. Record a pending attempt before sending. Confirm delivery only from a receipt or independent readback. Skip confirmed sends and reconcile unknown attempts before retrying.
+7. **Safe retries.** Which actions can safely repeat? If the outcome is unknown, what evidence would make another attempt safe?
+   Rebuilding a local index from a fixed snapshot may be safe.
+   For notifications, record a pending attempt by item and destination before sending.
+   Confirm delivery by receipt or independent readback. Retry only after confirmed non-delivery.
 
 ## If it needs a program or a sign-in
 
