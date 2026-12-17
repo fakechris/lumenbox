@@ -1375,7 +1375,14 @@ test("a rejected custom configuration stays editable, while a saved but inactive
   const screen = drawFirstScreen({ state: { agents: [], box: {} }, computers: { boxes: [], own: "" },
     setup: {}, me: { role: "admin" }, t: (key, vars) => vars?.error ?? key });
   let reads = 0, saved = false;
+  const el = screen.globals.el as (tag: string, cls?: string, text?: string) => PageFake;
+  const roles = new Map<PageFake, string>();
   Object.assign(screen.globals, {
+    el: (tag: string, cls?: string, text?: string) => {
+      const node = el(tag, cls, text);
+      Object.assign(node, { setAttribute: (name: string, value: string) => { if (name === "role") roles.set(node, value); } });
+      return node;
+    },
     model: { config: { presets: [{ name: "minimax" }, { name: "custom" }], config: { provider: "minimax" } } },
     loadModel: () => { reads++; }, refresh: () => { reads++; }, toast() {},
     postJson: (_path: string, body: Record<string, unknown>) => {
@@ -1401,7 +1408,9 @@ test("a rejected custom configuration stays editable, while a saved but inactive
   assert.equal(name.value, "work-proxy");
   assert.equal(provider.value, "custom");
   assert.equal(name.hidden, false);
-  assert.equal(nodes.find(node => node.id === "set-note")!.textContent, "Enter a model, key and endpoint.");
+  const note = nodes.find(node => node.id === "set-note")!;
+  assert.equal(note.textContent, "Enter a model, key and endpoint.");
+  assert.equal(roles.get(note), "status");
   saved = true;
   save.press!();
   await new Promise(resolve => setImmediate(resolve));

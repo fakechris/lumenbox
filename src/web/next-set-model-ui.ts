@@ -204,6 +204,7 @@ function modelForm() {
     });
   });
   var note = el("p", "note", model.test || model.note);
+  note.setAttribute("role", "status");
   model.testNote = note;
   save.id = "set-save"; note.id = "set-note";
   acts.appendChild(save); acts.appendChild(test); box.appendChild(acts); box.appendChild(note);
