@@ -95,6 +95,8 @@ try {
         if (deskWidth === 390) {
           await page.locator("#screen-toggle").click();
           await page.locator(".overview-pane").waitFor(); // the workspace opens on what is bound to the agent (INV-3243)
+          const closeBox = await page.locator("#screen-close").boundingBox();
+          assert.ok(closeBox && closeBox.x + closeBox.width <= deskWidth + 1, "five tabs leave the close button on screen at " + deskWidth);
           await page.locator('[data-screen="desktop"]').click();
           await page.locator(".screen-offline").waitFor();
           assert.equal(await page.locator(".desk .acts button").count(), 0);

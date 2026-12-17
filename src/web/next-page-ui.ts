@@ -272,7 +272,8 @@ header.bar { position: relative; }
 #screen-toggle[aria-pressed="true"] { background: var(--text); color: var(--bg); border-color: var(--text); }
 .screen { width: min(46vw, 640px); flex: none; border-left: 1px solid var(--border); display: flex; flex-direction: column; min-height: 0; background: var(--surface); }
 .screen > header { display: flex; align-items: center; padding: 10px 14px; border-bottom: 1px solid var(--border); min-height: 52px; }
-.screen > header .x { margin-left: auto; font-size: 20px; color: var(--muted); width: 28px; }
+.screen > header .x { margin-left: auto; font-size: 20px; color: var(--muted); width: 28px; flex: none; }
+.screen > header .tabs { min-width: 0; overflow-x: auto; scrollbar-width: none; } .screen > header .tabs .seg { flex: none; }
 .screen-body { flex: 1; min-height: 0; overflow: auto; padding: 12px; display: flex; flex-direction: column; gap: 8px; }
 .screen-body iframe { flex: 1; min-height: 320px; width: 100%; border: 0; border-radius: 10px; background: #000; }
 .screen-offline { margin: auto; max-width: 360px; padding: 16px; text-align: center; overflow-wrap: anywhere; }
