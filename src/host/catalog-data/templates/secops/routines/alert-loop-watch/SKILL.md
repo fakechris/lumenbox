@@ -21,8 +21,10 @@ This is the alert loop. Follow the skill "Alert loop", steps 1 to 5, and the ski
 - How far you may go: {handling}. `read-only` recommends and changes nothing; `act`
   may write and run programs in this box and send only through an approved `outbound:`
   target.
-- In act mode a long analysis may go to a `Fork`; this run is not over until the fork has reported
-  back, and the outcome is declared here, never in the fork.
+- Keep the batch selected at the start, including any unfinished work the host assigns.
+  Leave later arrivals for the next trigger. Rechecks verify the selected items.
+- In act mode use a `Fork` only for analysis needed to decide this batch. Wait for its
+  report and declare the outcome here. Record optional investigations for follow-up.
 
 In act mode before declaring `done`, run `sh ./source.sh` again: an alert you fixed must be gone.
 
