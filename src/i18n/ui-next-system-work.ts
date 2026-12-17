@@ -22,4 +22,10 @@ export const UI_NEXT_SYSTEM_WORK: Record<string, readonly [string, string]> = {
   "ui.next.fork.step.merged": ["结果已并入主对话", "Result taken into the conversation"],
   "ui.next.fork.step.dropped": ["重启时中断", "Interrupted by a restart"],
   "ui.next.panel.stopAdminOnly": ["这是系统自己开的工作，只有管理员能停止它。", "The system opened this work itself; only an administrator can stop it."],
+  // A problem row on the System page, in words a person reads (INV-3241).
+  "ui.next.system.handedHost": ["已转为需要人处理", "passed on for a person to handle"],
+  "ui.next.system.why.unreported": ["运行结束时没有说明结果", "The run ended without saying what happened"],
+  "ui.next.system.why.service": ["服务返回了错误（{code}）", "The service answered with an error ({code})"],
+  "ui.next.system.why.serviceBare": ["服务返回了错误", "The service answered with an error"],
+  "ui.next.system.why.detail": ["错误原文", "The error as returned"],
 };
