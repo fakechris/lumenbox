@@ -21,7 +21,7 @@ test("a recurring skill can explicitly choose sampling; an unsupported policy ca
 
 test("two overlaps yield one follow-up after restart, respecting pause, ownership and explicit skip", async () => {
   for (const sample of [true, false]) {
-    const parsed = parseSchedule("@every 15m");
+    const parsed = parseSchedule("*/15 * * * *");
     if ("problem" in parsed) throw Error(parsed.problem);
     let clock = Date.parse("2026-12-01T13:30:00Z"), release = () => {}, agent = "ada";
     const skill: Scheduled = { slug: "work", name: "Work", path: "/p", schedule: parsed.schedule, ...(sample ? { overlap: "skip" } : {}) };
@@ -42,6 +42,10 @@ test("two overlaps yield one follow-up after restart, respecting pause, ownershi
     first.liveRunIn("routine/work")!.activity!({ kind: "attempt", id: "00112233-4455-4677-8899-aabbccddeeff", tool: "bash" });
     const read = first.liveRunIn("routine/work")!.readFacts!;
     assert.ok(read("ada", "home")!.includes("buffered=" + (sample ? 0 : 2)));
+    const current = first.liveRunIn("routine/work")!;
+    current.window!.compactions++;
+    assert.match(read("ada", "home")!, /Fixed cutoff for this run 2026-12-01T13:30:00.000Z.*1800s .*2.0 periods.*compactions=1.*receipt=none.*declared=no/);
+    assert.equal(read("ada", "home")!.includes("Later triggers are recorded"), !sample);
     clock += 180_000;
     release(); await turn();
     const next = new Scheduler(options);
@@ -58,6 +62,7 @@ test("two overlaps yield one follow-up after restart, respecting pause, ownershi
     if (!sample) {
       assert.match(projected[1]!, /00112233-4455-4677-8899-aabbccddeeff/);
       assert.match(projected[1]!, /coalesced into this run=2; buffered=0/);
+      assert.match(projected[1]!, /Fixed cutoff for this run 2026-12-01T14:00:00.000Z/);
       assert.match(prompts[1]!, /Coalesced overlapping triggers: 2/);
       assert.doesNotMatch(prompts[1]!, /Nothing ran in that time|undefined/);
     }
@@ -153,4 +158,30 @@ test("a failed catch-up waits for the next due window across restarts", async ()
   assert.equal(prompts.length, 3);
   assert.match(prompts[2]!, /Coalesced overlapping triggers: 30/);
   assert.equal((await new Scheduler(options).status())[0]?.bufferedWindows, undefined);
+});
+
+test("old ledgers keep failed work and only a matching window can acknowledge it", async () => {
+  const { RoutineOverlap } = await import("./routine-overlap.ts");
+  const parsed = parseSchedule("@every 15m");
+  if ("problem" in parsed) throw Error(parsed.problem);
+  const skill = { slug: "poll", name: "Poll", path: "/p", schedule: parsed.schedule };
+  const p = new RoutineOverlap(), at = "2026-12-01T13:30:00Z", slug = skill.slug;
+  const first = p.defer(skill, slug, new Date(at), "ada").deferredWindow!;
+  p.note({ slug, at, event: "skipped", deferredWindow: first });
+  const start = { slug, at, event: "started", run: "a", trigger: "window", receivedAt: first.first } as const;
+  p.note(start);
+  p.note({ slug, at, event: "receipt", run: "other", receipt: { kind: "send", status: "delivered", id: "a" } });
+  assert.equal(p.delivered(slug, "a"), false);
+  p.note({ slug, at, event: "receipt", run: "a", receipt: { kind: "send", status: "delivered", id: "b" } });
+  assert.equal(p.delivered(slug, "a"), true);
+  p.note({ slug, at, event: "finished", run: "a", result: "failed" });
+  assert.deepEqual(p.owed(skill, slug, "ada"), first);
+  for (const props of [{ manual: true }, { retry: 1 }, { trigger: "event" }, { receivedAt: at }]) {
+    p.note({ ...start, ...props, run: "b" });
+    p.note({ slug, at, event: "finished", run: "b", result: "done" });
+    assert.deepEqual(p.owed(skill, slug, "ada"), first);
+  }
+  p.note({ ...start, run: "c" });
+  p.note({ slug, at, event: "finished", run: "c", result: "blocked", declaredBlocked: true });
+  assert.equal(p.owed(skill, slug, "ada"), undefined);
 });

@@ -15,7 +15,7 @@ function binding(skill: Scheduled, agent: string) {
 export class RoutineOverlap {
   private readonly pending = new Map<string, DeferredWindow>();
   private readonly samples = new Map<string, boolean[]>();
-  private readonly active = new Map<string, { run: string; deadline?: string; taken?: DeferredWindow; later?: string }>();
+  private readonly active = new Map<string, { run: string; deadline?: string; sent?: true; taken?: DeferredWindow; later?: string }>();
   private readonly waitForDue = new WeakSet<DeferredWindow>();
 
   ready(window: DeferredWindow) { return !this.waitForDue.has(window); }
@@ -28,7 +28,7 @@ export class RoutineOverlap {
       this.pending.delete(key);
     }
     const pending = this.pending.get(key), active = this.active.get(key);
-    if (row.event === "ended" || row.event === "unchanged") this.pending.delete(key);
+    if (row.event === "ended" || (row.event === "unchanged" && !active)) this.pending.delete(key);
     if (row.event === "started" && row.run) {
       // Before the explicit snapshot, timerFacts recorded the first trigger in receivedAt.
       const admitted = row.deferredWindow ? row.deferredWindow.binding === pending?.binding : row.receivedAt === pending?.first;
@@ -42,11 +42,12 @@ export class RoutineOverlap {
       this.pending.set(key, pending?.binding === next.binding && next.first !== pending.first
         ? { ...pending, last: next.last, count: pending.count + 1 } : next);
     }
+    if (active && active.run === row.run && row.receipt?.kind === "send" && row.receipt.status === "delivered") active.sent = true;
     if (row.event === "finished" && active && active.run === row.run) {
       this.active.delete(key);
       const taken = active.taken;
       if (taken && pending?.binding === taken.binding) {
-        if (row.code !== "interrupted" && (isRoutineSuccess(row.result) || row.result === undefined || row.declaredBlocked)) {
+        if (row.code !== "interrupted" && (isRoutineSuccess(row.result) || row.result === undefined || (row.result === "blocked" && row.declaredBlocked))) {
           if (active.later) this.pending.set(key, { ...pending, first: active.later, count: pending.count - taken.count });
           else this.pending.delete(key);
         } else {
@@ -59,6 +60,10 @@ export class RoutineOverlap {
       samples.push(Date.parse(row.at) > Date.parse(active.deadline));
       this.samples.set(key, samples.slice(-20));
     }
+  }
+  delivered(key: string, run: string) {
+    const active = this.active.get(key);
+    return active?.run === run && !!active.sent;
   }
   // A listener or webhook can read the number buffered for the same skill.
   // Only owed() can release a window, after checking the full schedule binding.
@@ -86,8 +91,24 @@ export class RoutineOverlap {
   }
 }
 
-export function timerFacts(skill: Scheduled, at: Date, owed?: DeferredWindow) {
+// Irregular calendar schedules have no single period to compare against.
+function period(schedule: Scheduled["schedule"]) {
+  const { everyMs, minutes, hours, daysOfMonth, daysOfWeek, months } = schedule;
+  if (everyMs || hours || daysOfMonth || daysOfWeek || months) return everyMs;
+  if (!minutes) return 60_000;
+  const step = 60 / minutes.length;
+  return minutes.every((minute, i) => minute === minutes[0]! + i * step) ? step * 60_000 : undefined;
+}
+
+export function timerFacts(skill: Scheduled, at: Date, owed?: DeferredWindow, due = true) {
   const next = skill.schedule.at === undefined ? nextFire(skill.schedule, at, at, skill.timezone)?.toISOString() : undefined;
+  const horizon = !due && owed ? Date.parse(owed.last) : at.getTime();
+  const cutoff = new Date(skill.schedule.everyMs ? horizon : Math.floor(horizon / 60000) * 60000).toISOString();
+  const window = next ? { cutoff, start: at.getTime(), interval: period(skill.schedule), compactions: 0 } : undefined;
   const range = owed ? " Coalesced overlapping triggers: " + owed.count + " (" + owed.first + " through " + owed.last + "). Use confirmed progress to determine remaining work." : "";
-  return { started: { ...(owed ? { deferredWindow: owed } : {}), receivedAt: owed?.first ?? at.toISOString(), ...(next ? { nextWindow: next } : {}) }, note: next ? "\n\n[host] Window check " + at.toISOString() + ". Next scheduled window " + next + "." + range : range };
+  return {
+    window,
+    started: { ...(owed ? { deferredWindow: owed } : {}), receivedAt: owed?.first ?? at.toISOString(), ...(next ? { nextWindow: next } : {}) },
+    note: next ? "\n\n[host] Window check " + at.toISOString() + ". Fixed cutoff for this run " + cutoff + ". Next scheduled window " + next + "." + range : range,
+  };
 }

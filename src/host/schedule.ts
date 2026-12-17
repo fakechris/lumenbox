@@ -654,7 +654,8 @@ export class Scheduler {
       if (check.stop !== undefined) { this.live.end(run); this.stalled(skill, agent, check.stop[0], check.stop[1]); continue; }
       this.log(`${skill.name}: firing (${describeSchedule(skill.schedule)})`);
       if (owed) run.coalesced = owed.count;
-      const facts = timerFacts(skill, observed, owed);
+      const facts = timerFacts(skill, observed, owed, due);
+      run.window = facts.window;
       const opening = this.opening(skill, agent, run, (check.note ?? this.checks.owed(key)) + facts.note);
       void (await this.launch(skill, agent, run, opening, input => this.deps.run(
         agent, input, skill.deliver, skill.slug, skill.allowedTools, skill.deliverWhen, undefined, undefined, skill.urgency, run

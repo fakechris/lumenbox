@@ -2030,14 +2030,17 @@ ${outcome.text}`;
   if (!audit && deps.hooks?.has("PreCompact")) {
     await deps.hooks.run("PreCompact", { session_id: turnId, agent_name: agent.profile.name, trigger: "auto" });
   }
+  const onCompacted = (event: CompactedEvent) => {
+    if (routineContext) {
+      if (openingRun.window) openingRun.window.compactions++;
+      readLoad.nudged = false;
+    }
+    emit({ ...event, agentId: agent.id });
+  };
   if (!audit) history = await compactHistory({
-    history, readKept,
-    agent,
-    registry,
-    client,
-    provider,
+    history, readKept, agent, registry, client, provider,
     log: line => console.error(`[compaction] ${turnId} ${line}`),
-    onCompacted: event => emit({ ...event, agentId: agent.id }),
+    onCompacted,
     ...(deps.onSummarised !== undefined
       ? { onSummarised: (entries: readonly TranscriptEntry[]) => deps.onSummarised?.(agent.id, conversation, entries) }
       : {}),
@@ -2260,9 +2263,7 @@ ${outcome.text}`;
         ...(lastFinalText !== undefined ? { finalText: lastFinalText } : {}),
       });
     }
-    // Release the desktop however the turn ends — normally, by abort, or by
-    // throwing. A lease leaked here would lock every other agent out of the
-    // screen for the lifetime of the process.
+    // Always release the desktop lease, including on abort or throw.
     deps.display?.releaseAll(agent.id);
   }
 
@@ -2273,7 +2274,7 @@ ${outcome.text}`;
     history = await compactHistory({
       history: readHistory(), readKept, agent, registry, client, provider: answering,
       log: line => console.error(`[compaction] ${turnId} ${line}`),
-      onCompacted: event => { if (routineContext) readLoad.nudged = false; emit({ ...event, agentId: agent.id }); }, conversation: historyConversation, meter,
+      onCompacted, conversation: historyConversation, meter,
       ...(deps.onSummarised === undefined ? {} : { onSummarised: entries => deps.onSummarised?.(agent.id, conversation, entries) }),
     });
     const fresh = messages.splice(0);
