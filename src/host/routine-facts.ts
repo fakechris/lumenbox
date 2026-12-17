@@ -74,7 +74,8 @@ export function bindFacts(run: Run, skill: Scheduled | Listening | Hooked, agent
         ". Windows: coalesced into this run=" + count(run.coalesced) + "; buffered=" + count(buffered),
       ...(window ? [
         "Fixed cutoff for this run " + window.cutoff + ". Elapsed " + duration + ". History compactions=" + count(window.compactions) +
-        ". Host delivery receipt=" + (overlap.delivered(key, runId) ? "yes" : "none") + ". Outcome declared=" + (run.declared ? "yes" : "no") + ".",
+        ". Host-channel receipt recorded=" + (overlap.delivered(key, runId) ? "yes" : "no") +
+        ". CLI sends are outside this record. Outcome declared=" + (run.declared ? "yes" : "no") + ".",
         ...(buffered ? ["Later triggers are recorded. The scheduler will check them together after this run, subject to normal admission."] : []),
       ] : []),
       group("Open attempts in this run", active.pendingEffects ?? [], attempt => id(attempt.id)),

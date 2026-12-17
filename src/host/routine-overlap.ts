@@ -47,7 +47,9 @@ export class RoutineOverlap {
       this.active.delete(key);
       const taken = active.taken;
       if (taken && pending?.binding === taken.binding) {
-        if (row.code !== "interrupted" && (isRoutineSuccess(row.result) || row.result === undefined || (row.result === "blocked" && row.declaredBlocked))) {
+        // SchedulerDeps.run may still resolve void. A finished row without a result
+        // shows that execution ended, but cannot acknowledge these triggers.
+        if (row.code !== "interrupted" && (isRoutineSuccess(row.result) || (row.result === "blocked" && row.declaredBlocked))) {
           if (active.later) this.pending.set(key, { ...pending, first: active.later, count: pending.count - taken.count });
           else this.pending.delete(key);
         } else {

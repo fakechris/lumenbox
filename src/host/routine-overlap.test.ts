@@ -44,7 +44,7 @@ test("two overlaps yield one follow-up after restart, respecting pause, ownershi
     assert.ok(read("ada", "home")!.includes("buffered=" + (sample ? 0 : 2)));
     const current = first.liveRunIn("routine/work")!;
     current.window!.compactions++;
-    assert.match(read("ada", "home")!, /Fixed cutoff for this run 2026-12-01T13:30:00.000Z.*1800s .*2.0 periods.*compactions=1.*receipt=none.*declared=no/);
+    assert.match(read("ada", "home")!, /Fixed cutoff for this run 2026-12-01T13:30:00.000Z.*1800s .*2.0 periods.*compactions=1.*Host-channel receipt recorded=no\. CLI sends are outside this record\..*declared=no/);
     assert.equal(read("ada", "home")!.includes("Later triggers are recorded"), !sample);
     clock += 180_000;
     release(); await turn();
@@ -129,7 +129,8 @@ test("INV-3236: only a conclusive admission retires its own prefix, including on
   }
 });
 
-test("a failed catch-up waits for the next due window across restarts", async () => {
+for (const missing of [true, false]) test("a catch-up with " + (missing ? "no result" : "a failure") +
+    " waits for the next due window across restarts", async () => {
   const parsed = parseSchedule("@every 15m");
   if ("problem" in parsed) throw Error(parsed.problem);
   const skill = { slug: "check", name: "Check", path: "/p", schedule: parsed.schedule };
@@ -140,7 +141,7 @@ test("a failed catch-up waits for the next due window across restarts", async ()
     now: () => new Date(clock), run: async (_agent: string, prompt: string) => {
       prompts.push(prompt);
       if (prompts.length === 1) await new Promise<void>(r => { release = r; });
-      if (prompts.length === 2) return { result: "failed" as const, code: "quota_hold" };
+      if (prompts.length === 2) return missing ? undefined : { result: "failed" as const, code: "quota_hold" };
       return { result: "noop" as const };
     },
   };
@@ -160,7 +161,7 @@ test("a failed catch-up waits for the next due window across restarts", async ()
   assert.equal((await new Scheduler(options).status())[0]?.bufferedWindows, undefined);
 });
 
-test("old ledgers keep failed work and only a matching window can acknowledge it", async () => {
+test("old ledgers keep work without a result and only a matching window can acknowledge it", async () => {
   const { RoutineOverlap } = await import("./routine-overlap.ts");
   const parsed = parseSchedule("@every 15m");
   if ("problem" in parsed) throw Error(parsed.problem);
@@ -174,7 +175,7 @@ test("old ledgers keep failed work and only a matching window can acknowledge it
   assert.equal(p.delivered(slug, "a"), false);
   p.note({ slug, at, event: "receipt", run: "a", receipt: { kind: "send", status: "delivered", id: "b" } });
   assert.equal(p.delivered(slug, "a"), true);
-  p.note({ slug, at, event: "finished", run: "a", result: "failed" });
+  p.note({ slug, at, event: "finished", run: "a" });
   assert.deepEqual(p.owed(skill, slug, "ada"), first);
   for (const props of [{ manual: true }, { retry: 1 }, { trigger: "event" }, { receivedAt: at }]) {
     p.note({ ...start, ...props, run: "b" });
