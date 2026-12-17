@@ -120,7 +120,7 @@ import { DURABLE_RESULT_CHARS, type ResolutionConfig } from "../protocol/index.t
 import type { KeptEvidence } from "./resume.ts";
 import { keepToolResult, readKeptSources, RESULT_KEPT_MARKER } from "./results.ts"; import { retainLiveResults, requestHistory } from "./cold-results.ts";
 import { RefreshPressure } from "./refresh-pressure.ts";
-import { routineSources } from "./routine-sources.ts";
+import { routineSources, withRunCalls } from "./routine-sources.ts";
 import { previousSummary, showEvidence } from "./evidence-view.ts";
 import { keptPointer, parseKeptPointer } from "./fetched.ts";
 import { checkQuotes, quoteReportLine } from "./quote-check.ts"; import { answerAfterSendBack, NOT_YET_SEEN } from "./sent-back.ts"; import { unrequestedTurn } from "./turn-standing.ts";
@@ -2002,7 +2002,7 @@ ${outcome.text}`;
     console.error(`[tools] ${agent.profile.name}: routine declared its tools; offering only ${[...routineScope].join(", ") || "none"}`);
   }
 
-  const offered = currentTools()
+  let offered = currentTools()
     // Require a return path to a person before offering interactive tools.
     .filter(tool => (tool.name !== "TaskProgress" || deps.tasks !== undefined) && (!POPPY_TOOLS.has(tool.name) || deps.poppyManager !== undefined))
     .filter(tool => personIsHere || !PERSON_FACING_TOOLS.has(tool.name) || (tool.name === "Tell" && canNotifyChat))
@@ -2016,6 +2016,7 @@ ${outcome.text}`;
     .filter(tool => routineAllowsTool(tool.name, routineScope, unbound))
     .filter(tool => !audit || AUDIT_READ_TOOLS.has(tool.name));
   const routineOutcomeOffered = bound && routineRun === openingRun && !!policyView && !activeFork;
+  if (routineOutcomeOffered) offered = offered.map(withRunCalls);
   const baseRoster = applyRoutineOutcomeRoster(splitRoster(toolsInBox(delegateIn(offered, deps.boxEngines), { kind: deps.boxKind, workDir: deps.boxWorkDir }), silenceOffered), routineOutcomeOffered);
   const roster = applyRoutineOutboundRoster(baseRoster, routineOutcomeOffered &&
     (routineScope?.has(ROUTINE_OUTBOUND_TOOL) ?? routineRun.hostOutbound === true));

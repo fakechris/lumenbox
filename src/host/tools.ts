@@ -82,6 +82,7 @@ import { ABSENT, type FileVersions, versionOf } from "./files.ts";
 import { executeForget, ForgetPlans, forgetOutcomeReport, forgetPlanReport, forgettable, inventory } from "./forget.ts";
 import type { GoalGate } from "./goal-gate.ts";
 import { checklistAdditions, describePursuit, MAX_VERIFY_REJECTIONS } from "./goal-mode.ts"; import { CLAIM_ACCOUNT_SCHEMA, claimAccountOf } from "./claim-account.ts";
+import { callDirectory } from "./routine-calls.ts";
 import { describeHistory, historyReading, readEpochHistory, readHistory } from "./history.ts";
 import type { HostRunner } from "./host-runner.ts";
 import { type HostOffer, withHostTools } from "./local-tool-defs.ts"; import { isLocalCall, localTool } from "./local-tools.ts"; import type { LocalReach } from "./local-reach.ts";
@@ -4445,6 +4446,13 @@ async function invokeTool(name: string, input: Record<string, unknown>, context:
       if (context.side && target.id === context.agent.id && thread !== (context.historyConversation ?? context.conversation)) return { text: "This turn answers a colleague beside a person's request; that request's conversation is not readable from here.", isError: true };
       if (thread !== undefined && !/^[a-zA-Z0-9_-]+(?:\/[a-zA-Z0-9_-]+)*$/.test(thread)) return {text: "Invalid conversation identifier; history stays within the selected agent.", isError: true};
       const parts = context.registry.readContextTranscriptsByEpoch(target.id, thread);
+      if (input.calls !== undefined) {
+        const id = context.routineRunId;
+        const current = target === context.agent && thread === (context.conversation ?? MAIN_CONVERSATION) &&
+          !context.routineParent && routineOwner(context)?.id === id && !context.side;
+        return { text: callDirectory(parts, current ? id : undefined, input.calls,
+          { agentId: target.id, conversation: thread ?? MAIN_CONVERSATION }, context.fetchedHome) };
+      }
       const query = {
         ...(typeof input.search === "string" && input.search.trim() !== ""
           ? { search: input.search.trim() }

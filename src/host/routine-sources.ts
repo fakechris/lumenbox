@@ -1,4 +1,4 @@
-import type { HistoryEntry } from "./compaction.ts";
+import { runCalls } from "./routine-calls.ts";
 import type { TranscriptEntry } from "./turn.ts";
 import { isClearableTool } from "./cold-results.ts";
 import { runBoundary } from "./routine-authority.ts";
@@ -20,54 +20,25 @@ export function routineSources(entries: readonly TranscriptEntry[], run: string 
   const kept = offered.some(t => t.name === "ReadKept");
   const files = offered.some(t => t.name === "read_file");
   if (!offered.length) return "";
-  const current = entries.slice(runBoundary(entries, run)) as HistoryEntry[];
-  if (!current.some(e => "kind" in e && e.kind === "summary")) return "";
-  // Only the immediately following results belong to a batch. Never join a
-  // recycled call id to an unrelated result, or scan inside a summary.
-  const returned = new Map<string, { n: number; name: string; at: string; error: boolean }>();
-  const batch = new Map<string, { n: number; name: string }>();
+  if (!entries.slice(runBoundary(entries, run)).some(e => "kind" in e && e.kind === "summary")) return "";
+  const { calls, ambiguous } = runCalls(entries, run);
   const timeline = new Map<string, { count: number; first: number; last: number }>();
-  let sequence = 0;
-  const calls = new Map<string, string>();
-  const seen = new Set<string>(), ambiguous = new Set<string>();
   const sources = new Map<string, string>();
-  for (const entry of current) {
-    if (!("kind" in entry) || entry.kind !== "results") batch.clear();
-    if (!("kind" in entry) || entry.kind === "summary") continue;
-    if (entry.kind === "blocks") {
-      for (const use of entry.blocks) {
-        if (use.type !== "tool_use") continue;
-        sequence++;
-        if (offered.some(t => t.name === use.name)) {
-          if (use.name !== "read_file" && use.id && use.id.length <= 128) {
-            batch.set(use.id, { n: sequence, name: use.name });
-          }
-          const row = timeline.get(use.name) ?? { count: 0, first: sequence, last: sequence };
-          row.count++;
-          row.last = sequence;
-          timeline.set(use.name, row);
-        }
-        if (seen.has(use.id)) ambiguous.add(use.id);
-        seen.add(use.id);
-        if (use.name !== "read_file" || !use.input || typeof use.input !== "object" || !("path" in use.input)) continue;
-        const path = use.input.path;
-        if (typeof path === "string" && path && path.length <= 400 && use.id.length <= 128) calls.set(use.id, path);
-      }
-    } else {
-      for (const result of entry.blocks) {
-        const match = batch.get(result.tool_use_id);
-        if (match) {
-          if (returned.has(result.tool_use_id)) ambiguous.add(result.tool_use_id);
-          returned.set(result.tool_use_id, { ...match, at: entry.at, error: result.is_error === true });
-        }
-        if (!files && !kept) continue;
-        const file = calls.get(result.tool_use_id);
-        if (!file || result.is_error) continue;
-        sources.delete(file);
-        sources.set(file, result.tool_use_id);
-      }
-      batch.clear();
+  const returned = new Map<string, { n: number; name: string; at: string; error: boolean }>();
+  for (const { name, n, id, input, result } of calls) {
+    if (offered.some(t => t.name === name)) {
+      const row = timeline.get(name) ?? { count: 0, first: n, last: n };
+      row.count++;
+      row.last = n;
+      timeline.set(name, row);
+      if (name !== "read_file" && result) returned.set(id, { n, name, at: result.at, error: result.block.is_error === true });
     }
+    if ((!files && !kept) || !result || result.block.is_error || name !== "read_file" ||
+        !input || typeof input !== "object" || !("path" in input)) continue;
+    const path = input.path;
+    if (typeof path !== "string" || !path || path.length > 400) continue;
+    sources.delete(path);
+    sources.set(path, id);
   }
   const rows: string[] = [];
   let remaining = 1050;
@@ -97,6 +68,9 @@ export function routineSources(entries: readonly TranscriptEntry[], run: string 
     room -= row.length + 1;
   }
   return [
+    ...(offered.some(t => t.name === "ReadHistory") ? [
+      'Optional ReadHistory {"calls":{"first":1,"last":10,"tool":"bash"}}. Call numbers n differ from transcript anchors.',
+    ] : []),
     ...(activity.length ? [
       "Tool calls since this run began (first/last positions, not proof of effect): " + activity.join(", "),
       "A later read may reflect this run’s own actions. Separate earlier state from work done this run.",
@@ -115,3 +89,4 @@ export function routineSources(entries: readonly TranscriptEntry[], run: string 
     ] : []),
   ].join("\n");
 }
+export { withRunCalls } from "./routine-calls.ts";
