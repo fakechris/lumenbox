@@ -96,7 +96,7 @@ export interface AttentionItem {
   expired?: { target: string; at: string; boxId?: string; unsent?: true };
   draft?: Pick<Draft, "id" | "kind" | "target" | "body" | "why" | "background" | "taskId" | "level" | "agentName" | "createdAt" | "routine">;
   /** Routine identity when this item can rerun a missed/blocked routine window from Needs you (INV-2960). */
-  routine?: { slug: string; boxId?: string; missed?: number; since?: string };
+  routine?: { slug: string; boxId?: string; missed?: number; since?: string; /** The run a handed failure is about, so its row is marked among the routine's runs (INV-3240). */ run?: string };
   /** A routine's skipped windows (INV-2646), whole: the page words the count, the cause and the way out in its own language. */
   stall?: StallFacts;
   /** An urgent event, or an urgent routine's stall (INV-2643): listed before everything else. */
@@ -531,7 +531,7 @@ export function attentionFor(input: AttentionInput): Attention {
     mine.push({ kind: "exception", ref: entry.id, ignored: { code: "failure-stays" },
       ...said(entry.task !== undefined ? "retry-task" : "retry", { kind: entry.kind, n: entry.attempt, what: entry.subject.slice(0, 80), ...(entry.task !== undefined ? { id: entry.task } : {}) }), detail: `${entry.reason}${entry.handedBy !== undefined ? ` · handed to ${entry.handedBy}` : ""}; retry it or dismiss it in Issues`,
       ...(routine !== undefined ? { resolution: { kind: entry.outcome === "unreported" ? "unreported" as const : canRetryException(entry) ? "retry" as const : "inspect" as const, subject: routine.slug },
-        routine: { slug: routine.slug, ...(routine.boxId !== undefined ? { boxId: routine.boxId } : {}) } } : {}),
+        routine: { slug: routine.slug, ...(routine.boxId !== undefined ? { boxId: routine.boxId } : {}), ...(entry.work?.run !== undefined ? { run: entry.work.run } : {}) } } : {}),
       ...(entry.agent !== undefined ? { agentId: entry.agent } : {}), place: { view: "system" } });
   }
 
