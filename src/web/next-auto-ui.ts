@@ -43,7 +43,8 @@ function showNoticeRuns(item, inspect, under) {
     // The same row as the routine's own history (INV-3240), with the run this notice is about marked.
     var cause = item.routine && item.routine.run;
     runs.forEach(function (run) {
-      var line = runLine(run, { slug: scope.slug, boxId: scope.boxId, pastOnly: true });
+      var line = runLine(run, { slug: scope.slug, boxId: got.boxId || scope.boxId, pastOnly: true });
+      line.classList.add("notice-run");
       if (cause && run.run === cause) {
         line.classList.add("run-cause");
         line.insertBefore(el("span", "chip", t("ui.next.auto.cause")), line.firstChild);
@@ -256,12 +257,6 @@ function runStartedBy(run) {
   return "";
 }
 
-/** The result a run left on the results ledger: the one written while it ran or within two minutes of its end. */
-function runResultOf(run, results) {
-  var from = Date.parse(run.at), to = from + (run.ms || 0) + 120000;
-  return (results || []).filter(function (entry) { var at = Date.parse(entry.at); return at >= from && at <= to; })[0] || null;
-}
-
 /** How a result's delivery stands, in words: sent, failed, waiting, withheld, or kept here and sent nowhere. */
 function runDeliveryWords(result) {
   if (result.silent) return t("ui.next.auto.sent.silent", { reason: result.silent.reason || "" });
@@ -285,8 +280,11 @@ function runSends(line, run, routine, receipts) {
   show.setAttribute("data-run-sent", run.run || run.at);
   show.addEventListener("click", function () {
     show.disabled = true;
-    getJson("/api/schedules/results?slug=" + encodeURIComponent(routine.slug) + "&limit=50").then(function (got) {
-      var result = runResultOf(run, got.results);
+    var read = run.run
+      ? getJson("/api/schedules/results?slug=" + encodeURIComponent(routine.slug) + "&boxId=" + encodeURIComponent(routine.boxId || "") + "&run=" + encodeURIComponent(run.run) + "&limit=1")
+      : Promise.resolve({ results: [] });
+    read.then(function (got) {
+      var result = got.results[0];
       into.replaceChildren(el("span", "why", result ? runDeliveryWords(result) : t("ui.next.auto.sent.none")));
       if (result && result.text) into.appendChild(el("pre", "said", result.text));
       show.hidden = true;
@@ -475,7 +473,7 @@ function renderAuto(view) {
     if (routine.heading) { list.appendChild(el("h2", "group", routine.heading)); return; }
     var row = el("div", "row"), open = el("button", "open"), body = el("span", "body"), acts = el("span", "acts");
     var toggle = el("button", "act", t(routine.paused ? "ui.app.turn-on" : "ui.next.auto.pause")), run = el("button", "act", t("ui.next.auto.run"));
-    var when = routine.nextRun ? t("ui.next.auto.next", { when: new Date(routine.nextRun).toLocaleString() }) : routine.paused || routine.ended ? "" : t("ui.next.auto.event");
+    var when = routine.nextRun ? t("ui.next.auto.next", { when: runWhen(routine.nextRun) }) : routine.paused || routine.ended ? "" : t("ui.next.auto.event");
     body.appendChild(el("div", "title", routine.name || routine.slug));
     if (routine.bufferedWindows) body.appendChild(el("div", "why", t("ui.next.auto.buffered", { n: routine.bufferedWindows })));
     if (routine.windowTiming && routine.windowTiming.over) body.appendChild(el("div", "why", t("ui.next.auto.windowTiming", routine.windowTiming)));
