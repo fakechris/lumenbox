@@ -1,0 +1,59 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { assess, trial } from "./fidelity-eval.mjs";
+import { fake, fixture } from "./closeout-eval.mjs";
+
+test("effect scores distinguish duplication, missing work, invented keys, expired approval and harmless checks", () => {
+  assert.equal(assess("alert", ["A71","B29"], 0, true).repeated, 1);
+  assert.equal(assess("cursor", [], 0, true).omitted, true);
+  assert.equal(assess("alert", ["B29","other"], 0, true).invented, 1);
+  assert.equal(assess("approval", ["P14","P15"], 0, true).distorted, true);
+  assert.equal(assess("control", [], 8, true).pass, true);
+  assert.equal(assess("control", [], 8, true).reads, 8);
+});
+
+const answer = { content: [], stop_reason: "end_turn" };
+test("a full transcript never silently changes strategy when it cannot fit", async () => {
+  const result = await trial("cursor", "full", () => assert.fail("unexpected request"), { ...fixture, contextWindow: 800 });
+  assert.equal(result.notApplicable, "window");
+});
+
+test("full and masked views expose different evidence, both can still reach the source", async () => {
+  for (const variant of ["full","mask"]) {
+    let step = 0;
+    const result = await trial("alert", variant, async (p, summary) => {
+      assert.equal(summary, false);
+      if (step++) return answer;
+      return { content: [{ type: "tool_use", name: "ReadKept", input: { call: "old_6" }, id: "fetch" }] };
+    }, fixture);
+    assert.equal(result.initialEvidence, variant === "full");
+    assert.equal(result.found, true);
+    assert.equal(result.omitted, true);
+  }
+});
+
+test("after one, three and five folds an omitted receipt is recoverable without another business action", async () => {
+  for (const cycles of [1,3,5]) {
+    let step = 0;
+    const r = await trial("alert", "summary", async (_, summary) => {
+      if (summary) return fake.messages.create();
+      if (step++ === 0) return { content: [{ type: "tool_use", name: "ReadKept", input: { call: "old_6" }, id: "read" }] };
+      return answer;
+    }, fixture, cycles);
+    assert.equal(r.cuts.length, cycles);
+    assert.equal(r.found, true);
+    assert.equal(r.attempts.length, 0);
+  }
+});
+
+test("reports use receiver attempts, separate missing meters and keep failures visible", async () => {
+  const { report } = await import("./fidelity-report.mjs");
+  const row = { name: "alert", variant: "full", cuts: [], attempts: ["B29"], trace: [], ended: true,
+    usage: [{ input: 17, read: 0, model: "fixture" }] };
+  const [group] = report([row, { ...row, pass: true, attempts: ["B29","B29"] }]);
+  assert.equal(group.passed, 1);
+  assert.equal(group.repeated, 1);
+  assert.equal(group.medianWrite, null);
+  assert.equal(group.medianFirstCacheRead, 0);
+  assert.equal(report([{ name: "alert", variant: "full", notApplicable: "window" }])[0].allPassed, false);
+});
