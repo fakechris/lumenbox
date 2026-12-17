@@ -41,7 +41,7 @@ export const APP_HTML = String.raw`<!doctype html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>LumenBox</title>
+<title>{{@brand.title}}</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 128 128'%3E%3Crect x='4' y='4' width='120' height='120' rx='30' fill='%23231a13'/%3E%3Cpath d='M64 32 96 49 64 66 32 49Z' fill='%23d9634a'/%3E%3Cpath d='M32 49 64 66v32L32 81Z' fill='%23d9634a' fill-opacity='.62'/%3E%3Cpath d='M96 49 64 66v32l32-17Z' fill='%23d9634a' fill-opacity='.34'/%3E%3C/svg%3E">
 <script>
 var MSG = {{@messages}}, MSG_LOCALE = "{{@locale}}";
@@ -157,6 +157,7 @@ ${AGENT_ROW_STYLE}
   }
   #topbar .brand { display: flex; align-items: center; gap: 9px; font-weight: 600; font-size: 0.92rem; }
   #topbar .brand svg { border-radius: 5px; display: block; }
+  #topbar a.brand-home { color: inherit; text-decoration: none; }
   #topbar .mid {
     flex: 1; display: flex; justify-content: center; align-items: center; gap: 10px;
     font-family: var(--font-mono); font-size: 12px; color: var(--muted);
@@ -870,7 +871,7 @@ ${AGENT_ROW_STYLE}
 <header id="topbar">
   <span class="brand">
     <svg width="20" height="20" viewBox="0 0 128 128" aria-hidden="true"><rect x="4" y="4" width="120" height="120" rx="30" fill="#231a13"/><path d="M64 32 96 49 64 66 32 49Z" fill="#d9634a"/><path d="M32 49 64 66v32L32 81Z" fill="#d9634a" fill-opacity=".62"/><path d="M96 49 64 66v32l32-17Z" fill="#d9634a" fill-opacity=".34"/></svg>
-    LumenBox
+    {{@brand.name}}
   </span>
   <button class="btn ghost sm" id="work-management-nav">{{ui.wg.title}}</button><button class="btn ghost sm" id="alltasksnav">{{ui.tc.team}} <span id="alltasks-feedback" class="activity-error" role="status" aria-live="polite"></span></button>
   <span class="mid"><span id="model">&mdash;</span></span>
