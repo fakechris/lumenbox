@@ -359,14 +359,14 @@ test("every word has a section, and the inbox sorts by what the person must do",
 test("work that does not wait on you is listed by what it does wait on, and what was set aside long ago is folded (INV-3242)", () => {
   const now = Date.parse("2026-12-17T00:00:00Z"), day = 24 * 60 * 60 * 1000;
   const iso = (daysAgo: number) => new Date(now - daysAgo * day).toISOString();
-  const state = (row: { key: string }) => ({ key: row.key });
-  const workSections = pageFunction("workSections", { nextStateOf: state, WORK_STALE_MS: 7 * day }) as (groups: Record<string, unknown[]>, now: number) => Record<string, { id: string }[]>;
-  const sections = workSections({ running: [{ id: "r" }], you: [{ id: "y" }], done: [{ id: "d" }], others: [
-    { id: "ask", key: "answer", updatedAt: iso(30) }, { id: "stuck", key: "stuck", updatedAt: iso(1) },
-    { id: "paused-new", key: "paused", updatedAt: iso(2) }, { id: "handoff-old", key: "handoff", updatedAt: iso(8) }, { id: "paused-old", key: "paused", updatedAt: iso(9) },
-    { id: "paused-undated", key: "paused" },
+  // Rows as the page has them: paused at a limit, left with no continuation, or needing somebody.
+  const row = (id: string, how: "paused" | "handoff" | "answer" | "stuck", updatedAt?: string) => ({ id, status: "blocked", ...(updatedAt ? { updatedAt } : {}),
+    reading: how === "paused" ? { phase: "waiting", pausedReason: "continuations" as const } : how === "handoff" ? { phase: "waiting", blocker: { kind: "handoff" } }
+      : how === "stuck" ? { phase: "waiting", blocker: { kind: "failed" } } : { phase: "needs" } });
+  const sections = nextLogic.nextWorkSections({ running: [row("r", "stuck")], you: [row("y", "answer")], done: [row("d", "answer")], others: [
+    row("ask", "answer", iso(30)), row("stuck", "stuck", iso(1)), row("paused-new", "paused", iso(2)), row("handoff-old", "handoff", iso(8)), row("paused-old", "paused", iso(9)), row("paused-undated", "paused"),
   ] }, now);
-  const ids = (name: string) => Array.from(sections[name]!, row => row.id); // the arrays are the page realm's
+  const ids = (name: string) => sections[name]!.map(item => item.id);
   assert.deepEqual(ids("waitingElse"), ["ask", "stuck"], "needing somebody else is not being set aside, however old");
   assert.deepEqual(ids("shelved"), ["paused-new", "paused-undated"], "set aside lately; a row with no date is never folded away");
   assert.deepEqual(ids("older"), ["handoff-old", "paused-old"]);

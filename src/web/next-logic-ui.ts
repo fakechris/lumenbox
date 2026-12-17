@@ -59,6 +59,22 @@ function nextWorkGroups<R extends { id: string; status: string; reading?: { phas
   return groups;
 }
 
+/**
+ * What does not wait on the person looking, by what it does wait on (INV-3242). One group, "Not waiting on you", said what its
+ * rows were not: work that needs somebody else is apart from work set aside (paused at a limit, or left with no continuation),
+ * and what was set aside over a week ago is folded. A row with no date is never folded away.
+ */
+function nextWorkSections<R extends { status: string; updatedAt?: string; reading?: { phase: string } }>(groups: Record<string, R[]>, now: number): Record<string, R[]> {
+  const out: Record<string, R[]> = { running: groups.running ?? [], you: groups.you ?? [], waitingElse: [], shelved: [], older: [], done: groups.done ?? [] };
+  for (const row of groups.others ?? []) {
+    const key = nextStateOf(row).key;
+    if (key !== "paused" && key !== "handoff") { out.waitingElse!.push(row); continue; }
+    const at = Date.parse(row.updatedAt ?? "");
+    (Number.isFinite(at) && now - at > 7 * 24 * 60 * 60 * 1000 ? out.older : out.shelved)!.push(row);
+  }
+  return out;
+}
+
 /** Which section of the inbox an attention item sits in. */
 function nextInboxGroupOf(kind: string): string {
   if (kind === "approval" || kind === "outbox" || kind === "close-proposal" || kind === "reauthorize") return "approve";
@@ -105,7 +121,7 @@ function nextLaterTimes(now: Date): { key: string; at: string }[] {
   return [...(now.getHours() < 17 ? [{ key: "tonight", at: at(0, 18) }] : []), { key: "tomorrow", at: at(1, 9) }, { key: "monday", at: at(toMonday === 1 ? 8 : toMonday, 9) }];
 }
 
-export const nextLogic = { nextStateOf, nextGroupOf, nextWorkGroups, nextInboxGroupOf, nextProgressOf, nextAgo, nextNeedOf, nextLaterTimes };
+export const nextLogic = { nextStateOf, nextGroupOf, nextWorkGroups, nextWorkSections, nextInboxGroupOf, nextProgressOf, nextAgo, nextNeedOf, nextLaterTimes };
 
 /** The same functions, as page source. */
-export const NEXT_LOGIC_JS = [owedWork, goalPauseOf, nextStateOf, nextGroupOf, nextWorkGroups, nextInboxGroupOf, nextProgressOf, nextAgo, nextNeedOf, nextLaterTimes].map(fn => fn.toString()).join("\n");
+export const NEXT_LOGIC_JS = [owedWork, goalPauseOf, nextStateOf, nextGroupOf, nextWorkGroups, nextWorkSections, nextInboxGroupOf, nextProgressOf, nextAgo, nextNeedOf, nextLaterTimes].map(fn => fn.toString()).join("\n");
