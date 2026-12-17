@@ -93,7 +93,10 @@ test("the pages draw the installed brand, and the default stays LumenBox", () =>
     assert.match(login, /<title>SpriteOwl — 登录<\/title>/);
     assert.match(login, /<h1>登录 SpriteOwl<\/h1>/);
     const recovery = signInRecoveryPage("sign-in-required", "en");
-    assert.match(recovery, /<title>Sign in to LumenBox — SpriteOwl<\/title>/);
+    assert.match(recovery, /<title>Sign in to SpriteOwl — SpriteOwl<\/title>/);
+    assert.match(recovery, /<h1>Sign in to SpriteOwl<\/h1>/);
+    const recoveryZh = signInRecoveryPage("sign-in-required", "zh");
+    assert.match(recoveryZh, /<h1>请登录 SpriteOwl<\/h1>/);
     assert.match(recovery, /href="https:\/\/spriteowl.com\/"/);
     const classic = localizePage(APP_HTML, "en");
     assert.match(classic, /<title>SpriteOwl<\/title>/);
@@ -110,6 +113,7 @@ test("the pages draw the installed brand, and the default stays LumenBox", () =>
   assert.match(login, /<h1>Sign in to LumenBox<\/h1>/);
   const recovery = signInRecoveryPage("sign-in-required", "en");
   assert.match(recovery, /<title>Sign in to LumenBox — LumenBox<\/title>/);
+  assert.match(recovery, /<h1>Sign in to LumenBox<\/h1>/);
   assert.match(recovery, /aria-hidden="true">L<\/span><span class="brand-title">LumenBox<\/span>/);
   assert.doesNotMatch(recovery, /<a class="brand-home"/);
   const classic = localizePage(APP_HTML, "en");

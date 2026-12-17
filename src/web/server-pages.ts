@@ -126,7 +126,7 @@ export function signInRecoveryPage(
   } = {},
 ): string {
   const say = (key: string) => escapeHtml(tr(key, locale));
-  const titleText = tr(`page.recovery.${reason}`, locale);
+  const titleText = tr(`page.recovery.${reason}`, locale, reason === "sign-in-required" ? { name: productBrand().name } : {});
   const title = escapeHtml(titleText);
   const copyWord = tr("page.bootstrap.copy", locale);
   const copiedWord = escapeHtml(tr("page.bootstrap.copied", locale));
