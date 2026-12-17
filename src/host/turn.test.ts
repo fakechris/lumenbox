@@ -1980,10 +1980,10 @@ test("a turn that is still working continues instead of being abandoned", async 
 
     const transcript = registry.readTranscript(ada.id) as TranscriptEntry[];
     const text = JSON.stringify(transcript);
-    assert.match(text, /still making progress; continuing in a fresh turn/);
-    assert.match(text, /this is a fresh turn rather than a failure/, "the agent was told why");
+    assert.match(text, /Requesting continuation 1 of 3/);
+    assert.match(text, /This is continuation 1 of at most 3/, "the agent was told why");
     // And it ends by saying it ran out of budget rather than claiming a conclusion.
-    assert.match(text, /Stopped after 3 continuations/);
+    assert.match(text, /Stopped at the limit of 3 continuations/);
   } finally {
     if (previousMax === undefined) delete process.env.AGENTBOX_MAX_ROUNDS;
     else process.env.AGENTBOX_MAX_ROUNDS = previousMax;
@@ -4598,9 +4598,9 @@ test("a continuous agent's own request goes past the call count and past three f
       { client, registry, bus, box, spendLimits, resolution: undefined, turnBudget: { calls: 60, repeats: 3 }, displayIndex: 1 });
     assert.equal(capture.params.length, 2_101, "past 60 calls and past 1,600 rounds, to the end");
     const text = JSON.stringify(registry.readTranscript(ada.id));
-    assert.match(text, /continuing in a fresh turn \(continuation 4\)/);
-    assert.match(text, /continuing in a fresh turn \(continuation 5\)/);
-    assert.doesNotMatch(text, /Stopped after 3 continuations/);
+    assert.match(text, /Requesting continuation 4[.]/);
+    assert.match(text, /Requesting continuation 5[.]/);
+    assert.doesNotMatch(text, /Stopped at the limit of 3 continuations/);
     assert.doesNotMatch(text, /of at most 3/);
     assert.equal(alerts.length, 1, "one alert for the long run, not one per fresh turn");
   } finally {
@@ -4625,9 +4625,9 @@ test("a continuous agent going round the same calls with the same results is sto
     const client = fakeModel(({ index }) => message([toolUseBlock("bash", { command: `check ${index % 5}` }, `toolu_${index}`)], "tool_use"), { capture });
     await assert.rejects(runTurn(ada, [{ id: "m-flat", fromId: "user", fromName: "user", text: "work", priority: false, receivedAt: "" }], new AbortController().signal,
       { client, registry, bus, box, spendLimits, resolution: undefined, turnBudget: { calls: 100_000, repeats: 100_000 }, displayIndex: 1, onEvent: event => events.push(event) }),
-      /3 fresh turns in a row[\s\S]*nothing new is happening/);
+      /3 fresh turns in a row[\s\S]*plan and todo list unchanged/);
     assert.equal(capture.params.length, 1_600, "one fresh turn that found things, then three that found nothing new");
-    assert.match(JSON.stringify(registry.readTranscript(ada.id)), /nothing new is happening/, "the reason is in the conversation");
+    assert.match(JSON.stringify(registry.readTranscript(ada.id)), /plan and todo list unchanged/, "the reason is in the conversation");
     assert.ok(events.some(event => event.type === "stuck"), "said as an event as well as in the conversation");
   } finally {
     cleanup();

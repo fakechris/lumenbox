@@ -96,14 +96,14 @@ export class ContinuousRun {
     this.flat = this.broughtSomethingNew(rounds) ? 0 : this.flat + 1;
     if (this.flat >= FLAT_SLICES) {
       const note = `Stopping: ${FLAT_SLICES} fresh turns in a row of ${maxRounds} rounds each made only calls already made, saw no new execution status `
-        + "and left the plan and todo list as they were, so nothing new is happening. Say what is left and what is in the way.";
+        + "and left the plan and todo list unchanged. Say what is left and what is in the way.";
       return { cap: 0, note, stuck: true };
     }
     if (next > MAX_CONTINUATIONS) {
       this.lines?.alertOnce(`long run ${this.agentId}`, LONG_RUN_ALERT_HOURS, `${this.name} has been working on one piece of work for more than ${MAX_CONTINUATIONS * maxRounds} rounds `
-        + "and is still making progress. On this organisation it continues; stop it from the agent's page if it should not.", this.agentId);
+        + "under this organisation's continuous work setting. You can stop it from the agent's page.", this.agentId);
     }
-    return { cap: Number.POSITIVE_INFINITY, note: `Used all ${maxRounds} rounds and was still making progress; continuing in a fresh turn (continuation ${next}).` };
+    return { cap: Number.POSITIVE_INFINITY, note: `Reached the limit of ${maxRounds} tool rounds. Requesting continuation ${next}.` };
   }
 }
 
@@ -124,7 +124,7 @@ export function goalBudgetOnlyAlerts(lines: Lines | undefined, agentId: string |
 export function goalRunOnlyAlerts(lines: Lines | undefined, agentId: string | undefined, taskId: string, limit: "continuations" | "deadline"): boolean {
   if (!runsContinuously(lines, agentId)) return false;
   const what = limit === "continuations" ? "number of continuations" : "active time";
-  lines!.alertOnce(`goal ${taskId} ${limit}`, GOAL_ALERT_HOURS, `Goal ${taskId} has gone past its usual ${what} and is still making progress. On this organisation it continues; /goal pause stops it.`, agentId);
+  lines!.alertOnce(`goal ${taskId} ${limit}`, GOAL_ALERT_HOURS, `Goal ${taskId} has gone past its usual ${what}. Use /goal pause to stop it.`, agentId);
   return true;
 }
 

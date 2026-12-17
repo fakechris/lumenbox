@@ -194,10 +194,12 @@ test("progress is judged generously, because abandoning work is the worse mistak
 
 test("the continuation prompt says where to pick up and when to stop", () => {
   const prompt = continuationPrompt(400, 2);
-  assert.match(prompt, /this is a fresh turn rather than a failure/);
-  assert.match(prompt, new RegExp(`continuation 2\\s*of at most ${MAX_CONTINUATIONS}`));
-  // The two things it has to say: the plan survived, and do not start what you cannot finish.
-  assert.match(prompt, /plan and todo list are in your instructions above and are unchanged/);
-  assert.match(prompt, /first item that is not done/);
+  const continuous = continuationPrompt(400, 2, true);
+  for (const message of [prompt, continuous]) {
+    assert.match(message, /400 tool rounds.*continuation 2/);
+    assert.doesNotMatch(message, /making progress|need new calls|renew the budget/i);
+  }
+  assert.match(prompt, new RegExp(`of at most ${MAX_CONTINUATIONS}`));
   assert.match(prompt, /stop and say what is left/);
+  assert.doesNotMatch(continuous, /of at most/);
 });
