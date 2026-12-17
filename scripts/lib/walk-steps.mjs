@@ -2462,8 +2462,14 @@ export const STEPS = [
       }
       const [newer, older] = (await runs()).runs;
       c.routineResultsClose = Date.parse(newer.at) - Date.parse(older.at) < 120000;
+      const { schedules } = await c.get("/api/schedules");
+      const nextRun = schedules.find(row => row.slug === slug).nextRun;
+      const when = await c.page.evaluate(at => new Date(at).toLocaleString(document.documentElement.lang, { dateStyle: "medium", timeStyle: "short" }), nextRun);
       await c.page.evaluate(() => navigateView("auto"));
-      await c.page.locator("#view .row button.open").filter({ hasText: name }).click();
+      const routine = c.page.locator("#view .row button.open").filter({ hasText: name });
+      c.routineNextTime = await routine.innerText();
+      c.routineExpectedTime = c.t("ui.next.auto.next", { when });
+      await routine.click();
       const rows = c.page.locator("#view .runs .fact");
       c.routineResultTexts = [];
       for (const n of [2, 1]) {
@@ -2480,8 +2486,11 @@ export const STEPS = [
       await c.api("/api/schedules/pause", { slug });
       await c.open();
     },
-    expect: async c => want(c.routineResultsClose && c.routineResultTexts.join("|") === "Result from run 1|Result from run 2",
-      `each run must show its own result: ${JSON.stringify(c.routineResultTexts)}`),
+    expect: async c => [
+      ...want(c.routineResultsClose && c.routineResultTexts.join("|") === "Result from run 1|Result from run 2",
+        `each run must show its own result: ${JSON.stringify(c.routineResultTexts)}`),
+      ...want(inc(c.routineNextTime, c.routineExpectedTime), `next run should use the page's language: ${c.routineNextTime}`),
+    ],
     needs: 0,
   },
   {

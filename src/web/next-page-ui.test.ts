@@ -1371,6 +1371,43 @@ test("saving a model key takes the model step off Getting started without reload
   assert.deepEqual(modelStep(), [], "back in the conversation, the list no longer asks for a model");
 });
 
+test("a rejected custom configuration stays editable, while a saved but inactive configuration reloads", async () => {
+  const screen = drawFirstScreen({ state: { agents: [], box: {} }, computers: { boxes: [], own: "" },
+    setup: {}, me: { role: "admin" }, t: (key, vars) => vars?.error ?? key });
+  let reads = 0, saved = false;
+  Object.assign(screen.globals, {
+    model: { config: { presets: [{ name: "minimax" }, { name: "custom" }], config: { provider: "minimax" } } },
+    loadModel: () => { reads++; }, refresh: () => { reads++; }, toast() {},
+    postJson: (_path: string, body: Record<string, unknown>) => {
+      assert.equal(body.provider, "custom");
+      assert.equal(body.customModelSlot, "work-proxy");
+      assert.equal(body.baseUrl, null);
+      return Promise.reject(Object.assign(new Error("Enter a model, key and endpoint."), { data: { saved } }));
+    },
+  });
+  const page = pageFunctions(["modelForm", "modelBody", "selectOf", "labelled", "modelKeySource", "wireNote"], screen.globals);
+  const all = (node: PageFake): PageFake[] => [node, ...node.kids.flatMap(all)];
+  const nodes = all(page.modelForm!() as PageFake) as (PageFake & { id?: string; value?: string; focus: () => void })[];
+  for (const node of nodes) node.value ??= "";
+  const provider = nodes.find(node => node.id === "set-provider")!, slot = nodes.find(node => node.id === "set-custom-slot")!;
+  const name = nodes.find(node => node.id === "set-custom-slot-name")!, save = nodes.find(node => node.id === "set-save")!;
+  provider.value = "custom"; slot.value = "default"; provider.press!();
+  name.focus = () => {};
+  slot.value = ""; slot.press!(); name.value = "work-proxy";
+  save.press!();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(reads, 0);
+  assert.equal(save.disabled, false);
+  assert.equal(name.value, "work-proxy");
+  assert.equal(provider.value, "custom");
+  assert.equal(name.hidden, false);
+  assert.equal(nodes.find(node => node.id === "set-note")!.textContent, "Enter a model, key and endpoint.");
+  saved = true;
+  save.press!();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(reads, 2, "an applied-state failure still reloads what was saved");
+});
+
 test("the model form shows the custom provider's protocol source under its choice, and the choice starts at the protocol in effect (INV-2963)", () => {
   const screen = drawFirstScreen({ state: { agents: [], box: {} }, computers: { boxes: [], own: "" }, setup: { installationId: "i", edition: "personal", key: true }, me: { role: "admin", identity: null } });
   const presets = [{ name: "deepseek", label: "DeepSeek", model: "d", keyPresent: true }, { name: "custom", label: "custom", model: "unknown", keyPresent: true, wire: "openai", wireSource: "environment" }];

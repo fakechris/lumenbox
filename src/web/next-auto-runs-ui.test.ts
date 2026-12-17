@@ -73,7 +73,7 @@ test("a notice's runs are the history's rows: outcome in words, what started it,
   assert.match(sent!, /手动/);
   assert.match(sent!, /完成 · Sent two alerts\./);
   assert.match(sent!, /dingtalk:ops · send_alert · s1 · delivered/, "what was sent, where, and whether it arrived");
-  assert.deepEqual(rows.map(row => row.classes), [[], ["run-cause"], []], "the run the notice is about, and only that one");
+  assert.deepEqual(rows.map(row => row.classes.includes("run-cause")), [false, true, false], "the run the notice is about, and only that one");
   assert.equal(rows[1]!.children[0]!.textContent, "这条提醒说的是这一次");
   assert.doesNotMatch(quiet!, /\d{1,2}\/\d{1,2}\/\d{4}/, "a date in the page's language, not the browser's US form");
 

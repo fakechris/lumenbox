@@ -406,6 +406,10 @@ button.row { width: 100%; text-align: left; }
 .setup-done { color: var(--ok); width: 16px; } .setup-todo { color: var(--muted); width: 16px; }
 button.fact { width: 100%; text-align: left; }
 .fact.run-cause { box-shadow: inset 3px 0 0 var(--accent); padding-left: 8px; }
+.fact.notice-run { flex-wrap: wrap; justify-content: flex-start; align-items: baseline; gap: 4px 12px; min-width: 0; }
+.fact.notice-run > span { max-width: 100%; overflow-wrap: break-word; text-align: left; }
+.fact.notice-run > .run-sent:not(:empty) { flex-basis: 100%; min-width: 0; }
+.fact.notice-run > .run-sent:empty { display: none; }
 .toolrows .toolrow { flex-direction: row; align-items: center; justify-content: space-between; gap: 12px; padding: 3px 0; font-size: 12.5px; color: var(--soft); }
 .toolrows select { padding: 3px 6px; font-size: 12.5px; }
 .toolrows h2.group { margin: 10px 0 2px; }

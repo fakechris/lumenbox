@@ -215,6 +215,35 @@ try {
     extraHTTPHeaders: { authorization: "Bearer layout-fixture", "x-agentbox-user": "web:layout-viewer" },
   });
   const settings = await admin.newPage();
+  for (const width of [480, 1120]) {
+    const inbox = await admin.newPage();
+    await inbox.setViewportSize({ width, height: 800 });
+    await inbox.route("**/api/schedules/runs?*", route => route.fulfill({ json: { runs: [{
+      run: "layout-run", at: "2026-12-17T13:59:50Z", outcome: "done", said: "The synthetic routine completed.",
+      receipts: [{ kind: "send", id: "receipt", destination: "fixture:isolated", action: "deliver", status: "delivered" }],
+      ms: 5000, tokens: 1234,
+    }] } }));
+    await inbox.goto(`${meta.base}/?ui=next&lang=en&view=inbox`);
+    await inbox.waitForSelector(".agent", { state: "attached" });
+    await inbox.evaluate(() => {
+      document.getElementById("view").appendChild(inboxRow({
+        kind: "nudged", ref: "layout-run", title: "Routine", resolution: { kind: "inspect", subject: "layout-routine" },
+      }, false));
+    });
+    await inbox.getByRole("button", { name: "Check runs", exact: true }).click();
+    for (const token of ["fixture:isolated", "tokens"]) {
+      const text = inbox.locator(".inbox-row .fact > span").filter({ hasText: token });
+      await text.waitFor();
+      assert.equal(await text.evaluate((element, word) => {
+        const text = element.firstChild, at = text.textContent.indexOf(word), range = document.createRange();
+        range.setStart(text, at);
+        range.setEnd(text, at + word.length);
+        const rects = [...range.getClientRects()], bounds = element.closest(".under").getBoundingClientRect();
+        return rects.length === 1 && rects[0].left >= bounds.left && rects[0].right <= bounds.right + 1;
+      }, token), true, `Inbox ${width}: ${token} splits or leaves the row`);
+    }
+    await inbox.close(); cases++;
+  }
   const people = settings.getByRole("heading", { name: "People", exact: true });
   const nav = settings.locator(".settings-shell .settings-nav");
   await settings.goto(`${meta.base}/?ui=next&lang=en`);

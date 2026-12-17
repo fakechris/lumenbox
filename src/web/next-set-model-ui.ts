@@ -174,8 +174,9 @@ function modelForm() {
     // Getting started reads /api/setup, which only refresh() reads again: without it the list kept asking for a model (INV-2323).
     postJson("/api/config", modelBody(form(), overridesProvider)).then(function (got) {
       model.note = got.note || t("ui.next.settings.saved2"); model.test = ""; if (typeof agentConfig !== "undefined") agentConfig.presets = null; loadModel(); refresh(); }, function (error) {
-      // "Saved, but not in effect" is still a save: what the server holds is read again.
-      save.disabled = false; failed(error); loadModel(); refresh();
+      save.disabled = false;
+      if (error.data && error.data.saved === true) { failed(error); loadModel(); refresh(); return; }
+      note.textContent = t("ui.next.failed", { error: error.message });
     });
   });
   test.addEventListener("click", function () {

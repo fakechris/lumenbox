@@ -44,6 +44,7 @@ function showNoticeRuns(item, inspect, under) {
     var cause = item.routine && item.routine.run;
     runs.forEach(function (run) {
       var line = runLine(run, { slug: scope.slug, boxId: got.boxId || scope.boxId, pastOnly: true });
+      line.classList.add("notice-run");
       if (cause && run.run === cause) {
         line.classList.add("run-cause");
         line.insertBefore(el("span", "chip", t("ui.next.auto.cause")), line.firstChild);
@@ -472,7 +473,7 @@ function renderAuto(view) {
     if (routine.heading) { list.appendChild(el("h2", "group", routine.heading)); return; }
     var row = el("div", "row"), open = el("button", "open"), body = el("span", "body"), acts = el("span", "acts");
     var toggle = el("button", "act", t(routine.paused ? "ui.app.turn-on" : "ui.next.auto.pause")), run = el("button", "act", t("ui.next.auto.run"));
-    var when = routine.nextRun ? t("ui.next.auto.next", { when: new Date(routine.nextRun).toLocaleString() }) : routine.paused || routine.ended ? "" : t("ui.next.auto.event");
+    var when = routine.nextRun ? t("ui.next.auto.next", { when: runWhen(routine.nextRun) }) : routine.paused || routine.ended ? "" : t("ui.next.auto.event");
     body.appendChild(el("div", "title", routine.name || routine.slug));
     if (routine.bufferedWindows) body.appendChild(el("div", "why", t("ui.next.auto.buffered", { n: routine.bufferedWindows })));
     if (routine.windowTiming && routine.windowTiming.over) body.appendChild(el("div", "why", t("ui.next.auto.windowTiming", routine.windowTiming)));
