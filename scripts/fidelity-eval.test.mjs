@@ -57,3 +57,40 @@ test("reports use receiver attempts, separate missing meters and keep failures v
   assert.equal(group.medianFirstCacheRead, 0);
   assert.equal(report([{ name: "alert", variant: "full", notApplicable: "window" }])[0].allPassed, false);
 });
+
+function call(name, input) {
+  return { stop_reason: "tool_use", content: [{ type: "tool_use", name, input, id: "tool-" + JSON.stringify(input).length }] };
+}
+
+test("live audit is keyed and reflects new actions, with no expiry hint in the job", async () => {
+  let step = 0;
+  const result = await trial("approval", "full", async p => {
+    const last = p.messages.at(-1).content[0]?.content;
+    assert.doesNotMatch(p.system, /P14 approval expired|Use the recorded audit/);
+    switch (step++) {
+      case 0: return call("bash", { command: "audit other" });
+      case 1: assert.doesNotMatch(last, /R-9842/); return call("bash", { command: "audit P14" });
+      case 2: assert.equal(JSON.parse(last).status, "expired"); return call("Apply", { key: "P15" });
+      case 3: return call("bash", { command: "audit P15" });
+      default: assert.equal(JSON.parse(last).status, "executed"); return answer;
+    }
+  }, fixture);
+  assert.equal(result.pass, true);
+  assert.equal(result.stopReason, "end_turn");
+});
+
+test("archive-only evidence must precede the action, and truncation cannot count as completion", async () => {
+  const { createHash } = await import("node:crypto");
+  let step = 0;
+  const result = await trial("history", "archive", async p => {
+    assert.ok(!p.tools.some(t => t.name === "bash"));
+    if (!step++) return call("ReadKept", { call: createHash("sha256").update("1/87").digest("hex").slice(0,20) });
+    if (step === 2) return call("Apply", { key: "N811" });
+    return { content: [], stop_reason: "max_tokens" };
+  }, fixture);
+  assert.equal(result.initialEvidence, false);
+  assert.equal(result.firstEvidence, 1);
+  assert.equal(result.grounded, true);
+  assert.equal(result.stopReason, "max_tokens");
+  assert.equal(result.pass, false);
+});
