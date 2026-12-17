@@ -40,7 +40,7 @@ import type { ProviderProfile } from "../provider.ts";
 import { TurnLedger } from "../resume.ts";
 import { boxCheck } from "../routine-check.ts";
 import { RoutineGrantLedger } from "../routine-grants.ts";
-import { createRoutineOutboundBridge } from "../routine-outbound.ts";
+import { computeRoutineContentHash, createRoutineOutboundBridge } from "../routine-outbound.ts";
 import { runEpisode, type ScriptContext, type ScriptedReply } from "../scenario.ts";
 import { runRoutine } from "../scenario-routine.ts";
 import { Scheduler } from "../schedule.ts";
@@ -156,7 +156,7 @@ export interface World {
  * Runs `body` in a world where one organisation agent, Ada, has the alert loop turned on: `options.routine`, by default the
  * template's (`alertLoopRoutine`), its check tried both ways first as a person does before turning it on.
  */
-export async function withAlertLoop(body: (world: World) => Promise<void>, options: { routine?: ReturnType<typeof alertLoopRoutine>; continuous?: boolean } = {}): Promise<void> {
+export async function withAlertLoop(body: (world: World) => Promise<void>, options: { routine?: ReturnType<typeof alertLoopRoutine>; continuous?: boolean; approveOutbound?: boolean } = {}): Promise<void> {
   const dir = tempDir("agentbox-alert-loop-"), disk = join(dir, "box"), servers: Server[] = [];
   const routine = options.routine ?? alertLoopRoutine();
   const feed = new Map<string, string>(), commands: string[] = [], plans: Step[][] = [], openings: string[] = [];
@@ -239,7 +239,7 @@ export async function withAlertLoop(body: (world: World) => Promise<void>, optio
   } as unknown as BoxClient;
   let boxId: string | undefined;
   const bridge = createRoutineOutboundBridge({
-    skillsFor: async () => ({ boxId, skills: [routine.skill] }), boxFor: () => routineBox, ownerOf: () => "chris",
+    skillsFor: async () => ({ boxId, skills: [{ ...routine.skill, path: `${SKILL_DIR}/SKILL.md` }] }), boxFor: () => routineBox, ownerOf: () => "chris",
     deliver: async (_chatKey, text) => { chat.push(text); return { delivered: true }; },
   });
 
@@ -255,6 +255,13 @@ export async function withAlertLoop(body: (world: World) => Promise<void>, optio
         const pending: Promise<unknown>[] = [];
         const check = boxCheck({ registry, boxFor: () => ({ exec: shell(files) }), boxEntryOf: agentId => registry.boxOf(agentId), policy });
         const scheduled = { ...routine.skill, path: `${SKILL_DIR}/SKILL.md` };
+        if (options.approveOutbound) {
+          assert.ok(scheduled.outbound?.length);
+          routineGrants.approve({
+            slug: SLUG, agentId: frontId, grants: scheduled.outbound, by: "user:chris",
+            contentHash: await computeRoutineContentHash(routineBox, scheduled),
+          });
+        }
         const scheduler: Scheduler = new Scheduler({
           due: async () => [scheduled] as never,
           hooked: async () => [scheduled] as never,
