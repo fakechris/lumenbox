@@ -225,14 +225,16 @@ function renderSideNeeds() {
       btn.type = "button";
       btn.appendChild(el("span", "", (itemTitle(item) || owedText(item)) + (rows.length > 1 ? " (" + rows.length + ")" : "")));
       btn.addEventListener("click", function () {
-        if (rows.length > 1) { navigateView("inbox"); return; }
+        if (rows.length > 1) { showInboxRow(item); return; }
         if (goToItem(item)) return; // its message, else the place that resolves it, as its inbox row (next-land-ui.ts)
         // Neither: it is in its agent's conversation, as an entry of the pill (INV-2871); open that entry. Never a press that shows nothing.
         var targetAgent = itemAgent(item), targetConv = itemConversation(item);
-        if (!targetAgent) { navigateView("inbox"); return; }
+        if (!targetAgent) { showInboxRow(item); return; }
         if (targetConv !== "main" && typeof showConversation === "function") showConversation(targetAgent, targetConv); else openChat(targetAgent);
         var agent = next.agents[chat.agentId], entry = agent ? entryFor(dockEntries(agent), item) : null;
-        openFocusNeed(entry ? entry.id : "");
+        // No entry of the pill stands for it in the conversation that opened: its row of the inbox, never a chat that says nothing (INV-3239).
+        if (!entry) { showInboxRow(item); return; }
+        openFocusNeed(entry.id);
       });
       list.appendChild(btn);
     });

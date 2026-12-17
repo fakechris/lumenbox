@@ -4019,7 +4019,8 @@ test("top floating pill opens centered focus decision popover, inline checkpoint
   const sideBox = makeBox(), sideNeeds = makeBox(), sideList = makeBox(), sideMeta = makeBox();
   const jumped: string[] = [];
   const nowIso = new Date().toISOString();
-  const goToItem = pageFunction("goToItem", { landOn: (item: { ref: string }) => jumped.push(`land:${item.ref}`), inboxPlace: (item: { place?: { view: string } }) => (item.place ? { go: () => jumped.push(`place:${item.place!.view}`) } : null) });
+  const showInboxRow = (item: { ref: string }) => jumped.push(`inbox:${item.ref}`);
+  const goToItem = pageFunction("goToItem", { showInboxRow, landOn: (item: { ref: string }) => jumped.push(`land:${item.ref}`), inboxPlace: (item: { place?: { view: string } }) => (item.place ? { go: () => jumped.push(`place:${item.place!.view}`) } : null) });
   const side = {
     mine: [{ ref: "t1", title: "Approve 0.4.19 release" }] as Record<string, unknown>[],
     unread: [{ ref: "t9", title: "Close the old thread?", kind: "close-proposal" }], // to read: said beside, never counted (INV-2738)
@@ -4042,7 +4043,7 @@ test("top floating pill opens centered focus decision popover, inline checkpoint
     openChat: (id: string) => jumped.push(`chat:${id}`),
     openFocusNeed: (id: string) => jumped.push(`focus:${id}`),
     navigateView: (v: string) => jumped.push(`nav:${v}`),
-    goToItem,
+    goToItem, showInboxRow,
   };
   const renderSideNeeds = pageFunction("renderSideNeeds", sideWorld) as () => void;
   renderSideNeeds();
@@ -4061,7 +4062,18 @@ test("top floating pill opens centered focus decision popover, inline checkpoint
   side.mine = [{ kind: "exception", ref: "x2", title: "Handed to nobody" }];
   jumped.length = 0;
   renderSideNeeds(); sideList.kids[0]!.press!();
-  assert.deepEqual(jumped, ["nav:inbox"], "an item with no agent has no conversation: the inbox");
+  assert.deepEqual(jumped, ["inbox:x2"], "an item with no agent has no conversation: its row of the inbox");
+  // A routine's notice is settled on its own row (INV-3239). Its place is the system page, which an admin was sent to and nobody
+  // else could open; whoever presses it now, and whether or not the page knows their role yet, lands on that row.
+  side.mine = [{ kind: "exception", ref: "x3", agentId: "ada", place: { view: "system" }, resolution: { kind: "unreported", subject: "mdr-group-listener" } }];
+  jumped.length = 0;
+  renderSideNeeds(); sideList.kids[0]!.press!();
+  assert.deepEqual(jumped, ["inbox:x3"], "one place for a routine's notice: its inbox row, never the system page or a bare chat");
+  // The conversation that opened has no entry standing for the item (a topic is open): the inbox row, not a chat that says nothing.
+  side.mine = [{ kind: "exception", ref: "x4", agentId: "ada", stall: { name: "Watch", count: 1, since: "2026-12-03T04:00:00.000Z" } }];
+  jumped.length = 0;
+  renderSideNeeds(); sideList.kids[0]!.press!();
+  assert.deepEqual(jumped, ["chat:ada", "inbox:x4"], "no entry of the pill: the row, and never an empty focus");
   side.mine = [{ ref: "t1", title: "Approve 0.4.19 release" }];
   renderSideNeeds();
   // The same jump as the inbox and the pill (INV-2739): its message when it has one, else the place that resolves it.
@@ -4071,6 +4083,20 @@ test("top floating pill opens centered focus decision popover, inline checkpoint
   jumped.length = 0;
   for (const kid of sideList.kids) kid.press!();
   assert.deepEqual(jumped, ["land:t1", "place:auto"]);
+
+  // The row asked for is marked, its cluster opened, and scrolled to once: a poll that redraws the inbox keeps the mark and leaves the page where it is.
+  const focusNext = { inboxFocus: "exception:x3", inboxFocusFresh: true };
+  const markInboxFocus = pageFunction("markInboxFocus", { next: focusNext }) as (list: unknown) => void;
+  const scrolled: string[] = [], classes: string[] = [];
+  const cluster = { tagName: "DETAILS", open: false, parentNode: null as unknown };
+  const row = (key: string, parent: unknown) => ({ dataset: { item: key }, parentNode: parent, classList: { add: (name: string) => classes.push(`${key}:${name}`) }, scrollIntoView: () => scrolled.push(key) });
+  const listNode = { querySelectorAll: () => [row("question:q1", null), row("exception:x3", cluster)] };
+  cluster.parentNode = listNode;
+  markInboxFocus(listNode);
+  assert.deepEqual([classes, scrolled, cluster.open, focusNext.inboxFocus, focusNext.inboxFocusFresh], [["exception:x3:inbox-focus"], ["exception:x3"], true, "exception:x3", false]);
+  markInboxFocus(listNode);
+  assert.deepEqual([classes.length, scrolled.length], [2, 1], "redrawn: marked again, not scrolled again");
+  assert.equal((pageFunction("inboxRowKey", {}) as (item: unknown) => string)({ kind: "exception", ref: "x3" }), "exception:x3");
 });
 
 test("in-conversation entity pills, structured Review / Diff pane, and local host status + CLI fallback (INV-2547)", () => {
