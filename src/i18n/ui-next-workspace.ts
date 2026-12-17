@@ -290,6 +290,7 @@ export const UI_NEXT_WORKSPACE: Record<string, readonly [zh: string, en: string]
   "ui.next.model.customSlotHint": ["保存后切换配置。每组配置有自己的模型、接口地址、接口协议和 API 密钥。", "Save to switch. Each configuration has its own model, base URL, wire protocol and API key."],
   "ui.next.model.customSlotNameRequired": ["请输入配置名称。", "Enter a configuration name."],
   "ui.next.model.wire.anthropic": ["Anthropic Messages API", "Anthropic Messages API"],
+  "ui.next.model.nonStrictTools": ["显式允许省略工具可选参数（strict: false）。仅在网关强制填满参数时开启。", "Send strict: false to allow optional tool arguments to be omitted. Enable only if the gateway requires every field."],
   "ui.next.model.wire.openai": ["OpenAI Chat Completions", "OpenAI Chat Completions"],
   "ui.next.model.wireSaved": ["当前使用：{wire}，来自已保存的设置。", "In effect: {wire}, from the saved setting."],
   "ui.next.model.wireEnvironment": ["当前使用：{wire}，由启动 LumenBox 时的环境变量 AGENTBOX_WIRE 决定，优先于这里保存的设置。要让这里的选择生效，请去掉该变量后重启。", "In effect: {wire}, set by the environment variable AGENTBOX_WIRE that LumenBox was started with. It overrides what is saved here; remove the variable and restart for this choice to apply."],

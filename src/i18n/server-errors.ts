@@ -314,6 +314,7 @@ export const SERVER_ERRORS = {
   "err.custom-slot-exists": ["此配置名称已存在，请使用不同的名称。", "That configuration name already exists. Choose a different name."],
   "err.custom-slot-unknown": ["找不到该配置，请刷新后重新选择。", "That configuration was not found. Refresh and select it again."],
   "err.custom-slot-in-use": ["该配置仍在使用中，请先切换安装默认值和引用它的智能体。", "Switch the default and any agents using this configuration before deleting it."],
+  "err.custom-tool-route": ["启用 strict: false 时，请填写模型名称和接口地址，或取消勾选。", "Enter the model and base URL for strict: false, or turn the option off."],
   "err.custom-slot-required": ["请填写模型、有效的 HTTP(S) 接口地址和 API 密钥。", "Enter a model, a valid HTTP(S) base URL, and an API key."],
   "err.model-test-parameter": ["此模型不接受请求中的参数。请更新 LumenBox 或在设置 → 模型中选择其他模型后重试。", "This model does not accept a request parameter. Update LumenBox or choose another model in Settings → Model, then test again."],
   "err.model-test-wire-mismatch": ["连接正常，但工具调用的参数没有传回来：接口协议很可能与这个地址不匹配。请换另一种协议后再测试。", "The connection works, but the tool call came back without its argument: the wire protocol most likely does not match this address. Choose the other protocol and test again."],

@@ -12,6 +12,7 @@ export interface CustomModelSlot {
   key?: string;
   legacyAgents?: boolean;
   allowWorkers?: boolean;
+  nonStrictTools?: boolean;
   auth?: "bearer" | "x-api-key";
   maxTokens?: number;
   contextWindow?: number;
@@ -29,6 +30,7 @@ export function customSlotName(value: unknown): string | undefined {
 
 export function slotOptions(raw: Partial<Record<keyof CustomModelSlot, unknown>>) {
   const result: CustomModelSlot = { name: "" };
+  if (raw.nonStrictTools === true) result.nonStrictTools = true;
   if (raw.auth === "x-api-key" || raw.auth === "bearer") result.auth = raw.auth;
   for (const key of ["allowWorkers", "vision", "effort", "promptCaching", "adaptiveThinking"] as const)
     if (typeof raw[key] === "boolean") result[key] = raw[key];
