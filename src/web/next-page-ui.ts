@@ -110,6 +110,8 @@ a { color: inherit; }
 .side { width: 248px; flex: none; background: var(--rail); border-right: 1px solid var(--border); display: flex; flex-direction: column; padding: 14px 10px; gap: 6px; min-height: 0; }
 .brand { display: flex; align-items: center; gap: 10px; font-weight: 600; padding: 0 6px 8px; }
 .brand .logo { width: 26px; height: 26px; border-radius: 7px; background: var(--text); color: var(--bg); display: grid; place-items: center; font-weight: 700; font-size: 13px; }
+.brand-home { display: flex; align-items: center; gap: 10px; min-width: 0; flex: 1; color: inherit; text-decoration: none; }
+a.brand-home:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 8px; }
 .needs { display: flex; align-items: center; justify-content: space-between; padding: 8px 10px; border-radius: 10px; background: var(--warn-soft); color: var(--warn); font-size: 13px; font-weight: 500; }
 .agents { flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column; gap: 2px; }
 .agent { display: flex; align-items: center; gap: 10px; padding: 8px; border-radius: 10px; text-align: left; width: 100%; }
@@ -442,7 +444,7 @@ button.link { text-align: left; font-weight: 600; text-decoration: underline; te
 .setting .fold-body textarea { min-height: 160px; }
 /* Under the desktop app: the header and the brand drag the window; on a Mac the brand sits below the window's buttons. */
 body.electron header.bar, body.electron .brand { -webkit-app-region: drag; }
-body.electron header.bar button, body.electron header.bar select, body.electron header.bar input, body.electron header.bar a { -webkit-app-region: no-drag; }
+body.electron header.bar button, body.electron header.bar select, body.electron header.bar input, body.electron header.bar a, body.electron .brand a { -webkit-app-region: no-drag; }
 body.electron-mac .side { padding-top: 40px; }
 .sandbox-why a { color: inherit; text-decoration: underline; margin-right: 8px; }
 .shelf .fact { align-items: center; } .shelf h2.group { margin: 10px 0 2px; }
@@ -515,7 +517,7 @@ export const NEXT_HTML = `<!doctype html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{{ui.next.title}}</title>
+<title>{{@brand.title}}</title>
 <link rel="icon" href="data:,">
 <script>${STRIP_TOKEN_JS}${SIGN_IN_AGAIN_JS}</script>
 <script src="/vendor/markdown-it.js"></script>
@@ -535,7 +537,7 @@ ${NEXT_SET_SKILLS_CSS}${NEXT_SET_ORG_CONNECTORS_CSS}${NEXT_SET_TOPOLOGY_CSS}${NE
 })();
 </script>
 <nav class="side" aria-label="{{ui.next.nav.label}}">
-  <div class="brand"><span class="logo" aria-hidden="true">L</span><span class="brand-title">{{ui.next.title}}</span>
+  <div class="brand">{{@brand.home}}
     <button type="button" class="side-toggle" id="side-toggle" aria-expanded="true" aria-label="{{ui.next.side.collapse}}" title="{{ui.next.side.collapse}}">«</button></div>
   <div id="box-members" hidden></div>
   <div class="side-needs-box" id="needs-box" hidden>

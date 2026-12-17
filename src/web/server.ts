@@ -109,6 +109,7 @@ import type { TurnEvent } from "../host/turn.ts";
 import { LOGIN_PAGE, pageChoice, localeOf, localizeScript, requestLocaleOf } from "./page-locale.ts";
 import { apiError, localizedBody } from "./api-error.ts";
 import { bootstrapPage, desktopWaitingPage, oauthResultPage, signInRecoveryPage } from "./server-pages.ts";
+import { installProductBrand, readProductBrand } from "./brand.ts";
 import { doorSignInFor, doorSignInHandler } from "./door-sign-in.ts";
 import { signInCallbackUrl, parsePublicUrlInput, invitationLink, loginPageWithDoors, signsInOnWeb, webSignInDoors, wantsHtml, type WebSignInType } from "./sign-in.ts";
 import { organisationDiscoveryQr } from "./organisation-discovery.ts";
@@ -456,6 +457,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
 }
 
 async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdHome>, log: (line: string) => void): Promise<() => void> {
+  installProductBrand(readProductBrand(process.env)); // the sidebar and the document title; a bad file refuses to start
   try { applyPendingMerge(mergePaths(), log); } catch (error) { log(`upgrade: the confirmed merge of this installation's people did not run (${error instanceof Error ? error.message : String(error)}); it stays pending and is tried again at the next start (INV-1698)`); } // a confirmed "these are all me", before any store is opened
   const registry = new AgentRegistry();
   /**

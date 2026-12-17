@@ -7,6 +7,7 @@
 
 import type { Locale } from "../i18n/locale.ts";
 import { tr } from "../i18n/messages.ts";
+import { brandHomeHtml, escapeBrandHtml, productBrand } from "./brand.ts";
 
 function escapeHtml(value: string): string {
   return value.replace(/[&<>"']/g, char => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char]!);
@@ -29,7 +30,8 @@ const SERVER_PAGE_CSS = [
   ".shell{width:min(var(--w,560px),100%)}.card{background:var(--surface);border:1px solid var(--border);border-radius:18px;padding:28px 30px;box-shadow:var(--shadow)}",
   ".top{display:flex;align-items:center;gap:10px;margin-bottom:20px;padding-bottom:16px;border-bottom:1px solid var(--border)}",
   ".logo{width:28px;height:28px;border-radius:8px;background:var(--text);color:var(--bg);display:grid;place-items:center;font-weight:700;font-size:14px;flex:none}",
-  ".brand{font-weight:600;font-size:15px;letter-spacing:-.01em}.badge{font-size:12px;font-weight:500;padding:2px 9px;border-radius:999px;background:var(--rail);color:var(--soft);border:1px solid var(--border)}",
+  ".brand-home{display:flex;align-items:center;gap:10px;min-width:0;color:inherit;text-decoration:none}",
+  ".brand,.brand-title{font-weight:600;font-size:15px;letter-spacing:-.01em}.badge{font-size:12px;font-weight:500;padding:2px 9px;border-radius:999px;background:var(--rail);color:var(--soft);border:1px solid var(--border)}",
   ".langs{margin-left:auto;display:flex;gap:4px;font-size:12px}.langs a{color:var(--muted);text-decoration:none;padding:3px 7px;border-radius:6px}",
   ".langs a[aria-current='true']{background:var(--rail);color:var(--text);font-weight:600}",
   "h1{margin:0 0 6px;font-size:22px;font-weight:650;letter-spacing:-.015em;line-height:1.3}",
@@ -78,10 +80,11 @@ function pageShell(options: {
       `<a href="?lang=en${keep}"${locale === "en" ? ' aria-current="true"' : ""}>EN</a></nav>`
     : "";
   const badgeHtml = badge ? `<span class="badge">${escapeHtml(badge)}</span>` : "";
+  const brand = productBrand();
   return `<!doctype html><html lang="${lang(locale)}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">` +
-    `<title>${escapeHtml(title)} — LumenBox</title><style>${SERVER_PAGE_CSS}</style></head>` +
+    `<title>${escapeHtml(title)} — ${escapeBrandHtml(brand.title)}</title><style>${SERVER_PAGE_CSS}</style></head>` +
     `<body${bodyAttrs ? ` ${bodyAttrs}` : ""}><main class="shell" style="--w:${width}px"><div class="card">` +
-    `<header class="top"><span class="logo" aria-hidden="true">L</span><span class="brand">LumenBox</span>${badgeHtml}${switcher}</header>` +
+    `<header class="top">${brandHomeHtml(brand)}${badgeHtml}${switcher}</header>` +
     `${content}</div></main>${script}</body></html>`;
 }
 

@@ -25,6 +25,7 @@ export const NEXT_SIDEBAR_COLLAPSE_CSS = `
 @media (min-width: 721px) {
   body[data-side-collapsed="1"] .side { width: 64px; padding: 14px 8px; align-items: center; }
   body[data-side-collapsed="1"] .brand { padding: 0 0 8px; flex-direction: column; gap: 6px; width: 100%; }
+  body[data-side-collapsed="1"] .brand-home { flex: none; }
   body[data-side-collapsed="1"] .brand-title { display: none; }
   body[data-side-collapsed="1"] .side-toggle { margin-left: 0; }
   body[data-side-collapsed="1"] #box-members,

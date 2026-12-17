@@ -22,7 +22,7 @@ export const LOGIN_HTML = `<!doctype html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>{{ui.login.lumenbox-sign-in}}</title>
+<title>{{@brand.loginTitle}}</title>
 <style>
   :root { color-scheme:light dark; --bg:#f7f6f2; --surface:#fffdfa; --text:#1f1a17; --soft:#443a32; --muted:#71675d;
           --border:#e7e1d8; --strong:#cdc4b6; --accent:#9f4f24; --accent-soft:#f4dfd2; --accent-fg:#fff; --bad:#b04545; }
@@ -33,6 +33,7 @@ export const LOGIN_HTML = `<!doctype html>
   .card { width:min(440px,100%); box-sizing:border-box; padding:28px 30px; background:var(--surface); border:1px solid var(--border); border-radius:18px; box-shadow:0 12px 36px rgba(31,26,23,.06); }
   .top { display:flex; align-items:center; gap:10px; margin-bottom:18px; padding-bottom:14px; border-bottom:1px solid var(--border); font-weight:600; font-size:15px; }
   .logo { width:26px; height:26px; border-radius:7px; background:var(--text); color:var(--bg); display:grid; place-items:center; font-weight:700; font-size:13px; }
+  .brand-home { display:flex; align-items:center; gap:10px; color:inherit; text-decoration:none; }
   h1 { margin:0 0 6px; font-size:21px; font-weight:650; letter-spacing:-.01em; } p.sub { margin:0 0 18px; color:var(--muted); font-size:13.5px; }
   .setup-banner { margin:0 0 16px; padding:12px 14px; border-radius:11px; background:var(--accent-soft); color:var(--text); font-size:13px; line-height:1.5; }
   .setup-banner a { color:var(--accent); font-weight:600; text-decoration:underline; } label { display:block; font-size:12.5px; font-weight:600; color:var(--soft); margin:14px 0 6px; }
@@ -45,8 +46,8 @@ export const LOGIN_HTML = `<!doctype html>
 </head>
 <body>
 <div class="card">
-  <div class="top"><span class="logo" aria-hidden="true">L</span><span>LumenBox</span></div>
-  <h1>{{ui.login.sign-in-to-lumenbox}}</h1>
+  <div class="top">{{@brand.home}}</div>
+  <h1>{{@brand.signIn}}</h1>
   <p class="sub">{{ui.login.an-admin-gives-you-a}}</p>
   <!--bootstrap-setup--><p class="setup-banner"><a href="/bootstrap">{{ui.login.set-up-the-first-administrator}}</a> {{ui.login.on-a-new-installation}}</p><!--/bootstrap-setup--><!--sign-in-doors-->
   <label for="code">{{ui.login.invite-code}}</label>
