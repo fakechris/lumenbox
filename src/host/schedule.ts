@@ -375,10 +375,10 @@ export class Scheduler {
     const assigned = run.alertIds ?? candidates.filter(id => !this.incidents.done(run.key, id) && !this.incidents.unresolved(run.key, [id]));
     const triggerLength = prompt.length - (run.historyLength ?? 0);
     prompt += this.incidents.bind(run, agent, assigned);
-    if (this.deps.requestHelp) run.requestHelp = (kind, ids) => this.deps.requestHelp!(run.key, agent, kind, ids ?? assigned, {
+    if (this.deps.requestHelp) run.requestHelp = (kind, ids, asked) => this.deps.requestHelp!(run.key, agent, kind, ids ?? assigned, {
       runId: run.id, ...(skill.process ? { process: skill.process.name } : {}),
       ...(run.trigger === "event" ? { channel: "match" in skill ? "listener" : "webhook" } : {}),
-    });
+    }, asked);
     const amendment = skill.process && definition && this.revisions.history({ key: run.key, agent, base: definition }).at(-1);
     if (amendment) prompt += supplement(amendment.text);
     if (this.deps.requestHelp || skill.process || assigned.length || run.trigger === "event") run.source = routineSource(run, prompt);
