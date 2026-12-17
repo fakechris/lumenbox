@@ -46,8 +46,14 @@ function dutyControls(item, node, open, body, acts, under) {
   var duty = item.duty, key = "duty:" + item.ref + ":" + duty.version;
   function label(name) { return t("ui.next.duty." + name); }
   node.dataset.duty = duty.kind;
-  var meta = [duty.at && new Date(duty.at).toLocaleString(document.documentElement.lang || undefined, { dateStyle: "short", timeStyle: "short" }), duty.alertId && label("alert") + " " + duty.alertId];
-  body.appendChild(el("div", "duty-meta", meta.filter(Boolean).join(" · ")));
+  // What the run said it needs, on the row itself (INV-3249); when it said nothing, that is said, not left for the person to find out.
+  if (duty.kind !== "credential") body.appendChild(el("div", "duty-asked", duty.asked || t("ui.next.duty.notSaid")));
+  // A long alert id is cut for reading; the whole of it is the row's hover.
+  var alertId = String(duty.alertId || ""), shortId = alertId.length > 12 ? alertId.slice(0, 8) + "…" : alertId;
+  var meta = [duty.at && new Date(duty.at).toLocaleString(document.documentElement.lang || undefined, { dateStyle: "short", timeStyle: "short" }), alertId && label("alert") + " " + shortId];
+  var metaLine = el("div", "duty-meta", meta.filter(Boolean).join(" · "));
+  if (alertId) metaLine.title = alertId;
+  body.appendChild(metaLine);
   var handle = el("button", "act");
   function expanded(yes) {
     handle.textContent = label(yes ? "collapse" : "handle");
@@ -60,7 +66,7 @@ function dutyControls(item, node, open, body, acts, under) {
     under.replaceChildren();
     expanded(true);
     var action = draft.action, buttons = el("div", "acts");
-    function choose(name) { draft.action = name; draw(draft); under.querySelector("textarea, select:not(.duty-more), button")?.focus(); }
+    function choose(name) { draft.action = name; draw(draft); under.querySelector("textarea, select, button")?.focus(); }
     function button(caption, style, fn) {
       var b = el("button", style, caption);
       b.addEventListener("click", fn); buttons.appendChild(b); return b;
@@ -71,15 +77,17 @@ function dutyControls(item, node, open, body, acts, under) {
       var hint = duty.kind === "credential" ? t("ui.next.duty.repair") : duty.kind === "risk" && !duty.question && !draft.report
         ? t("ui.next.duty.missing") : t("ui.next.duty.guide." + duty.kind);
       under.appendChild(el("div", "why", hint));
-      if (primary) button(t("ui.next.duty.start." + primary), "act-primary", function () { choose(primary); });
-      var more = el("select", "duty-more");
-      more.setAttribute("aria-label", label("more")); option(more, "", label("more"));
-      if (duty.kind === "input") option(more, "ask", label("ask"));
-      if (duty.kind !== "credential") option(more, "decline", label("decline"));
-      if (draft.choices.length) option(more, "handoff", label("handoff"));
-      option(more, "dismiss", label("dismiss"));
-      more.addEventListener("change", function () { if (more.value) choose(more.value); });
-      buttons.appendChild(more);
+      // Every way out is a button that says what it does (INV-3249): a menu named "Other actions" told nobody what would happen.
+      var ways = (primary ? [primary] : []).concat(duty.kind === "input" && primary !== "ask" ? ["ask"] : [], duty.kind !== "credential" ? ["decline"] : [],
+        draft.choices.length ? ["handoff"] : [], ["dismiss"]);
+      buttons.className = "duty-ways";
+      ways.forEach(function (name) {
+        var way = el("div", "duty-way"), press = el("button", name === primary ? "act-primary" : "act", name === primary ? t("ui.next.duty.start." + name) : label(name));
+        press.dataset.dutyWay = name;
+        press.addEventListener("click", function () { choose(name); });
+        way.appendChild(press); way.appendChild(el("span", "why", t("ui.next.duty.does." + name)));
+        buttons.appendChild(way);
+      });
     } else {
       var instruction = t("ui.next.duty.confirm." + action);
       under.appendChild(el("div", "why", instruction));
