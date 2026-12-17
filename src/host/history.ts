@@ -344,6 +344,8 @@ export function historyReading(result: HistoryResult, query: HistoryQuery, owner
   ].join("\n") : "";
   return withReadOutcome({
     ...(h && { history: h }),
+    ...(result.around ? { note: `${result.around} is shown up to ${AROUND_ENTRY_CHARS} chars, its neighbours to ${ENTRY_CHARS}` } :
+      h?.omittedEntries || h?.previewClipped ? { note: `each entry is cut to ${ENTRY_CHARS} chars per text block when longer` } : {}),
     completeness: result.problem ? "unavailable" : h?.excerpts || h?.previewClipped || h?.omittedEntries ? "clipped" : "full",
     shape: { entries: result.lines.length, totalEntries: result.around ? result.lines.length : result.matched },
   }, [owner + describeHistory(result, query), pointers].filter(Boolean).join("\n"));
