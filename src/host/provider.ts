@@ -52,6 +52,8 @@ export interface ProviderProfile {
    * `AGENTBOX_CONTEXT_WINDOW` overrides it for the configured default endpoint.
    */
   contextWindow?: number;
+  /** A person's own compaction trigger for this route (a Custom slot's setting); see policyForModel. */
+  compactAtTokens?: number;
   windowSource?: "snapshot" | "configured";
   catalogPreset?: string;
   uncappedOutput?: number;
@@ -353,6 +355,7 @@ export function providerForCustomSlot(slot: CustomModelSlot): ProviderProfile {
     label: "custom", customModelSlot: slot.name, model: slot.model ?? "unknown", baseUrl: slot.baseUrl,
     wire: slot.wire ?? "anthropic", keyEnv: customSlotKeyRef(slot.name), auth: slot.auth ?? "bearer",
     maxTokens: slot.maxTokens ?? 32000, ...(slot.contextWindow ? { contextWindow: slot.contextWindow } : {}),
+    ...(slot.compactAtTokens ? { compactAtTokens: slot.compactAtTokens } : {}),
     vision: slot.vision ?? false, effort: slot.effort ?? false, adaptiveThinking: slot.adaptiveThinking ?? false, promptCaching: slot.promptCaching ?? false,
   };
 }

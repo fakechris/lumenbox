@@ -16,6 +16,8 @@ export interface CustomModelSlot {
   auth?: "bearer" | "x-api-key";
   maxTokens?: number;
   contextWindow?: number;
+  /** Compact this slot's conversations once they reach this many tokens, instead of 65% of the window. */
+  compactAtTokens?: number;
   promptCaching?: boolean;
   adaptiveThinking?: boolean;
   vision?: boolean;
@@ -34,7 +36,7 @@ export function slotOptions(raw: Partial<Record<keyof CustomModelSlot, unknown>>
   if (raw.auth === "x-api-key" || raw.auth === "bearer") result.auth = raw.auth;
   for (const key of ["allowWorkers", "vision", "effort", "promptCaching", "adaptiveThinking"] as const)
     if (typeof raw[key] === "boolean") result[key] = raw[key];
-  for (const key of ["contextWindow", "maxTokens"] as const) {
+  for (const key of ["contextWindow", "compactAtTokens", "maxTokens"] as const) {
     const n = raw[key];
     if (typeof n === "number" && Number.isSafeInteger(n) && n > 0) result[key] = n;
   }

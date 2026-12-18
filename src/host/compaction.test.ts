@@ -1127,3 +1127,21 @@ test("a bare anchor carried from before anchors named their epoch is read as epo
   const carried = { role: "user" as const, kind: "summary" as const, covers: 3, at, text: "**Threads**", personWords: [{ source: "#3", text: "never push to main", at }] };
   assert.deepEqual(choosePersonWords([carried as HistoryEntry], () => undefined).words.map(word => word.source), ["e0#3"]);
 });
+
+test("a route's own compact-at wins over the window and the environment, and stays under a known window", () => {
+  const route = { model: "slot-model", label: "custom", baseUrl: "https://slot.example", customModelSlot: "Long", contextWindow: 1_000_000, compactAtTokens: 300_000 };
+  const own = policyForModel(route);
+  assert.equal(own.triggerTokens, 300_000, "the person's number, not 65% of the window");
+  assert.equal(own.keepTailTokens, 90_000);
+  const was = process.env.AGENTBOX_COMPACT_AT_TOKENS;
+  try {
+    process.env.AGENTBOX_COMPACT_AT_TOKENS = "60000";
+    assert.equal(policyForModel(route).triggerTokens, 300_000, "the slot is more specific than the installation-wide variable");
+    assert.equal(policyForModel({ ...route, compactAtTokens: undefined }).triggerTokens, DEFAULT_POLICY.triggerTokens, "without it the variable still wins");
+  } finally {
+    if (was === undefined) delete process.env.AGENTBOX_COMPACT_AT_TOKENS; else process.env.AGENTBOX_COMPACT_AT_TOKENS = was;
+  }
+  assert.equal(policyForModel({ ...route, contextWindow: 200_000 }).triggerTokens, 180_000, "a number above the window compacts before the request is refused");
+  assert.equal(policyForModel({ ...route, contextWindow: undefined, compactAtTokens: 500_000 }).triggerTokens, 500_000, "no known window: taken as given");
+  assert.equal(policyForModel({ ...route, compactAtTokens: 0 }).triggerTokens, 650_000, "zero is not a setting");
+});

@@ -25,7 +25,7 @@ export function parseWireSetting(value: unknown): { wire: "anthropic" | "openai"
 export function sameProviderRuntime(live: ProviderProfile, next: ProviderProfile): boolean {
   return (
     live.label === next.label && live.model === next.model && live.baseUrl === next.baseUrl &&
-    live.nonStrictTools === next.nonStrictTools && live.auth === next.auth && live.contextWindow === next.contextWindow && live.promptCaching === next.promptCaching &&
+    live.nonStrictTools === next.nonStrictTools && live.auth === next.auth && live.contextWindow === next.contextWindow && live.compactAtTokens === next.compactAtTokens && live.promptCaching === next.promptCaching &&
     live.adaptiveThinking === next.adaptiveThinking && live.effort === next.effort && live.keyEnv === next.keyEnv && live.vision === next.vision && live.maxTokens === next.maxTokens &&
     (live.wire ?? "anthropic") === (next.wire ?? "anthropic")
   );

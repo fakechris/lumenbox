@@ -58,7 +58,7 @@ test("named endpoints own their capabilities, legacy agents stay on the pre-swit
   const { effectiveProviderFor, providerForCustomSlot } = await import("../host/provider.ts");
   const a = { name: "A", model: "m", key: "a", baseUrl: "https://a.example" }, b = { ...a, name: "B", key: "b", baseUrl: "https://b.example" };
   const initial = { ...DEFAULT_CONFIG, provider: "compatible", customModelSlot: "A", customModelSlots: [a, b] };
-  const edit = customSlotSave({ provider: "custom", customModelSlot: "B", contextWindow: 12345, auth: "x-api-key", allowWorkers: true }, initial);
+  const edit = customSlotSave({ provider: "custom", customModelSlot: "B", contextWindow: 12345, compactAtTokens: 9000, auth: "x-api-key", allowWorkers: true }, initial);
   assert.ok(edit.changes?.customModelSlots?.find(slot => slot.name === "B")?.allowWorkers);
   assert.ok(edit.changes?.customModelSlots);
   const config = { ...initial, customModelSlot: "B", customModelSlots: edit.changes.customModelSlots };
@@ -73,6 +73,9 @@ test("named endpoints own their capabilities, legacy agents stay on the pre-swit
     applyCustomModelSlots(config);
     const profile = providerForCustomSlot(config.customModelSlots.find(slot => slot.name === "B")!);
     assert.deepEqual([profile.auth, profile.contextWindow, profile.promptCaching], ["x-api-key", 12345, false]);
+    assert.equal(profile.compactAtTokens, 9000, "a slot's compact-at reaches the route compaction reads");
+    const cleared = customSlotSave({ provider: "custom", customModelSlot: "B", compactAtTokens: null }, config);
+    assert.equal(cleared.changes?.customModelSlots?.find(slot => slot.name === "B")?.compactAtTokens, undefined, "an emptied field goes back to the window's share");
     assert.equal(effectiveProviderFor({ provider: "custom" }, profile).baseUrl, a.baseUrl);
     for (const provider of ["custom", "custom:a"]) {
       const result = customSlotSave({ deleteCustomModelSlot: "A" }, config, [{ profile: { provider } }]);

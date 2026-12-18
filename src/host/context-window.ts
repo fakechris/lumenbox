@@ -2,7 +2,7 @@
  * String keys are for standalone projections with no provider. Never publish
  * a provider observation under a bare model name. */
 export type WindowRoute = string | {
-  model: string; label?: string; baseUrl?: string; wire?: string; customModelSlot?: string; contextWindow?: number;
+  model: string; label?: string; baseUrl?: string; wire?: string; customModelSlot?: string; contextWindow?: number; compactAtTokens?: number;
 };
 const observed = new Map<string, number>();
 function key(p: WindowRoute) {
