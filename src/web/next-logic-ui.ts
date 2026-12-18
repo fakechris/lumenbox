@@ -8,6 +8,7 @@
  */
 import { owedWork } from "./decisions.ts";
 import type { WorkReadingForPage } from "./page-protocol.ts";
+import type { RoutineRun } from "../host/routine-runs.ts";
 
 /** The word a row carries, and the colour family it belongs to. */
 function goalPauseOf(row: { reading?: Pick<WorkReadingForPage, "phase" | "pausedReason"> }): string | undefined {
@@ -121,7 +122,37 @@ function nextLaterTimes(now: Date): { key: string; at: string }[] {
   return [...(now.getHours() < 17 ? [{ key: "tonight", at: at(0, 18) }] : []), { key: "tomorrow", at: at(1, 9) }, { key: "monday", at: at(toMonday === 1 ? 8 : toMonday, 9) }];
 }
 
-export const nextLogic = { nextStateOf, nextGroupOf, nextWorkGroups, nextWorkSections, nextInboxGroupOf, nextProgressOf, nextAgo, nextNeedOf, nextLaterTimes };
+/**
+ * A message a person sent as a reply to something said: the quoted lines it opens with, and their own words after them.
+ * Bracketed control lines a request may begin with ([offline] and the like) stay with their words.
+ */
+function nextQuotedParts(text: string): { quote: string; rest: string } | undefined {
+  const lines = text.split("\n"), head: string[] = [], quoted: string[] = [];
+  while (lines.length > 0 && /^\[[a-z-]+\]$/.test(lines[0]!.trim())) head.push(lines.shift()!);
+  while (lines.length > 0 && (lines[0] === ">" || lines[0]!.startsWith("> "))) quoted.push(lines.shift()!.slice(2));
+  if (quoted.length === 0) return undefined;
+  while (lines.length > 0 && lines[0]!.trim() === "") lines.shift();
+  return { quote: quoted.join("\n"), rest: [...head, ...lines].join("\n") };
+}
+
+/**
+ * What kind of ending a routine run's outcome is, for everything that treats outcomes by kind (INV-3277): the words on a
+ * row are per outcome, but which actions a run offers and whether it is still going are decided here and nowhere else.
+ * Every outcome the host can record is listed, so a new one does not compile until it is given a kind.
+ */
+function nextRunKind(outcome: string): "ok" | "wrong" | "running" | "recorded" | "none" {
+  const kinds: Record<RoutineRun["outcome"], "ok" | "wrong" | "running" | "recorded" | "none"> = {
+    done: "ok", noop: "ok", unchanged: "ok", ended: "ok",
+    partial: "wrong", blocked: "wrong", unreported: "wrong", failed: "wrong", interrupted: "wrong",
+    running: "running", observed: "recorded", skipped: "none",
+  };
+  return (kinds as Record<string, "ok" | "wrong" | "running" | "recorded" | "none">)[outcome] ?? "none";
+}
+
+export const nextLogic = { nextStateOf, nextGroupOf, nextWorkGroups, nextWorkSections, nextInboxGroupOf, nextProgressOf, nextAgo, nextNeedOf, nextLaterTimes, nextQuotedParts, nextRunKind };
 
 /** The same functions, as page source. */
-export const NEXT_LOGIC_JS = [owedWork, goalPauseOf, nextStateOf, nextGroupOf, nextWorkGroups, nextWorkSections, nextInboxGroupOf, nextProgressOf, nextAgo, nextNeedOf, nextLaterTimes].map(fn => fn.toString()).join("\n");
+export const NEXT_LOGIC_JS = [
+  owedWork, goalPauseOf, nextStateOf, nextGroupOf, nextWorkGroups, nextWorkSections, nextInboxGroupOf, nextProgressOf, nextAgo, nextNeedOf, nextLaterTimes,
+  nextQuotedParts, nextRunKind,
+].map(fn => fn.toString()).join("\n");

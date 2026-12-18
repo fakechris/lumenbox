@@ -7,6 +7,7 @@
  * store them in the Vault and pass only Vault secret IDs here.
  */
 
+import { commandName } from "./vault-names.ts";
 import { mkdirSync } from "node:fs";
 import { readJsonObject, setAside, writeSnapshot } from "../snapshot-file.ts";
 import { dirname, join } from "node:path";
@@ -599,7 +600,7 @@ export class CustomConnectorStore {
     ownerPrincipalId?: string;
     ownsSecret?: boolean;
   }): CustomConnectorRecord {
-    const name = deriveCustomConnectorName(input.secretId, input.description);
+    const name = deriveCustomConnectorName(commandName(input.secretId), input.description);
     const existing = this.data.items.find(item => item.kind === "custom" && item.secretIds.includes(input.secretId));
     if (existing) {
       existing.updatedAt = new Date().toISOString();

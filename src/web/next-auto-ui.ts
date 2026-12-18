@@ -54,8 +54,16 @@ function showNoticeRuns(item, inspect, under) {
   }, function (error) { inspect.disabled = false; failed(error); });
 }
 
-function runsPath(routine) { return "/api/schedules/runs?slug=" + encodeURIComponent(routine.slug) + "&boxId=" + encodeURIComponent(routine.boxId || "") + "&limit=10"; }
-function reloadAuto() { settings.routines = null; autoHooksForget(); render(); }
+function runsPath(routine, limit) { return "/api/schedules/runs?slug=" + encodeURIComponent(routine.slug) + "&boxId=" + encodeURIComponent(routine.boxId || "") + "&limit=" + (limit || 10); }
+function invalidateAuto() { auto.read++; settings.routines = null; autoHooksForget(); }
+function reloadAuto() { invalidateAuto(); render(); }
+function installAutomations(got) {
+  auto.home = got.defaultBox;
+  auto.places = got.boxes;
+  auto.targets = got.routineTargets;
+  settings.routines = got.schedules || [];
+  settings.runnerAgents = got.runnerAgents || [];
+}
 
 function autoComputerNotice(lost) {
   var notice = el("section", lost ? "" : "setting");
@@ -76,9 +84,18 @@ function autoForm() {
   var custom = field(t("ui.next.auto.cron"), draft.cron), match = field(t("ui.next.auto.match"), draft.match);
   var pick = function (labelText, select) { var label = el("label", "", labelText); label.appendChild(select); return label; };
   var option = function (select, value, text) { var node = el("option", "", text); node.value = value; select.appendChild(node); };
-  option(who, "", t("ui.next.auto.anyone"));
-  (settings.runnerAgents || []).forEach(function (name) { option(who, name, name); });
+  var anyone = !auto.targets || (boxes.state?.connected && auto.places?.some(function (box) { return box.id === auto.home; }));
+  if (anyone) option(who, "", t("ui.next.auto.anyone"));
+  if (auto.targets) auto.targets.forEach(function (agent) {
+    var place = (auto.places || []).find(function (box) { return box.id === agent.boxId; });
+    option(who, agent.id, place ? agent.name + " · " + place.name : agent.name);
+  });
+  else (settings.runnerAgents || []).forEach(function (name) { option(who, name, name); });
   who.value = draft.agent;
+  if (!who.value && !anyone && auto.targets?.length) {
+    var personal = auto.targets.find(function (agent) { return agent.id === settings.me?.homeAgentId; });
+    who.value = (personal || auto.targets[0]).id;
+  }
   ["schedule", "webhook", "message"].forEach(function (value) { option(kind, value, t("ui.next.auto.kind." + value)); });
   AUTO_TIMES.forEach(function (pair) { option(when, pair[1], t("ui.next.auto.time." + pair[0])); });
   option(when, "", t("ui.next.auto.time.custom"));
@@ -103,12 +120,12 @@ function autoForm() {
       try { body.timezone = Intl.DateTimeFormat().resolvedOptions().timeZone; } catch (error) {}
     }
     if (kind.value === "message") body.match = match.input.value.trim();
-    if (who.value) body.agent = who.value;
+    if (who.value) body[auto.targets ? "agentId" : "agent"] = who.value;
     if (flow.input.value.trim()) Object.assign(body, { process: flow.input.value.trim(), process_owners: owners.input.value, process_role: role.input.value });
     auto.saving = save.disabled = cancel.disabled = true;
     postJson("/api/automations", body).then(function (result) {
-      auto.saving = false; auto.draft = auto.problem = null; auto.createdSlug = result.slug;
-      if (body.triggerType === "webhook") { auto.open = result.slug; auto.kind = "webhook"; auto.runs = null; } // its address is what a person needs next
+      auto.saving = false; auto.draft = auto.problem = null; auto.createdSlug = autoKey(result);
+      if (body.triggerType === "webhook") { auto.open = auto.createdSlug; auto.kind = "webhook"; auto.runs = null; } // its address is what a person needs next
       reloadAuto();
     }, function (error) { auto.saving = false; auto.problem = error; if (next.view === "auto") render(); });
   });
@@ -276,27 +293,21 @@ function runSends(line, run, routine, receipts) {
   receipts.forEach(function (item) { if (item.kind === "send" || item.kind === "notification") sent = true; });
   if (run.outcome === "done" && !sent && run.lastDeliveryMs == null) line.appendChild(el("span", "why", t("ui.next.auto.sent.noReceipt")));
   if (!routine || !routine.slug || run.outcome === "running" || run.outcome === "skipped" || run.outcome === "unchanged") return;
-  var show = el("button", "act", t("ui.next.auto.sent.show")), into = el("div", "run-sent");
-  show.setAttribute("data-run-sent", run.run || run.at);
-  show.addEventListener("click", function () {
-    show.disabled = true;
-    var read = run.run
-      ? getJson("/api/schedules/results?slug=" + encodeURIComponent(routine.slug) + "&boxId=" + encodeURIComponent(routine.boxId || "") + "&run=" + encodeURIComponent(run.run) + "&limit=1")
-      : Promise.resolve({ results: [] });
-    read.then(function (got) {
-      var result = got.results[0];
-      into.replaceChildren(el("span", "why", result ? runDeliveryWords(result) : t("ui.next.auto.sent.none")));
-      if (result && result.text) into.appendChild(el("pre", "said", result.text));
-      show.hidden = true;
-    }, function (error) { show.disabled = false; failed(error); });
-  });
-  line.appendChild(show); line.appendChild(into);
+  // One way in (INV-3264): the run opened whole, with what it produced and how it did it (next-run-ui.ts).
+  if (run.run && typeof openRunPanel === "function") {
+    var whole = el("button", "act", t("ui.next.run.open"));
+    whole.setAttribute("data-run-open", run.run);
+    whole.addEventListener("click", function () { openRunPanel(routine, run); });
+    line.appendChild(whole);
+  }
 }
 
 /** One run as a row, wherever runs are listed: the routine's history and a notice's "check runs" (INV-3240). */
 function runLine(run, routine) {
-  var line = el("div", "fact");
-  line.appendChild(el("span", "why", [runWhen(run.at), runStartedBy(run)].filter(Boolean).join(" · ")));
+  var line = el("div", "fact"); if (line.classList) line.classList.add("run-row");
+  var when = el("span", "why", [runWhen(run.at), runStartedBy(run)].filter(Boolean).join(" · "));
+  if (when.classList) when.classList.add("run-when");
+  line.appendChild(when);
   // A routine that needed a command on this computer (INV-2394, prototype I1): said in words, with a way to run it now (I2).
   var needs = run.code === "needs-this-computer" && run.reason;
   // What it reported is on the row (INV-2641): the run is in the routine's own conversation, which no chat on this page shows.
@@ -304,7 +315,7 @@ function runLine(run, routine) {
   var said = [runOutcome(run), run.outcome === "unreported" ? "" : run.reason, run.said].filter(Boolean).join(" · ");
   // What its check answered before the run (INV-2653): a run started although the check failed says so on its row.
   if (run.check) said += " · " + t("ui.next.auto.check.run." + run.check, { said: run.checkSaid || "" });
-  line.appendChild(el("span", "", needs ? t("ui.local.run.needs", { command: run.reason }) : said));
+  line.appendChild(el("span", "run-summary", needs ? t("ui.local.run.needs", { command: run.reason }) : said));
   if (run.process) {
     var receipt = [run.process.name, run.process.role, run.agentName || run.agent, t("ui.next.auto.version") + " " + run.process.revision.slice(0, 12)];
     if (run.process.guidanceInactive) receipt.push(t("ui.next.review.inactive"));
@@ -322,7 +333,7 @@ function runLine(run, routine) {
   runSends(line, run, routine, receipts);
   // What the run cost and where it is (INV-2036): a run that did nothing shows it, not just "Done".
   if (run.lastDeliveryMs != null) line.appendChild(el("span", "why", t("ui.next.auto.receiptTime", { s: Math.round(run.lastDeliveryMs / 1000) })));
-  if (run.ms != null) line.appendChild(el("span", "why", t("ui.next.auto.took", { s: Math.round(run.ms / 1000), tokens: (run.tokens || 0).toLocaleString() })));
+  if (run.ms != null) { var cost = el("span", "why", t("ui.next.auto.took", { s: Math.round(run.ms / 1000), tokens: (run.tokens || 0).toLocaleString() })); if (cost.classList) cost.classList.add("run-cost"); line.appendChild(cost); }
   if (run.agentId && !run.own && (run.outcome === "running" || run.tokens > 0)) { // a run that never started has no chat to open, nor has one in the routine's own conversation
     var go = el("button", "act", t("ui.next.auto.openRun", { name: run.agentName || "" }));
     go.addEventListener("click", function () { chat.loadedFor = ""; openChat(run.agentId); }); // read afresh: the run's turn is newer than a thread already open
@@ -341,14 +352,15 @@ function runLine(run, routine) {
 }
 
 function autoRuns(routine) {
-  var box = el("div", "runs");
+  // Read in the order a person asks (INV-3264): what it is and how it stands; what waits on them; its last run; the earlier ones;
+  // and, folded after those, the address and permissions that are set once.
+  var box = el("div", "runs"), more = autoSettingsFold(routine);
   if (!routine.pastOnly) autoDetailHead(box, routine);
-  if (routine.hostOutbound && !routine.historyUnavailable && canDriveAgents()) routineRoutePanel(box, routine);
   if (routine.historyUnavailable) box.appendChild(el("p", "warn", t("ui.next.review.unavailable")));
-  else if (routine.process && canDriveAgents()) routineReviewPanel(box, routine);
   if (!auto.runs) {
     box.appendChild(el("p", "why", t("ui.next.auto.reading")));
     getJson(runsPath(routine)).then(function (got) { if (auto.open === autoKey(routine)) { auto.runs = got; render(); } }, failed);
+    if (more) box.appendChild(more);
     return box;
   }
   // An open history follows the runs as they land: sooner while one is running (INV-2036).
@@ -388,9 +400,31 @@ function autoRuns(routine) {
     });
   });
   if (auto.runs.hold) box.appendChild(el("p", "why", auto.runs.hold.code === "idle_owner" ? t("ui.next.auto.heldIdle") : t("ui.next.auto.held", { reason: auto.runs.hold.reason || "" })));
-  if (!(auto.runs.runs || []).length) box.appendChild(el("p", "why", t("ui.next.auto.noRuns")));
-  (auto.runs.runs || []).forEach(function (run) { box.appendChild(runLine(run, routine)); });
+  var runs = auto.runs.runs || [];
+  if (!runs.length) box.appendChild(el("p", "why", t("ui.next.auto.noRuns")));
+  runs.forEach(function (run, index) {
+    if (index < 2 && runs.length > 1) box.appendChild(el("h2", "group", t(index ? "ui.next.auto.earlier" : "ui.next.auto.latest")));
+    box.appendChild(runLine(run, routine));
+  });
+  if (more) box.appendChild(more);
   return box;
+}
+
+/** What is set once and rarely looked at: the address something calls, what it may send where, and its reviewed versions. Open once a person opened it. */
+function autoSettingsFold(routine) {
+  var body = el("div"), fold = el("details", "fold"), key = autoKey(routine);
+  var hook = routine.pastOnly ? null : autoHookBlock(routine);
+  var routes = routine.hostOutbound && !routine.historyUnavailable && canDriveAgents(), reviewed = !routine.historyUnavailable && routine.process && canDriveAgents();
+  if (!hook && !routes && !reviewed) return null;
+  if (hook) body.appendChild(hook);
+  if (routes) routineRoutePanel(body, routine);
+  if (reviewed) routineReviewPanel(body, routine);
+  fold.appendChild(el("summary", "", t("ui.next.auto.settingsFold")));
+  fold.appendChild(body);
+  // A review being read keeps it open: the panel redraws while its answer comes.
+  fold.open = auto.moreOpen === key || !!(auto.review && auto.review.key === key);
+  fold.addEventListener("toggle", function () { auto.moreOpen = fold.open ? key : auto.moreOpen === key ? "" : auto.moreOpen; });
+  return fold;
 }
 
 // Runs and the push backlog change independently. Refresh only queue facts so
@@ -423,7 +457,8 @@ function renderAuto(view) {
     view.appendChild(el("p", "why", t("ui.next.auto.reading")));
     getJson("/api/schedules").then(function (got) {
       if (read !== auto.read) return;
-      auto.home = got.defaultBox; auto.places = got.boxes; settings.routines = got.schedules || []; settings.runnerAgents = got.runnerAgents || []; if (next.view === "auto") render();
+      installAutomations(got);
+      if (next.view === "auto") render();
     }, function (error) { if (read === auto.read) failed(error); });
     return;
   }
@@ -433,8 +468,8 @@ function renderAuto(view) {
     auto.targetBox = "";
   }
   if (auto.draft) view.appendChild(autoForm());
-  else if (!boxes.state) view.appendChild(el("p", "why", t("ui.next.auto.checkingComputer")));
-  else if (!boxes.state.connected) view.appendChild(autoComputerNotice(false));
+  else if (!boxes.state && !auto.targets?.length) view.appendChild(el("p", "why", t("ui.next.auto.checkingComputer")));
+  else if (!boxes.state?.connected && !auto.targets?.length) view.appendChild(autoComputerNotice(false));
   else {
     var add = el("button", "act", t("ui.next.auto.new"));
     add.addEventListener("click", function () {

@@ -99,6 +99,14 @@ test("links only the active box workspace in prose and inline code, leaving link
   await settle();
   assert.deepEqual(requests, [], "ordinary chat text does not request a workspace root");
 
+  const previewLink = element("a", text("Review draft"));
+  previewLink.href = "/?view=settings&pane=mine&skillDraft=notes&lang=zh";
+  const preview = element("div", previewLink);
+  vm.runInContext("linkifyWorkspacePaths(preview, 'personal')", Object.assign(context, { preview }));
+  assert.equal(previewLink.href, "/?view=settings&pane=mine&skillDraft=notes&lang=zh");
+  assert.equal(previewLink.click(), false, "app navigation is never intercepted");
+  assert.deepEqual(requests, []);
+
   const command = element("div", element("code", text("cat /work/a.md | head")));
   vm.runInContext("chat.agentId = 'short'; linkifyWorkspacePaths(command, 'short')", Object.assign(context, { command }));
   await settle();

@@ -77,8 +77,8 @@ test("an organisation's /login offers its Feishu door; the door's sign-in gives 
   assert.equal(door[2], "Sign in with Fixture");
   assert.match(login, /id="code"/, "and the invite code beside it");
 
-  const signIn = async (openId: string) => {
-    const begin = await fetch(base + door[1], { redirect: "manual" });
+  const signIn = async (openId: string, path = door[1]) => {
+    const begin = await fetch(base + path, { redirect: "manual" });
     assert.equal(begin.status, 302);
     const vendor = new URL(begin.headers.get("location")!);
     assert.equal(allowedRequest(vendor.href, base), false, "the desktop organisation view blocks the Feishu redirect");
@@ -105,6 +105,20 @@ test("an organisation's /login offers its Feishu door; the door's sign-in gives 
   };
   await checkRecovery("/", "", /Sign in to LumenBox/);
   await checkRecovery("/?view=settings", `${SESSION_COOKIE}=stale`, /Your session expired/);
+  const preview = "/?view=settings&pane=mine&skillDraft=weekly-notes&source=personal&digest=abc&lang=en";
+  const recovery = await fetch(base + preview, { headers: html });
+  assert.equal(recovery.status, 401);
+  const loginHref = /href="(\/login[^"]*)"/.exec(await recovery.text())?.[1]?.replaceAll("&amp;", "&");
+  assert.ok(loginHref);
+  assert.equal(new URL(loginHref, base).searchParams.get("next"), preview);
+  const previewLogin = await (await fetch(base + loginHref)).text();
+  assert.equal(/id="go" data-next="([^"]+)"/.exec(previewLogin)?.[1]?.replaceAll("&amp;", "&"), preview);
+  const previewDoor = /<a class="door"[^>]*href="([^"]+)"/.exec(previewLogin)?.[1];
+  assert.ok(previewDoor);
+  const returned = await signIn("ou_ana", previewDoor);
+  assert.equal(returned.headers.get("location"), preview);
+  const unsafeLogin = await (await fetch(base + "/login?next=%2F%2Fother.example")).text();
+  assert.match(unsafeLogin, /href="\/auth\/fixture"/);
   const desktopRecovery = await fetch(base + "/", {
     headers: { ...html, cookie: `${SESSION_COOKIE}=stale`, "user-agent": "Electron/38.0.0 LumenBoxOrgView/1" },
   });

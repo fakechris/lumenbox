@@ -361,6 +361,23 @@ export class WorkAttention {
     const value = this.live(stamp);
     return !!value && (value.owner === participant || value.peers.includes(participant));
   }
+  canSendReceipt(stamp: WorkStamp, owner: string, conversation: string): boolean {
+    const work = this.receiptRoot(stamp.id, owner, conversation);
+    if (!work || !sameRequest(work, stamp)) return false;
+    if (work.status === "answered") return true;
+    const current = this.current.get(keyOf(owner, conversation));
+    return work.status === "waiting" && work.wait === "focus" && !!current && current.id !== work.id && current.epoch === work.epoch;
+  }
+  noticeWork(id: string, owner: string, conversation: string): WorkStamp | undefined {
+    const work = this.receiptRoot(id, owner, conversation);
+    return work && this.stamp(work);
+  }
+  private receiptRoot(id: string, owner: string, conversation: string): CurrentWork | undefined {
+    const work = this.roots.get(id);
+    if (work?.owner !== owner || work.conversation !== conversation || work.unresolved ||
+      work.epoch !== this.epochOf(owner, conversation) || work.status === "cancelled" || this.terminations.has(id)) return;
+    return work;
+  }
   /** Only a drained human message can claim or amend foreground work. */
   begin(agent: string, conversation: string, messages: readonly InboundMessage[]): WorkStamp | undefined {
     const humans = messages.filter(personMessage),
@@ -669,7 +686,7 @@ export class WorkAttention {
     this.terminations.set(id, next);
   }
   cancelledMessage(message: InboundMessage): boolean {
-    const id = messageWorkId(message);
+    const id = messageWorkId(message) ?? message.noticeOf;
     return (!!id && this.terminations.has(id)) || (personMessage(message) && this.cancelledInputs.has(message.id));
   }
   /** The durable revocation is committed before the caller interrupts any executor. */
@@ -788,6 +805,11 @@ export function workHistoryConversation(stamp: WorkStamp | undefined, agentId: s
       .digest("hex")
       .slice(0, 32)
   );
+}
+
+export function noticeHistory(registry: AgentRegistry, focus: WorkAttention | undefined, agent: string, conversation: string, noticeOf?: string): AgentRegistry {
+  const stamp = noticeOf === undefined ? undefined : focus?.noticeWork(noticeOf, agent, conversation);
+  return stamp ? workRegistry(registry, agent, conversation, workHistoryConversation(stamp, agent, conversation), stamp) : registry;
 }
 
 /**

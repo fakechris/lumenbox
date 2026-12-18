@@ -469,12 +469,15 @@ export const STEPS = [
       c.quoteSentText = `> ${c.s.reportDone}\n\n${c.w.quoteReply}`;
       await c.send(c.w.quoteReply, c.quoteSentText);
       c.quoteSent = await until(c.page, async () => (await c.seen()).bubbles.some(b => b.text === c.quoteSentText.replace(/\s+/g, " ").trim()), 5000, 50);
+      const mark = c.page.locator(".thread .msg-me .msg-quote").last();
+      c.quoteMark = await mark.innerText(); c.quoteBubble = await mark.evaluate(node => [...node.parentNode.childNodes].filter(n => n.nodeType === 3).map(n => n.textContent).join(""));
       c.quoteCleared = await c.page.locator("#composer-quote").isHidden() && await c.page.locator("#composer-text").inputValue() === "";
       await c.idle();
     },
     expect: async c => [
       ...want(c.quoteAgentAuthor === "Ada" && c.quoteAgentText === c.s.reportDone, `the assistant quote preview has the wrong source: ${JSON.stringify([c.quoteAgentAuthor, c.quoteAgentText])}`),
       ...want(c.quoteDraftAfterSelect === c.w.quoteDraft && c.quoteDraftAfterReplace === c.w.quoteDraft && c.quoteDraftAfterCancel === c.w.quoteDraft, "selecting, replacing, or canceling the quote changed the draft"),
+      ...want(c.quoteMark === c.s.reportDone && c.quoteBubble === c.w.quoteReply, `the sent quote is not a mark over the person's own words: ${JSON.stringify([c.quoteMark, c.quoteBubble])}`),
       ...want(c.quotePersonAuthor === c.t("ui.next.chat.you"), `the replaced quote is not attributed to ${c.t("ui.next.chat.you")}: ${c.quotePersonAuthor}`),
       ...want(c.quoteCanceled && c.quoteCleared, "cancel or successful send left a quote preview behind"),
       ...want(c.quoteSent, `the sent message did not include the quote and reply: ${c.quoteSentText}`),
@@ -965,6 +968,7 @@ export const STEPS = [
       c.exact = await c.page.locator(".thread .card-inline-approval details.exact code").first().innerText().catch(() => "");
     },
     expect: async (c, seen) => [...want(seen.approvals.length > 0 && inc(seen.approvals[0].text, c.t("ui.next.card.consent", { name: "Ada" })), `no "${c.t("ui.next.card.consent", { name: "Ada" })}" card`),
+      ...want(inc(seen.approvals[0]?.text ?? "", c.t("ui.next.card.allow.always")), "the consent card does not explain the standing option"),
       ...want(/CreateAgent/.test(c.exact), `the exact text is not there on expand: ${JSON.stringify(c.exact)}`),
       // INV-2871: Needs you counts the consent, so the pill does; it was not there at all when a consent was all that waited.
       ...want(seen.pillCount === 1, `a consent waits, and the pill says ${seen.pillCount} ("${seen.needPill}")`)],
@@ -1411,6 +1415,70 @@ export const STEPS = [
     },
     needs: 0,
     reload: "after the multi-step turn",
+  },
+  {
+    name: "a private organisation skill draft has a clickable preview in the conversation",
+    act: async c => {
+      await c.send(c.w.skillPreview);
+      await c.idle();
+    },
+    expect: async c => {
+      const links = c.page.locator('.thread .msg a[href*="skillDraft=walk-notes"]');
+      const href = await links.first().getAttribute("href", { timeout: 5000 }).catch(() => null);
+      const query = new URLSearchParams(href?.split("?")[1]);
+      const one = await links.count(), lang = (await c.page.locator("html").getAttribute("lang"))?.split("-")[0];
+      const composer = c.page.locator("#composer-text");
+      const draft = c.lang === "zh" ? "这条消息还没发。" : "This message is still unsent.";
+      let loaded = false, restored = false, problem = "";
+      if (href) {
+        await c.addOtherPerson();
+        try {
+          await composer.fill(draft);
+          await links.first().click({ timeout: 5000 });
+          const preview = c.page.locator("[data-skill-link]");
+          const submit = preview.getByRole("button", { name: c.t("ui.next.orgSkills.offer"), exact: true });
+          await submit.waitFor({ timeout: 8000 });
+          loaded = await submit.isEnabled() && await preview.getByText("SKILL.md", { exact: true }).isVisible();
+          await c.page.getByRole("button", { name: c.t("ui.next.settings.backToChat"), exact: true }).click({ timeout: 5000 });
+          restored = await composer.isVisible() && await composer.inputValue() === draft && !new URL(c.page.url()).searchParams.has("skillDraft");
+        } catch (error) {
+          problem = ": " + String(error.message ?? error).split("\n")[0];
+        } finally {
+          await c.restorePersonalRoster();
+          if (c.page.url().includes("skillDraft=")) await c.page.goBack({ waitUntil: "domcontentloaded" });
+          if (await composer.isVisible()) await composer.fill("");
+        }
+      }
+      return [
+        ...want(query.get("skillDraft") === "walk-notes" && query.has("source") && query.has("digest"), "the thread lacks the private digest-bound preview"),
+        ...want(query.get("lang") === lang, "the preview does not carry the chat language"),
+        ...want(one === 1, "the chat repeats the preview link"),
+        ...want(loaded, "the preview did not open in the same tab with files and an enabled submission button" + problem),
+        ...want(restored, "returning from the preview did not restore the unsent composer draft"),
+      ];
+    },
+    needs: 0,
+    reload: "after the private skill preview",
+  },
+  {
+    name: "a locally written paused routine has a durable receipt in the conversation",
+    act: async c => {
+      await c.send(c.lang === "zh" ? "请给我登记这个每周检查身份的定时任务并保持暂停，不要配置自动投递：walk-paused-routine" : "Register walk-paused-routine, paused");
+      await c.idle();
+    },
+    expect: async c => {
+      const receipt = c.page.locator(".thread .msg").filter({
+        hasText: c.lang === "zh" ? /walk-paused-routine.*已登记为「已暂停」/ : /walk-paused-routine.*registered as paused/,
+      });
+      const failure = c.page.locator(".thread .msg").filter({
+        hasText: c.lang === "zh" ? /walk-paused-routine.*未能确认暂停登记/ : /walk-paused-routine.*paused registration could not be verified/,
+      });
+      return [
+        ...want(await failure.count() === 1, "the chat did not show the invalid routine's registration failure"),
+        ...want(await receipt.count() === 1, "the chat did not show one verified paused-registration receipt after repair"),
+      ];
+    },
+    reload: "after the paused routine receipt",
   },
   {
     name: "Remind me later on a request: nobody is woken and the card is gone until then",
@@ -2452,9 +2520,12 @@ export const STEPS = [
     act: async c => {
       const name = "WALK-ROUTINE-RESULT";
       const { slug } = await c.api("/api/automations", {
-        name, body: "Report the synthetic result.", triggerType: "schedule", schedule: "0 0 1 1 *", timezone: "UTC", agent: c.meta.agent,
+        name, body: "Report the synthetic result.", triggerType: "schedule", schedule: "0 0 1 1 *", timezone: "UTC",
       });
       await c.api("/api/schedules/resume", { slug });
+      await c.page.evaluate(() => navigateView("auto"));
+      const routine = c.page.locator("#view .row button.open").filter({ hasText: name });
+      await routine.waitFor({ state: "visible" });
       const runs = () => c.get("/api/schedules/runs?slug=" + encodeURIComponent(slug));
       for (const n of [1, 2]) {
         await c.api("/api/schedules/run", { slug });
@@ -2463,33 +2534,81 @@ export const STEPS = [
       const [newer, older] = (await runs()).runs;
       c.routineResultsClose = Date.parse(newer.at) - Date.parse(older.at) < 120000;
       const { schedules } = await c.get("/api/schedules");
-      const nextRun = schedules.find(row => row.slug === slug).nextRun;
+      const fresh = schedules.find(row => row.slug === slug);
+      const nextRun = fresh.nextRun;
+      c.routineSnapshotStale = fresh.runnerId === c.meta.agent && !!fresh.lastResult && !await c.page.evaluate(slug =>
+        settings.routines.find(row => row.slug === slug)?.lastResult, slug);
       const when = await c.page.evaluate(at => new Date(at).toLocaleString(document.documentElement.lang, { dateStyle: "medium", timeStyle: "short" }), nextRun);
-      await c.page.evaluate(() => navigateView("auto"));
-      const routine = c.page.locator("#view .row button.open").filter({ hasText: name });
       c.routineNextTime = await routine.innerText();
       c.routineExpectedTime = c.t("ui.next.auto.next", { when });
       await routine.click();
       const rows = c.page.locator("#view .runs .fact");
       c.routineResultTexts = [];
+      // Each run opens whole over the list (INV-3256, INV-3264): its own delivered text, what it was told, and its own words.
+      const whole = c.page.locator("#panel");
       for (const n of [2, 1]) {
-        const row = rows.filter({ hasText: `Result from run ${n}` });
-        const show = row.getByRole("button", { name: c.t("ui.next.auto.sent.show"), exact: true });
-        const result = row.locator(".run-sent");
-        if (!await until(c.page, async () => {
-          if (await show.isVisible() && await show.isEnabled()) await show.click({ timeout: 1000 });
-          return (await result.allTextContents()).some(Boolean);
-        }, 5000)) throw new Error(`routine run ${n} did not show a result or delivery status`);
-        const text = (await result.locator("pre").allTextContents())[0];
-        c.routineResultTexts.unshift(text ?? (await result.allTextContents())[0]);
+        await rows.filter({ hasText: `Result from run ${n}` }).getByRole("button", { name: c.t("ui.next.run.open"), exact: true }).click();
+        if (!await until(c.page, async () => (await whole.locator("[data-run-delivered]").allTextContents()).some(Boolean) && (await whole.locator(".run-steps li.said").count()) > 0, 5000, 100)) throw new Error(`routine run ${n} did not show a result or its steps`);
+        c.routineResultTexts.unshift((await whole.locator("[data-run-delivered]").allTextContents())[0]);
+        if (n === 2) {
+          c.runOpened = inc(await whole.innerText(), c.t("ui.next.run.brief")) && (await whole.locator(".run-steps li.said").allTextContents()).some(text => inc(text, "Result from run 2"));
+          c.runOpenedOverList = await rows.first().isVisible();
+          c.runOpenedText = await whole.innerText();
+        }
+        await c.page.locator("#panel-close").click();
       }
+      await c.page.locator(".agent .title").getByText("Ada", { exact: true }).first().click();
+      await c.page.locator("#screen-toggle").click();
+      const overview = c.page.locator("#screen .overview-pane .row").filter({ hasText: name });
+      await overview.getByRole("button", { name: c.t("ui.next.run.openLast"), exact: true }).click();
+      c.defaultRoutineOpened = await until(c.page, async () => inc(await whole.innerText(), "Result from run 2"), 5000, 100);
+      await c.page.locator("#panel-close").click();
       await c.api("/api/schedules/pause", { slug });
       await c.open();
     },
     expect: async c => [
+      ...want(c.routineSnapshotStale, "the overview must follow a routine-page snapshot taken before the results existed"),
+      ...want(!inc(c.runOpenedText, c.t("ui.next.run.inferred")), "the run was matched by time, not by the id its opening carries"),
+      ...want(c.runOpened && c.runOpenedOverList && !inc(c.runOpenedText, "Result from run 1"), `the opened run must show its brief and its own words over the list: ${c.runOpenedText}`),
+      ...want(c.defaultRoutineOpened, "the default agent's overview did not open its routine's latest run"),
       ...want(c.routineResultsClose && c.routineResultTexts.join("|") === "Result from run 1|Result from run 2",
         `each run must show its own result: ${JSON.stringify(c.routineResultTexts)}`),
       ...want(inc(c.routineNextTime, c.routineExpectedTime), `next run should use the page's language: ${c.routineNextTime}`),
+    ],
+    needs: 0,
+  },
+  {
+    name: "asking about a failed routine run twice keeps the edited draft and the docked panel",
+    act: async c => {
+      const name = "WALK-ROUTINE-QUESTION";
+      const { slug } = await c.api("/api/automations", {
+        name, body: "Report the sample failure.", triggerType: "schedule", schedule: "0 0 1 1 *", timezone: "UTC",
+      });
+      await c.api("/api/schedules/resume", { slug });
+      await c.api("/api/schedules/run", { slug });
+      const runs = () => c.get("/api/schedules/runs?slug=" + encodeURIComponent(slug));
+      if (!await until(c.page, async () => (await runs()).runs?.[0]?.outcome === "failed", 10000, 100)) throw new Error("the failed routine did not finish");
+      await c.open();
+      await c.page.locator("#screen-toggle").click();
+      const overview = c.page.locator("#screen .overview-pane .row").filter({ hasText: name });
+      await overview.getByRole("button", { name: c.t("ui.next.run.openLast"), exact: true }).click();
+      await c.page.locator("#screen-toggle").click();
+      const ask = c.page.locator("#panel").getByRole("button", { name: c.lang === "zh" ? /^去问\s*Ada$/ : /^Ask Ada$/ });
+      const composer = c.page.locator("#composer-text");
+      await ask.click();
+      const drafted = await composer.inputValue();
+      c.runDrafted = inc(drafted, name);
+      const edited = drafted + " Was the sample saved?";
+      await composer.fill(edited);
+      await ask.click();
+      c.runDraftKept = await composer.inputValue() === edited && await ask.isVisible();
+      await composer.fill("");
+      await c.page.locator("#panel-close").click();
+      await c.api("/api/schedules/pause", { slug });
+    },
+    expect: async c => [
+      ...want(c.runDrafted, "Ask did not draft a question about the failed run"),
+      ...want(c.runDraftKept, "asking again lost the edited draft or closed the docked run panel"),
     ],
     needs: 0,
   },
@@ -2771,6 +2890,53 @@ export const STEPS = [
     needs: 0,
   },
   {
+    name: "Closing paused requests makes their AskUser questions moot and clears Needs you",
+    closeWaitFixture: true,
+    act: async c => {
+      await c.open();
+      c.closedWaits = [];
+      c.said.push(...c.meta.closeWaits.map(fixture => fixture.title));
+      for (const fixture of c.meta.closeWaits) {
+        const inbox = (await c.get("/api/attention")).mine ?? [];
+        const item = inbox.find(row => row.answer?.questionId === fixture.questionId);
+        if (!item || fixture.held && !inbox.some(row => row.kind === "reauthorize" && row.ref === fixture.id))
+          throw new Error("expected the request's AskUser question and its authorization hold in Needs you");
+        await c.page.locator("#needs").click();
+        await c.page.locator(`#view [data-question-id="${fixture.questionId}"] .open`).click();
+        const card = c.page.locator(`.thread .ask[data-question-id="${fixture.questionId}"]`);
+        await card.locator(".question-answer textarea").waitFor({ state: "visible" });
+        if (fixture.held) {
+          const hint = c.t("ui.next.line.reauthorize.automaticAfterAccess", { requester: "Chris" });
+          const conversationHint = await c.page.locator(".thread .pin").filter({ hasText: fixture.title }).locator(".why").innerText();
+          await c.page.locator("#screen-toggle").click();
+          const overviewHint = await c.page.locator("#screen .overview-pane [data-work]").filter({ hasText: fixture.title }).locator(".why").innerText();
+          if (![conversationHint, overviewHint].every(text => sq(text) === sq(hint))) throw new Error("expected the original requester's recovery steps in the conversation and overview");
+          await c.page.locator("#screen-close").click();
+        }
+        await c.page.locator('[data-nav="work"]').click();
+        await c.page.locator("#view [data-work]").filter({ hasText: fixture.title }).locator("button.open").click();
+        const panel = c.page.locator("#panel");
+        if (fixture.held) await panel.getByText(c.t("ui.next.panel.mandateStale.requester-cannot-drive")).waitFor({ state: "visible" });
+        const localized = !fixture.held || !(await panel.innerText()).includes("mandate stale: requester-cannot-drive");
+        await panel.getByRole("button", { name: c.t("ui.next.act.markDone"), exact: true }).click();
+        const done = await until(c.page, async () => (await c.get(`/api/tasks/item?task=${fixture.id}`)).task?.status === "done", 5000, 100);
+        if (!done) throw new Error("Mark done did not close " + fixture.title);
+        const refusal = await c.api("/api/prompt", { agent: c.meta.agent, conversation: item.answer.conversation, questionId: fixture.questionId, text: "UTC" },
+          { "accept-language": c.lang }).catch(error => String(error));
+        await c.page.locator("#panel-close").click();
+        await c.page.evaluate(({ agent, conversation }) => showConversation(agent, conversation), { agent: c.meta.agent, conversation: item.answer.conversation });
+        await card.getByText(c.t("ui.next.chat.questionClosed"), { exact: true }).waitFor({ state: "visible" });
+        const cleared = await until(c.page, async () => !(await c.get("/api/attention")).mine.some(row =>
+          row.answer?.questionId === fixture.questionId || row.kind === "reauthorize" && row.ref === fixture.id), 5000, 100);
+        c.closedWaits.push(done && localized && cleared && typeof refusal === "string" && refusal.includes(c.t("err.question-not-waiting")) &&
+          await card.locator(".question-answer, button").count() === 0);
+      }
+      await until(c.page, async () => !(await c.seen()).needsText, 5000, 100);
+    },
+    expect: async c => [...want(c.closedWaits.length === 2 && c.closedWaits.every(Boolean), "a closed question remained answerable or its waiting entry did not clear")],
+    needs: 0,
+  },
+  {
     name: "Goal continuation: the budget handoff finishes one request and shows why the other paused",
     budgetFixture: true,
     act: async c => {
@@ -2789,6 +2955,7 @@ export const STEPS = [
         throw new Error("the original conversation did not say that the capped task would not retry");
       const shelf = c.page.locator(".thread .pin").filter({ hasText: c.meta.stopPrompt });
       await shelf.getByText(c.t("ui.tf.pause.continuations"), { exact: true }).waitFor({ state: "visible" });
+      c.shelfShowsPaused = await shelf.getByText(c.t("ui.tf.pause.continuations"), { exact: true }).isVisible();
       await c.page.locator('[data-nav="work"]').click();
       const row = c.page.locator("#view [data-work]").filter({ hasText: c.meta.stopPrompt });
       await row.getByText(c.t("ui.tf.pause.continuations"), { exact: true }).waitFor({ state: "visible" });
@@ -2799,14 +2966,17 @@ export const STEPS = [
       const cap = ((await c.get("/api/tasks")).tasks ?? []).find(task => task.title === c.meta.stopPrompt);
       const refusal = await c.api("/api/tasks/resume-answer", { taskId: cap.id }, { "accept-language": c.lang }).catch(error => String(error));
       c.capRefused = typeof refusal === "string" && refusal.includes(c.t("err.goal-resume-continuations"));
+      await c.page.locator("#panel").getByRole("button", { name: c.t("ui.next.act.markDone"), exact: true }).click();
+      c.capClosed = await until(c.page, async () => (await c.get("/api/tasks")).tasks?.find(task => task.id === cap.id)?.status === "done", 5000, 100);
       await c.page.locator("#panel-close").click();
       await c.open();
     },
     expect: async (c, seen) => [
       ...want(inc(seen.visible, c.budgetAnswer), "the original request did not finish by itself"),
       ...want(c.checkedBeforeSecond, "the first request did not visibly cross its turn limit before answering"),
-      ...want(c.workShowsPaused && inc(seen.visible, c.t("ui.tf.pause.continuations")), "Work or the conversation shelf did not show the task paused at its limit"),
+      ...want(c.workShowsPaused && c.shelfShowsPaused, "Work or the conversation shelf did not show the task paused at its limit"),
       ...want(c.capHasNoResume && c.capRefused, "the hard continuation limit did not refuse a request to resume"),
+      ...want(c.capClosed, "counting the capped request as done did not close it"),
       ...want(inc(seen.visible, c.lang === "zh" ? "续跑次数到了上限" : "the continuation limit") && inc(seen.visible, c.noRetry), "the original conversation did not say why the second request paused or that it won't retry"),
       ...want(sq(seen.visible).split(sq(c.partial)).length === 2, "the partial report did not appear exactly once"),
     ],

@@ -183,7 +183,7 @@ test("automation refresh shows discovery, ignores an old response and renders th
   });
   let view = node("main");
   const context = vm.createContext({
-    settings, boxes: { state: { connected: true } }, next: { view: "auto" }, el: node, t: (key: string) => key, initial: () => "N",
+    settings, boxes: { state: { connected: false } }, next: { view: "auto" }, el: node, t: (key: string) => key, initial: () => "N",
     getJson: () => new Promise((resolve, reject) => pending.push({ resolve, reject })),
     failed: (error: Error) => errors.push(error),
     render: () => { view = node("main"); vm.runInContext("renderAuto(view)", Object.assign(context, { view })); },
@@ -192,12 +192,15 @@ test("automation refresh shows discovery, ignores an old response and renders th
   vm.runInContext("render()", context);
   assert.match(JSON.stringify(view), /ui.next.auto.reading/);
   vm.runInContext("reloadAuto()", context);
-  pending[1]!.resolve({ schedules: [{ slug: "new-routine", name: "New routine", paused: true }] });
+  pending[1]!.resolve({ schedules: [{ slug: "new-routine", name: "New routine", paused: true, boxId: "mine" }],
+    routineTargets: [{ id: "assistant", name: "Assistant", boxId: "mine" }] });
   await Promise.resolve();
   pending[0]!.resolve({ schedules: [] });
   await Promise.resolve();
   assert.match(JSON.stringify(view), /New routine/);
   assert.match(JSON.stringify(view), /ui.next.auto.paused/);
+  assert.match(JSON.stringify(view), /ui.next.auto.new/);
+  assert.doesNotMatch(JSON.stringify(view), /ui.auto.needsComputer/);
   vm.runInContext("reloadAuto()", context);
   pending[2]!.resolve({ schedules: [] });
   await Promise.resolve();
@@ -206,6 +209,16 @@ test("automation refresh shows discovery, ignores an old response and renders th
   pending[3]!.reject(new Error("offline"));
   await Promise.resolve();
   assert.equal(errors[0]?.message, "offline");
+  const next = { view: "chat" };
+  settings.routines = [];
+  const select = pageFunction("selectView", { next, settings, invalidateAuto: () => vm.runInContext("invalidateAuto()", context) });
+  select("auto");
+  assert.equal(settings.routines, null, "opening Automations discards the cached empty list from before the write");
+  settings.routines = [];
+  const boxes = {};
+  const install = pageFunction("installBoxes", { boxes, next, settings, invalidateAuto: () => vm.runInContext("invalidateAuto()", context) });
+  install([{ boxes: [{ id: "mine", connected: true }] }, {}, {}]);
+  assert.equal(settings.routines, null, "a box reconnect refreshes Automations even while it is open");
 });
 
 test("automation creation guides an offline user to Computers and preserves the draft until a retry succeeds", async () => {
@@ -286,6 +299,42 @@ test("automation creation guides an offline user to Computers and preserves the 
   assert.deepEqual(payloads, [payload, payload]);
   assert.ok(view.find("ui.next.auto.new"));
   assert.equal(view.find("ui.auto.computerLost"), undefined);
+});
+
+test("member Automations receives connected personal targets from an Overview read", async () => {
+  const settings = { routines: null, runnerAgents: [] }, auto = { read: 0, targets: undefined };
+  const screen2 = {};
+  const target = { id: "jo-assistant", boxId: "jo-box", name: "Assistant" };
+  const installAutomations = pageFunction("installAutomations", { settings, auto });
+  const overview = pageFunction("agentOverviewBlock", {
+    settings, auto, screen2, installAutomations, el: () => ({ appendChild() {} }), t: String,
+    getJson: async () => ({ routineTargets: [target], schedules: [] }),
+    overviewSection() {}, taskRows: () => [], chat: {}, renderScreen() {}, agentRoutines: () => [], overviewRoutineRow() {},
+  });
+  overview({ id: target.id });
+  await Promise.resolve();
+  assert.deepEqual(auto.targets, [target]);
+});
+
+test("routine editor does not offer Anyone in an installation sandbox outside the member's reach", () => {
+  const options: { text: string; value: string }[] = [], selects: { value: string }[] = [];
+  const node = (tag: string, _cls = "", text = "") => {
+    const item = { value: "", text, hidden: false, style: {}, appendChild() {}, addEventListener() {} };
+    if (tag === "option") options.push(item);
+    if (tag === "select") selects.push(item);
+    return item;
+  };
+  const context = vm.createContext({
+    settings: { me: { homeAgentId: "jo-assistant" } }, boxes: { state: { connected: true } }, el: node, t: String,
+    field: () => ({ input: node("input"), label: node("label") }),
+  });
+  vm.runInContext(NEXT_AUTO_JS, context);
+  vm.runInContext(`Object.assign(auto, {
+    draft: {}, home: "installation", places: [{ id: "jo-box", name: "Jo's sandbox" }],
+    targets: [{ id: "other", boxId: "jo-box", name: "Other" }, { id: "jo-assistant", boxId: "jo-box", name: "Assistant" }],
+  }); autoForm()`, context);
+  assert.ok(!options.some(item => item.text === "ui.next.auto.anyone"));
+  assert.equal(selects[0]?.value, "jo-assistant");
 });
 
 const row = (phase: string, blocker?: string, status = "doing") => ({ status, reading: { phase, ...(blocker ? { blocker: { kind: blocker } } : {}) } });
@@ -1085,21 +1134,21 @@ test("the box is the conversation unless Reply was pressed on the card; a refuse
 
 test("the panel offers to pick a paused goal up when the server says this person can, and decides nothing of its own (INV-2853)", () => {
   const posts: { path: string; body: unknown }[] = [];
-  const resumeGoalBlock = pageFunction("resumeGoalBlock", {
+  const resumeGoalButton = pageFunction("resumeGoalButton", {
     el: fakeEl, t: (key: string) => key, postJson: (path: string, body: unknown) => { posts.push({ path, body: JSON.parse(JSON.stringify(body)) }); return new Promise(() => {}); },
-    closePanel: () => {}, showConversation: () => {}, refreshSoon: () => {},
+    closePanel: () => {}, showConversation: () => {}, refreshSoon: () => {}, failed: () => {},
     // What the page's own copy of the rule read. Each of these would have answered the other way.
     settings: { me: { identity: "feishu:ou_1", principalId: "p1" } }, canDriveAgents: () => false, goalPauseOf: () => undefined,
   }) as (task: unknown) => Fake | null;
   // The requester is the roster person the sign-in is linked to through another sign-in: the page's rule read it as somebody else's.
   const mine = { id: "t1", requester: "dingtalk:u9", assigneeId: "ada", conversation: "main", pursuit: { completion: "answer" }, reading: { phase: "waiting", pausedReason: "error", resumable: true } };
-  const box = resumeGoalBlock(mine)!;
-  assert.deepEqual(box.kids.map(node => node.text), ["ui.next.panel.resumeTask", "ui.next.act.resumeTask"]);
-  box.kids[1]!.press!();
+  const button = resumeGoalButton(mine)!;
+  assert.deepEqual([button.text, button.cls], ["ui.next.act.resumeTask", "act-primary"]);
+  button.press!();
   assert.deepEqual(posts, [{ path: "/api/tasks/resume-answer", body: { taskId: "t1" } }]);
   // And one the page's rule would have offered — its requester, paused on an error — that the server does not: other work holds the conversation.
   const held = { ...mine, requester: "feishu:ou_1", reading: { phase: "waiting", pausedReason: "error" } };
-  const offered = pageFunction("resumeGoalBlock", { el: fakeEl, t: (key: string) => key, settings: { me: { identity: "feishu:ou_1" } }, canDriveAgents: () => true, goalPauseOf: () => "error" }) as (task: unknown) => Fake | null;
+  const offered = pageFunction("resumeGoalButton", { el: fakeEl, t: (key: string) => key, settings: { me: { identity: "feishu:ou_1" } }, canDriveAgents: () => true, goalPauseOf: () => "error" }) as (task: unknown) => Fake | null;
   assert.equal(offered(held), null);
 });
 
@@ -1495,7 +1544,7 @@ test("member Settings opens connectors, skills, security and org topology in gro
   const renderSettings = pageFunction("renderSettings", {
     settings, settingsPanes: settingPanes, settingsGroupsFor, renderSettingsPaneContent,
     canOperateInstallation: () => false, openSettingsPane, renderLongWork: fail,
-    returnFromSettings: () => navigations.push(["chat", ""]), el: fakeEl, t: String,
+    returnFromSettings: () => navigations.push(["chat", ""]), el: fakeEl, t: String, URLSearchParams, location: { search: "" },
   });
   const view = fakeEl("div");
   renderSettings(view);
@@ -3682,6 +3731,19 @@ test("a viewer's composer says they can watch and not act, and takes nothing; no
   assert.equal(await canSend(), true);
 });
 
+test("the work panel refreshes after refusing to count a request as done without showing internal tool advice", async () => {
+  const notice: string[] = [];
+  let loads = 0;
+  const update = pageFunction("updateTask", {
+    postJson: () => Promise.reject(new Error("Use Tasks submit")), toast: (words: string) => notice.push(words),
+    t: (key: string) => tr(key, "zh"), loadPanel: () => { loads++; },
+  });
+  update("t3", { status: "done" }, "已完成");
+  await Promise.resolve();
+  assert.deepEqual(notice, [tr("ui.next.panel.markDoneFailed", "zh")]);
+  assert.equal(loads, 1);
+});
+
 test("the work panel's foot says what a person can decide, as buttons that say what they lead to; there is no status to pick (INV-2189)", () => {
   // A status picker (open, doing, blocked, review, done, dropped) was the panel's way to decide, and nobody knew why they would use it.
   const changes: Record<string, unknown>[] = [];
@@ -3693,7 +3755,12 @@ test("the work panel's foot says what a person can decide, as buttons that say w
     updateTask: (id: string, change: Record<string, unknown>) => changes.push({ id, ...change }), nextLaterTimes: nextLogic.nextLaterTimes, nextNeedOf: nextLogic.nextNeedOf,
     // Stop is in the "…" menu (INV-2741): what the menu says is next-stop-work-ui.test.ts's; here, only whether it is there.
     mayStopWork: pageFunction("mayStopWork", roles), stopWorkMenu: () => fakeEl("span", "split-act", "…"), stopWorkHeld: () => {},
+    resumeGoalButton: (task: { reading?: { resumable?: boolean } }) => task.reading?.resumable ? fakeEl("button", "act-primary", "ui.next.act.resumeTask") : null,
   }) as (task: unknown) => Fake;
+  // Every decision about the work is in one row: picking a paused request up again stands first in it, not in a box of its own.
+  const paused = stopBlock({ id: "t9", status: "blocked", assigneeId: "mia", conversation: "main", requester: "web:me", reading: { resumable: true } });
+  assert.deepEqual(paused.kids.find(kid => kid.cls === "acts")!.kids.map(kid => kid.text), ["ui.next.act.resumeTask", "ui.next.act.markDone", "ui.next.act.snooze", "…"]);
+  assert.deepEqual(paused.kids.filter(kid => kid.cls === "why").map(kid => kid.text), ["ui.next.panel.resumeTask", "ui.next.panel.footHint(Mia)"]);
   const foot = stopBlock({ id: "t1", status: "blocked", assigneeId: "mia", conversation: "main", requester: "web:me" });
   const acts = foot.kids.find(kid => kid.cls === "acts")!;
   assert.deepEqual(acts.kids.map(kid => [kid.text, kid.cls]), [["ui.next.act.markDone", "act"], ["ui.next.act.snooze", "act"], ["…", "split-act"]], "stop is not a button of its own");
@@ -3886,8 +3953,9 @@ test("running composer names queue vs guide keys, tool approvals use a split but
   const cardsState = { approvals: [{ id: "ap1", agentId: "ada", description: "Ada: bash — ls", action: "Run ls" }], secrets: [], handovers: [], credentials: {}, splitOpen: "" };
   const consentWords = pageFunction("consentWords", { clip: (text: string, n: number) => text.slice(0, n) });
   const cardMore = pageFunction("cardMore", { el: fakeEl }), kept = pageFunction("kept", {});
+  let locale: "zh" | "en" = "en";
   const approvalCard = pageFunction("approvalCard", {
-    el: fakeEl, t, cards: cardsState, consentWords, cardMore, kept,
+    el: fakeEl, t: (key: string, values?: Record<string, string | number>) => tr(key, locale, values), cards: cardsState, consentWords, cardMore, kept,
     cardBox: (_tone: string, head: string) => fakeEl("div", "card-need", head),
     postJson: (path: string, body: unknown) => { posted.push([path, body]); return Promise.resolve({}); },
     toast: () => {}, loadCards: () => {}, refreshSoon: () => {}, failed: () => {},
@@ -3905,6 +3973,15 @@ test("running composer names queue vs guide keys, tool approvals use a split but
   assert.equal(JSON.stringify(posted), JSON.stringify([["/api/approve", { id: "ap1", scope: "once" }], ["/api/approve", { id: "ap1", scope: "session" }], ["/api/approve", { id: "ap1", scope: "always" }]]));
   const onceCard = approvalCard({ id: "ap2", agentId: "ada", description: "Ada: RunOnHost", onceOnly: true }, { id: "ada", name: "Ada" });
   assert.deepEqual(onceCard.kids.find(kid => kid.cls === "acts")!.kids.map(kid => kid.cls), ["act-primary", "act"], "onceOnly shows no split menu");
+  for (locale of ["en", "zh"] as const) {
+    const agent = { id: "ada", name: "Ada" }, request = cardsState.approvals[0]!;
+    const hint = (node: Fake) => node.more?.kids.find(kid => kid.cls === "why")?.text ?? "";
+    const always = tr("ui.next.card.allow.always", locale);
+    assert.ok(hint(approvalCard(request, agent)).includes(always), `${locale}: the hint explains Always allow when offered`);
+    const onceHint = hint(approvalCard({ ...request, onceOnly: true }, agent));
+    assert.ok(onceHint.includes(locale === "zh" ? "原文" : "exact text"), `${locale}: once-only still explains the exact scope`);
+    assert.ok(!onceHint.includes(always), `${locale}: once-only does not advertise Always allow`);
+  }
   // Approvals route to inlineApprovalCards rather than pendingCards (dock).
   const inlineApprovalCards = pageFunction("inlineApprovalCards", { cards: cardsState, approvalCard }) as (agent: unknown) => Fake[];
   const pendingCards = pageFunction("pendingCards", { cards: cardsState, secretListError: false, secretAskCards: () => [], handoverCard: () => fakeEl("div"), credentialsCard: () => fakeEl("div") }) as (agent: unknown) => Fake[];
@@ -4465,6 +4542,9 @@ test("inline parallel worker pills, idle background summary bar, and right-pane 
     postJson: (url: string, body: unknown) => { posted.push({ url, body }); return Promise.resolve({ ok: true }); },
   };
   const { runInNewContext } = await import("node:vm");
+  // The pane's parts are any run's (next-run-ui.ts): only the part heading is needed here.
+  sandbox.runPart = (title: string) => { const make = sandbox.el as (tag: string, cls?: string, text?: string) => Fake, part = make("section", "run-part"); part.appendChild(make("h2", "group", title)); return part; };
+  const actsIn = (pane: Fake) => pane.kids.flatMap(kid => [kid, ...kid.kids]).find(kid => kid.cls === "fork-pane-acts");
   runInNewContext(NEXT_FORK_JS.replaceAll("{{@locale}}", "en"), sandbox);
   runInNewContext((await import("./next-stop-work-ui.ts")).NEXT_STOP_WORK_JS, sandbox); // what stopping a run says (INV-2741)
   sandbox.entryKey = pageFunction("entryKey", {}); // what a message is known by (next-land-ui.ts, 04-F7)
@@ -4558,6 +4638,12 @@ test("inline parallel worker pills, idle background summary bar, and right-pane 
   const contract = pane.kids.find(k => k.cls === "fork-contract")!;
   assert.equal(contract.open, true);
   assert.ok(JSON.stringify(contract).includes("Check iOS parity and keep PR #15 untouched."));
+  // The parts any run has, in one order (INV-3256): what it is and who handed it to whom; what came of it; how it did it; what can be done now.
+  const parts = pane.kids.map(k => k.cls);
+  assert.ok(parts.indexOf("fork-pane-head") < parts.indexOf("run-part") && parts.indexOf("run-part") < parts.indexOf("fork-contract") &&
+    parts.indexOf("fork-contract") < parts.indexOf("fork-stream") && parts.indexOf("fork-stream") < parts.indexOf("foot"), parts.join(" > "));
+  assert.match(JSON.stringify(pane.kids[0]), /ui\.next\.fork\.relation/, "the head says who handed it to whom");
+  assert.ok(pane.kids.find(k => k.cls === "foot")!.kids.some(k => /ui\.next\.fork\.hint\./.test(k.text)), "each action has a line saying what it does");
   assert.ok(JSON.stringify(contract).includes("PR #15"));
   assert.ok(JSON.stringify(pane).includes("Checked 4 screens cleanly."));
   assert.ok(JSON.stringify(pane).includes("read_file"));
@@ -4581,13 +4667,13 @@ test("inline parallel worker pills, idle background summary bar, and right-pane 
   assert.ok(transcriptUrls[0]?.includes("sync=1"), "the inspector requests the live transcript snapshot");
 
   // Guide action prefills main composer without adding a chat input inside the child pane.
-  const guideBtn = pane.kids[0]!.kids[1]!.kids.find(k => k.dataset.forkGuide === "pw-1")!;
+  const guideBtn = actsIn(pane)!.kids.find(k => k.dataset.forkGuide === "pw-1")!;
   guideBtn.listeners.click![0]!();
   assert.match(composerInput.value, /iOS flows/);
 
   // Stop says first what becomes of what the run found and of the work it served (INV-2741); the second press calls
   // POST /api/forks/cancel and the run is cancelled.
-  const stopBtn = pane.kids[0]!.kids[1]!.kids.find(k => k.dataset.forkStop === "pw-1")!;
+  const stopBtn = actsIn(pane)!.kids.find(k => k.dataset.forkStop === "pw-1")!;
   contract.open = false;
   contract.listeners.toggle![0]!();
   stopBtn.listeners.click![0]!();
@@ -4597,7 +4683,7 @@ test("inline parallel worker pills, idle background summary bar, and right-pane 
   assert.match(words, /ui\.next\.stopWork\.fork\.findings\(Ada\)/, "it says what becomes of what the run found");
   assert.match(words, /ui\.next\.stopWork\.fork\.(work|chat)/, "and of what it was sent out for");
   assert.match(words, /ui\.next\.stopWork\.fork\.final/, "and that it cannot be resumed");
-  asking.kids[0]!.kids.find(k => k.cls === "fork-pane-acts")!.kids.find(k => k.dataset.forkStopConfirm === "pw-1")!.listeners.click![0]!();
+  actsIn(asking)!.kids.find(k => k.dataset.forkStopConfirm === "pw-1")!.listeners.click![0]!();
   await new Promise(resolve => setTimeout(resolve, 10));
   assert.equal(posted.length, 1);
   assert.equal(posted[0]!.url, "/api/forks/cancel");
@@ -4608,15 +4694,23 @@ test("inline parallel worker pills, idle background summary bar, and right-pane 
   const stoppedToolFold = stoppedPane.kids.find(k => k.cls === "fork-stream")!.kids.find(k => k.cls === "fold")!;
   assert.equal(stoppedToolFold.open, true, "a completed tool fold stays open after Stop rerenders the inspector");
   assert.ok(linkedWorkspaceTargets.some(item => item.target === stoppedToolFold && item.boxId === "box-ada"), "tool links are restored after Stop rerenders the inspector");
-  const stoppedActs = stoppedPane.kids[0]!.kids.find(k => k.cls === "fork-pane-acts");
+  const stoppedActs = actsIn(stoppedPane);
   assert.ok(!stoppedActs?.kids.some(k => k.dataset.forkGuide === "pw-1"), "a stopped fork has no actionable Guide control");
 
   chat.forks[1]!.status = "done";
   (sandbox.openForkInspector as (id: string) => void)("pw-2");
   await new Promise(resolve => setTimeout(resolve, 10));
   const donePane = (sandbox.forkInspectorBlock as (a: unknown) => Fake)({ id: "ada", name: "Ada" });
-  const doneActs = donePane.kids[0]!.kids.find(k => k.cls === "fork-pane-acts");
+  const doneActs = actsIn(donePane);
   assert.ok(!doneActs?.kids.some(k => k.dataset.forkGuide === "pw-2"), "a done fork has no actionable Guide control");
+  // A finished run whose record could not be read says that, with a way to read it again, and not that it left no conclusion (INV-3277).
+  const forkUiNow = runInNewContext("forkUi", sandbox) as { entries: unknown[]; failed: unknown; loading: boolean; reading: string };
+  sandbox.pageReadNote = (read: { state: string; error: string }) => (sandbox.el as (tag: string, cls?: string, text?: string) => Fake)("div", "why", `read:${read.state}:${read.error}`);
+  forkUiNow.entries = []; forkUiNow.loading = false; forkUiNow.reading = ""; forkUiNow.failed = { id: "pw-2", error: "offline" };
+  const unreadPane = JSON.stringify((sandbox.forkInspectorBlock as (a: unknown) => Fake)({ id: "ada", name: "Ada" }));
+  assert.ok(unreadPane.includes("read:failed:offline") && !unreadPane.includes("ui.next.fork.noWords"), unreadPane.slice(0, 400));
+  forkUiNow.failed = null;
+  assert.ok(JSON.stringify((sandbox.forkInspectorBlock as (a: unknown) => Fake)({ id: "ada", name: "Ada" })).includes("ui.next.fork.noWords"), "read and empty: now it may be said");
 
   // The worker classification survives the inspector and task panel, but not a later resume.
   const show = sandbox.forkDisplay as (f: unknown) => {status:string; reason:string};
@@ -4627,7 +4721,7 @@ test("inline parallel worker pills, idle background summary bar, and right-pane 
   const update = sandbox.upsertChatFork as (fork: unknown) => void;
   update({ ...base, id: "pw-2", handoff: { status: "unstated" } });
   const followUpPane = (sandbox.forkInspectorBlock as (a: unknown) => Fake)({ id: "ada", name: "Ada" });
-  const buttons = followUpPane.kids[0]!.kids.find(k => k.cls === "fork-pane-acts")!.kids;
+  const buttons = actsIn(followUpPane)!.kids;
   const anchored = Object.assign(chat, { anchorRead: { message: "old" } as unknown, tail: 100, jump: false });
   let reads = 0;
   sandbox.clearChatJump = () => {};
@@ -5218,4 +5312,40 @@ test("the empty sandbox exposes the same creation flow only to drivers (INV-3015
   assert.equal(draw().kids.length, 0);
   drive = true; boxes = 0;
   assert.equal(draw().kids.length, 0);
+});
+
+test("proposing a finished work's finding asks for the sentence, says what it rests on, and sends that sentence (INV-3258)", () => {
+  const posts: { path: string; body: unknown }[] = [];
+  const world = (org: boolean) => pageFunction("adjustBlock", {
+    el: fakeEl, t: (key: string, vars?: Record<string, unknown>) => vars ? `${key}(${Object.values(vars).join(",")})` : key, section: (title: string) => fakeEl("section", "sec", title),
+    isOrganisation: () => org, store: { ui: { forms: {} } }, updateTask: () => {}, toast: () => {}, failed: () => {},
+    postJson: (path: string, body: unknown) => { posts.push({ path, body }); return new Promise(() => {}); },
+  }) as (task: unknown) => Fake | null;
+  const done = { id: "t9", status: "done", title: "Reconcile supplier A", level: 4, deliverables: [{ id: "f1" }] };
+  assert.equal(world(false)(done), null, "a personal installation has nothing to adjust or propose on finished work");
+  const box = world(true)(done)!, all = (node: Fake): Fake[] => [node, ...node.kids.flatMap(all)];
+  const texts = all(box).map(node => node.text);
+  assert.ok(!texts.includes("ui.next.manage.level") && !texts.includes("ui.next.deps.waitsOn"), "finished work is not adjusted");
+  for (const key of ["ui.next.manage.promoteWhat", "ui.next.manage.promoteRestsFiles(Reconcile supplier A,1)", "ui.next.manage.promoteThen"]) assert.ok(texts.includes(key), key);
+  const send = all(box).find(node => node.text === "ui.next.manage.promoteSend")!, say = all(box).find(node => (node as { rows?: number }).rows === 3)!;
+  send.press!();
+  assert.deepEqual(posts, [], "nothing is proposed without the person's sentence");
+  say.value = " Supplier A's statement is out after the 5th. "; send.press!();
+  assert.deepEqual(JSON.parse(JSON.stringify(posts)), [{ path: "/api/org-knowledge/promote", body: { scope: "org", task: "t9", text: "Supplier A's statement is out after the 5th." } }]);
+});
+
+test("the work panel says who handed the work to whom, and keeps its technical detail one unfold away (INV-3256)", () => {
+  const t = (key: string, vars?: Record<string, unknown>) => vars ? `${key}(${Object.values(vars).join(",")})` : key;
+  const names: Record<string, string> = { ada: "Ada", mia: "Mia" };
+  const handoffLine = pageFunction("handoffLine", { t, agentName: (id: string) => names[id] ?? id, next: { agents: { ada: {}, mia: {} } } }) as (task: unknown) => string;
+  assert.equal(handoffLine({ requester: "dingtalk:u1", assigneeId: "ada" }), "", "a person asking an agent is already said by where it came from");
+  assert.equal(handoffLine({ requester: "ada", assigneeId: "mia" }), "ui.next.panel.handoff(Ada,Mia)");
+  assert.equal(handoffLine({ requester: "ada", assigneeId: "mia", reviewerId: "web:me" }), "ui.next.panel.handoff(Ada,Mia) ui.next.panel.handoffReview(Mia,ui.next.panel.handoffPerson)");
+  const drawn: string[] = [];
+  const technicalBlock = pageFunction("technicalBlock", {
+    el: fakeEl, t, renderDiagnostics: (into: Fake) => { drawn.push("steps"); into.appendChild(fakeEl("table", "diag")); },
+    adjustBlock: () => null, gateBlock: () => fakeEl("section", "gate"),
+  }) as (task: unknown) => Fake;
+  const fold = technicalBlock({ id: "t1" });
+  assert.deepEqual([fold.kids[0]!.text, fold.kids[1]!.kids.map(kid => kid.cls)], ["ui.next.panel.technical", ["diag", "gate"]]);
 });

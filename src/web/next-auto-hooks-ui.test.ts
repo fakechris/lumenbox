@@ -114,8 +114,8 @@ test("an Admin opens a webhook routine and sees its address; the secret only on 
 test("a routine in observe says what it would have done and offers Let it run; one that runs offers Observe; a viewer gets neither switch", async () => {
   const at = page("driver");
   at.draw(); await at.settle();
-  assert.match(at.row("Deploy hook").text(), /Observing/, "the row says it only watches");
-  assert.doesNotMatch(at.row("Daily report").text(), /Observing|Off/);
+  assert.match(at.row("Deploy hook").text(), /Recording only/, "the row says it only records");
+  assert.doesNotMatch(at.row("Daily report").text(), /Recording only|Off/);
   let view = await at.open("Deploy hook");
   assert.match(view.text(), /Would have run as Ada once · /, "in the reader's words, by the agent's name (INV-2398)");
   assert.doesNotMatch(view.text(), /a-7f3e|webhook call/, "not the host's line, not the agent's id");
@@ -125,7 +125,7 @@ test("a routine in observe says what it would have done and offers Let it run; o
   assert.deepEqual(at.posts[0], { path: "/api/schedules/mode", body: { slug: "deploy-hook", mode: "auto" } });
 
   view = await at.open("Daily report");
-  assert.match(view.text(), /Runs \(no mode set in its file\)/);
+  assert.match(view.text(), /Running normally \(no mode set in its file\)/);
   view.press(t("ui.next.auto.mode.observe")); await at.settle();
   assert.deepEqual(at.posts[1], { path: "/api/schedules/mode", body: { slug: "daily", mode: "observe" } });
 

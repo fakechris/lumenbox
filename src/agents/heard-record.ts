@@ -35,7 +35,7 @@ export interface SaidRow {
   turnId: string;
   at: string;
   conversation: string;
-  kind: "opening" | "told" | "reply";
+  kind: "opening" | "told" | "reply" | "skill-preview" | "routine-receipt";
   text: string;
   root?: string;
   /** What a `told` line carried: a path in the box, or a task's kept deliverable. */

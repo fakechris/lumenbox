@@ -352,6 +352,7 @@ export const SERVER_ERRORS = {
   "err.control-plane-missing": ["这个沙盒没有接入控制面。", "This sandbox is not attached to a control plane."],
   "err.share-id-invalid": ["这不是分享 id。", "That is not a share id."],
   "err.routine-mode": ["mode 必须是 off、observe 或 auto。", "mode must be off, observe or auto."],
+  "err.routine-run-unknown": ["定时任务{slug}没有这次运行的记录，或者你看不到它。", "The routine {slug} has no record of this run, or you cannot see it."],
   "err.routine-unknown": ["你能看到的沙盒里没有叫{slug}的定时任务。", "No sandbox you can see has a routine called {slug}."],
   "err.routine-ambiguous": ["不止一只沙盒有叫{slug}的定时任务。请说明是哪只沙盒的（boxId）。", "More than one sandbox has a routine called {slug}. Say which sandbox's (boxId)."],
   "err.skill-slug-invalid": ["这不是 skill 的 slug。", "That is not a skill slug."],
@@ -465,6 +466,7 @@ export const SERVER_ERRORS = {
   // ── secure store & permissions ledger (INV-2778) ─────────────────────────────────────────────
   "err.security-denied": ["你没有权限访问或修改安全保险箱与权限策略。", "Permission denied."],
   "err.security-site-required": ["请填写至少一个网站域名。", "At least one website domain is required."],
+  "err.secret-name-conflict": ["同名密钥不能覆盖，请换名保存。", "This secret name is unavailable. Save under a different name."],
   "err.security-secret-denied": ["你没有权限查看或修改该凭据。", "You do not have permission to change or remove this credential."],
   "err.security-personal-needs-person": ["组织版中未登录的运维令牌没有个人范围：请登录后保存个人凭据，或选择组织范围。", "The signed-out operator of an organisation has no personal scope: sign in to save a personal credential, or choose the organisation scope."],
   "err.security-secret-not-found": ["未找到该凭据。", "Credential not found."],

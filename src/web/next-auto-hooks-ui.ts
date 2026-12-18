@@ -162,7 +162,5 @@ function autoDetailHead(box, routine) {
   if (ending) box.appendChild(ending);
   var checking = autoCheckBlock(routine);
   if (checking) box.appendChild(checking);
-  var hook = autoHookBlock(routine);
-  if (hook) box.appendChild(hook);
 }
 ${NEXT_AUTO_CHECK_JS}`;

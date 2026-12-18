@@ -13,13 +13,13 @@ import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
 useTempDirCleanup();
 
 type Counts = { reachable: true; unread: number; needsYou: number } | { reachable: false };
-type Entry = { id: string; kind: string; name?: string; role: string; selected: boolean; unread?: number; needsYou?: number; unknown?: boolean };
+type Entry = { id: string; kind: string; name?: string; person?: string; role: string; selected: boolean; unread?: number; needsYou?: number; unknown?: boolean };
 const load = createRequire(import.meta.url);
 const inst = load("../../electron/installations.cjs") as {
   PERSONAL: string;
   allowedRequest(url: string, origin: string): boolean;
   countsFrom(state: unknown, attention: unknown): { unread: number; needsYou: number };
-  installationList(connections: { id: string; name: string; role: string }[], counts: Map<string, Counts>, selected?: string): Entry[];
+  installationList(connections: { id: string; name: string; role: string; person?: string }[], counts: Map<string, Counts>, selected?: string): Entry[];
   readCounts(origin: string, token: string, f?: typeof fetch): Promise<Counts>;
 };
 
@@ -159,4 +159,19 @@ test("a throwaway organisation's counts are read from it with the person's sessi
   assert.deepEqual([...new Set(asked)], [org.base], "the organisation's counts are asked of the organisation only");
   assert.deepEqual(await inst.readCounts(org.base, "web%3Anobody%7C0.forged", recording), { reachable: false }, "a token the organisation does not know counts nothing");
   assert.equal(inst.allowedRequest(`${personal.base}/api/state`, org.base), false, "and the organisation's view may not ask the personal server");
+});
+
+test("multiple organisation accounts carry their person name so the rail distinguishes identities", () => {
+  const list = inst.installationList(
+    [
+      { id: "org-1", name: "Acme", role: "admin", person: "Ana" },
+      { id: "org-2", name: "Acme", role: "viewer", person: "Bo" },
+    ],
+    new Map(),
+    "org-2",
+  );
+  assert.equal(list.length, 3);
+  assert.equal((list[1] as { person?: string }).person, "Ana");
+  assert.equal((list[2] as { person?: string }).person, "Bo");
+  assert.equal(list[2]!.selected, true);
 });

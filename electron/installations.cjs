@@ -61,6 +61,7 @@ function installationList(connections, counts, selected) {
       const known = counts.get(c.id);
       return {
         id: c.id, kind: "organisation", name: c.name, role: c.role, selected: chosen === c.id,
+        ...(c.person ? { person: c.person } : {}),
         ...(known && known.reachable ? { unread: known.unread, needsYou: known.needsYou } : { unknown: true }),
       };
     }),

@@ -17,6 +17,7 @@ export interface RoutineStatus {
   described: string;
   schedule: string;
   agent: string | undefined;
+  runnerId?: string | undefined;
   timezone: string | undefined;
   deliver: string | undefined;
   deliverWhen: DeliverWhen | undefined;

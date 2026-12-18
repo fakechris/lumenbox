@@ -681,28 +681,31 @@ export class Scheduler {
   async status({ includeListeners = false } = {}): Promise<readonly import("./routine-status.ts").RoutineStatus[]> {
     const skills = await this.deps.due().catch(() => []), k = (skill: { slug: string; boxId?: string }) => this.key(skill);
     const last = (skill: Scheduled) => this.oneTime.last(k(skill), skill.schedule, this.live.lastRun(k(skill)));
-    const scheduled = skills.map(skill => ({
-      slug: skill.slug,
-      name: skill.name,
-      described: describeSchedule(skill.schedule),
-      schedule: skill.schedule.source,
-      agent: skill.runAs,
-      ...(this.routes.required(k(skill), skill.hostOutbound) ? { hostOutbound: true } : {}), ...(skill.process ? { process: skill.process } : {}), ...(this.revisions.unavailable || this.routes.unavailable ? { historyUnavailable: true as const } : {}),
-      timezone: skill.timezone,
-      deliver: skill.deliver,
-      deliverWhen: skill.deliverWhen,
-      authoredBy: skill.authoredBy,
-      because: skill.because,
-      lastRun: this.live.lastRun(k(skill))?.toISOString(),
-      nextRun: skill.paused === true || this.holds.holdOf(k(skill)) !== undefined || this.ended(skill) !== undefined ? undefined : laterOf(nextFire(skill.schedule, this.now(), last(skill), skill.timezone), this.backedOff(skill, k(skill)))?.toISOString(),
-      running: this.live.running(k(skill)),
-      paused: skill.paused === true || this.holds.holdOf(k(skill)) !== undefined,
-      upcoming: skill.paused === true || this.holds.holdOf(k(skill)) !== undefined || this.ended(skill) !== undefined ? [] : upcomingFires(skill.schedule, this.now(), last(skill), skill.timezone).map(at => at.toISOString()),
-      kind: skill.schedule.at !== undefined ? ("once" as const) : ("schedule" as const),
-      ...(skill.end !== undefined ? { end: skill.end, runsCounted: this.ends.runsOf(k(skill)) } : {}), ...(this.ended(skill) !== undefined ? { ended: this.ended(skill)! } : {}),
-      boxId: skill.boxId, ...this.checks.status(skill), ...this.overlap.status(skill, k(skill), this.runnerDecision(skill).agent),
-      mode: skill.mode ?? "auto", modeDefaulted: skill.mode === undefined, observed: this.observedOf(k(skill)), hold: this.holds.holdOf(k(skill)), failures: this.holds.streakOf(k(skill)),
-    }));
+    const scheduled = skills.map(skill => {
+      const runnerId = this.runnerDecision(skill).agent;
+      return {
+        slug: skill.slug,
+        name: skill.name,
+        described: describeSchedule(skill.schedule),
+        schedule: skill.schedule.source,
+        agent: skill.runAs, runnerId,
+        ...(this.routes.required(k(skill), skill.hostOutbound) ? { hostOutbound: true } : {}), ...(skill.process ? { process: skill.process } : {}), ...(this.revisions.unavailable || this.routes.unavailable ? { historyUnavailable: true as const } : {}),
+        timezone: skill.timezone,
+        deliver: skill.deliver,
+        deliverWhen: skill.deliverWhen,
+        authoredBy: skill.authoredBy,
+        because: skill.because,
+        lastRun: this.live.lastRun(k(skill))?.toISOString(),
+        nextRun: skill.paused === true || this.holds.holdOf(k(skill)) !== undefined || this.ended(skill) !== undefined ? undefined : laterOf(nextFire(skill.schedule, this.now(), last(skill), skill.timezone), this.backedOff(skill, k(skill)))?.toISOString(),
+        running: this.live.running(k(skill)),
+        paused: skill.paused === true || this.holds.holdOf(k(skill)) !== undefined,
+        upcoming: skill.paused === true || this.holds.holdOf(k(skill)) !== undefined || this.ended(skill) !== undefined ? [] : upcomingFires(skill.schedule, this.now(), last(skill), skill.timezone).map(at => at.toISOString()),
+        kind: skill.schedule.at !== undefined ? ("once" as const) : ("schedule" as const),
+        ...(skill.end !== undefined ? { end: skill.end, runsCounted: this.ends.runsOf(k(skill)) } : {}), ...(this.ended(skill) !== undefined ? { ended: this.ended(skill)! } : {}),
+        boxId: skill.boxId, ...this.checks.status(skill), ...this.overlap.status(skill, k(skill), runnerId),
+        mode: skill.mode ?? "auto", modeDefaulted: skill.mode === undefined, observed: this.observedOf(k(skill)), hold: this.holds.holdOf(k(skill)), failures: this.holds.streakOf(k(skill)),
+      };
+    });
     // Webhook routines belong in the same list: to a person, "what runs by itself" is one
     // question, and a routine that is missing from the automations page is a routine nobody
     // knows is armed.
@@ -722,7 +725,7 @@ export class Scheduler {
           name: skill.name,
           described: event.kind === "webhook" ? "when its webhook is called" : event.skill.match,
           schedule: kind, ...this.pushes.status(k(skill), this.now()),
-          agent: skill.runAs,
+          agent: skill.runAs, runnerId: this.runnerDecision(skill).agent,
           ...(this.routes.required(k(skill), skill.hostOutbound) ? { hostOutbound: true } : {}), ...(skill.process ? { process: skill.process } : {}), ...(this.revisions.unavailable || this.routes.unavailable ? { historyUnavailable: true as const } : {}),
           timezone: undefined,
           deliver: hook?.deliver,
