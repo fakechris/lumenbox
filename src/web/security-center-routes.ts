@@ -214,12 +214,14 @@ export async function securityCenterRoute(deps: SecurityCenterDeps, ctx: Securit
       return true;
     }
     // An organisation connection's secret is granted to nobody (INV-2810); its own page enters it, nothing here re-grants it.
-    if (isOrgSecretId(id) || internalName(id)) {
+    if (isOrgSecretId(id)) {
       ctx.send(400, apiError("secret-id-reserved"));
       return true;
     }
-    const existing = deps.vault.list().find(secret => secret.id === id);
-    if (existing && !mayInspect(existing, ctx)) {
+    const inventory = deps.vault.list();
+    const existing = inventory.find(secret => secret.id === id);
+    // This legacy grant editor has no scope selector. A command name must never create a competing raw binding.
+    if (internalName(id) || (existing ? !mayInspect(existing, ctx) : inventory.some(secret => commandName(secret.id) === id))) {
       ctx.send(403, apiError("security-secret-denied"));
       return true;
     }
@@ -255,6 +257,11 @@ export async function securityCenterRoute(deps: SecurityCenterDeps, ctx: Securit
     if (ctx.refusedAdmin()) return true;
     const body = await ctx.body();
     const id = String(body.id ?? "");
+    const entries = deps.vault.list();
+    if (!entries.some(secret => secret.id === id) && entries.some(secret => commandName(secret.id) === id)) {
+      ctx.send(404, apiError("security-secret-not-found"));
+      return true;
+    }
     if (ctx.adminActRefused({ act: "vault.remove", subject: id })) return true;
     deps.vault.removeSecret(id);
     ctx.send(200, { secrets: vaultInventory(deps, ctx) });
