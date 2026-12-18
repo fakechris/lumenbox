@@ -126,29 +126,35 @@ function renderAccount() {
   var accounts = Array.isArray(me.accounts) ? me.accounts : [];
   menu.textContent = "";
   if (accounts.length > 0) {
-    menu.appendChild(el("div", { class: "acct-sec" }, "{{ui.account.signed-in-accounts}}"));
+    menu.appendChild(el("div", "acct-sec", "{{ui.account.signed-in-accounts}}"));
     accounts.forEach(function (acct) {
-      var row = el("div", { class: "acct-item" });
-      var pick = el("button", {
-        type: "button", class: "acct-pick", role: "menuitem",
-        "data-switch-account": acct.principalId, "data-active": acct.active ? "1" : "0",
-      });
-      pick.appendChild(el("span", { class: "acct-av" }, (acct.name || "?").slice(0, 1).toUpperCase()));
-      var meta = el("span", { class: "acct-meta" });
-      meta.appendChild(el("span", { class: "acct-name" }, acct.name || ""));
-      meta.appendChild(el("span", { class: "acct-role" }, accountRoleText(acct)));
+      var row = el("div", "acct-item");
+      var pick = el("button", "acct-pick");
+      pick.type = "button";
+      pick.setAttribute("role", "menuitem");
+      pick.setAttribute("data-switch-account", acct.principalId);
+      pick.setAttribute("data-active", acct.active ? "1" : "0");
+      pick.appendChild(el("span", "acct-av", (acct.name || "?").slice(0, 1).toUpperCase()));
+      var meta = el("span", "acct-meta");
+      meta.appendChild(el("span", "acct-name", acct.name || ""));
+      meta.appendChild(el("span", "acct-role", accountRoleText(acct)));
       pick.appendChild(meta);
-      if (acct.active) pick.appendChild(el("span", { class: "acct-check", "aria-hidden": "true" }, "✓"));
+      if (acct.active) {
+        var check = el("span", "acct-check", "✓");
+        check.setAttribute("aria-hidden", "true");
+        pick.appendChild(check);
+      }
       pick.addEventListener("click", function () {
         if (acct.active) { closeAccountMenu(); return; }
         accountSwitch(acct.principalId);
       });
       row.appendChild(pick);
       if (!acct.active) {
-        var rm = el("button", {
-          type: "button", class: "acct-rm", "data-remove-account": acct.principalId,
-          title: "{{ui.account.sign-out}}", "aria-label": "{{ui.account.sign-out}}",
-        }, "×");
+        var rm = el("button", "acct-rm", "×");
+        rm.type = "button";
+        rm.setAttribute("data-remove-account", acct.principalId);
+        rm.title = "{{ui.account.sign-out}}";
+        rm.setAttribute("aria-label", "{{ui.account.sign-out}}");
         rm.addEventListener("click", function (event) {
           event.stopPropagation();
           accountLogout({ principalId: acct.principalId });
@@ -157,28 +163,31 @@ function renderAccount() {
       }
       menu.appendChild(row);
     });
-    menu.appendChild(el("div", { class: "acct-sep" }));
+    menu.appendChild(el("div", "acct-sep"));
   }
 
-  var addBtn = el("button", {
-    type: "button", class: "acct-act", role: "menuitem", "data-acct-add": "1",
-  }, "{{ui.account.switch-person}}");
+  var addBtn = el("button", "acct-act", "{{ui.account.switch-person}}");
+  addBtn.type = "button";
+  addBtn.setAttribute("role", "menuitem");
+  addBtn.setAttribute("data-acct-add", "1");
   addBtn.addEventListener("click", function () {
     closeAccountMenu();
     location.href = accountLoginUrl("add=1");
   });
   menu.appendChild(addBtn);
 
-  var outBtn = el("button", {
-    type: "button", class: "acct-act danger", role: "menuitem", "data-acct-logout": "1",
-  }, "{{ui.account.sign-out}}");
+  var outBtn = el("button", "acct-act danger", "{{ui.account.sign-out}}");
+  outBtn.type = "button";
+  outBtn.setAttribute("role", "menuitem");
+  outBtn.setAttribute("data-acct-logout", "1");
   outBtn.addEventListener("click", function () { accountLogout({ scope: "current" }); });
   menu.appendChild(outBtn);
 
   if (accounts.length > 1) {
-    var outAll = el("button", {
-      type: "button", class: "acct-act danger", role: "menuitem", "data-acct-logout-all": "1",
-    }, "{{ui.account.sign-out-all}}");
+    var outAll = el("button", "acct-act danger", "{{ui.account.sign-out-all}}");
+    outAll.type = "button";
+    outAll.setAttribute("role", "menuitem");
+    outAll.setAttribute("data-acct-logout-all", "1");
     outAll.addEventListener("click", function () { accountLogout({ scope: "all" }); });
     menu.appendChild(outAll);
   }
