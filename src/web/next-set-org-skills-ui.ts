@@ -24,7 +24,7 @@ function loadOrgSkills() {
   if (orgSkills.loading) return;
   orgSkills.loading = true;
   getJson("/api/org-skills").then(function (got) { orgSkills.data = got; }, function () { orgSkills.data = false; })
-    .then(function () { return getJson("/api/org-skills/offers").then(function (got) { orgSkills.offers = got.offers || []; }, function () { orgSkills.offers = []; }); })
+    .then(function () { return getJson("/api/org-skills/offers").then(function (got) { orgSkills.offers = got.offers || []; }, function () { orgSkills.offers = false; }); })
     .then(function () { orgSkills.loading = false; if (next.view === "settings") render(); });
 }
 /** What the Admin is told with a publish: where an install looks to land outside what a box keeps. */
@@ -117,6 +117,28 @@ function orgSkillPublishForm() {
   return form;
 }
 
+function organisationSkillLink(item, review) {
+  var line = el("div", "dept-row"), link = el("a", "", t(review ? "ui.next.orgSkills.reviewLink" : "ui.next.orgSkills.shared"));
+  var params = new URLSearchParams(review ? { view: "settings", pane: "team", orgOffer: item.id } : { view: "settings", pane: "mine", orgSkill: item.slug });
+  params.set("digest", item.digest);
+  var language = new URLSearchParams(location.search).get("lang");
+  if (language === "zh" || language === "en") params.set("lang", language);
+  link.href = "/?" + params.toString();
+  line.appendChild(link);
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    var copy = el("button", "act", t("ui.next.orgSkills.copyLink"));
+    copy.addEventListener("click", function () {
+      navigator.clipboard.writeText(link.href).then(function () { toast(t("ui.next.msg.copied")); }, failed);
+    });
+    line.appendChild(copy);
+  }
+  return line;
+}
+
+function linkedSkillOffer(waiting, params) {
+  return waiting.find(function (offer) { return offer.id === params.get("orgOffer") && offer.digest === params.get("digest"); });
+}
+
 function orgSkillRow(skill) {
   var fold = el("details", "fold"), head = el("summary", ""), body = el("div", "fold-body"), acts = el("div", "dept-row");
   var need = el("label", ""), box = el("input"), gone = el("button", "act", t("ui.next.orgSkills.withdraw"));
@@ -125,6 +147,7 @@ function orgSkillRow(skill) {
   fold.setAttribute("data-org-skill", skill.slug);
   fold.appendChild(head);
   body.appendChild(el("p", "why", skill.description));
+  body.appendChild(organisationSkillLink(skill, false));
   var setupBlock = orgSkillSetupBlock(skill.setup); if (setupBlock) body.appendChild(setupBlock);
   (skill.warnings || []).forEach(function (line) { var w = el("p", "why", line); w.setAttribute("data-org-skill-warning", ""); body.appendChild(w); });
   if (skill.consent) {
@@ -296,6 +319,37 @@ function consentBlock() {
 /** Settings → Mine: offer a skill from a box you may enter, and what became of what you offered. On an organisation only. */
 var mySkillOffers = { data: null, box: "", skills: null, warned: "" };
 /** A link identifies a version, never the right to view or publish it. */
+function readSharedSkill(slug, digest) {
+  return getJson("/api/org-skills/offers/mine?shared=" + encodeURIComponent(slug) + "&digest=" + encodeURIComponent(digest));
+}
+
+function prepareSharedSkill(data, pick, button) {
+  var id = pick.value, agent = next.agents[id];
+  if (!agent || button.disabled || data.preparing) return;
+  var box = agent.boxId, address = location.search;
+  data.preparing = id;
+  pick.disabled = button.disabled = true;
+  function finish() {
+    delete data.preparing;
+    if (next.view !== "settings" || settings.pane !== "mine" || location.search !== address || !mySkillOffers.link || mySkillOffers.link.shared !== data) return false;
+    if (button.isConnected) pick.disabled = button.disabled = false;
+    else render();
+    return true;
+  }
+  return readSharedSkill(data.slug, data.digest).then(function (result) {
+    if (!finish()) return;
+    var current = result.shared;
+    if (!current || current.slug !== data.slug || current.digest !== data.digest || current.version !== data.version ||
+        !next.agents[id] || next.agents[id].boxId !== box) {
+      toast(t("ui.next.orgSkills.unavailable")); return;
+    }
+    openChat(id);
+    var key = chatTarget();
+    if (chatDraft(key)) { toast(t("ui.next.orgSkills.existingDraft")); return; }
+    setChatDraft(key, t("ui.next.orgSkills.setupDraft", { slug: current.slug, version: current.version }));
+  }, function (error) { if (finish()) failed(error); });
+}
+
 function skillLinkBlock() {
   var q = new URLSearchParams(location.search), slug = q.get("skillDraft"), digest = q.get("digest");
   if (!slug && !q.get("orgSkill")) return null;
@@ -304,7 +358,7 @@ function skillLinkBlock() {
   var request = { draft: true, box: q.get("source"), skill: slug };
   if (mySkillOffers.linkKey !== key) {
     mySkillOffers.linkKey = key; mySkillOffers.link = null;
-    var read = slug ? postJson("/api/org-skills/offer", request) : getJson("/api/org-skills/offers/mine?shared=" + encodeURIComponent(q.get("orgSkill")) + "&digest=" + encodeURIComponent(digest));
+    var read = slug ? postJson("/api/org-skills/offer", request) : readSharedSkill(q.get("orgSkill"), digest);
     read.then(function (got) {
       if (mySkillOffers.linkKey === key) { mySkillOffers.link = got; render(); }
     }, function () { if (mySkillOffers.linkKey === key) { mySkillOffers.link = {}; render(); } });
@@ -315,7 +369,11 @@ function skillLinkBlock() {
     return box;
   }
   box.appendChild(el("h3", "", data.slug));
-  if (got.submitted) { box.appendChild(el("p", "why", t("ui.next.orgSkills.offered"))); return box; }
+  if (got.submitted) {
+    box.appendChild(el("p", "why", t("ui.next.orgSkills.offered")));
+    box.appendChild(organisationSkillLink(got.submitted, true));
+    return box;
+  }
   if (slug) {
     box.appendChild(el("p", "why", t("ui.next.orgSkills.checkDraft")));
     Object.keys(data.files).forEach(function (path) {
@@ -327,8 +385,8 @@ function skillLinkBlock() {
     go.addEventListener("click", function () {
       if (got.busy) return;
       go.disabled = got.busy = true;
-      postJson("/api/org-skills/offer", Object.assign({}, request, { digest: data.digest })).then(function () {
-        got.submitted = true; mySkillOffers.data = null; render();
+      postJson("/api/org-skills/offer", Object.assign({}, request, { digest: data.digest })).then(function (result) {
+        got.submitted = result.offer; mySkillOffers.data = null; render();
       }, function (e) { go.disabled = got.busy = false; failed(e); });
     });
     box.appendChild(go);
@@ -338,13 +396,9 @@ function skillLinkBlock() {
     var pick = selectOf([["", t("ui.next.orgSkills.chooseAgent")]].concat(agents), "");
     var start = el("button", "act-primary", t("ui.next.orgSkills.configure"));
     start.disabled = true;
+    if (data.preparing) { pick.value = data.preparing; pick.disabled = true; }
     pick.addEventListener("change", function () { start.disabled = !pick.value; });
-    start.addEventListener("click", function () {
-      if (!next.agents[pick.value]) return;
-      openChat(pick.value);
-      var k = chatTarget();
-      if (!chatDraft(k)) setChatDraft(k, t("ui.next.orgSkills.setupDraft", { slug: data.slug, version: data.version }));
-    });
+    start.addEventListener("click", function () { prepareSharedSkill(data, pick, start); });
     box.appendChild(pick); box.appendChild(start);
   }
   return box;
@@ -392,29 +446,45 @@ function offerSkillBlock() {
   (mySkillOffers.data.offers || []).slice().reverse().forEach(function (offer) {
     var text = offer.name + " · " + agoText(offer.at) + " — " + t("ui.next.orgSkills.offerState." + offer.state) + (offer.reason ? ": " + offer.reason : "");
     var p = el("p", "why", text); p.setAttribute("data-my-offer", offer.state); box.appendChild(p);
-    if (offer.state === "approved") {
-      var share = el("a", "", t("ui.next.orgSkills.shared"));
-      share.href = "/?view=settings&pane=mine&orgSkill=" + encodeURIComponent(offer.slug) + "&digest=" + encodeURIComponent(offer.digest);
-      box.appendChild(share);
-    }
+    if (offer.state === "approved" || offer.state === "waiting") box.appendChild(organisationSkillLink(offer, offer.state === "waiting"));
   });
   return box;
+}
+
+function orgSkillsRetry() {
+  var message = el("div", "dept-row"), retry = el("button", "act", t("ui.next.ask.retry"));
+  message.appendChild(el("span", "why", t("ui.next.orgSkills.reviewFailed")));
+  retry.disabled = orgSkills.loading;
+  retry.addEventListener("click", function () { retry.disabled = true; loadOrgSkills(); });
+  message.appendChild(retry);
+  return message;
 }
 
 function orgSkillsBlock() {
   if ((team.installation || {}).mode === "single-machine" || !canOperateInstallation()) return null;
   if (orgSkills.data === null) { loadOrgSkills(); return null; }
-  if (orgSkills.data === false) return null;
+  if (orgSkills.data === false) return orgSkillsRetry();
   var box = el("section", "setting"), skills = orgSkills.data.skills || [], add = el("details", "fold");
   box.id = "org-admin-skills"; box.setAttribute("tabindex", "-1");
   box.setAttribute("data-org-skills", "library");
   box.appendChild(el("h2", "group", t("ui.next.orgSkills.title")));
   box.appendChild(el("p", "why", t("ui.next.orgSkills.note")));
-  var waiting = orgSkills.offers || [];
+  if (orgSkills.offers === false) box.appendChild(orgSkillsRetry());
+  var waiting = orgSkills.offers || [], params = new URLSearchParams(location.search);
+  var target = linkedSkillOffer(waiting, params);
+  if (params.has("orgOffer") && orgSkills.offers && orgSkills.focused !== params.toString()) {
+    orgSkills.focused = params.toString();
+    organisationPendingTarget = target ? "org-skill-review" : "org-admin-skills";
+  }
+  if (params.has("orgOffer") && !target && orgSkills.offers) box.appendChild(el("p", "why", t("ui.next.orgSkills.reviewGone")));
   if (waiting.length) {
     var review = el("div", ""); review.setAttribute("data-org-skills", "offers");
     review.appendChild(el("h3", "group", t("ui.next.orgSkills.waiting", { n: waiting.length })));
-    waiting.forEach(function (offer) { review.appendChild(orgOfferRow(offer)); });
+    waiting.forEach(function (offer) {
+      var row = orgOfferRow(offer);
+      if (target === offer) { row.open = true; row.id = "org-skill-review"; row.setAttribute("tabindex", "-1"); }
+      review.appendChild(row);
+    });
     box.appendChild(review);
   }
   if (!skills.length) box.appendChild(el("p", "empty", t("ui.next.orgSkills.none")));

@@ -1,6 +1,11 @@
 /** Settings → Team → Organisation skills: the organisation's skill library, placed in every box (INV-2222, docs/109 §6). */
 export const UI_ORG_SKILLS: Record<string, readonly [string, string]> = {
   "ui.next.orgSkills.preview": ["查看提报内容", "Review draft"],
+  "ui.next.orgSkills.reviewLink": ["管理员审阅链接", "Admin review link"],
+  "ui.next.orgSkills.copyLink": ["复制链接", "Copy link"],
+  "ui.next.orgSkills.reviewFailed": ["暂时无法读取组织技能或提报，请重试。", "Could not load organisation skills or submissions. Try again."],
+  "ui.next.orgSkills.reviewGone": ["这份提报已处理或链接不匹配。请核对组织技能库中的当前版本。", "This submission was decided or the link does not match. Check the current version in the organisation library."],
+  "ui.next.orgSkills.existingDraft": ["已保留原有草稿。处理完草稿后，重新打开技能链接即可配置。", "Your existing draft is preserved. Finish it and reopen the skill link to start setup."],
   "ui.next.orgSkills.shared": ["组织技能链接", "Organisation skill link"],
   "ui.next.orgSkills.unavailable": ["此版本已变更、撤下或无权查看，请向分享者索取新链接。", "This version changed, was withdrawn or is unavailable to you. Ask the author for a current link."],
   "ui.next.orgSkills.checkDraft": ["逐个检查文件，移除私人信息。提交后管理员可查看全部内容，批准后组织成员可用。定时任务默认关闭。", "Check each file for private information. Admins see the submitted files. Approval makes them available across the organisation. Scheduling stays off."],

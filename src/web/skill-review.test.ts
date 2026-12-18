@@ -54,3 +54,78 @@ test("admin review stages only the current offer as data for an owned box, leavi
   assert.equal(files.length, 1);
   assert.deepEqual(JSON.parse(await files[0]!.text()), { offer: candidate.id, digest: candidate.digest, files: candidate.content });
 });
+
+test("review and member links keep only their audience's address, exact digest and explicit language", () => {
+  const offer = { id: "o1", slug: "weekly-notes", digest: "first" };
+  const state = vm.createContext({ URLSearchParams, location: { search: "?source=mine&lang=zh&token=test-only" },
+    el: () => new Element(), navigator: {}, t: (key: string) => tr(key, "en") });
+  vm.runInContext(NEXT_SET_ORG_SKILLS_JS, state);
+  const href = (review: boolean) => state.organisationSkillLink(offer, review).children[0].href;
+  const admin = new URL(href(true), "https://example.test");
+  assert.deepEqual(Object.fromEntries(admin.searchParams), { view: "settings", pane: "team", orgOffer: "o1", digest: "first", lang: "zh" });
+  assert.equal(state.linkedSkillOffer([offer], admin.searchParams), offer);
+  assert.equal(state.linkedSkillOffer([{ ...offer, digest: "later" }], admin.searchParams), undefined);
+  assert.equal(state.linkedSkillOffer([], admin.searchParams), undefined);
+  const member = new URL(href(false), "https://example.test");
+  assert.deepEqual(Object.fromEntries(member.searchParams), { view: "settings", pane: "mine", orgSkill: "weekly-notes", digest: "first", lang: "zh" });
+});
+
+test("setup rechecks the selected version and agent, never sends and keeps existing drafts", async () => {
+  const data = { slug: "weekly-notes", version: 1, digest: "first" };
+  let current = data, draft = "", opens = 0, failures = 0, offline = false;
+  const next = { view: "settings", agents: { a: { boxId: "one" } } };
+  const state = vm.createContext({ next, settings: { pane: "mine" }, location: { search: "?orgSkill=weekly-notes" }, render() {}, openChat: () => { opens++; }, chatTarget: () => "target", toast() {},
+    failed: () => { failures++; }, chatDraft: () => draft, setChatDraft: (_key: string, text: string) => { draft = text; },
+    getJson: async (url: string) => {
+      assert.equal(url, "/api/org-skills/offers/mine?shared=weekly-notes&digest=first");
+      if (offline) throw new Error("removed");
+      return { shared: current };
+    }, t: (key: string, vars: Record<string, string>) => tr(key, "en", vars) });
+  vm.runInContext(NEXT_SET_ORG_SKILLS_JS, state);
+  state.mySkillOffers.link = { shared: data };
+  const prepare = (button = new Element()) => state.prepareSharedSkill(data, { value: "a" }, button);
+  current = { ...data, version: 2 };
+  await prepare();
+  current = { ...data, digest: "other" };
+  await prepare();
+  current = data;
+  const changing = prepare();
+  next.agents.a.boxId = "two";
+  await changing;
+  const gone = new Element();
+  gone.isConnected = false;
+  next.view = "chat";
+  await prepare(gone);
+  next.view = "settings";
+  offline = true;
+  const retry = new Element();
+  await prepare(retry);
+  assert.equal(failures, 1);
+  assert.equal(retry.disabled, false);
+  assert.equal(opens, 0);
+  offline = false;
+  draft = "in progress";
+  await prepare();
+  assert.equal(draft, "in progress");
+  draft = "";
+  await Promise.all([prepare(gone), prepare(retry)]);
+  assert.match(draft, /weekly-notes version 1/);
+  assert.equal(opens, 2);
+});
+
+test("a failed submission list stays retryable until a successful read confirms the list", async () => {
+  let offline = true;
+  const state = vm.createContext({ next: { view: "settings" }, render() {}, t: () => "", el: () => new Element(),
+    getJson: async (path: string) => {
+      if (offline && path.endsWith("/offers")) throw new Error("offline");
+      return { offers: [] };
+    } });
+  vm.runInContext(NEXT_SET_ORG_SKILLS_JS, state);
+  state.loadOrgSkills();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(state.orgSkills.offers, false);
+  offline = false;
+  state.orgSkillsRetry().children[1].handlers.click();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(state.orgSkills.offers.length, 0);
+});
