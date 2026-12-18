@@ -54,10 +54,11 @@ function overviewSection(title, rows, empty) {
 function agentOverviewBlock(agent) {
   var pane = el("div", "overview-pane");
   if (!settings.routines && !screen2.routinesAsked) {
-    // The same list, kept where the routines page keeps it, so opening that page afterwards reads nothing again.
     screen2.routinesAsked = true;
+    var read = auto.read;
     getJson("/api/schedules").then(function (got) {
       screen2.routinesAsked = false;
+      if (read !== auto.read) return;
       auto.home = got.defaultBox; auto.places = got.boxes; settings.routines = got.schedules || []; settings.runnerAgents = got.runnerAgents || [];
       renderScreen();
     }, function () { screen2.routinesAsked = false; screen2.routinesFailed = true; renderScreen(); });

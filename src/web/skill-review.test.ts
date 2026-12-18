@@ -146,6 +146,7 @@ test("setup rechecks the selected version and agent, never sends and keeps exist
   assert.match(draft, /use AskUser.*Needs you.*sign in privately and confirm/);
   assert.match(draft, /paused: true/);
   assert.match(draft, /Omit deliver and all delivery settings/);
+  assert.match(draft, /separate confirmation of the exact channel and recipient before configuring delivery/);
   assert.equal(opens, 2);
 });
 

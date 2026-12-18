@@ -209,6 +209,11 @@ test("automation refresh shows discovery, ignores an old response and renders th
   pending[3]!.reject(new Error("offline"));
   await Promise.resolve();
   assert.equal(errors[0]?.message, "offline");
+  const next = { view: "chat" };
+  settings.routines = [];
+  const select = pageFunction("selectView", { next, settings, invalidateAuto: () => vm.runInContext("invalidateAuto()", context) });
+  select("auto");
+  assert.equal(settings.routines, null, "opening Automations discards the cached empty list from before the write");
 });
 
 test("automation creation guides an offline user to Computers and preserves the draft until a retry succeeds", async () => {

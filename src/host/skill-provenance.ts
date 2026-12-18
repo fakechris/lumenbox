@@ -53,6 +53,7 @@ export class SkillProvenance {
   private readonly writers = new Map<string, Writer>();
   /** Told the skill a write made a routine of, where there was none before (routine-written.ts). Set by whoever owns the scheduler, which counts its runs from there. */
   routineBorn: ((slug: string, agentId: string) => void) | undefined;
+  pausedSchedule: ((slug: string, agentId: string) => Promise<boolean>) | undefined;
 
   /** `path` null keeps no file, for tests. */
   constructor(private readonly path: string | null) {

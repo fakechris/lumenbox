@@ -9,17 +9,20 @@ test("a host-recorded skill preview appears in the thread without being mistaken
     { role: "assistant", kind: "blocks", turnId: "turn", at, blocks: [
       { type: "tool_use", id: "pack", name: "UseMcpTool", input: {} },
       { type: "tool_use", id: "tell", name: "Tell", input: { text: "Ready" } },
+      { type: "tool_use", id: "routine", name: "write_file", input: {} },
     ] },
     { role: "user", kind: "results", turnId: "turn", at, blocks: [
       { type: "tool_result", tool_use_id: "pack", content: "preview" },
       { type: "tool_result", tool_use_id: "tell", content: "delivered" },
+      { type: "tool_result", tool_use_id: "routine", content: "written" },
     ] },
   ];
   const drawn = toDisplayEntries(raw, [], undefined, undefined, undefined, () => [
     { kind: "skill-preview", callId: "pack", conversation: "main", turnId: "turn", text, at },
     { kind: "told", callId: "tell", conversation: "main", turnId: "turn", text: "Ready", at },
+    { kind: "routine-receipt", callId: "routine", conversation: "main", turnId: "turn", text: "Registered paused", at },
   ]);
-  assert.deepEqual(drawn.filter(e => e.kind === "text").map(e => e.text), ["Share notes", text, "Ready"]);
+  assert.deepEqual(drawn.filter(e => e.kind === "text").map(e => e.text), ["Share notes", text, "Ready", "Registered paused"]);
 });
 
 test("a delivered Tell survives snapshots before its slow tool batch has results and keeps its original place afterward", () => {

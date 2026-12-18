@@ -14,6 +14,7 @@ import { runEpisode, type Script, type ScriptedReply } from "./scenario.ts";
 import { routinesOf } from "./routine-kinds.ts";
 import { Scheduler } from "./schedule.ts";
 import { parseSkillFile, skillFrom } from "./skills.ts";
+import { SkillProvenance } from "./skill-provenance.ts";
 
 import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
 
@@ -33,8 +34,13 @@ const PRICES = `---\nname: Price watch\ndescription: Use when prices are to be c
 test("confirmed organisation Skill schedule registers separately and stays paused without delivery", async () => {
   const path = `${SKILLS}/weekly-notes-local/SKILL.md`, home = tempDir("skill-paused-");
   const confirmed = "I confirm Monday at 09:00 Asia/Shanghai. Leave the routine paused.";
+  const provenance = new SkillProvenance(null);
+  let verified = false;
+  const receipts: string[] = [];
   const result = await runEpisode({
     team: [{ name: "Nova" }], says: [],
+    skillProvenance: provenance,
+    onEvent: event => { if (event.type === "told") receipts.push(event.text); },
     script: ({ messages }): ScriptedReply => {
       const latest = JSON.stringify(messages.at(-1)?.content);
       if (latest.includes(confirmed)) return { call: "write_file", input: { path,
@@ -42,9 +48,18 @@ test("confirmed organisation Skill schedule registers separately and stays pause
       return { say: "No automatic delivery configured." };
     },
     drive: async ({ say, files, frontId }) => {
+      provenance.pausedSchedule = async slug => {
+        const made = skillFrom(slug, parseSkillFile(files.get(path)!));
+        assert.ok("skill" in made, "the file must already be written before registration is checked");
+        verified = routinesOf("personal", [made.skill]).scheduled[0]?.paused === true;
+        return verified;
+      };
       await say("Set up weekly notes for manual use only.");
       assert.equal(files.has(path), false);
+      assert.deepEqual(receipts, []);
       await say(confirmed);
+      assert.equal(verified, true);
+      assert.match(receipts.join("\n"), /weekly-notes-local.*registered as paused/);
       const made = skillFrom("weekly-notes-local", parseSkillFile(files.get(path)!));
       assert.ok("skill" in made);
       const scheduled = routinesOf("personal", [made.skill]).scheduled;

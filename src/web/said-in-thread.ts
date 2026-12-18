@@ -7,7 +7,7 @@ import type { DisplayEntry } from "./transcript.ts";
 export function withTold(display: DisplayEntry[], raw: readonly unknown[], saidOf: (turn: string) => readonly SaidRow[]): DisplayEntry[] {
   const turns = new Set(raw.map(row => (row as { turnId?: string })?.turnId).filter((id): id is string => !!id));
   for (const turn of turns) {
-    const rows = saidOf(turn).filter(row => row.kind === "told" || row.kind === "skill-preview");
+    const rows = saidOf(turn).filter(row => row.kind === "told" || row.kind === "skill-preview" || row.kind === "routine-receipt");
     if (!rows.length) continue;
     const legacyRows = display.filter(
       (entry): entry is Extract<DisplayEntry, { kind: "text" }> => entry.kind === "text" && entry.told === true && entry.turnId === turn,

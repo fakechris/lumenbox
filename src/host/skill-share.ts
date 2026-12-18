@@ -80,17 +80,26 @@ export async function previewShare(box: Reader, work: string, source: string | u
   return { skillPreview, text: "Private organisation preview ready. The app already posted the preview link in chat; do not repeat it. Ask the author to review all files and submit for admin review. No publication or schedule yet." };
 }
 
-export function tellSkillPreview(href: string, callId: string, current: () => boolean, redact: Redactor, chinese: boolean,
+export function tellToolReceipt(outcome: Pick<import("./tool-outcome.ts").ToolOutcome, "skillPreview" | "routineReceipt">, callId: string, current: () => boolean, redact: Redactor, chinese: boolean,
   heard: AgentBus["heard"], emit: (event: TurnEvent) => void, where: {
     agentId: string; agentName: string; turnId: string; conversation: string; workId?: string | undefined;
   }): () => Promise<void> {
   return async () => {
     if (!current()) return;
+    const receipt = outcome.routineReceipt;
     const label = chinese ? "查看提报内容" : "Review skill draft";
-    const text = redact(`[${label}](${href})`);
+    const text = redact(receipt ? routineReceiptText(receipt, chinese) : `[${label}](${outcome.skillPreview})`);
     const at = new Date().toISOString();
     const { agentId, agentName, conversation, turnId, workId } = where;
-    heard?.said(agentId, conversation, turnId, text, "skill-preview", workId, undefined, callId, at);
+    heard?.said(agentId, conversation, turnId, text, receipt ? "routine-receipt" : "skill-preview", workId, undefined, callId, at);
     emit({ type: "told", agentId, agentName, text, at });
   };
+}
+
+function routineReceiptText({ slug, registered }: NonNullable<import("./tool-outcome.ts").ToolOutcome["routineReceipt"]>, zh: boolean) {
+  const name = JSON.stringify(slug).replace(/[<>`[\]]/g, "");
+  if (registered) return zh ? `定时任务 ${name} 已登记为「已暂停」。请在「定时任务」中另行开启。` :
+    `Routine ${name} was registered as paused. Turn it on separately in Automations.`;
+  return zh ? `已写入定时任务 ${name} 的文件，但未能确认暂停登记。请先检查现有文件和「定时任务」，再重试。` :
+    `The file for routine ${name} was written, but paused registration could not be verified. Check the existing file and Automations before retrying.`;
 }

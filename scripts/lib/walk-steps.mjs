@@ -1435,6 +1435,20 @@ export const STEPS = [
     reload: "after the private skill preview",
   },
   {
+    name: "a locally written paused routine has a durable receipt in the conversation",
+    act: async c => {
+      await c.send(c.lang === "zh" ? "请给我登记这个每周检查身份的定时任务并保持暂停，不要配置自动投递：walk-paused-routine" : "Register walk-paused-routine, paused");
+      await c.idle();
+    },
+    expect: async c => {
+      const receipt = c.page.locator(".thread .msg").filter({
+        hasText: c.lang === "zh" ? /walk-paused-routine.*已登记为「已暂停」/ : /walk-paused-routine.*registered as paused/,
+      });
+      return want(await receipt.count() === 1, "the chat did not show one verified paused-registration receipt");
+    },
+    reload: "after the paused routine receipt",
+  },
+  {
     name: "Remind me later on a request: nobody is woken and the card is gone until then",
     act: async c => {
       await c.send(c.w.later); await until(c.page, async () => !!(await c.seen()).needPill, 15000); await c.idle(); await c.openNeed();

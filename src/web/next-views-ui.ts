@@ -850,12 +850,12 @@ function readViewAddress() {
 }
 
 function selectView(view, pane) {
+  if (view === "auto" && next.view !== "auto") invalidateAuto();
   if (view !== "chat" && typeof need !== "undefined") need.focusOpen = false;
   if (view === "chat") enterChat(); else next.view = view;
   settings.pane = view === "settings" ? settingsPane(pane) : "";
   if (view === "files" && boxById(workFiles.box)) readWorkFiles(workFiles.box, workFiles.dir);
 }
-
 function navigateView(view, pane) {
   if (view === "settings" && typeof next !== "undefined" && next.view !== "settings") settings.returnView = next.view || "chat";
   if (view !== "inbox" && typeof next !== "undefined") next.inboxFocus = "";

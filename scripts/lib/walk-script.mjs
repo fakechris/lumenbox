@@ -128,13 +128,19 @@ const text = (words, extra = {}) => ({ type: "text", text: words, ...extra });
  * did not, the agent makes one, as an agent does when work outlives one reply.
  */
 export function reply(lang, said, turn) {
-  const w = WORDS[lang], s = SAYS[lang], has = words => said.includes(words), { rounds, done, taskOf } = turn;
+  const w = WORDS[lang], s = SAYS[lang], has = words => said.includes(words), { rounds, done, taskOf, seen } = turn;
   if (has(w.skillPreview)) {
     const draft = { format: "skill-share/1", slug: "walk-notes", description: "Check notes", setup: "Choose a local folder.", instructions: "Check the notes." };
     if (rounds === 0) return [call("write_file", { path: "/home/box/work/skill-drafts/walk-notes.json", content: JSON.stringify(draft), overwrite: true })];
     if (rounds === 1) return [call("FindMcpTool", { tool: "PackTemplate" })];
     if (rounds === 2) return [call("UseMcpTool", { tool: "PackTemplate", arguments: { description: draft.description, skill_draft: draft.slug } })];
     return [text(lang === "zh" ? "草稿已准备好。" : "The draft is ready.")];
+  }
+  if (has("walk-paused-routine")) {
+    return rounds ? [text(seen?.includes("scheduler discovered") ? (lang === "zh" ? "已写入。" : "Written.") : seen)] : [call("write_file", {
+      path: "/home/box/work/skills/walk-paused-routine/SKILL.md", overwrite: true,
+      content: '---\ndescription: Walk the weekly schedule\nschedule: "0 9 * * 1"\ntimezone: Asia/Shanghai\npaused: true\nmode: auto\n---\nCheck the notes.',
+    })];
   }
   if (has(w.planOnly) || said.trim() === w.resumePlan) {
     const resumed = said.trim() === w.resumePlan;

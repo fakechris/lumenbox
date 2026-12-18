@@ -38,6 +38,20 @@ import { NO_END_NOTE } from "./routine-end.ts";
 import { skillSlugOf } from "./skill-provenance.ts";
 import { parseSkillFile, SKILL_FILENAME } from "./skills.ts";
 import { rewriteFrontmatter, stampTemplateWrite } from "./template.ts";
+import type { SkillProvenance } from "./skill-provenance.ts";
+import type { ToolOutcome } from "./tool-outcome.ts";
+
+export async function pausedRoutineReceipt(
+  provenance: Partial<Pick<SkillProvenance, "pausedSchedule">> | undefined, slug: string | undefined, agentId: string, born: boolean, content: string, text: string,
+): Promise<ToolOutcome> {
+  if (!born || !slug || !provenance?.pausedSchedule) return { text };
+  const { meta } = parseSkillFile(content);
+  if (!meta.schedule?.trim() || meta.paused !== "true") return { text };
+  const registered = await provenance.pausedSchedule(slug, agentId).catch(() => false);
+  return { text: text + (registered ? " The scheduler discovered it paused; the app posted a receipt." :
+    " The file was written, but paused registration could not be verified. Check the existing file and Automations before retrying."),
+    routineReceipt: { slug, registered } };
+}
 
 const said = (meta: Record<string, string>, key: string): string | undefined => meta[key]?.trim() || undefined;
 const isRoutine = (meta: Record<string, string>): boolean => said(meta, "schedule") !== undefined || said(meta, "trigger") !== undefined;

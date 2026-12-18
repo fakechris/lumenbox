@@ -1,5 +1,5 @@
 import { connectorsFor } from "./connector-tools.ts";
-import { toolResultBlock, ExecutionNotice } from "./tool-outcome.ts";
+import { toolResultBlock, ExecutionNotice, decorateToolOutcome } from "./tool-outcome.ts";
 import { commitToolResults } from "./tool-outcome.ts";
 import { hadAnswered, toolUnavailableNote } from "./turn-closing.ts";
 import type { ResultChecks } from "./result-check-policy.ts";
@@ -14,7 +14,7 @@ import { personMessage, waitHow, workHistoryConversation, workRegistry } from ".
 import { progressContext as openProgressContext, selectedProgressBinding } from "./progress-admission.ts";
 import { admittedTaskBinding, takenTaskBinding, hasAdmittedTask } from "./execution-binding.ts";
 import { observeExecution, observedReplay } from "./execution-observer.ts";
-import { tellSkillPreview } from "./skill-share.ts";
+import { tellToolReceipt } from "./skill-share.ts";
 /**
  * The agent turn loop.
  *
@@ -77,7 +77,7 @@ import {
 } from "./transient.ts"; import { keyOf as fallbackKey, nextFallback, switchLine, type Runtime as FallbackRuntime } from "./provider-fallback.ts";
 import { cacheMetering, cacheReadShare, type UsageKind, type UsageLog, type UsageRecord } from "./usage.ts"; import type { SpendLimits, SpendVerdict } from "./spend-limits.ts"; import { ContinuousRun, goalBudgetOnlyAlerts } from "./continuous-work.ts";
 import { chooseRelevant, memoryProjectionManifest, SHARED_CHAR_BUDGET, type MemoryRecall } from "./memory.ts"; import { recallable } from "./memory-scope.ts"; import type { OrgKnowledge } from "./org-knowledge.ts"; import type { MemoryConflicts } from "./memory-conflicts.ts";
-import { egressDeniedBlock, type NetworkEventLog } from "../egress/events.ts";
+import type { NetworkEventLog } from "../egress/events.ts";
 import { needsReview, type ReviewInput, type ReviewMode, type Verdict } from "./auto-review.ts";
 import type { HookRunner } from "./hooks.ts";
 import { laneOf } from "../agents/bus.ts"; import { inboundChannel } from "./model-text.ts";
@@ -3464,29 +3464,7 @@ ${outcome.text}`;
         screenshot: outcome.images?.[0]?.data, ...(deps.policy?.verdicts.get(toolUse.id) !== undefined ? { gate: deps.policy.verdicts.get(toolUse.id)! } : {}),
       });
 
-      // What the relay refused while this call ran, as a block on the result (INV-784,
-      // INV-1345): host, port and the rule each hit. Read from the relay's own ledger, keyed by
-      // this call, so two calls running at once each see only their own refusals.
-      if (deps.networkEvents !== undefined) {
-        let refused: string | undefined;
-        try {
-          refused = egressDeniedBlock(deps.networkEvents.query({ toolUse: toolUse.id, refused: true, limit: 1000 }).events);
-        } catch {
-          // The ledger must never decide a tool result.
-        }
-        if (refused !== undefined) outcome = { ...outcome, text: `${outcome.text}\n\n${refused}` };
-      }
-
-      // A model without vision must not be handed image blocks it cannot decode — the
-      // request would be refused outright. The text keeps the fact that there was an
-      // image, so the agent can route around its own blindness (OCR, a teammate).
-      if (provider.vision === false && outcome.images !== undefined && outcome.images.length > 0) {
-        const { images: _unseen, ...rest } = outcome;
-        outcome = {
-          ...rest,
-          text: `${outcome.text}\n[an image was attached, but this model cannot see images]`,
-        };
-      }
+      outcome = decorateToolOutcome(outcome, toolUse.id, deps.networkEvents, provider.vision);
       // PostToolUse hooks see the result; a block here is a note appended for the model, which is
       // what Claude Code does with a hook's stderr on exit 2.
       if (!audit && !blockedCapability && canDispatch && deps.hooks?.has("PostToolUse", toolUse.name) && executionCheck.current()) {
@@ -3512,8 +3490,8 @@ ${outcome.text}`;
           budget.ran(toolUse.name, toolUse.input ?? {}, block.content, !outcome.isError && actsOnTheBox(toolUse.name), external && !outcome.isError);
           return block;
         })(),
-        afterPersist: outcome.skillPreview && personOpened && !isForkConversation(conversation)
-          ? tellSkillPreview(outcome.skillPreview, toolUse.id, () => executionCheck.current(), redactOut, chinese, bus.heard, emit,
+        afterPersist: (outcome.skillPreview || outcome.routineReceipt) && personOpened && !isForkConversation(conversation)
+          ? tellToolReceipt(outcome, toolUse.id, () => executionCheck.current(), redactOut, chinese, bus.heard, emit,
             { agentId: agent.id, agentName: agent.profile.name, turnId, conversation, workId: work?.id }) : outcome.afterPersist,
         ...(outcome.recordAs !== undefined ? { recordAs: outcome.recordAs } : {}),
         ...(outcome.commit !== undefined ? { commit: outcome.commit } : {}),

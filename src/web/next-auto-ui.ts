@@ -55,7 +55,8 @@ function showNoticeRuns(item, inspect, under) {
 }
 
 function runsPath(routine) { return "/api/schedules/runs?slug=" + encodeURIComponent(routine.slug) + "&boxId=" + encodeURIComponent(routine.boxId || "") + "&limit=10"; }
-function reloadAuto() { settings.routines = null; autoHooksForget(); render(); }
+function invalidateAuto() { auto.read++; settings.routines = null; autoHooksForget(); }
+function reloadAuto() { invalidateAuto(); render(); }
 
 function autoComputerNotice(lost) {
   var notice = el("section", lost ? "" : "setting");
