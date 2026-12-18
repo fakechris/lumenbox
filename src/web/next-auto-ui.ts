@@ -278,17 +278,20 @@ function runSends(line, run, routine, receipts) {
   if (!routine || !routine.slug || run.outcome === "running" || run.outcome === "skipped" || run.outcome === "unchanged") return;
   var show = el("button", "act", t("ui.next.auto.sent.show")), into = el("div", "run-sent");
   show.setAttribute("data-run-sent", run.run || run.at);
+  // What a person opened stays open: the page reads and redraws these rows by itself, and a result being read must not vanish.
+  var key = [routine.boxId || "", routine.slug, run.run || run.at].join("/"), draw = function (result) {
+    into.replaceChildren(el("span", "why", result ? runDeliveryWords(result) : t("ui.next.auto.sent.none")));
+    if (result && result.text) into.appendChild(el("pre", "said", result.text));
+    show.hidden = true;
+  };
+  auto.sent = auto.sent || {};
+  if (key in auto.sent) draw(auto.sent[key]);
   show.addEventListener("click", function () {
     show.disabled = true;
     var read = run.run
       ? getJson("/api/schedules/results?slug=" + encodeURIComponent(routine.slug) + "&boxId=" + encodeURIComponent(routine.boxId || "") + "&run=" + encodeURIComponent(run.run) + "&limit=1")
       : Promise.resolve({ results: [] });
-    read.then(function (got) {
-      var result = got.results[0];
-      into.replaceChildren(el("span", "why", result ? runDeliveryWords(result) : t("ui.next.auto.sent.none")));
-      if (result && result.text) into.appendChild(el("pre", "said", result.text));
-      show.hidden = true;
-    }, function (error) { show.disabled = false; failed(error); });
+    read.then(function (got) { auto.sent[key] = got.results[0] || null; draw(auto.sent[key]); }, function (error) { show.disabled = false; failed(error); });
   });
   line.appendChild(show); line.appendChild(into);
 }
