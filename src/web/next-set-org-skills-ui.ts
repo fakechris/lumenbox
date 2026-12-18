@@ -352,8 +352,8 @@ function consentBlock() {
 /** Settings → Mine: offer a skill from a box you may enter, and what became of what you offered. On an organisation only. */
 var mySkillOffers = { data: null, box: "", skills: null, warned: "" };
 /** A link identifies a version, never the right to view or publish it. */
-function readSharedSkill(slug, digest) {
-  return getJson("/api/org-skills/offers/mine?shared=" + encodeURIComponent(slug) + "&digest=" + encodeURIComponent(digest));
+function readSharedSkill(slug, digest, signal) {
+  return getJson("/api/org-skills/offers/mine?shared=" + encodeURIComponent(slug) + "&digest=" + encodeURIComponent(digest), signal);
 }
 
 function sharedSetupBox(agent) {
@@ -393,18 +393,31 @@ function skillLinkBlock() {
   var q = new URLSearchParams(location.search), slug = q.get("skillDraft"), digest = q.get("digest");
   if (!slug && !q.get("orgSkill")) return null;
   var box = el("section", "setting"), key = q.toString();
+  box.setAttribute("data-skill-link", "");
   box.appendChild(el("h2", "group", t(slug ? "ui.next.orgSkills.preview" : "ui.next.orgSkills.shared")));
   var request = { draft: true, box: q.get("source"), skill: slug };
   if (mySkillOffers.linkKey !== key) {
-    mySkillOffers.linkKey = key; mySkillOffers.link = null;
-    var read = slug ? postJson("/api/org-skills/offer", request) : readSharedSkill(q.get("orgSkill"), digest);
+    mySkillOffers.linkKey = key;
+    var pending = mySkillOffers.link = { pending: true }, signal = AbortSignal.timeout(15000);
+    var read = slug ? postJson("/api/org-skills/offer", request, signal) : readSharedSkill(q.get("orgSkill"), digest, signal);
     read.then(function (got) {
-      if (mySkillOffers.linkKey === key) { mySkillOffers.link = got; render(); }
-    }, function () { if (mySkillOffers.linkKey === key) { mySkillOffers.link = {}; render(); } });
+      if (mySkillOffers.link === pending) { mySkillOffers.link = got || {}; render(); }
+    }, function () { if (mySkillOffers.link === pending) { mySkillOffers.link = { error: true }; render(); } });
   }
   var got = mySkillOffers.link, data = got && (got.preview || got.shared);
   if (!data || data.digest !== digest) {
-    box.appendChild(el("p", "why", t(got ? "ui.next.orgSkills.unavailable" : "ui.next.auto.reading")));
+    var message = el("p", "why", t(got.pending ? "ui.next.auto.reading" :
+      got.error ? "ui.next.orgSkills.previewFailed" : "ui.next.orgSkills.unavailable"));
+    box.appendChild(message);
+    if (got.error) {
+      message.setAttribute("role", "alert");
+      var retry = el("button", "act", t("ui.next.act.retry"));
+      retry.addEventListener("click", function () {
+        if (mySkillOffers.link !== got) return;
+        mySkillOffers.linkKey = ""; render();
+      });
+      box.appendChild(retry);
+    }
     return box;
   }
   box.appendChild(el("h3", "", slug ? data.slug : t("ui.next.orgSkills.sharedVersion", { slug: data.slug, version: data.version })));

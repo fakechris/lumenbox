@@ -1,6 +1,7 @@
 /** Settings → Team → Organisation skills: the organisation's skill library, placed in every box (INV-2222, docs/109 §6). */
 export const UI_ORG_SKILLS: Record<string, readonly [string, string]> = {
   "ui.next.orgSkills.preview": ["查看提报内容", "Review draft"],
+  "ui.next.orgSkills.previewFailed": ["未能读取预览。请重试。", "Could not load the preview. Try again."],
   "ui.next.orgSkills.reviewLink": ["管理员审阅链接", "Admin review link"],
   "ui.next.orgSkills.copyLink": ["复制链接", "Copy link"],
   "ui.next.orgSkills.reviewFailed": ["暂时无法读取组织技能或提报，请重试。", "Could not load organisation skills or submissions. Try again."],

@@ -1426,10 +1426,28 @@ export const STEPS = [
       const links = c.page.locator('.thread .msg a[href*="skillDraft=walk-notes"]');
       const href = await links.first().getAttribute("href", { timeout: 5000 }).catch(() => null);
       const query = new URLSearchParams(href?.split("?")[1]);
+      const one = await links.count(), lang = (await c.page.locator("html").getAttribute("lang"))?.split("-")[0];
+      let loaded = false, problem = "";
+      if (href) {
+        await c.addOtherPerson();
+        try {
+          await links.first().click({ timeout: 5000 });
+          const preview = c.page.locator("[data-skill-link]");
+          const submit = preview.getByRole("button", { name: c.t("ui.next.orgSkills.offer"), exact: true });
+          await submit.waitFor({ timeout: 8000 });
+          loaded = await submit.isEnabled() && await preview.getByText("SKILL.md", { exact: true }).isVisible();
+        } catch (error) {
+          problem = ": " + String(error.message ?? error).split("\n")[0];
+        } finally {
+          await c.restorePersonalRoster();
+          if (c.page.url().includes("skillDraft=")) await c.page.goBack({ waitUntil: "domcontentloaded" });
+        }
+      }
       return [
         ...want(query.get("skillDraft") === "walk-notes" && query.has("source") && query.has("digest"), "the thread lacks the private digest-bound preview"),
-        ...want(query.get("lang") === (await c.page.locator("html").getAttribute("lang"))?.split("-")[0], "the preview does not carry the chat language"),
-        ...want(await links.count() === 1, "the chat repeats the preview link"),
+        ...want(query.get("lang") === lang, "the preview does not carry the chat language"),
+        ...want(one === 1, "the chat repeats the preview link"),
+        ...want(loaded, "the preview did not open in the same tab with files and an enabled submission button" + problem),
       ];
     },
     needs: 0,

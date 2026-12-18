@@ -694,8 +694,8 @@ function getJson(path, signal) {
     });
   });
 }
-function postJson(path, body) {
-  return fetch(path, { method: "POST", headers: { "content-type": "application/json", "accept-language": "{{@locale}}" }, body: JSON.stringify(body) }).then(function (res) {
+function postJson(path, body, signal) {
+  return fetch(path, { method: "POST", signal: signal, headers: { "content-type": "application/json", "accept-language": "{{@locale}}" }, body: JSON.stringify(body) }).then(function (res) {
     return res.json().catch(function () { return {}; }).then(function (data) {
       // A refusal carries what the server said beside its words: "saved, but not in effect" is still a save.
       if (!res.ok) { var problem = new Error(data && data.error ? data.error : String(res.status)); problem.data = data || {}; problem.status = res.status; throw problem; }

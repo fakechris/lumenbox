@@ -310,6 +310,7 @@ function bubble(entry, bare) {
       var params = new URLSearchParams(href.slice(2));
       params.set("lang", "{{@locale}}");
       link.href = "/?" + params.toString();
+      link.target = "_self";
     }
   });
   // Words filed as a person's that the record cannot attribute are said to be so, not shown as theirs.
