@@ -2,6 +2,7 @@ import type Anthropic from "@anthropic-ai/sdk";
 import { MAIN_CONVERSATION } from "../agents/registry.ts";
 import { malformedOutput } from "./output-integrity.ts";
 import { SETTLE_ACTOR } from "./task-actors.ts";
+import { lineById } from "./task-history.ts";
 import { waitOf } from "./task-meaning.ts";
 import type { Task } from "./tasks.ts";
 
@@ -36,7 +37,10 @@ export function autoClosedDeliveryReceipt(task: Task | undefined, turnId: string
       : `- ${label}`;
   });
   const summary = wait.note?.trim() || [...files.values()].map(file => file.note).filter(Boolean).join("\n");
-  return [chinese ? "已交付，无需人工验收。" : "Delivered — no review needed.", summary, links.join("\n")].filter(Boolean).join("\n\n");
+  const submission = conversation === MAIN_CONVERSATION ? lineById(task.history, wait.id) : undefined;
+  const urls = submission?.run === turnId && submission.delivery?.action === "submit"
+    ? submission.evidence?.filter(item => /^https?:\/\/[^\s<>"`\\]+$/i.test(item) && URL.canParse(item)).join("\n") : undefined;
+  return [chinese ? "已交付，无需人工验收。" : "Delivered — no review needed.", summary, urls, links.join("\n")].filter(Boolean).join("\n\n");
 }
 
 export function replacePartialDelivery(agentId: string, round: number, attempt: number) {
