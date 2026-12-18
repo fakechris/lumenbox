@@ -3,7 +3,7 @@ import { PermissionsPrefsStore } from "./permissions-store.ts";
 import { CustomConnectorStore, customConnectorsToMcpConfigs } from "./custom-connectors.ts";
 import { GovernanceLedger, resourceKey, routineResource } from "./work-governance.ts";
 import { ResultChecks } from "./result-check-policy.ts";
-import { runResultCheck } from "./result-check-runner.ts"; import { settleDelivered, settleReviews, type SettleWorld } from "./review-settle.ts";
+import { runResultCheck } from "./result-check-runner.ts"; import { DeliverySettling, settleReviews, type SettleWorld } from "./review-settle.ts";
 import { requestsResultCheck } from "./task-delivery.ts";
 import { taskAttentionChanged, wakeOnPersonWord } from "./task-attention.ts"; import { workOf } from "./person-word.ts"; import { taskHasStanding } from "./turn-standing.ts"; import { HeardRecord } from "../agents/heard-record.ts";
 import { longRequestLimits } from "./long-request.ts";
@@ -803,6 +803,7 @@ export class Orchestrator {
 
   /** What the settle rule reads (INV-1904): the board, who is an agent, whether a check of the result runs. The board sweep calls settleReviews, hourly and at start. */
   settleWorld(): SettleWorld { return { board: this.tasks ?? { get: () => undefined, list: () => [] }, isAgent: id => this.registry.has(id), checking: task => this.auditing.has(task.id), checks: this.resultChecks }; }
+  private deliverySettling?: DeliverySettling;
   settleReviews(now = new Date()): string[] { return this.tasks ? settleReviews(this.tasks, this.settleWorld(), now) : []; }
   /** The box workspace as path→hash, or undefined when there is no box to ask. */
   private async workspaceManifest(): Promise<Map<string, string> | undefined> {
@@ -834,7 +835,11 @@ export class Orchestrator {
         : (options.tasks ?? new TaskStore(undefined, line => console.error(`[tasks] ${line}`), this.receipts));
     if (this.tasks !== undefined && (options.evalMode ?? evalMode())) this.tasks.evalMode = true;
     if (this.tasks !== undefined) this.tasks.onChange(task => this.maybeAudit(task));
-    if (this.tasks !== undefined) this.tasks.onChange(task => { if (task.status === "review") setImmediate(() => settleDelivered(this.tasks!, task.id, this.settleWorld())); }); // INV-1904
+    if (this.tasks !== undefined) { // INV-1904, INV-3276
+      const settling = new DeliverySettling(this.tasks, () => this.settleWorld());
+      this.deliverySettling = settling;
+      this.tasks.onChange(task => settling.changed(task));
+    }
     if (this.tasks !== undefined) this.tasks.onChange(task => this.maybeLearnFrom(task));
     this.scopes = options.scopes === null ? undefined : (options.scopes ?? new ScopeStore());
     this.bundles = options.bundles ?? new BundleStore();
@@ -1006,6 +1011,8 @@ export class Orchestrator {
       (...turn) => this.executeTurn(...turn),
       event => {
         options.onBusEvent?.(event); this.busNoted(event);
+        if (event.type === "turn_started") this.deliverySettling?.turnStarted(event.turnId);
+        if (event.type === "turn_ended") this.deliverySettling?.turnEnded(event.turnId);
         if (event.type === "turn_ended") this.goalLoop?.onTurnFinished(event.agentId); // any turn ending lets a goal consider its next continuation (INV-770)
       },
       inbox,

@@ -174,7 +174,7 @@ import { TOOL_BUDGET_WARNING } from "./mcp.ts";
 import { imageRefusalOf } from "./image-refusal.ts";
 import { classifyOverflow, isTruncatedByContext, rejectedInput, shedForRetry } from "./turn-overflow.ts";
 import { deliveryReceipt, turnLimitReport, budgetWarning, replayNote, TurnBudget, type TurnBudgetConfig } from "./turn-budget.ts";
-import { autoClosedDeliveryReceipt, finalDeliveryText, LAST_DELIVERY_CALL, replacePartialDelivery, responseText } from "./turn-delivery.ts";
+import { LAST_DELIVERY_CALL, responseText } from "./turn-delivery.ts";
 import { writePathKey, writePaths } from "./write-path.ts";
 import { outboundRedactor, redactEvent, redactResult } from "./redact-outbound.ts";
 import { executionTarget, lookupPair, splitRoster, sharedRoutineScope } from "./tool-roster.ts";
@@ -2149,20 +2149,6 @@ ${outcome.text}`;
   let forceTools: Anthropic.MessageCreateParams["tool_choice"] | undefined;
   let closingReply = false;
   const deliveredTask = () => deps.tasks?.get(work?.taskId ?? taskBinding?.taskId ?? "");
-  const publishDelivery = (text: string, live = true) => {
-    if (live) emit({ type: "text", agentId: agent.id, agentName: agent.profile.name, delta: text });
-    registry.appendTranscript(agent.id, { role: "assistant", text, at: new Date().toISOString(), turnId, executionId, attempt, textThrough }, conversation);
-    say(text, "reply");
-  };
-  const closedDelivery = (round: number, response?: Anthropic.Message) => {
-    const receipt = !signal.aborted && !step.pending && !personStopped() && !deps.policy?.isStopped(agent.id) &&
-      autoClosedDeliveryReceipt(deliveredTask(), turnId, chinese, conversation);
-    if (!receipt) return false;
-    const text = finalDeliveryText(response);
-    if (!text && textAt) emit(replacePartialDelivery(agent.id, round, attempt));
-    publishDelivery(text ?? receipt, !text || !textAt);
-    return true;
-  };
   if (hadAnswered(deps.resumeOf)) { finish("done"); return; } // INV-2949
   for (let round = 0; round < MAX_ROUNDS; round++) {
     if (step.pending === "yield") { finish("incomplete", SEND_NOW); return; }
@@ -2330,11 +2316,7 @@ ${outcome.text}`;
     }
 
     let outputProduced = false;
-    if (!executionCheck.current()) {
-      textAt = undefined;
-      if (closedDelivery(round)) return;
-      throw new TurnAborted();
-    }
+    if (!executionCheck.current()) throw new TurnAborted();
     const attemptControl = new AbortController();
 
     if (audit) {
@@ -2426,7 +2408,6 @@ ${outcome.text}`;
       // must not be mistaken for it.
       if (step.pending) { round -= 1; continue; }
       if (signal.aborted) throw new TurnAborted();
-      if (!executionCheck.current() && closedDelivery(round)) return;
       if (spendHit !== undefined) { round -= 1; continue; } // hand back before another paid attempt
       // Descriptive hints may select relief only for a rejected input before any output.
       const overflow = !outputProduced && rejectedInput(error) ? classifyOverflow(error) : undefined;
@@ -2628,11 +2609,7 @@ ${outcome.text}`;
     }; // Priced before it is written, so the day's first row is not counted twice when the ledger is read back (INV-1615).
     const spendVerdict = deps.spendLimits?.note(usageRow); deps.usage?.record(usageRow); if (spendVerdict?.kind === "warn") spendWarning = spendVerdict.text; else if (spendVerdict !== undefined && spendVerdict.kind !== "ok") spendHit ??= spendVerdict;
 
-    if (!executionCheck.current()) {
-      // Publication can finish after settlement; this exit never reaches tool dispatch.
-      if (!modelSignal.aborted && closedDelivery(round, response)) return;
-      throw new TurnAborted();
-    }
+    if (!executionCheck.current()) throw new TurnAborted();
     // A response the context squeezed rather than finished. Discarded, never appended: a tool call cut mid-JSON
     // is not evidence of anything, and an answer cut mid-sentence would be continued as though it were
     // finished. Its cost is already on the books — the usage record above is written before this classification
@@ -3409,11 +3386,14 @@ ${outcome.text}`;
     await commitToolResults(done, deps.pendingWork);
     schemaGuard.throwIfTripped();
     if (cut() === "stopped") {
-      textAt = undefined;
-      if (closedDelivery(round)) return;
+      // The work this turn delivered was ended under it by somebody's word (a delivery nobody need answer is settled as its
+      // turn ends, review-settle.ts): the person is told what was delivered, once, and the turn ends as a turn does.
       const receipt = !signal.aborted && deliveryReceipt(deliveredTask(), turnId, chinese);
       if (!receipt) throw new TurnAborted();
-      publishDelivery(receipt);
+      registry.appendTranscript(agent.id, { role: "assistant", text: receipt, at: new Date().toISOString(), turnId, executionId, attempt, textThrough } satisfies TranscriptEntry, conversation);
+      emit({ type: "text", agentId: agent.id, agentName: agent.profile.name, delta: receipt });
+      say(receipt, "reply"); lastFinalText = receipt;
+      finish("done");
       return;
     }
 
