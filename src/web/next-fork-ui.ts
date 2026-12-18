@@ -389,6 +389,7 @@ function forkInspectorBlock(agent) {
   if (fork.worktreeBranch) {
     metaRow.appendChild(el("span", "fork-meta-tag", t("ui.next.fork.branch", { branch: fork.worktreeBranch })));
   }
+  if (fork.lastAt) { var when = el("span", "fork-meta-tag", t("ui.next.fork.lastAt", { when: agoText(fork.lastAt) })); when.title = new Date(fork.lastAt).toLocaleString(); metaRow.appendChild(when); }
   if (metaRow.childNodes.length) head.appendChild(metaRow);
   if (fork.taskId) {
     // Which work it was sent out for, and the way back to it (INV-2676): a run is read here, the work on its panel.

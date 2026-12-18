@@ -1,0 +1,2 @@
+section: Fixed
+The step table on a work panel's Diagnostics tab keeps its time, tool and outcome on one line each; they used to break into one character per line. Finished work no longer shows the controls for how far it may go alone and what it waits on, and the button that proposes its findings to the organisation appears only in an organisation. The work panel no longer links to the old page. A background run's pane says when it last moved, and its two buttons say what they do.

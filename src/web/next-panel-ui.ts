@@ -240,10 +240,6 @@ function stopBlock(task) {
     chat.href = "/?agent=" + encodeURIComponent(task.assigneeId);
     links.appendChild(chat);
   }
-  var record = el("a", "", t("ui.next.act.fullRecord"));
-  // The classic page's task view, for one look: the page the person uses stays the one they chose.
-  record.href = "/?ui=classic&once=1&agent=" + encodeURIComponent(task.assigneeId || "") + "&task=" + encodeURIComponent(task.id);
-  links.appendChild(record);
   if (task.status === "done" || task.status === "dropped") { foot.appendChild(links); return foot; }
   var needsRequester = next.unread.some(function (item) { return item.ref === task.id && item.requesterSignInRequired; });
   var resume = resumeGoalButton(task);
@@ -306,7 +302,7 @@ function renderPanel() {
   inner.replaceChildren();
   document.querySelectorAll("[data-tab]").forEach(function (button) { button.setAttribute("aria-pressed", String(button.dataset.tab === panel.tab)); });
   inner.appendChild(el("h3", "", task.title));
-  if (panel.tab === "diagnostics") { renderDiagnostics(inner, task); inner.appendChild(adjustBlock(task)); inner.appendChild(gateBlock(task)); restoreEdits(inner, kept); return; }
+  if (panel.tab === "diagnostics") { renderDiagnostics(inner, task); var adjust = adjustBlock(task); if (adjust) inner.appendChild(adjust); inner.appendChild(gateBlock(task)); restoreEdits(inner, kept); return; }
   var from = el("p", "why", originOf(task));
   if (task.assigneeId && task.conversation && task.conversation !== "main") {
     var there = el("button", "elsewhere", t("ui.next.panel.where", { where: conversationLabel(task.conversation) }));
