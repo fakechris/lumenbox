@@ -34,7 +34,7 @@ export function scheduleRows<T extends { slug: string; boxId?: string | undefine
     const row = runnerId !== undefined && access.mayReadAgent(runnerId) ? { ...entry, runnerId } : entry;
     return last === undefined ? row : { ...row, lastResult: {
       at: last.at, verdict: last.verdict, reason: last.reason, text: last.text.slice(0, 600),
-      ...(last.result !== undefined ? { result: last.result } : {})
+      ...(last.result !== undefined ? { result: last.result } : {}), ...(last.source ? { run: last.source.runId } : {}), // the run it is of (INV-3277)
     } };
   });
 }

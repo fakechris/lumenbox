@@ -32,7 +32,9 @@ function overviewRoutineRow(routine) {
       whole.disabled = true;
       getJson(runsPath(routine)).then(function (got) {
         whole.disabled = false;
-        var run = (got.runs || []).filter(function (one) { return one.run && one.outcome !== "skipped"; })[0];
+        // The run the row is about, by its id: the list above and this read are two readings, and a newer run may have landed between them.
+        var runs = (got.runs || []).filter(function (one) { return one.run && one.outcome !== "skipped"; });
+        var run = (last.run && runs.filter(function (one) { return one.run === last.run; })[0]) || runs[0];
         if (run) openRunPanel(routine, run); else toast(t("ui.next.auto.noRuns"));
       }, function (error) { whole.disabled = false; failed(error); });
     });

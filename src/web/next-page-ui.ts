@@ -20,6 +20,7 @@ import { NEXT_DIAGNOSTICS_JS } from "./next-diagnostics-ui.ts";
 import { NEXT_SCREEN_JS } from "./next-screen-ui.ts";
 import { NEXT_AGENT_OVERVIEW_JS } from "./next-agent-overview-ui.ts";
 import { NEXT_RUN_CSS, NEXT_RUN_JS } from "./next-run-ui.ts";
+import { NEXT_READ_JS } from "./next-read-ui.ts";
 import { NEXT_FILES_JS } from "./next-files-ui.ts";
 import { NEXT_FILE_ICONS_JS } from "./next-file-icons-ui.ts";
 import { NEXT_SETTINGS_JS } from "./next-settings-ui.ts";
@@ -742,6 +743,7 @@ ${NEXT_DIAGNOSTICS_JS}
 ${NEXT_FILE_ICONS_JS}
 ${NEXT_SCREEN_JS}
 ${NEXT_AGENT_OVERVIEW_JS}
+${NEXT_READ_JS}
 ${NEXT_RUN_JS}
 ${NEXT_FILES_JS}
 ${NEXT_SETTINGS_WORKSPACE_JS}

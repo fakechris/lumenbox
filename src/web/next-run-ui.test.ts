@@ -4,6 +4,8 @@ import { test } from "node:test";
 import vm from "node:vm";
 import { NEXT_AUTO_JS } from "./next-auto-ui.ts";
 import { NEXT_RUN_JS } from "./next-run-ui.ts";
+import { NEXT_READ_JS } from "./next-read-ui.ts";
+import { NEXT_LOGIC_JS } from "./next-logic-ui.ts";
 import { tr } from "../i18n/messages.ts";
 
 class Node {
@@ -42,15 +44,18 @@ function world(reads: Record<string, unknown>, drive = true, run: Record<string,
     el: (tag: string, cls?: string, text?: string) => new Node(tag, cls, text ?? ""), t,
     clock: (iso: string) => iso ? iso.slice(11, 16) : "", clip: (text: string) => text, agoText: () => "1 day ago", forkDoingText: (phrase?: { en: string }) => phrase?.en ?? "",
     canOperateInstallation: () => false, canDriveAgents: () => drive, failed: () => {}, toast: () => {}, closePanel: () => {}, reloadAuto: () => {},
-    getJson: (path: string) => { asked.push(path.split("?")[0]!); const got = reads[path.split("?")[0]!]; return got === undefined ? Promise.reject(new Error("none")) : Promise.resolve(got); },
+    getJson: (path: string) => { asked.push(path.split("?")[0]!); const base = path.split("?")[0]!, got = reads[base];
+      // The run list, where a test gives none, is still being read: a run that is going is followed only where the test says how it ends.
+      if (got === undefined && base === "/api/schedules/runs") return new Promise(() => {});
+      return got === undefined ? Promise.reject(new Error("none")) : Promise.resolve(got); },
     postJson: (path: string, body: Record<string, unknown>) => { posts.push(path + (body.mode ? ":" + body.mode : "")); return new Promise(() => {}); }, openChat: () => {},
     showConversation: (agentId: string, conversation: string, beside: boolean) => { shown.push([agentId, conversation, beside]); target = JSON.stringify([agentId, conversation]); },
     chatTarget: () => target, chatDraft: (key: string) => byChat.get(key) ?? "",
     setChatDraft: (key: string, text: string) => { drafts.push(text); byChat.set(key, text); }, setTimeout: (run: () => void) => { run(); return 0; },
   });
-  vm.runInContext(NEXT_AUTO_JS + NEXT_RUN_JS, context);
+  vm.runInContext(NEXT_LOGIC_JS + NEXT_AUTO_JS + NEXT_READ_JS + NEXT_RUN_JS, context);
   const open = async () => { vm.runInContext("openRunPanel", context)(routine, run); await new Promise(resolve => setImmediate(resolve)); return $("panel-inner"); };
-  return { open, asked, posts, shown, drafts, byChat, $, context };
+  return { open, asked, posts, shown, drafts, byChat, $, context, reads };
 }
 
 test("a run opens as what it is, its result, what it produced, and how it did it, in that order", async () => {
@@ -75,9 +80,17 @@ test("a run with nothing produced, no record, or a record cut short says so; a v
   assert.match(partial.text(), /Only part of this run's record could be read/);
   const elsewhere = await world({ "/api/schedules/runs/process": { coverage: "none", entries: [], elsewhere: true }, "/api/schedules/results": { results: [] } }).open();
   assert.match(elsewhere.text(), /happened in a conversation/);
-  // A read that fails is not left as "reading" for ever.
-  const failed = await world({ "/api/schedules/results": { results: [] } }).open();
-  assert.match(failed.text(), /No record of this run's steps was found/);
+  // A read that fails is said to have failed, never as "there is none", and can be read again.
+  const broken = world({});
+  const failed = await broken.open();
+  assert.equal(failed.text().match(/This could not be read/g)?.length, 2, "what it did and what it produced, each said as it stands");
+  assert.doesNotMatch(failed.text(), /sent nothing through the system|No record of this run's steps/);
+  broken.reads["/api/schedules/runs/process"] = PROCESS; broken.reads["/api/schedules/results"] = { results: [] };
+  for (const node of failed.all().filter(one => one.textContent === "Read it again")) node.clicks[0]!();
+  await new Promise(resolve => setImmediate(resolve));
+  const again = broken.$("panel-inner").text();
+  assert.match(again, /Checking the last four hours/);
+  assert.match(again, /sent nothing through the system/, "now it has been read, and there is none");
 });
 
 test("a run offers what fits how it ended, each with a line saying what it does", async () => {
@@ -109,4 +122,35 @@ test("a run offers what fits how it ended, each with a line saying what it does"
   press(await observed.open(), "Run normally again");
   assert.deepEqual(observed.posts, ["/api/schedules/mode:auto"]);
   assert.deepEqual(buttons(await world(reads, true, { ...RUN, outcome: "running" }).open()), [], "nothing while it runs");
+});
+
+test("while a read is out the panel says it is reading, and a late answer for a run no longer open is dropped", async () => {
+  const lands: ((value: unknown) => void)[] = [];
+  const at = world({ "/api/schedules/runs/process": PROCESS });
+  at.context.getJson = (path: string) => path.includes("/results") ? new Promise(resolve => { lands.push(resolve); }) : Promise.resolve(PROCESS);
+  const inner = await at.open();
+  assert.doesNotMatch(inner.text(), /sent nothing through the system/, "not said while the read is out");
+  assert.ok(inner.text().includes(tr("ui.next.auto.reading", "en")));
+  // Another run is opened before the first one's result arrives: the late answer is the first run's, and is not shown.
+  vm.runInContext("openRunPanel", at.context)(ROUTINE, { ...RUN, run: "r2", said: "Second run." });
+  lands[0]!({ results: [{ deliver: "dingtalk:ops", delivered: true, text: "The first run's delivery." }] });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.doesNotMatch(at.$("panel-inner").text(), /The first run's delivery/);
+  assert.ok(at.$("panel-inner").text().includes(tr("ui.next.auto.reading", "en")), "the second run's own read is still out");
+});
+
+test("a run opened while it was going is followed to its end and then read again", async () => {
+  const ticks: (() => void)[] = [];
+  const at = world({ "/api/schedules/runs/process": { coverage: "none", entries: [] }, "/api/schedules/results": { results: [] },
+    "/api/schedules/runs": { runs: [{ ...RUN, outcome: "failed", agentId: "sec", said: "The platform refused." }] } }, true, { ...RUN, outcome: "running" });
+  at.context.setTimeout = (run: () => void) => { ticks.push(run); return 0; };
+  const inner = await at.open();
+  assert.equal(inner.all().filter(node => node.tag === "button").length, 0, "nothing is offered while it runs");
+  at.reads["/api/schedules/runs/process"] = PROCESS;
+  ticks.shift()!(); await new Promise(resolve => setImmediate(resolve));
+  const after = at.$("panel-inner");
+  assert.match(after.text(), /The platform refused/);
+  assert.match(after.text(), /Checking the last four hours/, "what it did is read again once it has ended");
+  assert.deepEqual(after.all().filter(node => node.tag === "button").map(node => node.textContent), ["Run it again", "Ask Security operations", "Pause this timed task"]);
+  assert.equal(ticks.length, 0, "and it is not followed any further");
 });

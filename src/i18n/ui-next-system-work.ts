@@ -71,4 +71,6 @@ export const UI_NEXT_SYSTEM_WORK: Record<string, readonly [string, string]> = {
   "ui.next.auto.latest": ["最近一次", "Its last run"],
   "ui.next.auto.earlier": ["更早的运行", "Earlier runs"],
   "ui.next.auto.settingsFold": ["调用地址、发送权限和已审阅的版本", "Its address, what it may send, and its reviewed versions"],
+  "ui.next.read.failed": ["没有读出来：{error}", "This could not be read: {error}"],
+  "ui.next.read.again": ["再读一次", "Read it again"],
 };
