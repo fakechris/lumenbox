@@ -183,7 +183,7 @@ test("automation refresh shows discovery, ignores an old response and renders th
   });
   let view = node("main");
   const context = vm.createContext({
-    settings, boxes: { state: { connected: true } }, next: { view: "auto" }, el: node, t: (key: string) => key, initial: () => "N",
+    settings, boxes: { state: { connected: false } }, next: { view: "auto" }, el: node, t: (key: string) => key, initial: () => "N",
     getJson: () => new Promise((resolve, reject) => pending.push({ resolve, reject })),
     failed: (error: Error) => errors.push(error),
     render: () => { view = node("main"); vm.runInContext("renderAuto(view)", Object.assign(context, { view })); },
@@ -192,12 +192,15 @@ test("automation refresh shows discovery, ignores an old response and renders th
   vm.runInContext("render()", context);
   assert.match(JSON.stringify(view), /ui.next.auto.reading/);
   vm.runInContext("reloadAuto()", context);
-  pending[1]!.resolve({ schedules: [{ slug: "new-routine", name: "New routine", paused: true }] });
+  pending[1]!.resolve({ schedules: [{ slug: "new-routine", name: "New routine", paused: true, boxId: "mine" }],
+    routineTargets: [{ id: "assistant", name: "Assistant", boxId: "mine" }] });
   await Promise.resolve();
   pending[0]!.resolve({ schedules: [] });
   await Promise.resolve();
   assert.match(JSON.stringify(view), /New routine/);
   assert.match(JSON.stringify(view), /ui.next.auto.paused/);
+  assert.match(JSON.stringify(view), /ui.next.auto.new/);
+  assert.doesNotMatch(JSON.stringify(view), /ui.auto.needsComputer/);
   vm.runInContext("reloadAuto()", context);
   pending[2]!.resolve({ schedules: [] });
   await Promise.resolve();
@@ -206,6 +209,16 @@ test("automation refresh shows discovery, ignores an old response and renders th
   pending[3]!.reject(new Error("offline"));
   await Promise.resolve();
   assert.equal(errors[0]?.message, "offline");
+  const next = { view: "chat" };
+  settings.routines = [];
+  const select = pageFunction("selectView", { next, settings, invalidateAuto: () => vm.runInContext("invalidateAuto()", context) });
+  select("auto");
+  assert.equal(settings.routines, null, "opening Automations discards the cached empty list from before the write");
+  settings.routines = [];
+  const boxes = {};
+  const install = pageFunction("installBoxes", { boxes, next, settings, invalidateAuto: () => vm.runInContext("invalidateAuto()", context) });
+  install([{ boxes: [{ id: "mine", connected: true }] }, {}, {}]);
+  assert.equal(settings.routines, null, "a box reconnect refreshes Automations even while it is open");
 });
 
 test("automation creation guides an offline user to Computers and preserves the draft until a retry succeeds", async () => {
@@ -286,6 +299,42 @@ test("automation creation guides an offline user to Computers and preserves the 
   assert.deepEqual(payloads, [payload, payload]);
   assert.ok(view.find("ui.next.auto.new"));
   assert.equal(view.find("ui.auto.computerLost"), undefined);
+});
+
+test("member Automations receives connected personal targets from an Overview read", async () => {
+  const settings = { routines: null, runnerAgents: [] }, auto = { read: 0, targets: undefined };
+  const screen2 = {};
+  const target = { id: "jo-assistant", boxId: "jo-box", name: "Assistant" };
+  const installAutomations = pageFunction("installAutomations", { settings, auto });
+  const overview = pageFunction("agentOverviewBlock", {
+    settings, auto, screen2, installAutomations, el: () => ({ appendChild() {} }), t: String,
+    getJson: async () => ({ routineTargets: [target], schedules: [] }),
+    overviewSection() {}, taskRows: () => [], chat: {}, renderScreen() {}, agentRoutines: () => [], overviewRoutineRow() {},
+  });
+  overview({ id: target.id });
+  await Promise.resolve();
+  assert.deepEqual(auto.targets, [target]);
+});
+
+test("routine editor does not offer Anyone in an installation sandbox outside the member's reach", () => {
+  const options: { text: string; value: string }[] = [], selects: { value: string }[] = [];
+  const node = (tag: string, _cls = "", text = "") => {
+    const item = { value: "", text, hidden: false, style: {}, appendChild() {}, addEventListener() {} };
+    if (tag === "option") options.push(item);
+    if (tag === "select") selects.push(item);
+    return item;
+  };
+  const context = vm.createContext({
+    settings: { me: { homeAgentId: "jo-assistant" } }, boxes: { state: { connected: true } }, el: node, t: String,
+    field: () => ({ input: node("input"), label: node("label") }),
+  });
+  vm.runInContext(NEXT_AUTO_JS, context);
+  vm.runInContext(`Object.assign(auto, {
+    draft: {}, home: "installation", places: [{ id: "jo-box", name: "Jo's sandbox" }],
+    targets: [{ id: "other", boxId: "jo-box", name: "Other" }, { id: "jo-assistant", boxId: "jo-box", name: "Assistant" }],
+  }); autoForm()`, context);
+  assert.ok(!options.some(item => item.text === "ui.next.auto.anyone"));
+  assert.equal(selects[0]?.value, "jo-assistant");
 });
 
 const row = (phase: string, blocker?: string, status = "doing") => ({ status, reading: { phase, ...(blocker ? { blocker: { kind: blocker } } : {}) } });
@@ -1495,7 +1544,7 @@ test("member Settings opens connectors, skills, security and org topology in gro
   const renderSettings = pageFunction("renderSettings", {
     settings, settingsPanes: settingPanes, settingsGroupsFor, renderSettingsPaneContent,
     canOperateInstallation: () => false, openSettingsPane, renderLongWork: fail,
-    returnFromSettings: () => navigations.push(["chat", ""]), el: fakeEl, t: String,
+    returnFromSettings: () => navigations.push(["chat", ""]), el: fakeEl, t: String, URLSearchParams, location: { search: "" },
   });
   const view = fakeEl("div");
   renderSettings(view);

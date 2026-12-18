@@ -60,7 +60,7 @@ function agentOverviewBlock(agent) {
     var visit = screen2.overview = { agentId: agent.id, failed: false, read: ++auto.read };
     getJson("/api/schedules").then(function (got) {
       if (screen2.overview !== visit || auto.read !== visit.read) return;
-      auto.home = got.defaultBox; auto.places = got.boxes; settings.routines = got.schedules || []; settings.runnerAgents = got.runnerAgents || [];
+      installAutomations(got);
       renderScreen();
     }, function () { if (screen2.overview === visit) { visit.failed = true; renderScreen(); } });
   }

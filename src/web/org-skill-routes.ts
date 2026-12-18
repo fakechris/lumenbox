@@ -43,6 +43,7 @@ const REFUSAL: Record<OrgSkillRefusal, { status: number; code: ErrorCode }> = {
 export interface SkillBox {
   listDir(path: string): Promise<{ entries: { name: string; type: string }[] }>;
   readFile(path: string): Promise<{ content: string; truncated?: boolean }>;
+  downloadFile?: Parameters<typeof readShare>[0]["downloadFile"];
 }
 
 export interface OrgSkillRouteDeps {

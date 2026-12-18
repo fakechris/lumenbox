@@ -84,6 +84,11 @@ function renderSettings(view) {
     head.appendChild(back);
   }
   stage.appendChild(head);
+  if (!admin && new URLSearchParams(location.search).has("orgOffer")) {
+    var permission = el("p", "note", t("ui.next.orgSkills.reviewPermission"));
+    permission.setAttribute("role", "status");
+    stage.appendChild(permission);
+  }
   if (admin && !settings.pane) renderLongWork(stage);
   renderSettingsPaneContent(stage, active, admin);
   shell.appendChild(nav);

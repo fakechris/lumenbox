@@ -1417,6 +1417,70 @@ export const STEPS = [
     reload: "after the multi-step turn",
   },
   {
+    name: "a private organisation skill draft has a clickable preview in the conversation",
+    act: async c => {
+      await c.send(c.w.skillPreview);
+      await c.idle();
+    },
+    expect: async c => {
+      const links = c.page.locator('.thread .msg a[href*="skillDraft=walk-notes"]');
+      const href = await links.first().getAttribute("href", { timeout: 5000 }).catch(() => null);
+      const query = new URLSearchParams(href?.split("?")[1]);
+      const one = await links.count(), lang = (await c.page.locator("html").getAttribute("lang"))?.split("-")[0];
+      const composer = c.page.locator("#composer-text");
+      const draft = c.lang === "zh" ? "这条消息还没发。" : "This message is still unsent.";
+      let loaded = false, restored = false, problem = "";
+      if (href) {
+        await c.addOtherPerson();
+        try {
+          await composer.fill(draft);
+          await links.first().click({ timeout: 5000 });
+          const preview = c.page.locator("[data-skill-link]");
+          const submit = preview.getByRole("button", { name: c.t("ui.next.orgSkills.offer"), exact: true });
+          await submit.waitFor({ timeout: 8000 });
+          loaded = await submit.isEnabled() && await preview.getByText("SKILL.md", { exact: true }).isVisible();
+          await c.page.getByRole("button", { name: c.t("ui.next.settings.backToChat"), exact: true }).click({ timeout: 5000 });
+          restored = await composer.isVisible() && await composer.inputValue() === draft && !new URL(c.page.url()).searchParams.has("skillDraft");
+        } catch (error) {
+          problem = ": " + String(error.message ?? error).split("\n")[0];
+        } finally {
+          await c.restorePersonalRoster();
+          if (c.page.url().includes("skillDraft=")) await c.page.goBack({ waitUntil: "domcontentloaded" });
+          if (await composer.isVisible()) await composer.fill("");
+        }
+      }
+      return [
+        ...want(query.get("skillDraft") === "walk-notes" && query.has("source") && query.has("digest"), "the thread lacks the private digest-bound preview"),
+        ...want(query.get("lang") === lang, "the preview does not carry the chat language"),
+        ...want(one === 1, "the chat repeats the preview link"),
+        ...want(loaded, "the preview did not open in the same tab with files and an enabled submission button" + problem),
+        ...want(restored, "returning from the preview did not restore the unsent composer draft"),
+      ];
+    },
+    needs: 0,
+    reload: "after the private skill preview",
+  },
+  {
+    name: "a locally written paused routine has a durable receipt in the conversation",
+    act: async c => {
+      await c.send(c.lang === "zh" ? "请给我登记这个每周检查身份的定时任务并保持暂停，不要配置自动投递：walk-paused-routine" : "Register walk-paused-routine, paused");
+      await c.idle();
+    },
+    expect: async c => {
+      const receipt = c.page.locator(".thread .msg").filter({
+        hasText: c.lang === "zh" ? /walk-paused-routine.*已登记为「已暂停」/ : /walk-paused-routine.*registered as paused/,
+      });
+      const failure = c.page.locator(".thread .msg").filter({
+        hasText: c.lang === "zh" ? /walk-paused-routine.*未能确认暂停登记/ : /walk-paused-routine.*paused registration could not be verified/,
+      });
+      return [
+        ...want(await failure.count() === 1, "the chat did not show the invalid routine's registration failure"),
+        ...want(await receipt.count() === 1, "the chat did not show one verified paused-registration receipt after repair"),
+      ];
+    },
+    reload: "after the paused routine receipt",
+  },
+  {
     name: "Remind me later on a request: nobody is woken and the card is gone until then",
     act: async c => {
       await c.send(c.w.later); await until(c.page, async () => !!(await c.seen()).needPill, 15000); await c.idle(); await c.openNeed();

@@ -420,7 +420,7 @@ const kept: Record<string, unknown> = {
   readFile: async (path: string) => {
     if (path === "/work/annual.txt") await new Promise(resolve => setTimeout(resolve, 4000));
     if (/\/resume-(?:\d+|delivery)\.txt$/.test(path) && !files.has(path)) throw new Error("file does not exist");
-    if (path.endsWith("/SKILL.md") && !files.has(path)) throw new Error("file not found");
+    if ((path.endsWith("/SKILL.md") || path.endsWith("/skill.yaml")) && !files.has(path)) throw new Error("file not found");
     const content = Buffer.from(files.get(path) ?? "", "base64").toString("utf8");
     return { path, content, total_lines: content.split("\n").length, truncated: false };
   },

@@ -890,6 +890,13 @@ export class Orchestrator {
           new SkillProvenance(join(agentboxHome(), "skill-provenance.jsonl")));
     // A routine's count of runs starts where it was made (INV-2689), in the box of the agent that wrote it (INV-2784).
     this.skillProvenance.routineBorn = (slug, agent) => this.scheduler.created(slug, this.registry.tryGet(agent) === undefined ? undefined : this.registry.boxOf(agent).id);
+    this.skillProvenance.indexedRoots = () => this.skillRoots();
+    this.skillProvenance.pausedSchedule = async (slug, agent) => {
+      const box = this.registry.boxOf(agent);
+      const current = await this.skillsFor(box.id).readFresh();
+      return !!current?.skills.some(s => s.path === `${skillsDir(box)}/${slug}/SKILL.md` && s.schedule && s.paused)
+        && (await this.scheduler.status()).some(row => row.boxId === box.id && row.slug === slug && row.paused && (row.kind === "schedule" || row.kind === "once"));
+    };
     this.hooks =
       options.hooks === null
         ? undefined
@@ -2497,8 +2504,9 @@ export class Orchestrator {
     return describeGaps(checks).toChat;
   }
 
-  replyForMessage(agentId: string, messageId: string, conversation: string = MAIN_CONVERSATION): string {
-    return replyForMessage(this.registry.readTranscript(agentId, conversation), messageId, this.bus.heard === undefined ? undefined : turn => this.bus.heard!.saidIn(agentId, turn));
+  replyForMessage(agentId: string, messageId: string, conversation = MAIN_CONVERSATION, channel?: { publicUrl: string | undefined }): string {
+    return replyForMessage(this.registry.readTranscript(agentId, conversation), messageId,
+      this.bus.heard && (turn => this.bus.heard!.saidIn(agentId, turn)), channel);
   }
 
   /** Whether the turn a message opened ended by calling `NothingToSay` (INV-775), and why; see `silenceForMessage` (INV-801). */

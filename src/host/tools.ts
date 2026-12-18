@@ -113,7 +113,7 @@ import { readOutcome, textShape, withReadOutcome } from "./read-outcome.ts";
 import { findKeptResult } from "./results.ts"; import { recordedResult } from "./cold-results.ts";
 import type { ScopeStore } from "./scopes.ts";
 import { skillWriteRefusal } from "./skill-contract.ts";
-import { skillSlugOf } from "./skill-provenance.ts"; import { shellSkillWrites, skillFileAsWritten } from "./routine-written.ts";
+import { skillSlugOf } from "./skill-provenance.ts"; import { pausedRoutineReceipt, shellSkillWrites, skillFileAsWritten, unindexedRoutine } from "./routine-written.ts";
 import { SKILL_FILENAME } from "./skills.ts";
 import { capRefusal, standingFileOf, writeStandingFromAgent } from "./standing.ts";
 import { clampContract, CLOSE_PROPOSAL_MS, describeTask, isLive, isTaskStatus, TASK_NUDGES_BEFORE_ARCHIVE, TASK_STATUSES, type Task, type TaskStore } from "./tasks.ts"; import { BlockerError, notReady, parseBlockers } from "./task-deps.ts"; import { waitingNeedsReview } from "./task-wakes.ts"; import { citationFor, DEFAULT_REVIEWERS_PER_CLAIM, type VerificationLedger } from "./review-dispatch.ts";
@@ -125,7 +125,7 @@ import {
   packTemplate,
   TEMPLATE_SOURCE_PREFIX,
 } from "./template.ts";
-import { describeDeferred } from "./tool-roster.ts";
+import { describeDeferred, RESIDENT_TOOLS } from "./tool-roster.ts";
 import { bindPrivateAction, privateRefusal, PRIVATE_WORKSPACE } from "./box-authority.ts"; import { guardShellCommand } from "./ui-automation-guard.ts";
 import { runLaterContentCheck, toolGateRequest } from "./run-later-gate.ts";
 import type { Vault } from "./vault.ts";
@@ -371,6 +371,7 @@ export interface ToolContext extends TellContext {
   allowedMcpTools?: AllowedMcpTools;
   /** Built-ins this turn offers only through the lookup pair (INV-1341): found and called by name, gated as themselves. */
   deferredTools?: readonly Anthropic.Tool[];
+  offeredTools?: readonly Anthropic.Tool[];
   /** What kind of box the agent's is (an attached one cannot reach the host's loopback), and its work directory: with the kind, where an engine's files go (box-paths.ts). */
   boxKind?: "docker" | "attached" | "host";
   boxWorkDir?: string; /** The engines the box's image carries (INV-2359); absent when it does not say, and then every preset. */ boxEngines?: readonly string[];
@@ -385,6 +386,8 @@ export interface ToolContext extends TellContext {
     noteWrite(input: { path: string; agentId: string; agentName: string; tool: string; skills?: string; born?: boolean }): string | undefined;
     noteCommand(input: { command: string; agentId: string; agentName: string; skills?: string }): string[];
     routineBorn?: ((slug: string, agentId: string) => void) | undefined;
+    pausedSchedule?: ((slug: string, agentId: string) => Promise<boolean>) | undefined;
+    indexedRoots?: (() => readonly string[]) | undefined;
   };
   /**
    * The template this turn is installing, when it is an imported bot's setup turn (docs/29).
@@ -3263,8 +3266,9 @@ async function invokeTool(name: string, input: Record<string, unknown>, context:
         };
       }
 
-      const { content: updated, note: asWritten, born } = await skillFileAsWritten(
-        { path, content: existing.content.replace(oldText, newText), skills: skillsOf(context), templateSetup: context.templateSetup }, async () => existing.content);
+      const content = existing.content.replace(oldText, newText), unindexed = unindexedRoutine(path, skillsOf(context), content, () => context.skillProvenance?.indexedRoots?.() ?? []);
+      if (unindexed !== undefined) return unindexed;
+      const { content: updated, note: asWritten, born, repaired } = await skillFileAsWritten({ path, content, skills: skillsOf(context), templateSetup: context.templateSetup }, async () => existing.content);
       // A package.json whose scripts this edit changes is a file that is run later: a person is asked first (INV-1861).
       const editRunsLater = await runLaterContentCheck(context, box, name, input, path, updated, existing.content);
       if (editRunsLater !== undefined) return editRunsLater;
@@ -3288,19 +3292,17 @@ async function invokeTool(name: string, input: Record<string, unknown>, context:
       // Recorded like any other write, so the next writer still sees a conflict rather
       // than overwriting an edit nobody else knows happened.
       context.files?.observed(context.agent.id, path, versionOf(updated));
-      context.skillProvenance?.noteWrite({ path, agentId: context.agent.id, agentName: context.agent.profile.name, tool: "edit_file", skills: skillsOf(context), born });
+      const slug = context.skillProvenance?.noteWrite({ path, agentId: context.agent.id, agentName: context.agent.profile.name, tool: "edit_file", skills: skillsOf(context), born });
       const delta = updated.split("\n").length - existing.content.split("\n").length;
-      return {
-        text:
-          `Edited ${path}` +
-          (delta === 0 ? "." : ` (${delta > 0 ? "+" : ""}${delta} line${Math.abs(delta) === 1 ? "" : "s"}).`) + asWritten,
-      };
+      return pausedRoutineReceipt(context.skillProvenance, slug, context.agent.id, born || repaired === true, updated,
+        `Edited ${path}` + (delta === 0 ? "." : ` (${delta > 0 ? "+" : ""}${delta} line${Math.abs(delta) === 1 ? "" : "s"}).`) + asWritten);
     }
 
     case "write_file": {
       const box = requireBox(context);
       const path = resolveChildToolPath(String(input.path ?? ""), context.defaultCwd);
-      const content = String(input.content ?? "");
+      const content = String(input.content ?? ""), unindexed = unindexedRoutine(path, skillsOf(context), content, () => context.skillProvenance?.indexedRoots?.() ?? []);
+      if (unindexed !== undefined) return unindexed;
 
       // What the file is right now, read immediately before writing. Compared against what this
       // agent last saw, which is what turns "the second write wins silently" into a refusal.
@@ -3363,7 +3365,7 @@ async function invokeTool(name: string, input: Record<string, unknown>, context:
           isError: true,
         };
       }
-      const { content: written, note: asWritten, born } = await skillFileAsWritten(
+      const { content: written, note: asWritten, born, repaired } = await skillFileAsWritten(
         { path, content, skills: skillsOf(context), templateSetup: context.templateSetup }, () => box.readFile(path).then(file => file.content, () => undefined));
       const writeRunsLater = await runLaterContentCheck(context, box, name, input, path, written); // the same question for a whole-file write (INV-1861)
       if (writeRunsLater !== undefined) return writeRunsLater;
@@ -3379,8 +3381,8 @@ async function invokeTool(name: string, input: Record<string, unknown>, context:
       // Its own write is the newest thing it has seen, so writing twice in a row is not a conflict
       // with itself.
       context.files?.observed(context.agent.id, result.path, versionOf(written));
-      context.skillProvenance?.noteWrite({ path, agentId: context.agent.id, agentName: context.agent.profile.name, tool: "write_file", skills: skillsOf(context), born });
-      return { text: `Wrote ${result.bytes_written} bytes to ${result.path}.${asWritten}` };
+      const slug = context.skillProvenance?.noteWrite({ path, agentId: context.agent.id, agentName: context.agent.profile.name, tool: "write_file", skills: skillsOf(context), born });
+      return pausedRoutineReceipt(context.skillProvenance, slug, context.agent.id, born || repaired === true, written, `Wrote ${result.bytes_written} bytes to ${result.path}.${asWritten}`);
     }
 
     case "list_dir": {
@@ -4840,6 +4842,11 @@ async function invokeTool(name: string, input: Record<string, unknown>, context:
         ...(typeof input.tool === "string" ? { tool: input.tool } : {}),
         ...(typeof input.pattern === "string" ? { pattern: input.pattern } : {}),
       };
+      const requested = query.tool?.trim().toLowerCase();
+      if (requested && (!query.server || query.server === "built-in")) {
+        const direct = context.offeredTools?.find(tool => RESIDENT_TOOLS.has(tool.name) && tool.name.toLowerCase() === requested);
+        if (direct) return { text: `${direct.name} is already in your tool list. Call it directly, not through UseMcpTool.` };
+      }
       // One catalog (INV-1341): the deferred built-ins first, then the external services.
       const builtIn = describeDeferred(context.deferredTools ?? [], query);
       if (context.mcp === undefined) return builtIn !== undefined ? { text: builtIn } : { text: "No external services are connected.", isError: true };

@@ -121,8 +121,8 @@ function operatorUnlockJs(): string {
 export function signInRecoveryPage(
   reason: "sign-in-required" | "access-removed" | "session-expired" | "sign-in-expired" | "bootstrap-unavailable",
   locale: Locale,
-  { setup = false, orgView = false, personal = false, operatorUnlock }: {
-    setup?: boolean; orgView?: boolean; personal?: boolean; operatorUnlock?: OperatorUnlock;
+  { setup = false, orgView = false, personal = false, operatorUnlock, next }: {
+    setup?: boolean; orgView?: boolean; personal?: boolean; operatorUnlock?: OperatorUnlock; next?: string | undefined;
   } = {},
 ): string {
   const say = (key: string) => escapeHtml(tr(key, locale));
@@ -148,9 +148,10 @@ export function signInRecoveryPage(
       ? `<div class="callout callout-warn"><strong>${say("page.recovery.personal-title")}</strong>${say("page.recovery.personal-how")}</div>`
       : `<div class="callout">${say("page.recovery.already-setup")}</div>`
     : "";
+  const login = next === undefined ? "/login" : "/login?" + new URLSearchParams({ next, lang: locale });
   const action = orgView
     ? `<p>${say("page.recovery.desktop")}</p>`
-    : `<div class="acts"><a class="${setup || operatorCard ? "btn btn-secondary" : "btn"}" href="/login">${say("page.recovery.login")}</a></div>`;
+    : `<div class="acts"><a class="${setup || operatorCard ? "btn btn-secondary" : "btn"}" href="${escapeHtml(login)}">${say("page.recovery.login")}</a></div>`;
   const contact = setup ? `<p class="sub">${say("page.recovery.contact")}</p>` : `<p>${say("page.recovery.contact")}</p>`;
   const script = operatorCard ? `<script>${copyJsSnippet(copiedWord)}${operatorUnlockJs()}</script>` : "";
   return pageShell({

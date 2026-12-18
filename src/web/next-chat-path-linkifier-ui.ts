@@ -67,7 +67,7 @@ function workspacePathAnchorNodes(target) {
 
 function workspacePathAnchorCandidate(anchor) {
   var href = anchor.getAttribute("href") || "";
-  return href.charAt(0) === "/" && href.charAt(1) !== "/";
+  return href.length > 1 && href.charAt(0) === "/" && !"/?#".includes(href.charAt(1));
 }
 
 function workspacePathTargetCurrent(target, agentId, boxId) {

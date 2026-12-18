@@ -86,7 +86,7 @@ export const LOGIN_HTML = `<!doctype html>
   <input id="code" autocomplete="off" spellcheck="false" placeholder="4F7KQZ" autofocus>
   <label for="name">{{ui.login.your-name}}</label>
   <input id="name" autocomplete="name" placeholder="{{ui.login.how-your-work-should-be}}">
-  <button id="go">{{ui.login.sign-in}}</button>
+  <button id="go" data-next="">{{ui.login.sign-in}}</button>
   <div class="err" id="err"></div>
   <div class="note">{{ui.login.codes-last-15-minutes-and}}</div>
 </div>
@@ -94,7 +94,7 @@ export const LOGIN_HTML = `<!doctype html>
 var go = document.getElementById("go");
 var qs = new URLSearchParams(location.search);
 var lang = qs.get("lang");
-var homeUrl = lang === "zh" || lang === "en" ? "/?lang=" + lang : "/";
+var homeUrl = go.getAttribute("data-next") || (lang === "zh" || lang === "en" ? "/?lang=" + lang : "/");
 var ROLE = { owner: "{{ui.installation.owner}}", admin: "{{ui.role.admin}}", driver: "{{ui.role.driver}}", viewer: "{{ui.role.viewer}}" };
 // an invite link, /login?code=… (INV-1690)
 var invited = /^[A-Za-z0-9]{4,16}$/.test(qs.get("code") || "") ? qs.get("code") : "";

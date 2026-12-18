@@ -760,7 +760,7 @@ function installTasks(got) {
   if (how === "again") sliceSoon("tasks");
   if (how === "installed") { comeBackWhenDue(); taskRowsSoon(); }
 }
-function installBoxes(got) { boxes.list = got[0].boxes || []; boxes.own = got[0].own || ""; settings.setup = got[1]; boxes.personal = got[2]; }
+function installBoxes(got) { boxes.list = got[0].boxes || []; boxes.own = got[0].own || ""; settings.setup = got[1]; boxes.personal = got[2]; if (next.view === "auto") invalidateAuto(); }
 
 /** Reads one list and installs the answer, unless a newer one for it is already held. */
 function sliceRead(name) {
@@ -832,11 +832,10 @@ function comeBackWhenDue() {
   if (waits.length) dueTimer = setTimeout(function () { readAgain(["attention", "state"]); }, Math.min(Math.min.apply(null, waits) + 1000, 2147483000));
 }
 
-function writeViewAddress(view, pane) {
-  var url = new URL(location.href), wasSettings = url.searchParams.get("view") === "settings";
-  ["token", "agent", "conversation", "task", "view", "pane"].forEach(function (key) { url.searchParams.delete(key); });
-  if (view !== "chat") url.searchParams.set("view", view);
-  if (pane) url.searchParams.set("pane", pane);
+function writeViewAddress(view, pane, href) {
+  var url = new URL(href || location.href, location.href), wasSettings = new URLSearchParams(location.search).get("view") === "settings";
+  ["token", "agent", "conversation", "task", "view", "pane"].concat(view !== "settings" && url.searchParams.has("skillDraft") ? ["skillDraft", "source", "digest"] : []).forEach(function (key) { url.searchParams.delete(key); });
+  if (view !== "chat") url.searchParams.set("view", view); if (pane) url.searchParams.set("pane", pane);
   if (url.href === location.href) return;
   if (wasSettings || view === "settings") history.pushState(null, "", url);
   else history.replaceState(null, "", url);
@@ -850,17 +849,17 @@ function readViewAddress() {
 }
 
 function selectView(view, pane) {
+  if (view === "auto" && next.view !== "auto") invalidateAuto();
   if (view !== "chat" && typeof need !== "undefined") need.focusOpen = false;
   if (view === "chat") enterChat(); else next.view = view;
   settings.pane = view === "settings" ? settingsPane(pane) : "";
   if (view === "files" && boxById(workFiles.box)) readWorkFiles(workFiles.box, workFiles.dir);
 }
-
-function navigateView(view, pane) {
+function navigateView(view, pane, href) {
   if (view === "settings" && typeof next !== "undefined" && next.view !== "settings") settings.returnView = next.view || "chat";
   if (view !== "inbox" && typeof next !== "undefined") next.inboxFocus = "";
   selectView(view, pane);
-  document.body.dataset.open = "1"; writeViewAddress(view, settings.pane); renderOpenedView();
+  document.body.dataset.open = "1"; writeViewAddress(view, settings.pane, ...(href ? [href] : [])); renderOpenedView();
 }
 
 function renderOpenedView() {

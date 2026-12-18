@@ -271,7 +271,7 @@ import { browserSitesRoute, createSiteSessions } from "./browser-sites-routes.ts
 import { providerRests, quotaStatusLine } from "../host/provider-rest.ts";
 import { providerRestRoute, restNotice } from "./provider-rest-routes.ts";
 import { fallbackRoute } from "./provider-fallback-routes.ts";
-import { processFields } from "../host/routine-process.ts";
+import { automationFile } from "./automation-file.ts";
 import { reviewDeps } from "./routine-review.ts";
 import { scheduleRows, selectedHook, visibleResults } from "./process-view.ts";
 import { routineRunsRoute, runLookup } from "./routine-runs-routes.ts"; import { eventLedgerRoute, ledgerAccess } from "./event-ledger-routes.ts";
@@ -907,7 +907,9 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
   const localeOfPerson = (id: string) => resolveLocale({ channelType: channelRecords.find(record => record.id === (principals.byId(id)?.identities[0] ?? "").split(":")[0])?.type });
   // A box made for a member came up: reconnected, their agent made, and told if an activation asked for it (INV-2220, member-onboarding.ts).
   const members = new MemberOnboarding({ registry, principals, boxes: personalBoxes, log, locale: localeOfPerson, memberTemplate: () => loadConfig().memberTemplate,
-    changed: () => broadcast({ type: "activation_progress" }), reconnectBox: entry => orchestrator.reconnectBox(entry),
+    changed: () => broadcast({ type: "activation_progress" }), reconnectBox: async entry => {
+      if ((await orchestrator.reconnectBox(entry)).connected) await seedConnectedSkills(entry.id);
+    },
     importTemplate: async (template, boxId, owner) => (await orchestrator.importTemplate(template, { caller: { userId: owner }, boxId, connected: ["browser", ...channelRecords.map(record => record.type)], log })).agent });
   const reconnectPersonalBox = (id: string) => members.reconnected(id); // Retry onboarding (INV-2304).
   const autoBoxes = new AutoPersonalBoxes({ home: join(agentboxHome(), "personal-boxes"), boxes: personalBoxes, quota: personalQuota, eligible: mayProvision, log,
@@ -1154,7 +1156,9 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
     deliveries, outbox, revoked: id => !!orchestrator.governance.revoked(resourceKey("reply", id)), decisionsPath: join(agentboxHome(), "delivery-dispositions.jsonl"),
     workingSnapshot: inHand.turns, task: id => orchestrator.tasks?.get(id), isWorking: row => inHand.turn(row.agentId, row.conversation), // the evidence the rescue reads too (INV-2852)
     onMark: broadcast, onUnsent: tellOfUnsent({ registry, principals, broadcast, channels: () => channels, log, ownerOf: reply => replyViews.ownerOf(reply) }),
-    reply: row => outboundRedactor(vault.heldValues())(row.messageId !== undefined ? orchestrator.replyForMessage(row.agentId, row.messageId, row.conversation) : orchestrator.replySince(row.agentId, row.before, row.conversation)),
+    reply: row => outboundRedactor(vault.heldValues())(row.messageId !== undefined
+      ? orchestrator.replyForMessage(row.agentId, row.messageId, row.conversation, { publicUrl: configuredPublicUrl() })
+      : orchestrator.replySince(row.agentId, row.before, row.conversation)),
     send: async (row, text) => {
       const result = await channels.tryPushToChat(row.chatKey, text, { kind: "answer", deliveryId: row.id }); if (!result.delivered) throw new Error(result.why ?? "Reply delivery was not confirmed");
       settleAnsweredCard(orchestrator.tasks, row, orchestrator.jobWatch.openJobs(row.agentId, row.conversation).length > 0); // the card its request made is settled when the reply lands (INV-2839)
@@ -1720,9 +1724,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
         deliveries.close(owed);
         throw new Error(stuck);
       }
-      const reply = outboundRedactor(vault.heldValues())(origin?.messageId !== undefined // held values scrubbed on the way out (INV-1360)
-        ? orchestrator.replyForMessage(agent.id, origin.messageId, conversation)
-        : orchestrator.replySince(agent.id, before, conversation));
+      const reply = outboundRedactor(vault.heldValues())(orchestrator.replyForMessage(agent.id, asked.messageId, conversation, { publicUrl: configuredPublicUrl() }));
       replyClaims.claim(owed, origin?.messageId, reply); // owed until the channel says it went (INV-2849)
       // A turn that chose silence (NothingToSay, INV-775) is told apart from one that ended
       // with nothing to show: the manager substitutes its empty-reply note for the latter
@@ -2451,7 +2453,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
 
   // Mutable: the UI can bring the box up after this server started without one.
   for (const id of connectCodes.revokedBoxIds()) orchestrator.revokeBox(id); // revoked stays revoked across a restart: nothing redials it (INV-1697)
-  const seedConnectedSkills = () => seedConnectedStarterSkills(orchestrator, id => skillsDir(registry.boxById(id)), log);
+  const seedConnectedSkills = (id?: string) => seedConnectedStarterSkills(orchestrator, boxId => skillsDir(registry.boxById(boxId)), log, id);
   registerTemplateStagedNotification(orchestrator, id => registry.tryGet(id)?.profile.name, broadcast, log);
   let box: Awaited<ReturnType<Orchestrator["connectBox"]>>;
   const sharedStart = new SharedBoxStart({ kubernetes, current: () => box, broadcast, afterConnected: seedConnectedSkills, up: async onOutput => {
@@ -3088,7 +3090,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
       }
       if (route === "GET /login") {
         const locale = localeOf(req, url); // a code, or a Feishu door to the same session (INV-1701)
-        send(res, 200, loginPageWithDoors(LOGIN_PAGE(locale, bootstrapPending()), webSignInDoors(channelRecords, channelCredentialsSet, configuredPublicUrl()), locale), "text/html");
+        send(res, 200, loginPageWithDoors(LOGIN_PAGE(locale, bootstrapPending()), webSignInDoors(channelRecords, channelCredentialsSet, configuredPublicUrl()), locale, safeNext(url.searchParams.get("next"))), "text/html");
         return;
       }
       const accountReply = await accountRoute(route, req, {
@@ -3200,6 +3202,8 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
             : undefined;
           send(res, 401, signInRecoveryPage(reason, localeOf(req, url), {
             orgView, setup: !orgView && bootstrapPending(), ...(operatorUnlock ? { operatorUnlock } : {}),
+            ...(url.pathname === "/" && url.searchParams.has("skillDraft") && !url.searchParams.has("token")
+              ? { next: safeNext(url.pathname + url.search) } : {}),
           }), "text/html");
           return;
         }
@@ -3865,6 +3869,11 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
             // The places (INV-430): the view groups routines by the box they live in.
             boxes: registry.listBoxes().filter(box => mayReadBox(box.id)).map(box => ({ id: box.id, name: box.name })),
             defaultBox: registry.box.id,
+            routineTargets: registry.list().filter(agent => {
+              const box = registry.boxOf(agent.id);
+              return !!orchestrator.boxClientById(box.id) && mayReadAgent(agent.id) && driveRefusal(agent.id) === undefined
+                && orchestrator.scheduler.runnerDecision({ slug: "", boxId: box.id, runAs: agent.id }).agent === agent.id;
+            }).map(agent => ({ id: agent.id, name: agent.profile.name, boxId: registry.boxOf(agent.id).id })),
             runnerAgents: registry.list().filter(agent => mayReadAgent(agent.id) && orchestrator.scheduler.runnerDecision({ slug: "", boxId: registry.defaultBox().id, runAs: agent.id }).agent !== undefined).map(agent => agent.profile.name),
           });
           return;
@@ -3941,8 +3950,13 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
 
         if (route === "POST /api/automations") {
           if (refused()) return;
-          if (!mayReadBox(registry.defaultBox().id)) { send(res, 403, apiError("box-not-yours")); return; }
           const body = await readJson(req);
+          const target = typeof body.agentId === "string" ? registry.tryGet(body.agentId) : undefined;
+          const place = target ? registry.boxOf(target.id) : registry.defaultBox();
+          if ((body.agentId !== undefined && (!target || !mayReadAgent(target.id))) || !mayReadBox(place.id)) {
+            send(res, 403, apiError("box-not-yours")); return;
+          }
+          if (target && refused(target.id)) return;
           const name = typeof body.name === "string" ? body.name.trim() : "";
           const instruction = typeof body.body === "string" ? body.body.trim() : "";
           if (name === "") {
@@ -3954,54 +3968,19 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
             return;
           }
           
-          const box = orchestrator.boxClient();
+          const box = target ? orchestrator.boxClientById(place.id) : orchestrator.boxClient();
           if (box === undefined) {
             send(res, 503, apiError("no-box"));
             return;
           }
-          const slug = slugify(name), runAs = typeof body.agent === "string" && body.agent.trim() !== "" ? body.agent.trim() : undefined;
-          const decision = orchestrator.scheduler.runnerDecision({ slug: "", boxId: registry.defaultBox().id, runAs }, id => registry.tryGet(id)?.profile.name ?? id);
+          const slug = slugify(name), runAs = target?.id ?? (typeof body.agent === "string" && body.agent.trim() !== "" ? body.agent.trim() : undefined);
+          const decision = orchestrator.scheduler.runnerDecision({ slug: "", boxId: place.id, runAs }, id => registry.tryGet(id)?.profile.name ?? id);
           if (decision.reason) { send(res, 400, { error: decision.reason }); return; }
 
-          const triggerType = typeof body.triggerType === "string" ? body.triggerType : "";
-          let triggerLines = "";
-          if (triggerType === "schedule") {
-            const schedule = typeof body.schedule === "string" ? body.schedule.trim() : "";
-            if (schedule === "") {
-              send(res, 400, apiError("routine-needs-schedule"));
-              return;
-            }
-            triggerLines = `schedule: "${schedule.replace(/"/g, '\\"')}"`;
-          } else if (triggerType === "webhook") {
-            triggerLines = `trigger: webhook`;
-          } else if (triggerType === "message") {
-            const match = typeof body.match === "string" ? body.match.trim() : "";
-            if (match === "") {
-              send(res, 400, apiError("routine-needs-pattern"));
-              return;
-            }
-            triggerLines = `trigger: message\nmatch: "${match.replace(/"/g, '\\"')}"`;
-          } else {
-            send(res, 400, apiError("routine-trigger-invalid"));
-            return;
-          }
-          
-          const firstLine = (instruction.split("\n")[0] ?? "").trim().slice(0, 200).replace(/"/g, '\\"');
-          let frontmatter = `---\nname: "${name.replace(/"/g, '\\"')}"\ndescription: "${firstLine}"\n${triggerLines}\n`;
-          
-          if (typeof body.agent === "string" && body.agent.trim() !== "") {
-            frontmatter += `agent: "${body.agent.trim().replace(/"/g, '\\"')}"\n`;
-          }
-          if (typeof body.deliver === "string" && body.deliver.trim() !== "") {
-            frontmatter += `deliver: "${body.deliver.trim().replace(/"/g, '\\"')}"\n`;
-          }
-          if (triggerType === "schedule" && typeof body.timezone === "string" && body.timezone.trim() !== "") {
-            frontmatter += `timezone: "${body.timezone.trim().replace(/"/g, '\\"')}"\n`;
-          }
-          frontmatter += processFields(body) + `paused: true\nauthored_by: web\n---\n`;
-          
-          const fileContent = frontmatter + instruction + "\n";
-          const dirPath = `${skillsDir(registry.defaultBox())}/${slug}`; // orchestrator.boxClient() is the installation's own box
+          const definition = automationFile(body, name, instruction, runAs);
+          if (definition.code !== undefined) { send(res, 400, apiError(definition.code)); return; }
+          const { fileContent, triggerType } = definition;
+          const dirPath = `${skillsDir(place)}/${slug}`;
           
           try {
             // Refuse to overwrite an existing skill — renaming or editing is a different action.
@@ -4012,10 +3991,10 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
             }
             await box.exec(`mkdir -p '${dirPath}'`, { timeoutMs: 5000 });
             await box.writeFile(`${dirPath}/${SKILL_FILENAME}`, fileContent);
-            orchestrator.scheduler.created(slug, registry.defaultBox().id); // a new routine, in its box (INV-2689, INV-2784)
-            await orchestrator.skills.refresh(true);
+            orchestrator.scheduler.created(slug, place.id); // a new routine, in its box (INV-2689, INV-2784)
+            await orchestrator.skillsFor(place.id).refresh(true);
             log(`automation created: ${slug} (${triggerType})${caller.userId === undefined ? "" : ` by ${caller.userId}`}`);
-            send(res, 200, { ok: true, slug });
+            send(res, 200, { ok: true, slug, boxId: place.id });
           } catch {
             const reachable = await box.health().then(() => true, () => false);
             send(res, reachable ? 500 : 503, apiError(reachable ? "routine-write-failed" : "no-box"));

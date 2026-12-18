@@ -55,7 +55,15 @@ function showNoticeRuns(item, inspect, under) {
 }
 
 function runsPath(routine, limit) { return "/api/schedules/runs?slug=" + encodeURIComponent(routine.slug) + "&boxId=" + encodeURIComponent(routine.boxId || "") + "&limit=" + (limit || 10); }
-function reloadAuto() { settings.routines = null; auto.read++; autoHooksForget(); render(); }
+function invalidateAuto() { auto.read++; settings.routines = null; autoHooksForget(); }
+function reloadAuto() { invalidateAuto(); render(); }
+function installAutomations(got) {
+  auto.home = got.defaultBox;
+  auto.places = got.boxes;
+  auto.targets = got.routineTargets;
+  settings.routines = got.schedules || [];
+  settings.runnerAgents = got.runnerAgents || [];
+}
 
 function autoComputerNotice(lost) {
   var notice = el("section", lost ? "" : "setting");
@@ -76,9 +84,18 @@ function autoForm() {
   var custom = field(t("ui.next.auto.cron"), draft.cron), match = field(t("ui.next.auto.match"), draft.match);
   var pick = function (labelText, select) { var label = el("label", "", labelText); label.appendChild(select); return label; };
   var option = function (select, value, text) { var node = el("option", "", text); node.value = value; select.appendChild(node); };
-  option(who, "", t("ui.next.auto.anyone"));
-  (settings.runnerAgents || []).forEach(function (name) { option(who, name, name); });
+  var anyone = !auto.targets || (boxes.state?.connected && auto.places?.some(function (box) { return box.id === auto.home; }));
+  if (anyone) option(who, "", t("ui.next.auto.anyone"));
+  if (auto.targets) auto.targets.forEach(function (agent) {
+    var place = (auto.places || []).find(function (box) { return box.id === agent.boxId; });
+    option(who, agent.id, place ? agent.name + " · " + place.name : agent.name);
+  });
+  else (settings.runnerAgents || []).forEach(function (name) { option(who, name, name); });
   who.value = draft.agent;
+  if (!who.value && !anyone && auto.targets?.length) {
+    var personal = auto.targets.find(function (agent) { return agent.id === settings.me?.homeAgentId; });
+    who.value = (personal || auto.targets[0]).id;
+  }
   ["schedule", "webhook", "message"].forEach(function (value) { option(kind, value, t("ui.next.auto.kind." + value)); });
   AUTO_TIMES.forEach(function (pair) { option(when, pair[1], t("ui.next.auto.time." + pair[0])); });
   option(when, "", t("ui.next.auto.time.custom"));
@@ -103,12 +120,12 @@ function autoForm() {
       try { body.timezone = Intl.DateTimeFormat().resolvedOptions().timeZone; } catch (error) {}
     }
     if (kind.value === "message") body.match = match.input.value.trim();
-    if (who.value) body.agent = who.value;
+    if (who.value) body[auto.targets ? "agentId" : "agent"] = who.value;
     if (flow.input.value.trim()) Object.assign(body, { process: flow.input.value.trim(), process_owners: owners.input.value, process_role: role.input.value });
     auto.saving = save.disabled = cancel.disabled = true;
     postJson("/api/automations", body).then(function (result) {
-      auto.saving = false; auto.draft = auto.problem = null; auto.createdSlug = result.slug;
-      if (body.triggerType === "webhook") { auto.open = result.slug; auto.kind = "webhook"; auto.runs = null; } // its address is what a person needs next
+      auto.saving = false; auto.draft = auto.problem = null; auto.createdSlug = autoKey(result);
+      if (body.triggerType === "webhook") { auto.open = auto.createdSlug; auto.kind = "webhook"; auto.runs = null; } // its address is what a person needs next
       reloadAuto();
     }, function (error) { auto.saving = false; auto.problem = error; if (next.view === "auto") render(); });
   });
@@ -440,7 +457,8 @@ function renderAuto(view) {
     view.appendChild(el("p", "why", t("ui.next.auto.reading")));
     getJson("/api/schedules").then(function (got) {
       if (read !== auto.read) return;
-      auto.home = got.defaultBox; auto.places = got.boxes; settings.routines = got.schedules || []; settings.runnerAgents = got.runnerAgents || []; if (next.view === "auto") render();
+      installAutomations(got);
+      if (next.view === "auto") render();
     }, function (error) { if (read === auto.read) failed(error); });
     return;
   }
@@ -450,8 +468,8 @@ function renderAuto(view) {
     auto.targetBox = "";
   }
   if (auto.draft) view.appendChild(autoForm());
-  else if (!boxes.state) view.appendChild(el("p", "why", t("ui.next.auto.checkingComputer")));
-  else if (!boxes.state.connected) view.appendChild(autoComputerNotice(false));
+  else if (!boxes.state && !auto.targets?.length) view.appendChild(el("p", "why", t("ui.next.auto.checkingComputer")));
+  else if (!boxes.state?.connected && !auto.targets?.length) view.appendChild(autoComputerNotice(false));
   else {
     var add = el("button", "act", t("ui.next.auto.new"));
     add.addEventListener("click", function () {
