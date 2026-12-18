@@ -3088,7 +3088,12 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
         send(res, 200, loginPageWithDoors(LOGIN_PAGE(locale, bootstrapPending()), webSignInDoors(channelRecords, channelCredentialsSet, configuredPublicUrl()), locale), "text/html");
         return;
       }
-      const accountReply = await accountRoute(route, req, { ...accountDeps, readJson: () => readJson(req), log });
+      const accountReply = await accountRoute(route, req, {
+        ...accountDeps,
+        gateway: callerOf(req.headers, decision.allow, gatewayTrust(trustsGatewayIdentity(), gatewayIdentityKey())).userId !== undefined,
+        readJson: () => readJson(req),
+        log,
+      });
       if (accountReply !== undefined) {
         if (accountReply.setCookie) res.setHeader("set-cookie", accountReply.setCookie);
         send(res, accountReply.status, accountReply.body);
@@ -3770,7 +3775,8 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
             // How this person arranges the list, wherever they open it from (INV-121).
             preferences: preferences.get(caller.userId),
             homeAgentId: (principal ? chatRoute.homeOf(principal.id)?.id : undefined) ?? null, // the agent their direct messages reach (INV-2221)
-            accounts: listBrowserAccounts(req.headers.cookie, accountDeps),
+            authMode: gatewayCaller.userId !== undefined ? "gateway" : "session",
+            accounts: gatewayCaller.userId !== undefined ? [] : listBrowserAccounts(req.headers.cookie, accountDeps),
           });
           return;
         }

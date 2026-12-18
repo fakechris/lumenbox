@@ -98,7 +98,7 @@ function accountLogout(payload) {
   closeAccountMenu();
   postJson("/api/logout", payload || { scope: "current" }).then(function (res) {
     if (res && res.signedOut) {
-      location.href = accountLoginUrl("");
+      location.href = res.redirect && res.redirect.indexOf("/gateway/") === 0 ? res.redirect : accountLoginUrl("");
       return;
     }
     if (settings.me && res && Array.isArray(res.remaining)) {
@@ -172,7 +172,7 @@ function renderAccount() {
   addBtn.setAttribute("data-acct-add", "1");
   addBtn.addEventListener("click", function () {
     closeAccountMenu();
-    location.href = accountLoginUrl("add=1");
+    location.href = me.authMode === "gateway" ? "/gateway/logout" : accountLoginUrl("add=1");
   });
   menu.appendChild(addBtn);
 

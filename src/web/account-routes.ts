@@ -54,6 +54,7 @@ export interface AccountRouteDeps extends AccountSessionDeps {
   readJson: () => Promise<Record<string, unknown>>;
   log: (line: string) => void;
   onChanged?: () => void;
+  gateway?: boolean;
 }
 
 export interface AccountRouteReply {
@@ -165,6 +166,19 @@ export async function accountRoute(
     route !== "POST /api/logout"
   ) {
     return undefined;
+  }
+
+  if (deps.gateway) {
+    if (route === "GET /api/accounts") {
+      return { status: 200, body: { accounts: [], activePrincipalId: null } };
+    }
+    if (route === "POST /api/accounts/switch") {
+      return { status: 400, body: apiError("sign-in-needed") };
+    }
+    return {
+      status: 200,
+      body: { ok: true, signedOut: true, remaining: [], redirect: "/gateway/logout" },
+    };
   }
 
   const current = readValidAccounts(req.headers.cookie, deps);
