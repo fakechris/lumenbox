@@ -17,6 +17,7 @@ import type { Task, TaskChange } from "./tasks.ts";
 
 
 type Lines = Pick<Task, "history" | "assigneeId">;
+export const legacyClose = (task: Pick<Task, "history">): TaskChange["closed"] => task.history.findLast(line => line.status !== undefined)?.closed;
 const asks = (change: TaskChange, task: Lines): boolean => change.by === task.assigneeId && (change.status === "blocked" || change.status === "review");
 
 /** One past answer: how it ended, who ended it, what they said, which line it was read from and what the wait was for. */

@@ -12,10 +12,50 @@ import { join } from "node:path";
 import { QUESTION_EXPIRED_CUE, QUESTION_TTL_MAX_MS, QUESTION_TTL_MIN_MS, QUESTION_TTL_MS, QuestionWatch, speakersOf, spokeSince, UNSIGNED } from "./question-expiry.ts";
 
 import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+import { TaskStore } from "./tasks.ts";
+import { attentionFor } from "./attention.ts";
 
 useTempDirCleanup();
 
 const T0 = Date.parse("2026-09-14T09:00:00Z");
+
+test("ending a chat turn after AskUser closes the request without consuming its answer", () => {
+  const dir = tempDir("chat-question-"), tasksPath = join(dir, "tasks.jsonl"), questionsPath = join(dir, "questions.jsonl");
+  const tasks = new TaskStore(tasksPath), watch = new QuestionWatch(questionsPath);
+  const conversation = "feishu-ops", task = tasks.create({
+    title: "Confirm the schedule", requester: "feishu:chris", assigneeId: "a1", conversation,
+    workRoot: { state: { id: "w1", owner: "a1", conversation, generation: 1, epoch: 0, status: "waiting", wait: "confirmation", messages: ["request"], peers: [], awaiting: [] } },
+  })!;
+  tasks.update(task.id, { status: "doing" }, "channel");
+  watch.followTasks(tasks);
+  const { question } = watch.ask({ agentId: "a1", agentName: "Ada", conversation, taskId: task.id, asker: "feishu:chris", question: "UTC or local time?" });
+  assert.equal(tasks.turnFinished(task.id)?.task.status, "done");
+  assert.ok(watch.waits(question.id));
+  const board = new TaskStore(tasksPath), resumed = new QuestionWatch(questionsPath);
+  resumed.followTasks(board);
+  const needs = () => attentionFor({ tasks: board.list(), questions: resumed.list(), nameOf: id => id, principalId: "chris", identities: ["feishu:chris"] }).mine.map(item => item.kind);
+  assert.deepEqual(needs(), ["question"]);
+  assert.deepEqual(resumed.noteReply("a1", "feishu:chris", question.id, conversation), [question]);
+  assert.equal(board.get(task.id)?.status, "done");
+  assert.deepEqual(needs(), []);
+  assert.deepEqual(resumed.closedIn("a1", conversation), []);
+});
+
+test("ordinary board closes retire only bound questions and replay their history after a restart", () => {
+  const path = join(tempDir("question-task-close-"), "questions.jsonl"), tasks = new TaskStore(null);
+  const task = tasks.create({ title: "Finish report", requester: "web", assigneeId: "a1" })!;
+  const watch = new QuestionWatch(path), ask = { agentId: "a1", agentName: "Ada", question: "Which report?" };
+  const closed = watch.ask({ ...ask, conversation: "main", taskId: task.id }).question;
+  const unrelated = watch.ask({ ...ask, conversation: "elsewhere", taskId: "other" }).question;
+  const second = watch.ask({ ...ask, conversation: "another-thread", taskId: task.id }).question;
+  watch.followTasks(tasks);
+  assert.equal(tasks.update(task.id, { status: "done" }, "web")?.task.status, "done");
+  assert.deepEqual(watch.list(), [unrelated]);
+  const replay = new QuestionWatch(path);
+  assert.deepEqual(replay.list(), [unrelated]);
+  assert.deepEqual(replay.closedIn("a1", "main"), [closed]);
+  assert.deepEqual(replay.closedIn("a1", "another-thread"), [second]);
+});
 
 test("an answered question clears; an expired one goes to its default and says so; one without a default is skipped", () => {
   const watch = new QuestionWatch();

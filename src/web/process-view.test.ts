@@ -71,6 +71,12 @@ test("the latest result, delivery comparison and hook selection respect the rout
   assert.equal(selectedHook(rows, "watch", "east", () => true)?.boxId, "east");
 });
 
+test("a schedule row exposes its resolved runner only if the viewer can read that agent", () => {
+  const rows = [{ slug: "default", runnerId: "ada" }, { slug: "private", runnerId: "mia" }];
+  const access = { home: "home", mayReadBox: () => true, mayReadAgent: (id: string) => id === "ada" };
+  assert.deepEqual(scheduleRows(rows, [], access), [{ slug: "default", runnerId: "ada" }, { slug: "private" }]);
+});
+
 test("run result lookup matches the routine's box and exact execution, never an adjacent or unlinked result", () => {
   const ledger = new RoutineResultLedger(join(tempDir("process-"), "results.jsonl"));
   const write = (slug: string, key: string, runId: string, said: string) =>

@@ -989,6 +989,7 @@ export const UI_NEXT: Record<string, readonly [string, string]> = {
   "ui.next.system.history": ["内部历史记录", "Internal history"],
   "ui.next.system.historyNote": ["有{n}条智能体之间的审核、检查等内部记录。它们不出现在收件、工作和对话里，也不会自己再启动。", "{n} internal records of reviews and checks between agents are kept. They appear in no inbox, work list or conversation, and none of them starts again by itself."],
   "ui.next.chat.expired": ["这个问题过了期限，{name}已按自己的判断继续。", "This question passed its deadline; {name} went on by its own judgement."],
+  "ui.next.chat.questionClosed": ["这项工作已结束，无需回答。", "This work has ended. No answer is needed."],
   "ui.next.theme": ["明暗", "Light or dark"],
   "ui.next.time.now": ["刚刚", "just now"],
   "ui.next.time.minutes": ["{n}分钟前", "{n} min ago"],

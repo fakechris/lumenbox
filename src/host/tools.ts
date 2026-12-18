@@ -246,6 +246,7 @@ export interface ToolContext extends TellContext {
     fallback?: string; recommended?: string; // which answer it leans to, in its words (INV-1651)
     /** How long the question is open before the default (or a skip) is applied. */
     expiresInMinutes?: number;
+    taskId?: string;
     conversation?: string; work?: import("../agents/work-attention.ts").WorkStamp;
   }) => Promise<string | undefined>;
   /**
@@ -3188,7 +3189,7 @@ async function invokeTool(name: string, input: Record<string, unknown>, context:
       if (fallback === undefined) return { text: "Not asked: name a `default` — what you will do if they move on without answering — and ask again.", isError: true };
       const where = await context.askUser({
         ...(context.caller?.userId !== undefined ? { principalId: context.caller.userId } : {}),
-        agentId: context.agent.id, work: context.work,
+        agentId: context.agent.id, work: context.work, taskId: context.taskBinding?.taskId,
         agentName: context.agent.profile.name,
         question,
         ...(context.turnId !== undefined ? { turnId: context.turnId } : {}), ...(context.toolUseId !== undefined ? { toolUseId: context.toolUseId } : {}),

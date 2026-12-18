@@ -122,7 +122,12 @@ function routineRunWays(routine, run) {
   if (wrong && run.agentId) ways.push({ key: "ask", go: function (undo) {
     // The person's own question, drafted where they type and sent by them; the run stays open beside the conversation where there is room.
     showConversation(run.agentId, "main", true);
-    setTimeout(function () { setChatDraft(chatTarget(), t("ui.next.run.askDraft", { name: routine.name || routine.slug, when: runWhen(run.at) })); var input = $("composer-text"); if (input && input.focus) input.focus(); undo(); }, 0);
+    var key = JSON.stringify([run.agentId, "main"]);
+    if (!chatDraft(key)) setChatDraft(key, t("ui.next.run.askDraft", { name: routine.name || routine.slug, when: runWhen(run.at) }));
+    setTimeout(function () {
+      var input = $("composer-text"); if (chatTarget() === key && input && input.focus) input.focus();
+      undo();
+    }, 0);
   } });
   if (wrong && !routine.paused) ways.push({ key: "pause", go: post("/api/schedules/pause", where, "ui.next.run.paused") });
   return ways;

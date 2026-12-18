@@ -3,13 +3,12 @@
  *
  * These were only on the pages at the foot of the sidebar, where every agent's are listed together: a person looking at
  * one agent could not see what it runs by itself or when it last ran. This is the panel's first tab and reads what the page
- * already holds (the schedules list the Automation page reads, the work rows, the open agent's conversations), so it asks
- * the server for nothing of its own beyond that list.
+ * already holds (the Automation page's schedules list, work rows and conversations), refreshing schedules on entry.
  */
 export const NEXT_AGENT_OVERVIEW_JS = `
-/** The routines an agent runs: named by its name in the routine's file, or by its id. */
+/** The routines the scheduler actually runs as this agent, including defaults for its box. */
 function agentRoutines(agent, routines) {
-  return (routines || []).filter(function (routine) { return !!routine.agent && (routine.agent === agent.name || routine.agent === agent.id); });
+  return (routines || []).filter(function (routine) { return routine.runnerId === agent.id; });
 }
 
 function overviewRoutineRow(routine) {
@@ -53,18 +52,16 @@ function overviewSection(title, rows, empty) {
 
 function agentOverviewBlock(agent) {
   var pane = el("div", "overview-pane");
-  if (!settings.routines && !screen2.routinesAsked) {
-    screen2.routinesAsked = true;
-    var read = auto.read;
+  if (!screen2.overview || screen2.overview.agentId !== agent.id || screen2.overview.read !== auto.read) {
+    var visit = screen2.overview = { agentId: agent.id, failed: false, read: ++auto.read };
     getJson("/api/schedules").then(function (got) {
-      screen2.routinesAsked = false;
-      if (read !== auto.read) return;
+      if (screen2.overview !== visit || auto.read !== visit.read) return;
       installAutomations(got);
       renderScreen();
-    }, function () { screen2.routinesAsked = false; screen2.routinesFailed = true; renderScreen(); });
+    }, function () { if (screen2.overview === visit) { visit.failed = true; renderScreen(); } });
   }
   if (settings.routines) pane.appendChild(overviewSection(t("ui.next.overview.routines"), agentRoutines(agent, settings.routines).map(overviewRoutineRow), t("ui.next.overview.noRoutines")));
-  else pane.appendChild(overviewSection(t("ui.next.overview.routines"), [], t(screen2.routinesFailed ? "ui.app.could-not-read-the-automations" : "ui.next.auto.reading")));
+  else pane.appendChild(overviewSection(t("ui.next.overview.routines"), [], t(screen2.overview.failed ? "ui.app.could-not-read-the-automations" : "ui.next.auto.reading")));
 
   var work = taskRows().filter(function (row) { return row.assigneeId === agent.id && nextGroupOf(nextStateOf(row).key) !== "done"; });
   pane.appendChild(overviewSection(t("ui.next.overview.work"), work.slice(0, 8).map(function (row) { return workRow(row); }), t("ui.next.overview.noWork")));

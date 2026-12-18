@@ -414,9 +414,10 @@ function askCard(tool, agent, agentId, conversation, readOnly) {
   var card = el("div", "ask"), acts = el("div", "acts"), choices = [];
   if (marked && card.classList) card.classList.add("landed");
   if (tool.question.questionId) card.dataset.questionId = tool.question.questionId;
-  card.appendChild(el("div", "why", readOnly ? t("ui.next.line.waiting-for-response") : t("ui.next.chat.asked", { name: agent ? agent.name : "" })));
+  card.appendChild(el("div", "why", tool.question.closed ? t("ui.next.chat.questionClosed") :
+    readOnly ? t("ui.next.line.waiting-for-response") : t("ui.next.chat.asked", { name: agent ? agent.name : "" })));
   card.appendChild(el("div", "", tool.question.question));
-  if (readOnly) return card;
+  if (readOnly || tool.question.closed) return card;
   (tool.question.options || []).forEach(function (option) {
     var pick = el("button", "act", option);
     if (tool.question.questionId) pick.disabled = !!store.ui.forms["sending:" + tool.question.questionId];
@@ -507,7 +508,7 @@ function drawEntries(target, entries, between, conversation) {
       (entry.tools || []).forEach(function (tool) {
         if (!tool.question || tool.isError) return;
         lastAsk = tool;
-        if (tool.question.questionId && questionWaits(tool.question.questionId, chat.agentId, convKey, true)) {
+        if (tool.question.closed || tool.question.questionId && questionWaits(tool.question.questionId, chat.agentId, convKey, true)) {
           var readOnly = !questionWaits(tool.question.questionId, chat.agentId, convKey);
           flush(); target.appendChild(askCard(tool, next.agents[chat.agentId], chat.agentId, convKey, readOnly));
         }
@@ -955,7 +956,7 @@ function applyChatEvent(event) {
   else if (event.type === "question_expired") { storeApply(store, event); render(); }
   // What a reply's bubble says changed — it did not reach its chat, or was sent again or given up (INV-2849): the thread is read again,
   // through the same sync as every other read, so the mark comes with the entry it is on and cannot run ahead of a snapshot.
-  else if (event.type === "prompt" || event.type === "reset" || event.type === "reply_mark") loadThread();
+  else if (event.type === "prompt" || event.type === "reset" || event.type === "reply_mark" || event.type === "wait_settled" && event.kind === "question") loadThread();
 }
 
 var chatComposing = false, chatCompositionEndedAt = -Infinity;
