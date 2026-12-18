@@ -81,6 +81,10 @@ try {
     await page.waitForSelector("#panel-inner h3"); await page.waitForTimeout(350);
     assert.equal(await page.locator("#need-focus").isHidden(), true, `${where}: opening work panel closes focus dialog`);
     inside(await box("#panel"), { x: 0, width }, "the work panel"); await fits("the work panel");
+    // Wide, the panel stands beside the conversation and nothing dims it (INV-3256); narrow, it is over the page.
+    const beside = await box("#panel"), main = await box("main");
+    if (width >= 1100) { assert.ok(main.x + main.width <= beside.x + 1, `${where}: the work panel covers the conversation`); assert.equal(await page.locator("#scrim").isVisible(), false, `${where}: the conversation is dimmed beside the panel`); }
+    else assert.equal(await page.locator("#scrim").isVisible(), true, `${where}: the panel over the page has nothing behind it to close it`);
     await page.locator("#panel-close").click();
     if (width === 480) {
       await page.route("**/desktop/**", route => route.fulfill({ contentType: "text/html", body: "<p>Desktop fixture</p>" }));

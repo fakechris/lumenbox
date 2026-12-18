@@ -485,6 +485,12 @@ body.electron-mac .side { padding-top: 40px; }
 .fact:first-of-type { border-top: 0; } .fact span:last-child { text-align: right; overflow-wrap: anywhere; }
 .scrim { position: fixed; inset: 0; background: rgba(31,26,23,.18); }
 .panel { position: fixed; top: 12px; right: 12px; bottom: 12px; width: min(600px, calc(100vw - 24px)); background: var(--surface); border: 1px solid var(--border); border-radius: 16px; box-shadow: 0 18px 50px rgba(31,26,23,.16); display: flex; flex-direction: column; }
+/* Beside the conversation, not over it, where there is room (INV-3256): what is opened is read with the conversation still there to act in. */
+@media (min-width: 1100px) {
+  .panel { position: static; width: min(46vw, 600px); flex: none; min-height: 0; border: 0; border-left: 1px solid var(--border); border-radius: 0; box-shadow: none; }
+  .scrim { display: none; }
+  body:has(> .panel:not([hidden])) > .screen { display: none; }
+}
 .panel > header { display: flex; align-items: center; gap: 10px; padding: 14px 18px; border-bottom: 1px solid var(--border); }
 .panel > header .tabs { margin-left: auto; }
 body[data-panel="run"] .panel > header .tabs { visibility: hidden; }
