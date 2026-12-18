@@ -466,6 +466,7 @@ export const SERVER_ERRORS = {
   // ── secure store & permissions ledger (INV-2778) ─────────────────────────────────────────────
   "err.security-denied": ["你没有权限访问或修改安全保险箱与权限策略。", "Permission denied."],
   "err.security-site-required": ["请填写至少一个网站域名。", "At least one website domain is required."],
+  "err.secret-name-conflict": ["同名密钥不能覆盖，请换名保存。", "This secret name is unavailable. Save under a different name."],
   "err.security-secret-denied": ["你没有权限查看或修改该凭据。", "You do not have permission to change or remove this credential."],
   "err.security-personal-needs-person": ["组织版中未登录的运维令牌没有个人范围：请登录后保存个人凭据，或选择组织范围。", "The signed-out operator of an organisation has no personal scope: sign in to save a personal credential, or choose the organisation scope."],
   "err.security-secret-not-found": ["未找到该凭据。", "Credential not found."],
