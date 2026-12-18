@@ -59,6 +59,25 @@ export const NEXT_ACCOUNT_HTML = `
 `;
 
 export const NEXT_ACCOUNT_JS = `
+function accountRoleText(acct) {
+  var roles = {
+    owner: "{{ui.installation.owner}}",
+    admin: "{{ui.role.admin}}",
+    driver: "{{ui.role.driver}}",
+    viewer: "{{ui.role.viewer}}",
+  };
+  var key = acct && (acct.label || acct.role || "");
+  return roles[key] || key;
+}
+
+function accountLoginUrl(extra) {
+  var q = new URLSearchParams(location.search).get("lang");
+  var parts = [];
+  if (extra) parts.push(extra);
+  if (q === "zh" || q === "en") parts.push("lang=" + q);
+  return "/login" + (parts.length ? "?" + parts.join("&") : "");
+}
+
 function closeAccountMenu() {
   var menu = $("acct-menu"), btn = $("acct-btn");
   if (!menu || !btn) return;
@@ -79,7 +98,7 @@ function accountLogout(payload) {
   closeAccountMenu();
   postJson("/api/logout", payload || { scope: "current" }).then(function (res) {
     if (res && res.signedOut) {
-      location.href = res.redirect || "/login";
+      location.href = accountLoginUrl("");
       return;
     }
     if (settings.me && res && Array.isArray(res.remaining)) {
@@ -98,7 +117,7 @@ function renderAccount() {
   if (!me || (!me.name && !me.role && !me.identity)) { wrap.hidden = true; return; }
   wrap.hidden = false;
   var who = me.name || "{{ui.account.operator}}";
-  var roleText = me.label || me.role || "";
+  var roleText = accountRoleText(me);
   $("acct-av").textContent = who.slice(0, 1).toUpperCase();
   $("acct-name").textContent = who;
   $("acct-role").textContent = roleText;
@@ -113,13 +132,12 @@ function renderAccount() {
       var pick = el("button", {
         type: "button", class: "acct-pick", role: "menuitem",
         "data-switch-account": acct.principalId, "data-active": acct.active ? "1" : "0",
-      }, [
-        el("span", { class: "acct-av" }, (acct.name || "?").slice(0, 1).toUpperCase()),
-        el("span", { class: "acct-meta" }, [
-          el("span", { class: "acct-name" }, acct.name),
-          el("span", { class: "acct-role" }, acct.label || acct.role || ""),
-        ]),
-      ]);
+      });
+      pick.appendChild(el("span", { class: "acct-av" }, (acct.name || "?").slice(0, 1).toUpperCase()));
+      var meta = el("span", { class: "acct-meta" });
+      meta.appendChild(el("span", { class: "acct-name" }, acct.name || ""));
+      meta.appendChild(el("span", { class: "acct-role" }, accountRoleText(acct)));
+      pick.appendChild(meta);
       if (acct.active) pick.appendChild(el("span", { class: "acct-check", "aria-hidden": "true" }, "✓"));
       pick.addEventListener("click", function () {
         if (acct.active) { closeAccountMenu(); return; }
@@ -147,7 +165,7 @@ function renderAccount() {
   }, "{{ui.account.switch-person}}");
   addBtn.addEventListener("click", function () {
     closeAccountMenu();
-    location.href = "/login?add=1";
+    location.href = accountLoginUrl("add=1");
   });
   menu.appendChild(addBtn);
 

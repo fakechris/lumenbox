@@ -93,6 +93,9 @@ export const LOGIN_HTML = `<!doctype html>
 <script>
 var go = document.getElementById("go");
 var qs = new URLSearchParams(location.search);
+var lang = qs.get("lang");
+var homeUrl = lang === "zh" || lang === "en" ? "/?lang=" + lang : "/";
+var ROLE = { owner: "{{ui.installation.owner}}", admin: "{{ui.role.admin}}", driver: "{{ui.role.driver}}", viewer: "{{ui.role.viewer}}" };
 // an invite link, /login?code=… (INV-1690)
 var invited = /^[A-Za-z0-9]{4,16}$/.test(qs.get("code") || "") ? qs.get("code") : "";
 if (invited) document.getElementById("code").value = invited;
@@ -104,6 +107,7 @@ function loadSaved() {
     var back = document.getElementById("back-app");
     if (!d || !Array.isArray(d.accounts) || d.accounts.length === 0) { box.hidden = true; return; }
     list.textContent = "";
+    back.href = homeUrl;
     back.hidden = !d.activePrincipalId;
     d.accounts.forEach(function (a) {
       var row = document.createElement("div"); row.className = "saved-row";
@@ -114,7 +118,8 @@ function loadSaved() {
       av.textContent = (a.name || "?").slice(0, 1).toUpperCase();
       var meta = document.createElement("span"); meta.className = "saved-meta";
       var nm = document.createElement("span"); nm.className = "saved-name"; nm.textContent = a.name;
-      var rl = document.createElement("span"); rl.className = "saved-role"; rl.textContent = a.label || a.role;
+      var rk = a.label || a.role || "";
+      var rl = document.createElement("span"); rl.className = "saved-role"; rl.textContent = ROLE[rk] || rk;
       meta.appendChild(nm); meta.appendChild(rl);
       pick.appendChild(av); pick.appendChild(meta);
       if (a.active) {
@@ -126,7 +131,7 @@ function loadSaved() {
         fetch("/api/accounts/switch", {
           method: "POST", headers: { "content-type": "application/json" },
           body: JSON.stringify({ principalId: a.principalId })
-        }).then(function (r) { if (!r.ok) throw new Error("{{ui.login.sign-in-failed}}"); location.href = "/"; })
+        }).then(function (r) { if (!r.ok) throw new Error("{{ui.login.sign-in-failed}}"); location.href = homeUrl; })
           .catch(function (e) { document.getElementById("err").textContent = e.message; loadSaved(); });
       };
       var rm = document.createElement("button"); rm.type = "button"; rm.className = "saved-rm";
@@ -163,7 +168,7 @@ function submit() {
     body: JSON.stringify({ code: code, name: name })
   })
     .then(function (r) { return r.json().then(function (d) { if (!r.ok) throw new Error(d.error || "{{ui.login.sign-in-failed}}"); return d; }); })
-    .then(function () { location.href = "/"; })
+    .then(function () { location.href = homeUrl; })
     .catch(function (error) { go.disabled = false; document.getElementById("err").textContent = error.message; });
 }
 go.onclick = submit;
