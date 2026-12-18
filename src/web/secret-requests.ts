@@ -62,18 +62,36 @@ export interface SecretRequestReference {
 }
 
 export interface SecretAnswer extends SecretRequestReference {
+  saveAs?: string;
   value: string;
   scope?: SecretUse;
 }
 
 export type SecretAnswerOutcome = "saved" | "unknown" | "empty" | "conflict";
 
-export function secretGrant(deps: SecretAnswerDeps, request: SecretRequest, scope: SecretUse): Grant[] | undefined {
+const exclusivelyHeld = (grants: Grant[], grant: Grant) => grants.length > 0 && grants.every(entry => entry.holder === grant.holder);
+
+/** A second save confirms this exact free name. Never retarget a confirmation after another writer wins. */
+export function alternateName(deps: SecretAnswerDeps, request: SecretRequest, scope: SecretUse): string | undefined {
+  if (!deps.scoped?.() || request.kind === "value" || !request.group || !deps.vault.list) return undefined;
+  const grant = deps.grantFor?.(request, scope);
+  const existing = deps.vault.list().find(secret => secret.id === request.id);
+  if (!grant || !existing || exclusivelyHeld(existing.grants, grant)) return undefined;
+  const used = new Set([...deps.vault.list(), ...deps.pending.list()].map(row => row.id));
+  const stem = "MY_" + request.id.slice(0, 110);
+  if (!/^MY_[A-Z0-9_]+$/.test(stem)) return undefined;
+  let id = stem;
+  for (let n = 2; used.has(id); n++) id = stem + "_" + n;
+  return deps.grantFor?.({ ...request, id }, scope)?.holder === grant.holder ? id : undefined;
+}
+
+export function secretGrant(deps: SecretAnswerDeps, request: SecretRequest, scope: SecretUse, saveAs?: string): Grant[] | undefined {
+  if (saveAs !== undefined && saveAs !== alternateName(deps, request, scope)) return undefined;
   if (!deps.scoped?.()) return grantsWith(deps.vault, request.id, request.agentId, scope);
   const grant = deps.grantFor?.(request, scope);
   if (!grant) return undefined;
-  const existing = deps.vault.list?.().find(secret => secret.id === request.id.trim());
-  return !existing || (existing.grants.length > 0 && existing.grants.every(entry => entry.holder === grant.holder)) ? [grant] : undefined;
+  const existing = deps.vault.list?.().find(secret => secret.id === (saveAs ?? request.id.trim()));
+  return !existing || exclusivelyHeld(existing.grants, grant) ? [grant] : undefined;
 }
 
 /** A setting's value as the agent is told it: one line, bounded. */
@@ -116,7 +134,9 @@ export function answerSecrets(
   const requests = found as SecretRequest[];
   const grants = input.answers.map((answer, index) => {
     const request = requests[index]!;
-    return request.kind === "value" ? [] : secretGrant(deps, request, answer.scope ?? "host");
+    if (request.kind === "value") return answer.saveAs === undefined ? [] : undefined;
+    if (answer.saveAs !== undefined && answer.group !== request.group) return undefined;
+    return secretGrant(deps, request, answer.scope ?? "host", answer.saveAs);
   });
   if (grants.some(grant => grant === undefined)) return { outcome: "conflict", saved: [] };
   const lines: string[] = [];
@@ -133,13 +153,14 @@ export function answerSecrets(
     // No scope said (the classic page, the client API, a card from before INV-2496): this computer only, as those
     // cards promise. The agent's own `use` only preselects the choice on the card; it never widens a grant.
     const scope: SecretUse = answer.scope ?? "host";
-    // Into the vault, and the grant is the agent's — `agent:<id>`, the form a grant is read by (vault.ts grantCovers).
-    deps.vault.setSecret({ id: request.id, description: request.description, value: answer.value, grants: grants[index]! });
+    const id = answer.saveAs ?? request.id;
+    deps.vault.setSecret({ id, description: request.description, value: answer.value, grants: grants[index]! });
     // Ended once the value is in the vault: a save that throws leaves the request waiting, to be answered again.
     deps.pending.end(request.waitId, { how: "answered", by });
-    lines.push(savedLine(request, scope));
-    saved.push({ id: request.id, scope });
-    deps.log(`secret ${request.id} saved for ${request.agentName} (${scope === "sandbox" ? "this computer and its sandbox" : "this computer"}) by ${by}`);
+    if (answer.saveAs) lines.push(`For the requested ${request.id}, use ${id} instead. If needed map it to ${request.id} only inside the command. Never print the value.`);
+    lines.push(savedLine({ ...request, id }, scope));
+    saved.push({ id, scope });
+    deps.log(`secret ${id} saved for ${request.agentName} (${scope === "sandbox" ? "this computer and its sandbox" : "this computer"}) by ${by}`);
   }
   // "Not now" is the person declining this ask: the agent does without.
   const skippedIds = requests.slice(input.answers.length).map(request => { deps.pending.end(request.waitId, { how: "refused", by, reason: "not now" }); return request.id; });

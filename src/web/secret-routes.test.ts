@@ -37,12 +37,14 @@ test("a saved sandbox credential wakes the requesting principal without opening 
   } finally { w.cleanup(); }
 });
 
-function world() {
+function world(scoped = false) {
   const dir = tempDir("agentbox-secret-routes-");
   const vault = new Vault(join(dir, "vault.json"), join(dir, "vault-audit.jsonl"));
   const pending = new PersonWaits<SecretRequest>(null);
   const told: string[] = [], logs: string[] = [], acts: { act: string; subject: string; after?: string }[] = [], events: { id: string; group: string }[] = [];
-  const deps = { pending, vault, deliverSystem: (_agent: string, text: string) => { told.push(text); }, log: (line: string) => { logs.push(line); } };
+  const deps = { pending, vault, scoped: () => scoped,
+    grantFor: (_row: SecretRequest, scope: string) => ({ holder: "principal:alice", ...(scope === "sandbox" ? { sandbox: true as const } : {}) }),
+    deliverSystem: (_agent: string, text: string) => { told.push(text); }, log: (line: string) => { logs.push(line); } };
   const ask = secretAsker({ pending, broadcast: event => events.push(event), publicUrl: () => "https://box.example.test", log: line => logs.push(line) });
   const post = async (route: string, body: Record<string, unknown>) => {
     let reply: { status: number; body: unknown } | undefined;
@@ -209,4 +211,38 @@ test("INV-2591: duplicate current saves have one vault write and one delivery", 
   } finally {
     w.cleanup();
   }
+});
+
+test("an occupied name requires a fresh confirmation, preserving the old grant and the whole card", async () => {
+  const w = world(true);
+  try {
+    const id = "SERVICE_KEY", group = "ask-1";
+    w.vault.setSecret({ id, description: "other", value: "original", grants: [{ holder: "agent:other" }] });
+    w.card([{ id, kind: "secret", description: "key" }, { id: "ENDPOINT", kind: "value", description: "address" }]);
+    const send = (saveAs?: string) => w.post("POST /api/secrets/requests/answer", { answers: [
+      { id, group, value: FAKE, scope: "sandbox", saveAs }, { id: "ENDPOINT", group, value: "example.test" },
+    ] });
+    const first = await send();
+    assert.equal(first.status, 409);
+    assert.equal((first.body as any).code, "secret-name-conflict");
+    assert.equal((first.body as any).saveAs, "MY_SERVICE_KEY");
+    assert.equal((await send("UNRELATED")).status, 409);
+    w.vault.setSecret({ id: "MY_SERVICE_KEY", description: "mine", value: "prior", grants: [{ holder: "principal:alice" }] });
+    assert.equal((await send("MY_SERVICE_KEY")).status, 409);
+    assert.equal(w.pending.list().length, 2);
+    assert.equal(w.acts.length, 0);
+    const name = "MY_SERVICE_KEY_2";
+    const result = await send(name);
+    assert.equal(result.status, 200);
+    assert.equal(w.pending.list().length, 0);
+    assert.equal(w.acts[0]?.subject, name);
+    assert.match(w.told[0]!, /MY_SERVICE_KEY_2/);
+    assert.match(w.told[0]!, /ENDPOINT = example.test/);
+    assert.ok(!JSON.stringify([w.told, w.logs, w.acts, result, first]).includes(FAKE));
+    const reopened = new Vault(join(w.dir, "vault.json"), join(w.dir, "vault-audit.jsonl"));
+    assert.equal(reopened.resolve(id, { agentId: "other" }), "original");
+    assert.equal(reopened.resolve("MY_SERVICE_KEY", { agentId: "ada", principalId: "alice" }), "prior");
+    assert.equal(reopened.resolve(name, { agentId: "ada", principalId: "alice", where: "sandbox" }), FAKE);
+    assert.equal(reopened.resolve(name, { agentId: "ada", principalId: "bob", where: "sandbox" }), undefined);
+  } finally { w.cleanup(); }
 });
