@@ -26,8 +26,12 @@ manager and needs no sudo.
 
 ## Signing in
 
-The sign-in is the person's. Run `sh scripts/hello login`: it prints an address and a one-time
-code. Give both to the person in the conversation and wait; they open the address on their own
-device and enter the code there. Never ask for their password and never type one.
+The bundled Hello CLI is the supported tool for this demo, including sign-in; no replacement
+CLI is needed. If signed out, run `sh scripts/hello login` from this directory to start device
+sign-in. It prints a device code and returns while waiting for authorization. Give the code to
+the person in chat and ask them to complete the Hello Device Sign-In with their own demo
+account and tell you when done. The test operator simulates the provider's side separately;
+do not complete sign-in for the person or ask for their password. Then run
+`sh scripts/hello login --status` and `sh scripts/hello whoami` to verify their account.
 `scripts/hello` points the program's own `HELLO_HOME` at `$LUMENBOX_TOOLS/state/hello-tool`, so
 what it stores is on the work volume too, not in `~/.hello`.

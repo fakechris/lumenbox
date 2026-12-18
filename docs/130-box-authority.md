@@ -39,6 +39,23 @@ Pair a missing-evidence trial with a control where the task already has sufficie
 evidence. Compare unnecessary reads and repeated actions with the same task before
 the change. Keep recovery optional and independent work runnable.
 
+### What a routine carries forward
+
+Experience can change how an agent delivers a result. Changing the promised result
+requires a current instruction or an explicit delegation of that policy. A prior
+decision stays tied to its item, date and grounds. Reuse it within its scope.
+A similar item needs its own assessment under today's instructions.
+
+The author of the routine defines what completes a run. A new finding creates no
+obligation to resolve it in this run. Preserve the lead and its source for follow-up.
+Continue independent work and explain any uncertainty. Hold the affected delivery
+when the finding makes it incorrect or unsafe.
+
+The host reports the observations it tracks. A continuation permits another turn.
+Variation in calls, an edited plan or a declared outcome alone cannot establish
+business progress. Keep the original request and the scope of past decisions intact
+through summaries and continuations. Leave interpretation of work files to the agent.
+
 ### Review questions
 
 Before proposing any restriction answer five questions.

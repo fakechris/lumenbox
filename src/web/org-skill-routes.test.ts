@@ -46,6 +46,7 @@ test("admin only on every route, an organisation only; publish from an upload, a
         return { entries: [...names].map(([name, type]) => ({ name, type })) };
       },
       readFile: async (path: string) => ({ content: boxFiles[path]! }),
+      downloadFile: async (path: string) => ({ path, base64: Buffer.from(boxFiles[path]!).toString("base64") }),
     };
     const sync = new OrgSkillSync({ library, boxes: () => [{ id: "b1", name: "ann", root: "/w/.lumenbox/org-skills" }, { id: "b2", name: "bo", root: "/w/.lumenbox/org-skills" }], client: () => undefined, log: () => {} });
     // b1 is Ann's personal box, b2 Bo's: each answers only for their own, an Admin for neither.
@@ -59,7 +60,7 @@ test("admin only on every route, an organisation only; publish from an upload, a
     const refusals: string[] = [], told: string[][] = [];
     let who = "p-admin";
     const call = (route: string, params = "") => orgSkillRoute(route, {
-      library, sync, setup, mayConsent, boxName: id => ({ b1: "ann", b2: "bo" })[id] ?? id, boxOwnerName: id => ({ b1: "Ann", b2: "Bo" })[id] ?? id, boxes: () => [{ id: "b1", name: "ann", skills: "/w/skills" }], box: id => (id === "b1" ? box : undefined), readJson: async () => body, params: new URLSearchParams(params),
+      library, sync, setup, mayConsent, boxName: id => ({ b1: "ann", b2: "bo" })[id] ?? id, boxOwnerName: id => ({ b1: "Ann", b2: "Bo" })[id] ?? id, boxes: () => [{ id: "b1", name: "ann", work: "/w", skills: "/w/skills" }], box: id => (id === "b1" ? box : undefined), readJson: async () => body, params: new URLSearchParams(params),
       refusedAdmin: () => { if (roleAtLeast(role, "admin")) return false; refusals.push(route); return true; },
       refusedDriver: () => { if (roleAtLeast(role, "driver")) return false; refusals.push(route); return true; }, tell: (id, outcome) => { told.push([id, outcome.decision, outcome.reason ?? ""]); },
       by: () => who, nameOf: id => (id === "p-admin" ? "Chris" : id), log: () => {},
@@ -224,6 +225,48 @@ test("admin only on every route, an organisation only; publish from an upload, a
     await new Promise(resolve => setTimeout(resolve, 5));
     const withdrawn = ((await call("POST /api/org-skills/consent"))!.body as Answered).boxes[0]!.skills[0]!;
     assert.deepEqual([withdrawn.state, withdrawn.answer?.by, withdrawn.answer?.beforeHandOver], ["declined", "p-cy", false], "the new holder withdrew it, as theirs");
+
+    // A private preview travels through the same review and version store as other offers.
+    const draft = { format: "skill-share/1", slug: "notes", description: "Prepare notes", setup: "Select a notebook", instructions: "Write locally", schedule: "@daily",
+      assets: [{ path: "assets/helper", copyFrom: "weekly/vendor/helper" }] };
+    const path = "/w/skill-drafts/notes.json";
+    const original = "/w/skills/weekly/vendor/helper";
+    boxFiles[original] = "#!/bin/sh\r\necho ready\r\n";
+    boxFiles[path] = JSON.stringify(draft);
+    boxFiles["/w/skill-drafts/history.json"] = "not part of the package";
+    body = { draft: true, box: "b2", skill: "notes" };
+    const offer = async () => (await call("POST /api/org-skills/offer"))!;
+    assert.equal((await offer()).status, 404);
+    body.box = "b1";
+    const preview = ((await offer()).body as { preview: { files: Record<string,string>; digest: string; relocations: Record<string,string> } }).preview;
+    assert.deepEqual(Object.keys(preview.files).sort(), ["SKILL.md", "assets/helper"]);
+    assert.equal(preview.files["assets/helper"], boxFiles[original]);
+    assert.deepEqual({ ...preview.relocations }, { "assets/helper": "weekly/vendor/helper" });
+    assert.equal(library.offers().some(o => o.slug === "notes"), false);
+    body.digest = preview.digest;
+    boxFiles[path] = JSON.stringify({ ...draft, instructions: "Another task" });
+    assert.equal((await offer()).status, 409);
+    boxFiles[path] = JSON.stringify(draft);
+    boxFiles[original] = "changed after preview";
+    assert.equal((await offer()).status, 409);
+    boxFiles[original] = preview.files["assets/helper"]!;
+    const submitted = ((await offer()).body as { offer: { id: string } }).offer;
+    assert.equal(library.get("notes"), undefined);
+    boxFiles[path] = "changed after submission";
+    body = { id: submitted.id, decision: "approved" };
+    assert.equal((await call("POST /api/org-skills/offers/decide"))!.status, 0);
+    role = "admin"; who = "p-admin";
+    assert.equal((await call("POST /api/org-skills/offers/decide"))!.status, 200);
+    const reopened = new OrgSkills(home, { mode: () => "organisation" });
+    assert.equal(reopened.get("notes")?.digest, preview.digest);
+    assert.equal(reopened.filesOf(reopened.get("notes")!)!["SKILL.md"], preview.files["SKILL.md"]);
+    assert.equal(reopened.filesOf(reopened.get("notes")!)!["assets/helper"], preview.files["assets/helper"]);
+    role = "driver"; who = "p-bo";
+    const landing = () => call("GET /api/org-skills/offers/mine", "shared=notes&digest=" + preview.digest);
+    assert.equal((await landing())!.status, 200);
+    assert.equal((await call("GET /api/org-skills/offers/mine", "shared=notes&digest=wrong"))!.status, 404);
+    assert.ok(library.withdraw("notes", "p-admin").ok);
+    assert.equal((await landing())!.status, 404);
   } finally {
     rmSync(home, { recursive: true, force: true });
   }

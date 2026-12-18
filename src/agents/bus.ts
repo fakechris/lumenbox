@@ -643,6 +643,7 @@ export class AgentBus {
       fromName: SYSTEM_SENDER,
       ...(options?.routineRunId ? { routineRunId: options.routineRunId } : {}),
       ...(options?.forkReceipt ? { forkReceipt: options.forkReceipt } : {}),
+      ...(options?.noticeOf ? { noticeOf: options.noticeOf } : {}),
       text: clampMessage(text, options?.maxTextLength ?? AGENT_MESSAGE_MAX_LENGTH),
       priority: false,
       receivedAt: new Date().toISOString(),
@@ -994,4 +995,5 @@ export class AgentBus {
     return total;
   }
 }
-type SystemOptions = { taskBinding?: InboundMessage["taskBinding"]; childScope?: InboundMessage["childScope"]; forkReceipt?: string; routineRunId?: string; maxTextLength?: number; orgReader?: InboundMessage["orgReader"] };
+type SystemOptions = { taskBinding?: InboundMessage["taskBinding"]; childScope?: InboundMessage["childScope"]; forkReceipt?: string;
+  routineRunId?: string; maxTextLength?: number; orgReader?: InboundMessage["orgReader"]; noticeOf?: string };

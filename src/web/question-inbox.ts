@@ -46,9 +46,14 @@ export function questionCallIds(entries: readonly unknown[], questions: readonly
   return mapped;
 }
 
-export function questionIdForCall(entries: readonly unknown[], questions: readonly WatchedQuestion[], agentId: string, conversation: string) {
-  const ids = questionCallIds(entries, questions.filter(question => question.agentId === agentId && question.conversation === conversation));
-  return (turn: string, call: string) => ids.get(`${turn}\u0000${call}`);
+export function questionIdForCall(entries: readonly unknown[], questions: Pick<QuestionWatch, "list" | "closedIn">, agentId: string, conversation: string) {
+  const open = questions.list().filter(question => question.agentId === agentId && question.conversation === conversation);
+  const closed = questions.closedIn(agentId, conversation), done = new Set(closed.map(question => question.id));
+  const ids = questionCallIds(entries, [...open, ...closed]);
+  return (turn: string, call: string) => {
+    const id = ids.get(`${turn}\u0000${call}`);
+    return id && done.has(id) ? { id, closed: true as const } : id;
+  };
 }
 
 export function questionCallContext(input: Pick<Parameters<QuestionWatch["ask"]>[0], "options" | "turnId" | "toolUseId">) {

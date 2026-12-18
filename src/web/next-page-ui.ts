@@ -18,6 +18,9 @@ import { NEXT_CHAT_JS } from "./next-chat-ui.ts";
 import { NEXT_CHAT_PATH_LINKIFIER_JS } from "./next-chat-path-linkifier-ui.ts";
 import { NEXT_DIAGNOSTICS_JS } from "./next-diagnostics-ui.ts";
 import { NEXT_SCREEN_JS } from "./next-screen-ui.ts";
+import { NEXT_AGENT_OVERVIEW_JS } from "./next-agent-overview-ui.ts";
+import { NEXT_RUN_CSS, NEXT_RUN_JS } from "./next-run-ui.ts";
+import { NEXT_READ_JS } from "./next-read-ui.ts";
 import { NEXT_FILES_JS } from "./next-files-ui.ts";
 import { NEXT_FILE_ICONS_JS } from "./next-file-icons-ui.ts";
 import { NEXT_SETTINGS_JS } from "./next-settings-ui.ts";
@@ -82,6 +85,7 @@ import { NEXT_FORK_CSS, NEXT_FORK_JS } from "./next-fork-ui.ts";
 import { NEXT_LINE_JS } from "./next-line-ui.ts";
 import { NEXT_SYSTEM_JS } from "./next-system-ui.ts";
 import { NEXT_EVENTS_JS } from "./next-events-ui.ts";
+import { NEXT_ACCOUNT_CSS, NEXT_ACCOUNT_HTML, NEXT_ACCOUNT_JS } from "./next-account-ui.ts";
 import { SIGN_IN_AGAIN_JS, STRIP_TOKEN_JS } from "./token-url-ui.ts"; import { FILL_WORDS_JS } from "../i18n/fill.ts";
 
 const STYLE = `
@@ -110,6 +114,8 @@ a { color: inherit; }
 .side { width: 248px; flex: none; background: var(--rail); border-right: 1px solid var(--border); display: flex; flex-direction: column; padding: 14px 10px; gap: 6px; min-height: 0; }
 .brand { display: flex; align-items: center; gap: 10px; font-weight: 600; padding: 0 6px 8px; }
 .brand .logo { width: 26px; height: 26px; border-radius: 7px; background: var(--text); color: var(--bg); display: grid; place-items: center; font-weight: 700; font-size: 13px; }
+.brand-home { display: flex; align-items: center; gap: 10px; min-width: 0; flex: 1; color: inherit; text-decoration: none; }
+a.brand-home:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 8px; }
 .needs { display: flex; align-items: center; justify-content: space-between; padding: 8px 10px; border-radius: 10px; background: var(--warn-soft); color: var(--warn); font-size: 13px; font-weight: 500; }
 .agents { flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column; gap: 2px; }
 .agent { display: flex; align-items: center; gap: 10px; padding: 8px; border-radius: 10px; text-align: left; width: 100%; }
@@ -214,17 +220,22 @@ h2.group:first-child { margin-top: 0; }
 .composer textarea { flex: 1; min-height: 44px; max-height: 180px; resize: none; padding: 10px 14px; line-height: 1.45; box-sizing: border-box; field-sizing: content; border-radius: 12px; border: 1px solid var(--border-strong); background: var(--surface); font: inherit; }
 #composer-send { height: 44px; padding: 0 16px; border-radius: 12px; display: inline-flex; align-items: center; justify-content: center; white-space: nowrap; }
 .composer-quote {
-  width: 100%; max-width: 780px; box-sizing: border-box; margin: 0 auto 8px; padding: 8px 10px;
-  display: flex; align-items: flex-start; gap: 10px; border-left: 3px solid var(--accent); border-radius: 8px; background: var(--rail);
+  position: relative; width: fit-content; max-width: min(728px, calc(100% - 52px)); box-sizing: border-box; margin: 0 auto 8px max(0px, calc((100% - 780px) / 2 + 52px)); padding: 3px 4px 3px 12px;
+  display: flex; align-items: center; gap: 6px; border: 1.5px solid var(--accent); border-radius: 999px; background: var(--bg); color: var(--accent);
 }
+.composer-quote::after { content: ""; position: absolute; top: 100%; left: 20px; width: 1.5px; height: 8px; margin-top: 1.5px; background: var(--accent); }
+.msg-me.has-quote::before { content: ""; position: absolute; bottom: 100%; right: 22px; width: 1.5px; height: 9.5px; background: var(--accent); }
 .composer-quote[hidden] { display: none; }
-.composer-quote-copy { flex: 1; min-width: 0; }
-.composer-quote-author { color: var(--text); font-size: 12px; font-weight: 600; }
-.composer-quote-text {
-  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; margin: 2px 0 0;
-  overflow: hidden; overflow-wrap: anywhere; white-space: pre-wrap; color: var(--muted); font-size: 12.5px; line-height: 1.35;
+.composer-quote-copy { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 6px; }
+.composer-quote-author { flex: none; font-size: 12px; font-weight: 600; }
+.composer-quote-text { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 12.5px; }
+.composer-quote-clear { flex: none; width: 22px; height: 22px; border-radius: 50%; color: inherit; }
+.msg-me.has-quote { position: relative; margin-top: 36px; }
+.msg-quote {
+  position: absolute; right: 0; bottom: 100%; margin-bottom: 9.5px; width: max-content; max-width: min(520px, 72vw); box-sizing: border-box; padding: 3px 12px;
+  border: 1.5px solid var(--accent); border-radius: 999px; background: var(--bg); color: var(--accent); font-size: 12.5px; line-height: 1.5;
+  overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
 }
-.composer-quote-clear { flex: none; width: 26px; height: 26px; border-radius: 6px; color: var(--muted); }
 .composer textarea:disabled, .composer button:disabled { opacity: .45; cursor: not-allowed; } /* a viewer: shut, and looking it (INV-2047) */
 .ask { align-self: flex-start; max-width: 82%; background: var(--warn-soft); border-radius: 14px; padding: 10px 14px; }
 .ask .acts { margin-top: 8px; flex-wrap: wrap; }
@@ -243,6 +254,7 @@ header.bar select { font: inherit; font-size: 13px; padding: 4px 8px; border-rad
 .diag-note { background: var(--bg); border-radius: 10px; padding: 10px 12px; color: var(--muted); font-size: 13px; margin-bottom: 14px; }
 .diag { width: 100%; border-collapse: collapse; font: 12.5px/1.5 "IBM Plex Mono", ui-monospace, monospace; }
 .diag td { padding: 6px 8px; border-top: 1px solid var(--border); vertical-align: top; overflow-wrap: anywhere; }
+.diag tr.step td { white-space: nowrap; overflow-wrap: normal; width: 1%; } .diag tr.step td:nth-child(3) { white-space: normal; overflow-wrap: anywhere; width: auto; }
 .diag tr.step { cursor: pointer; } .diag tr.step:hover { background: var(--bg); }
 .diag .bad { color: var(--bad); }
 .raw { background: #26211e; color: #f4efe8; border-radius: 8px; padding: 10px 12px; margin: 4px 0 10px; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 320px; overflow: auto; font: 12px/1.5 "IBM Plex Mono", ui-monospace, monospace; }
@@ -269,7 +281,8 @@ header.bar { position: relative; }
 #screen-toggle[aria-pressed="true"] { background: var(--text); color: var(--bg); border-color: var(--text); }
 .screen { width: min(46vw, 640px); flex: none; border-left: 1px solid var(--border); display: flex; flex-direction: column; min-height: 0; background: var(--surface); }
 .screen > header { display: flex; align-items: center; padding: 10px 14px; border-bottom: 1px solid var(--border); min-height: 52px; }
-.screen > header .x { margin-left: auto; font-size: 20px; color: var(--muted); width: 28px; }
+.screen > header .x { margin-left: auto; font-size: 20px; color: var(--muted); width: 28px; flex: none; }
+.screen > header .tabs { min-width: 0; overflow-x: auto; scrollbar-width: none; } .screen > header .tabs .seg { flex: none; }
 .screen-body { flex: 1; min-height: 0; overflow: auto; padding: 12px; display: flex; flex-direction: column; gap: 8px; }
 .screen-body iframe { flex: 1; min-height: 320px; width: 100%; border: 0; border-radius: 10px; background: #000; }
 .screen-offline { margin: auto; max-width: 360px; padding: 16px; text-align: center; overflow-wrap: anywhere; }
@@ -285,11 +298,19 @@ header.bar { position: relative; }
 .setting label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--soft); }
 .setting select { padding: 7px 10px; border-radius: 8px; border: 1px solid var(--border-strong); background: var(--bg); color: inherit; font: inherit; }
 .setting > label { margin-bottom: 12px; }
+body[data-view="auto"] #view > .list { container: routines / inline-size; }
 .runs { padding: 4px 14px 12px 52px; }
+body[data-view="auto"] #view > .list > .row > .acts { flex-wrap: wrap; max-width: 100%; }
+@container routines (max-width: 440px) {
+  .list > .row { flex-wrap: wrap; gap: 8px; }
+  .list > .row > .open { flex: 1 1 100%; }
+  .runs { padding-inline: 12px; }
+}
 #work-find { width: 180px; padding: 5px 10px; border-radius: 8px; border: 1px solid var(--border); background: var(--surface); font: inherit; font-size: 13px; }
 .row .under { flex-basis: 100%; display: flex; gap: 8px; align-items: flex-start; }
 .row .under:empty { display: none; } .row .decide { flex: 1; display: flex; flex-direction: column; gap: 6px; padding-left: 42px; } .row .decide .why { white-space: normal; }
 .row.inbox-row, .row.memory-correction { flex-wrap: wrap; }
+.row.inbox-row.inbox-focus { box-shadow: 0 0 0 2px var(--accent); }
 .row[data-duty] .body > div, .list h2.group { white-space: normal; overflow-wrap: anywhere; }
 .row[data-duty] .open { align-items: flex-start; }
 .row[data-duty] .why { line-height: 1.55; }
@@ -298,7 +319,9 @@ header.bar { position: relative; }
 .row[data-duty] .under :is(select, textarea) { min-width: 0; max-width: 100%; width: 100%; font: inherit; }
 .row[data-duty] .under select { border: 1px solid var(--border-strong); border-radius: 8px; color: inherit; padding: 7px; background: var(--surface); }
 .row[data-duty] .under .acts { align-items: center; gap: 10px; }
-.row[data-duty] .under .duty-more { width: auto; border-color: transparent; color: var(--muted); cursor: pointer; font-size: 13px; }
+.row[data-duty] .under .duty-ways { display: flex; flex-direction: column; align-items: stretch; gap: 8px; }
+.row[data-duty] .duty-way { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; } .row[data-duty] .duty-way button { flex: none; }
+.row[data-duty] .duty-asked { margin-top: 4px; }
 @media (max-width: 660px) { .row[data-duty] .under { padding-left: 0; } }
 .row .under textarea, .row .under input { flex: 1; padding: 7px 10px; border-radius: 8px; border: 1px solid var(--border-strong); background: var(--bg); font: inherit; }
 .row .under textarea { min-height: 90px; }
@@ -398,6 +421,28 @@ button.row { width: 100%; text-align: left; }
 .setup-step { display: flex; align-items: center; gap: 10px; }
 .setup-done { color: var(--ok); width: 16px; } .setup-todo { color: var(--muted); width: 16px; }
 button.fact { width: 100%; text-align: left; }
+.fact.run-cause { box-shadow: inset 3px 0 0 var(--accent); padding-left: 8px; }
+.runs, .under:has(> .notice-run) { container: run-history / inline-size; }
+.fact.run-row { display: grid; grid-template-columns: max-content minmax(0, 1fr) max-content; gap: 3px 14px; align-items: baseline; }
+.fact.run-row > * { grid-column: 2 / -1; justify-self: start; min-width: 0; max-width: 100%; text-align: left; overflow-wrap: anywhere; white-space: normal; }
+.fact.run-row > .run-when { grid-column: 1; grid-row: 1; white-space: nowrap; }
+.fact.run-row > .run-summary { grid-column: 2; grid-row: 1; }
+.fact.run-row > .run-cost { grid-column: 3; grid-row: 1; justify-self: end; text-align: right; white-space: nowrap; }
+@container run-history (max-width: 560px) {
+  .fact.auto-mode { flex-wrap: wrap; gap: 6px 12px; }
+  .fact.auto-mode .body { flex-basis: 100%; }
+  .fact.run-row { grid-template-columns: minmax(0, 1fr) max-content; } .fact.run-row > * { grid-column: 1 / -1; }
+  .fact.run-row > .run-when { white-space: normal; }
+  .fact.run-row > .run-summary { grid-column: 1 / -1; grid-row: 2; }
+  .fact.run-row > .run-cost { grid-column: 2; }
+}
+@container run-history (max-width: 290px) {
+  .fact.run-row { grid-template-columns: minmax(0, 1fr); }
+  .fact.run-row > .run-cost { grid-column: 1; grid-row: 2; justify-self: start; }
+  .fact.run-row:has(> .run-cost) > .run-summary { grid-row: 3; }
+}
+.fact.notice-run { flex-wrap: wrap; justify-content: flex-start; align-items: baseline; gap: 4px 12px; min-width: 0; }
+.fact.notice-run > span { max-width: 100%; overflow-wrap: break-word; text-align: left; }
 .toolrows .toolrow { flex-direction: row; align-items: center; justify-content: space-between; gap: 12px; padding: 3px 0; font-size: 12.5px; color: var(--soft); }
 .toolrows select { padding: 3px 6px; font-size: 12.5px; }
 .toolrows h2.group { margin: 10px 0 2px; }
@@ -442,7 +487,7 @@ button.link { text-align: left; font-weight: 600; text-decoration: underline; te
 .setting .fold-body textarea { min-height: 160px; }
 /* Under the desktop app: the header and the brand drag the window; on a Mac the brand sits below the window's buttons. */
 body.electron header.bar, body.electron .brand { -webkit-app-region: drag; }
-body.electron header.bar button, body.electron header.bar select, body.electron header.bar input, body.electron header.bar a { -webkit-app-region: no-drag; }
+body.electron header.bar button, body.electron header.bar select, body.electron header.bar input, body.electron header.bar a, body.electron .brand a { -webkit-app-region: no-drag; }
 body.electron-mac .side { padding-top: 40px; }
 .sandbox-why a { color: inherit; text-decoration: underline; margin-right: 8px; }
 .shelf .fact { align-items: center; } .shelf h2.group { margin: 10px 0 2px; }
@@ -456,10 +501,18 @@ body.electron-mac .side { padding-top: 40px; }
 .fact:first-of-type { border-top: 0; } .fact span:last-child { text-align: right; overflow-wrap: anywhere; }
 .scrim { position: fixed; inset: 0; background: rgba(31,26,23,.18); }
 .panel { position: fixed; top: 12px; right: 12px; bottom: 12px; width: min(600px, calc(100vw - 24px)); background: var(--surface); border: 1px solid var(--border); border-radius: 16px; box-shadow: 0 18px 50px rgba(31,26,23,.16); display: flex; flex-direction: column; }
+/* Beside the conversation, not over it, where there is room (INV-3256): what is opened is read with the conversation still there to act in. */
+@media (min-width: 1100px) {
+  .panel { position: static; width: min(46vw, 600px); flex: none; min-height: 0; border: 0; border-left: 1px solid var(--border); border-radius: 0; box-shadow: none; }
+  .scrim { display: none; }
+  body:has(> .panel:not([hidden])) > .screen { display: none; }
+}
 .panel > header { display: flex; align-items: center; gap: 10px; padding: 14px 18px; border-bottom: 1px solid var(--border); }
 .panel > header .tabs { margin-left: auto; }
+${NEXT_RUN_CSS}
 #member > header .x { margin-left: auto; }
-.panel > header .x { font-size: 20px; color: var(--muted); width: 28px; }
+#panel-who { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.panel > header .x { font-size: 20px; color: var(--muted); width: 28px; margin-left: auto; flex: none; }
 .panel .inner { padding: 18px; overflow: auto; flex: 1; }
 .panel h3 { font-size: 18px; margin: 0 0 6px; overflow-wrap: anywhere; }
 .panel .asked { color: var(--soft); margin: 0 0 16px; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 9em; overflow: auto; }
@@ -515,7 +568,7 @@ export const NEXT_HTML = `<!doctype html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{{ui.next.title}}</title>
+<title>{{@brand.title}}</title>
 <link rel="icon" href="data:,">
 <script>${STRIP_TOKEN_JS}${SIGN_IN_AGAIN_JS}</script>
 <script src="/vendor/markdown-it.js"></script>
@@ -523,7 +576,7 @@ export const NEXT_HTML = `<!doctype html>
 ${NEXT_DOCK_CSS}${NEXT_FOCUS_CSS}${NEXT_REVIEW_CSS}${NEXT_FORK_CSS}${NEXT_CARDS_CSS}${NEXT_ATTACH_CSS}${NEXT_ASK_CSS}${NEXT_CONTROLS_CSS}
 ${NEXT_SIDEBAR_COLLAPSE_CSS}${NEXT_SETTINGS_WORKSPACE_CSS}${NEXT_AGENT_DRAWER_CSS}${NEXT_SET_CONNECTORS_CSS}
 ${NEXT_SET_VAULT_CSS}${NEXT_SET_PERMISSIONS_CSS}${NEXT_SET_DEVICES_CSS}${NEXT_SET_CHAT_CHANNELS_CSS}
-${NEXT_SET_SKILLS_CSS}${NEXT_SET_ORG_CONNECTORS_CSS}${NEXT_SET_TOPOLOGY_CSS}${NEXT_SET_SHARED_CATALOG_CSS}</style>
+${NEXT_SET_SKILLS_CSS}${NEXT_SET_ORG_CONNECTORS_CSS}${NEXT_SET_TOPOLOGY_CSS}${NEXT_SET_SHARED_CATALOG_CSS}${NEXT_ACCOUNT_CSS}</style>
 </head>
 <body>
 <script>
@@ -535,7 +588,7 @@ ${NEXT_SET_SKILLS_CSS}${NEXT_SET_ORG_CONNECTORS_CSS}${NEXT_SET_TOPOLOGY_CSS}${NE
 })();
 </script>
 <nav class="side" aria-label="{{ui.next.nav.label}}">
-  <div class="brand"><span class="logo" aria-hidden="true">L</span><span class="brand-title">{{ui.next.title}}</span>
+  <div class="brand">{{@brand.home}}
     <button type="button" class="side-toggle" id="side-toggle" aria-expanded="true" aria-label="{{ui.next.side.collapse}}" title="{{ui.next.side.collapse}}">«</button></div>
   <div id="box-members" hidden></div>
   <div class="side-needs-box" id="needs-box" hidden>
@@ -552,6 +605,7 @@ ${NEXT_SET_SKILLS_CSS}${NEXT_SET_ORG_CONNECTORS_CSS}${NEXT_SET_TOPOLOGY_CSS}${NE
     <button data-nav="auto">{{ui.next.side.auto}}</button>
     <button data-nav="boxes">{{ui.next.side.boxes2}}</button>
     <button data-nav="settings" hidden>{{ui.next.side.settings}}</button>
+${NEXT_ACCOUNT_HTML}
     <div class="side-foot">
       <button id="theme" aria-label="{{ui.next.theme}}" title="{{ui.next.theme}}">◐</button>
       <button id="lang">{{ui.next.lang}}</button>
@@ -609,10 +663,11 @@ ${NEXT_SET_SKILLS_CSS}${NEXT_SET_ORG_CONNECTORS_CSS}${NEXT_SET_TOPOLOGY_CSS}${NE
 <aside class="screen" id="screen" aria-label="{{ui.next.screen.label}}" hidden>
   <header>
     <span class="tabs">
-      <button class="seg" data-screen="desktop" aria-pressed="true">{{ui.next.screen.desktop}}</button>
+      <button class="seg" data-screen="overview" aria-pressed="true">{{ui.next.screen.overview}}</button>
+      <button class="seg" data-screen="desktop" aria-pressed="false">{{ui.next.screen.desktop}}</button>
       <button class="seg" data-screen="files" aria-pressed="false">{{ui.next.screen.files}}</button>
       <button class="seg" data-screen="review" aria-pressed="false">{{ui.next.screen.review}}</button>
-      <button class="seg" data-screen="worker" aria-pressed="false" hidden>{{ui.next.screen.worker}}</button>
+      <button class="seg" data-screen="worker" aria-pressed="false">{{ui.next.screen.worker}}</button>
     </span>
     <button class="x" id="screen-close" aria-label="{{ui.next.act.close}}">×</button>
   </header>
@@ -623,7 +678,6 @@ ${NEXT_SET_SKILLS_CSS}${NEXT_SET_ORG_CONNECTORS_CSS}${NEXT_SET_TOPOLOGY_CSS}${NE
 <div class="scrim" id="scrim" hidden></div>
 <aside class="panel" id="panel" aria-label="{{ui.next.panel.label}}" hidden>
   <header><span class="chip" id="panel-chip"></span><span class="when" id="panel-who"></span>
-    <span class="tabs"><button class="seg" data-tab="overview" aria-pressed="true">{{ui.next.tab.overview}}</button><button class="seg" data-tab="diagnostics" aria-pressed="false">{{ui.next.tab.diagnostics}}</button></span>
     <button class="x" id="panel-close" aria-label="{{ui.next.act.close}}">×</button></header>
   <div class="inner" id="panel-inner"></div>
 </aside>
@@ -652,16 +706,16 @@ function el(tag, className, text) {
   if (text !== undefined && text !== null) node.textContent = String(text);
   return node;
 }
-function getJson(path) {
-  return fetch(path, { headers: { accept: "application/json", "accept-language": "{{@locale}}" } }).then(function (res) {
+function getJson(path, signal) {
+  return fetch(path, { signal: signal, headers: { accept: "application/json", "accept-language": "{{@locale}}" } }).then(function (res) {
     return res.json().then(function (body) {
       if (!res.ok) { var problem = new Error(body && body.error ? body.error : String(res.status)); problem.data = body || {}; problem.status = res.status; throw problem; }
       return body;
     });
   });
 }
-function postJson(path, body) {
-  return fetch(path, { method: "POST", headers: { "content-type": "application/json", "accept-language": "{{@locale}}" }, body: JSON.stringify(body) }).then(function (res) {
+function postJson(path, body, signal) {
+  return fetch(path, { method: "POST", signal: signal, headers: { "content-type": "application/json", "accept-language": "{{@locale}}" }, body: JSON.stringify(body) }).then(function (res) {
     return res.json().catch(function () { return {}; }).then(function (data) {
       // A refusal carries what the server said beside its words: "saved, but not in effect" is still a save.
       if (!res.ok) { var problem = new Error(data && data.error ? data.error : String(res.status)); problem.data = data || {}; problem.status = res.status; throw problem; }
@@ -688,6 +742,9 @@ ${NEXT_PANEL_JS}
 ${NEXT_DIAGNOSTICS_JS}
 ${NEXT_FILE_ICONS_JS}
 ${NEXT_SCREEN_JS}
+${NEXT_AGENT_OVERVIEW_JS}
+${NEXT_READ_JS}
+${NEXT_RUN_JS}
 ${NEXT_FILES_JS}
 ${NEXT_SETTINGS_WORKSPACE_JS}
 ${NEXT_SETTINGS_JS}
@@ -757,6 +814,7 @@ ${NEXT_CHAT_PATH_LINKIFIER_JS}
 ${NEXT_LINE_JS}
 ${NEXT_SYSTEM_JS}
 ${NEXT_EVENTS_JS}
+${NEXT_ACCOUNT_JS}
 nextStart();
 </script>
 <script>${INSTALLATIONS_JS}</script>

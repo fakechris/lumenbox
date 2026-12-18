@@ -5,7 +5,7 @@
  * The record itself is the diagnostics tab (next-diagnostics-ui.ts), one explicit click away.
  */
 export const NEXT_PANEL_JS = `
-var panel = { asked: 0, taskId: "", task: null, steps: [], total: 0, lastAt: "", processOpen: false, snapshot: "", coverage: "", tab: "overview" };
+var panel = { asked: 0, taskId: "", task: null, steps: [], total: 0, lastAt: "", processOpen: false, snapshot: "", coverage: "" };
 
 function section(title) { var box = el("section"); box.appendChild(el("h2", "group", title)); return box; }
 function duration(ms) {
@@ -17,7 +17,10 @@ function clock(iso) { var at = new Date(iso || ""); return isNaN(at.getTime()) ?
 
 /** Changes one piece of work, named by the caller: the work a button was drawn for, not whichever the panel shows when the request goes out (INV-2840). */
 function updateTask(taskId, change, done) {
-  postJson("/api/tasks/update", Object.assign({ id: taskId }, change)).then(function () { toast(done); loadPanel(); readAgain(["attention", "state"], taskId); }, failed);
+  postJson("/api/tasks/update", Object.assign({ id: taskId }, change)).then(function () { toast(done); loadPanel(); readAgain(["attention", "state"], taskId); }, function (error) {
+    if (change.status === "done") { toast(t("ui.next.panel.markDoneFailed")); loadPanel(); }
+    else failed(error);
+  });
 }
 
 function modelAuthBlock(task) {
@@ -33,20 +36,20 @@ function modelAuthBlock(task) {
   return box;
 }
 
-/** The offer to pick a paused goal up again. Whether this person can is the server's answer (reading.resumable, INV-2853): the page keeps no rule of its own for it. */
-function resumeGoalBlock(task) {
+/**
+ * The button that picks a paused request up again, for the row of the work's other decisions (the foot): one place to
+ * decide, not two. Whether this person can is the server's answer (reading.resumable, INV-2853): the page keeps no rule of its own for it.
+ */
+function resumeGoalButton(task) {
   if (!task.reading?.resumable) return null;
-  var box = el("div", "needbox"), button = el("button", "act-primary", t("ui.next.act.resumeTask"));
-  var status = el("div", "why", t("ui.next.panel.resumeTask"));
-  status.setAttribute("aria-live", "polite");
+  var button = el("button", "act-primary", t("ui.next.act.resumeTask"));
   button.addEventListener("click", function () {
     button.disabled = true;
     postJson("/api/tasks/resume-answer", { taskId: task.id }).then(function () {
       closePanel(); showConversation(task.assigneeId, task.conversation || "main"); readAgain(["attention", "state"], task.id);
-    }, function (error) { status.textContent = error.message; button.disabled = false; });
+    }, function (error) { button.disabled = false; failed(error); });
   });
-  box.appendChild(status); box.appendChild(button);
-  return box;
+  return button;
 }
 
 /** What the person is asked on this work, with the buttons that answer it. */
@@ -95,14 +98,28 @@ function needBlock(task) {
     box.appendChild(el("div", "", t("ui.wr.blocker.handoff")));
     if (task.assigneeId) {
       var back = el("button", "act-primary", t("ui.next.act.openChat"));
-      back.addEventListener("click", function () { closePanel(); showConversation(task.assigneeId, task.conversation || "main"); });
+      back.addEventListener("click", function () { showConversation(task.assigneeId, task.conversation || "main", true); });
       acts.appendChild(back);
     }
   } else if (nextNeedOf(task)) {
     // The agent's request and its buttons, drawn by the same code as the card in the conversation (next-need-ui.ts).
     if (task.ask) box.appendChild(el("b", "", task.ask.title));
     needInto(box, task, true);
-  } else if ((stage === "person/answer" || stage === "person/blocked") && last.note) box.appendChild(el("div", "", last.note));
+  } else if (typeof goalPauseOf === "function" && goalPauseOf(task) && MSG["ui.tf.pause." + goalPauseOf(task)]) {
+    // Why it stopped, in the page's words, and how it goes on (INV-3242): the note the host keeps reads "paused: continuations".
+    box.appendChild(el("div", "", t("ui.tf.pause." + goalPauseOf(task))));
+    box.appendChild(el("div", "why", t(task.reading?.resumable ? "ui.next.panel.pausedResume" : "ui.next.panel.pausedHow")));
+  } else if ((stage === "person/answer" || stage === "person/blocked") && last.note) {
+    var stale = task.mandate && !task.mandate.withdrawn && task.mandate.stale;
+    var note = last.note;
+    if (stale && last.note.indexOf("mandate stale: ") === 0) {
+      note = t("ui.next.panel.mandateStale") + " " + stale.reasons.map(function (reason) {
+        var key = "ui.next.panel.mandateStale." + reason;
+        return MSG[key] ? t(key) : "";
+      }).filter(Boolean).join(" ");
+    }
+    box.appendChild(el("div", "", note));
+  }
   if (acts.childNodes.length) box.appendChild(acts);
   return box.childNodes.length ? box : null;
 }
@@ -162,7 +179,9 @@ function progressBlock(task) {
   if (counts.childNodes.length) box.appendChild(counts);
   if (pursuit) {
     var budget = el("div", "budget");
-    budget.appendChild(el("span", "", t("ui.next.panel.slice", { n: pursuit.spent.continuations + 1, max: pursuit.limits.continuations + 1 })));
+    // Past its limit the pair of numbers contradicts itself ("slice 3572 of at most 31"): the limit is what there is to say (INV-3242).
+    var slice = pursuit.spent.continuations + 1, most = pursuit.limits.continuations + 1;
+    budget.appendChild(el("span", "", slice > most ? t("ui.next.panel.sliceOver", { max: most }) : t("ui.next.panel.slice", { n: slice, max: most })));
     budget.appendChild(el("span", "", t("ui.next.panel.active", { used: duration(pursuit.spent.activeMs), max: duration(pursuit.limits.activeMs) })));
     box.appendChild(budget);
   }
@@ -232,14 +251,14 @@ function stopBlock(task) {
   if (task.assigneeId && (!task.conversation || task.conversation === "main")) { // another conversation is linked from the line that says where it was asked
     var chat = el("a", "", t("ui.next.act.openChat"));
     chat.href = "/?agent=" + encodeURIComponent(task.assigneeId);
+    // In place, not a new page: the conversation is shown and, where the panel stands beside it, the panel stays.
+    chat.addEventListener("click", function (event) { if (event && event.preventDefault) event.preventDefault(); showConversation(task.assigneeId, task.conversation || "main", true); });
     links.appendChild(chat);
   }
-  var record = el("a", "", t("ui.next.act.fullRecord"));
-  // The classic page's task view, for one look: the page the person uses stays the one they chose.
-  record.href = "/?ui=classic&once=1&agent=" + encodeURIComponent(task.assigneeId || "") + "&task=" + encodeURIComponent(task.id);
-  links.appendChild(record);
   if (task.status === "done" || task.status === "dropped") { foot.appendChild(links); return foot; }
   var needsRequester = next.unread.some(function (item) { return item.ref === task.id && item.requesterSignInRequired; });
+  var resume = resumeGoalButton(task);
+  if (resume) acts.appendChild(resume);
   if (!needsRequester) {
     if (task.status !== "review") { // a delivered result is confirmed on its own card
       var done = el("button", "act", t("ui.next.act.markDone"));
@@ -279,10 +298,36 @@ function stopBlock(task) {
   if (mayStop) acts.appendChild(stopWorkMenu(task, acts));
   if (mayStop) stopWorkHeld(task, acts); // a confirmation the person has open is drawn again, not closed (04-F5)
   foot.appendChild(acts);
+  if (resume) foot.appendChild(el("div", "why", t("ui.next.panel.resumeTask")));
   if (!needsRequester) foot.appendChild(el("div", "why", t("ui.next.panel.footHint", { name: agentName(task.assigneeId) })));
   if (!mayStop && canDriveAgents()) foot.appendChild(el("div", "why", t("ui.next.stopWork.notYours")));
   foot.appendChild(links);
   return foot;
+}
+
+/** Who handed this work to whom, where that is more than "a person asked an agent": one agent to another, or somebody named to accept it. */
+function handoffLine(task) {
+  var parts = [];
+  if (task.requester && next.agents[task.requester] && task.assigneeId && task.requester !== task.assigneeId)
+    parts.push(t("ui.next.panel.handoff", { from: agentName(task.requester), to: agentName(task.assigneeId) }));
+  if (task.reviewerId && task.reviewerId !== task.assigneeId)
+    parts.push(t("ui.next.panel.handoffReview", { to: agentName(task.assigneeId), reviewer: next.agents[task.reviewerId] ? agentName(task.reviewerId) : t("ui.next.panel.handoffPerson") }));
+  return parts.join(" ");
+}
+
+/**
+ * Every step with what it was given and what it answered, the usage, the identifiers, the export, and the two settings a
+ * person rarely moves: under the work itself, one unfold away, where a separate tab was (INV-3256).
+ */
+function technicalBlock(task) {
+  var fold = el("details", "fold"), body = el("div");
+  fold.appendChild(el("summary", "", t("ui.next.panel.technical")));
+  renderDiagnostics(body, task);
+  var adjust = adjustBlock(task);
+  if (adjust) body.appendChild(adjust);
+  body.appendChild(gateBlock(task));
+  fold.appendChild(body);
+  return fold;
 }
 
 function renderPanel() {
@@ -295,9 +340,7 @@ function renderPanel() {
   var kept = inner.dataset.task === task.id ? keepEdits(inner) : null;
   inner.dataset.task = task.id;
   inner.replaceChildren();
-  document.querySelectorAll("[data-tab]").forEach(function (button) { button.setAttribute("aria-pressed", String(button.dataset.tab === panel.tab)); });
   inner.appendChild(el("h3", "", task.title));
-  if (panel.tab === "diagnostics") { renderDiagnostics(inner, task); inner.appendChild(adjustBlock(task)); inner.appendChild(gateBlock(task)); restoreEdits(inner, kept); return; }
   var from = el("p", "why", originOf(task));
   if (task.assigneeId && task.conversation && task.conversation !== "main") {
     var there = el("button", "elsewhere", t("ui.next.panel.where", { where: conversationLabel(task.conversation) }));
@@ -306,14 +349,16 @@ function renderPanel() {
     from.appendChild(document.createTextNode(" · ")); from.appendChild(there);
   }
   inner.appendChild(from);
+  var handed = handoffLine(task);
+  if (handed) inner.appendChild(el("p", "why", handed));
   if (task.description && task.description !== task.title) {
     // The request as it was written, links and lists intact; a long one is folded so the result is not pushed off the screen.
     var asked = rich(task.description, "report");
     if (task.description.length > 600) { var fold = el("details", "fold"); fold.appendChild(el("summary", "", t("ui.next.panel.askedFold"))); fold.appendChild(asked); inner.appendChild(fold); }
     else inner.appendChild(asked);
   }
-  [modelAuthBlock(task), resumeGoalBlock(task), needBlock(task), resultBlock(task), progressBlock(task), forksBlock(task), processBlock(task),
-    dependsBlock(task), stopBlock(task)].forEach(function (block) { if (block) inner.appendChild(block); });
+  [modelAuthBlock(task), needBlock(task), resultBlock(task), progressBlock(task), forksBlock(task), processBlock(task),
+    dependsBlock(task), technicalBlock(task), stopBlock(task)].forEach(function (block) { if (block) inner.appendChild(block); });
   restoreEdits(inner, kept);
 }
 
@@ -343,7 +388,8 @@ function loadPanel() {
 
 function openPanel(taskId) {
   if (typeof closeFocusNeed === "function" && typeof need !== "undefined" && need.focusOpen) closeFocusNeed();
-  panel.taskId = taskId; panel.task = null; panel.steps = []; panel.total = 0; panel.lastAt = ""; panel.processOpen = false; panel.tab = "overview"; diag.open = ""; diag.detail = null;
+  panel.run = null; delete document.body.dataset.panel;
+  panel.taskId = taskId; panel.task = null; panel.steps = []; panel.total = 0; panel.lastAt = ""; panel.processOpen = false; diag.open = ""; diag.detail = null;
   $("panel-inner").replaceChildren(); $("panel-chip").textContent = ""; $("panel-who").textContent = "";
   $("panel").hidden = false; $("scrim").hidden = false;
   loadPanel();
@@ -352,7 +398,7 @@ function openPanel(taskId) {
 function closePanel() {
   var id = panel.taskId;
   Object.keys(store.ui.forms).forEach(function (key) { if (key.slice(key.indexOf(":") + 1) === id) delete store.ui.forms[key]; });
-  panel.taskId = ""; $("panel").hidden = true; $("scrim").hidden = true;
+  panel.taskId = ""; panel.run = null; delete document.body.dataset.panel; $("panel").hidden = true; $("scrim").hidden = true;
 }
 
 var panelTimer = 0;
@@ -360,9 +406,6 @@ function panelChanged(taskId) { if (panel.taskId === taskId) { clearTimeout(pane
 function panelStart() {
   $("panel-close").addEventListener("click", closePanel);
   $("scrim").addEventListener("click", closePanel);
-  document.querySelectorAll("[data-tab]").forEach(function (button) {
-    button.addEventListener("click", function () { panel.tab = button.dataset.tab; if (panel.task) renderPanel(); });
-  });
-  document.addEventListener("keydown", function (event) { if (event.key === "Escape" && panel.taskId) closePanel(); });
+  document.addEventListener("keydown", function (event) { if (event.key === "Escape" && (panel.taskId || panel.run)) closePanel(); });
 }
 `;

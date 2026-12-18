@@ -190,17 +190,10 @@ export const MAX_CONTINUATIONS = envNumber("AGENTBOX_MAX_CONTINUATIONS", 3);
 /** What the agent is told when its turn is continued rather than ended. */
 export function continuationPrompt(round: number, continuation: number, uncounted = false): string {
   return [
-    `You have used ${round} tool rounds, which is the limit for one turn, and you were still making`,
-    `progress — so this is a fresh turn rather than a failure. This is continuation ${continuation}`,
-    uncounted ? "; the work goes on while it makes progress." : `of at most ${MAX_CONTINUATIONS}.`,
-    "",
-    "Your plan and todo list are in your instructions above and are unchanged; the earlier part of",
-    "the conversation may have been summarised. Pick up from the first item that is not done.",
-    "",
-    uncounted
-      ? "Fresh turns need new calls, execution statuses or plan and todo changes. Changing output alone cannot renew the budget."
-      : "If the work will not fit in the remaining continuations, stop and say what is left instead of",
-    ...(uncounted ? [] : ["starting something you cannot finish."]),
+    `You have used ${round} tool rounds, which is the limit for one turn. This is continuation ${continuation}${uncounted ? "" : ` of at most ${MAX_CONTINUATIONS}`}.`,
+    "Continue the task under the current instructions. Earlier messages may have been summarised.",
+    "Use the available records to decide what remains, if anything.",
+    ...(uncounted ? [] : ["If the remaining work will not fit, stop and say what is left."]),
   ].join("\n");
 }
 

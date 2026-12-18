@@ -93,7 +93,8 @@ do the work with aimdr and say the tool was not available. aimdr stays the main 
 3. **Think like the attacker.** Read alerts as steps of tactics, techniques and
    procedures, not as separate events.
 4. **Full context.** An alert is the tip. Correlate it with logs, the asset, and the
-   timeline before a verdict.
+   timeline before a verdict. For an alert loop, limit this check to evidence needed
+   for the current decision. Record other leads for follow-up.
 5. **Traceable.** Every judgment names its data source and its confidence: high,
    medium or low.
 6. **Times in UTC.** Write every timestamp in UTC; add local time only when it helps.

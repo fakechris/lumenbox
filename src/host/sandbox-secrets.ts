@@ -80,10 +80,11 @@ export function sandboxSecretsFor(
   const hostOnly: string[] = [];
   const missing: string[] = [];
   for (const name of names) {
-    const value = vault.resolve(name, { ...caller, where: "sandbox", command });
+    const address = vault.commandId?.(name, caller.principalId) ?? name;
+    const value = vault.resolve(address, { ...caller, where: "sandbox", command });
     if (value !== undefined) { env[name] = value; continue; }
     // Granted, but for commands on this computer only: the person's choice, said as such.
-    if (vault.covers(name, caller)) hostOnly.push(name);
+    if (vault.covers(address, caller)) hostOnly.push(name);
     else missing.push(name);
   }
   if (hostOnly.length + missing.length > 0) {

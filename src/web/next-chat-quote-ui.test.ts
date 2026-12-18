@@ -185,3 +185,13 @@ test("message quotes preview, replace, cancel, send, and stay with their convers
   assert.equal(nodes["composer-quote-text"]!.textContent, "Quote after permission check.");
   assert.equal(input.value, "Keep the draft after a permission race");
 });
+
+test("a sent reply is read back as the words it quotes and the person's own", async () => {
+  const { nextLogic } = await import("./next-logic-ui.ts");
+  const parts = nextLogic.nextQuotedParts;
+  assert.deepEqual(parts("> first line\n> second line\n\nMy answer\nover two lines"), { quote: "first line\nsecond line", rest: "My answer\nover two lines" });
+  assert.deepEqual(parts("[offline]\n> quoted\n\ndo it"), { quote: "quoted", rest: "[offline]\ndo it" }, "a control line stays with the person's words");
+  assert.deepEqual(parts("> only a quote"), { quote: "only a quote", rest: "" });
+  assert.equal(parts("plain words\n> not at the start"), undefined);
+  assert.equal(parts(">not a quote mark followed by a space"), undefined);
+});

@@ -76,7 +76,9 @@ export function read(page) {
     const textOf = node => (node ? node.innerText || "" : "").replace(/\s+/g, " ").trim();
     const rect = id => { const node = document.getElementById(id); if (!shown(node)) return null; const b = node.getBoundingClientRect(); return { top: b.top, bottom: b.bottom, height: b.height }; };
     // A person's bubble, as its own words: without the work it quotes and without the "not read yet" mark beside it.
-    const own = node => { const copy = node.cloneNode(true); for (const n of copy.querySelectorAll(".quote, .unread-mark, .why, .msg-tools, .msg-time, button, .handed")) n.remove(); return (copy.textContent || "").replace(/\s+/g, " ").trim(); };
+    // A reply that quotes is drawn as a mark over the bubble; what was sent is the quoted lines, then the words.
+    const quoted = n => document.createTextNode(n.title.split("\n").map(line => "> " + line).join("\n") + "\n\n");
+    const own = node => { const copy = node.cloneNode(true); for (const n of copy.querySelectorAll(".msg-quote")) n.replaceWith(quoted(n)); for (const n of copy.querySelectorAll(".quote, .unread-mark, .why, .msg-tools, .msg-time, button, .handed")) n.remove(); return (copy.textContent || "").replace(/\s+/g, " ").trim(); };
     const thread = document.querySelector(".thread");
     const bubbles = [...(thread ? thread.querySelectorAll(".msg-me") : [])].map(node => ({
       topic: node.closest("[data-topic]")?.dataset.topic,

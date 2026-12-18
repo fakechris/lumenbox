@@ -141,6 +141,16 @@ test("INV-2041 / INV-2595: shared startup rejects duplicates and a late Box star
     await requestStart();
     assert.equal(memory.files.get(exportSkillPath), ownerEdit, "a later seed does not overwrite the user's edited skill");
 
+    const fresh = memorySkillsBox();
+    const freshCache = new SkillCache(() => fresh.box, () => [], 5_000, Date.now, () => skillsDir);
+    await seedConnectedStarterSkills({
+      boxStatus: () => [...host.boxStatus(), { id: "fresh", name: "New personal box", connected: true }],
+      boxClientById: id => { assert.equal(id, "fresh"); return fresh.box; },
+      skillsFor: () => freshCache,
+    }, () => skillsDir, () => {}, "fresh");
+    assert.match(fresh.files.get(exportSkillPath) ?? "", /name: export-template/);
+    assert.ok(freshCache.current().skills.some(skill => skill.slug === "export-template"));
+
     process.env.AGENTBOX_TEMPLATES = "0";
     const disabled = memorySkillsBox();
     const disabledCache = new SkillCache(() => disabled.box, () => [], 5_000, Date.now, () => skillsDir);

@@ -94,6 +94,23 @@ function reasonOf(row, notMine) {
   return MSG["ui.next.line.reason." + reading.reason] ? t("ui.next.line.reason." + reading.reason) : "";
 }
 
+function reauthorizationLine(item) {
+  var facts = item.reauthorization || {};
+  var key = facts.automatic ? (facts.accessLost ? "automaticAfterAccess" : "automatic") : (facts.accessLost ? "replyAfterAccess" : "reply");
+  return t("ui.next.line.reauthorize." + key, {
+    requester: facts.requesterName || t("ui.next.line.reauthorize.requester"),
+  });
+}
+
 /** A row's line: one line, cut to fit by its style, and the whole of it on hover. */
 function lineNode(cls, text) { var node = el("div", cls, text); if (text) node.title = text; return node; }
+
+/** Work set aside over a week ago, folded under its group as old notices are in the inbox (INV-3242). */
+function workOlderFold(rows, draw) {
+  var older = el("details", "work-older");
+  older.dataset.foldKey = "work-older";
+  older.appendChild(el("summary", "group", t("ui.next.work.older", { n: rows.length })));
+  rows.forEach(function (row) { older.appendChild(draw(row)); });
+  return older;
+}
 `;

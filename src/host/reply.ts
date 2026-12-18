@@ -4,15 +4,32 @@ import { TURN_FAILED_LEAD } from "./transient.ts";
 const isDeliveredReply = (entry: { host?: true; text?: string }): boolean => entry.host !== true && !entry.text?.startsWith(TURN_FAILED_LEAD);
 
 /** Select a reply by causal identity, never by when a queued request arrived. */
-export function replyForMessage(entries: readonly unknown[], messageId: string, saidIn?: (turnId: string) => readonly { kind: string; text: string }[]): string {
+export function replyForMessage(entries: readonly unknown[], messageId: string, saidIn?: (turnId: string) => readonly { kind: string; text: string }[], channel?: { publicUrl: string | undefined }): string {
   const records = entries as readonly { role?: string; kind?: string; text?: string; turnId?: string; causedBy?: readonly string[]; host?: true }[];
   const turns = new Set(records.filter(entry => entry.role === "user" && entry.causedBy?.includes(messageId) && entry.turnId !== undefined).map(entry => entry.turnId));
   // What the host recorded the agent saying in those turns, where it did (INV-1845): one record for the chat and the page.
-  const said = saidIn === undefined ? [] : [...turns].flatMap(turn => turn === undefined ? [] : saidIn(turn).filter(row => row.kind === "reply").map(row => row.text));
-  if (said.length > 0) return said.join("\n\n");
+  const said = saidIn === undefined ? [] : [...turns].flatMap(turn => turn === undefined ? [] : saidIn(turn));
+  const prose = said.filter(row => row.kind === "reply").map(row => row.text);
   // A host-authored line (the empty-output note, INV-775) is for the record, not a reply.
-  return records.filter(entry => entry.role === "assistant" && entry.kind === undefined && isDeliveredReply(entry) && entry.turnId !== undefined && turns.has(entry.turnId) && entry.text)
-    .map(entry => entry.text!).join("\n\n");
+  const reply = prose.length ? prose : records.filter(entry => entry.role === "assistant" && entry.kind === undefined && isDeliveredReply(entry) && entry.turnId !== undefined && turns.has(entry.turnId) && entry.text)
+    .map(entry => entry.text!);
+  const previews = channel ? said.filter(row => row.kind === "skill-preview").map(row => channelPreview(row.text, channel.publicUrl)) : [];
+  return [...new Set(previews), ...reply].join("\n\n");
+}
+
+function channelPreview(text: string, publicUrl: string | undefined): string {
+  const path = /\]\((\/\?[^)]+)\)$/.exec(text)?.[1];
+  if (path && publicUrl) {
+    try {
+      const base = new URL(publicUrl);
+      if (["https:", "http:"].includes(base.protocol) && !base.username && !base.password) {
+        const href = new URL(path, base.origin).href;
+        return text.replace(path, href);
+      }
+    } catch { /* No usable public URL. */ }
+  }
+  return text.startsWith("[查看") ? "草稿已准备好。此渠道没有可用的预览地址，请在网页对话中打开预览。" :
+    "The draft is ready. No preview address is available for this channel; open the preview in the web conversation.";
 }
 
 /**

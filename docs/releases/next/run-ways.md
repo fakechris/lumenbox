@@ -1,0 +1,2 @@
+section: Automations
+An opened run offers what fits how it ended, each with a line saying what it does: a run that went wrong can be run again, its agent asked about it (a line pointing at the run is drafted for you to send, and the run stays open beside the conversation), or its timed task paused; a window that was only recorded offers "Run normally again". A timed task's last run opens from the agent's overview beside its conversation.

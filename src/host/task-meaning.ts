@@ -17,7 +17,7 @@
  */
 import { clipKeepingFiles } from "../channels/drop-files.ts";
 import { BOOKKEEPERS } from "./task-actors.ts";
-import { legacyActedAt, legacyBlockedFor, legacyChoice, legacyFlagMoved, legacyPutOff, legacyReview, legacyWait } from "./task-legacy.ts";
+import { legacyActedAt, legacyBlockedFor, legacyChoice, legacyClose, legacyFlagMoved, legacyPutOff, legacyReview, legacyWait } from "./task-legacy.ts";
 import type { Task, TaskChange } from "./tasks.ts";
 
 /** How a wait ended: the result accepted, sent back, the request answered, the work dropped, or ended by the host with nobody's word. */
@@ -71,6 +71,7 @@ export interface TaskChoice { id: string; note?: string; options: string[] }
 /** The fields kept on a task; `kept` marks a record whose fields are written by `transition`. */
 export interface TaskMeaning {
   kept?: 1;
+  closed?: TaskChange["closed"] | null;
   wait?: TaskWait;
   choice?: TaskChoice;
   blockedFor?: BlockedFor;
@@ -137,6 +138,7 @@ function noted(task: Task, was: Task, line: TaskChange, blocked: BlockedFor | un
   if (line.status === "blocked" && line.options !== undefined && line.options.length > 0) next.choice = { id: lineId(line), ...(line.note !== undefined ? { note: line.note } : {}), options: [...line.options] };
   else if (line.status !== undefined || answerIn(line, "blocked", task, isAgent) !== undefined) delete next.choice;
   if (line.status !== undefined) {
+    next.closed = line.closed ?? null;
     // Why it is blocked holds for the move that said so, and a flag holds until the status next moves.
     if (line.status === "blocked" && blocked !== undefined) next.blockedFor = blocked; else delete next.blockedFor;
     if (next.flag !== undefined && next.flag.moved === undefined && line.at > next.flag.at) next.flag = { ...next.flag, moved: line.at };
@@ -178,6 +180,10 @@ export function keepMeaning(before: Task, after: Task, isAgent: (id: string) => 
 type Kept = Pick<Task, "kept" | "history" | "assigneeId">;
 /** What a reader of the wait hands over: the field, and what its legacy fallback reads. */
 export type Asked = Kept & Pick<Task, "wait"> & Partial<Pick<Task, "workRoot" | "requester">>;
+
+/** How the current status was reached, if it was closed without a person's acceptance. */
+export const closeOf = (task: Pick<Task, "closed" | "history">): TaskChange["closed"] =>
+  task.closed === undefined ? legacyClose(task) : task.closed ?? undefined;
 
 /** The wait the member last put before a person, answered or not; undefined when it never asked. */
 export function waitOf(task: Asked, isAgent: (id: string) => boolean = () => false): TaskWait | undefined {

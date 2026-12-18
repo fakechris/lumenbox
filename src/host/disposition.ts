@@ -46,6 +46,7 @@ const RATE_CODES: ReadonlySet<string> = new Set(["2062", "rate_limit_exceeded", 
 const TYPED_CODES: ReadonlySet<string> = new Set([...QUOTA_CODES, ...RATE_CODES]);
 
 const CODE_ORDER = [
+  "GoUsageLimitError",
   "2056",
   "insufficient_quota",
   "credit_balance_exhausted",
@@ -72,7 +73,7 @@ function norm(value: unknown): string | undefined {
   return /^\d+$/.test(trimmed) ? trimmed : trimmed.toLowerCase();
 }
 
-/** MiniMax's 429 adapter. The SDK may retain only the status-prefixed JSON envelope. */
+/** Structured 429 adapters. The SDK may retain only the status-prefixed JSON envelope. */
 function rateCode(record: Record<string, unknown>): string | undefined {
   if (record.status !== 429) return;
   let body = record.error;
@@ -81,7 +82,8 @@ function rateCode(record: Record<string, unknown>): string | undefined {
     try { body = JSON.parse(text.slice(4)); } catch { return; }
   }
   const envelope = body as { error?: unknown } | null;
-  const detail = (envelope?.error ?? body) as { message?: unknown } | null;
+  const detail = (envelope?.error ?? body) as { message?: unknown; type?: unknown } | null;
+  if (detail?.type === "GoUsageLimitError") return "GoUsageLimitError";
   const message = body === undefined ? text : detail?.message;
   return typeof message === "string" ? /\((2056|2062)\)\s*$/.exec(message)?.[1] : undefined;
 }
@@ -151,7 +153,7 @@ function inspect(error: unknown): Walk {
 export function dispositionOf(error: unknown): Disposition | undefined {
   const { codes, retryAfter } = inspect(error);
   const specificQuota = [...codes].some(code => QUOTA_CODES.has(code) && code !== "enforced_spend_limit_reached");
-  if (specificQuota) return "quota_hold";
+  if (specificQuota || codes.has("GoUsageLimitError")) return "quota_hold";
   if (codes.has("enforced_spend_limit_reached")) return retryAfter ? "retry_after" : "quota_hold";
   if ([...codes].some(code => RATE_CODES.has(code))) return "retry_after";
   return undefined;

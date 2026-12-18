@@ -7,6 +7,7 @@
  * failure to reproduce.
  */
 
+import { continuationPrompt } from "./progress.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type Anthropic from "@anthropic-ai/sdk";
@@ -734,6 +735,9 @@ test("the pinned ask is what the person said, never what the host said to the mo
   };
   assert.equal(isHostAuthored(ask), false);
   assert.equal(isHostAuthored(continuation), true, "stamped");
+  for (const text of [continuation.text, continuationPrompt(400, 1), continuationPrompt(400, 1, true)]) {
+    assert.equal(isHostAuthored({ role: "user", at, text }), true, "unstamped continuation must not replace the original request");
+  }
   assert.equal(isHostAuthored(legacyLastRound), true, "recognised by its words where the record predates the stamp");
   assert.equal(isHostAuthored({ role: "user", text: "You have used up my patience", at }), false, "a person's words are not the host's");
 
