@@ -361,6 +361,12 @@ export class WorkAttention {
     const value = this.live(stamp);
     return !!value && (value.owner === participant || value.peers.includes(participant));
   }
+  focusDisplaced(stamp: WorkStamp, owner: string, conversation: string): boolean {
+    const work = this.roots.get(stamp.id), current = this.get(owner, conversation);
+    return !!work && !!current && current.id !== stamp.id && work.owner === owner && work.conversation === conversation &&
+      work.status === "waiting" && work.wait === "focus" && !work.unresolved && !this.terminations.has(stamp.id) &&
+      sameRequest(work, stamp) && stamp.epoch === current.epoch;
+  }
   /** Only a drained human message can claim or amend foreground work. */
   begin(agent: string, conversation: string, messages: readonly InboundMessage[]): WorkStamp | undefined {
     const humans = messages.filter(personMessage),
@@ -669,7 +675,7 @@ export class WorkAttention {
     this.terminations.set(id, next);
   }
   cancelledMessage(message: InboundMessage): boolean {
-    const id = messageWorkId(message);
+    const id = messageWorkId(message) ?? message.noticeOf;
     return (!!id && this.terminations.has(id)) || (personMessage(message) && this.cancelledInputs.has(message.id));
   }
   /** The durable revocation is committed before the caller interrupts any executor. */

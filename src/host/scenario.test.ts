@@ -7356,6 +7356,89 @@ test("Send now cuts short only the current step, keeping the turn and queued mes
   finally { episode.cleanup(); rmSync(dir, { recursive: true, force: true }); }
 });
 
+test("credential card answers are reported without reviving displaced work (INV-3263)", async t => {
+  const { secretAsker } = await import("../web/secret-routes.ts");
+  const { alternateName, answerSecrets, secretAnswerDelivery } = await import("../web/secret-requests.ts");
+  const { apiKeyId } = await import("./vault-names.ts");
+  const id = "SERVICE_KEY", value = "FAKE-KEY-0123456789abcdef", person = "chris";
+  const holder = `principal:${person}` as const;
+  for (const mode of ["save", "alias", "decline", "current", "cancelled", "cancel-while-queued"]) {
+    await t.test(mode, async () => {
+      const dir = tempDir("agentbox-secret-receipt-");
+      const vault = new Vault(join(dir, "vault.json"), join(dir, "vault-audit.jsonl"));
+      const pending = new PersonWaits<import("../web/secret-requests.ts").SecretRequest>(null);
+      const receipts: import("../agents/admitted-message.ts").InboundMessage[] = [];
+      if (mode === "alias") vault.setSecret({ id: apiKeyId([], id, holder)!, value: "synthetic prior", grants: [{ holder: "agent:other" }] });
+      const askSecret = secretAsker({ pending, broadcast() {}, toChat: () => undefined, publicUrl: () => undefined, log() {} });
+      const episode = await runEpisode({
+        team: [{ name: "Ada" }], says: [], vault, askSecret, tasks: new TaskStore(null), principalId: person,
+        turnOpening: async (_agent, messages) => {
+          receipts.push(...messages.filter(message => message.text.startsWith("[The person answered your request.")));
+        },
+        script: ({ messages }) => {
+          const last = JSON.stringify(messages.at(-1)?.content);
+          if (last.includes("Request a service key")) return { call: "AskSecret", input: { id, description: "service key" } };
+          if (last.includes("Start another key request")) return { call: "AskSecret", input: { id: "OTHER_KEY", description: "other key" } };
+          return { say: "Understood." };
+        },
+        drive: async ({ bus, frontId, say }) => {
+          await say("Request a service key");
+          const card = pending.list().find(row => row.id === id);
+          assert.ok(card?.work && card.group);
+          const focus = bus.workAttention!, { work, group } = card;
+          assert.equal(focus.byId(work.id)?.wait, "confirmation");
+          if (mode !== "current") {
+            await say(mode === "cancel-while-queued" ? "Start another key request" : "Finish unrelated work", "new");
+            assert.equal(focus.byId(work.id)?.wait, "focus");
+          }
+          const newer = focus.get(frontId, "main");
+          if (mode === "cancelled") focus.cancel(work, person, "Stopped");
+          const deps = { pending, vault, scoped: () => true, grantFor: () => ({ holder }),
+            ownerOf: () => person, log() {}, deliverSystem: secretAnswerDelivery(bus) };
+          const ref = { id, group };
+          const saveAs = mode === "alias" ? alternateName(deps, card, "host") : undefined;
+          if (mode === "alias") assert.equal(saveAs, "MY_SERVICE_KEY");
+          const { outcome, saved } = answerSecrets(deps, mode === "decline"
+            ? { answers: [], skipped: [ref] }
+            : { answers: [{ ...ref, value, ...(saveAs ? { saveAs } : {}) }] }, person);
+          assert.equal(outcome, "saved");
+          assert.deepEqual(saved.map(row => row.id), mode === "decline" ? [] : [saveAs ?? id]);
+          assert.ok(!pending.list().some(row => row.id === id));
+          if (mode === "cancel-while-queued") {
+            assert.equal(bus.queuedCount(frontId, "main"), 1, "the notice waits for the newer work");
+            focus.cancel(work, person, "Stopped");
+            bus.interruptWork(work.id);
+            await say("Finish the other request", "continue");
+            assert.equal(bus.queuedCount(frontId, "main"), 0);
+          }
+          await bus.idle();
+          if (mode === "cancelled" || mode === "cancel-while-queued") {
+            assert.deepEqual(receipts, []);
+            return;
+          }
+          assert.equal(receipts.length, 1);
+          const receipt = receipts[0]!;
+          assert.equal(receipt.principalId, person);
+          assert.ok(!receipt.text.includes(value));
+          assert.ok(receipt.text.includes(mode === "decline" ? `Not now: ${id}.` : `${saveAs ?? id}: saved`));
+          if (mode === "current") {
+            assert.deepEqual(receipt.work, work);
+            assert.deepEqual(receipt.execution, { kind: "derived", source: "work", id: work.id });
+          } else {
+            assert.equal(receipt.work, undefined);
+            assert.deepEqual(receipt.execution, { kind: "host", source: "notice" });
+            assert.deepEqual(receipt.toolScope, []);
+            assert.equal(receipt.steerable, false);
+            assert.equal(focus.byId(work.id)?.wait, "focus");
+            assert.deepEqual(focus.get(frontId, "main"), newer);
+          }
+        },
+      });
+      episode.cleanup();
+    });
+  }
+});
+
 // INV-2496: Security operations installed `aimdr` in its sandbox and needed an address and a key. AskSecret took one
 // value, the address had to be typed into the chat, the key went to the host vault where no sandbox command could reach
 // it, and the agent then asked the person to type the key into a terminal on its desktop. Now one card asks for both; the
