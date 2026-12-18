@@ -2493,7 +2493,7 @@ export const STEPS = [
         }
         await c.page.locator("#panel-close").click();
       }
-      await c.open();
+      await c.page.locator(".agent .title").getByText("Ada", { exact: true }).first().click();
       await c.page.locator("#screen-toggle").click();
       const overview = c.page.locator("#screen .overview-pane .row").filter({ hasText: name });
       await overview.getByRole("button", { name: c.t("ui.next.run.openLast"), exact: true }).click();
