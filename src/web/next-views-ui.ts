@@ -54,7 +54,7 @@ function owedText(item) {
   if (item.holds) return t("ui.next.inbox.holds", { agent: item.with || t("ui.next.stall.itsAgent") });
   // A question's choices are buttons on its row; its sentence is the question alone.
   if (item.answer && item.answer.options) return String(item.detail || "").split(" — ")[0];
-  return item.kind === "reauthorize" ? t("ui.next.line.reauthorize") : item.detail || "";
+  return item.kind === "reauthorize" ? reauthorizationLine(item) : item.detail || "";
 }
 
 /**

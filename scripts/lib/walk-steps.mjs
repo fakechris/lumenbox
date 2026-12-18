@@ -2841,10 +2841,11 @@ export const STEPS = [
         const card = c.page.locator(`.thread .ask[data-question-id="${fixture.questionId}"]`);
         await card.locator(".question-answer textarea").waitFor({ state: "visible" });
         if (fixture.held) {
-          const hint = c.t("ui.next.line.reauthorize");
-          await c.page.locator(".thread .pin").filter({ hasText: fixture.title }).getByText(hint, { exact: true }).waitFor();
+          const hint = c.t("ui.next.line.reauthorize.accessLost", { requester: "Chris" });
+          const conversationHint = await c.page.locator(".thread .pin").filter({ hasText: fixture.title }).locator(".why").innerText();
           await c.page.locator("#screen-toggle").click();
-          await c.page.locator("#screen .overview-pane [data-work]").filter({ hasText: fixture.title }).getByText(hint, { exact: true }).waitFor();
+          const overviewHint = await c.page.locator("#screen .overview-pane [data-work]").filter({ hasText: fixture.title }).locator(".why").innerText();
+          if (![conversationHint, overviewHint].every(text => sq(text) === sq(hint))) throw new Error("expected the original requester's recovery steps in the conversation and overview");
           await c.page.locator("#screen-close").click();
         }
         await c.page.locator('[data-nav="work"]').click();

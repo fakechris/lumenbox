@@ -54,6 +54,7 @@ export interface AttentionItem {
   titleParts?: TitleParts;
   /** One line a person can act on without opening anything. */
   detail: string;
+  reauthorization?: { requesterName?: string; accessLost: boolean };
   /**
    * For a reply to a chat whose send was not confirmed (INV-2849): the owed reply's id, which sending it again or discarding it
    * names; when; and whether it is known not to have gone (`not-sent`) or may have arrived (`unknown`). `error`: the host's sentence.
@@ -601,12 +602,15 @@ export function attentionFor(input: AttentionInput): Attention {
     if (!isLive(task) || input.agentIds && taskAudience(task,input.agentIds,input.personIds) !== "user") continue;
     // A wake the mandate refused (INV-1457): the work waits for the person whose word it was.
     const stale = task.mandate?.stale;
-    if (stale !== undefined && task.mandate?.withdrawn === undefined && isMe(task.mandate?.by ?? task.requester)) {
+    const grantor = task.mandate?.by ?? task.requester;
+    if (stale !== undefined && task.mandate?.withdrawn === undefined && isMe(grantor)) {
+      const requesterName = input.nameOf(grantor);
       mine.push({
         kind: "reauthorize",
         ref: task.id, stage: stages[task.id],
         ...said("reauthorize", { id: task.id, title: task.title }), ignored: { code: "stays-stopped" },
         detail: `${describeStale(stale.reasons)}; reply on it to continue, or stop it`,
+        reauthorization: { ...(requesterName && requesterName !== grantor ? { requesterName } : {}), accessLost: stale.reasons.includes("requester-cannot-drive") },
         ...(task.assigneeId !== undefined ? { with: input.nameOf(task.assigneeId) } : {}),
       });
     }

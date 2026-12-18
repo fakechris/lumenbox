@@ -94,6 +94,13 @@ function reasonOf(row, notMine) {
   return MSG["ui.next.line.reason." + reading.reason] ? t("ui.next.line.reason." + reading.reason) : "";
 }
 
+function reauthorizationLine(item) {
+  var facts = item.reauthorization || {};
+  return t(facts.accessLost ? "ui.next.line.reauthorize.accessLost" : "ui.next.line.reauthorize", {
+    requester: facts.requesterName || t("ui.next.line.reauthorize.requester"),
+  });
+}
+
 /** A row's line: one line, cut to fit by its style, and the whole of it on hover. */
 function lineNode(cls, text) { var node = el("div", cls, text); if (text) node.title = text; return node; }
 
