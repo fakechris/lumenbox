@@ -4839,7 +4839,7 @@ async function invokeTool(name: string, input: Record<string, unknown>, context:
         ...(typeof input.tool === "string" ? { tool: input.tool } : {}),
         ...(typeof input.pattern === "string" ? { pattern: input.pattern } : {}),
       };
-      const requested = (query.tool || query.pattern)?.trim().toLowerCase();
+      const requested = query.tool?.trim().toLowerCase();
       if (requested && (!query.server || query.server === "built-in")) {
         const direct = context.offeredTools?.find(tool => RESIDENT_TOOLS.has(tool.name) && tool.name.toLowerCase() === requested);
         if (direct) return { text: `${direct.name} is already in your tool list. Call it directly, not through UseMcpTool.` };

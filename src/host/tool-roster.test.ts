@@ -122,6 +122,22 @@ test("a deferred built-in called through UseMcpTool is gated and dispatched as i
   assert.equal(missing.isError, true, "a resident tool is not reachable through the pair; it is in the list");
 });
 
+test("searching for bash lists background job tools; looking up bash by name gives a direct-call hint", async () => {
+  const { resident, deferred } = splitRoster(everything);
+  const context = {
+    agent: { id: "a1", profile: { name: "Ada" } },
+    registry: {} as never,
+    bus: {} as never,
+    box: undefined,
+    offeredTools: resident,
+    deferredTools: deferred,
+  } as unknown as Parameters<typeof dispatchTool>[2];
+  const matches = await dispatchTool("FindMcpTool", { pattern: "bash", server: "built-in" }, context);
+  assert.match(matches.text, /^- Jobs:/m);
+  const exact = await dispatchTool("FindMcpTool", { tool: "bash", server: "built-in" }, context);
+  assert.match(exact.text, /^bash is already in your tool list/);
+});
+
 test("UseMcpTool keeps task autonomy on the target: L4 coordination and L2 observation need no approval; external calls still ask (INV-1992)", async t => {
   const dir = tempDir("deferred-policy-");
   t.after(() => rmSync(dir, { recursive: true, force: true }));
