@@ -36,10 +36,6 @@ export function newestLine(task: { history: readonly TaskChange[] }): string | u
   return last === undefined ? undefined : last.id ?? `at:${last.at}`;
 }
 
-export function lineById(history: readonly TaskChange[], id: string): TaskChange | undefined {
-  return history.find(line => (line.id ?? `at:${line.at}`) === id);
-}
-
 /** The history with one more line, keeping the newest `limit` when one is given. The line gets its id here unless it came with one. */
 export function withChange(history: readonly TaskChange[], change: NewTaskChange, limit?: number): TaskChange[] {
   const next = [...history, change.id === undefined ? { ...change, id: newId(history) } : change];
