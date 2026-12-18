@@ -22,7 +22,8 @@ class Element {
 
 test("a stalled private preview times out and can retry the same read without submitting", async () => {
   let expires: AbortController, calls = 0;
-  const preview = { slug: "notes", digest: "exact", files: { "SKILL.md": "Check the notes." } };
+  const preview = { slug: "notes", digest: "exact", files: { "assets/helper": "helper text", "SKILL.md": "Check the notes." },
+    relocations: { "assets/helper": "notes/vendor/helper" } };
   const state = vm.createContext({
     URLSearchParams, location: { search: "?skillDraft=notes&source=personal&digest=exact&lang=zh" },
     AbortSignal: { timeout(ms: number) { assert.equal(ms, 15000); expires = new AbortController(); return expires.signal; } },
@@ -33,7 +34,7 @@ test("a stalled private preview times out and can retry the same read without su
       if (++calls === 2) return Promise.resolve({ preview });
       return new Promise((_resolve, reject) => signal.addEventListener("abort", () => reject(signal.reason)));
     },
-    t: (key: string) => tr(key, "zh"),
+    t: (key: string, vars?: Record<string, string>) => tr(key, "zh", vars),
   });
   vm.runInContext(NEXT_SET_ORG_SKILLS_JS, state);
   const draw = (): Element => state.skillLinkBlock();
@@ -49,6 +50,9 @@ test("a stalled private preview times out and can retry the same read without su
   draw();
   await new Promise(resolve => setImmediate(resolve));
   const loaded = draw();
+  const relocated = loaded.children.at(-3)!;
+  assert.equal(relocated.children[0]?.textContent, "assets/helper");
+  assert.equal(relocated.children[1]?.textContent, "从 notes/vendor/helper 原样复制到此路径。");
   assert.equal(loaded.children.at(-2)?.children[0]?.textContent, "SKILL.md");
   assert.equal(loaded.children.at(-1)?.textContent, "提交");
   assert.equal(calls, 2);

@@ -17,11 +17,13 @@ Write skill-drafts/<slug>.json under the box work directory, with this shape:
 "instructions":"Prepare a local draft for review.","schedule":"0 9 * * 1",
 "assets":[{"path":"references/style.md","content":"Lead with decisions."}]}
 Omit optional schedule and assets when absent. Use scripts/, references/ or assets/ only.
-These are draft paths, not necessarily the source paths. For example, place a portable
-text helper from vendor/ under assets/ and update every reference in the draft, including
-installer scripts. Describe nonportable dependencies in setup instead of copying them.
-Copy portable helper bodies unchanged except for necessary path or binding edits. Do not
-drop commands, replace a working helper with a stub or invent a different vendor.
+Relocate a portable source helper with {"path":"assets/helper","copyFrom":"weekly-notes/vendor/helper"}.
+copyFrom is relative to the box's skills/ directory and starts with the source Skill's folder
+name. Use copyFrom, not content, for a relocated helper: PackTemplate copies the original
+bytes. This is also allowed for unchanged files at their original package paths. Use content
+only for draft text that must change, such as the installer referencing the relocated helper.
+Update every reference. Describe nonportable dependencies in setup instead of copying them.
+Do not drop commands, replace a working helper with a stub or invent a different vendor.
 Keep the full sign-in flow: put the source's install, sign-in start and verification
 commands and the person's completion steps in setup, with paths adjusted to the draft.
 Keep simulation mechanisms in test fixtures, clearly labeled test-only; neither agent
@@ -31,7 +33,8 @@ targets. If first use cannot work as drafted, explain the specific missing prere
 Keep manual use available. Ask separately about scheduling and automatic delivery.
 Before packing, read back the written JSON and verify every bundled file reference against
 its actual draft path. Check setup and task text as well as installer and launcher bodies.
-For a safely testable installer, materialize the draft assets in a new scratch directory
+For a safely testable installer, materialize the draft assets (resolving copyFrom to the
+unchanged bytes) in a new scratch directory
 and smoke-test installation and sign-in start from those files with empty scratch state,
 never with the installed Skill or the author's account. Use only synthetic inputs.
 Call PackTemplate with description and skill_draft set to the slug. If it reports a

@@ -12,6 +12,7 @@ export const UI_ORG_SKILLS: Record<string, readonly [string, string]> = {
   "ui.next.orgSkills.needSetupAgent": ["请先连接有智能体的沙盒，再配置此技能。", "Connect a sandbox with an agent before setting up this skill."],
   "ui.next.orgSkills.unavailable": ["此版本已变更、撤下或无权查看，请向分享者索取新链接。", "This version changed, was withdrawn or is unavailable to you. Ask the author for a current link."],
   "ui.next.orgSkills.checkDraft": ["逐个检查文件，移除私人信息。提交后管理员可查看全部内容，批准后组织成员可用。定时任务默认关闭。", "Check each file for private information. Admins see the submitted files. Approval makes them available across the organisation. Scheduling stays off."],
+  "ui.next.orgSkills.relocated": ["从 {source} 原样复制到此路径。", "Relocated from {source} without changing its contents."],
   "ui.next.orgSkills.chooseAgent": ["选择已有智能体", "Choose an existing agent"],
   "ui.next.orgSkills.configure": ["在对话里配置", "Set up in chat"],
   "ui.next.orgSkills.setupDraft": [

@@ -46,6 +46,7 @@ test("admin only on every route, an organisation only; publish from an upload, a
         return { entries: [...names].map(([name, type]) => ({ name, type })) };
       },
       readFile: async (path: string) => ({ content: boxFiles[path]! }),
+      downloadFile: async (path: string) => ({ path, base64: Buffer.from(boxFiles[path]!).toString("base64") }),
     };
     const sync = new OrgSkillSync({ library, boxes: () => [{ id: "b1", name: "ann", root: "/w/.lumenbox/org-skills" }, { id: "b2", name: "bo", root: "/w/.lumenbox/org-skills" }], client: () => undefined, log: () => {} });
     // b1 is Ann's personal box, b2 Bo's: each answers only for their own, an Admin for neither.
@@ -226,21 +227,29 @@ test("admin only on every route, an organisation only; publish from an upload, a
     assert.deepEqual([withdrawn.state, withdrawn.answer?.by, withdrawn.answer?.beforeHandOver], ["declined", "p-cy", false], "the new holder withdrew it, as theirs");
 
     // A private preview travels through the same review and version store as other offers.
-    const draft = { format: "skill-share/1", slug: "notes", description: "Prepare notes", setup: "Select a notebook", instructions: "Write locally", schedule: "@daily" };
+    const draft = { format: "skill-share/1", slug: "notes", description: "Prepare notes", setup: "Select a notebook", instructions: "Write locally", schedule: "@daily",
+      assets: [{ path: "assets/helper", copyFrom: "weekly/vendor/helper" }] };
     const path = "/w/skill-drafts/notes.json";
+    const original = "/w/skills/weekly/vendor/helper";
+    boxFiles[original] = "#!/bin/sh\r\necho ready\r\n";
     boxFiles[path] = JSON.stringify(draft);
     boxFiles["/w/skill-drafts/history.json"] = "not part of the package";
     body = { draft: true, box: "b2", skill: "notes" };
     const offer = async () => (await call("POST /api/org-skills/offer"))!;
     assert.equal((await offer()).status, 404);
     body.box = "b1";
-    const preview = ((await offer()).body as { preview: { files: Record<string,string>; digest: string } }).preview;
-    assert.deepEqual(Object.keys(preview.files), ["SKILL.md"]);
+    const preview = ((await offer()).body as { preview: { files: Record<string,string>; digest: string; relocations: Record<string,string> } }).preview;
+    assert.deepEqual(Object.keys(preview.files).sort(), ["SKILL.md", "assets/helper"]);
+    assert.equal(preview.files["assets/helper"], boxFiles[original]);
+    assert.deepEqual({ ...preview.relocations }, { "assets/helper": "weekly/vendor/helper" });
     assert.equal(library.offers().some(o => o.slug === "notes"), false);
     body.digest = preview.digest;
     boxFiles[path] = JSON.stringify({ ...draft, instructions: "Another task" });
     assert.equal((await offer()).status, 409);
     boxFiles[path] = JSON.stringify(draft);
+    boxFiles[original] = "changed after preview";
+    assert.equal((await offer()).status, 409);
+    boxFiles[original] = preview.files["assets/helper"]!;
     const submitted = ((await offer()).body as { offer: { id: string } }).offer;
     assert.equal(library.get("notes"), undefined);
     boxFiles[path] = "changed after submission";
@@ -251,6 +260,7 @@ test("admin only on every route, an organisation only; publish from an upload, a
     const reopened = new OrgSkills(home, { mode: () => "organisation" });
     assert.equal(reopened.get("notes")?.digest, preview.digest);
     assert.equal(reopened.filesOf(reopened.get("notes")!)!["SKILL.md"], preview.files["SKILL.md"]);
+    assert.equal(reopened.filesOf(reopened.get("notes")!)!["assets/helper"], preview.files["assets/helper"]);
     role = "driver"; who = "p-bo";
     const landing = () => call("GET /api/org-skills/offers/mine", "shared=notes&digest=" + preview.digest);
     assert.equal((await landing())!.status, 200);

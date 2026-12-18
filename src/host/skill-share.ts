@@ -1,20 +1,19 @@
-/** One portable recipe. Only explicit draft contents travel. Nothing here reads a
- * source directory, resolves a binding or creates an executable schedule. */
+/** One portable recipe. Only explicit draft entries travel; nothing makes a schedule executable. */
 import { digestOf, publishRefusal, type SkillFiles } from "./org-skills.ts";
 import { parseSchedule } from "./schedule-time.ts";
-import { IMPORT_MAX_TOTAL_BYTES } from "./skill-import.ts";
+import { IMPORT_MAX_FILE_BYTES, IMPORT_MAX_FILES, IMPORT_MAX_TOTAL_BYTES } from "./skill-import.ts";
 import { SKILL_FILENAME } from "./skills.ts";
 import type { AgentBus } from "../agents/bus.ts";
 import type { TurnEvent } from "./turn-events.ts";
 import type { Redactor } from "./redact-outbound.ts";
 
-type Package = { slug: string; files: SkillFiles; digest: string };
+type Package = { slug: string; files: SkillFiles; digest: string; relocations?: Record<string, string> };
 type Problem = { code: "invalid" | "credential"; why: string };
 const record = (x: unknown): x is Record<string, unknown> => typeof x === "object" && x !== null && !Array.isArray(x);
 const text = (x: unknown): x is string => typeof x === "string" && x.trim().length > 0;
 const invalid = (why: string): Problem => ({ code: "invalid", why });
 
-export function skillShare(raw: string, held: ReadonlyMap<string, string>): Package | Problem {
+export async function skillShare(raw: string, held: ReadonlyMap<string, string>, copy?: (from: string) => Promise<string | undefined>): Promise<Package | Problem> {
   if (Buffer.byteLength(raw) > IMPORT_MAX_TOTAL_BYTES) return invalid("The draft exceeds the skill import limit.");
   let draft: unknown;
   try { draft = JSON.parse(raw); } catch { return invalid("Expected a complete skill draft in JSON."); }
@@ -29,20 +28,36 @@ export function skillShare(raw: string, held: ReadonlyMap<string, string>): Pack
   if (schedule !== undefined && (!text(schedule) || /[\r\n]/.test(schedule) || "problem" in parseSchedule(schedule))) {
     return invalid("Supply a supported schedule suggestion or leave it out.");
   }
+  if (assets.length >= IMPORT_MAX_FILES) return invalid("Too many files in the draft.");
   const files: Record<string, string> = Object.create(null);
+  const relocations: Record<string, string> = Object.create(null);
+  let total = 0;
   for (const [index, asset] of assets.entries()) {
     const field = `assets[${index}]`;
-    if (!record(asset) || Object.keys(asset).length !== 2 || !text(asset.path) || !text(asset.content))
-      return invalid(`${field} must contain exactly a non-empty path and text content. Fix the draft and retry PackTemplate.`);
+    if (!record(asset) || !text(asset.path)) return invalid(`${field} needs a non-empty path. Fix the draft and retry PackTemplate.`);
+    if (Object.keys(asset).length !== 2 || !(text(asset.content) || text(asset.copyFrom))) {
+      return invalid(`${field} (${asset.path}) needs exactly path and either content or copyFrom, not both. For relocation, remove content and retry PackTemplate.`);
+    }
     if (!/^(scripts|references|assets)\//.test(asset.path) || asset.path.split("/").some(part => part.startsWith(".")))
       return invalid(`${field}.path must be relative under scripts/, references/ or assets/, with no hidden or traversal segments. ` +
-        "For example, package a portable text helper from vendor/ under assets/ and update every reference to it in the draft, including installer scripts. " +
+        "For example, package a portable text helper from vendor/ under assets/ using copyFrom, and update every reference to it in the draft, including installer scripts. " +
         "Declare nonportable dependencies in setup instead. Edit only the draft JSON, then retry PackTemplate.");
     const path = asset.path.toLowerCase();
     if (Object.keys(files).some(key => key.toLowerCase() === path || key.toLowerCase().startsWith(path + "/") || path.startsWith(key.toLowerCase() + "/"))) {
       return invalid("Two assets have conflicting paths.");
     }
-    files[asset.path] = asset.content;
+    if (text(asset.copyFrom)) {
+      const from = asset.copyFrom;
+      if (!/^[a-z0-9][a-z0-9._-]*\/(?:[a-zA-Z0-9_-][a-zA-Z0-9._-]*\/)*[a-zA-Z0-9_-][a-zA-Z0-9._-]*$/.test(from)) {
+        return invalid(`${field}.copyFrom for ${asset.path} must name a visible file relative to skills/ (e.g. my-skill/vendor/helper). Fix the draft and retry PackTemplate.`);
+      }
+      const original = await copy?.(from);
+      if (original === undefined) return invalid(`Could not copy ${from} to ${asset.path} as portable text. Check copyFrom and retry PackTemplate; do not substitute rewritten content.`);
+      files[asset.path] = original;
+      if (from.slice(from.indexOf("/") + 1) !== asset.path) relocations[asset.path] = from;
+    } else if (text(asset.content)) files[asset.path] = asset.content;
+    total += Buffer.byteLength(files[asset.path]!);
+    if (total > IMPORT_MAX_TOTAL_BYTES) return invalid(`${asset.path} makes the skill too large to place in every box.`);
   }
   const firstUse = [
     "Use the receiving box's account and persistent storage. Check dependencies and sign-in before use. Let the person sign in privately.",
@@ -53,17 +68,28 @@ export function skillShare(raw: string, held: ReadonlyMap<string, string>): Pack
   ];
   files[SKILL_FILENAME] = ["---", "description: " + description, "---", "", "## First use", "", ...firstUse, "", "## Task", "", instructions, ""].join("\n");
   const problem = publishRefusal(slug, files, held);
-  return problem ?? { slug, files, digest: digestOf(files) };
+  return problem ?? { slug, files, digest: digestOf(files), ...(Object.keys(relocations).length ? { relocations } : {}) };
 }
 
-type Reader = { readFile(path: string): Promise<{ content: string; truncated?: boolean }> };
+type Reader = {
+  readFile(path: string): Promise<{ content: string; truncated?: boolean }>;
+  downloadFile?(path: string): Promise<{ path: string; base64: string }>;
+};
+
+async function copyText(box: Reader, path: string): Promise<string | undefined> {
+  const read = await box.downloadFile?.(path).catch(() => undefined);
+  if (read?.path !== path) return undefined;
+  const bytes = Buffer.from(read.base64, "base64"), content = bytes.toString("utf8");
+  if (bytes.length <= IMPORT_MAX_FILE_BYTES && Buffer.from(content).equals(bytes)) return content;
+  return undefined;
+}
 
 export async function readShare(box: Reader, work: string, slug: string, held: ReadonlyMap<string, string>): Promise<Package | Problem> {
   if (!/^[a-z0-9][a-z0-9._-]{0,63}$/.test(slug)) return invalid("Choose a valid draft name.");
   try {
     const read = await box.readFile(work + "/skill-drafts/" + slug + ".json");
     if (read.truncated || typeof read.content !== "string") return invalid("The entire draft must be readable.");
-    const pkg = skillShare(read.content, held);
+    const pkg = await skillShare(read.content, held, from => copyText(box, `${work}/skills/${from}`));
     if ("code" in pkg) return pkg;
     return pkg.slug === slug ? pkg : invalid("The draft slug must match its filename.");
   } catch {

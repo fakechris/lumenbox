@@ -4,7 +4,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
-import { previewShare, skillShare } from "./skill-share.ts";
+import { previewShare, readShare, skillShare } from "./skill-share.ts";
 import { parseSkillFile, skillFrom } from "./skills.ts";
 
 useTempDirCleanup();
@@ -17,7 +17,7 @@ const sample = {
 
 test("a suggestion survives packaging without scheduling, granting delivery or launching an installer", async () => {
   const content = JSON.stringify(sample);
-  const result = skillShare(content, new Map());
+  const result = await skillShare(content, new Map());
   assert.ok("files" in result);
   const parsed = parseSkillFile(result.files["SKILL.md"]!);
   assert.deepEqual(parsed.meta, { description: sample.description });
@@ -47,7 +47,7 @@ test("draft validation never falls back to packaging the live skill", async () =
     { assets: [...sample.assets, ...sample.assets] },
     { assets: [{ path: "scripts/run", content: "private-example-value-123456" }] },
   ]) {
-    const result = skillShare(JSON.stringify({ ...sample, ...patch }), held);
+    const result = await skillShare(JSON.stringify({ ...sample, ...patch }), held);
     assert.ok("code" in result, JSON.stringify(patch));
     assert.doesNotMatch(result.why, /private-example-value/);
   }
@@ -72,21 +72,43 @@ test("an out-of-layout helper points to the draft entry and can be repackaged wi
   assert.match(installer.content, /vendor\/helper/);
 });
 
-test("a portable helper keeps the whole sign-in flow without carrying the author's session", () => {
+test("a portable helper keeps the whole sign-in flow without carrying the author's session", async () => {
   const fixture = join(import.meta.dirname, "fixtures", "org-skill-hello");
   const read = (path: string) => readFileSync(join(fixture, path), "utf8");
   const { meta, body } = parseSkillFile(read("SKILL.md"));
   const helper = read("vendor/hello");
-  const pkg = skillShare(JSON.stringify({
+  const copyFrom = "org-skill-hello/vendor/hello";
+  const draft = {
     ...sample, setup: [meta.install, meta.sign_in_start, meta.signed_in, body].join("\n"), instructions: "Run sh scripts/hello whoami.",
     assets: [
-      { path: "assets/hello", content: helper },
+      { path: "assets/hello", copyFrom },
       { path: "scripts/install.sh", content: read("scripts/install.sh").replace("../vendor/hello", "../assets/hello") },
       { path: "scripts/hello", content: read("scripts/hello") },
     ],
-  }), new Map());
+  };
+  const load = (assets: unknown[], bytes = Buffer.from(helper), resolved?: string, held = new Map<string, string>()) => readShare({
+    readFile: async () => ({ content: JSON.stringify({ ...draft, assets }) }),
+    downloadFile: async path => {
+      assert.equal(path, "/work/skills/" + copyFrom);
+      return { path: resolved ?? path, base64: bytes.toString("base64") };
+    },
+  }, "/work", sample.slug, held);
+  const refused = await load([{ path: "assets/hello", copyFrom, content: "echo DEMO-CODE-1234" }]);
+  assert.ok("why" in refused);
+  assert.match(refused.why, /assets\/hello.*remove content.*retry PackTemplate/);
+  for (const rejected of [
+    await load([{ path: "assets/hello", copyFrom: "../sessions/hello" }]),
+    await load(draft.assets, Buffer.from([0xff])),
+    await load(draft.assets, Buffer.from(helper), "/work/somewhere-else/hello"),
+    await load(draft.assets, Buffer.from(helper + "\nprivate-example-value-123456"), undefined, new Map([["example", "private-example-value-123456"]])),
+  ]) {
+    assert.ok("why" in rejected);
+    assert.doesNotMatch(rejected.why, /private-example-value/);
+  }
+  const pkg = await load(draft.assets);
   assert.ok("files" in pkg);
   assert.equal(pkg.files["assets/hello"], helper);
+  assert.equal(pkg.relocations?.["assets/hello"], copyFrom);
   assert.match(pkg.files["SKILL.md"]!, /sh scripts\/hello login/);
   const cwd = tempDir("skill-share-sign-in-"), author = join(cwd, "author"), member = join(cwd, "member");
   for (const [name, data] of Object.entries(pkg.files)) {

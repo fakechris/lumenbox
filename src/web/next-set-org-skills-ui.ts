@@ -436,7 +436,10 @@ function skillLinkBlock() {
     box.appendChild(el("p", "why", t("ui.next.orgSkills.checkDraft")));
     Object.keys(data.files).forEach(function (path) {
       var fold = el("details", "fold"), pre = el("pre", "", data.files[path]);
-      fold.appendChild(el("summary", "", path)); pre.style.whiteSpace = "pre-wrap"; fold.appendChild(pre); box.appendChild(fold);
+      fold.appendChild(el("summary", "", path));
+      var source = data.relocations && data.relocations[path];
+      if (source) fold.appendChild(el("p", "why", t("ui.next.orgSkills.relocated", { source: source })));
+      pre.style.whiteSpace = "pre-wrap"; fold.appendChild(pre); box.appendChild(fold);
     });
     var go = el("button", "act-primary", t("ui.next.orgSkills.offer"));
     go.disabled = !!got.busy;
