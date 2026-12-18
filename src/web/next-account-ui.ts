@@ -119,6 +119,7 @@ function accountLogout(payload) {
 function renderAccount() {
   var wrap = $("acct"), btn = $("acct-btn"), menu = $("acct-menu");
   if (!wrap || !btn || !menu) return;
+  if (navigator.userAgent.indexOf("LumenBoxOrgView/") !== -1) { wrap.hidden = true; return; }
   var me = settings.me;
   if (!me || (!me.name && !me.role && !me.identity)) { wrap.hidden = true; return; }
   wrap.hidden = false;
