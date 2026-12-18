@@ -18,6 +18,22 @@ useTempDirCleanup();
 
 const T0 = Date.parse("2026-09-14T09:00:00Z");
 
+test("a chat turn ending after AskUser keeps its question answerable until the person closes the task", () => {
+  const tasks = new TaskStore(null), watch = new QuestionWatch();
+  const conversation = "feishu-ops", task = tasks.create({
+    title: "Confirm the schedule", requester: "feishu:chris", assigneeId: "a1", conversation,
+    workRoot: { state: { id: "w1", owner: "a1", conversation, generation: 1, epoch: 0, status: "waiting", wait: "confirmation", messages: ["request"], peers: [], awaiting: [] } },
+  })!;
+  tasks.update(task.id, { status: "doing" }, "channel");
+  watch.followTasks(tasks);
+  const { question } = watch.ask({ agentId: "a1", agentName: "Ada", conversation, taskId: task.id, question: "UTC or local time?" });
+  assert.equal(tasks.turnFinished(task.id)?.task.status, "doing");
+  assert.ok(watch.waits(question.id));
+  assert.equal(tasks.update(task.id, { status: "done" }, "feishu:chris")?.task.status, "done");
+  assert.equal(watch.waits(question.id), false);
+  assert.deepEqual(watch.closedIn("a1", conversation), [question]);
+});
+
 test("ordinary board closes retire only bound questions and replay their history after a restart", () => {
   const path = join(tempDir("question-task-close-"), "questions.jsonl"), tasks = new TaskStore(null);
   const task = tasks.create({ title: "Finish report", requester: "web", assigneeId: "a1" })!;

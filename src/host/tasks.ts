@@ -456,6 +456,7 @@ export class TaskStore {
     const task = this.tasks.get(id);
     if (task === undefined) return undefined;
     if (task.status !== "open" && task.status !== "doing" && blockedFor(task) !== "channel-failure") return { task };
+    if (task.workRoot?.state.status === "waiting" && task.workRoot.state.wait === "confirmation") return { task };
     // A turn ending says nothing about a goal (docs/74 §7 R1): the gate does.
     // Except a request the host carried across turn budgets (INV-1823): answered, it is an ordinary request again.
     if (pursuitControlsCard(task.pursuit) || openBlockers(task, this.tasks).length > 0) return { task }; // nor about a task still waiting on others (INV-1740): it stays where it is until they finish
