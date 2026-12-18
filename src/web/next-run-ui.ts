@@ -6,7 +6,8 @@
  * learns one shape. It opens in the panel over the page: the list it was opened from, and the conversation, stay where they are.
  */
 export const NEXT_RUN_CSS = `
-.run-title { margin: 0 0 4px; font-size: 18px; line-height: 1.35; }
+.run-title { margin: 0 0 4px; font-size: 18px; line-height: 1.35; overflow-wrap: anywhere; }
+.run-facts { overflow-wrap: anywhere; }
 .run-facts { color: var(--muted); font-size: 12.5px; margin: 0 0 14px; }
 .run-part { margin: 0 0 18px; }
 .run-part > h2 { margin: 0 0 6px; }
