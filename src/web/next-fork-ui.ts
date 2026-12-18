@@ -454,7 +454,9 @@ function forkInspectorBlock(agent) {
   (forkUi.entries || []).forEach(function (entry) { if (entry.role === "assistant" && typeof entry.text === "string" && forkVisibleText(entry.text)) lastSaid = forkVisibleText(entry.text); });
   var outcome = runPart(t("ui.next.run.result"));
   outcome.dataset.forkResult = fork.id;
-  outcome.appendChild(el("div", "run-words", display.reason || (over ? lastSaid || t("ui.next.fork.noWords") : fork.waitingFor || t("ui.next.fork.stillGoing"))));
+  // "It left no conclusion" is said only once its record has been read: while that is still being read, that is what is said.
+  var unread = over && !lastSaid && (forkUi.loading || forkUi.reading === fork.id);
+  outcome.appendChild(el("div", unread ? "why" : "run-words", display.reason || (unread ? t("ui.next.auto.reading") : over ? lastSaid || t("ui.next.fork.noWords") : fork.waitingFor || t("ui.next.fork.stillGoing"))));
   pane.appendChild(outcome);
   if (fork.worktreeBranch) {
     var made = runPart(t("ui.next.run.outputs"));

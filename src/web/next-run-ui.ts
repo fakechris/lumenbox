@@ -51,7 +51,8 @@ function runProcessList(entries) {
 function runPart(title) { var part = el("section", "run-part"); part.appendChild(el("h2", "group", title)); return part; }
 
 /** A run of a timed task, in the four parts. "got" is the process read; "result" what the results ledger holds of it. */
-function routineRunView(routine, run, got, result) {
+function routineRunView(routine, run, process, delivered) {
+  var got = pageReadHas(process) ? process.value : null, result = pageReadHas(delivered) ? delivered.value : null;
   var box = el("div"), name = routine.name || routine.slug;
   box.appendChild(el("h1", "run-title", t("ui.next.run.of", { name: name })));
   var took = run.ms != null ? t("ui.next.auto.took", { s: Math.round(run.ms / 1000), tokens: (run.tokens || 0).toLocaleString() }) : "";
@@ -71,13 +72,15 @@ function routineRunView(routine, run, got, result) {
   if (result) {
     any = true;
     made.appendChild(el("div", "", runDeliveryWords(result)));
-    if (result.text) made.appendChild(el("pre", "run-body", result.text));
+    if (result.text) { var body = el("pre", "run-body", result.text); if (body.dataset) body.dataset.runDelivered = "1"; made.appendChild(body); }
   }
-  if (!any) made.appendChild(el("div", "why", t("ui.next.run.noOutputs")));
+  // "It produced nothing" is said only of a read that came back: while it is read, or when it failed, that is what is said.
+  var unread = pageReadHas(delivered) ? null : pageReadNote(delivered);
+  if (unread) made.appendChild(unread); else if (!any) made.appendChild(el("div", "why", t("ui.next.run.noOutputs")));
   box.appendChild(made);
 
   var how = runPart(t("ui.next.run.how"));
-  if (!got) how.appendChild(el("div", "why", t("ui.next.auto.reading")));
+  if (!got) how.appendChild(pageReadNote(process) || el("div", "why", t("ui.next.auto.reading")));
   else if (got.elsewhere) how.appendChild(el("div", "why", t("ui.next.run.elsewhere")));
   else if (got.coverage === "none") how.appendChild(el("div", "why", t("ui.next.run.none")));
   else {
@@ -113,12 +116,12 @@ function routineRunView(routine, run, got, result) {
 
 /** The actions a run offers now: none to a viewer or while it runs; to run again always; and for a run that went wrong, to ask its agent or to pause the routine. */
 function routineRunWays(routine, run) {
-  if (!canDriveAgents() || run.outcome === "running" || routine.pastOnly) return [];
+  if (!canDriveAgents() || nextRunKind(run.outcome) === "running" || routine.pastOnly) return [];
   var post = function (path, body, said) { return function (undo) {
     postJson(path, body).then(function () { toast(t(said)); closePanel(); auto.runs = null; reloadAuto(); }, function (error) { undo(); failed(error); });
   }; };
-  var where = { slug: routine.slug, boxId: routine.boxId }, wrong = ["failed", "blocked", "unreported", "interrupted", "partial"].indexOf(run.outcome) >= 0, ways = [];
-  if (run.outcome === "observed") ways.push({ key: "normal", first: true, go: post("/api/schedules/mode", { slug: routine.slug, boxId: routine.boxId, mode: "auto" }, "ui.next.auto.mode.nowRunning") });
+  var where = { slug: routine.slug, boxId: routine.boxId }, kind = nextRunKind(run.outcome), wrong = kind === "wrong", ways = [];
+  if (kind === "recorded") ways.push({ key: "normal", first: true, go: post("/api/schedules/mode", { slug: routine.slug, boxId: routine.boxId, mode: "auto" }, "ui.next.auto.mode.nowRunning") });
   ways.push({ key: "again", first: wrong, go: post("/api/schedules/run", where, "ui.next.auto.started") });
   if (wrong && run.agentId) ways.push({ key: "ask", go: function (undo) {
     // The person's own question, drafted where they type and sent by them; the run stays open beside the conversation where there is room.
@@ -139,19 +142,41 @@ function renderRunPanel() {
   if (!open) return;
   $("panel-chip").className = "chip"; $("panel-chip").textContent = runOutcome(open.run);
   $("panel-who").textContent = [open.run.agentName || "", agoText(open.run.at)].filter(Boolean).join(" · ");
-  $("panel-inner").replaceChildren(routineRunView(open.routine, open.run, open.got, open.result));
+  $("panel-inner").replaceChildren(routineRunView(open.routine, open.run, open.process, open.delivered));
 }
 
-/** Opens one run of a timed task in the panel. Two reads: how it went (its own entries), and what the results ledger holds of it. */
+/** Reads what the open run did and what the results ledger holds of it: each its own read, each said as it stands. */
+function readRunPanel(open) {
+  var routine = open.routine, still = function () { return panel.run === open; };
+  var query = "slug=" + encodeURIComponent(routine.slug) + "&boxId=" + encodeURIComponent(routine.boxId || "") + "&run=" + encodeURIComponent(open.run.run);
+  pageRead(open, "process", function () { return getJson("/api/schedules/runs/process?" + query); }, still, renderRunPanel);
+  pageRead(open, "delivered", function () { return getJson("/api/schedules/results?" + query + "&limit=1").then(function (got) { return (got.results || [])[0] || null; }); }, still, renderRunPanel);
+}
+
+/**
+ * A run opened while it was going is followed to its end: its row is read again by its id until it is no longer running,
+ * and then what it did and produced are read once more. The panel shows the run as the record has it, not as it was when opened.
+ */
+function followRunPanel(open) {
+  if (nextRunKind(open.run.outcome) !== "running") return;
+  setTimeout(function () {
+    if (panel.run !== open) return;
+    getJson(runsPath(open.routine)).then(function (got) {
+      if (panel.run !== open) return;
+      var now = (got.runs || []).filter(function (one) { return one.run === open.run.run; })[0];
+      if (now) open.run = now;
+      if (now && nextRunKind(now.outcome) !== "running") readRunPanel(open); else followRunPanel(open);
+      renderRunPanel();
+    }, function () { if (panel.run === open) followRunPanel(open); });
+  }, 3000);
+}
+
+/** Opens one run of a timed task in the panel. */
 function openRunPanel(routine, run) {
   if (panel.taskId) closePanel();
-  var mine = panel.run = { routine: routine, run: run, got: null, result: null, briefOpen: false };
+  var open = panel.run = { routine: routine, run: run, process: null, delivered: null, briefOpen: false };
   document.body.dataset.panel = "run";
   $("panel").hidden = false; $("scrim").hidden = false;
-  renderRunPanel();
-  var query = "slug=" + encodeURIComponent(routine.slug) + "&boxId=" + encodeURIComponent(routine.boxId || "") + "&run=" + encodeURIComponent(run.run);
-  getJson("/api/schedules/runs/process?" + query).then(function (got) { if (panel.run === mine) { mine.got = got; renderRunPanel(); } },
-    function () { if (panel.run === mine) { mine.got = { coverage: "none", entries: [] }; renderRunPanel(); } });
-  getJson("/api/schedules/results?" + query + "&limit=1").then(function (got) { if (panel.run === mine) { mine.result = (got.results || [])[0] || null; renderRunPanel(); } }, function () {});
+  readRunPanel(open); renderRunPanel(); followRunPanel(open);
 }
 `;

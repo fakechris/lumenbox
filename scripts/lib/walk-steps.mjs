@@ -2484,8 +2484,8 @@ export const STEPS = [
       const whole = c.page.locator("#panel");
       for (const n of [2, 1]) {
         await rows.filter({ hasText: `Result from run ${n}` }).getByRole("button", { name: c.t("ui.next.run.open"), exact: true }).click();
-        if (!await until(c.page, async () => (await whole.locator(".run-part pre.run-body").allTextContents()).some(Boolean) && (await whole.locator(".run-steps li.said").count()) > 0, 5000, 100)) throw new Error(`routine run ${n} did not show a result or its steps`);
-        c.routineResultTexts.unshift((await whole.locator(".run-part pre.run-body").allTextContents())[0]);
+        if (!await until(c.page, async () => (await whole.locator("[data-run-delivered]").allTextContents()).some(Boolean) && (await whole.locator(".run-steps li.said").count()) > 0, 5000, 100)) throw new Error(`routine run ${n} did not show a result or its steps`);
+        c.routineResultTexts.unshift((await whole.locator("[data-run-delivered]").allTextContents())[0]);
         if (n === 2) {
           c.runOpened = inc(await whole.innerText(), c.t("ui.next.run.brief")) && (await whole.locator(".run-steps li.said").allTextContents()).some(text => inc(text, "Result from run 2"));
           c.runOpenedOverList = await rows.first().isVisible();
