@@ -255,6 +255,61 @@ function consentBlock() {
 
 /** Settings → Mine: offer a skill from a box you may enter, and what became of what you offered. On an organisation only. */
 var mySkillOffers = { data: null, box: "", skills: null, warned: "" };
+/** A link identifies a version, never the right to view or publish it. */
+function skillLinkBlock() {
+  var q = new URLSearchParams(location.search), slug = q.get("skillDraft"), digest = q.get("digest");
+  if (!slug && !q.get("orgSkill")) return null;
+  var box = el("section", "setting"), key = q.toString();
+  box.appendChild(el("h2", "group", t(slug ? "ui.next.orgSkills.preview" : "ui.next.orgSkills.shared")));
+  var request = { draft: true, box: q.get("source"), skill: slug };
+  if (mySkillOffers.linkKey !== key) {
+    mySkillOffers.linkKey = key; mySkillOffers.link = null;
+    var read = slug ? postJson("/api/org-skills/offer", request) : getJson("/api/org-skills/offers/mine?shared=" + encodeURIComponent(q.get("orgSkill")) + "&digest=" + encodeURIComponent(digest));
+    read.then(function (got) {
+      if (mySkillOffers.linkKey === key) { mySkillOffers.link = got; render(); }
+    }, function () { if (mySkillOffers.linkKey === key) { mySkillOffers.link = {}; render(); } });
+  }
+  var got = mySkillOffers.link, data = got && (got.preview || got.shared);
+  if (!data || data.digest !== digest) {
+    box.appendChild(el("p", "why", t(got ? "ui.next.orgSkills.unavailable" : "ui.next.auto.reading")));
+    return box;
+  }
+  box.appendChild(el("h3", "", data.slug));
+  if (got.submitted) { box.appendChild(el("p", "why", t("ui.next.orgSkills.offered"))); return box; }
+  if (slug) {
+    box.appendChild(el("p", "why", t("ui.next.orgSkills.checkDraft")));
+    Object.keys(data.files).forEach(function (path) {
+      var fold = el("details", "fold"), pre = el("pre", "", data.files[path]);
+      fold.appendChild(el("summary", "", path)); pre.style.whiteSpace = "pre-wrap"; fold.appendChild(pre); box.appendChild(fold);
+    });
+    var go = el("button", "act-primary", t("ui.next.orgSkills.offer"));
+    go.disabled = !!got.busy;
+    go.addEventListener("click", function () {
+      if (got.busy) return;
+      go.disabled = got.busy = true;
+      postJson("/api/org-skills/offer", Object.assign({}, request, { digest: data.digest })).then(function () {
+        got.submitted = true; mySkillOffers.data = null; render();
+      }, function (e) { go.disabled = got.busy = false; failed(e); });
+    });
+    box.appendChild(go);
+  } else {
+    box.appendChild(el("p", "why", data.description));
+    var agents = Object.values(next.agents).map(function (a) { return [a.id, a.name + " · " + a.boxId]; });
+    var pick = selectOf([["", t("ui.next.orgSkills.chooseAgent")]].concat(agents), "");
+    var start = el("button", "act-primary", t("ui.next.orgSkills.configure"));
+    start.disabled = true;
+    pick.addEventListener("change", function () { start.disabled = !pick.value; });
+    start.addEventListener("click", function () {
+      if (!next.agents[pick.value]) return;
+      openChat(pick.value);
+      var k = chatTarget();
+      if (!chatDraft(k)) setChatDraft(k, t("ui.next.orgSkills.setupDraft", { slug: data.slug, version: data.version }));
+    });
+    box.appendChild(pick); box.appendChild(start);
+  }
+  return box;
+}
+
 function offerSkillBlock() {
   if (mySkillOffers.data === null) {
     mySkillOffers.data = false;
@@ -297,6 +352,11 @@ function offerSkillBlock() {
   (mySkillOffers.data.offers || []).slice().reverse().forEach(function (offer) {
     var text = offer.name + " · " + agoText(offer.at) + " — " + t("ui.next.orgSkills.offerState." + offer.state) + (offer.reason ? ": " + offer.reason : "");
     var p = el("p", "why", text); p.setAttribute("data-my-offer", offer.state); box.appendChild(p);
+    if (offer.state === "approved") {
+      var share = el("a", "", t("ui.next.orgSkills.shared"));
+      share.href = "/?view=settings&pane=mine&orgSkill=" + encodeURIComponent(offer.slug) + "&digest=" + encodeURIComponent(offer.digest);
+      box.appendChild(share);
+    }
   });
   return box;
 }

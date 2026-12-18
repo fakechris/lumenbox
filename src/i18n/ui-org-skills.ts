@@ -1,5 +1,12 @@
 /** Settings → Team → Organisation skills: the organisation's skill library, placed in every box (INV-2222, docs/109 §6). */
 export const UI_ORG_SKILLS: Record<string, readonly [string, string]> = {
+  "ui.next.orgSkills.preview": ["查看提报内容", "Review draft"],
+  "ui.next.orgSkills.shared": ["组织技能链接", "Organisation skill link"],
+  "ui.next.orgSkills.unavailable": ["此版本已变更、撤下或无权查看，请向分享者索取新链接。", "This version changed, was withdrawn or is unavailable to you. Ask the author for a current link."],
+  "ui.next.orgSkills.checkDraft": ["逐个检查文件，移除私人信息。提交后管理员可查看全部内容，批准后组织成员可用。定时任务默认关闭。", "Check each file for private information. Admins see the submitted files. Approval makes them available across the organisation. Scheduling stays off."],
+  "ui.next.orgSkills.chooseAgent": ["选择已有智能体", "Choose an existing agent"],
+  "ui.next.orgSkills.configure": ["在对话里配置", "Set up in chat"],
+  "ui.next.orgSkills.setupDraft": ["请引导我配置组织技能{slug}（版本{version}）。先核对组织来源和版本，再检查依赖、持久化目录和登录。先手动试用，暂不开启定时任务或对外发送。", "Help me set up organisation skill {slug} version {version}. Check the organisation source and version, dependencies, persistent storage and sign-in. Start with a manual trial. Leave scheduling and external delivery off."],
   "ui.next.orgSkills.title": ["组织 skill", "Organisation skills"],
   "ui.next.orgSkills.note": ["管理员在这里发布一次，组织里每个沙盒的智能体都能用，在沙盒里只读。更新和撤下对所有沙盒生效；没连接的沙盒在重新连上时同步。", "Published here once by an Admin, a skill is available to the agents of every sandbox of the organisation, read-only there. An update or a withdrawal reaches every sandbox; a sandbox that is not connected is synced when it comes back."],
   "ui.next.orgSkills.none": ["还没有发布任何组织 skill。", "No organisation skill has been published yet."],
