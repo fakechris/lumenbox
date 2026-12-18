@@ -21,8 +21,11 @@
  */
 
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { COOKIE_NAME } from "./auth.ts";
 
 export const SESSION_COOKIE = "agentbox_who";
+export const SESSION_ACCOUNTS_COOKIE = "agentbox_accounts";
+export const MAX_SESSION_ACCOUNTS = 8;
 
 /**
  * The signing key for sessions.
@@ -103,13 +106,54 @@ export function readSession(value: string | undefined, key: string): Session | u
  */
 export const SESSION_MAX_AGE_SECONDS = 30 * 24 * 3_600;
 
-/** The Set-Cookie line for a fresh session. HttpOnly: nothing in the page reads it. */
-export function sessionCookie(identity: string, key: string, epoch = 0, secure = false, signedAt?: number): string {
+/** The Set-Cookie line for an already-signed session value. HttpOnly: nothing in the page reads it. */
+export function sessionCookieForRaw(raw: string, secure = false): string {
   return (
-    `${SESSION_COOKIE}=${encodeURIComponent(makeSession(identity, key, epoch, signedAt))}; Path=/; ` +
+    `${SESSION_COOKIE}=${encodeURIComponent(raw)}; Path=/; ` +
     // Under TLS the cookie says so, and the browser stops offering it over plain HTTP —
     // which is the case this flag exists for (INV-578). Not set on a loopback or an
     // explicitly insecure publish, where marking it Secure would stop it being stored.
+    (secure ? "Secure; " : "") +
+    `Max-Age=${SESSION_MAX_AGE_SECONDS}; HttpOnly; SameSite=Lax`
+  );
+}
+
+/** The Set-Cookie line for a fresh session. HttpOnly: nothing in the page reads it. */
+export function sessionCookie(identity: string, key: string, epoch = 0, secure = false, signedAt?: number): string {
+  return sessionCookieForRaw(makeSession(identity, key, epoch, signedAt), secure);
+}
+
+/** Clears the active identity session cookie in this browser. */
+export function clearSessionCookie(secure = false): string {
+  return `${SESSION_COOKIE}=; Path=/; ${secure ? "Secure; " : ""}Max-Age=0; HttpOnly; SameSite=Lax`;
+}
+
+/** Clears the local operator UI token cookie in this browser. */
+export function clearUiCookie(secure = false): string {
+  return `${COOKIE_NAME}=; Path=/; ${secure ? "Secure; " : ""}Max-Age=0; HttpOnly; SameSite=Lax`;
+}
+
+/** All signed sessions carried in the browser's multi-account cookie, dropping any that do not verify. */
+export function readAccountSessions(value: string | undefined, key: string): { raw: string; session: Session }[] {
+  if (value === undefined || value === "") return [];
+  const out: { raw: string; session: Session }[] = [];
+  for (const part of value.split("\n")) {
+    const raw = part.trim();
+    if (raw === "") continue;
+    const session = readSession(raw, key);
+    if (session !== undefined) out.push({ raw, session });
+  }
+  return out;
+}
+
+/** The Set-Cookie line holding all signed-in accounts in this browser, or clearing it when empty. */
+export function makeAccountsCookie(rawSessions: readonly string[], secure = false): string {
+  const kept = rawSessions.slice(0, MAX_SESSION_ACCOUNTS);
+  if (kept.length === 0) {
+    return `${SESSION_ACCOUNTS_COOKIE}=; Path=/; ${secure ? "Secure; " : ""}Max-Age=0; HttpOnly; SameSite=Lax`;
+  }
+  return (
+    `${SESSION_ACCOUNTS_COOKIE}=${encodeURIComponent(kept.join("\n"))}; Path=/; ` +
     (secure ? "Secure; " : "") +
     `Max-Age=${SESSION_MAX_AGE_SECONDS}; HttpOnly; SameSite=Lax`
   );
