@@ -4,6 +4,7 @@ import { parseSchedule } from "./schedule-time.ts";
 import { IMPORT_MAX_FILE_BYTES, IMPORT_MAX_FILES, IMPORT_MAX_TOTAL_BYTES } from "./skill-import.ts";
 import { SKILL_FILENAME } from "./skills.ts";
 import type { AgentBus } from "../agents/bus.ts";
+import type { DownloadFileResult } from "../protocol/index.ts";
 import type { TurnEvent } from "./turn-events.ts";
 import type { Redactor } from "./redact-outbound.ts";
 
@@ -73,12 +74,15 @@ export async function skillShare(raw: string, held: ReadonlyMap<string, string>,
 
 type Reader = {
   readFile(path: string): Promise<{ content: string; truncated?: boolean }>;
-  downloadFile?(path: string): Promise<{ path: string; base64: string }>;
+  downloadFile?(path: string): Promise<Pick<DownloadFileResult, "path" | "base64" | "work_root">>;
 };
 
-async function copyText(box: Reader, path: string): Promise<string | undefined> {
+async function copyText(box: Reader, work: string, source: string): Promise<string | undefined> {
+  const path = work + "/skills/" + source;
   const read = await box.downloadFile?.(path).catch(() => undefined);
-  if (read?.path !== path) return undefined;
+  if (!read) return undefined;
+  const root = read.work_root?.path === work ? read.work_root.resolved : work;
+  if (read.path !== root + "/skills/" + source) return undefined;
   const bytes = Buffer.from(read.base64, "base64"), content = bytes.toString("utf8");
   if (bytes.length <= IMPORT_MAX_FILE_BYTES && Buffer.from(content).equals(bytes)) return content;
   return undefined;
@@ -89,7 +93,7 @@ export async function readShare(box: Reader, work: string, slug: string, held: R
   try {
     const read = await box.readFile(work + "/skill-drafts/" + slug + ".json");
     if (read.truncated || typeof read.content !== "string") return invalid("The entire draft must be readable.");
-    const pkg = await skillShare(read.content, held, from => copyText(box, `${work}/skills/${from}`));
+    const pkg = await skillShare(read.content, held, from => copyText(box, work, from));
     if ("code" in pkg) return pkg;
     return pkg.slug === slug ? pkg : invalid("The draft slug must match its filename.");
   } catch {

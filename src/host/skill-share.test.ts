@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
@@ -14,6 +14,35 @@ const sample = {
   instructions: "Make a local draft.", schedule: "0 9 * * 1",
   assets: [{ path: "references/style.md", content: "Use short sentences." }],
 };
+
+test("relocation accepts the box's symlinked work root but refuses links under skills", async () => {
+  const parent = tempDir("skill-share-work-");
+  const work = join(parent, "work"), realWork = join(parent, "real-work");
+  const folder = join(realWork, "skills", "notes", "vendor");
+  mkdirSync(folder, { recursive: true });
+  writeFileSync(join(folder, "helper"), "original bytes\n");
+  writeFileSync(join(realWork, "private"), "not a helper");
+  symlinkSync(realWork, work, "dir");
+  symlinkSync(join(realWork, "private"), join(folder, "other"));
+  const previousWork = process.env.AGENTBOX_WORK_DIR;
+  process.env.AGENTBOX_WORK_DIR = work;
+  const { downloadFile } = await import("../boxd/fs-service.ts").finally(() => {
+    if (previousWork === undefined) delete process.env.AGENTBOX_WORK_DIR;
+    else process.env.AGENTBOX_WORK_DIR = previousWork;
+  });
+  const load = (file: string) => readShare({
+    readFile: async () => ({
+      content: JSON.stringify({ ...sample, assets: [{ path: "assets/helper", copyFrom: "notes/vendor/" + file }] }),
+    }),
+    downloadFile: path => downloadFile({ path }),
+  }, work, sample.slug, new Map());
+  const result = await load("helper");
+  assert.ok("files" in result, "why" in result ? result.why : undefined);
+  assert.equal(result.files["assets/helper"], "original bytes\n");
+  const escaped = await load("other");
+  assert.ok("why" in escaped);
+  assert.match(escaped.why, /Could not copy notes\/vendor\/other/);
+});
 
 test("a suggestion survives packaging without scheduling, granting delivery or launching an installer", async () => {
   const content = JSON.stringify(sample);

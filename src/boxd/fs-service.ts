@@ -184,7 +184,9 @@ async function requireDownloadable(path: string | undefined, workRoot?: string):
 }
 
 export async function downloadFile(request: DownloadFileRequest): Promise<DownloadFileResult> {
-  const path = await requireDownloadable(request.path);
+  const root = resolve(DOWNLOAD_ROOT);
+  const resolved = await realpath(root).catch(() => root);
+  const path = await requireDownloadable(request.path, resolved);
   const info = await stat(path);
   if (info.isDirectory()) throw new Error(`${path} is a directory`);
   if (!info.isFile()) throw new Error(`${path} is not a regular file`);
@@ -197,6 +199,7 @@ export async function downloadFile(request: DownloadFileRequest): Promise<Downlo
   const bytes = await fsReadFile(path);
   return {
     path,
+    ...(root === resolved ? {} : { work_root: { path: root, resolved } }),
     size: info.size,
     media_type: MEDIA_TYPES[extname(path).toLowerCase()] ?? "application/octet-stream",
     base64: bytes.toString("base64"),
