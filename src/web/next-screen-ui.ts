@@ -372,6 +372,7 @@ function renderScreen() {
   pane.hidden = !shown;
   $("screen-toggle").hidden = next.view !== "chat" || !agent;
   $("screen-toggle").setAttribute("aria-pressed", String(shown));
+  if (!shown || screen2.tab !== "overview") screen2.overview = null;
   if (!shown) { body.replaceChildren(); return; }
   document.querySelectorAll("[data-screen]").forEach(function (button) {
     button.setAttribute("aria-pressed", String(button.dataset.screen === screen2.tab));

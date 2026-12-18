@@ -33,6 +33,8 @@ const PROCESS = {
 function world(reads: Record<string, unknown>, drive = true, run: Record<string, unknown> = RUN, routine: Record<string, unknown> = ROUTINE) {
   const t = (key: string, args?: Record<string, unknown>) => tr(key, "en", args as Record<string, string>);
   const nodes: Record<string, Node> = {}, asked: string[] = [], posts: string[] = [], shown: unknown[] = [], drafts: string[] = [];
+  const byChat = new Map<string, string>();
+  let target = "";
   const $ = (id: string) => nodes[id] ??= new Node("div");
   const context = vm.createContext({
     settings: { routines: null, me: { role: "driver" } }, boxes: { state: {} }, next: { view: "auto", agents: {} }, chat: {}, auto: {}, panel: { taskId: "", run: null },
@@ -42,12 +44,13 @@ function world(reads: Record<string, unknown>, drive = true, run: Record<string,
     canOperateInstallation: () => false, canDriveAgents: () => drive, failed: () => {}, toast: () => {}, closePanel: () => {}, reloadAuto: () => {},
     getJson: (path: string) => { asked.push(path.split("?")[0]!); const got = reads[path.split("?")[0]!]; return got === undefined ? Promise.reject(new Error("none")) : Promise.resolve(got); },
     postJson: (path: string, body: Record<string, unknown>) => { posts.push(path + (body.mode ? ":" + body.mode : "")); return new Promise(() => {}); }, openChat: () => {},
-    showConversation: (agentId: string, conversation: string, beside: boolean) => { shown.push([agentId, conversation, beside]); }, chatTarget: () => "target",
-    setChatDraft: (_key: string, text: string) => { drafts.push(text); }, setTimeout: (run: () => void) => { run(); return 0; },
+    showConversation: (agentId: string, conversation: string, beside: boolean) => { shown.push([agentId, conversation, beside]); target = JSON.stringify([agentId, conversation]); },
+    chatTarget: () => target, chatDraft: (key: string) => byChat.get(key) ?? "",
+    setChatDraft: (key: string, text: string) => { drafts.push(text); byChat.set(key, text); }, setTimeout: (run: () => void) => { run(); return 0; },
   });
   vm.runInContext(NEXT_AUTO_JS + NEXT_RUN_JS, context);
   const open = async () => { vm.runInContext("openRunPanel", context)(routine, run); await new Promise(resolve => setImmediate(resolve)); return $("panel-inner"); };
-  return { open, asked, posts, shown, drafts, $, context };
+  return { open, asked, posts, shown, drafts, byChat, $, context };
 }
 
 test("a run opens as what it is, its result, what it produced, and how it did it, in that order", async () => {
@@ -90,6 +93,14 @@ test("a run offers what fits how it ended, each with a line saying what it does"
   press(inner, "Ask Security operations");
   assert.deepEqual(failed.shown, [["sec", "main", true]], "its conversation is shown beside the run, which stays open");
   assert.match(failed.drafts[0]!, /^About the run of the timed task “Alert watch” at /);
+  const key = JSON.stringify(["sec", "main"]);
+  assert.equal(failed.byChat.get(key), failed.drafts[0]);
+  const edited = failed.drafts[0] + "Why did it fail?";
+  failed.byChat.set(key, edited);
+  press(inner, "Ask Security operations");
+  assert.equal(failed.byChat.get(key), edited, "asking again keeps the unsent question exactly as edited");
+  assert.equal(failed.drafts.length, 1, "the second press did not write a new draft");
+  assert.equal(failed.$("panel-inner"), inner, "the run panel is still open");
   press(inner, "Pause this timed task");
   assert.deepEqual(failed.posts, ["/api/schedules/pause"]);
   assert.deepEqual(buttons(await world(reads, true, { ...RUN, outcome: "failed", agentId: "sec" }, { ...ROUTINE, paused: true }).open()), ["Run it again", "Ask Security operations"], "a paused routine is not offered pausing");

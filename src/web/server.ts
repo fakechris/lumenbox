@@ -783,7 +783,9 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
       // conversation is the one that was asked.
       // It waits on the person whose turn asked, not on all who share the sandbox (INV-2329); a turn nobody signed in to is the installation's one Admin's, as GET /api/me (INV-2343).
       const forPerson = input.principalId ?? soleAdmin(principals.list());
-      const watched = questions.ask({ work: input.work,
+      const taskId = input.taskId ?? input.work?.taskId, task = taskId ? orchestrator.tasks?.get(taskId) : undefined;
+      if (task?.status === "done" || task?.status === "dropped") return undefined;
+      const watched = questions.ask({ work: input.work, taskId,
         agentId: input.agentId,
         agentName: input.agentName,
         conversation: input.conversation ?? "main",
@@ -2383,6 +2385,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
   broadcastSettlements(orchestrator.policy, broadcast); // every ending, however it came about (INV-2849)
   broadcastWaits({ secrets: pendingSecrets, handovers: pendingHandovers, questions }, broadcast);
   channels.waitCards.follow(orchestrator.policy.settlements, questions.endings); // a chat's card says how its wait ended (INV-2931)
+  questions.followTasks(orchestrator.tasks);
   orchestrator.policy.onApprovalRequested = approval => {
     broadcast(pendingEvent(approval));
     const to = organisation() ? approvalChatTarget(approval, { owner: ownedWait, mayAnswer: chatApprovals.mayAnswer, personOf: id => principals.personOf(id)?.id,
@@ -2927,7 +2930,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
     const transcript = registry.readTranscript(id, conversation);
     return withKeptState(toDisplayEntries(transcript, registry.list().map(record => ({ id: record.id, name: record.profile.name })),
       callId => orchestrator.policy.verdicts.get(callId), conversations.chatKeyFor(conversation) !== undefined, messageId => orchestrator.bus.heard?.get(id, messageId), turn => orchestrator.bus.heard?.saidIn(id, turn) ?? [],
-      questionIdForCall(transcript, questions.list(), id, conversation)), orchestrator.tasks?.path, id, conversation); // a sent copy let go is said (INV-2769)
+      questionIdForCall(transcript, questions, id, conversation)), orchestrator.tasks?.path, id, conversation);
   };
   keepToConfiguredLimit(orchestrator.tasks?.path, log); // the kept files' limit: at start, then after each Tell that kept a file (kept-limit.ts)
   const sendDeps: SendMessageDeps = { has: id => registry.has(id), modelReady: id => modelReady(registry, orchestrator.provider, id), log, // a person's message (send-message.ts)

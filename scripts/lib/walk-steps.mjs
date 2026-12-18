@@ -2456,9 +2456,12 @@ export const STEPS = [
     act: async c => {
       const name = "WALK-ROUTINE-RESULT";
       const { slug } = await c.api("/api/automations", {
-        name, body: "Report the synthetic result.", triggerType: "schedule", schedule: "0 0 1 1 *", timezone: "UTC", agent: c.meta.agent,
+        name, body: "Report the synthetic result.", triggerType: "schedule", schedule: "0 0 1 1 *", timezone: "UTC",
       });
       await c.api("/api/schedules/resume", { slug });
+      await c.page.evaluate(() => navigateView("auto"));
+      const routine = c.page.locator("#view .row button.open").filter({ hasText: name });
+      await routine.waitFor({ state: "visible" });
       const runs = () => c.get("/api/schedules/runs?slug=" + encodeURIComponent(slug));
       for (const n of [1, 2]) {
         await c.api("/api/schedules/run", { slug });
@@ -2467,10 +2470,11 @@ export const STEPS = [
       const [newer, older] = (await runs()).runs;
       c.routineResultsClose = Date.parse(newer.at) - Date.parse(older.at) < 120000;
       const { schedules } = await c.get("/api/schedules");
-      const nextRun = schedules.find(row => row.slug === slug).nextRun;
+      const fresh = schedules.find(row => row.slug === slug);
+      const nextRun = fresh.nextRun;
+      c.routineSnapshotStale = fresh.runnerId === c.meta.agent && !!fresh.lastResult && !await c.page.evaluate(slug =>
+        settings.routines.find(row => row.slug === slug)?.lastResult, slug);
       const when = await c.page.evaluate(at => new Date(at).toLocaleString(document.documentElement.lang, { dateStyle: "medium", timeStyle: "short" }), nextRun);
-      await c.page.evaluate(() => navigateView("auto"));
-      const routine = c.page.locator("#view .row button.open").filter({ hasText: name });
       c.routineNextTime = await routine.innerText();
       c.routineExpectedTime = c.t("ui.next.auto.next", { when });
       await routine.click();
@@ -2489,14 +2493,57 @@ export const STEPS = [
         }
         await c.page.locator("#panel-close").click();
       }
+      await c.page.locator(".agent .title").getByText("Ada", { exact: true }).first().click();
+      await c.page.locator("#screen-toggle").click();
+      const overview = c.page.locator("#screen .overview-pane .row").filter({ hasText: name });
+      await overview.getByRole("button", { name: c.t("ui.next.run.openLast"), exact: true }).click();
+      c.defaultRoutineOpened = await until(c.page, async () => inc(await whole.innerText(), "Result from run 2"), 5000, 100);
+      await c.page.locator("#panel-close").click();
       await c.api("/api/schedules/pause", { slug });
       await c.open();
     },
     expect: async c => [
+      ...want(c.routineSnapshotStale, "the overview must follow a routine-page snapshot taken before the results existed"),
       ...want(c.runOpened && c.runOpenedOverList && !inc(c.runOpenedText, "Result from run 1"), `the opened run must show its brief and its own words over the list: ${c.runOpenedText}`),
+      ...want(c.defaultRoutineOpened, "the default agent's overview did not open its routine's latest run"),
       ...want(c.routineResultsClose && c.routineResultTexts.join("|") === "Result from run 1|Result from run 2",
         `each run must show its own result: ${JSON.stringify(c.routineResultTexts)}`),
       ...want(inc(c.routineNextTime, c.routineExpectedTime), `next run should use the page's language: ${c.routineNextTime}`),
+    ],
+    needs: 0,
+  },
+  {
+    name: "asking about a failed routine run twice keeps the edited draft and the docked panel",
+    act: async c => {
+      const name = "WALK-ROUTINE-QUESTION";
+      const { slug } = await c.api("/api/automations", {
+        name, body: "Report the sample failure.", triggerType: "schedule", schedule: "0 0 1 1 *", timezone: "UTC",
+      });
+      await c.api("/api/schedules/resume", { slug });
+      await c.api("/api/schedules/run", { slug });
+      const runs = () => c.get("/api/schedules/runs?slug=" + encodeURIComponent(slug));
+      if (!await until(c.page, async () => (await runs()).runs?.[0]?.outcome === "failed", 10000, 100)) throw new Error("the failed routine did not finish");
+      await c.open();
+      await c.page.locator("#screen-toggle").click();
+      const overview = c.page.locator("#screen .overview-pane .row").filter({ hasText: name });
+      await overview.getByRole("button", { name: c.t("ui.next.run.openLast"), exact: true }).click();
+      await c.page.locator("#screen-toggle").click();
+      const ask = c.page.locator("#panel").getByRole("button", { name: c.lang === "zh" ? /^去问\s*Ada$/ : /^Ask Ada$/ });
+      const composer = c.page.locator("#composer-text");
+      await ask.click();
+      const drafted = await composer.inputValue();
+      c.runDrafted = inc(drafted, name);
+      const edited = drafted + " Was the sample saved?";
+      await composer.fill(edited);
+      await ask.click();
+      c.runDraftKept = await composer.inputValue() === edited && await ask.isVisible();
+      await composer.fill("");
+      await c.page.locator("#panel-close").click();
+      await c.api("/api/schedules/pause", { slug });
+    },
+    expect: async c => [
+      ...want(c.runDrafted, "Ask did not draft a question about the failed run"),
+      ...want(c.runDraftKept, "asking again lost the edited draft or closed the docked run panel"),
     ],
     needs: 0,
   },
@@ -2778,6 +2825,45 @@ export const STEPS = [
     needs: 0,
   },
   {
+    name: "Closing paused requests makes their AskUser questions moot and clears Needs you",
+    closeWaitFixture: true,
+    act: async c => {
+      await c.open();
+      c.closedWaits = [];
+      c.said.push(...c.meta.closeWaits.map(fixture => fixture.title));
+      for (const fixture of c.meta.closeWaits) {
+        const inbox = (await c.get("/api/attention")).mine ?? [];
+        const item = inbox.find(row => row.answer?.questionId === fixture.questionId);
+        if (!item || fixture.held && !inbox.some(row => row.kind === "reauthorize" && row.ref === fixture.id))
+          throw new Error("expected the request's AskUser question and its authorization hold in Needs you");
+        await c.page.locator("#needs").click();
+        await c.page.locator(`#view [data-question-id="${fixture.questionId}"] .open`).click();
+        const card = c.page.locator(`.thread .ask[data-question-id="${fixture.questionId}"]`);
+        await card.locator(".question-answer textarea").waitFor({ state: "visible" });
+        await c.page.locator('[data-nav="work"]').click();
+        await c.page.locator("#view [data-work]").filter({ hasText: fixture.title }).locator("button.open").click();
+        const panel = c.page.locator("#panel");
+        if (fixture.held) await panel.getByText(c.t("ui.next.panel.mandateStale.requester-cannot-drive")).waitFor({ state: "visible" });
+        const localized = !fixture.held || !(await panel.innerText()).includes("mandate stale: requester-cannot-drive");
+        await panel.getByRole("button", { name: c.t("ui.next.act.markDone"), exact: true }).click();
+        const done = await until(c.page, async () => (await c.get(`/api/tasks/item?task=${fixture.id}`)).task?.status === "done", 5000, 100);
+        if (!done) throw new Error("Mark done did not close " + fixture.title);
+        const refusal = await c.api("/api/prompt", { agent: c.meta.agent, conversation: item.answer.conversation, questionId: fixture.questionId, text: "UTC" },
+          { "accept-language": c.lang }).catch(error => String(error));
+        await c.page.locator("#panel-close").click();
+        await c.page.evaluate(({ agent, conversation }) => showConversation(agent, conversation), { agent: c.meta.agent, conversation: item.answer.conversation });
+        await card.getByText(c.t("ui.next.chat.questionClosed"), { exact: true }).waitFor({ state: "visible" });
+        const cleared = await until(c.page, async () => !(await c.get("/api/attention")).mine.some(row =>
+          row.answer?.questionId === fixture.questionId || row.kind === "reauthorize" && row.ref === fixture.id), 5000, 100);
+        c.closedWaits.push(done && localized && cleared && typeof refusal === "string" && refusal.includes(c.t("err.question-not-waiting")) &&
+          await card.locator(".question-answer, button").count() === 0);
+      }
+      await until(c.page, async () => !(await c.seen()).needsText, 5000, 100);
+    },
+    expect: async c => [...want(c.closedWaits.length === 2 && c.closedWaits.every(Boolean), "a closed question remained answerable or its waiting entry did not clear")],
+    needs: 0,
+  },
+  {
     name: "Goal continuation: the budget handoff finishes one request and shows why the other paused",
     budgetFixture: true,
     act: async c => {
@@ -2796,6 +2882,7 @@ export const STEPS = [
         throw new Error("the original conversation did not say that the capped task would not retry");
       const shelf = c.page.locator(".thread .pin").filter({ hasText: c.meta.stopPrompt });
       await shelf.getByText(c.t("ui.tf.pause.continuations"), { exact: true }).waitFor({ state: "visible" });
+      c.shelfShowsPaused = await shelf.getByText(c.t("ui.tf.pause.continuations"), { exact: true }).isVisible();
       await c.page.locator('[data-nav="work"]').click();
       const row = c.page.locator("#view [data-work]").filter({ hasText: c.meta.stopPrompt });
       await row.getByText(c.t("ui.tf.pause.continuations"), { exact: true }).waitFor({ state: "visible" });
@@ -2806,14 +2893,17 @@ export const STEPS = [
       const cap = ((await c.get("/api/tasks")).tasks ?? []).find(task => task.title === c.meta.stopPrompt);
       const refusal = await c.api("/api/tasks/resume-answer", { taskId: cap.id }, { "accept-language": c.lang }).catch(error => String(error));
       c.capRefused = typeof refusal === "string" && refusal.includes(c.t("err.goal-resume-continuations"));
+      await c.page.locator("#panel").getByRole("button", { name: c.t("ui.next.act.markDone"), exact: true }).click();
+      c.capClosed = await until(c.page, async () => (await c.get("/api/tasks")).tasks?.find(task => task.id === cap.id)?.status === "done", 5000, 100);
       await c.page.locator("#panel-close").click();
       await c.open();
     },
     expect: async (c, seen) => [
       ...want(inc(seen.visible, c.budgetAnswer), "the original request did not finish by itself"),
       ...want(c.checkedBeforeSecond, "the first request did not visibly cross its turn limit before answering"),
-      ...want(c.workShowsPaused && inc(seen.visible, c.t("ui.tf.pause.continuations")), "Work or the conversation shelf did not show the task paused at its limit"),
+      ...want(c.workShowsPaused && c.shelfShowsPaused, "Work or the conversation shelf did not show the task paused at its limit"),
       ...want(c.capHasNoResume && c.capRefused, "the hard continuation limit did not refuse a request to resume"),
+      ...want(c.capClosed, "counting the capped request as done did not close it"),
       ...want(inc(seen.visible, c.lang === "zh" ? "续跑次数到了上限" : "the continuation limit") && inc(seen.visible, c.noRetry), "the original conversation did not say why the second request paused or that it won't retry"),
       ...want(sq(seen.visible).split(sq(c.partial)).length === 2, "the partial report did not appear exactly once"),
     ],
