@@ -339,7 +339,7 @@ export const UI_NEXT_WORKSPACE: Record<string, readonly [zh: string, en: string]
   // ── Password & Secret Vault (Secure Store) + Permissions Ledger (INV-2778) ───────────────────
   "ui.next.vault.restricted": ["受限", "Restricted"],
   "ui.next.vault.byAgent": ["按智能体授权", "Agent access"],
-  "ui.next.vault.banner": ["此页仅显示凭据资料，不显示明文。组织内共用密钥名称，使用权限按授权范围决定。管理员也能看到受限条目的名称。", "This page shows credential details without revealing values. Names are shared within an organization. Grants control use. Administrators can also see restricted names."],
+  "ui.next.vault.banner": ["此页仅显示凭据资料，不显示明文。组织成员可分别保存同名个人密钥。新组织密钥使用 ORG__ 前缀，原有密钥沿用旧名。管理员也能看到受限条目的名称。", "This page shows credential details without revealing values. Members can use the same personal key name. New organization keys use the ORG__ prefix. Existing keys keep their names. Administrators can also see restricted names."],
   "ui.next.vault.addBtn": ["+ 添加凭据", "+ Add credential"],
   "ui.next.vault.manageGrants": ["高级授权管理", "Advanced grants"],
   "ui.next.vault.kind.website": ["网站登录凭据", "Website login"],

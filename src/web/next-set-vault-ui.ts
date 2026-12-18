@@ -36,15 +36,16 @@ function loadVaultUi() {
 function vaultCredentialCard(item) {
   var card = el("div", "vault-card");
   var head = el("div", "vault-card-head");
-  head.appendChild(el("span", "vault-card-title", item.kind === "website" && item.domains && item.domains.length ? item.domains.join(", ") : item.id));
+  head.appendChild(el("span", "vault-card-title", item.kind === "website" && item.domains && item.domains.length ? item.domains.join(", ") : item.name || item.id));
   var agentGrant = (item.grants || []).some(function (grant) { return grant.holder.indexOf("agent:") === 0; });
   var scopeBadge = el("span", "chip", t(item.restricted ? "ui.next.vault.restricted" : item.scope === "organisation" ? "ui.next.vault.scopeOrg" : agentGrant ? "ui.next.vault.byAgent" : "ui.next.vault.scopePersonal"));
   head.appendChild(scopeBadge);
   card.appendChild(head);
 
   var meta = el("div", "vault-meta");
+  if (item.restricted) (item.grants || []).forEach(function (grant) { meta.appendChild(el("span", "", grant.holder)); });
   if (item.maskedAccount) meta.appendChild(el("span", "", t("ui.next.vault.accountMask", { account: item.maskedAccount })));
-  if (item.label && item.label !== item.id) meta.appendChild(el("span", "", item.label));
+  if (item.label && item.label !== (item.name || item.id)) meta.appendChild(el("span", "", item.label));
   meta.appendChild(el("span", "", t("ui.next.vault.hiddenValue")));
   card.appendChild(meta);
 

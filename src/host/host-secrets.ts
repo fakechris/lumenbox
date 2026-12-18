@@ -39,7 +39,8 @@ export function resolveHostSecrets(vault: Vault | undefined, asked: readonly unk
   const git: GitCredential[] = [];
   for (const raw of asked) {
     const id = String(raw);
-    const value = vault?.resolve(id, {
+    const address = vault?.commandId?.(id, caller.principalId) ?? id;
+    const value = vault?.resolve(address, {
       agentId: caller.agentId,
       ...(caller.agentName !== undefined ? { agentName: caller.agentName } : {}),
       ...(caller.principalId !== undefined ? { principalId: caller.principalId } : {}),
@@ -49,8 +50,8 @@ export function resolveHostSecrets(vault: Vault | undefined, asked: readonly unk
       refused.push(id);
       continue;
     }
-    if (vault?.kindOf?.(id) === "git") {
-      git.push({ id, value, hosts: vault.domainsOf(id) });
+    if (vault?.kindOf?.(address) === "git") {
+      git.push({ id, value, hosts: vault.domainsOf(address) });
       if (isGhCommand(command)) {
         env.GH_TOKEN = value;
         inEnvironment.push(`${id} (as GH_TOKEN, for gh)`);

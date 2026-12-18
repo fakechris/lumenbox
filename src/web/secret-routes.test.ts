@@ -32,8 +32,8 @@ test("a saved sandbox credential wakes the requesting principal without opening 
     }, "SERVICE_KEY", FAKE, "dee", "ada", "sandbox", "ask-1");
     assert.equal(result, "saved");
     assert.equal(resumed, "dee");
-    assert.equal(w.vault.resolve("SERVICE_KEY", { agentId: "ada", principalId: resumed, where: "sandbox" }), FAKE);
-    assert.equal(w.vault.resolve("SERVICE_KEY", { agentId: "ada", principalId: "another", where: "sandbox" }), undefined);
+    assert.equal(w.vault.resolve(w.vault.commandId("SERVICE_KEY", resumed), { agentId: "ada", principalId: resumed, where: "sandbox" }), FAKE);
+    assert.equal(w.vault.resolve(w.vault.commandId("SERVICE_KEY", resumed), { agentId: "ada", principalId: "another", where: "sandbox" }), undefined);
   } finally { w.cleanup(); }
 });
 
@@ -43,7 +43,7 @@ function world(scoped = false) {
   const pending = new PersonWaits<SecretRequest>(null);
   const told: string[] = [], logs: string[] = [], acts: { act: string; subject: string; after?: string }[] = [], events: { id: string; group: string }[] = [];
   const deps = { pending, vault, scoped: () => scoped,
-    grantFor: (_row: SecretRequest, scope: string) => ({ holder: "principal:alice", ...(scope === "sandbox" ? { sandbox: true as const } : {}) }),
+    grantFor: (_row: SecretRequest, scope: string) => ({ holder: "agent:ada", ...(scope === "sandbox" ? { sandbox: true as const } : {}) }),
     deliverSystem: (_agent: string, text: string) => { told.push(text); }, log: (line: string) => { logs.push(line); } };
   const ask = secretAsker({ pending, broadcast: event => events.push(event), publicUrl: () => "https://box.example.test", log: line => logs.push(line) });
   const post = async (route: string, body: Record<string, unknown>) => {
@@ -243,6 +243,26 @@ test("an occupied name requires a fresh confirmation, preserving the old grant a
     assert.equal(reopened.resolve(id, { agentId: "other" }), "original");
     assert.equal(reopened.resolve("MY_SERVICE_KEY", { agentId: "ada", principalId: "alice" }), "prior");
     assert.equal(reopened.resolve(name, { agentId: "ada", principalId: "alice", where: "sandbox" }), FAKE);
-    assert.equal(reopened.resolve(name, { agentId: "ada", principalId: "bob", where: "sandbox" }), undefined);
+    assert.equal(reopened.resolve(name, { agentId: "other", principalId: "bob", where: "sandbox" }), undefined);
+  } finally { w.cleanup(); }
+});
+
+test("two members can answer identical requests on one agent without renaming, even with a legacy grant", () => {
+  const w = world();
+  try {
+    const id = "SERVICE_KEY";
+    w.vault.setSecret({ id, value: "previous", grants: [{ holder: "agent:previous" }] });
+    for (const person of ["one", "two"]) {
+      w.ask({ agentId: "ada", agentName: "Ada", principalId: person, group: person, items: [{ id, kind: "secret", description: "key" }] });
+      const result = answerSecret({ pending: w.pending, vault: w.vault, scoped: () => true,
+        ownerOf: row => row.principalId, grantFor: row => ({ holder: `principal:${row.principalId}`, sandbox: true }),
+        deliverSystem: (_agent, text) => { assert.ok(text.includes(id)); assert.ok(!text.includes("@member/")); }, log() {},
+      }, id, "synthetic-" + person, person, "ada", "sandbox", person);
+      assert.equal(result, "saved");
+    }
+    for (const principalId of ["one", "two"]) {
+      assert.equal(w.vault.resolve(w.vault.commandId(id, principalId), { agentId: "ada", principalId, where: "sandbox" }), "synthetic-" + principalId);
+    }
+    assert.equal(w.vault.resolve(id, { agentId: "previous" }), "previous");
   } finally { w.cleanup(); }
 });
