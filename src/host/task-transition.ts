@@ -249,15 +249,21 @@ export const STATUS_GATES: readonly { rule: string; says: string; refuses?: (inp
 ];
 
 /**
- * The delivery record after a status write that is not itself a delivery. The recorded stop is current only until then.
- * So is the turn whose end ends the work (INV-3282): a card said to be blocked after it was submitted, sent back, or
- * opened again is no longer "delivered, ending with that turn", and what was submitted must not end it when the turn
- * does. Being taken (open to doing) and ending (done, dropped) say nothing against the delivery and keep it.
+ * The delivery record after a write that is not itself a delivery (INV-3282).
+ *
+ * What was delivered, by whom and when stays on the task for good. Its standing to end the work when its turn ends
+ * (`deliveredTurn`) does not: it stands only until something is said, after it, of where the work stands or whose it is.
+ * - A status is written, the same one included: blocked again with a new reason is a new statement, and so is a result
+ *   sent back or work opened again. Done and dropped end the work themselves, and review keeps the turn it must not be
+ *   ended under.
+ * - The work is given to someone else. The turn that delivered it has lost the task (derived-execution.ts), and must
+ *   not end it for its new owner; given back later, the old delivery does not stand again.
+ * The recorded stop is current only until the next status write, as it was.
  */
-function afterStatusWrite(delivery: DeliveryRecord, was: TaskStatus, status: TaskStatus): DeliveryRecord {
-  const { stopReason: _stop, deliveredTurn, ...kept } = delivery;
-  const stands = status === was || status === "done" || status === "dropped" || status === "review" || was === "open" && status === "doing";
-  return { ...kept, ...(stands && deliveredTurn !== undefined ? { deliveredTurn } : {}) };
+function afterWrite(delivery: DeliveryRecord, status: TaskStatus | undefined, reassigned: boolean): DeliveryRecord {
+  const { stopReason, deliveredTurn, ...kept } = delivery;
+  const stands = !reassigned && (status === undefined || status === "done" || status === "dropped" || status === "review");
+  return { ...kept, ...(status === undefined && stopReason !== undefined ? { stopReason } : {}), ...(stands && deliveredTurn !== undefined ? { deliveredTurn } : {}) };
 }
 
 function update(task: Task, changes: TaskUpdate, by: string, run: string | undefined, now: Date, world: TransitionWorld): Transition {
@@ -306,12 +312,13 @@ function update(task: Task, changes: TaskUpdate, by: string, run: string | undef
   const dated = (value: string | null | undefined): string | undefined | null => value === undefined ? null : value === null ? undefined : dueOf(value) ?? null; // null: leave it
   const due = dated(changes.due), snoozeUntil = dated(changes.snoozeUntil);
   const postponed = snoozesNudge(task, changes);
+  const reassigned = changes.assigneeId !== undefined && (changes.assigneeId ?? undefined) !== task.assigneeId;
   const updated: Task = {
     ...task,
     // Notes can roll out of history. The recorded stop remains current only
     // until the next status write. Keep delivery identity for idempotency.
     ...(changes.delivery ? { delivery: changes.delivery } :
-      status !== undefined && task.delivery ? { delivery: afterStatusWrite(task.delivery, task.status, status) } : {}),
+      task.delivery && (status !== undefined || reassigned) ? { delivery: afterWrite(task.delivery, status, reassigned) } : {}),
     ...(changes.title !== undefined && changes.title.trim() !== "" ? { title: changes.title.replace(/\s+/g, " ").trim().slice(0, 200) } : {}),
     ...(changes.description !== undefined ? { description: clampDescription(changes.description) } : {}),
     ...(status !== undefined ? { status } : {}),

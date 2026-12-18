@@ -21,7 +21,7 @@ useTempDirCleanup();
 
 const LATE = "/home/box/work/after.txt", FINAL = "The report is ready.";
 type Point = "before-submit" | "after-submit" | "closing";
-type Event = "accept" | "done" | "send-back" | "sweep" | "stop" | "drop";
+type Event = "accept" | "done" | "send-back" | "sweep" | "stop" | "drop" | "reassign" | "reassign-and-back";
 
 /** One turn: a file, a submission, one more call, a closing reply. `event` happens once, as the model call at `point` is in flight. */
 async function turn(point: Point, event: Event, options: { signOff?: boolean } = {}) {
@@ -37,15 +37,19 @@ async function turn(point: Point, event: Event, options: { signOff?: boolean } =
   const ends: string[] = [];
   let inject: () => string = () => "";
   const episode = await runEpisode({
-    team: [{ name: "Ada" }], says: [], tasks,
+    team: [{ name: "Ada" }, { name: "Bob" }], says: [], tasks,
     onBusEvent: found => { if (found.type === "turn_ended") ends.push(found.outcome.how); },
     script: async () => {
       const step = calls++;
       if (step === at) { await new Promise<void>(resolve => setImmediate(resolve)); happened = inject(); }
       return steps[Math.min(step, steps.length - 1)]!;
     },
-    drive: async ({ bus, frontId, sweep }) => {
+    drive: async ({ bus, frontId, sweep, registry }) => {
       inject = () => {
+        if (event === "reassign" || event === "reassign-and-back") {
+          const given = tasks.update("t1", { assigneeId: registry.resolve("Bob").id }, "p-chris")?.coerced ?? "applied";
+          return event === "reassign" ? given : tasks.update("t1", { assigneeId: frontId }, "p-chris")?.coerced ?? given;
+        }
         if (event === "accept") return tasks.deliveryCommand("t1", "accept", "p-chris")?.outcome ?? "none";
         if (event === "done") return tasks.update("t1", { status: "done" }, "p-chris")?.coerced ?? "applied";
         if (event === "send-back") return tasks.update("t1", { status: "doing", note: "Add the totals." }, "p-chris")?.coerced ?? "applied";
@@ -99,6 +103,16 @@ for (const event of ["stop", "drop"] as const) for (const point of ["before-subm
     assert.notEqual(seen.ends[0], "completed", seen.ends.join(","));
     assert.equal(seen.late, false, "no call was dispatched after it");
     if (event === "drop") assert.equal(seen.status, "dropped");
+  });
+}
+
+// Work given to someone else after it was submitted: the turn that delivered it has lost the task, and does not end it for
+// its new owner. Given back at once, the old delivery does not stand again either: who holds the card now is not the question.
+for (const event of ["reassign", "reassign-and-back"] as const) for (const point of ["after-submit", "closing"] as const) {
+  test(`${event} while the turn is ${point}: what the old turn delivered does not end the work`, async () => {
+    const seen = await turn(point, event);
+    assert.equal(seen.happened, "applied");
+    assert.notEqual(seen.status, "done", `ended as ${seen.closed} by a turn that ${seen.ends.join(",")}`);
   });
 }
 
@@ -159,6 +173,20 @@ test("what a status move refused, a delivery refuses; and work said to be stuck,
   tasks.update(found.id, { status: "blocked", note: "The totals do not add up; I need the March ledger." }, "ada", "turn-3");
   settleDeliveredBy(tasks, "turn-3", world);
   assert.equal(tasks.get(found.id)!.status, "blocked", "still stuck after its turn: nothing waiting on it is told it finished");
+  // Stuck, delivered, and stuck again on something else: the status is the same word and a new statement all the same.
+  const twice = tasks.create({ title: "Stuck twice", requester: "p-chris", assigneeId: "ada" })!;
+  tasks.update(twice.id, { status: "blocked", note: "waiting on the export" }, "ada");
+  tasks.deliveryCommand(twice.id, "submit", "ada", { note: "The export came; done." }, "turn-5");
+  tasks.update(twice.id, { status: "blocked", note: "The export is last year's; I need this year's." }, "ada", "turn-5");
+  settleDeliveredBy(tasks, "turn-5", world);
+  assert.equal(tasks.get(twice.id)!.status, "blocked");
+  // A note alone, a file, a due date: nothing said of where the work stands. The delivery stands.
+  const noted = tasks.create({ title: "Delivered, and a note", requester: "p-chris", assigneeId: "ada" })!;
+  tasks.update(noted.id, { status: "doing" }, "ada");
+  tasks.deliveryCommand(noted.id, "submit", "ada", { note: "Done." }, "turn-6");
+  tasks.update(noted.id, { note: "One more figure added." }, "ada", "turn-6");
+  settleDeliveredBy(tasks, "turn-6", world);
+  assert.equal(tasks.get(noted.id)!.status, "done");
   // Sent back, or opened again: the earlier submission ends nothing at any later turn's end either.
   tasks.update(found.id, { status: "doing" }, "ada", "turn-4");
   settleDeliveredBy(tasks, "turn-3", world); settleDeliveredBy(tasks, "turn-4", world);

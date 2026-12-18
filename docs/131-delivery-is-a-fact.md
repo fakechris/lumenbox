@@ -67,14 +67,22 @@ Two more things the first version broke, found the same day:
 - The delivery note a chat is owed under a reply (what was not verified, what is asked) was found by
   the move into review or done. A submission that moves no status is now found by the submission.
 
-A second review the same day found two orders of events the first correction missed:
+Later reviews the same day kept finding one more order of events (submitted and then blocked;
+submitted and then given to someone else; blocked, submitted and blocked again), each fixed by one
+more condition. The conditions are replaced by one definition:
 
-- **Submitted, then said to be blocked.** The card ended with its turn on the strength of the earlier
-  submission, and whoever waited on it was told it finished. A status move after a submission (into
-  blocked, back from review, opened again) now ends that submission's claim on the turn's end. Blocked
-  first and submitted after is the opposite fact, and still ends with the turn.
-- **Submitted, then somebody asks to see it before the turn ends.** The question "does this go into
-  review" is asked again as the turn ends, and the work goes into review under its own delivery.
+> **What was delivered stays on the record for good. Its standing to end the work when its turn ends
+> does not: it stands only until something is said, after it, of where the work stands or whose it is.**
+
+- A status is written after the submission, the same one included: blocked again with a new reason,
+  a result sent back, work opened again. Done and dropped end the work themselves.
+- The work is given to someone else. The turn that delivered it has lost the task and must not end
+  it for its new owner; given back, the old delivery does not stand again.
+- A note, a file, a date say nothing of where the work stands, and the delivery stands.
+
+Blocked first and submitted after is the opposite fact, and ends with the turn. And the question
+"does this go into review" is asked again as the turn ends: a reviewer named, or a look asked for,
+after the submission sends the work into review under its own delivery.
 
 ## 3a. Not solved here: what the one who waits can read
 
