@@ -7368,6 +7368,7 @@ test("credential card answers are reported without reviving displaced work (INV-
       const vault = new Vault(join(dir, "vault.json"), join(dir, "vault-audit.jsonl"));
       const pending = new PersonWaits<import("../web/secret-requests.ts").SecretRequest>(null);
       const receipts: import("../agents/admitted-message.ts").InboundMessage[] = [];
+      let resumedPrompt = "";
       if (mode === "alias") vault.setSecret({ id: apiKeyId([], id, holder)!, value: "synthetic prior", grants: [{ holder: "agent:other" }] });
       const askSecret = secretAsker({ pending, broadcast() {}, toChat: () => undefined, publicUrl: () => undefined, log() {} });
       const episode = await runEpisode({
@@ -7377,8 +7378,11 @@ test("credential card answers are reported without reviving displaced work (INV-
         },
         script: ({ messages }) => {
           const last = JSON.stringify(messages.at(-1)?.content);
-          if (last.includes("Request a service key")) return { call: "AskSecret", input: { id, description: "service key" } };
+          if (last.includes("Request a service key")) return { call: "AskSecret", input: { items: [
+            { id, description: "service key" }, { id: "SERVICE_URL", kind: "value", description: "service address" },
+          ] } };
           if (last.includes("Start another key request")) return { call: "AskSecret", input: { id: "OTHER_KEY", description: "other key" } };
+          if (last.includes("Resume the service setup")) resumedPrompt = JSON.stringify(messages);
           return { say: "Understood." };
         },
         drive: async ({ bus, frontId, say }) => {
@@ -7395,14 +7399,14 @@ test("credential card answers are reported without reviving displaced work (INV-
           if (mode === "cancelled") focus.cancel(work, person, "Stopped");
           const deps = { pending, vault, scoped: () => true, grantFor: () => ({ holder }),
             ownerOf: () => person, log() {}, deliverSystem: secretAnswerDelivery(bus) };
-          const ref = { id, group };
+          const ref = { id, group }, setting = { id: "SERVICE_URL", group }, endpoint = "https://service.example.test";
           const saveAs = mode === "alias" ? alternateName(deps, card, "host") : undefined;
           if (mode === "alias") assert.equal(saveAs, "MY_SERVICE_KEY");
           const { outcome, saved } = answerSecrets(deps, mode === "decline"
-            ? { answers: [], skipped: [ref] }
-            : { answers: [{ ...ref, value, ...(saveAs ? { saveAs } : {}) }] }, person);
+            ? { answers: [], skipped: [ref, setting] }
+            : { answers: [{ ...ref, value, ...(saveAs ? { saveAs } : {}) }, { ...setting, value: endpoint }] }, person);
           assert.equal(outcome, "saved");
-          assert.deepEqual(saved.map(row => row.id), mode === "decline" ? [] : [saveAs ?? id]);
+          assert.deepEqual(saved.map(row => row.id), mode === "decline" ? [] : [saveAs ?? id, setting.id]);
           assert.ok(!pending.list().some(row => row.id === id));
           if (mode === "cancel-while-queued") {
             assert.equal(bus.queuedCount(frontId, "main"), 1, "the notice waits for the newer work");
@@ -7420,7 +7424,8 @@ test("credential card answers are reported without reviving displaced work (INV-
           const receipt = receipts[0]!;
           assert.equal(receipt.principalId, person);
           assert.ok(!receipt.text.includes(value));
-          assert.ok(receipt.text.includes(mode === "decline" ? `Not now: ${id}.` : `${saveAs ?? id}: saved`));
+          const result = mode === "decline" ? `Not now: ${id}, ${setting.id}.` : `${saveAs ?? id}: saved`;
+          assert.ok(receipt.text.includes(result));
           if (mode === "current") {
             assert.deepEqual(receipt.work, work);
             assert.deepEqual(receipt.execution, { kind: "derived", source: "work", id: work.id });
@@ -7431,6 +7436,15 @@ test("credential card answers are reported without reviving displaced work (INV-
             assert.equal(receipt.steerable, false);
             assert.equal(focus.byId(work.id)?.wait, "focus");
             assert.deepEqual(focus.get(frontId, "main"), newer);
+            assert.ok(focus.resumePlan(work));
+            const resumed = focus.get(frontId, "main")!;
+            assert.equal(resumed.id, work.id);
+            bus.deliverSystem(frontId, "Resume the service setup", "main", resumed, undefined, undefined, person);
+            await bus.idle();
+            assert.match(resumedPrompt, /Request a service key/);
+            assert.equal(resumedPrompt.split(result).length, 2, "resumed work sees the receipt exactly once");
+            if (mode !== "decline") assert.ok(resumedPrompt.includes(`${setting.id} = ${endpoint}`));
+            assert.ok(!resumedPrompt.includes(value));
           }
         },
       });

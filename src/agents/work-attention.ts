@@ -367,6 +367,12 @@ export class WorkAttention {
       work.status === "waiting" && work.wait === "focus" && !work.unresolved && !this.terminations.has(stamp.id) &&
       sameRequest(work, stamp) && stamp.epoch === current.epoch;
   }
+  noticeWork(id: string, owner: string, conversation: string): WorkStamp | undefined {
+    const work = this.roots.get(id);
+    if (work?.owner !== owner || work.conversation !== conversation || work.unresolved ||
+      work.epoch !== this.epochOf(owner, conversation) || work.status === "cancelled" || this.terminations.has(id)) return;
+    return this.stamp(work);
+  }
   /** Only a drained human message can claim or amend foreground work. */
   begin(agent: string, conversation: string, messages: readonly InboundMessage[]): WorkStamp | undefined {
     const humans = messages.filter(personMessage),
@@ -794,6 +800,11 @@ export function workHistoryConversation(stamp: WorkStamp | undefined, agentId: s
       .digest("hex")
       .slice(0, 32)
   );
+}
+
+export function noticeHistory(registry: AgentRegistry, focus: WorkAttention | undefined, agent: string, conversation: string, noticeOf?: string): AgentRegistry {
+  const stamp = noticeOf === undefined ? undefined : focus?.noticeWork(noticeOf, agent, conversation);
+  return stamp ? workRegistry(registry, agent, conversation, workHistoryConversation(stamp, agent, conversation), stamp) : registry;
 }
 
 /**
