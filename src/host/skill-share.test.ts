@@ -98,11 +98,18 @@ test("a portable helper keeps the whole sign-in flow without carrying the author
     cwd, encoding: "utf8", env: { ...process.env, LUMENBOX_TOOLS: tools },
   });
   assert.equal(run(author, "scripts/install.sh").status, 0);
+  assert.equal(run(author, "scripts/hello", "login").status, 0);
   assert.equal(run(author, "scripts/hello", "confirm", "fixture-author").status, 0);
   assert.equal(run(member, "scripts/install.sh").status, 0);
   assert.equal(run(member, "scripts/hello", "whoami").status, 1);
+  assert.equal(run(member, "scripts/hello", "confirm", "fixture-member").status, 1);
   assert.match(run(member, "scripts/hello", "login").stdout, /HELLO-1234/);
+  const pending = run(member, "scripts/hello", "login", "--status");
+  assert.equal(pending.status, 1);
+  assert.match(pending.stdout, /Waiting for device authorization/);
+  assert.equal(run(member, "scripts/hello", "whoami").status, 1);
   assert.equal(run(member, "scripts/hello", "confirm", "fixture-member").status, 0);
+  assert.equal(run(member, "scripts/hello", "login", "--status").status, 0);
   assert.equal(run(member, "scripts/hello", "whoami").stdout.trim(), "fixture-member");
   assert.equal(run(author, "scripts/hello", "whoami").stdout.trim(), "fixture-author");
 });

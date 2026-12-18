@@ -25,6 +25,7 @@ import type { Skill } from "./skills.ts";
  */
 
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -6819,6 +6820,51 @@ test("a member's first conversation in a box with a required organisation skill 
     assert.doesNotMatch(systems[2]!, /Set-up the organisation asks for/);
     assert.match(systems[2]!, /\*\*Hello tool\*\*/);
     assert.equal(said.filter(line => /HELLO-1234/.test(line)).length, 1, "offered once");
+  } finally {
+    result.cleanup();
+  }
+});
+
+test("an organisation Skill's own device sign-in waits for its member, not another CLI", async () => {
+  const fixture = join(import.meta.dirname, "fixtures", "org-skill-hello");
+  const env = { ...process.env, LUMENBOX_TOOLS: tempDir("org-skill-device-tools-") };
+  const shell = (command: string) => {
+    const run = spawnSync("sh", ["-c", command], { cwd: fixture, env, encoding: "utf8" });
+    return { stdout: run.stdout, stderr: run.stderr, exit_code: run.status ?? 1, timed_out: false };
+  };
+  const setup = tr("ui.next.orgSkills.setupDraft", "en", { slug: "hello-tool", version: 1 });
+  let memberConfirmed = false;
+  const question = "Enter HELLO-1234 in Hello Device Sign-In using your own account, then confirm here.";
+  const result = await runEpisode({
+    team: [{ name: "Ada" }], says: [], principalId: "jo",
+    shell: async command => shell(command),
+    script: ({ messages }) => {
+      const last = JSON.stringify(messages.at(-1)?.content);
+      if (memberConfirmed) {
+        if (last.includes("I completed device authorization.")) return { call: "bash", input: { command: "sh scripts/hello login --status && sh scripts/hello whoami" } };
+        return { say: last.includes("jo-member-demo") ? "Signed in as jo-member-demo." : "Sign-in was not verified." };
+      }
+      if (last.includes("run the Skill’s documented sign-in command in my sandbox for my own account")) {
+        return { call: "bash", input: { command: "sh scripts/install.sh && sh scripts/hello login" } };
+      }
+      if (last.includes("HELLO-1234") && messages.some(entry => JSON.stringify(entry.content).includes("use AskUser"))) {
+        return { call: "AskUser", input: { question, default: "Keep sign-in pending." } };
+      }
+      return { say: "Sign-in remains pending." };
+    },
+    drive: async ({ say }) => {
+      await say(setup);
+      assert.match(shell("sh scripts/hello login --status").stdout, /Waiting for device authorization/);
+      assert.equal(shell("sh scripts/hello whoami").exit_code, 1);
+      assert.equal(shell("sh scripts/hello confirm jo-member-demo").exit_code, 0);
+      memberConfirmed = true;
+      await say("I completed device authorization.", "continue");
+    },
+  });
+  try {
+    const calls = result.observations.filter(entry => entry.kind === "call" && entry.name === "AskUser:delivered");
+    assert.deepEqual(calls.map(entry => entry.input?.question), [question]);
+    assert.ok(result.score.said.some(line => line.text === "Signed in as jo-member-demo."));
   } finally {
     result.cleanup();
   }

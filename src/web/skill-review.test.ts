@@ -142,6 +142,8 @@ test("setup rechecks the selected version and agent, never sends and keeps exist
   draft = "";
   await Promise.all([prepare(gone), prepare(retry)]);
   assert.match(draft, /weekly-notes version 1/);
+  assert.match(draft, /Never reuse the author’s credentials or session/);
+  assert.match(draft, /use AskUser.*Needs you.*sign in privately and confirm/);
   assert.match(draft, /paused: true/);
   assert.match(draft, /Omit deliver and all delivery settings/);
   assert.equal(opens, 2);

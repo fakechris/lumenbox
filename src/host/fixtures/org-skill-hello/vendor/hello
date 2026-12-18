@@ -1,22 +1,36 @@
 #!/bin/sh
-# hello: a stand-in for a vendor's command-line tool that works only for a signed-in person.
-# Like most such tools it keeps its sign-in in ~/.hello unless HELLO_HOME names another place.
+# Hello's local demo device flow. HELLO_HOME isolates each installation's sign-in.
+set -e
 state="${HELLO_HOME:-$HOME/.hello}"
 case "$1" in
   login)
-    # A real tool asks its vendor for these; the person finishes on the vendor's page.
-    echo "Open https://hello.example.invalid/device and enter the code HELLO-1234"
+    if [ -s "$state/session" ]; then
+      echo "Device sign-in complete."
+    elif [ "${2:-}" = "--status" ]; then
+      if [ -f "$state/pending" ]; then
+        echo "Waiting for device authorization."
+      else
+        echo "No device sign-in started."
+      fi
+      exit 1
+    else
+      mkdir -p "$state"
+      touch "$state/pending"
+      echo "To authorize this device, enter the code HELLO-1234 in Hello Device Sign-In."
+      echo "Waiting for device authorization. Poll with hello login --status."
+    fi
     ;;
   confirm)
-    # What the vendor's page does when the person has finished: only ever run by a test.
-    mkdir -p "$state"
+    # Vendor-side callback for the acceptance harness, never an agent instruction.
+    if [ ! -f "$state/pending" ]; then echo "No device sign-in to confirm." >&2; exit 1; fi
     printf '%s\n' "${2:-signed in}" > "$state/session"
+    rm "$state/pending"
     ;;
   whoami)
     if [ -s "$state/session" ]; then cat "$state/session"; else echo "not signed in"; exit 1; fi
     ;;
   *)
-    echo "usage: hello login | whoami"
+    echo "usage: hello login [--status] | whoami"
     exit 2
     ;;
 esac

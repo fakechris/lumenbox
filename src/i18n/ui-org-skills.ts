@@ -14,8 +14,8 @@ export const UI_ORG_SKILLS: Record<string, readonly [string, string]> = {
   "ui.next.orgSkills.chooseAgent": ["选择已有智能体", "Choose an existing agent"],
   "ui.next.orgSkills.configure": ["在对话里配置", "Set up in chat"],
   "ui.next.orgSkills.setupDraft": [
-    "请引导我配置组织技能{slug}（版本{version}）。先核对组织来源和版本，再检查依赖、持久化目录和登录。若未登录，按技能说明启动登录，在对话里告诉我如何私下完成并等我确认，再验证当前账号并手动试用。暂不开启定时任务或对外发送。",
-    "Help me set up organisation skill {slug} version {version}. Check the source and version, dependencies, persistent storage and sign-in. If signed out, start the documented sign-in, tell me in chat how to finish privately and wait for me. Then verify the account and run a manual trial. Leave scheduling and external delivery off.",
+    "请引导我配置组织技能{slug}（版本{version}）。先核对组织来源和版本，再检查依赖、持久化目录和登录。若未登录，在我的沙盒中运行技能自己的登录命令，只使用我的账号，绝不复用作者的凭据或会话。如果命令返回设备码或链接，用 AskUser 把它和操作步骤发给我，在「需要你」等待我私下登录并确认；设备码流程不需要交接桌面。收到确认后验证当前账号并手动试用。暂不开启定时任务或对外发送。",
+    "Help me set up organisation skill {slug} version {version}. Check the source and version, dependencies, persistent storage and sign-in. If signed out, run the Skill’s documented sign-in command in my sandbox for my own account. Never reuse the author’s credentials or session. If the command returns a device code or link, use AskUser with that information and instructions so Needs you waits for me to sign in privately and confirm; a device-code flow does not need a desktop handover. After confirmation, verify the account and run a manual trial. Leave scheduling and external delivery off.",
   ],
   "ui.next.orgSkills.setupSchedule": [
     "只有我之后明确确认日程和时区时，才用 write_file 在本沙盒的本地技能目录新建独立的 <新任务名>/SKILL.md 来登记定时任务。写入 description、schedule（带引号的 cron）、timezone、agent（本智能体 ID）、mode: auto 和 paused: true；任务正文引用该组织技能，不修改只读原件，也不写 deliver 或投递设置。我会在「定时任务」里另行开启任务，自动投递需单独确认。",
