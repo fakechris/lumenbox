@@ -1,0 +1,74 @@
+/** One portable recipe. Only explicit draft contents travel. Nothing here reads a
+ * source directory, resolves a binding or creates an executable schedule. */
+import { digestOf, publishRefusal, type SkillFiles } from "./org-skills.ts";
+import { parseSchedule } from "./schedule-time.ts";
+import { IMPORT_MAX_TOTAL_BYTES } from "./skill-import.ts";
+import { SKILL_FILENAME } from "./skills.ts";
+
+type Package = { slug: string; files: SkillFiles; digest: string };
+type Problem = { code: "invalid" | "credential"; why: string };
+const record = (x: unknown): x is Record<string, unknown> => typeof x === "object" && x !== null && !Array.isArray(x);
+const text = (x: unknown): x is string => typeof x === "string" && x.trim().length > 0;
+const invalid = (why: string): Problem => ({ code: "invalid", why });
+
+export function skillShare(raw: string, held: ReadonlyMap<string, string>): Package | Problem {
+  if (Buffer.byteLength(raw) > IMPORT_MAX_TOTAL_BYTES) return invalid("The draft exceeds the skill import limit.");
+  let draft: unknown;
+  try { draft = JSON.parse(raw); } catch { return invalid("Expected a complete skill draft in JSON."); }
+  if (!record(draft) || draft.format !== "skill-share/1" ||
+      Object.keys(draft).some(key => !["format", "slug", "description", "setup", "instructions", "schedule", "assets"].includes(key))) {
+    return invalid("Use the skill-share/1 fields only. Keep local settings in the receiving box.");
+  }
+  const { slug, description, setup, instructions, schedule, assets = [] } = draft;
+  if (!text(slug) || !text(description) || /[\r\n]/.test(description) || !text(setup) || !text(instructions) || !Array.isArray(assets)) {
+    return invalid("Include a slug, one-line description, setup instructions and the task.");
+  }
+  if (schedule !== undefined && (!text(schedule) || /[\r\n]/.test(schedule) || "problem" in parseSchedule(schedule))) {
+    return invalid("Supply a supported schedule suggestion or leave it out.");
+  }
+  const files: Record<string, string> = Object.create(null);
+  for (const asset of assets) {
+    if (!record(asset) || Object.keys(asset).length !== 2 || !text(asset.path) || !text(asset.content) ||
+        !/^(scripts|references|assets)\//.test(asset.path) || asset.path.split("/").some(part => part.startsWith("."))) {
+      return invalid("Include only named portable scripts, references or assets with their text.");
+    }
+    const path = asset.path.toLowerCase();
+    if (Object.keys(files).some(key => key.toLowerCase() === path || key.toLowerCase().startsWith(path + "/") || path.startsWith(key.toLowerCase() + "/"))) {
+      return invalid("Two assets have conflicting paths.");
+    }
+    files[asset.path] = asset.content;
+  }
+  const firstUse = [
+    "Use the receiving box's account and persistent storage. Check dependencies and sign-in before use. Let the person sign in privately.",
+    "Confirm the target by identity if names overlap. Keep independent local work available without a delivery target.",
+    "Scheduling is off. Ask before enabling a local routine. Confirm unattended delivery separately. On updates keep existing choices, checkpoints and receipts.",
+    ...(schedule === undefined ? [] : ["Optional schedule in the recipient's chosen timezone: " + schedule]),
+    setup,
+  ];
+  files[SKILL_FILENAME] = ["---", "description: " + description, "---", "", "## First use", "", ...firstUse, "", "## Task", "", instructions, ""].join("\n");
+  const problem = publishRefusal(slug, files, held);
+  return problem ?? { slug, files, digest: digestOf(files) };
+}
+
+type Reader = { readFile(path: string): Promise<{ content: string; truncated?: boolean }> };
+
+export async function readShare(box: Reader, work: string, slug: string, held: ReadonlyMap<string, string>): Promise<Package | Problem> {
+  if (!/^[a-z0-9][a-z0-9._-]{0,63}$/.test(slug)) return invalid("Choose a valid draft name.");
+  try {
+    const read = await box.readFile(work + "/skill-drafts/" + slug + ".json");
+    if (read.truncated || typeof read.content !== "string") return invalid("The entire draft must be readable.");
+    const pkg = skillShare(read.content, held);
+    if ("code" in pkg) return pkg;
+    return pkg.slug === slug ? pkg : invalid("The draft slug must match its filename.");
+  } catch {
+    return invalid("Could not read the draft. Check the source box and try again.");
+  }
+}
+
+export async function previewShare(box: Reader, work: string, source: string | undefined, slug: unknown, held: ReadonlyMap<string, string>) {
+  if (!source || typeof slug !== "string") return { isError: true, text: "A source box and a draft slug are required." };
+  const pkg = await readShare(box, work, slug, held);
+  if ("code" in pkg) return { isError: true, text: pkg.why };
+  const query = new URLSearchParams({ view: "settings", pane: "mine", skillDraft: slug, source, digest: pkg.digest });
+  return { text: "Private organisation preview only. Ask the author to review all files and submit for admin review. No publication or schedule yet.\n[Review skill](/?" + query + ")" };
+}

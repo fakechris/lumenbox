@@ -1,0 +1,46 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { previewShare, skillShare } from "./skill-share.ts";
+import { parseSkillFile, skillFrom } from "./skills.ts";
+
+const sample = {
+  format: "skill-share/1", slug: "notes", description: "Prepare notes", setup: "Choose an account.",
+  instructions: "Make a local draft.", schedule: "0 9 * * 1",
+  assets: [{ path: "references/style.md", content: "Use short sentences." }],
+};
+
+test("a suggestion survives packaging without scheduling, granting delivery or launching an installer", async () => {
+  const content = JSON.stringify(sample);
+  const result = skillShare(content, new Map());
+  assert.ok("files" in result);
+  const parsed = parseSkillFile(result.files["SKILL.md"]!);
+  assert.deepEqual(parsed.meta, { description: sample.description });
+  assert.match(parsed.body, /0 9 \* \* 1/);
+  const read = skillFrom(sample.slug, parsed);
+  assert.ok("skill" in read);
+  assert.equal(read.skill.schedule, undefined);
+  assert.equal(result.files["references/style.md"], sample.assets[0]!.content);
+  const link = await previewShare({ readFile: async path => {
+    assert.equal(path, "/work/skill-drafts/notes.json");
+    return { content };
+  } }, "/work", "my box", sample.slug, new Map());
+  assert.ok(link.text.includes(result.digest));
+  assert.equal(link.text.includes(sample.instructions), false);
+});
+
+test("draft validation never falls back to packaging the live skill", async () => {
+  const held = new Map([["example", "private-example-value-123456"]]);
+  for (const patch of [
+    { description: "Task\ntrigger: webhook" }, { tenant: "mine" }, { schedule: "invalid time" },
+    { assets: [{ path: "scripts/../config", content: "no" }] },
+    { assets: [{ path: "scripts/.profile", content: "no" }] },
+    { assets: [...sample.assets, ...sample.assets] },
+    { assets: [{ path: "scripts/run", content: "private-example-value-123456" }] },
+  ]) {
+    const result = skillShare(JSON.stringify({ ...sample, ...patch }), held);
+    assert.ok("code" in result, JSON.stringify(patch));
+    assert.doesNotMatch(result.why, /private-example-value/);
+  }
+  const box = { readFile: async () => ({ content: JSON.stringify(sample), truncated: true }) };
+  assert.ok("isError" in await previewShare(box, "/work", "a", "notes", held));
+});
