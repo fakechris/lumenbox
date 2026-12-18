@@ -54,7 +54,7 @@ function owedText(item) {
   if (item.holds) return t("ui.next.inbox.holds", { agent: item.with || t("ui.next.stall.itsAgent") });
   // A question's choices are buttons on its row; its sentence is the question alone.
   if (item.answer && item.answer.options) return String(item.detail || "").split(" — ")[0];
-  return item.detail || "";
+  return item.kind === "reauthorize" ? reauthorizationLine(item) : item.detail || "";
 }
 
 /**
@@ -308,7 +308,7 @@ function inboxRow(item, readOnly) {
   if (item.kind === "question" && item.answer && item.answer.questionId) node.dataset.questionId = item.answer.questionId;
   if (item.choice || item.resolution || item.duty) node.dataset.direct = "1";
   if (node.dataset) node.dataset.item = (item.kind || "") + ":" + (item.ref || ""); // the same words as inboxRowKey (next-land-ui.ts), which finds this row
-  var headline = el("div", "title", itemTitle(item)), explanation = readOnly ? item.detail : owedText(item);
+  var headline = el("div", "title", itemTitle(item)), explanation = readOnly && item.kind !== "reauthorize" ? item.detail : owedText(item);
   if (item.choice || item.resolution) headline.style.whiteSpace = "normal";
   body.appendChild(headline);
   if ((item.choice || item.resolution && item.resolution.kind === "task") && explanation && !readOnly) {

@@ -2905,6 +2905,14 @@ export const STEPS = [
         await c.page.locator(`#view [data-question-id="${fixture.questionId}"] .open`).click();
         const card = c.page.locator(`.thread .ask[data-question-id="${fixture.questionId}"]`);
         await card.locator(".question-answer textarea").waitFor({ state: "visible" });
+        if (fixture.held) {
+          const hint = c.t("ui.next.line.reauthorize.automaticAfterAccess", { requester: "Chris" });
+          const conversationHint = await c.page.locator(".thread .pin").filter({ hasText: fixture.title }).locator(".why").innerText();
+          await c.page.locator("#screen-toggle").click();
+          const overviewHint = await c.page.locator("#screen .overview-pane [data-work]").filter({ hasText: fixture.title }).locator(".why").innerText();
+          if (![conversationHint, overviewHint].every(text => sq(text) === sq(hint))) throw new Error("expected the original requester's recovery steps in the conversation and overview");
+          await c.page.locator("#screen-close").click();
+        }
         await c.page.locator('[data-nav="work"]').click();
         await c.page.locator("#view [data-work]").filter({ hasText: fixture.title }).locator("button.open").click();
         const panel = c.page.locator("#panel");

@@ -33,7 +33,7 @@ import { join } from "node:path";
 import type Anthropic from "@anthropic-ai/sdk";
 import { AgentBus } from "../agents/bus.ts";
 import { AgentRegistry } from "../agents/registry.ts";
-import { DeliverySettling } from "./review-settle.ts";
+import { settleDelivered, settleDeliveredBy, settleReviews } from "./review-settle.ts";
 import type { BoxClient } from "../box/client.ts";
 import type { DisplayLease } from "../box/display-lease.ts";
 import { turnDesktop } from "./borrowed-desktop.ts";
@@ -442,6 +442,8 @@ export interface EpisodeOptions {
     bus: AgentBus; registry: AgentRegistry; frontId: string; files: Map<string, string>;
     surfaces: ReadonlyMap<string, SurfaceRecord>; goalLoop?: GoalLoop;
     say: (line: string, workRelation?: "new" | "continue") => Promise<void>;
+    /** The board's sweep of reviews, as the server runs it hourly and at start. */
+    sweep: (now?: Date) => string[];
   }) => Promise<void>;
 }
 
@@ -554,7 +556,7 @@ export async function runEpisode(options: EpisodeOptions): Promise<EpisodeResult
       })
     : undefined;
   let goalLoop: GoalLoop | undefined;
-  let settling: DeliverySettling | undefined;
+  let turnEnded: ((turnId: string) => void) | undefined;
   let goalGate: GoalGate | undefined;
   let jobWatch: JobWatch | undefined;
   const focus=options.workAttention ?? new WorkAttention(undefined,(id,conversation)=>registry.contextStore(id,conversation).current().epoch,options.tasks?.workRoots);
@@ -635,8 +637,7 @@ export async function runEpisode(options: EpisodeOptions): Promise<EpisodeResult
     } as never);
   }, () => {})), event => { // how it ended is a value, as the orchestrator has it (INV-2850)
     options.onBusEvent?.(event);
-    if (event.type === "turn_started") settling?.turnStarted(event.turnId);
-    if (event.type === "turn_ended") settling?.turnEnded(event.turnId);
+    if (event.type === "turn_ended") turnEnded?.(event.turnId);
     if (event.type === "turn_ended") goalLoop?.onTurnFinished(event.agentId);
   }, undefined, false, (agentId, message) => admitProgressMessage(options.tasks, agentId, message), focus, options.tasks?.workRoots.admission(focus));
   // Explicit history fixtures represent an already-admitted interrupted work, as a real resume does.
@@ -663,8 +664,12 @@ export async function runEpisode(options: EpisodeOptions): Promise<EpisodeResult
   goalLoop = options.goalLoop?.({ bus, registry, tasks: options.tasks, files });
   options.tasks?.onChange(task => { goalLoop?.onTaskChanged(task); taskAttentionChanged(bus, task); });
   // A person's delivered request ends unless their word changes something (INV-1904), wired as the orchestrator wires it, a running check included.
-  const board = options.tasks, settleWorld = { isAgent: (id: string) => registry.has(id), checking: () => false, ...(options.resultChecks ? { checks: options.resultChecks } : {}) };
-  if (board) { settling = new DeliverySettling(board, () => ({ board, ...settleWorld })); board.onChange(task => settling!.changed(task)); }
+  const board = options.tasks, settleWorld = { isAgent: (id: string) => registry.has(id), checking: () => false, ...(options.resultChecks ? { checks: options.resultChecks } : {}),
+    turnRunning: (id: string) => bus.flight.all().some(turn => turn.turnId === id) };
+  board?.onChange(task => { if (task.status === "review") setImmediate(() => settleDelivered(board, task.id, { board, ...settleWorld })); });
+  if (board) turnEnded = turnId => settleDeliveredBy(board, turnId, { board, ...settleWorld });
+  // The board's sweep, as the server runs it hourly and at start: the same rule and the same world as every other entrance.
+  const sweep = (now = new Date()): string[] => board ? settleReviews(board, { board, ...settleWorld }, now) : [];
   jobWatch = options.jobWatch?.({ bus, box });
   goalGate = options.goalGate?.({ bus, registry, tasks: options.tasks, files });
 
@@ -689,7 +694,7 @@ export async function runEpisode(options: EpisodeOptions): Promise<EpisodeResult
       ref: memoryRef("main", new Date()), conversation: "main", ...(last?.at !== undefined ? { at: last.at } : {}), ...(external ? { external: true } : {}) });
     await rememberer.settle(front.id);
   };
-  if (options.drive !== undefined) await options.drive({ bus, registry, frontId: front.id, files, surfaces: shownSurfaces, say, ...(goalLoop !== undefined ? { goalLoop } : {}) });
+  if (options.drive !== undefined) await options.drive({ bus, registry, frontId: front.id, files, surfaces: shownSurfaces, say, sweep, ...(goalLoop !== undefined ? { goalLoop } : {}) });
   await new Promise(resolve => setImmediate(resolve)); // a settle the last step queued (INV-1904) lands before the episode is read
   for (const line of options.says) await say(line);
 

@@ -73,6 +73,8 @@ export interface SettleWorld {
   checking: (task: Task) => boolean;
   /** The result checks: one running speaks first; one that ran on this evidence and moved nothing gave no verdict. */
   checks?: ChecksRecord;
+  /** Whether the turn of this id is still in flight, as the bus holds it (INV-3276): what a running turn delivered is not ended under it. */
+  turnRunning?: (turnId: string) => boolean;
 }
 /** What the rule reads of the result checks (result-check-policy.ts). `authorized`: a person allowed a check for this goal, so one can run. */
 export interface ChecksRecord { running(task: Task): boolean; checked(task: Task): boolean; authorized?(task: Task): boolean }
@@ -92,6 +94,10 @@ function answeredElsewhere(task: Task, world: SettleWorld): boolean {
 /** Work this rule never ends: a goal closes by the person's word (INV-768), a proposal is not work yet. */
 function outOfScope(task: Task, world: SettleWorld): boolean {
   if (task.status !== "review" || pursuitControlsCard(task.pursuit) || task.goal !== undefined || task.proposedBy !== undefined) return true;
+  // The turn that delivered it is still running (INV-3276). Ending the task ends the authority that turn runs under, and
+  // its closing reply with it. Said here, in the rule, so that whatever asks (a change on the board, the turn's end, the
+  // hourly sweep, the sweep at start) gets the one answer: no entrance has a condition of its own.
+  if (task.delivery?.deliveredTurn !== undefined && world.turnRunning?.(task.delivery.deliveredTurn) === true) return true;
   return answeredElsewhere(task, world) || world.checking(task) || world.checks?.running(task) === true;
 }
 
@@ -131,43 +137,9 @@ export function settleDelivered(board: TaskStore, id: string, world: SettleWorld
   if (note) board.update(id, { status: "done", note, closed: "delivery" }, SETTLE_ACTOR);
 }
 
-/**
- * When a delivered result is ended: a tick after it goes into review, unless the turn that delivered it is still
- * running, and then as that turn ends (INV-3276).
- *
- * Ending the task ends the authority its turn runs under. Done a tick after the submission, that cut the turn while
- * the model was still writing its closing reply, and the reply was lost. The turn's own end is when a delivery is
- * over, so that is when it is settled; nothing has to work out afterwards why the turn lost its authority.
- * What waits here is lost with the process: the board's sweep (`settleReviews`, at start and hourly) ends it then.
- */
-export class DeliverySettling {
-  private readonly waiting = new Map<string, Set<string>>();
-  /** The turns in flight, as the bus told them: started and not yet ended, in whichever conversation. */
-  private readonly open = new Set<string>();
-  constructor(private readonly board: TaskStore, private readonly world: () => SettleWorld) {}
-
-  turnStarted(turnId: string): void { this.open.add(turnId); }
-
-  /** A task changed: one that is now in review is settled now, or when its own turn ends. */
-  changed(task: Task): void {
-    if (task.status !== "review") return;
-    const turn = task.delivery?.deliveredTurn;
-    if (turn !== undefined && this.open.has(turn)) {
-      const ids = this.waiting.get(turn) ?? new Set<string>();
-      ids.add(task.id); this.waiting.set(turn, ids);
-      return;
-    }
-    setImmediate(() => settleDelivered(this.board, task.id, this.world()));
-  }
-
-  /** A turn ended, however it did: what it delivered is settled by the same rule as any other. */
-  turnEnded(turnId: string): void {
-    this.open.delete(turnId);
-    const ids = this.waiting.get(turnId);
-    if (ids === undefined) return;
-    this.waiting.delete(turnId);
-    for (const id of ids) settleDelivered(this.board, id, this.world());
-  }
+/** A turn ended, however it did: what it delivered is asked about again, by the same rule as at any other time (INV-3276). */
+export function settleDeliveredBy(board: TaskStore, turnId: string, world: SettleWorld): void {
+  for (const task of board.list()) if (task.status === "review" && task.delivery?.deliveredTurn === turnId) settleDelivered(board, task.id, world);
 }
 
 /**
