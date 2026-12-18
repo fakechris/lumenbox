@@ -33,7 +33,7 @@ import { join } from "node:path";
 import type Anthropic from "@anthropic-ai/sdk";
 import { AgentBus } from "../agents/bus.ts";
 import { AgentRegistry } from "../agents/registry.ts";
-import { settleDelivered, settleDeliveredBy, settleReviews } from "./review-settle.ts";
+import { settleDeliveredBy, settleReviews } from "./review-settle.ts";
 import type { BoxClient } from "../box/client.ts";
 import type { DisplayLease } from "../box/display-lease.ts";
 import { turnDesktop } from "./borrowed-desktop.ts";
@@ -666,7 +666,7 @@ export async function runEpisode(options: EpisodeOptions): Promise<EpisodeResult
   // A person's delivered request ends unless their word changes something (INV-1904), wired as the orchestrator wires it, a running check included.
   const board = options.tasks, settleWorld = { isAgent: (id: string) => registry.has(id), checking: () => false, ...(options.resultChecks ? { checks: options.resultChecks } : {}),
     turnRunning: (id: string) => bus.flight.all().some(turn => turn.turnId === id) };
-  board?.onChange(task => { if (task.status === "review") setImmediate(() => settleDelivered(board, task.id, { board, ...settleWorld })); });
+  if (board && options.resultChecks) board.resultChecks = options.resultChecks;
   if (board) turnEnded = turnId => settleDeliveredBy(board, turnId, { board, ...settleWorld });
   // The board's sweep, as the server runs it hourly and at start: the same rule and the same world as every other entrance.
   const sweep = (now = new Date()): string[] => board ? settleReviews(board, { board, ...settleWorld }, now) : [];

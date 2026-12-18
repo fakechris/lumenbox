@@ -72,8 +72,8 @@ test("an ask stays the ask, with its options and whom it waits on, when lines la
 test("a word said on the card is delivered once, and is not said again when the history fills behind it", () => {
   const { tasks, make } = board(), task = make(), told: string[] = [];
   watchPersonWord(tasks, isAgent, (_task, text) => { told.push(text); });
-  tasks.deliveryCommand(task.id, "submit", MIA, { note: "Result: the importer runs.\nPlease check: the totals" }, undefined, at(1));
-  tasks.update(task.id, { signOff: true }, PERSON, undefined, at(2));
+  tasks.update(task.id, { signOff: true }, PERSON, undefined, at(1));
+  tasks.deliveryCommand(task.id, "submit", MIA, { note: "Result: the importer runs.\nPlease check: the totals" }, undefined, at(2));
   tasks.update(task.id, { status: "doing", note: "the totals are off by one" }, PERSON, undefined, at(3));
   assert.equal(told.length, 1, "sent back with a reason: the member hears it");
   const after = buried(tasks, task.id, 10);

@@ -82,7 +82,7 @@ test("somebody the task is not about cannot end it", () => {
   // task in review was prose, not a gate.
   const { store, cleanup } = tempStore();
   try {
-    store.create({ title: "整理报表", requester: "feishu:chris", assigneeId: "ada" });
+    store.create({ title: "整理报表", requester: "feishu:chris", assigneeId: "ada", signOff: true }); // asked to see it first: what is delivered waits in review (INV-3282)
     store.deliveryCommand("t1", "submit", "ada");
 
     const outsider = store.update("t1", { status: "done", note: "看着挺好" }, "feishu:dana")!;
@@ -106,7 +106,7 @@ test("a person may close what an agent made when nobody is named to check it", (
   const { store, cleanup } = tempStore();
   try {
     store.agents = { has: id => id === "ada" || id === "bob" };
-    store.create({ title: "补齐缺档", requester: "ada", assigneeId: "ada", origin: { kind: "user", asked: true }, due: "2026-12-07T23:59:59Z" });
+    store.create({ title: "补齐缺档", requester: "ada", assigneeId: "ada", origin: { kind: "user", asked: true }, due: "2026-12-07T23:59:59Z", signOff: true });
     store.deliveryCommand("t1", "submit", "ada");
     const held = store.get("t1")!;
     assert.equal(held.status, "review");
@@ -260,7 +260,9 @@ test("a finished turn does not overrule a status the agent chose", () => {
   // the same task, and the one the person looks at was the wrong one.
   const { store, cleanup } = tempStore();
   try {
-    const task = store.create({ title: "size the local models", requester: "feishu:ou_1", assigneeId: "ada" })!;
+    // Work the person asked to see first: delivered, it waits in review, and the turn ending does not count it done.
+    // (Work nobody asked to see ends with the turn that delivered it, INV-3282: the case below.)
+    const task = store.create({ title: "size the local models", requester: "feishu:ou_1", assigneeId: "ada", signOff: true })!;
     store.deliveryCommand(task.id, "submit", "ada", { note: "16GB, here is what fits" });
 
     store.turnFinished(task.id);
@@ -295,17 +297,31 @@ test("a finished turn holds a task with a date, a dependency or acceptance crite
   // and the turn ending is not that check; the one-shot ask with none of them still closes.
   const { store, cleanup } = tempStore();
   try {
-    const cases: [string, Parameters<typeof store.create>[0], Parameters<typeof store.update>[1]][] = [
-      ["it has acceptance criteria", { title: "ship the report", requester: "feishu:ou_1", assigneeId: "ada", contract: { acceptance: "the vendor confirms receipt" } }, { status: "doing" }],
-      ["it is due", { title: "renew the cert", requester: "feishu:ou_1", assigneeId: "ada", due: "2026-10-31" }, { status: "doing" }],
-      ["it is waiting on", { title: "chase the quote", requester: "feishu:ou_1", assigneeId: "ada" }, { status: "doing", waitingOn: "the supplier" }],
+    // Held for somebody's look: acceptance criteria were written, or the person asked to see it first.
+    const held: [string, Parameters<typeof store.create>[0]][] = [
+      ["it has acceptance criteria", { title: "ship the report", requester: "feishu:ou_1", assigneeId: "ada", contract: { acceptance: "the vendor confirms receipt" } }],
+      ["the person asked to see it first", { title: "draft the notice", requester: "feishu:ou_1", assigneeId: "ada", signOff: true }],
     ];
-    for (const [why, input, start] of cases) {
+    for (const [why, input] of held) {
       const task = store.create(input)!;
-      store.update(task.id, start, "channel");
+      store.update(task.id, { status: "doing" }, "channel");
       const settled = store.turnFinished(task.id);
       assert.equal(settled?.task.status, "review", why);
       assert.match(settled!.task.history[settled!.task.history.length - 1]!.note ?? "", /stopped, not verified/);
+    }
+    // A date or an outside wait is not a look somebody asked for: the result is on record as submitted and the task ends with
+    // its turn, as the settle rule has ended it a moment after delivery since INV-1904. No review in between (INV-3282).
+    const ordinary: [string, Parameters<typeof store.create>[0], Parameters<typeof store.update>[1]][] = [
+      ["it is due", { title: "renew the cert", requester: "feishu:ou_1", assigneeId: "ada", due: "2026-10-31" }, { status: "doing" }],
+      ["it is waiting on", { title: "chase the quote", requester: "feishu:ou_1", assigneeId: "ada" }, { status: "doing", waitingOn: "the supplier" }],
+    ];
+    for (const [why, input, start] of ordinary) {
+      const task = store.create(input)!;
+      store.update(task.id, start, "channel");
+      const settled = store.turnFinished(task.id);
+      assert.equal(settled?.task.status, "done", why);
+      assert.equal(settled!.task.delivery?.submitted, true, `${why}: the submission is on record`);
+      assert.ok(!settled!.task.history.some(line => line.status === "review"), `${why}: it was never in review`);
     }
     const oneShot = store.create({ title: "say hello", requester: "feishu:ou_1", assigneeId: "ada" })!;
     store.update(oneShot.id, { status: "doing" }, "channel");

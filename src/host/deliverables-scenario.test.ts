@@ -69,11 +69,11 @@ for (const outcome of ["text", "tool", "error", "sweep"] as const) {
       },
     });
     try {
-      assert.ok(during.length > 0 && during.every(status => status === "review"), `the task stayed in review while its turn ran: ${during.join(",")}`);
+      assert.ok(during.length > 0 && during.every(status => status === "doing"), `delivered, and still the agent's work while its turn ran: ${during.join(",")}`);
       const task = tasks.get("t1")!;
       assert.deepEqual([task.status, task.history.at(-1)!.closed], ["done", "delivery"], "and was ended on delivery once the turn was over");
       assert.equal(ends.length, 1, "one turn");
-      assert.match(ends[0]!, /:review$/, "the turn's end is told before the task is ended: the end is what ends it");
+      assert.match(ends[0]!, /:doing$/, "the turn's end is told before the task is ended: the end is what ends it");
       const transcript = episode.registry.readTranscript(episode.registry.resolve("Ada").id, "main");
       if (outcome === "sweep") assert.deepEqual(swept, [], "neither the sweep now nor one a month on ends it under its turn");
       if (outcome === "text" || outcome === "sweep") {

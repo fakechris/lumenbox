@@ -211,6 +211,8 @@ export class TaskStore {
   private lines = 0;
   /** Who may be named assignee or reviewer, set by the orchestrator; unset takes any id (INV-1542). */
   agents: TaskAgents | undefined;
+  /** The result checks, set by the orchestrator: whether one was authorized for a task decides if its result is reviewed (review-settle.ts `reviewOnDelivery`). */
+  resultChecks?: import("./review-settle.ts").ChecksRecord;
   private readonly told = new TaskListeners(message => this.onWarn(message)); // told after the save, each listener on its own (INV-2848)
   evalMode = false;
 
@@ -468,7 +470,11 @@ export class TaskStore {
     const missing = missingDelivery(task);
     if (missing) return this.deliveryCommand(id, "handoff", by, { note: missing }, undefined, now);
     const held = heldForReview(task);
-    if (held !== undefined || task.reviewerId !== undefined) return this.deliveryCommand(id, "submit", by, { note: `turn ended; result submitted; stopped, not verified${held ? `: ${held}` : ""}` }, undefined, now);
+    if (held !== undefined || task.reviewerId !== undefined) {
+      // Submitted for whoever is to look at it; where nobody is, the submission is a fact and the turn's end ends the task (INV-3282).
+      const submitted = this.deliveryCommand(id, "submit", by, { note: `turn ended; result submitted; stopped, not verified${held ? `: ${held}` : ""}` }, undefined, now);
+      if (submitted?.task.status !== "doing" && submitted?.task.status !== "open") return submitted;
+    }
     return this.update(id, { status: "done", closed: "delivery" }, by, undefined, now);
   }
 

@@ -15,6 +15,10 @@ function delivered(at = new Date("2026-11-17T08:00:00Z")) {
   const task = board.create({ title: "MCP 工具搜索方案选型", requester: "feishu:ou_chris", assigneeId: "bob", conversation: "feishu-oc_1", now: new Date(at.getTime() - 3_600_000) })!;
   board.update(task.id, { status: "doing" }, "bob", undefined, new Date(at.getTime() - 1_800_000));
   board.deliveryCommand(task.id, "submit", "bob", { evidence: ["brief written: weighted BM25"] }, undefined, at);
+  // In review: where the earlier rule put every submission, and where a result still stands when the host or a check puts
+  // it there. A plain submission no longer does (INV-3282, tested at the foot of this file); the rule below is what ends
+  // or holds whatever is in review, however it got there.
+  board.update(task.id, { status: "review" }, "channel", undefined, at);
   const world = (checking = false): SettleWorld => ({ board, isAgent: id => agents.has(id), checking: () => checking });
   return { board, id: task.id, world };
 }
@@ -108,10 +112,13 @@ test("delivery does not end what is not a person's plain request, or what a chec
   settleDelivered(checking.board, checking.id, checking.world(true));
   assert.equal(checking.board.get(checking.id)!.status, "review", "the check speaks first");
 
+  // Work an agent asked for, with a check a person authorized: delivered, it goes into review for that check (INV-3282).
   const board = new TaskStore(null);
+  const authorized = { running: () => false, checked: () => false, authorized: () => true };
+  board.agents = { has: (id: string) => agents.has(id) }; board.resultChecks = authorized;
   const piece = board.create({ title: "a piece for a teammate", requester: "ada", assigneeId: "bob" })!;
   board.deliveryCommand(piece.id, "submit", "bob", { evidence: ["done"] });
-  const authorized = { running: () => false, checked: () => false, authorized: () => true };
+  assert.equal(board.get(piece.id)!.status, "review", "the submission itself put it there");
   settleDelivered(board, piece.id, { board, isAgent: (id: string) => agents.has(id), checking: () => false, checks: authorized });
   assert.equal(board.get(piece.id)!.status, "review", "an agent's own request is settled by the check record");
 });
@@ -121,6 +128,7 @@ function agentMade(assignee = "bob", extra: { signOff?: true; reviewerId?: strin
   const board = new TaskStore(dir);
   const task = board.create({ title: "sweep the alert rules", requester: "bob", assigneeId: assignee, ...extra })!;
   board.update(task.id, { status: "doing" }, assignee);
+  board.update(task.id, { status: "review" }, "channel"); // as the earlier rule left every submission (see `delivered`)
   board.deliveryCommand(task.id, "submit", assignee, { evidence: ["42 rules read, 3 retired"] });
   const world = (checks?: SettleWorld["checks"]): SettleWorld => ({ board, isAgent, checking: () => false, ...(checks ? { checks } : {}) });
   return { board, id: task.id, world };
@@ -206,23 +214,41 @@ test("a person's own acceptance is not marked as an ending", () => {
   assert.equal(board.get(id)!.history.at(-1)!.closed, undefined);
 });
 
-test("what a running turn delivered is not ended by any entrance until that turn is over (INV-3276)", () => {
+test("a plain submission is a fact on the record: no review, and the task ends when the turn that delivered it does (INV-3282)", () => {
   const board = new TaskStore(null);
+  board.agents = { has: (id: string) => id === "ada" || id === "bob" };
   board.create({ title: "Write it", requester: "p-chris", assigneeId: "ada" });
   board.update("t1", { status: "doing" }, "ada");
-  board.deliveryCommand("t1", "submit", "ada", { note: "written" }, "turn-1");
-  assert.equal(board.get("t1")!.status, "review");
+  const submitted = board.deliveryCommand("t1", "submit", "ada", { note: "written" }, "turn-1")!;
+  assert.deepEqual([submitted.outcome, submitted.task.status, submitted.task.delivery?.submitted, submitted.task.delivery?.deliveredTurn], ["applied", "doing", true, "turn-1"]);
   let running = true;
-  const world = { board, isAgent: (id: string) => id === "ada", checking: () => false, turnRunning: (id: string) => running && id === "turn-1" };
-  // The change on the board, the turn's own end asked too early, the sweep now, and the sweep long after: one answer.
-  settleDelivered(board, "t1", world);
+  const world = { board, isAgent: (id: string) => id === "ada" || id === "bob", checking: () => false, turnRunning: (id: string) => running && id === "turn-1" };
+  // While its turn runs nothing ends it: not the turn's end asked too early, not another turn's end, not the sweep now or long after.
+  settleDeliveredBy(board, "turn-1", world); settleDeliveredBy(board, "turn-2", world);
   assert.deepEqual(settleReviews(board, world, new Date()), []);
-  assert.deepEqual(settleReviews(board, world, new Date(Date.now() + 2 * REVIEW_LAPSE_MS)), [], "not as lapsed either");
-  assert.equal(board.get("t1")!.status, "review");
-  // Another turn's end is not this delivery's.
+  assert.deepEqual(settleReviews(board, world, new Date(Date.now() + 2 * REVIEW_LAPSE_MS)), []);
+  assert.equal(board.get("t1")!.status, "doing", "still the agent's to work on: another file, another note");
   running = false;
   settleDeliveredBy(board, "turn-2", world);
-  assert.equal(board.get("t1")!.status, "review");
+  assert.equal(board.get("t1")!.status, "doing", "another turn's end is not this delivery's");
   settleDeliveredBy(board, "turn-1", world);
-  assert.deepEqual([board.get("t1")!.status, board.get("t1")!.history.at(-1)!.closed], ["done", "delivery"]);
+  const ended = board.get("t1")!;
+  assert.deepEqual([ended.status, ended.history.at(-1)!.closed, ended.history.at(-1)!.by], ["done", "delivery", SETTLE_ACTOR]);
+  assert.ok(!ended.history.some(line => line.status === "review"), "it was never in review");
+
+  // Other work waiting on it is not a reason to ask a person: whoever waits is who looks, and is woken when it ends.
+  board.create({ title: "The piece", requester: "ada", assigneeId: "bob" }); board.create({ title: "The whole", requester: "p-chris", assigneeId: "ada", blockedBy: ["t2"] });
+  board.update("t2", { status: "doing" }, "bob");
+  assert.equal(board.deliveryCommand("t2", "submit", "bob", { note: "piece done" }, "turn-3")!.task.status, "doing");
+  settleDeliveredBy(board, "turn-3", world);
+  assert.equal(board.get("t2")!.status, "done", "ended, so what waited on it can go on");
+
+  // Work set up to be looked at goes into review on the submission, each for its own reason.
+  for (const [why, extra] of [["asked to see it first", { signOff: true as const }], ["acceptance criteria", { contract: { acceptance: "the vendor confirms" } }], ["a reviewer is named", { reviewerId: "bob" }]] as const) {
+    const task = board.create({ title: `Held: ${why}`, requester: "p-chris", assigneeId: "ada", ...extra })!;
+    board.update(task.id, { status: "doing" }, "ada");
+    assert.equal(board.deliveryCommand(task.id, "submit", "ada", { note: "done" }, "turn-4")!.task.status, "review", why);
+  }
+  settleDeliveredBy(board, "turn-4", world);
+  assert.ok(board.list().filter(task => task.title.startsWith("Held")).every(task => task.status === "review"), "and its turn ending does not end it");
 });

@@ -132,7 +132,7 @@ interface GateInput { task: Task; status: TaskStatus; changes: TaskUpdate; by: s
 // A turn limit changes how the host schedules a request, not how its result is delivered.
 function endsContinuation(task: Task, changes: TaskUpdate, status: TaskStatus | undefined): boolean {
   return task.pursuit?.completion === "answer" && task.pursuit.status === "active" &&
-    ((changes.delivery?.action === "submit" && status === "review") ||
+    ((changes.delivery?.action === "submit" && (status === "review" || status === undefined)) ||
      (changes.delivery?.action === "handoff" && status === "blocked"));
 }
 
