@@ -271,8 +271,6 @@ export const UI_NEXT: Record<string, readonly [string, string]> = {
   "ui.next.chat.plan": ["计划 · {done} / {total}", "Plan · {done} of {total}"],
   "ui.next.chat.main": ["主对话", "Main conversation"],
   "ui.next.chat.asked": ["{name}问你", "{name} asks"],
-  "ui.next.tab.overview": ["概览", "Overview"],
-  "ui.next.tab.diagnostics": ["诊断", "Diagnostics"],
   "ui.next.diag.note": ["诊断信息给排查问题用，平时不需要看。这里的内容不经整理，原样呈现。", "Diagnostics are for finding out what went wrong. Nothing here is tidied; it is the record as it is."],
   "ui.next.diag.steps": ["步骤 · {shown} / {total}", "Steps · {shown} of {total}"],
   "ui.next.diag.input": ["输入", "Input"],
