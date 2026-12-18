@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import vm from "node:vm";
 import { NEXT_AGENT_OVERVIEW_JS } from "./next-agent-overview-ui.ts";
+import { NEXT_AUTO_JS } from "./next-auto-ui.ts";
 import { NEXT_PAGE } from "./page-locale.ts";
 import { tr } from "../i18n/messages.ts";
 
@@ -43,7 +44,8 @@ function world(routines: unknown[] | null) {
     agoText: () => "1 小时前", renderScreen: () => went.push("render"),
     getJson: () => { asked++; return Promise.resolve({ schedules: SCHEDULES, defaultBox: "ops", boxes: [], runnerAgents: [] }); },
   });
-  vm.runInContext(NEXT_AGENT_OVERVIEW_JS, context);
+  const start = NEXT_AUTO_JS.indexOf("function installAutomations(");
+  vm.runInContext(NEXT_AUTO_JS.slice(start, NEXT_AUTO_JS.indexOf("\n}", start) + 2) + "\n" + NEXT_AGENT_OVERVIEW_JS, context);
   return { context, went, asked: () => asked, draw: () => vm.runInContext('agentOverviewBlock({ id: "sec", name: "Security operations" })', context) as Node };
 }
 
