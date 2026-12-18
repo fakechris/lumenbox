@@ -137,9 +137,12 @@ export function reply(lang, said, turn) {
     return [text(lang === "zh" ? "草稿已准备好。" : "The draft is ready.")];
   }
   if (has("walk-paused-routine")) {
+    if (rounds === 1) return [call("edit_file", {
+      path: "/home/box/work/skills/walk-paused-routine/SKILL.md", old: "invalid-cron", new: '"0 9 * * 1"',
+    })];
     return rounds ? [text(seen?.includes("scheduler discovered") ? (lang === "zh" ? "已写入。" : "Written.") : seen)] : [call("write_file", {
       path: "/home/box/work/skills/walk-paused-routine/SKILL.md", overwrite: true,
-      content: '---\ndescription: Walk the weekly schedule\nschedule: "0 9 * * 1"\ntimezone: Asia/Shanghai\npaused: true\nmode: auto\n---\nCheck the notes.',
+      content: '---\ndescription: Walk the weekly schedule\nschedule: invalid-cron\ntimezone: Asia/Shanghai\npaused: true\nmode: auto\n---\nCheck the notes.',
     })];
   }
   if (has(w.planOnly) || said.trim() === w.resumePlan) {

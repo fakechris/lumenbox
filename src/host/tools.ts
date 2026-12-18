@@ -3263,7 +3263,7 @@ async function invokeTool(name: string, input: Record<string, unknown>, context:
         };
       }
 
-      const { content: updated, note: asWritten, born } = await skillFileAsWritten(
+      const { content: updated, note: asWritten, born, repaired } = await skillFileAsWritten(
         { path, content: existing.content.replace(oldText, newText), skills: skillsOf(context), templateSetup: context.templateSetup }, async () => existing.content);
       // A package.json whose scripts this edit changes is a file that is run later: a person is asked first (INV-1861).
       const editRunsLater = await runLaterContentCheck(context, box, name, input, path, updated, existing.content);
@@ -3290,7 +3290,7 @@ async function invokeTool(name: string, input: Record<string, unknown>, context:
       context.files?.observed(context.agent.id, path, versionOf(updated));
       const slug = context.skillProvenance?.noteWrite({ path, agentId: context.agent.id, agentName: context.agent.profile.name, tool: "edit_file", skills: skillsOf(context), born });
       const delta = updated.split("\n").length - existing.content.split("\n").length;
-      return pausedRoutineReceipt(context.skillProvenance, slug, context.agent.id, born, updated,
+      return pausedRoutineReceipt(context.skillProvenance, slug, context.agent.id, born || repaired === true, updated,
         `Edited ${path}` + (delta === 0 ? "." : ` (${delta > 0 ? "+" : ""}${delta} line${Math.abs(delta) === 1 ? "" : "s"}).`) + asWritten);
     }
 
@@ -3360,7 +3360,7 @@ async function invokeTool(name: string, input: Record<string, unknown>, context:
           isError: true,
         };
       }
-      const { content: written, note: asWritten, born } = await skillFileAsWritten(
+      const { content: written, note: asWritten, born, repaired } = await skillFileAsWritten(
         { path, content, skills: skillsOf(context), templateSetup: context.templateSetup }, () => box.readFile(path).then(file => file.content, () => undefined));
       const writeRunsLater = await runLaterContentCheck(context, box, name, input, path, written); // the same question for a whole-file write (INV-1861)
       if (writeRunsLater !== undefined) return writeRunsLater;
@@ -3377,7 +3377,7 @@ async function invokeTool(name: string, input: Record<string, unknown>, context:
       // with itself.
       context.files?.observed(context.agent.id, result.path, versionOf(written));
       const slug = context.skillProvenance?.noteWrite({ path, agentId: context.agent.id, agentName: context.agent.profile.name, tool: "write_file", skills: skillsOf(context), born });
-      return pausedRoutineReceipt(context.skillProvenance, slug, context.agent.id, born, written, `Wrote ${result.bytes_written} bytes to ${result.path}.${asWritten}`);
+      return pausedRoutineReceipt(context.skillProvenance, slug, context.agent.id, born || repaired === true, written, `Wrote ${result.bytes_written} bytes to ${result.path}.${asWritten}`);
     }
 
     case "list_dir": {

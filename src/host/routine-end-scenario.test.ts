@@ -78,6 +78,38 @@ test("confirmed organisation Skill schedule registers separately and stays pause
   result.cleanup();
 });
 
+test("repairing an invalid paused schedule gives a new registration receipt", async () => {
+  const path = `${SKILLS}/repair-weekly/SKILL.md`;
+  const provenance = new SkillProvenance(null);
+  const receipts: string[] = [];
+  const result = await runEpisode({
+    team: [{ name: "Nova" }], says: [], skillProvenance: provenance,
+    onEvent: event => { if (event.type === "told") receipts.push(event.text); },
+    script: ({ messages }): ScriptedReply => {
+      const latest = JSON.stringify(messages.at(-1)?.content);
+      if (latest.includes("Create the paused schedule")) return { call: "write_file", input: { path,
+        content: '---\ndescription: Run weekly notes\nschedule: invalid-cron\npaused: true\n---\nRead the notes.' } };
+      if (latest.includes("Fix the invalid cron")) return { call: "edit_file", input: { path, old: "invalid-cron", new: '"0 9 * * 1"' } };
+      if (latest.includes("Update only the instructions")) return { call: "edit_file", input: { path, old: "Read the notes.", new: "Review the notes." } };
+      return { say: "Done." };
+    },
+    drive: async ({ say, files }) => {
+      provenance.pausedSchedule = async slug => {
+        const loaded = skillFrom(slug, parseSkillFile(files.get(path)!));
+        return "skill" in loaded && !!loaded.skill.schedule && loaded.skill.paused === true;
+      };
+      await say("Create the paused schedule");
+      assert.match(receipts.join("\n"), /could not be verified/);
+      await say("Fix the invalid cron");
+      assert.equal(parseSkillFile(files.get(path)!).meta.schedule, "0 9 * * 1", "the repair was written");
+      assert.match(receipts.at(-1) ?? "", /registered as paused/);
+      await say("Update only the instructions");
+      assert.equal(receipts.length, 2, "unchanged valid registration needs no new receipt");
+    },
+  });
+  result.cleanup();
+});
+
 test("an agent-written routine with no mode observes; one asked for ten nights runs ten and says once that it ended; a person's routine is unchanged (INV-2654)", { timeout: 120_000 }, async () => {
   const { mock } = await import("node:test");
   const { Scheduler } = await import("./schedule.ts");

@@ -1445,7 +1445,13 @@ export const STEPS = [
       const receipt = c.page.locator(".thread .msg").filter({
         hasText: c.lang === "zh" ? /walk-paused-routine.*已登记为「已暂停」/ : /walk-paused-routine.*registered as paused/,
       });
-      return want(await receipt.count() === 1, "the chat did not show one verified paused-registration receipt");
+      const failure = c.page.locator(".thread .msg").filter({
+        hasText: c.lang === "zh" ? /walk-paused-routine.*未能确认暂停登记/ : /walk-paused-routine.*paused registration could not be verified/,
+      });
+      return [
+        ...want(await failure.count() === 1, "the chat did not show the invalid routine's registration failure"),
+        ...want(await receipt.count() === 1, "the chat did not show one verified paused-registration receipt after repair"),
+      ];
     },
     reload: "after the paused routine receipt",
   },
