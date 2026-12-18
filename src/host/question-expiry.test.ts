@@ -12,10 +12,27 @@ import { join } from "node:path";
 import { QUESTION_EXPIRED_CUE, QUESTION_TTL_MAX_MS, QUESTION_TTL_MIN_MS, QUESTION_TTL_MS, QuestionWatch, speakersOf, spokeSince, UNSIGNED } from "./question-expiry.ts";
 
 import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+import { TaskStore } from "./tasks.ts";
 
 useTempDirCleanup();
 
 const T0 = Date.parse("2026-09-14T09:00:00Z");
+
+test("ordinary board closes retire only bound questions and replay their history after a restart", () => {
+  const path = join(tempDir("question-task-close-"), "questions.jsonl"), tasks = new TaskStore(null);
+  const task = tasks.create({ title: "Finish report", requester: "web", assigneeId: "a1" })!;
+  const watch = new QuestionWatch(path), ask = { agentId: "a1", agentName: "Ada", question: "Which report?" };
+  const closed = watch.ask({ ...ask, conversation: "main", taskId: task.id }).question;
+  const unrelated = watch.ask({ ...ask, conversation: "elsewhere", taskId: "other" }).question;
+  const second = watch.ask({ ...ask, conversation: "another-thread", taskId: task.id }).question;
+  watch.followTasks(tasks);
+  assert.equal(tasks.update(task.id, { status: "done" }, "web")?.task.status, "done");
+  assert.deepEqual(watch.list(), [unrelated]);
+  const replay = new QuestionWatch(path);
+  assert.deepEqual(replay.list(), [unrelated]);
+  assert.deepEqual(replay.closedIn("a1", "main"), [closed]);
+  assert.deepEqual(replay.closedIn("a1", "another-thread"), [second]);
+});
 
 test("an answered question clears; an expired one goes to its default and says so; one without a default is skipped", () => {
   const watch = new QuestionWatch();

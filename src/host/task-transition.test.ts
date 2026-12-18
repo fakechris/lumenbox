@@ -17,6 +17,7 @@ import { followRoot } from "./work-root-store.ts";
 import { continueAcrossBudget } from "./long-request.ts";
 import { settleDelivered } from "./review-settle.ts";
 import { dispatchablePursuit } from "./request-settlement.ts";
+import { QuestionWatch } from "./question-expiry.ts";
 
 const T0 = new Date("2026-12-01T09:00:00Z"), NOW = new Date("2026-12-04T09:00:00Z");
 const iso = (date: Date, minutes = 0) => new Date(date.getTime() + minutes * 60_000).toISOString();
@@ -465,10 +466,15 @@ test("a person ends a request whose continuation is paused, and the continuation
     // Somebody at the web page who is neither the requester (it was asked from a chat channel) nor an agent.
     for (const by of [PERSON, "web"]) {
       const tasks = boardWith(paused());
+      const questions = new QuestionWatch();
+      questions.followTasks(tasks);
+      const pending = questions.ask({ taskId: "t7", agentId: ASSIGNEE, agentName: "Mia", conversation: "main", question: "Which draft?" }).question;
       const moved = tasks.update("t7", { status }, by, undefined, NOW)!;
       assert.equal(moved.coerced, undefined, `${by} → ${status}`);
       assert.equal(tasks.get("t7")!.status, status);
       assert.deepEqual([tasks.get("t7")!.pursuit!.status, tasks.get("t7")!.pursuit!.pausedReason], ["cleared", "person"], "nothing is left to resume");
+      assert.equal(questions.waits(pending.id), false);
+      assert.deepEqual(questions.closedIn(ASSIGNEE, "main"), [pending]);
     }
     for (const by of [ASSIGNEE, OTHER_AGENT]) {
       const tasks = boardWith(paused());
@@ -488,15 +494,21 @@ test("a person closes an ordinary request held for authorization without revivin
   const task = card("doing", "active:answer", { waitingOn: undefined });
   const tasks = boardWith(task);
   const world = { mayDrive: () => false };
+  const questions = new QuestionWatch();
+  questions.followTasks(tasks);
+  const pending = questions.ask({ taskId: task.id, agentId: ASSIGNEE, agentName: "Mia", conversation: "main", question: "UTC or local?" }).question;
   assert.equal(tasks.revalidate(task.id, PERSON, world, NOW).status, "stale");
   const mandate = tasks.get(task.id)!.mandate;
   assert.equal(tasks.get(task.id)!.pursuit?.status, "active", "a stale mandate is a hold, not a pursuit status change");
   assert.match(tasks.update(task.id, { status: "done" }, ASSIGNEE, undefined, NOW)!.coerced ?? "", /ordinary request/);
+  assert.equal(questions.waits(pending.id), true);
   assert.equal(tasks.update(task.id, { status: "done" }, "web", undefined, NOW)!.coerced, undefined);
   const closed = tasks.get(task.id)!;
   assert.equal(closed.status, "done");
   assert.deepEqual([closed.pursuit?.status, closed.pursuit?.pausedReason], ["cleared", "person"]);
   assert.deepEqual(closed.mandate, mandate, "closing is not re-authorization");
+  assert.equal(questions.waits(pending.id), false);
+  assert.deepEqual(questions.closedIn(ASSIGNEE, "main"), [pending]);
   assert.equal(tasks.revalidate(task.id, PERSON, { mayDrive: () => true }, NOW).status, "ok");
   assert.equal(dispatchablePursuit(tasks.get(task.id)!), false, "restored authorization cannot wake the closed request");
 });

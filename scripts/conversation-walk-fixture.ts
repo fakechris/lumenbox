@@ -165,6 +165,29 @@ const stopPrompt = lang === "zh" ? "请持续写草稿，等我叫停" : "Keep w
 const memberPrompt = lang === "zh" ? "请创建一个值班助手" : "Create a duty assistant";
 const resumePrompt = lang === "zh" ? "请在五份草稿上完成交付" : "Finish a delivery from five drafts";
 let routineResultRun = 0;
+const closeWaits: { id: string; title: string; questionId: string; held: boolean }[] = [];
+if (process.env.WALK_CLOSE_WAIT_FIXTURE === "1") {
+  const { TaskStore } = await from("src/host/tasks.ts");
+  const { QuestionWatch } = await from("src/host/question-expiry.ts");
+  const { newPursuit } = await from("src/host/goal-mode.ts");
+  const tasks = new TaskStore(), questions = new QuestionWatch(join(agentboxHome(), "questions.jsonl"));
+  for (const held of [true, false]) {
+    const title = held ? (lang === "zh" ? "确认时间安排" : "Confirm the schedule") : (lang === "zh" ? "确认草稿" : "Confirm the draft");
+    const conversation = held ? "main" : "close-wait-capped", workId = "work-" + conversation;
+    const question = held ? (lang === "zh" ? "用 UTC 还是本地时间？" : "UTC or local time?") : (lang === "zh" ? "应该用哪份草稿？" : "Which draft should I use?");
+    const turnId = "turn-" + conversation, toolUseId = "ask-" + conversation;
+    const pursuit = newPursuit({ objective: title, workId, completion: "answer" });
+    const task = tasks.create({ title, requester: "web:chris", assigneeId: ada.id, conversation, origin: { kind: "user" },
+      pursuit: held ? pursuit : { ...pursuit, status: "paused", pausedReason: "continuations" } });
+    if (held) tasks.revalidate(task.id, "web:chris", { mayDrive: () => false });
+    const at = new Date().toISOString();
+    registry.appendTranscript(ada.id, { role: "user", text: title, at, fromPerson: true }, conversation);
+    registry.appendTranscript(ada.id, { role: "assistant", kind: "blocks", at, turnId,
+      blocks: [{ type: "tool_use", id: toolUseId, name: "AskUser", input: { question } }] }, conversation);
+    const watched = questions.ask({ agentId: ada.id, agentName: "Ada", conversation, taskId: task.id, question, turnId, toolUseId, forPerson: "chris" }).question;
+    closeWaits.push({ id: task.id, title, questionId: watched.id, held });
+  }
+}
 /** The board as the server has it now: the tasks the person's messages became, with their titles. */
 async function board(): Promise<{ id: string; title: string }[]> {
   const got = await (await fetch(`${base}/api/tasks`, { headers: { authorization: "Bearer walk", "x-agentbox-user": "web:chris" } })).json();
@@ -429,5 +452,5 @@ const attach = existsSync(join(root, "src/web/next-attach-ui.ts")); // a file ca
 const ask = existsSync(join(root, "src/web/next-ask-ui.ts")); // one card for secrets and settings (INV-2496)
 const keptLimit = existsSync(join(root, "src/host/kept-limit.ts")); // the kept files' limit (INV-2769)
 const memberWaits = existsSync(join(root, "src/web/member-waits.ts"));
-process.stdout.write(JSON.stringify({ base, agent: ada.id, model: modelUrl, folder, lab, attach, ask, keptLimit, hostWork, events, closing, nudged, expiredRoutine, linkedSignIn, unsentReply, budgetPrompt, stopPrompt, resumePrompt, memberWaits, memberPrompt }) + "\n");
+process.stdout.write(JSON.stringify({ base, agent: ada.id, model: modelUrl, folder, lab, attach, ask, keptLimit, hostWork, events, closing, nudged, expiredRoutine, linkedSignIn, unsentReply, budgetPrompt, stopPrompt, resumePrompt, memberWaits, memberPrompt, closeWaits }) + "\n");
 process.on("SIGTERM", () => { stop(); model.close(); process.exit(); });

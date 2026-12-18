@@ -32,6 +32,7 @@ import { appendLine } from "./jsonl.ts";
 import { Notifier } from "./notifier.ts";
 import type { Withdrawal } from "./approval-ending.ts";
 import type { WaitEnding } from "./person-waits.ts";
+import type { Task, TaskStore } from "./tasks.ts";
 
 /** A question ended. The ending's words are a wait's (person-waits.ts): a second question in its place is its asker taking it back. */
 export interface QuestionEnded { question: WatchedQuestion; ending: WaitEnding }
@@ -39,6 +40,7 @@ export interface QuestionEnded { question: WatchedQuestion; ending: WaitEnding }
 export interface WatchedQuestion {
   /** Short and unique: what the ledger, the card and a late answer all name. */
   id: string; work?: import("../agents/work-attention.ts").WorkStamp;
+  taskId?: string;
   agentId: string;
   agentName: string;
   conversation: string;
@@ -118,6 +120,7 @@ export const QUESTION_EXPIRED_CUE = "[question expired]";
 
 export class QuestionWatch {
   private readonly pending = new Map<string, WatchedQuestion>();
+  private readonly closed = new Map<string, WatchedQuestion[]>();
   /** Questions the person answered, by id, until the next sweep settles them. */
   private readonly answered = new Set<string>();
   private counter = 0;
@@ -150,6 +153,7 @@ export class QuestionWatch {
    */
   ask(input: {
     work?: import("../agents/work-attention.ts").WorkStamp;
+    taskId?: string;
     agentId: string;
     agentName: string;
     conversation: string;
@@ -174,6 +178,7 @@ export class QuestionWatch {
     }
     const watched: WatchedQuestion = {
       id: this.nextId(now), ...(input.work ? {work:input.work} : {}),
+      ...(input.taskId !== undefined ? { taskId: input.taskId } : {}),
       agentId: input.agentId,
       agentName: input.agentName,
       conversation: input.conversation,
@@ -216,11 +221,34 @@ export class QuestionWatch {
   cancelWork(workId: string): void {
     this.withdraw(question => question.work?.id === workId, "work-cancelled", "work-control", "work cancelled");
   }
+  /** The board's terminal state is authoritative, including if the host stopped before withdrawing a wait. */
+  followTasks(tasks: Pick<TaskStore, "list" | "onChange"> | undefined): void {
+    if (!tasks) return;
+    const end = (task: Task) => {
+      if (task.status !== "done" && task.status !== "dropped") return;
+      this.withdraw(question => {
+        const bound = question.taskId ?? question.work?.taskId;
+        return bound !== undefined ? bound === task.id : question.work !== undefined && question.work.id === task.workRoot?.state.id;
+      }, "work-closed", task.history.at(-1)?.by ?? "host");
+    };
+    tasks.onChange(end);
+    if (this.pending.size) tasks.list().forEach(end);
+  }
+
+  closedIn(agentId: string, conversation: string): readonly WatchedQuestion[] {
+    return this.closed.get(this.keyOf(agentId, conversation)) ?? [];
+  }
+
+  private rememberClosed(question: WatchedQuestion): void {
+    const key = this.keyOf(question.agentId, question.conversation), prior = this.closed.get(key);
+    if (prior) prior.push(question);
+    else this.closed.set(key, [question]);
+  }
   /** The agent was removed: its questions are nobody's to answer (INV-2849). They used to be settled as answered. */
   agentRemoved(agentId: string, by: string): void {
     this.withdraw(question => question.agentId === agentId, "agent-removed", by);
   }
-  private withdraw(owned: (question: WatchedQuestion) => boolean, why: Withdrawal, by: string, reason?: string): void {
+  private withdraw(owned: (question: WatchedQuestion) => boolean, why: Withdrawal | "work-closed", by: string, reason?: string): void {
     for (const [key, question] of this.pending) {
       if (!owned(question)) continue;
       this.pending.delete(key);
@@ -233,6 +261,7 @@ export class QuestionWatch {
   /** The one exit: the verdict goes on the ledger, and the ending is told. */
   private settle(question: WatchedQuestion, ending: WaitEnding, now: number, line: Record<string, unknown>): void {
     this.append({ kind: "settled", id: question.id, at: new Date(now).toISOString(), ...line, ...(ending.how === "withdrawn" ? { why: ending.why, ...(ending.reason !== undefined ? { reason: ending.reason } : {}) } : {}) });
+    if (ending.how === "withdrawn" && ending.why === "work-closed") this.rememberClosed(question);
     this.endings.notify({ question: { ...question }, ending });
   }
 
@@ -351,8 +380,15 @@ export class QuestionWatch {
       }
       // Lines from before the ledger recorded asks are settlements, and say nothing
       // about anything still open.
-      if (entry.kind === "asked" && typeof entry.id === "string") asked.set(entry.id, entry as unknown as WatchedQuestion);
-      else if (typeof entry.id === "string") settled.add(entry.id);
+      if (entry.kind === "asked" && typeof entry.id === "string") {
+        const { kind: _kind, at: _at, ...question } = entry;
+        asked.set(entry.id, question as unknown as WatchedQuestion);
+      }
+      else if (typeof entry.id === "string") {
+        settled.add(entry.id);
+        const question = asked.get(entry.id);
+        if (question && entry.why === "work-closed") this.rememberClosed(question);
+      }
     }
     for (const [id, question] of asked) {
       if (settled.has(id)) continue;

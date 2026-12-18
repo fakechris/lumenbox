@@ -2824,6 +2824,45 @@ export const STEPS = [
     needs: 0,
   },
   {
+    name: "Closing paused requests makes their AskUser questions moot and clears Needs you",
+    closeWaitFixture: true,
+    act: async c => {
+      await c.open();
+      c.closedWaits = [];
+      c.said.push(...c.meta.closeWaits.map(fixture => fixture.title));
+      for (const fixture of c.meta.closeWaits) {
+        const inbox = (await c.get("/api/attention")).mine ?? [];
+        const item = inbox.find(row => row.answer?.questionId === fixture.questionId);
+        if (!item || fixture.held && !inbox.some(row => row.kind === "reauthorize" && row.ref === fixture.id))
+          throw new Error("expected the request's AskUser question and its authorization hold in Needs you");
+        await c.page.locator("#needs").click();
+        await c.page.locator(`#view [data-question-id="${fixture.questionId}"] .open`).click();
+        const card = c.page.locator(`.thread .ask[data-question-id="${fixture.questionId}"]`);
+        await card.locator(".question-answer textarea").waitFor({ state: "visible" });
+        await c.page.locator('[data-nav="work"]').click();
+        await c.page.locator("#view [data-work]").filter({ hasText: fixture.title }).locator("button.open").click();
+        const panel = c.page.locator("#panel");
+        if (fixture.held) await panel.getByText(c.t("ui.next.panel.mandateStale.requester-cannot-drive")).waitFor({ state: "visible" });
+        const localized = !fixture.held || !(await panel.innerText()).includes("mandate stale: requester-cannot-drive");
+        await panel.getByRole("button", { name: c.t("ui.next.act.markDone"), exact: true }).click();
+        const done = await until(c.page, async () => (await c.get(`/api/tasks/item?task=${fixture.id}`)).task?.status === "done", 5000, 100);
+        if (!done) throw new Error("Mark done did not close " + fixture.title);
+        const refusal = await c.api("/api/prompt", { agent: c.meta.agent, conversation: item.answer.conversation, questionId: fixture.questionId, text: "UTC" },
+          { "accept-language": c.lang }).catch(error => String(error));
+        await c.page.locator("#panel-close").click();
+        await c.page.evaluate(({ agent, conversation }) => showConversation(agent, conversation), { agent: c.meta.agent, conversation: item.answer.conversation });
+        await card.getByText(c.t("ui.next.chat.questionClosed"), { exact: true }).waitFor({ state: "visible" });
+        const cleared = await until(c.page, async () => !(await c.get("/api/attention")).mine.some(row =>
+          row.answer?.questionId === fixture.questionId || row.kind === "reauthorize" && row.ref === fixture.id), 5000, 100);
+        c.closedWaits.push(done && localized && cleared && typeof refusal === "string" && refusal.includes(c.t("err.question-not-waiting")) &&
+          await card.locator(".question-answer, button").count() === 0);
+      }
+      await until(c.page, async () => !(await c.seen()).needsText, 5000, 100);
+    },
+    expect: async c => [...want(c.closedWaits.length === 2 && c.closedWaits.every(Boolean), "a closed question remained answerable or its waiting entry did not clear")],
+    needs: 0,
+  },
+  {
     name: "Goal continuation: the budget handoff finishes one request and shows why the other paused",
     budgetFixture: true,
     act: async c => {

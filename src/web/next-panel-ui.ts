@@ -109,7 +109,17 @@ function needBlock(task) {
     // Why it stopped, in the page's words, and how it goes on (INV-3242): the note the host keeps reads "paused: continuations".
     box.appendChild(el("div", "", t("ui.tf.pause." + goalPauseOf(task))));
     box.appendChild(el("div", "why", t(task.reading?.resumable ? "ui.next.panel.pausedResume" : "ui.next.panel.pausedHow")));
-  } else if ((stage === "person/answer" || stage === "person/blocked") && last.note) box.appendChild(el("div", "", last.note));
+  } else if ((stage === "person/answer" || stage === "person/blocked") && last.note) {
+    var stale = task.mandate && !task.mandate.withdrawn && task.mandate.stale;
+    var note = last.note;
+    if (stale && last.note.indexOf("mandate stale: ") === 0) {
+      note = t("ui.next.panel.mandateStale") + " " + stale.reasons.map(function (reason) {
+        var key = "ui.next.panel.mandateStale." + reason;
+        return MSG[key] ? t(key) : "";
+      }).filter(Boolean).join(" ");
+    }
+    box.appendChild(el("div", "", note));
+  }
   if (acts.childNodes.length) box.appendChild(acts);
   return box.childNodes.length ? box : null;
 }
