@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { settleReviews, REVIEW_LAPSE_MS, settleDelivered, signOffReasons, signOffView, SETTLE_ACTOR, deliveredClose, type SettleWorld } from "./review-settle.ts";
+import { settleReviews, REVIEW_LAPSE_MS, settleDelivered, settleDeliveredBy, signOffReasons, signOffView, SETTLE_ACTOR, deliveredClose, type SettleWorld } from "./review-settle.ts";
 import { TaskStore, type Task } from "./tasks.ts";
 
 const DAY = 86_400_000;
@@ -204,4 +204,25 @@ test("a person's own acceptance is not marked as an ending", () => {
   board.deliveryCommand(id, "accept", "feishu:ou_chris");
   assert.equal(board.get(id)!.status, "done");
   assert.equal(board.get(id)!.history.at(-1)!.closed, undefined);
+});
+
+test("what a running turn delivered is not ended by any entrance until that turn is over (INV-3276)", () => {
+  const board = new TaskStore(null);
+  board.create({ title: "Write it", requester: "p-chris", assigneeId: "ada" });
+  board.update("t1", { status: "doing" }, "ada");
+  board.deliveryCommand("t1", "submit", "ada", { note: "written" }, "turn-1");
+  assert.equal(board.get("t1")!.status, "review");
+  let running = true;
+  const world = { board, isAgent: (id: string) => id === "ada", checking: () => false, turnRunning: (id: string) => running && id === "turn-1" };
+  // The change on the board, the turn's own end asked too early, the sweep now, and the sweep long after: one answer.
+  settleDelivered(board, "t1", world);
+  assert.deepEqual(settleReviews(board, world, new Date()), []);
+  assert.deepEqual(settleReviews(board, world, new Date(Date.now() + 2 * REVIEW_LAPSE_MS)), [], "not as lapsed either");
+  assert.equal(board.get("t1")!.status, "review");
+  // Another turn's end is not this delivery's.
+  running = false;
+  settleDeliveredBy(board, "turn-2", world);
+  assert.equal(board.get("t1")!.status, "review");
+  settleDeliveredBy(board, "turn-1", world);
+  assert.deepEqual([board.get("t1")!.status, board.get("t1")!.history.at(-1)!.closed], ["done", "delivery"]);
 });
