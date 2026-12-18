@@ -16,6 +16,8 @@ import type { Scheduler } from "../host/schedule.ts";
 import { routineReview, type reviewDeps } from "./routine-review.ts";
 import { apiError } from "./api-error.ts";
 import { type RunLook, routineRunsFor } from "./routine-runs-read.ts";
+import { sliceRun } from "./routine-run-process.ts";
+import type { TranscriptEpochs } from "../agents/transcript-bounded.ts";
 
 export { runLookup } from "./routine-runs-read.ts";
 
@@ -30,6 +32,9 @@ export async function routineRunsRoute(
     by?: () => string | undefined;
     operator?: () => boolean;
     owner?: (agent: string) => string | undefined;
+    /** Every stretch of a conversation as it is on disk, and those entries as the page draws a thread (INV-3256). */
+    stretches?: (agentId: string, conversation: string) => TranscriptEpochs;
+    display?: (entries: readonly unknown[], agentId: string, conversation: string) => unknown[];
   } & RunLook
 ): Promise<{ status: number; body: unknown } | undefined> {
   const mayConfirm = (agent: string, by: string) => {
@@ -51,6 +56,17 @@ export async function routineRunsRoute(
     const agent = isolation?.agent && deps.agentOf(isolation.agent)?.id;
     if (agent && isolation && deps.mayReadAgent(agent)) Object.assign(read, { isolationRun: isolation.run });
     return { status: 200, body: waiting.length ? { ...read, waiting } : read };
+  }
+  if (route === "GET /api/schedules/runs/process" && deps.stretches && deps.display) {
+    // Read through the same reading as the run list: a run of an agent, or in a box, this caller may not read is not there.
+    const boxId = url.searchParams.get("boxId") || undefined, slug = url.searchParams.get("slug") ?? "", id = url.searchParams.get("run") ?? "";
+    const read = await routineRunsFor(scheduler, slug, 100, deps, boxId), at = read?.runs.findIndex(run => run.run !== undefined && run.run === id) ?? -1;
+    if (!read || at < 0) return { status: 404, body: apiError("routine-run-unknown", { slug }) };
+    const run = read.runs[at]!, next = read.runs.slice(0, at).reverse().find(later => later.conversation === run.conversation && later.agentId === run.agentId);
+    // A run from before routines had a conversation of their own happened in somebody's chat: it is read there, not here.
+    if (run.agentId === undefined || run.own !== true || run.conversation === undefined) return { status: 200, body: { run, entries: [], coverage: "none", elsewhere: true } };
+    const slice = sliceRun(deps.stretches(run.agentId, run.conversation), run.at, next?.at);
+    return { status: 200, body: { run, ...(slice.brief !== undefined ? { brief: slice.brief } : {}), entries: deps.display(slice.entries, run.agentId, run.conversation), coverage: slice.coverage } };
   }
   if (route === "POST /api/schedules/review" && deps.review) {
     if (deps.refused()) return { status: 0, body: null };

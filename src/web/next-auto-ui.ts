@@ -293,7 +293,14 @@ function runSends(line, run, routine, receipts) {
       : Promise.resolve({ results: [] });
     read.then(function (got) { auto.sent[key] = got.results[0] || null; draw(auto.sent[key]); }, function (error) { show.disabled = false; failed(error); });
   });
-  line.appendChild(show); line.appendChild(into);
+  line.appendChild(show);
+  // The whole run, opened: what it was told, each step, what it produced (next-run-ui.ts).
+  if (run.run && typeof openRunPanel === "function") {
+    var whole = el("button", "act", t("ui.next.run.open"));
+    whole.addEventListener("click", function () { openRunPanel(routine, run); });
+    line.appendChild(whole);
+  }
+  line.appendChild(into);
 }
 
 /** One run as a row, wherever runs are listed: the routine's history and a notice's "check runs" (INV-3240). */
