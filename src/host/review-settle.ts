@@ -132,6 +132,45 @@ export function settleDelivered(board: TaskStore, id: string, world: SettleWorld
 }
 
 /**
+ * When a delivered result is ended: a tick after it goes into review, unless the turn that delivered it is still
+ * running, and then as that turn ends (INV-3276).
+ *
+ * Ending the task ends the authority its turn runs under. Done a tick after the submission, that cut the turn while
+ * the model was still writing its closing reply, and the reply was lost. The turn's own end is when a delivery is
+ * over, so that is when it is settled; nothing has to work out afterwards why the turn lost its authority.
+ * What waits here is lost with the process: the board's sweep (`settleReviews`, at start and hourly) ends it then.
+ */
+export class DeliverySettling {
+  private readonly waiting = new Map<string, Set<string>>();
+  /** The turns in flight, as the bus told them: started and not yet ended, in whichever conversation. */
+  private readonly open = new Set<string>();
+  constructor(private readonly board: TaskStore, private readonly world: () => SettleWorld) {}
+
+  turnStarted(turnId: string): void { this.open.add(turnId); }
+
+  /** A task changed: one that is now in review is settled now, or when its own turn ends. */
+  changed(task: Task): void {
+    if (task.status !== "review") return;
+    const turn = task.delivery?.deliveredTurn;
+    if (turn !== undefined && this.open.has(turn)) {
+      const ids = this.waiting.get(turn) ?? new Set<string>();
+      ids.add(task.id); this.waiting.set(turn, ids);
+      return;
+    }
+    setImmediate(() => settleDelivered(this.board, task.id, this.world()));
+  }
+
+  /** A turn ended, however it did: what it delivered is settled by the same rule as any other. */
+  turnEnded(turnId: string): void {
+    this.open.delete(turnId);
+    const ids = this.waiting.get(turnId);
+    if (ids === undefined) return;
+    this.waiting.delete(turnId);
+    for (const id of ids) settleDelivered(this.board, id, this.world());
+  }
+}
+
+/**
  * The sweep: every review that should not be waiting ends — delivered results nobody needs to answer
  * (those from before this rule, which never moved since), and reviews nobody answered in time.
  * One line per ended task, for the sweep's log.

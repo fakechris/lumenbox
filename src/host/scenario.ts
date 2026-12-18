@@ -33,7 +33,7 @@ import { join } from "node:path";
 import type Anthropic from "@anthropic-ai/sdk";
 import { AgentBus } from "../agents/bus.ts";
 import { AgentRegistry } from "../agents/registry.ts";
-import { settleDelivered } from "./review-settle.ts";
+import { DeliverySettling } from "./review-settle.ts";
 import type { BoxClient } from "../box/client.ts";
 import type { DisplayLease } from "../box/display-lease.ts";
 import { turnDesktop } from "./borrowed-desktop.ts";
@@ -553,6 +553,7 @@ export async function runEpisode(options: EpisodeOptions): Promise<EpisodeResult
       })
     : undefined;
   let goalLoop: GoalLoop | undefined;
+  let settling: DeliverySettling | undefined;
   let goalGate: GoalGate | undefined;
   let jobWatch: JobWatch | undefined;
   const focus=options.workAttention ?? new WorkAttention(undefined,(id,conversation)=>registry.contextStore(id,conversation).current().epoch,options.tasks?.workRoots);
@@ -632,6 +633,8 @@ export async function runEpisode(options: EpisodeOptions): Promise<EpisodeResult
     } as never);
   }, () => {})), event => { // how it ended is a value, as the orchestrator has it (INV-2850)
     options.onBusEvent?.(event);
+    if (event.type === "turn_started") settling?.turnStarted(event.turnId);
+    if (event.type === "turn_ended") settling?.turnEnded(event.turnId);
     if (event.type === "turn_ended") goalLoop?.onTurnFinished(event.agentId);
   }, undefined, false, (agentId, message) => admitProgressMessage(options.tasks, agentId, message), focus, options.tasks?.workRoots.admission(focus));
   // Explicit history fixtures represent an already-admitted interrupted work, as a real resume does.
@@ -659,7 +662,7 @@ export async function runEpisode(options: EpisodeOptions): Promise<EpisodeResult
   options.tasks?.onChange(task => { goalLoop?.onTaskChanged(task); taskAttentionChanged(bus, task); });
   // A person's delivered request ends unless their word changes something (INV-1904), wired as the orchestrator wires it, a running check included.
   const board = options.tasks, settleWorld = { isAgent: (id: string) => registry.has(id), checking: () => false, ...(options.resultChecks ? { checks: options.resultChecks } : {}) };
-  board?.onChange(task => { if (task.status === "review") setImmediate(() => settleDelivered(board, task.id, { board, ...settleWorld })); });
+  if (board) { settling = new DeliverySettling(board, () => ({ board, ...settleWorld })); board.onChange(task => settling!.changed(task)); }
   jobWatch = options.jobWatch?.({ bus, box });
   goalGate = options.goalGate?.({ bus, registry, tasks: options.tasks, files });
 
