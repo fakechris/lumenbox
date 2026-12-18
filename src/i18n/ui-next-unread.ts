@@ -91,7 +91,6 @@ export const UI_NEXT_UNREAD: Record<string, readonly [string, string]> = {
   "ui.next.fork.bgWaiting": ["{n}项等你确认", "{n} needs you"],
   "ui.next.fork.bgHint": ["随时可继续对话", "Ready for your next message"],
   "ui.next.fork.contract": ["交给它时说了什么", "What it was handed"],
-  "ui.next.fork.from": ["{agent}在这段对话里分出去单独做的一部分工作。", "A part of the work {agent} sent out from this conversation to be done apart."],
   "ui.next.fork.forwarded": ["由{name}转发的原始要求", "Forwarded by {name}"],
   "ui.next.fork.scope": ["负责范围", "Scope"],
   "ui.next.fork.doNotTouch": ["禁碰边界", "Do not touch"],
