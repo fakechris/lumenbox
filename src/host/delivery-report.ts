@@ -101,24 +101,9 @@ export function saysNone(text: string): boolean {
  * The note a member delivered a task with: on its newest submission, which moves no status where nobody asked to see the
  * result first (INV-3282), or on its newest move to review or done, as a delivery was written before that.
  */
-function deliveredWith(task: Task): { at: string; note: string; since: string[] } | undefined {
-  const delivers = (move: Task["history"][number]): boolean => move.delivery?.action === "submit" || move.status === "review" || move.status === "done";
-  // The member's lines with words on them, read once; the delivery is the newest of them that delivers, and the rest after it is what was added.
-  const said = task.history.filter(move => move.by === task.assigneeId && (move.note ?? "").trim() !== "");
-  const index = said.findLastIndex(delivers);
-  return index < 0 ? undefined : { at: said[index]!.at, note: said[index]!.note!, since: said.slice(index + 1).map(move => move.note!) };
-}
-
-/**
- * What finished work left for whoever waited on it (INV-3282): the note it was delivered with, what its member wrote on
- * it after that, and the files it handed over. Nobody stands between a piece and the work that waits on it, so the one
- * who is woken is told what there is to look at; the task's details stay its assignee's to read.
- */
-export function deliveredTo(task: Task): string | undefined {
-  const delivered = deliveredWith(task), files = (task.deliverables ?? []).map(file => `${file.relativePath ?? file.path} (${file.note})`);
-  if (delivered === undefined && files.length === 0) return undefined;
-  const words = delivered === undefined ? [] : [delivered.note, ...delivered.since].map(note => note.trim().slice(0, 600));
-  return [...words, ...(files.length > 0 ? [`Files: ${files.join("; ")}`] : [])].join("\n").slice(0, 2000);
+function deliveredWith(task: Task): { at: string; note: string } | undefined {
+  const change = task.history.findLast(move => move.by === task.assigneeId && (move.delivery?.action === "submit" || move.status === "review" || move.status === "done") && (move.note ?? "").trim() !== "");
+  return change === undefined ? undefined : { at: change.at, note: change.note! };
 }
 
 /**

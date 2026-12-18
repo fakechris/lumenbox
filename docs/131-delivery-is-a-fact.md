@@ -66,9 +66,24 @@ Two more things the first version broke, found the same day:
 
 - The delivery note a chat is owed under a reply (what was not verified, what is asked) was found by
   the move into review or done. A submission that moves no status is now found by the submission.
-- With nobody between a piece and the work waiting on it, the one woken could not read what the
-  piece delivered: a task's details are its assignee's. The wake now carries the note it was
-  delivered with, what its member wrote after, and the files handed over.
+
+A second review the same day found two orders of events the first correction missed:
+
+- **Submitted, then said to be blocked.** The card ended with its turn on the strength of the earlier
+  submission, and whoever waited on it was told it finished. A status move after a submission (into
+  blocked, back from review, opened again) now ends that submission's claim on the turn's end. Blocked
+  first and submitted after is the opposite fact, and still ends with the turn.
+- **Submitted, then somebody asks to see it before the turn ends.** The question "does this go into
+  review" is asked again as the turn ends, and the work goes into review under its own delivery.
+
+## 3a. Not solved here: what the one who waits can read
+
+With nobody between a piece and the work waiting on it, the agent that is woken cannot read what the
+piece delivered: a task's details are its assignee's, and the wake says only that it finished. A first
+attempt put the delivery notes into the wake. It was withdrawn before merge: waiting on a task is not
+permission to read it, a clipped note kept the first cut and lost the correction, and a dropped piece's
+notes went out too. The question it skipped is why an agent that delegated work cannot read the result
+of that delegation. That is decided separately (INV-3289).
 
 ## 4. What a person sees
 

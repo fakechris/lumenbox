@@ -26,7 +26,6 @@ export const BLOCKERS_MAX = 20;
 
 /** The actor that closes an Orchestrate plan's item cards (plan-cards.ts): the plan's result is the wake. */
 import { PLAN_ACTOR } from "./task-actors.ts";
-import { deliveredTo } from "./delivery-report.ts";
 export { PLAN_ACTOR };
 
 type Lookup = { get(id: string): Task | undefined };
@@ -155,9 +154,7 @@ export function watchDependencies(
       store.update(candidate.id, { note: text }, "host");
       const planned = after.length > 0 && after.every(id => closedBy(store.get(id)) === PLAN_ACTOR);
       if (candidate.assigneeId === undefined || candidate.proposedBy !== undefined || planned) continue;
-      // What each finished piece left, in its member's words: whoever waits on it is who looks at it (INV-3282).
-      const left = after.flatMap(id => { const piece = store.get(id), words = piece && deliveredTo(piece); return words ? [`${id} "${piece.title}" delivered:\n${words}`] : []; });
-      wake(store.get(candidate.id) ?? candidate, `[${text} Nothing it waits on is open; pick it up now (Tasks read ${candidate.id}).]${left.length > 0 ? `\n\n${left.join("\n\n")}` : ""}`);
+      wake(store.get(candidate.id) ?? candidate, `[${text} Nothing it waits on is open; pick it up now (Tasks read ${candidate.id}).]`);
     }
   });
 }
