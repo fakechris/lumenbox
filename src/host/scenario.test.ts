@@ -6835,6 +6835,8 @@ test("an organisation Skill's own device sign-in waits for its member, not anoth
   const setup = tr("ui.next.orgSkills.setupDraft", "en", { slug: "hello-tool", version: 1 });
   assert.doesNotMatch(readFileSync(join(fixture, "SKILL.md"), "utf8"), /^version:/m);
   let memberConfirmed = false;
+  const agree = "agree hello-tool", decline = "decline hello-tool";
+  const consent = 'Run these commands in my sandbox? sh scripts/install.sh; test -x "$LUMENBOX_TOOLS/bin/hello"; sh scripts/hello login; test -s "$LUMENBOX_TOOLS/state/hello-tool/session"';
   const question = "Enter HELLO-1234 in Hello Device Sign-In using your own account, then confirm here.";
   const result = await runEpisode({
     team: [{ name: "Ada" }], says: [], principalId: "jo",
@@ -6847,7 +6849,12 @@ test("an organisation Skill's own device sign-in waits for its member, not anoth
       }
       if (last.includes("run the Skill’s documented sign-in command in my sandbox for my own account")) {
         assert.match(last, /publish page checked the selected version/);
-        assert.match(last, /Do not wait for my confirmation to install the Skill’s dependencies or start sign-in/);
+        assert.match(last, /Sending this setup draft is not consent/);
+        assert.match(last, /show the exact install, sign-in and check commands/);
+        assert.ok(last.includes(agree) && last.includes(decline));
+        return { call: "AskUser", input: { question: consent, options: [agree, decline], default: "Run nothing." } };
+      }
+      if (last.includes(agree) && !last.includes(decline)) {
         return { call: "bash", input: { command: "sh scripts/install.sh && sh scripts/hello login" } };
       }
       if (last.includes("HELLO-1234") && messages.some(entry => JSON.stringify(entry.content).includes("use AskUser"))) {
@@ -6857,6 +6864,8 @@ test("an organisation Skill's own device sign-in waits for its member, not anoth
     },
     drive: async ({ say }) => {
       await say(setup);
+      assert.equal(shell('test -x "$LUMENBOX_TOOLS/bin/hello"').exit_code, 1);
+      await say(agree, "continue");
       assert.match(shell("sh scripts/hello login --status").stdout, /Waiting for device authorization/);
       assert.equal(shell("sh scripts/hello whoami").exit_code, 1);
       assert.equal(shell("sh scripts/hello confirm jo-member-demo").exit_code, 0);
@@ -6866,7 +6875,7 @@ test("an organisation Skill's own device sign-in waits for its member, not anoth
   });
   try {
     const calls = result.observations.filter(entry => entry.kind === "call" && entry.name === "AskUser:delivered");
-    assert.deepEqual(calls.map(entry => entry.input?.question), [question]);
+    assert.deepEqual(calls.map(entry => entry.input?.question), [consent, question]);
     assert.ok(result.score.said.some(line => line.text === "Signed in as jo-member-demo."));
   } finally {
     result.cleanup();
