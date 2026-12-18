@@ -49,7 +49,9 @@ export async function skillShare(raw: string, held: ReadonlyMap<string, string>,
     }
     if (text(asset.copyFrom)) {
       const from = asset.copyFrom;
-      if (!/^[a-z0-9][a-z0-9._-]*\/(?:[a-zA-Z0-9_-][a-zA-Z0-9._-]*\/)*[a-zA-Z0-9_-][a-zA-Z0-9._-]*$/.test(from)) {
+      const [folder, ...parts] = from.split("/");
+      if (!folder || folder.startsWith(".") || /[\\\p{Cc}]/u.test(folder) || !parts.length ||
+          parts.some(part => !/^[a-zA-Z0-9_-][a-zA-Z0-9._-]*$/.test(part))) {
         return invalid(`${field}.copyFrom for ${asset.path} must name a visible file relative to skills/ (e.g. my-skill/vendor/helper). Fix the draft and retry PackTemplate.`);
       }
       const original = await copy?.(from);

@@ -5,7 +5,7 @@ import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
 import { previewShare, readShare, skillShare } from "./skill-share.ts";
-import { parseSkillFile, skillFrom } from "./skills.ts";
+import { loadSkills, parseSkillFile, skillFrom } from "./skills.ts";
 
 useTempDirCleanup();
 
@@ -42,6 +42,29 @@ test("relocation accepts the box's symlinked work root but refuses links under s
   const escaped = await load("other");
   assert.ok("why" in escaped);
   assert.match(escaped.why, /Could not copy notes\/vendor\/other/);
+});
+
+test("relocation accepts a discovered Skill directory with uppercase letters and spaces", async () => {
+  const folder = "Hello Vendor";
+  const source = {
+    listDir: async (path: string) => ({ entries: path === "/work/skills" ? [{ name: folder, type: "directory" }] : [] }),
+    readFile: async () => ({ content: "---\ndescription: Say hello\n---\nRun the helper." }),
+  };
+  const { skills } = await loadSkills(source, [], "/work/skills");
+  assert.equal(skills[0]?.slug, folder);
+  const copyFrom = folder + "/vendor/hello";
+  const result = await readShare({
+    readFile: async () => ({
+      content: JSON.stringify({ ...sample, assets: [{ path: "assets/hello", copyFrom }] }),
+    }),
+    downloadFile: async path => {
+      assert.equal(path, "/work/skills/" + copyFrom);
+      return { path, base64: Buffer.from("original bytes\n").toString("base64") };
+    },
+  }, "/work", sample.slug, new Map());
+  assert.ok("files" in result, "why" in result ? result.why : undefined);
+  assert.equal(result.files["assets/hello"], "original bytes\n");
+  assert.equal(result.relocations?.["assets/hello"], copyFrom);
 });
 
 test("a suggestion survives packaging without scheduling, granting delivery or launching an installer", async () => {
