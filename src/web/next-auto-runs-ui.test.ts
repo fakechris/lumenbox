@@ -62,7 +62,7 @@ test("a notice's runs are the history's rows: outcome in words, what started it,
   Object.assign(context, { under, inspect, item: { resolution: { subject: "mdr-group-listener" }, routine: { slug: "mdr-group-listener", boxId: "ops", run: "r2" } } });
   vm.runInContext("showNoticeRuns(item, inspect, under)", context);
   for (let i = 0; i < 4; i++) await new Promise(resolve => setImmediate(resolve));
-  const rows = under.children.filter(node => node.cls === "fact");
+  const rows = under.children.filter(node => node.cls.split(" ")[0] === "fact");
   assert.equal(rows.length, 3);
   const [quiet, silent, sent] = rows.map(row => row.text());
   assert.match(quiet!, /定时/);
@@ -153,4 +153,20 @@ test("a run says what it sent: a receipt, the result text on a press, or plainly
     assert.match(missing.text(), /没有这次运行的结果记录。/);
     assert.doesNotMatch(missing.text(), /已送达|两条高危告警/, "no result of another run is shown as this one's");
   }
+});
+
+test("a run's result a person opened is still open when the page draws the row again (INV-3259)", async () => {
+  const page = world("en");
+  page.getJson = () => Promise.resolve({ results: [{ text: "Two alerts sent to the ops group." }] });
+  page.runDeliveryWords = () => "Sent";
+  const routine = { slug: "watch", boxId: "b1" };
+  const draw = () => vm.runInContext("(run, routine) => runLine(run, routine)", page)(RUNS[2], routine) as Node;
+  const first = draw(), show = first.all().find(node => node.tag === "button" && node.clicks.length > 0 && node.textContent === tr("ui.next.auto.sent.show", "en"))!;
+  assert.doesNotMatch(first.text(), /Two alerts sent to the ops group/);
+  show.clicks[0]!(); await new Promise(resolve => setImmediate(resolve));
+  assert.match(first.text(), /Two alerts sent to the ops group/);
+  // The page's own poll replaces the row: nothing is read again, and the result is there.
+  page.getJson = () => { throw new Error("read again"); };
+  assert.match(draw().text(), /Two alerts sent to the ops group/);
+  assert.doesNotMatch(vm.runInContext("(run, routine) => runLine(run, routine)", page)(RUNS[0], routine).text(), /Two alerts sent/, "another run stays closed");
 });
