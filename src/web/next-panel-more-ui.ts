@@ -48,23 +48,26 @@ function adjustBlock(task) {
   var box = section(t("ui.next.adjust.title")), body = el("div", "fold-body"), waits = el("input"), save = el("button", "act", t("ui.next.settings.save"));
   var option = function (select, value, text, chosen) { var node = el("option", "", text); node.value = value; node.selected = chosen; select.appendChild(node); };
   var labelled = function (text, control) { var label = el("label", "", text); label.appendChild(control); return label; };
+  var over = task.status === "done" || task.status === "dropped";
+  // Finished work has nothing left to adjust; what it found can still be proposed, where there is an organisation to propose it to.
+  if (over && !(task.status === "done" && isOrganisation())) return null;
   box.appendChild(body);
   var level = null;
-  if (task.level) {
+  if (task.level && !over) {
     level = el("select");
     [1, 2, 3, 4, 5].forEach(function (value) { option(level, String(value), "L" + value, value === task.level); });
     body.appendChild(labelled(t("ui.next.manage.level"), level));
   }
   waits.value = (task.blockedBy || []).join(", "); waits.placeholder = t("ui.next.deps.placeholder");
-  body.appendChild(labelled(t("ui.next.deps.waitsOn"), waits));
+  if (!over) { body.appendChild(labelled(t("ui.next.deps.waitsOn"), waits)); body.appendChild(el("div", "why", t("ui.next.deps.waitsWhy"))); }
   save.addEventListener("click", function () {
     var change = {};
     if (level && Number(level.value) !== task.level) change.level = Number(level.value);
     if (waits.value.trim() !== (task.blockedBy || []).join(", ")) change.blockedBy = waits.value;
     if (Object.keys(change).length) updateTask(task.id, change, t("ui.next.settings.saved2"));
   });
-  body.appendChild(save);
-  if (task.status === "done") {
+  if (!over) body.appendChild(save);
+  if (task.status === "done" && isOrganisation()) {
     // What a finished piece of work found, proposed as something the whole organisation knows; an admin's to do, reviewed before anybody reads it.
     var keep = el("button", "act", t("ui.next.manage.promote"));
     keep.addEventListener("click", function () {

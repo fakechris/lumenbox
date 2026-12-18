@@ -246,6 +246,7 @@ header.bar select { font: inherit; font-size: 13px; padding: 4px 8px; border-rad
 .diag-note { background: var(--bg); border-radius: 10px; padding: 10px 12px; color: var(--muted); font-size: 13px; margin-bottom: 14px; }
 .diag { width: 100%; border-collapse: collapse; font: 12.5px/1.5 "IBM Plex Mono", ui-monospace, monospace; }
 .diag td { padding: 6px 8px; border-top: 1px solid var(--border); vertical-align: top; overflow-wrap: anywhere; }
+.diag tr.step td { white-space: nowrap; overflow-wrap: normal; width: 1%; } .diag tr.step td:nth-child(3) { white-space: normal; overflow-wrap: anywhere; width: auto; }
 .diag tr.step { cursor: pointer; } .diag tr.step:hover { background: var(--bg); }
 .diag .bad { color: var(--bad); }
 .raw { background: #26211e; color: #f4efe8; border-radius: 8px; padding: 10px 12px; margin: 4px 0 10px; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 320px; overflow: auto; font: 12px/1.5 "IBM Plex Mono", ui-monospace, monospace; }
