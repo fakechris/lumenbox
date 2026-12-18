@@ -19,6 +19,8 @@ export interface InboundMessage {
   continuationCommand?: true;
   /** Host-stamped root work. Agent tools cannot choose its identity or participants. */
   work?: import("./work-attention.ts").WorkStamp; informational?: true;
+  /** Cancellation lineage only; a receipt does not inherit the work's authority. */
+  noticeOf?: string;
   /** Host-only review snapshot; persisted with admission, never parsed from model prose. */
   audit?: import("../host/audit-context.ts").AuditContext;
   /** Host-only continuation lineage, persisted with the admission. */
