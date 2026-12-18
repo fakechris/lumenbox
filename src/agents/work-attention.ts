@@ -361,17 +361,22 @@ export class WorkAttention {
     const value = this.live(stamp);
     return !!value && (value.owner === participant || value.peers.includes(participant));
   }
-  focusDisplaced(stamp: WorkStamp, owner: string, conversation: string): boolean {
-    const work = this.roots.get(stamp.id), current = this.get(owner, conversation);
-    return !!work && !!current && current.id !== stamp.id && work.owner === owner && work.conversation === conversation &&
-      work.status === "waiting" && work.wait === "focus" && !work.unresolved && !this.terminations.has(stamp.id) &&
-      sameRequest(work, stamp) && stamp.epoch === current.epoch;
+  canSendReceipt(stamp: WorkStamp, owner: string, conversation: string): boolean {
+    const work = this.receiptRoot(stamp.id, owner, conversation);
+    if (!work || !sameRequest(work, stamp)) return false;
+    if (work.status === "answered") return true;
+    const current = this.current.get(keyOf(owner, conversation));
+    return work.status === "waiting" && work.wait === "focus" && !!current && current.id !== work.id && current.epoch === work.epoch;
   }
   noticeWork(id: string, owner: string, conversation: string): WorkStamp | undefined {
+    const work = this.receiptRoot(id, owner, conversation);
+    return work && this.stamp(work);
+  }
+  private receiptRoot(id: string, owner: string, conversation: string): CurrentWork | undefined {
     const work = this.roots.get(id);
     if (work?.owner !== owner || work.conversation !== conversation || work.unresolved ||
       work.epoch !== this.epochOf(owner, conversation) || work.status === "cancelled" || this.terminations.has(id)) return;
-    return this.stamp(work);
+    return work;
   }
   /** Only a drained human message can claim or amend foreground work. */
   begin(agent: string, conversation: string, messages: readonly InboundMessage[]): WorkStamp | undefined {

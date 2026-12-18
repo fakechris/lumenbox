@@ -7453,6 +7453,73 @@ test("credential card answers are reported without reviving displaced work (INV-
   }
 });
 
+test("three pending credential cards still report their results after their request has closed (INV-3263)", async t => {
+  const { secretAsker } = await import("../web/secret-routes.ts");
+  const { alternateName, answerSecrets, secretAnswerDelivery } = await import("../web/secret-requests.ts");
+  const { apiKeyId } = await import("./vault-names.ts");
+  const dir = tempDir("agentbox-completed-secret-receipts-");
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const vault = new Vault(join(dir, "vault.json"), join(dir, "vault-audit.jsonl"));
+  const pending = new PersonWaits<import("../web/secret-requests.ts").SecretRequest>(null);
+  const tasks = new TaskStore(null), principalId = "chris", holder = "principal:chris";
+  const names = ["ALIAS_KEY", "DECLINED_KEY", "NORMAL_KEY"];
+  const value = "FAKE-KEY-9876543210abcdef";
+  vault.setSecret({ id: apiKeyId([], names[0]!, holder)!, value: "synthetic prior", grants: [{ holder: "agent:other" }] });
+  const receipts: import("../agents/admitted-message.ts").InboundMessage[] = [];
+  const episode = await runEpisode({
+    team: [{ name: "Ada" }], says: [], tasks, principalId, vault,
+    askSecret: secretAsker({ pending, broadcast() {}, toChat: () => undefined, publicUrl: () => undefined, log() {} }),
+    turnOpening: async (_agent, messages) => {
+      receipts.push(...messages.filter(message => message.text.startsWith("[The person answered your request.")));
+    },
+    script: ({ messages }) => JSON.stringify(messages.at(-1)?.content).includes("Put up three credential cards")
+      ? { calls: names.map(id => ({ call: "AskSecret", input: { id, description: id } })) }
+      : { say: "Done." },
+    drive: async ({ bus, frontId, say }) => {
+      await say("Put up three credential cards");
+      const cards = pending.list();
+      assert.equal(new Set(cards.map(card => card.group)).size, 3);
+      const work = cards[0]?.work;
+      assert.ok(work?.taskId);
+      assert.ok(cards.every(card => card.work?.id === work.id));
+      const focus = bus.workAttention!;
+      // Close the one-shot task through the board, leaving its separately recorded waits intact.
+      assert.equal(tasks.turnFinished(work.taskId)?.task.status, "done");
+      assert.equal(focus.byId(work.id)?.status, "answered");
+      await say("Finish unrelated work", "new");
+      const newer = focus.get(frontId, "main")!;
+      assert.notEqual(newer.id, work.id);
+      assert.equal(newer.status, "answered");
+      assert.equal(focus.byId(work.id)?.status, "answered");
+      assert.equal(pending.list().length, 3);
+      const deps = { pending, vault, scoped: () => true, grantFor: () => ({ holder }),
+        ownerOf: () => principalId, log() {}, deliverSystem: secretAnswerDelivery(bus) };
+      for (const id of names) {
+        const card = cards.find(row => row.id === id)!;
+        const ref = { id, group: card.group! };
+        const saveAs = id === "ALIAS_KEY" ? alternateName(deps, card, "host") : undefined;
+        if (id === "ALIAS_KEY") assert.equal(saveAs, "MY_ALIAS_KEY");
+        const outcome = answerSecrets(deps, id === "DECLINED_KEY" ? { answers: [], skipped: [ref] }
+          : { answers: [{ ...ref, value, ...(saveAs ? { saveAs } : {}) }] }, principalId);
+        assert.equal(outcome.outcome, "saved");
+        await bus.idle();
+      }
+      assert.equal(pending.list().length, 0);
+      assert.equal(receipts.length, 3);
+      for (const [receipt, result] of receipts.map((receipt, index) => [receipt, ["MY_ALIAS_KEY: saved", "Not now: DECLINED_KEY.", "NORMAL_KEY: saved"][index]!] as const)) {
+        assert.ok(receipt.text.includes(result));
+        assert.ok(!receipt.text.includes(value));
+        assert.equal(receipt.work, undefined);
+        assert.deepEqual(receipt.execution, { kind: "host", source: "notice" });
+        assert.deepEqual(receipt.toolScope, []);
+      }
+      assert.equal(focus.byId(work.id)?.status, "answered");
+      assert.deepEqual(focus.get(frontId, "main"), newer);
+    },
+  });
+  episode.cleanup();
+});
+
 // INV-2496: Security operations installed `aimdr` in its sandbox and needed an address and a key. AskSecret took one
 // value, the address had to be typed into the chat, the key went to the host vault where no sandbox command could reach
 // it, and the agent then asked the person to type the key into a terminal on its desktop. Now one card asks for both; the

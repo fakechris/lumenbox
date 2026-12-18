@@ -59,7 +59,7 @@ export interface SecretAnswerDeps {
 
 export function secretAnswerDelivery(bus: Pick<AgentBus, "deliverSystem" | "workAttention">): SecretAnswerDeps["deliverSystem"] {
   return (id, text, room, work, person) => {
-    if (work && bus.workAttention?.focusDisplaced(work, id, room)) {
+    if (work && bus.workAttention?.canSendReceipt(work, id, room)) {
       bus.deliverSystem(id, text, room, undefined, undefined, undefined, person, { noticeOf: work.id });
     } else {
       bus.deliverSystem(id, text, room, work, undefined, undefined, person);
