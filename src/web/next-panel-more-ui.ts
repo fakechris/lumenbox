@@ -69,12 +69,26 @@ function adjustBlock(task) {
   if (!over) body.appendChild(save);
   if (task.status === "done" && isOrganisation()) {
     // What a finished piece of work found, proposed as something the whole organisation knows; an admin's to do, reviewed before anybody reads it.
-    var keep = el("button", "act", t("ui.next.manage.promote"));
-    keep.addEventListener("click", function () {
-      keep.disabled = true;
-      postJson("/api/org-knowledge/promote", { scope: "org", task: task.id }).then(function () { toast(t("ui.next.manage.promoted")); }, function (error) { keep.disabled = false; failed(error); });
+    var keep = el("button", "act", t("ui.next.manage.promote")), form = el("div", "fold-body"), key = "promote:" + task.id;
+    // The proposal is the person's own sentence, resting on this work and what it delivered: nothing is proposed that they did not read first.
+    var say = el("textarea"), send = el("button", "act-primary", t("ui.next.manage.promoteSend")), no = el("button", "act", t("ui.next.auto.cancel")), row = el("div", "acts");
+    say.rows = 3; say.placeholder = t("ui.next.manage.promoteHint");
+    form.appendChild(el("div", "", t("ui.next.manage.promoteWhat")));
+    form.appendChild(say);
+    form.appendChild(el("div", "why", t((task.deliverables || []).length ? "ui.next.manage.promoteRestsFiles" : "ui.next.manage.promoteRests", { title: task.title, n: (task.deliverables || []).length })));
+    form.appendChild(el("div", "why", t("ui.next.manage.promoteThen")));
+    form.hidden = !store.ui.forms[key]; keep.hidden = !form.hidden;
+    keep.addEventListener("click", function () { store.ui.forms[key] = true; form.hidden = false; keep.hidden = true; if (say.focus) say.focus(); });
+    no.addEventListener("click", function () { delete store.ui.forms[key]; form.hidden = true; keep.hidden = false; });
+    send.addEventListener("click", function () {
+      if (!say.value.trim()) { if (say.focus) say.focus(); return; }
+      send.disabled = true;
+      postJson("/api/org-knowledge/promote", { scope: "org", task: task.id, text: say.value.trim() }).then(function () {
+        delete store.ui.forms[key]; form.hidden = true; keep.hidden = false; say.value = ""; send.disabled = false; toast(t("ui.next.manage.promoted"));
+      }, function (error) { send.disabled = false; failed(error); });
     });
-    body.appendChild(keep);
+    row.appendChild(send); row.appendChild(no); form.appendChild(row);
+    body.appendChild(keep); body.appendChild(form);
   }
   return box;
 }

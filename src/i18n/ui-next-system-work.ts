@@ -28,4 +28,10 @@ export const UI_NEXT_SYSTEM_WORK: Record<string, readonly [string, string]> = {
   "ui.next.system.why.service": ["服务返回了错误（{code}）", "The service answered with an error ({code})"],
   "ui.next.system.why.serviceBare": ["服务返回了错误", "The service answered with an error"],
   "ui.next.system.why.detail": ["错误原文", "The error as returned"],
+  "ui.next.manage.promoteWhat": ["组织里的人和智能体应该从这件工作里知道什么？用一句话写下来。", "What should people and agents in the organisation know from this work? Write it in one sentence."],
+  "ui.next.manage.promoteHint": ["例如：供应商 A 的对账单每月 5 日之后才出，之前查不到。", "For example: supplier A's statement is out after the 5th of each month, not before."],
+  "ui.next.manage.promoteRests": ["依据：这件工作「{title}」。", "It rests on this work, “{title}”."],
+  "ui.next.manage.promoteRestsFiles": ["依据：这件工作「{title}」和它交付的{n}个文件。", "It rests on this work, “{title}”, and the {n} file(s) it delivered."],
+  "ui.next.manage.promoteThen": ["提交后由管理员审阅；通过之前没有人会读到它。", "An admin reviews it; nobody reads it before that."],
+  "ui.next.manage.promoteSend": ["提交审阅", "Send for review"],
 };
