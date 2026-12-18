@@ -836,7 +836,8 @@ export class Orchestrator {
     if (this.tasks !== undefined && (options.evalMode ?? evalMode())) this.tasks.evalMode = true;
     if (this.tasks !== undefined) this.tasks.onChange(task => this.maybeAudit(task));
     if (this.tasks !== undefined) { // INV-1904, INV-3276
-      const settling = this.deliverySettling = new DeliverySettling(this.tasks, () => this.settleWorld());
+      const settling = new DeliverySettling(this.tasks, () => this.settleWorld());
+      this.deliverySettling = settling;
       this.tasks.onChange(task => settling.changed(task));
     }
     if (this.tasks !== undefined) this.tasks.onChange(task => this.maybeLearnFrom(task));
