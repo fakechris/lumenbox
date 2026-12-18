@@ -24,6 +24,7 @@
  * whose use leaves no trace is the thing an audit exists to prevent.
  */
 
+import { commandId, internalName, matchesMember } from "./vault-names.ts";
 import { appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { agentboxHome } from "../config.ts";
@@ -289,6 +290,10 @@ export class Vault {
     return meta === undefined ? undefined : { ...meta, ...(meta.scopes !== undefined ? { scopes: [...meta.scopes] } : {}) };
   }
 
+  commandId(name: string, principal?: string): string {
+    return commandId(this.secrets, name, principal);
+  }
+
   /**
    * Whether a live grant covers this caller, without resolving and without an audit
    * line — for deciding what to offer, not for handing anything out.
@@ -296,7 +301,8 @@ export class Vault {
   covers(id: string, caller: { agentId: string; principalId?: string; scopeGrants?: boolean }, now: Date = new Date(), where: SecretUse = "host"): boolean {
     const secret = this.secrets.find(s => s.id === id);
     // A box's bundle or scope grants a secret to commands on this computer, never to a sandbox: that is the person's choice per secret.
-    return secret !== undefined && ((where === "host" && caller.scopeGrants === true) || secret.grants.some(grant => grantCovers(grant, caller, now.getTime(), where)));
+    return secret !== undefined && matchesMember(id, caller.principalId) &&
+      ((where === "host" && !internalName(id) && caller.scopeGrants === true) || secret.grants.some(grant => grantCovers(grant, caller, now.getTime(), where)));
   }
 
   /** The hosts a secret may be filled into, or an empty list when none were named. */
@@ -313,9 +319,9 @@ export class Vault {
   usernameOf(id: string, caller: { agentId: string; principalId?: string; scopeGrants?: boolean }, now: Date = new Date(), where: SecretUse = "host"): string | undefined {
     const secret = this.secrets.find(s => s.id === id);
     if (!secret?.username) return undefined;
-    const allowed = (where === "host" && caller.scopeGrants === true)
+    const allowed = (where === "host" && !internalName(id) && caller.scopeGrants === true)
       || secret.grants.some(grant => grantCovers(grant, caller, now.getTime(), where));
-    return allowed ? secret.username : undefined;
+    return allowed && matchesMember(id, caller.principalId) ? secret.username : undefined;
   }
 
   /**

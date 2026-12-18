@@ -121,6 +121,27 @@ test("a private grant stays dispatch local and routine leases survive failed rev
   assert.deepEqual(events, ["open", "close"]);
 });
 
+test("blank foreground service names do not launch jobs or bypass a revoked execution", async () => {
+  const { context, sent } = fixture();
+  let jobs = 0;
+  context.box!.startJob = async () => { jobs++; throw new Error("unexpected job"); };
+  const input = { command: "echo probe", service: "  " };
+  for (const options of [{ background: true }, { service: "web", background: false }, { service: null }]) {
+    const result = await dispatchTool("bash", { ...input, ...options }, context);
+    assert.equal(result.outcome, "refused");
+    assert.match(result.text, /omit service/i);
+  }
+  const revoked = { lineage: { id: "revoked", participants: [] }, current: () => false, tools: () => ["bash"] };
+  assert.equal((await dispatchTool("bash", input, { ...context, executionCheck: revoked })).outcome, "refused");
+  assert.deepEqual(sent, []);
+  for (const command of ["echo probe", "sh -c 'echo probe'"]) {
+    const result = await dispatchTool("bash", { ...input, command }, context);
+    assert.ok(!result.isError, result.text);
+  }
+  assert.deepEqual(sent, ["echo probe", "sh -c 'echo probe'"]);
+  assert.equal(jobs, 0);
+});
+
 test("service ownership is checked again after listing jobs and a lost launch receipt stays unknown", async () => {
   const { context, state } = fixture();
   const input = {command:"preview", service:"web", background:true};

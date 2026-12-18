@@ -210,9 +210,12 @@ function focusTopic(view) {
 }
 
 /** Another of the agent's conversations, asked for from elsewhere on the page: the agent's conversation, with that topic open. */
-function showConversation(agentId, conversation) {
+/** Whether the panel stands beside the conversation (a wide window) instead of over it. */
+function panelDocked() { return typeof matchMedia === "function" && matchMedia("(min-width: 1100px)").matches; }
+/** Shows a conversation. "beside" is asked from the panel: where the panel stands beside the conversation it stays open, so what was being read is not lost. */
+function showConversation(agentId, conversation, beside) {
   if (agentId !== chat.agentId) openChat(agentId);
-  enterChat(); closePanel();
+  enterChat(); if (!(beside && panelDocked())) closePanel();
   if (conversation && conversation !== chat.conversation) chat.focus = conversation; else chat.jump = true;
   render();
 }

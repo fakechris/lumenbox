@@ -286,7 +286,12 @@ function bubble(entry, bare) {
       if (isRoutineBrief) node.appendChild(toggle);
       node.appendChild(body);
       if (!isRoutineBrief) node.appendChild(toggle);
-    } else node.textContent = entry.text;
+    } else {
+      // A reply that quotes: the quoted words stand over the bubble as their own mark, and the bubble holds the person's own.
+      var parts = typeof nextQuotedParts === "function" && typeof entry.text === "string" ? nextQuotedParts(entry.text) : undefined;
+      node.textContent = parts ? parts.rest : entry.text;
+      if (parts) { var cited = el("span", "msg-quote", parts.quote.split(String.fromCharCode(10)).join(" ")); cited.title = parts.quote; node.classList.add("has-quote"); node.insertBefore(cited, node.firstChild); }
+    }
   } else if (markdown) node.innerHTML = markdown.render(entry.text); // raw HTML is off in the renderer: what is said cannot become markup
   else node.textContent = entry.text;
   var pathAgent = typeof next !== "undefined" && typeof chat !== "undefined" && next.agents ? next.agents[chat.agentId] : null;
@@ -298,7 +303,21 @@ function bubble(entry, bare) {
     quote.addEventListener("click", function () { openPanel(entry.answers.task); });
     node.insertBefore(quote, node.firstChild);
   }
-  node.querySelectorAll("a").forEach(function (link) { link.target = "_blank"; link.rel = "noopener noreferrer"; });
+  node.querySelectorAll("a").forEach(function (link) {
+    link.target = "_blank"; link.rel = "noopener noreferrer";
+    var href = link.getAttribute("href");
+    if (href && href.indexOf("/?view=settings&pane=mine&skillDraft=") === 0) {
+      var params = new URLSearchParams(href.slice(2));
+      params.set("lang", "{{@locale}}");
+      link.href = "/?" + params.toString();
+      link.target = "_self";
+      link.addEventListener("click", function (event) {
+        if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+        event.preventDefault();
+        navigateView("settings", "mine", link.href);
+      });
+    }
+  });
   // Words filed as a person's that the record cannot attribute are said to be so, not shown as theirs.
   if (entry.provenance === "unknown") node.insertBefore(el("div", "why", t("ui.next.chat.unknown")), node.firstChild);
   // Where a request came from when it was not typed here: the chat it arrived through, or a routine.
@@ -401,9 +420,10 @@ function askCard(tool, agent, agentId, conversation, readOnly) {
   var card = el("div", "ask"), acts = el("div", "acts"), choices = [];
   if (marked && card.classList) card.classList.add("landed");
   if (tool.question.questionId) card.dataset.questionId = tool.question.questionId;
-  card.appendChild(el("div", "why", readOnly ? t("ui.next.line.waiting-for-response") : t("ui.next.chat.asked", { name: agent ? agent.name : "" })));
+  card.appendChild(el("div", "why", tool.question.closed ? t("ui.next.chat.questionClosed") :
+    readOnly ? t("ui.next.line.waiting-for-response") : t("ui.next.chat.asked", { name: agent ? agent.name : "" })));
   card.appendChild(el("div", "", tool.question.question));
-  if (readOnly) return card;
+  if (readOnly || tool.question.closed) return card;
   (tool.question.options || []).forEach(function (option) {
     var pick = el("button", "act", option);
     if (tool.question.questionId) pick.disabled = !!store.ui.forms["sending:" + tool.question.questionId];
@@ -494,7 +514,7 @@ function drawEntries(target, entries, between, conversation) {
       (entry.tools || []).forEach(function (tool) {
         if (!tool.question || tool.isError) return;
         lastAsk = tool;
-        if (tool.question.questionId && questionWaits(tool.question.questionId, chat.agentId, convKey, true)) {
+        if (tool.question.closed || tool.question.questionId && questionWaits(tool.question.questionId, chat.agentId, convKey, true)) {
           var readOnly = !questionWaits(tool.question.questionId, chat.agentId, convKey);
           flush(); target.appendChild(askCard(tool, next.agents[chat.agentId], chat.agentId, convKey, readOnly));
         }
@@ -942,7 +962,7 @@ function applyChatEvent(event) {
   else if (event.type === "question_expired") { storeApply(store, event); render(); }
   // What a reply's bubble says changed — it did not reach its chat, or was sent again or given up (INV-2849): the thread is read again,
   // through the same sync as every other read, so the mark comes with the entry it is on and cannot run ahead of a snapshot.
-  else if (event.type === "prompt" || event.type === "reset" || event.type === "reply_mark") loadThread();
+  else if (event.type === "prompt" || event.type === "reset" || event.type === "reply_mark" || event.type === "wait_settled" && event.kind === "question") loadThread();
 }
 
 var chatComposing = false, chatCompositionEndedAt = -Infinity;

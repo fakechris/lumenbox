@@ -870,17 +870,11 @@ export async function loadSkills(
  */
 export class SkillCache {
   private loaded: SkillsLoad = { skills: [], problems: [], read: false };
-  /**
-   * When the last read finished, or undefined if there has not been one.
-   *
-   * Undefined rather than zero, because "never read" and "read at time zero" are different states
-   * and conflating them means the first call can be mistaken for a fresh cache. With a wall clock
-   * that never happens — the difference from zero is decades — so it works by accident and fails the
-   * moment the clock is injected, which is exactly what the test that found this does.
-   */
+  // Undefined distinguishes "never read" from a read at time zero.
   private attemptAt: number | undefined;
   private inFlight: Promise<void> | undefined;
   private started = 0;
+  private readAt = 0;
 
   constructor(
     private readonly source: () => SkillSource | undefined,
@@ -897,6 +891,12 @@ export class SkillCache {
   /** What was last read. Synchronous, because prompt assembly is. */
   current(): SkillsLoad {
     return this.loaded;
+  }
+
+  async readFresh(): Promise<SkillsLoad | undefined> {
+    const before = this.started;
+    const loaded = await this.refresh(true);
+    return this.readAt > before ? loaded : undefined;
   }
 
   /**
@@ -940,6 +940,7 @@ export class SkillCache {
         // one reads as "you have none" rather than "we could not check".
         if (loaded.read) {
           this.loaded = loaded;
+          this.readAt = this.started;
         }
       } catch {
         // Same reasoning for anything loadSkills did not catch itself.

@@ -229,3 +229,62 @@ test("compaction preserves current result times and optional read-back keys with
   assert.ok(long.length < 2000);
   assert.match(long, /"call":"ref-99"/);
 });
+
+test("current call numbers round trip through parallel results, summaries and a reopened transcript", async () => {
+  const { routineSources } = await import("./routine-sources.ts");
+  const { callDirectory } = await import("./routine-calls.ts");
+  const at = new Date(0).toISOString();
+  const start = (routineRunId: string) => ({ role: "user" as const, text: "work", routineRunId, at });
+  const batch = (...ids: string[]) => [
+    { role: "assistant" as const, kind: "blocks" as const, at, blocks: ids.map(id =>
+      ({ type: "tool_use" as const, name: "bash", id, input: { command: "argument-" + id } })) },
+    { role: "user" as const, kind: "results" as const, at, blocks: ids.reverse().map(id =>
+      ({ type: "tool_result" as const, tool_use_id: id, content: "hidden body" })) },
+  ];
+  const rows = [start("old"), ...batch("previous"), start("active"), ...batch("a","b"),
+    { role: "user" as const, kind: "summary" as const, covers: 3, text: "summary", at }, ...batch("c")];
+  const tools = ["ReadHistory","ReadKept","bash"].map(name => ({ name }));
+  const prompt = routineSources(rows, "active", tools);
+  assert.doesNotMatch(prompt, /argument-|hidden body|previous/);
+  const listed = prompt.split("\n").filter(line => line.startsWith('{"n"')).map(line => JSON.parse(line));
+  assert.equal(listed.length, 3);
+  const parts = [{ epoch: 0, entries: [start("old")] }, { epoch: 1, entries: JSON.parse(JSON.stringify(rows)) }];
+  const owner = { agentId: "agent", conversation: "main" };
+  const later = [{ epoch: 1, entries: [...rows, start("later"), ...batch("not-ours")] }];
+  assert.doesNotMatch(callDirectory(later, "active", {}, owner), /not-ours/);
+  for (const { n, call } of listed) {
+    const hit = callDirectory(parts, "active", { first: n, last: n, tool: "bash" }, owner);
+    const row = JSON.parse(hit.split("\n").at(-1)!);
+    assert.equal(row.call, call);
+    assert.equal(row.entry, n < 3 ? "e1#4" : "e1#7");
+    assert.equal(row.result, n < 3 ? "e1#5" : "e1#8");
+    assert.equal(JSON.parse(row.args).command, "argument-" + call);
+  }
+  assert.doesNotMatch(callDirectory(parts, undefined, {}, owner), /argument-/);
+  assert.doesNotMatch(callDirectory(parts, "active", { tool: "other" }, owner), /argument-/);
+  parts[1]!.entries.push(...batch("a"));
+  const repeated = callDirectory(parts, "active", { first: 1, last: 1 }, owner);
+  assert.match(repeated, /ambiguous id/);
+  assert.doesNotMatch(repeated, /"call":/);
+});
+
+test("only a bound run gets an optional call listing, without cross-thread lookups", async () => {
+  const { dispatchTool, buildTools } = await import("./tools.ts");
+  const { withRunCalls } = await import("./routine-sources.ts");
+  const tool = buildTools(true, false).find(t => t.name === "ReadHistory")!;
+  assert.ok(Object.hasOwn(withRunCalls(tool).input_schema.properties as object, "calls"));
+  assert.ok(!Object.hasOwn(tool.input_schema.properties as object, "calls"));
+  const registry = new AgentRegistry(join(tempDir("routine-directory-"), "agents"));
+  const agent = registry.create({ name: "Directory" });
+  const conversation = "routine/demo", at = new Date().toISOString();
+  const run = { id: "sample", state: "taken" };
+  const context = { registry, agent, conversation, routineRunOf: () => run, routineRunId: run.id } as unknown as import("./tools.ts").ToolContext;
+  registry.appendTranscript(agent.id, { role: "user", routineRunId: run.id, text: "work", at }, conversation);
+  registry.appendTranscript(agent.id, { role: "assistant", kind: "blocks", blocks: [
+    { type: "tool_use", id: "entry42", name: "bash", input: { command: "lookup" } }], at }, conversation);
+  const calls = { first: 1, last: 1 };
+  const result = await dispatchTool("ReadHistory", { calls }, context);
+  assert.match(result.text, /"call":"entry42"/);
+  const other = await dispatchTool("ReadHistory", { calls, conversation: "main" }, context);
+  assert.match(other.text, /read: unavailable/);
+});

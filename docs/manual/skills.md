@@ -4,7 +4,7 @@
      status: current
      covers: skill
      audience: user
-     updated: 2026-12-07
+     updated: 2026-12-18
 -->
 # Skills
 
@@ -45,6 +45,12 @@ Code or Codex a skill that drives LumenBox through its MCP endpoint.
   published to everybody) or declines it with a reason you read on the same page.
 
 ### In a chat
+
+To share a recipe, ask “Prepare my weekly notes skill for organisation review. Show me the files first.” Open the preview and check every example and script for personal names, accounts, destinations and paths. Ask the agent to revise the draft if needed. Preview again before offering it. Choosing a skill directly from a sandbox offers the original files.
+
+After submission, send the *Admin review link* to an organisation admin. It identifies this submission without granting access. Admins can also inspect the offer in *Settings → Team → Organisation skills*. For a second opinion, connect your personal sandbox, pick an agent and press *Prepare review draft*. This uploads the files as an attachment to that sandbox. Review the draft before sending it. The admin decides whether to approve.
+
+After approval, admins can copy the *Organisation skill link* from the library. Authors can also copy it from *Settings → Mine*. Members can open the link, choose an existing agent and press *Set up in chat*. Check and send the draft to choose an account, sign in and try the skill. Suggested schedules stay off. Request scheduling and automatic delivery separately, specifying the timezone and destination. If the content changes or is withdrawn, ask the author for the current version.
 
 There is no skill command in a chat. Ask for the work; the agent uses the skill whose
 description matches. To make a new skill, ask the agent to write one down once it has done the

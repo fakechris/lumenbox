@@ -25,6 +25,7 @@ import type { Skill } from "./skills.ts";
  */
 
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -1348,6 +1349,30 @@ test("changing file progress is read fresh after repeated observations, while wr
     assert.equal(observations.length, 4);
     observations.forEach((text, i) => { assert.match(text, new RegExp(`version ${i + 1}`), "the current state must never be replaced with a historical observation"); });
     assert.equal(episode.files.get("/home/box/work/progress.txt"), "version 4");
+  } finally { episode.cleanup(); }
+});
+
+test("INV-3235: a foreground check with empty optional fields reaches the Box once and can finish", async () => {
+  const commands: string[] = [];
+  let rounds = 0;
+  const episode = await runEpisode({
+    team: [{ name: "Nova" }], says: ["Check the connection."],
+    shell: async command => {
+      commands.push(command);
+      return { stdout: "CONNECTION_OK", stderr: "", exit_code: 0, timed_out: false };
+    },
+    script: ({ messages }) => {
+      rounds++;
+      if (JSON.stringify(messages).includes("CONNECTION_OK")) return { say: "Connected." };
+      return { call: "bash", input: {
+        command: "check-connection", network: true, background: false, service: "", on_end: "wake",
+        wake_when: "", check: [], secrets: [], secret_stdin: "", timeout_ms: 15000,
+      } };
+    },
+  });
+  try {
+    assert.deepEqual(commands, ["check-connection"]);
+    assert.equal(rounds, 2);
   } finally { episode.cleanup(); }
 });
 
@@ -6800,6 +6825,66 @@ test("a member's first conversation in a box with a required organisation skill 
   }
 });
 
+test("an organisation Skill's own device sign-in waits for its member, not another CLI", async () => {
+  const fixture = join(import.meta.dirname, "fixtures", "org-skill-hello");
+  const env = { ...process.env, LUMENBOX_TOOLS: tempDir("org-skill-device-tools-") };
+  const shell = (command: string) => {
+    const run = spawnSync("sh", ["-c", command], { cwd: fixture, env, encoding: "utf8" });
+    return { stdout: run.stdout, stderr: run.stderr, exit_code: run.status ?? 1, timed_out: false };
+  };
+  const setup = tr("ui.next.orgSkills.setupDraft", "en", { slug: "hello-tool", version: 1 });
+  assert.doesNotMatch(readFileSync(join(fixture, "SKILL.md"), "utf8"), /^version:/m);
+  let memberConfirmed = false;
+  const agree = "agree hello-tool", decline = "decline hello-tool";
+  const authorized = "I’ve authorized";
+  const consent = 'Run these commands in my sandbox? sh scripts/install.sh; test -x "$LUMENBOX_TOOLS/bin/hello"; sh scripts/hello login; test -s "$LUMENBOX_TOOLS/state/hello-tool/session"';
+  const question = "Enter HELLO-1234 in Hello Device Sign-In using your own account, then confirm here.";
+  const result = await runEpisode({
+    team: [{ name: "Ada" }], says: [], principalId: "jo",
+    shell: async command => shell(command),
+    script: ({ messages }) => {
+      const last = JSON.stringify(messages.at(-1)?.content);
+      if (memberConfirmed) {
+        if (last.includes(authorized)) return { call: "bash", input: { command: "sh scripts/hello login --status && sh scripts/hello whoami" } };
+        return { say: last.includes("jo-member-demo") ? "Signed in as jo-member-demo." : "Sign-in was not verified." };
+      }
+      if (last.includes("run the Skill’s documented sign-in command in my sandbox for my own account")) {
+        assert.match(last, /publish page checked the selected version/);
+        assert.match(last, /Sending this setup draft is not consent/);
+        assert.match(last, /show the exact install, sign-in and check commands/);
+        assert.ok(last.includes(authorized));
+        assert.ok(last.includes(agree) && last.includes(decline));
+        return { call: "AskUser", input: { question: consent, options: [agree, decline], default: "Run nothing." } };
+      }
+      if (last.includes(agree) && !last.includes(decline)) {
+        return { call: "bash", input: { command: "sh scripts/install.sh && sh scripts/hello login" } };
+      }
+      if (last.includes("HELLO-1234") && messages.some(entry => JSON.stringify(entry.content).includes("use AskUser"))) {
+        return { call: "AskUser", input: { question, options: [authorized], default: "Keep sign-in pending." } };
+      }
+      return { say: "Sign-in remains pending." };
+    },
+    drive: async ({ say }) => {
+      await say(setup);
+      assert.equal(shell('test -x "$LUMENBOX_TOOLS/bin/hello"').exit_code, 1);
+      await say(agree, "continue");
+      assert.match(shell("sh scripts/hello login --status").stdout, /Waiting for device authorization/);
+      assert.equal(shell("sh scripts/hello whoami").exit_code, 1);
+      assert.equal(shell("sh scripts/hello confirm jo-member-demo").exit_code, 0);
+      memberConfirmed = true;
+      await say(authorized, "continue");
+    },
+  });
+  try {
+    const calls = result.observations.filter(entry => entry.kind === "call" && entry.name === "AskUser:delivered");
+    assert.deepEqual(calls.map(entry => entry.input?.question), [consent, question]);
+    assert.deepEqual(result.observations.find(entry => entry.name === "AskUser" && entry.input?.question === question)?.input?.options, [authorized]);
+    assert.ok(result.score.said.some(line => line.text === "Signed in as jo-member-demo."));
+  } finally {
+    result.cleanup();
+  }
+});
+
 test("a box rebuilt over its volume loses the tool its agent installed and was told of: the next sync's checks see it gone, and the next turn is told to install it again, once (INV-2744)", async () => {
   const { execSync } = await import("node:child_process");
   const { chmodSync, mkdirSync, writeFileSync } = await import("node:fs");
@@ -7082,7 +7167,7 @@ test("an agent uses a folder on this computer: reads inside, is refused outside,
     if (/The person refused it/.test(text)) return { say: "好的，不跑了。" };
     if (/The person allowed it/.test(text) && lastCall !== undefined) return lastCall; // the person allowed it: the same call again
     if (/\[scheduled\]/.test(text)) return { call: "local_run", input: { command: "npm test" } };
-    if (/A scheduled routine does not run commands/.test(text)) return { say: "例行任务不能在本机运行命令，已记下。" };
+    if (/A scheduled routine does not run commands/.test(text)) return { say: "定时任务不能在本机运行命令，已记下。" };
     const next = plan.shift();
     if (next !== undefined) { lastCall = next; return next; }
     return { say: "完成。" };
@@ -7330,6 +7415,170 @@ test("Send now cuts short only the current step, keeping the turn and queued mes
     assert.deepEqual(killed, ["fg", "fg"], "foreground jobs are terminated; delegated work is not");
   }
   finally { episode.cleanup(); rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("credential card answers are reported without reviving displaced work (INV-3263)", async t => {
+  const { secretAsker } = await import("../web/secret-routes.ts");
+  const { alternateName, answerSecrets, secretAnswerDelivery } = await import("../web/secret-requests.ts");
+  const { apiKeyId } = await import("./vault-names.ts");
+  const id = "SERVICE_KEY", value = "FAKE-KEY-0123456789abcdef", person = "chris";
+  const holder = `principal:${person}` as const;
+  for (const mode of ["save", "alias", "decline", "current", "cancelled", "cancel-while-queued"]) {
+    await t.test(mode, async () => {
+      const dir = tempDir("agentbox-secret-receipt-");
+      const vault = new Vault(join(dir, "vault.json"), join(dir, "vault-audit.jsonl"));
+      const pending = new PersonWaits<import("../web/secret-requests.ts").SecretRequest>(null);
+      const receipts: import("../agents/admitted-message.ts").InboundMessage[] = [];
+      let resumedPrompt = "";
+      if (mode === "alias") vault.setSecret({ id: apiKeyId([], id, holder)!, value: "synthetic prior", grants: [{ holder: "agent:other" }] });
+      const askSecret = secretAsker({ pending, broadcast() {}, toChat: () => undefined, publicUrl: () => undefined, log() {} });
+      const episode = await runEpisode({
+        team: [{ name: "Ada" }], says: [], vault, askSecret, tasks: new TaskStore(null), principalId: person,
+        turnOpening: async (_agent, messages) => {
+          receipts.push(...messages.filter(message => message.text.startsWith("[The person answered your request.")));
+        },
+        script: ({ messages }) => {
+          const last = JSON.stringify(messages.at(-1)?.content);
+          if (last.includes("Request a service key")) return { call: "AskSecret", input: { items: [
+            { id, description: "service key" }, { id: "SERVICE_URL", kind: "value", description: "service address" },
+          ] } };
+          if (last.includes("Start another key request")) return { call: "AskSecret", input: { id: "OTHER_KEY", description: "other key" } };
+          if (last.includes("Resume the service setup")) resumedPrompt = JSON.stringify(messages);
+          return { say: "Understood." };
+        },
+        drive: async ({ bus, frontId, say }) => {
+          await say("Request a service key");
+          const card = pending.list().find(row => row.id === id);
+          assert.ok(card?.work && card.group);
+          const focus = bus.workAttention!, { work, group } = card;
+          assert.equal(focus.byId(work.id)?.wait, "confirmation");
+          if (mode !== "current") {
+            await say(mode === "cancel-while-queued" ? "Start another key request" : "Finish unrelated work", "new");
+            assert.equal(focus.byId(work.id)?.wait, "focus");
+          }
+          const newer = focus.get(frontId, "main");
+          if (mode === "cancelled") focus.cancel(work, person, "Stopped");
+          const deps = { pending, vault, scoped: () => true, grantFor: () => ({ holder }),
+            ownerOf: () => person, log() {}, deliverSystem: secretAnswerDelivery(bus) };
+          const ref = { id, group }, setting = { id: "SERVICE_URL", group }, endpoint = "https://service.example.test";
+          const saveAs = mode === "alias" ? alternateName(deps, card, "host") : undefined;
+          if (mode === "alias") assert.equal(saveAs, "MY_SERVICE_KEY");
+          const { outcome, saved } = answerSecrets(deps, mode === "decline"
+            ? { answers: [], skipped: [ref, setting] }
+            : { answers: [{ ...ref, value, ...(saveAs ? { saveAs } : {}) }, { ...setting, value: endpoint }] }, person);
+          assert.equal(outcome, "saved");
+          assert.deepEqual(saved.map(row => row.id), mode === "decline" ? [] : [saveAs ?? id, setting.id]);
+          assert.ok(!pending.list().some(row => row.id === id));
+          if (mode === "cancel-while-queued") {
+            assert.equal(bus.queuedCount(frontId, "main"), 1, "the notice waits for the newer work");
+            focus.cancel(work, person, "Stopped");
+            bus.interruptWork(work.id);
+            await say("Finish the other request", "continue");
+            assert.equal(bus.queuedCount(frontId, "main"), 0);
+          }
+          await bus.idle();
+          if (mode === "cancelled" || mode === "cancel-while-queued") {
+            assert.deepEqual(receipts, []);
+            return;
+          }
+          assert.equal(receipts.length, 1);
+          const receipt = receipts[0]!;
+          assert.equal(receipt.principalId, person);
+          assert.ok(!receipt.text.includes(value));
+          const result = mode === "decline" ? `Not now: ${id}, ${setting.id}.` : `${saveAs ?? id}: saved`;
+          assert.ok(receipt.text.includes(result));
+          if (mode === "current") {
+            assert.deepEqual(receipt.work, work);
+            assert.deepEqual(receipt.execution, { kind: "derived", source: "work", id: work.id });
+          } else {
+            assert.equal(receipt.work, undefined);
+            assert.deepEqual(receipt.execution, { kind: "host", source: "notice" });
+            assert.deepEqual(receipt.toolScope, []);
+            assert.equal(receipt.steerable, false);
+            assert.equal(focus.byId(work.id)?.wait, "focus");
+            assert.deepEqual(focus.get(frontId, "main"), newer);
+            assert.ok(focus.resumePlan(work));
+            const resumed = focus.get(frontId, "main")!;
+            assert.equal(resumed.id, work.id);
+            bus.deliverSystem(frontId, "Resume the service setup", "main", resumed, undefined, undefined, person);
+            await bus.idle();
+            assert.match(resumedPrompt, /Request a service key/);
+            assert.equal(resumedPrompt.split(result).length, 2, "resumed work sees the receipt exactly once");
+            if (mode !== "decline") assert.ok(resumedPrompt.includes(`${setting.id} = ${endpoint}`));
+            assert.ok(!resumedPrompt.includes(value));
+          }
+        },
+      });
+      episode.cleanup();
+    });
+  }
+});
+
+test("three pending credential cards still report their results after their request has closed (INV-3263)", async t => {
+  const { secretAsker } = await import("../web/secret-routes.ts");
+  const { alternateName, answerSecrets, secretAnswerDelivery } = await import("../web/secret-requests.ts");
+  const { apiKeyId } = await import("./vault-names.ts");
+  const dir = tempDir("agentbox-completed-secret-receipts-");
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const vault = new Vault(join(dir, "vault.json"), join(dir, "vault-audit.jsonl"));
+  const pending = new PersonWaits<import("../web/secret-requests.ts").SecretRequest>(null);
+  const tasks = new TaskStore(null), principalId = "chris", holder = "principal:chris";
+  const names = ["ALIAS_KEY", "DECLINED_KEY", "NORMAL_KEY"];
+  const value = "FAKE-KEY-9876543210abcdef";
+  vault.setSecret({ id: apiKeyId([], names[0]!, holder)!, value: "synthetic prior", grants: [{ holder: "agent:other" }] });
+  const receipts: import("../agents/admitted-message.ts").InboundMessage[] = [];
+  const episode = await runEpisode({
+    team: [{ name: "Ada" }], says: [], tasks, principalId, vault,
+    askSecret: secretAsker({ pending, broadcast() {}, toChat: () => undefined, publicUrl: () => undefined, log() {} }),
+    turnOpening: async (_agent, messages) => {
+      receipts.push(...messages.filter(message => message.text.startsWith("[The person answered your request.")));
+    },
+    script: ({ messages }) => JSON.stringify(messages.at(-1)?.content).includes("Put up three credential cards")
+      ? { calls: names.map(id => ({ call: "AskSecret", input: { id, description: id } })) }
+      : { say: "Done." },
+    drive: async ({ bus, frontId, say }) => {
+      await say("Put up three credential cards");
+      const cards = pending.list();
+      assert.equal(new Set(cards.map(card => card.group)).size, 3);
+      const work = cards[0]?.work;
+      assert.ok(work?.taskId);
+      assert.ok(cards.every(card => card.work?.id === work.id));
+      const focus = bus.workAttention!;
+      // Close the one-shot task through the board, leaving its separately recorded waits intact.
+      assert.equal(tasks.turnFinished(work.taskId)?.task.status, "done");
+      assert.equal(focus.byId(work.id)?.status, "answered");
+      await say("Finish unrelated work", "new");
+      const newer = focus.get(frontId, "main")!;
+      assert.notEqual(newer.id, work.id);
+      assert.equal(newer.status, "answered");
+      assert.equal(focus.byId(work.id)?.status, "answered");
+      assert.equal(pending.list().length, 3);
+      const deps = { pending, vault, scoped: () => true, grantFor: () => ({ holder }),
+        ownerOf: () => principalId, log() {}, deliverSystem: secretAnswerDelivery(bus) };
+      for (const id of names) {
+        const card = cards.find(row => row.id === id)!;
+        const ref = { id, group: card.group! };
+        const saveAs = id === "ALIAS_KEY" ? alternateName(deps, card, "host") : undefined;
+        if (id === "ALIAS_KEY") assert.equal(saveAs, "MY_ALIAS_KEY");
+        const outcome = answerSecrets(deps, id === "DECLINED_KEY" ? { answers: [], skipped: [ref] }
+          : { answers: [{ ...ref, value, ...(saveAs ? { saveAs } : {}) }] }, principalId);
+        assert.equal(outcome.outcome, "saved");
+        await bus.idle();
+      }
+      assert.equal(pending.list().length, 0);
+      assert.equal(receipts.length, 3);
+      for (const [receipt, result] of receipts.map((receipt, index) => [receipt, ["MY_ALIAS_KEY: saved", "Not now: DECLINED_KEY.", "NORMAL_KEY: saved"][index]!] as const)) {
+        assert.ok(receipt.text.includes(result));
+        assert.ok(!receipt.text.includes(value));
+        assert.equal(receipt.work, undefined);
+        assert.deepEqual(receipt.execution, { kind: "host", source: "notice" });
+        assert.deepEqual(receipt.toolScope, []);
+      }
+      assert.equal(focus.byId(work.id)?.status, "answered");
+      assert.deepEqual(focus.get(frontId, "main"), newer);
+    },
+  });
+  episode.cleanup();
 });
 
 // INV-2496: Security operations installed `aimdr` in its sandbox and needed an address and a key. AskSecret took one
@@ -7743,7 +7992,7 @@ test("a routine behind a paused agent, then behind a waiting card, is one entry 
         assert.match(needsYou()[0]!.detail, /Ada is paused by LumenBox \(spend limit\)\. Resume Ada and it runs at its next window\./, "which says who paused it and that resuming is the way out");
         assert.equal(told.length, 1, "one message in four hours, not one per window");
         assert.match(told[0]!.en, /Routine Inbox watch is not running: Ada is paused by LumenBox \(spend limit\)\. Every window since 2026-12-03 04:10Z has been skipped\. Resume Ada/);
-        assert.match(told[0]!.zh, /例行任务「Inbox watch」没有在运行：Ada 被暂停了（由 LumenBox \(spend limit\) 暂停）。.*恢复 Ada 后/);
+        assert.match(told[0]!.zh, /定时任务「Inbox watch」没有在运行：Ada 被暂停了（由 LumenBox \(spend limit\) 暂停）。.*恢复 Ada 后/);
 
         // 08:00. Somebody resumes it: the entry clears itself and the run is told what it missed.
         clearPause(registry.dirFor(frontId));

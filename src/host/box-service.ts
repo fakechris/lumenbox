@@ -14,12 +14,20 @@ const launches = new WeakMap<object, () => Promise<boolean>>();
 export const serviceLaunch = (options: object) => launches.get(options);
 const refuse = (text: string): ToolOutcome => ({ outcome: "refused", isError: true, text });
 
+/** Some clients fill every optional field. Only a foreground command can
+ * ignore a blank name: a malformed service must never start an ordinary job. */
+export function needsServiceValidation(input: Record<string, unknown>): boolean {
+  if (input.service === undefined) return false;
+  const foreground = input.background === undefined || input.background === false;
+  return !(foreground && typeof input.service === "string" && !input.service.trim());
+}
+
 export async function ensureService(context: ToolContext, box: BoxClient, input: Record<string, unknown>,
     command: string, env?: Record<string, string>): Promise<ToolOutcome> {
   const name = input.service;
   if (typeof name !== "string" || !name.trim() || input.background !== true || input.wake_when !== undefined ||
       (input.on_end !== undefined && input.on_end !== "record"))
-    return refuse("Give the service a name, use background: true and omit wake options. Use Jobs to inspect or stop it.");
+    return refuse("No command ran. For a foreground command, omit service. For a named service, give it a name, set background: true and omit on_end and wake_when.");
   const { agent, boxAuthority, policy } = context;
   const entry = context.registry.boxOf(agent.id);
   // A scheduled run has no human speaker. The deployment authority must

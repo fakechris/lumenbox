@@ -12,6 +12,7 @@ export interface PolicyStamp {
   routes: string;
 }
 export interface AuthorityCarrier extends ExecutionOwner {
+  window?: { cutoff: string; start: number; interval?: number; compactions: number };
   readFacts?: import("./routine-facts.ts").ReadFacts;
   previousAuthority?: PolicyStamp | null | undefined;
   authority?: { stamp: PolicyStamp; text: string; progressScope?: string };

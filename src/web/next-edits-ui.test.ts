@@ -159,7 +159,7 @@ test("inbox folds only like routine requests and acknowledges just the displayed
   const page = pageFunctions(["inboxGroups", "appendInboxRows"], {
     el, next: state, t: (k: string) => k, readAgain() {}, failed: assert.fail,
     postJson: async (path: string, body: unknown) => { calls.push([path, body]); return { ok: true }; },
-    inboxRow: (x: { ref: string }) => el("div", "row", x.ref),
+    inboxRow: (x: { ref: string }) => el("div", "row", x.ref), runWhen: (at: number) => new Date(at).toISOString().slice(0, 16),
   });
   const show = (items: unknown[]) => {
     const root = el("div");

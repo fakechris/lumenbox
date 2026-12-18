@@ -8,7 +8,7 @@ import { recordRoutineResult, RoutineResultLedger } from "../host/routine-resolv
 import { Scheduler } from "../host/schedule.ts";
 import { parseSkillFile, skillFrom } from "../host/skills.ts";
 import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
-import { scheduleRows, selectedHook } from "./process-view.ts";
+import { scheduleRows, selectedHook, visibleResults } from "./process-view.ts";
 
 useTempDirCleanup();
 
@@ -69,6 +69,33 @@ test("the latest result, delivery comparison and hook selection respect the rout
   assert.equal(selectedHook(rows, "watch", undefined, () => true), undefined);
   assert.equal(selectedHook(rows, "watch", "east", id => id === "home"), undefined);
   assert.equal(selectedHook(rows, "watch", "east", () => true)?.boxId, "east");
+});
+
+test("a schedule row exposes its resolved runner only if the viewer can read that agent", () => {
+  const rows = [{ slug: "default", runnerId: "ada" }, { slug: "private", runnerId: "mia" }];
+  const access = { home: "home", mayReadBox: () => true, mayReadAgent: (id: string) => id === "ada" };
+  assert.deepEqual(scheduleRows(rows, [], access), [{ slug: "default", runnerId: "ada" }, { slug: "private" }]);
+});
+
+test("run result lookup matches the routine's box and exact execution, never an adjacent or unlinked result", () => {
+  const ledger = new RoutineResultLedger(join(tempDir("process-"), "results.jsonl"));
+  const write = (slug: string, key: string, runId: string, said: string) =>
+    recordRoutineResult(ledger, { slug, agentId: key, said, source: { key, runId, messageId: runId, inputDigest: "test" } });
+  write("watch", "watch", "first", "Home earlier");
+  write("watch", "watch", "second", "Home later");
+  write("watch", "watch@east", "first", "East earlier");
+  recordRoutineResult(ledger, { slug: "watch", agentId: "watch", said: "Legacy with no execution reference" });
+  const access = { home: "home", mayReadAgent: () => true, mayReadBox: () => true };
+  const query = (args: string, as: Parameters<typeof visibleResults>[2] = access) =>
+    visibleResults(new URL("http://localhost/api/schedules/results?" + args), ledger, as).results.map(entry => entry.text);
+  assert.deepEqual(query("slug=watch&boxId=home&run=first&limit=1"), ["Home earlier"]);
+  assert.deepEqual(query("slug=watch&boxId=east&run=first&limit=1"), ["East earlier"]);
+  assert.deepEqual(query("slug=watch&run=missing"), []);
+  assert.deepEqual(query("slug=watch&run="), []);
+  assert.deepEqual(query("slug=other&run=first"), []);
+  assert.deepEqual(query("slug=watch&boxId=east&run=first", { ...access, mayReadBox: box => box === "home" }), []);
+  assert.deepEqual(query("slug=watch&run=first", { ...access, mayReadAgent: () => false }), []);
+  assert.deepEqual(query("slug=watch&limit=1"), ["Legacy with no execution reference"]);
 });
 
 test("a synchronous webhook keeps a bounded result in the process history", async () => {

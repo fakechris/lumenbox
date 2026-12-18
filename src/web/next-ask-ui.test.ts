@@ -367,3 +367,25 @@ test("Settings → Team → Secrets says who may use a secret where, and when it
   await new Promise(resolve => setImmediate(resolve));
   assert.deepEqual((posts.at(-1)!.body as { grants: unknown }).grants, [{ holder: "agent:zed" }]);
 });
+
+test("a name collision restores the field and asks before retrying with the offered name", async () => {
+  const row = { agentId: "ada", group: "g", id: "SERVICE_KEY", description: "demo", kind: "secret" };
+  const p = page("en", [row], async (_path, body) => {
+    if (!(body.answers as { saveAs?: string }[])[0]?.saveAs) throw Object.assign(new Error("conflict"), {
+      status: 409, data: { code: "secret-name-conflict", id: row.id, saveAs: "MY_SERVICE_KEY" },
+    });
+  });
+  const box = p.draw()[0]!, input = find(box, node => node.tag === "input"), save = find(box, node => node.textContent === "Save");
+  input.value = "test-only";
+  save.on.click!();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(input.value, "test-only");
+  assert.equal(p.posts.length, 1);
+  assert.ok(all(box).some(node => node.textContent.includes("MY_SERVICE_KEY")));
+  assert.deepEqual(p.toasts, []);
+  save.on.click!();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(p.posts[1]?.body.answers, [{ id: row.id, group: "g", value: "test-only", scope: "host", saveAs: "MY_SERVICE_KEY" }]);
+  assert.equal(input.value, "");
+  assert.equal(p.draw().length, 0);
+});

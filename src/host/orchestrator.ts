@@ -3,7 +3,7 @@ import { PermissionsPrefsStore } from "./permissions-store.ts";
 import { CustomConnectorStore, customConnectorsToMcpConfigs } from "./custom-connectors.ts";
 import { GovernanceLedger, resourceKey, routineResource } from "./work-governance.ts";
 import { ResultChecks } from "./result-check-policy.ts";
-import { runResultCheck } from "./result-check-runner.ts"; import { settleDelivered, settleReviews, type SettleWorld } from "./review-settle.ts";
+import { runResultCheck } from "./result-check-runner.ts"; import { settleDelivered, settleDeliveredBy, settleReviews, type SettleWorld } from "./review-settle.ts";
 import { requestsResultCheck } from "./task-delivery.ts";
 import { taskAttentionChanged, wakeOnPersonWord } from "./task-attention.ts"; import { workOf } from "./person-word.ts"; import { taskHasStanding } from "./turn-standing.ts"; import { HeardRecord } from "../agents/heard-record.ts";
 import { longRequestLimits } from "./long-request.ts";
@@ -802,7 +802,8 @@ export class Orchestrator {
   }
 
   /** What the settle rule reads (INV-1904): the board, who is an agent, whether a check of the result runs. The board sweep calls settleReviews, hourly and at start. */
-  settleWorld(): SettleWorld { return { board: this.tasks ?? { get: () => undefined, list: () => [] }, isAgent: id => this.registry.has(id), checking: task => this.auditing.has(task.id), checks: this.resultChecks }; }
+  settleWorld(): SettleWorld { return { board: this.tasks ?? { get: () => undefined, list: () => [] }, isAgent: id => this.registry.has(id), checking: task => this.auditing.has(task.id), checks: this.resultChecks,
+    turnRunning: id => this.bus.flight.all().some(turn => turn.turnId === id) }; }
   settleReviews(now = new Date()): string[] { return this.tasks ? settleReviews(this.tasks, this.settleWorld(), now) : []; }
   /** The box workspace as path→hash, or undefined when there is no box to ask. */
   private async workspaceManifest(): Promise<Map<string, string> | undefined> {
@@ -889,6 +890,13 @@ export class Orchestrator {
           new SkillProvenance(join(agentboxHome(), "skill-provenance.jsonl")));
     // A routine's count of runs starts where it was made (INV-2689), in the box of the agent that wrote it (INV-2784).
     this.skillProvenance.routineBorn = (slug, agent) => this.scheduler.created(slug, this.registry.tryGet(agent) === undefined ? undefined : this.registry.boxOf(agent).id);
+    this.skillProvenance.indexedRoots = () => this.skillRoots();
+    this.skillProvenance.pausedSchedule = async (slug, agent) => {
+      const box = this.registry.boxOf(agent);
+      const current = await this.skillsFor(box.id).readFresh();
+      return !!current?.skills.some(s => s.path === `${skillsDir(box)}/${slug}/SKILL.md` && s.schedule && s.paused)
+        && (await this.scheduler.status()).some(row => row.boxId === box.id && row.slug === slug && row.paused && (row.kind === "schedule" || row.kind === "once"));
+    };
     this.hooks =
       options.hooks === null
         ? undefined
@@ -1006,6 +1014,7 @@ export class Orchestrator {
       (...turn) => this.executeTurn(...turn),
       event => {
         options.onBusEvent?.(event); this.busNoted(event);
+        if (event.type === "turn_ended" && this.tasks) settleDeliveredBy(this.tasks, event.turnId, this.settleWorld()); // INV-3276
         if (event.type === "turn_ended") this.goalLoop?.onTurnFinished(event.agentId); // any turn ending lets a goal consider its next continuation (INV-770)
       },
       inbox,
@@ -2495,8 +2504,9 @@ export class Orchestrator {
     return describeGaps(checks).toChat;
   }
 
-  replyForMessage(agentId: string, messageId: string, conversation: string = MAIN_CONVERSATION): string {
-    return replyForMessage(this.registry.readTranscript(agentId, conversation), messageId, this.bus.heard === undefined ? undefined : turn => this.bus.heard!.saidIn(agentId, turn));
+  replyForMessage(agentId: string, messageId: string, conversation = MAIN_CONVERSATION, channel?: { publicUrl: string | undefined }): string {
+    return replyForMessage(this.registry.readTranscript(agentId, conversation), messageId,
+      this.bus.heard && (turn => this.bus.heard!.saidIn(agentId, turn)), channel);
   }
 
   /** Whether the turn a message opened ended by calling `NothingToSay` (INV-775), and why; see `silenceForMessage` (INV-801). */

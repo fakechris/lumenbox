@@ -11,7 +11,7 @@ import assert from "node:assert/strict";
 import { turnOpener, buildWakePrompt, parseWakePrompt } from "../host/prompt.ts";
 import { toDisplayEntries } from "./transcript.ts";
 import { messagesOf } from "./client-api/conversations.ts";
-import { questionCallIds } from "./question-inbox.ts";
+import { questionAnswerOf, questionCallIds, questionIdForCall } from "./question-inbox.ts";
 import { buildAuditPrompt } from "../host/audit.ts";
 import { jobEndedNote, mergedEndsNote } from "../host/job-watch.ts";
 import type { Task } from "../host/tasks.ts";
@@ -115,6 +115,15 @@ test("a pending AskUser projects its stable id onto the exact transcript call, i
   const shown = toDisplayEntries(entries, [], undefined, false, undefined, undefined, (turn, call) => ids.get(`${turn}\u0000${call}`));
   assert.equal(shown.find(entry => entry.kind === "tools")?.tools[0]?.question?.questionId, "question-1");
   assert.equal(questionCallIds(entries, [{ ...watch, turnId: "turn-1", toolUseId: "call-1" }]).get("turn-1\u0000call-1"), "question-1");
+});
+
+test("a closed AskUser remains on its original transcript call but its id no longer accepts answers", () => {
+  const entries = [{ kind: "blocks", turnId: "turn-1", blocks: [{ type: "tool_use", id: "call-1", name: "AskUser", input: { question: "UTC or local?" } }] }];
+  const question = { id: "q1", agentId: "ada", agentName: "Ada", conversation: "main", question: "UTC or local?", turnId: "turn-1", toolUseId: "call-1", askedAt: 1, expiresAt: 10_000 };
+  const questions = { list: () => [], closedIn: () => [question] };
+  const shown = toDisplayEntries(entries, [], undefined, false, undefined, undefined, questionIdForCall(entries, questions, "ada", "main"));
+  assert.deepEqual(shown.find(entry => entry.kind === "tools")?.tools[0]?.question, { question: "UTC or local?", questionId: "q1", closed: true });
+  assert.equal(questionAnswerOf(questions.list(), [], { agentId: "ada", conversation: "main", questionId: "q1" }, 5), "question-not-waiting");
 });
 
 test("a wake prompt round-trips back to the message that caused it", () => {

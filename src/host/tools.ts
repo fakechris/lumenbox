@@ -20,7 +20,7 @@ import { approvalOf, computerWithVision, visionActionSchema, visionExpectSchema 
 import { deliveryLine, deliveryOf } from "../cua/delivery.ts";
 import { formatExec } from "./exec-format.ts";
 import { type TellContext, tellTool, withTellTool } from "./tell.ts"; import { reminderTool, withReminderTool } from "./reminders.ts"; import { searchHistoryTool, withSearchHistoryTool } from "./search-history-tool.ts";
-import { ensureService } from "./box-service.ts";
+import { ensureService, needsServiceValidation } from "./box-service.ts";
 import { foregroundOnEnd, onEndSchema, parseOnEnd } from "./job-end.ts"; import { VERIFY_TOOL, verifyTool, withVerifyTool } from "./verification-report.ts"; import { currentTaskOf, parseLevel, type Level } from "./autonomy-level.ts"; import { splitWhy, WHY_FIELD } from "./consent-case.ts"; import { describeDiscovery, DISCOVERY_FIELDS, parseDiscovery } from "./discovery.ts"; import type { JobWatch } from "./job-watch.ts"; import { deliverFileTool, withDeliverFileTool } from "./deliver-file-tool.ts"; import { promoteTool, withPromoteTool } from "./promote-tool.ts";
 /**
  * Tool definitions and dispatch.
@@ -33,6 +33,8 @@ import { foregroundOnEnd, onEndSchema, parseOnEnd } from "./job-end.ts"; import 
 import { showUIRequiresPerson } from "./show-ui.ts";
 import { randomBytes } from "node:crypto";
 import { join } from "node:path";
+import { packTemplateTool } from "./pack-template-tool.ts";
+import { previewShare } from "./skill-share.ts";
 import type Anthropic from "@anthropic-ai/sdk";
 import type { AgentBus } from "../agents/bus.ts";
 import type { AgentRecord, AgentRegistry } from "../agents/registry.ts";
@@ -82,7 +84,8 @@ import { ABSENT, type FileVersions, versionOf } from "./files.ts";
 import { executeForget, ForgetPlans, forgetOutcomeReport, forgetPlanReport, forgettable, inventory } from "./forget.ts";
 import type { GoalGate } from "./goal-gate.ts";
 import { checklistAdditions, describePursuit, MAX_VERIFY_REJECTIONS } from "./goal-mode.ts"; import { CLAIM_ACCOUNT_SCHEMA, claimAccountOf } from "./claim-account.ts";
-import { AROUND_ENTRY_CHARS, describeHistory, ENTRY_CHARS, readEpochHistory, readHistory } from "./history.ts";
+import { callDirectory } from "./routine-calls.ts";
+import { describeHistory, historyReading, readEpochHistory, readHistory } from "./history.ts";
 import type { HostRunner } from "./host-runner.ts";
 import { type HostOffer, withHostTools } from "./local-tool-defs.ts"; import { isLocalCall, localTool } from "./local-tools.ts"; import type { LocalReach } from "./local-reach.ts";
 import { sniffImage } from "./image-refusal.ts";
@@ -110,7 +113,7 @@ import { readOutcome, textShape, withReadOutcome } from "./read-outcome.ts";
 import { findKeptResult } from "./results.ts"; import { recordedResult } from "./cold-results.ts";
 import type { ScopeStore } from "./scopes.ts";
 import { skillWriteRefusal } from "./skill-contract.ts";
-import { skillSlugOf } from "./skill-provenance.ts"; import { shellSkillWrites, skillFileAsWritten } from "./routine-written.ts";
+import { skillSlugOf } from "./skill-provenance.ts"; import { pausedRoutineReceipt, shellSkillWrites, skillFileAsWritten, unindexedRoutine } from "./routine-written.ts";
 import { SKILL_FILENAME } from "./skills.ts";
 import { capRefusal, standingFileOf, writeStandingFromAgent } from "./standing.ts";
 import { clampContract, CLOSE_PROPOSAL_MS, describeTask, isLive, isTaskStatus, TASK_NUDGES_BEFORE_ARCHIVE, TASK_STATUSES, type Task, type TaskStore } from "./tasks.ts"; import { BlockerError, notReady, parseBlockers } from "./task-deps.ts"; import { waitingNeedsReview } from "./task-wakes.ts"; import { citationFor, DEFAULT_REVIEWERS_PER_CLAIM, type VerificationLedger } from "./review-dispatch.ts";
@@ -122,7 +125,7 @@ import {
   packTemplate,
   TEMPLATE_SOURCE_PREFIX,
 } from "./template.ts";
-import { describeDeferred } from "./tool-roster.ts";
+import { describeDeferred, RESIDENT_TOOLS } from "./tool-roster.ts";
 import { bindPrivateAction, privateRefusal, PRIVATE_WORKSPACE } from "./box-authority.ts"; import { guardShellCommand } from "./ui-automation-guard.ts";
 import { runLaterContentCheck, toolGateRequest } from "./run-later-gate.ts";
 import type { Vault } from "./vault.ts";
@@ -243,6 +246,7 @@ export interface ToolContext extends TellContext {
     fallback?: string; recommended?: string; // which answer it leans to, in its words (INV-1651)
     /** How long the question is open before the default (or a skip) is applied. */
     expiresInMinutes?: number;
+    taskId?: string;
     conversation?: string; work?: import("../agents/work-attention.ts").WorkStamp;
   }) => Promise<string | undefined>;
   /**
@@ -367,6 +371,7 @@ export interface ToolContext extends TellContext {
   allowedMcpTools?: AllowedMcpTools;
   /** Built-ins this turn offers only through the lookup pair (INV-1341): found and called by name, gated as themselves. */
   deferredTools?: readonly Anthropic.Tool[];
+  offeredTools?: readonly Anthropic.Tool[];
   /** What kind of box the agent's is (an attached one cannot reach the host's loopback), and its work directory: with the kind, where an engine's files go (box-paths.ts). */
   boxKind?: "docker" | "attached" | "host";
   boxWorkDir?: string; /** The engines the box's image carries (INV-2359); absent when it does not say, and then every preset. */ boxEngines?: readonly string[];
@@ -381,6 +386,8 @@ export interface ToolContext extends TellContext {
     noteWrite(input: { path: string; agentId: string; agentName: string; tool: string; skills?: string; born?: boolean }): string | undefined;
     noteCommand(input: { command: string; agentId: string; agentName: string; skills?: string }): string[];
     routineBorn?: ((slug: string, agentId: string) => void) | undefined;
+    pausedSchedule?: ((slug: string, agentId: string) => Promise<boolean>) | undefined;
+    indexedRoots?: (() => readonly string[]) | undefined;
   };
   /**
    * The template this turn is installing, when it is an imported bot's setup turn (docs/29).
@@ -1489,7 +1496,7 @@ export function buildTools(
         "teammate actually did rather than taking their account of it. Returns a bounded, compact " +
         "reading with entry anchors (#42, or e1#42 once a conversation has started over with /new), " +
         "not the raw content, so it will not undo the summarising. Pass an anchor as around to read " +
-        "that entry in full with what was said just before and after it.",
+        "a longer excerpt and its neighbours. Only the transcript is searched.",
       input_schema: {
         type: "object",
         properties: {
@@ -2140,89 +2147,7 @@ evidence: {
   // Sharing a template is a conversation the bot leads (docs/29 §4): it reads its own memory,
   // skills and routines, chooses, rewrites, and calls this once. The host packs from the live
   // files, so the bot can generalise a skill it has and cannot invent one it does not.
-  if (canPackTemplate) {
-    tools.push({
-      name: "PackTemplate",
-      description:
-        "Stage a shareable template of yourself from what you selected, after following the " +
-        "export-template skill. Pass the storefront description, the memories to carry (job or " +
-        "convention facts only, in their original words minus anything private), the skills and " +
-        "routines by slug (with a rewritten body only where a detail had to be generalised — the " +
-        "host reads the live files and uses your body text for the part below the frontmatter, " +
-        "nothing else), and the connector names the work needs. The host drops what it cannot " +
-        "pack and names it; a credential or a memory about a person refuses the whole call — " +
-        "take it out and call again. Nothing is shared until the person publishes from the " +
-        "card; never say a template is shared before they do. Call this once, after one short " +
-        "line of what you are keeping and leaving out; do not paste a draft in chat.",
-      input_schema: {
-        type: "object",
-        properties: {
-          description: {
-            type: "string",
-            description:
-              "One to three sentences telling someone who has never seen you what you do and who " +
-              "you are for. Shown on the card and the share page. Detail goes in skills and memories.",
-          },
-          name: { type: "string", description: "The template's name. Defaults to your own." },
-          title: { type: "string", description: "A short role label. Defaults to your own." },
-          memory: {
-            type: "array",
-            description:
-              "Facts worth carrying: how the work is done, where things are read from, conventions. " +
-              "Original wording except what you took out. Not episodes, not notes, nothing about a person.",
-            items: {
-              type: "object",
-              properties: {
-                text: { type: "string" },
-                kind: { type: "string", enum: ["fact", "pitfall"] },
-                at: { type: "string", description: "The original record's date, when you know it." },
-              },
-              required: ["text"],
-            },
-          },
-          skills: {
-            type: "array",
-            description: "Skills to include, by folder slug. `body` replaces the markdown below the frontmatter and nothing else.",
-            items: {
-              type: "object",
-              properties: {
-                slug: { type: "string" },
-                body: { type: "string", description: "Rewritten job text, only when something had to be generalised. Never the raw file." },
-                description: { type: "string", description: "A rewritten one-line description, only when the file's has to change." },
-              },
-              required: ["slug"],
-            },
-          },
-          routines: {
-            type: "array",
-            description:
-              "Routines to include, by folder slug — the skills with a schedule or trigger. Chat keys, " +
-              "agent names and the timezone become {placeholders} the importing person fills in; you " +
-              "do not need to remove them yourself.",
-            items: {
-              type: "object",
-              properties: {
-                slug: { type: "string" },
-                body: { type: "string" },
-                description: { type: "string" },
-              },
-              required: ["slug"],
-            },
-          },
-          connectors: {
-            type: "array",
-            description: "Connector names the kept skills and routines depend on: feishu, dingtalk, telegram, browser, mcp:<server>. Names only; nothing installs.",
-            items: { type: "string" },
-          },
-          getting_started: {
-            type: "string",
-            description: "The slug of one included skill the new bot should read before it speaks, if there is one.",
-          },
-        },
-        required: ["description"],
-      },
-    });
-  }
+  if (canPackTemplate) tools.push(packTemplateTool);
 
   tools.push({
     name: SILENCE_TOOL,
@@ -2714,7 +2639,7 @@ async function invokeTool(name: string, input: Record<string, unknown>, context:
       const secrets = held?.ok, stdinName = secrets?.stdin;
       const env = gated.stateDir ? { ...secrets?.env, LUMENBOX_ROUTINE_STATE: gated.stateDir } : secrets?.env;
       if (input.desktop === true) await context.ensureDesktop?.();
-      if (input.service !== undefined) return ensureService(context, box, input, taskCommand(command, context, gated), env);
+      if (needsServiceValidation(input)) return ensureService(context, box, input, taskCommand(command, context, gated), env);
       if (input.background === true) {
         const jobId = `job-${randomBytes(8).toString("hex")}`; // minted here so the call token can name the job before it exists (INV-784)
         const started = await box.startJob(taskCommand(command, context, gated), {
@@ -3266,7 +3191,7 @@ async function invokeTool(name: string, input: Record<string, unknown>, context:
       if (fallback === undefined) return { text: "Not asked: name a `default` — what you will do if they move on without answering — and ask again.", isError: true };
       const where = await context.askUser({
         ...(context.caller?.userId !== undefined ? { principalId: context.caller.userId } : {}),
-        agentId: context.agent.id, work: context.work,
+        agentId: context.agent.id, work: context.work, taskId: context.taskBinding?.taskId,
         agentName: context.agent.profile.name,
         question,
         ...(context.turnId !== undefined ? { turnId: context.turnId } : {}), ...(context.toolUseId !== undefined ? { toolUseId: context.toolUseId } : {}),
@@ -3341,8 +3266,9 @@ async function invokeTool(name: string, input: Record<string, unknown>, context:
         };
       }
 
-      const { content: updated, note: asWritten, born } = await skillFileAsWritten(
-        { path, content: existing.content.replace(oldText, newText), skills: skillsOf(context), templateSetup: context.templateSetup }, async () => existing.content);
+      const content = existing.content.replace(oldText, newText), unindexed = unindexedRoutine(path, skillsOf(context), content, () => context.skillProvenance?.indexedRoots?.() ?? []);
+      if (unindexed !== undefined) return unindexed;
+      const { content: updated, note: asWritten, born, repaired } = await skillFileAsWritten({ path, content, skills: skillsOf(context), templateSetup: context.templateSetup }, async () => existing.content);
       // A package.json whose scripts this edit changes is a file that is run later: a person is asked first (INV-1861).
       const editRunsLater = await runLaterContentCheck(context, box, name, input, path, updated, existing.content);
       if (editRunsLater !== undefined) return editRunsLater;
@@ -3366,19 +3292,17 @@ async function invokeTool(name: string, input: Record<string, unknown>, context:
       // Recorded like any other write, so the next writer still sees a conflict rather
       // than overwriting an edit nobody else knows happened.
       context.files?.observed(context.agent.id, path, versionOf(updated));
-      context.skillProvenance?.noteWrite({ path, agentId: context.agent.id, agentName: context.agent.profile.name, tool: "edit_file", skills: skillsOf(context), born });
+      const slug = context.skillProvenance?.noteWrite({ path, agentId: context.agent.id, agentName: context.agent.profile.name, tool: "edit_file", skills: skillsOf(context), born });
       const delta = updated.split("\n").length - existing.content.split("\n").length;
-      return {
-        text:
-          `Edited ${path}` +
-          (delta === 0 ? "." : ` (${delta > 0 ? "+" : ""}${delta} line${Math.abs(delta) === 1 ? "" : "s"}).`) + asWritten,
-      };
+      return pausedRoutineReceipt(context.skillProvenance, slug, context.agent.id, born || repaired === true, updated,
+        `Edited ${path}` + (delta === 0 ? "." : ` (${delta > 0 ? "+" : ""}${delta} line${Math.abs(delta) === 1 ? "" : "s"}).`) + asWritten);
     }
 
     case "write_file": {
       const box = requireBox(context);
       const path = resolveChildToolPath(String(input.path ?? ""), context.defaultCwd);
-      const content = String(input.content ?? "");
+      const content = String(input.content ?? ""), unindexed = unindexedRoutine(path, skillsOf(context), content, () => context.skillProvenance?.indexedRoots?.() ?? []);
+      if (unindexed !== undefined) return unindexed;
 
       // What the file is right now, read immediately before writing. Compared against what this
       // agent last saw, which is what turns "the second write wins silently" into a refusal.
@@ -3441,7 +3365,7 @@ async function invokeTool(name: string, input: Record<string, unknown>, context:
           isError: true,
         };
       }
-      const { content: written, note: asWritten, born } = await skillFileAsWritten(
+      const { content: written, note: asWritten, born, repaired } = await skillFileAsWritten(
         { path, content, skills: skillsOf(context), templateSetup: context.templateSetup }, () => box.readFile(path).then(file => file.content, () => undefined));
       const writeRunsLater = await runLaterContentCheck(context, box, name, input, path, written); // the same question for a whole-file write (INV-1861)
       if (writeRunsLater !== undefined) return writeRunsLater;
@@ -3457,8 +3381,8 @@ async function invokeTool(name: string, input: Record<string, unknown>, context:
       // Its own write is the newest thing it has seen, so writing twice in a row is not a conflict
       // with itself.
       context.files?.observed(context.agent.id, result.path, versionOf(written));
-      context.skillProvenance?.noteWrite({ path, agentId: context.agent.id, agentName: context.agent.profile.name, tool: "write_file", skills: skillsOf(context), born });
-      return { text: `Wrote ${result.bytes_written} bytes to ${result.path}.${asWritten}` };
+      const slug = context.skillProvenance?.noteWrite({ path, agentId: context.agent.id, agentName: context.agent.profile.name, tool: "write_file", skills: skillsOf(context), born });
+      return pausedRoutineReceipt(context.skillProvenance, slug, context.agent.id, born || repaired === true, written, `Wrote ${result.bytes_written} bytes to ${result.path}.${asWritten}`);
     }
 
     case "list_dir": {
@@ -4445,6 +4369,13 @@ async function invokeTool(name: string, input: Record<string, unknown>, context:
       if (context.side && target.id === context.agent.id && thread !== (context.historyConversation ?? context.conversation)) return { text: "This turn answers a colleague beside a person's request; that request's conversation is not readable from here.", isError: true };
       if (thread !== undefined && !/^[a-zA-Z0-9_-]+(?:\/[a-zA-Z0-9_-]+)*$/.test(thread)) return {text: "Invalid conversation identifier; history stays within the selected agent.", isError: true};
       const parts = context.registry.readContextTranscriptsByEpoch(target.id, thread);
+      if (input.calls !== undefined) {
+        const id = context.routineRunId;
+        const current = target === context.agent && thread === (context.conversation ?? MAIN_CONVERSATION) &&
+          !context.routineParent && routineOwner(context)?.id === id && !context.side;
+        return { text: callDirectory(parts, current ? id : undefined, input.calls,
+          { agentId: target.id, conversation: thread ?? MAIN_CONVERSATION }, context.fetchedHome) };
+      }
       const query = {
         ...(typeof input.search === "string" && input.search.trim() !== ""
           ? { search: input.search.trim() }
@@ -4458,19 +4389,7 @@ async function invokeTool(name: string, input: Record<string, unknown>, context:
       };
       const whose = target.id === context.agent.id ? "" : `${target.profile.name}: `;
       const history = readEpochHistory(parts, query);
-      return {
-        text: withReadOutcome(
-          {
-            completeness: history.matched > history.lines.length ? "clipped" : "full",
-            shape: { entries: history.lines.length, totalEntries: history.matched },
-            note: history.around !== undefined
-              ? `${history.around} is shown up to ${AROUND_ENTRY_CHARS} chars, its neighbours to ${ENTRY_CHARS}`
-              : `each entry is cut to ${ENTRY_CHARS} chars`,
-            hint: "the transcript on disk holds the whole of every entry",
-          },
-          whose + describeHistory(history, query)
-        ),
-      };
+      return { text: historyReading(history, query, whose) };
     }
 
     case "Forget": {
@@ -4850,6 +4769,9 @@ async function invokeTool(name: string, input: Record<string, unknown>, context:
       if (context.templates === undefined) {
         return { text: "Template sharing is not available here. Tell the person it is not enabled; do not retry.", isError: true };
       }
+      if (Object.hasOwn(input, "skill_draft")) {
+        return previewShare(box, workDir(boxOf(context)), boxOfAgent(context)?.id, input.skill_draft, context.vault?.heldValues() ?? new Map());
+      }
       const description = String(input.description ?? "").trim();
       if (description === "") return { text: "A template needs a description: one to three sentences on what it does and who it is for.", isError: true };
       const list = (value: unknown): Record<string, unknown>[] =>
@@ -4920,6 +4842,11 @@ async function invokeTool(name: string, input: Record<string, unknown>, context:
         ...(typeof input.tool === "string" ? { tool: input.tool } : {}),
         ...(typeof input.pattern === "string" ? { pattern: input.pattern } : {}),
       };
+      const requested = query.tool?.trim().toLowerCase();
+      if (requested && (!query.server || query.server === "built-in")) {
+        const direct = context.offeredTools?.find(tool => RESIDENT_TOOLS.has(tool.name) && tool.name.toLowerCase() === requested);
+        if (direct) return { text: `${direct.name} is already in your tool list. Call it directly, not through UseMcpTool.` };
+      }
       // One catalog (INV-1341): the deferred built-ins first, then the external services.
       const builtIn = describeDeferred(context.deferredTools ?? [], query);
       if (context.mcp === undefined) return builtIn !== undefined ? { text: builtIn } : { text: "No external services are connected.", isError: true };

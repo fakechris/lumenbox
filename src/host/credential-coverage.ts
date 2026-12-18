@@ -26,6 +26,7 @@ import type { Repository } from "./bundles.ts";
 import { connectorSatisfied } from "./mcp-connectors.ts";
 import { connectionSecretId, oauthProvider } from "./oauth.ts";
 import type { Skill, SkillNeeds } from "./skills.ts";
+import { commandId, internalName, matchesMember } from "./vault-names.ts";
 import { grantCovers, type SecretView } from "./vault.ts";
 
 /** The machine word a routine's skip and hold carry when this check stops it (routine-runs.ts). */
@@ -146,10 +147,11 @@ function secretState(
   world: CoverageWorld,
   now: Date
 ): { state: CoverageState; why: string; expiresAt?: string } | undefined {
-  const secret = world.secrets.find(entry => entry.id === id);
+  const address = commandId(world.secrets, id, agent.principalId);
+  const secret = world.secrets.find(entry => entry.id === address && matchesMember(address, agent.principalId));
   if (secret === undefined) return undefined;
   const caller = { agentId: agent.id, ...(agent.principalId !== undefined ? { principalId: agent.principalId } : {}) };
-  const viaBundle = world.bundleGrants?.(id) === true;
+  const viaBundle = !internalName(address) && world.bundleGrants?.(id) === true;
   const live = secret.grants.filter(grant => grantCovers(grant, caller, now.getTime()));
   if (!viaBundle && live.length === 0) {
     return { state: "missing", why: `${id} is here but not granted to ${agent.name}` };

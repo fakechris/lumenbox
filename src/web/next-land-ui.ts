@@ -194,9 +194,22 @@ function placeOf(item) {
 /** One press for an item, wherever it is listed: its message, else its place. False where it has neither. */
 function goToItem(item) {
   if (item.at) { landOn(item); return true; }
+  // An item settled on its own row (a routine's notice, a duty) has one place: that row of the inbox, whoever presses it and
+  // however far the page has loaded (INV-3239). Its place opened the system page for an admin and a bare chat for anyone else.
+  if (item.resolution || item.duty) { showInboxRow(item); return true; }
   var place = inboxPlace(item);
   if (place) { place.go(); return true; }
   return false;
+}
+
+/** What names an item's row in the inbox: its kind and what it is about. */
+function inboxRowKey(item) { return (item.kind || "") + ":" + (item.ref || ""); }
+
+/** Opens the inbox on an item's own row and marks it, so the press shows the thing pressed. */
+function showInboxRow(item) {
+  next.inboxFocus = inboxRowKey(item);
+  next.inboxFocusFresh = true;
+  navigateView("inbox");
 }
 
 function sendQuestionAnswer(item, text, controls, onSent) {

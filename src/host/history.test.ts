@@ -16,6 +16,7 @@ import {
   AROUND_NEIGHBOURS,
   AROUND_TOTAL_CHARS,
   describeHistory,
+  historyReading,
   hasSummary,
   MAX_ENTRIES,
   parseAnchor,
@@ -271,4 +272,25 @@ test("an archived result keeps its lookup key even if the marker falls outside t
   assert.match(full, /call "t1"/);
   assert.ok(!full.includes("Agent Box"));
   assert.match(renderEntry(returned("x".repeat(5000) + marker), 6), /call "t1"/);
+});
+
+test("history distinguishes matching previews from unsearched archive bytes, even with no matches", () => {
+  const pointer = `[full output kept: /private/root/results/hidden.txt — 3,228 chars, sha256 ${"b".repeat(64)}, kept 2026-08-20T10:00:02.000Z]`;
+  const text = "early " + "x".repeat(1024) + " middle " + "y".repeat(962) + pointer;
+  const entries = [said("ordinary"), returned(text)];
+  for (const search of ["early", "middle", "not-in-transcript"]) {
+    const result = readHistory(entries, { search });
+    const message = historyReading(result, { search }, "");
+    assert.match(message, /^\[read: clipped.*archives not searched.*1 partial/);
+    assert.match(message, /call "t1"/);
+    assert.doesNotMatch(message, /hidden\.txt/);
+    if (result.matched) assert.ok(result.lines[0]?.includes(search));
+    else assert.equal(search, "not-in-transcript");
+  }
+  const range = { search: "absent", from: 0, to: 1 };
+  assert.match(historyReading(readHistory(entries, range), range, ""), /^\[read: full.*1 entries/);
+  assert.equal(readHistory([said("a".repeat(950) + " needle")], { search: "needle" }).coverage?.previewClipped, true);
+  const failed = readHistory([returned("[could not keep the whole result: disk unavailable]")], { search: "later" });
+  assert.equal(failed.coverage?.excerpts, 1);
+  assert.deepEqual(failed.references, ["#0"]);
 });
