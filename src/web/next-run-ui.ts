@@ -1,0 +1,132 @@
+/**
+ * One run, opened (INV-3256): a run of a timed task read as a person asks about it, top to bottom. What it is and when;
+ * what came of it; what it produced; how it did it; and, at the foot, what can be done about it now.
+ *
+ * The same four parts in the same order are what a background task and a sub-agent will be drawn with too, so a person
+ * learns one shape. It opens in the panel over the page: the list it was opened from, and the conversation, stay where they are.
+ */
+export const NEXT_RUN_CSS = `
+.run-title { margin: 0 0 4px; font-size: 18px; line-height: 1.35; }
+.run-facts { color: var(--muted); font-size: 12.5px; margin: 0 0 14px; }
+.run-part { margin: 0 0 18px; }
+.run-part > h2 { margin: 0 0 6px; }
+.run-words { white-space: pre-wrap; overflow-wrap: anywhere; }
+.run-body { margin: 6px 0 0; padding: 8px 10px; border-radius: 8px; background: var(--bg); white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; font-size: 13px; }
+.run-brief > summary { cursor: pointer; color: var(--muted); font-size: 12.5px; }
+.run-steps { list-style: none; margin: 8px 0 0; padding: 0; border-left: 2px solid var(--border); }
+.run-steps li { position: relative; padding: 5px 0 5px 14px; font-size: 13px; overflow-wrap: anywhere; }
+.run-steps li::before { content: ""; position: absolute; left: -5px; top: 12px; width: 8px; height: 8px; border-radius: 50%; background: var(--border-strong); }
+.run-steps li.said::before { background: var(--accent); }
+.run-steps li.bad::before { background: var(--bad); }
+.run-steps .detail { display: block; color: var(--muted); font-size: 12px; }
+.run-steps .flag { margin-left: 8px; color: var(--bad); font-size: 12px; }
+.run-steps time { float: right; margin-left: 10px; color: var(--soft); font-size: 11.5px; }
+`;
+
+export const NEXT_RUN_JS = `
+/** The steps of a run as one line each, in order: what the agent said, and each call in the reader's words. */
+function runProcessList(entries) {
+  var list = el("ul", "run-steps");
+  (entries || []).forEach(function (entry) {
+    var tools = entry.kind === "tools" && Array.isArray(entry.tools) ? entry.tools : null;
+    if (tools) tools.forEach(function (tool) {
+      var line = el("li", tool.isError ? "bad" : ""), when = clock(tool.at || entry.at);
+      if (when) line.appendChild(el("time", "", when));
+      line.appendChild(el("span", "", (typeof forkDoingText === "function" && forkDoingText(tool.phrase)) || tool.name || ""));
+      if (tool.isError) line.appendChild(el("span", "flag", t("ui.next.step.failed")));
+      if (tool.detail) line.appendChild(el("span", "detail", clip(tool.detail, 200)));
+      list.appendChild(line);
+    });
+    else if (entry.role === "assistant" && typeof entry.text === "string" && entry.text.trim()) {
+      var said = el("li", "said"), at = clock(entry.messageAt || entry.at);
+      if (at) said.appendChild(el("time", "", at));
+      said.appendChild(el("span", "run-words", entry.text.trim()));
+      list.appendChild(said);
+    }
+  });
+  return list;
+}
+
+function runPart(title) { var part = el("section", "run-part"); part.appendChild(el("h2", "group", title)); return part; }
+
+/** A run of a timed task, in the four parts. "got" is the process read; "result" what the results ledger holds of it. */
+function routineRunView(routine, run, got, result) {
+  var box = el("div"), name = routine.name || routine.slug;
+  box.appendChild(el("h1", "run-title", t("ui.next.run.of", { name: name })));
+  var took = run.ms != null ? t("ui.next.auto.took", { s: Math.round(run.ms / 1000), tokens: (run.tokens || 0).toLocaleString() }) : "";
+  var facts = [runWhen(run.at), runStartedBy(run), run.agentName || "", took];
+  box.appendChild(el("p", "run-facts", facts.filter(Boolean).join(" · ")));
+
+  var outcome = runPart(t("ui.next.run.result"));
+  outcome.appendChild(el("div", "run-words", [runOutcome(run), run.outcome === "unreported" ? "" : run.reason, run.said].filter(Boolean).join(" · ")));
+  if (run.check) outcome.appendChild(el("div", "why", t("ui.next.auto.check.run." + run.check, { said: run.checkSaid || "" })));
+  box.appendChild(outcome);
+
+  var made = runPart(t("ui.next.run.outputs")), any = false;
+  (run.receipts || []).forEach(function (item) {
+    any = true;
+    made.appendChild(el("div", "why", [t("ui.next.auto.receipt." + item.kind), item.destination, item.action, item.status, item.detail].filter(Boolean).join(" · ")));
+  });
+  if (result) {
+    any = true;
+    made.appendChild(el("div", "", runDeliveryWords(result)));
+    if (result.text) made.appendChild(el("pre", "run-body", result.text));
+  }
+  if (!any) made.appendChild(el("div", "why", t("ui.next.run.noOutputs")));
+  box.appendChild(made);
+
+  var how = runPart(t("ui.next.run.how"));
+  if (!got) how.appendChild(el("div", "why", t("ui.next.auto.reading")));
+  else if (got.elsewhere) how.appendChild(el("div", "why", t("ui.next.run.elsewhere")));
+  else if (got.coverage === "none") how.appendChild(el("div", "why", t("ui.next.run.none")));
+  else {
+    if (got.coverage === "partial") how.appendChild(el("div", "why", t("ui.next.run.partial")));
+    if (got.brief) {
+      var brief = el("details", "run-brief");
+      brief.appendChild(el("summary", "", t("ui.next.run.brief")));
+      brief.appendChild(el("pre", "run-body", got.brief));
+      brief.open = !!panel.run.briefOpen;
+      brief.addEventListener("toggle", function () { if (panel.run) panel.run.briefOpen = brief.open; });
+      how.appendChild(brief);
+    }
+    var steps = runProcessList(got.entries);
+    if (steps.childNodes.length) how.appendChild(steps); else how.appendChild(el("div", "why", t("ui.next.run.noSteps")));
+  }
+  box.appendChild(how);
+
+  // What can be done about it now, each said in a line (the rest of the states' actions follow with the routine's own page).
+  if (canDriveAgents() && run.outcome !== "running" && !routine.pastOnly) {
+    var foot = el("div", "foot"), acts = el("div", "acts"), again = el("button", "act", t("ui.next.run.again"));
+    again.addEventListener("click", function () {
+      again.disabled = true;
+      postJson("/api/schedules/run", { slug: routine.slug, boxId: routine.boxId }).then(function () {
+        toast(t("ui.next.auto.started")); closePanel(); auto.runs = null; reloadAuto();
+      }, function (error) { again.disabled = false; failed(error); });
+    });
+    acts.appendChild(again); foot.appendChild(acts); foot.appendChild(el("div", "why", t("ui.next.run.againHint")));
+    box.appendChild(foot);
+  }
+  return box;
+}
+
+function renderRunPanel() {
+  var open = panel.run;
+  if (!open) return;
+  $("panel-chip").className = "chip"; $("panel-chip").textContent = runOutcome(open.run);
+  $("panel-who").textContent = [open.run.agentName || "", agoText(open.run.at)].filter(Boolean).join(" · ");
+  $("panel-inner").replaceChildren(routineRunView(open.routine, open.run, open.got, open.result));
+}
+
+/** Opens one run of a timed task in the panel. Two reads: how it went (its own entries), and what the results ledger holds of it. */
+function openRunPanel(routine, run) {
+  if (panel.taskId) closePanel();
+  var mine = panel.run = { routine: routine, run: run, got: null, result: null, briefOpen: false };
+  document.body.dataset.panel = "run";
+  $("panel").hidden = false; $("scrim").hidden = false;
+  renderRunPanel();
+  var query = "slug=" + encodeURIComponent(routine.slug) + "&boxId=" + encodeURIComponent(routine.boxId || "") + "&run=" + encodeURIComponent(run.run);
+  getJson("/api/schedules/runs/process?" + query).then(function (got) { if (panel.run === mine) { mine.got = got; renderRunPanel(); } },
+    function () { if (panel.run === mine) { mine.got = { coverage: "none", entries: [] }; renderRunPanel(); } });
+  getJson("/api/schedules/results?" + query + "&limit=1").then(function (got) { if (panel.run === mine) { mine.result = (got.results || [])[0] || null; renderRunPanel(); } }, function () {});
+}
+`;

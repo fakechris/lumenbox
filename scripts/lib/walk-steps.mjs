@@ -2486,10 +2486,18 @@ export const STEPS = [
         const text = (await result.locator("pre").allTextContents())[0];
         c.routineResultTexts.unshift(text ?? (await result.allTextContents())[0]);
       }
+      // The whole run, opened over the list (INV-3256): what it was told and what it said, read from the routine's own conversation.
+      await rows.filter({ hasText: "Result from run 2" }).getByRole("button", { name: c.t("ui.next.run.open"), exact: true }).click();
+      const whole = c.page.locator("#panel");
+      c.runOpened = await until(c.page, async () => inc(await whole.innerText(), c.t("ui.next.run.brief")) && (await whole.locator(".run-steps li.said").allTextContents()).some(text => inc(text, "Result from run 2")), 5000, 100);
+      c.runOpenedOverList = await rows.first().isVisible();
+      c.runOpenedText = await whole.innerText();
+      await c.page.locator("#panel-close").click();
       await c.api("/api/schedules/pause", { slug });
       await c.open();
     },
     expect: async c => [
+      ...want(c.runOpened && c.runOpenedOverList && !inc(c.runOpenedText, "Result from run 1"), `the opened run must show its brief and its own words over the list: ${c.runOpenedText}`),
       ...want(c.routineResultsClose && c.routineResultTexts.join("|") === "Result from run 1|Result from run 2",
         `each run must show its own result: ${JSON.stringify(c.routineResultTexts)}`),
       ...want(inc(c.routineNextTime, c.routineExpectedTime), `next run should use the page's language: ${c.routineNextTime}`),

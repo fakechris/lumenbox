@@ -19,6 +19,7 @@ import { NEXT_CHAT_PATH_LINKIFIER_JS } from "./next-chat-path-linkifier-ui.ts";
 import { NEXT_DIAGNOSTICS_JS } from "./next-diagnostics-ui.ts";
 import { NEXT_SCREEN_JS } from "./next-screen-ui.ts";
 import { NEXT_AGENT_OVERVIEW_JS } from "./next-agent-overview-ui.ts";
+import { NEXT_RUN_CSS, NEXT_RUN_JS } from "./next-run-ui.ts";
 import { NEXT_FILES_JS } from "./next-files-ui.ts";
 import { NEXT_FILE_ICONS_JS } from "./next-file-icons-ui.ts";
 import { NEXT_SETTINGS_JS } from "./next-settings-ui.ts";
@@ -486,6 +487,8 @@ body.electron-mac .side { padding-top: 40px; }
 .panel { position: fixed; top: 12px; right: 12px; bottom: 12px; width: min(600px, calc(100vw - 24px)); background: var(--surface); border: 1px solid var(--border); border-radius: 16px; box-shadow: 0 18px 50px rgba(31,26,23,.16); display: flex; flex-direction: column; }
 .panel > header { display: flex; align-items: center; gap: 10px; padding: 14px 18px; border-bottom: 1px solid var(--border); }
 .panel > header .tabs { margin-left: auto; }
+body[data-panel="run"] .panel > header .tabs { visibility: hidden; }
+${NEXT_RUN_CSS}
 #member > header .x { margin-left: auto; }
 .panel > header .x { font-size: 20px; color: var(--muted); width: 28px; }
 .panel .inner { padding: 18px; overflow: auto; flex: 1; }
@@ -718,6 +721,7 @@ ${NEXT_DIAGNOSTICS_JS}
 ${NEXT_FILE_ICONS_JS}
 ${NEXT_SCREEN_JS}
 ${NEXT_AGENT_OVERVIEW_JS}
+${NEXT_RUN_JS}
 ${NEXT_FILES_JS}
 ${NEXT_SETTINGS_WORKSPACE_JS}
 ${NEXT_SETTINGS_JS}
