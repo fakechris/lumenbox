@@ -49,7 +49,19 @@ export function taskCurrent(tasks: TaskStore | undefined, id: string, agent: str
     (task.conversation ?? MAIN_CONVERSATION) === conversation;
 }
 
-export function lineageCurrent(host: World, lineage: Lineage, target: string): boolean {
+/**
+ * Whether an execution that was already let in may go on under this task (INV-3282). The task being counted as done does
+ * not end it: an acceptance, or a person's "done", is a fact about the work, and the turn that is finishing it ends by
+ * itself. What ends it is the task being let go (dropped), handed to someone else, or moved to another conversation.
+ * Never asked at admission: nothing new starts on a task that has ended (`taskCurrent`).
+ */
+function taskStillHeld(tasks: TaskStore | undefined, id: string, agent: string, conversation: string) {
+  const task = tasks?.get(id);
+  return !!task && task.proposedBy === undefined && task.status !== "dropped" && task.assigneeId === agent &&
+    (task.conversation ?? MAIN_CONVERSATION) === conversation;
+}
+
+export function lineageCurrent(host: World, lineage: Lineage, target: string, admitted = false): boolean {
   if (!lineage.id || !lineage.participants?.length) return false;
   if (lineage.work && !host.bus.workAttention?.valid(lineage.work, target)) return false;
   if (lineage.scheduledBy) {
@@ -58,7 +70,7 @@ export function lineageCurrent(host: World, lineage: Lineage, target: string): b
         board!.cancelled(stamp.id) || board!.epoch(stamp.owner, stamp.conversation) !== stamp.epoch) return false;
   }
   if (lineage.goal && !ownsGoal(host, lineage.goal)) return false;
-  if (lineage.task && !taskCurrent(host.tasks, lineage.task.id, lineage.task.agent, lineage.task.conversation)) {
+  if (lineage.task && !(admitted ? taskStillHeld : taskCurrent)(host.tasks, lineage.task.id, lineage.task.agent, lineage.task.conversation)) {
     const { id, agent, conversation, followUp } = lineage.task;
     const card = host.tasks?.get(id);
     if (!followUp || !lineage.work || card?.status !== "done" || card.assigneeId !== agent ||
@@ -102,6 +114,9 @@ export function bindExecution(host: World, agent: string, conversation: string, 
       ? { task: { agent, conversation, id: first.taskBinding.taskId,
         ...(first.execution?.source === "person" && host.tasks?.get(first.taskBinding.taskId)?.status === "done" ? { followUp:first.id } : {}) } } : {}),
   };
+  // Let in once, by the strict reading; after that its own task ending as done does not put it out (INV-3282). The mark is
+  // this object's: an execution rebuilt after a restart, or a new one on the same task, is read strictly again.
+  let admitted = false;
   const valid = () => {
     if (scope && !parentCurrent(host, agent, scope)) return false;
     if (prior?.work && first.work && !sameRequest(prior.work, first.work)) return false;
@@ -109,7 +124,10 @@ export function bindExecution(host: World, agent: string, conversation: string, 
       const run = host.routineRunOf(conversation, root);
       if (!run || run.id !== root || run.state !== "taken" || run.resources?.active === false) return false;
     }
-    return lineageCurrent(host, lineage, agent);
+    // Only its own task is read this way: a task it inherited from the execution it derives from is still that one's to hold.
+    const current = lineageCurrent(host, lineage, agent, admitted && !prior?.task);
+    if (current) admitted = true;
+    return current;
   };
   const card = lineage.task && host.tasks?.get(lineage.task.id);
   const automaticRoot = !!card?.workRoot?.automatic && !!source && source.taskId === card.id &&

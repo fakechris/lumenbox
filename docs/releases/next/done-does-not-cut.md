@@ -1,0 +1,2 @@
+section: Fixed
+Accepting a result, or counting a task as done, while its agent is still writing its closing reply no longer cuts that reply short: the turn finishes as any turn does. Nothing new can start on a task that has ended. Letting a task go from the board while its agent is working on it stops the work the same way Stop does, and its records now say it was stopped, where they used to say it was interrupted.
