@@ -259,8 +259,11 @@ function stopBlock(task) {
   var needsRequester = next.unread.some(function (item) { return item.ref === task.id && item.requesterSignInRequired; });
   var resume = resumeGoalButton(task);
   if (resume) acts.appendChild(resume);
+  // Work being done right now is not counted as done over its agent's head (INV-3282): what it delivers ends it as the
+  // turn ends, and what a person can decide meanwhile is to stop it.
+  var working = task.stage === "working";
   if (!needsRequester) {
-    if (task.status !== "review") { // a delivered result is confirmed on its own card
+    if (task.status !== "review" && !working) { // a delivered result is confirmed on its own card
       var done = el("button", "act", t("ui.next.act.markDone"));
       done.addEventListener("click", function () { updateTask(task.id, { status: "done" }, t("ui.next.done.markedDone")); });
       acts.appendChild(done);
@@ -299,7 +302,7 @@ function stopBlock(task) {
   if (mayStop) stopWorkHeld(task, acts); // a confirmation the person has open is drawn again, not closed (04-F5)
   foot.appendChild(acts);
   if (resume) foot.appendChild(el("div", "why", t("ui.next.panel.resumeTask")));
-  if (!needsRequester) foot.appendChild(el("div", "why", t("ui.next.panel.footHint", { name: agentName(task.assigneeId) })));
+  if (!needsRequester) foot.appendChild(el("div", "why", t(working ? "ui.next.panel.footHintWorking" : "ui.next.panel.footHint", { name: agentName(task.assigneeId) })));
   if (!mayStop && canDriveAgents()) foot.appendChild(el("div", "why", t("ui.next.stopWork.notYours")));
   foot.appendChild(links);
   return foot;
