@@ -26,6 +26,7 @@ import type { BusEvent } from "../agents/bus.ts";
 import { ORG_SKILL_SETUP_LEDGER, setupLine, setupWarnings } from "./org-skill-setup.ts";
 import { attachOrgSkills, OrgSkillSync } from "./org-skill-sync.ts";
 import { ORG_SKILLS_LEDGER, OrgSkills, publishRefusal } from "./org-skills.ts";
+import { readShare } from "./skill-share.ts";
 import { skillWriteRefusal } from "./skill-contract.ts";
 import { loadSkills, type OrgSkillRoot, parseSkillFile, renderSkills, type Skill, SKILL_INDEX_CHARS } from "./skills.ts";
 import { fakeModel } from "./testing/fake-model.ts";
@@ -602,4 +603,42 @@ test("three hundred boxes: an unchanged library costs each box one small request
   } finally {
     rmSync(home, { recursive: true, force: true });
   }
+});
+
+test("a portable offer reaches a second box after review and leaves both local histories alone on update and withdrawal", async () => {
+  const home = tempDir("skill-draft-review-");
+  const author = diskBox(join(home, "source"));
+  const member = diskBox(join(home, "recipient"));
+  const library = new OrgSkills(home, { mode: () => "organisation" });
+  const sync = new OrgSkillSync({
+    library, boxes: () => ["source", "recipient"].map(id => ({ id, name: id, root: ROOT, skills: DOCKER_WORK + "/skills" })),
+    client: id => id === "source" ? author : member, log: () => {},
+  });
+  const slug = "weekly-notes", draft = DOCKER_WORK + "/skill-drafts/" + slug + ".json";
+  const state = DOCKER_WORK + "/notes/last-page";
+  await author.writeFile(state, "page 41");
+  await member.writeFile(state, "page 7");
+  const installed = async () => (await loadSkills(member, [], DOCKER_WORK + "/skills", { root: ROOT, required: library.required() })).skills.find(skill => skill.slug === slug);
+  for (const version of [1, 2]) {
+    const description = "Draft notes, edition " + version;
+    await author.writeFile(draft, JSON.stringify({ format: "skill-share/1", slug, description, setup: "Select your notebook.", instructions: "Summarise the current page.", schedule: "@daily" }));
+    const pkg = await readShare(author, DOCKER_WORK, slug, library.held());
+    assert.ok("files" in pkg);
+    const proposal = library.offer(slug, pkg.files, "writer", "draft");
+    assert.ok(proposal.ok);
+    await sync.syncDue();
+    assert.notEqual((await installed())?.description, description);
+    assert.ok(library.decideOffer(proposal.offer.id, "approved", "admin").ok);
+    await sync.syncDue();
+    const ready = await installed();
+    assert.equal(ready?.description, description);
+    assert.equal(ready?.origin, "organisation");
+    assert.equal(ready?.schedule, undefined);
+    assert.equal((await member.readFile(ROOT + "/" + slug + "/SKILL.md")).content, pkg.files["SKILL.md"]);
+  }
+  assert.ok(library.withdraw(slug, "admin").ok);
+  await sync.syncDue();
+  assert.equal(await installed(), undefined);
+  assert.equal((await member.readFile(state)).content, "page 7");
+  assert.equal((await author.readFile(state)).content, "page 41");
 });

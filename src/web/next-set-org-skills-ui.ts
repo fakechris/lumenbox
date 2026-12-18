@@ -166,6 +166,45 @@ function orgSkillBoxes(boxes) {
   return part;
 }
 
+/** Offer files stay in an attachment. Only the review request goes into the person's draft. */
+function offerReviewBlock(offer) {
+  var pane = el("div", "fold-body");
+  var mine = function (a) {
+    var box = a && boxById(a.boxId);
+    return box && box.yours && box.personal && box.connected;
+  };
+  var agents = Object.values(next.agents).filter(mine).map(function (a) { return [a.id, a.name + " · " + boxById(a.boxId).name]; });
+  if (!agents.length) { pane.appendChild(el("p", "why", t("ui.next.orgSkills.needReviewer"))); return pane; }
+  pane.appendChild(el("p", "why", t("ui.next.orgSkills.reviewNote")));
+  var pick = selectOf([["", t("ui.next.orgSkills.chooseAgent")]].concat(agents), "");
+  var button = el("button", "act", t("ui.next.orgSkills.reviewDraft"));
+  button.disabled = true;
+  pick.addEventListener("change", function () { button.disabled = !pick.value; });
+  button.addEventListener("click", function () {
+    var id = pick.value;
+    if (!mine(next.agents[id])) return;
+    var target = next.agents[id].boxId;
+    pick.disabled = button.disabled = true;
+    getJson("/api/org-skills/offers").then(function (got) {
+      if (!button.isConnected) return;
+      var current = got.offers.find(function (row) { return row.id === offer.id && row.digest === offer.digest; });
+      if (!current || !current.check.ok || !mine(next.agents[id]) || next.agents[id].boxId !== target) {
+        toast(t("ui.next.orgSkills.unavailable")); loadOrgSkills(); return;
+      }
+      openChat(id);
+      var key = chatTarget();
+      if (chat.agentId !== id || chatComposer.key !== key || watchOnly() || chatDraft(key) || attachCount() || chatComposer.quotes.has(key) || chatComposer.pending.has(key)) {
+        toast(t("ui.next.orgSkills.busyDraft")); return;
+      }
+      var data = JSON.stringify({ offer: current.id, digest: current.digest, files: current.content }, null, 2);
+      setChatDraft(key, t("ui.next.orgSkills.reviewPrompt", { id: current.id }));
+      attachFiles([new File([data], "skill-review.json", { type: "application/json" })]);
+    }, function (error) { pick.disabled = button.disabled = false; failed(error); });
+  });
+  pane.appendChild(pick); pane.appendChild(button);
+  return pane;
+}
+
 /** One offer a member made, as the Admin decides it: the files in full, the checks, and the two answers. */
 function orgOfferRow(offer) {
   var fold = el("details", "fold"), body = el("div", "fold-body"), acts = el("div", "dept-row");
@@ -185,6 +224,7 @@ function orgOfferRow(offer) {
   });
   var yes = el("button", "act-primary", t("ui.next.orgSkills.approve")), no = el("button", "act", t("ui.next.orgSkills.decline"));
   yes.disabled = !(offer.check && offer.check.ok);
+  if (!yes.disabled) body.appendChild(offerReviewBlock(offer));
   var decide = function (decision, reason) {
     postJson("/api/org-skills/offers/decide", { id: offer.id, decision: decision, reason: reason || "" }).then(function (got) {
       toast(t(decision === "approved" ? "ui.next.orgSkills.approved" : "ui.next.orgSkills.declined", { name: offer.name }));
