@@ -124,3 +124,45 @@ test("a submission whose turn never reached its end is ended by saying it again;
   const direct = tasks.deliveryCommand("t2", "submit", "ada", { note: "Filed." })!;
   assert.deepEqual([direct.task.status, direct.task.history.at(-1)!.closed], ["done", "delivery"]);
 });
+
+// A piece handed to a teammate: nobody is asked to accept it. The one who waits on it is woken when it has ended, which
+// is after the turn that delivered it is over, so what they read is that turn's last word on it and not a half-made result.
+test("a delegated piece ends with its turn and wakes whoever waits on it, with no person in between", async () => {
+  const tasks = new TaskStore(join(tempDir("delivery-delegated-"), "tasks.jsonl"));
+  const order: string[] = [];
+  let bobCalls = 0, woken = "", seenAtWake = "";
+  const episode = await runEpisode({
+    team: [{ name: "Ada" }, { name: "Bob" }], says: [], tasks,
+    onBusEvent: found => { if (found.type === "turn_ended") order.push(`ended:${found.agentId}`); },
+    script: ({ agent, opened }) => {
+      if (agent === "Ada") {
+        if (woken === "") { woken = opened; order.push("ada-woken"); const piece = tasks.get("t2")!; seenAtWake = `${piece.status}|${piece.history.filter(line => line.note).at(-1)?.note}`; }
+        return { say: "Carrying on with the whole." };
+      }
+      const steps: ScriptedReply[] = [
+        { call: "Tasks", input: { action: "submit", id: "t2", note: "First cut." } },
+        { call: "Tasks", input: { action: "update", id: "t2", note: "Final: totals corrected." }, saying: "One correction." },
+        { say: "The piece is done." },
+      ];
+      return steps[Math.min(bobCalls++, steps.length - 1)]!;
+    },
+    drive: async ({ bus, registry }) => {
+      const ada = registry.resolve("Ada").id, bob = registry.resolve("Bob").id;
+      tasks.create({ title: "The whole", requester: "p-chris", conversation: "main", assigneeId: ada });
+      tasks.create({ title: "The piece", requester: ada, conversation: "main", assigneeId: bob });
+      tasks.update("t1", { blockedBy: ["t2"] }, ada); tasks.update("t2", { status: "doing" }, bob);
+      bus.sendFromUser(bob, "Please do the piece.", fixtureAdmission({ conversation: "main", messageId: "piece", principalId: "p-chris", taskBinding: { taskId: "t2", role: "executor" } }));
+      await bus.wake(bob); await bus.idle();
+      await new Promise<void>(resolve => setImmediate(resolve)); await bus.idle();
+    },
+  });
+  try {
+    const bob = episode.registry.resolve("Bob").id, piece = tasks.get("t2")!;
+    assert.deepEqual([piece.status, piece.history.at(-1)!.closed], ["done", "delivery"]);
+    assert.ok(!piece.history.some(line => line.status === "review"), "nobody was asked to accept it");
+    assert.notEqual(woken, "", "the one waiting on it was woken");
+    assert.ok(order.indexOf(`ended:${bob}`) >= 0 && order.indexOf(`ended:${bob}`) < order.indexOf("ada-woken"), `woken after the delivering turn ended: ${order.join(",")}`);
+    assert.equal(seenAtWake, "done|" + piece.history.filter(line => line.note).at(-1)!.note, "and reads the piece as that turn left it");
+    assert.ok(piece.history.some(line => line.note === "Final: totals corrected."), "what the turn said of it after submitting is on it");
+  } finally { episode.cleanup(); }
+});
