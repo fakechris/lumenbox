@@ -89,3 +89,15 @@ test("every agent's panel has the same tabs, the overview first, and the button 
   assert.equal(tr("ui.next.screen.toggle", "zh"), "工作区");
   assert.doesNotMatch(tr("ui.next.fork.modeExecute", "zh") + tr("ui.next.fork.contract", "zh"), /隔离执行|交接契约/);
 });
+
+test("a timed task that has run offers its last run from the agent's overview, opened beside the conversation (INV-3256)", async () => {
+  const at = world(SCHEDULES), opened: unknown[] = [];
+  at.context.openRunPanel = (routine: { slug: string }, run: { run: string }) => opened.push([routine.slug, run.run]);
+  at.context.runsPath = (routine: { slug: string }) => "/runs/" + routine.slug;
+  at.context.getJson = () => Promise.resolve({ runs: [{ at: "2026-12-17T09:50:00Z", outcome: "skipped" }, { run: "r9", at: "2026-12-17T09:45:00Z", outcome: "noop" }] });
+  at.context.toast = () => {}; at.context.failed = () => {};
+  const buttons = at.draw().all().filter(node => node.tag === "button" && node.textContent === t("ui.next.run.openLast"));
+  assert.equal(buttons.length, 1, "only the one that has a last result");
+  buttons[0]!.clicks[0]!(); await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(opened, [["alert-watch", "r9"]], "the newest run that ran, not a window it skipped");
+});

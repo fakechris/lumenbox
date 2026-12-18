@@ -26,6 +26,19 @@ function overviewRoutineRow(routine) {
   // Its own row on the routines page, opened on its runs.
   open.addEventListener("click", function () { auto.open = autoKey(routine); auto.kind = routine.kind; auto.review = null; auto.runs = null; navigateView("auto"); });
   row.appendChild(open);
+  // Its last run, opened here beside the conversation (next-run-ui.ts): what it did is one press from the agent it belongs to.
+  if (last && typeof openRunPanel === "function") {
+    var whole = el("button", "act", t("ui.next.run.openLast"));
+    whole.addEventListener("click", function () {
+      whole.disabled = true;
+      getJson(runsPath(routine)).then(function (got) {
+        whole.disabled = false;
+        var run = (got.runs || []).filter(function (one) { return one.run && one.outcome !== "skipped"; })[0];
+        if (run) openRunPanel(routine, run); else toast(t("ui.next.auto.noRuns"));
+      }, function (error) { whole.disabled = false; failed(error); });
+    });
+    row.appendChild(whole);
+  }
   row.appendChild(el("span", routine.paused ? "chip" : "chip-run", t(routine.paused ? "ui.next.auto.paused" : "ui.next.auto.on")));
   return row;
 }
