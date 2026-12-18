@@ -838,7 +838,7 @@ export class Orchestrator {
         : (options.tasks ?? new TaskStore(undefined, line => console.error(`[tasks] ${line}`), this.receipts));
     if (this.tasks !== undefined && (options.evalMode ?? evalMode())) this.tasks.evalMode = true;
     if (this.tasks !== undefined) this.tasks.onChange(task => this.maybeAudit(task));
-    if (this.tasks !== undefined) this.tasks.resultChecks = this.resultChecks; // what is delivered is settled as its turn ends, below (INV-3282)
+    if (this.tasks !== undefined) { this.tasks.resultChecks = this.resultChecks; this.tasks.turnRunning = this.settleWorld().turnRunning!; } // what is delivered is settled as its turn ends, below (INV-3282)
     if (this.tasks !== undefined) this.tasks.onChange(task => this.maybeLearnFrom(task));
     this.scopes = options.scopes === null ? undefined : (options.scopes ?? new ScopeStore());
     this.bundles = options.bundles ?? new BundleStore();
@@ -864,6 +864,8 @@ export class Orchestrator {
         ? undefined
         : (options.turns ??
           new TurnLedger(turnLedgerPath(), line => console.error(`[turns] ${line}`), this.scheduler.executions.boot));
+    // A turn a restart ends for good (given up, superseded, its agent gone) has no bus event: the ledger is where it is over.
+    if (this.turns) this.turns.onEnd = (id, how) => { if (this.tasks && how !== "resumed" && how !== "continued") settleDeliveredBy(this.tasks, id, this.settleWorld()); };
     this.steps =
       options.steps === null
         ? undefined

@@ -43,10 +43,15 @@ function ownsGoal(host: World, {agent, conversation, marker}: NonNullable<Lineag
     sameContinuation(task, marker) && dispatchablePursuit(task);
 }
 
-export function taskCurrent(tasks: TaskStore | undefined, id: string, agent: string, conversation: string) {
+/** The task as this agent's committed work in this conversation, or undefined: whose it is, asked once for both questions below. */
+function heldTask(tasks: TaskStore | undefined, id: string, agent: string, conversation: string) {
   const task = tasks?.get(id);
-  return !!task && task.proposedBy === undefined && isLive(task.status) && task.assigneeId === agent &&
-    (task.conversation ?? MAIN_CONVERSATION) === conversation;
+  return task && task.proposedBy === undefined && task.assigneeId === agent && (task.conversation ?? MAIN_CONVERSATION) === conversation ? task : undefined;
+}
+
+export function taskCurrent(tasks: TaskStore | undefined, id: string, agent: string, conversation: string) {
+  const task = heldTask(tasks, id, agent, conversation);
+  return !!task && isLive(task.status);
 }
 
 /**
@@ -56,9 +61,8 @@ export function taskCurrent(tasks: TaskStore | undefined, id: string, agent: str
  * Never asked at admission: nothing new starts on a task that has ended (`taskCurrent`).
  */
 function taskStillHeld(tasks: TaskStore | undefined, id: string, agent: string, conversation: string) {
-  const task = tasks?.get(id);
-  return !!task && task.proposedBy === undefined && task.status !== "dropped" && task.assigneeId === agent &&
-    (task.conversation ?? MAIN_CONVERSATION) === conversation;
+  const task = heldTask(tasks, id, agent, conversation);
+  return !!task && task.status !== "dropped";
 }
 
 export function lineageCurrent(host: World, lineage: Lineage, target: string, admitted = false): boolean {

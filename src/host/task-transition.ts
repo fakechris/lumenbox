@@ -153,6 +153,11 @@ function personEndsPaused(task: Task, status: TaskStatus | undefined, by: string
  * does not move. `update` has no table of from → to: any status may follow any other, and what is refused is who asks
  * for which status on which kind of task.
  */
+/** What is said of a proposal somebody tries to start, deliver or finish: the one wording, for a status move and for a delivery (task-delivery.ts). */
+export const proposalNotCommitted = (task: Pick<Task, "id">): string =>
+  `${task.id} is a proposal awaiting a person's commit, so it cannot be started or finished ` +
+  `yet. Ask the person to commit it (the board has a Commit button), then take it.`;
+
 export const STATUS_GATES: readonly { rule: string; says: string; refuses?: (input: GateInput) => string | undefined; becomes?: (input: GateInput) => TaskStatus }[] = [
   {
     rule: "cancelled-work",
@@ -197,9 +202,7 @@ export const STATUS_GATES: readonly { rule: string; says: string; refuses?: (inp
     rule: "proposal-not-committed",
     says: "a proposal is not started, delivered or finished before a person commits it (the harness excepted)",
     refuses: ({ task, status, by }) => task.proposedBy !== undefined && (status === "doing" || status === "review" || status === "done") && !HARNESS_ACTORS.has(by)
-      ? `${task.id} is a proposal awaiting a person's commit, so it cannot be started or finished ` +
-        `yet. Ask the person to commit it (the board has a Commit button), then take it.`
-      : undefined,
+      ? proposalNotCommitted(task) : undefined,
   },
   {
     // Ready means nothing it waits on is open (INV-1740).

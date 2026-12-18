@@ -33,7 +33,8 @@ own records should not exist.
 3. **A result goes into review only where the work was set up to be looked at first**: the person
    asked to see it (`signOff`), wrote what it must meet (`contract.acceptance`), a reviewer is named,
    a person authorized a check of it, or it is a goal, which moves by its own gate. Asking for a
-   check of a result just submitted puts it into review too.
+   check of a result just submitted puts it into review too. A turn that ends without a `submit` is
+   asked the same question by the same function. A proposal nobody committed is not delivered at all.
 4. **Other work waiting on a result is not a reason to ask a person.** Whoever waits on it is woken
    when it ends and judges it for themselves. (docs/121 §5 listed this as a reason. A result already
    in review for it keeps waiting, as before: nothing an upgrade finds is closed or woken by this
@@ -41,13 +42,33 @@ own records should not exist.
 5. **Ending a task does not end a turn that was legitimately admitted, and admits nothing new.** A
    turn is stopped by Stop, by letting the card go, by a withdrawn mandate, or by its own end.
 
-## 3. What the host cannot promise
+## 3. Restart, and saying it twice
 
-If the host stops between a submission and the end of its turn, that end never comes and the task
-stays open with the submission on it. Nothing sweeps it: telling it apart from work a person sent
-back would need a second record of the same fact. Its agent, woken for work still open as for any
-other, says `submit` again, and that turn's end ends it. Within one turn a repeated `submit` is
-still refused as a repeat.
+Corrected the day it was written, after an independent review reproduced the fault. The first version
+let a repeated `submit` from another turn end the work, on the guess that a different turn id meant the
+delivering turn had died. A repeat from the web door, which carries no turn id, ended a piece under the
+turn still correcting it, and the agent waiting on it was woken with the first cut. Nothing is
+inferred now:
+
+- **The same result said again is not a delivery.** It is refused outside review, moves the delivery
+  to no other turn and ends nothing. New evidence from outside any turn is recorded, and the turn that
+  delivered the earlier version, if the bus still holds it, stays the one whose end ends the work.
+- **A turn the process ended under is taken up again under the same id** (bus.ts, a turn continued in
+  place), so its end is the end the delivery waited for.
+- **A turn a restart ends for good** (given up, superseded, its agent gone, its work cancelled) has no
+  bus event. The turn ledger is where every ending is recorded, and it tells the settle rule.
+- A turn resumed under a new id (one with no step record, the older shape) does not end what the old
+  one delivered. The card closes by the board's rule for a turn that ended where that applies
+  (`closesWithTurn`), and is otherwise left open for its agent. This is the boundary: not exercised
+  by a whole-process test yet (INV-3284).
+
+Two more things the first version broke, found the same day:
+
+- The delivery note a chat is owed under a reply (what was not verified, what is asked) was found by
+  the move into review or done. A submission that moves no status is now found by the submission.
+- With nobody between a piece and the work waiting on it, the one woken could not read what the
+  piece delivered: a task's details are its assignee's. The wake now carries the note it was
+  delivered with, what its member wrote after, and the files handed over.
 
 ## 4. What a person sees
 

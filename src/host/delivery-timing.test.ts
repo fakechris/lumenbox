@@ -14,6 +14,7 @@ import { fixtureAdmission } from "../testing/admission.ts";
 import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
 import { replyForMessage } from "./reply.ts";
 import { runEpisode, type ScriptedReply } from "./scenario.ts";
+import { settleDeliveredBy } from "./review-settle.ts";
 import { TaskStore } from "./tasks.ts";
 
 useTempDirCleanup();
@@ -110,34 +111,83 @@ for (const event of ["accept", "done"] as const) for (const point of ["after-sub
   });
 }
 
-test("a submission whose turn never reached its end is ended by saying it again; within one turn a repeat is a repeat", () => {
+test("the same result said again is not a second delivery: it is refused, moves nothing and ends nothing, from a turn or from none", () => {
   const tasks = new TaskStore(null);
+  let running = true; tasks.turnRunning = id => running && id === "turn-1";
   tasks.create({ title: "Write the report", requester: "p-chris", assigneeId: "ada" });
   tasks.update("t1", { status: "doing" }, "ada");
   assert.equal(tasks.deliveryCommand("t1", "submit", "ada", { note: "Written." }, "turn-1")!.task.status, "doing");
-  assert.equal(tasks.deliveryCommand("t1", "submit", "ada", { note: "Written." }, "turn-1")!.outcome, "refused", "the same turn saying it twice");
-  // The host stopped under turn-1: no end of that turn ever comes. Its agent, woken for work still open, says it again.
-  const again = tasks.deliveryCommand("t1", "submit", "ada", {}, "turn-2")!;
-  assert.deepEqual([again.outcome, again.task.status, again.task.delivery?.deliveredTurn], ["applied", "doing", "turn-2"], "taken, and now this turn's to end");
-  // Said outside any turn, there is no turn to wait for.
+  // Again from the same turn, from another turn, from no turn at all (the web door): each time nothing changes.
+  // (Refused, not passed over in silence: the same words are what a result sent back gets when it comes again unchanged.)
+  for (const run of ["turn-1", "turn-2", undefined]) {
+    const again = tasks.deliveryCommand("t1", "submit", "ada", { note: "Written." }, run)!;
+    assert.deepEqual([again.outcome, again.task.status, again.task.delivery?.deliveredTurn], ["refused", "doing", "turn-1"], `said again from ${run}`);
+  }
+  // New evidence from outside any turn, while the turn that delivered the first version runs: recorded, and still that turn's to end.
+  const more = tasks.deliveryCommand("t1", "submit", "p-chris", { evidence: ["a second file"] })!;
+  assert.deepEqual([more.outcome, more.task.status, more.task.delivery?.deliveredTurn], ["applied", "doing", "turn-1"]);
+  // The host stopped under that turn. A restart takes the turn up again, and its end closes the card by the board's own
+  // rule for a turn that ended (`turnFinished`, as turn.ts and the restart rescue call it): nobody has to say submit twice.
+  running = false;
+  const closed = tasks.turnFinished("t1")!.task;
+  assert.deepEqual([closed.status, closed.history.at(-1)!.closed], ["done", "delivery"]);
+  // Said outside any turn with no delivering turn behind it, there is no turn to wait for.
   tasks.create({ title: "File the note", requester: "p-chris", assigneeId: "ada" });
   const direct = tasks.deliveryCommand("t2", "submit", "ada", { note: "Filed." })!;
   assert.deepEqual([direct.task.status, direct.task.history.at(-1)!.closed], ["done", "delivery"]);
 });
 
+test("what a status move refused, a delivery refuses; and work said to be stuck, then delivered, ends with its turn", () => {
+  const tasks = new TaskStore(null);
+  tasks.agents = { has: id => id === "ada" };
+  const proposal = tasks.create({ title: "Maybe this", requester: "p-chris", assigneeId: "ada", proposedBy: "ada" })!;
+  const refused = tasks.deliveryCommand(proposal.id, "submit", "ada", { note: "Did it anyway." }, "turn-1")!;
+  assert.equal(refused.outcome, "refused");
+  assert.match(refused.coerced!, /proposal awaiting a person's commit/);
+  assert.equal(tasks.get(proposal.id)!.delivery, undefined, "no submission is on a proposal nobody committed");
+  const stuck = tasks.create({ title: "Stuck, then not", requester: "p-chris", assigneeId: "ada" })!;
+  tasks.update(stuck.id, { status: "blocked", note: "waiting on the export" }, "ada");
+  assert.equal(tasks.deliveryCommand(stuck.id, "submit", "ada", { note: "The export came; done." }, "turn-2")!.task.status, "blocked");
+  settleDeliveredBy(tasks, "turn-2", { board: tasks, isAgent: id => id === "ada", checking: () => false });
+  assert.deepEqual([tasks.get(stuck.id)!.status, tasks.get(stuck.id)!.history.at(-1)!.closed], ["done", "delivery"]);
+});
+
+// One answer to "does this go into review", whichever way the work comes to be delivered: said with submit, or by its
+// turn ending without one. A person who allowed a check gets the check either way.
+test("a check a person authorized is not passed over by a turn that ends without a submission", () => {
+  for (const how of ["submit", "turn-end"] as const) {
+    const tasks = new TaskStore(null);
+    tasks.agents = { has: id => id === "ada" };
+    tasks.resultChecks = { running: () => false, checked: () => false, authorized: () => true };
+    tasks.create({ title: "Install the skill", requester: "p-chris", assigneeId: "ada" });
+    tasks.update("t1", { status: "doing" }, "ada");
+    if (how === "submit") tasks.deliveryCommand("t1", "submit", "ada", { note: "Installed." }, "turn-1"); else tasks.turnFinished("t1");
+    assert.equal(tasks.get("t1")!.status, "review", how);
+  }
+});
+
 // A piece handed to a teammate: nobody is asked to accept it. The one who waits on it is woken when it has ended, which
 // is after the turn that delivered it is over, so what they read is that turn's last word on it and not a half-made result.
-test("a delegated piece ends with its turn and wakes whoever waits on it, with no person in between", async () => {
+for (const meanwhile of ["nothing", "the same result said again from the web door", "new evidence from the web door"] as const) test(`a delegated piece ends with its turn and wakes whoever waits on it, with no person in between: ${meanwhile}`, async () => {
   const tasks = new TaskStore(join(tempDir("delivery-delegated-"), "tasks.jsonl"));
-  const order: string[] = [];
-  let bobCalls = 0, woken = "", seenAtWake = "";
+  const order: string[] = [], registryIds = { bob: "" };
+  let bobCalls = 0, woken = "", seenAtWake = "", readByAda = "", adaCalls = 0;
   const episode = await runEpisode({
     team: [{ name: "Ada" }, { name: "Bob" }], says: [], tasks,
     onBusEvent: found => { if (found.type === "turn_ended") order.push(`ended:${found.agentId}`); },
-    script: ({ agent, opened }) => {
+    script: ({ agent, opened, messages }) => {
       if (agent === "Ada") {
-        if (woken === "") { woken = opened; order.push("ada-woken"); const piece = tasks.get("t2")!; seenAtWake = `${piece.status}|${piece.history.filter(line => line.note).at(-1)?.note}`; }
+        if (woken === "") { woken = opened; order.push("ada-woken"); const piece = tasks.get("t2")!; seenAtWake = `${piece.status}|${piece.history.map(line => line.note ?? "").join("|")}`; }
+        // What the one waiting can actually get of the piece: what its own model is sent when it is woken. The piece's
+        // details are its assignee's to read (tools.ts), so the wake carries what was delivered.
+        if (adaCalls++ === 0) readByAda = JSON.stringify(messages);
         return { say: "Carrying on with the whole." };
+      }
+      // Between the first cut and the correction, somebody outside the turn speaks of the piece through the web door (no turn id).
+      if (bobCalls === 1 && meanwhile !== "nothing") {
+        const said = tasks.deliveryCommand("t2", "submit", registryIds.bob, meanwhile.startsWith("new") ? { evidence: ["a second file"] } : { note: "First cut." });
+        assert.equal(tasks.get("t2")!.status, "doing", `${meanwhile} (${said?.outcome}) ended nothing under the running turn`);
+        assert.equal(woken, "", "and woke nobody");
       }
       const steps: ScriptedReply[] = [
         { call: "Tasks", input: { action: "submit", id: "t2", note: "First cut." } },
@@ -147,7 +197,7 @@ test("a delegated piece ends with its turn and wakes whoever waits on it, with n
       return steps[Math.min(bobCalls++, steps.length - 1)]!;
     },
     drive: async ({ bus, registry }) => {
-      const ada = registry.resolve("Ada").id, bob = registry.resolve("Bob").id;
+      const ada = registry.resolve("Ada").id, bob = registry.resolve("Bob").id; registryIds.bob = bob;
       tasks.create({ title: "The whole", requester: "p-chris", conversation: "main", assigneeId: ada });
       tasks.create({ title: "The piece", requester: ada, conversation: "main", assigneeId: bob });
       tasks.update("t1", { blockedBy: ["t2"] }, ada); tasks.update("t2", { status: "doing" }, bob);
@@ -162,7 +212,8 @@ test("a delegated piece ends with its turn and wakes whoever waits on it, with n
     assert.ok(!piece.history.some(line => line.status === "review"), "nobody was asked to accept it");
     assert.notEqual(woken, "", "the one waiting on it was woken");
     assert.ok(order.indexOf(`ended:${bob}`) >= 0 && order.indexOf(`ended:${bob}`) < order.indexOf("ada-woken"), `woken after the delivering turn ended: ${order.join(",")}`);
-    assert.equal(seenAtWake, "done|" + piece.history.filter(line => line.note).at(-1)!.note, "and reads the piece as that turn left it");
-    assert.ok(piece.history.some(line => line.note === "Final: totals corrected."), "what the turn said of it after submitting is on it");
+    assert.match(seenAtWake, /^done\|.*Final: totals corrected\./, "the piece had ended, with the turn's last word on it, when the one waiting was woken");
+    assert.match(readByAda, /Final: totals corrected\./, "and what it is told on waking has that last word");
+    assert.match(readByAda, /First cut\./, "after the note it was delivered with");
   } finally { episode.cleanup(); }
 });
