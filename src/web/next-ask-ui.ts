@@ -63,7 +63,7 @@ function secretAskUpdateStatus(key) {
   var status = secretAsks.statuses[key], busy = !!secretAsks.saving[key];
   (secretAsks.buttons[key] || []).forEach(function (button) { button.disabled = busy; });
   if (!status) return;
-  var text = busy ? t("ui.next.ask.saving") : secretAsks.errors[key] ? t(secretAsks.errors[key]) : secretListError ? t("ui.next.ask.refreshFailed") : "";
+  var text = busy ? t("ui.next.ask.saving") : secretAsks.errors[key] ? secretAsks.errors[key] : secretListError ? t("ui.next.ask.refreshFailed") : "";
   status.textContent = text; status.hidden = !text;
   if (secretAsks.errors[key] || secretListError) status.dataset.error = "1"; else delete status.dataset.error;
 }
@@ -206,12 +206,12 @@ function secretAskSend(key, rows, body, values, saved) {
     }
     if (!secretAsks.saving[key]) return;
     delete secretAsks.saving[key];
-    secretAsks.errors[key] = data.code === "security-secret-denied" ? "ui.next.ask.denied" : "ui.next.ask.answerFailed";
+    secretAsks.errors[key] = data.code === "security-secret-denied" ? t("ui.next.ask.denied") : t("ui.next.ask.answerFailed");
     if (data.code === "secret-name-conflict" && data.saveAs) {
       rows.forEach(function (row) {
         if (row.id === data.id && cards.secrets.some(function (pending) { return secretAskKey(pending) === secretAskKey(row); })) {
           secretAsks.aliases[secretAskKey(row)] = data.saveAs;
-          secretAsks.errors[key] = "ui.next.ask.conflict";
+          secretAsks.errors[key] = t("ui.next.ask.conflict");
         }
       });
     }
