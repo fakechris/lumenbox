@@ -760,7 +760,7 @@ function installTasks(got) {
   if (how === "again") sliceSoon("tasks");
   if (how === "installed") { comeBackWhenDue(); taskRowsSoon(); }
 }
-function installBoxes(got) { boxes.list = got[0].boxes || []; boxes.own = got[0].own || ""; settings.setup = got[1]; boxes.personal = got[2]; }
+function installBoxes(got) { boxes.list = got[0].boxes || []; boxes.own = got[0].own || ""; settings.setup = got[1]; boxes.personal = got[2]; if (next.view === "auto") invalidateAuto(); }
 
 /** Reads one list and installs the answer, unless a newer one for it is already held. */
 function sliceRead(name) {

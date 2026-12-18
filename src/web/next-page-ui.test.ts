@@ -214,6 +214,11 @@ test("automation refresh shows discovery, ignores an old response and renders th
   const select = pageFunction("selectView", { next, settings, invalidateAuto: () => vm.runInContext("invalidateAuto()", context) });
   select("auto");
   assert.equal(settings.routines, null, "opening Automations discards the cached empty list from before the write");
+  settings.routines = [];
+  const boxes = {};
+  const install = pageFunction("installBoxes", { boxes, next, settings, invalidateAuto: () => vm.runInContext("invalidateAuto()", context) });
+  install([{ boxes: [{ id: "mine", connected: true }] }, {}, {}]);
+  assert.equal(settings.routines, null, "a box reconnect refreshes Automations even while it is open");
 });
 
 test("automation creation guides an offline user to Computers and preserves the draft until a retry succeeds", async () => {
