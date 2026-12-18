@@ -173,6 +173,7 @@ import type { McpManager } from "./mcp.ts";
 import { TOOL_BUDGET_WARNING } from "./mcp.ts";
 import { imageRefusalOf, replaceRefusedImages } from "./image-refusal.ts";
 import { deliveryReceipt, turnLimitReport, budgetWarning, replayNote, TurnBudget, type TurnBudgetConfig } from "./turn-budget.ts";
+import { autoClosedDeliveryReceipt, finalDeliveryText, LAST_DELIVERY_CALL, replacePartialDelivery, responseText } from "./turn-delivery.ts";
 import { writePathKey, writePaths } from "./write-path.ts";
 import { outboundRedactor, redactEvent, redactResult } from "./redact-outbound.ts";
 import { executionTarget, lookupPair, splitRoster, sharedRoutineScope } from "./tool-roster.ts";
@@ -921,11 +922,7 @@ async function summarise(
       ],
     });
     meter?.("summarize", summaryProvider, response.usage);
-    return response.content
-      .filter((block): block is Anthropic.TextBlock => block.type === "text")
-      .map(block => block.text)
-      .join("\n")
-      .trim();
+    return responseText(response, "\n").trim();
   };
 
   let text = await ask();
@@ -2318,6 +2315,21 @@ ${outcome.text}`;
   // A closing round can withhold tools for one request.
   let forceTools: Anthropic.MessageCreateParams["tool_choice"] | undefined;
   let closingReply = false;
+  const deliveredTask = () => deps.tasks?.get(work?.taskId ?? taskBinding?.taskId ?? "");
+  const publishDelivery = (text: string, live = true) => {
+    if (live) emit({ type: "text", agentId: agent.id, agentName: agent.profile.name, delta: text });
+    registry.appendTranscript(agent.id, { role: "assistant", text, at: new Date().toISOString(), turnId, executionId, attempt, textThrough }, conversation);
+    say(text, "reply");
+  };
+  const closedDelivery = (round: number, response?: Anthropic.Message) => {
+    const receipt = !signal.aborted && !step.pending && !personStopped() && !deps.policy?.isStopped(agent.id) &&
+      autoClosedDeliveryReceipt(deliveredTask(), turnId, chinese);
+    if (!receipt) return false;
+    const text = finalDeliveryText(response);
+    if (!text && textAt) emit(replacePartialDelivery(agent.id, round, attempt));
+    publishDelivery(text ?? receipt, !text || !textAt);
+    return true;
+  };
   if (hadAnswered(deps.resumeOf)) { finish("done"); return; } // INV-2949
   for (let round = 0; round < MAX_ROUNDS; round++) {
     if (step.pending === "yield") { finish("incomplete", SEND_NOW); return; }
@@ -2335,8 +2347,7 @@ ${outcome.text}`;
         taskId: work.taskId, turnId, workId: work.id, agentId: agent.id, conversation, requested: nextStep === "continue",
         worked: [...toolsUsedThisTurn].some(isWorkingTool), origin: sliceOrigin(personOpened, inbound),
       }) === true);
-      const { note, reason } = turnLimitReport(budget, callsThisTurn, chinese, continued, spendHit, goalCap,
-        deps.tasks?.get(work?.taskId ?? taskBinding?.taskId ?? ""), turnId);
+      const { note, reason } = turnLimitReport(budget, callsThisTurn, chinese, continued, spendHit, goalCap, deliveredTask(), turnId);
       const report = withCheckpoints(note, registry.readDurableState(agent.id, conversation));
       registry.appendTranscript(agent.id, { role: "assistant", text: report, at: new Date().toISOString(), turnId, executionId, attempt, textThrough } satisfies TranscriptEntry, conversation);
       emit({ type: "text", agentId: agent.id, agentName: agent.profile.name, delta: report });
@@ -2356,12 +2367,8 @@ ${outcome.text}`;
     // the model is told, and tools are withheld for this request, so what it has becomes a reply — partial, and
     // said so — instead of a 401st call nobody reads.
     if ((round === MAX_ROUNDS - 1 && continuousRun.lastRoundForDelivery(goal !== undefined)) || (goal?.finishOnly === true && round === 0)) {
-      const lastCall =
-        "[last round] You have one response left in this turn and no tools. Reply now with what " +
-        "you have: the result so far, marked partial where it is, and what is left. Anything you " +
-        "checkpointed is already safe; do not repeat it, point at it.";
-      registry.appendTranscript(agent.id, { role: "user", text: lastCall, at: new Date().toISOString(), turnId, host: true } satisfies TranscriptEntry, conversation);
-      messages.push({ role: "user", content: lastCall });
+      registry.appendTranscript(agent.id, { role: "user", text: LAST_DELIVERY_CALL, at: new Date().toISOString(), turnId, host: true } satisfies TranscriptEntry, conversation);
+      messages.push({ role: "user", content: LAST_DELIVERY_CALL });
       forceTools = { type: "none" };
     }
     const steered = finishing ? [] : deps.bus.takeSteering(agent.id, conversation, messages => {
@@ -2490,7 +2497,11 @@ ${outcome.text}`;
     }
 
     let outputProduced = false;
-    if (!executionCheck.current()) throw new TurnAborted();
+    if (!executionCheck.current()) {
+      textAt = undefined;
+      if (closedDelivery(round)) return;
+      throw new TurnAborted();
+    }
     const attemptControl = new AbortController();
 
     if (audit) {
@@ -2582,6 +2593,7 @@ ${outcome.text}`;
       // must not be mistaken for it.
       if (step.pending) { round -= 1; continue; }
       if (signal.aborted) throw new TurnAborted();
+      if (!executionCheck.current() && closedDelivery(round)) return;
       if (spendHit !== undefined) { round -= 1; continue; } // hand back before another paid attempt
       // Descriptive hints may select relief only for a rejected input before any output.
       const overflow = !outputProduced && rejectedInput(error) ? classifyOverflow(error) : undefined;
@@ -2713,10 +2725,7 @@ ${outcome.text}`;
       if (round === 0 && inbound.length > 0) {
         span.addEvent("gen_ai.user.message", { "gen_ai.content": truncateForEvent(inbound.map(m => m.text).join("\n")) });
       }
-      const assistantText = response.content
-        .filter((block): block is Anthropic.TextBlock => block.type === "text")
-        .map(block => block.text)
-        .join("");
+      const assistantText = responseText(response);
       if (assistantText) {
         span.addEvent("gen_ai.assistant.message", { "gen_ai.content": truncateForEvent(assistantText) });
       }
@@ -2786,7 +2795,11 @@ ${outcome.text}`;
     }; // Priced before it is written, so the day's first row is not counted twice when the ledger is read back (INV-1615).
     const spendVerdict = deps.spendLimits?.note(usageRow); deps.usage?.record(usageRow); if (spendVerdict?.kind === "warn") spendWarning = spendVerdict.text; else if (spendVerdict !== undefined && spendVerdict.kind !== "ok") spendHit ??= spendVerdict;
 
-    if (!executionCheck.current()) throw new TurnAborted();
+    if (!executionCheck.current()) {
+      // Publication can finish after settlement; this exit never reaches tool dispatch.
+      if (!modelSignal.aborted && closedDelivery(round, response)) return;
+      throw new TurnAborted();
+    }
     // A response the context squeezed rather than finished. Discarded, never appended: a tool call cut mid-JSON
     // is not evidence of anything, and an answer cut mid-sentence would be continued as though it were
     // finished. Its cost is already on the books — the usage record above is written before this classification
@@ -2847,13 +2860,7 @@ ${outcome.text}`;
     // rather than delivering it and letting the channel call the task done. Never "continue": that pays again
     // for more of the loop.
     if (!response.content.some(block => block.type === "tool_use")) {
-      const malformed = malformedOutput(
-        response.content
-          .filter((block): block is Anthropic.TextBlock => block.type === "text")
-          .map(block => block.text)
-          .join(""),
-        response.stop_reason
-      );
+      const malformed = malformedOutput(responseText(response), response.stop_reason);
       if (malformed !== undefined) {
         const retrying = malformedRetries < MAX_MALFORMED_RETRIES;
         console.error(
@@ -2959,10 +2966,7 @@ ${outcome.text}`;
     }
 
     if (toolUses.length === 0) {
-      const finalText = response.content
-        .filter((block): block is Anthropic.TextBlock => block.type === "text")
-        .map(block => block.text)
-        .join("");
+      const finalText = responseText(response);
 
       // The quote gate (INV-660, wired up here by INV-665): anything this turn put in
       // quotation marks is checked against what this turn actually read, before the person
@@ -3159,9 +3163,7 @@ ${outcome.text}`;
     finishing = false;
 
     // Preserve substantial text beside filing calls for channel delivery (INV-1264).
-    const roundText = response.content
-      .filter((block): block is Anthropic.TextBlock => block.type === "text")
-      .map(block => block.text).join("");
+    const roundText = responseText(response);
     const filedAnswer = !notice.blocked &&
       roundText.trim().length >= FILED_ANSWER_FLOOR &&
       toolUses.every(use => BOOKKEEPING_TOOLS.has(use.name));
@@ -3574,11 +3576,11 @@ ${outcome.text}`;
     await commitToolResults(done, deps.pendingWork);
     schemaGuard.throwIfTripped();
     if (cut() === "stopped") {
-      const receipt = !signal.aborted && deliveryReceipt(deps.tasks?.get(work?.taskId ?? taskBinding?.taskId ?? ""), turnId, chinese);
+      textAt = undefined;
+      if (closedDelivery(round)) return;
+      const receipt = !signal.aborted && deliveryReceipt(deliveredTask(), turnId, chinese);
       if (!receipt) throw new TurnAborted();
-      registry.appendTranscript(agent.id, { role: "assistant", text: receipt, at: new Date().toISOString(), turnId, executionId, attempt, textThrough } satisfies TranscriptEntry, conversation);
-      emit({ type: "text", agentId: agent.id, agentName: agent.profile.name, delta: receipt });
-      say(receipt, "reply");
+      publishDelivery(receipt);
       return;
     }
 

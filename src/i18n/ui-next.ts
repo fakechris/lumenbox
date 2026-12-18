@@ -177,7 +177,7 @@ export const UI_NEXT: Record<string, readonly [string, string]> = {
   "ui.next.receipt.returned": ["已打回修改：{title}", "Sent back: {title}"],
   "ui.next.receipt.answered": ["已答复：{title}", "Answered: {title}"],
   "ui.next.receipt.dropped": ["已放弃：{title}", "Dropped: {title}"],
-  "ui.next.receipt.closed": ["没等过目就结束了：{title}", "Closed without a look: {title}"],
+  "ui.next.receipt.closed": ["已交付，无需人工验收：{title}", "Delivered — no review needed: {title}"],
   "ui.next.receipt.lapsed": ["一直没人处理，已结束：{title}", "Ended with no answer: {title}"],
   "ui.next.receipt.host": ["LumenBox 自动", "LumenBox, on its own"],
   "ui.next.receipt.door.web": ["在这个页面", "on this page"],
