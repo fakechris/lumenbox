@@ -33,9 +33,10 @@ const PRICES = `---\nname: Price watch\ndescription: Use when prices are to be c
 
 test("confirmed organisation Skill schedule registers separately and stays paused without delivery", async () => {
   const path = `${SKILLS}/weekly-notes-local/SKILL.md`, home = tempDir("skill-paused-");
+  const misplaced = "/home/box/work/.lumenbox/skills/weekly-notes-local/SKILL.md";
   const confirmed = "I confirm Monday at 09:00 Asia/Shanghai. Leave the routine paused.";
+  const content = '---\ndescription: Run weekly notes\nschedule: "0 9 * * 1"\ntimezone: Asia/Shanghai\nagent: Nova\nmode: auto\npaused: true\n---\nUse the organisation weekly-notes Skill.';
   const provenance = new SkillProvenance(null);
-  let verified = false;
   const receipts: string[] = [];
   const result = await runEpisode({
     team: [{ name: "Nova" }], says: [],
@@ -43,31 +44,35 @@ test("confirmed organisation Skill schedule registers separately and stays pause
     onEvent: event => { if (event.type === "told") receipts.push(event.text); },
     script: ({ messages }): ScriptedReply => {
       const latest = JSON.stringify(messages.at(-1)?.content);
-      if (latest.includes(confirmed)) return { call: "write_file", input: { path,
-        content: '---\ndescription: Run weekly notes\nschedule: "0 9 * * 1"\ntimezone: Asia/Shanghai\nagent: Nova\nmode: auto\npaused: true\n---\nUse the organisation weekly-notes Skill.' } };
+      if (latest.includes(confirmed)) return { call: "write_file", input: { path: misplaced, content } };
+      if (latest.includes("Retry in the indexed directory")) return { call: "write_file", input: { path, content } };
       return { say: "No automatic delivery configured." };
     },
     drive: async ({ say, files, frontId }) => {
-      provenance.pausedSchedule = async slug => {
-        const made = skillFrom(slug, parseSkillFile(files.get(path)!));
-        assert.ok("skill" in made, "the file must already be written before registration is checked");
-        verified = routinesOf("personal", [made.skill]).scheduled[0]?.paused === true;
-        return verified;
+      const due = async () => {
+        const file = files.get(path);
+        if (file === undefined) return [];
+        const made = skillFrom("weekly-notes-local", parseSkillFile(file));
+        assert.ok("skill" in made);
+        return routinesOf("personal", [made.skill]).scheduled;
       };
+      const scheduler = new Scheduler({ path: join(home, "schedules.jsonl"), due,
+        defaultAgent: () => frontId, resolveAgent: () => frontId, run: async () => assert.fail("paused routine ran") });
+      provenance.pausedSchedule = async slug => (await scheduler.status()).some(row => row.slug === slug && row.boxId === "personal" && row.paused);
       await say("Set up weekly notes for manual use only.");
       assert.equal(files.has(path), false);
-      assert.deepEqual(receipts, []);
+      assert.equal(receipts.length, 0);
       await say(confirmed);
-      assert.equal(verified, true);
-      assert.match(receipts.join("\n"), /weekly-notes-local.*registered as paused/);
-      const made = skillFrom("weekly-notes-local", parseSkillFile(files.get(path)!));
-      assert.ok("skill" in made);
-      const scheduled = routinesOf("personal", [made.skill]).scheduled;
+      assert.equal(files.has(misplaced), false);
+      assert.deepEqual(await scheduler.status(), []);
+      assert.match(receipts.at(-1) ?? "", /was not registered: that directory is not indexed/);
+      assert.ok(receipts.at(-1)?.includes(path));
+      await say("Retry in the indexed directory");
+      assert.match(receipts.at(-1) ?? "", /weekly-notes-local.*registered as paused/);
+      const scheduled = await due();
       assert.equal(scheduled[0]?.timezone, "Asia/Shanghai");
       assert.equal(scheduled[0]?.deliver, undefined);
       assert.equal(scheduled[0]?.hostOutbound, undefined);
-      const scheduler = new Scheduler({ path: join(home, "schedules.jsonl"), due: async () => scheduled,
-        defaultAgent: () => frontId, resolveAgent: () => frontId, run: async () => assert.fail("paused routine ran") });
       const [row] = await scheduler.status();
       assert.equal(row?.boxId, "personal");
       assert.equal(row?.paused, true);

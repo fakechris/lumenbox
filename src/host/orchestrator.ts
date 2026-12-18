@@ -897,7 +897,8 @@ export class Orchestrator {
     this.skillProvenance.pausedSchedule = async (slug, agent) => {
       const box = this.registry.boxOf(agent);
       const current = await this.skillsFor(box.id).readFresh();
-      return current?.skills.some(s => s.path === `${skillsDir(box)}/${slug}/SKILL.md` && s.schedule && s.paused === true) ?? false;
+      return !!current?.skills.some(s => s.path === `${skillsDir(box)}/${slug}/SKILL.md` && s.schedule && s.paused)
+        && (await this.scheduler.status()).some(row => row.boxId === box.id && row.slug === slug && row.paused && (row.kind === "schedule" || row.kind === "once"));
     };
     this.hooks =
       options.hooks === null

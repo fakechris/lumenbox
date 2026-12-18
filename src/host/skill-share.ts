@@ -148,10 +148,15 @@ export function tellToolReceipt(outcome: Pick<import("./tool-outcome.ts").ToolOu
   };
 }
 
-function routineReceiptText({ slug, registered }: NonNullable<import("./tool-outcome.ts").ToolOutcome["routineReceipt"]>, zh: boolean) {
+function routineReceiptText({ slug, registered, destination }: NonNullable<import("./tool-outcome.ts").ToolOutcome["routineReceipt"]>, zh: boolean) {
   const name = JSON.stringify(slug).replace(/[<>`[\]]/g, "");
+  if (destination) {
+    const path = destination.replace(/[`\r\n<>]/g, "");
+    return zh ? `定时任务 ${name} 未登记：原目录不在索引中。请改用 \`${path}\`。` :
+      `Routine ${name} was not registered: that directory is not indexed. Write it to \`${path}\` instead.`;
+  }
   if (registered) return zh ? `定时任务 ${name} 已登记为「已暂停」。请在「定时任务」中另行开启。` :
     `Routine ${name} was registered as paused. Turn it on separately in Automations.`;
-  return zh ? `已写入定时任务 ${name} 的文件，但未能确认暂停登记。请先检查现有文件和「定时任务」，再重试。` :
-    `The file for routine ${name} was written, but paused registration could not be verified. Check the existing file and Automations before retrying.`;
+  return zh ? `已写入定时任务 ${name} 的文件，但未能确认暂停登记。请检查技能索引中的文件是否有日程错误，再到「定时任务」核验。` :
+    `The file for routine ${name} was written, but paused registration could not be verified. Check the indexed file for schedule errors, then verify in Automations.`;
 }

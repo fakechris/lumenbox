@@ -33,6 +33,8 @@
  * a background job, an engine working in the box by itself — is not stamped.
  */
 
+import { posix } from "node:path";
+import { DOCKER_WORK } from "./box-paths.ts";
 import { urgencyOf } from "./event-urgency.ts";
 import { NO_END_NOTE } from "./routine-end.ts";
 import { skillSlugOf } from "./skill-provenance.ts";
@@ -49,12 +51,23 @@ export async function pausedRoutineReceipt(
   if (!meta.schedule?.trim() || meta.paused !== "true") return { text };
   const registered = await provenance.pausedSchedule(slug, agentId).catch(() => false);
   return { text: text + (registered ? " The scheduler discovered it paused; the app posted a receipt." :
-    " The file was written, but paused registration could not be verified. Check the existing file and Automations before retrying."),
+    " Paused registration could not be verified. Do not report it as registered. Check the indexed file for schedule errors and retry verification in Automations."),
     routineReceipt: { slug, registered } };
 }
 
 const said = (meta: Record<string, string>, key: string): string | undefined => meta[key]?.trim() || undefined;
 const isRoutine = (meta: Record<string, string>): boolean => said(meta, "schedule") !== undefined || said(meta, "trigger") !== undefined;
+
+export function unindexedRoutine(path: string, skills: string, content: string): ToolOutcome | undefined {
+  const misplaced = `${posix.dirname(skills)}/.lumenbox/skills/`;
+  const resolved = posix.normalize(path.replace(/^~\/work\//, `${DOCKER_WORK}/`));
+  const relative = resolved.startsWith(misplaced) ? resolved.slice(misplaced.length) : resolved.startsWith(".lumenbox/skills/") ? resolved.slice(".lumenbox/skills/".length) : "";
+  const slug = /^([^/.][^/]*)\/SKILL\.md$/.exec(relative)?.[1];
+  if (!slug || !isRoutine(parseSkillFile(content).meta)) return undefined;
+  const destination = `${skills}/${slug}/${SKILL_FILENAME}`;
+  return { text: `Routine not registered: ${path} is not indexed. Write it to ${destination} instead.`,
+    isError: true, routineReceipt: { slug, registered: false, destination } };
+}
 /** Whether writing `content` over `prior` (undefined: there was no file) makes a routine: one is there after, and none was before. */
 export const makesRoutine = (prior: string | undefined, content: string): boolean =>
   isRoutine(parseSkillFile(content).meta) && (prior === undefined || !isRoutine(parseSkillFile(prior).meta));

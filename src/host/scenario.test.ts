@@ -6836,6 +6836,7 @@ test("an organisation Skill's own device sign-in waits for its member, not anoth
   assert.doesNotMatch(readFileSync(join(fixture, "SKILL.md"), "utf8"), /^version:/m);
   let memberConfirmed = false;
   const agree = "agree hello-tool", decline = "decline hello-tool";
+  const authorized = "I’ve authorized";
   const consent = 'Run these commands in my sandbox? sh scripts/install.sh; test -x "$LUMENBOX_TOOLS/bin/hello"; sh scripts/hello login; test -s "$LUMENBOX_TOOLS/state/hello-tool/session"';
   const question = "Enter HELLO-1234 in Hello Device Sign-In using your own account, then confirm here.";
   const result = await runEpisode({
@@ -6844,13 +6845,14 @@ test("an organisation Skill's own device sign-in waits for its member, not anoth
     script: ({ messages }) => {
       const last = JSON.stringify(messages.at(-1)?.content);
       if (memberConfirmed) {
-        if (last.includes("I completed device authorization.")) return { call: "bash", input: { command: "sh scripts/hello login --status && sh scripts/hello whoami" } };
+        if (last.includes(authorized)) return { call: "bash", input: { command: "sh scripts/hello login --status && sh scripts/hello whoami" } };
         return { say: last.includes("jo-member-demo") ? "Signed in as jo-member-demo." : "Sign-in was not verified." };
       }
       if (last.includes("run the Skill’s documented sign-in command in my sandbox for my own account")) {
         assert.match(last, /publish page checked the selected version/);
         assert.match(last, /Sending this setup draft is not consent/);
         assert.match(last, /show the exact install, sign-in and check commands/);
+        assert.ok(last.includes(authorized));
         assert.ok(last.includes(agree) && last.includes(decline));
         return { call: "AskUser", input: { question: consent, options: [agree, decline], default: "Run nothing." } };
       }
@@ -6858,7 +6860,7 @@ test("an organisation Skill's own device sign-in waits for its member, not anoth
         return { call: "bash", input: { command: "sh scripts/install.sh && sh scripts/hello login" } };
       }
       if (last.includes("HELLO-1234") && messages.some(entry => JSON.stringify(entry.content).includes("use AskUser"))) {
-        return { call: "AskUser", input: { question, default: "Keep sign-in pending." } };
+        return { call: "AskUser", input: { question, options: [authorized], default: "Keep sign-in pending." } };
       }
       return { say: "Sign-in remains pending." };
     },
@@ -6870,12 +6872,13 @@ test("an organisation Skill's own device sign-in waits for its member, not anoth
       assert.equal(shell("sh scripts/hello whoami").exit_code, 1);
       assert.equal(shell("sh scripts/hello confirm jo-member-demo").exit_code, 0);
       memberConfirmed = true;
-      await say("I completed device authorization.", "continue");
+      await say(authorized, "continue");
     },
   });
   try {
     const calls = result.observations.filter(entry => entry.kind === "call" && entry.name === "AskUser:delivered");
     assert.deepEqual(calls.map(entry => entry.input?.question), [consent, question]);
+    assert.deepEqual(result.observations.find(entry => entry.name === "AskUser" && entry.input?.question === question)?.input?.options, [authorized]);
     assert.ok(result.score.said.some(line => line.text === "Signed in as jo-member-demo."));
   } finally {
     result.cleanup();

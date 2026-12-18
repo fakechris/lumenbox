@@ -113,7 +113,7 @@ import { readOutcome, textShape, withReadOutcome } from "./read-outcome.ts";
 import { findKeptResult } from "./results.ts"; import { recordedResult } from "./cold-results.ts";
 import type { ScopeStore } from "./scopes.ts";
 import { skillWriteRefusal } from "./skill-contract.ts";
-import { skillSlugOf } from "./skill-provenance.ts"; import { pausedRoutineReceipt, shellSkillWrites, skillFileAsWritten } from "./routine-written.ts";
+import { skillSlugOf } from "./skill-provenance.ts"; import { pausedRoutineReceipt, shellSkillWrites, skillFileAsWritten, unindexedRoutine } from "./routine-written.ts";
 import { SKILL_FILENAME } from "./skills.ts";
 import { capRefusal, standingFileOf, writeStandingFromAgent } from "./standing.ts";
 import { clampContract, CLOSE_PROPOSAL_MS, describeTask, isLive, isTaskStatus, TASK_NUDGES_BEFORE_ARCHIVE, TASK_STATUSES, type Task, type TaskStore } from "./tasks.ts"; import { BlockerError, notReady, parseBlockers } from "./task-deps.ts"; import { waitingNeedsReview } from "./task-wakes.ts"; import { citationFor, DEFAULT_REVIEWERS_PER_CLAIM, type VerificationLedger } from "./review-dispatch.ts";
@@ -3265,8 +3265,9 @@ async function invokeTool(name: string, input: Record<string, unknown>, context:
         };
       }
 
-      const { content: updated, note: asWritten, born, repaired } = await skillFileAsWritten(
-        { path, content: existing.content.replace(oldText, newText), skills: skillsOf(context), templateSetup: context.templateSetup }, async () => existing.content);
+      const content = existing.content.replace(oldText, newText), unindexed = unindexedRoutine(path, skillsOf(context), content);
+      if (unindexed !== undefined) return unindexed;
+      const { content: updated, note: asWritten, born, repaired } = await skillFileAsWritten({ path, content, skills: skillsOf(context), templateSetup: context.templateSetup }, async () => existing.content);
       // A package.json whose scripts this edit changes is a file that is run later: a person is asked first (INV-1861).
       const editRunsLater = await runLaterContentCheck(context, box, name, input, path, updated, existing.content);
       if (editRunsLater !== undefined) return editRunsLater;
@@ -3299,7 +3300,8 @@ async function invokeTool(name: string, input: Record<string, unknown>, context:
     case "write_file": {
       const box = requireBox(context);
       const path = resolveChildToolPath(String(input.path ?? ""), context.defaultCwd);
-      const content = String(input.content ?? "");
+      const content = String(input.content ?? ""), unindexed = unindexedRoutine(path, skillsOf(context), content);
+      if (unindexed !== undefined) return unindexed;
 
       // What the file is right now, read immediately before writing. Compared against what this
       // agent last saw, which is what turns "the second write wins silently" into a refusal.

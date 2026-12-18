@@ -190,6 +190,9 @@ test("setup rechecks the selected version and agent, never sends and keeps exist
   assert.match(draft, /weekly-notes version 1/);
   assert.match(draft, /Never reuse the author’s credentials or session/);
   assert.match(draft, /use AskUser.*Needs you.*sign in privately and confirm/);
+  assert.match(draft, /I’ve authorized/);
+  assert.match(draft, /\/home\/box\/work\/skills\/<new-routine-slug>\/SKILL\.md/);
+  assert.match(draft, /scheduler lists it as paused/);
   assert.match(draft, /paused: true/);
   assert.match(draft, /Omit deliver and all delivery settings/);
   assert.match(draft, /separate confirmation of the exact channel and recipient before configuring delivery/);
