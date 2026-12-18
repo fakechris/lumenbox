@@ -111,6 +111,7 @@ import { apiError, localizedBody } from "./api-error.ts";
 import { bootstrapPage, desktopWaitingPage, oauthResultPage, signInRecoveryPage } from "./server-pages.ts";
 import { installProductBrand, readProductBrand } from "./brand.ts";
 import { doorSignInFor, doorSignInHandler } from "./door-sign-in.ts";
+import { accountRoute, inviteLoginRoute, listBrowserAccounts, signInCookies } from "./account-routes.ts";
 import { signInCallbackUrl, parsePublicUrlInput, invitationLink, loginPageWithDoors, signsInOnWeb, webSignInDoors, wantsHtml, type WebSignInType } from "./sign-in.ts";
 import { organisationDiscoveryQr } from "./organisation-discovery.ts";
 import { HSTS, isDirectLocal, resolveExposure, type Exposure } from "./exposure.ts";
@@ -143,7 +144,6 @@ import {
   readSession,
   SESSION_COOKIE,
   SESSION_MAX_AGE_SECONDS,
-  sessionCookie,
   sessionKey,
 } from "./session.ts";
 import { PreferenceStore } from "./preferences.ts";
@@ -2982,11 +2982,16 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
   void members.catchUp(channelRecords.map(record => record.id), door => directoryCredentials(door)?.source); // and whoever the record owes "assistant ready" is told (INV-2304)
   const directoryRefresh = setInterval(() => { void orgAdmission.refreshStale(channelRecords.map(record => record.id)); }, 60 * 60_000); directoryRefresh.unref();
   // The web sign-in through a Feishu or DingTalk door (INV-1701, INV-729): one dispatcher in door-sign-in.ts.
+  const accountDeps = {
+    principals, epochs, roleLabel,
+    get sessionSecret() { return sessionSecret; },
+    get secureCookies() { return secureCookies; },
+  };
   const handleDoorAuth = doorSignInHandler({
     records: () => channelRecords, envBase: channelEnvBase, env: key => process.env[key] ?? (loadConfig().env ?? {})[key],
     publicUrl: configuredPublicUrl, feishuDomain: () => process.env.FEISHU_DOMAIN ?? "feishu", fetch: options.loginFetch ?? fetch,
     bootstrap, setupPending: bootstrapPending, principals, send, log, admit: (...who) => orgAdmission.admit(...who),
-    sessionCookie: (identity, principalId) => sessionCookie(identity, sessionSecret, epochs.of(principalId), secureCookies),
+    sessionCookie: (identity, principalId, cookieHeader) => signInCookies(cookieHeader, identity, principalId, accountDeps),
     secureCookies: () => secureCookies, device: v1.doorSignIn, // a phone's sign-in through the same door (INV-2214)
     attempts: {
       blocked: res => signIns.blocked(attemptFrom(res.req, "door")),
@@ -3081,6 +3086,17 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
       if (route === "GET /login") {
         const locale = localeOf(req, url); // a code, or a Feishu door to the same session (INV-1701)
         send(res, 200, loginPageWithDoors(LOGIN_PAGE(locale, bootstrapPending()), webSignInDoors(channelRecords, channelCredentialsSet, configuredPublicUrl()), locale), "text/html");
+        return;
+      }
+      const accountReply = await accountRoute(route, req, {
+        ...accountDeps,
+        gateway: callerOf(req.headers, decision.allow, gatewayTrust(trustsGatewayIdentity(), gatewayIdentityKey())).userId !== undefined,
+        readJson: () => readJson(req),
+        log,
+      });
+      if (accountReply !== undefined) {
+        if (accountReply.setCookie) res.setHeader("set-cookie", accountReply.setCookie);
+        send(res, accountReply.status, accountReply.body);
         return;
       }
       // The doors' sign-in (Feishu, DingTalk), also before the gate and for the same reason as
@@ -3759,6 +3775,8 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
             // How this person arranges the list, wherever they open it from (INV-121).
             preferences: preferences.get(caller.userId),
             homeAgentId: (principal ? chatRoute.homeOf(principal.id)?.id : undefined) ?? null, // the agent their direct messages reach (INV-2221)
+            authMode: gatewayCaller.userId !== undefined ? "gateway" : "session",
+            accounts: gatewayCaller.userId !== undefined ? [] : listBrowserAccounts(req.headers.cookie, accountDeps),
           });
           return;
         }
@@ -3796,35 +3814,18 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
         // because one code for two surfaces is the whole point — a person the owner
         // invited can arrive either way and be the same principal either way.
         if (route === "POST /api/login") {
-          const from = attemptFrom(req, "invite-code"), source = `web:${from.address}`, wait = codeAttempts.waitFor(source);
           if (mustWait(req, res, "invite-code")) return;
-          if (wait !== undefined) { if (signIns.enabled) res.setHeader("retry-after", String(wait)); send(res, 429, apiError("code-attempts", { seconds: wait })); return; }
-          const body = await readJson(req);
-          const code = String(body.code ?? "").trim().toUpperCase();
-          const invite = invites.get(code);
-          if (invite === undefined || invite.expiresAt < Date.now()) {
-            invites.delete(code);
-            if (codeAttempts.failed(source)) log(`web login: too many wrong codes from ${source}; refusing codes for a while`); // never the code
-            signIns.failed(from, "wrong-code");
-            send(res, 400, {
-              ...apiError("code-not-live"),
-            });
-            return;
-          }
-          const identity = newWebIdentity();
-          const name = String(body.name ?? "").trim().slice(0, 60);
-          if (invite.principalId === undefined && name === "") {
-            send(res, 400, apiError("say-who-you-are"));
-            return;
-          }
-          invites.delete(code);
-          const redeemed = redeemInvite(principals, invite, identity, name, Date.now() + SESSION_MAX_AGE_SECONDS * 1_000);
-          if (redeemed.kind === "gone") { send(res, 409, apiError("invite-person-gone")); return; }
-          // Two cookies, because they answer different questions: the token says this browser may reach the installation at all, the session says who it is. What the person may then *do* is their roster role.
-          res.setHeader("set-cookie", [sessionCookie(identity, sessionSecret, epochs.of(redeemed.person.id), secureCookies)]);
-          signIns.succeeded({ ...from, account: redeemed.person.id });
-          log(`web login: ${redeemed.kind === "linked" ? `${identity} linked to ${redeemed.person.name}` : `${name} joined as ${invite.role}`}`);
-          send(res, 200, { name: redeemed.person.name, role: redeemed.person.role });
+          const from = attemptFrom(req, "invite-code");
+          const reply = await inviteLoginRoute(req, {
+            ...accountDeps, invites, source: `web:${from.address}`, retryHeader: signIns.enabled,
+            waitFor: s => codeAttempts.waitFor(s), recordCodeFailure: s => codeAttempts.failed(s),
+            signInFailed: reason => signIns.failed(from, reason),
+            signInSucceeded: account => signIns.succeeded({ ...from, account }),
+            readJson: () => readJson(req), log,
+          });
+          if (reply.retryAfter !== undefined) res.setHeader("retry-after", String(reply.retryAfter));
+          if (reply.setCookie) res.setHeader("set-cookie", reply.setCookie);
+          send(res, reply.status, reply.body);
           return;
         }
 

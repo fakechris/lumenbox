@@ -84,6 +84,7 @@ import { NEXT_FORK_CSS, NEXT_FORK_JS } from "./next-fork-ui.ts";
 import { NEXT_LINE_JS } from "./next-line-ui.ts";
 import { NEXT_SYSTEM_JS } from "./next-system-ui.ts";
 import { NEXT_EVENTS_JS } from "./next-events-ui.ts";
+import { NEXT_ACCOUNT_CSS, NEXT_ACCOUNT_HTML, NEXT_ACCOUNT_JS } from "./next-account-ui.ts";
 import { SIGN_IN_AGAIN_JS, STRIP_TOKEN_JS } from "./token-url-ui.ts"; import { FILL_WORDS_JS } from "../i18n/fill.ts";
 
 const STYLE = `
@@ -559,7 +560,7 @@ export const NEXT_HTML = `<!doctype html>
 ${NEXT_DOCK_CSS}${NEXT_FOCUS_CSS}${NEXT_REVIEW_CSS}${NEXT_FORK_CSS}${NEXT_CARDS_CSS}${NEXT_ATTACH_CSS}${NEXT_ASK_CSS}${NEXT_CONTROLS_CSS}
 ${NEXT_SIDEBAR_COLLAPSE_CSS}${NEXT_SETTINGS_WORKSPACE_CSS}${NEXT_AGENT_DRAWER_CSS}${NEXT_SET_CONNECTORS_CSS}
 ${NEXT_SET_VAULT_CSS}${NEXT_SET_PERMISSIONS_CSS}${NEXT_SET_DEVICES_CSS}${NEXT_SET_CHAT_CHANNELS_CSS}
-${NEXT_SET_SKILLS_CSS}${NEXT_SET_ORG_CONNECTORS_CSS}${NEXT_SET_TOPOLOGY_CSS}${NEXT_SET_SHARED_CATALOG_CSS}</style>
+${NEXT_SET_SKILLS_CSS}${NEXT_SET_ORG_CONNECTORS_CSS}${NEXT_SET_TOPOLOGY_CSS}${NEXT_SET_SHARED_CATALOG_CSS}${NEXT_ACCOUNT_CSS}</style>
 </head>
 <body>
 <script>
@@ -588,6 +589,7 @@ ${NEXT_SET_SKILLS_CSS}${NEXT_SET_ORG_CONNECTORS_CSS}${NEXT_SET_TOPOLOGY_CSS}${NE
     <button data-nav="auto">{{ui.next.side.auto}}</button>
     <button data-nav="boxes">{{ui.next.side.boxes2}}</button>
     <button data-nav="settings" hidden>{{ui.next.side.settings}}</button>
+${NEXT_ACCOUNT_HTML}
     <div class="side-foot">
       <button id="theme" aria-label="{{ui.next.theme}}" title="{{ui.next.theme}}">◐</button>
       <button id="lang">{{ui.next.lang}}</button>
@@ -795,6 +797,7 @@ ${NEXT_CHAT_PATH_LINKIFIER_JS}
 ${NEXT_LINE_JS}
 ${NEXT_SYSTEM_JS}
 ${NEXT_EVENTS_JS}
+${NEXT_ACCOUNT_JS}
 nextStart();
 </script>
 <script>${INSTALLATIONS_JS}</script>
