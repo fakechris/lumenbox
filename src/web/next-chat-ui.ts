@@ -286,7 +286,12 @@ function bubble(entry, bare) {
       if (isRoutineBrief) node.appendChild(toggle);
       node.appendChild(body);
       if (!isRoutineBrief) node.appendChild(toggle);
-    } else node.textContent = entry.text;
+    } else {
+      // A reply that quotes: the quoted words stand over the bubble as their own mark, and the bubble holds the person's own.
+      var parts = typeof nextQuotedParts === "function" && typeof entry.text === "string" ? nextQuotedParts(entry.text) : undefined;
+      node.textContent = parts ? parts.rest : entry.text;
+      if (parts) { var cited = el("span", "msg-quote", parts.quote.split(String.fromCharCode(10)).join(" ")); cited.title = parts.quote; node.classList.add("has-quote"); node.insertBefore(cited, node.firstChild); }
+    }
   } else if (markdown) node.innerHTML = markdown.render(entry.text); // raw HTML is off in the renderer: what is said cannot become markup
   else node.textContent = entry.text;
   var pathAgent = typeof next !== "undefined" && typeof chat !== "undefined" && next.agents ? next.agents[chat.agentId] : null;

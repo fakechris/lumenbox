@@ -217,17 +217,22 @@ h2.group:first-child { margin-top: 0; }
 .composer textarea { flex: 1; min-height: 44px; max-height: 180px; resize: none; padding: 10px 14px; line-height: 1.45; box-sizing: border-box; field-sizing: content; border-radius: 12px; border: 1px solid var(--border-strong); background: var(--surface); font: inherit; }
 #composer-send { height: 44px; padding: 0 16px; border-radius: 12px; display: inline-flex; align-items: center; justify-content: center; white-space: nowrap; }
 .composer-quote {
-  width: 100%; max-width: 780px; box-sizing: border-box; margin: 0 auto 8px; padding: 8px 10px;
-  display: flex; align-items: flex-start; gap: 10px; border-left: 3px solid var(--accent); border-radius: 8px; background: var(--rail);
+  position: relative; width: fit-content; max-width: min(728px, calc(100% - 52px)); box-sizing: border-box; margin: 0 auto 8px max(0px, calc((100% - 780px) / 2 + 52px)); padding: 3px 4px 3px 12px;
+  display: flex; align-items: center; gap: 6px; border: 1.5px solid var(--accent); border-radius: 999px; background: var(--bg); color: var(--accent);
 }
+.composer-quote::after { content: ""; position: absolute; top: 100%; left: 20px; width: 1.5px; height: 8px; margin-top: 1.5px; background: var(--accent); }
+.msg-me.has-quote::before { content: ""; position: absolute; bottom: 100%; right: 22px; width: 1.5px; height: 9.5px; background: var(--accent); }
 .composer-quote[hidden] { display: none; }
-.composer-quote-copy { flex: 1; min-width: 0; }
-.composer-quote-author { color: var(--text); font-size: 12px; font-weight: 600; }
-.composer-quote-text {
-  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; margin: 2px 0 0;
-  overflow: hidden; overflow-wrap: anywhere; white-space: pre-wrap; color: var(--muted); font-size: 12.5px; line-height: 1.35;
+.composer-quote-copy { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 6px; }
+.composer-quote-author { flex: none; font-size: 12px; font-weight: 600; }
+.composer-quote-text { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 12.5px; }
+.composer-quote-clear { flex: none; width: 22px; height: 22px; border-radius: 50%; color: inherit; }
+.msg-me.has-quote { position: relative; margin-top: 36px; }
+.msg-quote {
+  position: absolute; right: 0; bottom: 100%; margin-bottom: 9.5px; width: max-content; max-width: min(520px, 72vw); box-sizing: border-box; padding: 3px 12px;
+  border: 1.5px solid var(--accent); border-radius: 999px; background: var(--bg); color: var(--accent); font-size: 12.5px; line-height: 1.5;
+  overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
 }
-.composer-quote-clear { flex: none; width: 26px; height: 26px; border-radius: 6px; color: var(--muted); }
 .composer textarea:disabled, .composer button:disabled { opacity: .45; cursor: not-allowed; } /* a viewer: shut, and looking it (INV-2047) */
 .ask { align-self: flex-start; max-width: 82%; background: var(--warn-soft); border-radius: 14px; padding: 10px 14px; }
 .ask .acts { margin-top: 8px; flex-wrap: wrap; }
