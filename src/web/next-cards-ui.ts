@@ -135,7 +135,7 @@ function approvalCard(approval, agent) {
   });
   acts.appendChild(refuse);
   box.appendChild(acts);
-  more.appendChild(el("div", "why", t("ui.next.card.scopeNote")));
+  more.appendChild(el("div", "why", t(approval.onceOnly ? "ui.next.card.scopeNote.onceOnly" : "ui.next.card.scopeNote")));
   return box;
 }
 
