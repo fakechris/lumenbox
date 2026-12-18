@@ -13,8 +13,12 @@ import { runInNewContext } from "node:vm";
 import { deliverableRoute } from "../web/deliverable-routes.ts";
 import { DELIVERABLES_JS as DELIVERABLES_JS_TEMPLATE } from "../web/deliverables-ui.ts";
 import { localizeScript } from "../web/page-locale.ts";
+import { fixtureAdmission } from "../testing/admission.ts";
+import { conversationIdFor } from "../agents/registry.ts";
+import { chatFilesRoot } from "./prompt.ts";
 const DELIVERABLES_JS = localizeScript(DELIVERABLES_JS_TEMPLATE, "en");
-import { runEpisode, type Script } from "./scenario.ts";
+import { replyForMessage } from "./reply.ts";
+import { runEpisode, type Script, type ScriptedReply } from "./scenario.ts";
 import { TaskStore } from "./tasks.ts";
 
 import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
@@ -23,6 +27,63 @@ useTempDirCleanup();
 
 const REPORT = "# Q3 summary\n\nRevenue grew 12%; churn fell to 3%.\n";
 const PATH = "/home/box/work/reports/q3-summary.md";
+
+for (const outcome of ["text", "tool", "error", "channel", "url"] as const) {
+  test(`a task ends while its reply is in flight: ${outcome}`, async () => {
+    const tasks = new TaskStore(join(tempDir("agentbox-deliver-race-"), "tasks.jsonl"));
+    const summary = "Revenue grew 12%; churn fell to 3%.";
+    const final = "The Q3 report is ready.";
+    const latePath = "/home/box/work/late-write.txt";
+    const evidencePath = "/home/box/work/internal-notes.md";
+    const resultUrl = "https://example.com/reports/q3";
+    const conversation = outcome === "channel" ? conversationIdFor("feishu:oc_report") : "main";
+    const steps: ScriptedReply[] = outcome === "url" ? [] : [
+      { call: "write_file", input: { path: PATH, content: REPORT } },
+      { call: "DeliverFile", input: { path: PATH, note: "Q3 report" } },
+    ];
+    const submission = outcome === "url" ? { evidence: [resultUrl, evidencePath, "https://", `${resultUrl} ${evidencePath}`] }
+      : outcome === "channel" ? { evidence: [evidencePath] } : { note: summary };
+    steps.push({ call: "Tasks", input: { action: "submit", id: "t1", ...submission } });
+    let calls = 0;
+    const episode = await runEpisode({
+      team: [{ name: "Ada" }], says: [], tasks, files: { [evidencePath]: "# Internal notes" },
+      script: async () => {
+        const step = calls++;
+        if (step < steps.length) return steps[step];
+        assert.equal(step, steps.length, "no model calls after the closing response");
+        assert.equal(tasks.get("t1")!.status, "review", "the final request started before auto-close");
+        await new Promise<void>(resolve => setImmediate(resolve));
+        assert.equal(tasks.get("t1")!.history.at(-1)!.closed, "delivery", "the host auto-closed before the model returned");
+        if (outcome === "error" || outcome === "channel" || outcome === "url") throw new Error("Provider disconnected");
+        if (outcome === "tool") return { call: "write_file", input: { path: latePath, content: "must not write" }, saying: "I am still working." };
+        return { say: final };
+      },
+      drive: async ({ bus, frontId }) => {
+        tasks.create({ title: "Write the Q3 summary", requester: "p-chris", conversation, assigneeId: frontId });
+        tasks.update("t1", { status: "doing" }, frontId);
+        bus.sendFromUser(frontId, "Please write and deliver the Q3 summary.", fixtureAdmission({
+          conversation, messageId: "report-request", principalId: "p-chris", taskBinding: { taskId: "t1", role: "executor" },
+        }));
+        await bus.wake(frontId);
+        await bus.idle();
+      },
+    });
+    try {
+      assert.equal(calls, steps.length + 1, "the final model call was in flight");
+      assert.equal(episode.files.has(latePath), false, "execution stayed revoked after closure");
+      const transcript = episode.registry.readTranscript(episode.registry.resolve("Ada").id, conversation);
+      const file = outcome === "channel" ? "q3-summary.md" : "[q3-summary.md](/api/tasks/deliverable?task=t1&id=d1)";
+      const receipt = "Delivered — no review needed.\n\n" +
+        (outcome === "url" ? resultUrl : (outcome === "channel" ? "Q3 report" : summary) + "\n\n- " + file);
+      if (outcome === "channel") {
+        assert.equal(episode.files.get(`${chatFilesRoot(conversation, undefined)}/outbox/q3-summary.md`), REPORT,
+          "the normal channel outbox has the marked deliverable, without relying on a web link");
+      }
+      assert.equal(replyForMessage(transcript, "report-request"), outcome === "text" ? final : receipt);
+      assert.equal(tasks.get("t1")!.status, "done");
+    } finally { episode.cleanup(); }
+  });
+}
 
 /** One step per tool result seen: take the task, write, deliver, submit, say. */
 const script: Script = ({ messages }) => {

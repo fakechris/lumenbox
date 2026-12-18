@@ -293,31 +293,13 @@ function runSends(line, run, routine, receipts) {
   receipts.forEach(function (item) { if (item.kind === "send" || item.kind === "notification") sent = true; });
   if (run.outcome === "done" && !sent && run.lastDeliveryMs == null) line.appendChild(el("span", "why", t("ui.next.auto.sent.noReceipt")));
   if (!routine || !routine.slug || run.outcome === "running" || run.outcome === "skipped" || run.outcome === "unchanged") return;
-  var show = el("button", "act", t("ui.next.auto.sent.show")), into = el("div", "run-sent");
-  show.setAttribute("data-run-sent", run.run || run.at);
-  // What a person opened stays open: the page reads and redraws these rows by itself, and a result being read must not vanish.
-  var key = [routine.boxId || "", routine.slug, run.run || run.at].join("/"), draw = function (result) {
-    into.replaceChildren(el("span", "why", result ? runDeliveryWords(result) : t("ui.next.auto.sent.none")));
-    if (result && result.text) into.appendChild(el("pre", "said", result.text));
-    show.hidden = true;
-  };
-  auto.sent = auto.sent || {};
-  if (key in auto.sent) draw(auto.sent[key]);
-  show.addEventListener("click", function () {
-    show.disabled = true;
-    var read = run.run
-      ? getJson("/api/schedules/results?slug=" + encodeURIComponent(routine.slug) + "&boxId=" + encodeURIComponent(routine.boxId || "") + "&run=" + encodeURIComponent(run.run) + "&limit=1")
-      : Promise.resolve({ results: [] });
-    read.then(function (got) { auto.sent[key] = got.results[0] || null; draw(auto.sent[key]); }, function (error) { show.disabled = false; failed(error); });
-  });
-  line.appendChild(show);
-  // The whole run, opened: what it was told, each step, what it produced (next-run-ui.ts).
+  // One way in (INV-3264): the run opened whole, with what it produced and how it did it (next-run-ui.ts).
   if (run.run && typeof openRunPanel === "function") {
     var whole = el("button", "act", t("ui.next.run.open"));
+    whole.setAttribute("data-run-open", run.run);
     whole.addEventListener("click", function () { openRunPanel(routine, run); });
     line.appendChild(whole);
   }
-  line.appendChild(into);
 }
 
 /** One run as a row, wherever runs are listed: the routine's history and a notice's "check runs" (INV-3240). */
@@ -368,14 +350,15 @@ function runLine(run, routine) {
 }
 
 function autoRuns(routine) {
-  var box = el("div", "runs");
+  // Read in the order a person asks (INV-3264): what it is and how it stands; what waits on them; its last run; the earlier ones;
+  // and, folded after those, the address and permissions that are set once.
+  var box = el("div", "runs"), more = autoSettingsFold(routine);
   if (!routine.pastOnly) autoDetailHead(box, routine);
-  if (routine.hostOutbound && !routine.historyUnavailable && canDriveAgents()) routineRoutePanel(box, routine);
   if (routine.historyUnavailable) box.appendChild(el("p", "warn", t("ui.next.review.unavailable")));
-  else if (routine.process && canDriveAgents()) routineReviewPanel(box, routine);
   if (!auto.runs) {
     box.appendChild(el("p", "why", t("ui.next.auto.reading")));
     getJson(runsPath(routine)).then(function (got) { if (auto.open === autoKey(routine)) { auto.runs = got; render(); } }, failed);
+    if (more) box.appendChild(more);
     return box;
   }
   // An open history follows the runs as they land: sooner while one is running (INV-2036).
@@ -415,9 +398,31 @@ function autoRuns(routine) {
     });
   });
   if (auto.runs.hold) box.appendChild(el("p", "why", auto.runs.hold.code === "idle_owner" ? t("ui.next.auto.heldIdle") : t("ui.next.auto.held", { reason: auto.runs.hold.reason || "" })));
-  if (!(auto.runs.runs || []).length) box.appendChild(el("p", "why", t("ui.next.auto.noRuns")));
-  (auto.runs.runs || []).forEach(function (run) { box.appendChild(runLine(run, routine)); });
+  var runs = auto.runs.runs || [];
+  if (!runs.length) box.appendChild(el("p", "why", t("ui.next.auto.noRuns")));
+  runs.forEach(function (run, index) {
+    if (index < 2 && runs.length > 1) box.appendChild(el("h2", "group", t(index ? "ui.next.auto.earlier" : "ui.next.auto.latest")));
+    box.appendChild(runLine(run, routine));
+  });
+  if (more) box.appendChild(more);
   return box;
+}
+
+/** What is set once and rarely looked at: the address something calls, what it may send where, and its reviewed versions. Open once a person opened it. */
+function autoSettingsFold(routine) {
+  var body = el("div"), fold = el("details", "fold"), key = autoKey(routine);
+  var hook = routine.pastOnly ? null : autoHookBlock(routine);
+  var routes = routine.hostOutbound && !routine.historyUnavailable && canDriveAgents(), reviewed = !routine.historyUnavailable && routine.process && canDriveAgents();
+  if (!hook && !routes && !reviewed) return null;
+  if (hook) body.appendChild(hook);
+  if (routes) routineRoutePanel(body, routine);
+  if (reviewed) routineReviewPanel(body, routine);
+  fold.appendChild(el("summary", "", t("ui.next.auto.settingsFold")));
+  fold.appendChild(body);
+  // A review being read keeps it open: the panel redraws while its answer comes.
+  fold.open = auto.moreOpen === key || !!(auto.review && auto.review.key === key);
+  fold.addEventListener("toggle", function () { auto.moreOpen = fold.open ? key : auto.moreOpen === key ? "" : auto.moreOpen; });
+  return fold;
 }
 
 // Runs and the push backlog change independently. Refresh only queue facts so

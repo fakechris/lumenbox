@@ -418,16 +418,12 @@ button.fact { width: 100%; text-align: left; }
 .fact.run-row > * { grid-column: 2 / -1; justify-self: start; min-width: 0; max-width: 100%; text-align: left; overflow-wrap: anywhere; white-space: normal; }
 .fact.run-row > :first-child { grid-column: 1; grid-row: 1; } .fact.run-row > :nth-child(2) { grid-column: 2; grid-row: 1; }
 .fact.run-row > .run-cost { grid-column: 3; grid-row: 1; justify-self: end; text-align: right; white-space: nowrap; }
-.fact.run-row > .run-sent { justify-self: stretch; } .fact.run-row > .run-sent:empty { display: none; }
-.fact.run-row > .run-sent .said { margin: 4px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; }
 @media (max-width: 560px) {
   .fact.run-row { grid-template-columns: minmax(0, 1fr) max-content; } .fact.run-row > * { grid-column: 1 / -1; }
   .fact.run-row > :first-child { grid-column: 1; } .fact.run-row > :nth-child(2) { grid-column: 1 / -1; grid-row: 2; } .fact.run-row > .run-cost { grid-column: 2; }
 }
 .fact.notice-run { flex-wrap: wrap; justify-content: flex-start; align-items: baseline; gap: 4px 12px; min-width: 0; }
 .fact.notice-run > span { max-width: 100%; overflow-wrap: break-word; text-align: left; }
-.fact.notice-run > .run-sent:not(:empty) { flex-basis: 100%; min-width: 0; }
-.fact.notice-run > .run-sent:empty { display: none; }
 .toolrows .toolrow { flex-direction: row; align-items: center; justify-content: space-between; gap: 12px; padding: 3px 0; font-size: 12.5px; color: var(--soft); }
 .toolrows select { padding: 3px 6px; font-size: 12.5px; }
 .toolrows h2.group { margin: 10px 0 2px; }

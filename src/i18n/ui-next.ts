@@ -177,7 +177,7 @@ export const UI_NEXT: Record<string, readonly [string, string]> = {
   "ui.next.receipt.returned": ["已打回修改：{title}", "Sent back: {title}"],
   "ui.next.receipt.answered": ["已答复：{title}", "Answered: {title}"],
   "ui.next.receipt.dropped": ["已放弃：{title}", "Dropped: {title}"],
-  "ui.next.receipt.closed": ["没等过目就结束了：{title}", "Closed without a look: {title}"],
+  "ui.next.receipt.closed": ["已交付，无需人工验收：{title}", "Delivered — no review needed: {title}"],
   "ui.next.receipt.lapsed": ["一直没人处理，已结束：{title}", "Ended with no answer: {title}"],
   "ui.next.receipt.host": ["LumenBox 自动", "LumenBox, on its own"],
   "ui.next.receipt.door.web": ["在这个页面", "on this page"],
@@ -908,6 +908,7 @@ export const UI_NEXT: Record<string, readonly [string, string]> = {
   "ui.next.card.allow.session": ["这次运行期间都允许", "Allow for this session"],
   "ui.next.card.allow.always": ["一直允许", "Always allow"],
   "ui.next.card.scopeNote": ["每个选项都只对与上面原文完全相同的操作生效：“一直允许”是以后同样的操作不再问你，别的操作照常会问。", "Each choice covers only the exact text above: “Always allow” means this same action is not asked about again; anything else still asks."],
+  "ui.next.card.scopeNote.onceOnly": ["每个选项都只对与上面原文完全相同的操作生效。", "Each choice covers only the exact text above."],
   // A write to a file that is run later (INV-1861): the card says so, and who runs it. Also the chat card's words (run-later-words.ts).
   "ui.consent.runLater": ["这个文件之后会被执行：{who}。文件：{path}", "This file will be run later: {who}. File: {path}"],
   "ui.consent.runLaterBy.git": ["下次提交、拉取或推送时，git 会自动运行它，用的是当时操作这份代码的人的权限", "git runs it on its own at the next commit, pull or push, with the rights of whoever is working in this copy then"],

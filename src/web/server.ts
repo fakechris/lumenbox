@@ -349,7 +349,7 @@ import { OpenDesktops } from "./open-desktops.ts";
 import { type DecisionWorld, decisionNames, decisionsFor, viewerOf, routineAttention } from "./decisions.ts";
 import { type ApprovalAnswerDeps, type ChatAnswerDeps, answerApproval, answerFolderRequest, answerFromChat } from "./approval-answer.ts";
 import { broadcastSettlements, pendingEvent } from "./approval-broadcast.ts";
-import type { SecretAnswerDeps, SecretRequest } from "./secret-requests.ts"; import { secretAsker, secretRequestRoute } from "./secret-routes.ts";
+import { secretAnswerDelivery, type SecretAnswerDeps, type SecretRequest } from "./secret-requests.ts"; import { secretAsker, secretRequestRoute } from "./secret-routes.ts";
 import { readerSnapshot, appConnectorRoute, createOrgConnectorStores, hasChannelCredentials, isAppConnectorRoute, summarizeChatChannels } from "./app-connector-routes.ts";
 import { migrateOrgConnectorSecrets } from "../host/org-connectors.ts";
 import { buildServerTopologyDeps } from "./topology-routes.ts";
@@ -2916,7 +2916,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
       reports: () => (orchestrator.tasks?.path ? { reports: new VerificationReports(reportsDir(orchestrator.tasks.path)), board: orchestrator.tasks } : undefined) }, viewer), // INV-2738
   } satisfies DecisionWorld;
   const secretAnswers: SecretAnswerDeps = { pending: pendingSecrets, vault, log, ownerOf: ownedWait,
-    deliverSystem: (id, text, room, work, person) => { orchestrator.bus.deliverSystem(id, text, room, work, undefined, undefined, person); },
+    deliverSystem: secretAnswerDelivery(orchestrator.bus),
     grantFor: (request, scope) => {
       if (!organisation()) return undefined;
       if (isOrgSecretId(request.id.trim())) return undefined;

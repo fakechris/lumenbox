@@ -3935,8 +3935,9 @@ test("running composer names queue vs guide keys, tool approvals use a split but
   const cardsState = { approvals: [{ id: "ap1", agentId: "ada", description: "Ada: bash — ls", action: "Run ls" }], secrets: [], handovers: [], credentials: {}, splitOpen: "" };
   const consentWords = pageFunction("consentWords", { clip: (text: string, n: number) => text.slice(0, n) });
   const cardMore = pageFunction("cardMore", { el: fakeEl }), kept = pageFunction("kept", {});
+  let locale: "zh" | "en" = "en";
   const approvalCard = pageFunction("approvalCard", {
-    el: fakeEl, t, cards: cardsState, consentWords, cardMore, kept,
+    el: fakeEl, t: (key: string, values?: Record<string, string | number>) => tr(key, locale, values), cards: cardsState, consentWords, cardMore, kept,
     cardBox: (_tone: string, head: string) => fakeEl("div", "card-need", head),
     postJson: (path: string, body: unknown) => { posted.push([path, body]); return Promise.resolve({}); },
     toast: () => {}, loadCards: () => {}, refreshSoon: () => {}, failed: () => {},
@@ -3954,6 +3955,15 @@ test("running composer names queue vs guide keys, tool approvals use a split but
   assert.equal(JSON.stringify(posted), JSON.stringify([["/api/approve", { id: "ap1", scope: "once" }], ["/api/approve", { id: "ap1", scope: "session" }], ["/api/approve", { id: "ap1", scope: "always" }]]));
   const onceCard = approvalCard({ id: "ap2", agentId: "ada", description: "Ada: RunOnHost", onceOnly: true }, { id: "ada", name: "Ada" });
   assert.deepEqual(onceCard.kids.find(kid => kid.cls === "acts")!.kids.map(kid => kid.cls), ["act-primary", "act"], "onceOnly shows no split menu");
+  for (locale of ["en", "zh"] as const) {
+    const agent = { id: "ada", name: "Ada" }, request = cardsState.approvals[0]!;
+    const hint = (node: Fake) => node.more?.kids.find(kid => kid.cls === "why")?.text ?? "";
+    const always = tr("ui.next.card.allow.always", locale);
+    assert.ok(hint(approvalCard(request, agent)).includes(always), `${locale}: the hint explains Always allow when offered`);
+    const onceHint = hint(approvalCard({ ...request, onceOnly: true }, agent));
+    assert.ok(onceHint.includes(locale === "zh" ? "原文" : "exact text"), `${locale}: once-only still explains the exact scope`);
+    assert.ok(!onceHint.includes(always), `${locale}: once-only does not advertise Always allow`);
+  }
   // Approvals route to inlineApprovalCards rather than pendingCards (dock).
   const inlineApprovalCards = pageFunction("inlineApprovalCards", { cards: cardsState, approvalCard }) as (agent: unknown) => Fake[];
   const pendingCards = pageFunction("pendingCards", { cards: cardsState, secretListError: false, secretAskCards: () => [], handoverCard: () => fakeEl("div"), credentialsCard: () => fakeEl("div") }) as (agent: unknown) => Fake[];

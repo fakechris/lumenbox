@@ -15,6 +15,7 @@
  * chat or a terminal. Who answered is recorded, never what.
  */
 
+import type { AgentBus } from "../agents/bus.ts";
 import { MAIN_CONVERSATION } from "../agents/registry.ts";
 import type { WorkStamp } from "../agents/work-attention.ts";
 import type { SecretAsk } from "../host/ask-secret-tool.ts";
@@ -54,6 +55,16 @@ export interface SecretAnswerDeps {
   scoped?(): boolean;
   deliverSystem(agentId: string, text: string, conversation: string, work?: WorkStamp, principalId?: string): void;
   log(line: string): void;
+}
+
+export function secretAnswerDelivery(bus: Pick<AgentBus, "deliverSystem" | "workAttention">): SecretAnswerDeps["deliverSystem"] {
+  return (id, text, room, work, person) => {
+    if (work && bus.workAttention?.canSendReceipt(work, id, room)) {
+      bus.deliverSystem(id, text, room, undefined, undefined, undefined, person, { noticeOf: work.id });
+    } else {
+      bus.deliverSystem(id, text, room, work, undefined, undefined, person);
+    }
+  };
 }
 
 /** One item answered: a value, and for a secret where it may be used (absent: this computer only). */
