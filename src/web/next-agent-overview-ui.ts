@@ -30,11 +30,13 @@ function overviewRoutineRow(routine) {
     var whole = el("button", "act", t("ui.next.run.openLast"));
     whole.addEventListener("click", function () {
       whole.disabled = true;
-      getJson(runsPath(routine)).then(function (got) {
+      getJson(runsPath(routine, 100)).then(function (got) {
         whole.disabled = false;
-        // The run the row is about, by its id: the list above and this read are two readings, and a newer run may have landed between them.
+        // The run the row is about, by its id. Where the row names one and this read does not hold it, that is said: another
+        // run is never opened in its place. Only a row from before results named their run opens the newest.
         var runs = (got.runs || []).filter(function (one) { return one.run && one.outcome !== "skipped"; });
-        var run = (last.run && runs.filter(function (one) { return one.run === last.run; })[0]) || runs[0];
+        var run = last.run ? runs.filter(function (one) { return one.run === last.run; })[0] : runs[0];
+        if (!run && last.run) { toast(t("ui.next.run.lost")); return; }
         if (run) openRunPanel(routine, run); else toast(t("ui.next.auto.noRuns"));
       }, function (error) { whole.disabled = false; failed(error); });
     });

@@ -75,16 +75,20 @@ function routineRunView(routine, run, process, delivered) {
     if (result.text) { var body = el("pre", "run-body", result.text); if (body.dataset) body.dataset.runDelivered = "1"; made.appendChild(body); }
   }
   // "It produced nothing" is said only of a read that came back: while it is read, or when it failed, that is what is said.
-  var unread = pageReadHas(delivered) ? null : pageReadNote(delivered);
+  var unread = pageReadNote(delivered);
   if (unread) made.appendChild(unread); else if (!any) made.appendChild(el("div", "why", t("ui.next.run.noOutputs")));
   box.appendChild(made);
 
   var how = runPart(t("ui.next.run.how"));
-  if (!got) how.appendChild(pageReadNote(process) || el("div", "why", t("ui.next.auto.reading")));
-  else if (got.elsewhere) how.appendChild(el("div", "why", t("ui.next.run.elsewhere")));
-  else if (got.coverage === "none") how.appendChild(el("div", "why", t("ui.next.run.none")));
-  else {
+  // What an earlier read brought stays on show while it is read again; what is said of a read that has not come back is said
+  // beside it. That there is no record, or no step, is said only of a read that did come back.
+  var settled = pageReadSettled(process), pending = pageReadNote(process);
+  if (pending) how.appendChild(pending);
+  if (got && got.elsewhere) how.appendChild(el("div", "why", t("ui.next.run.elsewhere")));
+  else if (got && got.coverage === "none") { if (settled) how.appendChild(el("div", "why", t("ui.next.run.none"))); }
+  else if (got) {
     if (got.coverage === "partial") how.appendChild(el("div", "why", t("ui.next.run.partial")));
+    if (got.inferred) how.appendChild(el("div", "why", t("ui.next.run.inferred")));
     if (got.brief) {
       var brief = el("details", "run-brief");
       brief.appendChild(el("summary", "", t("ui.next.run.brief")));
@@ -94,8 +98,9 @@ function routineRunView(routine, run, process, delivered) {
       how.appendChild(brief);
     }
     var steps = runProcessList(got.entries);
-    if (steps.childNodes.length) how.appendChild(steps); else how.appendChild(el("div", "why", t("ui.next.run.noSteps")));
+    if (steps.childNodes.length) how.appendChild(steps); else if (settled) how.appendChild(el("div", "why", t("ui.next.run.noSteps")));
   }
+  if (panel.run && panel.run.lost) how.appendChild(el("div", "why", t("ui.next.run.lost")));
   box.appendChild(how);
 
   // What can be done about it now, by how it ended, each with a line saying what it does.
@@ -161,11 +166,13 @@ function followRunPanel(open) {
   if (nextRunKind(open.run.outcome) !== "running") return;
   setTimeout(function () {
     if (panel.run !== open) return;
-    getJson(runsPath(open.routine)).then(function (got) {
+    getJson(runsPath(open.routine, 100)).then(function (got) {
       if (panel.run !== open) return;
       var now = (got.runs || []).filter(function (one) { return one.run === open.run.run; })[0];
-      if (now) open.run = now;
-      if (now && nextRunKind(now.outcome) !== "running") readRunPanel(open); else followRunPanel(open);
+      // Its row is no longer among the routine's recent runs: said, and not asked for again every three seconds for ever.
+      if (!now) { open.lost = true; renderRunPanel(); return; }
+      open.run = now;
+      if (nextRunKind(now.outcome) !== "running") readRunPanel(open); else followRunPanel(open);
       renderRunPanel();
     }, function () { if (panel.run === open) followRunPanel(open); });
   }, 3000);

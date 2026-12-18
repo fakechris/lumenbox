@@ -54,7 +54,7 @@ function showNoticeRuns(item, inspect, under) {
   }, function (error) { inspect.disabled = false; failed(error); });
 }
 
-function runsPath(routine) { return "/api/schedules/runs?slug=" + encodeURIComponent(routine.slug) + "&boxId=" + encodeURIComponent(routine.boxId || "") + "&limit=10"; }
+function runsPath(routine, limit) { return "/api/schedules/runs?slug=" + encodeURIComponent(routine.slug) + "&boxId=" + encodeURIComponent(routine.boxId || "") + "&limit=" + (limit || 10); }
 function reloadAuto() { settings.routines = null; auto.read++; autoHooksForget(); render(); }
 
 function autoComputerNotice(lost) {

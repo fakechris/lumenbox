@@ -142,3 +142,22 @@ test("pausing a routine from its run panel refreshes the still-open overview", a
   assert.deepEqual(posted, ["/api/schedules/pause"]);
   assert.match(at.draw().text(), /告警巡检.*已暂停/);
 });
+
+test("the overview opens the run its row names, and says so when that run cannot be read, never another in its place (INV-3277)", async () => {
+  const named = [{ ...SCHEDULES[0], lastResult: { ...SCHEDULES[0]!.lastResult, run: "r7" } }];
+  const at = world(named), opened: unknown[] = [], told: string[] = [], asked: string[] = [];
+  at.context.openRunPanel = (routine: { slug: string }, run: { run: string }) => opened.push([routine.slug, run.run]);
+  at.context.runsPath = (routine: { slug: string }, limit?: number) => "/runs/" + routine.slug + "?limit=" + limit;
+  at.context.toast = (text: string) => told.push(text); at.context.failed = () => {};
+  const press = async (runs: unknown[]) => {
+    at.context.getJson = (path: string) => { asked.push(path); return Promise.resolve({ runs, schedules: named }); };
+    at.draw().all().find(node => node.tag === "button" && node.textContent === t("ui.next.run.openLast"))!.clicks[0]!();
+    await new Promise(resolve => setImmediate(resolve));
+  };
+  await press([{ run: "r9", at: "2026-12-17T09:55:00Z", outcome: "done" }, { run: "r7", at: "2026-12-17T09:45:00Z", outcome: "noop" }]);
+  assert.deepEqual(opened, [["alert-watch", "r7"]], "the row's own run, not the newer one");
+  assert.match(asked.at(-1)!, /limit=100/, "looked for among more than the ten a list shows");
+  await press([{ run: "r9", at: "2026-12-17T09:55:00Z", outcome: "done" }]);
+  assert.equal(opened.length, 1, "nothing else is opened in its place");
+  assert.deepEqual(told, [t("ui.next.run.lost")]);
+});

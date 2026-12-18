@@ -26,9 +26,16 @@ function pageRead(holder, key, start, still, redraw) {
 /** Whether a read has something to show: ready, or being read again over what an earlier read brought. */
 function pageReadHas(read) { return !!read && (read.state === "ready" || read.stale === true); }
 
-/** What is said in place of a read that has nothing to show yet: that it is being read, or that it failed, with a way to read it again. */
+/** Whether a read came back: the only state in which "there is none" may be said of what it read. */
+function pageReadSettled(read) { return !!read && read.state === "ready"; }
+
+/**
+ * What is said of a read that has not come back: that it is being read, or that it failed, with a way to read it again.
+ * Said beside whatever an earlier read left on show too: a refresh that failed over an empty earlier answer is a failure,
+ * not an empty answer. Null only for a read that is ready.
+ */
 function pageReadNote(read) {
-  if (!read || (read.state === "loading" && !read.stale)) return el("div", "why", t("ui.next.auto.reading"));
+  if (!read || read.state === "loading") return el("div", "why", t("ui.next.auto.reading"));
   if (read.state !== "failed") return null;
   var box = el("div", "why", t("ui.next.read.failed", { error: read.error || "" })), again = el("button", "act", t("ui.next.read.again"));
   again.addEventListener("click", function () { read.again(); });

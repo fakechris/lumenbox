@@ -65,8 +65,9 @@ export async function routineRunsRoute(
     const run = read.runs[at]!, next = read.runs.slice(0, at).reverse().find(later => later.conversation === run.conversation && later.agentId === run.agentId);
     // A run from before routines had a conversation of their own happened in somebody's chat: it is read there, not here.
     if (run.agentId === undefined || run.own !== true || run.conversation === undefined) return { status: 200, body: { run, entries: [], coverage: "none", elsewhere: true } };
-    const slice = sliceRun(deps.stretches(run.agentId, run.conversation), run.at, next?.at);
-    return { status: 200, body: { run, ...(slice.brief !== undefined ? { brief: slice.brief } : {}), entries: deps.display(slice.entries, run.agentId, run.conversation), coverage: slice.coverage } };
+    const slice = sliceRun(deps.stretches(run.agentId, run.conversation), { id, startedAt: run.at }, next?.at);
+    return { status: 200, body: { run, ...(slice.brief !== undefined ? { brief: slice.brief } : {}), entries: deps.display(slice.entries, run.agentId, run.conversation),
+      coverage: slice.coverage, ...(slice.inferred ? { inferred: true } : {}) } };
   }
   if (route === "POST /api/schedules/review" && deps.review) {
     if (deps.refused()) return { status: 0, body: null };
