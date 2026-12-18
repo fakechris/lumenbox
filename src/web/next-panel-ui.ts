@@ -5,7 +5,7 @@
  * The record itself is the diagnostics tab (next-diagnostics-ui.ts), one explicit click away.
  */
 export const NEXT_PANEL_JS = `
-var panel = { asked: 0, taskId: "", task: null, steps: [], total: 0, lastAt: "", processOpen: false, snapshot: "", coverage: "", tab: "overview" };
+var panel = { asked: 0, taskId: "", task: null, steps: [], total: 0, lastAt: "", processOpen: false, snapshot: "", coverage: "" };
 
 function section(title) { var box = el("section"); box.appendChild(el("h2", "group", title)); return box; }
 function duration(ms) {
@@ -292,6 +292,31 @@ function stopBlock(task) {
   return foot;
 }
 
+/** Who handed this work to whom, where that is more than "a person asked an agent": one agent to another, or somebody named to accept it. */
+function handoffLine(task) {
+  var parts = [];
+  if (task.requester && next.agents[task.requester] && task.assigneeId && task.requester !== task.assigneeId)
+    parts.push(t("ui.next.panel.handoff", { from: agentName(task.requester), to: agentName(task.assigneeId) }));
+  if (task.reviewerId && task.reviewerId !== task.assigneeId)
+    parts.push(t("ui.next.panel.handoffReview", { to: agentName(task.assigneeId), reviewer: next.agents[task.reviewerId] ? agentName(task.reviewerId) : t("ui.next.panel.handoffPerson") }));
+  return parts.join(" ");
+}
+
+/**
+ * Every step with what it was given and what it answered, the usage, the identifiers, the export, and the two settings a
+ * person rarely moves: under the work itself, one unfold away, where a separate tab was (INV-3256).
+ */
+function technicalBlock(task) {
+  var fold = el("details", "fold"), body = el("div");
+  fold.appendChild(el("summary", "", t("ui.next.panel.technical")));
+  renderDiagnostics(body, task);
+  var adjust = adjustBlock(task);
+  if (adjust) body.appendChild(adjust);
+  body.appendChild(gateBlock(task));
+  fold.appendChild(body);
+  return fold;
+}
+
 function renderPanel() {
   var task = panel.task, inner = $("panel-inner"), state = nextStateOf(task);
   $("panel-chip").className = "chip " + state.tone; $("panel-chip").textContent = t("ui.next.state." + state.key);
@@ -302,9 +327,7 @@ function renderPanel() {
   var kept = inner.dataset.task === task.id ? keepEdits(inner) : null;
   inner.dataset.task = task.id;
   inner.replaceChildren();
-  document.querySelectorAll("[data-tab]").forEach(function (button) { button.setAttribute("aria-pressed", String(button.dataset.tab === panel.tab)); });
   inner.appendChild(el("h3", "", task.title));
-  if (panel.tab === "diagnostics") { renderDiagnostics(inner, task); var adjust = adjustBlock(task); if (adjust) inner.appendChild(adjust); inner.appendChild(gateBlock(task)); restoreEdits(inner, kept); return; }
   var from = el("p", "why", originOf(task));
   if (task.assigneeId && task.conversation && task.conversation !== "main") {
     var there = el("button", "elsewhere", t("ui.next.panel.where", { where: conversationLabel(task.conversation) }));
@@ -313,6 +336,8 @@ function renderPanel() {
     from.appendChild(document.createTextNode(" · ")); from.appendChild(there);
   }
   inner.appendChild(from);
+  var handed = handoffLine(task);
+  if (handed) inner.appendChild(el("p", "why", handed));
   if (task.description && task.description !== task.title) {
     // The request as it was written, links and lists intact; a long one is folded so the result is not pushed off the screen.
     var asked = rich(task.description, "report");
@@ -320,7 +345,7 @@ function renderPanel() {
     else inner.appendChild(asked);
   }
   [modelAuthBlock(task), needBlock(task), resultBlock(task), progressBlock(task), forksBlock(task), processBlock(task),
-    dependsBlock(task), stopBlock(task)].forEach(function (block) { if (block) inner.appendChild(block); });
+    dependsBlock(task), technicalBlock(task), stopBlock(task)].forEach(function (block) { if (block) inner.appendChild(block); });
   restoreEdits(inner, kept);
 }
 
@@ -351,7 +376,7 @@ function loadPanel() {
 function openPanel(taskId) {
   if (typeof closeFocusNeed === "function" && typeof need !== "undefined" && need.focusOpen) closeFocusNeed();
   panel.run = null; delete document.body.dataset.panel;
-  panel.taskId = taskId; panel.task = null; panel.steps = []; panel.total = 0; panel.lastAt = ""; panel.processOpen = false; panel.tab = "overview"; diag.open = ""; diag.detail = null;
+  panel.taskId = taskId; panel.task = null; panel.steps = []; panel.total = 0; panel.lastAt = ""; panel.processOpen = false; diag.open = ""; diag.detail = null;
   $("panel-inner").replaceChildren(); $("panel-chip").textContent = ""; $("panel-who").textContent = "";
   $("panel").hidden = false; $("scrim").hidden = false;
   loadPanel();
@@ -368,9 +393,6 @@ function panelChanged(taskId) { if (panel.taskId === taskId) { clearTimeout(pane
 function panelStart() {
   $("panel-close").addEventListener("click", closePanel);
   $("scrim").addEventListener("click", closePanel);
-  document.querySelectorAll("[data-tab]").forEach(function (button) {
-    button.addEventListener("click", function () { panel.tab = button.dataset.tab; if (panel.task && !panel.run) renderPanel(); });
-  });
   document.addEventListener("keydown", function (event) { if (event.key === "Escape" && (panel.taskId || panel.run)) closePanel(); });
 }
 `;

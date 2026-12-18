@@ -30,9 +30,9 @@ const PROCESS = {
   ],
 };
 
-function world(reads: Record<string, unknown>, drive = true) {
+function world(reads: Record<string, unknown>, drive = true, run: Record<string, unknown> = RUN, routine: Record<string, unknown> = ROUTINE) {
   const t = (key: string, args?: Record<string, unknown>) => tr(key, "en", args as Record<string, string>);
-  const nodes: Record<string, Node> = {}, asked: string[] = [], posts: string[] = [];
+  const nodes: Record<string, Node> = {}, asked: string[] = [], posts: string[] = [], shown: unknown[] = [], drafts: string[] = [];
   const $ = (id: string) => nodes[id] ??= new Node("div");
   const context = vm.createContext({
     settings: { routines: null, me: { role: "driver" } }, boxes: { state: {} }, next: { view: "auto", agents: {} }, chat: {}, auto: {}, panel: { taskId: "", run: null },
@@ -41,11 +41,13 @@ function world(reads: Record<string, unknown>, drive = true) {
     clock: (iso: string) => iso ? iso.slice(11, 16) : "", clip: (text: string) => text, agoText: () => "1 day ago", forkDoingText: (phrase?: { en: string }) => phrase?.en ?? "",
     canOperateInstallation: () => false, canDriveAgents: () => drive, failed: () => {}, toast: () => {}, closePanel: () => {}, reloadAuto: () => {},
     getJson: (path: string) => { asked.push(path.split("?")[0]!); const got = reads[path.split("?")[0]!]; return got === undefined ? Promise.reject(new Error("none")) : Promise.resolve(got); },
-    postJson: (path: string) => { posts.push(path); return new Promise(() => {}); }, openChat: () => {},
+    postJson: (path: string, body: Record<string, unknown>) => { posts.push(path + (body.mode ? ":" + body.mode : "")); return new Promise(() => {}); }, openChat: () => {},
+    showConversation: (agentId: string, conversation: string, beside: boolean) => { shown.push([agentId, conversation, beside]); }, chatTarget: () => "target",
+    setChatDraft: (_key: string, text: string) => { drafts.push(text); }, setTimeout: (run: () => void) => { run(); return 0; },
   });
   vm.runInContext(NEXT_AUTO_JS + NEXT_RUN_JS, context);
-  const open = async () => { vm.runInContext("openRunPanel", context)(ROUTINE, RUN); await new Promise(resolve => setImmediate(resolve)); return $("panel-inner"); };
-  return { open, asked, posts, $, context };
+  const open = async () => { vm.runInContext("openRunPanel", context)(routine, run); await new Promise(resolve => setImmediate(resolve)); return $("panel-inner"); };
+  return { open, asked, posts, shown, drafts, $, context };
 }
 
 test("a run opens as what it is, its result, what it produced, and how it did it, in that order", async () => {
@@ -73,4 +75,27 @@ test("a run with nothing produced, no record, or a record cut short says so; a v
   // A read that fails is not left as "reading" for ever.
   const failed = await world({ "/api/schedules/results": { results: [] } }).open();
   assert.match(failed.text(), /No record of this run's steps was found/);
+});
+
+test("a run offers what fits how it ended, each with a line saying what it does", async () => {
+  const reads = { "/api/schedules/runs/process": PROCESS, "/api/schedules/results": { results: [] } };
+  const buttons = (inner: Node) => inner.all().filter(node => node.tag === "button").map(node => node.textContent);
+  const press = (inner: Node, words: string) => inner.all().find(node => node.tag === "button" && node.textContent === words)!.clicks[0]!();
+  assert.deepEqual(buttons(await world(reads).open()), ["Run it again"], "a run that went well is only run again");
+  // One that went wrong: run again first, ask its agent, or pause the routine.
+  const failed = world(reads, true, { ...RUN, outcome: "failed", agentId: "sec" });
+  const inner = await failed.open();
+  assert.deepEqual(buttons(inner), ["Run it again", "Ask Security operations", "Pause this timed task"]);
+  assert.equal(inner.all().filter(node => node.cls === "why" && /^“(Run it again|Ask Security operations|Pause this timed task)”/.test(node.textContent)).length, 3, "each has its line");
+  press(inner, "Ask Security operations");
+  assert.deepEqual(failed.shown, [["sec", "main", true]], "its conversation is shown beside the run, which stays open");
+  assert.match(failed.drafts[0]!, /^About the run of the timed task “Alert watch” at /);
+  press(inner, "Pause this timed task");
+  assert.deepEqual(failed.posts, ["/api/schedules/pause"]);
+  assert.deepEqual(buttons(await world(reads, true, { ...RUN, outcome: "failed", agentId: "sec" }, { ...ROUTINE, paused: true }).open()), ["Run it again", "Ask Security operations"], "a paused routine is not offered pausing");
+  // A window it only recorded: the way out of recording is here.
+  const observed = world(reads, true, { ...RUN, outcome: "observed" });
+  press(await observed.open(), "Run normally again");
+  assert.deepEqual(observed.posts, ["/api/schedules/mode:auto"]);
+  assert.deepEqual(buttons(await world(reads, true, { ...RUN, outcome: "running" }).open()), [], "nothing while it runs");
 });

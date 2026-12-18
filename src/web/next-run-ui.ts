@@ -94,19 +94,38 @@ function routineRunView(routine, run, got, result) {
   }
   box.appendChild(how);
 
-  // What can be done about it now, each said in a line (the rest of the states' actions follow with the routine's own page).
-  if (canDriveAgents() && run.outcome !== "running" && !routine.pastOnly) {
-    var foot = el("div", "foot"), acts = el("div", "acts"), again = el("button", "act", t("ui.next.run.again"));
-    again.addEventListener("click", function () {
-      again.disabled = true;
-      postJson("/api/schedules/run", { slug: routine.slug, boxId: routine.boxId }).then(function () {
-        toast(t("ui.next.auto.started")); closePanel(); auto.runs = null; reloadAuto();
-      }, function (error) { again.disabled = false; failed(error); });
+  // What can be done about it now, by how it ended, each with a line saying what it does.
+  var ways = routineRunWays(routine, run);
+  if (ways.length) {
+    var foot = el("div", "foot"), acts = el("div", "acts");
+    ways.forEach(function (way) {
+      var button = el("button", way.first ? "act-primary" : "act", t("ui.next.run.do." + way.key, { name: run.agentName || "" }));
+      button.addEventListener("click", function () { button.disabled = true; way.go(function () { button.disabled = false; }); });
+      acts.appendChild(button);
     });
-    acts.appendChild(again); foot.appendChild(acts); foot.appendChild(el("div", "why", t("ui.next.run.againHint")));
+    foot.appendChild(acts);
+    ways.forEach(function (way) { foot.appendChild(el("div", "why", t("ui.next.run.does." + way.key, { name: run.agentName || "" }))); });
     box.appendChild(foot);
   }
   return box;
+}
+
+/** The actions a run offers now: none to a viewer or while it runs; to run again always; and for a run that went wrong, to ask its agent or to pause the routine. */
+function routineRunWays(routine, run) {
+  if (!canDriveAgents() || run.outcome === "running" || routine.pastOnly) return [];
+  var post = function (path, body, said) { return function (undo) {
+    postJson(path, body).then(function () { toast(t(said)); closePanel(); auto.runs = null; reloadAuto(); }, function (error) { undo(); failed(error); });
+  }; };
+  var where = { slug: routine.slug, boxId: routine.boxId }, wrong = ["failed", "blocked", "unreported", "interrupted", "partial"].indexOf(run.outcome) >= 0, ways = [];
+  if (run.outcome === "observed") ways.push({ key: "normal", first: true, go: post("/api/schedules/mode", { slug: routine.slug, boxId: routine.boxId, mode: "auto" }, "ui.next.auto.mode.nowRunning") });
+  ways.push({ key: "again", first: wrong, go: post("/api/schedules/run", where, "ui.next.auto.started") });
+  if (wrong && run.agentId) ways.push({ key: "ask", go: function (undo) {
+    // The person's own question, drafted where they type and sent by them; the run stays open beside the conversation where there is room.
+    showConversation(run.agentId, "main", true);
+    setTimeout(function () { setChatDraft(chatTarget(), t("ui.next.run.askDraft", { name: routine.name || routine.slug, when: runWhen(run.at) })); var input = $("composer-text"); if (input && input.focus) input.focus(); undo(); }, 0);
+  } });
+  if (wrong && !routine.paused) ways.push({ key: "pause", go: post("/api/schedules/pause", where, "ui.next.run.paused") });
+  return ways;
 }
 
 function renderRunPanel() {
