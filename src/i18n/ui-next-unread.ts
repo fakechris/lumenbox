@@ -80,7 +80,7 @@ export const UI_NEXT_UNREAD: Record<string, readonly [string, string]> = {
   "ui.next.fork.noReason": ["后台任务没有说明原因。请在发起检查的对话查看后续进展。", "No reason was given. See the original conversation for follow-up."],
   "ui.next.fork.latest": ["关闭这里，看对话的最新消息", "Close this and see the newest messages"],
   "ui.next.fork.lastAt": ["{when}有动静", "Last moved {when}"],
-  "ui.next.fork.followUp": ["让它再查一次（先写进输入框）", "Ask for another look (drafted in the text box)"],
+  "ui.next.fork.followUp": ["让它再查一次（先写进输入框）", "Ask for another look (drafted where you type)"],
   "ui.next.fork.verify": ["请核对「{title}」已有的结果，继续未完成的部分，避免重复操作。若需要我决定，请说明具体原因和可选操作。", "Check the evidence for “{title}” and continue any unfinished work without repeating completed actions. If you need a decision from me, explain why and give me the options."],
   "ui.next.fork.stuck": ["受阻", "Blocked"],
   "ui.next.fork.fenced": ["已拦截", "Blocked"],
