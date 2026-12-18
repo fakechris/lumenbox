@@ -62,7 +62,7 @@ test("a notice's runs are the history's rows: outcome in words, what started it,
   Object.assign(context, { under, inspect, item: { resolution: { subject: "mdr-group-listener" }, routine: { slug: "mdr-group-listener", boxId: "ops", run: "r2" } } });
   vm.runInContext("showNoticeRuns(item, inspect, under)", context);
   for (let i = 0; i < 4; i++) await new Promise(resolve => setImmediate(resolve));
-  const rows = under.children.filter(node => node.cls === "fact");
+  const rows = under.children.filter(node => node.cls.split(" ")[0] === "fact");
   assert.equal(rows.length, 3);
   const [quiet, silent, sent] = rows.map(row => row.text());
   assert.match(quiet!, /定时/);
