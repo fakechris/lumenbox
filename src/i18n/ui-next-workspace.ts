@@ -279,6 +279,7 @@ export const UI_NEXT_WORKSPACE: Record<string, readonly [zh: string, en: string]
   "ui.next.model.confirmDelete": ["删除{name}及其保存的密钥？", "Delete {name} and its saved key?"],
   "ui.next.model.option.auth": ["认证方式", "Authentication"],
   "ui.next.model.option.contextWindow": ["上下文窗口", "Context window"],
+  "ui.next.model.option.compactAtTokens": ["压缩触发阈值（token，至少 20000，留空为默认策略）", "Compact at (tokens; at least 20000, blank = default policy)"],
   "ui.next.model.option.maxTokens": ["最大输出 token 数", "Maximum output tokens"],
   "ui.next.model.option.promptCaching": ["提示缓存", "Prompt caching"],
   "ui.next.model.option.allowWorkers": ["允许所有智能体把子任务和相关数据发给此模型（不影响故障备用）", "Allow all agents to send delegated work and its data to this model (independent of failover)"],

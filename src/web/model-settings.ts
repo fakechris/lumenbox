@@ -1,5 +1,5 @@
 import { configCredentialSource, type AgentboxConfig } from "../config.ts";
-import { bindLegacyAgents, agentSlotName, slotOptions, customModelSlots, customSlotName, DEFAULT_CUSTOM_MODEL_SLOT, type CustomModelSlot } from "../config-custom-models.ts";
+import { bindLegacyAgents, agentSlotName, slotOptions, customModelSlots, customSlotName, DEFAULT_CUSTOM_MODEL_SLOT, type CustomModelSlot, MIN_COMPACT_AT_TOKENS } from "../config-custom-models.ts";
 import { OpenAIWireError } from "../host/openai-wire.ts";
 import { WireProbeError } from "../host/wire-probe.ts";
 import { defaultUserAgent, PRESET_MODELS, providerForChoice, providerForCustomSlot, providerNames, resolveProviderPreset, userAgentProblem, type ProviderProfile } from "../host/provider.ts";
@@ -25,7 +25,7 @@ export function parseWireSetting(value: unknown): { wire: "anthropic" | "openai"
 export function sameProviderRuntime(live: ProviderProfile, next: ProviderProfile): boolean {
   return (
     live.label === next.label && live.model === next.model && live.baseUrl === next.baseUrl &&
-    live.nonStrictTools === next.nonStrictTools && live.auth === next.auth && live.contextWindow === next.contextWindow && live.promptCaching === next.promptCaching &&
+    live.nonStrictTools === next.nonStrictTools && live.auth === next.auth && live.contextWindow === next.contextWindow && live.compactAtTokens === next.compactAtTokens && live.promptCaching === next.promptCaching &&
     live.adaptiveThinking === next.adaptiveThinking && live.effort === next.effort && live.keyEnv === next.keyEnv && live.vision === next.vision && live.maxTokens === next.maxTokens &&
     (live.wire ?? "anthropic") === (next.wire ?? "anthropic")
   );
@@ -139,6 +139,9 @@ function customSlotEdit(body: Record<string, unknown>, config: AgentboxConfig): 
   if (!creating && !existing) return { refused: apiError("custom-slot-unknown") } as const;
   const wire = parseWireSetting(body.wire);
   if ("refused" in wire) return wire;
+  const compactAt = body.compactAtTokens;
+  if (compactAt !== undefined && compactAt !== null && !(typeof compactAt === "number" && Number.isSafeInteger(compactAt) && compactAt >= MIN_COMPACT_AT_TOKENS))
+    return { refused: apiError("custom-compact-at-small", { min: MIN_COMPACT_AT_TOKENS }) } as const;
   const field = (value: unknown, previous?: string) => value === undefined ? previous : typeof value === "string" ? value.trim() || undefined : undefined;
   const legacyRequest = body.customModelSlot === undefined && existing?.name !== DEFAULT_CUSTOM_MODEL_SLOT;
   const slot: CustomModelSlot = {

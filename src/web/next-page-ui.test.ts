@@ -1466,6 +1466,32 @@ test("a rejected custom configuration stays editable, while a saved but inactive
   assert.equal(reads, 2, "an applied-state failure still reloads what was saved");
 });
 
+test("a named Custom endpoint shows its own compact-at, and saving sends the edited number", async () => {
+  const screen = drawFirstScreen({ state: { agents: [], box: {} }, computers: { boxes: [], own: "" },
+    setup: {}, me: { role: "admin" }, t: (key: string) => key });
+  const posted: Record<string, unknown>[] = [];
+  Object.assign(screen.globals, {
+    model: { config: { presets: [{ name: "minimax" }, { name: "custom" }], config: { provider: "custom", customModelSlot: "long" },
+      customModelSlots: [{ name: "default" }, { name: "long", model: "m", baseUrl: "https://long.example", contextWindow: 400000, compactAtTokens: 250000 }] } },
+    loadModel() {}, refresh() {}, toast() {},
+    postJson: (_path: string, body: Record<string, unknown>) => { posted.push(body); return Promise.resolve({}); },
+  });
+  const page = pageFunctions(["modelForm", "modelBody", "selectOf", "labelled", "modelKeySource", "wireNote"], screen.globals);
+  const all = (node: PageFake): PageFake[] => [node, ...node.kids.flatMap(all)];
+  const nodes = all(page.modelForm!() as PageFake) as (PageFake & { id?: string; value?: string; type?: string })[];
+  for (const node of nodes) node.value ??= "";
+  const provider = nodes.find(node => node.id === "set-provider")!, slot = nodes.find(node => node.id === "set-custom-slot")!;
+  provider.value = "custom"; provider.press!(); slot.value = "long"; slot.press!();
+  const label = nodes.findLast(node => texts(node).includes("ui.next.model.option.compactAtTokens") && node.kids.length > 0)!;
+  const field = (all(label) as typeof nodes).find(node => node.type === "number")!;
+  assert.equal(String(field.value), "250000", "the saved number is shown under the endpoint's options");
+  field.value = "300000";
+  nodes.find(node => node.id === "set-save")!.press!();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(posted[0]?.compactAtTokens, 300000);
+  assert.equal(posted[0]?.contextWindow, 400000, "the window beside it is kept");
+});
+
 test("the model form shows the custom provider's protocol source under its choice, and the choice starts at the protocol in effect (INV-2963)", () => {
   const screen = drawFirstScreen({ state: { agents: [], box: {} }, computers: { boxes: [], own: "" }, setup: { installationId: "i", edition: "personal", key: true }, me: { role: "admin", identity: null } });
   const presets = [{ name: "deepseek", label: "DeepSeek", model: "d", keyPresent: true }, { name: "custom", label: "custom", model: "unknown", keyPresent: true, wire: "openai", wireSource: "environment" }];

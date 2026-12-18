@@ -93,10 +93,10 @@ function modelForm() {
   wire.addEventListener("change", function () { relaxedLabel.hidden = wire.value !== "openai"; });
   var advanced = el("details"), fields = {}, removeSlot = el("button", "act", t("ui.next.model.removeSlot"));
   advanced.appendChild(el("summary", "", t("ui.next.model.endpointOptions")));
-  ["auth", "contextWindow", "maxTokens", "promptCaching", "adaptiveThinking", "effort", "allowWorkers"].forEach(function (key) {
+  ["auth", "contextWindow", "compactAtTokens", "maxTokens", "promptCaching", "adaptiveThinking", "effort", "allowWorkers"].forEach(function (key) {
     var field = key === "auth" ? selectOf([["bearer", t("ui.next.model.bearer")], ["x-api-key", "x-api-key"]], "bearer") : el("input");
-    if (key !== "auth") field.type = key === "contextWindow" || key === "maxTokens" ? "number" : "checkbox";
-    if (field.type === "number") field.min = "1";
+    if (key !== "auth") field.type = key === "contextWindow" || key === "compactAtTokens" || key === "maxTokens" ? "number" : "checkbox";
+    if (field.type === "number") field.min = key === "compactAtTokens" ? "20000" : "1"; // MIN_COMPACT_AT_TOKENS (config-custom-models.ts)
     fields[key] = field;
     advanced.appendChild(labelled(t("ui.next.model.option." + key), field));
   });

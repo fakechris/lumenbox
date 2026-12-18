@@ -117,11 +117,19 @@ const TAIL_FRACTION = envNumber("AGENTBOX_COMPACT_TAIL_FRACTION", 0.3);
 /**
  * The policy to use for a model, derived from its real window when that is known.
  *
- * An explicit `AGENTBOX_COMPACT_AT_TOKENS` always wins: someone who set a number meant it.
+ * A trigger set on the route itself (a Custom slot's "compact at") wins over everything: it is the most
+ * specific number a person gave. It is held under 90% of a known window, so a number written for a larger
+ * window than the endpoint reports still compacts before the request is refused.
+ * Otherwise an explicit `AGENTBOX_COMPACT_AT_TOKENS` wins: someone who set a number meant it.
  */
 export function policyForModel(model: WindowRoute): CompactionPolicy {
-  if (process.env.AGENTBOX_COMPACT_AT_TOKENS !== undefined) return DEFAULT_POLICY;
   const window = knownContextWindow(model);
+  const own = typeof model === "string" ? undefined : model.compactAtTokens;
+  if (own !== undefined && Number.isSafeInteger(own) && own > 0) {
+    const trigger = window === undefined ? own : Math.min(own, Math.floor(window * 0.9));
+    return { triggerTokens: trigger, keepTailTokens: Math.max(1_000, Math.floor(trigger * TAIL_FRACTION)), maxEntries: DEFAULT_POLICY.maxEntries };
+  }
+  if (process.env.AGENTBOX_COMPACT_AT_TOKENS !== undefined) return DEFAULT_POLICY;
   if (window === undefined) return DEFAULT_POLICY;
   const trigger = Math.floor(window * (1 - FREE_FRACTION));
   return {

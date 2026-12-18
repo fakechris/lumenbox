@@ -1,7 +1,7 @@
 import { calibratedTokens, knownContextWindow, noteContextWindow, policyForModel } from "./compaction.ts";
 import type { ProviderProfile } from "./provider.ts";
 
-type Route = Pick<ProviderProfile, "model" | "label" | "baseUrl" | "contextWindow" | "windowSource" | "maxTokens">;
+type Route = Pick<ProviderProfile, "model" | "label" | "baseUrl" | "contextWindow" | "windowSource" | "compactAtTokens" | "maxTokens">;
 type Size = { total: number; floor: number };
 const wire = (p: Route) => p.label + "|" + (p.baseUrl ?? "");
 
