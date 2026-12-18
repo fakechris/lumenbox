@@ -288,7 +288,9 @@ function runSends(line, run, routine, receipts) {
 /** One run as a row, wherever runs are listed: the routine's history and a notice's "check runs" (INV-3240). */
 function runLine(run, routine) {
   var line = el("div", "fact"); if (line.classList) line.classList.add("run-row");
-  line.appendChild(el("span", "why run-when", [runWhen(run.at), runStartedBy(run)].filter(Boolean).join(" · ")));
+  var when = el("span", "why", [runWhen(run.at), runStartedBy(run)].filter(Boolean).join(" · "));
+  if (when.classList) when.classList.add("run-when");
+  line.appendChild(when);
   // A routine that needed a command on this computer (INV-2394, prototype I1): said in words, with a way to run it now (I2).
   var needs = run.code === "needs-this-computer" && run.reason;
   // What it reported is on the row (INV-2641): the run is in the routine's own conversation, which no chat on this page shows.
