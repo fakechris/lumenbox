@@ -968,6 +968,7 @@ export const STEPS = [
       c.exact = await c.page.locator(".thread .card-inline-approval details.exact code").first().innerText().catch(() => "");
     },
     expect: async (c, seen) => [...want(seen.approvals.length > 0 && inc(seen.approvals[0].text, c.t("ui.next.card.consent", { name: "Ada" })), `no "${c.t("ui.next.card.consent", { name: "Ada" })}" card`),
+      ...want(inc(seen.approvals[0]?.text ?? "", c.t("ui.next.card.allow.always")), "the consent card does not explain the standing option"),
       ...want(/CreateAgent/.test(c.exact), `the exact text is not there on expand: ${JSON.stringify(c.exact)}`),
       // INV-2871: Needs you counts the consent, so the pill does; it was not there at all when a consent was all that waited.
       ...want(seen.pillCount === 1, `a consent waits, and the pill says ${seen.pillCount} ("${seen.needPill}")`)],
