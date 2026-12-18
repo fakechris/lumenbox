@@ -400,8 +400,7 @@ function forkInspectorBlock(agent) {
     back.addEventListener("click", function () { openPanel(fork.taskId); });
     head.appendChild(back);
   }
-  if (fork.status === "stuck" && display.reason) head.appendChild(el("p", "why", display.reason));
-  var acts = el("div", "fork-pane-acts");
+  var acts = el("div", "fork-pane-acts"), hints = [];
   if (fork.status === "stuck") {
     var latest = el("button", "act", t("ui.next.fork.latest"));
     latest.type = "button";
@@ -419,7 +418,7 @@ function forkInspectorBlock(agent) {
         loadThread();
       } else scrollToEnd($("view"));
     });
-    acts.appendChild(latest);
+    acts.appendChild(latest); hints.push(t("ui.next.fork.hint.latest"));
   }
   if (forkActive(fork) && !watchOnly() && forkUi.asking === fork.id) {
     // The first press says what becomes of what it found and of the work it served (INV-2741); the second stops it.
@@ -437,19 +436,32 @@ function forkInspectorBlock(agent) {
     stopBtn.dataset.forkStop = fork.id;
     stopBtn.disabled = !!forkUi.stopping[fork.id];
     stopBtn.addEventListener("click", function () { forkUi.asking = fork.id; renderScreen(); });
-    acts.appendChild(stopBtn);
+    acts.appendChild(stopBtn); hints.push(t("ui.next.fork.hint.stop"));
   }
   if (!watchOnly() && forkCanGuide(fork)) {
     var guideBtn = el("button", "act-primary", fork.status === "stuck" ? t("ui.next.fork.followUp") : t("ui.next.fork.guide", { name: agentName }));
     guideBtn.type = "button";
     guideBtn.dataset.forkGuide = fork.id;
     guideBtn.addEventListener("click", function () { guideForkViaParent(fork, agent); });
-    acts.appendChild(guideBtn);
+    acts.appendChild(guideBtn); hints.push(t(fork.status === "stuck" ? "ui.next.fork.hint.followUp" : "ui.next.fork.hint.guide", { name: agentName }));
   }
-  if (acts.childNodes.length) head.appendChild(acts);
-  // Who sent it out (INV-3243): a run nobody can place reads as noise.
-  head.appendChild(el("p", "why", t("ui.next.fork.from", { agent: agentName })));
+  // Who handed what to whom (INV-3256): the agent in this conversation, to a copy of itself that works apart and hands its conclusion back.
+  head.appendChild(el("p", "why", t("ui.next.fork.relation", { agent: agentName })));
   pane.appendChild(head);
+
+  // The same four parts, in the same order, as any run (next-run-ui.ts): what it is (above); what came of it; what it produced; how it did it.
+  var over = !forkActive(fork), lastSaid = "";
+  (forkUi.entries || []).forEach(function (entry) { if (entry.role === "assistant" && typeof entry.text === "string" && forkVisibleText(entry.text)) lastSaid = forkVisibleText(entry.text); });
+  var outcome = runPart(t("ui.next.run.result"));
+  outcome.dataset.forkResult = fork.id;
+  outcome.appendChild(el("div", "run-words", display.reason || (over ? lastSaid || t("ui.next.fork.noWords") : fork.waitingFor || t("ui.next.fork.stillGoing"))));
+  pane.appendChild(outcome);
+  if (fork.worktreeBranch) {
+    var made = runPart(t("ui.next.run.outputs"));
+    made.appendChild(el("div", "", t("ui.next.fork.madeBranch", { branch: fork.worktreeBranch })));
+    pane.appendChild(made);
+  }
+  pane.appendChild(el("h2", "group", t("ui.next.run.how")));
 
   // Pinned collapsible Handoff Contract header
   var contract = el("details", "fork-contract");
@@ -542,6 +554,13 @@ function forkInspectorBlock(agent) {
     }
   }
   pane.appendChild(stream);
+  // What can be done about it now, each with a line saying what it does.
+  if (acts.childNodes.length) {
+    var foot = el("div", "foot");
+    foot.appendChild(acts);
+    hints.forEach(function (words) { foot.appendChild(el("div", "why", words)); });
+    pane.appendChild(foot);
+  }
   pane.appendChild(el("div", "fork-readonly", t("ui.next.fork.readOnly", { name: agentName })));
   return pane;
 }
