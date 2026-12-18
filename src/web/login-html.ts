@@ -131,7 +131,11 @@ function loadSaved() {
         fetch("/api/accounts/switch", {
           method: "POST", headers: { "content-type": "application/json" },
           body: JSON.stringify({ principalId: a.principalId })
-        }).then(function (r) { if (!r.ok) throw new Error("{{ui.login.sign-in-failed}}"); location.href = homeUrl; })
+        }).then(function (r) {
+          if (!r.ok) throw new Error("{{ui.login.sign-in-failed}}");
+          try { localStorage.setItem("lumenbox_acct_change", String(Date.now())); } catch {}
+          location.href = homeUrl;
+        })
           .catch(function (e) { document.getElementById("err").textContent = e.message; loadSaved(); });
       };
       var rm = document.createElement("button"); rm.type = "button"; rm.className = "saved-rm";
@@ -168,7 +172,10 @@ function submit() {
     body: JSON.stringify({ code: code, name: name })
   })
     .then(function (r) { return r.json().then(function (d) { if (!r.ok) throw new Error(d.error || "{{ui.login.sign-in-failed}}"); return d; }); })
-    .then(function () { location.href = homeUrl; })
+    .then(function () {
+      try { localStorage.setItem("lumenbox_acct_change", String(Date.now())); } catch {}
+      location.href = homeUrl;
+    })
     .catch(function (error) { go.disabled = false; document.getElementById("err").textContent = error.message; });
 }
 go.onclick = submit;

@@ -85,9 +85,14 @@ function closeAccountMenu() {
   btn.setAttribute("aria-expanded", "false");
 }
 
+function notifyAccountChange() {
+  try { localStorage.setItem("lumenbox_acct_change", String(Date.now())); } catch {}
+}
+
 function accountSwitch(principalId) {
   closeAccountMenu();
   postJson("/api/accounts/switch", { principalId: principalId }).then(function () {
+    notifyAccountChange();
     location.reload();
   }).catch(function (error) {
     toast(error && error.message ? error.message : "{{ui.account.switch-failed}}");
@@ -98,6 +103,7 @@ function accountLogout(payload) {
   closeAccountMenu();
   postJson("/api/logout", payload || { scope: "current" }).then(function (res) {
     if (res && res.signedOut) {
+      notifyAccountChange();
       location.href = res.redirect && res.redirect.indexOf("/gateway/") === 0 ? res.redirect : accountLoginUrl("");
       return;
     }
@@ -212,6 +218,9 @@ function renderAccount() {
   });
   document.addEventListener("keydown", function (event) {
     if (event.key === "Escape" && !menu.hidden) closeAccountMenu();
+  });
+  window.addEventListener("storage", function (event) {
+    if (event.key === "lumenbox_acct_change") location.reload();
   });
 })();
 `;
