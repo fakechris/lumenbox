@@ -221,3 +221,29 @@ test("a failed submission list stays retryable until a successful read confirms 
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(state.orgSkills.offers.length, 0);
 });
+
+test("approving the linked submission keeps the success toast without a link mismatch", async () => {
+  const offer = { id: "one", digest: "exact", check: { ok: true }, name: "Notes" };
+  const url = "https://example.test/?view=settings&pane=organisation&orgOffer=one&digest=exact&lang=zh";
+  let location = new URL(url);
+  const toasts: string[] = [];
+  const state = vm.createContext({
+    URL, URLSearchParams, team: {}, next: { view: "settings" }, canOperateInstallation: () => true,
+    el: (_tag: string, _class: string, text = "") => Object.assign(new Element(), { textContent: text }),
+    agoText: () => "", t: (key: string, vars: Record<string, string>) => tr(key, "zh", vars),
+    get location() { return location; }, history: { replaceState: (_state: null, _title: string, next: URL) => { location = next; } },
+    postJson: async () => ({ offer: { ...offer, state: "approved" } }),
+    getJson: async () => ({ offers: [] }), render() {}, toast: (text: string) => toasts.push(text),
+  });
+  const texts = (node: Element): string[] => [node.textContent, ...node.children.flatMap(texts)];
+  vm.runInContext(NEXT_SET_ORG_SKILLS_JS, state);
+  state.orgSkills.data = {};
+  state.orgSkills.offers = [offer];
+  state.orgSkillPublishForm = () => new Element();
+  state.offerReviewBlock = () => new Element();
+  state.orgOfferRow(offer).children[1]!.children.at(-1)!.children[0]!.handlers.click!();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(toasts, ["已批准，Notes 现在是组织 skill。"]);
+  assert.doesNotMatch(texts(state.orgSkillsBlock()).join(" "), /链接不匹配/);
+  assert.equal(location.search, "?view=settings&pane=organisation&lang=zh");
+});

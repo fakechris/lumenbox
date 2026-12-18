@@ -283,6 +283,12 @@ function orgOfferRow(offer) {
   if (!yes.disabled) body.appendChild(offerReviewBlock(offer));
   var decide = function (decision, reason) {
     postJson("/api/org-skills/offers/decide", { id: offer.id, decision: decision, reason: reason || "" }).then(function (got) {
+      var url = new URL(location.href);
+      if (linkedSkillOffer([offer], url.searchParams)) {
+        url.searchParams.delete("orgOffer"); url.searchParams.delete("digest");
+        history.replaceState(null, "", url);
+      }
+      if (orgSkills.offers) orgSkills.offers = orgSkills.offers.filter(function (row) { return row.id !== offer.id; });
       toast(t(decision === "approved" ? "ui.next.orgSkills.approved" : "ui.next.orgSkills.declined", { name: offer.name }));
       orgSkills.declining = ""; keepOrgSkills(got); loadOrgSkills();
     }, orgSkillsRefused);
