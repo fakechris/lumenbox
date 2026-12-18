@@ -19,6 +19,7 @@
 
 import { configCredentialSource, envNumber } from "../config.ts";
 import { agentSlotName, agentSlot, appliedCustomSlot, customSlotCredential, customSlotKeyRef, type CustomModelSlot } from "../config-custom-models.ts";
+import { snapshot } from "./model-limits.ts";
 import Anthropic from "@anthropic-ai/sdk";
 import { OpenAIWireClient } from "./openai-wire.ts";
 import { judgeProbe, probeRequest } from "./wire-probe.ts";
@@ -51,6 +52,9 @@ export interface ProviderProfile {
    * `AGENTBOX_CONTEXT_WINDOW` overrides it for the configured default endpoint.
    */
   contextWindow?: number;
+  windowSource?: "snapshot" | "configured";
+  catalogPreset?: string;
+  uncappedOutput?: number;
 
   /**
    * Whether the model can actually see image content blocks.
@@ -104,7 +108,6 @@ const ANTHROPIC: ProviderProfile = {
   label: "Anthropic",
   model: "claude-opus-5",
   maxTokens: 64_000,
-  contextWindow: 1_000_000,
   vision: true,
   adaptiveThinking: true,
   effort: true,
@@ -298,8 +301,6 @@ const SILICONFLOW_GLOBAL: ProviderProfile = {
  */
 const OPENCODE_GO: ProviderProfile = {
   label: "OpenCode Go",
-  // OpenCode Go row, exact model: https://models.opencode.ai/models/deepseek/deepseek-v4.1-flash-1214/
-  contextWindow: 1_000_000,
   baseUrl: "https://opencode.ai/inference/go/anthropic",
   model: "deepseek-v4.1-flash",
   maxTokens: 32_000,
@@ -312,60 +313,7 @@ const OPENCODE_GO: ProviderProfile = {
   sessionHeader: "x-opencode-session",
 };
 
-/**
- * Model suggestions per preset, for the settings dialog's picker.
- *
- * Suggestions, not a gate: the field stays free text because vendors ship models
- * faster than this list updates, and refusing a model name this file has not heard of
- * would make the product wrong the day a vendor ships.
- */
-export const PRESET_MODELS: Record<string, readonly string[]> = {
-  anthropic: ["claude-opus-5", "claude-sonnet-5", "claude-opus-4-6", "claude-haiku-4-5"],
-  minimax: ["MiniMax-M3.1-Flash-Preview", "MiniMax-M3", "MiniMax-M2"],
-  "minimax-global": ["MiniMax-M3.1-Flash-Preview", "MiniMax-M3", "MiniMax-M2"],
-  deepseek: ["deepseek-chat", "deepseek-reasoner"],
-  kimi: ["kimi-k2-turbo-preview", "kimi-k2-0905-preview"],
-  "kimi-global": ["kimi-k2-turbo-preview", "kimi-k2-0905-preview"],
-  glm: ["glm-4.6", "glm-4.5-air"],
-  "glm-global": ["glm-4.6", "glm-4.5-air"],
-  openai: ["gpt-5.1", "gpt-5.1-mini", "gpt-4.1", "gpt-4o"],
-  openrouter: [
-    "openai/gpt-5.1",
-    "anthropic/claude-sonnet-4.5",
-    "deepseek/deepseek-chat",
-    "qwen/qwen3-coder",
-    "xiaomi/mimo-7b",
-  ],
-  siliconflow: [
-    "deepseek-ai/DeepSeek-V3.2-Exp",
-    "Qwen/Qwen3-Coder-480B-A35B-Instruct",
-    "zai-org/GLM-4.6",
-    "moonshotai/Kimi-K2-Instruct",
-    "XiaomiMiMo/MiMo-7B-RL",
-  ],
-  "siliconflow-global": [
-    "deepseek-ai/DeepSeek-V3.2-Exp",
-    "Qwen/Qwen3-Coder-480B-A35B-Instruct",
-    "zai-org/GLM-4.6",
-  ],
-  // Featured paid models from GET /inference/go/v1/models (2026-11-29). Go translates between wire
-  // formats on its server, so models whose native API is OpenAI chat-completions also work through
-  // the Anthropic Messages endpoint this profile uses. Free models (*-free) are left out: they
-  // answer OpenCode alone and reject third-party user agents.
-  "opencode-go": [
-    "deepseek-v4.1-flash",
-    "glm-5.3",
-    "glm-5.3-flash",
-    "gpt-6-luna",
-    "claude-haiku-5-5",
-    "gemini-4-argon",
-    "muse-spark-1.3-contributor",
-    "kimi-k3.1-pro",
-    "mimo-v2.6-flash",
-    "qwen3.8-flash",
-  ],
-  custom: [],
-};
+export { PRESET_MODELS } from "./preset-models.ts";
 
 /** A generic Anthropic-compatible endpoint, configured entirely by env. */
 function compatible(): ProviderProfile {
@@ -447,7 +395,35 @@ export function providerNames(): string[] {
 }
 
 export function resolveProviderPreset(name: string): ProviderProfile | undefined {
-  return Object.hasOwn(PRESETS, name) ? PRESETS[name]!() : undefined;
+  if (!Object.hasOwn(PRESETS, name)) return undefined;
+  const p = PRESETS[name]!();
+  if (name !== "custom" && name !== "compatible") {
+    p.catalogPreset = name;
+    applyLimits(p);
+  }
+  return p;
+}
+
+// Select only by the original built-in route. A custom label never identifies a preset.
+function applyLimits(p: ProviderProfile) {
+  if (!p.catalogPreset) return;
+  const limits = snapshot.find(([name, , id]) => name === p.catalogPreset && id === p.model)?.[3];
+  if (!limits) return;
+  if (!p.contextWindow) {
+    p.contextWindow = "input" in limits ? Math.min(limits.context, limits.input) : limits.context;
+    p.windowSource = "snapshot";
+  }
+  if (p.maxTokens > limits.output) {
+    p.uncappedOutput = p.maxTokens;
+    p.maxTokens = limits.output;
+  }
+}
+
+function resetLimits(p: ProviderProfile) {
+  delete p.windowSource;
+  delete p.contextWindow;
+  if (p.uncappedOutput !== undefined) p.maxTokens = p.uncappedOutput;
+  delete p.uncappedOutput;
 }
 
 /**
@@ -498,10 +474,14 @@ export function resolveProvider(name?: string, configuredDefault?: string, defau
 
   const model = process.env.AGENTBOX_MODEL || profile.model;
   const endpoint = process.env.AGENTBOX_BASE_URL || profile.baseUrl;
-  if (model !== profile.model || endpoint !== profile.baseUrl) delete profile.contextWindow;
+  if (model !== profile.model || endpoint !== profile.baseUrl) resetLimits(profile);
+  if (endpoint !== profile.baseUrl) delete profile.catalogPreset;
   profile.model = model;
   const window = envNumber("AGENTBOX_CONTEXT_WINDOW", 0);
-  if (defaultWindow && Number.isSafeInteger(window) && window > 0) profile.contextWindow = window;
+  if (defaultWindow && Number.isSafeInteger(window) && window > 0) {
+    profile.contextWindow = window;
+    profile.windowSource = "configured";
+  }
   if (process.env.AGENTBOX_BASE_URL) profile.baseUrl = process.env.AGENTBOX_BASE_URL;
 
   // Capabilities follow the model, not the endpoint: switching model on the same
@@ -533,7 +513,9 @@ export function resolveProvider(name?: string, configuredDefault?: string, defau
 function withInstallationOverrides(profile: ProviderProfile): ProviderProfile {
   // Keeps the profile's own value when the variable is absent or unreadable, rather than
   // overwriting a working setting with NaN.
-  profile.maxTokens = envNumber("AGENTBOX_MAX_TOKENS", profile.maxTokens);
+  profile.maxTokens = envNumber("AGENTBOX_MAX_TOKENS", profile.uncappedOutput ?? profile.maxTokens);
+  delete profile.uncappedOutput;
+  applyLimits(profile);
 
   // An explicit opt-in always wins, so a newly-capable model needs no code change.
   if (process.env.AGENTBOX_VISION === "1") profile.vision = true;
@@ -575,8 +557,11 @@ function applyDefaultToolMode(profile: ProviderProfile) {
 }
 
 function selectModel(profile: ProviderProfile, model: string) {
-  if (profile.model !== model) { delete profile.contextWindow; delete profile.nonStrictTools; }
+  if (profile.model === model) return;
+  resetLimits(profile);
+  delete profile.nonStrictTools;
   profile.model = model;
+  applyLimits(profile);
 }
 
 export function providerForChoice(name: string, active: ProviderProfile): ProviderProfile {

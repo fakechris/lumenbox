@@ -1,7 +1,7 @@
 import { calibratedTokens, knownContextWindow, noteContextWindow, policyForModel } from "./compaction.ts";
 import type { ProviderProfile } from "./provider.ts";
 
-type Route = Pick<ProviderProfile, "model" | "label" | "baseUrl" | "contextWindow" | "maxTokens">;
+type Route = Pick<ProviderProfile, "model" | "label" | "baseUrl" | "contextWindow" | "windowSource" | "maxTokens">;
 type Size = { total: number; floor: number };
 const wire = (p: Route) => p.label + "|" + (p.baseUrl ?? "");
 
@@ -14,10 +14,13 @@ export class RefreshPressure {
 
   observe(p: Route, usage: unknown) {
     const u = usage as { max_tokens?: number; context_window?: number };
-    const source = u.max_tokens != null ? "usage.max_tokens" : u.context_window != null ? "usage.context_window" :
-      p.contextWindow != null ? "profile" : "unreported";
-    noteContextWindow(p, u.max_tokens ?? u.context_window);
+    const valid = (n?: number) => Number.isSafeInteger(n) && (n ?? 0) > 0;
+    const reported = valid(u.max_tokens) ? u.max_tokens : valid(u.context_window) ? u.context_window : undefined;
+    noteContextWindow(p, reported);
     const window = knownContextWindow(p) ?? null;
+    const source = reported ? (reported === u.max_tokens ? "usage.max_tokens" : "usage.context_window") :
+      knownContextWindow({ ...p, contextWindow: undefined }) ? "usage.cached" :
+      p.contextWindow != null ? p.windowSource ?? "profile" : "unreported";
     const info = { model: p.model, provider: p.label, source, window, trigger: policyForModel(p).triggerTokens };
     const signature = JSON.stringify(info);
     if (signature !== this.observed) this.log({ phase: "window", ...info });

@@ -39,3 +39,14 @@ test("the output reserve and retry relief cannot be discounted", () => {
   pressure.reset("truncated-response");
   assert.ok(pressure.needed(p, size, 2));
 });
+
+test("valid observed limits outrank the configured window even on subsequent responses", () => {
+  const p = { label: "probe", model: "source-test", maxTokens: 100, contextWindow: 100000, windowSource: "configured" as const };
+  const events: object[] = [];
+  const pressure = new RefreshPressure(row => events.push(row));
+  pressure.observe(p, {});
+  pressure.observe(p, { max_tokens: -1, context_window: 50000 });
+  pressure.observe(p, {});
+  assert.deepEqual(events.map(row => Reflect.get(row, "source")), ["configured", "usage.context_window", "usage.cached"]);
+  assert.equal(policyForModel(p).triggerTokens, 32500);
+});
