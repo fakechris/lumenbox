@@ -3087,7 +3087,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
       }
       if (route === "GET /login") {
         const locale = localeOf(req, url); // a code, or a Feishu door to the same session (INV-1701)
-        send(res, 200, loginPageWithDoors(LOGIN_PAGE(locale, bootstrapPending()), webSignInDoors(channelRecords, channelCredentialsSet, configuredPublicUrl()), locale), "text/html");
+        send(res, 200, loginPageWithDoors(LOGIN_PAGE(locale, bootstrapPending()), webSignInDoors(channelRecords, channelCredentialsSet, configuredPublicUrl()), locale, safeNext(url.searchParams.get("next"))), "text/html");
         return;
       }
       const accountReply = await accountRoute(route, req, {
@@ -3199,6 +3199,8 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
             : undefined;
           send(res, 401, signInRecoveryPage(reason, localeOf(req, url), {
             orgView, setup: !orgView && bootstrapPending(), ...(operatorUnlock ? { operatorUnlock } : {}),
+            ...(url.pathname === "/" && url.searchParams.has("skillDraft") && !url.searchParams.has("token")
+              ? { next: safeNext(url.pathname + url.search) } : {}),
           }), "text/html");
           return;
         }
