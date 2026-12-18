@@ -73,8 +73,8 @@ test("review and member links keep only their audience's address, exact digest a
 test("setup rechecks the selected version and agent, never sends and keeps existing drafts", async () => {
   const data = { slug: "weekly-notes", version: 1, digest: "first" };
   let current = data, draft = "", opens = 0, failures = 0, offline = false;
-  const next = { agents: { a: { boxId: "one" } } };
-  const state = vm.createContext({ next, openChat: () => { opens++; }, chatTarget: () => "target", toast() {},
+  const next = { view: "settings", agents: { a: { boxId: "one" } } };
+  const state = vm.createContext({ next, settings: { pane: "mine" }, location: { search: "?orgSkill=weekly-notes" }, render() {}, openChat: () => { opens++; }, chatTarget: () => "target", toast() {},
     failed: () => { failures++; }, chatDraft: () => draft, setChatDraft: (_key: string, text: string) => { draft = text; },
     getJson: async (url: string) => {
       assert.equal(url, "/api/org-skills/offers/mine?shared=weekly-notes&digest=first");
@@ -82,6 +82,7 @@ test("setup rechecks the selected version and agent, never sends and keeps exist
       return { shared: current };
     }, t: (key: string, vars: Record<string, string>) => tr(key, "en", vars) });
   vm.runInContext(NEXT_SET_ORG_SKILLS_JS, state);
+  state.mySkillOffers.link = { shared: data };
   const prepare = (button = new Element()) => state.prepareSharedSkill(data, { value: "a" }, button);
   current = { ...data, version: 2 };
   await prepare();
@@ -93,7 +94,9 @@ test("setup rechecks the selected version and agent, never sends and keeps exist
   await changing;
   const gone = new Element();
   gone.isConnected = false;
+  next.view = "chat";
   await prepare(gone);
+  next.view = "settings";
   offline = true;
   const retry = new Element();
   await prepare(retry);
@@ -105,7 +108,24 @@ test("setup rechecks the selected version and agent, never sends and keeps exist
   await prepare();
   assert.equal(draft, "in progress");
   draft = "";
-  await prepare(retry);
+  await Promise.all([prepare(gone), prepare(retry)]);
   assert.match(draft, /weekly-notes version 1/);
   assert.equal(opens, 2);
+});
+
+test("a failed submission list stays retryable until a successful read confirms the list", async () => {
+  let offline = true;
+  const state = vm.createContext({ next: { view: "settings" }, render() {}, t: () => "", el: () => new Element(),
+    getJson: async (path: string) => {
+      if (offline && path.endsWith("/offers")) throw new Error("offline");
+      return { offers: [] };
+    } });
+  vm.runInContext(NEXT_SET_ORG_SKILLS_JS, state);
+  state.loadOrgSkills();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(state.orgSkills.offers, false);
+  offline = false;
+  state.orgSkillsRetry().children[1].handlers.click();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(state.orgSkills.offers.length, 0);
 });

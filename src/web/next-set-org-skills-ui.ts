@@ -24,7 +24,7 @@ function loadOrgSkills() {
   if (orgSkills.loading) return;
   orgSkills.loading = true;
   getJson("/api/org-skills").then(function (got) { orgSkills.data = got; }, function () { orgSkills.data = false; })
-    .then(function () { return getJson("/api/org-skills/offers").then(function (got) { orgSkills.offers = got.offers || []; }, function () { orgSkills.offers = []; }); })
+    .then(function () { return getJson("/api/org-skills/offers").then(function (got) { orgSkills.offers = got.offers || []; }, function () { orgSkills.offers = false; }); })
     .then(function () { orgSkills.loading = false; if (next.view === "settings") render(); });
 }
 /** What the Admin is told with a publish: where an install looks to land outside what a box keeps. */
@@ -325,24 +325,29 @@ function readSharedSkill(slug, digest) {
 
 function prepareSharedSkill(data, pick, button) {
   var id = pick.value, agent = next.agents[id];
-  if (!agent || button.disabled) return;
-  var box = agent.boxId;
+  if (!agent || button.disabled || data.preparing) return;
+  var box = agent.boxId, address = location.search;
+  data.preparing = id;
   pick.disabled = button.disabled = true;
+  function finish() {
+    delete data.preparing;
+    if (next.view !== "settings" || settings.pane !== "mine" || location.search !== address || !mySkillOffers.link || mySkillOffers.link.shared !== data) return false;
+    if (button.isConnected) pick.disabled = button.disabled = false;
+    else render();
+    return true;
+  }
   return readSharedSkill(data.slug, data.digest).then(function (result) {
-    if (!button.isConnected) return;
+    if (!finish()) return;
     var current = result.shared;
     if (!current || current.slug !== data.slug || current.digest !== data.digest || current.version !== data.version ||
         !next.agents[id] || next.agents[id].boxId !== box) {
-      pick.disabled = button.disabled = false; toast(t("ui.next.orgSkills.unavailable")); return;
+      toast(t("ui.next.orgSkills.unavailable")); return;
     }
     openChat(id);
     var key = chatTarget();
     if (chatDraft(key)) { toast(t("ui.next.orgSkills.existingDraft")); return; }
     setChatDraft(key, t("ui.next.orgSkills.setupDraft", { slug: current.slug, version: current.version }));
-  }, function (error) {
-    pick.disabled = button.disabled = false;
-    if (button.isConnected) failed(error);
-  });
+  }, function (error) { if (finish()) failed(error); });
 }
 
 function skillLinkBlock() {
@@ -391,6 +396,7 @@ function skillLinkBlock() {
     var pick = selectOf([["", t("ui.next.orgSkills.chooseAgent")]].concat(agents), "");
     var start = el("button", "act-primary", t("ui.next.orgSkills.configure"));
     start.disabled = true;
+    if (data.preparing) { pick.value = data.preparing; pick.disabled = true; }
     pick.addEventListener("change", function () { start.disabled = !pick.value; });
     start.addEventListener("click", function () { prepareSharedSkill(data, pick, start); });
     box.appendChild(pick); box.appendChild(start);
@@ -445,15 +451,25 @@ function offerSkillBlock() {
   return box;
 }
 
+function orgSkillsRetry() {
+  var message = el("div", "dept-row"), retry = el("button", "act", t("ui.next.ask.retry"));
+  message.appendChild(el("span", "why", t("ui.next.orgSkills.reviewFailed")));
+  retry.disabled = orgSkills.loading;
+  retry.addEventListener("click", function () { retry.disabled = true; loadOrgSkills(); });
+  message.appendChild(retry);
+  return message;
+}
+
 function orgSkillsBlock() {
   if ((team.installation || {}).mode === "single-machine" || !canOperateInstallation()) return null;
   if (orgSkills.data === null) { loadOrgSkills(); return null; }
-  if (orgSkills.data === false) return null;
+  if (orgSkills.data === false) return orgSkillsRetry();
   var box = el("section", "setting"), skills = orgSkills.data.skills || [], add = el("details", "fold");
   box.id = "org-admin-skills"; box.setAttribute("tabindex", "-1");
   box.setAttribute("data-org-skills", "library");
   box.appendChild(el("h2", "group", t("ui.next.orgSkills.title")));
   box.appendChild(el("p", "why", t("ui.next.orgSkills.note")));
+  if (orgSkills.offers === false) box.appendChild(orgSkillsRetry());
   var waiting = orgSkills.offers || [], params = new URLSearchParams(location.search);
   var target = linkedSkillOffer(waiting, params);
   if (params.has("orgOffer") && orgSkills.offers && orgSkills.focused !== params.toString()) {

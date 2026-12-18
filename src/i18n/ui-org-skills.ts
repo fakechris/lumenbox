@@ -3,6 +3,7 @@ export const UI_ORG_SKILLS: Record<string, readonly [string, string]> = {
   "ui.next.orgSkills.preview": ["查看提报内容", "Review draft"],
   "ui.next.orgSkills.reviewLink": ["管理员审阅链接", "Admin review link"],
   "ui.next.orgSkills.copyLink": ["复制链接", "Copy link"],
+  "ui.next.orgSkills.reviewFailed": ["暂时无法读取组织技能或提报，请重试。", "Could not load organisation skills or submissions. Try again."],
   "ui.next.orgSkills.reviewGone": ["这份提报已处理或链接不匹配。请核对组织技能库中的当前版本。", "This submission was decided or the link does not match. Check the current version in the organisation library."],
   "ui.next.orgSkills.existingDraft": ["已保留原有草稿。处理完草稿后，重新打开技能链接即可配置。", "Your existing draft is preserved. Finish it and reopen the skill link to start setup."],
   "ui.next.orgSkills.shared": ["组织技能链接", "Organisation skill link"],
