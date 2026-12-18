@@ -2323,7 +2323,7 @@ ${outcome.text}`;
   };
   const closedDelivery = (round: number, response?: Anthropic.Message) => {
     const receipt = !signal.aborted && !step.pending && !personStopped() && !deps.policy?.isStopped(agent.id) &&
-      autoClosedDeliveryReceipt(deliveredTask(), turnId, chinese);
+      autoClosedDeliveryReceipt(deliveredTask(), turnId, chinese, conversation);
     if (!receipt) return false;
     const text = finalDeliveryText(response);
     if (!text && textAt) emit(replacePartialDelivery(agent.id, round, attempt));
