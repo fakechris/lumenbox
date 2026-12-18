@@ -167,8 +167,8 @@ export interface DoorSignInDeps {
   principals: { reload(): void; isKnown(identity: string): boolean; resolve(identity: string): { id: string; name: string } };
   /** For an identity nobody holds: an Admin's activation makes them a roster person now, or they have asked to join (activation-routes.ts). */
   admit(channelId: string, subject: string, name: string): "admitted" | "asked" | "refused";
-  /** The session cookie for a person on the roster. */
-  sessionCookie(identity: string, principalId: string): string;
+  /** The session cookie(s) for a person on the roster. */
+  sessionCookie(identity: string, principalId: string, cookieHeader?: string): string | string[];
   send(res: ServerResponse, status: number, body: unknown, type?: string): void;
   log(line: string): void;
   /** Whether cookies say `Secure` (the installation is reached over https). */
@@ -323,7 +323,8 @@ export function doorSignInHandler(deps: DoorSignInDeps): (url: URL, res: ServerR
         deps.attempts?.succeeded?.(res, person.id);
         return;
       }
-      res.writeHead(302, { "set-cookie": [deps.sessionCookie(identity, person.id)], location: pending.next });
+      const issued = deps.sessionCookie(identity, person.id, res.req?.headers.cookie);
+      res.writeHead(302, { "set-cookie": Array.isArray(issued) ? issued : [issued], location: pending.next });
       res.end();
       deps.log(`web login: ${identity} via ${record.type} door ${channelId} (${person.name})`);
       deps.attempts?.succeeded?.(res, person.id);

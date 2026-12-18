@@ -154,6 +154,7 @@ test("A3: a transcript write that fails loses the summary, never the history, an
   const history: TranscriptEntry[] = [user(CONSTRAINT), ...Array.from({ length: 14 }, (_, i) => pair(i)).flat()];
   const unchanged = await h.run(history);
   assert.equal(unchanged, history, "the history returned is the one given: nothing adopted");
+  assert.equal(h.events.length, 0, "a failed write is not an adopted compaction");
   assert.equal(h.persisted.length, 0);
   assert.ok(h.logs.some(l => /could not record the compaction \(disk full\); sending uncompacted/.test(l)));
   // The process "comes back": the next pass computes again from the untouched history.

@@ -213,6 +213,22 @@ function needActs(box, row, reply) {
     answer.addEventListener("click", function () { replyOn(row); });
     acts.appendChild(answer);
   }
+  // Away from its conversation a request for words had only "Remind me later" (INV-3249): it can be answered where it was
+  // asked, or ended when the answer no longer matters, and one left for days says for how long.
+  if (!reply && (family === "tell" || !acts.childNodes.length) && family !== "release") {
+    var go = el("button", "act-primary", t("ui.next.need.answerThere"));
+    go.dataset.needWay = "answer";
+    go.addEventListener("click", function () { if (typeof closePanel === "function") closePanel(); showConversation(row.assigneeId, row.conversation || "main"); });
+    var drop = el("button", "act", t("ui.next.need.notNeeded"));
+    drop.dataset.needWay = "drop"; drop.title = t("ui.next.need.title.notNeeded", { name: name });
+    drop.addEventListener("click", function () {
+      drop.disabled = true;
+      postJson("/api/tasks/update", { id: row.id, status: "done" }).then(function () { toast(t("ui.next.done.markedDone")); readAgain(["attention", "state"], row.id); }, function (error) { drop.disabled = false; failed(error); });
+    });
+    acts.appendChild(go); acts.appendChild(drop);
+    var waited = Math.floor((Date.now() - Date.parse(row.updatedAt || "")) / 86400000);
+    if (waited >= 3) box.appendChild(el("div", "why", t("ui.next.need.waited", { n: waited })));
+  }
   if (family !== "release") acts.appendChild(laterButton(row.id, function () { if (panel.taskId === row.id) loadPanel(); readAgain(["attention", "state"], row.id); }));
   box.appendChild(acts);
 }

@@ -366,7 +366,7 @@ function secretsBlock() {
       when: new Date(used.at).toLocaleString() }) : "";
     var note = [secret.description, holders ? t("ui.next.team.heldBy", { who: holders }) : "", last, (secret.domains || []).join(", "),
       (needed[secret.id] || []).length ? t("ui.next.team.neededBy", { who: needed[secret.id].join(", ") }) : ""];
-    var text = el("span", ""); text.appendChild(el("b", "", secret.id)); text.appendChild(el("div", "why", note.filter(Boolean).join(" · ")));
+    var text = el("span", ""); text.appendChild(el("b", "", secret.name || secret.id)); text.appendChild(el("div", "why", note.filter(Boolean).join(" · ")));
     (secret.restricted ? [] : secret.grants || []).filter(function (grant) { return grant.holder.indexOf("agent:") === 0; }).forEach(function (grant) {
       var flip = el("button", "act", t(grant.sandbox ? "ui.next.team.hostOnly" : "ui.next.team.allowSandbox", { who: secretHolder(grant.holder) }));
       flip.addEventListener("click", function () {

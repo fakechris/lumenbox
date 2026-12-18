@@ -15,6 +15,19 @@ import { classifyFailure, decideRetry } from "./transient.ts";
 
 const noRetry = (error: unknown) => decideRetry({ error, attempt: 1, aborted: false, outputProduced: false });
 
+test("Go plan exhaustion uses the structured type, including a status-prefixed SDK envelope", () => {
+  const error = { type: "GoUsageLimitError", message: "monthly" };
+  const body = { type: "error", error };
+  for (const failure of [{ status: 429, error: body }, new OpenAIWireError(429, JSON.stringify(body)),
+    { status: 429, message: "429 " + JSON.stringify(body) }]) {
+    assert.equal(classifyFailure(failure), "usage_limit");
+    assert.equal(noRetry(failure).retry, false);
+  }
+  assert.equal(classifyFailure({ status: 429, message: "GoUsageLimitError monthly" }), "capacity");
+  assert.equal(classifyFailure({ status: 429, error: { type: "rate_limit_error", message: error.type } }), "capacity");
+  assert.equal(classifyFailure({ status: 401, error }), "permanent");
+});
+
 test("MiniMax 2056 rests and 2062 does not, including when the sentence says the opposite", () => {
   const quota = { status: 429, error: { type: "rate_limit_error", message: "limit", code: 2056 } };
   assert.equal(dispositionOf(quota), "quota_hold");

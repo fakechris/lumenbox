@@ -848,6 +848,24 @@ test("a routine's declared tools travel with every run of it, timed or by hand (
   assert.deepEqual(scopes, [["read_file", "WebSearch"], undefined, ["read_file", "WebSearch"]]);
 });
 
+test("routine status names its effective runner separately from the configured agent", async () => {
+  const routine = { slug: "watch", name: "Watch", path: "/watch", schedule: scheduleOf("@every 30m") };
+  const scheduler = new Scheduler({
+    due: async () => [
+      { ...routine, boxId: "home" },
+      { ...routine, boxId: "east" },
+      { ...routine, slug: "borrowed", boxId: "east", runAs: "ada" },
+    ],
+    listeners: async () => [{ slug: "listen", name: "Listen", path: "/listen", match: "deploy", boxId: "east" }],
+    defaultAgent: box => box === "east" ? "mia" : "ada",
+    resolveAgent: name => name, run: async () => {}, path: null,
+  });
+  const rows = await scheduler.status({ includeListeners: true });
+  assert.deepEqual(rows.map(row => [row.slug, row.agent, row.runnerId]), [
+    ["watch", undefined, "ada"], ["watch", undefined, "mia"], ["borrowed", "ada", undefined], ["listen", undefined, "mia"],
+  ]);
+});
+
 test("observe mode records what would have run and runs nothing; off is never evaluated; auto runs (INV-1458)", async () => {
   const runs: string[] = [];
   const observed: { slug: string; would: string }[] = [];

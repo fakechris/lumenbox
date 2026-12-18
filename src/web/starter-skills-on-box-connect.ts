@@ -9,11 +9,12 @@ export async function seedConnectedStarterSkills(
     skillsFor: (id: string) => { refresh: (force?: boolean) => Promise<unknown> };
   },
   skillsDir: (boxId: string) => string,
-  log: (line: string) => void
+  log: (line: string) => void,
+  boxId?: string,
 ): Promise<void> {
   let connected: { id: string; name: string; connected: boolean }[];
   try {
-    connected = host.boxStatus().filter(status => status.connected);
+    connected = host.boxStatus().filter(status => status.connected && (boxId === undefined || status.id === boxId));
   } catch (error) {
     log(`starter skills: could not list connected boxes: ${error instanceof Error ? error.message : String(error)}`);
     return;

@@ -42,7 +42,7 @@ export interface DisplayTool {
   result?: string;
   isError?: boolean;
   /** For AskUser: the question and its answers, so the page can draw the card again on reload. */
-  question?: { question: string; options?: string[]; fallback?: string; questionId?: string };
+  question?: { question: string; options?: string[]; fallback?: string; questionId?: string; closed?: true };
   /** For ShowUI: the card as A2UI messages, so the page can draw it again on reload (docs/79). */
   surface?: SurfaceDraw;
   /** For edit_file: what changed, as `-`/`+` lines, so the row reads as a diff rather than two paragraphs (INV-112). */
@@ -248,7 +248,7 @@ export function toDisplayEntries(
   heardOf: (messageId: string) => HeardRow | undefined = () => undefined,
   /** What the host recorded the agent saying in a turn (heard-record.ts): where it has rows, they decide what is a bubble. */
   saidOf: (turnId: string) => readonly SaidRow[] = () => [],
-  questionIdOf: (turnId: string, toolUseId: string) => string | undefined = () => undefined
+  questionIdOf: (turnId: string, toolUseId: string) => string | { id: string; closed: true } | undefined = () => undefined
 ): DisplayEntry[] {
   const saidHere = (turnId: unknown, kind: SaidRow["kind"], text: string): boolean | undefined => {
     const rows = typeof turnId === "string" ? saidOf(turnId) : [];
@@ -327,7 +327,7 @@ export function toDisplayEntries(
           detail: toolDetail(String(block.name ?? ""), block.input, roster),
           ...delegateOf(String(block.name ?? ""), block.input, roster),
           ...(question !== undefined
-            ? { question: { ...question, ...(questionId !== undefined ? { questionId } : {}) } }
+            ? { question: { ...question, ...(typeof questionId === "object" ? { questionId: questionId.id, closed: true as const } : questionId !== undefined ? { questionId } : {}) } }
             : {}),
           ...(block.name === "ShowUI" && surfaceDrawOf(block.input) !== undefined
             ? { surface: surfaceDrawOf(block.input)! }

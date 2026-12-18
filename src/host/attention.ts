@@ -33,7 +33,7 @@ import { askLines, askOf, type PersonAsk } from "./person-ask.ts"; import { rece
 import { questionsOn, STAGE_LABEL, stageWorldOf, type TaskStage, taskStage } from "./task-stage.ts";
 import { routineOfKey } from "./routine-ledger.ts";
 import { endsInAutomations, type StallFacts, stallWords, wayOut } from "./routine-stall.ts";
-import { requestWait } from "./request-settlement.ts";
+import { dispatchablePursuit, requestWait } from "./request-settlement.ts";
 import { holdsConversation } from "./task-attention.ts";
 import { ageingArchiveAt } from "./task-aging-sweep.ts";
 import { APPROVAL_MAX_AGE_MS, describeAge } from "./approval-wait.ts";
@@ -54,6 +54,7 @@ export interface AttentionItem {
   titleParts?: TitleParts;
   /** One line a person can act on without opening anything. */
   detail: string;
+  reauthorization?: { requesterName?: string; accessLost: boolean; automatic: boolean };
   /**
    * For a reply to a chat whose send was not confirmed (INV-2849): the owed reply's id, which sending it again or discarding it
    * names; when; and whether it is known not to have gone (`not-sent`) or may have arrived (`unknown`). `error`: the host's sentence.
@@ -78,7 +79,7 @@ export interface AttentionItem {
   /** The one person it waits on, when it is one person's: a question put to them, their own work's close or re-authorising (INV-2350). */
   for?: string;
   dutyView?: { snapshot: string; hidden: boolean };
-  duty?: { kind: import("./routine-help.ts").HelpKind; version: number; process: string; alertId?: string; question?: string; at?: string; runId?: string };
+  duty?: { kind: import("./routine-help.ts").HelpKind; version: number; process: string; alertId?: string; question?: string; asked?: string; at?: string; runId?: string };
   /** The task's stage by the table in task-stage.ts (INV-1464), on items that are about a task. */
   stage?: TaskStage;
   /** The request has no registered continuation and is back with its requester. */
@@ -96,7 +97,7 @@ export interface AttentionItem {
   expired?: { target: string; at: string; boxId?: string; unsent?: true };
   draft?: Pick<Draft, "id" | "kind" | "target" | "body" | "why" | "background" | "taskId" | "level" | "agentName" | "createdAt" | "routine">;
   /** Routine identity when this item can rerun a missed/blocked routine window from Needs you (INV-2960). */
-  routine?: { slug: string; boxId?: string; missed?: number; since?: string };
+  routine?: { slug: string; boxId?: string; missed?: number; since?: string; /** The run a handed failure is about, so its row is marked among the routine's runs (INV-3240). */ run?: string };
   /** A routine's skipped windows (INV-2646), whole: the page words the count, the cause and the way out in its own language. */
   stall?: StallFacts;
   /** An urgent event, or an urgent routine's stall (INV-2643): listed before everything else. */
@@ -517,9 +518,10 @@ export function attentionFor(input: AttentionInput): Attention {
       ...(entry.help?.owner ? { for: handler(entry.help)!, duty: { process: entry.help.origin?.process ?? routine?.slug ?? entry.subject ?? "", kind: entry.help.kind, version: entry.help.duty?.length ?? 0,
         ...(entry.firstAt ? { at: entry.firstAt } : {}), ...(entry.help.origin?.runId ? { runId: entry.help.origin.runId } : {}),
         ...(entry.help.duty?.at(-1)?.question ? { question: entry.help.duty.at(-1)!.question } : {}),
+        ...(entry.help.asked ? { asked: entry.help.asked } : {}),
         ...(entry.help.alertId ? { alertId: entry.help.alertId } : {}) } } : {}),
       place: routine ? { view: "auto", routine: routine.slug, ...(routine.boxId ? { boxId: routine.boxId } : {}) } : { view: "system" },
-      detail: entry.help ? entry.help.duty?.at(-1)?.question ?? "Review the routine in Automations. Retry when ready. Dismissing this message does not approve any action."
+      detail: entry.help ? entry.help.duty?.at(-1)?.question ?? entry.help.asked ?? "Review the routine in Automations. Retry when ready. Dismissing this message does not approve any action."
         : `${entry.attempt > 1 ? `${entry.attempt} such events since this was last dismissed; this is the latest. ` : ""}Dismiss it once you have seen it.`,
       ...(entry.agent !== undefined ? { agentId: entry.agent, with: who! } : {}),
     });
@@ -531,7 +533,7 @@ export function attentionFor(input: AttentionInput): Attention {
     mine.push({ kind: "exception", ref: entry.id, ignored: { code: "failure-stays" },
       ...said(entry.task !== undefined ? "retry-task" : "retry", { kind: entry.kind, n: entry.attempt, what: entry.subject.slice(0, 80), ...(entry.task !== undefined ? { id: entry.task } : {}) }), detail: `${entry.reason}${entry.handedBy !== undefined ? ` · handed to ${entry.handedBy}` : ""}; retry it or dismiss it in Issues`,
       ...(routine !== undefined ? { resolution: { kind: entry.outcome === "unreported" ? "unreported" as const : canRetryException(entry) ? "retry" as const : "inspect" as const, subject: routine.slug },
-        routine: { slug: routine.slug, ...(routine.boxId !== undefined ? { boxId: routine.boxId } : {}) } } : {}),
+        routine: { slug: routine.slug, ...(routine.boxId !== undefined ? { boxId: routine.boxId } : {}), ...(entry.work?.run !== undefined ? { run: entry.work.run } : {}) } } : {}),
       ...(entry.agent !== undefined ? { agentId: entry.agent } : {}), place: { view: "system" } });
   }
 
@@ -600,12 +602,18 @@ export function attentionFor(input: AttentionInput): Attention {
     if (!isLive(task) || input.agentIds && taskAudience(task,input.agentIds,input.personIds) !== "user") continue;
     // A wake the mandate refused (INV-1457): the work waits for the person whose word it was.
     const stale = task.mandate?.stale;
-    if (stale !== undefined && task.mandate?.withdrawn === undefined && isMe(task.mandate?.by ?? task.requester)) {
+    const grantor = task.mandate?.by ?? task.requester;
+    if (stale !== undefined && task.mandate?.withdrawn === undefined && isMe(grantor)) {
+      const requesterName = input.nameOf(grantor);
+      const accessLost = stale.reasons.includes("requester-cannot-drive");
+      const automatic = task.assigneeId !== undefined && task.conversation !== undefined && dispatchablePursuit(task)
+        && (grantor === task.requester || accessLost && stale.reasons.length === 1);
       mine.push({
         kind: "reauthorize",
         ref: task.id, stage: stages[task.id],
         ...said("reauthorize", { id: task.id, title: task.title }), ignored: { code: "stays-stopped" },
         detail: `${describeStale(stale.reasons)}; reply on it to continue, or stop it`,
+        reauthorization: { ...(requesterName && requesterName !== grantor ? { requesterName } : {}), accessLost, automatic },
         ...(task.assigneeId !== undefined ? { with: input.nameOf(task.assigneeId) } : {}),
       });
     }

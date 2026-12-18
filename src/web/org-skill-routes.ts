@@ -25,6 +25,7 @@ import { ORG_SKILL_SETUP_LEDGER, type OrgSkillSetup } from "../host/org-skill-se
 import { reviewWarnings, setupSummary } from "../host/org-skill-gate.ts";
 import { attachOrgSkills, type BoxSyncStatus, type OrgSkillSync, type OrgSkillsHost } from "../host/org-skill-sync.ts";
 import { type OrgSkillOffer, type OrgSkillRefusal, OrgSkills, publishRefusal, type SkillFiles, slugFor } from "../host/org-skills.ts";
+import { readShare } from "../host/skill-share.ts";
 import { IMPORT_MAX_FILES } from "../host/skill-import.ts";
 import { parseSkillFile, SKILL_FILENAME } from "../host/skills.ts";
 import { parseTemplate } from "../host/template.ts";
@@ -42,13 +43,14 @@ const REFUSAL: Record<OrgSkillRefusal, { status: number; code: ErrorCode }> = {
 export interface SkillBox {
   listDir(path: string): Promise<{ entries: { name: string; type: string }[] }>;
   readFile(path: string): Promise<{ content: string; truncated?: boolean }>;
+  downloadFile?: Parameters<typeof readShare>[0]["downloadFile"];
 }
 
 export interface OrgSkillRouteDeps {
   library: OrgSkills;
   sync: Pick<OrgSkillSync, "status" | "syncBox">;
   /** The boxes of the installation the caller may enter, with each one's own skills directory. */
-  boxes: () => readonly { id: string; name: string; skills: string }[];
+  boxes: () => readonly { id: string; name: string; work?: string; skills: string }[];
   box: (boxId: string) => SkillBox | undefined;
   readJson: () => Promise<Record<string, unknown>>;
   params: URLSearchParams;
@@ -116,6 +118,15 @@ export async function orgSkillRoute(route: string, deps: OrgSkillRouteDeps): Pro
     return { status: 200, body: { boxes: mineToAnswer() } };
   }
   if (route === "GET /api/org-skills/offers/mine") {
+    const shared = deps.params.get("shared");
+    if (shared !== null) {
+      const current = deps.library.get(shared);
+      if (!current || current.digest !== deps.params.get("digest") || !deps.library.filesOf(current)) {
+        return { status: 404, body: apiError("org-skill-unknown", { why: "This version is no longer available." }) };
+      }
+      const { slug, version, description, digest } = current;
+      return { status: 200, body: { shared: { slug, version, description, digest } } };
+    }
     const offers = deps.library.offers().filter(offer => offer.by === deps.by()).map(offerView);
     return { status: 200, body: { offers, sources: deps.boxes().map(box => ({ id: box.id, name: box.name })) } };
   }
@@ -173,6 +184,18 @@ export async function orgSkillRoute(route: string, deps: OrgSkillRouteDeps): Pro
     const from = deps.boxes().find(box => box.id === body.box);
     const client = from === undefined ? undefined : deps.box(from.id);
     if (from === undefined || client === undefined || !/^[A-Za-z0-9._-]+$/.test(skill) || skill.startsWith(".")) return { status: 404, body: apiError("org-skill-box") };
+    if (Object.hasOwn(body, "draft")) {
+      if (!from.work || body.draft !== true) return { status: 400, body: apiError("org-skill-invalid", { why: "Invalid draft request." }) };
+      const pkg = await readShare(client, from.work, skill, deps.library.held());
+      if ("code" in pkg) return refused(pkg);
+      const warnings = reviewWarnings(pkg.files);
+      if (body.digest === undefined) return { status: 200, body: { preview: pkg, warnings } };
+      if (body.digest !== pkg.digest) return { status: 409, body: apiError("org-skill-invalid", { why: "The draft changed. Preview the current files first." }) };
+      const result = deps.library.offer(pkg.slug, pkg.files, deps.by(), `box:${from.id}/draft/${skill}`);
+      if (!result.ok) return refused(result);
+      deps.log(`organisation skills: ${deps.by()} offered draft ${result.offer.id}`);
+      return { status: 200, body: { offer: offerView(result.offer), warnings } };
+    }
     const read = await readBoxSkill(client, `${from.skills}/${skill}`);
     if (typeof read === "string") return { status: 400, body: apiError("org-skill-invalid", { why: `${skill} could not be read from ${from.name}: ${read}` }) };
     const result = deps.library.offer(/^[a-z0-9][a-z0-9._-]*$/.test(skill) ? skill : slugFor(read), read, deps.by(), `box:${from.id}/${skill}`);

@@ -28,6 +28,7 @@ export const WORDS = {
     setup: "把 aimdr 配好", setupAgain: "把 aimdr 配好，再试一次", slowRead: "用一句话说说进度",
     modelConnect: "再发一次，看看模型连不连得上",
     multiStep: "按最新方法论正常重做一次",
+    skillPreview: "准备组织技能分享草稿",
   },
   en: {
     report: "Generate the quarterly report", essay: "Write a very long summary", stopPeer: "Carry on the work in the other topic",
@@ -49,6 +50,7 @@ export const WORDS = {
     setup: "Set up aimdr", setupAgain: "Set up aimdr again", slowRead: "Give me the progress in one line",
     modelConnect: "Send this again and see if the model connects",
     multiStep: "Redo the analysis normally from scratch",
+    skillPreview: "Prepare a draft to share a skill with the organisation",
   },
 };
 
@@ -126,7 +128,23 @@ const text = (words, extra = {}) => ({ type: "text", text: words, ...extra });
  * did not, the agent makes one, as an agent does when work outlives one reply.
  */
 export function reply(lang, said, turn) {
-  const w = WORDS[lang], s = SAYS[lang], has = words => said.includes(words), { rounds, done, taskOf } = turn;
+  const w = WORDS[lang], s = SAYS[lang], has = words => said.includes(words), { rounds, done, taskOf, seen } = turn;
+  if (has(w.skillPreview)) {
+    const draft = { format: "skill-share/1", slug: "walk-notes", description: "Check notes", setup: "Choose a local folder.", instructions: "Check the notes." };
+    if (rounds === 0) return [call("write_file", { path: "/home/box/work/skill-drafts/walk-notes.json", content: JSON.stringify(draft), overwrite: true })];
+    if (rounds === 1) return [call("FindMcpTool", { tool: "PackTemplate" })];
+    if (rounds === 2) return [call("UseMcpTool", { tool: "PackTemplate", arguments: { description: draft.description, skill_draft: draft.slug } })];
+    return [text(lang === "zh" ? "草稿已准备好。" : "The draft is ready.")];
+  }
+  if (has("walk-paused-routine")) {
+    if (rounds === 1) return [call("edit_file", {
+      path: "/home/box/work/skills/walk-paused-routine/SKILL.md", old: "invalid-cron", new: '"0 9 * * 1"',
+    })];
+    return rounds ? [text(seen?.includes("scheduler discovered") ? (lang === "zh" ? "已写入。" : "Written.") : seen)] : [call("write_file", {
+      path: "/home/box/work/skills/walk-paused-routine/SKILL.md", overwrite: true,
+      content: '---\ndescription: Walk the weekly schedule\nschedule: invalid-cron\ntimezone: Asia/Shanghai\npaused: true\nmode: auto\n---\nCheck the notes.',
+    })];
+  }
   if (has(w.planOnly) || said.trim() === w.resumePlan) {
     const resumed = said.trim() === w.resumePlan;
     return rounds < 1

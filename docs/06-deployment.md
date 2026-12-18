@@ -136,6 +136,7 @@ and bind the web server where the gate can reach it.
 | `MINIMAX_CODE_GLOBAL_API_KEY` | — | MiniMax (global) credential. If you previously used the China-named variable for a global account, move the key to this variable or save it again under MiniMax (global) in Settings → Model. |
 | `OPENCODE_API_KEY` | — | OpenCode Go credential (preset `opencode-go`). Go asks each conversation for a stable `x-opencode-session`, which only this preset sends. |
 | `AGENTBOX_USER_AGENT` | `LumenBox/<version>` | What every model request names itself; also in Settings → Model. One line of printable ASCII, at most 200 characters. |
+| `AGENTBOX_BRAND_FILE` | — | OEM name for the sidebar, the document title and the sign-in sentence. A JSON file `{"name","href?","title?","mark?"}`. `href`, when set, is an `http` or `https` URL and the sidebar word links to it in a new tab. Unset, the name stays LumenBox and is not a link. Read once at startup; a file that cannot be read refuses to start. |
 | `AGENTBOX_WIDTH` / `_HEIGHT` | 1280×800 | Desktop size |
 | `AGENTBOX_MEMORY` / `_CPUS` | 4g / half the engine's cores (at least 2) | Container limits; the CPU one is also in Settings → Boxes |
 | `AGENTBOX_EGRESS_RELAY` / `_TOKEN` | — | Egress |

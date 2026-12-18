@@ -1,5 +1,5 @@
 import { connectorsFor } from "./connector-tools.ts";
-import { toolResultBlock, ExecutionNotice } from "./tool-outcome.ts";
+import { toolResultBlock, ExecutionNotice, decorateToolOutcome } from "./tool-outcome.ts";
 import { commitToolResults } from "./tool-outcome.ts";
 import { hadAnswered, toolUnavailableNote } from "./turn-closing.ts";
 import type { ResultChecks } from "./result-check-policy.ts";
@@ -10,10 +10,11 @@ import { POPPY_TOOLS } from "./poppy-tools.ts";
 import { needsComputer, unavailableMessage } from "./tool-capabilities.ts"; import { EVAL_WITHHELD_TOOLS, MissingTools } from "./missing-tools.ts";
 import { SIDE_TURN_NOTE, sideTurnBudget } from "../agents/side-work.ts";
 import { requestOutcome } from "./request-settlement.ts";
-import { personMessage, waitHow, workHistoryConversation, workRegistry } from "../agents/work-attention.ts";
+import { noticeHistory, personMessage, waitHow, workHistoryConversation, workRegistry } from "../agents/work-attention.ts";
 import { progressContext as openProgressContext, selectedProgressBinding } from "./progress-admission.ts";
 import { admittedTaskBinding, takenTaskBinding, hasAdmittedTask } from "./execution-binding.ts";
 import { observeExecution, observedReplay } from "./execution-observer.ts";
+import { tellToolReceipt } from "./skill-share.ts";
 /**
  * The agent turn loop.
  *
@@ -76,7 +77,7 @@ import {
 } from "./transient.ts"; import { keyOf as fallbackKey, nextFallback, switchLine, type Runtime as FallbackRuntime } from "./provider-fallback.ts";
 import { cacheMetering, cacheReadShare, type UsageKind, type UsageLog, type UsageRecord } from "./usage.ts"; import type { SpendLimits, SpendVerdict } from "./spend-limits.ts"; import { ContinuousRun, goalBudgetOnlyAlerts } from "./continuous-work.ts";
 import { chooseRelevant, memoryProjectionManifest, SHARED_CHAR_BUDGET, type MemoryRecall } from "./memory.ts"; import { recallable } from "./memory-scope.ts"; import type { OrgKnowledge } from "./org-knowledge.ts"; import type { MemoryConflicts } from "./memory-conflicts.ts";
-import { egressDeniedBlock, type NetworkEventLog } from "../egress/events.ts";
+import type { NetworkEventLog } from "../egress/events.ts";
 import { needsReview, type ReviewInput, type ReviewMode, type Verdict } from "./auto-review.ts";
 import type { HookRunner } from "./hooks.ts";
 import { laneOf } from "../agents/bus.ts"; import { inboundChannel } from "./model-text.ts";
@@ -120,7 +121,7 @@ import { DURABLE_RESULT_CHARS, type ResolutionConfig } from "../protocol/index.t
 import type { KeptEvidence } from "./resume.ts";
 import { keepToolResult, readKeptSources, RESULT_KEPT_MARKER } from "./results.ts"; import { retainLiveResults, requestHistory } from "./cold-results.ts";
 import { RefreshPressure } from "./refresh-pressure.ts";
-import { routineSources } from "./routine-sources.ts";
+import { routineSources, withRunCalls } from "./routine-sources.ts";
 import { previousSummary, showEvidence } from "./evidence-view.ts";
 import { keptPointer, parseKeptPointer } from "./fetched.ts";
 import { checkQuotes, quoteReportLine } from "./quote-check.ts"; import { answerAfterSendBack, NOT_YET_SEEN } from "./sent-back.ts"; import { unrequestedTurn } from "./turn-standing.ts";
@@ -171,8 +172,10 @@ import { agentVersionOf } from "./agent-version.ts";
 import { changeNotice, readStanding, takeChanges } from "./standing.ts";
 import type { McpManager } from "./mcp.ts";
 import { TOOL_BUDGET_WARNING } from "./mcp.ts";
-import { imageRefusalOf, replaceRefusedImages } from "./image-refusal.ts";
+import { imageRefusalOf } from "./image-refusal.ts";
+import { classifyOverflow, isTruncatedByContext, rejectedInput, shedForRetry } from "./turn-overflow.ts";
 import { deliveryReceipt, turnLimitReport, budgetWarning, replayNote, TurnBudget, type TurnBudgetConfig } from "./turn-budget.ts";
+import { LAST_DELIVERY_CALL, responseText } from "./turn-delivery.ts";
 import { writePathKey, writePaths } from "./write-path.ts";
 import { outboundRedactor, redactEvent, redactResult } from "./redact-outbound.ts";
 import { executionTarget, lookupPair, splitRoster, sharedRoutineScope } from "./tool-roster.ts";
@@ -180,6 +183,8 @@ import { ALL_MCP_TOOLS, isMcpEntry, narrowTools, toolAllowed } from "./scopes.ts
 import { conversationIdFor, MAIN_CONVERSATION } from "../agents/registry.ts";
 import { effortConfig, summaryRuntimeFor, type Effort, type ProviderProfile } from "./provider.ts";
 import { type LocalReach, offersLocal } from "./local-reach.ts";
+
+export { classifyOverflow, isTruncatedByContext, rejectedInput, truncateOldestResultsForTest, type Overflow } from "./turn-overflow.ts";
 
 /**
  * Round cap.
@@ -219,173 +224,6 @@ const MAX_MALFORMED_RETRIES = 1;
  */
 const FILED_ANSWER_FLOOR = 80;
 
-export function rejectedInput(error: unknown): boolean {
-  const status = (error as { status?: unknown } | null)?.status;
-  return status === 400 || status === 413 || status === 422;
-}
-
-/** What kind of "too big" a provider is complaining about, or undefined if it is not that. */
-export type Overflow = "context-window" | "too-many-images" | "refused-image";
-
-/**
- * Reads a provider error for the two distinct ways a request can be too large.
- *
- * They are separate because the fixes are separate: a context-window overflow is about total tokens
- * and is helped by dropping anything, while an image-count limit is about the *number* of images
- * regardless of size and is only helped by dropping images. Treating them as one thing means
- * shedding text to fix an image-count error and failing again with the same message.
- *
- * Matched on message text because that is what providers actually give us — status codes are shared
- * with unrelated failures, and an over-broad match here would turn a genuine bug into a silent
- * retry. Hence the specific phrases rather than a search for "token" or "large".
- */
-export function classifyOverflow(error: unknown): Overflow | undefined {
-  // An image the provider cannot read (INV-1353) is recovered the same way: take it out, retry.
-  if (imageRefusalOf(error) !== undefined) return "refused-image";
-  const message = (error instanceof Error ? error.message : String(error)).toLowerCase();
-  const imagePhrases = [
-    "too many images",
-    "too many images or documents",
-    "too much media",
-    "image count",
-  ];
-  if (imagePhrases.some(phrase => message.includes(phrase))) return "too-many-images";
-
-  const contextPhrases = [
-    "context window",
-    "context_window",
-    "prompt is too long",
-    "context length",
-    "context_length_exceeded",
-    "maximum context",
-    "input length and `max_tokens` exceed",
-    "input token limit",
-    "too many total text bytes",
-    "request too large",
-  ];
-  if (contextPhrases.some(phrase => message.includes(phrase))) return "context-window";
-  return undefined;
-}
-
-/**
- * Output this close to the intended cap counts as reaching it: tokenizers land a few
- * tokens short of a hard limit, and misreading a genuine cap stop as truncation would
- * discard a legitimate long answer and pay to regenerate it.
- */
-const GENUINE_CAP_MARGIN_TOKENS = 64;
-
-/**
- * Whether a `max_tokens` stop means "the context squeezed the output", not "the
- * answer reached its intended length".
- *
- * The stop reason alone is ambiguous. Output at (or within a margin of) the cap we
- * asked for is a genuine limit stop — append it and move on. Output well *below* that
- * cap with the same stop reason means the provider clamped the output budget to what
- * little context remained: the documented MiniMax shape (thinking eats the clamped
- * budget and an empty message comes back looking complete), and the standard shape on
- * OpenAI-wire endpoints. Such a response is not an answer; it is a symptom of a
- * request that no longer fits.
- *
- * The reference is the cap we *intended* — what this code sends as `max_tokens` —
- * which for this codebase is always `provider.maxTokens`, never a clamped value.
- */
-export function isTruncatedByContext(
-  response: { stop_reason: string | null; usage: { output_tokens: number } },
-  intendedMaxOutput: number
-): boolean {
-  if (response.stop_reason !== "max_tokens") return false;
-  if (intendedMaxOutput <= 0) return false;
-  return response.usage.output_tokens < intendedMaxOutput - GENUINE_CAP_MARGIN_TOKENS;
-}
-
-/**
- * Sheds content in place so the same round can be retried, and says what it did.
- *
- * Ordered by what costs least to lose. Images first, because they are the bulk and only the newest
- * matters. Then all images, because an image-count limit is not about size. Only then text, and even
- * then the oldest tool results rather than anything the model said — a tool result is evidence the
- * transcript still holds, while dropping the model's own words rewrites the conversation it is
- * mid-way through.
- *
- * `dropped` of zero means nothing further can be shed, which the caller turns into a clear error
- * rather than another attempt.
- */
-function shedForRetry(
-  messages: Anthropic.MessageParam[],
-  overflow: Overflow,
-  reason = ""
-): { dropped: number; detail: string } {
-  if (overflow === "refused-image") {
-    const replaced = replaceRefusedImages(messages, reason);
-    return { dropped: replaced, detail: `image_refused: replaced ${replaced} image(s) with a note (${reason})` };
-  }
-  // An image-count rejection is not about tokens, so keeping even one may be too many.
-  const keep = overflow === "too-many-images" ? 0 : KEEP_IMAGES;
-  const pruned = pruneOldImages(messages, keep);
-  if (pruned.dropped > 0) {
-    messages.length = 0;
-    messages.push(...pruned.messages);
-    return {
-      dropped: pruned.dropped,
-      detail:
-        `dropped ${pruned.dropped} screenshot(s)` +
-        (keep === 0 ? " (all of them: the limit is on image count, not size)" : "") +
-        `, about ${pruned.reclaimedTokens} tokens`,
-    };
-  }
-
-  const trimmed = truncateOldestResults(messages);
-  if (trimmed.dropped > 0) {
-    return {
-      dropped: trimmed.dropped,
-      detail: `truncated ${trimmed.dropped} older tool result(s), about ${trimmed.chars} characters`,
-    };
-  }
-  return { dropped: 0, detail: "nothing further can be dropped" };
-}
-
-/** Tool-result text kept when a retry has to reach for text. Enough to stay evidence. */
-const SHED_RESULT_LIMIT = 500;
-
-/**
- * Shortens the oldest oversized tool results, leaving a note where the rest was.
- *
- * Oldest first and results only: the newest results are what the current decision rests on, and the
- * model's own messages are not ours to rewrite. A truncated result says so, because an agent that
- * silently sees less than it did would draw conclusions from an absence.
- */
-function truncateOldestResults(
-  messages: Anthropic.MessageParam[]
-): { dropped: number; chars: number } {
-  let dropped = 0;
-  let chars = 0;
-  for (const message of messages) {
-    if (!Array.isArray(message.content)) continue;
-    for (const block of message.content) {
-      if ((block as { type?: string }).type !== "tool_result") continue;
-      const result = block as Anthropic.ToolResultBlockParam;
-      if (!Array.isArray(result.content)) continue;
-      for (const part of result.content) {
-        const typed = part as { type?: string; text?: string };
-        if (typed.type !== "text" || typeof typed.text !== "string") continue;
-        if (typed.text.length <= SHED_RESULT_LIMIT) continue;
-        chars += typed.text.length - SHED_RESULT_LIMIT;
-        // Both ends, not the head: a build log is thousands of lines of progress and then
-        // the error, an exec result ends with its exit code. Head-only kept the noise and
-        // dropped the answer, and a later turn re-ran the command to find out how it ended.
-        const half = Math.floor(SHED_RESULT_LIMIT / 2);
-        typed.text =
-          `${typed.text.slice(0, half)}\n[... truncated to fit the context window ...]\n` +
-          typed.text.slice(typed.text.length - half);
-        dropped += 1;
-        // One pass, and only until something was actually freed: shedding the minimum keeps the
-        // most evidence, and the retry will come back if it was not enough.
-        if (chars > 20_000) return { dropped, chars };
-      }
-    }
-  }
-  return { dropped, chars };
-}
 /** The roster a prompt shows: the registry's one definition of a teammate, plus the agent itself. */
 /**
  * The instructions of the place an agent works in (INV-428): the installation's file and
@@ -435,9 +273,6 @@ function teammatesOf(registry: AgentRegistry, agentId: string): AgentRecord[] {
     return registry.list();
   }
 }
-
-/** The shedding cut, exposed for its test; not part of the turn's interface. */
-export const truncateOldestResultsForTest = truncateOldestResults;
 
 /**
  * Transcript entries replayed into a new turn's context. A backstop, not a budget:
@@ -835,7 +670,7 @@ export function storableResult(
           marker: RESULT_KEPT_MARKER,
           path: kept.path,
           sha256: kept.sha256,
-          chars: whole.length,
+          chars: kept.chars,
           at: keptAt,
         })}`;
       } catch (error) {
@@ -921,11 +756,7 @@ async function summarise(
       ],
     });
     meter?.("summarize", summaryProvider, response.usage);
-    return response.content
-      .filter((block): block is Anthropic.TextBlock => block.type === "text")
-      .map(block => block.text)
-      .join("\n")
-      .trim();
+    return responseText(response, "\n").trim();
   };
 
   let text = await ask();
@@ -1116,7 +947,7 @@ export async function compactHistory(options: {
   log(`compacting history: ${cut.reason}`);
   const startedAt = Date.now();
 
-  let entry: SummaryEntry, summarised = true;
+  let entry: SummaryEntry, event: CompactedEvent, summarised = true;
   try {
     const pending = pendingSummaries.get(summaryKey);
     let ready: SummaryEntry | undefined;
@@ -1191,7 +1022,7 @@ export async function compactHistory(options: {
     } catch (flushError) {
       log(`pre-compaction memory flush failed (${flushError instanceof Error ? flushError.message : String(flushError)}); the summary stands`);
     }
-    onCompacted({
+    event = {
       type: "compacted",
       covers: entry.covers,
       summarised: true,
@@ -1200,7 +1031,7 @@ export async function compactHistory(options: {
       tokensAfter,
       ms: Date.now() - startedAt,
       prepared: ready !== undefined,
-    });
+    };
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error);
     // A refusing summariser buys a cooldown: asking again in ten seconds costs money
@@ -1218,7 +1049,7 @@ export async function compactHistory(options: {
     entry = withSurvivors(entry, olderEntries, active.slice(cut.index));
     const detail = `could not summarise (${reason}); dropped ${cut.index} entries instead`;
     log(detail);
-    onCompacted({
+    event = {
       type: "compacted",
       covers: cut.index,
       summarised: false,
@@ -1226,7 +1057,7 @@ export async function compactHistory(options: {
       tokensBefore: estimateTokens(olderEntries),
       tokensAfter: estimateTokens([entry]),
       ms: Date.now() - startedAt,
-    });
+    };
   } finally {
     // Consumed either way: a summary that was adopted must not be adopted twice, and one that
     // failed must not be retried forever.
@@ -1242,6 +1073,7 @@ export async function compactHistory(options: {
     log(`could not record the compaction (${error instanceof Error ? error.message : String(error)}); sending uncompacted and trying again next turn`);
     return history;
   }
+  onCompacted(event);
   log(JSON.stringify({ phase: "adopt", covers: entry.covers, summarised }));
   return [...history, entry as TranscriptEntry];
 }
@@ -1344,12 +1176,6 @@ function appendUserNudge(messages: Anthropic.MessageParam[], text: string): void
   else last.content = typeof last.content === "string" ? [{ type: "text", text: last.content }, nudge] : [...last.content, nudge];
 }
 
-/**
- * Builds the tool_result content block for one tool call.
- *
- * A screenshot rides back as an image block alongside the text, which is what
- * makes the computer tool work at all — the model needs to see the end state.
- */
 export class TurnAborted extends Error {
   constructor() {
     super("Turn aborted");
@@ -2002,7 +1828,7 @@ ${outcome.text}`;
     console.error(`[tools] ${agent.profile.name}: routine declared its tools; offering only ${[...routineScope].join(", ") || "none"}`);
   }
 
-  const offered = currentTools()
+  let offered = currentTools()
     // Require a return path to a person before offering interactive tools.
     .filter(tool => (tool.name !== "TaskProgress" || deps.tasks !== undefined) && (!POPPY_TOOLS.has(tool.name) || deps.poppyManager !== undefined))
     .filter(tool => personIsHere || !PERSON_FACING_TOOLS.has(tool.name) || (tool.name === "Tell" && canNotifyChat))
@@ -2016,6 +1842,7 @@ ${outcome.text}`;
     .filter(tool => routineAllowsTool(tool.name, routineScope, unbound))
     .filter(tool => !audit || AUDIT_READ_TOOLS.has(tool.name));
   const routineOutcomeOffered = bound && routineRun === openingRun && !!policyView && !activeFork;
+  if (routineOutcomeOffered) offered = offered.map(withRunCalls);
   const baseRoster = applyRoutineOutcomeRoster(splitRoster(toolsInBox(delegateIn(offered, deps.boxEngines), { kind: deps.boxKind, workDir: deps.boxWorkDir }), silenceOffered), routineOutcomeOffered);
   const roster = applyRoutineOutboundRoster(baseRoster, routineOutcomeOffered &&
     (routineScope?.has(ROUTINE_OUTBOUND_TOOL) ?? routineRun.hostOutbound === true));
@@ -2029,14 +1856,17 @@ ${outcome.text}`;
   if (!audit && deps.hooks?.has("PreCompact")) {
     await deps.hooks.run("PreCompact", { session_id: turnId, agent_name: agent.profile.name, trigger: "auto" });
   }
+  const onCompacted = (event: CompactedEvent) => {
+    if (routineContext) {
+      if (openingRun.window) openingRun.window.compactions++;
+      readLoad.nudged = false;
+    }
+    emit({ ...event, agentId: agent.id });
+  };
   if (!audit) history = await compactHistory({
-    history, readKept,
-    agent,
-    registry,
-    client,
-    provider,
+    history, readKept, agent, registry, client, provider,
     log: line => console.error(`[compaction] ${turnId} ${line}`),
-    onCompacted: event => emit({ ...event, agentId: agent.id }),
+    onCompacted,
     ...(deps.onSummarised !== undefined
       ? { onSummarised: (entries: readonly TranscriptEntry[]) => deps.onSummarised?.(agent.id, conversation, entries) }
       : {}),
@@ -2044,7 +1874,7 @@ ${outcome.text}`;
     meter,
   });
 
-  if (!continuing) registry.appendTranscript(agent.id, {
+  if (!continuing) noticeHistory(registry, bus.workAttention, agent.id, conversation, inbound[0]?.noticeOf).appendTranscript(agent.id, {
     role: "user",
     ...openerText,
     at: new Date().toISOString(),
@@ -2259,9 +2089,7 @@ ${outcome.text}`;
         ...(lastFinalText !== undefined ? { finalText: lastFinalText } : {}),
       });
     }
-    // Release the desktop however the turn ends — normally, by abort, or by
-    // throwing. A lease leaked here would lock every other agent out of the
-    // screen for the lifetime of the process.
+    // Always release the desktop lease, including on abort or throw.
     deps.display?.releaseAll(agent.id);
   }
 
@@ -2272,7 +2100,7 @@ ${outcome.text}`;
     history = await compactHistory({
       history: readHistory(), readKept, agent, registry, client, provider: answering,
       log: line => console.error(`[compaction] ${turnId} ${line}`),
-      onCompacted: event => { if (routineContext) readLoad.nudged = false; emit({ ...event, agentId: agent.id }); }, conversation: historyConversation, meter,
+      onCompacted, conversation: historyConversation, meter,
       ...(deps.onSummarised === undefined ? {} : { onSummarised: entries => deps.onSummarised?.(agent.id, conversation, entries) }),
     });
     const fresh = messages.splice(0);
@@ -2315,6 +2143,7 @@ ${outcome.text}`;
   // A closing round can withhold tools for one request.
   let forceTools: Anthropic.MessageCreateParams["tool_choice"] | undefined;
   let closingReply = false;
+  const deliveredTask = () => deps.tasks?.get(work?.taskId ?? taskBinding?.taskId ?? "");
   if (hadAnswered(deps.resumeOf)) { finish("done"); return; } // INV-2949
   for (let round = 0; round < MAX_ROUNDS; round++) {
     if (step.pending === "yield") { finish("incomplete", SEND_NOW); return; }
@@ -2332,8 +2161,7 @@ ${outcome.text}`;
         taskId: work.taskId, turnId, workId: work.id, agentId: agent.id, conversation, requested: nextStep === "continue",
         worked: [...toolsUsedThisTurn].some(isWorkingTool), origin: sliceOrigin(personOpened, inbound),
       }) === true);
-      const { note, reason } = turnLimitReport(budget, callsThisTurn, chinese, continued, spendHit, goalCap,
-        deps.tasks?.get(work?.taskId ?? taskBinding?.taskId ?? ""), turnId);
+      const { note, reason } = turnLimitReport(budget, callsThisTurn, chinese, continued, spendHit, goalCap, deliveredTask(), turnId);
       const report = withCheckpoints(note, registry.readDurableState(agent.id, conversation));
       registry.appendTranscript(agent.id, { role: "assistant", text: report, at: new Date().toISOString(), turnId, executionId, attempt, textThrough } satisfies TranscriptEntry, conversation);
       emit({ type: "text", agentId: agent.id, agentName: agent.profile.name, delta: report });
@@ -2353,12 +2181,8 @@ ${outcome.text}`;
     // the model is told, and tools are withheld for this request, so what it has becomes a reply — partial, and
     // said so — instead of a 401st call nobody reads.
     if ((round === MAX_ROUNDS - 1 && continuousRun.lastRoundForDelivery(goal !== undefined)) || (goal?.finishOnly === true && round === 0)) {
-      const lastCall =
-        "[last round] You have one response left in this turn and no tools. Reply now with what " +
-        "you have: the result so far, marked partial where it is, and what is left. Anything you " +
-        "checkpointed is already safe; do not repeat it, point at it.";
-      registry.appendTranscript(agent.id, { role: "user", text: lastCall, at: new Date().toISOString(), turnId, host: true } satisfies TranscriptEntry, conversation);
-      messages.push({ role: "user", content: lastCall });
+      registry.appendTranscript(agent.id, { role: "user", text: LAST_DELIVERY_CALL, at: new Date().toISOString(), turnId, host: true } satisfies TranscriptEntry, conversation);
+      messages.push({ role: "user", content: LAST_DELIVERY_CALL });
       forceTools = { type: "none" };
     }
     const steered = finishing ? [] : deps.bus.takeSteering(agent.id, conversation, messages => {
@@ -2585,7 +2409,7 @@ ${outcome.text}`;
       if (overflow !== undefined && shed < MAX_SHED_ATTEMPTS) {
         shed += 1;
         pressure.reset("rejected-input");
-        const relief = shedForRetry(messages, overflow, imageRefusalOf(error) ?? "");
+        const relief = shedForRetry(messages, overflow, KEEP_IMAGES, imageRefusalOf(error) ?? "");
         console.error(
           `[compaction] ${agent.profile.name}: request rejected (${overflow}); ` +
             `${relief.detail}; retrying round ${round}`
@@ -2710,10 +2534,7 @@ ${outcome.text}`;
       if (round === 0 && inbound.length > 0) {
         span.addEvent("gen_ai.user.message", { "gen_ai.content": truncateForEvent(inbound.map(m => m.text).join("\n")) });
       }
-      const assistantText = response.content
-        .filter((block): block is Anthropic.TextBlock => block.type === "text")
-        .map(block => block.text)
-        .join("");
+      const assistantText = responseText(response);
       if (assistantText) {
         span.addEvent("gen_ai.assistant.message", { "gen_ai.content": truncateForEvent(assistantText) });
       }
@@ -2793,7 +2614,7 @@ ${outcome.text}`;
     if (isTruncatedByContext(response, provider.maxTokens) && shed < MAX_SHED_ATTEMPTS) {
       shed += 1;
       pressure.reset("truncated-response");
-      const relief = shedForRetry(messages, "context-window");
+      const relief = shedForRetry(messages, "context-window", KEEP_IMAGES);
       console.error(
         `[compaction] ${agent.profile.name}: response truncated by context ` +
           `(${usage.outputTokens} of ${provider.maxTokens} output tokens); ${relief.detail}; ` +
@@ -2844,13 +2665,7 @@ ${outcome.text}`;
     // rather than delivering it and letting the channel call the task done. Never "continue": that pays again
     // for more of the loop.
     if (!response.content.some(block => block.type === "tool_use")) {
-      const malformed = malformedOutput(
-        response.content
-          .filter((block): block is Anthropic.TextBlock => block.type === "text")
-          .map(block => block.text)
-          .join(""),
-        response.stop_reason
-      );
+      const malformed = malformedOutput(responseText(response), response.stop_reason);
       if (malformed !== undefined) {
         const retrying = malformedRetries < MAX_MALFORMED_RETRIES;
         console.error(
@@ -2956,10 +2771,7 @@ ${outcome.text}`;
     }
 
     if (toolUses.length === 0) {
-      const finalText = response.content
-        .filter((block): block is Anthropic.TextBlock => block.type === "text")
-        .map(block => block.text)
-        .join("");
+      const finalText = responseText(response);
 
       // The quote gate (INV-660, wired up here by INV-665): anything this turn put in
       // quotation marks is checked against what this turn actually read, before the person
@@ -3156,9 +2968,7 @@ ${outcome.text}`;
     finishing = false;
 
     // Preserve substantial text beside filing calls for channel delivery (INV-1264).
-    const roundText = response.content
-      .filter((block): block is Anthropic.TextBlock => block.type === "text")
-      .map(block => block.text).join("");
+    const roundText = responseText(response);
     const filedAnswer = !notice.blocked &&
       roundText.trim().length >= FILED_ANSWER_FLOOR &&
       toolUses.every(use => BOOKKEEPING_TOOLS.has(use.name));
@@ -3396,7 +3206,7 @@ ${outcome.text}`;
             ...(deps.acpDelegates !== undefined ? { acpDelegates: deps.acpDelegates } : {}),
             ...(deps.boxKind !== undefined ? { boxKind: deps.boxKind } : {}), ...(deps.boxWorkDir !== undefined ? { boxWorkDir: deps.boxWorkDir } : {}), ...(deps.boxEngines !== undefined ? { boxEngines: deps.boxEngines } : {}),
             allowedMcpTools: () => currentAllowedMcp().map(tool => tool.name),
-            deferredTools: deferred,
+            deferredTools: deferred, offeredTools: tools,
             ...(deps.templateSetup !== undefined ? { templateSetup: deps.templateSetup } : {}),
             ...(deps.templates !== undefined ? { templates: deps.templates } : {}),
             turnId,
@@ -3466,29 +3276,7 @@ ${outcome.text}`;
         screenshot: outcome.images?.[0]?.data, ...(deps.policy?.verdicts.get(toolUse.id) !== undefined ? { gate: deps.policy.verdicts.get(toolUse.id)! } : {}),
       });
 
-      // What the relay refused while this call ran, as a block on the result (INV-784,
-      // INV-1345): host, port and the rule each hit. Read from the relay's own ledger, keyed by
-      // this call, so two calls running at once each see only their own refusals.
-      if (deps.networkEvents !== undefined) {
-        let refused: string | undefined;
-        try {
-          refused = egressDeniedBlock(deps.networkEvents.query({ toolUse: toolUse.id, refused: true, limit: 1000 }).events);
-        } catch {
-          // The ledger must never decide a tool result.
-        }
-        if (refused !== undefined) outcome = { ...outcome, text: `${outcome.text}\n\n${refused}` };
-      }
-
-      // A model without vision must not be handed image blocks it cannot decode — the
-      // request would be refused outright. The text keeps the fact that there was an
-      // image, so the agent can route around its own blindness (OCR, a teammate).
-      if (provider.vision === false && outcome.images !== undefined && outcome.images.length > 0) {
-        const { images: _unseen, ...rest } = outcome;
-        outcome = {
-          ...rest,
-          text: `${outcome.text}\n[an image was attached, but this model cannot see images]`,
-        };
-      }
+      outcome = decorateToolOutcome(outcome, toolUse.id, deps.networkEvents, provider.vision);
       // PostToolUse hooks see the result; a block here is a note appended for the model, which is
       // what Claude Code does with a hook's stderr on exit 2.
       if (!audit && !blockedCapability && canDispatch && deps.hooks?.has("PostToolUse", toolUse.name) && executionCheck.current()) {
@@ -3514,7 +3302,9 @@ ${outcome.text}`;
           budget.ran(toolUse.name, toolUse.input ?? {}, block.content, !outcome.isError && actsOnTheBox(toolUse.name), external && !outcome.isError);
           return block;
         })(),
-        afterPersist: outcome.afterPersist,
+        afterPersist: (outcome.skillPreview || outcome.routineReceipt) && personOpened && !isForkConversation(conversation)
+          ? tellToolReceipt(outcome, toolUse.id, () => executionCheck.current(), redactOut, chinese, bus.heard, emit,
+            { agentId: agent.id, agentName: agent.profile.name, turnId, conversation, workId: work?.id }) : outcome.afterPersist,
         ...(outcome.recordAs !== undefined ? { recordAs: outcome.recordAs } : {}),
         ...(outcome.commit !== undefined ? { commit: outcome.commit } : {}),
       };
@@ -3571,11 +3361,14 @@ ${outcome.text}`;
     await commitToolResults(done, deps.pendingWork);
     schemaGuard.throwIfTripped();
     if (cut() === "stopped") {
-      const receipt = !signal.aborted && deliveryReceipt(deps.tasks?.get(work?.taskId ?? taskBinding?.taskId ?? ""), turnId, chinese);
+      // The work this turn delivered was ended under it by somebody's word (a delivery nobody need answer is settled as its
+      // turn ends, review-settle.ts): the person is told what was delivered, once, and the turn ends as a turn does.
+      const receipt = !signal.aborted && deliveryReceipt(deliveredTask(), turnId, chinese);
       if (!receipt) throw new TurnAborted();
       registry.appendTranscript(agent.id, { role: "assistant", text: receipt, at: new Date().toISOString(), turnId, executionId, attempt, textThrough } satisfies TranscriptEntry, conversation);
       emit({ type: "text", agentId: agent.id, agentName: agent.profile.name, delta: receipt });
-      say(receipt, "reply");
+      say(receipt, "reply"); lastFinalText = receipt;
+      finish("done");
       return;
     }
 
@@ -3648,7 +3441,7 @@ ${outcome.text}`;
     // A budget, not a wall. The plan and todo list are in the system prompt and unchanged, and the
     // history will be compacted on the way in — so a fresh turn resumes rather than restarts.
     const next = continuation + 1;
-    const note = run?.note ?? `Used all ${MAX_ROUNDS} rounds and was still making progress; continuing in a fresh turn (${next} of ${MAX_CONTINUATIONS}).`;
+    const note = run?.note ?? `Reached the limit of ${MAX_ROUNDS} tool rounds. Requesting continuation ${next} of ${MAX_CONTINUATIONS}.`;
     registry.appendTranscript(agent.id, {
       role: "assistant",
       text: note,
@@ -3679,10 +3472,9 @@ ${outcome.text}`;
   if (run?.stuck) emit({ type: "stuck", agentId: agent.id, reason: run.note });
   const note = withCheckpoints(
     run?.note ?? (outcome.kind === "progressing"
-      ? `Stopped after ${MAX_CONTINUATIONS} continuations. Work was still moving, so this is a ` +
-        `budget rather than a conclusion — say what is left.`
+      ? `Stopped at the limit of ${MAX_CONTINUATIONS} continuations. Say what remains, if anything.`
       : `Stopped after ${MAX_ROUNDS} rounds. Nothing repeated often enough to call it a loop, and ` +
-        `neither the plan nor the todo list changed, so it is not clear anything was achieved.`),
+        `neither the plan nor the todo list changed.`),
     registry.readDurableState(agent.id, conversation)
   );
   registry.appendTranscript(agent.id, {

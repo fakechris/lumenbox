@@ -35,11 +35,13 @@ test("past the round limit a continuous run goes on while it brings back anythin
   const run = new ContinuousRun(lines(true, told), "ada", "Ada");
   for (let next = 1; next <= 12; next++) assert.equal(run.atRoundLimit(true, next % 2 ? fresh(next) : sameCallNewStatus(next), next, 400)?.cap, Number.POSITIVE_INFINITY);
   assert.equal(told.length, 1, "one alert for the long run, not one per fresh turn");
+  assert.doesNotMatch(told.join(" "), /making progress/i);
   assert.match(told[0]!, /more than 1200 rounds/);
   for (let n = 1; n < FLAT_SLICES; n++) assert.equal(run.atRoundLimit(true, replayed, 12 + n, 400)?.stuck, undefined);
   const stuck = run.atRoundLimit(true, replayed, 15, 400);
   assert.equal(stuck?.cap, 0);
-  assert.match(stuck?.note ?? "", /3 fresh turns in a row[\s\S]*nothing new is happening/);
+  assert.doesNotMatch(told.join(" "), /making progress|no outcome/i);
+  assert.match(stuck?.note ?? "", /3 fresh turns in a row[\s\S]*plan and todo list unchanged/);
   const moved = new ContinuousRun(lines(true, told), "bob", "Bob");
   moved.atRoundLimit(true, replayed, 1, 400);
   for (let n = 2; n < 6; n++) assert.equal(moved.atRoundLimit(true, [{ ...replayed[0]!, stateHash: `plan ${n}` }], n, 400)?.stuck, undefined, "a moving plan counts too");
@@ -54,6 +56,7 @@ test("a Goal past its continuation count or active time goes on for a continuous
   assert.equal(ask({ id: "t-1", assigneeId: "ada" }, "deadline"), true);
   assert.equal(goalLimitAlerts(() => lines(false, told))({ id: "t-1", assigneeId: "ada" }, "continuations"), false);
   assert.equal(told.length, 2);
+  assert.doesNotMatch(told.join(" "), /making progress/i);
   assert.match(told[0]!, /past its usual number of continuations/);
 });
 

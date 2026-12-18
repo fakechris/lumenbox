@@ -766,6 +766,7 @@ export interface UploadFileResult {
 
 export interface DownloadFileResult {
   path: string;
+  work_root?: { path: string; resolved: string };
   size: number;
   /** So a browser renders what it can show and downloads what it cannot. */
   media_type: string;

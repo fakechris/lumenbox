@@ -4,7 +4,7 @@
 # one maintainer, a regression can sit undetected indefinitely. The decision record in docs/ says
 # what the system is meant to do; this is what makes those claims enforced rather than aspirational.
 #
-# Four steps, in increasing cost, so the cheapest failure is reported first:
+# The unit job reports cheaper failures first:
 #   typecheck — the whole repository, strict, with noUncheckedIndexedAccess
 #   lint      — Biome; zero findings is the state, so a new one fails the build
 #   test      — through scripts/test-floor.mjs, which checks test file discovery
@@ -19,15 +19,20 @@ on:
   push:
     branches: [main]
   pull_request:
-  # The merge queue (INV-2374) runs the same job on the commit it would merge.
+  # The merge queue (INV-2374) runs the same checks on the commit it would merge.
   merge_group:
   workflow_dispatch:
 
 permissions:
   contents: read
 
+concurrency:
+  # Only PR runs share a group. GitHub can replace pending runs even without cancelling running ones.
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event_name == 'pull_request' && github.ref || format('{0}-{1}', github.run_id, github.run_attempt) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
-  check:
+  unit:
     runs-on: ubuntu-latest
     # The limit is for a job that hangs, not for a slow runner (INV-2881). The last 26 green runs took 10.4 to 14.8 minutes
     # (median 12.2), 15 left no room, and it cancelled a run that had passed every step before the walk (a slow runner and a
@@ -80,6 +85,40 @@ jobs:
       - name: prove recovery and routine policy assertions detect faults
         run: node scripts/test-ledger-mutants.mjs
 
+      # Last, because a build failure is less informative than a type error and takes longer to read.
+      - name: build
+        run: npm run build
+
+      # And then: does the thing that was built actually run? `npm run build` exiting zero
+      # proved the bundler was happy, which is not the same claim — the packaged CLI died
+      # on its first import for a day because data it reads at runtime was not copied
+      # beside it, and every check above stayed green (2026-09-01, docs/27).
+      - name: release check
+        run: node scripts/release-check.mjs
+        env:
+          # CI has no dist-app artifacts, and every push should not lean on Docker Hub.
+          # The image gate is for the machine that actually publishes (INV-858).
+          RELEASE_CHECK_SKIP_IMAGE: "1"
+          # Fragments accumulate on main between releases; the version pull request consumes them.
+          RELEASE_CHECK_SKIP_FRAGMENTS: "1"
+          # The required check also gates on the browser job's conversation walk (INV-2388).
+          RELEASE_CHECK_SKIP_WALK: "1"
+
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 2
+
+      - uses: actions/setup-node@39370e3970a6d050c480ffad4ff0ed4d3fdee5af # v4.1.0
+        with:
+          node-version: '22'
+          cache: npm
+
+      - run: npm ci
+
       # Geometry is a browser fact: string tests cannot detect two controls covering each other.
       # Bounded and cached (INV-2717). This step was one command with no clock of its own, and four
       # runs in half a day sat in it until the job's 15 minutes ran out: the package mirror was
@@ -100,25 +139,20 @@ jobs:
       - name: panel layout and first-use guide browser regressions
         run: npm run test:layout
       # A whole conversation on the real page, both languages (INV-2388, docs/27): what 0.4.14 shipped broken
-      # while every test above was green. About 75 s; release-check is told it ran here.
+      # while the other tests were green. About 75 s.
       - name: a whole conversation walked on the real page
         run: npm run walk
 
-      # Last, because a build failure is less informative than a type error and takes longer to read.
-      - name: build
-        run: npm run build
-
-      # And then: does the thing that was built actually run? `npm run build` exiting zero
-      # proved the bundler was happy, which is not the same claim — the packaged CLI died
-      # on its first import for a day because data it reads at runtime was not copied
-      # beside it, and every check above stayed green (2026-09-01, docs/27).
-      - name: release check
-        run: node scripts/release-check.mjs
+  check:
+    needs: [unit, browser]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: require all checks to pass
         env:
-          # CI has no dist-app artifacts, and every push should not lean on Docker Hub.
-          # The image gate is for the machine that actually publishes (INV-858).
-          RELEASE_CHECK_SKIP_IMAGE: "1"
-          # Fragments accumulate on main between releases; the version pull request consumes them.
-          RELEASE_CHECK_SKIP_FRAGMENTS: "1"
-          # The conversation walk ran in its own step above, after the layout check (INV-2388).
-          RELEASE_CHECK_SKIP_WALK: "1"
+          UNIT_RESULT: ${{ needs.unit.result }}
+          BROWSER_RESULT: ${{ needs.browser.result }}
+        run: |
+          echo "Unit: $UNIT_RESULT; browser: $BROWSER_RESULT"
+          test "$UNIT_RESULT" = success && test "$BROWSER_RESULT" = success

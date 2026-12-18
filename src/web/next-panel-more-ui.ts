@@ -48,30 +48,47 @@ function adjustBlock(task) {
   var box = section(t("ui.next.adjust.title")), body = el("div", "fold-body"), waits = el("input"), save = el("button", "act", t("ui.next.settings.save"));
   var option = function (select, value, text, chosen) { var node = el("option", "", text); node.value = value; node.selected = chosen; select.appendChild(node); };
   var labelled = function (text, control) { var label = el("label", "", text); label.appendChild(control); return label; };
+  var over = task.status === "done" || task.status === "dropped";
+  // Finished work has nothing left to adjust; what it found can still be proposed, where there is an organisation to propose it to.
+  if (over && !(task.status === "done" && isOrganisation())) return null;
   box.appendChild(body);
   var level = null;
-  if (task.level) {
+  if (task.level && !over) {
     level = el("select");
     [1, 2, 3, 4, 5].forEach(function (value) { option(level, String(value), "L" + value, value === task.level); });
     body.appendChild(labelled(t("ui.next.manage.level"), level));
   }
   waits.value = (task.blockedBy || []).join(", "); waits.placeholder = t("ui.next.deps.placeholder");
-  body.appendChild(labelled(t("ui.next.deps.waitsOn"), waits));
+  if (!over) { body.appendChild(labelled(t("ui.next.deps.waitsOn"), waits)); body.appendChild(el("div", "why", t("ui.next.deps.waitsWhy"))); }
   save.addEventListener("click", function () {
     var change = {};
     if (level && Number(level.value) !== task.level) change.level = Number(level.value);
     if (waits.value.trim() !== (task.blockedBy || []).join(", ")) change.blockedBy = waits.value;
     if (Object.keys(change).length) updateTask(task.id, change, t("ui.next.settings.saved2"));
   });
-  body.appendChild(save);
-  if (task.status === "done") {
+  if (!over) body.appendChild(save);
+  if (task.status === "done" && isOrganisation()) {
     // What a finished piece of work found, proposed as something the whole organisation knows; an admin's to do, reviewed before anybody reads it.
-    var keep = el("button", "act", t("ui.next.manage.promote"));
-    keep.addEventListener("click", function () {
-      keep.disabled = true;
-      postJson("/api/org-knowledge/promote", { scope: "org", task: task.id }).then(function () { toast(t("ui.next.manage.promoted")); }, function (error) { keep.disabled = false; failed(error); });
+    var keep = el("button", "act", t("ui.next.manage.promote")), form = el("div", "fold-body"), key = "promote:" + task.id;
+    // The proposal is the person's own sentence, resting on this work and what it delivered: nothing is proposed that they did not read first.
+    var say = el("textarea"), send = el("button", "act-primary", t("ui.next.manage.promoteSend")), no = el("button", "act", t("ui.next.auto.cancel")), row = el("div", "acts");
+    say.rows = 3; say.placeholder = t("ui.next.manage.promoteHint");
+    form.appendChild(el("div", "", t("ui.next.manage.promoteWhat")));
+    form.appendChild(say);
+    form.appendChild(el("div", "why", t((task.deliverables || []).length ? "ui.next.manage.promoteRestsFiles" : "ui.next.manage.promoteRests", { title: task.title, n: (task.deliverables || []).length })));
+    form.appendChild(el("div", "why", t("ui.next.manage.promoteThen")));
+    form.hidden = !store.ui.forms[key]; keep.hidden = !form.hidden;
+    keep.addEventListener("click", function () { store.ui.forms[key] = true; form.hidden = false; keep.hidden = true; if (say.focus) say.focus(); });
+    no.addEventListener("click", function () { delete store.ui.forms[key]; form.hidden = true; keep.hidden = false; });
+    send.addEventListener("click", function () {
+      if (!say.value.trim()) { if (say.focus) say.focus(); return; }
+      send.disabled = true;
+      postJson("/api/org-knowledge/promote", { scope: "org", task: task.id, text: say.value.trim() }).then(function () {
+        delete store.ui.forms[key]; form.hidden = true; keep.hidden = false; say.value = ""; send.disabled = false; toast(t("ui.next.manage.promoted"));
+      }, function (error) { send.disabled = false; failed(error); });
     });
-    body.appendChild(keep);
+    row.appendChild(send); row.appendChild(no); form.appendChild(row);
+    body.appendChild(keep); body.appendChild(form);
   }
   return box;
 }

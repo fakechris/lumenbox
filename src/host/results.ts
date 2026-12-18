@@ -63,6 +63,7 @@ export interface KeepResultInput {
 }
 
 export interface KeptResult {
+  chars: number;
   path: string;
   sha256: string;
 }
@@ -123,9 +124,9 @@ export function keepToolResult(input: KeepResultInput, home = agentboxHome()): K
   // Kept whole for ReadHistory, so kept without vault values in clear (INV-1186).
   const text = redactText(input.text);
   const digest = sha256(text);
-  writeFileSync(path, `${resultFrontmatter(input, digest)}${text}\n`, { mode: 0o600 });
+  writeFileSync(path, `${resultFrontmatter({ ...input, text }, digest)}${text}\n`, { mode: 0o600 });
   pruneKeptOccasionally(line => console.error(line), home, input.at, referencedKeptPaths(home));
-  return { path, sha256: digest };
+  return { path, sha256: digest, chars: text.length };
 }
 
 /** How often a write is allowed to trigger the retention pass. */

@@ -104,8 +104,10 @@ function collectThreadDiffs() {
       if (tool.isError || tool.result === undefined) return;
       if (!tool.diff || !tool.diff.lines || !tool.diff.lines.length) return;
       var path = tool.diff.path || tool.name || "";
-      if (!byPath[path]) { byPath[path] = { path: path, lines: [] }; order.push(path); }
+      if (!byPath[path]) { byPath[path] = { path: path, lines: [], edits: 0, lastAt: "" }; order.push(path); }
       byPath[path].lines = byPath[path].lines.concat(tool.diff.lines);
+      // Which steps made it (INV-3243): how many edits, and when the last one was.
+      byPath[path].edits++; if (entry.at) byPath[path].lastAt = entry.at;
     });
   });
   return order.map(function (path) { return byPath[path]; });
@@ -166,9 +168,15 @@ function reviewBlock(agent) {
   if (ref || target) {
     var head = el("div", "review-head");
     head.appendChild(el("h3", "", ref || (target ? target.title : "")));
+    if (target) {
+      // Which work this review is of, one press away (INV-3243): the tab said what changed and not what for.
+      var ofWork = el("button", "elsewhere", t("ui.next.review.ofWork", { work: target.title || target.id }));
+      ofWork.type = "button"; ofWork.dataset.reviewWork = target.id;
+      ofWork.addEventListener("click", function () { openPanel(target.id); });
+      head.appendChild(ofWork);
+    }
     box.appendChild(head);
   }
-
   var hasReport = !!(target && target.report && ((target.report.parts && target.report.parts.length) || target.report.note));
   if (hasReport) {
     var sec = el("section", "review-section");
@@ -191,6 +199,7 @@ function reviewBlock(agent) {
       sum.appendChild(el("span", "diff-path", file.path));
       if (stats.add) sum.appendChild(el("span", "diff-add-stat", "+" + stats.add));
       if (stats.del) sum.appendChild(el("span", "diff-del-stat", "-" + stats.del));
+      sum.appendChild(el("span", "diff-steps", t("ui.next.review.steps", { n: file.edits }) + (file.lastAt ? " · " + agoText(file.lastAt) : "")));
       details.appendChild(sum);
       var pre = el("div", "diff-lines");
       file.lines.forEach(function (line) {
@@ -202,6 +211,8 @@ function reviewBlock(agent) {
       details.appendChild(pre);
       filesSec.appendChild(details);
     });
+    // Where these changes were made: every edit in the open conversation, whatever work each was for.
+    filesSec.appendChild(el("p", "why", t("ui.next.review.ofTalk", { talk: typeof conversationLabel === "function" ? conversationLabel(chat.conversation) : "" })));
     box.appendChild(filesSec);
   } else if (ref && diffs.length) {
     var viewChanges = el("button", "act", t("ui.next.review.showAll"));

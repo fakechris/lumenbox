@@ -33,14 +33,48 @@
  * a background job, an engine working in the box by itself — is not stamped.
  */
 
+import { posix } from "node:path";
+import { DOCKER_WORK } from "./box-paths.ts";
 import { urgencyOf } from "./event-urgency.ts";
 import { NO_END_NOTE } from "./routine-end.ts";
 import { skillSlugOf } from "./skill-provenance.ts";
-import { parseSkillFile, SKILL_FILENAME } from "./skills.ts";
+import { parseSkillFile, SKILL_FILENAME, skillFrom } from "./skills.ts";
 import { rewriteFrontmatter, stampTemplateWrite } from "./template.ts";
+import type { SkillProvenance } from "./skill-provenance.ts";
+import type { ToolOutcome } from "./tool-outcome.ts";
+
+export async function pausedRoutineReceipt(
+  provenance: Partial<Pick<SkillProvenance, "pausedSchedule">> | undefined, slug: string | undefined, agentId: string, checkPaused: boolean, content: string, text: string,
+): Promise<ToolOutcome> {
+  if (!checkPaused || !slug || !provenance?.pausedSchedule) return { text };
+  const { meta } = parseSkillFile(content);
+  if (!meta.schedule?.trim() || meta.paused !== "true") return { text };
+  const registered = await provenance.pausedSchedule(slug, agentId).catch(() => false);
+  return { text: text + (registered ? " The scheduler discovered it paused; the app posted a receipt." :
+    " Paused registration could not be verified. Do not report it as registered. Check the indexed file for schedule errors and retry verification in Automations."),
+    routineReceipt: { slug, registered } };
+}
 
 const said = (meta: Record<string, string>, key: string): string | undefined => meta[key]?.trim() || undefined;
 const isRoutine = (meta: Record<string, string>): boolean => said(meta, "schedule") !== undefined || said(meta, "trigger") !== undefined;
+
+/**
+ * A routine written where the scheduler will never read it: under `.lumenbox/skills/` beside the box's skills directory.
+ * A directory the operator indexed (`skillRoots`, read by the skill cache after the box's own) is read, so a write there passes.
+ */
+export function unindexedRoutine(path: string, skills: string, content: string, indexedRoots: () => readonly string[] | undefined = () => []): ToolOutcome | undefined {
+  const misplaced = `${posix.dirname(skills)}/.lumenbox/skills/`;
+  const resolved = posix.normalize(path.replace(/^~\/work\//, `${DOCKER_WORK}/`));
+  const absolute = resolved.startsWith("/") ? resolved : `${posix.dirname(skills)}/${resolved}`;
+  const relative = resolved.startsWith(misplaced) ? resolved.slice(misplaced.length) : resolved.startsWith(".lumenbox/skills/") ? resolved.slice(".lumenbox/skills/".length) : "";
+  const slug = /^([^/.][^/]*)\/SKILL\.md$/.exec(relative)?.[1];
+  if (!slug || !isRoutine(parseSkillFile(content).meta)) return undefined;
+  // Asked only for a write that would be refused.
+  if ((indexedRoots() ?? []).some(root => absolute.startsWith(`${posix.normalize(root).replace(/\/+$/, "")}/`))) return undefined;
+  const destination = `${skills}/${slug}/${SKILL_FILENAME}`;
+  return { text: `Routine not registered: ${path} is not indexed. Write it to ${destination} instead.`,
+    isError: true, routineReceipt: { slug, registered: false, destination } };
+}
 /** Whether writing `content` over `prior` (undefined: there was no file) makes a routine: one is there after, and none was before. */
 export const makesRoutine = (prior: string | undefined, content: string): boolean =>
   isRoutine(parseSkillFile(content).meta) && (prior === undefined || !isRoutine(parseSkillFile(prior).meta));
@@ -91,14 +125,17 @@ const isSkillFile = (path: string, skills: string): boolean => skillSlugOf(path,
 export async function skillFileAsWritten(
   write: { path: string; content: string; skills: string; templateSetup?: string },
   prior: () => Promise<string | undefined>
-): Promise<{ content: string; note: string; born: boolean }> {
+): Promise<{ content: string; note: string; born: boolean; repaired?: true }> {
   if (!isSkillFile(write.path, write.skills)) return { content: write.content, note: "", born: false };
   const meta = parseSkillFile(write.content).meta, routine = isRoutine(meta), urgent = urgencyOf(meta.urgency) === "urgent" && write.templateSetup === undefined;
   const before = routine || urgent ? await prior() : undefined, born = routine && makesRoutine(before, write.content);
-  if (write.templateSetup !== undefined) return { content: stampTemplateWrite(write.content, write.templateSetup), note: "", born };
-  if (!urgent && (!routine || said(meta, "mode") !== undefined)) return { content: write.content, note: "", born };
-  const kept = routineAsWritten(before, write.content);
-  return { content: kept.content, note: kept.note !== undefined ? `\n\n${kept.note}` : "", born };
+  const kept = write.templateSetup !== undefined ? { content: stampTemplateWrite(write.content, write.templateSetup) }
+    : !urgent && (!routine || said(meta, "mode") !== undefined) ? { content: write.content }
+    : routineAsWritten(before, write.content);
+  const slug = skillSlugOf(write.path, write.skills)!;
+  const repaired = !born && before !== undefined && before !== kept.content && meta.paused === "true" && said(meta, "schedule") !== undefined
+    && "problem" in skillFrom(slug, parseSkillFile(before)) && "skill" in skillFrom(slug, parseSkillFile(kept.content));
+  return { content: kept.content, note: kept.note !== undefined ? `\n\n${kept.note}` : "", born, ...(repaired ? { repaired: true } : {}) };
 }
 
 /** Just enough of a box to read a skill file and put it back. */

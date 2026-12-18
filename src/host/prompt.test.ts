@@ -822,6 +822,13 @@ test("the skills index is framed as a step before acting, and the turn reminder 
   for (const key of ["schedule", "timezone", "agent", "deliver", "deliver_when", "mode", "until", "max_runs", "for", "paused", "trigger", "match", "chat", "authored_by", "because", "on_boot", "daemon", "restart"]) {
     assert.match(SKILL_AUTHORING.content, new RegExp(`\\b${key}:`), `the skill says how to write \`${key}:\``);
   }
+  const runGuide = SKILL_AUTHORING.content.split("### Define one run")[1]?.split("\n## ")[0] ?? "";
+  for (const topic of ["Scope and overlap", "Failure and recovery", "Safe retries"]) {
+    assert.ok(runGuide.includes(topic), topic);
+    assert.ok(!ROUTINE_GUIDE.includes(topic), "keep routine design questions out of the fallback prompt");
+  }
+  assert.equal(runGuide.match(/^   - /gm)?.length, 5);
+  assert.ok(!index.includes(runGuide.trim()), "authoring guidance is only loaded on demand");
   assert.match(SKILL_AUTHORING.content, /process that has to stay up/);
   assert.match(SKILL_AUTHORING.content, /重启后还要在/);
   const zh = turnReminderFor("MiniMax-M3", "帮我调研一下固态电池的进展", true)!;

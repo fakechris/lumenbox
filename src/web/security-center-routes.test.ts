@@ -6,6 +6,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
+import { resolveHostSecrets } from "../host/host-secrets.ts";
+import { sandboxSecretsFor } from "../host/sandbox-secrets.ts";
 import { Vault } from "../host/vault.ts";
 import { migratePersonalBoxGrants } from "../host/vault-box-grants.ts";
 import { maskAccountIdentifier, PermissionsPrefsStore } from "../host/permissions-store.ts";
@@ -231,6 +233,38 @@ test("INV-2792: personal install usability & box: migration, per-owner site isol
       );
       return { status, body: payload };
     };
+
+    // Two admins using one agent have distinct command bindings even when their display names normalize alike.
+    const saveKey = (principalId: string, scope: string, value: string, sandbox = true) =>
+      call("POST /api/secure-store/save", "admin", { kind: "api", scope, id: "SERVICE_KEY", value, sandbox }, { principalId });
+    const first = await saveKey("a-b", "personal", "first");
+    const second = await saveKey("a_b", "personal", "second");
+    const org = await saveKey("a-b", "organisation", "shared");
+    assert.equal(first.body.item.name, "SERVICE_KEY");
+    assert.equal(second.body.item.name, "SERVICE_KEY");
+    assert.equal(org.body.item.name, "ORG__SERVICE_KEY");
+    assert.equal(new Set([first.body.item.id, second.body.item.id, org.body.item.id]).size, 3);
+    const inventory = (await call("GET /api/secure-store", "admin", {}, { principalId: "a-b" })).body.apiKeys;
+    assert.ok(inventory.some((item: { id: string; restricted?: boolean }) => item.id === second.body.item.id && item.restricted));
+    const driver = (await call("GET /api/secure-store", "driver", {}, { principalId: "a-b" })).body.apiKeys;
+    assert.ok(!driver.some((item: { id: string }) => item.id === second.body.item.id));
+    const host = (principalId: string) => resolveHostSecrets(vault, ["SERVICE_KEY", "ORG__SERVICE_KEY"], "fixture",
+      { agentId: "agent-1", principalId, scopeGrants: () => false }).env;
+    assert.deepEqual(host("a_b"), { SERVICE_KEY: "second", ORG__SERVICE_KEY: "shared" });
+    assert.deepEqual(host("a-b"), { SERVICE_KEY: "first", ORG__SERVICE_KEY: "shared" });
+    const reopened = new Vault(join(dir, "vault.json"), join(dir, "vault-audit.jsonl"));
+    assert.equal(reopened.resolve(first.body.item.id, { agentId: "agent-1", principalId: "a_b", scopeGrants: true }), undefined);
+    assert.equal(reopened.resolve(first.body.item.id, { agentId: "agent-1", scopeGrants: true }), undefined);
+    const box = (userId: string) => sandboxSecretsFor({ vault, agent: { id: "agent-1", profile: { name: "Ada" } }, caller: { userId } } as Parameters<typeof sandboxSecretsFor>[0],
+      ["SERVICE_KEY"], undefined, "fixture", false);
+    assert.deepEqual((box("a_b") as { ok: { env: unknown } }).ok.env, { SERVICE_KEY: "second" });
+    await saveKey("a-b", "personal", "rotated", false);
+    assert.ok("refused" in box("a-b")!);
+    assert.equal(host("a-b").SERVICE_KEY, "rotated");
+    assert.equal((await call("POST /api/secure-store/remove", "driver", { id: first.body.item.id }, { principalId: "a_b" })).status, 404);
+    await call("POST /api/secure-store/remove", "driver", { id: first.body.item.id }, { principalId: "a-b" });
+    assert.deepEqual(host("a-b"), { ORG__SERVICE_KEY: "shared" });
+    assert.equal(host("a_b").SERVICE_KEY, "second");
 
     // 1. Personal installation (no principalId): default personal save is immediately usable by agent; untrimmed value & usable username preserved
     const personalSave = await call("POST /api/secure-store/save", "admin", {

@@ -2,7 +2,26 @@ import type { ExceptionLedger } from "../host/exceptions.ts";
 import { handler, shiftNotice, helpText } from "../host/routine-help.ts";
 import type { RoutineNoticeDeps } from "./routine-notices.ts";
 
-type HelpDeps = Pick<RoutineNoticeDeps, "reach" | "principals" | "localeOfPerson" | "log">;
+type HelpDeps = Pick<RoutineNoticeDeps, "reach" | "principals" | "localeOfPerson" | "log"> & {
+  /** This installation's own address, when an operator has said what it is: the link in the reminder. Never a guess. */
+  publicUrl?: () => string | undefined;
+};
+
+/**
+ * The reminder that leaves the installation (INV-3249). Fixed host words plus what the host itself holds: which routine,
+ * when, and this installation's own "Needs you" address. Nothing the model wrote: what the run asked for stays inside.
+ */
+export function helpReminder(input: { kind: keyof typeof helpText; locale: "zh" | "en"; routine: string; at?: string; base?: string }): string {
+  const zh = input.locale === "zh", name = input.routine.split("@")[0]!.slice(0, 80);
+  const when = input.at && Number.isFinite(Date.parse(input.at)) ? new Date(input.at).toISOString().slice(0, 16).replace("T", " ") + " UTC" : "";
+  const base = input.base?.replace(/\/+$/, "");
+  const link = base && /^https?:\/\//.test(base) ? `${base}/?view=inbox` : "";
+  return [
+    zh ? `定时任务「${name}」需要你${when ? `（${when}）` : ""}。` : `The routine "${name}" needs you${when ? ` (${when})` : ""}.`,
+    helpText[input.kind][input.locale],
+    link ? (zh ? `在这里处理：${link}` : `Handle it here: ${link}`) : zh ? "请打开 LumenBox 的「需要你」处理。" : "Open Needs you in LumenBox to handle it.",
+  ].join(zh ? "" : " ");
+}
 
 /**
  * The private reminder for a routine's request for help; an inbox receipt does not resolve the request. The organisation's
@@ -35,7 +54,7 @@ export function watchRoutineHelp(ledger: ExceptionLedger, deps: HelpDeps) {
         const current = ledger.get(id);
         if (signal.aborted || !current || current.resolvedAt || current.notifiedAt || !current.help || shiftNotice(id, current.help) !== key) { retry = false; return; }
         const locale = deps.localeOfPerson(person);
-        const text = (locale === "zh" ? "请查看「需要你」。" : "Open Needs you. ") + helpText[kind][locale];
+        const text = helpReminder({ kind, locale, routine: current.subject ?? "", ...(current.firstAt ? { at: current.firstAt } : {}), base: deps.publicUrl?.() });
         const result = await deps.reach.tell(person, text, { about: "routine help " + key, helpId: key, exempt: true, from: entry.agent });
         if (result.delivered) {
           ledger.notified(key);

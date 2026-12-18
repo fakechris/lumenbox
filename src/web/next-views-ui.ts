@@ -54,7 +54,7 @@ function owedText(item) {
   if (item.holds) return t("ui.next.inbox.holds", { agent: item.with || t("ui.next.stall.itsAgent") });
   // A question's choices are buttons on its row; its sentence is the question alone.
   if (item.answer && item.answer.options) return String(item.detail || "").split(" — ")[0];
-  return item.detail || "";
+  return item.kind === "reauthorize" ? reauthorizationLine(item) : item.detail || "";
 }
 
 /**
@@ -159,7 +159,7 @@ function workCard(row, notMine) {
   return card;
 }
 
-var WORK_GROUPS = ["running", "you", "others", "done"];
+var WORK_GROUPS = ["running", "you", "waitingElse", "shelved", "done"];
 
 /** Looking for a piece of work by its words: the server searches every record, ended and answered ones too. */
 function findWork(text) {
@@ -209,7 +209,7 @@ function renderWork(view) {
   }
   var rows = system ? next.system || [] : taskRows();
   // "Waiting on you" is what waits on this person, as /api/v1's waitsOnMe says (INV-2773): read off what needs them.
-  var groups = nextWorkGroups(rows, next.mine);
+  var groups = nextWorkSections(nextWorkGroups(rows, next.mine), Date.now()); // by what each waits on (INV-3242)
   if (!system) groups.done = groups.done.slice(0, 10);
   if (rows.length === 0) {
     view.appendChild(el("p", "empty", t(!system ? "ui.next.work.empty" : next.system ? "ui.next.work.systemEmpty" : "ui.next.work.searching")));
@@ -218,10 +218,13 @@ function renderWork(view) {
   }
   var holder = el("div", next.layout === "board" ? "board" : "list");
   WORK_GROUPS.forEach(function (name) {
-    if (next.layout === "list" && groups[name].length === 0) return;
+    var folded = name === "shelved" ? groups.older : [], notMine = name === "waitingElse" || name === "shelved";
+    if (next.layout === "list" && groups[name].length === 0 && folded.length === 0) return;
     var into = next.layout === "board" ? el("div", "col") : holder;
-    into.appendChild(el("h2", "group", t("ui.next.group." + name) + (next.layout === "board" ? " " + groups[name].length : "")));
-    groups[name].forEach(function (row) { into.appendChild(next.layout === "board" ? workCard(row, name === "others") : workRow(row, name === "others")); });
+    var draw = function (row) { return next.layout === "board" ? workCard(row, notMine) : workRow(row, notMine); };
+    into.appendChild(el("h2", "group", t("ui.next.group." + name) + (next.layout === "board" ? " " + (groups[name].length + folded.length) : "")));
+    groups[name].forEach(function (row) { into.appendChild(draw(row)); });
+    if (folded.length) into.appendChild(workOlderFold(folded, draw)); // next-line-ui.ts
     if (into !== holder) holder.appendChild(into);
   });
   view.appendChild(holder);
@@ -304,7 +307,8 @@ function inboxRow(item, readOnly) {
   var node = el("div", "row inbox-row"), open = el("button", "open"), body = el("span", "body"), acts = el("span", "acts"), under = el("div", "under");
   if (item.kind === "question" && item.answer && item.answer.questionId) node.dataset.questionId = item.answer.questionId;
   if (item.choice || item.resolution || item.duty) node.dataset.direct = "1";
-  var headline = el("div", "title", itemTitle(item)), explanation = readOnly ? item.detail : owedText(item);
+  if (node.dataset) node.dataset.item = (item.kind || "") + ":" + (item.ref || ""); // the same words as inboxRowKey (next-land-ui.ts), which finds this row
+  var headline = el("div", "title", itemTitle(item)), explanation = readOnly && item.kind !== "reauthorize" ? item.detail : owedText(item);
   if (item.choice || item.resolution) headline.style.whiteSpace = "normal";
   body.appendChild(headline);
   if ((item.choice || item.resolution && item.resolution.kind === "task") && explanation && !readOnly) {
@@ -503,7 +507,7 @@ function appendInboxRows(list, items, unread) {
       var section = el("details", "inbox-cluster");
       if (unread) section.dataset.toRead = "1";
       var label = first.duty ? t("ui.next.duty." + first.duty.kind) : first.resolution.subject + " · " + first.expired.target + " · " + t("ui.next.inbox.unsent");
-      section.appendChild(el("summary", "group", label + " (" + rows.length + ")" + (times.length ? " · " + new Date(times[0]).toLocaleString() + " – " + new Date(times[times.length-1]).toLocaleString() : "")));
+      section.appendChild(el("summary", "group", label + " (" + rows.length + ")" + (times.length ? " · " + runWhen(times[0]) + " – " + runWhen(times[times.length-1]) : "")));
       if (!first.duty && !next.readOnly) {
         var button = el("button", "act", t("ui.next.inbox.readGroup", { n: rows.length }));
         button.addEventListener("click", async function () {
@@ -562,6 +566,24 @@ function renderInbox(view) {
     list.appendChild(history);
   }
   if (list.childNodes.length) view.appendChild(list);
+  markInboxFocus(list);
+}
+
+/** The row a press elsewhere asked for (INV-3239): marked, its cluster opened, brought into view. Asked once. */
+function markInboxFocus(list) {
+  var key = next.inboxFocus;
+  if (!key) return;
+  var arriving = next.inboxFocusFresh; // marked while the inbox stays open; scrolled to once, or every poll would pull the page back
+  next.inboxFocusFresh = false;
+  var rows = typeof list.querySelectorAll === "function" ? list.querySelectorAll(".inbox-row") : [];
+  for (var i = 0; i < rows.length; i++) {
+    var row = rows[i];
+    if (!row.dataset || row.dataset.item !== key) continue;
+    row.classList.add("inbox-focus");
+    for (var up = row.parentNode; up && up !== list; up = up.parentNode) if (up.tagName === "DETAILS") up.open = true;
+    if (arriving && typeof row.scrollIntoView === "function") row.scrollIntoView({ block: "center" });
+    return;
+  }
 }
 
 /**
@@ -738,7 +760,7 @@ function installTasks(got) {
   if (how === "again") sliceSoon("tasks");
   if (how === "installed") { comeBackWhenDue(); taskRowsSoon(); }
 }
-function installBoxes(got) { boxes.list = got[0].boxes || []; boxes.own = got[0].own || ""; settings.setup = got[1]; boxes.personal = got[2]; }
+function installBoxes(got) { boxes.list = got[0].boxes || []; boxes.own = got[0].own || ""; settings.setup = got[1]; boxes.personal = got[2]; if (next.view === "auto") invalidateAuto(); }
 
 /** Reads one list and installs the answer, unless a newer one for it is already held. */
 function sliceRead(name) {
@@ -810,11 +832,10 @@ function comeBackWhenDue() {
   if (waits.length) dueTimer = setTimeout(function () { readAgain(["attention", "state"]); }, Math.min(Math.min.apply(null, waits) + 1000, 2147483000));
 }
 
-function writeViewAddress(view, pane) {
-  var url = new URL(location.href), wasSettings = url.searchParams.get("view") === "settings";
-  ["token", "agent", "conversation", "task", "view", "pane"].forEach(function (key) { url.searchParams.delete(key); });
-  if (view !== "chat") url.searchParams.set("view", view);
-  if (pane) url.searchParams.set("pane", pane);
+function writeViewAddress(view, pane, href) {
+  var url = new URL(href || location.href, location.href), wasSettings = new URLSearchParams(location.search).get("view") === "settings";
+  ["token", "agent", "conversation", "task", "view", "pane"].concat(view !== "settings" && url.searchParams.has("skillDraft") ? ["skillDraft", "source", "digest"] : []).forEach(function (key) { url.searchParams.delete(key); });
+  if (view !== "chat") url.searchParams.set("view", view); if (pane) url.searchParams.set("pane", pane);
   if (url.href === location.href) return;
   if (wasSettings || view === "settings") history.pushState(null, "", url);
   else history.replaceState(null, "", url);
@@ -828,16 +849,17 @@ function readViewAddress() {
 }
 
 function selectView(view, pane) {
+  if (view === "auto" && next.view !== "auto") invalidateAuto();
   if (view !== "chat" && typeof need !== "undefined") need.focusOpen = false;
   if (view === "chat") enterChat(); else next.view = view;
   settings.pane = view === "settings" ? settingsPane(pane) : "";
   if (view === "files" && boxById(workFiles.box)) readWorkFiles(workFiles.box, workFiles.dir);
 }
-
-function navigateView(view, pane) {
+function navigateView(view, pane, href) {
   if (view === "settings" && typeof next !== "undefined" && next.view !== "settings") settings.returnView = next.view || "chat";
+  if (view !== "inbox" && typeof next !== "undefined") next.inboxFocus = "";
   selectView(view, pane);
-  document.body.dataset.open = "1"; writeViewAddress(view, settings.pane); renderOpenedView();
+  document.body.dataset.open = "1"; writeViewAddress(view, settings.pane, ...(href ? [href] : [])); renderOpenedView();
 }
 
 function renderOpenedView() {

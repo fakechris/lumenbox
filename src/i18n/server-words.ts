@@ -80,7 +80,7 @@ export const SERVER_WORDS: Record<string, readonly [zh: string, en: string]> = {
   // The sign-in page's channel buttons (GET /login, INV-1701): one button per Feishu channel, above the invite code.
   "page.login.with-channel": ["用{channel}登录", "Sign in with {channel}"],
   "page.login.or-code": ["或者，用管理员给你的邀请码：", "Or with an invite code from an admin:"],
-  "page.recovery.sign-in-required": ["请登录 LumenBox", "Sign in to LumenBox"],
+  "page.recovery.sign-in-required": ["请登录{name}", "Sign in to {name}"],
   "page.recovery.access-removed": ["你的访问权限已被移除", "Your access was removed"],
   "page.recovery.session-expired": ["你的会话已过期", "Your session expired"],
   "page.recovery.sign-in-expired": ["登录二维码已过期", "Your sign-in QR code expired"],

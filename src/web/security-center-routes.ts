@@ -19,6 +19,7 @@ import {
   type PermissionsPrefsStore,
 } from "../host/permissions-store.ts";
 import type { Orchestrator } from "../host/orchestrator.ts";
+import { apiKeyId, commandName, internalName } from "../host/vault-names.ts";
 import { isOrgSecretId } from "../host/org-connectors.ts";
 import { apiError } from "./api-error.ts";
 import type { BrowserSessionsDeps } from "./browser-sessions-routes.ts";
@@ -113,7 +114,7 @@ const mayInspect = (secret: SecretView, ctx: SecurityCenterContext): boolean =>
   ownedByCaller(secret, ctx) || (ctx.role === "admin" && isOrgScoped(secret));
 
 function vaultInventory(deps: SecurityCenterDeps, ctx: SecurityCenterContext) {
-  return deps.vault.list().map(secret => mayInspect(secret, ctx) ? secret : { id: secret.id, grants: secret.grants, restricted: true });
+  return deps.vault.list().map(secret => ({ ...(mayInspect(secret, ctx) ? secret : { id: secret.id, grants: secret.grants, restricted: true }), name: commandName(secret.id) }));
 }
 
 function extractMaskedAccount(description: string): { maskedAccount: string; label: string } {
@@ -151,8 +152,9 @@ function toSecureItem(secret: SecretView, lastUsed: Record<string, { at: string 
   const { maskedAccount, label } = extractMaskedAccount(secret.description || "");
   return {
     id: secret.id,
+    name: commandName(secret.id),
     kind,
-    label: label || secret.id,
+    label: label || commandName(secret.id),
     maskedAccount,
     domains: secret.domains ?? [],
     grants: secret.grants,
@@ -216,8 +218,10 @@ export async function securityCenterRoute(deps: SecurityCenterDeps, ctx: Securit
       ctx.send(400, apiError("secret-id-reserved"));
       return true;
     }
-    const existing = deps.vault.list().find(secret => secret.id === id);
-    if (existing && !mayInspect(existing, ctx)) {
+    const inventory = deps.vault.list();
+    const existing = inventory.find(secret => secret.id === id);
+    // This legacy grant editor has no scope selector. A command name must never create a competing raw binding.
+    if (internalName(id) || (existing ? !mayInspect(existing, ctx) : inventory.some(secret => commandName(secret.id) === id))) {
       ctx.send(403, apiError("security-secret-denied"));
       return true;
     }
@@ -253,6 +257,11 @@ export async function securityCenterRoute(deps: SecurityCenterDeps, ctx: Securit
     if (ctx.refusedAdmin()) return true;
     const body = await ctx.body();
     const id = String(body.id ?? "");
+    const entries = deps.vault.list();
+    if (!entries.some(secret => secret.id === id) && entries.some(secret => commandName(secret.id) === id)) {
+      ctx.send(404, apiError("security-secret-not-found"));
+      return true;
+    }
     if (ctx.adminActRefused({ act: "vault.remove", subject: id })) return true;
     deps.vault.removeSecret(id);
     ctx.send(200, { secrets: vaultInventory(deps, ctx) });
@@ -300,21 +309,30 @@ export async function securityCenterRoute(deps: SecurityCenterDeps, ctx: Securit
       ctx.send(400, apiError("security-personal-needs-person"));
       return true;
     }
-    const id = deriveSecretId(kind, String(body.id ?? ""), domains, label, ownerTagFor(ctx, scopeChoice));
+    const name = deriveSecretId(kind, String(body.id ?? ""), domains, label, ownerTagFor(ctx, scopeChoice));
 
     if (kind === "website" && domains.length === 0) {
       ctx.send(400, apiError("security-site-required"));
       return true;
     }
-    if (!id) {
+    if (!name) {
       ctx.send(400, apiError("secret-needs-id"));
       return true;
     }
-    if (isOrgSecretId(id)) {
+    if (isOrgSecretId(name)) {
       ctx.send(400, apiError("secret-id-reserved"));
       return true;
     }
 
+    const holder = scopeChoice === "organisation" ? "*" : `principal:${ctx.principalId}`;
+    const entries = deps.vault.list();
+    // An old client editing a literal entry without selecting a scope must not silently create a shadow.
+    const legacyEdit = body.scope === undefined && entries.some(row => row.id === name);
+    const id = kind === "api" && ctx.isOrganisation && !legacyEdit ? apiKeyId(entries, name, holder) : name;
+    if (!id) {
+      ctx.send(400, apiError("secret-id-reserved"));
+      return true;
+    }
     const existing = deps.vault.list().find(item => item.id === id);
     if (existing && !canSaveOverSecret(existing, ctx, scopeChoice)) {
       ctx.send(403, apiError("security-secret-denied"));
