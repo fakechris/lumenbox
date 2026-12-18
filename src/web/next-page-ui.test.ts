@@ -3682,6 +3682,19 @@ test("a viewer's composer says they can watch and not act, and takes nothing; no
   assert.equal(await canSend(), true);
 });
 
+test("the work panel refreshes after refusing to count a request as done without showing internal tool advice", async () => {
+  const notice: string[] = [];
+  let loads = 0;
+  const update = pageFunction("updateTask", {
+    postJson: () => Promise.reject(new Error("Use Tasks submit")), toast: (words: string) => notice.push(words),
+    t: (key: string) => tr(key, "zh"), loadPanel: () => { loads++; },
+  });
+  update("t3", { status: "done" }, "已完成");
+  await Promise.resolve();
+  assert.deepEqual(notice, [tr("ui.next.panel.markDoneFailed", "zh")]);
+  assert.equal(loads, 1);
+});
+
 test("the work panel's foot says what a person can decide, as buttons that say what they lead to; there is no status to pick (INV-2189)", () => {
   // A status picker (open, doing, blocked, review, done, dropped) was the panel's way to decide, and nobody knew why they would use it.
   const changes: Record<string, unknown>[] = [];

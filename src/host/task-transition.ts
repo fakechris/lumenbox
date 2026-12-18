@@ -137,11 +137,13 @@ function endsContinuation(task: Task, changes: TaskUpdate, status: TaskStatus | 
 }
 
 /**
- * A person ending a request whose continuation is paused: nothing is running, so their word that it is finished, or
- * not wanted, is all there is to wait for. An agent's word is not: it delivers, or hands off.
+ * A person can end a request paused by the continuation gate or held for authorization. This retires the continuation,
+ * not the authorization check. An agent's word is not enough: it delivers, or hands off.
  */
 function personEndsPaused(task: Task, status: TaskStatus | undefined, by: string, world: TransitionWorld): boolean {
-  if (task.pursuit?.completion !== "answer" || task.pursuit.status !== "paused" || (status !== "done" && status !== "dropped")) return false;
+  if (task.pursuit?.completion !== "answer" || (status !== "done" && status !== "dropped")) return false;
+  const authorizationHeld = task.pursuit.status === "active" && task.mandate?.stale !== undefined && task.mandate.withdrawn === undefined;
+  if (task.pursuit.status !== "paused" && !authorizationHeld) return false;
   // The page's own actor ("web") is a person here: it is who a personal installation's owner is at the page.
   return world.agents !== undefined && resolveOrigin(by, task.assigneeId, world.agents.has(by)) === "person";
 }

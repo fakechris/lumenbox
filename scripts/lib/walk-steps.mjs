@@ -2455,7 +2455,7 @@ export const STEPS = [
     act: async c => {
       const name = "WALK-ROUTINE-RESULT";
       const { slug } = await c.api("/api/automations", {
-        name, body: "Report the synthetic result.", triggerType: "schedule", schedule: "0 0 1 1 *", timezone: "UTC", agent: c.meta.agent,
+        name, body: "Report the synthetic result.", triggerType: "schedule", schedule: "0 0 1 1 *", timezone: "UTC",
       });
       await c.api("/api/schedules/resume", { slug });
       const runs = () => c.get("/api/schedules/runs?slug=" + encodeURIComponent(slug));
@@ -2493,14 +2493,56 @@ export const STEPS = [
       c.runOpenedOverList = await rows.first().isVisible();
       c.runOpenedText = await whole.innerText();
       await c.page.locator("#panel-close").click();
+      await c.open();
+      await c.page.locator("#screen-toggle").click();
+      const overview = c.page.locator("#screen .overview-pane .row").filter({ hasText: name });
+      await overview.getByRole("button", { name: c.t("ui.next.run.openLast"), exact: true }).click();
+      c.defaultRoutineOpened = await until(c.page, async () => inc(await whole.innerText(), "Result from run 2"), 5000, 100);
+      await c.page.locator("#panel-close").click();
       await c.api("/api/schedules/pause", { slug });
       await c.open();
     },
     expect: async c => [
       ...want(c.runOpened && c.runOpenedOverList && !inc(c.runOpenedText, "Result from run 1"), `the opened run must show its brief and its own words over the list: ${c.runOpenedText}`),
+      ...want(c.defaultRoutineOpened, "the default agent's overview did not open its routine's latest run"),
       ...want(c.routineResultsClose && c.routineResultTexts.join("|") === "Result from run 1|Result from run 2",
         `each run must show its own result: ${JSON.stringify(c.routineResultTexts)}`),
       ...want(inc(c.routineNextTime, c.routineExpectedTime), `next run should use the page's language: ${c.routineNextTime}`),
+    ],
+    needs: 0,
+  },
+  {
+    name: "asking about a failed routine run twice keeps the edited draft and the docked panel",
+    act: async c => {
+      const name = "WALK-ROUTINE-QUESTION";
+      const { slug } = await c.api("/api/automations", {
+        name, body: "Report the sample failure.", triggerType: "schedule", schedule: "0 0 1 1 *", timezone: "UTC",
+      });
+      await c.api("/api/schedules/resume", { slug });
+      await c.api("/api/schedules/run", { slug });
+      const runs = () => c.get("/api/schedules/runs?slug=" + encodeURIComponent(slug));
+      if (!await until(c.page, async () => (await runs()).runs?.[0]?.outcome === "failed", 10000, 100)) throw new Error("the failed routine did not finish");
+      await c.open();
+      await c.page.locator("#screen-toggle").click();
+      const overview = c.page.locator("#screen .overview-pane .row").filter({ hasText: name });
+      await overview.getByRole("button", { name: c.t("ui.next.run.openLast"), exact: true }).click();
+      await c.page.locator("#screen-toggle").click();
+      const ask = c.page.locator("#panel").getByRole("button", { name: c.lang === "zh" ? /^去问\s*Ada$/ : /^Ask Ada$/ });
+      const composer = c.page.locator("#composer-text");
+      await ask.click();
+      const drafted = await composer.inputValue();
+      c.runDrafted = inc(drafted, name);
+      const edited = drafted + " Was the sample saved?";
+      await composer.fill(edited);
+      await ask.click();
+      c.runDraftKept = await composer.inputValue() === edited && await ask.isVisible();
+      await composer.fill("");
+      await c.page.locator("#panel-close").click();
+      await c.api("/api/schedules/pause", { slug });
+    },
+    expect: async c => [
+      ...want(c.runDrafted, "Ask did not draft a question about the failed run"),
+      ...want(c.runDraftKept, "asking again lost the edited draft or closed the docked run panel"),
     ],
     needs: 0,
   },
@@ -2800,6 +2842,7 @@ export const STEPS = [
         throw new Error("the original conversation did not say that the capped task would not retry");
       const shelf = c.page.locator(".thread .pin").filter({ hasText: c.meta.stopPrompt });
       await shelf.getByText(c.t("ui.tf.pause.continuations"), { exact: true }).waitFor({ state: "visible" });
+      c.shelfShowsPaused = await shelf.getByText(c.t("ui.tf.pause.continuations"), { exact: true }).isVisible();
       await c.page.locator('[data-nav="work"]').click();
       const row = c.page.locator("#view [data-work]").filter({ hasText: c.meta.stopPrompt });
       await row.getByText(c.t("ui.tf.pause.continuations"), { exact: true }).waitFor({ state: "visible" });
@@ -2810,14 +2853,17 @@ export const STEPS = [
       const cap = ((await c.get("/api/tasks")).tasks ?? []).find(task => task.title === c.meta.stopPrompt);
       const refusal = await c.api("/api/tasks/resume-answer", { taskId: cap.id }, { "accept-language": c.lang }).catch(error => String(error));
       c.capRefused = typeof refusal === "string" && refusal.includes(c.t("err.goal-resume-continuations"));
+      await c.page.locator("#panel").getByRole("button", { name: c.t("ui.next.act.markDone"), exact: true }).click();
+      c.capClosed = await until(c.page, async () => (await c.get("/api/tasks")).tasks?.find(task => task.id === cap.id)?.status === "done", 5000, 100);
       await c.page.locator("#panel-close").click();
       await c.open();
     },
     expect: async (c, seen) => [
       ...want(inc(seen.visible, c.budgetAnswer), "the original request did not finish by itself"),
       ...want(c.checkedBeforeSecond, "the first request did not visibly cross its turn limit before answering"),
-      ...want(c.workShowsPaused && inc(seen.visible, c.t("ui.tf.pause.continuations")), "Work or the conversation shelf did not show the task paused at its limit"),
+      ...want(c.workShowsPaused && c.shelfShowsPaused, "Work or the conversation shelf did not show the task paused at its limit"),
       ...want(c.capHasNoResume && c.capRefused, "the hard continuation limit did not refuse a request to resume"),
+      ...want(c.capClosed, "counting the capped request as done did not close it"),
       ...want(inc(seen.visible, c.lang === "zh" ? "续跑次数到了上限" : "the continuation limit") && inc(seen.visible, c.noRetry), "the original conversation did not say why the second request paused or that it won't retry"),
       ...want(sq(seen.visible).split(sq(c.partial)).length === 2, "the partial report did not appear exactly once"),
     ],

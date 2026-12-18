@@ -7,9 +7,9 @@
  * the server for nothing of its own beyond that list.
  */
 export const NEXT_AGENT_OVERVIEW_JS = `
-/** The routines an agent runs: named by its name in the routine's file, or by its id. */
+/** The routines the scheduler actually runs as this agent, including defaults for its box. */
 function agentRoutines(agent, routines) {
-  return (routines || []).filter(function (routine) { return !!routine.agent && (routine.agent === agent.name || routine.agent === agent.id); });
+  return (routines || []).filter(function (routine) { return routine.runnerId === agent.id; });
 }
 
 function overviewRoutineRow(routine) {

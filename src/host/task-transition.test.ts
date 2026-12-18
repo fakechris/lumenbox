@@ -16,6 +16,7 @@ import { type Task, TASK_STATUSES, type TaskStatus, TaskStore } from "./tasks.ts
 import { followRoot } from "./work-root-store.ts";
 import { continueAcrossBudget } from "./long-request.ts";
 import { settleDelivered } from "./review-settle.ts";
+import { dispatchablePursuit } from "./request-settlement.ts";
 
 const T0 = new Date("2026-12-01T09:00:00Z"), NOW = new Date("2026-12-04T09:00:00Z");
 const iso = (date: Date, minutes = 0) => new Date(date.getTime() + minutes * 60_000).toISOString();
@@ -481,4 +482,21 @@ test("a person ends a request whose continuation is paused, and the continuation
   // A goal the person set keeps its gate.
   const goal = boardWith(card("blocked", "paused:stalled"));
   assert.match(goal.update("t7", { status: "done" }, "web", undefined, NOW)!.coerced ?? "", /goal gate/);
+});
+
+test("a person closes an ordinary request held for authorization without reviving its mandate or continuation", () => {
+  const task = card("doing", "active:answer", { waitingOn: undefined });
+  const tasks = boardWith(task);
+  const world = { mayDrive: () => false };
+  assert.equal(tasks.revalidate(task.id, PERSON, world, NOW).status, "stale");
+  const mandate = tasks.get(task.id)!.mandate;
+  assert.equal(tasks.get(task.id)!.pursuit?.status, "active", "a stale mandate is a hold, not a pursuit status change");
+  assert.match(tasks.update(task.id, { status: "done" }, ASSIGNEE, undefined, NOW)!.coerced ?? "", /ordinary request/);
+  assert.equal(tasks.update(task.id, { status: "done" }, "web", undefined, NOW)!.coerced, undefined);
+  const closed = tasks.get(task.id)!;
+  assert.equal(closed.status, "done");
+  assert.deepEqual([closed.pursuit?.status, closed.pursuit?.pausedReason], ["cleared", "person"]);
+  assert.deepEqual(closed.mandate, mandate, "closing is not re-authorization");
+  assert.equal(tasks.revalidate(task.id, PERSON, { mayDrive: () => true }, NOW).status, "ok");
+  assert.equal(dispatchablePursuit(tasks.get(task.id)!), false, "restored authorization cannot wake the closed request");
 });

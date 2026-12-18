@@ -21,9 +21,9 @@ class Node {
 
 const t = (key: string, args?: Record<string, unknown>) => tr(key, "zh", args as Record<string, string>);
 const SCHEDULES = [
-  { slug: "alert-watch", name: "告警巡检", kind: "schedule", agent: "Security operations", described: "每 15 分钟", nextRun: "2026-12-17T10:00:00Z", paused: false, lastResult: { at: "2026-12-17T09:45:00Z", result: "noop", text: "窗口内没有新告警" } },
-  { slug: "daily", name: "每日小结", kind: "schedule", agent: "sec", described: "每天 18:00", paused: true },
-  { slug: "brief", name: "晨报", kind: "schedule", agent: "助手", described: "每天 09:00", paused: false },
+  { slug: "alert-watch", name: "告警巡检", kind: "schedule", runnerId: "sec", described: "每 15 分钟", nextRun: "2026-12-17T10:00:00Z", paused: false, lastResult: { at: "2026-12-17T09:45:00Z", result: "noop", text: "窗口内没有新告警" } },
+  { slug: "daily", name: "每日小结", kind: "schedule", agent: "sec", runnerId: "sec", described: "每天 18:00", paused: true },
+  { slug: "brief", name: "晨报", kind: "schedule", agent: "助手", runnerId: "other", described: "每天 09:00", paused: false },
   { slug: "anyone", name: "无主任务", kind: "schedule", paused: false },
 ];
 
@@ -50,10 +50,10 @@ function world(routines: unknown[] | null) {
 test("an agent's overview lists its own timed tasks, work and conversations, and nobody else's", () => {
   const at = world(SCHEDULES);
   const pane = at.draw(), text = pane.text();
-  assert.match(text, /它的定时任务 · 2/, "named by its name or by its id");
+  assert.match(text, /它的定时任务 · 2/, "includes both default-agent and explicitly assigned routines");
   assert.match(text, /告警巡检 \| 每 15 分钟 · 下一次 ?@10:00 \| 上次结果 · @09:45 · 没有新情况 · 窗口内没有新告警 \| 已启用/);
   assert.match(text, /每日小结 \| 每天 18:00 \| 已暂停/);
-  assert.doesNotMatch(text, /晨报|无主任务/, "another agent's routine, and one no agent is named for, are not this agent's");
+  assert.doesNotMatch(text, /晨报|无主任务/, "another agent's routine and one with no eligible runner are not this agent's");
   assert.match(text, /它手上的工作 · 1 \| work t1/);
   assert.doesNotMatch(text, /work t2|work t3/, "finished work and another agent's are left out");
   assert.match(text, /它的对话 · 1 \| 对话 c1 \| 已发到群里 \| 1 小时前/);
@@ -90,7 +90,7 @@ test("every agent's panel has the same tabs, the overview first, and the button 
   assert.doesNotMatch(tr("ui.next.fork.modeExecute", "zh") + tr("ui.next.fork.contract", "zh"), /隔离执行|交接契约/);
 });
 
-test("a timed task that has run offers its last run from the agent's overview, opened beside the conversation (INV-3256)", async () => {
+test("a default-agent timed task offers its last run from the agent's overview, opened beside the conversation (INV-3256)", async () => {
   const at = world(SCHEDULES), opened: unknown[] = [];
   at.context.openRunPanel = (routine: { slug: string }, run: { run: string }) => opened.push([routine.slug, run.run]);
   at.context.runsPath = (routine: { slug: string }) => "/runs/" + routine.slug;

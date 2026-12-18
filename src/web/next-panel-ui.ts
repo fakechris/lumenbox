@@ -17,7 +17,10 @@ function clock(iso) { var at = new Date(iso || ""); return isNaN(at.getTime()) ?
 
 /** Changes one piece of work, named by the caller: the work a button was drawn for, not whichever the panel shows when the request goes out (INV-2840). */
 function updateTask(taskId, change, done) {
-  postJson("/api/tasks/update", Object.assign({ id: taskId }, change)).then(function () { toast(done); loadPanel(); readAgain(["attention", "state"], taskId); }, failed);
+  postJson("/api/tasks/update", Object.assign({ id: taskId }, change)).then(function () { toast(done); loadPanel(); readAgain(["attention", "state"], taskId); }, function (error) {
+    if (change.status === "done") { toast(t("ui.next.panel.markDoneFailed")); loadPanel(); }
+    else failed(error);
+  });
 }
 
 function modelAuthBlock(task) {

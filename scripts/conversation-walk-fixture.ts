@@ -183,12 +183,14 @@ async function answer(body: { messages: { role: string; content: unknown }[]; to
     break;
   }
   const said = i >= 0 ? textOf(msgs[i]!.content) : "";
-  if (said.includes("WALK-ROUTINE-RESULT") && Array.isArray(body.tools)) {
+  const failedRoutine = said.includes("WALK-ROUTINE-QUESTION");
+  if ((said.includes("WALK-ROUTINE-RESULT") || failedRoutine) && Array.isArray(body.tools)) {
     if (rounds === 0) {
-      routineResultRun++;
-      return [{ type: "tool_use", id: "walk-routine-outcome", name: "ReportRoutineOutcome", input: { outcome: "done" } }];
+      if (!failedRoutine) routineResultRun++;
+      return [{ type: "tool_use", id: "walk-routine-outcome", name: "ReportRoutineOutcome", input: failedRoutine
+        ? { outcome: "failed", reason: "Could not read the sample." } : { outcome: "done" } }];
     }
-    return [{ type: "text", text: `Result from run ${routineResultRun}` }];
+    return [{ type: "text", text: failedRoutine ? "No sample result." : `Result from run ${routineResultRun}` }];
   }
   if (said === memberPrompt && Array.isArray(body.tools)) {
     return rounds === 0 ? [{ type: "tool_use", id: "walk-member-approval", name: "CreateAgent", input: { name: "OpsOne", role: "Ops" } }]

@@ -60,7 +60,7 @@ export const UI_NEXT_SYSTEM_WORK: Record<string, readonly [string, string]> = {
   "ui.next.run.do.again": ["再跑一次", "Run it again"],
   "ui.next.run.does.again": ["“再跑一次”：现在就按这个定时任务的设定运行一次，结果会成为列表里新的一行。", "“Run it again” runs this timed task once now, as it is set; the result is a new row in the list."],
   "ui.next.run.do.ask": ["去问{name}", "Ask {name}"],
-  "ui.next.run.does.ask": ["“去问{name}”：打开它的对话，并在输入框里写好指向这次运行的一句话，由你补充后发送。", "“Ask {name}” shows its conversation with a line pointing at this run drafted where you type; you add to it and send."],
+  "ui.next.run.does.ask": ["“去问{name}”：打开它的对话。有草稿就保留；输入框为空时，会写好指向这次运行的一句话，由你补充后发送。", "“Ask {name}” opens its conversation. It keeps your draft, or if the composer is empty, drafts a line about this run for you to edit and send."],
   "ui.next.run.do.pause": ["暂停这个定时任务", "Pause this timed task"],
   "ui.next.run.does.pause": ["“暂停这个定时任务”：之后到点不再运行，直到你在定时任务页恢复它。已经记录的运行不受影响。", "“Pause this timed task” stops it running when due until you turn it back on from the timed tasks page. Runs already recorded are untouched."],
   "ui.next.run.do.normal": ["恢复正常运行", "Run normally again"],
