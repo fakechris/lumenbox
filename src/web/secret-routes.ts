@@ -13,7 +13,7 @@
 import { type A2uiMessage, SHOW_UI_CATALOG_ID } from "../host/show-ui-catalog.ts";
 import type { AskSecretCall } from "../host/ask-secret-tool.ts";
 import type { SecretUse } from "../host/vault.ts";
-import { type SecretAnswer, type SecretAnswerDeps, type SecretRequest, type SecretRequestReference, type SecretWaits, answerSecrets, dismissSecret, findSecret, secretGrant, withdrawSecrets } from "./secret-requests.ts";
+import { type SecretAnswer, type SecretAnswerDeps, type SecretRequest, type SecretRequestReference, type SecretWaits, alternateName, answerSecrets, dismissSecret, findSecret, secretGrant, withdrawSecrets } from "./secret-requests.ts";
 import { secretRefOf } from "../host/attention.ts";
 import { apiError } from "./api-error.ts";
 
@@ -137,7 +137,9 @@ export async function secretRequestRoute(deps: SecretAnswerDeps, context: Secret
   const answerOf = (raw: Record<string, unknown> | undefined): SecretAnswer => {
     const scope = scopeOf(raw?.scope);
     const group = typeof raw?.group === "string" ? raw.group : undefined;
-    return { id: String(raw?.id ?? ""), value: typeof raw?.value === "string" ? raw.value : "", ...(group !== undefined ? { group } : {}), ...(scope !== undefined ? { scope } : {}) };
+    const alias = raw?.saveAs;
+    return { ...(alias === undefined ? {} : { saveAs: typeof alias === "string" ? alias : "" }),
+      id: String(raw?.id ?? ""), value: typeof raw?.value === "string" ? raw.value : "", ...(group !== undefined ? { group } : {}), ...(scope !== undefined ? { scope } : {}) };
   };
   const answers: SecretAnswer[] = Array.isArray(body.answers) ? (body.answers as Record<string, unknown>[]).map(answerOf) : body.id !== undefined ? [answerOf(body)] : [];
   const skipped = Array.isArray(body.skip) ? body.skip.map(item => {
@@ -152,8 +154,18 @@ export async function secretRequestRoute(deps: SecretAnswerDeps, context: Secret
   if (changed !== undefined) { context.send(409, { ...apiError("request-changed"), id: changed.id }); return true; }
   const missing = [...answers, ...skipped].find(reference => waiting(reference) === undefined);
   if (missing !== undefined) { context.send(404, context.notPending(missing.id)); return true; }
-  if (answers.some(answer => { const row = waiting(answer)!; return row.kind !== "value" && !secretGrant(deps, row, answer.scope ?? "host"); })) {
-    context.send(409, apiError("security-secret-denied"));
+  const targets = new Set<string>();
+  for (const answer of answers) {
+    const row = waiting(answer)!, scope = answer.scope ?? "host";
+    const target = answer.saveAs ?? answer.id;
+    if (targets.has(target) || (answer.saveAs !== undefined && (!answer.group || row.kind === "value"))) {
+      context.send(400, apiError("security-secret-denied"));
+      return true;
+    }
+    targets.add(target);
+    if (row.kind === "value" || secretGrant(deps, row, scope, answer.saveAs)) continue;
+    const saveAs = alternateName(deps, row, scope);
+    context.send(409, saveAs ? { ...apiError("secret-name-conflict"), id: row.id, saveAs } : apiError("security-secret-denied"));
     return true;
   }
   // Record the act first for every pending secret: refusal before a written line is safe, a store before one is not.
@@ -161,8 +173,8 @@ export async function secretRequestRoute(deps: SecretAnswerDeps, context: Secret
     .filter(answer => waiting(answer)?.kind !== "value")
     .map(answer => {
       const row = waiting(answer), where = answer.scope ?? "host";
-      const grant = row && secretGrant(deps, row, where)?.at(-1);
-      return { act: "vault.answer", subject: answer.id, ...(grant !== undefined ? { after: `${grant.holder} · ${where === "sandbox" ? "this computer and its sandbox" : "this computer"}` } : {}) };
+      const grant = row && secretGrant(deps, row, where, answer.saveAs)?.at(-1);
+      return { act: "vault.answer", subject: answer.saveAs ?? answer.id, ...(grant !== undefined ? { after: `${grant.holder} · ${where === "sandbox" ? "this computer and its sandbox" : "this computer"}` } : {}) };
     });
   if (acts.length > 0 && context.actRefused(...acts)) return true;
   const savedMeta = answers
@@ -172,7 +184,7 @@ export async function secretRequestRoute(deps: SecretAnswerDeps, context: Secret
   if (answered.outcome === "saved") {
     if (context.onSecretSaved) {
       for (const pair of savedMeta) {
-        context.onSecretSaved({ secretId: pair.answer.id, description: pair.row?.description, agentId: pair.row?.agentId });
+        context.onSecretSaved({ secretId: pair.answer.saveAs ?? pair.answer.id, description: pair.row?.description, agentId: pair.row?.agentId });
       }
     }
     context.send(200, { saved: true, items: answered.saved });

@@ -40,7 +40,7 @@ export const NEXT_ASK_CSS = `
 `;
 
 export const NEXT_ASK_JS = `
-var secretAsks = { inputs: {}, scope: {}, skip: {}, nodes: {}, completed: {}, saving: {}, errors: {}, statuses: {}, buttons: {}, redraw: {}, preserved: [] };
+var secretAsks = { inputs: {}, aliases: {}, scope: {}, skip: {}, nodes: {}, completed: {}, saving: {}, errors: {}, statuses: {}, buttons: {}, redraw: {}, preserved: [] };
 
 /** One card per AskSecret call (its group), in the order they came; an item from before cards had groups is its own card. */
 function secretAskCards(agent) {
@@ -63,7 +63,7 @@ function secretAskUpdateStatus(key) {
   var status = secretAsks.statuses[key], busy = !!secretAsks.saving[key];
   (secretAsks.buttons[key] || []).forEach(function (button) { button.disabled = busy; });
   if (!status) return;
-  var text = busy ? t("ui.next.ask.saving") : secretAsks.errors[key] ? t("ui.next.ask.answerFailed") : secretListError ? t("ui.next.ask.refreshFailed") : "";
+  var text = busy ? t("ui.next.ask.saving") : secretAsks.errors[key] ? t(secretAsks.errors[key]) : secretListError ? t("ui.next.ask.refreshFailed") : "";
   status.textContent = text; status.hidden = !text;
   if (secretAsks.errors[key] || secretListError) status.dataset.error = "1"; else delete status.dataset.error;
 }
@@ -121,7 +121,8 @@ function secretAskRow(row, agent, redraw) {
     if (typeof pick !== "undefined") pick.disabled = busy;
     skip.disabled = busy;
     if (skipped) line.dataset.skipped = "1"; else delete line.dataset.skipped;
-    means.textContent = said.text; means.hidden = !said.text;
+    var alias = !skipped && secretAsks.aliases[secretAskKey(row)];
+    means.textContent = (alias ? t("ui.next.ask.alias", { id: alias }) + " " : "") + said.text; means.hidden = !means.textContent;
     if (said.warn) means.dataset.warn = "1"; else delete means.dataset.warn;
   };
   return line;
@@ -153,7 +154,7 @@ function secretAskClearRows(rows) {
     var item = secretAskKey(row), input = secretAsks.inputs[item];
     secretAsks.completed[item] = true;
     if (input) input.value = "";
-    delete secretAsks.inputs[item]; delete secretAsks.scope[item]; delete secretAsks.skip[item];
+    delete secretAsks.aliases[item]; delete secretAsks.inputs[item]; delete secretAsks.scope[item]; delete secretAsks.skip[item];
   });
 }
 
@@ -195,7 +196,8 @@ function secretAskSend(key, rows, body, values, saved) {
   postJson("/api/secrets/requests/answer", body).then(function () {
     secretAskForget(key, rows); toast(t(saved ? "ui.next.ask.saved" : "ui.next.ask.putOff")); loadCards(true);
   }, function (error) {
-    if (error && error.status === 409) {
+    var data = error && error.data || {};
+    if (error && error.status === 409 && (!data.code || data.code === "request-changed")) {
       toast(t("ui.next.ask.requestChanged"));
       if (!secretAsks.saving[key]) return;
       secretAsks.preserved.push({ key: key, values: values.filter(function (item) { return item.value !== ""; }) });
@@ -204,12 +206,20 @@ function secretAskSend(key, rows, body, values, saved) {
     }
     if (!secretAsks.saving[key]) return;
     delete secretAsks.saving[key];
-    secretAsks.errors[key] = true;
+    secretAsks.errors[key] = data.code === "security-secret-denied" ? "ui.next.ask.denied" : "ui.next.ask.answerFailed";
+    if (data.code === "secret-name-conflict" && data.saveAs) {
+      rows.forEach(function (row) {
+        if (row.id === data.id && cards.secrets.some(function (pending) { return secretAskKey(pending) === secretAskKey(row); })) {
+          secretAsks.aliases[secretAskKey(row)] = data.saveAs;
+          secretAsks.errors[key] = "ui.next.ask.conflict";
+        }
+      });
+    }
     values.forEach(function (item) {
       if (cards.secrets.some(function (row) { return secretAskKey(row) === secretAskKey(item.row); })) secretAskInput(item.row).value = item.value;
     });
     if (secretAsks.redraw[key]) secretAsks.redraw[key]();
-    secretAskRefreshStatus(); loadCards(true);
+    secretAskRefreshStatus(); if (data.code !== "secret-name-conflict") loadCards(true);
   });
 }
 
@@ -237,6 +247,7 @@ function secretAskCard(key, rows, agent) {
       if (!input.value) { missing = missing || input; return; }
       var answer = { id: row.id, value: input.value, group: row.group };
       if (row.kind !== "value") answer.scope = secretAskScope(row);
+      if (secretAsks.aliases[secretAskKey(row)]) answer.saveAs = secretAsks.aliases[secretAskKey(row)];
       answers.push(answer);
     });
     if (missing) { missing.focus(); toast(t("ui.next.ask.empty")); return; }
