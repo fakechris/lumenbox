@@ -5215,15 +5215,17 @@ test("a result check cannot buy more model calls or create recursive tasks after
   const episode = await runEpisode({
     team: [{ name: "Mia" }, { name: "Checker" }], tasks, resultChecks: checks, says: [], provider: { label: "scenario", model: "scenario", maxTokens: 100, contextWindow: 10000 } as ProviderProfile,
     script: () => { calls++; return { call: "Tasks", input: { action: "create", title: "Probe the review mechanism", assignee: "Mia" } }; },
-    drive: async ({ registry, bus }) => {
+    drive: async ({ registry, bus, sweep }) => {
       const worker = registry.resolve("Mia").id, reviewer = registry.resolve("Checker").id;
       const task = tasks.create({ title: "Install the requested skill", requester: "person", assigneeId: worker })!;
-      tasks.deliveryCommand(task.id, "submit", worker, { evidence: ["Installed artifact"] }); checkedTask = task.id;
+      checkedTask = task.id; // the check is authorized, so the result goes into review for it (INV-3282)
+      const check = () => checks.grant(tasks.get(task.id)!, { mode: "model", reason: "Check installed artifact", acceptance: "Only the requested skill is installed", paths: [], reviewers: 1, maxRounds: 1, maxDispatches: 1, maxCalls: 2, maxMs: 60000, maxCost: 1 }, "operator");
+      check(); tasks.deliveryCommand(task.id, "submit", worker, { evidence: ["Installed artifact"] }); check(); // granted for the goal, then for the evidence delivered
       const current = tasks.get(task.id)!;
-      checks.grant(current, { mode: "model", reason: "Check installed artifact", acceptance: "Only the requested skill is installed", paths: [], reviewers: 1, maxRounds: 1, maxDispatches: 1, maxCalls: 2, maxMs: 60000, maxCost: 1 }, "operator");
       const audit = { taskId: task.id, digest: evidenceDigest(current), reviewerId: reviewer, planId: checks.begin(current, [reviewer]).plan!.id };
       bus.sendFromUser(reviewer, "Check the installed artifact only", fixtureAdmission({ origin: "host:audit", audit, conversation: auditConversation(audit), lane: "background", steerable: false }));
       await bus.wake(reviewer); await bus.idle();
+      sweep(); // the host asks the settle rule once the check has spoken (orchestrator `maybeAudit`); here the check was driven by hand
     },
   });
   try {

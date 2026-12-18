@@ -3769,6 +3769,12 @@ test("the work panel's foot says what a person can decide, as buttons that say w
   assert.deepEqual(JSON.parse(JSON.stringify(changes)), [{ id: "t1", status: "done" }], "the person's word that it is finished, about the work the button was drawn for");
   const asking = stopBlock({ id: "t4", status: "blocked", assigneeId: "mia", requester: "web:me", ask: { kind: "do" } }).kids.find(kid => kid.cls === "acts")!;
   assert.deepEqual(asking.kids.map(kid => kid.text), ["ui.next.act.markDone", "…"], "put off is offered once, by the request above");
+  // Work being done right now: stopping it is the decision there is, and the line says so instead of offering a second ending (INV-3282).
+  const working = stopBlock({ id: "t5", status: "doing", stage: "working", assigneeId: "mia", conversation: "main", requester: "web:me" });
+  assert.deepEqual(working.kids.find(kid => kid.cls === "acts")!.kids.map(kid => kid.text), ["ui.next.act.snooze", "…"]);
+  assert.equal(working.kids.find(kid => kid.cls === "why")!.text, "ui.next.panel.footHintWorking(Mia)");
+  const idle = stopBlock({ id: "t6", status: "doing", stage: "idle", assigneeId: "mia", conversation: "main", requester: "web:me" });
+  assert.ok(idle.kids.find(kid => kid.cls === "acts")!.kids.some(kid => kid.text === "ui.next.act.markDone"), "work nothing is running for can still be counted as done");
   const review = stopBlock({ id: "t2", status: "review", assigneeId: "mia" }).kids.find(kid => kid.cls === "acts")!;
   assert.ok(!review.kids.some(kid => kid.text === "ui.next.act.markDone"), "a delivered result is confirmed on its own card");
   assert.deepEqual(stopBlock({ id: "t3", status: "done", assigneeId: "mia" }).kids.map(kid => kid.cls), ["foot-links"], "finished work has only its links");

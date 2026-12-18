@@ -62,7 +62,7 @@ test("a result sent back with a reason starts the member's turn, and the reason 
 
 test("a settled wait reads as one line: what was asked, how it ended, by whom; the newest wait is the one that counts", () => {
   const board = new TaskStore(null), isAgent = (id: string) => id === "mia" || id === "ada";
-  const task = board.create({ title: "Renewal notices", requester: "web", assigneeId: "mia" })!, now = () => board.get(task.id)!;
+  const task = board.create({ title: "Renewal notices", requester: "web", assigneeId: "mia", signOff: true })!, now = () => board.get(task.id)!;
   board.update(task.id, { status: "doing" }, "mia");
   assert.equal(receiptOf(now(), isAgent), undefined, "never waited: nothing to settle");
   board.update(task.id, { status: "blocked", note: "请你批准：给 214 位客户发续费通知\n为什么是你：以你的名义发出。", options: ["发出", "不发"] }, "mia");
@@ -87,6 +87,7 @@ test("a settled wait reads as one line: what was asked, how it ended, by whom; t
   assert.equal(receiptOf(now(), isAgent)!.what, "accepted");
   // Ended by the host with nobody's word: a line too, and it does not claim anybody decided.
   const quiet = board.create({ title: "Weekly digest", requester: "web", assigneeId: "mia" })!;
+  board.update(quiet.id, { status: "review" }, "channel"); // a result in review: one a person was shown, as every result once was
   board.deliveryCommand(quiet.id, "submit", "mia", { note: "Result: sent." });
   board.update(quiet.id, { status: "done", note: "ended: nothing waited on a look", closed: "delivery" }, "settle");
   assert.deepEqual([receiptOf(board.get(quiet.id)!, isAgent)!.what, receiptOf(board.get(quiet.id)!, isAgent)!.text], ["closed", undefined]);
@@ -94,7 +95,7 @@ test("a settled wait reads as one line: what was asked, how it ended, by whom; t
   const heard: string[] = [], spoke: (string | undefined)[] = [];
   const again = new TaskStore(null);
   watchPersonWord(again, isAgent, (_task, text, by) => { heard.push(text); spoke.push(by); });
-  const sent = again.create({ title: "Export", requester: "web", assigneeId: "mia" })!;
+  const sent = again.create({ title: "Export", requester: "web", assigneeId: "mia", signOff: true })!;
   again.deliveryCommand(sent.id, "submit", "mia", { note: "Result: fixed." });
   again.update(sent.id, { status: "doing" }, "web");
   again.update(sent.id, { snoozeUntil: null }, "web");

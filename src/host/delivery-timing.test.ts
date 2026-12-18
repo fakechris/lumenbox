@@ -100,3 +100,27 @@ for (const event of ["stop", "drop"] as const) for (const point of ["before-subm
     if (event === "drop") assert.equal(seen.status, "dropped");
   });
 }
+
+// Work nobody asked to see first is not in review at any of these points (INV-3282): the submission is a fact, the task
+// is still its agent's until the turn ends, and a person's "done" on it meanwhile is the same ending said sooner.
+for (const event of ["accept", "done"] as const) for (const point of ["after-submit", "closing"] as const) {
+  test(`${event} on work nobody asked to see, while the turn is ${point}: one ending, and the turn is not cut`, async () => {
+    const seen = await turn(point, event);
+    assert.deepEqual([seen.ends, seen.status, seen.reply, seen.late], [["completed"], "done", FINAL, true], seen.happened);
+  });
+}
+
+test("a submission whose turn never reached its end is ended by saying it again; within one turn a repeat is a repeat", () => {
+  const tasks = new TaskStore(null);
+  tasks.create({ title: "Write the report", requester: "p-chris", assigneeId: "ada" });
+  tasks.update("t1", { status: "doing" }, "ada");
+  assert.equal(tasks.deliveryCommand("t1", "submit", "ada", { note: "Written." }, "turn-1")!.task.status, "doing");
+  assert.equal(tasks.deliveryCommand("t1", "submit", "ada", { note: "Written." }, "turn-1")!.outcome, "refused", "the same turn saying it twice");
+  // The host stopped under turn-1: no end of that turn ever comes. Its agent, woken for work still open, says it again.
+  const again = tasks.deliveryCommand("t1", "submit", "ada", {}, "turn-2")!;
+  assert.deepEqual([again.outcome, again.task.status, again.task.delivery?.deliveredTurn], ["applied", "doing", "turn-2"], "taken, and now this turn's to end");
+  // Said outside any turn, there is no turn to wait for.
+  tasks.create({ title: "File the note", requester: "p-chris", assigneeId: "ada" });
+  const direct = tasks.deliveryCommand("t2", "submit", "ada", { note: "Filed." })!;
+  assert.deepEqual([direct.task.status, direct.task.history.at(-1)!.closed], ["done", "delivery"]);
+});

@@ -135,6 +135,7 @@ test("a recovery that starts running does not reopen work that ended, un-deliver
   assert.equal(start(dropped, "op-dropped").status, "dropped");
 
   const delivered = make("Delivered for a look");
+  tasks.update(delivered.id, { signOff: true }, PERSON, undefined, later(0));
   tasks.deliveryCommand(delivered.id, "submit", "mia", { note: "here it is" }, undefined, later(1));
   assert.equal(start(delivered, "op-review").status, "review");
 
