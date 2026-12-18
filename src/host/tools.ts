@@ -125,7 +125,7 @@ import {
   packTemplate,
   TEMPLATE_SOURCE_PREFIX,
 } from "./template.ts";
-import { describeDeferred } from "./tool-roster.ts";
+import { describeDeferred, RESIDENT_TOOLS } from "./tool-roster.ts";
 import { bindPrivateAction, privateRefusal, PRIVATE_WORKSPACE } from "./box-authority.ts"; import { guardShellCommand } from "./ui-automation-guard.ts";
 import { runLaterContentCheck, toolGateRequest } from "./run-later-gate.ts";
 import type { Vault } from "./vault.ts";
@@ -371,6 +371,7 @@ export interface ToolContext extends TellContext {
   allowedMcpTools?: AllowedMcpTools;
   /** Built-ins this turn offers only through the lookup pair (INV-1341): found and called by name, gated as themselves. */
   deferredTools?: readonly Anthropic.Tool[];
+  offeredTools?: readonly Anthropic.Tool[];
   /** What kind of box the agent's is (an attached one cannot reach the host's loopback), and its work directory: with the kind, where an engine's files go (box-paths.ts). */
   boxKind?: "docker" | "attached" | "host";
   boxWorkDir?: string; /** The engines the box's image carries (INV-2359); absent when it does not say, and then every preset. */ boxEngines?: readonly string[];
@@ -4838,6 +4839,11 @@ async function invokeTool(name: string, input: Record<string, unknown>, context:
         ...(typeof input.tool === "string" ? { tool: input.tool } : {}),
         ...(typeof input.pattern === "string" ? { pattern: input.pattern } : {}),
       };
+      const requested = (query.tool || query.pattern)?.trim().toLowerCase();
+      if (requested && (!query.server || query.server === "built-in")) {
+        const direct = context.offeredTools?.find(tool => RESIDENT_TOOLS.has(tool.name) && tool.name.toLowerCase() === requested);
+        if (direct) return { text: `${direct.name} is already in your tool list. Call it directly, not through UseMcpTool.` };
+      }
       // One catalog (INV-1341): the deferred built-ins first, then the external services.
       const builtIn = describeDeferred(context.deferredTools ?? [], query);
       if (context.mcp === undefined) return builtIn !== undefined ? { text: builtIn } : { text: "No external services are connected.", isError: true };

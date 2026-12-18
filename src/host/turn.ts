@@ -3206,7 +3206,7 @@ ${outcome.text}`;
             ...(deps.acpDelegates !== undefined ? { acpDelegates: deps.acpDelegates } : {}),
             ...(deps.boxKind !== undefined ? { boxKind: deps.boxKind } : {}), ...(deps.boxWorkDir !== undefined ? { boxWorkDir: deps.boxWorkDir } : {}), ...(deps.boxEngines !== undefined ? { boxEngines: deps.boxEngines } : {}),
             allowedMcpTools: () => currentAllowedMcp().map(tool => tool.name),
-            deferredTools: deferred,
+            deferredTools: deferred, offeredTools: tools,
             ...(deps.templateSetup !== undefined ? { templateSetup: deps.templateSetup } : {}),
             ...(deps.templates !== undefined ? { templates: deps.templates } : {}),
             turnId,

@@ -9,12 +9,37 @@ import { Claims } from "./claims.ts";
 import { declaredTools } from "./side-effects.ts";
 import { describeDeferred, lookupPair, RESIDENT_TOOLS, splitRoster } from "./tool-roster.ts";
 import { buildTools, dispatchTool } from "./tools.ts";
+import { runEpisode } from "./scenario.ts";
+import { tr } from "../i18n/messages.ts";
 
 import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
 
 useTempDirCleanup();
 
 const everything = buildTools(true, true, undefined, true, true, true, true, false, ["feishu", "dingtalk"]);
+
+test("a member setting up a shared Skill can recover from searching for AskUser and hand off device sign-in", async () => {
+  const prompt = tr("ui.next.orgSkills.setupDraft", "en", { slug: "org-skill-hello", version: "1" });
+  const code = "HELLO-1234";
+  const episode = await runEpisode({
+    team: [{ name: "Member assistant" }], says: [prompt],
+    shell: async () => ({ stdout: `Device sign-in: ${code}`, stderr: "", exit_code: 0, timed_out: false }),
+    script: ({ messages, offered }) => {
+      assert.ok(offered.includes("AskUser"), "the member's own chat offers AskUser directly");
+      const last = JSON.stringify(messages.at(-1)) ?? "";
+      if (last.includes("already in your tool list")) {
+        return { call: "AskUser", input: { question: `Use ${code} to sign in privately. Have you authorized the device?`, options: ["I authorized it"], default: "Leave setup paused." } };
+      }
+      if (last.includes(code)) return { call: "FindMcpTool", input: { tool: "AskUser", server: "built-in" } };
+      if (last.includes("tool_result")) return { say: "Could not find the sign-in handoff." };
+      return { call: "bash", input: { command: "hello login" } };
+    },
+  });
+  try {
+    assert.equal(episode.score.questions, 1, JSON.stringify(episode.observations));
+    assert.ok(episode.observations.some(item => item.name === "AskUser:delivered" && JSON.stringify(item.input).includes(code)));
+  } finally { episode.cleanup(); }
+});
 
 test("with every flag on, the list a model sees is at most 30 definitions, and every built-in is either resident or deferred — none dropped", () => {
   // The two lists a turn can be given (turn.ts): one a person is waiting on is never offered silence; one nobody is waiting on
