@@ -295,7 +295,7 @@ function runSends(line, run, routine, receipts) {
 
 /** One run as a row, wherever runs are listed: the routine's history and a notice's "check runs" (INV-3240). */
 function runLine(run, routine) {
-  var line = el("div", "fact run-row"); // three columns: when, what it said, what it cost; every other fact and button under what it said
+  var line = el("div", "fact"); if (line.classList) line.classList.add("run-row"); // three columns: when, what it said, what it cost; every other fact and button under what it said
   line.appendChild(el("span", "why", [runWhen(run.at), runStartedBy(run)].filter(Boolean).join(" · ")));
   // A routine that needed a command on this computer (INV-2394, prototype I1): said in words, with a way to run it now (I2).
   var needs = run.code === "needs-this-computer" && run.reason;
@@ -322,7 +322,7 @@ function runLine(run, routine) {
   runSends(line, run, routine, receipts);
   // What the run cost and where it is (INV-2036): a run that did nothing shows it, not just "Done".
   if (run.lastDeliveryMs != null) line.appendChild(el("span", "why", t("ui.next.auto.receiptTime", { s: Math.round(run.lastDeliveryMs / 1000) })));
-  if (run.ms != null) line.appendChild(el("span", "why run-cost", t("ui.next.auto.took", { s: Math.round(run.ms / 1000), tokens: (run.tokens || 0).toLocaleString() })));
+  if (run.ms != null) { var cost = el("span", "why", t("ui.next.auto.took", { s: Math.round(run.ms / 1000), tokens: (run.tokens || 0).toLocaleString() })); if (cost.classList) cost.classList.add("run-cost"); line.appendChild(cost); }
   if (run.agentId && !run.own && (run.outcome === "running" || run.tokens > 0)) { // a run that never started has no chat to open, nor has one in the routine's own conversation
     var go = el("button", "act", t("ui.next.auto.openRun", { name: run.agentName || "" }));
     go.addEventListener("click", function () { chat.loadedFor = ""; openChat(run.agentId); }); // read afresh: the run's turn is newer than a thread already open
