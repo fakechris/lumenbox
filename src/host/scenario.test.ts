@@ -6833,6 +6833,7 @@ test("an organisation Skill's own device sign-in waits for its member, not anoth
     return { stdout: run.stdout, stderr: run.stderr, exit_code: run.status ?? 1, timed_out: false };
   };
   const setup = tr("ui.next.orgSkills.setupDraft", "en", { slug: "hello-tool", version: 1 });
+  assert.doesNotMatch(readFileSync(join(fixture, "SKILL.md"), "utf8"), /^version:/m);
   let memberConfirmed = false;
   const question = "Enter HELLO-1234 in Hello Device Sign-In using your own account, then confirm here.";
   const result = await runEpisode({
@@ -6845,6 +6846,8 @@ test("an organisation Skill's own device sign-in waits for its member, not anoth
         return { say: last.includes("jo-member-demo") ? "Signed in as jo-member-demo." : "Sign-in was not verified." };
       }
       if (last.includes("run the Skill’s documented sign-in command in my sandbox for my own account")) {
+        assert.match(last, /publish page checked the selected version/);
+        assert.match(last, /Do not wait for my confirmation to install the Skill’s dependencies or start sign-in/);
         return { call: "bash", input: { command: "sh scripts/install.sh && sh scripts/hello login" } };
       }
       if (last.includes("HELLO-1234") && messages.some(entry => JSON.stringify(entry.content).includes("use AskUser"))) {
