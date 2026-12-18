@@ -141,6 +141,9 @@ test("a portable helper keeps the whole sign-in flow without carrying the author
   const load = (assets: unknown[], bytes = Buffer.from(helper), resolved?: string, held = new Map<string, string>()) => readShare({
     readFile: async () => ({ content: JSON.stringify({ ...draft, assets }) }),
     downloadFile: async path => {
+      if (path === "/work/skills/org-skill-hello/scripts/install.sh") {
+        return { path, base64: Buffer.from(read("scripts/install.sh")).toString("base64") };
+      }
       assert.equal(path, "/work/skills/" + copyFrom);
       return { path: resolved ?? path, base64: bytes.toString("base64") };
     },
@@ -148,6 +151,9 @@ test("a portable helper keeps the whole sign-in flow without carrying the author
   const refused = await load([{ path: "assets/hello", copyFrom, content: "echo DEMO-CODE-1234" }]);
   assert.ok("why" in refused);
   assert.match(refused.why, /assets\/hello.*remove content.*retry PackTemplate/);
+  const stale = await load([draft.assets[0], { path: "scripts/install.sh", copyFrom: "org-skill-hello/scripts/install.sh" }]);
+  assert.ok("why" in stale);
+  assert.match(stale.why, /scripts\/install\.sh.*vendor\/hello.*inline content.*assets\/hello.*retry PackTemplate/);
   for (const rejected of [
     await load([{ path: "assets/hello", copyFrom: "../sessions/hello" }]),
     await load(draft.assets, Buffer.from([0xff])),
@@ -186,4 +192,13 @@ test("a portable helper keeps the whole sign-in flow without carrying the author
   assert.equal(run(member, "scripts/hello", "login", "--status").status, 0);
   assert.equal(run(member, "scripts/hello", "whoami").stdout.trim(), "fixture-member");
   assert.equal(run(author, "scripts/hello", "whoami").stdout.trim(), "fixture-author");
+});
+
+test("relocation checks generated instructions without mistaking the new path or a longer filename for the old one", async () => {
+  const draft = { ...sample, assets: [{ path: "assets/vendor/hello", copyFrom: "notes/vendor/hello" }] };
+  const build = (instructions: string) => skillShare(JSON.stringify({ ...draft, instructions }), new Map(), async () => "helper");
+  const stale = await build("Run ./vendor/hello.");
+  assert.ok("why" in stale);
+  assert.match(stale.why, /SKILL\.md.*vendor\/hello.*draft setup or instructions/);
+  assert.ok("files" in await build("Run `./assets/vendor/hello`, not the unrelated `vendor/hello-world`."));
 });

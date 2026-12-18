@@ -71,7 +71,26 @@ export async function skillShare(raw: string, held: ReadonlyMap<string, string>,
   ];
   files[SKILL_FILENAME] = ["---", "description: " + description, "---", "", "## First use", "", ...firstUse, "", "## Task", "", instructions, ""].join("\n");
   const problem = publishRefusal(slug, files, held);
-  return problem ?? { slug, files, digest: digestOf(files), ...(Object.keys(relocations).length ? { relocations } : {}) };
+  if (problem) return problem;
+  for (const [destination, source] of Object.entries(relocations)) {
+    const previous = source.slice(source.indexOf("/") + 1);
+    for (const [path, content] of Object.entries(files)) {
+      if (!referencesOldPath(content, previous, destination)) continue;
+      const edit = path === SKILL_FILENAME ? "Update the draft setup or instructions" : "Supply this file as inline content (not copyFrom)";
+      return invalid(`${path} still references relocated source ${previous}. ${edit} to use ${destination}, then retry PackTemplate.`);
+    }
+  }
+  return { slug, files, digest: digestOf(files), ...(Object.keys(relocations).length ? { relocations } : {}) };
+}
+
+function referencesOldPath(content: string, previous: string, destination: string): boolean {
+  if (!content.includes(previous)) return false;
+  const endsAt = (token: string, path: string) => token === path || token.endsWith("/" + path);
+  for (const [token] of content.matchAll(/[\p{L}\p{N}_.%+@~/-]+/gu)) {
+    const path = token.endsWith(".") && !previous.endsWith(".") ? token.slice(0, -1) : token;
+    if (endsAt(path, previous) && !endsAt(path, destination)) return true;
+  }
+  return false;
 }
 
 type Reader = {

@@ -22,7 +22,9 @@ copyFrom is relative to the box's skills/ directory and starts with the source S
 name. Use copyFrom, not content, for a relocated helper: PackTemplate copies the original
 bytes. This is also allowed for unchanged files at their original package paths. Use content
 only for draft text that must change, such as the installer referencing the relocated helper.
-Update every reference. Describe nonportable dependencies in setup instead of copying them.
+PackTemplate refuses packaged files that still reference a relocated source path. Update
+every reference: supply the edited file as inline content with the new path, not copyFrom.
+Describe nonportable dependencies in setup instead of copying them.
 Do not drop commands, replace a working helper with a stub or invent a different vendor.
 Keep the full sign-in flow: put the source's install, sign-in start and verification
 commands and the person's completion steps in setup, with paths adjusted to the draft.
@@ -33,10 +35,13 @@ targets. If first use cannot work as drafted, explain the specific missing prere
 Keep manual use available. Ask separately about scheduling and automatic delivery.
 Before packing, read back the written JSON and verify every bundled file reference against
 its actual draft path. Check setup and task text as well as installer and launcher bodies.
-For a safely testable installer, materialize the draft assets (resolving copyFrom to the
-unchanged bytes) in a new scratch directory
-and smoke-test installation and sign-in start from those files with empty scratch state,
-never with the installed Skill or the author's account. Use only synthetic inputs.
+For a safely testable installer, materialize the final draft JSON's files at exactly the
+packaged paths in a new scratch directory: write inline content verbatim and resolve
+copyFrom to unchanged bytes. Run the documented install and sign-in start against those
+staged files with empty scratch state and synthetic inputs, never the source tree, installed
+Skill or author's account. If you edit the draft, stage it again before retesting. Claim
+installation or sign-in passed only if it ran successfully against the final staged files.
+If you could not run the check safely, say that it was not tested.
 Call PackTemplate with description and skill_draft set to the slug. If it reports a
 draft validation error you can fix, edit the draft JSON and retry before asking the
 author for help. Point the author to the private preview link already posted in chat;
