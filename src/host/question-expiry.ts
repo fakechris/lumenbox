@@ -32,6 +32,7 @@ import { appendLine } from "./jsonl.ts";
 import { Notifier } from "./notifier.ts";
 import type { Withdrawal } from "./approval-ending.ts";
 import type { WaitEnding } from "./person-waits.ts";
+import { closeOf } from "./task-meaning.ts";
 import type { Task, TaskStore } from "./tasks.ts";
 
 /** A question ended. The ending's words are a wait's (person-waits.ts): a second question in its place is its asker taking it back. */
@@ -221,11 +222,11 @@ export class QuestionWatch {
   cancelWork(workId: string): void {
     this.withdraw(question => question.work?.id === workId, "work-cancelled", "work-control", "work cancelled");
   }
-  /** The board's terminal state is authoritative, including if the host stopped before withdrawing a wait. */
+  /** An ended request retires its waits, unless its turn only delivered a reply. */
   followTasks(tasks: Pick<TaskStore, "list" | "onChange"> | undefined): void {
     if (!tasks) return;
     const end = (task: Task) => {
-      if (task.status !== "done" && task.status !== "dropped") return;
+      if (task.status !== "dropped" && (task.status !== "done" || closeOf(task) === "delivery")) return;
       this.withdraw(question => {
         const bound = question.taskId ?? question.work?.taskId;
         return bound !== undefined ? bound === task.id : question.work !== undefined && question.work.id === task.workRoot?.state.id;

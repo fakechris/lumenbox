@@ -13,25 +13,32 @@ import { QUESTION_EXPIRED_CUE, QUESTION_TTL_MAX_MS, QUESTION_TTL_MIN_MS, QUESTIO
 
 import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
 import { TaskStore } from "./tasks.ts";
+import { attentionFor } from "./attention.ts";
 
 useTempDirCleanup();
 
 const T0 = Date.parse("2026-09-14T09:00:00Z");
 
-test("a chat turn ending after AskUser keeps its question answerable until the person closes the task", () => {
-  const tasks = new TaskStore(null), watch = new QuestionWatch();
+test("ending a chat turn after AskUser closes the request without consuming its answer", () => {
+  const dir = tempDir("chat-question-"), tasksPath = join(dir, "tasks.jsonl"), questionsPath = join(dir, "questions.jsonl");
+  const tasks = new TaskStore(tasksPath), watch = new QuestionWatch(questionsPath);
   const conversation = "feishu-ops", task = tasks.create({
     title: "Confirm the schedule", requester: "feishu:chris", assigneeId: "a1", conversation,
     workRoot: { state: { id: "w1", owner: "a1", conversation, generation: 1, epoch: 0, status: "waiting", wait: "confirmation", messages: ["request"], peers: [], awaiting: [] } },
   })!;
   tasks.update(task.id, { status: "doing" }, "channel");
   watch.followTasks(tasks);
-  const { question } = watch.ask({ agentId: "a1", agentName: "Ada", conversation, taskId: task.id, question: "UTC or local time?" });
-  assert.equal(tasks.turnFinished(task.id)?.task.status, "doing");
+  const { question } = watch.ask({ agentId: "a1", agentName: "Ada", conversation, taskId: task.id, asker: "feishu:chris", question: "UTC or local time?" });
+  assert.equal(tasks.turnFinished(task.id)?.task.status, "done");
   assert.ok(watch.waits(question.id));
-  assert.equal(tasks.update(task.id, { status: "done" }, "feishu:chris")?.task.status, "done");
-  assert.equal(watch.waits(question.id), false);
-  assert.deepEqual(watch.closedIn("a1", conversation), [question]);
+  const board = new TaskStore(tasksPath), resumed = new QuestionWatch(questionsPath);
+  resumed.followTasks(board);
+  const needs = () => attentionFor({ tasks: board.list(), questions: resumed.list(), nameOf: id => id, principalId: "chris", identities: ["feishu:chris"] }).mine.map(item => item.kind);
+  assert.deepEqual(needs(), ["question"]);
+  assert.deepEqual(resumed.noteReply("a1", "feishu:chris", question.id, conversation), [question]);
+  assert.equal(board.get(task.id)?.status, "done");
+  assert.deepEqual(needs(), []);
+  assert.deepEqual(resumed.closedIn("a1", conversation), []);
 });
 
 test("ordinary board closes retire only bound questions and replay their history after a restart", () => {

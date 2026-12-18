@@ -743,6 +743,7 @@ export const NOTE_ONLY_WRITERS = ["commit", "revalidate (mandate stale or renewe
 
 /** The fields that say what a task's lines meant (task-meaning.ts): kept by `transition` for every door, each with the one legacy fallback an old record is read by. */
 export const FIELDS: readonly { field: string; written: string; ends: string; legacy: string }[] = [
+  { field: "closed", written: "a status move records whether it closed on delivery or lapsed", ends: "the next status move", legacy: "legacyClose" },
   {
     field: "wait", written: "the assignee moves the task to blocked or review: which line asked, whom it waits on, its note and options",
     ends: "replaced by the next ask; dropped when the task is handed to another assignee", legacy: "legacyWait",
