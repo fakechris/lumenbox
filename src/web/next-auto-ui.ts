@@ -84,14 +84,18 @@ function autoForm() {
   var custom = field(t("ui.next.auto.cron"), draft.cron), match = field(t("ui.next.auto.match"), draft.match);
   var pick = function (labelText, select) { var label = el("label", "", labelText); label.appendChild(select); return label; };
   var option = function (select, value, text) { var node = el("option", "", text); node.value = value; select.appendChild(node); };
-  if (!auto.targets || (boxes.state && boxes.state.connected)) option(who, "", t("ui.next.auto.anyone"));
+  var anyone = !auto.targets || (boxes.state?.connected && auto.places?.some(function (box) { return box.id === auto.home; }));
+  if (anyone) option(who, "", t("ui.next.auto.anyone"));
   if (auto.targets) auto.targets.forEach(function (agent) {
     var place = (auto.places || []).find(function (box) { return box.id === agent.boxId; });
     option(who, agent.id, place ? agent.name + " · " + place.name : agent.name);
   });
   else (settings.runnerAgents || []).forEach(function (name) { option(who, name, name); });
   who.value = draft.agent;
-  if (!who.value && auto.targets && (!boxes.state || !boxes.state.connected) && auto.targets.length) who.value = auto.targets[0].id;
+  if (!who.value && !anyone && auto.targets?.length) {
+    var personal = auto.targets.find(function (agent) { return agent.id === settings.me?.homeAgentId; });
+    who.value = (personal || auto.targets[0]).id;
+  }
   ["schedule", "webhook", "message"].forEach(function (value) { option(kind, value, t("ui.next.auto.kind." + value)); });
   AUTO_TIMES.forEach(function (pair) { option(when, pair[1], t("ui.next.auto.time." + pair[0])); });
   option(when, "", t("ui.next.auto.time.custom"));

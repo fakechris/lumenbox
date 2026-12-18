@@ -311,6 +311,27 @@ test("member Automations receives connected personal targets from an Overview re
   assert.deepEqual(auto.targets, [target]);
 });
 
+test("routine editor does not offer Anyone in an installation sandbox outside the member's reach", () => {
+  const options: { text: string; value: string }[] = [], selects: { value: string }[] = [];
+  const node = (tag: string, _cls = "", text = "") => {
+    const item = { value: "", text, hidden: false, style: {}, appendChild() {}, addEventListener() {} };
+    if (tag === "option") options.push(item);
+    if (tag === "select") selects.push(item);
+    return item;
+  };
+  const context = vm.createContext({
+    settings: { me: { homeAgentId: "jo-assistant" } }, boxes: { state: { connected: true } }, el: node, t: String,
+    field: () => ({ input: node("input"), label: node("label") }),
+  });
+  vm.runInContext(NEXT_AUTO_JS, context);
+  vm.runInContext(`Object.assign(auto, {
+    draft: {}, home: "installation", places: [{ id: "jo-box", name: "Jo's sandbox" }],
+    targets: [{ id: "other", boxId: "jo-box", name: "Other" }, { id: "jo-assistant", boxId: "jo-box", name: "Assistant" }],
+  }); autoForm()`, context);
+  assert.ok(!options.some(item => item.text === "ui.next.auto.anyone"));
+  assert.equal(selects[0]?.value, "jo-assistant");
+});
+
 const row = (phase: string, blocker?: string, status = "doing") => ({ status, reading: { phase, ...(blocker ? { blocker: { kind: blocker } } : {}) } });
 
 test("the page fills in both languages, and its script parses", () => {
