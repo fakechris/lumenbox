@@ -14,6 +14,7 @@ import { personMessage, waitHow, workHistoryConversation, workRegistry } from ".
 import { progressContext as openProgressContext, selectedProgressBinding } from "./progress-admission.ts";
 import { admittedTaskBinding, takenTaskBinding, hasAdmittedTask } from "./execution-binding.ts";
 import { observeExecution, observedReplay } from "./execution-observer.ts";
+import { tellSkillPreview } from "./skill-share.ts";
 /**
  * The agent turn loop.
  *
@@ -1345,12 +1346,6 @@ function appendUserNudge(messages: Anthropic.MessageParam[], text: string): void
   else last.content = typeof last.content === "string" ? [{ type: "text", text: last.content }, nudge] : [...last.content, nudge];
 }
 
-/**
- * Builds the tool_result content block for one tool call.
- *
- * A screenshot rides back as an image block alongside the text, which is what
- * makes the computer tool work at all — the model needs to see the end state.
- */
 export class TurnAborted extends Error {
   constructor() {
     super("Turn aborted");
@@ -3517,7 +3512,9 @@ ${outcome.text}`;
           budget.ran(toolUse.name, toolUse.input ?? {}, block.content, !outcome.isError && actsOnTheBox(toolUse.name), external && !outcome.isError);
           return block;
         })(),
-        afterPersist: outcome.afterPersist,
+        afterPersist: outcome.skillPreview && personOpened && !isForkConversation(conversation)
+          ? tellSkillPreview(outcome.skillPreview, toolUse.id, () => executionCheck.current(), redactOut, chinese, bus.heard, emit,
+            { agentId: agent.id, agentName: agent.profile.name, turnId, conversation, workId: work?.id }) : outcome.afterPersist,
         ...(outcome.recordAs !== undefined ? { recordAs: outcome.recordAs } : {}),
         ...(outcome.commit !== undefined ? { commit: outcome.commit } : {}),
       };

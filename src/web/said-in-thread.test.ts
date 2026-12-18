@@ -2,6 +2,26 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { toDisplayEntries } from "./transcript.ts";
 
+test("a host-recorded skill preview appears in the thread without being mistaken for a Tell", () => {
+  const at = "2026-12-01T00:00:02Z", text = "[Review skill draft](/?skillDraft=notes)";
+  const raw = [
+    { role: "user", text: "Share notes", fromPerson: true, turnId: "turn", at },
+    { role: "assistant", kind: "blocks", turnId: "turn", at, blocks: [
+      { type: "tool_use", id: "pack", name: "UseMcpTool", input: {} },
+      { type: "tool_use", id: "tell", name: "Tell", input: { text: "Ready" } },
+    ] },
+    { role: "user", kind: "results", turnId: "turn", at, blocks: [
+      { type: "tool_result", tool_use_id: "pack", content: "preview" },
+      { type: "tool_result", tool_use_id: "tell", content: "delivered" },
+    ] },
+  ];
+  const drawn = toDisplayEntries(raw, [], undefined, undefined, undefined, () => [
+    { kind: "skill-preview", callId: "pack", conversation: "main", turnId: "turn", text, at },
+    { kind: "told", callId: "tell", conversation: "main", turnId: "turn", text: "Ready", at },
+  ]);
+  assert.deepEqual(drawn.filter(e => e.kind === "text").map(e => e.text), ["Share notes", text, "Ready"]);
+});
+
 test("a delivered Tell survives snapshots before its slow tool batch has results and keeps its original place afterward", () => {
   const raw = [
     { role: "user", text: "A", fromPerson: true, turnId: "turn", at: "2026-12-01T00:00:00Z" },

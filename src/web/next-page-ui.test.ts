@@ -183,7 +183,7 @@ test("automation refresh shows discovery, ignores an old response and renders th
   });
   let view = node("main");
   const context = vm.createContext({
-    settings, boxes: { state: { connected: true } }, next: { view: "auto" }, el: node, t: (key: string) => key, initial: () => "N",
+    settings, boxes: { state: { connected: false } }, next: { view: "auto" }, el: node, t: (key: string) => key, initial: () => "N",
     getJson: () => new Promise((resolve, reject) => pending.push({ resolve, reject })),
     failed: (error: Error) => errors.push(error),
     render: () => { view = node("main"); vm.runInContext("renderAuto(view)", Object.assign(context, { view })); },
@@ -192,12 +192,15 @@ test("automation refresh shows discovery, ignores an old response and renders th
   vm.runInContext("render()", context);
   assert.match(JSON.stringify(view), /ui.next.auto.reading/);
   vm.runInContext("reloadAuto()", context);
-  pending[1]!.resolve({ schedules: [{ slug: "new-routine", name: "New routine", paused: true }] });
+  pending[1]!.resolve({ schedules: [{ slug: "new-routine", name: "New routine", paused: true, boxId: "mine" }],
+    routineTargets: [{ id: "assistant", name: "Assistant", boxId: "mine" }] });
   await Promise.resolve();
   pending[0]!.resolve({ schedules: [] });
   await Promise.resolve();
   assert.match(JSON.stringify(view), /New routine/);
   assert.match(JSON.stringify(view), /ui.next.auto.paused/);
+  assert.match(JSON.stringify(view), /ui.next.auto.new/);
+  assert.doesNotMatch(JSON.stringify(view), /ui.auto.needsComputer/);
   vm.runInContext("reloadAuto()", context);
   pending[2]!.resolve({ schedules: [] });
   await Promise.resolve();
@@ -1495,7 +1498,7 @@ test("member Settings opens connectors, skills, security and org topology in gro
   const renderSettings = pageFunction("renderSettings", {
     settings, settingsPanes: settingPanes, settingsGroupsFor, renderSettingsPaneContent,
     canOperateInstallation: () => false, openSettingsPane, renderLongWork: fail,
-    returnFromSettings: () => navigations.push(["chat", ""]), el: fakeEl, t: String,
+    returnFromSettings: () => navigations.push(["chat", ""]), el: fakeEl, t: String, URLSearchParams, location: { search: "" },
   });
   const view = fakeEl("div");
   renderSettings(view);

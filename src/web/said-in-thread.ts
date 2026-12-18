@@ -7,7 +7,7 @@ import type { DisplayEntry } from "./transcript.ts";
 export function withTold(display: DisplayEntry[], raw: readonly unknown[], saidOf: (turn: string) => readonly SaidRow[]): DisplayEntry[] {
   const turns = new Set(raw.map(row => (row as { turnId?: string })?.turnId).filter((id): id is string => !!id));
   for (const turn of turns) {
-    const rows = saidOf(turn).filter(row => row.kind === "told");
+    const rows = saidOf(turn).filter(row => row.kind === "told" || row.kind === "skill-preview");
     if (!rows.length) continue;
     const legacyRows = display.filter(
       (entry): entry is Extract<DisplayEntry, { kind: "text" }> => entry.kind === "text" && entry.told === true && entry.turnId === turn,
@@ -16,10 +16,13 @@ export function withTold(display: DisplayEntry[], raw: readonly unknown[], saidO
     let replaced = 0;
     const prior = display.find(entry => entry.kind === "text" && entry.turnId === turn);
     const background = prior?.background === true || display.some(entry => entry.kind === "tools" && entry.background === true && entry.tools.some(tool => tool.turnId === turn));
-    display = display.filter(entry => !(entry.kind === "text" && entry.told && entry.turnId === turn && replaced++ < rows.length));
+    const tells = rows.filter(row => row.kind === "told").length;
+    display = display.filter(entry => !(entry.kind === "text" && entry.told && entry.turnId === turn && replaced++ < tells));
     let previous = -1;
-    for (const [nth, row] of rows.entries()) {
+    let tellIndex = 0;
+    for (const row of rows) {
       const decisions = askCheckpoints(row.text);
+      const nth = row.kind === "told" ? tellIndex++ : -1;
       const legacyAt = legacyRows[nth]?.at;
       const chronological = Number.isFinite(Date.parse(row.at)) && (legacyAt === undefined || Number.isFinite(Date.parse(legacyAt)));
       const atValue = chronological ? row.at : legacyAt ?? row.at;

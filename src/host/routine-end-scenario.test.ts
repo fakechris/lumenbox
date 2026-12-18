@@ -10,7 +10,10 @@ import { readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { conversationIdle } from "../agents/conversation-idle.ts";
-import { runEpisode, type Script } from "./scenario.ts";
+import { runEpisode, type Script, type ScriptedReply } from "./scenario.ts";
+import { routinesOf } from "./routine-kinds.ts";
+import { Scheduler } from "./schedule.ts";
+import { parseSkillFile, skillFrom } from "./skills.ts";
 
 import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
 
@@ -26,6 +29,39 @@ const SKILLS = "/home/box/work/skills";
 const MORNING = `---\nname: Morning brief\ndescription: Use when the morning brief is due.\nschedule: "0 9 * * *"\ntimezone: UTC\n---\nRead the calendar and say what is on today.\n`;
 const NIGHTLY = `---\nname: Nightly inbox\ndescription: Use when the nightly inbox check is due.\nschedule: "0 22 * * *"\ntimezone: UTC\nuntil: 2026-12-16\nmode: auto\nauthored_by: Nova\nbecause: asked for every night until the 16th\n---\nCheck the inbox and say what is new.\n`;
 const PRICES = `---\nname: Price watch\ndescription: Use when prices are to be checked.\nschedule: "0 21 * * *"\ntimezone: UTC\nauthored_by: Nova\nbecause: they mentioned prices twice\n---\nLook at the price page and say what moved.\n`;
+
+test("confirmed organisation Skill schedule registers separately and stays paused without delivery", async () => {
+  const path = `${SKILLS}/weekly-notes-local/SKILL.md`, home = tempDir("skill-paused-");
+  const confirmed = "I confirm Monday at 09:00 Asia/Shanghai. Leave the routine paused.";
+  const result = await runEpisode({
+    team: [{ name: "Nova" }], says: [],
+    script: ({ messages }): ScriptedReply => {
+      const latest = JSON.stringify(messages.at(-1)?.content);
+      if (latest.includes(confirmed)) return { call: "write_file", input: { path,
+        content: '---\ndescription: Run weekly notes\nschedule: "0 9 * * 1"\ntimezone: Asia/Shanghai\nagent: Nova\nmode: auto\npaused: true\n---\nUse the organisation weekly-notes Skill.' } };
+      return { say: "No automatic delivery configured." };
+    },
+    drive: async ({ say, files, frontId }) => {
+      await say("Set up weekly notes for manual use only.");
+      assert.equal(files.has(path), false);
+      await say(confirmed);
+      const made = skillFrom("weekly-notes-local", parseSkillFile(files.get(path)!));
+      assert.ok("skill" in made);
+      const scheduled = routinesOf("personal", [made.skill]).scheduled;
+      assert.equal(scheduled[0]?.timezone, "Asia/Shanghai");
+      assert.equal(scheduled[0]?.deliver, undefined);
+      assert.equal(scheduled[0]?.hostOutbound, undefined);
+      const scheduler = new Scheduler({ path: join(home, "schedules.jsonl"), due: async () => scheduled,
+        defaultAgent: () => frontId, resolveAgent: () => frontId, run: async () => assert.fail("paused routine ran") });
+      const [row] = await scheduler.status();
+      assert.equal(row?.boxId, "personal");
+      assert.equal(row?.paused, true);
+      assert.equal(row?.nextRun, undefined);
+      assert.match(JSON.stringify(await scheduler.runNow("weekly-notes-local", "personal")), /is paused/);
+    },
+  });
+  result.cleanup();
+});
 
 test("an agent-written routine with no mode observes; one asked for ten nights runs ten and says once that it ended; a person's routine is unchanged (INV-2654)", { timeout: 120_000 }, async () => {
   const { mock } = await import("node:test");

@@ -1416,6 +1416,20 @@ export const STEPS = [
     reload: "after the multi-step turn",
   },
   {
+    name: "a private organisation skill draft has a clickable preview in the conversation",
+    act: async c => {
+      await c.send(c.w.skillPreview);
+      await c.idle();
+    },
+    expect: async c => {
+      const href = await c.page.locator('.thread .msg a[href*="skillDraft=walk-notes"]').first().getAttribute("href", { timeout: 5000 }).catch(() => null);
+      const query = new URLSearchParams(href?.split("?")[1]);
+      return want(query.get("skillDraft") === "walk-notes" && query.has("source") && query.has("digest"), "the thread lacks the private digest-bound preview");
+    },
+    needs: 0,
+    reload: "after the private skill preview",
+  },
+  {
     name: "Remind me later on a request: nobody is woken and the card is gone until then",
     act: async c => {
       await c.send(c.w.later); await until(c.page, async () => !!(await c.seen()).needPill, 15000); await c.idle(); await c.openNeed();

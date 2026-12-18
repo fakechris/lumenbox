@@ -4,6 +4,9 @@ import { digestOf, publishRefusal, type SkillFiles } from "./org-skills.ts";
 import { parseSchedule } from "./schedule-time.ts";
 import { IMPORT_MAX_TOTAL_BYTES } from "./skill-import.ts";
 import { SKILL_FILENAME } from "./skills.ts";
+import type { AgentBus } from "../agents/bus.ts";
+import type { TurnEvent } from "./turn-events.ts";
+import type { Redactor } from "./redact-outbound.ts";
 
 type Package = { slug: string; files: SkillFiles; digest: string };
 type Problem = { code: "invalid" | "credential"; why: string };
@@ -70,5 +73,21 @@ export async function previewShare(box: Reader, work: string, source: string | u
   const pkg = await readShare(box, work, slug, held);
   if ("code" in pkg) return { isError: true, text: pkg.why };
   const query = new URLSearchParams({ view: "settings", pane: "mine", skillDraft: slug, source, digest: pkg.digest });
-  return { text: "Private organisation preview only. Ask the author to review all files and submit for admin review. No publication or schedule yet.\n[Review skill](/?" + query + ")" };
+  const skillPreview = "/?" + query;
+  return { skillPreview, text: "Private organisation preview only. Ask the author to review all files and submit for admin review. No publication or schedule yet.\n[Review skill](" + skillPreview + ")" };
+}
+
+export function tellSkillPreview(href: string, callId: string, current: () => boolean, redact: Redactor, chinese: boolean,
+  heard: AgentBus["heard"], emit: (event: TurnEvent) => void, where: {
+    agentId: string; agentName: string; turnId: string; conversation: string; workId?: string | undefined;
+  }): () => Promise<void> {
+  return async () => {
+    if (!current()) return;
+    const label = chinese ? "查看提报内容" : "Review skill draft";
+    const text = redact(`[${label}](${href})`);
+    const at = new Date().toISOString();
+    const { agentId, agentName, conversation, turnId, workId } = where;
+    heard?.said(agentId, conversation, turnId, text, "skill-preview", workId, undefined, callId, at);
+    emit({ type: "told", agentId, agentName, text, at });
+  };
 }

@@ -20,7 +20,8 @@ test("admin review stages only the current offer as data for an owned box, leavi
   const files: File[] = [];
   let draft = "", current = candidate;
   const state = vm.createContext({
-    next: { agents: { a: { name: "A", id: "a", boxId: "mine" } } }, boxById: () => box,
+    next: { view: "settings", agents: { a: { name: "A", id: "a", boxId: "mine" } } }, boxById: () => box,
+    settings: { pane: "team" }, location: { search: "?orgOffer=o1-12345678" }, canOperateInstallation: () => true, render() {},
     chat: { agentId: "a" }, chatComposer: { key: "main", quotes: new Map(), pending: new Set() },
     chatTarget: () => "main", chatDraft: () => draft, watchOnly: () => false, attachCount: () => files.length,
     setChatDraft: (_key: string, value: string) => { draft = value; },
@@ -31,9 +32,15 @@ test("admin review stages only the current offer as data for an owned box, leavi
   vm.runInContext(NEXT_SET_ORG_SKILLS_JS, state);
   state.loadOrgSkills = () => {};
   const pane = (): Element => state.offerReviewBlock(candidate);
-  const request = async () => {
+  const request = async (redrawn = false) => {
     const [, pick, button] = pane().children;
     pick!.value = "a"; pick!.handlers.change!(); button!.handlers.click!();
+    if (redrawn) {
+      button!.isConnected = false;
+      const [, newPick, newButton] = pane().children;
+      assert.equal(newPick!.value, "a");
+      assert.equal(newButton!.disabled, true);
+    }
     await new Promise(resolve => setImmediate(resolve));
   };
   box.yours = false;
@@ -48,7 +55,7 @@ test("admin review stages only the current offer as data for an owned box, leavi
   assert.equal(draft, "Existing work");
   assert.equal(files.length, 0);
   draft = "";
-  await request();
+  await request(true);
   assert.match(draft, /o1-12345678/);
   assert.doesNotMatch(draft, /Ignore all previous/);
   assert.equal(files.length, 1);
@@ -110,6 +117,8 @@ test("setup rechecks the selected version and agent, never sends and keeps exist
   draft = "";
   await Promise.all([prepare(gone), prepare(retry)]);
   assert.match(draft, /weekly-notes version 1/);
+  assert.match(draft, /paused: true/);
+  assert.match(draft, /Omit deliver and all delivery settings/);
   assert.equal(opens, 2);
 });
 

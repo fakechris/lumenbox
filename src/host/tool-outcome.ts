@@ -13,6 +13,7 @@ export interface ToolOutcome {
   /** Process status before rendering output. Never parse console text for progress. */
   processStatus?: number | "timeout" | "running" | "unknown";
   text: string;
+  skillPreview?: string;
   /** Acknowledge the result only after its transcript entry is durable. */
   afterPersist?: () => Promise<void>;
   /** Structured execution outcome, separate from business verification. */

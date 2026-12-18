@@ -201,15 +201,33 @@ function offerReviewBlock(offer) {
   pane.appendChild(el("p", "why", t("ui.next.orgSkills.reviewNote")));
   var pick = selectOf([["", t("ui.next.orgSkills.chooseAgent")]].concat(agents), "");
   var button = el("button", "act", t("ui.next.orgSkills.reviewDraft"));
+  var pending = orgSkills.review;
+  if (pending && pending.offer === offer.id) {
+    pick.value = pending.agent;
+    pick.disabled = true;
+    button.textContent = t("ui.next.orgSkills.preparingReview");
+  }
   button.disabled = true;
   pick.addEventListener("change", function () { button.disabled = !pick.value; });
   button.addEventListener("click", function () {
     var id = pick.value;
-    if (!mine(next.agents[id])) return;
+    if (orgSkills.review && orgSkills.review.offer === offer.id) return;
+    if (!mine(next.agents[id])) { toast(t("ui.next.orgSkills.unavailable")); return; }
     var target = next.agents[id].boxId;
+    var request = orgSkills.review = { offer: offer.id, agent: id, address: location.search };
     pick.disabled = button.disabled = true;
+    button.textContent = t("ui.next.orgSkills.preparingReview");
+    function finish() {
+      if (orgSkills.review !== request) return false;
+      orgSkills.review = null;
+      if (next.view !== "settings" || settings.pane !== "team" || location.search !== request.address || !canOperateInstallation()) return false;
+      pick.disabled = button.disabled = false;
+      button.textContent = t("ui.next.orgSkills.reviewDraft");
+      if (!button.isConnected) render();
+      return true;
+    }
     getJson("/api/org-skills/offers").then(function (got) {
-      if (!button.isConnected) return;
+      if (!finish()) return;
       var current = got.offers.find(function (row) { return row.id === offer.id && row.digest === offer.digest; });
       if (!current || !current.check.ok || !mine(next.agents[id]) || next.agents[id].boxId !== target) {
         toast(t("ui.next.orgSkills.unavailable")); loadOrgSkills(); return;
@@ -222,7 +240,7 @@ function offerReviewBlock(offer) {
       var data = JSON.stringify({ offer: current.id, digest: current.digest, files: current.content }, null, 2);
       setChatDraft(key, t("ui.next.orgSkills.reviewPrompt", { id: current.id }));
       attachFiles([new File([data], "skill-review.json", { type: "application/json" })]);
-    }, function (error) { pick.disabled = button.disabled = false; failed(error); });
+    }).catch(function (error) { if (orgSkills.review === request ? finish() : orgSkills.review === null) failed(error); });
   });
   pane.appendChild(pick); pane.appendChild(button);
   return pane;
@@ -346,7 +364,7 @@ function prepareSharedSkill(data, pick, button) {
     openChat(id);
     var key = chatTarget();
     if (chatDraft(key)) { toast(t("ui.next.orgSkills.existingDraft")); return; }
-    setChatDraft(key, t("ui.next.orgSkills.setupDraft", { slug: current.slug, version: current.version }));
+    setChatDraft(key, t("ui.next.orgSkills.setupDraft", { slug: current.slug, version: current.version }) + " " + t("ui.next.orgSkills.setupSchedule"));
   }, function (error) { if (finish()) failed(error); });
 }
 
