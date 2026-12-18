@@ -493,10 +493,9 @@ body.electron-mac .side { padding-top: 40px; }
 }
 .panel > header { display: flex; align-items: center; gap: 10px; padding: 14px 18px; border-bottom: 1px solid var(--border); }
 .panel > header .tabs { margin-left: auto; }
-body[data-panel="run"] .panel > header .tabs { visibility: hidden; }
 ${NEXT_RUN_CSS}
 #member > header .x { margin-left: auto; }
-.panel > header .x { font-size: 20px; color: var(--muted); width: 28px; }
+.panel > header .x { font-size: 20px; color: var(--muted); width: 28px; margin-left: auto; }
 .panel .inner { padding: 18px; overflow: auto; flex: 1; }
 .panel h3 { font-size: 18px; margin: 0 0 6px; overflow-wrap: anywhere; }
 .panel .asked { color: var(--soft); margin: 0 0 16px; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 9em; overflow: auto; }
@@ -661,7 +660,6 @@ ${NEXT_SET_SKILLS_CSS}${NEXT_SET_ORG_CONNECTORS_CSS}${NEXT_SET_TOPOLOGY_CSS}${NE
 <div class="scrim" id="scrim" hidden></div>
 <aside class="panel" id="panel" aria-label="{{ui.next.panel.label}}" hidden>
   <header><span class="chip" id="panel-chip"></span><span class="when" id="panel-who"></span>
-    <span class="tabs"><button class="seg" data-tab="overview" aria-pressed="true">{{ui.next.tab.overview}}</button><button class="seg" data-tab="diagnostics" aria-pressed="false">{{ui.next.tab.diagnostics}}</button></span>
     <button class="x" id="panel-close" aria-label="{{ui.next.act.close}}">×</button></header>
   <div class="inner" id="panel-inner"></div>
 </aside>

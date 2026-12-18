@@ -55,4 +55,8 @@ export const UI_NEXT_SYSTEM_WORK: Record<string, readonly [string, string]> = {
   "ui.next.fork.hint.stop": ["“停止此子任务”：点一次先告诉你会丢下什么，再点才停。", "“Stop run” first says what would be left behind; a second press stops it."],
   "ui.next.fork.hint.guide": ["“通过{name}纠偏”：把一句给它的话写进输入框，由你发送后转达。", "“Guide via {name}” drafts a line for it where you type; it is passed on when you send."],
   "ui.next.fork.hint.followUp": ["“让它再查一次”：把复查的话写进输入框，由你决定发不发。", "“Ask for another look” drafts the request where you type; sending it is up to you."],
+  "ui.next.panel.technical": ["技术细节：每一步的输入和输出、用量、标识", "Technical detail: each step's input and output, usage, identifiers"],
+  "ui.next.panel.handoff": ["交接：{from}把这件事交给{to}去做。", "Handoff: {from} gave this to {to} to do."],
+  "ui.next.panel.handoffReview": ["{to}做完后由{reviewer}验收。", "When {to} is done, {reviewer} accepts it."],
+  "ui.next.panel.handoffPerson": ["指定的人", "the person named"],
 };

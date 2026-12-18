@@ -5253,3 +5253,19 @@ test("proposing a finished work's finding asks for the sentence, says what it re
   say.value = " Supplier A's statement is out after the 5th. "; send.press!();
   assert.deepEqual(JSON.parse(JSON.stringify(posts)), [{ path: "/api/org-knowledge/promote", body: { scope: "org", task: "t9", text: "Supplier A's statement is out after the 5th." } }]);
 });
+
+test("the work panel says who handed the work to whom, and keeps its technical detail one unfold away (INV-3256)", () => {
+  const t = (key: string, vars?: Record<string, unknown>) => vars ? `${key}(${Object.values(vars).join(",")})` : key;
+  const names: Record<string, string> = { ada: "Ada", mia: "Mia" };
+  const handoffLine = pageFunction("handoffLine", { t, agentName: (id: string) => names[id] ?? id, next: { agents: { ada: {}, mia: {} } } }) as (task: unknown) => string;
+  assert.equal(handoffLine({ requester: "dingtalk:u1", assigneeId: "ada" }), "", "a person asking an agent is already said by where it came from");
+  assert.equal(handoffLine({ requester: "ada", assigneeId: "mia" }), "ui.next.panel.handoff(Ada,Mia)");
+  assert.equal(handoffLine({ requester: "ada", assigneeId: "mia", reviewerId: "web:me" }), "ui.next.panel.handoff(Ada,Mia) ui.next.panel.handoffReview(Mia,ui.next.panel.handoffPerson)");
+  const drawn: string[] = [];
+  const technicalBlock = pageFunction("technicalBlock", {
+    el: fakeEl, t, renderDiagnostics: (into: Fake) => { drawn.push("steps"); into.appendChild(fakeEl("table", "diag")); },
+    adjustBlock: () => null, gateBlock: () => fakeEl("section", "gate"),
+  }) as (task: unknown) => Fake;
+  const fold = technicalBlock({ id: "t1" });
+  assert.deepEqual([fold.kids[0]!.text, fold.kids[1]!.kids.map(kid => kid.cls)], ["ui.next.panel.technical", ["diag", "gate"]]);
+});
