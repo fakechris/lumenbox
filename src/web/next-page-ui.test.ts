@@ -4654,6 +4654,14 @@ test("inline parallel worker pills, idle background summary bar, and right-pane 
   const donePane = (sandbox.forkInspectorBlock as (a: unknown) => Fake)({ id: "ada", name: "Ada" });
   const doneActs = actsIn(donePane);
   assert.ok(!doneActs?.kids.some(k => k.dataset.forkGuide === "pw-2"), "a done fork has no actionable Guide control");
+  // A finished run whose record could not be read says that, with a way to read it again, and not that it left no conclusion (INV-3277).
+  const forkUiNow = runInNewContext("forkUi", sandbox) as { entries: unknown[]; failed: unknown; loading: boolean; reading: string };
+  sandbox.pageReadNote = (read: { state: string; error: string }) => (sandbox.el as (tag: string, cls?: string, text?: string) => Fake)("div", "why", `read:${read.state}:${read.error}`);
+  forkUiNow.entries = []; forkUiNow.loading = false; forkUiNow.reading = ""; forkUiNow.failed = { id: "pw-2", error: "offline" };
+  const unreadPane = JSON.stringify((sandbox.forkInspectorBlock as (a: unknown) => Fake)({ id: "ada", name: "Ada" }));
+  assert.ok(unreadPane.includes("read:failed:offline") && !unreadPane.includes("ui.next.fork.noWords"), unreadPane.slice(0, 400));
+  forkUiNow.failed = null;
+  assert.ok(JSON.stringify((sandbox.forkInspectorBlock as (a: unknown) => Fake)({ id: "ada", name: "Ada" })).includes("ui.next.fork.noWords"), "read and empty: now it may be said");
 
   // The worker classification survives the inspector and task panel, but not a later resume.
   const show = sandbox.forkDisplay as (f: unknown) => {status:string; reason:string};

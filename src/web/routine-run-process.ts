@@ -3,7 +3,7 @@
  *
  * A routine's conversation is given a new stretch every few runs (routine-session.ts) so the agent starts light. The
  * earlier stretches stay on disk as earlier versions of the same conversation, so a run is found in whichever stretch
- * holds it: the entry the host opened it with, and everything up to the next run's opening.
+ * holds it: the entry the host opened it with, which carries the run's id, and everything up to the next run's opening.
  */
 import { isRoutineTrigger } from "../host/legacy-host-prompts.ts";
 import type { HistoryEntry } from "../host/compaction.ts";
@@ -19,26 +19,37 @@ export interface RunSlice {
   entries: unknown[];
   /** "none": the run's opening is not in what could be read. "partial": found, but the read was cut short or has gaps. */
   coverage: "full" | "partial" | "none";
+  /** The opening was found by when it was written, not by the run's id: the entry is from before openings carried one. */
+  inferred?: true;
 }
 
+type Opening = { at?: string; text: string; routineRunId?: string };
+
 /**
- * The entries of the run that started at `startedAt`. `before` is when the next run of the routine started, when there
- * is one: an opening at or after it belongs to that run, and this one's was not kept.
+ * The entries of one run. An opening carries the id of the run it opened (`routineRunId`, written by the turn), and that
+ * is what joins the two records: the run's own id, never a guess. Only where no opening in what was read carries an id at
+ * all, as in a conversation from before they did, is the run found by the opening written nearest its start, and the
+ * answer says so (`inferred`). `before` is when the next run of the routine started, which bounds that older search.
  */
-export function sliceRun(epochs: TranscriptEpochs, startedAt: string, before?: string): RunSlice {
-  const started = Date.parse(startedAt), until = before === undefined ? Infinity : Date.parse(before);
+export function sliceRun(epochs: TranscriptEpochs, run: { id: string; startedAt: string }, before?: string): RunSlice {
   const cut = epochs.partial === true || (epochs.gaps?.length ?? 0) > 0;
-  // Two runs may start seconds apart ("Run now" twice): the opening nearest this run's start is its own, not the first one late enough.
-  let best: { entries: unknown[]; index: number; end: number; off: number } | undefined;
-  for (const { entries } of epochs) {
-    const opens = entries.flatMap((entry, index) => isRoutineTrigger(entry as HistoryEntry) ? [index] : []);
-    for (const [nth, index] of opens.entries()) {
-      const at = Date.parse((entries[index] as { at?: string }).at ?? "");
-      if (!(at >= started - EARLY_MS) || at >= until) continue;
-      const off = Math.abs(at - started);
-      if (best === undefined || off < best.off) best = { entries, index, end: opens[nth + 1] ?? entries.length, off };
-    }
+  const openings = epochs.flatMap(({ entries }) => entries.flatMap((entry, index) => isRoutineTrigger(entry as HistoryEntry) ? [{ entries, index, opening: entry as Opening }] : []));
+  const slice = (found: typeof openings[number], inferred: boolean): RunSlice => {
+    // Up to the next opening in the same stretch that is another run's: a run picked up again writes no second opening of its own.
+    const next = openings.find(other => other.entries === found.entries && other.index > found.index && (inferred || other.opening.routineRunId !== run.id));
+    return { brief: found.opening.text, entries: found.entries.slice(found.index + 1, next?.index ?? found.entries.length), coverage: cut ? "partial" : "full", ...(inferred ? { inferred: true as const } : {}) };
+  };
+  const keyed = openings.find(one => one.opening.routineRunId === run.id);
+  if (keyed !== undefined) return slice(keyed, false);
+  // Some opening names a run and none names this one: its opening was not kept. Time is not asked to say otherwise.
+  if (openings.some(one => one.opening.routineRunId !== undefined)) return { entries: [], coverage: "none" };
+  const started = Date.parse(run.startedAt), until = before === undefined ? Infinity : Date.parse(before);
+  let best: { found: typeof openings[number]; off: number } | undefined;
+  for (const found of openings) {
+    const at = Date.parse(found.opening.at ?? "");
+    if (!(at >= started - EARLY_MS) || at >= until) continue;
+    const off = Math.abs(at - started);
+    if (best === undefined || off < best.off) best = { found, off };
   }
-  if (best === undefined) return { entries: [], coverage: "none" };
-  return { brief: (best.entries[best.index] as { text: string }).text, entries: best.entries.slice(best.index + 1, best.end), coverage: cut ? "partial" : "full" };
+  return best === undefined ? { entries: [], coverage: "none" } : slice(best.found, true);
 }
