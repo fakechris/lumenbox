@@ -179,7 +179,9 @@ function submit() {
     .catch(function (error) { go.disabled = false; document.getElementById("err").textContent = error.message; });
 }
 go.onclick = submit;
-document.addEventListener("keydown", function (e) { if (e.key === "Enter") submit(); });
+document.addEventListener("keydown", function (e) {
+  if (e.key === "Enter" && e.target && (e.target.id === "code" || e.target.id === "name")) submit();
+});
 </script>
 </body>
 </html>`;
