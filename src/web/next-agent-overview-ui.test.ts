@@ -32,7 +32,7 @@ function world(routines: unknown[] | null) {
   let asked = 0;
   const context = vm.createContext({
     el: (tag: string, cls?: string, text?: string) => new Node(tag, cls, text ?? ""), t,
-    settings: { routines }, screen2: { tab: "overview" }, auto: {}, went,
+    settings: { routines }, screen2: { tab: "overview" }, auto: { read: 0 }, went,
     chat: { topicsFor: "sec", conversations: [{ id: "c1", lastReply: { text: "已发到群里", at: "2026-12-17T09:00:00Z" } }], forks: [{ id: "f1" }] },
     runWhen: (at: string) => "@" + at.slice(11, 16), runOutcome: (run: { outcome: string }) => t("ui.next.auto.outcome." + run.outcome),
     autoKey: (routine: { slug: string }) => routine.slug, navigateView: (view: string) => went.push("view:" + view),
@@ -58,7 +58,7 @@ test("an agent's overview lists its own timed tasks, work and conversations, and
   assert.doesNotMatch(text, /work t2|work t3/, "finished work and another agent's are left out");
   assert.match(text, /它的对话 · 1 \| 对话 c1 \| 已发到群里 \| 1 小时前/);
   assert.match(text, /后台运行 · 1/);
-  assert.equal(at.asked(), 0, "the list the page already holds is not read again");
+  assert.equal(at.asked(), 1, "the cached list is shown while the overview refreshes it");
 
   const rows = pane.all().filter(node => node.tag === "button" && node.cls === "open");
   rows[0]!.clicks[0]!();
@@ -94,10 +94,30 @@ test("a default-agent timed task offers its last run from the agent's overview, 
   const at = world(SCHEDULES), opened: unknown[] = [];
   at.context.openRunPanel = (routine: { slug: string }, run: { run: string }) => opened.push([routine.slug, run.run]);
   at.context.runsPath = (routine: { slug: string }) => "/runs/" + routine.slug;
-  at.context.getJson = () => Promise.resolve({ runs: [{ at: "2026-12-17T09:50:00Z", outcome: "skipped" }, { run: "r9", at: "2026-12-17T09:45:00Z", outcome: "noop" }] });
+  at.context.getJson = (path: string) => Promise.resolve(path === "/api/schedules" ? { schedules: SCHEDULES } : {
+    runs: [{ at: "2026-12-17T09:50:00Z", outcome: "skipped" }, { run: "r9", at: "2026-12-17T09:45:00Z", outcome: "noop" }],
+  });
   at.context.toast = () => {}; at.context.failed = () => {};
   const buttons = at.draw().all().filter(node => node.tag === "button" && node.textContent === t("ui.next.run.openLast"));
   assert.equal(buttons.length, 1, "only the one that has a last result");
   buttons[0]!.clicks[0]!(); await new Promise(resolve => setImmediate(resolve));
   assert.deepEqual(opened, [["alert-watch", "r9"]], "the newest run that ran, not a window it skipped");
+});
+
+test("entering the overview refreshes the routine page's cached running state and reveals a finished run", async () => {
+  const cached = { slug: "check", name: "巡检", runnerId: "sec", running: true };
+  const at = world([cached]);
+  const requests: string[] = [];
+  at.context.openRunPanel = () => {};
+  at.context.getJson = (path: string) => {
+    requests.push(path);
+    return Promise.resolve({ schedules: [{ ...cached, running: false, lastResult: { at: "2026-12-17T06:16:22Z", result: "failed" } }] });
+  };
+  assert.match(at.draw().text(), /运行中/);
+  await new Promise(resolve => setImmediate(resolve));
+  const finished = at.draw().text();
+  assert.doesNotMatch(finished, /运行中/);
+  assert.ok(finished.includes(t("ui.next.auto.outcome.failed")));
+  assert.ok(finished.includes(t("ui.next.run.openLast")));
+  assert.deepEqual(requests, ["/api/schedules"], "redrawing a visit does not repeat the read");
 });

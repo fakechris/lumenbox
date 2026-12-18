@@ -2458,6 +2458,9 @@ export const STEPS = [
         name, body: "Report the synthetic result.", triggerType: "schedule", schedule: "0 0 1 1 *", timezone: "UTC",
       });
       await c.api("/api/schedules/resume", { slug });
+      await c.page.evaluate(() => navigateView("auto"));
+      const routine = c.page.locator("#view .row button.open").filter({ hasText: name });
+      await routine.waitFor({ state: "visible" });
       const runs = () => c.get("/api/schedules/runs?slug=" + encodeURIComponent(slug));
       for (const n of [1, 2]) {
         await c.api("/api/schedules/run", { slug });
@@ -2466,10 +2469,11 @@ export const STEPS = [
       const [newer, older] = (await runs()).runs;
       c.routineResultsClose = Date.parse(newer.at) - Date.parse(older.at) < 120000;
       const { schedules } = await c.get("/api/schedules");
-      const nextRun = schedules.find(row => row.slug === slug).nextRun;
+      const fresh = schedules.find(row => row.slug === slug);
+      const nextRun = fresh.nextRun;
+      c.routineSnapshotStale = fresh.runnerId === c.meta.agent && !!fresh.lastResult && !await c.page.evaluate(slug =>
+        settings.routines.find(row => row.slug === slug)?.lastResult, slug);
       const when = await c.page.evaluate(at => new Date(at).toLocaleString(document.documentElement.lang, { dateStyle: "medium", timeStyle: "short" }), nextRun);
-      await c.page.evaluate(() => navigateView("auto"));
-      const routine = c.page.locator("#view .row button.open").filter({ hasText: name });
       c.routineNextTime = await routine.innerText();
       c.routineExpectedTime = c.t("ui.next.auto.next", { when });
       await routine.click();
@@ -2503,6 +2507,7 @@ export const STEPS = [
       await c.open();
     },
     expect: async c => [
+      ...want(c.routineSnapshotStale, "the overview must follow a routine-page snapshot taken before the results existed"),
       ...want(c.runOpened && c.runOpenedOverList && !inc(c.runOpenedText, "Result from run 1"), `the opened run must show its brief and its own words over the list: ${c.runOpenedText}`),
       ...want(c.defaultRoutineOpened, "the default agent's overview did not open its routine's latest run"),
       ...want(c.routineResultsClose && c.routineResultTexts.join("|") === "Result from run 1|Result from run 2",

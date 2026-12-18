@@ -3,8 +3,7 @@
  *
  * These were only on the pages at the foot of the sidebar, where every agent's are listed together: a person looking at
  * one agent could not see what it runs by itself or when it last ran. This is the panel's first tab and reads what the page
- * already holds (the schedules list the Automation page reads, the work rows, the open agent's conversations), so it asks
- * the server for nothing of its own beyond that list.
+ * already holds (the Automation page's schedules list, work rows and conversations), refreshing schedules on entry.
  */
 export const NEXT_AGENT_OVERVIEW_JS = `
 /** The routines the scheduler actually runs as this agent, including defaults for its box. */
@@ -53,17 +52,16 @@ function overviewSection(title, rows, empty) {
 
 function agentOverviewBlock(agent) {
   var pane = el("div", "overview-pane");
-  if (!settings.routines && !screen2.routinesAsked) {
-    // The same list, kept where the routines page keeps it, so opening that page afterwards reads nothing again.
-    screen2.routinesAsked = true;
+  if (!screen2.overview || screen2.overview.agentId !== agent.id) {
+    var visit = screen2.overview = { agentId: agent.id, failed: false }, read = ++auto.read;
     getJson("/api/schedules").then(function (got) {
-      screen2.routinesAsked = false;
+      if (screen2.overview !== visit || auto.read !== read) return;
       auto.home = got.defaultBox; auto.places = got.boxes; settings.routines = got.schedules || []; settings.runnerAgents = got.runnerAgents || [];
       renderScreen();
-    }, function () { screen2.routinesAsked = false; screen2.routinesFailed = true; renderScreen(); });
+    }, function () { if (screen2.overview === visit) { visit.failed = true; renderScreen(); } });
   }
   if (settings.routines) pane.appendChild(overviewSection(t("ui.next.overview.routines"), agentRoutines(agent, settings.routines).map(overviewRoutineRow), t("ui.next.overview.noRoutines")));
-  else pane.appendChild(overviewSection(t("ui.next.overview.routines"), [], t(screen2.routinesFailed ? "ui.app.could-not-read-the-automations" : "ui.next.auto.reading")));
+  else pane.appendChild(overviewSection(t("ui.next.overview.routines"), [], t(screen2.overview.failed ? "ui.app.could-not-read-the-automations" : "ui.next.auto.reading")));
 
   var work = taskRows().filter(function (row) { return row.assigneeId === agent.id && nextGroupOf(nextStateOf(row).key) !== "done"; });
   pane.appendChild(overviewSection(t("ui.next.overview.work"), work.slice(0, 8).map(function (row) { return workRow(row); }), t("ui.next.overview.noWork")));
