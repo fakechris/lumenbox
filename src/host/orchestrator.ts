@@ -2500,8 +2500,9 @@ export class Orchestrator {
     return describeGaps(checks).toChat;
   }
 
-  replyForMessage(agentId: string, messageId: string, conversation: string = MAIN_CONVERSATION): string {
-    return replyForMessage(this.registry.readTranscript(agentId, conversation), messageId, this.bus.heard === undefined ? undefined : turn => this.bus.heard!.saidIn(agentId, turn));
+  replyForMessage(agentId: string, messageId: string, conversation = MAIN_CONVERSATION, channel?: { publicUrl: string | undefined }): string {
+    return replyForMessage(this.registry.readTranscript(agentId, conversation), messageId,
+      this.bus.heard && (turn => this.bus.heard!.saidIn(agentId, turn)), channel);
   }
 
   /** Whether the turn a message opened ended by calling `NothingToSay` (INV-775), and why; see `silenceForMessage` (INV-801). */

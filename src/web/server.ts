@@ -1154,7 +1154,9 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
     deliveries, outbox, revoked: id => !!orchestrator.governance.revoked(resourceKey("reply", id)), decisionsPath: join(agentboxHome(), "delivery-dispositions.jsonl"),
     workingSnapshot: inHand.turns, task: id => orchestrator.tasks?.get(id), isWorking: row => inHand.turn(row.agentId, row.conversation), // the evidence the rescue reads too (INV-2852)
     onMark: broadcast, onUnsent: tellOfUnsent({ registry, principals, broadcast, channels: () => channels, log, ownerOf: reply => replyViews.ownerOf(reply) }),
-    reply: row => outboundRedactor(vault.heldValues())(row.messageId !== undefined ? orchestrator.replyForMessage(row.agentId, row.messageId, row.conversation) : orchestrator.replySince(row.agentId, row.before, row.conversation)),
+    reply: row => outboundRedactor(vault.heldValues())(row.messageId !== undefined
+      ? orchestrator.replyForMessage(row.agentId, row.messageId, row.conversation, { publicUrl: configuredPublicUrl() })
+      : orchestrator.replySince(row.agentId, row.before, row.conversation)),
     send: async (row, text) => {
       const result = await channels.tryPushToChat(row.chatKey, text, { kind: "answer", deliveryId: row.id }); if (!result.delivered) throw new Error(result.why ?? "Reply delivery was not confirmed");
       settleAnsweredCard(orchestrator.tasks, row, orchestrator.jobWatch.openJobs(row.agentId, row.conversation).length > 0); // the card its request made is settled when the reply lands (INV-2839)
@@ -1720,9 +1722,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
         deliveries.close(owed);
         throw new Error(stuck);
       }
-      const reply = outboundRedactor(vault.heldValues())(origin?.messageId !== undefined // held values scrubbed on the way out (INV-1360)
-        ? orchestrator.replyForMessage(agent.id, origin.messageId, conversation)
-        : orchestrator.replySince(agent.id, before, conversation));
+      const reply = outboundRedactor(vault.heldValues())(orchestrator.replyForMessage(agent.id, asked.messageId, conversation, { publicUrl: configuredPublicUrl() }));
       replyClaims.claim(owed, origin?.messageId, reply); // owed until the channel says it went (INV-2849)
       // A turn that chose silence (NothingToSay, INV-775) is told apart from one that ended
       // with nothing to show: the manager substitutes its empty-reply note for the latter
