@@ -1,7 +1,13 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { test } from "node:test";
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
 import { previewShare, skillShare } from "./skill-share.ts";
 import { parseSkillFile, skillFrom } from "./skills.ts";
+
+useTempDirCleanup();
 
 const sample = {
   format: "skill-share/1", slug: "notes", description: "Prepare notes", setup: "Choose an account.",
@@ -64,4 +70,39 @@ test("an out-of-layout helper points to the draft entry and can be repackaged wi
   assert.ok((await preview(fixed)).skillPreview);
   assert.equal(vendor.path, "vendor/helper");
   assert.match(installer.content, /vendor\/helper/);
+});
+
+test("a portable helper keeps the whole sign-in flow without carrying the author's session", () => {
+  const fixture = join(import.meta.dirname, "fixtures", "org-skill-hello");
+  const read = (path: string) => readFileSync(join(fixture, path), "utf8");
+  const { meta, body } = parseSkillFile(read("SKILL.md"));
+  const helper = read("vendor/hello");
+  const pkg = skillShare(JSON.stringify({
+    ...sample, setup: [meta.install, meta.sign_in_start, meta.signed_in, body].join("\n"), instructions: "Run sh scripts/hello whoami.",
+    assets: [
+      { path: "assets/hello", content: helper },
+      { path: "scripts/install.sh", content: read("scripts/install.sh").replace("../vendor/hello", "../assets/hello") },
+      { path: "scripts/hello", content: read("scripts/hello") },
+    ],
+  }), new Map());
+  assert.ok("files" in pkg);
+  assert.equal(pkg.files["assets/hello"], helper);
+  assert.match(pkg.files["SKILL.md"]!, /sh scripts\/hello login/);
+  const cwd = tempDir("skill-share-sign-in-"), author = join(cwd, "author"), member = join(cwd, "member");
+  for (const [name, data] of Object.entries(pkg.files)) {
+    const path = join(cwd, name);
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, data);
+  }
+  const run = (tools: string, ...args: string[]) => spawnSync("sh", args, {
+    cwd, encoding: "utf8", env: { ...process.env, LUMENBOX_TOOLS: tools },
+  });
+  assert.equal(run(author, "scripts/install.sh").status, 0);
+  assert.equal(run(author, "scripts/hello", "confirm", "fixture-author").status, 0);
+  assert.equal(run(member, "scripts/install.sh").status, 0);
+  assert.equal(run(member, "scripts/hello", "whoami").status, 1);
+  assert.match(run(member, "scripts/hello", "login").stdout, /HELLO-1234/);
+  assert.equal(run(member, "scripts/hello", "confirm", "fixture-member").status, 0);
+  assert.equal(run(member, "scripts/hello", "whoami").stdout.trim(), "fixture-member");
+  assert.equal(run(author, "scripts/hello", "whoami").stdout.trim(), "fixture-author");
 });

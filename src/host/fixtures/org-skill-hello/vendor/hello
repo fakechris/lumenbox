@@ -10,10 +10,10 @@ case "$1" in
   confirm)
     # What the vendor's page does when the person has finished: only ever run by a test.
     mkdir -p "$state"
-    echo "signed in" > "$state/session"
+    printf '%s\n' "${2:-signed in}" > "$state/session"
     ;;
   whoami)
-    if [ -s "$state/session" ]; then echo "signed in"; else echo "not signed in"; exit 1; fi
+    if [ -s "$state/session" ]; then cat "$state/session"; else echo "not signed in"; exit 1; fi
     ;;
   *)
     echo "usage: hello login | whoami"

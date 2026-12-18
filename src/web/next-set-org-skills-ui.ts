@@ -15,6 +15,7 @@
  */
 export const NEXT_SET_ORG_SKILLS_CSS = `
 [data-org-skills] p.why { white-space: normal; } [data-org-skills] .dept-row > label { flex: 1; min-width: 200px; }
+[data-shared-skill] p.why { white-space: normal; overflow-wrap: anywhere; }
 `;
 
 export const NEXT_SET_ORG_SKILLS_JS = `
@@ -355,9 +356,15 @@ function readSharedSkill(slug, digest) {
   return getJson("/api/org-skills/offers/mine?shared=" + encodeURIComponent(slug) + "&digest=" + encodeURIComponent(digest));
 }
 
+function sharedSetupBox(agent) {
+  var box = agent && boxById(agent.boxId);
+  return box && box.connected && box;
+}
+
 function prepareSharedSkill(data, pick, button) {
   var id = pick.value, agent = next.agents[id];
-  if (!agent || button.disabled || data.preparing) return;
+  if (button.disabled || data.preparing) return;
+  if (!sharedSetupBox(agent)) { toast(t("ui.next.orgSkills.needSetupAgent")); render(); return; }
   var box = agent.boxId, address = location.search;
   data.preparing = id;
   pick.disabled = button.disabled = true;
@@ -372,7 +379,7 @@ function prepareSharedSkill(data, pick, button) {
     if (!finish()) return;
     var current = result.shared;
     if (!current || current.slug !== data.slug || current.digest !== data.digest || current.version !== data.version ||
-        !next.agents[id] || next.agents[id].boxId !== box) {
+        !sharedSetupBox(next.agents[id]) || next.agents[id].boxId !== box) {
       toast(t("ui.next.orgSkills.unavailable")); return;
     }
     openChat(id);
@@ -400,7 +407,7 @@ function skillLinkBlock() {
     box.appendChild(el("p", "why", t(got ? "ui.next.orgSkills.unavailable" : "ui.next.auto.reading")));
     return box;
   }
-  box.appendChild(el("h3", "", data.slug));
+  box.appendChild(el("h3", "", slug ? data.slug : t("ui.next.orgSkills.sharedVersion", { slug: data.slug, version: data.version })));
   if (got.submitted) {
     box.appendChild(el("p", "why", t("ui.next.orgSkills.offered")));
     box.appendChild(organisationSkillLink(got.submitted, true));
@@ -423,13 +430,19 @@ function skillLinkBlock() {
     });
     box.appendChild(go);
   } else {
+    box.setAttribute("data-shared-skill", "");
     box.appendChild(el("p", "why", data.description));
-    var agents = Object.values(next.agents).map(function (a) { return [a.id, a.name + " · " + a.boxId]; });
-    var pick = selectOf([["", t("ui.next.orgSkills.chooseAgent")]].concat(agents), "");
+    var agents = Object.values(next.agents).flatMap(function (a) {
+      var target = sharedSetupBox(a);
+      return target ? [[a.id, a.name + " · " + target.name]] : [];
+    });
+    if (!agents.length) { box.appendChild(el("p", "why", t("ui.next.orgSkills.needSetupAgent"))); return box; }
+    var pick = selectOf([["", t("ui.next.orgSkills.chooseAgent")]].concat(agents), data.preparing || data.agent || "");
+    pick.dataset.editKey = "shared-skill:" + data.digest;
     var start = el("button", "act-primary", t("ui.next.orgSkills.configure"));
-    start.disabled = true;
-    if (data.preparing) { pick.value = data.preparing; pick.disabled = true; }
-    pick.addEventListener("change", function () { start.disabled = !pick.value; });
+    pick.disabled = !!data.preparing;
+    start.disabled = pick.disabled || !pick.value;
+    pick.addEventListener("change", function () { data.agent = pick.value; start.disabled = !pick.value; });
     start.addEventListener("click", function () { prepareSharedSkill(data, pick, start); });
     box.appendChild(pick); box.appendChild(start);
   }

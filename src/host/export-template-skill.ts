@@ -20,10 +20,20 @@ Omit optional schedule and assets when absent. Use scripts/, references/ or asse
 These are draft paths, not necessarily the source paths. For example, place a portable
 text helper from vendor/ under assets/ and update every reference in the draft, including
 installer scripts. Describe nonportable dependencies in setup instead of copying them.
-Explain how to check installed dependencies, verify the state directory is on persistent
-storage, guide private login, select the right account and distinguish same-name targets.
+Copy portable helper bodies unchanged except for necessary path or binding edits. Do not
+drop commands, replace a working helper with a stub or invent a different vendor.
+Keep the full sign-in flow: put the source's install, sign-in start and verification
+commands and the person's completion steps in setup, with paths adjusted to the draft.
+Keep simulation mechanisms in test fixtures, clearly labeled test-only; neither agent
+should use one in place of the person's sign-in. Omit all existing sessions and credentials.
+Explain how to verify persistent storage, select the right account and distinguish same-name
+targets. If first use cannot work as drafted, explain the specific missing prerequisite.
 Keep manual use available. Ask separately about scheduling and automatic delivery.
-Test with synthetic inputs, including the wrong destination. Review all draft text.
+Before packing, read back the written JSON and verify every bundled file reference against
+its actual draft path. Check setup and task text as well as installer and launcher bodies.
+For a safely testable installer, materialize the draft assets in a new scratch directory
+and smoke-test installation and sign-in start from those files with empty scratch state,
+never with the installed Skill or the author's account. Use only synthetic inputs.
 Call PackTemplate with description and skill_draft set to the slug. If it reports a
 draft validation error you can fix, edit the draft JSON and retry before asking the
 author for help. Point the author to the private preview link already posted in chat;

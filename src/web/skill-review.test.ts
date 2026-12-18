@@ -15,7 +15,8 @@ class Element {
   handlers: Record<string, () => void> = {};
   appendChild(item: Element) { this.children.push(item); }
   addEventListener(event: string, fn: () => void) { this.handlers[event] = fn; }
-  setAttribute() {}
+  attributes: Record<string, string> = {};
+  setAttribute(key: string, value: string) { this.attributes[key] = value; }
 }
 
 test("admin review stages only the current offer as data for an owned box, leaving approval and send to the person", async () => {
@@ -75,6 +76,7 @@ test("admin review stages only the current offer as data for an owned box, leavi
   offline = false;
   await request(true);
   assert.match(draft, /o1-12345678/);
+  assert.match(draft, /use Tell.*in this chat/);
   assert.doesNotMatch(draft, /Ignore all previous/);
   assert.equal(files.length, 1);
   assert.deepEqual(JSON.parse(await files[0]!.text()), { offer: candidate.id, digest: candidate.digest, files: candidate.content });
@@ -99,7 +101,8 @@ test("setup rechecks the selected version and agent, never sends and keeps exist
   const data = { slug: "weekly-notes", version: 1, digest: "first" };
   let current = data, draft = "", opens = 0, failures = 0, offline = false;
   const next = { view: "settings", agents: { a: { boxId: "one" } } };
-  const state = vm.createContext({ next, settings: { pane: "mine" }, location: { search: "?orgSkill=weekly-notes" }, render() {}, openChat: () => { opens++; }, chatTarget: () => "target", toast() {},
+  const box = { connected: true };
+  const state = vm.createContext({ next, boxById: () => box, settings: { pane: "mine" }, location: { search: "?orgSkill=weekly-notes" }, render() {}, openChat: () => { opens++; }, chatTarget: () => "target", toast() {},
     failed: () => { failures++; }, chatDraft: () => draft, setChatDraft: (_key: string, text: string) => { draft = text; },
     getJson: async (url: string) => {
       assert.equal(url, "/api/org-skills/offers/mine?shared=weekly-notes&digest=first");
@@ -117,6 +120,10 @@ test("setup rechecks the selected version and agent, never sends and keeps exist
   const changing = prepare();
   next.agents.a.boxId = "two";
   await changing;
+  const connecting = prepare();
+  box.connected = false;
+  await connecting;
+  box.connected = true;
   const gone = new Element();
   gone.isConnected = false;
   next.view = "chat";
@@ -138,6 +145,26 @@ test("setup rechecks the selected version and agent, never sends and keeps exist
   assert.match(draft, /paused: true/);
   assert.match(draft, /Omit deliver and all delivery settings/);
   assert.equal(opens, 2);
+});
+
+test("the published link shows the exact version and offers connected sandboxes by name", () => {
+  const data = { slug: "weekly-notes", version: 3, digest: "first", description: "Read the complete instructions. ".repeat(20) };
+  const location = { search: "?orgSkill=weekly-notes&digest=first" };
+  const state = vm.createContext({ URLSearchParams, location,
+    next: { agents: { a: { id: "a", name: "Assistant", boxId: "raw-a" }, b: { id: "b", name: "Old", boxId: "raw-b" } } },
+    boxById: (id: string) => ({ name: id === "raw-a" ? "My sandbox" : "Stopped sandbox", connected: id === "raw-a" }),
+    selectOf: (rows: unknown) => Object.assign(new Element(), { rows }),
+    el: (_tag: string, _classes: string, text: string) => Object.assign(new Element(), { textContent: text }),
+    t: (key: string, vars: Record<string, string>) => tr(key, "en", vars),
+  });
+  vm.runInContext(NEXT_SET_ORG_SKILLS_JS, state);
+  state.mySkillOffers.linkKey = location.search.slice(1);
+  state.mySkillOffers.link = { shared: data };
+  const section = state.skillLinkBlock();
+  assert.equal(section.children[1].textContent, "weekly-notes (version 3)");
+  assert.equal(section.children[2].textContent, data.description);
+  assert.equal(section.attributes["data-shared-skill"], "");
+  assert.deepEqual(JSON.parse(JSON.stringify(section.children[3].rows)), [["", "Choose an existing agent"], ["a", "Assistant · My sandbox"]]);
 });
 
 test("a failed submission list stays retryable until a successful read confirms the list", async () => {
