@@ -33,20 +33,20 @@ function modelAuthBlock(task) {
   return box;
 }
 
-/** The offer to pick a paused goal up again. Whether this person can is the server's answer (reading.resumable, INV-2853): the page keeps no rule of its own for it. */
-function resumeGoalBlock(task) {
+/**
+ * The button that picks a paused request up again, for the row of the work's other decisions (the foot): one place to
+ * decide, not two. Whether this person can is the server's answer (reading.resumable, INV-2853): the page keeps no rule of its own for it.
+ */
+function resumeGoalButton(task) {
   if (!task.reading?.resumable) return null;
-  var box = el("div", "needbox"), button = el("button", "act-primary", t("ui.next.act.resumeTask"));
-  var status = el("div", "why", t("ui.next.panel.resumeTask"));
-  status.setAttribute("aria-live", "polite");
+  var button = el("button", "act-primary", t("ui.next.act.resumeTask"));
   button.addEventListener("click", function () {
     button.disabled = true;
     postJson("/api/tasks/resume-answer", { taskId: task.id }).then(function () {
       closePanel(); showConversation(task.assigneeId, task.conversation || "main"); readAgain(["attention", "state"], task.id);
-    }, function (error) { status.textContent = error.message; button.disabled = false; });
+    }, function (error) { button.disabled = false; failed(error); });
   });
-  box.appendChild(status); box.appendChild(button);
-  return box;
+  return button;
 }
 
 /** What the person is asked on this work, with the buttons that answer it. */
@@ -105,7 +105,7 @@ function needBlock(task) {
   } else if (typeof goalPauseOf === "function" && goalPauseOf(task) && MSG["ui.tf.pause." + goalPauseOf(task)]) {
     // Why it stopped, in the page's words, and how it goes on (INV-3242): the note the host keeps reads "paused: continuations".
     box.appendChild(el("div", "", t("ui.tf.pause." + goalPauseOf(task))));
-    box.appendChild(el("div", "why", t("ui.next.panel.pausedHow")));
+    box.appendChild(el("div", "why", t(task.reading?.resumable ? "ui.next.panel.pausedResume" : "ui.next.panel.pausedHow")));
   } else if ((stage === "person/answer" || stage === "person/blocked") && last.note) box.appendChild(el("div", "", last.note));
   if (acts.childNodes.length) box.appendChild(acts);
   return box.childNodes.length ? box : null;
@@ -246,6 +246,8 @@ function stopBlock(task) {
   links.appendChild(record);
   if (task.status === "done" || task.status === "dropped") { foot.appendChild(links); return foot; }
   var needsRequester = next.unread.some(function (item) { return item.ref === task.id && item.requesterSignInRequired; });
+  var resume = resumeGoalButton(task);
+  if (resume) acts.appendChild(resume);
   if (!needsRequester) {
     if (task.status !== "review") { // a delivered result is confirmed on its own card
       var done = el("button", "act", t("ui.next.act.markDone"));
@@ -285,6 +287,7 @@ function stopBlock(task) {
   if (mayStop) acts.appendChild(stopWorkMenu(task, acts));
   if (mayStop) stopWorkHeld(task, acts); // a confirmation the person has open is drawn again, not closed (04-F5)
   foot.appendChild(acts);
+  if (resume) foot.appendChild(el("div", "why", t("ui.next.panel.resumeTask")));
   if (!needsRequester) foot.appendChild(el("div", "why", t("ui.next.panel.footHint", { name: agentName(task.assigneeId) })));
   if (!mayStop && canDriveAgents()) foot.appendChild(el("div", "why", t("ui.next.stopWork.notYours")));
   foot.appendChild(links);
@@ -318,7 +321,7 @@ function renderPanel() {
     if (task.description.length > 600) { var fold = el("details", "fold"); fold.appendChild(el("summary", "", t("ui.next.panel.askedFold"))); fold.appendChild(asked); inner.appendChild(fold); }
     else inner.appendChild(asked);
   }
-  [modelAuthBlock(task), resumeGoalBlock(task), needBlock(task), resultBlock(task), progressBlock(task), forksBlock(task), processBlock(task),
+  [modelAuthBlock(task), needBlock(task), resultBlock(task), progressBlock(task), forksBlock(task), processBlock(task),
     dependsBlock(task), stopBlock(task)].forEach(function (block) { if (block) inner.appendChild(block); });
   restoreEdits(inner, kept);
 }
