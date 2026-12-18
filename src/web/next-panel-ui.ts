@@ -95,7 +95,7 @@ function needBlock(task) {
     box.appendChild(el("div", "", t("ui.wr.blocker.handoff")));
     if (task.assigneeId) {
       var back = el("button", "act-primary", t("ui.next.act.openChat"));
-      back.addEventListener("click", function () { closePanel(); showConversation(task.assigneeId, task.conversation || "main"); });
+      back.addEventListener("click", function () { showConversation(task.assigneeId, task.conversation || "main", true); });
       acts.appendChild(back);
     }
   } else if (nextNeedOf(task)) {
@@ -238,6 +238,8 @@ function stopBlock(task) {
   if (task.assigneeId && (!task.conversation || task.conversation === "main")) { // another conversation is linked from the line that says where it was asked
     var chat = el("a", "", t("ui.next.act.openChat"));
     chat.href = "/?agent=" + encodeURIComponent(task.assigneeId);
+    // In place, not a new page: the conversation is shown and, where the panel stands beside it, the panel stays.
+    chat.addEventListener("click", function (event) { if (event && event.preventDefault) event.preventDefault(); showConversation(task.assigneeId, task.conversation || "main", true); });
     links.appendChild(chat);
   }
   if (task.status === "done" || task.status === "dropped") { foot.appendChild(links); return foot; }

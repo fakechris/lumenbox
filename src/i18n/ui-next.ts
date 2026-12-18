@@ -51,7 +51,7 @@ export const UI_NEXT: Record<string, readonly [string, string]> = {
   "ui.next.act.send": ["发送", "Send"],
   "ui.next.act.cancel": ["取消", "Cancel"],
   "ui.next.act.close": ["关闭", "Close"],
-  "ui.next.act.openChat": ["打开对话", "Open the conversation"],
+  "ui.next.act.openChat": ["在对话里看", "Show in the conversation"],
   "ui.next.lang": ["English", "中文"],
   "ui.next.act.keepOpen": ["保持开启", "Keep it open"],
   "ui.next.act.commit": ["同意去做", "Commit to it"],
