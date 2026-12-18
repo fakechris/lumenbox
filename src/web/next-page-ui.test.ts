@@ -1085,21 +1085,21 @@ test("the box is the conversation unless Reply was pressed on the card; a refuse
 
 test("the panel offers to pick a paused goal up when the server says this person can, and decides nothing of its own (INV-2853)", () => {
   const posts: { path: string; body: unknown }[] = [];
-  const resumeGoalBlock = pageFunction("resumeGoalBlock", {
+  const resumeGoalButton = pageFunction("resumeGoalButton", {
     el: fakeEl, t: (key: string) => key, postJson: (path: string, body: unknown) => { posts.push({ path, body: JSON.parse(JSON.stringify(body)) }); return new Promise(() => {}); },
-    closePanel: () => {}, showConversation: () => {}, refreshSoon: () => {},
+    closePanel: () => {}, showConversation: () => {}, refreshSoon: () => {}, failed: () => {},
     // What the page's own copy of the rule read. Each of these would have answered the other way.
     settings: { me: { identity: "feishu:ou_1", principalId: "p1" } }, canDriveAgents: () => false, goalPauseOf: () => undefined,
   }) as (task: unknown) => Fake | null;
   // The requester is the roster person the sign-in is linked to through another sign-in: the page's rule read it as somebody else's.
   const mine = { id: "t1", requester: "dingtalk:u9", assigneeId: "ada", conversation: "main", pursuit: { completion: "answer" }, reading: { phase: "waiting", pausedReason: "error", resumable: true } };
-  const box = resumeGoalBlock(mine)!;
-  assert.deepEqual(box.kids.map(node => node.text), ["ui.next.panel.resumeTask", "ui.next.act.resumeTask"]);
-  box.kids[1]!.press!();
+  const button = resumeGoalButton(mine)!;
+  assert.deepEqual([button.text, button.cls], ["ui.next.act.resumeTask", "act-primary"]);
+  button.press!();
   assert.deepEqual(posts, [{ path: "/api/tasks/resume-answer", body: { taskId: "t1" } }]);
   // And one the page's rule would have offered — its requester, paused on an error — that the server does not: other work holds the conversation.
   const held = { ...mine, requester: "feishu:ou_1", reading: { phase: "waiting", pausedReason: "error" } };
-  const offered = pageFunction("resumeGoalBlock", { el: fakeEl, t: (key: string) => key, settings: { me: { identity: "feishu:ou_1" } }, canDriveAgents: () => true, goalPauseOf: () => "error" }) as (task: unknown) => Fake | null;
+  const offered = pageFunction("resumeGoalButton", { el: fakeEl, t: (key: string) => key, settings: { me: { identity: "feishu:ou_1" } }, canDriveAgents: () => true, goalPauseOf: () => "error" }) as (task: unknown) => Fake | null;
   assert.equal(offered(held), null);
 });
 
@@ -3693,7 +3693,12 @@ test("the work panel's foot says what a person can decide, as buttons that say w
     updateTask: (id: string, change: Record<string, unknown>) => changes.push({ id, ...change }), nextLaterTimes: nextLogic.nextLaterTimes, nextNeedOf: nextLogic.nextNeedOf,
     // Stop is in the "…" menu (INV-2741): what the menu says is next-stop-work-ui.test.ts's; here, only whether it is there.
     mayStopWork: pageFunction("mayStopWork", roles), stopWorkMenu: () => fakeEl("span", "split-act", "…"), stopWorkHeld: () => {},
+    resumeGoalButton: (task: { reading?: { resumable?: boolean } }) => task.reading?.resumable ? fakeEl("button", "act-primary", "ui.next.act.resumeTask") : null,
   }) as (task: unknown) => Fake;
+  // Every decision about the work is in one row: picking a paused request up again stands first in it, not in a box of its own.
+  const paused = stopBlock({ id: "t9", status: "blocked", assigneeId: "mia", conversation: "main", requester: "web:me", reading: { resumable: true } });
+  assert.deepEqual(paused.kids.find(kid => kid.cls === "acts")!.kids.map(kid => kid.text), ["ui.next.act.resumeTask", "ui.next.act.markDone", "ui.next.act.snooze", "…"]);
+  assert.deepEqual(paused.kids.filter(kid => kid.cls === "why").map(kid => kid.text), ["ui.next.panel.resumeTask", "ui.next.panel.footHint(Mia)"]);
   const foot = stopBlock({ id: "t1", status: "blocked", assigneeId: "mia", conversation: "main", requester: "web:me" });
   const acts = foot.kids.find(kid => kid.cls === "acts")!;
   assert.deepEqual(acts.kids.map(kid => [kid.text, kid.cls]), [["ui.next.act.markDone", "act"], ["ui.next.act.snooze", "act"], ["…", "split-act"]], "stop is not a button of its own");

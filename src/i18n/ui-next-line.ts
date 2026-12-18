@@ -6,7 +6,7 @@
 export const UI_NEXT_LINE: Record<string, readonly [string, string]> = {
   "ui.next.chat.ended.budget-check": ["达到单轮上限，进度已保存", "Turn limit reached; progress saved"],
   "ui.next.act.resumeTask": ["继续任务", "Resume task"],
-  "ui.next.panel.resumeTask": ["从保存的进度继续，不会新建任务。", "Continue from saved progress without starting a new task."],
+  "ui.next.panel.resumeTask": ["“继续任务”：从保存的进度接着做，不会新建任务。", "“Resume task” continues from saved progress without starting a new task."],
   "ui.next.state.paused": ["已暂停", "Paused"],
   "ui.next.line.answer": ["等你回答", "Waiting for your answer"],
   "ui.next.line.await.approval": ["等你允许它做一步操作", "Waiting for you to allow a step"],
@@ -27,6 +27,7 @@ export const UI_NEXT_LINE: Record<string, readonly [string, string]> = {
   "ui.next.group.shelved": ["已搁置", "Set aside"],
   "ui.next.work.older": ["更早搁置的 · {n}", "Set aside earlier · {n}"],
   "ui.next.panel.sliceOver": ["已到自动续跑的上限（{max}片）", "Reached the limit of {max} automatic slices"],
+  "ui.next.panel.pausedResume": ["它不会自己继续。要接着做，按下面的“继续任务”。", "It will not go on by itself. To go on, press “Resume task” below."],
   "ui.next.panel.pausedHow": ["它不会自己继续。在原对话里单独发送「继续」即可接着做。", "It will not go on by itself. Send “continue” in its conversation to resume."],
   "ui.next.line.reason.proposal": ["等你同意后才开始", "Starts once you agree to it"],
   "ui.next.line.reason.queued": ["排着队，还没开始", "Queued, not started yet"],

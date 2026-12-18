@@ -457,3 +457,28 @@ test("a budget callback after delivery in that same turn cannot take the work ba
     assert.equal(resume("turn-b"), true, "a later request can continue the work");
   }
 });
+
+test("a person ends a request whose continuation is paused, and the continuation ends with it; an agent does not", () => {
+  const paused = () => card("blocked", "none", { pursuit: { ...pursuitOf("complete:answer"), status: "paused", pausedReason: "continuations" } });
+  for (const status of ["done", "dropped"] as const) {
+    // Somebody at the web page who is neither the requester (it was asked from a chat channel) nor an agent.
+    for (const by of [PERSON, "web"]) {
+      const tasks = boardWith(paused());
+      const moved = tasks.update("t7", { status }, by, undefined, NOW)!;
+      assert.equal(moved.coerced, undefined, `${by} → ${status}`);
+      assert.equal(tasks.get("t7")!.status, status);
+      assert.deepEqual([tasks.get("t7")!.pursuit!.status, tasks.get("t7")!.pursuit!.pausedReason], ["cleared", "person"], "nothing is left to resume");
+    }
+    for (const by of [ASSIGNEE, OTHER_AGENT]) {
+      const tasks = boardWith(paused());
+      assert.match(tasks.update("t7", { status }, by, undefined, NOW)!.coerced ?? "", /continuation is paused/, `${by} → ${status}`);
+      assert.equal(tasks.get("t7")!.pursuit!.status, "paused");
+    }
+  }
+  // While it runs, nobody ends it this way: it is stopped, which says what is cut off.
+  const running = boardWith(card("doing", "none", { pursuit: { ...pursuitOf("complete:answer"), status: "active" } }));
+  assert.match(running.update("t7", { status: "done" }, "web", undefined, NOW)!.coerced ?? "", /ordinary request/);
+  // A goal the person set keeps its gate.
+  const goal = boardWith(card("blocked", "paused:stalled"));
+  assert.match(goal.update("t7", { status: "done" }, "web", undefined, NOW)!.coerced ?? "", /goal gate/);
+});
