@@ -19,6 +19,7 @@ import { MAIN_CONVERSATION } from "../agents/registry.ts";
 import type { WorkStamp } from "../agents/work-attention.ts";
 import type { SecretAsk } from "../host/ask-secret-tool.ts";
 import type { PersonWait, PersonWaits } from "../host/person-waits.ts";
+import { apiKeyId, commandName } from "../host/vault-names.ts";
 import type { Grant, SecretUse, Vault } from "../host/vault.ts";
 
 /** One waiting item. `id` is the secret's or setting's name, as the person reads it; `group` is the card it was asked on. */
@@ -75,9 +76,10 @@ const exclusivelyHeld = (grants: Grant[], grant: Grant) => grants.length > 0 && 
 export function alternateName(deps: SecretAnswerDeps, request: SecretRequest, scope: SecretUse): string | undefined {
   if (!deps.scoped?.() || request.kind === "value" || !request.group || !deps.vault.list) return undefined;
   const grant = deps.grantFor?.(request, scope);
-  const existing = deps.vault.list().find(secret => secret.id === request.id);
+  const address = grant && apiKeyId(deps.vault.list(), request.id, grant.holder);
+  const existing = deps.vault.list().find(secret => secret.id === address);
   if (!grant || !existing || exclusivelyHeld(existing.grants, grant)) return undefined;
-  const used = new Set([...deps.vault.list(), ...deps.pending.list()].map(row => row.id));
+  const used = new Set([...deps.vault.list(), ...deps.pending.list()].map(row => commandName(row.id)));
   const stem = "MY_" + request.id.slice(0, 110);
   if (!/^MY_[A-Z0-9_]+$/.test(stem)) return undefined;
   let id = stem;
@@ -85,13 +87,16 @@ export function alternateName(deps: SecretAnswerDeps, request: SecretRequest, sc
   return deps.grantFor?.({ ...request, id }, scope)?.holder === grant.holder ? id : undefined;
 }
 
-export function secretGrant(deps: SecretAnswerDeps, request: SecretRequest, scope: SecretUse, saveAs?: string): Grant[] | undefined {
+export function secretTarget(deps: SecretAnswerDeps, request: SecretRequest, scope: SecretUse, saveAs?: string): { id: string; grants: Grant[] } | undefined {
   if (saveAs !== undefined && saveAs !== alternateName(deps, request, scope)) return undefined;
-  if (!deps.scoped?.()) return grantsWith(deps.vault, request.id, request.agentId, scope);
+  if (!deps.scoped?.()) return { id: request.id, grants: grantsWith(deps.vault, request.id, request.agentId, scope) };
   const grant = deps.grantFor?.(request, scope);
   if (!grant) return undefined;
-  const existing = deps.vault.list?.().find(secret => secret.id === (saveAs ?? request.id.trim()));
-  return !existing || exclusivelyHeld(existing.grants, grant) ? [grant] : undefined;
+  const entries = deps.vault.list?.() ?? [];
+  const id = apiKeyId(entries, saveAs ?? request.id.trim(), grant.holder);
+  if (!id) return undefined;
+  const existing = entries.find(secret => secret.id === id);
+  return !existing || exclusivelyHeld(existing.grants, grant) ? { id, grants: [grant] } : undefined;
 }
 
 /** A setting's value as the agent is told it: one line, bounded. */
@@ -132,13 +137,13 @@ export function answerSecrets(
   const agentId = forAgent ?? found.find(request => request !== undefined)?.agentId;
   if (agentId === undefined || found.some(request => request === undefined || request.agentId !== agentId)) return { outcome: "unknown", saved: [] };
   const requests = found as SecretRequest[];
-  const grants = input.answers.map((answer, index) => {
+  const targets = input.answers.map((answer, index) => {
     const request = requests[index]!;
-    if (request.kind === "value") return answer.saveAs === undefined ? [] : undefined;
+    if (request.kind === "value") return answer.saveAs === undefined ? { id: request.id, grants: [] } : undefined;
     if (answer.saveAs !== undefined && answer.group !== request.group) return undefined;
-    return secretGrant(deps, request, answer.scope ?? "host", answer.saveAs);
+    return secretTarget(deps, request, answer.scope ?? "host", answer.saveAs);
   });
-  if (grants.some(grant => grant === undefined)) return { outcome: "conflict", saved: [] };
+  if (targets.some(target => target === undefined)) return { outcome: "conflict", saved: [] };
   const lines: string[] = [];
   const saved: { id: string; scope?: SecretUse }[] = [];
   for (const [index, answer] of input.answers.entries()) {
@@ -154,7 +159,7 @@ export function answerSecrets(
     // cards promise. The agent's own `use` only preselects the choice on the card; it never widens a grant.
     const scope: SecretUse = answer.scope ?? "host";
     const id = answer.saveAs ?? request.id;
-    deps.vault.setSecret({ id, description: request.description, value: answer.value, grants: grants[index]! });
+    deps.vault.setSecret({ ...targets[index]!, description: request.description, value: answer.value });
     // Ended once the value is in the vault: a save that throws leaves the request waiting, to be answered again.
     deps.pending.end(request.waitId, { how: "answered", by });
     if (answer.saveAs) lines.push(`For the requested ${request.id}, use ${id} instead. If needed map it to ${request.id} only inside the command. Never print the value.`);
