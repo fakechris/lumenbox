@@ -311,6 +311,11 @@ function bubble(entry, bare) {
       params.set("lang", "{{@locale}}");
       link.href = "/?" + params.toString();
       link.target = "_self";
+      link.addEventListener("click", function (event) {
+        if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+        event.preventDefault();
+        navigateView("settings", "mine", link.href);
+      });
     }
   });
   // Words filed as a person's that the record cannot attribute are said to be so, not shown as theirs.

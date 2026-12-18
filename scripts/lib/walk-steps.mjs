@@ -1427,20 +1427,26 @@ export const STEPS = [
       const href = await links.first().getAttribute("href", { timeout: 5000 }).catch(() => null);
       const query = new URLSearchParams(href?.split("?")[1]);
       const one = await links.count(), lang = (await c.page.locator("html").getAttribute("lang"))?.split("-")[0];
-      let loaded = false, problem = "";
+      const composer = c.page.locator("#composer-text");
+      const draft = c.lang === "zh" ? "这条消息还没发。" : "This message is still unsent.";
+      let loaded = false, restored = false, problem = "";
       if (href) {
         await c.addOtherPerson();
         try {
+          await composer.fill(draft);
           await links.first().click({ timeout: 5000 });
           const preview = c.page.locator("[data-skill-link]");
           const submit = preview.getByRole("button", { name: c.t("ui.next.orgSkills.offer"), exact: true });
           await submit.waitFor({ timeout: 8000 });
           loaded = await submit.isEnabled() && await preview.getByText("SKILL.md", { exact: true }).isVisible();
+          await c.page.getByRole("button", { name: c.t("ui.next.settings.backToChat"), exact: true }).click({ timeout: 5000 });
+          restored = await composer.isVisible() && await composer.inputValue() === draft && !new URL(c.page.url()).searchParams.has("skillDraft");
         } catch (error) {
           problem = ": " + String(error.message ?? error).split("\n")[0];
         } finally {
           await c.restorePersonalRoster();
           if (c.page.url().includes("skillDraft=")) await c.page.goBack({ waitUntil: "domcontentloaded" });
+          if (await composer.isVisible()) await composer.fill("");
         }
       }
       return [
@@ -1448,6 +1454,7 @@ export const STEPS = [
         ...want(query.get("lang") === lang, "the preview does not carry the chat language"),
         ...want(one === 1, "the chat repeats the preview link"),
         ...want(loaded, "the preview did not open in the same tab with files and an enabled submission button" + problem),
+        ...want(restored, "returning from the preview did not restore the unsent composer draft"),
       ];
     },
     needs: 0,
