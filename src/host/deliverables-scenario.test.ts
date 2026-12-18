@@ -18,7 +18,7 @@ import { conversationIdFor } from "../agents/registry.ts";
 import { chatFilesRoot } from "./prompt.ts";
 const DELIVERABLES_JS = localizeScript(DELIVERABLES_JS_TEMPLATE, "en");
 import { replyForMessage } from "./reply.ts";
-import { runEpisode, type Script } from "./scenario.ts";
+import { runEpisode, type Script, type ScriptedReply } from "./scenario.ts";
 import { TaskStore } from "./tasks.ts";
 
 import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
@@ -37,7 +37,7 @@ for (const outcome of ["text", "tool", "error", "channel", "url"] as const) {
     const evidencePath = "/home/box/work/internal-notes.md";
     const resultUrl = "https://example.com/reports/q3";
     const conversation = outcome === "channel" ? conversationIdFor("feishu:oc_report") : "main";
-    const steps = outcome === "url" ? [] : [
+    const steps: ScriptedReply[] = outcome === "url" ? [] : [
       { call: "write_file", input: { path: PATH, content: REPORT } },
       { call: "DeliverFile", input: { path: PATH, note: "Q3 report" } },
     ];
