@@ -59,7 +59,7 @@ function agentOverviewBlock(agent) {
     getJson("/api/schedules").then(function (got) {
       screen2.routinesAsked = false;
       if (read !== auto.read) return;
-      auto.home = got.defaultBox; auto.places = got.boxes; settings.routines = got.schedules || []; settings.runnerAgents = got.runnerAgents || [];
+      installAutomations(got);
       renderScreen();
     }, function () { screen2.routinesAsked = false; screen2.routinesFailed = true; renderScreen(); });
   }

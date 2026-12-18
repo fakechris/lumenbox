@@ -57,6 +57,13 @@ function showNoticeRuns(item, inspect, under) {
 function runsPath(routine) { return "/api/schedules/runs?slug=" + encodeURIComponent(routine.slug) + "&boxId=" + encodeURIComponent(routine.boxId || "") + "&limit=10"; }
 function invalidateAuto() { auto.read++; settings.routines = null; autoHooksForget(); }
 function reloadAuto() { invalidateAuto(); render(); }
+function installAutomations(got) {
+  auto.home = got.defaultBox;
+  auto.places = got.boxes;
+  auto.targets = got.routineTargets;
+  settings.routines = got.schedules || [];
+  settings.runnerAgents = got.runnerAgents || [];
+}
 
 function autoComputerNotice(lost) {
   var notice = el("section", lost ? "" : "setting");
@@ -439,7 +446,8 @@ function renderAuto(view) {
     view.appendChild(el("p", "why", t("ui.next.auto.reading")));
     getJson("/api/schedules").then(function (got) {
       if (read !== auto.read) return;
-      auto.home = got.defaultBox; auto.places = got.boxes; auto.targets = got.routineTargets; settings.routines = got.schedules || []; settings.runnerAgents = got.runnerAgents || []; if (next.view === "auto") render();
+      installAutomations(got);
+      if (next.view === "auto") render();
     }, function (error) { if (read === auto.read) failed(error); });
     return;
   }
