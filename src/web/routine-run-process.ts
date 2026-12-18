@@ -26,17 +26,19 @@ export interface RunSlice {
  * is one: an opening at or after it belongs to that run, and this one's was not kept.
  */
 export function sliceRun(epochs: TranscriptEpochs, startedAt: string, before?: string): RunSlice {
-  const from = Date.parse(startedAt) - EARLY_MS, until = before === undefined ? Infinity : Date.parse(before) - EARLY_MS;
+  const started = Date.parse(startedAt), until = before === undefined ? Infinity : Date.parse(before);
   const cut = epochs.partial === true || (epochs.gaps?.length ?? 0) > 0;
+  // Two runs may start seconds apart ("Run now" twice): the opening nearest this run's start is its own, not the first one late enough.
+  let best: { entries: unknown[]; index: number; end: number; off: number } | undefined;
   for (const { entries } of epochs) {
     const opens = entries.flatMap((entry, index) => isRoutineTrigger(entry as HistoryEntry) ? [index] : []);
     for (const [nth, index] of opens.entries()) {
       const at = Date.parse((entries[index] as { at?: string }).at ?? "");
-      if (!(at >= from)) continue;
-      if (at >= until) return { entries: [], coverage: "none" };
-      const end = opens[nth + 1] ?? entries.length;
-      return { brief: (entries[index] as { text: string }).text, entries: entries.slice(index + 1, end), coverage: cut ? "partial" : "full" };
+      if (!(at >= started - EARLY_MS) || at >= until) continue;
+      const off = Math.abs(at - started);
+      if (best === undefined || off < best.off) best = { entries, index, end: opens[nth + 1] ?? entries.length, off };
     }
   }
-  return { entries: [], coverage: "none" };
+  if (best === undefined) return { entries: [], coverage: "none" };
+  return { brief: (best.entries[best.index] as { text: string }).text, entries: best.entries.slice(best.index + 1, best.end), coverage: cut ? "partial" : "full" };
 }

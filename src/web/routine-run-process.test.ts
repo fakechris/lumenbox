@@ -27,6 +27,13 @@ test("a run is its opening and what follows, up to the next run's opening, in wh
   assert.deepEqual(sliceRun(epochs(), "2026-12-17T18:00:00Z").entries.length, 2, "a run after the conversation was renewed is read from the new stretch");
 });
 
+test("two runs started seconds apart are each read as their own", () => {
+  const close: TranscriptEpochs = [{ epoch: 0, entries: [open("2026-12-17T19:11:00.300Z"), said("Result from run 1", "2026-12-17T19:11:01Z"), open("2026-12-17T19:11:02.400Z"), said("Result from run 2", "2026-12-17T19:11:03Z")] }];
+  const texts = (slice: { entries: unknown[] }) => slice.entries.map(entry => (entry as { text: string }).text);
+  assert.deepEqual(texts(sliceRun(close, "2026-12-17T19:11:02.100Z")), ["Result from run 2"]);
+  assert.deepEqual(texts(sliceRun(close, "2026-12-17T19:11:00.100Z", "2026-12-17T19:11:02.100Z")), ["Result from run 1"]);
+});
+
 test("a run whose opening was not kept is said to be missing, never given the next run's entries; a cut read is partial", () => {
   assert.deepEqual(sliceRun(epochs(), "2026-12-17T12:00:00Z", "2026-12-17T14:00:00Z"), { entries: [], coverage: "none" });
   assert.deepEqual(sliceRun(epochs(), "2026-12-17T19:00:00Z"), { entries: [], coverage: "none" });
