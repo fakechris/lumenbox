@@ -58,9 +58,15 @@ export async function pausedRoutineReceipt(
 const said = (meta: Record<string, string>, key: string): string | undefined => meta[key]?.trim() || undefined;
 const isRoutine = (meta: Record<string, string>): boolean => said(meta, "schedule") !== undefined || said(meta, "trigger") !== undefined;
 
-export function unindexedRoutine(path: string, skills: string, content: string): ToolOutcome | undefined {
+/**
+ * A routine written where the scheduler will never read it: under `.lumenbox/skills/` beside the box's skills directory.
+ * A directory the operator indexed (`skillRoots`, read by the skill cache after the box's own) is read, so a write there passes.
+ */
+export function unindexedRoutine(path: string, skills: string, content: string, indexedRoots: readonly string[] = []): ToolOutcome | undefined {
   const misplaced = `${posix.dirname(skills)}/.lumenbox/skills/`;
   const resolved = posix.normalize(path.replace(/^~\/work\//, `${DOCKER_WORK}/`));
+  const absolute = resolved.startsWith("/") ? resolved : `${posix.dirname(skills)}/${resolved}`;
+  if (indexedRoots.some(root => absolute.startsWith(`${posix.normalize(root).replace(/\/+$/, "")}/`))) return undefined;
   const relative = resolved.startsWith(misplaced) ? resolved.slice(misplaced.length) : resolved.startsWith(".lumenbox/skills/") ? resolved.slice(".lumenbox/skills/".length) : "";
   const slug = /^([^/.][^/]*)\/SKILL\.md$/.exec(relative)?.[1];
   if (!slug || !isRoutine(parseSkillFile(content).meta)) return undefined;

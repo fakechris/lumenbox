@@ -42,7 +42,7 @@ import { MAIN_CONVERSATION, normaliseTags } from "../agents/registry.ts";
 import { type BoxClient, BoxError } from "../box/client.ts";
 import type { DisplayLease } from "../box/display-lease.ts";
 import { DESKTOP_TOOLS } from "./desktop-tools.ts";
-import { agentboxHome } from "../config.ts";
+import { agentboxHome, loadConfig } from "../config.ts";
 import { encodeCall } from "../egress/call.ts";
 import { afterTimeout, idempotencyOfHttp } from "../protocol/idempotency.ts";
 import {
@@ -3265,7 +3265,7 @@ async function invokeTool(name: string, input: Record<string, unknown>, context:
         };
       }
 
-      const content = existing.content.replace(oldText, newText), unindexed = unindexedRoutine(path, skillsOf(context), content);
+      const content = existing.content.replace(oldText, newText), unindexed = unindexedRoutine(path, skillsOf(context), content, loadConfig(() => {}).skillRoots);
       if (unindexed !== undefined) return unindexed;
       const { content: updated, note: asWritten, born, repaired } = await skillFileAsWritten({ path, content, skills: skillsOf(context), templateSetup: context.templateSetup }, async () => existing.content);
       // A package.json whose scripts this edit changes is a file that is run later: a person is asked first (INV-1861).
@@ -3300,7 +3300,7 @@ async function invokeTool(name: string, input: Record<string, unknown>, context:
     case "write_file": {
       const box = requireBox(context);
       const path = resolveChildToolPath(String(input.path ?? ""), context.defaultCwd);
-      const content = String(input.content ?? ""), unindexed = unindexedRoutine(path, skillsOf(context), content);
+      const content = String(input.content ?? ""), unindexed = unindexedRoutine(path, skillsOf(context), content, loadConfig(() => {}).skillRoots);
       if (unindexed !== undefined) return unindexed;
 
       // What the file is right now, read immediately before writing. Compared against what this
