@@ -387,7 +387,7 @@ export const UI_NEXT: Record<string, readonly [string, string]> = {
   "ui.next.deps.heldBy": ["这些在等它", "These wait for it"],
   "ui.next.deps.placeholder": ["工作编号，逗号分隔；留空表示不等", "Work ids, separated by commas; empty for none"],
   "ui.next.manage.level": ["放手程度", "How far it may go alone"],
-  "ui.next.manage.promote": ["把它的结论提议为组织知识", "Propose what it found as the organisation's knowledge"],
+  "ui.next.manage.promote": ["把这件工作得出的结论提议为组织知识…", "Propose what this work found as the organisation's knowledge…"],
   "ui.next.manage.promoted": ["已提议，等管理员审阅后生效", "Proposed; it takes effect once an admin has reviewed it"],
   "ui.next.gate.title": ["把关记录", "What the gate decided"],
   "ui.next.gate.counts": ["放行{allowed} · 问过你{asked} · 在等回答{waiting} · 拒绝{refused} · 没有记录{unchecked}", "allowed {allowed} · asked you {asked} · waiting {waiting} · refused {refused} · no record {unchecked}"],

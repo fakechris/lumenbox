@@ -5224,3 +5224,23 @@ test("the empty sandbox exposes the same creation flow only to drivers (INV-3015
   drive = true; boxes = 0;
   assert.equal(draw().kids.length, 0);
 });
+
+test("proposing a finished work's finding asks for the sentence, says what it rests on, and sends that sentence (INV-3258)", () => {
+  const posts: { path: string; body: unknown }[] = [];
+  const world = (org: boolean) => pageFunction("adjustBlock", {
+    el: fakeEl, t: (key: string, vars?: Record<string, unknown>) => vars ? `${key}(${Object.values(vars).join(",")})` : key, section: (title: string) => fakeEl("section", "sec", title),
+    isOrganisation: () => org, store: { ui: { forms: {} } }, updateTask: () => {}, toast: () => {}, failed: () => {},
+    postJson: (path: string, body: unknown) => { posts.push({ path, body }); return new Promise(() => {}); },
+  }) as (task: unknown) => Fake | null;
+  const done = { id: "t9", status: "done", title: "Reconcile supplier A", level: 4, deliverables: [{ id: "f1" }] };
+  assert.equal(world(false)(done), null, "a personal installation has nothing to adjust or propose on finished work");
+  const box = world(true)(done)!, all = (node: Fake): Fake[] => [node, ...node.kids.flatMap(all)];
+  const texts = all(box).map(node => node.text);
+  assert.ok(!texts.includes("ui.next.manage.level") && !texts.includes("ui.next.deps.waitsOn"), "finished work is not adjusted");
+  for (const key of ["ui.next.manage.promoteWhat", "ui.next.manage.promoteRestsFiles(Reconcile supplier A,1)", "ui.next.manage.promoteThen"]) assert.ok(texts.includes(key), key);
+  const send = all(box).find(node => node.text === "ui.next.manage.promoteSend")!, say = all(box).find(node => (node as { rows?: number }).rows === 3)!;
+  send.press!();
+  assert.deepEqual(posts, [], "nothing is proposed without the person's sentence");
+  say.value = " Supplier A's statement is out after the 5th. "; send.press!();
+  assert.deepEqual(JSON.parse(JSON.stringify(posts)), [{ path: "/api/org-knowledge/promote", body: { scope: "org", task: "t9", text: "Supplier A's statement is out after the 5th." } }]);
+});
