@@ -73,4 +73,6 @@ export const UI_NEXT_SYSTEM_WORK: Record<string, readonly [string, string]> = {
   "ui.next.auto.settingsFold": ["调用地址、发送权限和已审阅的版本", "Its address, what it may send, and its reviewed versions"],
   "ui.next.read.failed": ["没有读出来：{error}", "This could not be read: {error}"],
   "ui.next.read.again": ["再读一次", "Read it again"],
+  "ui.next.run.inferred": ["这次运行的记录上没有运行编号，下面是按它开始的时间对上的，可能不准。", "This run's record carries no run id; what follows was matched by when it started and may not be exact."],
+  "ui.next.run.lost": ["这次运行已经不在这个定时任务最近的记录里，这里读不到它现在的情况。", "This run is no longer among the timed task's recent runs; how it stands now cannot be read here."],
 };

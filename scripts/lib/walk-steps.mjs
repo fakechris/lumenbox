@@ -2568,6 +2568,7 @@ export const STEPS = [
     },
     expect: async c => [
       ...want(c.routineSnapshotStale, "the overview must follow a routine-page snapshot taken before the results existed"),
+      ...want(!inc(c.runOpenedText, c.t("ui.next.run.inferred")), "the run was matched by time, not by the id its opening carries"),
       ...want(c.runOpened && c.runOpenedOverList && !inc(c.runOpenedText, "Result from run 1"), `the opened run must show its brief and its own words over the list: ${c.runOpenedText}`),
       ...want(c.defaultRoutineOpened, "the default agent's overview did not open its routine's latest run"),
       ...want(c.routineResultsClose && c.routineResultTexts.join("|") === "Result from run 1|Result from run 2",

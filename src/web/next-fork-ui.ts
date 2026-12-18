@@ -273,7 +273,7 @@ function loadForkStream(fork) {
   if (!fork || !chat.agentId) return;
   if (forkUi.reading === fork.id) { forkUi.again = true; return; }
   var reqId = ++forkUi.request;
-  forkUi.loading = true; forkUi.reading = fork.id; forkUi.again = false;
+  forkUi.loading = true; forkUi.reading = fork.id; forkUi.again = false; forkUi.failed = null;
   var landed = function () { if (reqId !== forkUi.request) return false; forkUi.reading = ""; forkUi.loading = false; return true; };
   getJson("/api/transcript?sync=1&agent=" + encodeURIComponent(chat.agentId) + "&conversation=" + encodeURIComponent(fork.child)).then(function (snapshot) {
     if (!landed() || forkUi.selectedId !== fork.id) return;
@@ -281,9 +281,11 @@ function loadForkStream(fork) {
     forkUi.live = Array.isArray(snapshot) ? null : snapshot && snapshot.live || null;
     renderScreen();
     if (forkUi.again) loadForkStream(fork);
-  }, function () {
+  }, function (error) {
     if (!landed()) return;
     forkUi.live = null;
+    // A read that failed is kept as that, for the run it was of: "it left no conclusion" is not what a failed read found.
+    forkUi.failed = { id: fork.id, error: error && error.message ? error.message : String(error) };
     renderScreen();
   });
 }
@@ -455,8 +457,11 @@ function forkInspectorBlock(agent) {
   var outcome = runPart(t("ui.next.run.result"));
   outcome.dataset.forkResult = fork.id;
   // "It left no conclusion" is said only once its record has been read: while that is still being read, that is what is said.
+  var failedRead = forkUi.failed && forkUi.failed.id === fork.id ? forkUi.failed : null;
   var unread = over && !lastSaid && (forkUi.loading || forkUi.reading === fork.id);
-  outcome.appendChild(el("div", unread ? "why" : "run-words", display.reason || (unread ? t("ui.next.auto.reading") : over ? lastSaid || t("ui.next.fork.noWords") : fork.waitingFor || t("ui.next.fork.stillGoing"))));
+  if (over && !lastSaid && !display.reason && failedRead && typeof pageReadNote === "function") {
+    outcome.appendChild(pageReadNote({ state: "failed", error: failedRead.error, again: function () { loadForkStream(fork); renderScreen(); } }));
+  } else outcome.appendChild(el("div", unread ? "why" : "run-words", display.reason || (unread ? t("ui.next.auto.reading") : over ? lastSaid || t("ui.next.fork.noWords") : fork.waitingFor || t("ui.next.fork.stillGoing"))));
   pane.appendChild(outcome);
   if (fork.worktreeBranch) {
     var made = runPart(t("ui.next.run.outputs"));

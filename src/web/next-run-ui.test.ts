@@ -154,3 +154,29 @@ test("a run opened while it was going is followed to its end and then read again
   assert.deepEqual(after.all().filter(node => node.tag === "button").map(node => node.textContent), ["Run it again", "Ask Security operations", "Pause this timed task"]);
   assert.equal(ticks.length, 0, "and it is not followed any further");
 });
+
+test("a refresh that fails over an empty earlier answer is a failure, not an empty answer", async () => {
+  const ticks: (() => void)[] = [];
+  // Opened while going: nothing delivered yet, no steps yet. Then it ends, and both reads of the ended run fail.
+  const at = world({ "/api/schedules/runs/process": { coverage: "none", entries: [] }, "/api/schedules/results": { results: [] },
+    "/api/schedules/runs": { runs: [{ ...RUN, outcome: "done", said: "One alert sent." }] } }, true, { ...RUN, outcome: "running" });
+  at.context.setTimeout = (run: () => void) => { ticks.push(run); return 0; };
+  await at.open();
+  delete (at.reads as Record<string, unknown>)["/api/schedules/runs/process"]; delete (at.reads as Record<string, unknown>)["/api/schedules/results"];
+  ticks.shift()!(); await new Promise(resolve => setImmediate(resolve)); await new Promise(resolve => setImmediate(resolve));
+  const text = at.$("panel-inner").text();
+  assert.equal(text.match(/This could not be read/g)?.length, 2, text);
+  assert.doesNotMatch(text, /sent nothing through the system|No record of this run's steps/, "the earlier empty answers are not the ended run's");
+  assert.equal(at.$("panel-inner").all().filter(node => node.textContent === "Read it again").length, 2);
+});
+
+test("a run that has left the routine's recent runs is said to be out of reach and is not asked for again", async () => {
+  const ticks: (() => void)[] = [];
+  const at = world({ "/api/schedules/runs/process": PROCESS, "/api/schedules/results": { results: [] }, "/api/schedules/runs": { runs: [{ ...RUN, run: "another" }] } }, true, { ...RUN, outcome: "running" });
+  at.context.setTimeout = (run: () => void) => { ticks.push(run); return 0; };
+  await at.open();
+  ticks.shift()!(); await new Promise(resolve => setImmediate(resolve));
+  assert.match(at.$("panel-inner").text(), /no longer among the timed task's recent runs/);
+  assert.equal(ticks.length, 0);
+  assert.ok(at.asked.some(path => path === "/api/schedules/runs"));
+});
