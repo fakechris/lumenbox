@@ -7359,7 +7359,6 @@ test("Send now cuts short only the current step, keeping the turn and queued mes
 test("credential card answers are reported without reviving displaced work (INV-3263)", async t => {
   const { secretAsker } = await import("../web/secret-routes.ts");
   const { alternateName, answerSecrets, secretAnswerDelivery } = await import("../web/secret-requests.ts");
-  const { apiKeyId } = await import("./vault-names.ts");
   const id = "SERVICE_KEY", value = "FAKE-KEY-0123456789abcdef", person = "chris";
   const holder = `principal:${person}` as const;
   for (const mode of ["save", "alias", "decline", "current", "cancelled", "cancel-while-queued"]) {
@@ -7369,7 +7368,7 @@ test("credential card answers are reported without reviving displaced work (INV-
       const pending = new PersonWaits<import("../web/secret-requests.ts").SecretRequest>(null);
       const receipts: import("../agents/admitted-message.ts").InboundMessage[] = [];
       let resumedPrompt = "";
-      if (mode === "alias") vault.setSecret({ id: apiKeyId([], id, holder)!, value: "synthetic prior", grants: [{ holder: "agent:other" }] });
+      if (mode === "alias") vault.setSecret({ id, value: "synthetic prior", grants: [{ holder: "agent:other" }] });
       const askSecret = secretAsker({ pending, broadcast() {}, toChat: () => undefined, publicUrl: () => undefined, log() {} });
       const episode = await runEpisode({
         team: [{ name: "Ada" }], says: [], vault, askSecret, tasks: new TaskStore(null), principalId: person,
@@ -7456,7 +7455,6 @@ test("credential card answers are reported without reviving displaced work (INV-
 test("three pending credential cards still report their results after their request has closed (INV-3263)", async t => {
   const { secretAsker } = await import("../web/secret-routes.ts");
   const { alternateName, answerSecrets, secretAnswerDelivery } = await import("../web/secret-requests.ts");
-  const { apiKeyId } = await import("./vault-names.ts");
   const dir = tempDir("agentbox-completed-secret-receipts-");
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const vault = new Vault(join(dir, "vault.json"), join(dir, "vault-audit.jsonl"));
@@ -7464,7 +7462,7 @@ test("three pending credential cards still report their results after their requ
   const tasks = new TaskStore(null), principalId = "chris", holder = "principal:chris";
   const names = ["ALIAS_KEY", "DECLINED_KEY", "NORMAL_KEY"];
   const value = "FAKE-KEY-9876543210abcdef";
-  vault.setSecret({ id: apiKeyId([], names[0]!, holder)!, value: "synthetic prior", grants: [{ holder: "agent:other" }] });
+  vault.setSecret({ id: names[0]!, value: "synthetic prior", grants: [{ holder: "agent:other" }] });
   const receipts: import("../agents/admitted-message.ts").InboundMessage[] = [];
   const episode = await runEpisode({
     team: [{ name: "Ada" }], says: [], tasks, principalId, vault,
