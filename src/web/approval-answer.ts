@@ -15,6 +15,8 @@
 import { MAIN_CONVERSATION } from "../agents/registry.ts";
 import type { WorkStamp } from "../agents/work-attention.ts";
 import type { ApprovalReply } from "../channels/commands.ts";
+import { stepUpRequiredFor } from "./client-api/step-up.ts";
+import { tr } from "../i18n/messages.ts";
 import { consentAnswered, consentRefusedTo } from "../channels/strings.ts";
 import { approvedCallNotice } from "../host/approval-notice.ts";
 import { folderAnswerNote } from "../host/local-consent.ts";
@@ -98,6 +100,7 @@ export function answerFromChat(deps: ChatAnswerDeps, input: { approvalId: string
   if (person === undefined && input.reply === "always") return consentRefusedTo("always-needs-member", waiting.agentName);
   if (person !== undefined && !deps.mayAnswer(waiting, person.id)) return consentRefusedTo("not-yours", waiting.agentName);
   const allow = input.reply !== "deny";
+  if (allow && stepUpRequiredFor(waiting.tier)) return tr("consent.app");
   const decider = person === undefined ? `channel:${input.identity}` : `user:${person.id} channel:${input.identity.split(":")[0] ?? "chat"}`;
   if (!answerApproval(deps, { id: input.approvalId, allow, scope: input.reply === "deny" ? "once" : input.reply, decider })) return undefined;
   return consentAnswered(input.reply, waiting.agentName);

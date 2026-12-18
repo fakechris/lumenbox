@@ -120,10 +120,19 @@ test("content is read strictly: three at most, nothing over-long, a credential i
 
 test("a create that repeats a live line word for word confirms it; a correction to the same words is no correction", () => {
   const known = old("they use pnpm", 1);
-  const parsed = parseExtraction(line({ op: "create", text: "They use pnpm.", quote: SAID }), one([], [SAID], ["main@x"], [known]));
+  const parsed = parseExtraction(line({ op: "create", text: known.text, quote: SAID }), one([], [SAID], ["main@x"], [known]));
   assert.deepEqual(parsed.items.map(item => [item.op, item.target]), [["confirm", known]]);
   const same = parseExtraction(line({ op: "correct", target: "K1", text: "They use pnpm.", quote: SAID }), one([known]));
   assert.deepEqual(same.dropped, { repeated: 1 });
+});
+
+test("a lookup-key collision cannot renew an existing memory", () => {
+  for (const [previous, next] of [["threshold -5", "threshold 5"], ["allow X and Y", "allow X or Y"]] as const) {
+    const known = old(previous, 1);
+    const parsed = parseExtraction(line({ op: "create", text: next, quote: SAID }), one([], [SAID], ["main@x"], [known]));
+    assert.deepEqual(parsed.items, []);
+    assert.deepEqual(parsed.dropped, { "memory key collision": 1 });
+  }
 });
 
 test("the ledger lines: a confirm is the record again with its decay restarted and its places kept; a correction withdraws, then replaces", () => {

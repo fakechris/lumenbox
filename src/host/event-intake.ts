@@ -52,9 +52,7 @@ import { type MissedEvents, type Refused, UndeliveredEvents, type Undelivered, u
 import { SUPERSEDED, type Urgency } from "./event-urgency.ts";
 import { readHandoff } from "./fork-handoff.ts";
 import { appendLine, type LedgerKind } from "./jsonl.ts";
-import { forkTag, isForkChild } from "./pending-work.ts";
 import { CUT_BY_RESTART, INTERRUPTED, tookNothing } from "./routine-runs.ts";
-import { isRoutineConversation } from "./routine-session.ts";
 import { wayOut } from "./routine-stall.ts";
 
 export { type Urgency, urgencyOf } from "./event-urgency.ts";
@@ -73,6 +71,7 @@ export type Disposition = "answered" | "silent" | "accepted" | "delivered" | "lo
 const CLOSING: readonly Disposition[] = ["answered", "silent", "delivered", "lost", "refused", "reported", "failed"];
 
 export interface EventInput {
+  runId?: string;
   source: EventSource;
   agentId: string;
   /** What it is about, in the source's words: the message, the call's body, the finding. Kept short. */
@@ -149,11 +148,13 @@ type Sent = { delivered: boolean; why?: string };
 export interface ForkSeen { id: string; agentId: string; parent: string; child: string; status: string }
 
 export interface EventIntakeDeps {
+  canYield?(conversation: string, runId: string): boolean;
+  executions?: import("./routine-execution.ts").RoutineExecutions;
   /** Where the ledger is kept. Absent: in memory, which is what a unit test wants. */
   path?: string;
   bus: {
     /** Stops this agent's turns the caller selects, never one a person opened; they stay cut off until `until` settles. */
-    supersede(agentId: string, select: (conversation: string) => boolean, until: Promise<unknown>): string[];
+    supersede(agentId: string, select: (conversation: string, runId?: string, origin?: string) => boolean, until: Promise<unknown>): string[];
     isActive(agentId: string, conversation: string): boolean;
     /** The conversations where a person's own turn is in flight. */
     personTurnsOf(agentId: string): string[];
@@ -173,7 +174,7 @@ export interface EventIntakeDeps {
    * Into a chat. `owed`: somebody asked and is waiting — not counted, never held. `urgent`: past the quiet window and
    * the daily allowance, counted as what needs a person.
    */
-  toChat: (chatKey: string, text: string, how: { agentId: string; owed?: true; urgent?: true; about: string }) => Promise<Sent>;
+  toChat: (chatKey: string, text: string, how: { agentId: string; owed?: true; urgent?: true; about: string; eventReceipt?: string }) => Promise<Sent>;
   /** The agent's own person, or the admins, each in their own language, as what needs a person. */
   toPeople: (agentId: string, text: (locale: Locale) => string, about: string) => Promise<Sent>;
   /** Lists an urgent event under "Needs you". `again`: an event already listed, in new words — it is not one more event. */
@@ -255,11 +256,13 @@ export class EventIntake {
     return input.replyTo !== undefined ? tr("event.accepted", this.deps.localeOf(input.replyTo), { agent: this.deps.nameOf(event.agentId) }) : reply;
   }
 
-  /** A fork's life, as fork-events.ts tells it: one started in an open event's conversation is that event's, and one that ended owes its result. */
-  forkEvent(step: { event: string; id: string }, fork: ForkSeen): void {
+  /** A fork's life, as fork-events.ts tells it: only an actual cause can attach a fork, and one that ended owes its result. */
+  forkEvent(step: { event: string; id: string; causes?: import("./fork-events.ts").ForkEvent["causes"] }, fork: ForkSeen): void {
     if (step.event === "fork.spawned") {
-      const event = [...this.events.values()].findLast(row => row.open && row.source === "channel" && row.agentId === fork.agentId && row.conversation === fork.parent);
-      if (event !== undefined) this.write({ e: "fork", id: event.id, fork: fork.id, state: "pending", at: this.now() });
+      const matches = [...this.events.values()].filter(row => row.open && row.source === "channel" && row.agentId === fork.agentId &&
+        row.conversation === fork.parent && step.causes?.some(cause => cause.id === row.messageId || (cause.forkReceipt && row.forks[cause.forkReceipt] === "pending")));
+      const event = matches[0];
+      if (matches.length === 1 && event !== undefined) this.write({ e: "fork", id: event.id, fork: fork.id, state: "pending", at: this.now() });
       return;
     }
     if (step.event !== "fork.merged" && step.event !== "fork.dropped" && step.event !== "fork.cancelled") return;
@@ -275,7 +278,14 @@ export class EventIntake {
   async recover(): Promise<void> {
     for (const event of [...this.events.values()].filter(row => row.open)) {
       // Its run was cut by the restart: the same ending the run has on its own record (INV-2850). The scheduler says it, once, as that run's failure.
-      if (event.source !== "channel") { this.step(event.id, "failed", { detail: CUT_BY_RESTART, cause: INTERRUPTED }); continue; }
+      if (event.source !== "channel") {
+        const authority = this.deps.executions;
+        const decision = authority?.decision(event.runId);
+        if (decision === "active") continue;
+        if (decision === "finished" && event.runId) this.ended(event, workEnd(authority?.result(event.runId)));
+        else this.step(event.id, "failed", { detail: CUT_BY_RESTART, cause: INTERRUPTED });
+        continue;
+      }
       if (event.steps.every(step => step.how !== "accepted")) {
         this.judge(event);
         if (Object.values(event.forks).every(state => state === "settled")) { this.step(event.id, "answered", { detail: "its turn ended with a restart" }); continue; }
@@ -359,12 +369,12 @@ export class EventIntake {
   }
 
   /** Whether an urgent event may cut off the turn in flight in this conversation. The bus adds its own rule: never a turn a person opened. */
-  mayCutOff(event: Pick<IntakeEvent, "agentId" | "conversation">, conversation: string): boolean {
+  mayCutOff(event: Pick<IntakeEvent, "agentId" | "conversation">, conversation: string, runId?: string, origin?: string): boolean {
     if (conversation === event.conversation || this.deps.parked(event.agentId, conversation)) return false;
-    if (isRoutineConversation(conversation)) return true;
-    if (!isForkChild(conversation)) return false;
+    if (runId) return this.deps.canYield?.(conversation, runId) === true;
+    if (origin !== "host:fork") return false;
     // A fork is background work once the turn that started it is over; while that turn runs, the fork is part of it.
-    const fork = this.deps.forks(event.agentId).find(row => row.child === conversation);
+    const fork = this.deps.forks(event.agentId).find(row => row.child === conversation && row.status === "running");
     return fork !== undefined && !this.deps.bus.isActive(event.agentId, fork.parent);
   }
 
@@ -377,7 +387,7 @@ export class EventIntake {
   private async raise(event: IntakeEvent, with_: { work?: Promise<unknown>; carried?: true; listed?: true }): Promise<void> {
     const { deps } = this, who = deps.nameOf(event.agentId), what = event.routine?.name ?? who;
     // Nothing is cut off for an event the agent starts no work on: there is nothing to make way for.
-    const stopped = with_.work === undefined ? [] : deps.bus.supersede(event.agentId, conversation => this.mayCutOff(event, conversation), with_.work.catch(() => {}));
+    const stopped = with_.work === undefined ? [] : deps.bus.supersede(event.agentId, (conversation, id, origin) => this.mayCutOff(event, conversation, id, origin), with_.work.catch(() => {}));
     const answering = with_.work === undefined ? [] : deps.bus.personTurnsOf(event.agentId).filter(conversation => conversation !== event.conversation);
     const detail = [stopped.length > 0 ? `cut off: ${stopped.join(", ")}` : "", answering.length > 0 ? `left running for a person: ${answering.join(", ")}` : ""].filter(Boolean).join("; ");
     // An event nothing else will close — nothing started or reported for it — is over once it is said.
@@ -390,8 +400,8 @@ export class EventIntake {
     if (with_.carried !== true) await this.say(event, text, about);
     for (const chat of new Set(answering.map(conversation => this.chatOf(event.agentId, conversation)))) {
       if (chat === undefined || chat === event.replyTo) continue;
-      const meanwhile = tr("event.urgent.meanwhile", deps.localeOf(chat), { what, agent: who, subject: event.subject });
-      await deps.toChat(chat, meanwhile, { agentId: event.agentId, urgent: true, about }).catch(() => undefined);
+      const meanwhile = tr("event.urgent.meanwhile", deps.localeOf(chat), { agent: who });
+      await deps.toChat(chat, meanwhile, { agentId: event.agentId, urgent: true, about: "concurrent work" }).catch(() => undefined);
     }
   }
 
@@ -402,17 +412,16 @@ export class EventIntake {
       if (event.forks[id] !== "pending") continue;
       const fork = forks.find(row => row.id === id);
       if (fork !== undefined && (fork.status === "running" || fork.status === "waiting")) { running.push(id); continue; }
-      if (fork === undefined || (fork.status !== "dropped" && this.wakeTurns(event, id).length === 0)) this.write({ e: "fork", id: event.id, fork: id, state: "settled", at: this.now() });
+      if (fork !== undefined && (fork.status !== "dropped" && this.wakeTurns(event, id).length === 0)) this.write({ e: "fork", id: event.id, fork: id, state: "settled", at: this.now() });
     }
     return running;
   }
 
   /** The messages that told the agent about a fork after the turn that started it: its findings arriving late, or word that it was dropped. */
   private wakeTurns(event: EventRecord, forkId: string): string[] {
-    const tag = forkTag(forkId);
-    return (this.deps.readTranscript(event.agentId, event.conversation) as { role?: string; text?: string; causedBy?: readonly string[] }[])
-      .filter(entry => entry.role === "user" && typeof entry.text === "string" && entry.text.includes(tag) && !(event.messageId !== undefined && entry.causedBy?.includes(event.messageId)))
-      .flatMap(entry => entry.causedBy ?? []);
+    return (this.deps.readTranscript(event.agentId, event.conversation) as { role?: string; causedBy?: readonly string[]; forkReceipts?: { id: string; message: string }[] }[])
+      .flatMap(entry => entry.role === "user" ? (entry.forkReceipts ?? []).flatMap(r =>
+        r.id === forkId && r.message !== event.messageId && entry.causedBy?.includes(r.message) ? [r.message] : []) : []);
   }
 
   /** Delivers what an event's finished forks came to, each once, to where the event came from. */
@@ -426,18 +435,22 @@ export class EventIntake {
     const event = this.events.get(id), { deps } = this;
     if (event === undefined || !event.open) return;
     const who = deps.nameOf(event.agentId);
-    const send = (text: string, about: string): Promise<Sent> =>
-      (event.replyTo !== undefined ? deps.toChat(event.replyTo, text, { agentId: event.agentId, owed: true, about }) : deps.toPeople(event.agentId, () => text, about))
+    const send = (text: string, about: string, forkId: string, kind: "lost" | "result"): Promise<Sent> =>
+      (event.replyTo !== undefined ? deps.toChat(event.replyTo, text, { agentId: event.agentId, owed: true, about, eventReceipt: JSON.stringify([event.id, forkId, kind]) }) : deps.toPeople(event.agentId, () => text, about))
         .catch((error: unknown) => ({ delivered: false, why: error instanceof Error ? error.message : String(error) }));
     const locale = event.replyTo !== undefined ? deps.localeOf(event.replyTo) : "en";
     for (const forkId of Object.keys(event.forks)) {
       if (event.forks[forkId] !== "pending") continue;
+      if (event.steps.some(step => step.how === "delivered" && step.forks?.includes(forkId))) {
+        this.write({ e: "fork", id, fork: forkId, state: "settled", at: this.now() });
+        continue;
+      }
       const fork = deps.forks(event.agentId).find(row => row.id === forkId);
       if (fork !== undefined && (fork.status === "running" || fork.status === "waiting")) continue;
       const dropped = fork === undefined || fork.status === "dropped";
       // Said before the agent's own turn on it: the fact is the host's, whatever the agent then makes of it.
       if (dropped && !event.steps.some(step => step.how === "lost" && step.forks?.includes(forkId))) {
-        const sent = await send(tr("event.lost", locale, { agent: who, subject: event.subject }), `lost work: ${event.id}`);
+        const sent = await send(tr("event.lost", locale, { agent: who, subject: event.subject }), `lost work: ${event.id}`, forkId, "lost");
         if (!sent.delivered) { deps.log?.(`event ${id}: its work was lost and the asker could not be told (${sent.why ?? "no reason given"}); kept for the next start`); continue; }
         this.step(id, "lost", { forks: [forkId] }, false);
       }
@@ -458,7 +471,7 @@ export class EventIntake {
       };
       const result = said !== "" ? said : fallback();
       if (result !== "") {
-        const sent = await send(result, `result: ${event.id}`);
+        const sent = await send(result, `result: ${event.id}`, forkId, "result");
         if (!sent.delivered) { deps.log?.(`event ${id}: its result did not reach ${event.replyTo ?? "anybody"} (${sent.why ?? "no reason given"}); kept for the next start`); continue; }
         this.step(id, "delivered", { forks: [forkId] }, false);
       }

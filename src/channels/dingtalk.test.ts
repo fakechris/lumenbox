@@ -25,7 +25,6 @@ import {
   imageFormatOf,
   freshWebhookOf,
   imSpaceIdFor,
-  isContentRefusal,
   markdownTitle,
   mediaOf,
   outboundRoute,
@@ -294,25 +293,15 @@ test("recorded webhooks expire, and expiry sends pushes over the robot api inste
   assert.equal(freshWebhookOf(undefined, now), undefined);
 });
 
-test("a markdown refusal degrades that chunk and the rest to plain text", async () => {
+test("error wording is not evidence that DingTalk rejected a write", async () => {
   const state = harness();
   let calls = 0;
-  (state.adapter as unknown as { transmit: unknown }).transmit = async (
-    _target: unknown,
-    kind: string,
-    body: string
-  ) => {
-    calls += 1;
-    if (calls === 1) throw new Error("400 invalid format");
-    state.pushes.push({ target: null, kind, body });
+  (state.adapter as unknown as { transmit: unknown }).transmit = async () => {
+    calls++;
+    throw new Error("invalid content in acknowledgement");
   };
-  await state.adapter.sendToChat("dingtalk:cid7", "**bold** plan");
-
-  assert.deepEqual(
-    state.pushes.map(push => push.kind),
-    ["text"]
-  );
-  assert.equal(state.pushes[0]!.body, "**bold** plan");
+  await assert.rejects(state.adapter.sendToChat("dingtalk:cid7", "**bold** plan"), /invalid content/);
+  assert.equal(calls, 1);
 });
 
 test("a delivery failure that is not about formatting is raised, not degraded", async () => {
@@ -367,7 +356,7 @@ test("routing decisions have one obvious answer each", () => {
   // A group frame that says the bot is not in its @ list (a robot granted every group message) is not addressed;
   // one that does not say is, because the topic delivers only @-messages in a group.
   assert.deepEqual(roomFactsOf({ conversationType: "2", isInAtList: false, conversationTitle: " 群 " }), { privateChat: false, addressed: false, chatName: "群" });
-  assert.deepEqual(roomFactsOf({ conversationType: "2" }), { privateChat: false, addressed: true });
+  assert.deepEqual(roomFactsOf({ conversationType: "2" }), { privateChat: false });
 
   assert.deepEqual(chunkText("abcde", 2), ["ab", "cd", "e"]);
   assert.deepEqual(chunkText("", 5), []);
@@ -394,10 +383,20 @@ test("the media readers agree on what carries bytes", () => {
   assert.deepEqual(flattenRichText("not an array"), { text: "", pictureCodes: [] });
 });
 
-test("refusals about formatting degrade; refusals about delivery do not", () => {
-  assert.equal(isContentRefusal(new Error("400 invalid format")), true);
-  assert.equal(isContentRefusal(new Error("400 content too long")), true);
-  assert.equal(isContentRefusal(new Error("500 internal error")), false);
+test("empty acknowledgements stay unconfirmed on both DingTalk paths", async t => {
+  const recorder = { calls: [] };
+  let writes = 0;
+  recordedFetch(t, recorder, url => {
+    if (url.includes("oauth2/accessToken")) return TOKEN_ANSWER;
+    writes++;
+    return { status: 200, payload: {} };
+  });
+  const adapter = new DingTalkChannel("d1", "secret", () => {});
+  await assert.rejects(adapter.sendToChat("dingtalk:cid7", "**plan**"), /unconfirmed/);
+  const state = adapter as unknown as { conversations: Map<string, { webhook: string }> };
+  state.conversations.set("cid7", { webhook: "https://hook.test/test" });
+  await assert.rejects(adapter.sendToChat("dingtalk:cid7", "**plan**"), /webhook delivery unconfirmed/);
+  assert.equal(writes, 2);
 });
 
 test("one shared markdown verdict across every rendering adapter", () => {
@@ -568,38 +567,24 @@ test("dingtalk.ts spells no identity by hand: dingtalk-sender.ts is the only pro
   assert.deepEqual(built.filter(expression => !chatKeys.includes(expression!)), []);
 });
 
-test("one send delivered twice under two msgIds runs once", async () => {
-  // The wire mints a fresh msgId when a sender's client retries, so the business-id
-  // dedupe passes both frames; the words are what repeat. Observed 0.9s apart.
+test("equal text under independent ids survives across and within senders", async () => {
   const state = harness();
-  await deliver(state, TEXT_FRAME({ ...GROUP_TEXT, msgId: "msg-a" }));
-  await deliver(state, TEXT_FRAME({ ...GROUP_TEXT, msgId: "msg-b" }).replace('"tr-1"', '"tr-2"'));
-  // Whitespace collapses, so a text-vs-richtext pair of the same send meets too.
-  await deliver(
-    state,
-    TEXT_FRAME({ ...GROUP_TEXT, msgId: "msg-c", text: { content: "hello  there\n" } }).replace(
-      '"tr-1"',
-      '"tr-3"'
-    )
-  );
-
-  assert.equal(state.turns.length, 1);
-  assert.match(state.decided.at(-1)!.reason ?? "", /same words arrived twice/);
+  for (const [msgId, senderStaffId] of [["a", "one"], ["b", "two"], ["c", "two"], ["b", "two"]] as const) {
+    await deliver(state, TEXT_FRAME({ ...GROUP_TEXT, msgId, senderStaffId }));
+  }
+  assert.deepEqual(state.turns.map(t => [t.messageId, t.identity]), [
+    ["a", "dingtalk:one"], ["b", "dingtalk:two"], ["c", "dingtalk:two"],
+  ]);
 });
 
-test("the same words in another room, or after the window, are a new message", async () => {
+test("when the business id is absent only a replay of the transport frame is dropped", async () => {
   const state = harness();
-  await deliver(state, TEXT_FRAME({ ...GROUP_TEXT, msgId: "msg-a" }));
-  await deliver(
-    state,
-    TEXT_FRAME({ ...GROUP_TEXT, msgId: "msg-b", conversationId: "cid9" }).replace('"tr-1"', '"tr-2"')
-  );
-  assert.equal(state.turns.length, 2, "another room saying the same thing is not a duplicate");
-
-  const recent = (state.adapter as unknown as { recentTexts: Map<string, number> }).recentTexts;
-  for (const [key, at] of recent) recent.set(key, at - 20_000);
-  await deliver(state, TEXT_FRAME({ ...GROUP_TEXT, msgId: "msg-c" }).replace('"tr-1"', '"tr-3"'));
-  assert.equal(state.turns.length, 3, "a repeat past the window is somebody saying it again");
+  const { msgId: _msgId, ...message } = GROUP_TEXT;
+  const frame = TEXT_FRAME(message);
+  await deliver(state, frame);
+  await deliver(state, frame);
+  await deliver(state, frame.replace('"tr-1"', '"tr-2"'));
+  assert.deepEqual(state.turns.map(t => t.messageId), ["tr-1", "tr-2"]);
 });
 
 test("task card variables are the template's whole contract, blanks for what is absent", () => {
@@ -893,7 +878,7 @@ test("files and images ride the robot api on an uploaded media id", async t => {
       ? TOKEN_ANSWER
       : url.includes("media/upload")
         ? { status: 200, payload: { errcode: 0, media_id: "media-1" } }
-        : { status: 200, payload: {} });
+        : { status: 200, payload: { processQueryKey: "receipt" } });
 
   const adapter = new DingTalkChannel("robot1", "s", () => {});
   const conversations = (adapter as unknown as {
@@ -977,21 +962,6 @@ test("a direct session's card prefers the asker's identity over the last-sender 
     "dtv1.card//IM_GROUP.cidY",
     "a wrong guess fails loudly once rather than silently always"
   );
-});
-
-test("the duplicate guard stays armed after an expired repeat", async () => {
-  // The original bug: the timestamp was pinned at first-ever sight, so the guard
-  // caught the first retry and went blind from the second occurrence onward —
-  // expiry passed, admission refreshed nothing, and the next retry ran free.
-  const state = harness();
-  await deliver(state, TEXT_FRAME({ ...GROUP_TEXT, msgId: "msg-a" }));
-  await deliver(state, TEXT_FRAME({ ...GROUP_TEXT, msgId: "msg-b" }).replace('"tr-1"', '"tr-2"'));
-  const recent = (state.adapter as unknown as { recentTexts: Map<string, number> }).recentTexts;
-  for (const [key, at] of recent) recent.set(key, at - 20_000);
-  await deliver(state, TEXT_FRAME({ ...GROUP_TEXT, msgId: "msg-c" }).replace('"tr-1"', '"tr-3"'));
-  assert.equal(state.turns.length, 2, "expired repeat is a fresh message — and refreshes");
-  await deliver(state, TEXT_FRAME({ ...GROUP_TEXT, msgId: "msg-d" }).replace('"tr-1"', '"tr-4"'));
-  assert.equal(state.turns.length, 2, "its own retry seconds later is caught again");
 });
 
 test("image uploads declare the bytes' true format, sniffed from magic", async () => {

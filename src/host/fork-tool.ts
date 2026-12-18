@@ -11,13 +11,15 @@ import type Anthropic from "@anthropic-ai/sdk";
 import { MAIN_CONVERSATION } from "../agents/registry.ts";
 import { ASYNC_CONTRACT } from "./async-contract.ts";
 import { stopAndConfirmJob } from "./job-watch.ts";
+import { stopUnconfirmed } from "./fork-events.ts";
 import { formatForkPrompt, formatForkSteerPrompt, type Handoff, parseForkSpecs, readHandoff } from "./fork-handoff.ts";
-import { isRoutineConversation } from "./routine-session.ts";
 import { holdThroughPause, pausedJoinText } from "./fork-pause.ts";
 import { type CommitHow, forkTag } from "./pending-work.ts";
 import { holdThroughUrgent } from "./urgent-hold.ts";
 import type { ToolOutcome } from "./tool-outcome.ts";
 import { childAdmission, childScope, routedScope, workerFields } from "./child-scope.ts";
+import { resultScope } from "./derived-execution.ts";
+import { childExecution, routineOwner } from "./routine-execution.ts";
 import { collectForkConfigurationNotices, FORK_PREFIX, MAX_FORKS, SILENCE_TOOL, type ToolContext } from "./tools.ts";
 import { TURN_FAILED_LEAD } from "./transient.ts";
 import {
@@ -92,14 +94,14 @@ function resolveForkTarget(
   context: Pick<ToolContext, "agent" | "pendingWork">,
   forkRef: string,
   parent?: string
-): { id: string; child: string; parent: string; status?: string; reason?: string } | undefined {
+): { id: string; child: string; parent: string; status?: string; stopUnconfirmed?: boolean } | undefined {
   const ref = forkRef.trim();
   if (ref === "") return undefined;
   const fromEvents =
     context.pendingWork?.forks?.get(ref) ??
     context.pendingWork?.forks?.byChildConversation(context.agent.id, ref);
   if (fromEvents !== undefined && fromEvents.agentId === context.agent.id && (parent === undefined || fromEvents.parent === parent)) {
-    return { id: fromEvents.id, child: fromEvents.child, parent: fromEvents.parent, status: fromEvents.status, reason: fromEvents.reason };
+    return { id: fromEvents.id, child: fromEvents.child, parent: fromEvents.parent, status: fromEvents.status, stopUnconfirmed: stopUnconfirmed(fromEvents) };
   }
   const open = context.pendingWork
     ?.open()
@@ -203,18 +205,22 @@ function managedWorktreeForFork(context: Pick<ToolContext, "pendingWork">, forkI
   return restored;
 }
 
-export async function settleChildWorktree(
+export async function settleChildWorktree(...args: Parameters<typeof childWorktreeResult>): Promise<string | undefined> {
+  return (await childWorktreeResult(...args))?.text;
+}
+
+async function childWorktreeResult(
   context: Pick<ToolContext, "pendingWork"> & { box?: ToolContext["box"] },
   forkId: string | undefined,
   status: Handoff["status"] | "failed",
   options?: { keepOnUnfinished?: boolean }
-): Promise<string | undefined> {
+): Promise<{ text: string; cleaned: boolean } | undefined> {
   if (forkId === undefined || context.box === undefined) return undefined;
   const fork = context.pendingWork?.forks?.get(forkId);
   const wt = managedWorktreeForFork(context, forkId);
   if (wt === undefined) {
     return fork?.worktreePath !== undefined
-      ? `${fork.worktreeBranch ?? "managed worktree"} @ ${fork.worktreePath} — not cleaned: persisted recovery metadata is incomplete`
+      ? { cleaned: false, text: `${fork.worktreeBranch ?? "managed worktree"} @ ${fork.worktreePath} — not cleaned: persisted recovery metadata is incomplete` }
       : undefined;
   }
   const keepOnUnfinished = options?.keepOnUnfinished ?? (status === "blocked" || status === "partial" || status === "failed");
@@ -223,7 +229,7 @@ export async function settleChildWorktree(
   const tail = landing.cleaned
     ? `cleaned${landing.cleanupWarning !== undefined ? `; ${landing.cleanupWarning}` : ""}`
     : `not cleaned: ${landing.keptReason ?? "work preserved"}`;
-  return `${wt.branch} @ ${wt.path} — ${landing.summary} (${tail})`;
+  return { cleaned: landing.cleaned, text: `${wt.branch} @ ${wt.path} — ${landing.summary} (${tail})` };
 }
 
 export function parentWakeMessage(
@@ -345,7 +351,7 @@ export async function cancelForkById(
  * restart): it continues when they answer, and nothing is read before then.
  */
 export function reportWhenDone(
-  context: Pick<ToolContext, "agent" | "bus" | "registry" | "pendingWork" | "work" | "workId"> & { box?: ToolContext["box"] },
+  context: Pick<ToolContext, "agent" | "bus" | "registry" | "pendingWork" | "work" | "workId" | "routineRunId" | "routineParent" | "routineRunOf" | "routineOriginOf" | "conversation" | "executionCheck"> & { box?: ToolContext["box"] },
   target: { id: string; child: string; parent: string },
   childOpen?: () => boolean
 ): Promise<void> {
@@ -362,7 +368,13 @@ export function reportWhenDone(
   const cancelled = (): boolean => CANCELLED_FORKS.has(target.id);
   const tell = (status: Handoff["status"] | "failed", result: string): void => {
     const scope = context.pendingWork?.forks?.get(target.id)?.childScope;
-    const delivery = bus.deliverSystem(agent.id, parentWakeMessage(target.id, status, result), target.parent, context.work ?? context.workId, undefined, undefined, scope?.principalId, { orgReader: scope?.orgReader });
+    if (context.executionCheck?.current() === false || (context.routineRunId || scope?.routineParent?.runId) &&
+        (routineOwner(context)?.state !== "taken" || routineOwner(context)?.resources?.active === false)) {
+      context.pendingWork?.commit([{ id: target.id, how: "late" }]);
+      return;
+    }
+    const delivery = bus.deliverSystem(agent.id, parentWakeMessage(target.id, status, result), target.parent, scope?.lineage ? scope.lineage.work : context.work ?? context.workId,
+      undefined, undefined, scope?.principalId, { ...resultScope(scope, agent.id, target.parent), forkReceipt: target.id });
     context.pendingWork?.commit([{ id: target.id, how: status === "failed" ? "failed" : "late", ...closeNote(delivery) }]);
   };
   if (context.work) bus.workAttention?.hold(context.work, target.child);
@@ -398,10 +410,11 @@ export function reportWhenDone(
       const steeredSince = read > 0 && waiting.get(target.id) === true;
       waiting.delete(target.id);
       if (context.work) bus.workAttention?.release(context.work, target.child);
-      if (!steeredSince || cancelled()) return;
+      if (!steeredSince || cancelled() || context.executionCheck?.current() === false) return;
       // Its record was settled by the report just made; the steer queued behind it is a new start of the same fork.
       try {
-        context.pendingWork?.reopen({ id: target.id, agentId: agent.id, parent: target.parent, child: target.child, brief: context.pendingWork.forks?.get(target.id)?.brief ?? "" });
+        const previous = context.pendingWork?.forks?.get(target.id);
+        context.pendingWork?.reopen({ id: target.id, agentId: agent.id, parent: target.parent, child: target.child, brief: previous?.brief ?? "", scope: previous?.childScope });
       } catch { /* unrecorded, it still runs and reports in this process; only a restart would lose it */ }
       context.pendingWork?.forks?.resumed(agent.id, target.child, "parent-steer");
       void reportWhenDone(context, target, childOpen);
@@ -429,18 +442,21 @@ export async function expireKeptWorktrees(
   if (forks === undefined || context.box === undefined) return { removed, kept };
   for (const fork of forks.children(context.agent.id)) {
     if (fork.worktreePath === undefined || (fork.status !== "stuck" && fork.status !== "dropped")) continue;
-    if (now - Date.parse(fork.lastAt) < KEPT_WORKTREE_MS || fork.steps.some(step => step.detail?.startsWith(EXPIRED) === true)) continue;
-    const status = await settleChildWorktree(context, fork.id, "failed", { keepOnUnfinished: false });
-    if (status === undefined) continue;
+    const at = Date.parse(fork.lastAt);
+    if (!Number.isFinite(at) || now - at < KEPT_WORKTREE_MS || stopUnconfirmed(fork)) continue;
+    if (fork.steps.at(-1)?.event === "fork.retained") continue;
+    const result = await childWorktreeResult(context, fork.id, "failed", { keepOnUnfinished: false });
+    if (!result) continue;
+    const status = result.text;
     const days = Math.round(KEPT_WORKTREE_MS / 86_400_000);
-    if (/\(cleaned/.test(status)) {
+    if (result.cleaned) {
       forks.cancelled(fork.id, `${EXPIRED}: nothing was left in its worktree after ${days} days, so it was removed`);
       forks.reported(fork.id, "cancelled", `${EXPIRED}: worktree removed`, new Date(), status);
       removed.push(fork.id);
       continue;
     }
     // Recorded before the note, so a note that fails is not sent again on every spawn.
-    forks.reported(fork.id, fork.status === "dropped" ? "failed" : (fork.reason?.split(":")[0] ?? "partial"), `${EXPIRED}: its worktree still holds work and was kept`, new Date(), status);
+    forks.retained(fork.id, status, new Date(now));
     context.bus.deliverSystem(
       context.agent.id,
       `${forkTag(fork.id)} The worktree of a fork that stopped ${days} days ago ("${fork.title ?? fork.brief}") still holds work that is ` +
@@ -537,7 +553,7 @@ export async function runForkTool(input: Record<string, unknown>, context: ToolC
     if (target.status === "done" || target.status === "cancelled" || target.status === "dropped") {
       return { text: `${target.id}: this fork has already finished (${target.status}); fold its report instead of steering.` };
     }
-    if (target.reason?.includes("stop unconfirmed")) {
+    if (target.stopUnconfirmed) {
       return { text: `${target.id}: cancellation is unconfirmed; retry cancellation before steering.`, isError: true };
     }
     if (!recordSteerSeen(target.id, message)) {
@@ -568,6 +584,7 @@ export async function runForkTool(input: Record<string, unknown>, context: ToolC
     }
     try {
       context.pendingWork?.reopen({
+        scope: inherited ?? childScope(context),
         id: target.id,
         agentId: context.agent.id,
         parent: target.parent,
@@ -579,10 +596,10 @@ export async function runForkTool(input: Record<string, unknown>, context: ToolC
       SEEN_STEERS.get(target.id)?.delete(message.replace(/\s+/g, " ").trim());
       return { text: `${target.id}: could not record the fork before resuming it (${error instanceof Error ? error.message : String(error)}), so nothing was started.`, isError: true };
     }
-    const steerRoutine = isRoutineConversation(target.parent) || known?.routineRunId !== undefined; // the Run its parent was opened by (INV-2974)
+    const steerRoutine = known?.routineRunId !== undefined; // the Run its parent was opened by (INV-2974)
     const steerText = formatForkSteerPrompt(message, known?.forwardedRequest, context.agent.profile.name, steerRoutine);
     const seq = context.bus.sendFromUser(context.agent.id, steerText, {
-      conversation: target.child, ...childAdmission(inherited ?? childScope(context), target.id),
+      execution: {kind:"derived",source:"child",id:target.id}, conversation: target.child, ...childAdmission(inherited ?? childScope(context), target.id),
       maxTextLength: steerText.length,
       ...(context.work ? { work: context.work } : {}),
       steerable: false,
@@ -665,7 +682,7 @@ export async function runForkTool(input: Record<string, unknown>, context: ToolC
             brief: spec.brief,
             ...(context.workId !== undefined ? { workId: context.workId } : {}),
             ...(context.turnId !== undefined ? { turnId: context.turnId } : {}),
-            ...(context.taskBinding || background ? { data: { ...(context.taskBinding ? { taskBinding: context.taskBinding } : {}), ...(background ? { background: true } : {}) } } : {}),
+            data: { ...childExecution(context, "fork", children[index]!), ...(context.taskBinding ? { taskBinding: context.taskBinding } : {}), ...(background ? { background: true } : {}) },
           })
         );
       }
@@ -747,7 +764,7 @@ export async function runForkTool(input: Record<string, unknown>, context: ToolC
     const conversation = children[index]!;
     const forkId = ids[index];
     const meta = provisioned[index]!;
-    const parentIsRoutine = isRoutineConversation(parent) || context.routineRunId !== undefined; // the Run the turn was opened by, not its words (INV-2974)
+    const parentIsRoutine = context.routineRunId !== undefined; // the Run the turn was opened by, not its words (INV-2974)
     const promptText = formatForkPrompt(spec, forwardedRequest, context.agent.profile.name, {
       ...(meta.mode !== undefined ? { mode: meta.mode } : {}),
       ...(meta.worktree !== undefined ? { worktreePath: meta.worktree.path, worktreeBranch: meta.worktree.branch } : {}),
@@ -761,7 +778,7 @@ export async function runForkTool(input: Record<string, unknown>, context: ToolC
         conversation,
         maxTextLength: promptText.length,
         ...(context.work ? { work: context.work } : {}),
-        ...childAdmission(scope, forkId ?? conversation),
+        execution: {kind:"derived",source:"child",id:forkId ?? conversation}, ...childAdmission(scope, forkId ?? conversation),
         steerable: false,
         origin: "host:fork",
       });
@@ -769,7 +786,7 @@ export async function runForkTool(input: Record<string, unknown>, context: ToolC
         context.pendingWork?.admitted(forkId, seq);
         const taskId = context.taskBinding?.taskId;
         context.pendingWork?.forks?.spawned({
-          id: forkId, childScope: scope,
+          id: forkId, childScope: scope, causes: context.forkCauses,
           agentId: context.agent.id,
           parent,
           child: conversation,
@@ -853,7 +870,7 @@ export async function runForkTool(input: Record<string, unknown>, context: ToolC
           await cancellation.settled;
           if (context.work) context.bus.workAttention?.release(context.work, children[index]!);
           if (cancellation.notifyParent) {
-            context.bus.deliverSystem(context.agent.id, parentCancelledMessage(forkId), parent, context.work);
+            context.bus.deliverSystem(context.agent.id, parentCancelledMessage(forkId), parent, context.work, undefined, undefined, undefined, { forkReceipt: forkId, routineRunId: context.routineRunId });
           }
           return;
         }
@@ -863,7 +880,7 @@ export async function runForkTool(input: Record<string, unknown>, context: ToolC
           context.agent.id,
           parentWakeMessage(forkId, status, text, false),
           parent,
-          context.work, undefined, undefined, context.caller?.userId, { orgReader: context.caller?.orgReader }
+          context.work, undefined, undefined, context.caller?.userId, { orgReader: context.caller?.orgReader, forkReceipt: forkId, routineRunId: context.routineRunId }
         );
         if (forkId !== undefined) {
           context.pendingWork?.commit([{ id: forkId, how: hows[index]! === "failed" ? "failed" : "late", ...closeNote(delivery) }]);
@@ -953,7 +970,7 @@ export async function runForkTool(input: Record<string, unknown>, context: ToolC
         context.agent.id,
         parentWakeMessage(forkId, status, text, outcome === "steered"),
         parent,
-        context.work, undefined, undefined, context.caller?.userId, { orgReader: context.caller?.orgReader }
+        context.work, undefined, undefined, context.caller?.userId, { orgReader: context.caller?.orgReader, forkReceipt: forkId, routineRunId: context.routineRunId }
       );
       if (forkId !== undefined) {
         context.pendingWork?.commit([{ id: forkId, how: hows[index] === "failed" ? "failed" : "late", ...closeNote(delivery) }]);

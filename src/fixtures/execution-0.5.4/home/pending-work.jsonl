@@ -1,0 +1,3 @@
+{"event":"prepared","id":"pw-0cf9d14a-276","kind":"fork","agentId":"6e970fa4-9009-4acc-a310-6c066468719e","workId":"abe7b8bd-6573-45ac-b936-bd37b7bf690b","turnId":"parent-turn","parent":"routine/watch","child":"fork/watch-child","brief":"Review the report","at":"2026-12-15T23:15:38.076Z","data":{"background":true}}
+{"event":"admitted","id":"pw-0cf9d14a-276","inboxSeq":1,"at":"2026-12-15T23:15:38.081Z"}
+{"event":"prepared","id":"pw-8203cbf3-e79","kind":"job-wake","agentId":"6e970fa4-9009-4acc-a310-6c066468719e","parent":"routine/watch","child":"wake:job-report","brief":"make report","at":"2026-12-15T23:15:38.082Z","data":{"jobId":"job-report","command":"make report","startedAt":1797376538082,"onEnd":"wake"}}

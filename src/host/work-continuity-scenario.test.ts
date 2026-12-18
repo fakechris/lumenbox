@@ -1,3 +1,4 @@
+import { fixtureAdmission } from "../testing/admission.ts";
 /**
  * A person's conversation with an agent is one thread (INV-1822).
  *
@@ -49,7 +50,7 @@ test("a second request sees what the first one read, and not what a background t
     },
     drive: async ({ bus, frontId, say }) => {
       await say("Read /home/box/work/a.txt and confirm you have read it.");
-      bus.sendFromUser(frontId, `Routine digest: ${BACKGROUND}`, { synthetic: true, origin: "host:routine", lane: "background" });
+      bus.sendFromUser(frontId, `Routine digest: ${BACKGROUND}`, fixtureAdmission({ synthetic: true, origin: "host:routine", lane: "background" }));
       await bus.wake(frontId);
       await bus.idle();
       await say("Now tell me the warehouse code from that file.");
@@ -120,12 +121,12 @@ test("a routine run picked up after a restart that ends with open todos does not
     drive: async ({ bus, frontId }) => {
       // Sent as the orchestrator sends a routine's run.
       // As the orchestrator resumes a routine's turn the process ended under: no person, a work id of its own.
-      bus.sendFromUser(frontId, "[scheduled] first", { synthetic: true, resumeOf: { id: "turn-interrupted", attempt: 1, workId: "39b1a312-3dfa-40be-be0d-52002f256fc8" } }); // model-text: resume
+      bus.sendFromUser(frontId, "[scheduled] first", fixtureAdmission({ synthetic: true, resumeOf: { id: "turn-interrupted", attempt: 1, workId: "39b1a312-3dfa-40be-be0d-52002f256fc8" } })); // model-text: resume
       await bus.wake(frontId);
       await bus.idle();
       const held = routineBlocked(bus, frontId, "main", "Mia");
       assert.equal(held, undefined, `the routine's own leftover todo list must not refuse the next run: ${held?.text}`);
-      bus.sendFromUser(frontId, "[scheduled] second", { steerable: false, lane: "background", synthetic: true }); // model-text: routine
+      bus.sendFromUser(frontId, "[scheduled] second", fixtureAdmission({ steerable: false, lane: "background", synthetic: true })); // model-text: routine
       await bus.runExclusive(frontId, { userDriven: true });
       await bus.idle();
     },

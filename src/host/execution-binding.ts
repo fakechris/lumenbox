@@ -1,7 +1,7 @@
 /** Host-owned task selection. Conversation activity and task titles are never identity (INV-1785). */
 import type { InboundMessage } from "../agents/bus.ts";
 import type { Task, TaskStore } from "./tasks.ts";
-import type { GoalMarker } from "./goal-mode.ts";
+import { matchesVerification, type GoalMarker } from "./goal-mode.ts";
 import type { ResumeMarker } from "./resume.ts";
 
 export interface TaskBinding {
@@ -40,10 +40,7 @@ export function admittedTaskBinding(input: {
   if (!task || task.proposedBy !== undefined) return undefined;
   if (goal && task.pursuit?.workId !== goal.workId) return undefined;
   if (binding.role === "verifier") {
-    const verifying = task.pursuit?.verifying;
-    return goal?.verify && goal.taskId === task.id && task.pursuit?.workId === goal.workId &&
-      task.pursuit.status === "verifying" && verifying?.conversation === input.conversation &&
-      verifying.attempt === goal.verify.attempt && (verifying.agentId === undefined || verifying.agentId === input.agentId)
+    return goal && matchesVerification(task, goal, input.agentId, input.conversation)
       ? binding : undefined;
   }
   if (task.assigneeId !== input.agentId) return undefined;

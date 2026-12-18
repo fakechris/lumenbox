@@ -1,3 +1,4 @@
+import { fixtureAdmission } from "../testing/admission.ts";
 /**
  * The one intake for events (INV-2643): what an urgent event may cut off and what it never does, what is done about
  * an event that could not be taken, and what the ledger keeps. The three ways an event is handled are shown on the
@@ -13,7 +14,6 @@ import { AgentRegistry } from "../agents/registry.ts";
 import { type IntakeHost, wireEventIntake } from "../web/event-intake-wiring.ts";
 import { EventIntake, type EventIntakeDeps, type ForkSeen, SUPERSEDED, urgencyOf } from "./event-intake.ts";
 import { ExceptionLedger } from "./exceptions.ts";
-import { forkTag } from "./pending-work.ts";
 import { PUSHES_PER_DAY, PushBudget } from "./push-budget.ts";
 import { NOT_STARTED, type RoutineReason } from "./routine-runs.ts";
 import { routineConversation } from "./routine-session.ts";
@@ -41,8 +41,12 @@ interface World {
 function intakeOver(path?: string, world: World = { active: new Set(), personTurns: [], forks: [], parked: new Set(), transcripts: new Map(), replies: new Map(), supersedes: [], chat: [], people: [], listed: [] }) {
   const deps: EventIntakeDeps = {
     ...(path !== undefined ? { path } : {}),
+    canYield: (c, id) => c === routineConversation("queue-check") && id === "queue",
     bus: {
-      supersede: (_agentId, select, until) => { world.supersedes.push({ select, until }); return [...world.active].filter(select); },
+      supersede: (_agentId, choose, until) => {
+        const select = (c: string) => choose(c, c === routineConversation("queue-check") ? "queue" : undefined, "host:fork");
+        world.supersedes.push({ select, until }); return [...world.active].filter(select);
+      },
       isActive: (_agentId, conversation) => world.active.has(conversation),
       personTurnsOf: () => world.personTurns,
     },
@@ -58,7 +62,7 @@ function intakeOver(path?: string, world: World = { active: new Set(), personTur
     localeOf: () => "en",
     nameOf: () => "Nova",
   };
-  return { intake: new EventIntake(deps), world };
+  return { intake: new EventIntake(deps), world, deps };
 }
 
 const tick = () => new Promise(resolve => setImmediate(resolve));
@@ -78,15 +82,18 @@ test("what an urgent event may cut off: a routine's run and a fork whose parent 
     { id: "pw-2", agentId: "nova", parent: "main", child: "fork/main-2", status: "running" },
   ];
   world.active = new Set(["main"]); // the turn that started pw-2 is still running: pw-2 is part of it
-  assert.equal(intake.mayCutOff(event, routineConversation("queue-check")), true, "another routine's run");
-  assert.equal(intake.mayCutOff(event, "fork/feishu-oc_ops-1"), true, "work the agent took to the background");
-  assert.equal(intake.mayCutOff(event, "fork/main-2"), false, "a fork a running turn is waiting on is that turn's");
+  assert.equal(intake.mayCutOff(event, routineConversation("queue-check")), false);
+  assert.equal(intake.mayCutOff(event, routineConversation("queue-check"), "stale"), false);
+  assert.equal(intake.mayCutOff(event, routineConversation("queue-check"), "queue"), true, "another routine's run");
+  assert.equal(intake.mayCutOff(event, "fork/feishu-oc_ops-1"), false);
+  assert.equal(intake.mayCutOff(event, "fork/feishu-oc_ops-1", undefined, "host:fork"), true, "work the agent took to the background");
+  assert.equal(intake.mayCutOff(event, "fork/main-2", undefined, "host:fork"), false, "a fork a running turn is waiting on is that turn's");
   assert.equal(intake.mayCutOff(event, "fork/unknown-3"), false, "a fork nothing is known about is left alone");
   assert.equal(intake.mayCutOff(event, routineConversation("disk-alert")), false, "its own conversation");
   assert.equal(intake.mayCutOff(event, "main"), false);
   assert.equal(intake.mayCutOff(event, "feishu-oc_ops"), false, "a chat's conversation");
   world.parked.add(routineConversation("queue-check"));
-  assert.equal(intake.mayCutOff(event, routineConversation("queue-check")), false, "a routine's run that is waiting on a person's approval or answer");
+  assert.equal(intake.mayCutOff(event, routineConversation("queue-check"), "queue"), false, "a routine's run that is waiting on a person's approval or answer");
 });
 
 test("the bus stops only what was selected, and never a turn a person opened whatever was selected; what it stopped stays cut off until the urgent work is over", async () => {
@@ -100,16 +107,17 @@ test("the bus stops only what was selected, and never a turn a person opened wha
       if (signal.aborted) aborted.push(conversation);
     });
     const routine = routineConversation("queue-check"), other = routineConversation("left-alone");
-    bus.sendFromUser(nova.id, "a person's question", { conversation: "feishu-oc_ops" });
-    bus.sendFromUser(nova.id, "[scheduled] check the queue", { conversation: routine, synthetic: true, lane: "background", steerable: false });
-    bus.sendFromUser(nova.id, "[scheduled] another", { conversation: other, synthetic: true, lane: "background", steerable: false });
+    bus.sendFromUser(nova.id, "a person's question", fixtureAdmission({ conversation: "feishu-oc_ops" }));
+    bus.sendFromUser(nova.id, "[scheduled] check the queue", fixtureAdmission({ conversation: routine, synthetic: true, lane: "background", steerable: false }));
+    bus.sendFromUser(nova.id, "[scheduled] another", fixtureAdmission({ conversation: other, synthetic: true, lane: "background", steerable: false }));
     const turns = [bus.runExclusive(nova.id, { userDriven: true, conversation: "feishu-oc_ops" }), bus.runExclusive(nova.id, { conversation: routine }), bus.runExclusive(nova.id, { conversation: other })];
     while (started.size < 3) await new Promise(resolve => setTimeout(resolve, 5));
     assert.deepEqual(bus.personTurnsOf(nova.id), ["feishu-oc_ops"]);
 
     let over = (): void => {};
-    const stopped = bus.supersede(nova.id, conversation => conversation !== other, new Promise<void>(resolve => { over = resolve; }));
-    assert.deepEqual(stopped, [routine], "the person's turn was selected too, and is not stopped; the one not selected is not either");
+    bus.flight.runningIn(nova.id, other)!.effectStarted = true;
+    const stopped = bus.supersede(nova.id, () => true, new Promise<void>(resolve => { over = resolve; }));
+    assert.deepEqual(stopped, [routine], "the person's turn was selected too, and is not stopped; the turn with a dispatched effect is protected too");
     await turns[1];
     assert.deepEqual(aborted, [routine]);
     assert.ok(bus.cutOffUntil(nova.id, routine) !== undefined, "cut off while the urgent work goes on");
@@ -477,7 +485,7 @@ test("a turn that joined its forks is answered, not taken to the background; one
 
   const joined = await intake.answer({ ...input, subject: "compare the two quotes", messageId: "m1" }, async () => {
     world.forks = [fork("pw-1", "done")];
-    intake.forkEvent({ event: "fork.spawned", id: "pw-1" }, world.forks[0]!);
+    intake.forkEvent({ event: "fork.spawned", id: "pw-1", causes: [{ id: "m1" }] }, world.forks[0]!);
     return "Quote B is cheaper.";
   });
   assert.equal(joined, "Quote B is cheaper.");
@@ -485,7 +493,9 @@ test("a turn that joined its forks is answered, not taken to the background; one
 
   const silent = await intake.answer({ ...input, subject: "compile the Q3 numbers", messageId: "m2" }, async () => {
     world.forks = [fork("pw-1", "done"), fork("pw-2", "running")];
-    intake.forkEvent({ event: "fork.spawned", id: "pw-2" }, world.forks[1]!);
+    intake.forkEvent({ event: "fork.spawned", id: "pw-wrong", causes: [{ id: "m1" }] }, fork("pw-wrong", "running"));
+    assert.deepEqual(Object.keys(intake.list()[1]!.forks), []);
+    intake.forkEvent({ event: "fork.spawned", id: "pw-2", causes: [{ id: "m2" }] }, world.forks[1]!);
     return "";
   });
   assert.equal(silent, "Got it. Nova is working on this in the background, and the result will come back here.");
@@ -493,7 +503,11 @@ test("a turn that joined its forks is answered, not taken to the background; one
 
   // The fork lands: what the agent says of its findings is the result; saying nothing, the fork's own findings are.
   world.forks = [fork("pw-1", "done"), fork("pw-2", "done")];
-  world.transcripts.set("feishu-oc_ops", [{ role: "user", text: `${forkTag("pw-2")} A fork you started has finished`, causedBy: ["wake-1"] }]);
+  world.replies.set("other", "unrelated answer");
+  world.replies.set("imitated", "not a host report");
+  world.transcripts.set("feishu-oc_ops", [
+    { role: "user", text: "[fork pw-2] A fork you started has finished", causedBy: ["imitated"] },
+    { role: "user", text: "translated", causedBy: ["wake-1", "other"], forkReceipts: [{ id: "pw-2", message: "wake-1" }] }]);
   world.transcripts.set("fork/pw-2", [{ role: "assistant", text: 'Q3 revenue was 1.2M.\nHANDOFF: {"status":"done","reason":"compiled"}' }]);
   intake.forkEvent({ event: "fork.merged", id: "pw-2" }, world.forks[1]!);
   await tick(); await tick();
@@ -506,11 +520,11 @@ test("a result the agent carried to the chat by its own hand is not said a secon
   const fork: ForkSeen = { id: "pw-4", agentId: "nova", parent: "feishu-oc_ops", child: "fork/pw-4", status: "running" };
   await intake.answer({ agentId: "nova", conversation: "feishu-oc_ops", replyTo: "feishu:oc_ops", subject: "audit the invoices", messageId: "m1" }, async () => {
     world.forks = [fork];
-    intake.forkEvent({ event: "fork.spawned", id: "pw-4" }, fork);
+    intake.forkEvent({ event: "fork.spawned", id: "pw-4", causes: [{ id: "m1" }] }, fork);
     return "On it.";
   });
   world.forks = [{ ...fork, status: "done" }];
-  world.transcripts.set("feishu-oc_ops", [{ role: "user", text: `${forkTag("pw-4")} A fork you started has finished`, causedBy: ["wake-4"] }]);
+  world.transcripts.set("feishu-oc_ops", [{ role: "user", text: "translated", causedBy: ["wake-4", "other"], forkReceipts: [{ id: "pw-4", message: "wake-4" }] }]);
   world.replies.set("wake-4", "Told them.");
   world.toldItself = true;
   intake.forkEvent({ event: "fork.merged", id: "pw-4" }, world.forks[0]!);
@@ -526,7 +540,7 @@ test("the ledger is what a new process reads: an event, where its answer goes an
     const path = join(dir, "events.jsonl"), first = intakeOver(path);
     await first.intake.answer({ agentId: "nova", subject: "compile the Q3 numbers", conversation: "feishu-oc_ops/topic-9", replyTo: "feishu:oc_ops/topic-9", messageId: "m1" }, async () => {
       first.world.forks = [{ id: "pw-7", agentId: "nova", parent: "feishu-oc_ops/topic-9", child: "fork/pw-7", status: "running" }];
-      first.intake.forkEvent({ event: "fork.spawned", id: "pw-7" }, first.world.forks[0]!);
+      first.intake.forkEvent({ event: "fork.spawned", id: "pw-7", causes: [{ id: "m1" }] }, first.world.forks[0]!);
       return "On it.";
     });
     const second = intakeOver(path);
@@ -565,4 +579,44 @@ test("an event whose run a restart cut is closed with the run's own ending, and 
     await third.intake.recover();
     assert.equal(third.intake.list()[0]!.steps.length, closed.steps.length, "and a further start writes nothing more");
   } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("a finished routine still answers its event after a crash before event settlement (INV-3122)", async () => {
+  const path = join(tempDir("event-execution-"), "events.jsonl");
+  const { intake, deps } = intakeOver(path);
+  const { RoutineExecutions } = await import("./routine-execution.ts");
+  const executions = new RoutineExecutions();
+  const base = { slug: "watch", run: "run", at: new Date().toISOString(), boot: executions.boot };
+  executions.note({ ...base, event: "started" });
+  intake.take({ source: "webhook", runId: "run", agentId: "nova", conversation: "routine/watch", subject: "event" }, new Promise<never>(() => {}));
+  const next = new EventIntake({ ...deps, executions });
+  await next.recover();
+  assert.equal(next.list()[0]!.open, true);
+  executions.note({ ...base, event: "finished", result: "done" });
+  await next.recover();
+  assert.equal(next.list()[0]!.steps.at(-1)?.how, "answered");
+});
+
+test("a missing fork is lost, not a completed answer. A delivery recorded before settlement does not repeat", async () => {
+  const dir = tempDir("event-gap-");
+  for (const delivered of [true, false]) {
+    const path = join(dir, String(delivered));
+    const { writeFileSync } = await import("node:fs");
+    const event = { id: "evt", at: new Date().toISOString(), e: "received", source: "channel", agentId: "nova", conversation: "main", replyTo: "test:room", subject: "result", urgency: "normal" };
+    writeFileSync(path, [event, { e: "fork", id: event.id, fork: "pw", state: "pending", at: event.at },
+      ...(delivered ? [{ e: "step", id: event.id, at: event.at, how: "accepted", forks: ["pw"] },
+        { e: "step", id: event.id, at: event.at, how: "delivered", forks: ["pw"] }] : [])].map(r => JSON.stringify(r)).join("\n") + "\n");
+    const { intake, world } = intakeOver(path);
+    await intake.recover();
+    assert.equal(world.chat.length, delivered ? 0 : 1);
+    assert.equal(intake.get("evt")!.steps.at(-1)?.how, delivered ? "delivered" : "lost");
+    assert.equal(intake.get("evt")!.open, false);
+  }
+});
+
+test("a webhook held for an unknown action points to verification without disclosing the private cause", async () => {
+  const { notRun } = await import("./event-undelivered.ts");
+  const answer = notRun("Test", { code: "delivery_unconfirmed", text: "private" });
+  assert.match(answer.reason, /Verify/);
+  assert.doesNotMatch(answer.reason, /busy|private/);
 });

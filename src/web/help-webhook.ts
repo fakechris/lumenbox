@@ -20,7 +20,7 @@ import { guardedFetch, type OutboundDeps } from "../egress/outbound.ts";
 import type { EpisodeChange, ExceptionEntry, ExceptionLedger } from "../host/exceptions.ts";
 import { exceptionCondition, type HelpCondition, type HelpEvent, helpEvent, signHelpEvent, testEvent, WEBHOOK_KEY_PREFIX } from "../host/help-events.ts";
 import type { NotifyTargets } from "../host/notify-targets.ts";
-import { OUTBOX_MAX_ATTEMPTS, type Outbox, type Receipt } from "../host/outbox.ts";
+import { NotDelivered, OUTBOX_MAX_ATTEMPTS, type Outbox, type Receipt } from "../host/outbox.ts";
 
 export interface HelpWebhookDeps {
   ledger: Pick<ExceptionLedger, "watch" | "get">;
@@ -61,7 +61,7 @@ export function helpWebhook(deps: HelpWebhookDeps) {
     return {
       sendToChat: async (_key, body) => {
         const target = deps.targets.byScope(scope);
-        if (target === undefined) throw new Error("no webhook address is set for this target any more");
+        if (target === undefined) throw new NotDelivered("no webhook address is set for this target any more");
         const event = JSON.parse(body) as Pick<HelpEvent, "eventId" | "type" | "subject">;
         // The sender serializes this destination. Retire earlier opens before the first
         // resolution attempt, including replay after restart or an ambiguous HTTP failure.
@@ -86,6 +86,7 @@ export function helpWebhook(deps: HelpWebhookDeps) {
           },
           body,
         }, deps.outbound);
+        if (response.status === 429) throw new NotDelivered("the webhook refused this request (429)");
         if (response.status < 200 || response.status > 299) throw new Error(`the webhook answered ${response.status}`);
       },
     };

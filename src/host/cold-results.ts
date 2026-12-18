@@ -35,11 +35,11 @@
  */
 
 import type Anthropic from "@anthropic-ai/sdk";
-import { activeWindow, CHARS_PER_TOKEN, estimateTokens, type HistoryEntry, policyForModel } from "./compaction.ts";
+import { activeWindow, calibratedTokens, CHARS_PER_TOKEN, estimateRequestTokens, estimateTokens, knownContextWindow, type HistoryEntry, policyForModel } from "./compaction.ts";
 import type { ProviderProfile } from "./provider.ts";
 import { isReadTool } from "./read-load.ts";
 import type { FoundResult } from "./results.ts";
-import { sha256 } from "./fetched.ts";
+import { parseKeptPointer, sha256 } from "./fetched.ts";
 
 /**
  * How long the provider keeps a cached prefix, or undefined when we do not know of one.
@@ -87,7 +87,7 @@ export function isClearableTool(name: string | undefined): boolean {
 export function clearedResultText(input: { tool: string; toolUseId: string; chars: number }): string {
   return (
     `[older ${input.tool} output (${input.chars.toLocaleString("en-US")} chars) left out of this request; ` +
-    `the record keeps it. ReadKept with call "${input.toolUseId}" returns it — do not run the call again to see it.]`
+    `optional ReadKept with call "${input.toolUseId}" for missing details. Do not repeat an action to retrieve evidence.]`
   );
 }
 
@@ -202,13 +202,14 @@ export function requestHistory<T>(
   history: readonly T[],
   provider: Pick<ProviderProfile, "promptCaching" | "implicitCaching" | "model">,
   readKept: boolean,
-  now = Date.now()
+  now = Date.now(),
+  report = true
 ): T[] {
   const entries = history as unknown as readonly HistoryEntry[];
-  const pressure = estimateTokens(activeWindow(entries)) >= PRESSURE_SHARE * policyForModel(provider.model).triggerTokens;
+  const pressure = estimateTokens(activeWindow(entries)) >= PRESSURE_SHARE * policyForModel(provider).triggerTokens;
   const ttlMs = promptCacheTtlMs(provider);
   const result = clearColdResults(entries, { now, pressure, readKept, ...(ttlMs !== undefined ? { ttlMs } : {}) });
-  if (result.cleared > 0) {
+  if (report && result.cleared > 0) {
     console.error(`[compaction] left ${result.cleared} older tool result(s) out of the request (${result.savedChars} chars); the record is unchanged`);
   }
   return result.entries as unknown as T[];
@@ -231,7 +232,66 @@ export function recordedResult(transcript: readonly unknown[], toolUseId: string
     const block = entry.blocks.find(candidate => candidate.tool_use_id === toolUseId);
     const text = block === undefined ? undefined : textOnly(block);
     if (text === undefined) continue;
+    // An expired host archive is not a whole result just because the excerpt survived.
+    if (parseKeptPointer(text) && text.includes("[full output kept:")) return undefined;
     return { text, path: "", tool: tool!, at: entry.at, sha256: sha256(text), chars: text.length };
   }
   return undefined;
+}
+
+/** Expand only verified text already in this live turn. The transcript stays
+ * compact. No archive access, tool execution or recovery of withheld bytes.
+ * Preserve first observation before spending remaining room on older reads. */
+export function retainLiveResults(
+  live: readonly Anthropic.MessageParam[],
+  messages: Anthropic.MessageParam[],
+  provider: Pick<ProviderProfile, "model" | "maxTokens" | "label" | "baseUrl">,
+  system: readonly { text?: string }[],
+  tools: readonly unknown[]
+): number {
+  const seen = new Map<string, string | undefined>();
+  for (const message of live) {
+    if (message.role !== "user" || !Array.isArray(message.content)) continue;
+    for (const block of message.content) {
+      if (block.type !== "tool_result") continue;
+      const key = block.tool_use_id;
+      seen.set(key, seen.has(key) ? undefined : textOnly(block));
+    }
+  }
+  const window = knownContextWindow(provider);
+  const trigger = policyForModel(provider).triggerTokens;
+  const estimate = estimateRequestTokens({ messages, system, tools });
+  const wire = provider.label + "|" + (provider.baseUrl ?? "");
+  // Never enlarge the budget on the strength of an optimistic calibration.
+  const scale = Math.max(1, calibratedTokens(wire, 10000) / 10000);
+  const available = window === undefined ? Infinity : (window - provider.maxTokens) / scale - estimate.total;
+  // The trigger schedules a fold. Only the model window is a hard limit.
+  // Share the existing first-observation reserve across the entire replay.
+  let left = Math.floor(Math.min(available, trigger / 2) * CHARS_PER_TOKEN);
+  const initial = left;
+  for (let i = messages.length - 1; i >= 0 && left > 0; i--) {
+    const message = messages[i]!;
+    if (message.role !== "user" || !Array.isArray(message.content)) continue;
+    const latest = i === messages.length - 1;
+    message.content = message.content.map(block => {
+      if (block.type !== "tool_result") return block;
+      const body = seen.get(block.tool_use_id);
+      const stored = textOnly(block);
+      if (!body || !stored || body.length <= stored.length || !stored.includes("[full output kept:")) return block;
+      const pointer = parseKeptPointer(stored);
+      if (!pointer || pointer.chars !== body.length || pointer.sha256 !== sha256(body)) return block;
+      const budget = stored.length + left;
+      let text = body;
+      if (body.length > budget || (!latest && body.length > 8192)) {
+        // Preserve the labelled excerpt and lookup handle, never a false full-read header.
+        const n = Math.min(1024, body.length - stored.length);
+        const tail = body.slice(-n).replace(/^[\uDC00-\uDFFF]/, "");
+        text = stored + "\n[… omitted middle …]\n" + tail;
+        if (text.length > budget) return block;
+      }
+      left -= text.length - stored.length;
+      return { ...block, content: [{ type: "text" as const, text }] };
+    });
+  }
+  return Math.floor((initial - left) / CHARS_PER_TOKEN);
 }

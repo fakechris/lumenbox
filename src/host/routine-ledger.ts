@@ -12,7 +12,7 @@
 
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
-import { appendLine } from "./jsonl.ts";
+import { appendLine, appendLineDurably } from "./jsonl.ts";
 import { readRunLedger, type RunRecord } from "./routine-runs.ts";
 
 /** A routine as a key names it: its slug, and its box when that is not the installation's own. */
@@ -68,18 +68,34 @@ export class RunLedger {
   /** Every line on disk, oldest first, keyed. Throws when the file cannot be read, for the caller to say. */
   read(): RunRecord[] {
     if (this.path === undefined) return [];
-    return readRunLedger(this.path).map(line => ({ ...line, slug: this.placed(line.slug, line.box) }));
+    // Failed journal appends can leave usage-only checkpoints. Join by the
+    // execution identity. They never start or finish runs or increase a sum.
+    const usage = new Map<string, number>();
+    try {
+      for (const row of readRunLedger(this.path + ".usage")) {
+        if (row.activity?.kind === "usage" && row.run && row.boot) usage.set(JSON.stringify([row.boot, row.run]), row.activity.tokens);
+      }
+    } catch (error) { this.log(`Cannot read fallback usage checkpoints: ${String(error)}`); }
+    return readRunLedger(this.path).map(line => {
+      const tokens = line.event === "started" ? usage.get(JSON.stringify([line.boot, line.run])) : undefined;
+      return { ...line, slug: this.placed(line.slug, line.box), ...(tokens !== undefined ? { tokens } : {}) };
+    });
   }
 
-  /** Writes one line of a routine and hands it back keyed. Never throws: a lost line costs a window that may repeat after a restart. */
+  /** Require execution records and receipts to commit before use. */
   append(key: string, event: RunRecord["event"], at: string, extra: Omit<RunRecord, "slug" | "at" | "event">): RunRecord {
     const { slug, boxId } = this.place(key);
+    const durable = extra.execution || extra.recovered || extra.push || extra.pushId || extra.deferredWindow || event === "receipt" || event === "unchanged";
     if (this.path !== undefined) {
       try {
         mkdirSync(dirname(this.path), { recursive: true });
-        appendLine(this.path, JSON.stringify({ slug, ...(boxId !== undefined ? { box: boxId } : {}), at, event, ...extra }));
+        (durable ? appendLineDurably : appendLine)(this.path, JSON.stringify({ slug, ...(boxId !== undefined ? { box: boxId } : {}), at, event, ...extra }));
       } catch (error) {
-        if (event === "receipt") throw error;
+        if (event === "execution" && extra.activity?.kind === "usage") {
+          appendLineDurably(this.path + ".usage", JSON.stringify({ slug, at, event, ...extra }));
+          return { slug: key, at, event, ...extra };
+        }
+        if (durable) throw error;
         this.log(`${slug}: could not write the run history (${error instanceof Error ? error.message : String(error)})`);
       }
     }

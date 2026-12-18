@@ -1,5 +1,12 @@
 # AGENTS.md
 
+**Before drafting a Box requirement, filing a bug or reviewing a change**, read
+[Box authority and agent autonomy](docs/130-box-authority.md) on current main. In an old
+worktree refresh the main reference and read the current spec there before using local
+history. Cite that revision in Involute. It governs Box permissions wherever older examples
+disagree. Compare both a working task and a forbidden crossing, including how work resumes.
+A spec describes intended behavior. Verify shipped behavior separately.
+
 How agents work on this repository. Written for whatever is reading it — Claude Code, Codex, an
 agent inside a LumenBox box — not for a person, though a person should be able to read it.
 
@@ -20,6 +27,13 @@ acceptable piece of work), linked with `CONTAINS`.
 Use this **before the first draft**, before filing a bug (it commits immediately), and on
 every revision or split. It applies to host decisions about tools, permissions, scheduling,
 continuation, completion and delivery. Ordinary changes need no extra form.
+
+Start each such proposal with the five recovery questions in
+[docs/130](docs/130-box-authority.md#recovery-belongs-in-the-requirement).
+Try deleting the obstruction first. Record the affected operation, independent evidence,
+working control, refusal and recovery, and any new state ownership. State what the host
+cannot guarantee. Review the execution register diff and explain any additional authority
+or human-only recovery before accepting the requirement.
 
 1. Read the original request and an existing working path. In the work item's **outcome**,
    state what the person must still be able to finish. In **constraints**, identify who owns

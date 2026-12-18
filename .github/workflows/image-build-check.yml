@@ -73,6 +73,9 @@ jobs:
           cache: false
       - run: npm ci
       - run: npm run build:box
+      # The pinned base is public. Keep runner Docker Hub credentials out of this no-push job.
+      - name: Use an isolated Docker configuration for public image pulls
+        run: echo "DOCKER_CONFIG=$(mktemp -d)" >> "$GITHUB_ENV"
       - name: Resolve the Debian packages natively in the pinned base
         env:
           ARCH: ${{ matrix.arch }}

@@ -1,6 +1,6 @@
 /**
  * Sends a host message into a chat under a receipt (INV-1460): tried again on a failure that
- * may have been a blink, dropped on a door's verdict, in order per chat, and picked up again
+ * the adapter proves was a rejection, in order per chat. Unconfirmed dispatch is held
  * after a restart.
  *
  * The order matters as much as the retry: a task's acknowledgement before its result, a
@@ -10,7 +10,7 @@
 
 import type { OutboundPurpose } from "../host/outbound.ts";
 import { describePurpose } from "../host/outbound.ts";
-import { conversationGone, OUTBOX_MAX_ATTEMPTS, outboundId, type Outbox, type Receipt, retryDelayMs } from "../host/outbox.ts";
+import { NotDelivered, OUTBOX_MAX_ATTEMPTS, outboundId, type Outbox, type Receipt, retryDelayMs } from "../host/outbox.ts";
 
 export interface Sender {
   sendToChat(chatKey: string, text: string): Promise<void>;
@@ -53,7 +53,7 @@ export class OutboxSender {
    * once more, in order, whatever its count — past the limit is exactly when a person is asked.
    */
   async retry(chatKey: string, adapter: Sender): Promise<{ tried: number; sent: number }> {
-    const pending = this.outbox.pending().filter(receipt => !receipt.incident && receipt.chatKey === chatKey);
+    const pending = this.outbox.pending().filter(receipt => !receipt.incident && !receipt.uncertain && receipt.chatKey === chatKey);
     let sent = 0;
     for (const receipt of pending) {
       const outcome = await this.chained(chatKey, () => this.attempt(receipt.id, { adapter, chatKey, text: receipt.text }, receipt.attempts, undefined, true));
@@ -76,7 +76,9 @@ export class OutboxSender {
     const routine = input.purpose.kind === "routine" ? input.purpose.delivery : undefined;
     const day = input.purpose.kind === "notice" && !help ? this.now().toISOString().slice(0, 10) : undefined;
     const incident = incidentId(input.purpose);
-    const id = incident ?? outboundId(input.chatKey, purpose, help?.person ?? input.text, day);
+    // Event results are obligations of a particular fork, even across midnight or a rerender.
+    const event = input.purpose.kind === "notice" ? input.purpose.eventReceipt : undefined;
+    const id = incident ?? (event ? outboundId(input.chatKey, "event", event) : outboundId(input.chatKey, purpose, help?.person ?? input.text, day));
     if (this.outbox.enqueue({ id, ...(incident ? { incident: true } : {}), chatKey: input.chatKey, purpose, text: input.text, ...(routine ? { routine } : {}), ...(help ? { help } : {}) }) === "duplicate") {
       const receipt = this.outbox.get(id);
       if (receipt?.status === "sent") return Promise.resolve({ delivered: true, duplicate: true });
@@ -87,11 +89,11 @@ export class OutboxSender {
     return this.chained(input.chatKey, () => this.attempt(id, input, 0, after));
   }
 
-  /** Whatever was still pending when the process last stopped goes again, oldest first, through the same chains. */
+  /** Pending messages without unresolved dispatch resume, oldest first, through the same chains. */
   async resume(adapterFor: (chatKey: string) => Sender | undefined): Promise<number> {
     let resumed = 0;
     for (const receipt of this.outbox.pending()) {
-      if (receipt.incident) continue; // Only the incident owner can resolve an uncertain attempt.
+      if (receipt.uncertain || receipt.incident) continue; // Only the incident owner can resolve an uncertain attempt.
       if (receipt.help) continue; // The exception ledger resumes this request through its current private address.
       if (receipt.attempts >= OUTBOX_MAX_ATTEMPTS) continue; // A problem for a person, not for a retry.
       const adapter = adapterFor(receipt.chatKey);
@@ -115,6 +117,7 @@ export class OutboxSender {
       const receipt = this.outbox.get(id);
       if (receipt?.status === "sent") return { delivered: true, duplicate: true };
       if (!receipt || receipt.status !== "pending") return { delivered: false, why: "The receipt is no longer pending" };
+      if (receipt.uncertain) return { delivered: false, why: "Delivery unconfirmed. Check this receipt before resending." };
       let verdict: SendAuthorization;
       try {
         const decision = this.maySend(receipt);
@@ -130,6 +133,7 @@ export class OutboxSender {
         if (typeof verdict !== "boolean" && verdict.terminal) this.outbox.dropped(id, why);
         return { delivered: false, why };
       }
+      if (!this.outbox.dispatch(id)) return { delivered: false, why: "Receipt changed or awaiting verification" };
       try {
         await input.adapter.sendToChat(receipt.chatKey, receipt.text);
         this.outbox.sent(id);
@@ -138,16 +142,24 @@ export class OutboxSender {
         return { delivered: true };
       } catch (error) {
         const why = `could not send to ${input.chatKey} — ${error instanceof Error ? error.message : String(error)}`;
-        if (conversationGone(error)) {
-          this.outbox.dropped(id, why);
+        // After dispatch, exception text cannot prove non-delivery. Only the
+        // receipt owner can settle a routine attempt with no acknowledgement.
+        if (!(error instanceof NotDelivered)) {
+          const note = "Delivery unconfirmed. Verify before resending. " + why;
+          this.outbox.failed(id, note, "unknown");
+          this.noted("failed", { id, chatKey: input.chatKey, attempts: tried + 1, error: note });
+          return { delivered: false, why: note };
+        }
+        if (error.permanent || receipt.incident) {
+          this.outbox.dropped(id, why, "rejected");
           this.noted("dropped", { id, chatKey: input.chatKey, attempts: tried + 1, error: why });
           this.log(`outbox: ${id} dropped; ${why}`);
-          return { delivered: false, ...(receipt.incident ? { notSent: true } : {}), why };
+          return { delivered: false, notSent: true, why };
         }
-        this.outbox.failed(id, why);
+        this.outbox.failed(id, why, "rejected");
         const next = tried + 1;
         this.noted("failed", { id, chatKey: input.chatKey, attempts: next, error: why });
-        if (receipt.incident || next >= OUTBOX_MAX_ATTEMPTS || once) {
+        if (next >= OUTBOX_MAX_ATTEMPTS || once) {
           this.log(`outbox: ${id} failed ${next} times, left pending for a person; ${why}`);
           return { delivered: false, why };
         }

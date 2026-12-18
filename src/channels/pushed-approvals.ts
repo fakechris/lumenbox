@@ -1,13 +1,8 @@
 /**
  * Where each approval was pushed in a chat, by approval id: whose chat, and which chat or thread.
  *
- * A one-word reply answers an approval only from that person in that place, and only while the gate still has it
- * waiting (INV-2828). It used to be one slot per person, cleared by a card press or by the word itself: "ok" said
- * to somebody in another room approved it, and long after an answer on the page an "ok" was still taken as a reply.
- *
- * The gate is asked each time, so nothing here has to be told when an approval ends. One that has ended is kept
- * until the person next writes in that place: a decision word then is told the consent is gone, once, and anything
- * else is the message it reads as.
+ * Tracks local blockers and stale reply hints. This index does not authorize
+ * a decision. Only the addressed wait ledger can select a request to answer.
  */
 
 /** The part of an inbound message that says who wrote it and where. */
@@ -35,7 +30,7 @@ export class PushedApprovals {
     this.at.delete(approvalId);
   }
 
-  /** The approval a word from this sender in this place would answer: the newest still waiting there, else the newest that ended. */
+  /** Whether this sender has an active or recently closed wait here. */
   awaited(message: WrittenAt): { approvalId: string; ended: boolean } | undefined {
     let waiting: string | undefined, ended: string | undefined;
     for (const [approvalId] of this.here(message)) {

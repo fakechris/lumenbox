@@ -543,6 +543,15 @@ export interface GoalMarker extends ContinuationClaim {
   verify?: { conversation?: string; attempt: number; confirmedCommands: string[] };
 }
 
+/** Attempt numbers restart with each claim. Only a matching conversation identifies that claim. */
+export function matchesVerification(task: Task | undefined, marker: GoalMarker, agentId = task?.assigneeId, conversation = marker.verify?.conversation): boolean {
+  const pursuit = task?.pursuit, attempt = pursuit?.verifying;
+  return task?.id === marker.taskId && agentId !== undefined && (attempt?.agentId ?? task.assigneeId) === agentId &&
+    pursuit?.workId === marker.workId && pursuit.status === "verifying" && attempt !== undefined &&
+    attempt.conversation === conversation && marker.verify?.conversation === conversation && marker.verify?.attempt === attempt.attempt &&
+    (attempt.agentId === undefined || attempt.taskConversation === task.conversation);
+}
+
 /**
  * Tools that only move host state. A continuation that called nothing else did no work, and
  * three of those in a row is spinning (review R5: rewording a todo each time kept the old
@@ -783,15 +792,22 @@ export function verifierPrompt(task: Pick<Task, "id" | "pursuit">, chinese: bool
 
 /** The verifier's report, parsed; undefined when the headers are missing or malformed. */
 export function parseGoalVerdict(text: string, checklist: readonly ChecklistItem[]): GoalVerdict | undefined {
+  if (text.match(/^Status:/gim)?.length !== 1 || text.match(/^Integrity:/gim)?.length !== 1) return undefined;
   const status = /^Status:\s*(complete|incomplete|blocked)\s*$/im.exec(text)?.[1]?.toLowerCase();
   const integrity = /^Integrity:\s*(clean|suspect)\s*$/im.exec(text)?.[1]?.toLowerCase();
   if (status === undefined || integrity === undefined) return undefined;
+  const reported = new Map<string, string>();
+  for (const [, id, value] of text.matchAll(/^Item[ \t]+([^\s:]+)[ \t]*:[ \t]*(.*)$/gim)) {
+    const key = id!.toLowerCase();
+    if (reported.has(key)) return undefined;
+    reported.set(key, value!);
+  }
   const items: GoalVerdict["items"] = [];
   for (const item of checklist) {
-    const match = new RegExp(`^Item\\s+${item.id}\\s*:\\s*(proven|contradicted|incomplete|unverified)\\b\\s*(?:[—–:-]\\s*(.*))?$`, "im").exec(text);
+    const match = /^(proven|contradicted|incomplete|unverified)\b\s*(?:[—–:-]\s*(.*))?$/i.exec(reported.get(item.id.toLowerCase()) ?? "");
     const verdict = (match?.[1]?.toLowerCase() as ItemVerdict | undefined) ?? "unverified";
     const evidence = match?.[2]?.trim();
-    items.push({ id: item.id, verdict, ...(evidence ? { evidence: evidence.slice(0, 300) } : {}) });
+    items.push({ id: item.id, verdict: verdict === "proven" && !evidence ? "unverified" : verdict, ...(evidence ? { evidence: evidence.slice(0, 300) } : {}) });
   }
   const next = /^Next action:\s*(.+)$/im.exec(text)?.[1]?.trim();
   const nextAction = next !== undefined && !/^none\.?$/i.test(next) ? next.slice(0, 300) : undefined;
@@ -811,7 +827,7 @@ export function verdictNotice(task: Pick<Task, "id" | "pursuit">, verdict: GoalV
     return `目标 ${task.id} 已暂停：验证连续 ${pursuit.spent.rejections} 次没通过，需要你来判断。最近一次：${verdict?.items.filter(item => item.verdict !== "proven").map(item => `${item.id} ${item.verdict}`).join("、") || "无逐项结论"}${verdict?.nextAction !== undefined ? `；建议下一步：${verdict.nextAction}` : ""}。/goal 查看，/goal resume 让它按建议继续，/goal clear 放弃。`;
   }
   if (outcome === "interrupted") {
-    return `目标 ${task.id} 的验证被中断（宿主重启或验证者没有给出结论），按未通过处理，目标继续推进。`;
+    return `目标 ${task.id} 的验证被中断，宿主重启前未保存最终结论。目标继续推进，需要重新验证。`;
   }
   return `目标 ${task.id} 的完成申请没有通过验证；它会继续推进${verdict?.nextAction !== undefined ? `，下一步：${verdict.nextAction}` : ""}。`;
 }

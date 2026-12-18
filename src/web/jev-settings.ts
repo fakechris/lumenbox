@@ -21,7 +21,7 @@ export const JEV_POINTS: { point: JevPoint; label: string; modes: JevMode[] }[] 
   { point: "computer_verify", label: "Desktop: check the screen matches what an action expected", modes: ["off", "shadow", "on"] },
   { point: "computer_wait", label: "Desktop: wait until the screen shows something", modes: ["off", "on"] },
   { point: "computer_click", label: "Desktop: click a control by its description", modes: ["off", "on"] },
-  { point: "computer_guard", label: "Desktop: ask a person before clicking send, pay or delete", modes: ["off", "shadow", "on"] },
+  { point: "computer_guard", label: "Desktop: confirm each input batch before execution", modes: ["off", "shadow", "on"] },
 ];
 
 /** What GET /api/jev answers: whether a key exists (never the key), and each point's mode. */

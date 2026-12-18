@@ -68,7 +68,7 @@ test("Web and model adapters enforce the same refusal and explicit submission wh
     assert.equal(refused!.status, 409); assert.equal(f.board.get(f.task.id)!.status, "open");
     const submitted = deliveryTool(f.board, { id: f.task.id, action: "submit", evidence: ["files verified"] }, { agent: { id: "worker" } });
     assert.notEqual(submitted.isError, true); assert.equal(f.board.get(f.task.id)!.status, "review");
-    const bareAcceptance = deliveryTool(f.board, { id: f.task.id, action: "accept" }, { agent: { id: "reviewer" }, toolsUsedThisTurn: new Set(["Tasks"]) });
+    const bareAcceptance = deliveryTool(f.board, { id: f.task.id, action: "accept", expected_version: "stale" }, { agent: { id: "reviewer" }, callsThisTurn: ["read_file unrelated"] });
     assert.equal(bareAcceptance.isError, true); assert.equal(f.board.get(f.task.id)!.status, "review");
     const accepted = await taskDeliveryRoute("POST /api/tasks/delivery", { ...common, by: "person", readJson: async () => ({ id: f.task.id, action: "accept" }) });
     assert.equal(accepted!.status, 200); assert.equal(f.board.get(f.task.id)!.status, "done");

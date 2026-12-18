@@ -52,7 +52,9 @@ export function notRun(name: string, why: Refused): { ok: false; reason: string;
   const state = why.code === ROUTINE_OFF ? `${name} is paused. In Automations, select Turn on beside this routine, then resend the webhook.`
     : why.held === true ? `${name} is paused (${why.text}); resume it first.`
     : why.code === MODE_OFF ? `${name} is switched off (mode: off).`
-    : `${name} did not run: its agent is ${why.code === "member_paused" ? "paused" : "busy with an earlier request"}; send it again later.`;
+    : why.code === "member_paused" || why.code === "member_busy" ? `${name} did not run: its agent is ${why.code === "member_paused" ? "paused" : "busy with an earlier request"}; send it again later.`
+    : why.code === "delivery_unconfirmed" ? `${name} did not run. Verify the previous action in Automations before retrying.`
+    : `${name} did not run. Review its status in Automations before retrying.`;
   return { ok: false, reason: `${state} This call was recorded and nothing ran; it is not run later.`, recorded: true };
 }
 

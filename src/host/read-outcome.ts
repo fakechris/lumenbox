@@ -119,7 +119,16 @@ function countsOf(shape: ReadShape): string[] {
   return counts;
 }
 
+export interface HistoryCoverage {
+  scope: "transcript";
+  examined: number;
+  excerpts: number;
+  omittedEntries: number;
+  previewClipped: boolean;
+}
+
 export interface ReadOutcomeInput {
+  history?: HistoryCoverage;
   completeness: ReadCompleteness;
   shape?: ReadShape;
   /** What happened, in a clause. No trailing stop. */
@@ -136,7 +145,14 @@ export function readOutcome(input: ReadOutcomeInput): string {
   const parts: string[] = [input.completeness];
   const counts = countsOf(input.shape ?? {});
   if (counts.length > 0) parts.push(`— ${counts.join(", ")}`);
-  const tail = [input.note, input.hint].filter((piece): piece is string => piece !== undefined && piece !== "");
+  const h = input.history;
+  const scope = h && [
+    `${h.scope} only (${h.examined} entries), archives not searched`,
+    `${h.excerpts} partial tool results`,
+    `${h.omittedEntries} matches omitted`,
+    h.previewClipped ? "shortened previews" : "",
+  ].filter(Boolean).join(", ");
+  const tail = [scope, input.note, input.hint].filter((piece): piece is string => piece !== undefined && piece !== "");
   return `[read: ${parts.join(" ")}${tail.length > 0 ? `; ${tail.join("; ")}` : ""}]`;
 }
 

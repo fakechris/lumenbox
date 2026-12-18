@@ -67,9 +67,8 @@ export const WORK_WAITS = {
   model_auth_rejected: { endsWhen: "credentials-replaced", dispatch: false, pause: "error", side: true, custody: true, proof: "event", join: "conversation" },
 } as const satisfies Record<string, WaitPolicy>;
 export type WorkWait = keyof typeof WORK_WAITS;
-export const isBareContinue = (text: string): boolean => /^(?:继续|continue)[.!。！]?$/iu.test(text.trim());
 export const asksToContinue = (message: InboundMessage): boolean =>
-  message.workRelation === "continue" || (message.workRelation !== "new" && isBareContinue(message.text));
+  personMessage(message) && (message.workRelation === "continue" || (message.workRelation === undefined && message.continuationCommand === true));
 export function joinsCurrentRequest(message: InboundMessage, previous: CurrentWork): boolean {
   return message.workRelation !== "new" && message.steerable !== false &&
     (asksToContinue(message) || !explicitContinuation(previous));
@@ -81,12 +80,12 @@ export const MODEL_AUTH_REJECTED = "model_auth_rejected";
 export interface CurrentWork extends WorkStamp {
   wait?: WorkWait;
   /** A quiet dependency settlement must return outstanding work, never close it. */
-  onDrain?: "reassess" | "continue";
+  onDrain?: "answered" | "reassess" | "continue";
   unresolved?: true;
   principal?: string;
   status: "running" | "waiting" | "answered" | "cancelled";
   reason?: string;
-  unavailable?: { participant: string; tool: string }[];
+  unavailable?: { participant: string; tool: string; refused?: true }[];
   messages: string[];
   peers: string[];
   awaiting: string[];
@@ -97,7 +96,8 @@ export interface CurrentWork extends WorkStamp {
 export const messageWorkId = (message: InboundMessage): string | undefined =>
   message.work?.id ?? message.goal?.workId ?? message.resumeOf?.workId ?? message.taskBinding?.parent?.workId;
 export const personMessage = (message: InboundMessage): boolean =>
-  message.fromId === "user" && !message.synthetic && !message.origin && !message.resumeOf && !message.goal;
+  message.fromId === "user" && message.admissionKind === "person" && !message.synthetic && message.origin === undefined &&
+  (!message.execution || message.execution.source === "person");
 const keyOf = (agent: string, conversation: string) => JSON.stringify([agent, conversation]);
 /** Told lines kept on one piece of work: the newest, enough to say what the person already knows. */
 const TOLD_KEPT = 5;
@@ -133,7 +133,7 @@ function validRecord(row: CurrentWork): boolean {
     isStrings(row.awaiting ?? []) &&
     WORK_STATUSES.includes(row.status) &&
     (row.wait === undefined || typeof row.wait === "string" && Object.hasOwn(WORK_WAITS, row.wait)) &&
-    (row.onDrain === undefined || row.onDrain === "reassess" || row.onDrain === "continue") &&
+    (row.onDrain === undefined || row.onDrain === "answered" || row.onDrain === "reassess" || row.onDrain === "continue") &&
     (row.unresolved === undefined || row.unresolved === true) &&
     (row.executions === undefined ||
       (Array.isArray(row.executions) &&
@@ -361,6 +361,23 @@ export class WorkAttention {
     const value = this.live(stamp);
     return !!value && (value.owner === participant || value.peers.includes(participant));
   }
+  canSendReceipt(stamp: WorkStamp, owner: string, conversation: string): boolean {
+    const work = this.receiptRoot(stamp.id, owner, conversation);
+    if (!work || !sameRequest(work, stamp)) return false;
+    if (work.status === "answered") return true;
+    const current = this.current.get(keyOf(owner, conversation));
+    return work.status === "waiting" && work.wait === "focus" && !!current && current.id !== work.id && current.epoch === work.epoch;
+  }
+  noticeWork(id: string, owner: string, conversation: string): WorkStamp | undefined {
+    const work = this.receiptRoot(id, owner, conversation);
+    return work && this.stamp(work);
+  }
+  private receiptRoot(id: string, owner: string, conversation: string): CurrentWork | undefined {
+    const work = this.roots.get(id);
+    if (work?.owner !== owner || work.conversation !== conversation || work.unresolved ||
+      work.epoch !== this.epochOf(owner, conversation) || work.status === "cancelled" || this.terminations.has(id)) return;
+    return work;
+  }
   /** Only a drained human message can claim or amend foreground work. */
   begin(agent: string, conversation: string, messages: readonly InboundMessage[]): WorkStamp | undefined {
     const humans = messages.filter(personMessage),
@@ -384,6 +401,7 @@ export class WorkAttention {
         onDrain: undefined,
         generation: previous && previous.id !== admitted.id ? this.generation(agent, conversation) + 1 : admitted.generation,
       };
+      if (asksToContinue(first)) this.dropRefusals(next);
       this.roots.set(next.id, next);
       this.current.set(keyOf(agent, conversation), next);
       this.save();
@@ -424,10 +442,17 @@ export class WorkAttention {
           peers: [],
           awaiting: [],
         };
+    if (asksToContinue(first)) this.dropRefusals(next);
     this.current.set(keyOf(agent, conversation), next);
     this.roots.set(next.id, next);
     this.save();
     return this.stamp(next);
+  }
+  /** Explicit resumption may propose an alternative without restoring an unoffered tool. */
+  private dropRefusals(work: CurrentWork): void {
+    if (!work.unavailable?.some(block => block.refused)) return;
+    const failures = work.unavailable.filter(block => !block.refused);
+    work.unavailable = failures.length ? failures : undefined;
   }
   /** Explicitly reclaim a paused request after other work has finished. Persist focus and wait together. */
   resumePlan(stamp: WorkStamp): boolean {
@@ -607,11 +632,16 @@ export class WorkAttention {
       this.save();
     }
   }
-  capability(stamp: WorkStamp, participant: string, tool: string, available: boolean): void {
+  capability(stamp: WorkStamp, participant: string, tool: string, available: boolean | "not-offered"): void {
     const work = this.live(stamp);
     if (!work || !this.valid(stamp, participant)) return;
     const before = work.unavailable ?? [],
       kept = before.filter(block => block.participant !== participant || block.tool !== tool);
+    // A scope refusal must never replace an observed capability failure.
+    if (available === "not-offered") {
+      if (kept.length === before.length) { work.unavailable = [...before, { participant, tool, refused: true }]; this.save(); }
+      return;
+    }
     if (!available) kept.push({ participant, tool });
     if (!available || kept.length !== before.length) {
       work.unavailable = kept.length ? kept : undefined;
@@ -625,13 +655,14 @@ export class WorkAttention {
     work.told = [...(work.told ?? []), { at, text: text.slice(0, 200) }].slice(-TOLD_KEPT);
     this.save();
   }
-  settle(stamp: WorkStamp, status: CurrentWork["status"], reason?: string, wait?: WorkWait, onDrain?: "reassess" | "continue"): void {
+  settle(stamp: WorkStamp, status: CurrentWork["status"], reason?: string, wait?: WorkWait, onDrain?: CurrentWork["onDrain"]): void {
     const value = this.live(stamp);
     if (!value) return;
     value.status = status;
     value.reason = reason;
     value.wait = status === "waiting" ? wait : undefined;
-    value.onDrain = value.wait === "dependency" ? onDrain : undefined;
+    // Losing contact with a dependency affects availability, not whether the request was answered.
+    value.onDrain = value.wait === "dependency" || value.wait === "capability" ? onDrain ?? value.onDrain : undefined;
     this.save();
   }
   cancelled(id: string): CancelledWork | undefined {
@@ -655,7 +686,7 @@ export class WorkAttention {
     this.terminations.set(id, next);
   }
   cancelledMessage(message: InboundMessage): boolean {
-    const id = messageWorkId(message);
+    const id = messageWorkId(message) ?? message.noticeOf;
     return (!!id && this.terminations.has(id)) || (personMessage(message) && this.cancelledInputs.has(message.id));
   }
   /** The durable revocation is committed before the caller interrupts any executor. */
@@ -776,6 +807,11 @@ export function workHistoryConversation(stamp: WorkStamp | undefined, agentId: s
   );
 }
 
+export function noticeHistory(registry: AgentRegistry, focus: WorkAttention | undefined, agent: string, conversation: string, noticeOf?: string): AgentRegistry {
+  const stamp = noticeOf === undefined ? undefined : focus?.noticeWork(noticeOf, agent, conversation);
+  return stamp ? workRegistry(registry, agent, conversation, workHistoryConversation(stamp, agent, conversation), stamp) : registry;
+}
+
 /**
  * The registry a turn of this work sees: the conversation's name resolves to the person's thread for
  * the transcript and to the work's own scope for durable state. The original conversation stays the
@@ -833,7 +869,7 @@ export function workRegistry(
   return new Proxy(base, {
     get(target, key) {
       if (key === "readTranscript") return (agent: string, thread?: string) => target.readTranscript(agent, historyOf(agent, thread));
-      if (key === "readDurableState") return (agent: string, thread?: string) => target.readDurableState(agent, stateOf(agent, thread));
+      if (key === "readDurableState") return (a: string, t?: string, scope?: string) => target.readDurableState(a, stateOf(a, t), scope);
       if (key === "writePlan")
         return (agent: string, text: string, thread?: string) => target.writePlan(agent, text, stateOf(agent, thread));
       if (key === "writeTodos")

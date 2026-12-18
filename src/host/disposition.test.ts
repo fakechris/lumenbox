@@ -1,18 +1,32 @@
 /**
  * Vendor codes are not one kind of 429 (INV-1612).
  *
- * The phrase scan still catches the sentences we already knew. What it cannot see is a code
- * that never appears in the message: OpenAI's error.code, Anthropic's details.error_code,
+ * The retry controller requires a protocol fact, including codes
+ * that never appear in the message: OpenAI's error.code, Anthropic's details.error_code,
  * a numeric 2056. A rate code also has to beat a quota sentence sitting next to it, or a
  * 2062 that mentions the plan would rest the account.
  */
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { OpenAIWireError } from "./openai-wire.ts";
 import { dispositionOf } from "./disposition.ts";
 import { classifyFailure, decideRetry } from "./transient.ts";
 
 const noRetry = (error: unknown) => decideRetry({ error, attempt: 1, aborted: false, outputProduced: false });
+
+test("Go plan exhaustion uses the structured type, including a status-prefixed SDK envelope", () => {
+  const error = { type: "GoUsageLimitError", message: "monthly" };
+  const body = { type: "error", error };
+  for (const failure of [{ status: 429, error: body }, new OpenAIWireError(429, JSON.stringify(body)),
+    { status: 429, message: "429 " + JSON.stringify(body) }]) {
+    assert.equal(classifyFailure(failure), "usage_limit");
+    assert.equal(noRetry(failure).retry, false);
+  }
+  assert.equal(classifyFailure({ status: 429, message: "GoUsageLimitError monthly" }), "capacity");
+  assert.equal(classifyFailure({ status: 429, error: { type: "rate_limit_error", message: error.type } }), "capacity");
+  assert.equal(classifyFailure({ status: 401, error }), "permanent");
+});
 
 test("MiniMax 2056 rests and 2062 does not, including when the sentence says the opposite", () => {
   const quota = { status: 429, error: { type: "rate_limit_error", message: "limit", code: 2056 } };
@@ -65,4 +79,11 @@ test("an unknown 429 stays capacity and does not rest the account", () => {
   assert.equal(dispositionOf(unknown), undefined);
   assert.equal(classifyFailure(unknown), "capacity");
   assert.equal(noRetry(unknown).retry, true);
+});
+
+test("OpenAI error metadata survives long details, without parsing quoted diagnostics as codes", () => {
+  for (const [code, expected] of [["insufficient_quota", "quota_hold"], ["rate_limit_exceeded", "retry_after"], ["other", undefined]]) {
+    const detail = JSON.stringify({ error: { message: "insufficient_quota".repeat(200), code } });
+    assert.equal(dispositionOf(new OpenAIWireError(429, detail)), expected);
+  }
 });

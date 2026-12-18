@@ -153,49 +153,34 @@ test("click_target finds the control on a fresh frame and sends an ordinary clic
   assert.match((await computerWithVision(box, ask, {}, { ...boxAnswer(0.9), mode: () => "off" })).error!, /not switched on/);
 });
 
-test("the guard sends a click on what looks like send/pay/delete to the gate, and only ever adds an approval", async () => {
-  const { approvalOf, GUARD_AT } = await import("./computer-vision.ts");
-  const reading = (choice: string, confidence: number, mode: JevMode = "on", fail = false): SwitchDeps => ({
-    mode: point => (point === "computer_guard" ? mode : "off"),
-    client: () => async request => {
-      if (fail) throw new Error("down");
-      assert.equal(Object.values(request.questions)[0]!.type, "choice");
-      return { model: "m", ms: 1, answers: { kind: { type: "choice", choice, confidence, probabilities: { [choice]: confidence } } } };
-    },
-    record: () => {},
-    log: () => {},
-  });
+test("an explicit guard checks each entire input batch once without depending on a visual reading", async () => {
+  const { approvalOf } = await import("./computer-vision.ts");
+  const deps: SwitchDeps = {
+    mode: point => point === "computer_guard" ? "on" : "off",
+    client: () => undefined, record: () => {}, log: () => {},
+  };
+  const batches = [click, [{action:"click_element", ref:"obs:a1"}], [{action:"key", key:"Return"}],
+    [{action:"type", text:"x"}, ...click], [...click, ...click], [{action:"screenshot"}, ...click]] as ComputerAction[][];
+  for (const batch of batches) {
+    const box = fakeBox();
+    const findings: string[] = [];
+    const stopped = await computerWithVision(box, batch, {guard: finding => {
+      findings.push(finding);
+      return {allow:false, reason:"waiting", approvalId:"ap-1"};
+    }}, deps);
+    assert.deepEqual(approvalOf(stopped), {approval:{id:"ap-1"}});
+    assert.equal(findings.length, 1);
+    assert.equal(box.calls.length, 0);
+    await computerWithVision(box, batch, {guard: () => ({allow:true})}, deps);
+    assert.equal(box.calls.length,1);
+    assert.match((await computerWithVision(box, batch, {}, deps)).error!, /no approval channel/);
+    assert.equal(box.calls.length,1);
+  }
   const box = fakeBox();
-  const findings: string[] = [];
-  const refuse = (finding: string) => { findings.push(finding); return { allow: false as const, reason: "waiting for a person", approvalId: "ap-1" }; };
-
-  const stopped = await computerWithVision(box, click, { guard: refuse }, reading("send", 0.9));
-  assert.equal(stopped.outcome, "refused");
-  assert.deepEqual(approvalOf(stopped), { approval: { id: "ap-1" } }, "the turn waits on the approval like a browser click's");
-  assert.equal(box.calls.length, 1, "only the marked frame was taken; the click was not sent");
-  assert.deepEqual(box.calls[0]!.options.mark, { x: 60, y: 180, width: 80, height: 40 });
-  assert.equal(findings[0], "click at (100, 200) on a control that looks like it will send (desktop, read from the screen)", "no confidence in the words, so a grant matches the retry");
-
-  box.calls.length = 0;
-  await computerWithVision(box, click, { guard: () => ({ allow: true }) }, reading("send", 0.9));
-  assert.equal(box.calls.length, 2, "approved: the frame, then the click");
-  box.calls.length = 0;
-  await computerWithVision(box, click, { guard: refuse }, reading("other", 0.95));
-  assert.equal(box.calls.length, 2, "an ordinary control is clicked as before");
-  box.calls.length = 0;
-  await computerWithVision(box, click, { guard: refuse }, reading("delete", GUARD_AT - 0.1));
-  assert.equal(box.calls.length, 2, "an unsure reading adds no gate");
-  box.calls.length = 0;
-  await computerWithVision(box, click, { guard: refuse }, reading("send", 0.9, "on", true));
-  assert.equal(box.calls.length, 2, "a failed reading is today's behaviour");
-  box.calls.length = 0;
-  await computerWithVision(box, click, { guard: refuse }, reading("send", 0.9, "shadow"));
-  assert.equal(box.calls.length, 2, "shadow only records");
-  box.calls.length = 0;
-  await computerWithVision(box, [{ action: "key", key: "Return" } as ComputerAction, ...click], { guard: refuse }, reading("send", 0.9));
-  assert.equal(box.calls.length, 1, "a batch whose first write is not a click is not read");
-  assert.equal(approvalOf(await computerWithVision(fakeBox(), click, {}, reading("pay", 0.9))).approval, undefined);
-  assert.match((await computerWithVision(fakeBox(), click, {}, reading("pay", 0.9))).error!, /no approval channel/);
+  await computerWithVision(box, [{action:"screenshot"}], {}, deps);
+  await computerWithVision(box, click, {}, {...deps,mode:()=>"shadow"});
+  await computerWithVision(box, click, {}, {...deps,mode:()=>"off"});
+  assert.equal(box.calls.length,3);
 });
 
 test("click_target with an outline chooses from the clickable controls, looks twice when unsure, and never asks for text (INV-1479)", async () => {

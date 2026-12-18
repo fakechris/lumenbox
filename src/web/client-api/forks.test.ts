@@ -1,3 +1,4 @@
+import { fixtureAdmission } from "../../testing/admission.ts";
 /**
  * Background runs in `/api/v1` (INV-2710): what the page shows of a conversation's forks is what a phone reads, a fork's own
  * conversation is read as its parent's and written in by nobody, a stop is the page's stop, and a fork's steps reach `/changes`.
@@ -62,7 +63,7 @@ test("two forks on the real stack — one waiting on a bubbled approval, one don
       return { say: "Both are under way." };
     },
     drive: async ({ bus, registry, frontId }) => {
-      bus.sendFromUser(frontId, "Check the status and count, in the background.");
+      bus.sendFromUser(frontId, "Check the status and count, in the background.", fixtureAdmission());
       await bus.runExclusive(frontId, { userDriven: true });
       const until = async (what: string, ok: () => boolean) => {
         for (const deadline = Date.now() + 10_000; !ok() && Date.now() < deadline;) await new Promise(resolve => setTimeout(resolve, 10));

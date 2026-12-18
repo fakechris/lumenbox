@@ -9,7 +9,7 @@
  * agent named), or just go on the record for the next turn to read.
  *
  * Defaults follow where the job came from. A foreground command that outlived its window was
- * not meant to be waited on, so it wakes only on failure; a job started with `background: true`
+ * wakes its active work, or wakes on failure without work; a job started with `background: true`
  * was never watched before this and still is not unless the agent asks.
  */
 
@@ -21,14 +21,15 @@ export const ON_END_VALUES: readonly OnEnd[] = ["wake", "wake_on_failure", "reco
 /** The schema fragment the bash tool spreads into its properties. */
 export function onEndSchema(): Record<string, unknown> {
   return {
+    service: { type: "string", description: "With background:true on a personal Box, start or reuse a named service beyond this run. Omit on_end and wake_when. No exit note or wake. Check readiness and stop with Jobs." },
     on_end: {
       type: "string",
       enum: [...ON_END_VALUES],
       description:
-        "What to do when this command ends after your turn has moved on. `wake_on_failure` (the default for a " +
-        "command that outlives its foreground window) wakes you only on a non-zero exit, or when the output matches " +
+        "For foreground overruns, active work defaults to `wake`, otherwise `wake_on_failure`. " +
+        "The latter wakes you only on a non-zero exit, or when the output matches " +
         "`wake_when`; `wake` wakes you whatever the exit; `record` never wakes you — the end is noted in your next " +
-        "turn. A `background: true` job is not watched unless you pass this. To wait for a result you need now, " +
+        "turn. Background jobs default to record. To wait for a result you need now, " +
         "use `Jobs wait` instead of a sleep: it costs nothing while it waits.",
     },
     wake_when: {
@@ -43,44 +44,9 @@ export function parseOnEnd(raw: unknown): OnEnd | undefined {
   return typeof raw === "string" && (ON_END_VALUES as readonly string[]).includes(raw) ? (raw as OnEnd) : undefined;
 }
 
-/**
- * A command whose whole body is waiting — `sleep 30`, `tail -f log`, `wait`, `inotifywait …` —
- * joined by `;`, `&&` or newlines. Its end carries no news, and the agent is told to use
- * `Jobs wait` instead of spending a turn on it.
- */
-export function isWaitOnly(command: string): boolean {
-  const steps = command
-    .split(/\n|;|&&|\|\|/)
-    .map(step => step.trim())
-    .filter(step => step !== "" && step !== "true");
-  if (steps.length === 0) return false;
-  return steps.every(step => /^sleep\s+\d+(\.\d+)?[smhd]?$/.test(step) || /^wait(\s+\S+)?$/.test(step) || /^inotifywait\b/.test(step) || followsOneFile(step));
-}
-
-/**
- * A shell polling pattern — `sleep 12; stat …`, `sleep 25 && ls …`, or a `for`/`while`/`until`
- * loop that sleeps between checks. Like `isWaitOnly`, its exit 0 carries no news worth a wake
- * turn; the agent should use `Jobs wait` instead of polling with `sleep`.
- */
-export function isPollingCommand(command: string): boolean {
-  const trimmed = command.trim();
-  if (!trimmed) return false;
-  if (/\b(?:for|while|until)\b[\s\S]*\bdo\b[\s\S]*\bsleep\s+\d/.test(trimmed)) return true;
-  const steps = trimmed
-    .split(/\n|;|&&|\|\|/)
-    .map(step => step.trim())
-    .filter(step => step !== "" && step !== "true");
-  return steps.length >= 2 && /^sleep\s+\d+(\.\d+)?[smhd]?$/.test(steps[0]!);
-}
-
-/** `tail -f <file>` in its spellings, an optional `timeout N` in front: flags, at most one count, one path. */
-function followsOneFile(step: string): boolean {
-  const words = step.split(/\s+/);
-  if (words[0] === "timeout" && /^\d+[smhd]?$/.test(words[1] ?? "")) words.splice(0, 2);
-  if (words.shift() !== "tail") return false;
-  if (!words.some(word => /^-[a-zA-Z]*[fF][a-zA-Z]*$/.test(word) || /^--follow(=\S+)?$/.test(word))) return false;
-  const paths = words.filter(word => !word.startsWith("-") && !/^[+-]?\d+[kMG]?$/.test(word));
-  return paths.length === 1;
+/** A command is opaque. Only the job contract and its owner determine notification. */
+export function foregroundOnEnd(raw: unknown, hasWork: boolean): OnEnd {
+  return parseOnEnd(raw) ?? (hasWork ? "wake" : "wake_on_failure");
 }
 
 export interface JobEnd {

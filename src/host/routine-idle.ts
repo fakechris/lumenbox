@@ -49,6 +49,8 @@ export interface IdleOwner {
 
 /** A routine paused for this reason that reports to a chat: what the explanation names. */
 export interface IdledRoutine {
+  agent?: string;
+  boxId?: string;
   slug: string;
   name: string;
   deliver: string;

@@ -1,0 +1,2 @@
+section: Automations
+A run of a timed task can be opened whole. "Open the whole run" on a run's row shows, in one panel and in this order: what the run was and when; its result; what it produced (what it sent, with the receipt, and what it delivered); and how it did it, as what it was told and each step in order, with a step that failed marked. A run from before the task's conversation was last renewed opens the same way. The list you opened it from stays where it was.

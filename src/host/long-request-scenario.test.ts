@@ -1,3 +1,4 @@
+import { fixtureAdmission } from "../testing/admission.ts";
 /**
  * A request that does not fit in one turn's budget is carried by the host (INV-1823).
  *
@@ -63,7 +64,7 @@ test("a plain request that needs 245 tool calls finishes without /goal and witho
       return { call: "write_file", input: { path: `/home/box/work/part-${writes}.txt`, content: `artifact ${writes}` } };
     },
     drive: async ({ bus, frontId, files }) => {
-      bus.sendFromUser(frontId, "Write all 245 artifacts, one file each.");
+      bus.sendFromUser(frontId, "Write all 245 artifacts, one file each.", fixtureAdmission());
       await bus.wake(frontId);
       const task = () => tasks.list().find(row => row.title.startsWith("Write all 245"));
       await settled(() => task()?.status === "done" || task()?.pursuit?.status === "paused", 15_000);
@@ -103,7 +104,7 @@ test("a continuation whose turn cannot open is tried again by itself, and the re
       return { call: "write_file", input: { path: `/home/box/work/part-${writes}.txt`, content: `artifact ${writes}` } };
     },
     drive: async ({ bus, frontId, files }) => {
-      bus.sendFromUser(frontId, "Write all 90 artifacts, one file each.");
+      bus.sendFromUser(frontId, "Write all 90 artifacts, one file each.", fixtureAdmission());
       await bus.wake(frontId);
       const task = () => tasks.list().find(row => row.title.startsWith("Write all 90"));
       await settled(() => task()?.status === "done" || task()?.pursuit?.status === "paused", 15_000);
@@ -140,7 +141,7 @@ test("a request that stops making progress is not continued for ever, and its ce
       return { call: "write_file", input: { path: `/home/box/work/part-${writes}.txt`, content: `artifact ${writes}` } };
     },
     drive: async ({ bus, frontId, files }) => {
-      bus.sendFromUser(frontId, "Keep writing artifacts until I say stop.");
+      bus.sendFromUser(frontId, "Keep writing artifacts until I say stop.", fixtureAdmission());
       await bus.wake(frontId);
       const task = () => tasks.list().find(row => row.title.startsWith("Keep writing"));
       await settled(() => task()?.pursuit?.status === "paused", 15_000);
@@ -192,7 +193,7 @@ test("a submission on the last model call is reported as delivered, not unfinish
       return { call: "write_file", input: { path: `/home/box/work/part-${calls}.txt`, content: `section ${calls}` } };
     },
     drive: async ({ bus, frontId, goalLoop }) => {
-      bus.sendFromUser(frontId, "Prepare the report and submit it.");
+      bus.sendFromUser(frontId, "Prepare the report and submit it.", fixtureAdmission());
       await bus.wake(frontId);
       for (;;) {
         await bus.idle();

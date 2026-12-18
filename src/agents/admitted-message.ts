@@ -4,13 +4,23 @@ import type { GoalMarker } from "../host/goal-mode.ts";
 import type { ResumeMarker } from "../host/resume.ts";
 import type { Lane } from "./admission-options.ts";
 
+/** Assigned by the bus at the door, before focus and durable admission. */
+export type AdmissionKind = "person" | "host" | "peer-request" | "peer-notice";
+
 export interface InboundMessage {
+  execution?: import("./execution-ref.ts").ExecutionRef;
+  admissionKind?: AdmissionKind; // absent on older inbox entries
   orgReader?: import("../host/org-reads.ts").MemberStamp;
+  forkReceipt?: string; // Host-issued parent report, never reconstructed from its display text.
   jobBatch?: import("./job-receipt.ts").JobBatch;
   /** Explicit transport relation; no component infers task ownership from conversation activity. */
   workRelation?: "new" | "continue";
+  /** Parsed at a person's admission, never reinterpreted from replayed text. */
+  continuationCommand?: true;
   /** Host-stamped root work. Agent tools cannot choose its identity or participants. */
   work?: import("./work-attention.ts").WorkStamp; informational?: true;
+  /** Cancellation lineage only; a receipt does not inherit the work's authority. */
+  noticeOf?: string;
   /** Host-only review snapshot; persisted with admission, never parsed from model prose. */
   audit?: import("../host/audit-context.ts").AuditContext;
   /** Host-only continuation lineage, persisted with the admission. */

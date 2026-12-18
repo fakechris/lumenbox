@@ -300,3 +300,22 @@ test("a spooled file can still go whole when a compatible daemon explicitly lack
   }, "test", { spooled: { path, size: content.length } });
   assert.equal(sent, content.toString("base64"));
 });
+
+test("a report write never falls back to ordinary writes on an older Box", async () => {
+  const paths: string[] = [];
+  const { server, url } = await serve((path, respond) => {
+    paths.push(path);
+    respond(path === "/fs/write" ? 200 : 404, "{}");
+  });
+  try {
+    const client = new BoxClient({ baseUrl: url, token: "fixture" });
+    const path = "/work/report";
+    await assert.rejects(client.writeFile(path, "note", path + "2"), { kind: "refused" });
+    const failure = await failureOf(client.writeFile(path, "note", path));
+    assert.equal(failure.kind, "refused");
+    assert.match(failure.message, /Update the Box/);
+    assert.deepEqual(paths, ["/fs/write-report"]);
+    await client.writeFile(path, "normal");
+    assert.deepEqual(paths, ["/fs/write-report", "/fs/write"]);
+  } finally { server.close(); }
+});

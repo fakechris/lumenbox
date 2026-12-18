@@ -3,7 +3,7 @@ import { PermissionsPrefsStore } from "./permissions-store.ts";
 import { CustomConnectorStore, customConnectorsToMcpConfigs } from "./custom-connectors.ts";
 import { GovernanceLedger, resourceKey, routineResource } from "./work-governance.ts";
 import { ResultChecks } from "./result-check-policy.ts";
-import { runResultCheck } from "./result-check-runner.ts"; import { settleDelivered, settleReviews, type SettleWorld } from "./review-settle.ts";
+import { runResultCheck } from "./result-check-runner.ts"; import { settleDelivered, settleDeliveredBy, settleReviews, type SettleWorld } from "./review-settle.ts";
 import { requestsResultCheck } from "./task-delivery.ts";
 import { taskAttentionChanged, wakeOnPersonWord } from "./task-attention.ts"; import { workOf } from "./person-word.ts"; import { taskHasStanding } from "./turn-standing.ts"; import { HeardRecord } from "../agents/heard-record.ts";
 import { longRequestLimits } from "./long-request.ts";
@@ -60,7 +60,7 @@ import { McpFace } from "./mcp-face.ts";
 import { ModelRelay } from "./model-relay.ts";
 import { DelegateSessions } from "./delegate-sessions.ts"; import { enginesOffered } from "./presets.ts";
 import { EXTENSIONS_SERVER, Extensions, extensionsDir } from "./extensions.ts";
-import { Effects } from "./effects.ts"; import { pendingReminders, reminderPrompt } from "./reminders.ts";
+import { Effects } from "./effects.ts"; import { handoff } from "./execution-handoff.ts"; import { pendingReminders } from "./reminders.ts";
 import { Orchestrations, orchestrationSettings } from "./orchestrate.ts"; import { planCards } from "./plan-cards.ts"; import { watchDependencies } from "./task-deps.ts";
 import { FileVersions } from "./files.ts";
 import {
@@ -76,6 +76,7 @@ import {
   type InterruptedTurnApproval,
   openTurnFor,
 } from "./resume.ts";
+import { reconcileCustody, recoveryReporter } from "./recovery-interrupt.ts";
 import { cutBeforeFirstStep, resumeMarkerOf, recoveryTurns } from "./resume-shape.ts";
 import { approvalsHolding, describeHolding, openTurnsOf } from "./approval-wait.ts"; import { OUTBOX_FILE, OutboxDrafts } from "./outbox-drafts.ts";
 import { workReviewer } from "./work-brief.ts";
@@ -120,7 +121,7 @@ import { DisplayLease } from "../box/display-lease.ts";
 import { AttachedBoxProvisioner, resolveBoxProvisioner, type BoxProvisioner } from "../box/provisioner.ts";
 import { type BoxEntry, desktopIndexOn, tokenOf } from "../box/boxes.ts";
 import { planChild, childAdmission, childRuntime } from "./child-scope.ts";
-import { classifyBox, type BoxClass } from "../box/access.ts";
+import { authorityFor } from "./box-authority.ts"; import { classifyBox, type BoxClass } from "../box/access.ts";
 import type { ResolutionConfig, DesktopResources } from "../protocol/index.ts";
 import { stopAgent } from "./stop.ts";
 import type { ApprovalEnding } from "./approval-ending.ts";
@@ -153,14 +154,15 @@ import { conversationIdle } from "../agents/conversation-idle.ts";
 import type { HostProcessDeps, HostRunner } from "./host-runner.ts";
 import type { Vault } from "./vault.ts";
 import type { OAuthGate } from "./oauth.ts";
-import { readsExternalContent, Rememberer, summariseExchange, turnReadOutside } from "./remember.ts"; import { inboundChannel } from "./model-text.ts";
+import { readsExternalContent, Rememberer, summariseExchange, turnReadOutside } from "./remember.ts";
 import type { HistoryEntry } from "./compaction.ts";
 import { memoryRef } from "./memory.ts";
 import type { PitfallSource } from "./pitfalls.ts";
 import { type OrgSkillRoot, SkillCache } from "./skills.ts";
 import { parseSchedule, type Schedule, type Scheduled, Scheduler } from "./schedule.ts"; import { lastPersonMessage } from "./routine-idle.ts"; import { goalLimitAlerts } from "./continuous-work.ts";
-import { heartbeatAgentOf, heartbeatItems, heartbeatSlug, readStanding, standingBoxDir } from "./standing.ts";
-import { UsageLog } from "./usage.ts"; import type { SpendLimits } from "./spend-limits.ts"; import { PersonRecords } from "./person.ts"; import { ORG_KNOWLEDGE_FILE, OrgKnowledge } from "./org-knowledge.ts"; import { MEMORY_CONFLICTS_FILE, MemoryConflicts } from "./memory-conflicts.ts"; import { boxRegistrationModeAt } from "./installation.ts"; import { principalsPath } from "./principals.ts";
+import { bindHeartbeat } from "./routine-runner.ts";
+import { heartbeatItems, heartbeatSlug, readStanding, standingBoxDir } from "./standing.ts";
+import { UsageLog } from "./usage.ts"; import type { SpendLimits } from "./spend-limits.ts"; import { PersonRecords } from "./person.ts"; import { ORG_KNOWLEDGE_FILE, OrgKnowledge } from "./org-knowledge.ts"; import { MEMORY_CONFLICTS_FILE, MemoryConflicts } from "./memory-conflicts.ts"; import { boxRegistrationModeAt } from "./installation.ts"; import { Principals, principalsPath } from "./principals.ts";
 import { AcpDelegates } from "./acp-delegate.ts";
 import { worktreeState } from "./worktree-state.ts";
 import { CredentialChecks } from "./credential-waits.ts";
@@ -307,7 +309,7 @@ const HEARTBEAT_SCHEDULE: Schedule = (() => {
 })();
 
 export class Orchestrator {
-  readonly registry: AgentRegistry;
+  readonly registry: AgentRegistry; isolatedInstance?: import("./box-authority.ts").InstanceReader;
   readonly bus: AgentBus;
   /** The installation's default client. Replaced whole by `setDefaultProvider`, never mutated. */
   private client: Anthropic;
@@ -353,14 +355,14 @@ export class Orchestrator {
         continue;
       }
       if (heartbeatItems(text).length === 0) continue;
-      out.push({
+      out.push(bindHeartbeat({
         slug: heartbeatSlug(agent.id),
         name: `${agent.profile.name}'s heartbeat`,
         path: `${standingBoxDir(agent.id, standingRoot(this.boxEntryOf(agent.id)))}/HEARTBEAT.md`,
         schedule: HEARTBEAT_SCHEDULE,
         runAs: agent.id,
         boxId: this.registry.boxOf(agent.id).id,
-      });
+      }, agent.id, agent.profile.name));
     }
     return out;
   }
@@ -681,8 +683,9 @@ export class Orchestrator {
   });
 
   readonly scheduler = new Scheduler({
+    scopeBox: agent => this.boxFor(agent),
     allowed: skill => !this.governance.revoked(routineResource(skill)),
-    homeBox: () => this.registry.box.id, // its routines keep their bare slug in the run ledger; another box's are told apart (INV-2756)
+    homeBox: () => this.registry.box.id, routineDrafts: () => this.outboxDrafts.list(),
     precheck: async (skill, agent) => this.credentials.forRoutine(skill, agent), // skipped and held with missing_credentials (INV-1666)
     check: boxCheck(this, () => routineOutboundForHost(this, this.options)),
     idle: { lastPersonAt: boxId => lastPersonMessage(this.bus.heard, this.registry.agentsIn(boxId ?? this.registry.box.id).map(agent => agent.id)), continuous: id => this.spendLimits?.alertsOnly(id) === true }, spentSinceAgent: (sinceMs, agentId) => this.usage.spentSinceAgent(sinceMs, agentId), workDirOf: agent => workDir(this.registry.tryGet(agent) !== undefined ? this.boxEntryOf(agent) : undefined), // the run's prompt names its box's (INV-1737)
@@ -704,12 +707,11 @@ export class Orchestrator {
     // A skill runs on the box its file is in, as that box's first agent; the installation's first agent only when the box has none.
     defaultAgent: boxId =>
       (boxId !== undefined ? this.registry.agentsIn(boxId)[0]?.id : undefined) ?? this.registry.list()[0]?.id,
-    // A heartbeat is the agent's own routine — its HEARTBEAT.md — so it runs as that agent, as a skill runs as its writer.
-    writerOf: slug => {
-      const owner = heartbeatAgentOf(slug);
-      if (owner === undefined) return this.skillProvenance.writerOf(slug);
-      const agent = this.registry.tryGet(owner);
-      return agent === undefined ? undefined : { agentId: agent.id, agentName: agent.profile.name };
+    writerOf: (slug, boxId) => {
+      const writer = this.skillProvenance.writerOf(slug);
+      if (!writer || !this.registry.tryGet(writer.agentId)) return;
+      if (boxId && this.registry.boxOf(writer.agentId).id !== boxId) return;
+      return writer;
     },
     // So the scheduler can tell "agent: Ada" from "agent: <somebody else>" — the gate it applies to a name that came out of a writable file.
     resolveAgent: name => {
@@ -794,13 +796,14 @@ export class Orchestrator {
       checks: this.resultChecks, verifications: this.verifications, tasks: this.tasks,
       candidates: () => this.registry.list().filter(agent => !task.assigneeId || this.registry.boxOf(agent.id).id === this.registry.boxOf(task.assigneeId).id).map(agent => agent.id), nameOf: id => this.registry.tryGet(id)?.profile.name ?? id, isAgent: id => this.registry.has(id),
       read: async (current, path) => { const box = current.assigneeId ? this.boxFor(current.assigneeId) : undefined; if (!box) throw new Error("No computer is available for this check"); const file = await box.downloadFile(path); const bytes = Buffer.from(file.base64, "base64"); if (bytes.length !== file.size || bytes.length > 10 * 1024 * 1024) throw new Error("Incomplete or oversized file bytes"); return bytes; },
-      ask: async (reviewerId, prompt, audit, conversation) => { const messageId = randomUUID(); await this.prompt(reviewerId, prompt, undefined, { audit, conversation, messageId, steerable: false, lane: "background", origin: "host:audit" }); return this.replyForMessage(reviewerId, messageId, conversation); },
+      ask: async (reviewerId, prompt, audit, conversation) => { const messageId = randomUUID(); await this.prompt(reviewerId, prompt, undefined, { execution: {kind:"derived",source:"audit",id:audit.taskId}, audit, conversation, messageId, steerable: false, lane: "background", origin: "host:audit" }); return this.replyForMessage(reviewerId, messageId, conversation); },
       log: line => console.error(`[check] ${line}`),
     }).catch(error => console.error(`[check] ${task.id}: ${error instanceof Error ? error.message : String(error)}`)).finally(() => this.auditing.delete(task.id));
   }
 
   /** What the settle rule reads (INV-1904): the board, who is an agent, whether a check of the result runs. The board sweep calls settleReviews, hourly and at start. */
-  settleWorld(): SettleWorld { return { board: this.tasks ?? { get: () => undefined, list: () => [] }, isAgent: id => this.registry.has(id), checking: task => this.auditing.has(task.id), checks: this.resultChecks }; }
+  settleWorld(): SettleWorld { return { board: this.tasks ?? { get: () => undefined, list: () => [] }, isAgent: id => this.registry.has(id), checking: task => this.auditing.has(task.id), checks: this.resultChecks,
+    turnRunning: id => this.bus.flight.all().some(turn => turn.turnId === id) }; }
   settleReviews(now = new Date()): string[] { return this.tasks ? settleReviews(this.tasks, this.settleWorld(), now) : []; }
   /** The box workspace as path→hash, or undefined when there is no box to ask. */
   private async workspaceManifest(): Promise<Map<string, string> | undefined> {
@@ -836,9 +839,9 @@ export class Orchestrator {
     if (this.tasks !== undefined) this.tasks.onChange(task => this.maybeLearnFrom(task));
     this.scopes = options.scopes === null ? undefined : (options.scopes ?? new ScopeStore());
     this.bundles = options.bundles ?? new BundleStore();
-    this.rules =
-      options.rules ??
-      new RuleStore(undefined, change => this.policy.notifyRulesLoaded(change), line => console.error(`[rules] ${line}`));
+    this.registry = options.registry ?? new AgentRegistry();
+    this.rules = options.rules ??
+      new RuleStore(undefined, change => this.policy.notifyRulesLoaded(change), line => console.error(`[rules] ${line}`), () => ({ agents: this.registry.list().map(a => ({id: a.id, name: a.profile.name})), principals: new Principals().list() }), join(agentboxHome(), "rule-subjects"));
     this.mcpFromConfig = options.mcp === undefined;
     const mcpLog = (line: string) => console.error(`[mcp] ${this.options.vault ? outboundRedactor(this.options.vault.heldValues())(line) : line}`);
     this.mcp =
@@ -857,7 +860,7 @@ export class Orchestrator {
       options.turns === null
         ? undefined
         : (options.turns ??
-          new TurnLedger(turnLedgerPath(), line => console.error(`[turns] ${line}`)));
+          new TurnLedger(turnLedgerPath(), line => console.error(`[turns] ${line}`), this.scheduler.executions.boot));
     this.steps =
       options.steps === null
         ? undefined
@@ -887,6 +890,13 @@ export class Orchestrator {
           new SkillProvenance(join(agentboxHome(), "skill-provenance.jsonl")));
     // A routine's count of runs starts where it was made (INV-2689), in the box of the agent that wrote it (INV-2784).
     this.skillProvenance.routineBorn = (slug, agent) => this.scheduler.created(slug, this.registry.tryGet(agent) === undefined ? undefined : this.registry.boxOf(agent).id);
+    this.skillProvenance.indexedRoots = () => this.skillRoots();
+    this.skillProvenance.pausedSchedule = async (slug, agent) => {
+      const box = this.registry.boxOf(agent);
+      const current = await this.skillsFor(box.id).readFresh();
+      return !!current?.skills.some(s => s.path === `${skillsDir(box)}/${slug}/SKILL.md` && s.schedule && s.paused)
+        && (await this.scheduler.status()).some(row => row.boxId === box.id && row.slug === slug && row.paused && (row.kind === "schedule" || row.kind === "once"));
+    };
     this.hooks =
       options.hooks === null
         ? undefined
@@ -903,7 +913,6 @@ export class Orchestrator {
             })(),
             log: line => console.error(`[hooks] ${line}`),
           }));
-    this.registry = options.registry ?? new AgentRegistry();
     this.borrowed = new BorrowedDesktops({ lease: this.display, registry: this.registry, boxFor: agentId => this.boxFor(agentId), boxById: boxId => this.boxClients.get(boxId),
       path: join(agentboxHome(), "borrowed-desktops.json"), log: line => console.error(`[desktop] ${line}`) });
     this.templateImportPlanner = new TemplateImportPlanner(this.registry, new TemplateRecipePathStore(), boxId => this.boxClientById(boxId));
@@ -948,8 +957,8 @@ export class Orchestrator {
             pendingWork: this.pendingWork,
             policy: this.policy,
             mcp: () => this.mcp,
-            deliver: this.tell,
-            log: line => console.error(`[effects] ${line}`), report: due => this.scheduler.once({ agent: due.agentId, prompt: reminderPrompt(due), deliver: due.chat, identity: `reminder:${due.id}`, origin: "host:reminder" }),
+            ...this.handoff,
+            log: line => console.error(`[effects] ${line}`),
           });
     if (this.extensions !== undefined) {
       this.extensions.onJobDone = (jobId, text, ok) => this.effects?.jobDone(EXTENSIONS_SERVER, jobId, text, ok) ?? false;
@@ -963,7 +972,7 @@ export class Orchestrator {
             runChild: (...args) => planChild(this.bus, this.registry)(...args),
             readHandoff, ...(this.tasks !== undefined ? { board: planCards(this.tasks) } : {}), // a plan from a turn working a task: its items are cards that task waits on (INV-1740)
             // The chat limit would silently omit the last items from an assembled report.
-            deliver: (a, report, c, id, scope) => told(this.bus.deliverSystem(a, report, c, id, undefined, undefined, scope?.principalId, { maxTextLength: report.length, orgReader: scope?.orgReader }), a),
+            deliver: (a, report, c, id, scope) => this.handoff.deliver(a, report, c, id, scope, undefined, report.length),
             ...orchestrationSettings(process.env),
             resultsDir: () => process.env.AGENTBOX_ORCHESTRATIONS ?? join(agentboxHome(), "orchestrations"),
             log: line => console.error(`[orchestrate] ${line}`),
@@ -985,9 +994,7 @@ export class Orchestrator {
     this.acpDelegates = new AcpDelegates({ cancelledResource:(id,row)=>this.bus.workAttention?.cleanup(id,[row]), returnFor: (a,c,id) => this.bus.workAttention?.returnTo(a,c,id), isCancelled: id => !!this.bus.workAttention?.cancelled(id),
       ...(this.pendingWork !== undefined ? { pendingWork: this.pendingWork } : {}),
       policy: this.policy,
-      deliver: (agentId, text, conversation, workId) => {
-        this.bus.deliverSystem(agentId, text, conversation, workId);
-      },
+      deliver: this.handoff.deliver, current: this.handoff.current,
       onClose: id => this.modelRelay.endJob(id),
       log: line => console.error(`[acp] ${line}`),
     });
@@ -1000,31 +1007,21 @@ export class Orchestrator {
     this.pendingWork?.onSettled(item => { if (item.kind === "delegate" && !item.data?.mode) this.modelRelay.endJob(item.child); });
     const inbox = options.inbox === null ? undefined : (options.inbox ??
       new Inbox<InboundMessage>(inboxPath(), line => console.error(`[inbox] ${line}`)));
-    // A crash between turn.begin and inbox.start leaves both records. The turn owns
-    // these exact messages; remove the replay copy before any startup sweep closes it.
-    const ownershipKey = (agentId: string, conversation: string | undefined, messageId: string) =>
-      JSON.stringify([agentId, conversation ?? MAIN_CONVERSATION, messageId]);
-    const ownedMessages = new Set((this.turns?.interrupted({ includeForks: true }) ?? [])
-      .flatMap(turn => {
-        const entries = this.registry.tryGet(turn.agentId) === undefined ? [] :
-          this.registry.readTranscript(turn.agentId, turn.conversation ?? MAIN_CONVERSATION) as { turnId?: string; causedBy?: string[] }[];
-        const ids = [...(turn.causedBy ?? []), ...entries.filter(entry => entry.turnId === turn.id).flatMap(entry => entry.causedBy ?? [])];
-        return ids.map(id => ownershipKey(turn.agentId, turn.conversation, id));
-      }));
-    inbox?.start(inbox.pending().filter(item =>
-      ownedMessages.has(ownershipKey(item.agentId, item.message.conversation, item.message.id))
-    ).map(item => item.seq));
+    reconcileCustody(this.registry, this.turns, inbox);
     const workFocus=new WorkAttention(join(agentboxHome(),"work-attention.json"),(agent,conversation)=>this.registry.contextStore(agent,conversation).current().epoch,this.tasks?.workRoots,line=>console.error(`[work] ${line}`));
     this.bus = new AgentBus(
       this.registry,
       (...turn) => this.executeTurn(...turn),
       event => {
         options.onBusEvent?.(event); this.busNoted(event);
+        if (event.type === "turn_ended" && this.tasks) settleDeliveredBy(this.tasks, event.turnId, this.settleWorld()); // INV-3276
         if (event.type === "turn_ended") this.goalLoop?.onTurnFinished(event.agentId); // any turn ending lets a goal consider its next continuation (INV-770)
       },
       inbox,
       true, (agentId, message) => admitProgressMessage(this.tasks, agentId, message), workFocus, this.tasks?.workRoots.admission(workFocus)
     );
+    this.bus.recoveryStopped = recoveryReporter(this.exceptions);
+    if (this.pendingWork) this.pendingWork.recoveryStopped = this.bus.recoveryStopped;
     this.bus.resourcePause = id => this.governance.pendingPause(id); this.bus.heard = new HeardRecord(join(agentboxHome(), "heard"));
     this.bus.resourceAllowed = message => this.governance.allows(message);
     this.goalLoop = this.tasks === undefined ? undefined : new GoalLoop({ modelRecoveryRoot: this.registry.root,
@@ -1046,7 +1043,7 @@ export class Orchestrator {
       judgeExperiment: (prompt, agentId) => this.askCheaply(this.registry.get(agentId), prompt), // the ledger's one question per continuation (INV-1475)
       log: line => console.error(`[goal] ${line}`),
     });
-    if (this.tasks !== undefined) wakeOnPersonWord(this.tasks, this.bus, id => this.registry.has(id)); if (this.tasks !== undefined) this.tasks.onChange(task => { this.goalLoop?.onTaskChanged(task); taskAttentionChanged(this.bus, task); }); if (this.tasks !== undefined) watchDependencies(this.tasks, (task, text) => { this.bus.deliverSystem(task.assigneeId!, text, task.conversation ?? MAIN_CONVERSATION, workOf(task), taskHasStanding(task)); }); // a task whose last blocker closed wakes its assignee, as a late fork result does (INV-1740)
+    if (this.tasks !== undefined) wakeOnPersonWord(this.tasks, this.bus, id => this.registry.has(id)); if (this.tasks !== undefined) this.tasks.onChange(task => { this.goalLoop?.onTaskChanged(task); taskAttentionChanged(this.bus, task); }); if (this.tasks !== undefined) watchDependencies(this.tasks, (task, text) => { this.bus.deliverSystem(task.assigneeId!, text, task.conversation ?? MAIN_CONVERSATION, workOf(task), taskHasStanding(task), undefined, undefined, {taskBinding:{taskId:task.id,role:"executor"}}); }); // wake its assignee, as a late fork result does (INV-1740)
     this.goalGate = this.tasks === undefined ? undefined : new GoalGate({ modelRecoveryRoot: this.registry.root,
       tasks: this.tasks,
       registry: this.registry,
@@ -1698,7 +1695,7 @@ export class Orchestrator {
               "Routines you write stay paused. Then one line on what changed; do not recite the recipe." +
               (pending.bundles.length > 0 ? ` Capabilities this version expects that this box lacks: ${describeBundleGaps(pending.bundles).join("; ")}.` : ""),
             options.caller,
-            { steerable: false, lane: "background", synthetic: true } // model-text: cue
+            { execution: {kind:"root",source:"template",subject:options.caller?.userId ?? "local-owner"}, steerable: false, lane: "background", synthetic: true } // model-text: cue
           );
         } catch (error) {
           log(`import ${id}: update turn failed: ${error instanceof Error ? error.message : String(error)}`);
@@ -1744,7 +1741,7 @@ export class Orchestrator {
       });
       this.templateSetups.set(agent.id, id);
       try {
-        await this.prompt(agent.id, cue, options.caller, { steerable: false, lane: "background", synthetic: true }); // model-text: cue
+        await this.prompt(agent.id, cue, options.caller, { execution: {kind:"root",source:"template",subject:options.caller?.userId ?? "local-owner"}, steerable: false, lane: "background", synthetic: true }); // model-text: cue
       } catch (error) {
         log(`import ${id}: setup turn failed: ${error instanceof Error ? error.message : String(error)}`);
       } finally {
@@ -1801,11 +1798,16 @@ export class Orchestrator {
     conversation: string,
     acknowledge: () => void, { turnId, executionId }: Pick<TurnDeps, "turnId" | "executionId">
   ): Promise<TurnOutcome> {
-    // A resume or continuation may carry only the conversation. Restore the original admission.
-    if (conversation.startsWith("fork/") && inbound[0] && !inbound[0].childScope) {
-      const fork = this.pendingWork?.forks?.byChildConversation(agent.id, conversation);
-      if (fork?.childScope) inbound = [{ ...inbound[0], ...childAdmission(fork.childScope, fork.id) }, ...inbound.slice(1)];
+    const first = inbound[0], owner = first?.resumeOf?.recoveryOwner;
+    if (first && owner && owner.kind !== "person") {
+      const ref = first.resumeOf?.taskBinding?.parent?.forkId ?? first.resumeOf!.id;
+      inbound = [{ ...first, ...childAdmission(owner.scope, ref) }, ...inbound.slice(1)];
     }
+    if (isForkChild(conversation) && !inbound[0]?.childScope) {
+      throw new Error("Missing child admission. Review the original work with the parent before starting a new fork.");
+    }
+    if (inbound[0]?.childScope?.routineParent && !inbound[0].childScope.routineParent.runId)
+      throw new Error("The parent routine execution cannot be verified. Start from its next authorized run.");
     const principalId = inbound[0]?.principalId; await this.turnOpening(agent.id, inbound).catch(() => undefined);
     return this.executionCaller.run({
       agentId: agent.id,
@@ -1826,10 +1828,7 @@ export class Orchestrator {
 
     // Reserve identity without starting X/VNC. The first actual GUI operation starts it. A routine's run may have borrowed one (INV-2684).
     const { displayIndex, lent } = turnDesktop(this.display, agent.id, conversation, desktopIndexOn(this.registry.boxOf(agent.id), () => this.registry.displayIndexFor(agent.id)));
-    // Started on the first turn that could use them, not at boot: a CLI question should
-    // not spawn somebody's bridges as a side effect. And kicked off rather than waited
-    // on — a turn that blocks until every configured server has finished booting is a
-    // turn whose first token is hostage to the slowest thing an operator installed.
+    // Start bridges lazily so CLI work need not wait.
     const isolated = this.registry.contextMode(agent.id, conversation) !== "normal" || inbound.some(message => message.audit);
     const agentBoxId = this.registry.boxOf(agent.id).id;
     if (!isolated && this.mcp.configured) this.mcp.warm(agentBoxId);
@@ -1845,6 +1844,7 @@ export class Orchestrator {
       ...ends,
       reviewWork: workReviewer(this, agent, this.callerFor(agent.id)?.userId, signal),
       displayIndex, desktopLent: lent,
+      boxAuthority: isolated || lent ? undefined : authorityFor(this, this.display, agent.id, agentBoxId, displayIndex),
       ensureDesktop: async () => {
         if (lent ? !await this.borrowed.ensure(agent.id, conversation) : await this.ensureAgentDesktop(agent.id) === undefined) throw new Error("Could not start this agent's desktop. Check the box connection and retry.");
       },
@@ -2019,7 +2019,7 @@ export class Orchestrator {
   }
 
   resumeInterrupted(only?: (turn: InterruptedTurn) => boolean): { resumed: number; abandoned: number; parked?: number } {
-    const outstanding = recoveryTurns(this.turns, this.steps, only);
+    const outstanding = recoveryTurns(this.turns, this.steps, only, this.scheduler.executions, this.bus.recoveryStopped);
     let resumed = 0;
     let abandoned = 0;
     let parked = 0;
@@ -2079,7 +2079,7 @@ export class Orchestrator {
 
       const goal = this.goalLoop?.resumeGoal(turn);
       if (goal === false) { this.turns?.end(turn.id, "goal no longer active"); abandoned++; continue; }
-      this.bus.sendFromUser(agent.id, resumePrompt(turn.about, turn.at), { ...(goal === undefined ? {} : { goal }),
+      this.bus.sendFromUser(agent.id, resumePrompt(turn.about, turn.at), { execution: {kind:"derived",source:"resume",id:turn.id}, ...(goal === undefined ? {} : { goal }),
         synthetic: true, // model-text: resume
         ...(turn.principalId !== undefined ? { principalId: turn.principalId } : {}),
         resumeOf: resumeMarkerOf(turn),
@@ -2127,7 +2127,7 @@ export class Orchestrator {
     if (this.retireInterruptedCheck(turn)) return false;
     const goal = this.goalLoop?.resumeGoal(turn);
     if (goal === false) { this.turns?.end(turn.id, "goal no longer active"); return false; }
-    this.bus.sendFromUser(turn.agentId, continuationNote(turn.about), { ...(goal === undefined ? {} : { goal }),
+    this.bus.sendFromUser(turn.agentId, continuationNote(turn.about), { execution: {kind:"derived",source:"resume",id:turn.id}, ...(goal === undefined ? {} : { goal }),
       synthetic: true, // model-text: continuation
       ...(turn.principalId !== undefined ? { principalId: turn.principalId } : {}),
       ...(turn.conversation !== undefined ? { conversation: turn.conversation } : {}),
@@ -2338,7 +2338,7 @@ export class Orchestrator {
     return stopAgent(this.policy, this.bus, agentId, by, sendNow);
   }
 
-  private readonly tell = (agentId: string, text: string, conversation: string, related?: string | WorkStamp) => told(this.bus.deliverSystem(agentId, text, conversation, related), agentId);
+  private readonly handoff = handoff(this, () => this.routineHost());
 
   /** `submit`, with a refusal thrown. */
   prompt(...message: Parameters<Orchestrator["submit"]>): Promise<void> { return this.submit(...message).then(orThrow); }
@@ -2347,8 +2347,8 @@ export class Orchestrator {
   async submit(
     agentIdOrName: string,
     text: string,
-    caller?: { userId?: string },
-    options: import("./prompt-options.ts").PromptOptions = {}
+    caller: { userId?: string } | undefined,
+    options: import("./prompt-options.ts").PromptOptions
   ): Promise<NotStarted | undefined> {
     if (isContextCommand(text) || isRecoveryCommand(text) || isRetryCommand(text) || isGoalCommand(text)) throw new Error("上下文控制命令只能通过已接入的独立私聊入口执行；不会让模型模拟切换或恢复。");
     const agent = this.registry.resolve(agentIdOrName);
@@ -2391,7 +2391,7 @@ export class Orchestrator {
       void this.rememberer
         .record({
           agentId: agent.id,
-          text: summariseExchange(text, said, options.synthetic === true || inboundChannel({ fromId: "user", text, ...(options.origin !== undefined ? { origin: options.origin } : {}) }) !== "person" ? "host" : "person"),
+          ...summariseExchange(text, said, options.execution.source === "person" ? "person" : "host"),
           ref,
           conversation,
           ...(external ? { external: true } : {}),
@@ -2432,7 +2432,7 @@ export class Orchestrator {
       { job_id: jobId, ...(status ?? {}) }
     );
     if (settled === undefined) return false;
-    this.bus.deliverSystem(open.agentId, delegateEndedNote(jobId, open.brief, settled), open.parent, open.workId);
+    this.handoff.deliver(open.agentId, delegateEndedNote(jobId, open.brief, settled), open.parent, open.workId, open.data?.scope as import("./child-scope.ts").ChildScope | undefined);
     return true;
   }
 
@@ -2462,9 +2462,10 @@ export class Orchestrator {
   private routineHost(): RoutineRunHost {
     return buildRoutineHost({
       registry: this.registry, bus: this.bus, turns: this.turns, usage: this.usage, generations: this.generations, borrowed: this.borrowed, owed: owedWorldOf(this),
-      prompt: (agent, text, options) => this.prompt(agent, text, undefined, options), settleIn: (agentId, conversation) => this.settleIn(agentId, conversation),
+      prompt: (agent, text, options) => this.prompt(agent, text, options.childScope?.principalId ? {userId: options.childScope.principalId} : undefined, options),
+      settleIn: (agentId, conversation) => this.settleIn(agentId, conversation),
       forks: agentId => this.pendingWork?.forks?.children(agentId) ?? [], ...(this.options.routineChat !== undefined ? { chatOf: this.options.routineChat } : {}),
-      reconcile: (slug, agent, agentId, conversation, said) => this.reconcileRoutineCommitments(slug, agent, agentId, conversation, said),
+      reconcile: (slug, _agent, agentId, _conversation, said) => this.reconcileRoutineCommitments(slug, agentId, said),
       routineResults: this.routineResults, recentChatLines: (id, conv, n) => this.recentChatLines(id, conv, n),
       deliverToChat: this.options.deliverToChat, routineAttachments: this.routineAttachments, askCheaply: (r, q) => this.askCheaply(r, q, "review"),
     });
@@ -2486,11 +2487,9 @@ export class Orchestrator {
 
   /**
    * Commitments in a delivered report are checked against the board and the scheduler
-   * (INV-528). Gaps cue the agent to create the card and the reminder now, in a turn of
-   * its own whose reply is not delivered; what is still unheld after that is the note the
-   * caller appends to the one delivery (INV-776) — never a second message.
+   * (INV-528). This is descriptive. Report text cannot authorize new work (INV-3135).
    */
-  private async reconcileRoutineCommitments(slug: string, agent: string, agentId: string, conversation: string, said: string): Promise<string | undefined> {
+  private async reconcileRoutineCommitments(slug: string, agentId: string, said: string): Promise<string | undefined> {
     const commitments = parseCommitments(said);
     if (commitments.length === 0) return undefined;
     const routinesNow = async () => (await this.scheduler.status().catch(() => [])).map(entry => ({ slug: entry.slug, name: entry.name, paused: entry.paused, ...(entry.nextRun !== undefined && entry.kind === "once" ? { at: Date.parse(entry.nextRun) } : {}) }));
@@ -2501,26 +2500,13 @@ export class Orchestrator {
     const reminders = () => (this.pendingWork ? pendingReminders(this.pendingWork, agentId) : []);
     const checks = reconcileCommitments(commitments, this.tasks?.list() ?? [], await routinesNow(), madeAt, bindings, reminders());
     const isDone = (taskId: string | undefined): boolean => taskId !== undefined && this.tasks?.get(taskId)?.status === "done";
-    const gaps = describeGaps(checks);
-    if (gaps.cue === undefined) {
-      this.commitments.record(this.commitments.withCarried({ at: new Date(madeAt).toISOString(), slug, agentId, commitments, checks }, isDone));
-      return undefined;
-    }
-    console.error(`[commitments] ${slug}: ${checks.filter(c => c.missing.length > 0).length} of ${checks.length} commitment(s) not held`);
-    await this.prompt(agent, gaps.cue, undefined, { steerable: false, lane: "background", synthetic: true, origin: "host:commitments", conversation });
-    await this.settleIn(agentId, conversation);
-    // What the cue actually produced, checked rather than believed (INV-534): the agent
-    // saying "created" is a sentence, and the ledger is about what exists. Whatever is
-    // still unheld is said once, on the delivery itself — not cued again, because a
-    // second cue that produced nothing the first time is a loop, and the next run opens
-    // with it anyway.
-    const after = reconcileCommitments(commitments, this.tasks?.list() ?? [], await routinesNow(), madeAt, bindings, reminders());
-    this.commitments.record(this.commitments.withCarried({ at: new Date(madeAt).toISOString(), slug, agentId, commitments, checks: after }, isDone));
-    return describeGaps(after).toChat;
+    this.commitments.record(this.commitments.withCarried({ at: new Date(madeAt).toISOString(), slug, agentId, commitments, checks }, isDone));
+    return describeGaps(checks).toChat;
   }
 
-  replyForMessage(agentId: string, messageId: string, conversation: string = MAIN_CONVERSATION): string {
-    return replyForMessage(this.registry.readTranscript(agentId, conversation), messageId, this.bus.heard === undefined ? undefined : turn => this.bus.heard!.saidIn(agentId, turn));
+  replyForMessage(agentId: string, messageId: string, conversation = MAIN_CONVERSATION, channel?: { publicUrl: string | undefined }): string {
+    return replyForMessage(this.registry.readTranscript(agentId, conversation), messageId,
+      this.bus.heard && (turn => this.bus.heard!.saidIn(agentId, turn)), channel);
   }
 
   /** Whether the turn a message opened ended by calling `NothingToSay` (INV-775), and why; see `silenceForMessage` (INV-801). */
@@ -2562,8 +2548,8 @@ export class Orchestrator {
         (this.registry.readTranscript(agentId, conversation) as { role?: string; kind?: string; text?: string }[])
           .filter(entry => entry.role === "assistant" && entry.kind === undefined && typeof entry.text === "string")
           .at(-1)?.text,
-      deliver: this.tell,
-      noteQueued: (agentId, conversation, tag) => this.bus.hasQueuedText(agentId, conversation, tag),
+      deliver: (a, text, c, w, forkReceipt) => told(this.bus.deliverSystem(a, text, c, w, undefined, undefined, undefined, { forkReceipt }), a),
+      noteQueued: (a, c, id) => this.bus.hasQueuedFork(a, c, { forkReceipt: id }),
       agentExists: agentId => this.registry.tryGet(agentId) !== undefined,
       // An engine's report is read the same way after a restart as during a run (INV-908).
       settleExited: async (fork, status) => this.noteJobEnded(fork.child, { ...status, running: false }),

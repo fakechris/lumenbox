@@ -100,8 +100,8 @@ export interface ListSlice {
   gone: Record<string, number>;
 }
 /** One thing that waits on the person, as `GET /api/attention` lists it. */
-export interface NeedRow { kind: string; ref: string; [field: string]: unknown }
-export interface AttentionSnapshot { position?: string; mine?: NeedRow[]; unread?: NeedRow[]; readOnly?: boolean }
+export interface NeedRow { kind: string; ref: string; answer?: { questionId?: string }; [field: string]: unknown }
+export interface AttentionSnapshot { position?: string; mine?: NeedRow[]; unread?: NeedRow[]; history?: NeedRow[]; readOnly?: boolean }
 export interface AgentRow { id: string; [field: string]: unknown }
 export interface StateSnapshot { agents?: AgentRow[]; flight?: FlightSnapshot }
 export interface CardRow { id: string; waitId?: string; agentId?: string; [field: string]: unknown }
@@ -115,7 +115,7 @@ export interface PageStore {
   tasks: TasksSlice;
   /** The lists read whole, by name: "attention", "state", "cards". */
   lists: Record<string, ListSlice>;
-  attention: { mine: NeedRow[]; unread: NeedRow[]; readOnly: boolean };
+  attention: { mine: NeedRow[]; unread: NeedRow[]; history?: NeedRow[]; readOnly: boolean };
   agents: Record<string, AgentRow>;
   cards: { approvals: CardRow[]; secrets: CardRow[]; handovers: CardRow[] };
   /**
@@ -435,11 +435,16 @@ function storeListAdmit(store: PageStore, list: ListSlice, position: string | nu
 }
 
 /** Something that waited on the person is over: out of "Needs you" now, and out of any read from before `until`. True when it was listed. */
+function storeNeedKey(item: NeedRow): string {
+  return item.kind + ":" + (item.kind === "question" ? item.answer?.questionId ?? item.ref : item.ref);
+}
+
 function storeNeedGone(store: PageStore, kind: string, ref: string, until: number): boolean {
-  const list = store.lists.attention!, before = store.attention.mine.length;
+  const list = store.lists.attention!, before = store.attention.mine.length + store.attention.unread.length;
   if (list.gone[kind + ":" + ref] === undefined || list.gone[kind + ":" + ref]! < until) list.gone[kind + ":" + ref] = until;
-  store.attention.mine = store.attention.mine.filter(function (item) { return !(item.kind === kind && item.ref === ref); });
-  if (store.attention.mine.length === before) return false;
+  store.attention.mine = store.attention.mine.filter(function (item) { return storeNeedKey(item) !== kind + ":" + ref; });
+  if (kind === "question") store.attention.unread = store.attention.unread.filter(function (item) { return storeNeedKey(item) !== kind + ":" + ref; });
+  if (store.attention.mine.length + store.attention.unread.length === before) return false;
   list.rev++;
   return true;
 }
@@ -474,6 +479,7 @@ function storeListsEvent(store: PageStore, event: StoreEvent, seq: number, chang
     if (storeNeedGone(store, "handover", id, Infinity)) change.attention = true;
   }
   if (event.type === "wait_settled" && id && event.kind === "secret" && storeCardGone(store, "secrets", id)) change.cards = true;
+  if (event.type === "wait_settled" && id && event.kind === "question" && storeNeedGone(store, "question", id, Infinity)) change.attention = true;
   // Credentials that came in: the work starts by itself. It can wait on credentials again, so only reads from before this are corrected.
   if (event.type === "credentials_covered" && event.key && event.key.indexOf("task:") === 0 && storeNeedGone(store, "credentials", event.key.slice(5), seq)) change.attention = true;
 }
@@ -482,7 +488,9 @@ function storeListsEvent(store: PageStore, event: StoreEvent, seq: number, chang
 function storeInstallAttention(store: PageStore, snapshot: AttentionSnapshot): "installed" | "stale" | "again" {
   const list = store.lists.attention!, how = storeListAdmit(store, list, snapshot && snapshot.position);
   if (how !== "installed") return how;
-  store.attention = { mine: (snapshot.mine || []).filter(function (item) { return list.gone[item.kind + ":" + item.ref] === undefined; }), unread: snapshot.unread || [], readOnly: snapshot.readOnly === true };
+  const stillWaiting = function (item: NeedRow) { return list.gone[storeNeedKey(item)] === undefined; };
+  store.attention = { mine: (snapshot.mine || []).filter(stillWaiting), unread: (snapshot.unread || []).filter(function (item) { return item.kind !== "question" || stillWaiting(item); }),
+    ...(snapshot.history?.length ? { history: snapshot.history } : {}), readOnly: snapshot.readOnly === true };
   return how;
 }
 
@@ -647,7 +655,7 @@ function storeNotStarted(store: PageStore, agentId: string, conversation: string
 
 export const pageStore = { storeNew, storeStaleRead, storePosition, storeKey, storeRecordEvent, storeFlightEvent, storeFlightType, storeApply,
   storeTaskEvent, storeTaskAsk, storeTasksLost, storeTasksDirty, storeTaskRows, storeInstallTasks, storeInstallTaskRows,
-  storeListNew, storeEventLists, storeListTouch, storeListLost, storeListStale, storeListAdmit, storeNeedGone, storeCardGone, storeSecretsAnswered, storeListsEvent,
+  storeListNew, storeEventLists, storeListTouch, storeListLost, storeListStale, storeListAdmit, storeNeedKey, storeNeedGone, storeCardGone, storeSecretsAnswered, storeListsEvent,
   storeInstallAttention, storeInstallState, storeInstallCards,
   storeRead, storeAsk, storeTake, storeCheckpoint, storeInstallFlight, storeAgentRunning, storeRunningIn, storeStalled, storeNotStarted,
   storeStop, storeStopRefused, storeStopOver, storeStopping, storeExpiredKeys, storeExpired, storeExpiredOver };

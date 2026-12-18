@@ -1,8 +1,17 @@
 /** Which agent a routine runs as (audit 2026-09-01, #2): the reasoning is on `Scheduler.runnerDecision`. */
+const heartbeats = new WeakMap<object, { agentId: string; agentName: string }>();
+
+/** Only the host constructs these descriptors. A skill file or serialized copy
+ * can share every public field without inheriting this identity. */
+export function bindHeartbeat<T extends object>(descriptor: T, agentId: string, agentName: string): T {
+  heartbeats.set(descriptor, { agentId, agentName });
+  return descriptor;
+}
+
 export interface RunnerDeps {
   defaultAgent: (boxId?: string) => string | undefined;
   resolveAgent?: (nameOrId: string) => string | undefined;
-  writerOf?: (slug: string) => { agentId: string; agentName: string } | undefined;
+  writerOf?: (slug: string, boxId?: string) => { agentId: string; agentName: string } | undefined;
 }
 
 export function decideRunner(deps: RunnerDeps, skill: { slug: string; runAs?: string; boxId?: string }, display: (id: string) => string): { agent?: string; reason?: string; seen?: string } {
@@ -13,7 +22,7 @@ export function decideRunner(deps: RunnerDeps, skill: { slug: string; runAs?: st
   if (named === undefined && skill.runAs === fallback) return { agent: fallback };
   // An agent may schedule its own skill to run as itself: the host saw it write the file, so the
   // permissions the run carries are its own. Any other name is still borrowing.
-  const writer = deps.writerOf?.(skill.slug);
+  const writer = heartbeats.get(skill) ?? deps.writerOf?.(skill.slug, skill.boxId);
   if (named !== undefined && writer !== undefined && writer.agentId === named) return { agent: named };
   const seen =
     writer === undefined

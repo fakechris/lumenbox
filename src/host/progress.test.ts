@@ -10,6 +10,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
+  activityHash,
+  RoundOutcomes,
   classifyLimit,
   continuationPrompt,
   detectLoop,
@@ -22,6 +24,50 @@ import {
 } from "./progress.ts";
 
 const round = (signatures: string[], stateHash = "s0"): RoundRecord => ({ signatures, stateHash });
+
+test("INV-3200: changing logs never renew a command with the same exit status", () => {
+  const run = (processStatus: number | "timeout", text: string) => {
+    const outcomes = new RoundOutcomes();
+    outcomes.record("id", "bash", {}, { processStatus, text, outcome: processStatus === 0 ? "ok" : "failed" });
+    return { ...round([signatureOf("bash", {})]), ...outcomes.finish([{ tool_use_id: "id", content: text }]) };
+  };
+  for (const status of [0, 1, "timeout"] as const) {
+    const repeated = Array.from({ length: 8 }, (_, i) => run(status, "elapsed " + i));
+    assert.ok(detectLoop(repeated.slice(0, 4), 12));
+    assert.ok(detectLoop(repeated, 12));
+    assert.equal(hasProgressed(repeated), false);
+    assert.equal(classifyLimit(repeated).kind, "looping");
+    assert.equal(activityHash(repeated), activityHash([run(status, "different")]));
+    const transitioned = [...repeated.slice(1), run(status === 0 ? 2 : 0, "elapsed 7")];
+    assert.equal(detectLoop(transitioned), undefined);
+    assert.equal(hasProgressed(transitioned), true);
+    assert.notEqual(activityHash(repeated), activityHash(transitioned));
+  }
+});
+
+test("host and connected-folder commands report the process result independently of output", async () => {
+  const { hostRunOutcome } = await import("./host-run-tool.ts");
+  for (const code of [0, 1, null]) for (const timedOut of [true, false]) {
+    const result = hostRunOutcome("check", { code, timedOut, truncatedBytes: 0, stdout: "exit code: 42", stderr: "" },
+      { env: {}, inEnvironment: [], refused: [], toGit: [], finish: () => ({ erased: [] }) }, []);
+    assert.equal(result.processStatus, timedOut ? "timeout" : code ?? "unknown");
+  }
+});
+
+test("only fresh successful observations may consume the remaining repeat allowance inside one turn", () => {
+  const run = (text: string, isError = false) => {
+    const outcomes = new RoundOutcomes();
+    outcomes.record("id", "observe", {}, { text, isError });
+    return { ...round(["observe"]), ...outcomes.finish([{ tool_use_id: "id", content: text }]) };
+  };
+  const reads = Array.from({ length: 4 }, (_, i) => run(String(i)));
+  assert.equal(detectLoop(reads, 5), undefined);
+  assert.ok(detectLoop([...reads, run("new")], 5));
+  assert.ok(detectLoop([...reads, round(["observe"])], 10), "refused repeats are not fresh");
+  assert.ok(detectLoop(reads.map((_, i) => run(String(i), true)), 10));
+  assert.equal(hasProgressed(reads), false);
+  assert.equal(classifyLimit(reads).kind, "looping");
+});
 
 test("the same call with the same arguments, repeatedly, is a loop", () => {
   const call = signatureOf("bash", { command: "ls /tmp" });
@@ -148,10 +194,12 @@ test("progress is judged generously, because abandoning work is the worse mistak
 
 test("the continuation prompt says where to pick up and when to stop", () => {
   const prompt = continuationPrompt(400, 2);
-  assert.match(prompt, /this is a fresh turn rather than a failure/);
-  assert.match(prompt, new RegExp(`continuation 2\\s*of at most ${MAX_CONTINUATIONS}`));
-  // The two things it has to say: the plan survived, and do not start what you cannot finish.
-  assert.match(prompt, /plan and todo list are in your instructions above and are unchanged/);
-  assert.match(prompt, /first item that is not done/);
+  const continuous = continuationPrompt(400, 2, true);
+  for (const message of [prompt, continuous]) {
+    assert.match(message, /400 tool rounds.*continuation 2/);
+    assert.doesNotMatch(message, /making progress|need new calls|renew the budget/i);
+  }
+  assert.match(prompt, new RegExp(`of at most ${MAX_CONTINUATIONS}`));
   assert.match(prompt, /stop and say what is left/);
+  assert.doesNotMatch(continuous, /of at most/);
 });

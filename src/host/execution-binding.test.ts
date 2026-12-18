@@ -74,11 +74,12 @@ test("Goal continuation and verifier attribution require the registered work and
     assert.equal(admittedTaskBinding(context)?.taskId, task.id);
     assert.equal(admittedTaskBinding({ ...context, goal: { ...goal, workId: "stale" } }), undefined);
     tasks.setPursuit(task.id, p => ({ ...p, status: "verifying", verifying: {
-      startedAt: new Date().toISOString(), conversation: "verify/one", agentId: "reviewer", attempt: 2,
+      startedAt: new Date().toISOString(), conversation: "verify/one", agentId: "reviewer", taskConversation: "chat", attempt: 2,
     } }), "verification admission");
     const verification = { ...context, agentId: "reviewer", conversation: "verify/one",
-      goal: { ...goal, verify: { attempt: 2, confirmedCommands: [] } } };
+      goal: { ...goal, verify: { conversation: "verify/one", attempt: 2, confirmedCommands: [] } } };
     assert.equal(admittedTaskBinding(verification)?.role, "verifier");
+    assert.equal(admittedTaskBinding({ ...verification, goal: { ...goal, verify: { attempt: 2, confirmedCommands: [] } } }), undefined);
     assert.equal(admittedTaskBinding({ ...verification, conversation: "chat" }), undefined);
     assert.equal(admittedTaskBinding({ ...verification, agentId: "stranger" }), undefined);
     assert.equal(admittedTaskBinding({ ...verification, goal: { ...verification.goal, workId: "stale" } }), undefined);

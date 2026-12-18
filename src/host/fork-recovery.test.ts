@@ -18,7 +18,7 @@ test("a background fork is picked up unless it has been too often, is too old, k
     const ada = registry.create({ name: "Ada" });
     const turns = new TurnLedger(join(root, "turns.jsonl"));
     let queued = false;
-    const host = { registry, turns, bus: { hasQueuedText: () => queued } as unknown as AgentBus };
+    const host = { registry, turns, bus: { hasQueuedFork: (_: string, __: string, ref: { inboxSeq?: number }) => queued && ref.inboxSeq === 41 } as unknown as AgentBus };
     const now = Date.parse("2026-12-03T12:00:00.000Z");
     const fork = (child: string, over: Partial<OpenFork> = {}): OpenFork => ({
       id: `pw-${child}`, kind: "fork", agentId: ada.id, parent: "main", child: `fork/main-${child}`, brief: child,
@@ -29,7 +29,9 @@ test("a background fork is picked up unless it has been too often, is too old, k
     // Its brief never ran and is not in the queue either: there is nothing to go on from.
     assert.match(why(fork("lost")) ?? "", /brief was lost/);
     queued = true;
-    assert.equal(why(fork("lost")), undefined, "a brief still queued is replayed");
+    assert.match(why(fork("lost")) ?? "", /brief was lost/, "an unrelated queued admission is not the brief");
+    assert.match(why(fork("lost", { inboxSeq: 40 })) ?? "", /brief was lost/);
+    assert.equal(why(fork("lost", { inboxSeq: 41 })), undefined, "a brief still queued is replayed");
     queued = false;
 
     // Something in its conversation: it had started, and is read or continued.

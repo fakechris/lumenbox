@@ -1,3 +1,4 @@
+import { fixtureAdmission, fixturePrompt } from "../testing/admission.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, mkdirSync } from "node:fs";
@@ -22,7 +23,7 @@ test("scenario: accepted request remains recoverable while turn setup waits on s
     await release.promise;
     return { skills: [] };
   });
-  const running = f.orch.prompt(f.agent.id, "hello", undefined, { messageId: "request-a" });
+  const running = f.orch.prompt(f.agent.id, "hello", undefined, fixturePrompt(undefined, { messageId: "request-a" }));
   try {
     await entered.promise;
     assert.deepEqual(new Inbox<InboundMessage>(f.inboxPath).pending().map(x => x.message.id), ["request-a"]);
@@ -37,7 +38,7 @@ test("scenario: accepted request remains recoverable while turn setup waits on s
 test("recovery admission failure leaves the old turn open for a later retry", async t => {
   const f = fixture();
   try {
-    new TurnLedger(f.turnsPath).begin({ id: "old", agentId: f.agent.id, about: "hello", principalId: "alice" });
+    new TurnLedger(f.turnsPath).begin({ recoveryOwner: { kind: "person" }, id: "old", agentId: f.agent.id, about: "hello", principalId: "alice" });
     const failure = t.mock.method(f.inbox, "admit", () => { throw new Error("injected disk failure"); });
     assert.throws(() => f.orch.resumeInterrupted(), /injected disk failure/);
     assert.deepEqual(new TurnLedger(f.turnsPath).interrupted().map(x => x.id), ["old"]);
@@ -52,7 +53,7 @@ test("a failed turn begin leaves admission recoverable and runs no model", async
   const f = fixture();
   try {
     mkdirSync(f.turnsPath);
-    await assert.rejects(f.orch.prompt(f.agent.id, "hello", undefined, { messageId: "disk-error" }), /EISDIR/);
+    await assert.rejects(f.orch.prompt(f.agent.id, "hello", undefined, fixturePrompt(undefined, { messageId: "disk-error" })), /EISDIR/);
     assert.deepEqual(new Inbox<InboundMessage>(f.inboxPath).pending().map(x => x.message.id), ["disk-error"]);
     assert.equal(f.registry.readTranscript(f.agent.id).filter(x => (x as { role?: string }).role === "assistant").length, 0);
   } finally { f.cleanup(); }
@@ -61,8 +62,8 @@ test("a failed turn begin leaves admission recoverable and runs no model", async
 test("a queued anonymous task does not inherit the preceding human principal", async () => {
   const f = fixture();
   try {
-    await f.orch.prompt(f.agent.id, "hello", { userId: "alice" });
-    f.orch.bus.sendFromUser(f.agent.id, "hello again", { synthetic: true, steerable: false, origin: "host:jobs" });
+    await f.orch.prompt(f.agent.id, "hello", { userId: "alice" }, fixturePrompt({ userId: "alice" }, {}));
+    f.orch.bus.sendFromUser(f.agent.id, "hello again", fixtureAdmission({ synthetic: true, steerable: false, origin: "host:jobs" }));
     await f.orch.bus.runExclusive(f.agent.id);
     const rows = readFileSync(join(f.root, "usage.jsonl"), "utf8").trim().split("\n").map(line => JSON.parse(line));
     assert.deepEqual(rows.filter(row => row.kind === "turn").map(row => row.principal), ["alice", undefined]);
@@ -78,9 +79,9 @@ test("scenario: concurrent conversations keep the principal that admitted each r
     await release.promise;
     return { skills: [] };
   });
-  const a = f.orch.prompt(f.agent.id, "hello Alice", { userId: "alice" }, { conversation: "chat/a" });
+  const a = f.orch.prompt(f.agent.id, "hello Alice", { userId: "alice" }, fixturePrompt({ userId: "alice" }, { conversation: "chat/a" }));
   await entered.promise;
-  const b = f.orch.prompt(f.agent.id, "hello Bob", { userId: "bob" }, { conversation: "chat/b" });
+  const b = f.orch.prompt(f.agent.id, "hello Bob", { userId: "bob" }, fixturePrompt({ userId: "bob" }, { conversation: "chat/b" }));
   release.resolve();
   try {
     await Promise.all([a, b]);
@@ -98,7 +99,7 @@ test("a real startup resumption retains Goal accounting rather than becoming an 
   const f = fixture(root, tasks);
   const task = tasks.create({ title: "bounded goal", requester: "alice", assigneeId: f.agent.id, conversation: "main", pursuit: newPursuit({ objective: "Finish the bounded task", workId: "resumed-goal-work" }) })!;
   try {
-    new TurnLedger(f.turnsPath).begin({ id: "old-goal", agentId: f.agent.id, about: "Goal continuation", workId: "resumed-goal-work" });
+    new TurnLedger(f.turnsPath).begin({ recoveryOwner: { kind: "person" }, id: "old-goal", agentId: f.agent.id, about: "Goal continuation", workId: "resumed-goal-work" });
     assert.equal(f.orch.resumeInterrupted().resumed, 1);
     await f.orch.settle();
     await new Promise(resolve => setImmediate(resolve));

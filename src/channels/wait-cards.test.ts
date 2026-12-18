@@ -116,7 +116,8 @@ test("owner-directed approval keeps the direct door's buttons or its identity-on
   delete plain.adapter.sendToChat;
   const id = await plain.ask("check the list", plain.manager, "identity");
   assert.equal(plain.adapter.said[0]?.to, "feishu:driver");
-  await plain.adapter.inject({ identity: "feishu:driver", privateChat: true, senderLabel: "Ada", text: "deny" });
+  assert.ok(plain.adapter.said[0]?.text.includes("/consent " + id));
+  await plain.adapter.inject({ identity: "feishu:driver", privateChat: true, senderLabel: "Ada", text: "/consent " + id + " deny" });
   assert.equal(plain.gate.pending().some(wait => wait.id === id), false);
 });
 
@@ -174,7 +175,7 @@ test("answered in the chat by a door that cannot rewrite: the reply said it, so 
   const { adapter, ask, gate } = await host({ cards: false, edits: false });
   const id = await ask("npm publish");
   assert.equal(adapter.said.length, 1, "the request went out as words");
-  const reply = await adapter.inject({ identity: "feishu:driver", chatKey: "feishu:oc_room", senderLabel: "Ada", text: "允许" });
+  const reply = await adapter.inject({ identity: "feishu:driver", chatKey: "feishu:oc_room", senderLabel: "Ada", text: "/consent " + id + " 允许" });
   assert.match(reply ?? "", /已允许/);
   await tick();
   assert.equal(gate.pending().some(item => item.id === id), false);
@@ -226,12 +227,12 @@ test("an approval that ends after a restart still finds its card, from the ledge
   assert.deepEqual(third.redrawn, []);
 });
 
-test("a refused button press leaves the original one-word answer usable", async () => {
+test("a refused button press leaves the original targeted answer usable", async () => {
   const { adapter, ask, gate, manager } = await host({ cards: true, edits: true });
   const id = await ask("check the list");
-  assert.equal(await adapter.press(id, "always", "feishu:unlinked"), undefined);
+  assert.equal(await adapter.press(id, "always", "feishu:unlinked"), CONSENT_GONE);
   assert.equal(gate.pending()[0]?.id, id);
-  const reply = await adapter.inject({ identity: "feishu:driver", chatKey: "feishu:oc_room", senderLabel: "Ada", text: "允许" });
+  const reply = await adapter.inject({ identity: "feishu:driver", chatKey: "feishu:oc_room", senderLabel: "Ada", text: "/consent " + id + " 允许" });
   assert.match(reply ?? "", /已允许/);
   assert.equal(gate.pending().length, 0);
   manager.stop();
@@ -242,6 +243,12 @@ test("an explicit consent reply reaches only the card's recipient and original c
   const first = await host({ cards: true, edits: true }, path);
   const older = await first.ask("check the list");
   const newer = await first.ask("read the report");
+  for (const text of ["好", "yes", "always", "拒绝"]) {
+    const line = await first.adapter.inject({ identity: "feishu:driver", chatKey: "feishu:oc_room", senderLabel: "Ada", text });
+    assert.match(line ?? "", /consent/);
+    assert.ok(first.gate.pending().some(item => item.id === older));
+    assert.ok(first.gate.pending().some(item => item.id === newer));
+  }
   const olderReply = { identity: "feishu:driver", chatKey: "feishu:oc_room", senderLabel: "Ada", text: `/consent ${older} 拒绝` };
   // Somebody else is told the truth, that it waits for another person, not that it ended (INV-2977).
   assert.match(await first.adapter.inject({ ...olderReply, identity: "feishu:someone-else" }) ?? "", /只能由\s*收到这张卡的人\s*回答/);

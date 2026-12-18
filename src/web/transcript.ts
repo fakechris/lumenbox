@@ -1,3 +1,4 @@
+import { admittedText } from "../host/admitted-text.ts";
 import { withTold } from "./said-in-thread.ts";
 /**
  * Turns a stored transcript into something a person can read.
@@ -22,7 +23,7 @@ import { entryChannel } from "../host/model-text.ts";
 import { BUDGET_REPORT, BUDGET_SLICE_REPORT } from "../host/turn-budget.ts";
 import type { HeardRow, SaidRow } from "../agents/heard-record.ts";
 import { activityPhrases, type Phrase } from "../host/activity-phrase.ts";
-import type { HistoryEntry } from "../host/compaction.ts";
+import { type HistoryEntry } from "../host/compaction.ts";
 import { personWordsIn } from "../host/person-word.ts";
 import { askCheckpoints, type AskCheckpoint } from "../host/person-ask.ts";
 import type { ConsentDecision } from "../host/consent-record.ts";
@@ -41,7 +42,7 @@ export interface DisplayTool {
   result?: string;
   isError?: boolean;
   /** For AskUser: the question and its answers, so the page can draw the card again on reload. */
-  question?: { question: string; options?: string[]; fallback?: string; questionId?: string };
+  question?: { question: string; options?: string[]; fallback?: string; questionId?: string; closed?: true };
   /** For ShowUI: the card as A2UI messages, so the page can draw it again on reload (docs/79). */
   surface?: SurfaceDraw;
   /** For edit_file: what changed, as `-`/`+` lines, so the row reads as a diff rather than two paragraphs (INV-112). */
@@ -247,7 +248,7 @@ export function toDisplayEntries(
   heardOf: (messageId: string) => HeardRow | undefined = () => undefined,
   /** What the host recorded the agent saying in a turn (heard-record.ts): where it has rows, they decide what is a bubble. */
   saidOf: (turnId: string) => readonly SaidRow[] = () => [],
-  questionIdOf: (turnId: string, toolUseId: string) => string | undefined = () => undefined
+  questionIdOf: (turnId: string, toolUseId: string) => string | { id: string; closed: true } | undefined = () => undefined
 ): DisplayEntry[] {
   const saidHere = (turnId: unknown, kind: SaidRow["kind"], text: string): boolean | undefined => {
     const rows = typeof turnId === "string" ? saidOf(turnId) : [];
@@ -326,7 +327,7 @@ export function toDisplayEntries(
           detail: toolDetail(String(block.name ?? ""), block.input, roster),
           ...delegateOf(String(block.name ?? ""), block.input, roster),
           ...(question !== undefined
-            ? { question: { ...question, ...(questionId !== undefined ? { questionId } : {}) } }
+            ? { question: { ...question, ...(typeof questionId === "object" ? { questionId: questionId.id, closed: true as const } : questionId !== undefined ? { questionId } : {}) } }
             : {}),
           ...(block.name === "ShowUI" && surfaceDrawOf(block.input) !== undefined
             ? { surface: surfaceDrawOf(block.input)! }
@@ -406,6 +407,13 @@ export function toDisplayEntries(
     if (words.length > 0) {
       owedOpening = true; background = false; asked.clear();
       for (const word of words) push({ kind: "text", role: "user", text: word.text, answers: { task: word.task, title: word.title, what: word.what }, ...stamp(raw) });
+      continue;
+    }
+    const spans = admittedText(raw as HistoryEntry);
+    if (spans && spans.context) {
+      owedOpening = true; background = false; asked.clear();
+      push({ kind: "text", role: "user", text: spans.person, ...stamp(raw) });
+      push({ kind: "trigger", label: "Additional context", provenance: "host", text: spans.context, ...stamp(raw) });
       continue;
     }
     if (heard.length > 0) {

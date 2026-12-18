@@ -102,6 +102,7 @@ export type ComputerAction =
     };
 
 export interface ComputerRequest extends DisplayGuardProjection {
+  executionScope?: string;
   actions: readonly ComputerAction[];
   expect?: DesktopExpectation;
   /**
@@ -410,6 +411,8 @@ export interface JobStartedResult {
 }
 
 export interface JobStatus {
+  /** A stop or signal ended the job without a reliable command result. */
+  exitUnknown?: true;
   job_id: string;
   command: string;
   running: boolean; owner?: string; pid?: number; // who started it (`agent:<id>`) and its process (INV-1557)
@@ -538,6 +541,7 @@ export interface HealthResult {
   capabilities?: string[];
   /** Made once as boxd starts (INV-2838). */
   boot_id?: string;
+  browserApprovalKey?: string;
   display: string;
   /** True on a box with no desktop by design — the person's own machine (INV-438). */
   headless?: boolean;
@@ -762,6 +766,7 @@ export interface UploadFileResult {
 
 export interface DownloadFileResult {
   path: string;
+  work_root?: { path: string; resolved: string };
   size: number;
   /** So a browser renders what it can show and downloads what it cannot. */
   media_type: string;
@@ -918,6 +923,7 @@ export type { ClipboardReadRequest, ClipboardWriteRequest, ClipboardResult } fro
 import type { SiteSessionPayload } from "./browser-session.ts";
 
 export interface BrowserRequest extends DisplayGuardProjection {
+  executionScope?: string;
   display?: number;
   owner?: string;
   /** The call this action runs for (INV-784), as on ExecRequest: the browser's connections while it runs are attributed to it. */
@@ -965,6 +971,7 @@ export interface BrowserRequest extends DisplayGuardProjection {
    * check is satisfied. Set by the host after the policy gate said so; never by the model.
    */
   confirmed?: boolean;
+  approvedFinding?: string;
   /** Host-held consent for a sensitive type; box rechecks target origin/category/value. */
   inputApproval?: import("./sensitive-input.ts").SensitiveInputApproval;
   /**
@@ -997,6 +1004,7 @@ export interface ActExpectation {
 }
 
 export interface BrowserResponse {
+  navigated?: boolean;
   progress?: ComputerProgress;
   verification?: ActionVerification;
   url: string;

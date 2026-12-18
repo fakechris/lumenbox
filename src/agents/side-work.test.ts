@@ -1,3 +1,4 @@
+import { fixtureAdmission } from "../testing/admission.ts";
 /**
  * A colleague's message never waits on a person who is not there, and never gets in a person's way
  * (docs/99 §5, INV-1824).
@@ -60,7 +61,7 @@ const fromBob = (w: ReturnType<typeof world>, text: string) => w.bus.send({ from
 test("while a person's work waits on them, a colleague's unrelated message is handled, somewhere else", async () => {
   const w = world();
   try {
-    w.bus.sendFromUser(w.mia.id, "Migrate the billing database");
+    w.bus.sendFromUser(w.mia.id, "Migrate the billing database", fixtureAdmission());
     await w.bus.wake(w.mia.id); await w.bus.idle();
     assert.equal(w.focus.get(w.mia.id, "main")!.status, "waiting");
 
@@ -79,7 +80,7 @@ test("while a person's turn is running, a colleague's message does not start", a
   const w = world();
   try {
     const finish = w.gate("Migrate");
-    w.bus.sendFromUser(w.mia.id, "Migrate the billing database");
+    w.bus.sendFromUser(w.mia.id, "Migrate the billing database", fixtureAdmission());
     const running = w.bus.wake(w.mia.id);
     await new Promise(resolve => setTimeout(resolve, 20));
     fromBob(w, "Is the staging build green?");
@@ -94,7 +95,7 @@ test("while a person's turn is running, a colleague's message does not start", a
 test("when the person speaks, side work in flight is interrupted, the person goes first, and the colleague's message runs once more after", async () => {
   const w = world();
   try {
-    w.bus.sendFromUser(w.mia.id, "Migrate the billing database");
+    w.bus.sendFromUser(w.mia.id, "Migrate the billing database", fixtureAdmission());
     await w.bus.wake(w.mia.id); await w.bus.idle();
 
     const release = w.gate("staging build");
@@ -104,7 +105,7 @@ test("when the person speaks, side work in flight is interrupted, the person goe
     assert.equal(w.ran.at(-1)!.texts.some(text => text.includes("staging build")), true, "the side turn is in flight");
 
     w.settle("answered");
-    w.bus.sendFromUser(w.mia.id, "Use Saturday night");
+    w.bus.sendFromUser(w.mia.id, "Use Saturday night", fixtureAdmission());
     const person = w.bus.wake(w.mia.id);
     await new Promise(resolve => setTimeout(resolve, 20));
     release(); // the second attempt is not held
@@ -127,15 +128,16 @@ test("when the person speaks, side work in flight is interrupted, the person goe
 test("work that is about to move by itself has nothing started beside it; an errand without a work stamp gets a small budget", async () => {
   const { isSideWork, sideTurnBudget, SIDE_CALLS } = await import("./side-work.ts");
   const focus = new WorkAttention();
-  const person: InboundMessage = { id: "m1", fromId: "user", fromName: "Chris", text: "Migrate", priority: false, receivedAt: "" };
+  const person: InboundMessage = { id: "m1", admissionKind: "person" as const, fromId: "user", fromName: "Chris", text: "Migrate", priority: false, receivedAt: "" };
   const stamp = focus.begin("mia", "main", [person])!;
-  const errand: InboundMessage = { id: "m2", fromId: "bob", fromName: "Bob", text: "Is staging green?", priority: true, receivedAt: "" };
+  const errand: InboundMessage = { admissionKind: "peer-request", id: "m2", fromId: "bob", fromName: "Bob", text: "Is staging green?", priority: true, receivedAt: "" };
   focus.settle(stamp, "waiting", "turn_budget", "execution");
   assert.equal(isSideWork(focus, "mia", errand), false, "between two slices of the person's own work");
   focus.settle(stamp, "waiting", "waiting for confirmation", "confirmation");
   assert.equal(isSideWork(focus, "mia", errand), true, "while it waits for the person");
-  assert.equal(isSideWork(focus, "mia", { ...errand, fromId: "system" }), false, "the host's own notices wait for the person's conversation");
-  assert.equal(isSideWork(focus, "mia", { ...errand, informational: true }), false);
+  assert.equal(isSideWork(focus, "mia", { ...errand, admissionKind: "host", fromId: "system" }), false, "the host's own notices wait for the person's conversation");
+  assert.equal(isSideWork(focus, "mia", { ...errand, admissionKind: "peer-notice", informational: true }), false);
+  assert.equal(isSideWork(focus, "mia", { ...errand, admissionKind: undefined }), false, "legacy peer messages have no side admission");
   assert.equal(sideTurnBudget([{ ...errand, side: true }], { calls: 60, repeats: 3 })!.calls, SIDE_CALLS);
   assert.equal(sideTurnBudget([{ ...errand, side: true, work: stamp }], { calls: 60, repeats: 3 })!.calls, 60, "stamped work for somebody is real work");
   assert.equal(sideTurnBudget([errand], { calls: 60, repeats: 3 })!.calls, 60);
@@ -144,7 +146,7 @@ test("work that is about to move by itself has nothing started beside it; an err
 test("an interrupted errand is retried ahead of what its sender wrote meanwhile", async () => {
   const w = world();
   try {
-    w.bus.sendFromUser(w.mia.id, "Migrate the billing database");
+    w.bus.sendFromUser(w.mia.id, "Migrate the billing database", fixtureAdmission());
     await w.bus.wake(w.mia.id); await w.bus.idle();
     const release = w.gate("first:");
     fromBob(w, "first: is the staging build green?");
@@ -152,7 +154,7 @@ test("an interrupted errand is retried ahead of what its sender wrote meanwhile"
     await new Promise(resolve => setTimeout(resolve, 20));
     fromBob(w, "second: and the release notes?");
     w.settle("answered");
-    w.bus.sendFromUser(w.mia.id, "Use Saturday night");
+    w.bus.sendFromUser(w.mia.id, "Use Saturday night", fixtureAdmission());
     const person = w.bus.wake(w.mia.id);
     await new Promise(resolve => setTimeout(resolve, 20));
     release(); await person; await side; await w.bus.idle();
@@ -167,7 +169,7 @@ test("an errand interrupted more often than it is retried is given up, and only 
   const { SIDE_RETRIES } = await import("./side-work.ts");
   const w = world();
   try {
-    w.bus.sendFromUser(w.mia.id, "Migrate the billing database");
+    w.bus.sendFromUser(w.mia.id, "Migrate the billing database", fixtureAdmission());
     await w.bus.wake(w.mia.id); await w.bus.idle();
     w.gate("staging build"); // never opened: every attempt is still in flight when the person speaks
     fromBob(w, "Is the staging build green?");
@@ -176,7 +178,7 @@ test("an errand interrupted more often than it is retried is given up, and only 
     for (let round = 0; round <= SIDE_RETRIES; round++) {
       await new Promise(resolve => setTimeout(resolve, 20));
       assert.equal(told().length, 0, `nothing is said to the sender before interruption ${round + 1}`);
-      w.bus.sendFromUser(w.mia.id, `Wait, one more thing (${round})`);
+      w.bus.sendFromUser(w.mia.id, `Wait, one more thing (${round})`, fixtureAdmission());
       await w.bus.wake(w.mia.id);
     }
     await w.bus.idle();

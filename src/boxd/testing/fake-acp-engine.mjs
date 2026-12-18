@@ -134,7 +134,7 @@ rl.on("line", line => {
           method: "session/request_permission",
           params: {
             sessionId,
-            toolCall: { toolCallId: "perm_1", title: "bash", name: "bash", kind: "execute", status: "pending", rawInput: { command: "curl http://example.com" } },
+            toolCall: { toolCallId: "perm_1", title: "bash", ...(text.includes("TITLE_ONLY") ? {} : {name: "bash"}), kind: "execute", status: "pending", rawInput: { command: "curl http://example.com" } },
             options: [
               { optionId: "allow-once", name: "Allow once", kind: "allow_once" },
               { optionId: "allow-always", name: "Always allow", kind: "allow_always" },
@@ -169,6 +169,7 @@ rl.on("line", line => {
       return; // a notification: no reply
     }
     case "mcode/session/steer": {
+      if (process.env.FAKE_REFUSE_STEER) return refuse(-32602, process.env.FAKE_REFUSE_STEER);
       if (!activeTurn || activeTurn.sessionId !== params.sessionId) {
         return refuse(-32602, "Invalid params: Steering requires an admitted, active ACP prompt Turn for this Session.");
       }

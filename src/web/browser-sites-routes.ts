@@ -1,3 +1,4 @@
+import { embeddedHostEnabled } from "../config.ts";
 /**
  * Settings → Sandboxes → Private sites the browser may open (INV-2368): the installation's list,
  * read and changed by an Admin only, each change a line in the administration ledger before it
@@ -39,7 +40,8 @@ type Reply = { status: number; body: unknown };
 
 function view(deps: BrowserSitesDeps): Record<string, unknown> {
   const edition = deps.mode() === "single-machine" ? "personal" : "organisation";
-  return { sites: deps.store.list(), backend: deps.backend(), max: MAX_BROWSER_SITES, edition, onlyListed: deps.store.onlyListed(), rule: privateRule(deps.mode(), deps.store.onlyListed()) };
+  return { ...(embeddedHostEnabled() ? { embeddedHost: true } : {}),
+    sites: deps.store.list(), backend: deps.backend(), max: MAX_BROWSER_SITES, edition, onlyListed: deps.store.onlyListed(), rule: privateRule(deps.mode(), deps.store.onlyListed()) };
 }
 
 export async function browserSitesRoute(route: string, deps: BrowserSitesDeps): Promise<Reply | undefined> {

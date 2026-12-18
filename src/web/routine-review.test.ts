@@ -20,7 +20,7 @@ async function fixture(repeated = false) {
   const boot = () => new Scheduler({
     path, definition: async () => routineContentHash(files), homeBox: () => "home", defaultAgent: () => "ada", due: async () => [], hooked: async () => [hook],
     readInput: () => entries,
-    run: async (_agent, prompt) => { prompts.push(prompt); return { result: "blocked" }; },
+    run: async (...args) => { args[9]?.onAdmitted?.(); prompts.push(args[1]); return { result: "blocked" }; },
     runAndSay: async (_a, text, _tools, _slug, run) => {
       prompts.push(text);
       const turnId = run!.id;

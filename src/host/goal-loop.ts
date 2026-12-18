@@ -7,7 +7,7 @@ import { progressScope } from "./task-progress.ts";
  * A pursuit that is `active` is kept moving by the host: whenever its conversation goes quiet,
  * one continuation wake is started — never queued behind a person, never more than one at a
  * time — and the turn it opens runs under the pursuit's `workId`. Four stops bound it: three
- * continuations in a row that called no working tool (anti-spin), plan + todos + workspace
+ * continuations in a row that used only bookkeeping (anti-spin), plan + todos + workspace + tool receipts
  * unchanged across continuations (stalled), a count of continuations, and active time. At a
  * count or time limit the last turn is one round with no tools that reports where things
  * stand, and that report is the one continuation text the person is sent. A continuation
@@ -27,10 +27,10 @@ import { progressScope } from "./task-progress.ts";
 import { accountedGoalCost, ModelRetries } from "./model-retries.ts";
 import { MAIN_CONVERSATION } from "../agents/registry.ts";
 import type { AgentBus, InboundMessage } from "../agents/bus.ts";
-import type { SendFromUserOptions } from "../agents/admission-options.ts";
+import type { Admission as SendFromUserOptions } from "../agents/execution-ref.ts";
 import type { Task, TaskStore } from "./tasks.ts";
 import { continueAcrossBudget, runLimit, type BudgetSlice, type LongRequestLimits } from "./long-request.ts";
-import { appendExperiment, continuationNotice, type Experiment, experimentPrompt, finishOnlyNotice, GOAL_BOOKKEEPING_TOOLS, parseExperiment, type GoalMarker, type PausedReason, type Pursuit, stopNotice } from "./goal-mode.ts";
+import { appendExperiment, continuationNotice, type Experiment, experimentPrompt, finishOnlyNotice, GOAL_BOOKKEEPING_TOOLS, parseExperiment, matchesVerification, type GoalMarker, type PausedReason, type Pursuit, stopNotice } from "./goal-mode.ts";
 import { stateHashOf } from "./progress.ts";
 import type { DurableState } from "./durable.ts";
 import { createHash } from "node:crypto";
@@ -45,8 +45,6 @@ import type { Vault } from "./vault.ts";
 export const ANTI_SPIN_LIMIT = 3;
 /** Continuations in a row that changed nothing (plan, todos, workspace) before the goal pauses. */
 export const STALL_LIMIT = 2;
-/** Continuations in a row judged to repeat an old hypothesis before the goal pauses (INV-1475). */
-export const REPEAT_LIMIT = 2;
 /** Failed continuation turns in a row before the goal pauses. */
 export const MAX_CONTINUATION_RETRIES = 2;
 /** How long the conversation must stay quiet before a continuation starts. */
@@ -100,7 +98,9 @@ export interface GoalTurnReport {
   /** A bounded execution slice ending normally, distinct from an execution failure. */
   stopReason?: "turn_budget" | "goal_budget" | "rounds" | "spend_limit" | "person";
   yieldedToPerson?: true;
-  /** Whether any tool outside the bookkeeping set ran. */
+  /** Digest of unique operations and execution statuses, excluding rendered output. */
+  activity?: string;
+  /** Whether a tool outside host bookkeeping ran. Independent of the activity digest. */
   worked: boolean;
   /** The turn's final text, when it had one. Delivered only for a finish-only turn. */
   finalText?: string;
@@ -243,8 +243,7 @@ export class GoalLoop {
     // and the gate decides whether this attempt is still the one it wants.
     if (marker.verify !== undefined) {
       const task = this.deps.tasks.get(marker.taskId);
-      const verifying = task?.pursuit;
-      const wanted = (verifying?.verifying?.agentId === undefined || verifying.verifying.agentId === agentId) && task?.assigneeId === agentId && verifying?.verifying?.conversation === conversation && verifying?.workId === marker.workId && verifying?.status === "verifying" && verifying.verifying?.attempt === marker.verify.attempt;
+      const wanted = matchesVerification(task, marker, agentId, conversation);
       return wanted ? undefined : "goal-verification-stale";
     }
     const task = this.deps.tasks.get(marker.taskId);
@@ -495,7 +494,7 @@ export class GoalLoop {
     try {
       const principalId = task.requester === "web" || task.requester === "host" ? undefined : task.requester;
       this.deps.bus.sendFromUser(key.agentId, text, {
-        conversation: key.conversation, synthetic: true, steerable: false,
+        execution: { kind: "derived", source: "goal", id: marker.workId }, conversation: key.conversation, synthetic: true, steerable: false,
         lane: "background", goal: marker, ...(principalId === undefined ? {} : { principalId }),
       }); // model-text: goal
     } catch (error) {
@@ -605,15 +604,13 @@ export class GoalLoop {
     }
 
     const idleStreak = report.worked ? 0 : pursuit.spent.idleStreak + 1;
-    const stateHash = await this.stateHash(task);
+    const stateHash = await this.stateHash(task, report.activity);
     const stallStreak = stateHash !== undefined && stateHash === pursuit.spent.lastStateHash ? (pursuit.spent.stallStreak ?? 0) + 1 : 0;
-    // The ledger (INV-1475): what this round tried, judged against what earlier rounds tried. With a judge wired in, a
-    // stall is two rounds in a row repeating an old hypothesis — not an unchanged hash, which a round that tried something
-    // new and failed also leaves. Without one, the hash rule stands.
+    // Experiment labels explain observed work. They cannot veto or manufacture progress.
     const experiment = await this.judgeExperiment(task, pursuit, report);
     if (moved(this.deps.tasks.get(task.id))) return;
     const repeatStreak = experiment?.kind === "repeat" ? (pursuit.spent.repeatStreak ?? 0) + 1 : 0;
-    const stop: PausedReason | undefined = idleStreak >= ANTI_SPIN_LIMIT ? "anti_spin" : this.deps.judgeExperiment !== undefined ? (repeatStreak >= REPEAT_LIMIT ? "repeating" : undefined) : stallStreak >= STALL_LIMIT ? "stalled" : undefined;
+    const stop: PausedReason | undefined = idleStreak >= ANTI_SPIN_LIMIT ? "anti_spin" : stallStreak >= STALL_LIMIT ? "stalled" : undefined;
     this.deps.tasks.setPursuit(
       task.id,
       current => ({
@@ -651,15 +648,16 @@ export class GoalLoop {
     }
   }
 
-  /** Plan + todos + workspace, one digest. Absent when neither is readable. */
-  private async stateHash(task: Task): Promise<string | undefined> {
+  /** Plan, todos, workspace and tool receipts. Missing state is never invented. */
+  private async stateHash(task: Task, activity?: string): Promise<string | undefined> {
     const key = this.keyOf(task);
     if (key === undefined) return undefined;
     const durable = this.deps.durableState(key.agentId, key.conversation);
     const manifest = this.deps.manifest === undefined ? undefined : await this.deps.manifest();
-    if (durable === undefined && manifest === undefined) return undefined;
+    if (durable === undefined && manifest === undefined && activity === undefined) return undefined;
     const hash = createHash("sha256");
     hash.update(stateHashOf(durable ?? {}));
+    if (activity !== undefined) hash.update("\nactivity=" + activity);
     if (manifest !== undefined) for (const [path, digest] of [...manifest.entries()].sort()) hash.update(`\n${path}\t${digest}`);
     return hash.digest("hex").slice(0, 16);
   }

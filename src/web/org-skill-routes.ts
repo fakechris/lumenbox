@@ -21,10 +21,11 @@ import type { BoxEntry } from "../box/boxes.ts";
 import type { ErrorCode } from "../i18n/server-errors.ts";
 import { join } from "node:path";
 import type { InstallationMode } from "../host/installation.ts";
-import { ORG_SKILL_SETUP_LEDGER, type OrgSkillSetup, setupWarnings } from "../host/org-skill-setup.ts";
-import { setupSummary } from "../host/org-skill-gate.ts";
+import { ORG_SKILL_SETUP_LEDGER, type OrgSkillSetup } from "../host/org-skill-setup.ts";
+import { reviewWarnings, setupSummary } from "../host/org-skill-gate.ts";
 import { attachOrgSkills, type BoxSyncStatus, type OrgSkillSync, type OrgSkillsHost } from "../host/org-skill-sync.ts";
 import { type OrgSkillOffer, type OrgSkillRefusal, OrgSkills, publishRefusal, type SkillFiles, slugFor } from "../host/org-skills.ts";
+import { readShare } from "../host/skill-share.ts";
 import { IMPORT_MAX_FILES } from "../host/skill-import.ts";
 import { parseSkillFile, SKILL_FILENAME } from "../host/skills.ts";
 import { parseTemplate } from "../host/template.ts";
@@ -34,7 +35,6 @@ const REFUSAL: Record<OrgSkillRefusal, { status: number; code: ErrorCode }> = {
   personal: { status: 409, code: "org-skill-personal" },
   invalid: { status: 400, code: "org-skill-invalid" },
   credential: { status: 400, code: "org-skill-credential" },
-  unkept: { status: 400, code: "org-skill-unkept" },
   unknown: { status: 404, code: "org-skill-unknown" },
   unchanged: { status: 409, code: "org-skill-unchanged" },
 };
@@ -43,13 +43,14 @@ const REFUSAL: Record<OrgSkillRefusal, { status: number; code: ErrorCode }> = {
 export interface SkillBox {
   listDir(path: string): Promise<{ entries: { name: string; type: string }[] }>;
   readFile(path: string): Promise<{ content: string; truncated?: boolean }>;
+  downloadFile?: Parameters<typeof readShare>[0]["downloadFile"];
 }
 
 export interface OrgSkillRouteDeps {
   library: OrgSkills;
   sync: Pick<OrgSkillSync, "status" | "syncBox">;
   /** The boxes of the installation the caller may enter, with each one's own skills directory. */
-  boxes: () => readonly { id: string; name: string; skills: string }[];
+  boxes: () => readonly { id: string; name: string; work?: string; skills: string }[];
   box: (boxId: string) => SkillBox | undefined;
   readJson: () => Promise<Record<string, unknown>>;
   params: URLSearchParams;
@@ -117,6 +118,15 @@ export async function orgSkillRoute(route: string, deps: OrgSkillRouteDeps): Pro
     return { status: 200, body: { boxes: mineToAnswer() } };
   }
   if (route === "GET /api/org-skills/offers/mine") {
+    const shared = deps.params.get("shared");
+    if (shared !== null) {
+      const current = deps.library.get(shared);
+      if (!current || current.digest !== deps.params.get("digest") || !deps.library.filesOf(current)) {
+        return { status: 404, body: apiError("org-skill-unknown", { why: "This version is no longer available." }) };
+      }
+      const { slug, version, description, digest } = current;
+      return { status: 200, body: { shared: { slug, version, description, digest } } };
+    }
     const offers = deps.library.offers().filter(offer => offer.by === deps.by()).map(offerView);
     return { status: 200, body: { offers, sources: deps.boxes().map(box => ({ id: box.id, name: box.name })) } };
   }
@@ -126,7 +136,7 @@ export async function orgSkillRoute(route: string, deps: OrgSkillRouteDeps): Pro
       const files = deps.library.offerFiles(offer) ?? {};
       const refusal = publishRefusal(offer.slug, files, deps.library.held());
       const check = refusal === undefined ? { ok: true } : { ok: false, why: refusal.why, code: refusal.code };
-      return { ...offerView(offer), content: files, check, warnings: setupWarnings(files), setup: setupSummary(offer.slug, files), replaces: deps.library.get(offer.slug)?.version ?? null };
+      return { ...offerView(offer), content: files, check, warnings: reviewWarnings(files), setup: setupSummary(offer.slug, files), replaces: deps.library.get(offer.slug)?.version ?? null };
     });
     return { status: 200, body: { offers: waiting } };
   }
@@ -148,7 +158,7 @@ export async function orgSkillRoute(route: string, deps: OrgSkillRouteDeps): Pro
     return {
       skills: deps.library.list().map(skill => {
         const files = deps.library.filesOf(skill) ?? {};
-        return { ...skill, byName: deps.nameOf(skill.by), warnings: setupWarnings(files), setup: setupSummary(skill.slug, files), consent: consentOf(skill.slug) };
+        return { ...skill, byName: deps.nameOf(skill.by), warnings: reviewWarnings(files), setup: setupSummary(skill.slug, files), consent: consentOf(skill.slug) };
       }),
       waiting: deps.library.offers().filter(offer => offer.state === "waiting").length,
       // A box holds every skill or is behind on the library as a whole: the counts are of boxes.
@@ -174,13 +184,25 @@ export async function orgSkillRoute(route: string, deps: OrgSkillRouteDeps): Pro
     const from = deps.boxes().find(box => box.id === body.box);
     const client = from === undefined ? undefined : deps.box(from.id);
     if (from === undefined || client === undefined || !/^[A-Za-z0-9._-]+$/.test(skill) || skill.startsWith(".")) return { status: 404, body: apiError("org-skill-box") };
+    if (Object.hasOwn(body, "draft")) {
+      if (!from.work || body.draft !== true) return { status: 400, body: apiError("org-skill-invalid", { why: "Invalid draft request." }) };
+      const pkg = await readShare(client, from.work, skill, deps.library.held());
+      if ("code" in pkg) return refused(pkg);
+      const warnings = reviewWarnings(pkg.files);
+      if (body.digest === undefined) return { status: 200, body: { preview: pkg, warnings } };
+      if (body.digest !== pkg.digest) return { status: 409, body: apiError("org-skill-invalid", { why: "The draft changed. Preview the current files first." }) };
+      const result = deps.library.offer(pkg.slug, pkg.files, deps.by(), `box:${from.id}/draft/${skill}`);
+      if (!result.ok) return refused(result);
+      deps.log(`organisation skills: ${deps.by()} offered draft ${result.offer.id}`);
+      return { status: 200, body: { offer: offerView(result.offer), warnings } };
+    }
     const read = await readBoxSkill(client, `${from.skills}/${skill}`);
     if (typeof read === "string") return { status: 400, body: apiError("org-skill-invalid", { why: `${skill} could not be read from ${from.name}: ${read}` }) };
     const result = deps.library.offer(/^[a-z0-9][a-z0-9._-]*$/.test(skill) ? skill : slugFor(read), read, deps.by(), `box:${from.id}/${skill}`);
     if (!result.ok) return refused(result);
     deps.log(`organisation skills: ${deps.by()} offered ${result.offer.slug} (${result.offer.id}) from ${from.name}`);
     // The member hears what the Admin will hear of where its install goes: a warning, never a refusal.
-    return { status: 200, body: { offer: offerView(result.offer), warnings: setupWarnings(read) } };
+    return { status: 200, body: { offer: offerView(result.offer), warnings: reviewWarnings(read) } };
   }
   if (route === "POST /api/org-skills/offers/decide") {
     const decision = body.decision === "approved" || body.decision === "declined" ? body.decision : undefined;
@@ -220,7 +242,7 @@ export async function orgSkillRoute(route: string, deps: OrgSkillRouteDeps): Pro
     if (!result.ok) return refused(result);
     deps.log(`organisation skills: ${deps.by()} published ${name} v${result.skill.version} (${parseSkillFile(files[SKILL_FILENAME] ?? "").meta.name ?? name}) from ${source}`);
     // Said to the Admin with the publish: where its install looks to be outside what a box keeps (never a refusal).
-    return { status: 200, body: { ...view(), published: result.skill.slug, warnings: setupWarnings(files) } };
+    return { status: 200, body: { ...view(), published: result.skill.slug, warnings: reviewWarnings(files) } };
   }
   if (route === "POST /api/org-skills/withdraw") {
     const result = deps.library.withdraw(slug, deps.by());

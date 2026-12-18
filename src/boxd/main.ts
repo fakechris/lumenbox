@@ -79,7 +79,7 @@ import { containerMemory, imageContract } from "./box-facts.ts";
 import { CdpError } from "./cdp.ts";
 import { TeachService, TeachBindingConflict, defaultInputSpawner } from "./teach-service.ts";
 import { copyTeachBinding, isDisplayIndex } from "../protocol/index.ts";
-import { HEADLESS_NOTE, headlessFetch, withRecovery } from "./browser-recovery.ts";
+import { isReadOnlyOp, withRecovery } from "./browser-recovery.ts";
 import { detectDisplay, getDisplay, parseDisplayNum } from "../cua/display.ts";
 import { readClipboard, writeClipboard } from "./clipboard-service.ts";
 import { startBoxEgress } from "./browser-egress.ts";
@@ -87,7 +87,9 @@ import { CALL_ENV, CallRegistry, callEnvironment } from "../egress/call.ts";
 import { RecordService, RECORDINGS_DIR, recordingRetentionFrom } from "./record-service.ts";
 import { AGENT_NICE, reapSpool, runShell, withoutBoxToken } from "./shell-service.ts";
 import { AcpOpenError, AcpService } from "./acp-service.ts";
+import { ExecutionScopes } from "./execution-scopes.ts";
 import { JobService } from "./job-service.ts"; import { JobLimitError, jobLimitsFrom } from "./job-limits.ts"; import { logLimitsFrom } from "./log-retention.ts"; import { diskSpace, outputLimitsFrom } from "./job-output-guard.ts";
+import { BrowserConsent } from "../protocol/browser-consent.ts";
 import { BrowserService, StaleSnapshotError, IrreversibleActionError } from "./browser-service.ts";
 import { handleSiteSessionOp } from "./browser-session-handoff.ts";
 import { BrowserEndpointRegistry, EndpointConflictError } from "./browser-endpoints.ts";
@@ -213,7 +215,7 @@ async function handleHealth(): Promise<HealthResult> {
     version: daemonBuild.version, build: daemonBuild,
     ...(imageContract() !== undefined ? { contract: imageContract()! } : {}),
     capabilities: offeredCapabilities(!HEADLESS || nativeScreen !== undefined),
-    protocol: BOXD_PROTOCOL, protocolMin: BOXD_CALLER_MIN, boot_id: BOOT_ID,
+    protocol: BOXD_PROTOCOL, protocolMin: BOXD_CALLER_MIN, boot_id: BOOT_ID, browserApprovalKey,
     ...(!HEADLESS || nativeScreen !== undefined ? { desktop_driver: nativeScreen?.capabilities ?? X11_DESKTOP_CAPABILITIES, desktop_contract: { version: 1 as const, snapshot_refs: true as const, final_observation: true as const, batch_progress: true as const } } : {}),
     display, work_dir: DOWNLOAD_ROOT,
     ...(HEADLESS ? { headless: true, confinement: confinement?.state() ?? { active: false, reason: "no confinement" } } : {}),
@@ -235,6 +237,7 @@ async function handleComputer(body: ComputerRequest): Promise<ComputerResult> {
   }
   const index = body.display ?? defaultDisplayIndex;
   const authorize = () => {
+    scopes.assertActive(body.executionScope);
     displays.assertControl(index, body);
     displays.assertOwner(index, body.owner);
     if (body.actions.some(isComputerWrite)) {
@@ -393,6 +396,8 @@ function proxyVnc(req: IncomingMessage, res: ServerResponse, path: string): void
 type Handler = (body: any) => Promise<unknown>;
 
 /** Background jobs live for the life of the daemon, like the shell sessions do. */
+const browserApprovalKey = process.env.AGENTBOX_HOST_ENABLED === "1" ? undefined : process.env.BOXD_BROWSER_APPROVAL_KEY, consent = new BrowserConsent(BOOT_ID, browserApprovalKey);
+const scopes = new ExecutionScopes(BOOT_ID);
 const jobs = new JobService(undefined, jobLimitsFrom(process.env), logLimitsFrom(process.env), outputLimitsFrom(process.env), diskSpace); jobs.watchMemory(); jobs.watchLogs(); // per-job memory and per-agent limits (INV-1557)
 /** Delegated engines kept alive between prompts (INV-1234); same directory as the jobs. */
 const acp = new AcpService();
@@ -494,14 +499,15 @@ function environmentForCall(call: string | undefined): Record<string, string> {
 const browserRoute = async (body: BrowserRequest): Promise<BrowserResponse> => desktopOperations.run(body.display ?? defaultDisplayIndex, async () => {
     const display = body.display ?? defaultDisplayIndex;
     const authorize = () => {
+      scopes.assertActive(body.executionScope);
       displays.assertControl(display, body);
       displays.assertOwner(display, body.owner);
-      if (!["snapshot", "read", "wait", "check"].includes(body.op)) displays.assertAgentControls(display);
+      if (body.op === "pages" || !isReadOnlyOp(body.op)) displays.assertAgentControls(display);
     };
     authorize();
     displays.markWorkload(display);
     const desktop = await displays.ensure(display, body.owner); // as the owner just checked: an ensure for nobody on a claimed desktop fails its start
-    if (!["snapshot", "read", "wait", "check", "pages"].includes(body.op)) desktop.executor.invalidateElements();
+    if (!isReadOnlyOp(body.op)) desktop.executor.invalidateElements();
     const localRecovery = endpoints.resolve(display).kind === "local";
     const executeBrowserOp = async (): Promise<BrowserResponse> => {
     authorize();
@@ -521,18 +527,11 @@ const browserRoute = async (body: BrowserRequest): Promise<BrowserResponse> => d
         const result = await browser.read(display);
         return { url: result.url, title: "", snapshot: "", text: result.text, ...(result.note !== undefined ? { note: result.note } : {}) };
       }
-      case "act":
-        return browser.act(display, String(body.action ?? ""), {
-          ...(body.ref !== undefined ? { ref: body.ref } : {}),
-          ...(body.text !== undefined ? { text: body.text } : {}),
-          ...(body.key !== undefined ? { key: body.key } : {}),
-          ...(body.replace !== undefined ? { replace: body.replace } : {}),
-          ...(body.snapshot !== undefined ? { snapshot: body.snapshot } : {}),
-          ...(body.find !== undefined ? { find: body.find } : {}),
-          ...(body.confirmed === true ? { confirmed: true } : {}),
-          ...(body.inputApproval !== undefined ? { inputApproval: body.inputApproval } : {}),
-          ...(body.expect !== undefined ? { expect: body.expect } : {}),
-        });
+      case "act": {
+        if (!consent.consume(body)) throw new HttpError(403, "Missing, stale or invalid browser consent. Request fresh approval.");
+        const { ref, text, key, replace, snapshot, find, approvedFinding, inputApproval, expect } = body;
+        return browser.act(display, String(body.action ?? ""), { ref, text, key, replace, snapshot, find, approvedFinding, inputApproval, expect });
+      }
       case "scroll":
         return browser.scroll(display, String(body.direction ?? "down"), Number(body.amount ?? 3));
       case "upload":
@@ -559,7 +558,7 @@ const browserRoute = async (body: BrowserRequest): Promise<BrowserResponse> => d
     };
     const browserOp = async (): Promise<BrowserResponse> => withCdpAuthority(authorize, async () => {
       const result = await executeBrowserOp();
-      const writes = !["snapshot", "read", "wait", "check", "pages"].includes(body.op);
+      const writes = !isReadOnlyOp(body.op);
       const progress = result.progress ?? (writes ? { executed_count: 1, dispatch: "sent" as const } : undefined);
             try { authorize(); }
       catch (error) {
@@ -572,16 +571,13 @@ const browserRoute = async (body: BrowserRequest): Promise<BrowserResponse> => d
     if (!localRecovery) {
       return browserOp();
     }
-    // Retry and degrade (INV-146): a read that lost the browser is retried once after
-    // re-attaching; a write is never repeated and comes back unknown; a browser that
-    // stays down degrades `open` to a fetch without a browser, said as such.
     const recovered = await withRecovery(body.op, browserOp, { forget: () => { if (endpoints.resolve(display).kind === "local") browser.forget(display); }, log });
     if (recovered.kind === "ok") {
       if (recovered.recovered === undefined) return recovered.result;
       const said =
         recovered.recovered === "connection"
           ? "The browser connection had dropped; it was re-attached and this is a fresh read."
-          : "The page was still loading on the first try; this is the second.";
+          : "The debugger rejected the first read. This is the second.";
       return { ...recovered.result, note: [recovered.result.note, said].filter(Boolean).join(" ") };
     }
     if (recovered.kind === "unknown") {
@@ -594,14 +590,6 @@ const browserRoute = async (body: BrowserRequest): Promise<BrowserResponse> => d
           `The browser connection failed while ${body.op} was in flight (${recovered.error.message}). ` +
           "It may or may not have happened: take a snapshot and look before repeating it.",
       };
-    }
-    const url = String(body.url ?? "");
-    if (body.op === "open" && /^https?:\/\//.test(url) && endpoints.resolve(display).kind === "local") {
-      log(`browser open: browser unavailable, degrading to a headless fetch of ${url}`);
-      const page = await headlessFetch(url);
-      authorize();
-      if (endpoints.resolve(display).kind !== "local") throw new HttpError(409, "Desktop attachment changed during fallback");
-      return { url: page.url, title: page.title, snapshot: "", text: page.text, outcome: "unknown", note: `${HEADLESS_NOTE} (${recovered.error.message})` };
     }
     throw recovered.error;
   });
@@ -618,7 +606,9 @@ const routes: Record<string, Handler> = {
     }
   },
   "POST /computer": (body: ComputerRequest) => desktopOperations.run(body.display ?? defaultDisplayIndex, () => handleComputer(body)),
-  "POST /exec": async (body: ExecRequest): Promise<ExecResult | JobStartedResult> => {
+  ...scopes.routes(body => routes["POST /exec"]!(body)),
+  "POST /exec": async (body: ExecRequest & { scope?: string }): Promise<ExecResult | JobStartedResult> => {
+    const track = body.scope ? scopes.tracker(body.scope) : undefined;
     // A shell on someone else's desktop can do everything computer-use can — start a
     // window on it, type with xdotool — so it is gated the same way.
     if (body.display !== undefined) {
@@ -628,17 +618,14 @@ const routes: Record<string, Handler> = {
       displays.assertAgentControls(body.display);
     }
     displays.markWorkload(body.display ?? defaultDisplayIndex);
-    // Every shell command, with who asked for it. Nothing recorded this before, so the
-    // box could not answer "who ran that" for the one endpoint where the answer matters
-    // most. Truncated because a log is not a transcript; the spool files hold output.
+    // Truncate command text in the audit log.
     log(`exec [${body.actor ?? "unlabelled"}]${body.background === true ? " (background)" : ""}: ${body.command.replace(/\s+/g, " ").slice(0, 200)}`);
-    // Vouched for to the egress proxy for as long as the command runs (INV-784), so the
-    // relay's record says which call opened each connection. A job is vouched for until
-    // it ends, which is when its connections end.
+    // An adopted job retains its egress call until it ends.
     const release = body.call !== undefined ? calls.begin(body.call) : () => {};
     if (body.background === true) {
       try {
         return jobs.start({
+          ...(track ? { onSpawn: track } : {}),
           command: body.command,
           ...(body.cwd !== undefined ? { cwd: body.cwd } : {}),
           env: { ...body.env, ...environmentForCall(body.call) },
@@ -656,7 +643,9 @@ const routes: Record<string, Handler> = {
     try {
       // A command past its foreground window is adopted as a job (INV-1461); the call stays vouched for until that job ends.
       let adopted = false;
-      const result = await runShell(body, environmentForCall(body.call), input => { const job = jobs.adopt({ ...input, onSettled: release, ...(body.actor !== undefined ? { actor: body.actor } : {}) }); adopted = true; return job; }, confinement);
+      const result = await runShell(body, environmentForCall(body.call), input => {
+        const job = jobs.adopt({ ...input, onSettled: release, ...(body.actor !== undefined ? { actor: body.actor } : {}) }); adopted = true; return job;
+      }, confinement, track);
       if (adopted) return result;
       release();
       return result;
@@ -910,8 +899,8 @@ const routes: Record<string, Handler> = {
 
   "POST /fs/read": (body: ReadFileRequest): Promise<ReadFileResult> =>
     readFile(body),
-  "POST /fs/write": (body: WriteFileRequest): Promise<WriteFileResult> =>
-    writeFile(body),
+  "POST /fs/write": (body: WriteFileRequest): Promise<WriteFileResult> => writeFile(body),
+  "POST /fs/write-report": (body: WriteFileRequest): Promise<WriteFileResult> => writeFile(body, true),
   "POST /fs/list": (body: ListDirRequest): Promise<ListDirResult> =>
     listDir(body),
   "POST /xwatchdog/events": (body: XWatchdogQuery): Promise<XWatchdogEventsResult> =>
@@ -990,8 +979,7 @@ function serveRecording(req: IncomingMessage, res: ServerResponse): void {
 const server = createServer((req, res) => {
   void (async () => {
     const url = (req.url ?? "/").split("?")[0] ?? "/";
-    const route = `${req.method ?? "GET"} ${url}`;
-
+    const { route, scopedDesktop, resourceRoute } = desktopOperations.classify(req.method, url);
     try {
       if (route === "GET /health") {
         // Unauthenticated so container health checks work without the token.
@@ -1051,8 +1039,8 @@ const server = createServer((req, res) => {
       const body = req.method === "GET" ? {} : await readBody(req);
       // Hold before any queue or OS await. The stop's final authorization observes
       // this generation change; a stop already committed finishes before new effects.
-      const resourceRoute = ["POST /computer", "POST /browser", "POST /exec", "POST /clipboard/read", "POST /clipboard/write", "POST /record/start", "POST /record/stop", "POST /displays/ensure", "POST /displays/control", "POST /displays/pin"].includes(route);
       const scopedBody = typeof body === "object" && body !== null ? body as Record<string, unknown> : {};
+      if (scopedDesktop && !scopedBody.executionScope) throw new HttpError(400, "Missing desktop execution scope");
       const candidate = route.startsWith("POST /displays/") ? scopedBody.index : (scopedBody.display ?? defaultDisplayIndex);
       const index = typeof candidate === "number" ? candidate : Number.NaN;
       if (resourceRoute && !isDisplayIndex(index)) throw new HttpError(400, "Invalid display index");

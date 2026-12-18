@@ -8,6 +8,7 @@ import assert from "node:assert/strict";
 import { readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { dispatchTool } from "./tools.ts";
+import { PolicyGate } from "./policy.ts";
 import { Vault } from "./vault.ts";
 
 import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
@@ -101,4 +102,42 @@ test("a worker cannot create AskSecret requests, and a parent without a live per
   } finally {
     cleanup();
   }
+});
+
+test("a standing sandbox grant follows its holder across turns, CLI changes and restart, then stops on withdrawal", async t => {
+  const { dir, audit, vault, sent, context, cleanup } = world();
+  t.after(cleanup);
+  const id = "AIMDR_COPILOT_API_KEY";
+  const path = join(dir, "vault.json");
+  const policyPath = join(dir, "policy.jsonl");
+  const grant = { holder: "principal:kim", sandbox: true } as const;
+  vault.setSecret({ id, value: FAKE, grants: [grant] });
+  const first = { ...context("ada"), caller: { userId: "kim" }, turnId: "first", policy: new PolicyGate({ path: policyPath }) };
+  const ran = await dispatchTool("bash", { command: "report fetch", secrets: [id] }, first);
+  assert.ok(!ran.isError, ran.text);
+  assert.ok(sent[0]?.env?.[id] === FAKE);
+  assert.deepEqual(first.policy.taint.sourcesOf(first.turnId), ["vault"]);
+
+  const rotated = FAKE + "-rotated";
+  vault.setSecret({ id, value: rotated });
+  const resumed = { ...first, turnId: "next", vault: new Vault(path, audit), policy: new PolicyGate({ path: policyPath }) };
+  const input = { command: "python3 daily.py", secrets: [id, id], background: true };
+  const job = await dispatchTool("bash", input, resumed);
+  assert.ok(!job.isError, job.text);
+  assert.ok(sent[1]?.background && sent[1].env?.[id] === rotated, "the new command gets only the current value");
+  assert.deepEqual(resumed.policy.taint.sourcesOf(resumed.turnId), ["vault"]);
+  assert.equal(resumed.policy.pending().length, 0);
+  assert.ok(!readFileSync(audit, "utf8").includes(FAKE));
+
+  for (const caller of [{ userId: "other" }, {}]) {
+    const result = await dispatchTool("bash", input, { ...resumed, turnId: "unrelated", caller });
+    assert.ok(result.isError);
+  }
+  resumed.vault.setSecret({ id, grants: [{ holder: grant.holder }] });
+  const hostOnly = await dispatchTool("bash", input, { ...resumed, turnId: "host-only" });
+  assert.ok(hostOnly.isError);
+  resumed.vault.setSecret({ id, grants: [] });
+  const revoked = await dispatchTool("bash", input, { ...resumed, turnId: "revoked", vault: new Vault(path, audit) });
+  assert.ok(revoked.isError);
+  assert.equal(sent.length, 2, "only the two authorized calls reached the box");
 });

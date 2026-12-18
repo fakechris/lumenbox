@@ -1,0 +1,18 @@
+{
+  "version": "0.5.3",
+  "commit": "d1fd5381c793df8b18dac735840b678c5bcd6645",
+  "generator": "scripts/execution-upgrade-fixture.mjs",
+  "sha256": {
+    "agents/box.json": "3089bce184fa8df37b96bf3920d329006a578e539575b896b808632ab0480dff",
+    "agents/boxes.json": "681abe4b5c0c945ab7d2dbf8bed25f45fea91853bc804e3d70fc005ab887527e",
+    "agents/7b025076-18be-4425-8fd5-e43bc85d588e/profile.json": "13cdf372c91bf12e1ea0a79d08707ec690d8779e83c25fdd2e7ddd4f82e1e8e2",
+    "events.jsonl": "cd56a7bd75203cb4c494db7b96218a9557411a0b9061b9b348249491165d7872",
+    "fork-events.jsonl": "2ad91aec4783fa57347ec28bf6c80ae86beba107501c61e3426090a57ca4b4e3",
+    "inbox.jsonl": "19636446acb43ca3ef2d6a36eeebb06c95f91aad2bd3c5871d445e756f894c57",
+    "pending-work.jsonl": "89318965834d2af5bde76e1667ef6c69ef45d6e54c8e07e5b4a6c92b81e51d5b",
+    "schedules.jsonl": "6f8f2d5a50bb870971ce715b6d4951d13bc9720121e25a07cd0685cc776fcd06",
+    "tasks.jsonl": "7eb1ff268e5b3fedd91a5a3794035fe4c5fb0f7f4dd7cbee64dcf2848ac7699d",
+    "turn-steps.jsonl": "9199b071981bba131d81075f6debb35cd1378491e2d021419346250fcb8e1df5",
+    "turns.jsonl": "be03af79c290c6888419372ddd308e4fc943ae3d5af0449f4bf721d0459494f7"
+  }
+}

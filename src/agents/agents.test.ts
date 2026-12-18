@@ -1,3 +1,4 @@
+import { fixtureAdmission } from "../testing/admission.ts";
 /**
  * Tests for the multi-agent runtime.
  *
@@ -241,11 +242,11 @@ test("turns for one agent are serialized, never concurrent", async () => {
     const ada = registry.create({ name: "Ada" });
 
     // Three overlapping user turns for the same agent.
-    bus.sendFromUser(ada.id, "first");
+    bus.sendFromUser(ada.id, "first", fixtureAdmission());
     const a = bus.runExclusive(ada.id, { userDriven: true });
-    bus.sendFromUser(ada.id, "second");
+    bus.sendFromUser(ada.id, "second", fixtureAdmission());
     const b = bus.runExclusive(ada.id, { userDriven: true });
-    bus.sendFromUser(ada.id, "third");
+    bus.sendFromUser(ada.id, "third", fixtureAdmission());
     const c = bus.runExclusive(ada.id, { userDriven: true });
 
     await Promise.all([a, b, c]);
@@ -311,7 +312,7 @@ test("priority message does not interrupt the user's own turn", async () => {
       }
     });
 
-    bus.sendFromUser(ada.id, "user is watching this");
+    bus.sendFromUser(ada.id, "user is watching this", fixtureAdmission());
     const userTurn = bus.runExclusive(ada.id, { userDriven: true });
 
     await new Promise(resolve => setTimeout(resolve, 20));
@@ -341,18 +342,38 @@ test("a failing turn does not poison later turns for the same agent", async () =
       if (calls === 1) throw new Error("first turn explodes");
     });
 
-    bus.sendFromUser(ada.id, "one");
+    bus.sendFromUser(ada.id, "one", fixtureAdmission());
     await assert.rejects(
       bus.runExclusive(ada.id, { userDriven: true }),
       /first turn explodes/
     );
 
-    bus.sendFromUser(ada.id, "two");
+    bus.sendFromUser(ada.id, "two", fixtureAdmission());
     await bus.runExclusive(ada.id, { userDriven: true });
     assert.equal(calls, 2, "the second turn still ran");
   } finally {
     cleanup();
   }
+});
+
+test("independent queued work drains after its predecessors fail without a new wake", async () => {
+  const { registry, cleanup } = tempRegistry();
+  try {
+    const ada = registry.create({ name: "Ada" });
+    const seen: string[] = [];
+    const bus = new TestBus(registry, async (_agent, inbound) => {
+      const text = inbound[0]!.text;
+      seen.push(text);
+      if (text === "first") bus.sendFromUser(ada.id, "new arrival", fixtureAdmission({ steerable: false }));
+      if (text === "first" || text === "second") throw new Error("provider refused this turn");
+    });
+    bus.sendFromUser(ada.id, "first", fixtureAdmission({ steerable: false }));
+    const drained = bus.wake(ada.id);
+    for (const text of ["second", "third"]) bus.sendFromUser(ada.id, text, fixtureAdmission({ steerable: false }));
+    await drained;
+    assert.deepEqual(seen, ["first", "second", "third", "new arrival"]);
+    assert.equal(bus.pendingCount(ada.id), 0);
+  } finally { cleanup(); }
 });
 
 test("a message that arrived during a failed turn is kept, not discarded", async () => {
@@ -372,7 +393,7 @@ test("a message that arrived during a failed turn is kept, not discarded", async
       async (_agent, inbound) => {
         if (failing) {
           // Arrives while this doomed turn is in flight, so it is not the message that failed.
-          bus.sendFromUser(ada.id, "second");
+          bus.sendFromUser(ada.id, "second", fixtureAdmission());
           throw new Error("the provider was down");
         }
         for (const message of inbound) seen.push(message.text);
@@ -380,7 +401,7 @@ test("a message that arrived during a failed turn is kept, not discarded", async
       event => events.push(event)
     );
 
-    bus.sendFromUser(ada.id, "first");
+    bus.sendFromUser(ada.id, "first", fixtureAdmission());
     await bus.wake(ada.id);
 
     assert.equal(bus.pendingCount(ada.id), 1, "the later message survives the earlier failure");
@@ -562,7 +583,7 @@ test("a message too long to deliver says it was cut", async () => {
     });
 
     const spec = `${"x".repeat(AGENT_MESSAGE_MAX_LENGTH)}ACCEPTANCE CRITERIA AT THE END`;
-    bus.sendFromUser(ada.id, spec);
+    bus.sendFromUser(ada.id, spec, fixtureAdmission());
     await bus.wake(ada.id);
 
     const delivered = seen[0] ?? "";
@@ -572,7 +593,7 @@ test("a message too long to deliver says it was cut", async () => {
     assert.match(delivered, /ask for the rest/, "and it says how to get the rest");
 
     // A message inside the limit is delivered exactly, with nothing appended.
-    bus.sendFromUser(ada.id, "short one");
+    bus.sendFromUser(ada.id, "short one", fixtureAdmission());
     await bus.wake(ada.id);
     assert.equal(seen[1], "short one");
   } finally {
@@ -745,9 +766,9 @@ test("two chats to one agent are separate transcripts and separate turns", async
 
     // The team room (default) and two outside chats. Each send wakes the agent, as
     // the real send path does; the wake loop runs one conversation per turn.
-    bus.sendFromUser(ada.id, "room question");
-    bus.sendFromUser(ada.id, "group A question", { conversation: "telegram-1" });
-    bus.sendFromUser(ada.id, "group B question", { conversation: "feishu-2" });
+    bus.sendFromUser(ada.id, "room question", fixtureAdmission());
+    bus.sendFromUser(ada.id, "group A question", fixtureAdmission({ conversation: "telegram-1" }));
+    bus.sendFromUser(ada.id, "group B question", fixtureAdmission({ conversation: "feishu-2" }));
     await bus.wake(ada.id);
     await bus.idle(5000);
 
@@ -808,8 +829,8 @@ test("two conversations of one agent run concurrently, not one after the other",
       inFlight -= 1;
     });
 
-    bus.sendFromUser(ada.id, "room task");
-    bus.sendFromUser(ada.id, "telegram task", { conversation: "telegram-1" });
+    bus.sendFromUser(ada.id, "room task", fixtureAdmission());
+    bus.sendFromUser(ada.id, "telegram task", fixtureAdmission({ conversation: "telegram-1" }));
     await bus.wake(ada.id);
 
     assert.equal(maxInFlight, 2, "both conversations were in flight at once");
@@ -832,8 +853,8 @@ test("two conversations of one agent run concurrently, not one after the other",
       if (event.type === "turn_failed" && event.conversation === "main") observeFailure();
       if (event.type === "turn_started" && event.conversation === "telegram-1") observePeerStart();
     });
-    failingBus.sendFromUser(ada.id, "room failure", { conversation: "main" });
-    failingBus.sendFromUser(ada.id, "telegram failure", { conversation: "telegram-1" });
+    failingBus.sendFromUser(ada.id, "room failure", fixtureAdmission({ conversation: "main" }));
+    failingBus.sendFromUser(ada.id, "telegram failure", fixtureAdmission({ conversation: "telegram-1" }));
     const failedRun = failingBus.wake(ada.id);
     await Promise.all([failureObserved, peerStarted]);
     const failure = failureEvents.find((event): event is Extract<BusEvent, { type: "turn_failed" }> => event.type === "turn_failed");
@@ -852,7 +873,7 @@ test("two conversations of one agent run concurrently, not one after the other",
     await failedRun;
 
     const diagnosticsBeforeDirectFailure = failureEvents.filter(event => event.type === "turn_failed").length;
-    failingBus.sendFromUser(ada.id, "direct failure", { conversation: "main" });
+    failingBus.sendFromUser(ada.id, "direct failure", fixtureAdmission({ conversation: "main" }));
     await assert.rejects(failingBus.runExclusive(ada.id, { conversation: "main" }), /main turn failed/);
     const directFinishedFailure = [...failureEvents].reverse().find((event): event is Extract<BusEvent, { type: "turn_finished" }> => event.type === "turn_finished" && event.conversation === "main");
     assert.ok(directFinishedFailure?.turnId);
@@ -877,9 +898,9 @@ test("the same conversation is still serialized: one writer at a time", async ()
     });
 
     // Three messages, all the same (main) conversation.
-    bus.sendFromUser(ada.id, "one");
+    bus.sendFromUser(ada.id, "one", fixtureAdmission());
     const a = bus.runExclusive(ada.id, { userDriven: true });
-    bus.sendFromUser(ada.id, "two");
+    bus.sendFromUser(ada.id, "two", fixtureAdmission());
     const b = bus.runExclusive(ada.id, { userDriven: true });
     await Promise.all([a, b]);
     assert.equal(maxInFlight, 1, "one conversation is never two turns at once");
@@ -981,9 +1002,34 @@ test("the same message to the same teammate within minutes is refused as a repea
     assert.match(first, /Recorded and queued/);
     const second = bus.send({ fromId: ada.id, toId: bob.id, text: "status?" });
     assert.match(second, /Not sent: you sent Bob this exact message/);
+    const send = (runId: string) => bus.send({ fromId: ada.id, toId: bob.id, text: "status?",
+      childScope: { routineParent: { agentId: ada.id, conversation: "routine/test", runId } } });
+    assert.match(send("first"), /Recorded and queued/);
+    assert.match(send("first"), /Not sent/);
+    assert.match(send("next"), /Recorded and queued/);
     const different = bus.send({ fromId: ada.id, toId: bob.id, text: "status of t3?" });
     assert.match(different, /Recorded and queued/);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+test("a wake for a new human request during a failed turn is not lost", async () => {
+  const { registry, cleanup } = tempRegistry();
+  try {
+    const ada = registry.create({ name: "Ada" });
+    const seen: string[] = [];
+    const bus = new TestBus(registry, async (_agent, messages) => {
+      seen.push(messages[0]!.text);
+      if (seen.length === 1) {
+        bus.sendFromUser(ada.id, "independent", fixtureAdmission({steerable:false}));
+        await bus.wake(ada.id);
+        throw new Error("unavailable");
+      }
+    });
+    bus.sendFromUser(ada.id, "first", fixtureAdmission());
+    await bus.wake(ada.id);
+    assert.deepEqual(seen, ["first", "independent"]);
+    assert.equal(bus.pendingCount(ada.id), 0);
+  } finally { cleanup(); }
 });

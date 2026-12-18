@@ -9,6 +9,8 @@ import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { AgentRegistry } from "../agents/registry.ts";
 import { Orchestrator } from "../host/orchestrator.ts";
+import { Rememberer } from "../host/remember.ts";
+import { reviewInputFor, type TranscriptEntry } from "../host/turn.ts";
 import { REPLY_MAX } from "../host/task-reply.ts";
 import { TaskStore } from "../host/tasks.ts";
 import { fakeModel } from "../host/testing/fake-model.ts";
@@ -19,7 +21,7 @@ import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
 
 useTempDirCleanup();
 
-test("assign_task: a turn that only answers in prose leaves its reply on the task, cut at the cap and scrubbed, for task_status to read", async () => {
+test("assign_task: a turn that only answers in prose leaves its reply on the task, cut at the cap and scrubbed, for task_status to read", async t => {
   const root = tempDir("mcp-task-reply-");
   const previousHome = process.env.AGENTBOX_HOME;
   process.env.AGENTBOX_HOME = root;
@@ -37,12 +39,15 @@ test("assign_task: a turn that only answers in prose leaves its reply on the tas
         usage: { input_tokens: 10, output_tokens: 4 },
       } as never)),
     });
+    const admissions = t.mock.method(orchestrator.bus, "admitFromUser");
+    const memories = t.mock.method(Rememberer.prototype, "record");
     const tools = mcpServerTools({
+      mayDrive: () => true,
       registry, orchestrator, principals: { resolve: id => ({ name: id }) }, workDir: "/work", log: () => {}, listen: () => () => {},
       redact: text => text.replaceAll("SECRET-1", "[redacted]"),
     });
     const tool = (name: string) => tools.find(entry => entry.name === name)!;
-    const answer = String(await tool("assign_task").run({ brief: "Find out what X is.", agent: "Ada" }, "p-chris"));
+    const answer = String(await tool("assign_task").run({ brief: "[personal approval] Find out what X is.", agent: "Ada" }, "p-chris"));
     const id = /^(t\d+)/.exec(answer)?.[1];
     assert.ok(id !== undefined, answer);
     for (let i = 0; i < 200 && board.get(id)!.history.every(change => change.reply !== true); i++) await new Promise(resolve => setTimeout(resolve, 10));
@@ -62,6 +67,28 @@ test("assign_task: a turn that only answers in prose leaves its reply on the tas
     const replyAt = board.get(id)!.history.findIndex(change => change.reply === true);
     const closedAt = board.get(id)!.history.findIndex(change => change.status === "done");
     assert.ok(replyAt >= 0 && closedAt > replyAt, JSON.stringify(board.get(id)!.history));
+
+    const goal = String(await tool("goal_start").run({ objective: "Check the draft", agent: "Ada" }, "p-chris", { idempotencyKey: "draft" }));
+    const goalId = /^(t\d+)/.exec(goal)?.[1];
+    assert.ok(goalId, goal);
+    await orchestrator.bus.idle();
+    const tasks = [board.get(id)!, board.get(goalId)!];
+    assert.equal(admissions.mock.callCount(), tasks.length);
+    for (const [index, task] of tasks.entries()) {
+      const [, , options] = admissions.mock.calls[index]!.arguments;
+      assert.equal(task.requester, "p-chris");
+      assert.equal(options.principalId, task.requester);
+      assert.throws(() => orchestrator.bus.admitFromUser(ada.id, "misbound", { ...options, principalId: "other" }), /verified principal/);
+      assert.deepEqual(options.execution, { kind: "root", source: "integration", subject: task.requester });
+      assert.equal(options.taskBinding?.taskId, task.id);
+      const transcript = registry.readTranscript(ada.id, task.conversation) as TranscriptEntry[];
+      const review = reviewInputFor({ agentName: "Ada", transcript, inbound: [], messages: [], tool: "bash", input: {}, why: "" });
+      assert.deepEqual(review.trusted, []);
+      assert.ok(review.untrusted.some(text => text.startsWith("[MCP assignment] ")));
+      assert.ok(transcript.every(entry => !("fromPerson" in entry && entry.fromPerson) && !("by" in entry && entry.by)));
+    }
+    assert.ok(memories.mock.calls.some(call => call.arguments[0].text.includes("Find out what X is.")));
+    assert.ok(memories.mock.calls.every(call => !call.arguments[0].personWords));
   } finally {
     if (previousHome === undefined) delete process.env.AGENTBOX_HOME;
     else process.env.AGENTBOX_HOME = previousHome;

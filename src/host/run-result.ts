@@ -69,18 +69,20 @@ export function describeRunResult(counts: RunCounts): string {
  * (INV-2641) — up to the moment this is read, so a fork still working in the background is counted so far.
  */
 export function ownRun(
-  turns: { turnsOf(messageId: string): { ids: Set<string>; ends: { how: string; category?: string }[] } } | undefined,
+  turns: { turnsOf(messageId: string): { ids: Set<string>; ends: { how: string; category?: string; modelFailure?: string }[] } } | undefined,
   usage: { spentByTurns(turnIds: ReadonlySet<string>): number; spentInConversations?(agentId: string, conversations: ReadonlySet<string>, sinceMs: number): number },
   messageId: string,
   forked?: { agentId: string; conversations: ReadonlySet<string>; sinceMs: number }
-): { result: RunResult; reason?: string; code?: string; tokens: number } {
+): { result: RunResult; reason?: string; code?: string; modelFailure?: string; tokens: number } {
   const { ids, ends } = turns?.turnsOf(messageId) ?? { ids: new Set<string>(), ends: [] };
   const tokens = usage.spentByTurns(ids) + (forked !== undefined && forked.conversations.size > 0 ? usage.spentInConversations?.(forked.agentId, forked.conversations, forked.sinceMs) ?? 0 : 0);
   // A command on this computer it was refused (INV-2394): not done; the record names the command, the page says why in words.
   const local = takeRoutineRefusal(ids);
   if (local !== undefined) return { result: "partial", code: NEEDS_THIS_COMPUTER, reason: local.slice(0, 300), tokens };
   const reason = routineReason(ends);
-  return { result: routineResult(ends), ...(reason !== undefined ? { reason } : {}), tokens };
+  const failures = ends.filter(end => end.how !== "done" && end.how !== "completed");
+  const modelFailure = failures.length === 1 && failures[0]?.how === "failed" ? failures[0].modelFailure : undefined;
+  return { result: routineResult(ends), ...(modelFailure ? { modelFailure } : {}), ...(reason !== undefined ? { reason } : {}), tokens };
 }
 
 /** The conversations of every fork sent from a conversation since a moment, and of the forks those sent. */

@@ -105,7 +105,7 @@ function toolChoiceOf(choice: CreateParams["tool_choice"]): Pick<OpenAIRequest, 
 }
 
 /** Anthropic-shaped request → chat completions body. Exported for its tests. */
-export function toOpenAIRequest(params: CreateParams, officialOpenAI = false): OpenAIRequest {
+export function toOpenAIRequest(params: CreateParams, officialOpenAI = false, nonStrict = false): OpenAIRequest {
   const out: OpenAIMessage[] = [];
 
   const system =
@@ -189,6 +189,7 @@ export function toOpenAIRequest(params: CreateParams, officialOpenAI = false): O
             function: {
               name: (tool as Anthropic.Tool).name,
               description: (tool as Anthropic.Tool).description,
+              ...(nonStrict ? { strict: false } : {}),
               parameters: (tool as Anthropic.Tool).input_schema,
             },
           })),
@@ -249,6 +250,9 @@ export function fromOpenAIResponse(body: {
     content.push({ type: "text", text, citations: null } as Anthropic.TextBlock);
   }
   for (const call of choice?.message?.tool_calls ?? []) {
+    if (typeof call?.function?.name !== "string" || !call.function.name.trim()) {
+      throw Object.assign(new Error("Missing tool name in chat completion."), { code: "wire_protocol_error" });
+    }
     let input: unknown = {};
     try {
       input = call.function.arguments === "" ? {} : JSON.parse(call.function.arguments);
@@ -306,7 +310,7 @@ class OpenAIWireStream {
   constructor(
     baseUrl: string,
     key: string | undefined,
-    params: CreateParams,
+    params: OpenAIRequest,
     signal?: AbortSignal,
     officialOpenAI = false,
     headers: Record<string, string> = {}
@@ -330,13 +334,13 @@ class OpenAIWireStream {
   private async run(
     baseUrl: string,
     key: string | undefined,
-    params: CreateParams,
+    params: OpenAIRequest,
     signal?: AbortSignal,
     officialOpenAI = false,
     headers: Record<string, string> = {}
   ): Promise<Anthropic.Message> {
     const request = {
-      ...toOpenAIRequest(params, officialOpenAI),
+      ...params,
       stream: true,
       stream_options: { include_usage: true },
     };
@@ -452,6 +456,7 @@ class OpenAIWireStream {
 
 export class OpenAIWireError extends Error {
   readonly parameterError: boolean;
+  readonly error?: { code: unknown; type: unknown };
 
   constructor(readonly status: number, detail: string) {
     super(`${status} ${detail.slice(0, 2000)}`);
@@ -459,6 +464,7 @@ export class OpenAIWireError extends Error {
     if (status >= 400 && status < 500) {
       try {
         const error = JSON.parse(detail)?.error;
+        this.error = { code: error?.code, type: error?.type };
         this.parameterError = Boolean(error?.param) || error?.code === "unsupported_parameter";
       } catch { /* Non-JSON gateway errors have no parameter metadata. */ }
     }
@@ -476,12 +482,13 @@ export class OpenAIWireClient {
     stream: (params: CreateParams, options?: { signal?: AbortSignal; headers?: Record<string, string> }) => OpenAIWireStream;
   };
 
-  constructor(options: { baseURL: string; key?: string; auth?: "bearer" | "x-api-key" }) {
+  constructor(options: { baseURL: string; key?: string; nonStrictModel?: string; auth?: "bearer" | "x-api-key" }) {
     const { baseURL } = options;
     const key = options.auth === "x-api-key" ? undefined : options.key;
     const headers = (extra?: Record<string, string>) => options.auth === "x-api-key" && options.key
       ? { ...extra, "x-api-key": options.key } : extra;
     const officialOpenAI = new URL(baseURL).hostname === "api.openai.com";
+    const request = (p: CreateParams) => toOpenAIRequest(p, officialOpenAI, options.nonStrictModel === p.model);
     this.messages = {
       create: async (params, createOptions) => {
         const response = await fetch(`${baseURL.replace(/\/$/, "")}/chat/completions`, {
@@ -491,7 +498,7 @@ export class OpenAIWireClient {
             "content-type": "application/json",
             ...(key ? { authorization: `Bearer ${key}` } : {}),
           },
-          body: JSON.stringify(toOpenAIRequest(params, officialOpenAI)),
+          body: JSON.stringify(request(params)),
         });
         if (!response.ok) {
           const detail = await response.text().catch(() => "");
@@ -503,7 +510,7 @@ export class OpenAIWireClient {
         );
       },
       stream: (params, streamOptions) =>
-        new OpenAIWireStream(baseURL, key, params, streamOptions?.signal, officialOpenAI, headers(streamOptions?.headers)),
+        new OpenAIWireStream(baseURL, key, request(params), streamOptions?.signal, officialOpenAI, headers(streamOptions?.headers)),
     };
   }
 }

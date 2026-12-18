@@ -1,0 +1,164 @@
+/**
+ * Take an exact disk image synchronously at a writer, before its caller can do
+ * anything else. Reopen each image with fresh ledgers and deliberately reverse
+ * the scheduler order. This covers process death, not loss of the disk cache.
+ * The separate SIGKILL sweeps check the actual process and tool boundaries.
+ */
+import assert from "node:assert/strict";
+import { cpSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { test } from "node:test";
+import { Inbox } from "../agents/inbox.ts";
+import { WorkAttention } from "../agents/work-attention.ts";
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+import { DeliveryRecovery } from "./delivery-recovery.ts";
+import { Deliveries } from "./deliveries.ts";
+import { ForkEvents } from "./fork-events.ts";
+import { Outbox } from "./outbox.ts";
+import { PendingWork } from "./pending-work.ts";
+import { StepLedger, TurnLedger } from "./resume.ts";
+import { RunLedger } from "./routine-ledger.ts";
+import { archiveEnded } from "./task-archive.ts";
+import { checkpointTasks, retireClosed } from "./task-progress-storage.ts";
+import { TaskStore } from "./tasks.ts";
+import { fixture, machine, restart } from "./testing/execution-upgrade.ts";
+import { exerciseOwners } from "./testing/more-execution-writes.ts";
+import { captureWrites, executionWrites } from "./testing/execution-writes.ts";
+import { GovernanceLedger } from "./work-governance.ts";
+
+useTempDirCleanup();
+
+function delivery(root: string, send: () => Promise<void>) {
+  const deliveries = new Deliveries(join(root, "deliveries.jsonl"));
+  const outbox = new Outbox(join(root, "outbox.jsonl"));
+  const recovery = new DeliveryRecovery({
+    deliveries, outbox, decisionsPath: join(root, "decisions.jsonl"), task: () => undefined,
+    isWorking: () => false, reply: () => "old result", send,
+  });
+  return { deliveries, outbox, recovery };
+}
+
+// Exercise the maintenance paths without writing thousands of throwaway records.
+// All rewrites still use the production writers and readers.
+function compact(target: unknown) { (target as { compact(): void }).compact(); }
+async function episode(root: string, progress: { attempted: boolean; dispatched: boolean }) {
+  const now = new Date().toISOString();
+  const agentId = JSON.parse(readFileSync(join(root, "schedules.jsonl"), "utf8")).agent;
+  const journal = join(root, "schedules.jsonl");
+  const schedule = new RunLedger(journal, () => undefined, () => {});
+  schedule.append("audit", "observed", now, {});
+  const execution = { root: "run", boot: "old-host", id: "run" };
+  schedule.append("audit", "started", now, { agent: agentId, run: "run", boot: "old-host", execution, scopes: [], scope: ["read_file"] });
+  schedule.append("audit", "execution", now, { run: "run", boot: "old-host", execution, activity: { kind: "attempt", id: "call", tool: "bash" } });
+  progress.attempted = true;
+  const unavailable = join(root, "unavailable");
+  mkdirSync(unavailable);
+  new RunLedger(unavailable, () => undefined, () => {}).append("audit", "execution", now, {
+    run: "run", boot: "old-host", execution, activity: { kind: "usage", tokens: 10 },
+  });
+
+  const attention = join(root, "work-attention.json");
+  writeFileSync(attention, "{");
+  const focus = new WorkAttention(attention);
+  const stamp = focus.begin(agentId, "history", [{ id: "earlier", admissionKind: "person", fromId: "user", fromName: "user", principalId: "alice", text: "Earlier", priority: false, receivedAt: now }]);
+  assert.ok(stamp);
+  focus.settle(stamp, "answered");
+  new GovernanceLedger(join(root, "work-governance.jsonl")).save({
+    schema: "work-governance/v1", id: "old-op", by: "alice", at: now, digest: "receipt", selections: [], results: [],
+  });
+  const pending = new PendingWork(join(root, "pending-work.jsonl"));
+  const id = pending.prepare({ kind: "fork", agentId, parent: "routine/watch", child: "fork/next", brief: "Compare data" });
+  pending.noted(id, { background: true });
+  pending.dropped(id, "restart");
+  // Capture the main pending-work store before a separate plan writes its own.
+  const checkOwners = await exerciseOwners(root);
+  const steps = new StepLedger(join(root, "turn-steps.jsonl"));
+  steps.beginTracking("parent-turn");
+  steps.markSource("parent-turn", "outside");
+  const taskPath = join(root, "tasks.jsonl");
+  const store = new TaskStore(taskPath);
+  const metadata = store.create({ title: "Metadata", requester: "alice", assigneeId: agentId })!;
+  const retired = store.create({ title: "Retired", requester: "alice", assigneeId: agentId })!;
+  for (const task of [metadata, retired]) store.update(task.id, { status: "dropped" }, "alice");
+  assert.equal(archiveEnded(store, task => task.id === metadata.id ? "internal" : "person", new Date(now)).archived, 1);
+  const closed = new Map([[retired.id, store.get(retired.id)!]]);
+  assert.equal(retireClosed(taskPath, closed, Infinity, new Date(now)), 1);
+  checkpointTasks(taskPath, Number(retired.id.slice(1)), store.list().filter(task => task.id !== retired.id));
+
+  const { recovery, deliveries, outbox } = delivery(root, async () => assert.fail("unrequested transport"));
+  deliveries.open({ id: "prior", agentId, conversation: "older", chatKey: "fixture:room", at: now, before: 0 });
+  recovery.discard("prior", recovery.preview("prior")!.token, "alice");
+  compact(deliveries);
+  outbox.enqueue({ id: "unconfirmed", chatKey: "fixture:room", purpose: "notice: test", text: "news" });
+  assert.ok(outbox.dispatch("unconfirmed"));
+  progress.dispatched = true;
+  Object.assign(outbox, { settled: Number.MAX_SAFE_INTEGER });
+  (outbox as unknown as { settle(): void }).settle();
+
+  await restart(root, true);
+
+  const { host, intake } = machine(root);
+  try {
+    host.exceptions.compact();
+    compact(intake);
+    compact(new ForkEvents(join(root, "fork-events.jsonl")));
+    const settled = new PendingWork(join(root, "pending-work.jsonl"));
+    assert.equal(settled.open().length, 0);
+    Object.assign(settled, { lines: Number.MAX_SAFE_INTEGER });
+    (settled as unknown as { maybeCompact(): void }).maybeCompact();
+    const inbox = new Inbox(join(root, "inbox.jsonl"));
+    assert.equal(inbox.pending().length, 0);
+    compact(inbox);
+    compact(steps);
+    const turns = new TurnLedger(join(root, "turns.jsonl"));
+    assert.equal(turns.left({ includeForks: true }).length, 0);
+    compact(turns);
+  } finally { host.close(); }
+  return checkOwners;
+}
+
+test("every persistent execution writer has a restart witness", async t => {
+  const sites = executionWrites();
+  const progress = { attempted: false, dispatched: false };
+  const cuts = new Map<string, { image: string } & typeof progress>();
+  const root = tempDir("execution-boundaries-");
+  fixture(root, "0.5.4");
+  const previous = process.env.AGENTBOX_HOME;
+  t.after(() => { if (previous === undefined) delete process.env.AGENTBOX_HOME; else process.env.AGENTBOX_HOME = previous; });
+  process.env.AGENTBOX_HOME = root;
+  let checkOwners!: Awaited<ReturnType<typeof exerciseOwners>>;
+  await captureWrites(sites, site => {
+    if (cuts.has(site)) return;
+    const image = tempDir("execution-image-");
+    cpSync(root, image, { recursive: true });
+    cuts.set(site, { image, ...progress });
+  }, async () => { checkOwners = await episode(root, progress); });
+  assert.deepEqual(sites.filter(s => !cuts.has(s.id)).map(s => s.id), [], "untested production writes need crash scenarios");
+
+  assert.ok([...cuts.values()].some(c => c.dispatched && c.attempted));
+  for (const [site, { image, dispatched, attempted }] of cuts) {
+    process.env.AGENTBOX_HOME = image;
+    const after = await restart(image, false);
+    await checkOwners(site, image);
+    assert.equal(after.legacy, "interrupted", site);
+    for (const causes of after.begins) assert.deepEqual(causes, ["human-request"], site);
+    assert.equal(after.jobs, 0, site);
+    assert.equal(after.pending, 0, site);
+    assert.equal(after.left, 0, site);
+    assert.equal(after.recovery.forks.continued, 0, site);
+    assert.deepEqual(after.events, ["failed"], site);
+    assert.deepEqual(after.effects, ["attempt", "write:saved"], site);
+    assert.equal(after.human, "Saved", site);
+    if (attempted) {
+      assert.equal(after.audit?.effect, "unknown", site);
+      assert.deepEqual(after.audit?.pendingEffects?.map(p => p.id), ["call"], site);
+    }
+    const sent: string[] = [];
+    const { recovery, outbox } = delivery(image, async () => { sent.push("sent"); });
+    await recovery.sweep();
+    assert.deepEqual(sent, [], site);
+    if (dispatched) assert.equal(outbox.get("unconfirmed")?.uncertain, true, site);
+    if (outbox.get("unconfirmed")?.uncertain) assert.equal(outbox.dispatch("unconfirmed"), false, site);
+  }
+  t.diagnostic("Execution write sites enumerated and restarted: " + cuts.size);
+});

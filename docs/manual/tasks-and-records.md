@@ -88,7 +88,7 @@ nobody takes it until a person presses *Commit*.
   a copy of the agent with a one-line brief. Forks are folded under the thread that started
   them (`▸ 2 forks · 1 done · 1 running`), and the task's *Division of work* shows each one's chain:
   sent → started → reported → merged.
-- **Read the record:** the work panel's *Diagnostics* tab shows each step with its raw input and
+- **Read the record:** the work panel's *Technical detail* fold shows each step with its raw input and
   output, what the work used, and an export. In the classic view the Audit tab shows each tool
   call, with *Hide system probes* on by default.
 
@@ -120,7 +120,7 @@ From another tool over MCP, `fetch_deliverable` reads a task's deliverable.
   is shown as an empty conversation view; use the agent’s other conversations or Team tasks
   to find older work.
 - The task detail: its deliverables, the configuration version and the division of work.
-- The work panel's *Diagnostics* tab, the classic Audit tab, and `agentbox usage`: what was done
+- The work panel's *Technical detail* fold, the classic Audit tab, and `agentbox usage`: what was done
   and what it cost.
 
 ## Limits

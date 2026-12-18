@@ -30,7 +30,7 @@ run needs — a cursor, what it has already reported — as checkpoints, which a
 every run. After a few runs that conversation is replaced with an empty one; the checkpoints stay.
 
 Observe mode reports and does not act: a routine in observe records that it would have run, and
-nothing runs. Its row in the Automations tab says *Observing*; open it to read "Would have run N
+nothing runs. Its row in the Automations tab says *Recording only*; open it to read "Would have run N
 times · last …" and what it would have done. A routine an agent creates by itself starts in
 observe: LumenBox writes `mode: observe` into its file when the agent did not say a mode.
 
@@ -78,8 +78,8 @@ exactly what makes way and what does not.
   you are ready for it to run. A paused routine does not respond to its trigger or to *Run now*.
 - **Give it an end:** write `until:`, `max_runs:` or `for:` in the routine's file (Skills → the
   routine → edit), or ask the agent to. To have an ended routine back, change that line.
-- **Try it safely:** press the routine's row to open it, press *Observe* to watch what it would
-  do, then *Let it run* when you trust it. *Run now* runs it once at once, in any mode.
+- **Try it safely:** press the routine's row to open it, press *Record only, do not run* to see when it
+  would start, then *Run normally again* when you trust it. *Run now* runs it once at once, in any mode.
 - **Try its check:** a routine with a `check:` does not run its timed windows until you have
   seen the check answer both ways. Press the routine's row, then *Try the check*: LumenBox runs
   the script twice in a scratch folder — once with nothing seen, once straight after — and shows

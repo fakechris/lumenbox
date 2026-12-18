@@ -6,7 +6,7 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { routineAsWritten, shellSkillWrites, skillFileAsWritten } from "./routine-written.ts";
+import { routineAsWritten, shellSkillWrites, skillFileAsWritten, unindexedRoutine } from "./routine-written.ts";
 import { parseSkillFile, skillFrom } from "./skills.ts";
 
 const SKILLS = "/home/box/work/skills";
@@ -101,4 +101,15 @@ test("an agent's write does not make a routine urgent: the line it added is take
   const kept = await skillFileAsWritten({ path: `${SKILLS}/price-watch/SKILL.md`, content: file("trigger: webhook\nmode: auto\nurgency: urgent"), skills: SKILLS }, async () => standing);
   assert.equal(urgencyOf(kept.content), undefined, "through the file tool as well, though the write names its own mode");
   assert.match(kept.note, /a person sets it/);
+});
+
+test("a routine written under .lumenbox/skills is refused unless the operator indexed that directory", () => {
+  const routine = file('schedule: "0 9 * * *"'), misplaced = "/home/box/work/.lumenbox/skills/price-watch/SKILL.md";
+  const refused = unindexedRoutine(misplaced, SKILLS, routine);
+  assert.equal(refused?.isError, true);
+  assert.match(refused?.text ?? "", /Write it to \/home\/box\/work\/skills\/price-watch\/SKILL\.md instead/);
+  assert.equal(unindexedRoutine(misplaced, SKILLS, routine, () => ["/home/box/work/.lumenbox/skills/"]), undefined, "an edit in a configured root reaches the box");
+  assert.equal(unindexedRoutine(".lumenbox/skills/price-watch/SKILL.md", SKILLS, routine, () => ["/home/box/work/.lumenbox/skills"]), undefined, "relative to the work directory too");
+  assert.notEqual(unindexedRoutine(misplaced, SKILLS, routine, () => ["/home/box/work/.lumenbox/skill"]), undefined, "a root is a directory, not a prefix");
+  assert.equal(unindexedRoutine(misplaced, SKILLS, file("scope: global")), undefined, "a plain skill is not a routine");
 });

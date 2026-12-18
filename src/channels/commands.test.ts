@@ -54,6 +54,8 @@ test("every word in the command table is accepted by the parser that dispatches 
     }
   }
   // The four answers to a consent stay four: a word in the wrong form would approve the wrong way.
+  for (const text of ["收到", "好", "可以", "ok", "辛苦了", "验收通过", "/accept"]) assert.equal(parseAcceptance(text), undefined);
+  assert.equal(parseAcceptance("/accept t63"), "t63");
   assert.equal(parseApprovalReply("一直允许"), "always");
   assert.equal(parseApprovalReply("拒绝"), "deny");
   assert.equal(contextMode("/new --clean"), "clean");

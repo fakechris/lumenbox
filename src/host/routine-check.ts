@@ -41,6 +41,7 @@
  * the ends: a restart lands where the process left off.
  */
 
+import { isHelpCode } from "./routine-help.ts";
 import { posix } from "node:path";
 import type { BoxClient } from "../box/client.ts";
 import { taskCommand } from "./offline-task.ts";
@@ -200,7 +201,7 @@ export interface CheckDoors {
   pauseAfter: (agent: string | undefined) => number;
   /** A routine's key in the ledger: two boxes' routines of one slug are two routines (routine-ledger.ts, INV-2756). */
   key: (routine: { slug: string; boxId?: string | undefined }) => string;
-  record: (key: string, event: "unchanged" | "tried", extra: Pick<RunRecord, "agent" | "reason" | "check" | "checkSaid">) => void;
+  record: (key: string, event: "unchanged" | "tried", extra: Pick<RunRecord, "agent" | "reason" | "check" | "checkSaid" | "deferredWindow" | "bufferedFrom">) => void;
   skip: (skill: Checked, reason: RoutineReason, agent?: string) => void;
   hold: (skill: Checked, reason: RoutineReason) => void;
   log: (line: string) => void;
@@ -266,7 +267,7 @@ export class RoutineChecks {
         owe(state, record.checkSaid);
       }
     } else if (record.event === "finished") {
-      const help = record.code?.startsWith("help_");
+      const help = isHelpCode(record.code);
       const state = help && record.outcomeAlerts?.length ? this.of(record.slug) : this.folded.get(record.slug);
       if (!state) return;
       // Old journals have no explicit scope. Only the corresponding checked run can discharge its own batch.
@@ -329,7 +330,8 @@ export class RoutineChecks {
    * A timed window of a routine that is about to run. No check: it goes ahead, as it always did. `stalled` is the
    * routine's stall as it stood, which a window that found nothing new ends just as a run starting would.
    */
-  async before(skill: Checked, agent: string, stalled?: RoutineStall): Promise<Checkpointed> {
+  async before(skill: Checked, agent: string, stalled?: RoutineStall,
+    quiet: () => false | Pick<RunRecord, "deferredWindow" | "bufferedFrom"> = () => ({})): Promise<Checkpointed> {
     if (skill.check === undefined) return { started: {} };
     const doors = this.doors(), state = this.of(doors.key(skill));
     if (state.triedChanged === undefined || state.triedUnchanged === undefined) {
@@ -347,9 +349,11 @@ export class RoutineChecks {
     }
     const outstanding = this.assigned(doors.key(skill), { check: "owed" }).filter(id => !doors.handled?.(doors.key(skill), id));
     const owed = state.alerts?.size ? outstanding.length ? outstanding.map(id => "1 new alerts: " + id).join("; ") : undefined : state.owed;
-    if (answer.verdict === "unchanged" && owed === undefined) {
+    // A quiet sample cannot settle a previous catch-up that ended without a conclusion.
+    const settled = answer.verdict === "unchanged" && owed === undefined && quiet();
+    if (settled) {
       doors.log(`${skill.name}: its check found nothing new; no turn started`);
-      doors.record(doors.key(skill), "unchanged", { agent, ...(answer.said !== undefined ? { reason: answer.said } : {}) });
+      doors.record(doors.key(skill), "unchanged", { ...settled, agent, ...(answer.said !== undefined ? { reason: answer.said } : {}) });
       return { stop: ["started", stalled] };
     }
     if (answer.verdict === "failed") {

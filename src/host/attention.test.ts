@@ -11,6 +11,7 @@ import { fileURLToPath } from "node:url";
 import assert from "node:assert/strict";
 import { TaskStore } from "./tasks.ts";
 import { attentionFor } from "./attention.ts";
+import { newPursuit } from "./goal-mode.ts";
 import type { Task } from "./tasks.ts";
 import type { WatchedQuestion } from "./question-expiry.ts";
 
@@ -142,14 +143,31 @@ test("a paused teammate chain is everyone's to see, with either agent as the way
 });
 
 test("a task whose mandate went stale waits on the person whose word it was (INV-1457)", () => {
-  const stale = task({ id: "t7", assigneeId: "bot", mandate: { by: "p-chris", strength: "explicit", grantedAt: "2026-09-01T00:00:00.000Z", stale: { at: "2026-09-15T08:00:00.000Z", reasons: ["rules-changed"] } } });
+  const stale = task({ id: "t7", requester: "p-mia", assigneeId: "bot", mandate: { by: "p-chris", strength: "explicit", grantedAt: "2026-09-01T00:00:00.000Z", stale: { at: "2026-09-15T08:00:00.000Z", reasons: ["rules-changed"] } } });
   const mine = attentionFor({ principalId: "p-chris", identities: [], tasks: [stale], questions: [], nameOf, now: new Date(T0) }).mine;
   assert.equal(mine.length, 1);
   assert.deepEqual({ kind: mine[0]!.kind, ref: mine[0]!.ref, with: mine[0]!.with }, { kind: "reauthorize", ref: "t7", with: "Ada" });
   assert.match(mine[0]!.detail, /rules changed/);
+  assert.deepEqual(mine[0]!.reauthorization, { requesterName: "Chris", accessLost: false, automatic: false }, "name the grantor, not the task requester or assignee");
   assert.equal(attentionFor({ principalId: "p-mia", identities: [], tasks: [stale], questions: [], nameOf, now: new Date(T0) }).mine.length, 0, "not Mia's to re-authorise");
   const withdrawn = task({ ...stale, mandate: { ...stale.mandate!, withdrawn: { at: "t", by: "p-chris", reason: "stop" } } });
   assert.equal(attentionFor({ principalId: "p-chris", identities: [], tasks: [withdrawn], questions: [], nameOf, now: new Date(T0) }).mine.length, 0, "a withdrawn mandate asks nobody");
+});
+
+test("reauthorization distinguishes a goal's automatic retry from a reply in the original conversation", () => {
+  const pursuit = newPursuit({ objective: "Finish the report", workId: "w", completion: "answer" });
+  const access = "requester-cannot-drive", rules = "rules-changed";
+  const recovery = (reasons: NonNullable<NonNullable<Task["mandate"]>["stale"]>["reasons"], over: Partial<Task> = {}) => {
+    const goal = task({ assigneeId: "bot", conversation: "main", pursuit,
+      mandate: { by: "p-chris", strength: "explicit", grantedAt: new Date(T0).toISOString(), stale: { at: new Date(T0).toISOString(), reasons } },
+      ...over });
+    return attentionFor({ principalId: "p-chris", identities: [], tasks: [goal], questions: [], nameOf, now: new Date(T0) }).mine[0]!.reauthorization;
+  };
+  assert.deepEqual(recovery([access]), { requesterName: "Chris", accessLost: true, automatic: true });
+  assert.equal(recovery([access], { pursuit: { ...pursuit, status: "paused", pausedReason: "continuations" } })?.automatic, false);
+  assert.equal(recovery([access], { requester: "p-mia" })?.automatic, true, "an otherwise valid mandate needs no grantor reply");
+  assert.equal(recovery([access, rules], { requester: "p-mia" })?.automatic, false, "the loop cannot renew under someone else's grant");
+  assert.equal(recovery([rules])?.automatic, true, "the loop checks as the requester, who is also the grantor");
 });
 
 test("a message the host could not get into a chat after its retries is everyone's to see (INV-1460)", () => {
@@ -581,4 +599,60 @@ test("duty context identifies its original run and keeps the operator's actual q
       origin: { runId: "r1" }, alertId: "A", duty: [{ action: "ask", at, by: "p", question: "Which item?" }] } }] });
   assert.deepEqual(mine[0]?.duty, { process: "watch", kind: "risk", alertId: "A", version: 1, runId: "r1", at, question: "Which item?" });
   assert.deepEqual(mine[0]?.place, { view: "auto", routine: "watch", boxId: "other" });
+});
+
+test("only definitively unsent drafts can be grouped for acknowledgment", () => {
+  const shared = {
+    agentId: "a", agentName: "Ada", conversation: "routine/watch", kind: "message" as const,
+    target: "feishu:group", body: "report", why: "daily", approvalId: "ap",
+    createdAt: new Date(T0).toISOString(), principalId: "p",
+    routine: { slug: "watch", boxId: "box-1", contentHash: "a".repeat(64),
+      declaration: { action: "send_message", channel: "feishu", target: "group" }, reason: "no_grant" } as const,
+  };
+  const { unread } = attentionFor({
+    principalId: "p", identities: [], all: true, tasks: [], questions: [], nameOf: id => id,
+    outbox: [{ ...shared, id: "expired", status: "expired" },
+      { ...shared, id: "unknown", status: "approved", delivery: { delivered: false, uncertain: true, at: new Date(T0).toISOString() } }],
+  });
+  assert.equal(unread.length, 2);
+  assert.equal(unread.find(x => x.ref === "expired")?.expired?.boxId, "box-1");
+  assert.deepEqual(unread.filter(x => x.expired?.unsent).map(x => x.ref), ["expired"]);
+});
+
+test("only terminal information with a known timestamp retires after one day and remains readable", () => {
+  const at = new Date(T0).toISOString();
+  const notice = { firstAt: at, agent: "bot", reason: "ended", attempt: 2 };
+  const draft = {
+    agentId: "a", agentName: "Ada", conversation: "routine/watch", kind: "message" as const, status: "expired" as const,
+    target: "feishu:group", body: "sensitive", why: "daily", approvalId: "ap",
+    createdAt: new Date(T0 - 86400000).toISOString(), principalId: "p",
+    routine: { slug: "watch", boxId: "box-1", contentHash: "a".repeat(64),
+      declaration: { action: "send_message", channel: "feishu", target: "group" }, reason: "no_grant" } as const,
+  };
+  const read = (elapsed: number) => attentionFor({
+    principalId: "p", identities: [], all: true, tasks: [task({ status: "done" }), task({ id: "t2", status: "blocked" })],
+    questions: [], nameOf, now: new Date(T0 + elapsed),
+    notices: [{ ...notice, id: "past", task: "t1" }, { ...notice, id: "active", task: "t2" },
+      { ...notice, id: "missing", task: "gone" }, { ...notice, id: "duty", task: "t1", subject: "watch", help: { kind: "input", owner: "p" } }],
+    urgentEvents: [{ ...notice, id: "urgent" }],
+    outbox: [{ ...draft, id: "expired", decidedAt: at }, { ...draft, id: "missing-date" },
+      { ...draft, id: "unknown", status: "approved", decidedAt: at, delivery: { delivered: false, uncertain: true, at } }],
+  });
+  assert.equal(read(86400000 - 1).history, undefined);
+  assert.equal(read(86400000 - 1).retireInMs, 1);
+  assert.equal(read(86400000).retireInMs, undefined);
+  const reopened = attentionFor({
+    principalId: "p", identities: [], all: true, questions: [], nameOf, now: new Date(T0 + 86400000),
+    tasks: [task({ status: "done", updatedAt: new Date(T0 + 2000).toISOString() })],
+    notices: [{ ...notice, id: "again", task: "t1" }],
+  });
+  assert.equal(reopened.retireInMs, 2000);
+  assert.ok(reopened.unread.some(x => x.ref === "again"));
+  for (const elapsed of [86400000, 90 * 86400000]) {
+    const result = read(elapsed);
+    assert.deepEqual(result.history?.map(x => x.ref), ["expired", "past"]);
+    assert.equal(JSON.stringify(result.history).includes("sensitive"), false);
+    assert.ok(result.mine.some(x => x.ref === "duty"));
+    for (const id of ["active", "missing", "urgent", "missing-date", "unknown"]) assert.ok(result.unread.some(x => x.ref === id), id);
+  }
 });

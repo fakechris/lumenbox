@@ -15,10 +15,15 @@ export const helpText = {
   },
 };
 export type HelpKind = keyof typeof helpText;
+const helpCodes = new Set(Object.keys(helpText).map(kind => "help_" + kind));
+export function isHelpCode(code?: string): boolean {
+  return code !== undefined && helpCodes.has(code);
+}
 export type DutyAction = "handoff" | "ask" | "decline" | "answer" | "resume";
 export type DutyEvent = { by: string; at: string; action: DutyAction; target?: string; question?: string };
 export type HelpOrigin = { process?: string; runId?: string; channel?: "listener" | "webhook" };
-export type RoutineHelp = { origin?: HelpOrigin; kind: HelpKind; owner?: string; alertId?: string; duty?: DutyEvent[] };
+/** `asked`: what the run said it needs (INV-3249), for the person who reads the request inside the installation. It never leaves it. */
+export type RoutineHelp = { origin?: HelpOrigin; kind: HelpKind; owner?: string; alertId?: string; asked?: string; duty?: DutyEvent[] };
 
 // The original owner remains part of the episode key. Shift changes only affect this request.
 export function handler(help: RoutineHelp): string | undefined {
@@ -48,7 +53,10 @@ export function dutyAdmission(run: import("./routine-runs-live.ts").Run, duty: D
     release(ok);
     return ok;
   };
-  if (!run.clarifying) run.onAdmitted = () => { accept(); };
+  run.onAdmitted = () => {
+    run.admitted = true;
+    if (!run.clarifying) accept();
+  };
   return { admitted, accept, refused: () => release(false) };
 }
 

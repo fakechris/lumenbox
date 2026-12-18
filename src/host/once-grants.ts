@@ -38,6 +38,15 @@ export class OnceGrants {
     this.held.delete(fingerprint);
   }
 
+  revokeLocal(agentId: string, folder: string): PendingApproval[] {
+    const removed: PendingApproval[] = [];
+    for (const [key, {approval}] of this.held) if (approval.agentId === agentId && approval.local?.folder === folder) {
+      this.held.delete(key);
+      removed.push(approval);
+    }
+    return removed;
+  }
+
   get size(): number {
     return this.held.size;
   }

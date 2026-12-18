@@ -11,7 +11,7 @@ import { TestBus } from "./testing/bus.ts";
 
 useTempDirCleanup();
 
-const user = (id: string): InboundMessage => ({ id, fromId: "user", fromName: "Chris", principalId: "p", text: "Install the package", priority: false, receivedAt: new Date().toISOString() });
+const user = (id: string): InboundMessage => ({ id, admissionKind: "person" as const, fromId: "user", fromName: "Chris", principalId: "p", text: "Install the package", priority: false, receivedAt: new Date().toISOString() });
 test("waiting user work survives restart; unrelated priority cannot enter, a granted worker can return, and late generations cannot publish", () => {
   const directory = tempDir("work-attention-");
   try {
@@ -116,7 +116,12 @@ test("a no-reply final result retains lineage and releases its sender's dependen
 test("status questions preserve each participant's capability blocker until its own successful observation", () => {
   const focus=new WorkAttention(), stamp=focus.begin("Mia","main",[user("install")])!;focus.link(stamp,"Mia","Zed");
   focus.capability(stamp,"Mia","bash",false);focus.capability(stamp,"Zed","read_file",false);focus.settle(stamp,"waiting");
+  focus.capability(stamp,"Mia","bash","not-offered"); // never downgrade a verified failure
+  focus.capability(stamp,"Zed","computer","not-offered");
+  assert.equal(focus.get("Mia","main")!.unavailable!.length,3);
   focus.begin("Mia","main",[{...user("status"),text:"What is blocking the installation?"}]);
+  assert.equal(focus.get("Mia","main")!.unavailable!.length,3);
+  focus.begin("Mia","main",[{...user("resume"),workRelation:"continue"}]);
   assert.equal(focus.get("Mia","main")!.unavailable!.length,2);
   focus.capability(stamp,"Zed","read_file",true);
   assert.deepEqual(focus.get("Mia","main")!.unavailable,[{participant:"Mia",tool:"bash"}]);

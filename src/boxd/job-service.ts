@@ -20,7 +20,8 @@
  * waiting for exit would wait forever.
  */
 
-import { spawn, type ChildProcess } from "node:child_process";
+import type { ChildProcess } from "node:child_process";
+import { scopedSpawn } from "./scope-supervisor.ts";
 import type { Confine } from "./confinement.ts";
 import { agentEnvironment } from "./shell-service.ts";
 import type { WriteStream } from "node:fs";
@@ -250,6 +251,7 @@ export class JobService {
     scrubbedEnv: NodeJS.ProcessEnv;
     /** A caller-minted id; the same id twice returns the running job instead of a second one. */
     jobId?: string;
+    onSpawn?: (child: ChildProcess) => void;
     /** Called once when the job has ended, however it ended. Errors in it are the caller's. */
     onSettled?: () => void;
     /** Who asked (`agent:<id>`), for the per-agent limit and so the host can stop an agent's jobs by owner. */
@@ -284,7 +286,7 @@ export class JobService {
     // writes it is the one that knows the answer (Argus's detached workers do the same).
     // Command and paths ride as arguments, not interpolated, so quoting cannot break it.
     const rcPath = join(this.dir, `${jobId}.rc`);
-    const child = spawn(
+    const child = scopedSpawn(!!input.onSpawn,
       confined?.command ?? "nice",
       [...(confined?.args ?? shell), rcPath],
       {
@@ -301,6 +303,7 @@ export class JobService {
       }
     );
 
+    input.onSpawn?.(child);
     return this.track(child, jobId, input.command, logPath, log, input.onSettled, 0, input.actor);
   }
 
@@ -366,7 +369,11 @@ export class JobService {
         const guard = setTimeout(() => resolve(), 2_000);
         guard.unref?.();
       };
-      child.on("close", code => settle(code ?? 1, this.jobs.get(jobId)?.stopNote));
+      child.on("close", code => {
+        const note = this.jobs.get(jobId)?.stopNote;
+        if (code === null || note !== undefined) status.exitUnknown = true;
+        settle(code ?? 1, note);
+      });
       child.on("error", error => settle(127, `failed to start: ${error.message}\n`));
     });
 
@@ -389,6 +396,7 @@ export class JobService {
     if (job === undefined) return undefined;
     if (job.status.running) {
       // Its group, and what `timeout`/`setsid` moved out of it (INV-1556). Gone already is fine: the close handler records the ending.
+      job.status.exitUnknown = true;
       killTree(job.pid);
     }
     return this.withSize(job.status);

@@ -5,6 +5,8 @@
  * the task live instead and say the operation needs re-teaching.
  */
 import { commitsOf, type Operation, operationProblem, runOperation } from "./operation.ts";
+import { desktopGuardOn, isDesktopWrite } from "./computer-vision.ts";
+import type { ToolOutcome } from "./tool-outcome.ts";
 import { desktopRunner } from "./operation-desktop.ts";
 import { skillsDir } from "./box-paths.ts";
 import type { ToolContext } from "./tools.ts";
@@ -28,11 +30,22 @@ export function withOperationTool(tools: { name: string; input_schema: unknown }
   } as never);
 }
 
-export async function runOperationTool(context: ToolContext, input: Record<string, unknown>): Promise<{ text: string; isError?: boolean; approval?: { id: string } }> {
+interface Prepared { finding?: string; run?: () => Promise<ToolOutcome> }
+
+/** Prepare one gate for the complete batch. Execute exactly the definition that was checked. */
+export async function prepareDesktop(name: string, context: ToolContext, input: Record<string, unknown>, boxId?: string): Promise<Prepared | ToolOutcome> {
+  const display = context.displayIndex ?? 1;
+  const target = JSON.stringify([boxId, display, context.conversation ?? "main", context.routineRunId]);
+  if (name === "computer") {
+    const batch = input.actions;
+    return desktopGuardOn() && Array.isArray(batch) && batch.some(isDesktopWrite)
+      ? { finding: `Desktop input on ${target}: ${batch.map(a => a.action).join(" → ")}` } : {};
+  }
+  if (name !== "RunOperation") return {};
   const box = context.box;
   if (box === undefined || context.displayIndex === undefined) return { text: "Outcome: refused — there is no desktop to run the operation on.", isError: true };
   const slug = String(input.skill ?? "");
-  if (!/^[A-Za-z0-9._-]{1,120}$/.test(slug)) return { text: "Outcome: refused — skill is the skill's directory name.", isError: true };
+  if (slug === "." || slug === ".." || !/^[A-Za-z0-9._-]{1,120}$/.test(slug)) return { text: "Outcome: refused — skill is the skill's directory name.", isError: true };
   let op: Operation;
   try {
     op = JSON.parse((await box.readFile(`${skillsDir({ kind: context.boxKind, workDir: context.boxWorkDir })}/${slug}/operation.json`)).content) as Operation;
@@ -42,26 +55,18 @@ export async function runOperationTool(context: ToolContext, input: Record<strin
   const problem = operationProblem(op);
   if (problem !== undefined) return { text: `Outcome: failed — ${slug}'s operation is invalid: ${problem}.`, isError: true };
   const values = (input.input !== null && typeof input.input === "object" ? input.input : {}) as Record<string, unknown>;
-  const commits = commitsOf(op);
-  if (commits.length > 0) {
-    if (context.policy === undefined) return { text: "Outcome: refused — this operation commits, and there is no one here to approve it.", isError: true };
-    const decision = context.policy.check({
-      kind: "tool",
-      agentId: context.agent.id,
-      agentName: context.agent.profile.name,
-      tool: "RunOperation",
-      input,
-      irreversible: `run "${op.name}", which commits ${commits.join(" → ")}`,
-      ...(context.turnId !== undefined ? { turnId: context.turnId } : {}),
-      principalId: context.caller?.userId,
-    });
-    if (!decision.allow) return { text: `Outcome: refused — ${decision.reason}`, isError: true, ...(decision.approval !== undefined ? { approval: { id: decision.approval.id } } : {}) };
-  }
-  const where = { display: context.displayIndex, ...(context.boxOwner !== undefined ? { owner: context.boxOwner } : {}) };
-  const result = await runOperation(op, values, request => box.browser({ ...request, ...where }), commits.length > 0, desktopRunner(box, where));
-  if (result.ok) return { text: `Outcome: ok. "${op.name}" returned:\n${JSON.stringify(result.output, null, 2)}` };
+  const guarded = desktopGuardOn() && op.steps.some(step => "desktop" in step && ("click" in step.desktop || "key" in step.desktop || "type" in step.desktop));
+  const asks = commitsOf(op).length > 0 || guarded;
   return {
-    text: `Outcome: failed — "${op.name}" ${result.code}${result.step !== undefined ? ` at step ${result.step}` : ""}: ${result.detail}. The page may have changed since it was taught: do the task live, and tell the person this operation may need re-teaching.`,
-    isError: true,
+    ...(asks ? { finding: `Operation on ${target}: ${JSON.stringify(op)}` } : {}),
+    run: async () => {
+      const where = { display: context.displayIndex, ...(context.boxOwner !== undefined ? { owner: context.boxOwner } : {}) };
+      const result = await runOperation(op, values, request => box.browser({ ...request, ...where }), asks, desktopRunner(box, where, undefined, undefined, guarded));
+      if (result.ok) return { text: `Outcome: ok. "${op.name}" returned:\n${JSON.stringify(result.output, null, 2)}` };
+      return {
+        text: `Outcome: failed — "${op.name}" ${result.code}${result.step !== undefined ? ` at step ${result.step}` : ""}: ${result.detail}. The page may have changed since it was taught: do the task live, and tell the person this operation may need re-teaching.`,
+        isError: true,
+      };
+    },
   };
 }

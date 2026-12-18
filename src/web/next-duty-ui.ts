@@ -1,11 +1,59 @@
 /** Reading a help request is passive. Each response has its own review step and draft. */
 export const NEXT_DUTY_JS = `
+// Separate each agent and Box even if their routines use the same display name.
+function dutySections(list, rows, history) {
+  var grouped = new Map();
+  rows.forEach(function (item) {
+    var key = JSON.stringify([item.for, item.agentId, item.place?.boxId, item.place?.routine || item.duty.process]);
+    if (!grouped.has(key)) grouped.set(key, []);
+    grouped.get(key).push(item);
+  });
+  grouped.forEach(function (items) {
+    var first = items[0], routine = first.place?.routine || first.duty.process;
+    var name = [routine, first.with || first.agentId].filter(Boolean).join(" · ");
+    list.appendChild(el("h2", "group", name));
+    var chosen = items.filter(function (item) { return item.dutyView && item.dutyView.hidden === history; });
+    if (!next.readOnly && chosen.length) {
+      var action = history ? "restore" : "archive", n = chosen.length;
+      var button = el("button", "act", t("ui.next.inbox." + action, { n: n }));
+      button.classList.add("duty-" + action);
+      var snapshot = chosen.map(function (item) { return { id: item.ref, snapshot: item.dutyView.snapshot }; });
+      button.addEventListener("click", async function () {
+        if (button.disabled) return;
+        var reviewed = chosen.filter(function (item) {
+          var draft = store.ui.forms["duty:" + item.ref + ":" + item.duty.version];
+          return history || !draft || (draft.collapsed && !draft.sending && !draft.answer && !draft.ask && !draft.decline && !draft.handoff);
+        });
+        if (reviewed.length !== chosen.length) { toast(t("ui.next.inbox.hasDraft")); return; }
+        var counts = new Map();
+        chosen.forEach(function (item) { counts.set(item.duty.kind, (counts.get(item.duty.kind) || 0) + 1); });
+        var summary = Array.from(counts, function (pair) { return t("ui.next.duty." + pair[0]) + " (" + pair[1] + ")"; }).join(" · ");
+        var times = chosen.map(function (item) { return Date.parse(item.duty.at); }).filter(Number.isFinite).sort(function (a,b) { return a-b; });
+        if (times.length) summary += "\\n" + runWhen(times[0]) + " – " + runWhen(times[times.length - 1]);
+        if (!window.confirm(t("ui.next.inbox.confirm." + action, { name: name, n: n }) + "\\n" + summary)) return;
+        button.disabled = true;
+        try { await postJson("/api/exceptions/duty", { action: action, items: snapshot }); }
+        catch (error) { failed(error); }
+        finally { button.disabled = false; readAgain(["attention", "state"]); }
+      });
+      list.appendChild(button);
+    }
+    appendInboxRows(list, items, history);
+  });
+}
+
 function dutyControls(item, node, open, body, acts, under) {
   var duty = item.duty, key = "duty:" + item.ref + ":" + duty.version;
   function label(name) { return t("ui.next.duty." + name); }
   node.dataset.duty = duty.kind;
-  var meta = [duty.at && new Date(duty.at).toLocaleString(document.documentElement.lang || undefined, { dateStyle: "short", timeStyle: "short" }), duty.alertId && label("alert") + " " + duty.alertId];
-  body.appendChild(el("div", "duty-meta", meta.filter(Boolean).join(" · ")));
+  // What the run said it needs, on the row itself (INV-3249); when it said nothing, that is said, not left for the person to find out.
+  if (duty.kind !== "credential") body.appendChild(el("div", "duty-asked", duty.asked || t("ui.next.duty.notSaid")));
+  // A long alert id is cut for reading; the whole of it is the row's hover.
+  var alertId = String(duty.alertId || ""), shortId = alertId.length > 12 ? alertId.slice(0, 8) + "…" : alertId;
+  var meta = [duty.at && new Date(duty.at).toLocaleString(document.documentElement.lang || undefined, { dateStyle: "short", timeStyle: "short" }), alertId && label("alert") + " " + shortId];
+  var metaLine = el("div", "duty-meta", meta.filter(Boolean).join(" · "));
+  if (alertId) metaLine.title = alertId;
+  body.appendChild(metaLine);
   var handle = el("button", "act");
   function expanded(yes) {
     handle.textContent = label(yes ? "collapse" : "handle");
@@ -18,7 +66,7 @@ function dutyControls(item, node, open, body, acts, under) {
     under.replaceChildren();
     expanded(true);
     var action = draft.action, buttons = el("div", "acts");
-    function choose(name) { draft.action = name; draw(draft); under.querySelector("textarea, select:not(.duty-more), button")?.focus(); }
+    function choose(name) { draft.action = name; draw(draft); under.querySelector("textarea, select, button")?.focus(); }
     function button(caption, style, fn) {
       var b = el("button", style, caption);
       b.addEventListener("click", fn); buttons.appendChild(b); return b;
@@ -29,15 +77,17 @@ function dutyControls(item, node, open, body, acts, under) {
       var hint = duty.kind === "credential" ? t("ui.next.duty.repair") : duty.kind === "risk" && !duty.question && !draft.report
         ? t("ui.next.duty.missing") : t("ui.next.duty.guide." + duty.kind);
       under.appendChild(el("div", "why", hint));
-      if (primary) button(t("ui.next.duty.start." + primary), "act-primary", function () { choose(primary); });
-      var more = el("select", "duty-more");
-      more.setAttribute("aria-label", label("more")); option(more, "", label("more"));
-      if (duty.kind === "input") option(more, "ask", label("ask"));
-      if (duty.kind !== "credential") option(more, "decline", label("decline"));
-      if (draft.choices.length) option(more, "handoff", label("handoff"));
-      option(more, "dismiss", label("dismiss"));
-      more.addEventListener("change", function () { if (more.value) choose(more.value); });
-      buttons.appendChild(more);
+      // Every way out is a button that says what it does (INV-3249): a menu named "Other actions" told nobody what would happen.
+      var ways = (primary ? [primary] : []).concat(duty.kind === "input" && primary !== "ask" ? ["ask"] : [], duty.kind !== "credential" ? ["decline"] : [],
+        draft.choices.length ? ["handoff"] : [], ["dismiss"]);
+      buttons.className = "duty-ways";
+      ways.forEach(function (name) {
+        var way = el("div", "duty-way"), press = el("button", name === primary ? "act-primary" : "act", name === primary ? t("ui.next.duty.start." + name) : label(name));
+        press.dataset.dutyWay = name;
+        press.addEventListener("click", function () { choose(name); });
+        way.appendChild(press); way.appendChild(el("span", "why", t("ui.next.duty.does." + name)));
+        buttons.appendChild(way);
+      });
     } else {
       var instruction = t("ui.next.duty.confirm." + action);
       under.appendChild(el("div", "why", instruction));

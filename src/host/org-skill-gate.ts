@@ -2,20 +2,13 @@
  * What an organisation skill's set-up is held to before every box carries it (INV-2747, docs/122),
  * and what the Admin and the member who offers it read of it.
  *
- * - **Refused: what needs no reading of shell.** A check line (`installed:`, `signed_in:`) is what
- *   the host runs after every rebuild to know whether the tool and the sign-in are still there
- *   (`org-skill-setup.ts`). One that names neither the work volume (`$LUMENBOX_WORK`), the tools
- *   directory on it (`$LUMENBOX_TOOLS`) nor `~/.config`, and runs nothing in the skill's own directory, looks at a
- *   place a rebuild does not keep: it can only be right until the next image update. That is
- *   refused at publish and at an offer, with no Admin override — there is no misreading to
- *   override. (`install:` without `installed:` is refused already, by `skillSetupFrom`.)
- * - **Warned: what does.** Where an install line puts things stays a warning (`setupWarnings`): a
- *   line of shell cannot be read for certain.
+ * A check can delegate to a CLI or query remote state. Text can prompt a review,
+ * but cannot establish durability. The box runs the check after a rebuild.
  * - **Said plainly** (`setupSummary`): what it installs and with which line, where its program and
  *   its state go as its lines name them, who signs in to what, and what each check decides.
  */
 
-import { TOOLS_VARIABLE, WORK_VARIABLE } from "./org-skill-setup.ts";
+import { setupWarnings, TOOLS_VARIABLE, WORK_VARIABLE } from "./org-skill-setup.ts";
 import type { SkillFiles } from "./org-skills.ts";
 import { parseSkillFile, SKILL_FILENAME, type SkillSetup, skillSetupFrom } from "./skills.ts";
 
@@ -36,12 +29,18 @@ function looksAtKeptPlace(line: string, files: SkillFiles): boolean {
     (!/^[/~$-]/.test(token) && !token.split("/").includes("..") && !token.includes("://") && !token.includes("=") && (token.startsWith("./") || /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_./-]*[A-Za-z0-9_-]$/.test(token))));
 }
 
-/** The check line, as `installed: <line>`, that looks at nothing a rebuild keeps; undefined when every one does. */
+/** First opaque check, for review only. */
 export function unkeptCheck(files: SkillFiles): string | undefined {
   const setup = setupOf(files);
   const checks: [string, string | undefined][] = [["installed:", setup?.install?.check], ["signed_in:", setup?.signIn?.check]];
   for (const [key, line] of checks) if (line !== undefined && !looksAtKeptPlace(line, files)) return `${key} ${line}`;
   return undefined;
+}
+
+export function reviewWarnings(files: SkillFiles): string[] {
+  const warnings = setupWarnings(files);
+  if (unkeptCheck(files)) warnings.push("Verify the setup check after a sandbox rebuild. Its command does not establish where the program or login is stored.");
+  return warnings;
 }
 
 /** A skill's set-up as the Admin and the member read it before it is published. */

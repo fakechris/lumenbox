@@ -25,6 +25,13 @@ still welcome if it goes further than the page says.
 The [LumenBox threat model](THREAT_MODEL.md) describes the system's trust boundaries, attack
 surface, and security invariants.
 
+A Box with root-capable agents is one trust domain. Browser approvals cover the managed
+browser requests only. A program in the same Box can interact with the browser separately.
+When the orchestrator also lives there, its signing key shares that domain. Do not rely
+on the signature to isolate that orchestrator from Box administrators or root-capable
+agents. Keep independent approvals and resources requiring isolation in a separate trust
+domain. See [Box authority](docs/130-box-authority.md).
+
 ## What ships with each release
 
 The third-party components the app carries, with their licences, are listed in

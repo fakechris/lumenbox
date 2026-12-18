@@ -1,3 +1,4 @@
+import { fixtureAdmission } from "../testing/admission.ts";
 /**
  * Fork: the fan-out over material too large to read in one context.
  *
@@ -172,7 +173,7 @@ test("an instruction arriving mid-join wakes the coordinator; late forks report 
     // The person speaks once the quick fork has answered and while fork 2 is still working:
     // fork 2 cannot finish until the test lets it, so the join can only return on the steer.
     await until(() => finished.includes("quick one"), "the quick fork to finish");
-    context.bus.sendFromUser(context.agent.id, "actually, stop and summarise");
+    context.bus.sendFromUser(context.agent.id, "actually, stop and summarise", fixtureAdmission());
     // A join that waits for the slow fork would wait for the gate forever: fail it instead.
     const result = await Promise.race([
       pending,

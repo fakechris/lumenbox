@@ -46,36 +46,36 @@ export interface SideEffect {
   action?: string;
 }
 
-const DECLARED: Record<string, SideEffect & { mixed?: boolean; external?: boolean; routineDefault?: boolean }> = {
+const DECLARED: Record<string, SideEffect & { mixed?: boolean; readActions?: readonly string[]; external?: boolean; routineDefault?: boolean; explore?: true }> = {
   // Looks.
-  FindMcpTool: { tier: "observe" },
-  read_file: { routineDefault: true, tier: "observe" },
-  list_dir: { routineDefault: true, tier: "observe" },
-  Teammates: { tier: "observe" },
-  Jobs: { tier: "observe", mixed: true },
-  ReadHistory: { tier: "observe" }, SearchHistory: { tier: "observe" }, // every conversation it may read (INV-1751)
-  ReadKept: { tier: "observe" },
+  FindMcpTool: { explore: true, tier: "observe" },
+  read_file: { explore: true, routineDefault: true, tier: "observe" },
+  list_dir: { explore: true, routineDefault: true, tier: "observe" },
+  Teammates: { explore: true, tier: "observe" },
+  Jobs: { tier: "self", mixed: true, readActions: ["list"] },
+  ReadHistory: { explore: true, tier: "observe" }, SearchHistory: { explore: true, tier: "observe" }, // every conversation it may read (INV-1751)
+  ReadKept: { explore: true, tier: "observe" },
   OtherThreads: { tier: "observe" },
-  Recall: { tier: "observe" },
-  WebFetch: { external: true, tier: "observe" },
-  PoppyDiscover: { external: true, tier: "observe" },
+  Recall: { explore: true, tier: "observe" },
+  WebFetch: { explore: true, external: true, tier: "observe" },
+  PoppyDiscover: { explore: true, external: true, tier: "observe" },
   // Decided per call by its method, like connector_request (sideEffectOf); this is the default.
-  PoppyRequest: { tier: "reach", action: "send a signed request to a company" },
-  PoppyStatus: { external: true, tier: "observe" },
+  PoppyRequest: { mixed: true, tier: "reach", action: "send a signed request to a company" },
+  PoppyStatus: { explore: true, external: true, tier: "observe" },
   // A message the agent wrote, sent to a company's own agent: past the box, to somebody else.
   PoppyConverse: { tier: "reach", action: "send a message to a company's agent" },
-  WebSearch: { external: true, tier: "observe" },
-  ReadFeishuDoc: { external: true, tier: "observe" },
+  WebSearch: { explore: true, external: true, tier: "observe" },
+  ReadFeishuDoc: { explore: true, external: true, tier: "observe" },
   WaitForControl: { tier: "observe", mixed: true },
   // Ends the turn with nothing delivered; the reason goes in the record (INV-775).
   NothingToSay: { routineDefault: true, tier: "observe" },
-  browser_pages: { external: true, tier: "observe", mixed: true },
-  browser_snapshot: { external: true, tier: "observe" },
+  browser_pages: { external: true, tier: "self", mixed: true, readActions: ["list"] },
+  browser_snapshot: { explore: true, external: true, tier: "observe" },
   browser_verify_write: { external: true, tier: "observe" },
   RunOperation: { tier: "reach", action: "replay a taught browser operation" },
-  browser_read: { external: true, tier: "observe" },
-  browser_scroll: { external: true, tier: "observe", mixed: true },
-  browser_wait_for: { external: true, tier: "observe" },
+  browser_read: { explore: true, external: true, tier: "observe" },
+  browser_scroll: { external: true, tier: "self", mixed: true },
+  browser_wait_for: { explore: true, external: true, tier: "observe" },
 
   // The box, the agent's own records, the board, the team, and the person who asked.
   bash: { external: true, tier: "self" },
@@ -127,15 +127,14 @@ const DECLARED: Record<string, SideEffect & { mixed?: boolean; external?: boolea
 
   // Past the box.
   browser_upload: { tier: "reach", action: "upload a file from the box to a web page" },
-  // Office writes (INV-754): the person's own documents, tables, tasks and calendar are `self`;
-  // the call is raised to `reach` when it names anyone else — see `sideEffectOf`.
-  FeishuWrite: { external: true, tier: "self" },
-  DingTalkWrite: { external: true, tier: "self" },
+  // The service owns resource visibility. Omitting recipients cannot establish privacy.
+  FeishuWrite: { external: true, tier: "reach", mixed: true, action: "change a resource in Feishu" },
+  DingTalkWrite: { external: true, tier: "reach", action: "change a resource in DingTalk" },
 
   // Authority.
   RunOnHost: { tier: "credential", action: "run a command on the person's own machine" },
   // This computer (INV-2394): reading a connected folder is a read; a copy out and a command ask by themselves (local-consent.ts).
-  local_files: { tier: "observe", mixed: true },
+  local_files: { tier: "self", mixed: true, readActions: ["list", "read"] },
   local_copy: { external: true, tier: "self", action: "copy a file between this computer and the sandbox" },
   local_run: { tier: "credential", action: "run a command on this computer" },
   browser_fill_secret: { tier: "credential", action: "type a stored secret into a web page" },
@@ -149,6 +148,12 @@ export function routineExternal(name: string): boolean {
   return !entry || !!entry.external || entry.tier === "reach" || entry.tier === "credential" || entry.tier === "irreversible";
 }
 
+/** Only a fixed declaration can be a floor for every call. A sample input cannot prove that. */
+export function fixedToolTier(name: string): SideEffectTier | undefined {
+  const entry = Object.hasOwn(DECLARED, name) ? DECLARED[name] : undefined;
+  return entry?.mixed ? undefined : entry?.tier;
+}
+
 export function routineReadDefaults(): string[] {
   return declaredTools().filter(name => DECLARED[name]?.routineDefault);
 }
@@ -158,6 +163,14 @@ export function routineReadTool(name: string): boolean {
   const capability = DECLARED[name];
   return name === "ReportRoutineOutcome" || name === "Checkpoint" ||
     (capability?.tier === "observe" && !capability.mixed);
+}
+
+/** A read-only worker only gets opted-in observations. Method-scoped tools
+ * must also pass the same effect check on their actual arguments at dispatch. */
+export function exploreAllows(name: string, input: Record<string, unknown> = {}): boolean {
+  if (name === "connector_request" || name === "PoppyRequest") return sideEffectOf(name, input).tier === "observe";
+  const entry = Object.hasOwn(DECLARED, name) ? DECLARED[name] : undefined;
+  return entry?.explore === true && entry.tier === "observe" && !entry.mixed;
 }
 
 /** Every tool this file declares, for the guard that holds it to the real tool list. */
@@ -184,15 +197,18 @@ export function sideEffectOf(tool: string, input: Record<string, unknown> = {}):
     return { tier: "reach", action: `send a signed request that changes something at ${host}` };
   }
   if (tool === "FeishuWrite" || tool === "DingTalkWrite") {
+    if (tool === "FeishuWrite" && input.action === "bitable_search") return { tier: "self" };
     const others = (key: string) => Array.isArray(input[key]) && (input[key] as unknown[]).some(item => typeof item === "string" && item.trim() !== "");
     const service = tool === "FeishuWrite" ? "Feishu" : "DingTalk";
-    if (others("share_with")) return { tier: "reach", action: `share a ${service} document with other people` };
-    if (others("attendees")) return { tier: "reach", action: `invite other people to a ${service} event` };
-    if (others("assignees")) return { tier: "reach", action: `assign a ${service} task to someone else` };
-    return { tier: "self" };
+    if (input.action === "doc_create" && tool === "FeishuWrite" && others("share_with")) return { tier: "reach", action: `share a ${service} document with other people` };
+    if (input.action === "calendar_event" && others("attendees")) return { tier: "reach", action: `invite other people to a ${service} event` };
+    if (input.action === "task_create" && tool === "FeishuWrite" && others("assignees")) return { tier: "reach", action: `assign a ${service} task to someone else` };
   }
   const declared = DECLARED[tool];
   if (declared !== undefined) {
+    // Only explicitly observational variants are safe to interrupt. New
+    // actions inherit the tool's effect. Jobs.wait also consumes a receipt.
+    if (typeof input.action === "string" && declared.readActions?.includes(input.action)) return { tier: "observe" };
     const { tier, action } = declared;
     return action === undefined ? { tier } : { tier, action };
   }

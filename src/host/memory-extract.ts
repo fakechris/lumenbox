@@ -54,7 +54,7 @@ export interface ExtractedItem {
   from?: string[];
 }
 
-export type DropReason = "malformed" | "unknown op" | "target not offered" | "quote not in their words" | "not storable" | "repeated";
+export type DropReason = "malformed" | "unknown op" | "target not offered" | "quote not in their words" | "not storable" | "repeated" | "memory key collision";
 
 export interface ParsedExtraction {
   items: ExtractedItem[];
@@ -224,7 +224,13 @@ export function parseExtraction(
     // A "create" of a line already live, word for word, is that line said again; a "correction"
     // to the same words corrects nothing.
     const same = liveByKey.get(key);
-    if (op === "create" && same !== undefined) { op = "confirm"; target = same; text = same.text; }
+    if (op === "create" && same !== undefined) {
+      // The lookup key intentionally folds case, punctuation and filler words.
+      // Equal keys alone cannot renew the old fact ("-5" and "5" collide).
+      if (same.text !== text) { drop("memory key collision"); continue; }
+      op = "confirm";
+      target = same;
+    }
     if (op === "correct" && dedupeKey(target!.text) === key) { drop("repeated"); continue; }
     if (seen.has(key)) { drop("repeated"); continue; }
     seen.add(key);

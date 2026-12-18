@@ -23,7 +23,6 @@ import type { DisplayLease, Loan } from "../box/display-lease.ts";
 import { MAX_DISPLAY_INDEX } from "../protocol/index.ts";
 import { declaresDesktop } from "./desktop-tools.ts";
 import type { RoutineReason } from "./routine-runs.ts";
-import { isRoutineConversation, routineConversation } from "./routine-session.ts";
 
 type Lender = Pick<BoxClient, "borrowDisplay" | "returnDisplay" | "ensureDisplay">;
 
@@ -56,15 +55,15 @@ export class BorrowedDesktops {
     this.orphans = this.read();
   }
 
-  /** Whether a run in this conversation borrows a desktop: a routine's, declaring a desktop tool, on a box that has desktops. */
-  wants(agentId: string, conversation: string, tools: readonly string[] | undefined): boolean {
-    return isRoutineConversation(conversation) && declaresDesktop(tools) && desktopIndexOn(this.deps.registry.boxOf(agentId), () => 0) !== undefined;
+  /** The scheduler supplies the routine scope. A conversation label confers no permission. */
+  wants(agentId: string, tools: readonly string[] | undefined): boolean {
+    return declaresDesktop(tools) && desktopIndexOn(this.deps.registry.boxOf(agentId), () => 0) !== undefined;
   }
 
   /** The scheduler's question before a declaring routine's window (routine-start.ts): a reason when no desktop is free. */
   unavailable(skill: { slug: string; allowedTools?: readonly string[] }, agent: string): RoutineReason | undefined {
     const agentId = this.deps.registry.resolve(agent).id;
-    if (!this.wants(agentId, routineConversation(skill.slug), skill.allowedTools) || this.deps.boxFor(agentId) === undefined) return undefined;
+    if (!this.wants(agentId, skill.allowedTools) || this.deps.boxFor(agentId) === undefined) return undefined;
     const box = this.deps.registry.boxOf(agentId);
     this.deps.registry.displayIndexFor(agentId); // its own is assigned, and so never free
     return this.free(box.id, new Set()) === undefined ? noneFree(box.name) : undefined;

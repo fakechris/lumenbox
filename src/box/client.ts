@@ -4,6 +4,8 @@
  * Everything the agent does inside the box goes through here.
  */
 
+import { browserKey, browserPublicKey } from "./browser-key.ts";
+import { signAction } from "../protocol/browser-consent.ts";
 import { withBrowserSites } from "./browser-sites-feed.ts";
 import { boxFetch } from "./box-tls.ts"; // over HTTPS the box's certificate is checked or pinned (docs/106 §5 R7)
 import { BOX_PROTOCOL_HEADER } from "../protocol/box-negotiation.ts";
@@ -79,7 +81,8 @@ export class BoxError extends Error {
     message: string,
     readonly status?: number,
     readonly kind: BoxFailure = "protocol",
-    readonly sensitiveInput?: SensitiveInput
+    readonly sensitiveInput?: SensitiveInput,
+    readonly finding?: string
   ) {
     super(message);
     this.name = "BoxError";
@@ -188,7 +191,8 @@ export class BoxClient {
             `be refused again.`,
           response.status,
           "refused",
-          response.status === 428 ? parseSensitiveInput((parsed as { sensitiveInput?: unknown }).sensitiveInput) : undefined
+          response.status === 428 ? parseSensitiveInput((parsed as { sensitiveInput?: unknown }).sensitiveInput) : undefined,
+          response.status === 428 ? message : undefined
         );
       }
       return parsed as T;
@@ -270,6 +274,7 @@ export class BoxClient {
     actions: readonly ComputerAction[],
     options: {
       display?: number;
+      executionScope?: string;
       bindUnmappedCharacters?: boolean;
       expect?: import("../protocol/index.ts").DesktopExpectation;
       /** Proof that this desktop is the caller's. Refused if it belongs to someone else. */
@@ -301,8 +306,9 @@ export class BoxClient {
       }
     }
     return this.post<ComputerResult>(
-      "/computer",
+      options.executionScope ? "/computer/scoped" : "/computer",
       {
+        executionScope: options.executionScope,
         actions,
         expect: options.expect,
         display: options.display,
@@ -372,6 +378,10 @@ export class BoxClient {
     return this.post<EnsureDisplayResult>("/displays/ensure", { index, owner }, 120_000);
   }
 
+  executionScope(action: "open" | "renew" | "close", id?: string) {
+    return this.post<{ id?: string; confirmed?: boolean; confirmationBasis?: "no-process" | "process-group" | "group-and-pipe" | "linux-subreaper" }>("/jobs/scope", { action, id }, 5000);
+  }
+
   exec(
     command: string,
     options: {
@@ -386,6 +396,7 @@ export class BoxClient {
       call?: string;
       /** Answer after this long with the command still running as a job (INV-1461). */
       foregroundMs?: number;
+      scope?: string;
       /** Variables for this command only, over the box's own (a granted secret, INV-2394). */
       env?: Record<string, string>;
       /** A name in `env` whose value is also the command's stdin (INV-2496). */
@@ -396,9 +407,9 @@ export class BoxClient {
   ): Promise<ExecResult> {
     const commandTimeout = options.timeoutMs ?? 120_000;
     return this.post<ExecResult>(
-      "/exec",
+      options.scope ? "/exec/scoped" : "/exec",
       {
-        command,
+        command, scope: options.scope,
         cwd: options.cwd,
         timeout_ms: commandTimeout,
         ...(options.foregroundMs !== undefined ? { foreground_ms: options.foregroundMs } : {}),
@@ -425,10 +436,10 @@ export class BoxClient {
    */
   startJob(
     command: string,
-    options: { cwd?: string; env?: Record<string, string>; display?: number; owner?: string; jobId?: string; call?: string; actor?: string } = {}
+    options: { cwd?: string; env?: Record<string, string>; display?: number; owner?: string; jobId?: string; call?: string; actor?: string; scope?: string } = {}
   ): Promise<JobStartedResult> {
-    return this.post<JobStartedResult>("/exec", {
-      command,
+    return this.post<JobStartedResult>(options.scope ? "/exec/scoped" : "/exec", {
+      command, scope: options.scope,
       background: true,
       cwd: options.cwd,
       env: options.env,
@@ -523,8 +534,17 @@ export class BoxClient {
     });
   }
 
-  writeFile(path: string, content: string): Promise<WriteFileResult> {
-    return this.post<WriteFileResult>("/fs/write", { path, content });
+  async writeFile(path: string, content: string, reportPath?: string): Promise<WriteFileResult> {
+    if (reportPath === undefined) return this.post<WriteFileResult>("/fs/write", { path, content });
+    if (path !== reportPath) throw new BoxError("Report path changed before dispatch.", undefined, "refused");
+    // Old boxes would silently ignore an unfamiliar flag on /fs/write.
+    try { return await this.post<WriteFileResult>("/fs/write-report", { path, content }); }
+    catch (error) {
+      if (error instanceof BoxError && error.status === 404) {
+        throw new BoxError("This Box cannot verify the report path. Update the Box or return the report in the reply. No file was written.", 404, "refused");
+      }
+      throw error;
+    }
   }
 
   /**
@@ -561,8 +581,16 @@ export class BoxClient {
    * Drives the browser on a desktop. Longer than the default timeout because a page
    * that is slow to settle is normal, and the service already bounds its own waits.
    */
-  browser(request: BrowserRequest): Promise<BrowserResponse> {
-    return this.post<BrowserResponse>("/browser", withBrowserSites(request), 120_000);
+  async browser(request: BrowserRequest): Promise<BrowserResponse> {
+    let body = withBrowserSites(request);
+    if (request.confirmed) {
+      const health = await this.health();
+      if (!health.boot_id || !health.browserApprovalKey || health.browserApprovalKey !== browserPublicKey()) {
+        throw new BoxError("Update the Box or provision the host browser approval public key before retrying.", 403, "refused");
+      }
+      body = signAction(body, health.boot_id, browserKey());
+    }
+    return this.post<BrowserResponse>(request.executionScope ? "/browser/scoped" : "/browser", body, 120_000);
   }
 
   listDir(path: string, workOnly = false): Promise<ListDirResult> {

@@ -39,6 +39,23 @@ export interface RoutineReason {
 
 /** One line of the ledger. Append-only, like everything else durable here. */
 export interface RunRecord {
+  listenerReceipt?: string;
+  push?: import("./routine-push.ts").PendingPush;
+  pushId?: string;
+  deferredWindow?: import("./routine-overlap.ts").DeferredWindow;
+  bufferedFrom?: string;
+  declaredBlocked?: boolean;
+  nextWindow?: string;
+  receivedAt?: string;
+  scopes?: import("./routine-resources.ts").ProcessScope[];
+  boot?: string;
+  execution?: import("./routine-execution.ts").ExecutionRef;
+  activity?: import("./routine-execution.ts").Activity;
+  pendingEffects?: { id: string; tool: string }[];
+  recovered?: boolean;
+  effect?: "unknown";
+  definition?: string;
+  scope?: readonly string[];
   authority?: import("./routine-authority.ts").PolicyStamp;
   alertIds?: string[];
   receipt?: import("./routine-incidents.ts").Receipt;
@@ -49,7 +66,7 @@ export interface RunRecord {
   /** On disk, the box the routine lives in when it is not the installation's own (routine-ledger.ts, INV-2756); a line without it is the own box's. */
   box?: string;
   at: string;
-  event: "receipt" | "started" | "finished" | "skipped" | "observed" | "held" | "resumed" | "pause-after" | "ended" | "created" | "unchanged" | "tried";
+  event: "queued" | "execution" | "receipt" | "started" | "finished" | "skipped" | "observed" | "held" | "resumed" | "pause-after" | "ended" | "created" | "unchanged" | "tried";
   /** On `observed`: what would have run, in one line (INV-1458). */
   would?: string;
   /** On `started` and `finished`: the run's own id (routine-runs-live.ts, INV-2850), so the two lines of one run name each other. Absent on older lines. */
@@ -128,6 +145,8 @@ export function previousPolicy(records: readonly RunRecord[], slug: string, agen
 
 /** One run as a person reads it. */
 export interface RoutineRun {
+  lastDeliveryMs?: number;
+  effect?: "unknown";
   authority?: import("./routine-authority.ts").PolicyStamp;
   alertIds?: string[];
   receipts?: import("./routine-incidents.ts").Receipt[];
@@ -176,6 +195,7 @@ export const CUT_BY_RESTART = "the host restarted while it was running; it was n
 export function runsOf(records: readonly RunRecord[], slug: string, options: { limit?: number; running?: boolean } = {}): RoutineRun[] {
   const runs: RoutineRun[] = [];
   const byRun = new Map<string, RoutineRun>();
+  const received = new Map<string, number>();
   let open: RoutineRun | undefined;
   /** The run whose end said a retry was coming. It reads as retrying until that retry starts; not once another run took its place, or the retry was closed. */
   let waiting: RoutineRun | undefined;
@@ -186,6 +206,11 @@ export function runsOf(records: readonly RunRecord[], slug: string, options: { l
       if (target && record.receipt) {
         target.receipts ??= [];
         target.receipts.push(record.receipt);
+        const at = record.run && received.get(record.run);
+        if (typeof at === "number" && record.receipt.kind === "send" && record.receipt.status === "delivered" && !record.receipt.by) {
+          const elapsed = Date.parse(record.at) - at;
+          if (elapsed >= 0) target.lastDeliveryMs = Math.max(elapsed, target.lastDeliveryMs ?? 0);
+        }
       }
       continue;
     }
@@ -194,15 +219,16 @@ export function runsOf(records: readonly RunRecord[], slug: string, options: { l
     if (record.event === "finished" && record.retry !== undefined) continue;
     if (record.event === "started") {
       if (open !== undefined) open.outcome = "interrupted";
-      open = { at: record.at, outcome: "running", ...(record.process || record.alertIds ? pick(record, ["run", "trigger", "process", "source", "alertIds"]) : {}),
-        ...pick(record, ["agent", "deliver", "manual", "retry", "conversation", "check", "checkSaid"]) };
-      if (record.run && record.alertIds) byRun.set(record.run, open);
+      open = { at: record.at, outcome: "running", ...(record.process || record.alertIds ? pick(record, ["trigger", "process", "source", "alertIds"]) : {}),
+        ...pick(record, ["run", "agent", "deliver", "manual", "retry", "conversation", "check", "checkSaid"]) };
+      if (record.run) byRun.set(record.run, open);
+      if (record.run && record.receivedAt) received.set(record.run, Date.parse(record.receivedAt));
       runs.push(open);
     } else if (record.event === "finished") {
       const run = open ?? (runs.push({ at: record.at, outcome: "done" }), runs[runs.length - 1]!);
       // A finish that says nothing about its result came from a runner that did not say; it ended, which is done.
       run.outcome = record.result ?? "done";
-      Object.assign(run, pick(record, ["agent", "ms", "tokens", "code", "reason", "retrying", "said", "authority"]));
+      Object.assign(run, pick(record, ["agent", "ms", "tokens", "code", "reason", "retrying", "said", "authority", "effect"]));
       if (record.retrying !== undefined) waiting = run;
       open = undefined;
     } else if (record.event === "skipped") {

@@ -13,14 +13,17 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type Anthropic from "@anthropic-ai/sdk";
-import { activeWindow, estimateTokens, noteContextWindow, policyForModel, buildSummaryPrompt, clampSummaryToBudget, summaryEntry } from "./compaction.ts";
+import { type HistoryEntry, SUMMARY_WORD_CAP, activeWindow, estimateTokens, DEFAULT_POLICY, policyForModel, buildSummaryPrompt, clampSummaryToBudget, summaryEntry } from "./compaction.ts";
 import { compactHistory, historyToMessages, type CompactedEvent, type TranscriptEntry } from "./turn.ts";
 import type { ProviderProfile } from "./provider.ts";
 import type { AgentRegistry } from "../agents/registry.ts";
 import type { AgentRecord } from "../agents/registry.ts";
 
 const MODEL = "fixture-compaction-model";
-noteContextWindow(MODEL, 3_000); // trigger ≈ 1950 tokens, tail ≈ 585
+// Force the original 1,950/1,000 cut without pretending the faithful
+// summariser has only 3k capacity for the deliberately oversized history.
+DEFAULT_POLICY.triggerTokens = 1_950;
+DEFAULT_POLICY.keepTailTokens = 1_000;
 
 const profile = { label: "fixture", model: MODEL, maxTokens: 1_000, keyEnv: "FIXTURE_KEY", vision: false } as unknown as ProviderProfile;
 
@@ -72,9 +75,9 @@ function harness(name: string, options: { appendFails?: () => boolean; flushThro
     },
   } as unknown as AgentRegistry;
   const agent = { id: `agent-${name}`, profile: { name } } as unknown as AgentRecord;
-  const run = (history: TranscriptEntry[], client = faithfulClient(seen)) =>
+  const run = (history: TranscriptEntry[], client = faithfulClient(seen), readKept = false) =>
     compactHistory({
-      history,
+      history, readKept,
       agent,
       registry,
       client,
@@ -151,6 +154,7 @@ test("A3: a transcript write that fails loses the summary, never the history, an
   const history: TranscriptEntry[] = [user(CONSTRAINT), ...Array.from({ length: 14 }, (_, i) => pair(i)).flat()];
   const unchanged = await h.run(history);
   assert.equal(unchanged, history, "the history returned is the one given: nothing adopted");
+  assert.equal(h.events.length, 0, "a failed write is not an adopted compaction");
   assert.equal(h.persisted.length, 0);
   assert.ok(h.logs.some(l => /could not record the compaction \(disk full\); sending uncompacted/.test(l)));
   // The process "comes back": the next pass computes again from the untouched history.
@@ -231,4 +235,34 @@ test("INV-2636: a summary folded to the bound reaches the model as it is and is 
     assert.ok(requests[pass - 1]!.indexOf("FOLD-4-RECORD") < requests[pass - 1]!.indexOf(`FOLD-${pass}-RECORD`), "and it reads before the newer summary");
   }
   assert.ok(h.seen[5]!.includes("FOLD-5-RECORD"), "the summary that started again is folded as usual");
+});
+
+test("the same history can defer a summary only with a usable result projection", async () => {
+  const h = harness("retrievable");
+  const history = [user(CONSTRAINT), ...pair(0, 12000), ...Array.from({ length: 5 }, (_, i) => pair(i + 1, 330)).flat()];
+  const original = JSON.stringify(history);
+  await h.run(history, undefined, true);
+  assert.equal(h.seen.length, 0);
+  assert.equal(h.persisted.length, 0);
+  assert.equal(JSON.stringify(history), original);
+  await h.run(history);
+  assert.equal(h.persisted.length, 1);
+  assert.match(h.seen[0]!, /clipped, call t0/);
+  const over = harness("recent");
+  await over.run([...history, ...pair(7, 12000), ...pair(8)], undefined, true);
+  assert.equal(over.persisted.length, 1);
+  assert.match(over.seen[0]!, /output 0 /, "summarise the original, never a placeholder");
+});
+
+test("short results donate excerpt space and a longer history allows more references", () => {
+  const result = (id: string, content: string): HistoryEntry => ({
+    role: "user", kind: "results", blocks: [{ type: "tool_result", tool_use_id: id, content }], at,
+  });
+  const long = result("abc", "a".repeat(1250) + "MIDDLE" + "b".repeat(600) + "RECEIPT");
+  const clipped = buildSummaryPrompt([long]);
+  assert.match(clipped, /clipped, call abc/);
+  assert.match(clipped, /RECEIPT/);
+  assert.match(buildSummaryPrompt([long, result("small", "ok")]), /MIDDLE/);
+  const large = buildSummaryPrompt([user("x".repeat(110000)) as HistoryEntry]);
+  assert.equal(Number(large.match(/Under (\d+) words/)?.[1]), SUMMARY_WORD_CAP * 2);
 });

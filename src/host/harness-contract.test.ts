@@ -1,3 +1,4 @@
+import { fixturePrompt } from "../testing/admission.ts";
 import { neutralBrief } from "./testing/brief.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -253,7 +254,7 @@ test("INV-2723: boxd /health reports custom AGENTBOX_WORK_DIR and Orchestrator +
   const agent = orch.registry.create({ name: "Ada", description: "analyst" });
   const task = orch.tasks!.create({ title: "Write report", requester: "user", assigneeId: agent.id });
   orch.tasks!.update(task!.id, { status: "doing" }, "user");
-  await orch.prompt(agent.id, "deliver report.md");
+  await orch.prompt(agent.id, "deliver report.md", undefined, fixturePrompt(undefined, {}));
   await orch.settle();
 
   assert.doesNotMatch(deliverResult, /path must be a file under \/home\/box\/work\//);

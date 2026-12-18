@@ -41,7 +41,7 @@ test("duplicates are merged into one wording that keeps every source, and the so
     fact("deployment region: eu-west-1 (confirmed)", 20, { from: ["main@2026-08-10T10:00"] }),
     fact("Chris signs off every release", 5),
   ];
-  const merge = proposal(records, "merge", ["the deployment region is eu-west-1", "deployment region: eu-west-1 (confirmed)"], { text: "the deployment region is eu-west-1 (confirmed)" });
+  const merge = proposal(records, "merge", ["the deployment region is eu-west-1", "deployment region: eu-west-1 (confirmed)"], { text: "the deployment region is eu-west-1 • deployment region: eu-west-1 (confirmed)" });
   const plan = verifyMaintenanceProposals([merge], snapshotForMaintenance(records), records, { now: NOW });
   assert.equal(plan.dropped.length, 0, JSON.stringify(plan.dropped));
   assert.equal(plan.changes.length, 1);
@@ -59,7 +59,23 @@ test("duplicates are merged into one wording that keeps every source, and the so
   assert.equal(superseded.length, 2);
   for (const entry of superseded) assert.equal(entry.retractedBy, `superseded by ${versionOf(replacement)} (merged)`);
   const live = dedupe(after).map(record => record.text);
-  assert.deepEqual(live.sort(), ["Chris signs off every release", "the deployment region is eu-west-1 (confirmed)"]);
+  assert.deepEqual(live.sort(), ["Chris signs off every release", "the deployment region is eu-west-1 • deployment region: eu-west-1 (confirmed)"]);
+});
+
+test("high word coverage never permits dropping a qualifier or changing a scope", () => {
+  for (const [first, other] of [
+    ["never deploy the billing service on Friday", "deploy the billing service on Friday"],
+    ["绝不在周五部署生产环境", "在周五部署生产环境"],
+    ["deploy after signoff from finance only", "deploy after signoff from finance"],
+  ] as const) {
+    for (const distinct of [true, false]) {
+      const records = [fact(first, 3), fact(other, 1, distinct ? { policyGeneration: "later" } : {})];
+      const text = distinct ? first + " • " + other : other;
+      const merge = proposal(records, "merge", [first, other], { text });
+      const plan = verifyMaintenanceProposals([merge], snapshotForMaintenance(records), records, { now: NOW });
+      assert.deepEqual(recordsOfPlan(plan), []);
+    }
+  }
 });
 
 test("a merge that adds a name or a number, or drops a source's detail, is refused with the reason", () => {
@@ -68,40 +84,36 @@ test("a merge that adds a name or a number, or drops a source's detail, is refus
   const sources = ["Mia owns the billing service", "Mia owns the billing service, confirmed"];
   const invented = verifyMaintenanceProposals([proposal(records, "merge", sources, { text: "Mia and Enzo own the billing service" })], snapshot, records, { now: NOW });
   assert.equal(invented.changes.length, 0);
-  assert.match(invented.dropped[0]!.why, /adds enzo/);
+  assert.match(invented.dropped[0]!.why, /verbatim/);
   const numbered = verifyMaintenanceProposals([proposal(records, "merge", sources, { text: "Mia owns the billing service since 2024" })], snapshot, records, { now: NOW });
-  assert.match(numbered.dropped[0]!.why, /adds 2024/);
+  assert.match(numbered.dropped[0]!.why, /verbatim/);
   const thin = verifyMaintenanceProposals([proposal(records, "merge", sources, { text: "Mia owns it" })], snapshot, records, { now: NOW });
-  assert.match(thin.dropped[0]!.why, /drops part of/);
+  assert.match(thin.dropped[0]!.why, /verbatim/);
 });
 
-test("a dated, expired record is retired: retraction written, view says when it expired, recall no longer returns it", () => {
-  const records = [fact("the design review is on 2026-09-10 at 14:00", 30), fact("the deployment region is eu-west-1", 30)];
-  const retire = proposal(records, "retire", ["the design review is on 2026-09-10 at 14:00"], { expiredOn: "2026-09-10" });
-  const plan = verifyMaintenanceProposals([retire], snapshotForMaintenance(records), records, { now: NOW });
-  assert.equal(plan.dropped.length, 0, JSON.stringify(plan.dropped));
-  const written = recordsOfPlan(plan);
-  assert.equal(written.length, 1);
-  assert.equal(written[0]!.kind, "retraction");
-  assert.equal(written[0]!.source, "maintenance:expired:2026-09-10");
-
-  const after = [...records, ...written];
-  assert.equal(after.length, 3, "the original line is archived in place, never removed");
-  const retired = memoryView(after).find(entry => entry.text.startsWith("the design review"));
-  assert.equal(retired?.status, "retracted");
-  assert.equal(retired?.retractedBy, "retired: expired on 2026-09-10");
-  const recalled = recall(after, 4_000, NOW.getTime());
-  assert.deepEqual(recalled.records.map(record => record.text), ["the deployment region is eu-west-1"]);
+test("dates in content cannot retract or rewrite a record, including a genuine historical deadline", () => {
+  for (const text of [
+    "No deploys without signoff since 2026-09-10", "上周开始禁止转账", "the demo is tomorrow",
+    "the design review is on 2026-09-10", "review this Tuesday", "禁止在本周二发布", "next Tuesday", "下周二",
+  ]) {
+    const records = [fact(text, 30)];
+    const snapshot = snapshotForMaintenance(records);
+    for (const date of ["2026-09-10", "2026-08-28", "2026-12-15"]) {
+      const plan = verifyMaintenanceProposals([
+        proposal(records, "retire", [text], { expiredOn: date }),
+        proposal(records, "rewrite", [text], { text: text.replace("tomorrow", date) }),
+      ], snapshot, records, { now: NOW });
+      assert.equal(plan.dropped.length, 2);
+      assert.deepEqual(recordsOfPlan(plan), []);
+    }
+  }
 });
 
-test("retire is refused for a date that has not passed and for a line with nothing to expire by", () => {
-  const records = [fact("the design review is on 2026-12-10", 1), fact("the user prefers tabs", 400)];
-  const snapshot = snapshotForMaintenance(records);
-  const future = verifyMaintenanceProposals([proposal(records, "retire", ["the design review is on 2026-12-10"], { expiredOn: "2026-12-10" })], snapshot, records, { now: NOW });
-  assert.match(future.dropped[0]!.why, /has not passed/);
-  const old = verifyMaintenanceProposals([proposal(records, "retire", ["the user prefers tabs"], { expiredOn: "2026-09-01" })], snapshot, records, { now: NOW });
-  assert.match(old.dropped[0]!.why, /neither a date nor a relative time/);
-  assert.equal(old.changes.length, 0);
+test("legacy retirement records remain visible in history and inactive in recall", () => {
+  const original = fact("the design review is on 2026-09-10", 30);
+  const after = [original, fact(original.text, 2, { kind: "retraction", source: "maintenance:expired:2026-09-10" })];
+  assert.equal(memoryView(after)[0]?.retractedBy, "retired: expired on 2026-09-10");
+  assert.deepEqual(recall(after, 4000, NOW.getTime()).records, []);
 });
 
 test("a version conflict — the line moved after the snapshot — is dropped and says so", () => {
@@ -119,92 +131,18 @@ test("a version conflict — the line moved after the snapshot — is dropped an
   assert.match(unknown.dropped[0]!.why, /no such id m99/);
 });
 
-test("a rewrite may resolve a relative time into a date within reach, and may not introduce any other date", () => {
-  const records = [
-    fact("the demo is next Tuesday", 10),
-    fact("the user prefers tabs", 20),
-  ];
-  const snapshot = snapshotForMaintenance(records);
-  const resolved = verifyMaintenanceProposals([proposal(records, "rewrite", ["the demo is next Tuesday"], { text: "the demo is 2026-09-22" })], snapshot, records, { now: NOW });
-  assert.equal(resolved.dropped.length, 0, JSON.stringify(resolved.dropped));
-  const written = recordsOfPlan(resolved);
-  assert.equal(written[0]!.kind, "retraction");
-  assert.equal(written[1]!.text, "the demo is 2026-09-22");
-  assert.equal(memoryView([...records, ...written]).find(entry => entry.text === "the demo is next Tuesday")?.retractedBy, `superseded by ${versionOf(written[1]!)} (rewritten)`);
-
-  const invented = verifyMaintenanceProposals([proposal(records, "rewrite", ["the user prefers tabs"], { text: "the user prefers tabs since 2026-01-01" })], snapshot, records, { now: NOW });
-  assert.equal(invented.changes.length, 0);
-  assert.match(invented.dropped[0]!.why, /adds a date .* no relative time/);
-  const farAway = verifyMaintenanceProposals([proposal(records, "rewrite", ["the demo is next Tuesday"], { text: "the demo is 2027-09-22" })], snapshot, records, { now: NOW });
-  assert.match(farAway.dropped[0]!.why, /not within 90 days/);
-});
-
-test("INV-800: a rewrite is one relative time out and one date in; dropping, adding or reordering any other word is refused", () => {
-  const constraint = "never deploy the billing service without approval from the owner";
-  const records = [fact(constraint, 10), fact("the migration runs tomorrow at 09:00", 3)];
-  const snapshot = snapshotForMaintenance(records);
-  const rewrite = (source: string, text: string) => verifyMaintenanceProposals([proposal(records, "rewrite", [source], { text })], snapshot, records, { now: NOW });
-
-  // The finding: 70% coverage let "never" go and turned a prohibition into an instruction.
-  const dropped = rewrite(constraint, "deploy the billing service without approval from the owner");
-  assert.equal(dropped.changes.length, 0);
-  assert.match(dropped.dropped[0]!.why, /must resolve a relative time/);
-  // Even with a date to hide behind, a line with no relative time gains nothing.
-  const dated = rewrite(constraint, "never deploy the billing service without approval from the owner 2026-09-20");
-  assert.match(dated.dropped[0]!.why, /no relative time/);
-
-  const source = "the migration runs tomorrow at 09:00";
-  const accepted = rewrite(source, "the migration runs 2026-09-24 at 09:00");
-  assert.equal(accepted.dropped.length, 0, JSON.stringify(accepted.dropped));
-  assert.equal(recordsOfPlan(accepted)[1]!.text, "the migration runs 2026-09-24 at 09:00");
-  const reordered = rewrite(source, "at 09:00 the migration runs 2026-09-24");
-  assert.match(reordered.dropped[0]!.why, /every other word must stay/);
-  const wordAdded = rewrite(source, "the migration runs on 2026-09-24 at 09:00");
-  assert.match(wordAdded.dropped[0]!.why, /every other word must stay/);
-  const wordDropped = rewrite(source, "the migration runs 2026-09-24");
-  assert.match(wordDropped.dropped[0]!.why, /every other word must stay/);
-  const twoDates = rewrite(source, "the migration runs 2026-09-24 2026-09-25 at 09:00");
-  assert.match(twoDates.dropped[0]!.why, /more than one date/);
-});
-
-test("INV-800: retire's expiredOn must be the date the line itself implies — its ISO date, or a relative time read against its at", () => {
-  const records = [
-    fact("the design review is on 2026-12-10", 1),
-    fact("the standup moves to 2026-09-01", 40),
-    fact("the demo is next Tuesday", 10),
-    fact("the report is due tomorrow", 5),
-  ];
-  const snapshot = snapshotForMaintenance(records);
-  const retire = (source: string, expiredOn: string) => verifyMaintenanceProposals([proposal(records, "retire", [source], { expiredOn })], snapshot, records, { now: NOW });
-
-  // The finding: a past expiredOn the line never said retired an upcoming event.
-  const upcoming = retire("the design review is on 2026-12-10", "2026-09-01");
-  assert.equal(upcoming.changes.length, 0);
-  assert.match(upcoming.dropped[0]!.why, /not the line's own date/);
-  const matching = retire("the standup moves to 2026-09-01", "2026-09-01");
-  assert.equal(matching.dropped.length, 0, JSON.stringify(matching.dropped));
-  assert.equal(recordsOfPlan(matching)[0]!.source, "maintenance:expired:2026-09-01");
-  const mismatching = retire("the standup moves to 2026-09-01", "2026-09-02");
-  assert.match(mismatching.dropped[0]!.why, /not the line's own date/);
-
-  // "next Tuesday" written on 2026-09-16 (a Wednesday) is 2026-09-22; "tomorrow" on 09-21 is 09-22.
-  const relative = retire("the demo is next Tuesday", "2026-09-22");
-  assert.equal(relative.dropped.length, 0, JSON.stringify(relative.dropped));
-  const tomorrow = retire("the report is due tomorrow", "2026-09-22");
-  assert.equal(tomorrow.dropped.length, 0, JSON.stringify(tomorrow.dropped));
-  const wrongDay = retire("the report is due tomorrow", "2026-09-20");
-  assert.match(wrongDay.dropped[0]!.why, /not the line's own date/);
-});
-
 test("the per-pass cap holds and the same line cannot be changed twice in one pass", () => {
-  const records = Array.from({ length: 6 }, (_, i) => fact(`meeting ${i} is on 2026-09-0${i + 1}`, 30 - i));
+  const records = Array.from({ length: 8 }, (_, i) => fact("meeting number " + i, 30 - i));
   const snapshot = snapshotForMaintenance(records);
-  const retire = (i: number) => proposal(records, "retire", [`meeting ${i} is on 2026-09-0${i + 1}`], { expiredOn: `2026-09-0${i + 1}` });
-  const capped = verifyMaintenanceProposals([retire(0), retire(1), retire(2), retire(3)], snapshot, records, { now: NOW, maxChanges: 2 });
+  const merge = (i: number) => {
+    const texts = records.slice(i * 2, i * 2 + 2).map(row => row.text);
+    return proposal(records, "merge", texts, { text: texts.join(" • ") });
+  };
+  const capped = verifyMaintenanceProposals([0, 1, 2, 3].map(merge), snapshot, records, { now: NOW, maxChanges: 2 });
   assert.equal(capped.changes.length, 2);
   assert.equal(capped.dropped.length, 2);
   assert.match(capped.dropped[0]!.why, /per-pass cap of 2/);
-  const twice = verifyMaintenanceProposals([retire(0), retire(0)], snapshot, records, { now: NOW });
+  const twice = verifyMaintenanceProposals([merge(0), merge(0)], snapshot, records, { now: NOW });
   assert.equal(twice.changes.length, 1);
   assert.match(twice.dropped[0]!.why, /already changed/);
 });
@@ -270,7 +208,7 @@ const isMaintenance = (prompt: string) => prompt.includes("--- memories ---");
 function scriptedMerge(prompt: string): string {
   const lines = prompt.split("\n").filter(line => line.startsWith("{")).map(line => JSON.parse(line) as { id: string; version: string; text: string });
   const pair = lines.filter(line => line.text.includes("develop"));
-  return JSON.stringify([{ op: "merge", ids: pair.map(line => line.id), versions: pair.map(line => line.version), text: "work happens on the develop branch, not main", reason: "same fact twice" }]);
+  return JSON.stringify([{ op: "merge", ids: pair.map(line => line.id), versions: pair.map(line => line.version), text: pair.map(line => line.text).join(" • "), reason: "same fact twice" }]);
 }
 
 test("dry run: the pass proposes, verifies, logs what it would do, and writes nothing", async () => {
@@ -322,55 +260,3 @@ for (const text of ["never deploy on Friday", "周五禁止部署", "星期五�
     assert.equal(verifyMaintenanceProposals([rewrite], snapshotForMaintenance(records), records, { now: NOW }).changes.length, 0);
   });
 }
-
-for (const expression of ["this Tuesday", "本周二", "这周二"]) {
-  test(`INV-947: ${expression} belongs to the record's Monday-based UTC week`, () => {
-    for (const [origin, expected, wrong] of [
-      ["2026-09-23T12:00:00Z", "2026-09-22", "2026-09-29"],
-      ["2026-09-22T12:00:00Z", "2026-09-22", "2026-09-29"],
-      ["2026-10-01T12:00:00Z", "2026-09-29", "2026-10-06"],
-      ["2027-01-01T12:00:00Z", "2026-12-29", "2027-01-05"],
-      ["2026-09-27T12:00:00Z", "2026-09-22", "2026-09-29"],
-    ]) {
-      const text = `review: ${expression}`;
-      const records = [fact(text, 0, { at: origin })];
-      const snapshot = snapshotForMaintenance(records);
-      // Both dates have passed: rejection must come from source binding, not the clock.
-      const now = new Date("2027-02-01T12:00:00Z");
-      const good = verifyMaintenanceProposals([proposal(records, "retire", [text], { expiredOn: expected })], snapshot, records, { now });
-      assert.equal(good.changes.length, 1, `${origin}: ${JSON.stringify(good.dropped)}`);
-      const bad = verifyMaintenanceProposals([proposal(records, "retire", [text], { expiredOn: wrong })], snapshot, records, { now });
-      assert.equal(bad.changes.length, 0, `${origin}: next week is not this week`);
-      const rewrite = (date: string) => verifyMaintenanceProposals(
-        [proposal(records, "rewrite", [text], { text: `review: ${date}` })], snapshot, records, { now }
-      );
-      assert.equal(rewrite(expected!).changes.length, 1, `${origin}: this-week rewrite resolves the same date`);
-      assert.equal(rewrite(wrong!).changes.length, 0, `${origin}: a rewrite cannot move this week into next week`);
-    }
-  });
-}
-
-test("INV-947: next weekdays retain their future alternatives, separate from this week", () => {
-  for (const expression of ["next Tuesday", "下周二"]) {
-    const text = `review: ${expression}`;
-    const records = [fact(text, 0, { at: "2026-09-23T12:00:00Z" })];
-    for (const [expiredOn, accepted] of [["2026-09-22", false], ["2026-09-29", true], ["2026-10-06", true]] as const) {
-      const plan = verifyMaintenanceProposals([proposal(records, "retire", [text], { expiredOn })], snapshotForMaintenance(records), records, { now: new Date("2026-10-10T12:00:00Z") });
-      assert.equal(plan.changes.length, accepted ? 1 : 0, `${expression}: ${expiredOn}`);
-    }
-  }
-});
-
-
-test("INV-947: this-week rewrite does not loosen another expression's date window or change other words", () => {
-  const records = [fact("review this Tuesday then deploy tomorrow", 0, { at: "2026-09-25T12:00:00Z" })];
-  const text = records[0]!.text;
-  for (const replacement of [
-    "review this Tuesday then deploy 2026-09-22",
-    "review 2026-09-22 then skip tomorrow",
-    "review 2026-09-15 then deploy tomorrow",
-  ]) {
-    const plan = verifyMaintenanceProposals([proposal(records, "rewrite", [text], { text: replacement })], snapshotForMaintenance(records), records, { now: NOW });
-    assert.equal(plan.changes.length, 0, replacement);
-  }
-});

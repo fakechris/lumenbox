@@ -3,9 +3,12 @@
      family: spec
      status: current
      domain: mechanisms
-     updated: 2026-11-19
+     updated: 2026-12-15
 -->
 # Design
+
+> [Box authority](130-box-authority.md) takes precedence for permissions inside and
+> across Boxes. Verify implementation separately for the version in use.
 
 The mechanisms, in enough detail to change them safely. Each section says what the thing does,
 then the decision that is easy to get wrong.
@@ -266,8 +269,10 @@ and ten long ones cost very different amounts of the thing actually being spent.
   (a change to what the agent may do), `contradicts` and `duplicate`, each naming the known line.
   A yes at 0.6 on the first two **holds** the line: it stays in the ledger with the question and
   confidence, out of recall, sharing and projection, shown as held in the memory view, for a person
-  (INV-959 builds that door). A contradiction at 0.8 withdraws the known line with a retraction and
-  keeps the new one; below that it is held. A duplicate refreshes the known line's date. A judge
+  (INV-959 builds that door). The judge can hold a conflict but cannot
+  withdraw an existing memory (INV-1975). Only a cited correction can replace
+  the named automatic note, if that version is still live. A conflicting target
+  goes to a person. Duplicate suggestions require exact text to refresh a note. A judge
   that does not answer holds everything it was asked about. INV-894 still keeps outside-content
   exchanges away from the extractor; this is for what gets past it (a file in the box, a teammate).
 - **The file is bounded, like every other durable log.** Past a threshold it is rewritten down to
@@ -701,10 +706,11 @@ whose use leaves no trace is the thing an audit exists to prevent. An expired or
 unreadable expiry is dead, which is the safe direction. No read path returns a value;
 a list shows names, descriptions and grants.
 
-Delivery is coupled to host execution on purpose: a granted secret enters exactly one
-host command's environment on the operator's machine and never enters the box, never
-a file, never the prompt. A secret an agent needs *inside* the box cannot be kept out
-of it by definition, and the vault refuses that case rather than leaking into it.
+For holder and destination checks follow [the grant contract](22-domain-model.md).
+Host-only grants exclude the sandbox. An explicit sandbox grant allows a named value to
+reach a command through its environment or supported stdin path (see
+`src/host/sandbox-secrets.ts`). Assume programs inside that trust domain can read it.
+The host keeps values out of prompts and audit records.
 
 ## 27. The door out of the box
 

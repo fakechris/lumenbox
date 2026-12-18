@@ -346,7 +346,7 @@ async function seedLedgers(home: string, agents: { writer: string; patBot: strin
     readTranscript: () => [], replyFor: () => "", parked: () => false, toChat: async () => ({ delivered: true }), toPeople: async () => ({ delivered: true }), localeOf: () => "en", nameOf: () => "Writer",
   });
   await intake.answer({ agentId: agents.writer, conversation: "feishu-oc_news", replyTo: "feishu:oc_news", subject: "Can you count this month's new subscribers?", messageId: "m-contract" }, async () => {
-    intake.forkEvent({ event: "fork.spawned", id: "pw-contract" }, forks[0]!);
+    intake.forkEvent({ event: "fork.spawned", id: "pw-contract", causes: [{ id: "m-contract" }] }, forks[0]!);
     return "On it.";
   });
   const alert = { source: "webhook" as const, agentId: agents.writer, conversation: routineConversation("disk-alert"), routine: { slug: "disk-alert", name: "Disk alert" }, urgency: "urgent" as const };

@@ -6,6 +6,10 @@
 -->
 # R7: secrets an agent reads land in the record in clear
 
+> **Scope notice.** The credential discussion below records its original context.
+> [Box authority](130-box-authority.md) governs sandbox grants today. The historical
+> host-only examples cannot rule out explicitly granted business credentials.
+
 **Status: design, not built.** Written to be attacked. Per [docs/13](13-design-review.md)
 this is the class that goes to hostile review first — it changes a persisted format, it
 crosses several components that each already work, and above all **being wrong here looks

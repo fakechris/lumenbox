@@ -12,8 +12,19 @@
  * the step ledger's to decide.
  */
 
-import { isRoutineConversation } from "../agents/routine-identity.ts";
+import { verifiedOwner, type RecoveryStop } from "../agents/recovery-identity.ts";
+import { isAuditConversation } from "./audit-context.ts";
 import type { InterruptedTurn, TurnLedger, StepLedger } from "./resume.ts";
+
+/** Capture the execution's actual ceiling. Recovery intersects it with today's
+ * permissions, even when the first turn had no delegated scope. */
+export function recoveryOwnerOf(first: import("../agents/admitted-message.ts").InboundMessage | undefined,
+  lineage: import("./derived-execution.ts").Lineage, tools?: readonly string[]): import("./resume.ts").RecoveryOwner {
+  return {
+    kind: first?.childScope ? "child" : "request",
+    scope: { ...first?.childScope, lineage, ...(tools ? { tools } : {}) },
+  };
+}
 
 interface Entry { role?: string; kind?: string; turnId?: string }
 
@@ -28,6 +39,7 @@ export function cutBeforeFirstStep(transcript: readonly unknown[], turnId: strin
  */
 export function resumeMarkerOf(turn: InterruptedTurn) {
   return {
+    ...(turn.recoveryOwner ? { recoveryOwner: turn.recoveryOwner } : {}),
     ...(turn.taskBinding !== undefined ? { taskBinding: turn.taskBinding } : {}),
     id: turn.id,
     attempt: turn.cleanExit ? turn.attempt : turn.attempt + 1,
@@ -40,14 +52,20 @@ export function resumeMarkerOf(turn: InterruptedTurn) {
 /** Only the scheduler settles an interrupted routine. Retire its turn before
  * looking at approvals or replayable steps, even before the first scheduler tick.
  * Forks retain their separate, explicit owner. Never revisit this boot's turns. */
-export function recoveryTurns(turns?: TurnLedger, steps?: StepLedger, only?: (turn: InterruptedTurn) => boolean): InterruptedTurn[] {
+export function recoveryTurns(turns?: TurnLedger, steps?: StepLedger, only?: (turn: InterruptedTurn) => boolean, executions?: import("./routine-execution.ts").RoutineExecutions, stopped?: RecoveryStop): InterruptedTurn[] {
   if (!turns) return [];
   const candidates = only ? turns.left({ includeForks: true }).filter(only) : turns.left();
   return candidates.filter(turn => {
-    if (!isRoutineConversation(turn.conversation ?? "")) return true;
-    // A failed close leaves cleanup discoverable on the next boot, never runnable.
+    const decision = executions?.decision(turn.routineRunId ?? turn.workId) ?? "unknown";
+    if (decision === "active") return false;
+    const owner = turn.recoveryOwner;
+    const ordinary = decision === "unknown" && !turn.routineRunId && !(owner && owner.kind !== "person" && owner.scope?.routineParent);
+    // Audit turns go only to the existing close-and-return-to-review path.
+    if (ordinary && (verifiedOwner(owner, turn.agentId, turn.conversation) || turn.audit || isAuditConversation(turn.conversation ?? ""))) return true;
+    if (ordinary) stopped?.("turn", turn.agentId, turn.id);
+    // Failed cleanup leaves evidence discoverable on the next boot, never runnable.
     if (steps?.closed(turn.id) === false) return false;
-    turns.end(turn.id, "routine-interrupted");
+    turns.end(turn.id, ordinary ? "unverified-owner" : "routine-interrupted");
     return false;
   });
 }

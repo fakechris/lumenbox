@@ -184,7 +184,7 @@ test("a saving too small to matter leaves the request alone", () => {
 
 test("near the compaction trigger a warm request is cleared too", () => {
   const history = shellHeavyTurn(140);
-  const anthropic = resolveProvider("anthropic");
+  const anthropic = { ...resolveProvider("anthropic"), contextWindow: 90_000 };
   const warm = requestHistory(history, anthropic, true, lastAt(history) + MIN);
   assert.ok(JSON.stringify(warm).includes("left out of this request"));
   const withheld = requestHistory(history, anthropic, false, lastAt(history) + 3 * 60 * MIN);
@@ -205,4 +205,43 @@ test("the saving on an idle wake after a long shell-heavy turn", () => {
   const after = Buffer.byteLength(JSON.stringify(historyToMessages(requestHistory(history, resolveProvider("anthropic"), true, lastAt(history) + 3 * 60 * MIN))));
   console.log(`# idle wake after a 40-round shell-heavy turn: ${before} bytes verbatim, ${after} cleared (${Math.round((1 - after / before) * 100)}% smaller)`);
   assert.ok(after < before / 2, "most of an old shell-heavy turn is output nobody needs re-sent");
+});
+
+test("live replay keeps earlier evidence within budget, preserving the record and refusing unmatched bytes", async () => {
+  const { retainLiveResults } = await import("./cold-results.ts");
+  const { sha256 } = await import("./fetched.ts");
+  const { noteContextWindow } = await import("./compaction.ts");
+  const provider = { model: "replay-test-budget", label: "budget", maxTokens: 1000, baseUrl: "" };
+  const msg = (text: string, id = "r"): Anthropic.MessageParam => ({
+    role: "user", content: [{ type: "tool_result", tool_use_id: id, content: text }],
+  });
+  const full = "start" + "a".repeat(6000) + "receipt-1";
+  const build = (text: string) => msg("[read: clipped; transcript excerpt]\n" + text.slice(0, 1900) +
+    `\n[full output kept: /tmp/kept — ${text.length} chars, sha256 ${sha256(text)}, kept 2026-01-01T00:00:00.000Z]`);
+  const replay = (body: string, live: Anthropic.MessageParam[], extra = "") => {
+    const record = build(body);
+    const original = JSON.stringify(record);
+    const view = [{ ...record }, msg("latest", "other")];
+    retainLiveResults(live, view, provider, [{ text: extra }], []);
+    assert.equal(JSON.stringify(record), original);
+    return JSON.stringify(view);
+  };
+  assert.match(replay(full, [msg(full)]), /receipt-1/);
+  // Crossing the fold trigger is not exhaustion of the model window.
+  const overTrigger = [build(full), msg("x".repeat(160000), "other")];
+  retainLiveResults([msg(full)], overTrigger, provider, [], []);
+  assert.match(JSON.stringify(overTrigger), /receipt-1/);
+  const refreshed = [build(full), msg("latest", "other")];
+  retainLiveResults(overTrigger, refreshed, provider, [], []);
+  assert.match(JSON.stringify(refreshed), /receipt-1/);
+  assert.doesNotMatch(replay(full, [msg(full, "different")]), /receipt-1/);
+  assert.doesNotMatch(replay(full, [msg(full), msg(full)]), /receipt-1/);
+  assert.doesNotMatch(replay(full, [msg(full.replace("start", "wrong"))]), /receipt-1/);
+  assert.doesNotMatch(replay(full, []), /receipt-1/);
+  const big = "head" + "a".repeat(19000) + "hidden" + "b".repeat(2000) + "tail";
+  const shown = replay(big, [msg(big)]);
+  assert.match(shown, /head.*omitted middle.*tail/);
+  assert.doesNotMatch(shown, /hidden/);
+  noteContextWindow(provider, 4000);
+  assert.doesNotMatch(replay(full, [msg(full)], "floor".repeat(2000)), /receipt-1/);
 });

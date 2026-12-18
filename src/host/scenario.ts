@@ -1,3 +1,5 @@
+import { parentCurrent } from "./derived-execution.ts";
+import { personRoot } from "../agents/principal-root.ts";
 import { executionDisagreement } from "./work-execution.ts";
 import { type BudgetSlice, longRequestLimits } from "./long-request.ts";
 import { taskAttentionChanged, wakeOnPersonWord } from "./task-attention.ts";
@@ -31,7 +33,7 @@ import { join } from "node:path";
 import type Anthropic from "@anthropic-ai/sdk";
 import { AgentBus } from "../agents/bus.ts";
 import { AgentRegistry } from "../agents/registry.ts";
-import { settleDelivered } from "./review-settle.ts";
+import { settleDelivered, settleDeliveredBy, settleReviews } from "./review-settle.ts";
 import type { BoxClient } from "../box/client.ts";
 import type { DisplayLease } from "../box/display-lease.ts";
 import { turnDesktop } from "./borrowed-desktop.ts";
@@ -142,8 +144,9 @@ export interface EpisodeResult {
 }
 
 /** A box that keeps its files in a Map, so a scenario can assert on what landed. */
-function memoryBox(files: Map<string, string>, overrides: Partial<BoxClient> = {}, wrote?: (path: string, content: string) => void, shell?: BoxClient["exec"]): BoxClient {
+function memoryBox(files: Map<string, string>, overrides: Partial<BoxClient> = {}, wrote?: (path: string, content: string, reportPath?: string) => void, shell?: BoxClient["exec"]): BoxClient {
   const box = {
+    executionScope: async (action: string) => action === "open" ? { id: crypto.randomUUID() } : { confirmed: true },
     ...overrides,
     exec: async (command: string) => {
       // Enough shell for a scenario: mkdir and echo-into-file are what agents actually reach for.
@@ -167,9 +170,9 @@ function memoryBox(files: Map<string, string>, overrides: Partial<BoxClient> = {
       if (looked !== undefined) return { exit_code: looked.exit, stdout: looked.stdout, stderr: "" };
       return { exit_code: 0, stdout: `(ran) ${command}`, stderr: "" };
     },
-    writeFile: async (path: string, content: string) => {
+    writeFile: async (path: string, content: string, reportPath?: string) => {
       files.set(path, content);
-      wrote?.(path, content); // after the write has landed: throwing here is an acknowledgement that never arrived
+      wrote?.(path, content, reportPath); // after the write has landed: throwing here is an acknowledgement that never arrived
       return { path, bytes: content.length };
     },
     readFile: overrides.readFile ?? (async (path: string) => {
@@ -325,6 +328,7 @@ function message(content: Anthropic.ContentBlock[], stop: Anthropic.Message["sto
 }
 
 export interface EpisodeOptions {
+  skillProvenance?: import("./skill-provenance.ts").SkillProvenance;
   reviewWork?: import("./work-brief.ts").ReviewWork;
   /** The ceiling on what the host continues on its own (INV-1823); absent means the defaults. Needs `goalLoop` and `tasks`. */
   turnBudget?: import("./turn-budget.ts").TurnBudgetConfig;
@@ -397,7 +401,7 @@ export interface EpisodeOptions {
    */
   box?: Partial<BoxClient>;
   /** Called after each file write has landed in the memory box; throwing models a write whose acknowledgement was lost (INV-1823). */
-  wrote?: (path: string, content: string) => void;
+  wrote?: (path: string, content: string, reportPath?: string) => void;
   /** A desktop index, so browser tools are offered and reach the scripted box rather than refusing for want of a display. */
   display?: number;
   /** Who has each desktop and which are lent, as the orchestrator keeps it (INV-2684). */
@@ -438,6 +442,8 @@ export interface EpisodeOptions {
     bus: AgentBus; registry: AgentRegistry; frontId: string; files: Map<string, string>;
     surfaces: ReadonlyMap<string, SurfaceRecord>; goalLoop?: GoalLoop;
     say: (line: string, workRelation?: "new" | "continue") => Promise<void>;
+    /** The board's sweep of reviews, as the server runs it hourly and at start. */
+    sweep: (now?: Date) => string[];
   }) => Promise<void>;
 }
 
@@ -550,6 +556,7 @@ export async function runEpisode(options: EpisodeOptions): Promise<EpisodeResult
       })
     : undefined;
   let goalLoop: GoalLoop | undefined;
+  let turnEnded: ((turnId: string) => void) | undefined;
   let goalGate: GoalGate | undefined;
   let jobWatch: JobWatch | undefined;
   const focus=options.workAttention ?? new WorkAttention(undefined,(id,conversation)=>registry.contextStore(id,conversation).current().epoch,options.tasks?.workRoots);
@@ -580,6 +587,7 @@ export async function runEpisode(options: EpisodeOptions): Promise<EpisodeResult
       ...(options.policy !== undefined ? { policy: options.policy } : {}), ...(options.boxKind !== undefined ? { boxKind: options.boxKind } : {}), ...(local !== undefined ? { local } : {}),
       ...(options.claims !== undefined ? { claims: options.claims } : {}), ...(options.evalMode === true ? { evalMode: true } : {}),
       hostRunner: options.hostRunner,
+      skillProvenance: options.skillProvenance,
       ...(options.onEvent !== undefined ? { onEvent: options.onEvent } : {}),
       ...(options.turns !== undefined ? { turns: options.turns } : {}),
       ...(options.usage !== undefined ? { usage: options.usage } : {}),
@@ -629,6 +637,7 @@ export async function runEpisode(options: EpisodeOptions): Promise<EpisodeResult
     } as never);
   }, () => {})), event => { // how it ended is a value, as the orchestrator has it (INV-2850)
     options.onBusEvent?.(event);
+    if (event.type === "turn_ended") turnEnded?.(event.turnId);
     if (event.type === "turn_ended") goalLoop?.onTurnFinished(event.agentId);
   }, undefined, false, (agentId, message) => admitProgressMessage(options.tasks, agentId, message), focus, options.tasks?.workRoots.admission(focus));
   // Explicit history fixtures represent an already-admitted interrupted work, as a real resume does.
@@ -637,6 +646,7 @@ export async function runEpisode(options: EpisodeOptions): Promise<EpisodeResult
   const acpDelegates =
     options.pendingWork !== undefined
       ? new AcpDelegates({
+          current: (agent, scope) => parentCurrent({registry, bus, tasks: options.tasks, policy: options.policy, routineRunOf: c => scenarioRunOf(bus, c)}, agent, scope),
           pendingWork: options.pendingWork,
           ...(options.policy !== undefined ? { policy: options.policy } : {}),
           deliver: (agentId, text, conv, workId) => {
@@ -647,20 +657,25 @@ export async function runEpisode(options: EpisodeOptions): Promise<EpisodeResult
         })
       : undefined;
   // A task whose last blocker closed wakes its assignee (INV-1740), wired as the orchestrator wires it.
-  if (options.tasks !== undefined) watchDependencies(options.tasks, (task, text) => { bus.deliverSystem(task.assigneeId!, text, task.conversation ?? "main", workOf(task)); });
+  if (options.tasks !== undefined) watchDependencies(options.tasks, (task, text) => {
+    bus.deliverSystem(task.assigneeId!, text, task.conversation ?? "main", workOf(task), undefined, undefined, undefined, {taskBinding:{taskId:task.id,role:"executor"}}); });
   // A person's word on waiting work reaches its member and starts a turn (INV-1923), wired as the orchestrator wires it.
   if (options.tasks !== undefined) wakeOnPersonWord(options.tasks, bus, id => registry.has(id));
   goalLoop = options.goalLoop?.({ bus, registry, tasks: options.tasks, files });
   options.tasks?.onChange(task => { goalLoop?.onTaskChanged(task); taskAttentionChanged(bus, task); });
   // A person's delivered request ends unless their word changes something (INV-1904), wired as the orchestrator wires it, a running check included.
-  const board = options.tasks, settleWorld = { isAgent: (id: string) => registry.has(id), checking: () => false, ...(options.resultChecks ? { checks: options.resultChecks } : {}) };
+  const board = options.tasks, settleWorld = { isAgent: (id: string) => registry.has(id), checking: () => false, ...(options.resultChecks ? { checks: options.resultChecks } : {}),
+    turnRunning: (id: string) => bus.flight.all().some(turn => turn.turnId === id) };
   board?.onChange(task => { if (task.status === "review") setImmediate(() => settleDelivered(board, task.id, { board, ...settleWorld })); });
+  if (board) turnEnded = turnId => settleDeliveredBy(board, turnId, { board, ...settleWorld });
+  // The board's sweep, as the server runs it hourly and at start: the same rule and the same world as every other entrance.
+  const sweep = (now = new Date()): string[] => board ? settleReviews(board, { board, ...settleWorld }, now) : [];
   jobWatch = options.jobWatch?.({ bus, box });
   goalGate = options.goalGate?.({ bus, registry, tasks: options.tasks, files });
 
   const say = async (line: string, workRelation?: "new" | "continue"): Promise<void> => {
     const before = registry.readTranscript(front.id).length;
-    bus.sendFromUser(front.id, line, { workRelation, principalId: options.principalId });
+    bus.sendFromUser(front.id, line, { execution: personRoot(options.principalId), workRelation, principalId: options.principalId });
     await bus.wake(front.id);
     await bus.idle();
     if (rememberer === undefined) return;
@@ -675,10 +690,11 @@ export async function runEpisode(options: EpisodeOptions): Promise<EpisodeResult
       before,
       tool => readsExternalContent(tool) || options.mcp?.pollutesMemory?.(tool) === true
     );
-    if (said !== "") await rememberer.record({ agentId: front.id, text: summariseExchange(line, said), ref: memoryRef("main", new Date()), conversation: "main", ...(last?.at !== undefined ? { at: last.at } : {}), ...(external ? { external: true } : {}) });
+    if (said !== "") await rememberer.record({ agentId: front.id, ...summariseExchange(line, said, "person"),
+      ref: memoryRef("main", new Date()), conversation: "main", ...(last?.at !== undefined ? { at: last.at } : {}), ...(external ? { external: true } : {}) });
     await rememberer.settle(front.id);
   };
-  if (options.drive !== undefined) await options.drive({ bus, registry, frontId: front.id, files, surfaces: shownSurfaces, say, ...(goalLoop !== undefined ? { goalLoop } : {}) });
+  if (options.drive !== undefined) await options.drive({ bus, registry, frontId: front.id, files, surfaces: shownSurfaces, say, sweep, ...(goalLoop !== undefined ? { goalLoop } : {}) });
   await new Promise(resolve => setImmediate(resolve)); // a settle the last step queued (INV-1904) lands before the episode is read
   for (const line of options.says) await say(line);
 

@@ -32,6 +32,7 @@ import { answerDigest } from "./answer-review.ts";
 import { reviewDigest } from "./auto-review.ts";
 import { heldValues, redactLine } from "./audit-export.ts";
 import { judgedExchange } from "./eval-candidates.ts";
+import { personAuthoredText, type HistoryEntry } from "./compaction.ts";
 import { outputDigestOf } from "../evals/corpus.ts";
 import { type ProductVerdict, QUESTIONS, readVerdicts } from "./judge-record.ts";
 
@@ -71,9 +72,12 @@ function reviewedCall(registry: AgentRegistry, agentId: string, verdict: Product
   const block = entries[at]!.blocks!.find(one => one.type === "tool_use" && one.id === callId)!;
   const input = (block.input ?? {}) as Record<string, unknown>;
   if (reviewDigest({ callId, tool: String(block.name), input }) !== verdict.digest) return undefined;
-  const said = entries.slice(0, at).filter(entry => entry.role === "user" && entry.kind === undefined && entry.fromPerson === true && typeof entry.text === "string").slice(-5);
+  const said = entries.slice(0, at).flatMap(entry => {
+    const own = typeof entry.text === "string" ? personAuthoredText(entry as HistoryEntry) : undefined;
+    return own === undefined ? [] : [{ key: "said" as const, text: own }];
+  });
   return [
-    ...said.map(entry => ({ key: "said" as const, text: entry.text! })),
+    ...said.slice(-5),
     { key: "call" as const, text: `${String(block.name)} ${JSON.stringify(input, null, 2)}` },
   ];
 }

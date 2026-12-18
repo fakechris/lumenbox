@@ -1,3 +1,4 @@
+import { fixturePrompt } from "../testing/admission.ts";
 /**
  * The review of a guest answer is the guest's (INV-1721): no eval case, no member paying.
  *
@@ -50,7 +51,7 @@ test("a guest answer reviewed during a member turn is a guest usage row on the g
     const noted: SpendRow[] = [];
     orchestrator.spendLimits = { note: (row: SpendRow) => { noted.push(row); return { kind: "ok" }; } } as unknown as SpendLimits;
 
-    await orchestrator.prompt(ada.id, "start", { userId: "chris" });
+    await orchestrator.prompt(ada.id, "start", { userId: "chris" }, fixturePrompt({ userId: "chris" }, {}));
 
     const rows = orchestrator.usage.since(0, 1_000);
     const guest = rows.filter(row => row.turnId === "guest-t1");

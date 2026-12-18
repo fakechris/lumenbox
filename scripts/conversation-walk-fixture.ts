@@ -138,14 +138,14 @@ if (existsSync(join(root, "src/host/event-ledger.ts"))) {
     readTranscript: (_agent: string, conversation: string) => said.get(conversation) ?? [], replyFor: () => (lang === "zh" ? "本周新增 12 个订阅。" : "12 new subscribers this week."),
     parked: () => false, toChat: async () => ({ delivered: true }), toPeople: async () => ({ delivered: true }), localeOf: () => lang, nameOf: () => "Ada",
   });
-  const asked = (subject: string, fork: (typeof forks)[number]) => intake.answer({ agentId: ada.id, conversation: "feishu-oc_walk", replyTo: "feishu:oc_walk", subject }, async () => {
-    intake.forkEvent({ event: "fork.spawned", id: fork.id }, fork);
+  const asked = (subject: string, fork: (typeof forks)[number]) => intake.answer({ agentId: ada.id, conversation: "feishu-oc_walk", replyTo: "feishu:oc_walk", messageId: "ask-" + fork.id, subject }, async () => {
+    intake.forkEvent({ event: "fork.spawned", id: fork.id, causes: [{ id: "ask-" + fork.id }] }, fork);
     return lang === "zh" ? "好的，我在后台做。" : "On it.";
   });
   const words = lang === "zh" ? "这个月新增了多少订阅？" : "How many people subscribed this month?";
   await asked(lang === "zh" ? "这周新增了多少订阅？" : "How many people subscribed this week?", forks[1]!);
   forks[1]!.status = "done";
-  said.set("feishu-oc_walk", [{ role: "user", text: `${forkTag("pw-walk-2")} A fork you started has finished`, causedBy: ["walk-wake"] }]);
+  said.set("feishu-oc_walk", [{ role: "user", text: `${forkTag("pw-walk-2")} A fork you started has finished`, causedBy: ["walk-wake"], forkReceipts: [{ id: "pw-walk-2", message: "walk-wake" }] }]);
   intake.forkEvent({ event: "fork.merged", id: "pw-walk-2" }, forks[1]!);
   await new Promise(resolve => setTimeout(resolve, 50));
   await asked(words, forks[0]!);
@@ -164,6 +164,30 @@ const budgetPrompt = lang === "zh" ? "请生成五份草稿" : "Write five draft
 const stopPrompt = lang === "zh" ? "请持续写草稿，等我叫停" : "Keep writing drafts until I stop you";
 const memberPrompt = lang === "zh" ? "请创建一个值班助手" : "Create a duty assistant";
 const resumePrompt = lang === "zh" ? "请在五份草稿上完成交付" : "Finish a delivery from five drafts";
+let routineResultRun = 0;
+const closeWaits: { id: string; title: string; questionId: string; held: boolean }[] = [];
+if (process.env.WALK_CLOSE_WAIT_FIXTURE === "1") {
+  const { TaskStore } = await from("src/host/tasks.ts");
+  const { QuestionWatch } = await from("src/host/question-expiry.ts");
+  const { newPursuit } = await from("src/host/goal-mode.ts");
+  const tasks = new TaskStore(), questions = new QuestionWatch(join(agentboxHome(), "questions.jsonl"));
+  for (const held of [true, false]) {
+    const title = held ? (lang === "zh" ? "确认时间安排" : "Confirm the schedule") : (lang === "zh" ? "确认草稿" : "Confirm the draft");
+    const conversation = held ? "main" : "close-wait-capped", workId = "work-" + conversation;
+    const question = held ? (lang === "zh" ? "用 UTC 还是本地时间？" : "UTC or local time?") : (lang === "zh" ? "应该用哪份草稿？" : "Which draft should I use?");
+    const turnId = "turn-" + conversation, toolUseId = "ask-" + conversation;
+    const pursuit = newPursuit({ objective: title, workId, completion: "answer" });
+    const task = tasks.create({ title, requester: "web:chris", assigneeId: ada.id, conversation, origin: { kind: "user" },
+      pursuit: held ? pursuit : { ...pursuit, status: "paused", pausedReason: "continuations" } });
+    if (held) tasks.revalidate(task.id, "web:chris", { mayDrive: () => false });
+    const at = new Date().toISOString();
+    registry.appendTranscript(ada.id, { role: "user", text: title, at, fromPerson: true }, conversation);
+    registry.appendTranscript(ada.id, { role: "assistant", kind: "blocks", at, turnId,
+      blocks: [{ type: "tool_use", id: toolUseId, name: "AskUser", input: { question } }] }, conversation);
+    const watched = questions.ask({ agentId: ada.id, agentName: "Ada", conversation, taskId: task.id, question, turnId, toolUseId, forPerson: "chris" }).question;
+    closeWaits.push({ id: task.id, title, questionId: watched.id, held });
+  }
+}
 /** The board as the server has it now: the tasks the person's messages became, with their titles. */
 async function board(): Promise<{ id: string; title: string }[]> {
   const got = await (await fetch(`${base}/api/tasks`, { headers: { authorization: "Bearer walk", "x-agentbox-user": "web:chris" } })).json();
@@ -182,6 +206,15 @@ async function answer(body: { messages: { role: string; content: unknown }[]; to
     break;
   }
   const said = i >= 0 ? textOf(msgs[i]!.content) : "";
+  const failedRoutine = said.includes("WALK-ROUTINE-QUESTION");
+  if ((said.includes("WALK-ROUTINE-RESULT") || failedRoutine) && Array.isArray(body.tools)) {
+    if (rounds === 0) {
+      if (!failedRoutine) routineResultRun++;
+      return [{ type: "tool_use", id: "walk-routine-outcome", name: "ReportRoutineOutcome", input: failedRoutine
+        ? { outcome: "failed", reason: "Could not read the sample." } : { outcome: "done" } }];
+    }
+    return [{ type: "text", text: failedRoutine ? "No sample result." : `Result from run ${routineResultRun}` }];
+  }
   if (said === memberPrompt && Array.isArray(body.tools)) {
     return rounds === 0 ? [{ type: "tool_use", id: "walk-member-approval", name: "CreateAgent", input: { name: "OpsOne", role: "Ops" } }]
       : [{ type: "text", text: lang === "zh" ? "请先处理审批。" : "Please answer the approval first." }];
@@ -387,7 +420,7 @@ const kept: Record<string, unknown> = {
   readFile: async (path: string) => {
     if (path === "/work/annual.txt") await new Promise(resolve => setTimeout(resolve, 4000));
     if (/\/resume-(?:\d+|delivery)\.txt$/.test(path) && !files.has(path)) throw new Error("file does not exist");
-    if (path.endsWith("/SKILL.md") && !files.has(path)) throw new Error("file not found");
+    if ((path.endsWith("/SKILL.md") || path.endsWith("/skill.yaml")) && !files.has(path)) throw new Error("file not found");
     const content = Buffer.from(files.get(path) ?? "", "base64").toString("utf8");
     return { path, content, total_lines: content.split("\n").length, truncated: false };
   },
@@ -419,5 +452,5 @@ const attach = existsSync(join(root, "src/web/next-attach-ui.ts")); // a file ca
 const ask = existsSync(join(root, "src/web/next-ask-ui.ts")); // one card for secrets and settings (INV-2496)
 const keptLimit = existsSync(join(root, "src/host/kept-limit.ts")); // the kept files' limit (INV-2769)
 const memberWaits = existsSync(join(root, "src/web/member-waits.ts"));
-process.stdout.write(JSON.stringify({ base, agent: ada.id, model: modelUrl, folder, lab, attach, ask, keptLimit, hostWork, events, closing, nudged, expiredRoutine, linkedSignIn, unsentReply, budgetPrompt, stopPrompt, resumePrompt, memberWaits, memberPrompt }) + "\n");
+process.stdout.write(JSON.stringify({ base, agent: ada.id, model: modelUrl, folder, lab, attach, ask, keptLimit, hostWork, events, closing, nudged, expiredRoutine, linkedSignIn, unsentReply, budgetPrompt, stopPrompt, resumePrompt, memberWaits, memberPrompt, closeWaits }) + "\n");
 process.on("SIGTERM", () => { stop(); model.close(); process.exit(); });

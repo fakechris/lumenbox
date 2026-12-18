@@ -40,7 +40,7 @@ function harness(path: string, overrides: Partial<RoutineDeliveryDeps> = {}) {
     ledger,
     recentChat: () => [],
     deliverToChat: async (_chat, text) => { pushed.push(text); return { delivered: true }; },
-    attachNext: (chat, text) => attachments.add(chat, text),
+    attachNext: (chat, text, _agent, current) => attachments.add(chat, text, current),
     ...overrides,
   };
   return { pushed, attachments, ledger, deps };
@@ -111,6 +111,32 @@ test("three verdicts: silent stays on the ledger, attach_next queues under the n
     assert.equal(pushedNow.verdict, "push_now");
     assert.deepEqual(pushed, ["three"]);
     assert.deepEqual(ledger.list().map(entry => [entry.text, entry.verdict]), [["three", "push_now"], ["two", "attach_next"], ["one", "silent"]], "every run is on the record, delivered or not");
+  } finally { cleanup(); }
+});
+
+test("deferred reports retain their own authority through resolve, reconciliation and the next chat reply", async () => {
+  const { path, cleanup } = home();
+  try {
+    let active = true;
+    const current = () => active;
+    const { deps, pushed, attachments } = harness(path, {
+      mode: "model",
+      ask: async () => JSON.stringify({ verdict: "attach_next", reason: "later" }),
+    });
+    const chat = "feishu:oc_1";
+    const stopped = await finishRoutineRun(run("during wait", { current }), {
+      ...deps, reconcile: async () => { active = false; return undefined; },
+    });
+    assert.ok(stopped.deliveryError);
+    assert.equal(attachments.size(), 0);
+    active = true;
+    assert.ok((await finishRoutineRun(run("revoked", { current }), deps)).queued);
+    await finishRoutineRun(run("live", { current: () => true }), deps);
+    await finishRoutineRun(run("independent"), deps);
+    active = false;
+    assert.equal(attachments.take(chat), "live\n\nindependent");
+    assert.equal(attachments.take(chat), undefined);
+    assert.deepEqual(pushed, []);
   } finally { cleanup(); }
 });
 

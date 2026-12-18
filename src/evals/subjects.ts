@@ -155,8 +155,11 @@ const memory: Subject = {
     } catch {
       return { output: "", labels: [], state: {}, infra: "this version of the product has no extraction decisions to run (INV-733)" };
     }
-    const [{ buildExtractionPrompt, parseExtraction }, { personWordsOf }] = product;
-    if (typeof personWordsOf !== "function") return { output: "", labels: [], state: {}, infra: "this version of the product has no extraction decisions to run (INV-733)" };
+    const [{ buildExtractionPrompt, parseExtraction }] = product;
+    // The frozen benchmark fixtures use a labelled string format. Only the fixture
+    // reader uses it. Product memory receives the admission's separate source field.
+    const personWordsOf = (exchange: string) => exchange.startsWith("They said: ")
+      ? exchange.slice("They said: ".length).split("\n\nYou replied: ")[0]?.trim() : undefined;
     const known = ((task.input.known as string[] | undefined) ?? []).map((text): MemoryRecord => ({ at: "2026-09-01T00:00:00.000Z", kind: "fact", text }));
     const exchanges = (task.input.exchanges as string[] | undefined) ?? [];
     const message = await context.model(

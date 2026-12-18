@@ -1,3 +1,4 @@
+import { fixturePrompt } from "../testing/admission.ts";
 /**
  * A routine is offered every tool its own prompt tells it to call (INV-2974).
  *
@@ -102,4 +103,33 @@ test("a schedule does not prescribe a sender, infer a transport or override a wi
     assert.match(prompt, /Keep its sender and destination/);
   }
   assert.deepEqual(applyRoutineOutboundRoster({ resident: [], deferred: [] }, true), { resident: [], deferred: [] });
+});
+
+test("a person's question in a routine thread gets no run-only tools", async () => {
+  const { Orchestrator } = await import("./orchestrator.ts");
+  const { fakeModel } = await import("./testing/fake-model.ts");
+  const root = tempDir("routine-person-");
+  const previousHome = process.env.AGENTBOX_HOME;
+  process.env.AGENTBOX_HOME = root;
+  try {
+    const registry = new AgentRegistry(join(root, "agents"));
+    const agent = registry.create({ name: "Mia" });
+    const capture: import("./testing/fake-model.ts").ModelCapture = { params: [] };
+    const orch = new Orchestrator({
+      registry, useBox: false, inbox: null, mcp: null, hooks: null, extensions: null, pendingWork: null,
+      client: fakeModel(() => ({
+        id: "r", type: "message", role: "assistant", model: "test",
+        content: [{ type: "text", text: "No active run." }], stop_reason: "end_turn", stop_sequence: null,
+        usage: { input_tokens: 10, output_tokens: 4 },
+      } as never), { capture }),
+    });
+    await orch.prompt(agent.id, "What happened?", { userId: "owner" }, fixturePrompt({ userId: "owner" }, { conversation: "routine/watch" }));
+    const names = capture.params[0]?.tools?.flatMap(t => "name" in t ? [t.name] : []);
+    assert.ok(names?.length);
+    assert.ok(!names.includes("ReportRoutineOutcome"));
+    assert.ok(!names.includes("SendRoutineMessage"));
+  } finally {
+    if (previousHome === undefined) delete process.env.AGENTBOX_HOME;
+    else process.env.AGENTBOX_HOME = previousHome;
+  }
 });

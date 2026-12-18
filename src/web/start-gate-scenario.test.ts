@@ -1,3 +1,4 @@
+import { fixtureAdmission } from "../testing/admission.ts";
 /**
  * A start, with requests arriving at every door before it has recovered (INV-2852).
  *
@@ -101,7 +102,7 @@ for (const [name, tail] of [["anthropic", false], ["deepseek", true]] as const) 
       registry.appendTranscript(ada.id, { role: "user", text: "summarise the release notes", at, fromPerson: true, turnId: "t1", causedBy: ["m1"] }, ROOM);
       registry.appendTranscript(ada.id, { role: "assistant", kind: "blocks", blocks: [{ type: "tool_use", id: "c1", name: "read_file", input: { path: "notes.md" } }], at, turnId: "t1" }, ROOM);
       registry.appendTranscript(ada.id, { role: "user", kind: "results", blocks: [{ type: "tool_result", tool_use_id: "c1", content: [{ type: "text", text: "# Notes" }] }], at, turnId: "t1" }, ROOM);
-      new TurnLedger(turnsPath).begin({ id: "t1", agentId: ada.id, about: "summarise the release notes", conversation: ROOM, causedBy: ["m1"], taskBinding: { taskId: task.id, role: "executor" } });
+      new TurnLedger(turnsPath).begin({ recoveryOwner: { kind: "request", scope: { lineage: { id: "t1", participants: [{ agent: ada.id, conversation: ROOM, box: registry.boxOf(ada.id).id }] } } }, id: "t1", agentId: ada.id, about: "summarise the release notes", conversation: ROOM, causedBy: ["m1"], taskBinding: { taskId: task.id, role: "executor" } });
       const steps = new StepLedger(stepsPath);
       steps.pending("t1", "c1", "read_file");
       steps.settled("t1", "c1");
@@ -145,7 +146,7 @@ for (const [name, tail] of [["anthropic", false], ["deepseek", true]] as const) 
       mayDrive: () => true, log: () => {},
       ask: async (_name, text, _identity, chatKey, _progress, _thread, _task, _interim, _stream, origin) => {
         const conversation = conversationIdFor(chatKey!);
-        orchestrator.bus.sendFromUser(ada.id, text, { conversation, steerable: false, messageId: origin!.messageId });
+        orchestrator.bus.sendFromUser(ada.id, text, fixtureAdmission({ conversation, steerable: false, messageId: origin!.messageId }));
         await orchestrator.bus.runExclusive(ada.id, { userDriven: true, conversation });
         return replyForMessage(registry.readTranscript(ada.id, conversation), origin!.messageId);
       },
@@ -171,7 +172,7 @@ for (const [name, tail] of [["anthropic", false], ["deepseek", true]] as const) 
 
     // Three doors, before the recovery has finished: a chat message, a note put straight on the bus, a run asked of the scheduler.
     const second = receive({ identity: "feishu:user", chatKey: CHAT, privateChat: true, senderLabel: "user", text: "what time is it", messageId: "m2" });
-    orchestrator.bus.sendFromUser(ada.id, "a note through a side door");
+    orchestrator.bus.sendFromUser(ada.id, "a note through a side door", fixtureAdmission());
     const sideDoor = orchestrator.bus.wake(ada.id);
     const reminder = orchestrator.scheduler.once({ agent: ada.id, prompt: "water the plants", deliver: "", identity: "system", origin: "reminder" });
 

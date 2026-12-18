@@ -1,3 +1,5 @@
+import { withReadOutcome, type HistoryCoverage } from "./read-outcome.ts";
+import { archiveView } from "./evidence-view.ts";
 /**
  * Reading back what compaction summarised away.
  *
@@ -79,8 +81,17 @@ export function parseAnchor(text: string): { epoch?: number; index: number } | u
 }
 
 /** One entry as a line a model can read, with its anchor so it can ask for neighbours. */
-export function renderEntry(entry: unknown, index: number, epoch?: number, limit: number = ENTRY_CHARS): string {
-  const clamp = (text: string): string => clampTo(text, limit);
+export function renderEntry(entry: unknown, index: number, epoch?: number, limit: number = ENTRY_CHARS,
+  words: readonly string[] = [], clipped?: () => void): string {
+  const clamp = (text: string): string => {
+    const clean = text.replace(/\s+/g, " ").trim();
+    if (clean.length <= limit) return clean;
+    clipped?.();
+    const lower = clean.toLowerCase();
+    const hit = words.map(w => lower.indexOf(w)).find(at => at >= 0) ?? 0;
+    const start = Math.max(0, Math.min(clean.length - limit, hit - Math.floor(limit / 3)));
+    return (start ? "…" : "") + clean.slice(start, start + limit) + (start + limit < clean.length ? "…" : "");
+  };
   const typed = entry as Entry;
   const at = typeof typed?.at === "string" ? typed.at.slice(0, 19).replace("T", " ") : "";
   const head = `${anchorOf(index, epoch)} ${at}`;
@@ -92,7 +103,7 @@ export function renderEntry(entry: unknown, index: number, epoch?: number, limit
     return `${head} ${who}: ${clamp(typed.text)}`;
   }
 
-  if (typed.kind === "summary") return `${head} [summary of ${typed.covers} earlier entries]`;
+  if (typed.kind === "summary") return `${head} [summary of ${typed.covers} earlier entries]${words.length ? " " + clamp(archiveView(typed.text)) : ""}`;
 
   if (typed.kind === "blocks") {
     const parts = typed.blocks.map(block => {
@@ -108,27 +119,46 @@ export function renderEntry(entry: unknown, index: number, epoch?: number, limit
   }
 
   const results = typed.blocks.map(block => {
-    const content = block.content;
-    const text =
-      typeof content === "string"
-        ? content
-        : Array.isArray(content)
-          ? content
-              .filter(part => (part as { type?: string }).type === "text")
-              .map(part => (part as { text?: string }).text ?? "")
-              .join(" ")
-          : "";
-    return `${block.is_error === true ? "failed" : "result"}: ${clamp(text)}`;
+    const text = resultText(block);
+    const shown = archiveView(text);
+    const id = block.tool_use_id;
+    const key = shown !== text && text.includes("[full output kept:") && typeof id === "string" && id.length <= 128
+      ? `call ${JSON.stringify(id)}: ` : "";
+    return `${block.is_error === true ? "failed" : "result"}: ${key}${clamp(shown)}`;
   });
   return `${head} ${results.join(" | ")}`;
 }
 
-function clampTo(text: string, limit: number): string {
-  const clean = (text ?? "").replace(/\s+/g, " ").trim();
-  return clean.length > limit ? `${clean.slice(0, limit)}…` : clean;
+function resultText(block: Anthropic.ToolResultBlockParam): string {
+  const content = block.content;
+  if (typeof content === "string") return content;
+  return Array.isArray(content) ? content.flatMap(p => p.type === "text" ? [p.text] : []).join(" ") : "";
 }
 
-/** All the searchable text of an entry, so a match is found on what it actually contains. */
+type Indexed = { epoch: number; index: number; entry: unknown };
+
+// Count evidence gaps in the selected range, including entries that did not match.
+// Pointers describe a past save, never availability or permission to read today.
+function gaps(items: Indexed[], label: (epoch: number) => number | undefined) {
+  const references: string[] = [];
+  let excerpts = 0;
+  for (const { entry, index, epoch } of items) {
+    const row = entry as Entry;
+    if (!row || typeof row !== "object" || !("kind" in row) || row.kind !== "results") continue;
+    for (const block of row.blocks) {
+      const text = resultText(block);
+      const archived = archiveView(text) !== text && text.includes("[full output kept:");
+      if (!archived && !/\[(?:full (?:page|output) kept:|could not keep the whole result:|read: clipped\b)/.test(text)) continue;
+      excerpts++;
+      if (references.length >= 12) continue;
+      const id = block.tool_use_id;
+      const key = archived && typeof id === "string" && id.length <= 128 ? " call " + JSON.stringify(id) : "";
+      references.push(anchorOf(index, label(epoch)) + key);
+    }
+  }
+  return { references, excerpts, examined: items.length };
+}
+
 function textOf(entry: unknown): string {
   const typed = entry as Entry;
   if (typed === null || typeof typed !== "object") return "";
@@ -155,6 +185,8 @@ export interface HistoryQuery {
 
 export interface HistoryResult {
   lines: string[];
+  coverage?: HistoryCoverage;
+  references?: string[];
   /** Total entries the transcript holds, so a caller knows what it is a slice of. */
   total: number;
   /** How many matched before the cap, so a truncated answer says it is truncated. */
@@ -220,11 +252,17 @@ export function readEpochHistory(parts: readonly EpochEntries[], query: HistoryQ
     .toLowerCase()
     .split(/\s+/)
     .filter(word => word.length > 1);
-  const render = (item: { epoch: number; index: number; entry: unknown }) => renderEntry(item.entry, item.index, label(item.epoch));
+  let shortened = false;
+  const render = (item: Indexed) => renderEntry(item.entry, item.index, label(item.epoch), ENTRY_CHARS, words, () => { shortened = true; });
+  function measured(result: HistoryResult): HistoryResult {
+    const { references, ...scope } = gaps(pool, label);
+    return { ...result, references, coverage: { scope: "transcript", ...scope, previewClipped: shortened,
+      omittedEntries: Math.max(0, result.matched - result.lines.length) } };
+  }
 
   if (words.length === 0) {
     const chosen = pool.slice(0, MAX_ENTRIES);
-    return { lines: chosen.map(render), total, matched: pool.length };
+    return measured({ lines: chosen.map(render), total, matched: pool.length });
   }
 
   const scored = pool.map(item => {
@@ -235,17 +273,17 @@ export function readEpochHistory(parts: readonly EpochEntries[], query: HistoryQ
   if (every.length > 0 || words.length === 1) {
     // Newest first for a search, since the useful answer is usually the most recent one.
     const chosen = every.slice(-MAX_ENTRIES).reverse();
-    return { lines: chosen.map(render), total, matched: every.length };
+    return measured({ lines: chosen.map(render), total, matched: every.length });
   }
   const some = scored
     .filter(score => score.hits > 0)
     .sort((a, b) => b.hits - a.hits || b.item.epoch - a.item.epoch || b.item.index - a.item.index);
-  return {
+  return measured({
     lines: some.slice(0, MAX_ENTRIES).map(score => `${render(score.item)} [${score.hits}/${words.length} words]`),
     total,
     matched: some.length,
     ...(some.length > 0 ? { partial: true } : {}),
-  };
+  });
 }
 
 function readAround(
@@ -265,14 +303,16 @@ function readAround(
     const sizes = parts.map(candidate => `${anchorOf(0, label(candidate.epoch))}–${anchorOf(Math.max(0, candidate.entries.length - 1), label(candidate.epoch))}`).join(", ");
     return { lines: [], total, matched: 0, problem: `There is no entry ${anchorOf(anchor.index, label(epoch) ?? anchor.epoch)}. The history holds ${sizes || "nothing"}.` };
   }
-  const center = renderEntry(part.entries[anchor.index], anchor.index, label(epoch), AROUND_ENTRY_CHARS);
+  let shortened = false;
+  const render = (index: number, limit = ENTRY_CHARS) => renderEntry(part.entries[index], index, label(epoch), limit, [], () => { shortened = true; });
+  const center = render(anchor.index, AROUND_ENTRY_CHARS);
   const before: string[] = [];
   const after: string[] = [];
   for (let step = 1; step <= AROUND_NEIGHBOURS; step += 1) {
     const prev = anchor.index - step;
     const next = anchor.index + step;
-    if (prev >= 0) before.unshift(renderEntry(part.entries[prev], prev, label(epoch)));
-    if (next < part.entries.length) after.push(renderEntry(part.entries[next], next, label(epoch)));
+    if (prev >= 0) before.unshift(render(prev));
+    if (next < part.entries.length) after.push(render(next));
   }
   // Farthest neighbours go first when the answer would run long; the entry asked for never does.
   const size = () => [...before, center, ...after].reduce((sum, line) => sum + line.length + 1, 0);
@@ -280,8 +320,13 @@ function readAround(
     if (before.length >= after.length) before.shift();
     else after.pop();
   }
+  const lines = [...before, center, ...after];
+  const { references, ...scope } = gaps(lines.map((_, i) => {
+    const index = anchor.index - before.length + i;
+    return { entry: part.entries[index], index, epoch };
+  }), label);
   return {
-    lines: [...before, center, ...after],
+    lines, references, coverage: { scope: "transcript", ...scope, previewClipped: shortened, omittedEntries: 0 },
     total,
     matched: 1,
     around: anchorOf(anchor.index, label(epoch)),
@@ -289,17 +334,34 @@ function readAround(
 }
 
 /** The answer as the agent reads it, including when there is nothing to report. */
+export function historyReading(result: HistoryResult, query: HistoryQuery, owner: string): string {
+  const h = result.coverage;
+  const refs = result.references ?? [];
+  const omitted = (h?.excerpts ?? 0) - refs.length;
+  const pointers = refs.length ? [
+    "Partial results in scope (not necessarily matches). Optional references only. Archives may expire.",
+    ...refs, ...(omitted > 0 ? [`+${omitted} more. Narrow the range for other references.`] : []),
+  ].join("\n") : "";
+  return withReadOutcome({
+    ...(h && { history: h }),
+    ...(result.around ? { note: `${result.around} is shown up to ${AROUND_ENTRY_CHARS} chars, its neighbours to ${ENTRY_CHARS}` } :
+      h?.omittedEntries || h?.previewClipped ? { note: `each entry is cut to ${ENTRY_CHARS} chars per text block when longer` } : {}),
+    completeness: result.problem ? "unavailable" : h?.excerpts || h?.previewClipped || h?.omittedEntries ? "clipped" : "full",
+    shape: { entries: result.lines.length, totalEntries: result.around ? result.lines.length : result.matched },
+  }, [owner + describeHistory(result, query), pointers].filter(Boolean).join("\n"));
+}
+
 export function describeHistory(result: HistoryResult, query: HistoryQuery): string {
   if (result.problem !== undefined) return result.problem;
   if (result.lines.length === 0) {
     return query.search
-      ? `Nothing in the ${result.total} recorded entries matches "${query.search}". Try fewer or ` +
+      ? `Nothing in the ${result.coverage?.examined ?? result.total} selected transcript entries matches "${query.search}". Try fewer or ` +
           `different words — this is a plain word match, not a search that guesses at meaning.`
       : `There is nothing in that range. The transcript holds ${result.total} entries.`;
   }
   if (result.around !== undefined) {
     return [
-      `Around ${result.around} in your recorded history (oldest first; ${result.around} in full, its neighbours cut):`,
+      `Around ${result.around} in your recorded history (oldest first, bounded excerpts):`,
       "",
       ...result.lines,
     ].join("\n");
@@ -329,15 +391,12 @@ export function renderHistoryBlock(entries: readonly unknown[]): string {
     "## Your earlier history is still there",
     "",
     `The start of this conversation was summarised to fit — ${covered} entries replaced by the`,
-    "summary you can see above. **The originals were not deleted.** Use `ReadHistory` to search or",
-    "read them: what you actually ran, what actually came back, what you were told and when.",
+    "summary you can see above. **The originals were not deleted.** If offered, ReadHistory",
+    "can search earlier entries. Check missing evidence before you conclude something never happened",
+    "or repeat work you may already have done. A history excerpt can itself be incomplete.",
     "",
-    "Worth doing before you conclude something never happened, or repeat work you may already have",
-    "done. A summary is a paraphrase, and the thing it left out is exactly the thing you are missing.",
-    "",
-    "One more hop is available when you need it. A command that printed more than a tool result can",
-    "hold says so where it was cut, and names a file holding all of it — `full output kept: <path>`.",
-    "That file is still on the box, so a truncated build log or a huge listing is one `read_file`",
-    "away rather than gone.",
+    "Host archives are outside the sandbox. If offered, use ReadKept with the original call ID",
+    "and optional from/to character range. Only a sandbox file can be opened with read_file.",
+    "If the recording is unavailable, a fresh source read may differ. Do not repeat an action to retrieve its result.",
   ].join("\n");
 }

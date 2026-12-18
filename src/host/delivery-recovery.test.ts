@@ -4,7 +4,7 @@ import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DeliveryRecovery } from "./delivery-recovery.ts";
 import { Deliveries, type Delivery } from "./deliveries.ts";
-import { Outbox } from "./outbox.ts";
+import { NotDelivered, Outbox } from "./outbox.ts";
 import { TaskStore, type Task } from "./tasks.ts";
 import { OutboxSender } from "../channels/outbox-sender.ts";
 import { outboundId } from "./outbox.ts";
@@ -120,7 +120,7 @@ test("outbox rechecks disposition after backoff instead of reviving a discarded 
     let calls = 0;
     const sender = new OutboxSender(f.outbox, () => {}, async () => { waiting(); await new Promise<void>(resolve => { release = resolve; }); }, () => NOW, undefined, receipt => recovery.allowReceipt(receipt));
     const recovery = new DeliveryRecovery({ ...f.deps, send: async (row, text) => {
-      const result = await sender.send({ adapter: { sendToChat: async () => { calls++; throw new Error("connection lost"); } }, chatKey: row.chatKey, text, purpose: { kind: "answer", deliveryId: row.id } });
+      const result = await sender.send({ adapter: { sendToChat: async () => { calls++; throw new NotDelivered("rejected before dispatch"); } }, chatKey: row.chatKey, text, purpose: { kind: "answer", deliveryId: row.id } });
       if (!result.delivered) throw new Error(result.why);
     } });
     const sending = recovery.send("owed", recovery.preview("owed")!.token, "operator");
@@ -211,7 +211,7 @@ test("an unclaimed outbox reply is held; channel replacement during backoff fenc
     const deliveries = new Deliveries(f.queuePath, { incarnationOf: () => incarnation });
     const paused = new Promise<void>(resolve => { started = resolve; });
     let calls = 0;
-    const adapter = { sendToChat: async () => { calls++; throw new Error("connection lost"); } };
+    const adapter = { sendToChat: async () => { calls++; throw new NotDelivered("rejected before dispatch"); } };
     const sender = new OutboxSender(f.outbox, () => {}, async () => { started(); await new Promise<void>(resolve => { release = resolve; }); }, () => NOW, undefined, receipt => recovery.authorizeReceipt(receipt));
     const recovery = new DeliveryRecovery({ ...f.deps, deliveries, send: async (row, text) => {
       const result = await sender.send({ adapter, chatKey: row.chatKey, text, purpose: { kind: "answer", deliveryId: row.id } });

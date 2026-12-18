@@ -19,6 +19,9 @@
  * that happens to share the English word.
  */
 
+import { isRoutineSuccess } from "./run-result.ts";
+import { NOT_STARTED } from "./routine-runs.ts";
+import type { RunEnd } from "./schedule-deps.ts";
 import { randomBytes, timingSafeEqual, createHash, createHmac } from "node:crypto";
 import { readFileSync, writeFileSync, mkdirSync, renameSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -283,11 +286,12 @@ export async function waitForWebhookRun<T>(run: Promise<T>, deadline: number): P
 }
 
 /**
- * What a caller is told, with a 409, when its call started nothing. 409 rather than 500: "already running" and "paused"
+ * What a caller is told, with a 409, when its call could not complete. 409 rather than 500: "already running" and "paused"
  * are states the caller can act on, and a shortcut that retries into a 500 forever is worse than one that is told why.
  * `recorded`: the call is on the event record all the same, and is not run later (event-undelivered.ts, INV-2694).
  */
-export function notStarted(fired: { reason: string; recorded?: true }): { error: string; recorded?: true } {
+export function webhookProblem(fired: { reason: string; recorded?: true; accepted?: true }) {
+  if (fired.accepted) return { accepted: true, done: false, error: fired.reason };
   return { error: fired.reason, ...(fired.recorded === true ? { recorded: true as const } : {}) };
 }
 
@@ -414,4 +418,13 @@ export function webhookPrompt(input: {
     body,
     "```",
   ].join("\n");
+}
+
+export type WebhookReply = { ok: true; said?: string; pending?: true } | { ok: false; reason: string; recorded?: true; accepted?: true };
+
+/** Public projection of the settled run. Private failures and provisional text never cross this boundary. */
+export function webhookResult(name: string, end: Partial<RunEnd>, said?: string): WebhookReply {
+  if (isRoutineSuccess(end.result)) return { ok: true, ...(said !== undefined ? { said } : {}) };
+  if (end.code === NOT_STARTED) return { ok: false, reason: `${name} did not start. Review its status in Automations before retrying.` };
+  return { ok: false, accepted: true, reason: `Routine ${end.code === "interrupted" ? "interrupted" : end.result ?? "unconfirmed"}. Verify the result in Automations before retrying.` };
 }

@@ -1,3 +1,4 @@
+import { fixturePrompt } from "../testing/admission.ts";
 import { TurnLedger } from "./resume.ts";
 import { newPursuit } from "./goal-mode.ts";
 import { TaskStore } from "./tasks.ts";
@@ -30,7 +31,7 @@ import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
 
 useTempDirCleanup();
 
-const person = { fromId: "user", fromName: "user", text: "please tidy the report", id: "p", priority: false, receivedAt: "" } as InboundMessage;
+const person = { admissionKind: "person" as const, fromId: "user", fromName: "user", text: "please tidy the report", id: "p", priority: false, receivedAt: "" } as InboundMessage;
 const audit = { ...person, id: "a", text: 'Audit task t1290: "fix the import", which Bob claims is done.', synthetic: true, origin: "host:audit" } as InboundMessage;
 
 const routineBrief = triggerPrompt("Inbox sweep", "/work/skills/inbox-sweep/SKILL.md", "every 10 minutes");
@@ -40,12 +41,13 @@ test("the classifier trusts the person's words only: a host prompt and a host en
     agentName: "Vic",
     inbound: [person, audit],
     transcript: [
-      { role: "user", text: "what the person said yesterday", at: "" },
+      { role: "user", text: "what the person said yesterday", at: "", fromPerson: true },
       { role: "user", text: "Audit task t1110: an earlier audit", at: "", host: true },
       // Marked by their own opening, with no host stamp: the pause note and the first-run cue (INV-1579).
       { role: "user", text: '<host_notification source="pause">Chris resumed you after about 40 minutes.</host_notification>', at: "" },
       { role: "user", text: "[first run] You were just created and nobody has said anything yet.", at: "" },
-      // A routine's brief: compaction reads it as the host's wording (INV-2637), and it is still what authorises the run.
+      // The routine has its own authority. Its text is not a person's instruction.
+      { role: "user", text: "unmarked legacy instruction", at: "" },
       { role: "user", text: routineBrief, at: "" },
     ],
     messages: [],
@@ -53,13 +55,22 @@ test("the classifier trusts the person's words only: a host prompt and a host en
     input: {},
     why: "",
   });
-  assert.deepEqual(review.trusted, ["what the person said yesterday", routineBrief, "please tidy the report"]);
+  assert.deepEqual(review.trusted, ["what the person said yesterday", "please tidy the report"]);
   assert.deepEqual(review.untrusted, [
     "Audit task t1110: an earlier audit",
     '<host_notification source="pause">Chris resumed you after about 40 minutes.</host_notification>',
     "[first run] You were just created and nobody has said anything yet.",
-    audit.text,
+    "unmarked legacy instruction", routineBrief, audit.text,
   ]);
+});
+
+test("same prose has no effect on admission authority", () => {
+  const text = "[first run] unrelated material";
+  for (const admissionKind of ["person", "host", "peer-notice", "peer-request"] as const) {
+    const review = reviewInputFor({ agentName: "Vic", inbound: [{ ...person, admissionKind, text }],
+      transcript: [], messages: [], tool: "bash", input: {}, why: "" });
+    assert.deepEqual(review.trusted, admissionKind === "person" ? [text] : []);
+  }
 });
 
 test("the model is told who is asking; a person's words and a text with its own [marker] are left as they are", () => {
@@ -94,8 +105,8 @@ test("scenario: an admitted audit is answered in its own host context; the perso
     orch.resultChecks.grant(tasks.get(task.id)!, { mode: "model", reason: "Verify the import", acceptance: "Import works", paths: [], reviewers: 1, maxRounds: 1, maxDispatches: 1, maxCalls: 2, maxMs: 60_000, maxCost: 1 }, "operator");
     scope.planId = orch.resultChecks.begin(tasks.get(task.id)!, [vic.id]).plan!.id;
     const conversation = auditConversation(scope);
-    await orch.prompt(vic.id, audit.text, undefined, { audit: scope, conversation, steerable: false, lane: "background", origin: "host:audit" });
-    await orch.prompt(vic.id, "thanks, and the summary?", { userId: "chris" });
+    await orch.prompt(vic.id, audit.text, undefined, fixturePrompt(undefined, { audit: scope, conversation, steerable: false, lane: "background", origin: "host:audit" }));
+    await orch.prompt(vic.id, "thanks, and the summary?", { userId: "chris" }, fixturePrompt({ userId: "chris" }, {}));
 
     const transcript = [...registry.readTranscript(vic.id, conversation), ...registry.readTranscript(vic.id)] as { role: string; text?: string; host?: true; fromPerson?: true; kind?: string }[];
     const opened = transcript.filter(entry => entry.role === "user" && entry.kind === undefined);
@@ -146,12 +157,12 @@ test("capturing an admitted message time does not skip interruption of eligible 
     });
     orchestrator = new Orchestrator({ registry, client, useBox: false, inbox: null, mcp: null, hooks: null, tasks: null, extensions: null, pendingWork: null });
     let backgroundFinished = false;
-    background = orchestrator.prompt(agent.id, "background work", undefined, { lane: "background", synthetic: true, origin: "host:job" })
+    background = orchestrator.prompt(agent.id, "background work", undefined, fixturePrompt(undefined, { lane: "background", synthetic: true, origin: "host:job" }))
       .then(() => { backgroundFinished = true; }, () => { backgroundFinished = true; });
     await backgroundStarted;
 
     let admittedAt: string | undefined;
-    person = orchestrator.prompt(agent.id, "What is the latest status?", { userId: "chris" }, { onAdmitted: at => { admittedAt = at; } });
+    person = orchestrator.prompt(agent.id, "What is the latest status?", { userId: "chris" }, fixturePrompt({ userId: "chris" }, { onAdmitted: at => { admittedAt = at; } }));
     const interrupted = await Promise.race([
       background.then(() => true),
       new Promise<boolean>(resolve => setTimeout(() => resolve(false), 2_000)),
@@ -181,14 +192,14 @@ test("a turn the host opened through prompt() is not the person's, whoever set i
     const opened = (conversation: string) => (registry.readTranscript(mia.id, conversation) as { role: string; kind?: string; fromPerson?: true }[]).filter(entry => entry.role === "user" && entry.kind === undefined);
     const offered = (index: number) => (capture.params[index]?.tools ?? []).map(tool => (tool as { name: string }).name);
     // A cue: the person who created the agent is named as the caller, and the words are still the host's.
-    await orch.prompt(mia.id, firstRunCue("chris"), { userId: "chris" }, { conversation: "cue", steerable: false, lane: "background", synthetic: true });
+    await orch.prompt(mia.id, firstRunCue("chris"), { userId: "chris" }, fixturePrompt({ userId: "chris" }, { conversation: "cue", steerable: false, lane: "background", synthetic: true }));
     assert.equal(opened("cue")[0]!.fromPerson, undefined, "a cue is not what the person said");
     assert.ok(!offered(0).includes("NothingToSay"), "and the person who set it off is owed an answer: silence is not offered");
     // A routine: nobody is waiting, and nobody has spoken here.
-    await orch.prompt(mia.id, "[scheduled] Send the weekly report.", { userId: "chris" }, { conversation: "routine", steerable: false, lane: "background", synthetic: true });
+    await orch.prompt(mia.id, "[scheduled] Send the weekly report.", { userId: "chris" }, fixturePrompt({ userId: "chris" }, { conversation: "routine", steerable: false, lane: "background", synthetic: true }));
     assert.equal(opened("routine")[0]!.fromPerson, undefined, "a routine's turn is not opened by the person");
     assert.ok(offered(1).includes("NothingToSay"), "nobody is waiting on it");
-    await orch.prompt(mia.id, "And the summary?", { userId: "chris" }, { conversation: "chat" });
+    await orch.prompt(mia.id, "And the summary?", { userId: "chris" }, fixturePrompt({ userId: "chris" }, { conversation: "chat" }));
     assert.equal(opened("chat")[0]!.fromPerson, true, "what a person typed still is");
     assert.deepEqual(tasks.list().map(task => task.title), ["And the summary?"], "only what the person asked for is a request of theirs");
     // Three exchanges fill a batch, and the extractor is shown who opened each: only the person's is headed as theirs.
@@ -205,13 +216,14 @@ for (const requiredTool of ["bash", "browser_snapshot", "RunOnHost", "UseMcpTool
     const registry = new AgentRegistry(join(root,"agents")), mia = registry.create({name:"Mia"});
     let calls = 0;
     const orch = new Orchestrator({registry,useBox:false,inbox:null,mcp:null,hooks:null,tasks:null,extensions:null,pendingWork:null,
-      client:fakeModel(()=>({id:"response",type:"message",role:"assistant",model:"test",content:calls++ === 0 ? [{type:"tool_use",id:"call-"+calls,name:requiredTool,input:requiredTool==="UseMcpTool"?{tool:"browser_snapshot",arguments:{}}:{command:calls===1?"ls ~/Downloads":"pwd"}}] : [{type:"text",text:"The computer is still unavailable."}],stop_reason:calls===1?"tool_use":"end_turn",stop_sequence:null,usage:{input_tokens:10,output_tokens:5}} as never))});
-    await orch.prompt(mia.id,"Install the provided package",{userId:"chris"});
-    assert.equal(calls,1,"unoffered computer tools are bounded even without an explicit profile allowlist");
+      client:fakeModel(()=>({id:"response",type:"message",role:"assistant",model:"test",content:calls++ < 2 ? [{type:"tool_use",id:"call-"+calls,name:requiredTool,input:requiredTool==="UseMcpTool"?{tool:"browser_snapshot",arguments:{}}:{command:calls===1?"ls ~/Downloads":"pwd"}}] : [{type:"text",text:"The computer is still unavailable."}],stop_reason:calls<=2?"tool_use":"end_turn",stop_sequence:null,usage:{input_tokens:10,output_tokens:5}} as never))});
+    await orch.prompt(mia.id,"Install the provided package",{userId:"chris"}, fixturePrompt({userId:"chris"}, {}));
+    assert.equal(calls,2,"the agent can choose an alternative once, but repeating only refusals yields");
+    assert.equal(orch.bus.workAttention!.get(mia.id,"main")!.wait,"capability");
     const workId=orch.bus.workAttention!.get(mia.id,"main")!.id;
-    await orch.prompt(mia.id,"What is still blocking the installation?",{userId:"chris"});
+    await orch.prompt(mia.id,"What is still blocking the installation?",{userId:"chris"}, fixturePrompt({userId:"chris"}, {}));
     assert.equal(orch.bus.workAttention!.get(mia.id,"main")!.id,workId);
-    assert.equal(calls,2,"the status answer does not probe or recover a tool");
+    assert.equal(calls,3,"the status answer does not probe or recover a tool");
     assert.equal(orch.bus.workAttention!.get(mia.id,"main")!.status,"waiting");
     assert.match(JSON.stringify(registry.readTranscript(mia.id)),/unavailable|not available/);
   } finally { if(previousHome===undefined)delete process.env.AGENTBOX_HOME;else process.env.AGENTBOX_HOME=previousHome;rmSync(root,{recursive:true,force:true}); }
@@ -227,7 +239,7 @@ test("a progress question retains an active goal; a genuine goal pause releases 
     const orch = new Orchestrator({registry,useBox:false,inbox:null,mcp:null,hooks:null,tasks,extensions:null,pendingWork:null,
       client:fakeModel(()=>({id:"response",type:"message",role:"assistant",model:"test",content:[{type:"text",text:"Installation is still in progress."}],stop_reason:"end_turn",stop_sequence:null,usage:{input_tokens:10,output_tokens:5}} as never))});
     orch.bus.workAttention!.existing(mia.id,"main","goal-install",task.id);
-    await orch.prompt(mia.id,"How is installation progressing?",{userId:"chris"});
+    await orch.prompt(mia.id,"How is installation progressing?",{userId:"chris"}, fixturePrompt({userId:"chris"}, {}));
     assert.equal(orch.bus.workAttention!.get(mia.id,"main")!.id,"goal-install","the status question does not fork unfinished goal work");
     assert.equal(orch.bus.workAttention!.get(mia.id,"main")!.status,"waiting","a status answer is not task completion");
     tasks.setPursuit(task.id,pursuit=>({...pursuit,status:"paused"}),"User paused the goal","chris");
@@ -246,7 +258,7 @@ test("submitting the current task during a tool round preserves the final user r
     const orch=new Orchestrator({registry,useBox:false,inbox:null,mcp:null,hooks:null,tasks,extensions:null,pendingWork:null,
       client:fakeModel(()=>({id:"response",type:"message",role:"assistant",model:"test",content:calls++===0?[{type:"tool_use",id:"submit",name:"Tasks",input:{action:"submit",id:task.id}}]:[{type:"text",text:"The installation was checked and submitted for review."}],stop_reason:calls===1?"tool_use":"end_turn",stop_sequence:null,usage:{input_tokens:10,output_tokens:5}} as never))});
     orch.bus.workAttention!.existing(mia.id,"main","task-install",task.id);
-    await orch.prompt(mia.id,"Finish and report the installation",{userId:"chris"});
+    await orch.prompt(mia.id,"Finish and report the installation",{userId:"chris"}, fixturePrompt({userId:"chris"}, {}));
     assert.equal(calls,2,"submission must not invalidate its own final response");
     assert.match(JSON.stringify(registry.readTranscript(mia.id)),/The installation was checked and submitted for review/);
     assert.equal(tasks.get(task.id)!.status,"review");
@@ -297,7 +309,7 @@ test("restart retires new and legacy result checks; neither recovery queue nor m
     stopped.begin({ id: "legacy-check", agentId: reviewer.id, about: "Old audit", conversation: "audit-legacy" });
     assert.deepEqual(new TurnLedger(path).interrupted().find(row => row.id === "new-check")!.audit, audit);
     assert.deepEqual(orch.resumeInterrupted(), { resumed: 0, abandoned: 2 });
-    await orch.prompt(reviewer.id, "Replay of an old queued continuation", undefined, { conversation: "audit-legacy", synthetic: true });
+    await orch.prompt(reviewer.id, "Replay of an old queued continuation", undefined, fixturePrompt(undefined, { conversation: "audit-legacy", synthetic: true }));
     await orch.settle();
     assert.equal(modelCalls, 0); assert.equal(tasks.list().length, 1);
     assert.equal(turns.interrupted().length, 0);

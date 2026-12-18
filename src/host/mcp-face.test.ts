@@ -414,3 +414,45 @@ test("delegate_submit: a report that does not check out is sent back with every 
   assert.equal(report?.verdict, "done", "kept past the route's end, for settling");
   assert.equal(face.takeReport("job-9"), undefined, "taken once");
 });
+
+test("delegation cannot widen a narrowed execution while obtaining engine consent", async () => {
+  const policy = new PolicyGate({
+    path: join(tempDir("face-ceiling-"), "policy.jsonl"),
+    limits: { approvalRequiredTools: [], approvalRequiredCommands: ["review"], maxRoundsPerTurn: 400, maxTurnsPerHour: 1000 } as never,
+  });
+  const face = new McpFace({ policy, mcp: () => undefined, jobsOf: () => undefined, auditPath: null, pollMs: 5 });
+  face.baseUrl = "http://127.0.0.1:1";
+  const allowed = new Set(["read_file", "bash"]);
+  const minted = face.mint({agentId:"a1", agentName:"Ada", conversation:"main", requested:[], allowedMcp:[], permission:true,
+    authorized: target => !target || allowed.has(target) });
+  assert.ok("route" in minted);
+  const permit = async (name: string, input = {}) => JSON.parse(await face.toolsFor(minted.route)[0]!.run({ tool_name: name, input }, "a1")).behavior;
+  assert.equal(await permit("Write"), "deny");
+  assert.equal(await permit("Grep"), "deny");
+  assert.equal(await permit("Read"), "allow");
+  const call = permit("Read");
+  allowed.delete("read_file");
+  assert.equal(await call, "deny");
+  const waiting = permit("Bash", {command:"review"});
+  assert.equal(policy.pending().length, 1);
+  allowed.delete("bash");
+  assert.equal(await waiting, "deny");
+  assert.equal(policy.pending().length, 0);
+});
+
+for (const phase of ["PreToolUse", "PostToolUse"]) test("a delegated route rechecks execution after " + phase, async () => {
+  let authorized = true, calls = 0;
+  const face = new McpFace({
+    mcp: () => fakeManager(["a__x"], async () => { calls++; return "ok"; }),
+    jobsOf: () => undefined, auditPath: null,
+    hooks: { has: (event: string) => event === phase, run: async () => { authorized = false; return {}; } } as never,
+  });
+  face.baseUrl = "http://127.0.0.1:1";
+  const minted = face.mint({ agentId:"a1", agentName:"Ada", conversation:"main", requested:["a__x"], allowedMcp:["a__x"], authorized:() => authorized });
+  assert.ok("route" in minted);
+  const {route} = minted;
+  assert.ok(face.authenticate(route.key, route.token));
+  await assert.rejects(face.toolsFor(route)[0]!.run({}, "a1"), /cancelled|Delegation ended/);
+  assert.equal(calls, phase === "PreToolUse" ? 0 : 1);
+  assert.equal(face.authenticate(route.key, route.token), undefined);
+});

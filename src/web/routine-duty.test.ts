@@ -10,7 +10,7 @@ import { exceptionRoute, type ExceptionRouteDeps } from "./exception-routes.ts";
 
 useTempDirCleanup();
 
-function fixture(kind: HelpKind, refuse = false) {
+function fixture(kind: HelpKind, refuse: string | false = false) {
   const dir = tempDir("duty-"), path = join(dir, "issues");
   const ledger = new ExceptionLedger(path);
   const calls: string[] = [];
@@ -22,9 +22,11 @@ function fixture(kind: HelpKind, refuse = false) {
   const scheduler = new Scheduler({
     path: join(dir, "runs"), due: async () => [{ slug: "watch", name: "Watch", path: "/watch", schedule: parsed.schedule }], defaultAgent: () => "ada",
     hooked: async () => [{ slug: "watch", name: "Watch", path: "/watch", webhook: true }],
-    run: async (_agent, prompt) => {
-      calls.push(prompt);
-      if (refuse) return { result: "failed", code: "desktop_unavailable" };
+    run: async (...args) => {
+      calls.push(args[1]);
+      if (refuse === "no-admission") return { result: "done" };
+      if (refuse) return { result: "failed", code: refuse };
+      args[9]?.onAdmitted?.();
       return { result: "done", said: "Which warehouse?" };
     },
     finished: (skill, agent, result, reason, code, ids) => noteRoutineEnd(ledger, skill.slug, agent, result, reason, code, ids),
@@ -109,7 +111,7 @@ test("a real credential hold is only lifted after the connection check passes", 
     precheck: async () => missing ? { code: "missing_credentials", text: "missing" } : undefined,
     requestHelp: (key, agent, kind) => noteRoutineHelp(ledger, key, agent, kind, "alice"),
     finished: (skill, agent, result, why, code, ids) => noteRoutineEnd(ledger, skill.slug, agent, result, why, code, ids),
-    run: async () => { starts++; return { result: "done" }; },
+    run: async (...args) => { args[9]?.onAdmitted?.(); starts++; return { result: "done" }; },
   });
   assert.equal((await scheduler.runKey("watch")).ok, false);
   const entry = ledger.list().find(e => e.help)!;
@@ -139,7 +141,7 @@ test("a webhook duty response reads its exact input across restart even with a s
     requestHelp: (key, agent, kind, ids, origin) => noteRoutineHelp(ledger, key, agent, kind, "alice", ids, origin),
     readInput: () => messages, definition: async () => definition,
     run: async (_, prompt, _deliver, _slug, _tools, _when, _identity, _origin, _urgency, run) => {
-      if (messages.length) { resumed = prompt; return { result: "done" }; }
+      if (messages.length) { run?.onAdmitted?.(); resumed = prompt; return { result: "done" }; }
       const text = buildTurnPrompt([{ fromId: "user", fromName: "host", id: run!.source!.messageId, text: prompt, priority: false, receivedAt: new Date().toISOString() }]);
       messages.push({ role: "user", text, causedBy: [run!.source!.messageId] });
       run!.requestHelp!("input");
@@ -173,7 +175,7 @@ test("repair unblocks a pre-start webhook without inventing or replaying an even
     hooked: async () => [{ slug: "watch", name: "Watch", path: "/watch", webhook: true }],
     precheck: async () => missing ? { code: "missing_credentials", text: "missing" } : undefined,
     requestHelp: (key, agent, kind, ids, origin) => noteRoutineHelp(ledger, key, agent, kind, "admin", ids, origin),
-    run: async () => { starts++; return { result: "done" }; },
+    run: async (...args) => { args[9]?.onAdmitted?.(); starts++; return { result: "done" }; },
   });
   assert.equal((await scheduler.fireWebhook({ slug: "watch" }, "original")).ok, false);
   const entry = ledger.list().find(e => e.help)!;
@@ -199,8 +201,8 @@ test("the handler or an operator can close legacy help without starting another 
   }
 });
 
-test("failed admission leaves the answer reusable", async () => {
-  const { ledger, id, send } = fixture("input", true);
+for (const failure of ["desktop_unavailable", "definition_unavailable", "other", "no-admission"]) test("failed admission leaves the answer reusable: " + failure, async () => {
+  const { ledger, id, send } = fixture("input", failure);
   assert.equal(await send("alice", "answer", 0, undefined, "unit cost"), 409);
   assert.equal(ledger.get(id)?.help?.duty?.length ?? 0, 0);
   assert.equal(ledger.list().length, 1);
@@ -241,7 +243,7 @@ test("answering A from a scheduled batch does not reassign B or replay its check
       const text = buildTurnPrompt([{ fromId: "user", fromName: "host", id, text: args[1], priority: false, receivedAt: new Date().toISOString() }]);
       messages.push({ role: "user", text, causedBy: [id] });
       prompts.push(text);
-      if (origin) return { result: "done" };
+      if (origin) { run.onAdmitted?.(); return { result: "done" }; }
       origin = run.id;
       return { result: "blocked", code: "help_input" };
     },
@@ -254,4 +256,13 @@ test("answering A from a scheduled batch does not reassign B or replay its check
     origin: { runId: origin }, alertId: "A", accept: () => true })).ok);
   assert.match(prompts[1]!, /Assigned alert IDs: \["A"\]/);
   assert.doesNotMatch(prompts[1]!, /"B"|A B/);
+});
+
+test("the help registry recognizes complete declared codes only", async () => {
+  const { isHelpCode, helpText } = await import("../host/routine-help.ts");
+  for (const name of Object.keys(helpText)) {
+    assert.equal(isHelpCode("help_" + name), true);
+    assert.equal(isHelpCode("help_" + name + "_extra"), false);
+  }
+  assert.equal(isHelpCode("help_"), false);
 });

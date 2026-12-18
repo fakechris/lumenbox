@@ -165,14 +165,27 @@ test("a delegated engine's own tools are tiered by what they are here, so readin
   assert.match(unknown.action!, /delegated engine run its Frobnicate tool/);
 });
 
-test("an office write is the person's own until it names someone else (INV-754)", () => {
-  assert.equal(sideEffectOf("FeishuWrite", { action: "doc_create", title: "Q3" }).tier, "self");
-  assert.equal(sideEffectOf("FeishuWrite", { action: "calendar_event", attendees: [] }).tier, "self", "an empty list names nobody");
+test("writes to connected resources remain outward regardless of recipient fields", () => {
+  for (const action of ["doc_create","doc_append","bitable_add","bitable_update","task_create","task_complete","calendar_event","future"]) {
+    for (const tool of ["FeishuWrite","DingTalkWrite"]) for (const recipients of [{}, {attendees:[],share_with:[],assignees:[]}]) {
+      assert.equal(sideEffectOf(tool, {action,...recipients}).tier, "reach");
+    }
+  }
+  assert.equal(sideEffectOf("FeishuWrite", {action:"bitable_search"}).tier,"self");
   const shared = sideEffectOf("FeishuWrite", { action: "doc_create", title: "Q3", share_with: ["ou_other"] });
   assert.equal(shared.tier, "reach");
   assert.match(shared.action!, /share a Feishu document/);
   assert.equal(sideEffectOf("FeishuWrite", { action: "calendar_event", attendees: ["ou_a"] }).tier, "reach");
   assert.equal(sideEffectOf("FeishuWrite", { action: "task_create", assignees: ["ou_a"] }).tier, "reach");
   assert.match(sideEffectOf("DingTalkWrite", { action: "calendar_event", attendees: ["u1"] }).action!, /DingTalk event/);
-  assert.equal(sideEffectOf("DingTalkWrite", { action: "doc_create", name: "x" }).tier, "self");
+});
+
+test("only the designated read actions of mixed tools can yield after dispatch", async () => {
+  const { requiresReconciliation } = await import("./routine-retry-policy.ts");
+  for (const [name, read, mutation] of [["Jobs", "list", "kill"], ["browser_pages", "list", "close"], ["local_files", "read", "ask"]] as const) {
+    assert.equal(requiresReconciliation(name, { action: read }), false);
+    for (const action of [mutation, "new-action", undefined]) assert.equal(requiresReconciliation(name, { action }), true);
+  }
+  assert.equal(requiresReconciliation("Jobs", { action: "wait" }), true);
+  assert.equal(requiresReconciliation("browser_scroll", {}), true);
 });

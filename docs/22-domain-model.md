@@ -3,9 +3,12 @@
      family: spec
      status: current
      domain: identity-and-authority
-     updated: 2026-11-30
+     updated: 2026-12-15
 -->
 # The domain model: people, doors, workers, rooms
+
+> [Box authority](130-box-authority.md) takes precedence for permissions inside and
+> across Boxes. Verify implementation separately for the version in use.
 
 Status: **draft, fifth version.** v1 lost its invariant to a set nobody can
 enumerate; v2 put authority on the door binding and was rejected for it; v3 said

@@ -51,78 +51,6 @@ const TRANSIENT_ERRNO_CODES: ReadonlySet<string> = new Set([
   "UND_ERR_CONNECT_TIMEOUT",
 ]);
 
-/**
- * Phrases that mean the same thing when no code survived the wrapping.
- *
- * A second channel rather than a replacement: some layers preserve `code`, some only stringify. Both
- * are needed, and neither alone is enough.
- */
-const TRANSIENT_PHRASES: readonly string[] = [
-  "econnreset",
-  "etimedout",
-  "epipe",
-  "econnaborted",
-  "econnrefused",
-  "enetunreach",
-  "ehostunreach",
-  "socket hang up",
-  "premature close",
-  "stream closed",
-  "closed stream",
-  "connection reset",
-  "connection closed",
-  "connection terminated",
-  "connection error",
-  "network error",
-  "fetch failed",
-  "terminated",
-  "other side closed",
-];
-
-/** Phrases that mean the provider is busy. Retried differently: sooner, and fewer times. */
-const CAPACITY_PHRASES: readonly string[] = [
-  "overloaded",
-  "rate limit",
-  "rate_limit",
-  "too many requests",
-  "capacity",
-  "server is busy",
-  "service unavailable",
-  "try again later",
-];
-
-/** Phrases that will fail the same way forever. Named so they are never retried by accident. */
-const PERMANENT_PHRASES: readonly string[] = [
-  "invalid_request_error",
-  "authentication_error",
-  "permission_error",
-  "not_found_error",
-  "invalid api key",
-  "invalid x-api-key",
-];
-
-/**
- * Phrases that mean the plan or the account is out of usage (INV-1577): a top-up or a reset fixes it,
- * a retry in seconds never does. MiniMax answers "已达到 Token Plan 用量上限 … (2056)" with a 429 and
- * `rate_limit_error`, which read as capacity and was retried three times a call, by every agent — 471
- * failed calls on 2026-11-04. Checked before capacity and permanent, because it is the more specific.
- */
-const USAGE_PHRASES: readonly string[] = [
-  "用量上限",
-  "token plan",
-  "余额不足",
-  "额度不足",
-  "insufficient_quota",
-  "exceeded your current quota",
-  "quota exceeded",
-  "usage limit",
-  "out of credits",
-  "insufficient credit",
-  "insufficient balance",
-  "credit balance",
-  "billing",
-];
-
 export type FailureKind =
   /** The plan or account is out of usage. Not retried; the account rests for every agent (INV-1577). */
   | "usage_limit"
@@ -179,40 +107,18 @@ export function classifyFailure(error: unknown): FailureKind {
   if (isFirstTokenStall(error) || (typeof error === "object" && error !== null && (error as { isStreamIdleStall?: unknown }).isStreamIdleStall === true)) return "transient";
   if (typeof error === "object" && error !== null && (error as { providerResting?: unknown }).providerResting === true) return "usage_limit";
 
-  // Every signal in the whole chain, then decided — not the first one found.
-  //
-  // Returning early on the outermost signal is a bug I wrote and a test caught: a permanent error
-  // wrapped in something whose message says "connection closed" would be classified transient and
-  // retried four times, each attempt paying for input tokens on a request that can never succeed.
   const found = new Set<FailureKind>();
   collect(error, new Set(), found);
-  // A vendor code outranks the phrase scan. 2062 next to "用量上限" is still a rate limit;
-  // 2056, insufficient_quota, and a spend cap without retry-after are the plan. An unknown
-  // 429 names no disposition and stays capacity from its status. The codes are not written here.
   const disposition = dispositionOf(error);
-  if (disposition === "quota_hold") found.add("usage_limit");
-  if (disposition === "retry_after") {
-    found.delete("usage_limit");
-    found.add("capacity");
-  }
-
-  // Permanent wins, because the two mistakes are not symmetrical. Calling a transient failure
-  // permanent loses the turn — which is what happened before any of this existed. Calling a
-  // permanent failure transient spends money repeatedly on a request that cannot succeed, and hides
-  // the real error behind a delay.
-  if (found.has("usage_limit")) return "usage_limit";
+  if (disposition === "quota_hold") return "usage_limit";
   if (found.has("permanent")) return "permanent";
+  if (disposition === "retry_after") return "capacity";
   if (found.has("capacity")) return "capacity";
   if (found.has("transient")) return "transient";
   return "unknown";
 }
 
 function collect(error: unknown, seen: Set<unknown>, into: Set<FailureKind>): void {
-  if (typeof error === "string") {
-    const kind = fromText(error);
-    if (kind !== undefined) into.add(kind);
-    return;
-  }
   if (error === null || typeof error !== "object") return;
   // Cycles are possible once `cause` chains are involved, and a classifier that loops is worse than
   // one that misses.
@@ -231,12 +137,7 @@ function collect(error: unknown, seen: Set<unknown>, into: Set<FailureKind>): vo
 
   // The Anthropic SDK names a timed-out fetch and then drops the cause. The message is
   // "Request timed out." which the phrase list used to miss, so the turn was not retried at all.
-  if (record.name === "APIConnectionTimeoutError") into.add("transient");
-
-  if (typeof record.message === "string") {
-    const kind = fromText(record.message);
-    if (kind !== undefined) into.add(kind);
-  }
+  if (record.name === "APIConnectionTimeoutError" || record.name === "APIConnectionError") into.add("transient");
 
   const status = typeof record.status === "number" ? record.status : undefined;
   if (status !== undefined) {
@@ -247,12 +148,10 @@ function collect(error: unknown, seen: Set<unknown>, into: Set<FailureKind>): vo
     else if (status >= 400) into.add("permanent");
   }
 
-  // An error the provider reports inside a stream that already answered 200 has no HTTP status — the SDK throws an
-  // APIError holding only the body — so the type the body names stands for the status it would have had: `api_error`
-  // is the provider's 500 and `timeout_error` its 504, read as those statuses are above. The other types (overloaded,
-  // rate limit, bad request, auth) already read from their words, and permanent and capacity still outrank this one.
-  // Seen 2026-12-08, "Upstream stream ended without a terminal response event": unknown, so a turn was lost to a blip.
+  // An in-stream refusal may have no HTTP status, only an SDK error type.
   const providerType = providerErrorType(record);
+  if (["invalid_request_error", "authentication_error", "permission_error", "not_found_error"].includes(providerType ?? "")) into.add("permanent");
+  if (providerType === "overloaded_error" || providerType === "rate_limit_error") into.add("capacity");
   if (providerType === "api_error" || providerType === "timeout_error") into.add("transient");
 
   if (typeof record.code === "string" && TRANSIENT_ERRNO_CODES.has(record.code.toUpperCase())) {
@@ -265,20 +164,6 @@ function collect(error: unknown, seen: Set<unknown>, into: Set<FailureKind>): vo
   }
 }
 
-function fromText(text: string): FailureKind | undefined {
-  const lower = text.toLowerCase();
-  if (USAGE_PHRASES.some(phrase => lower.includes(phrase))) return "usage_limit";
-  if (PERMANENT_PHRASES.some(phrase => lower.includes(phrase))) return "permanent";
-  if (CAPACITY_PHRASES.some(phrase => lower.includes(phrase))) return "capacity";
-  // After the permanent and capacity checks, so "Request timed out. invalid api key" stays
-  // permanent and a rate limit that mentions a timeout stays capacity.
-  if (/\btimed out\b|\btimeout\b/.test(lower)) return "transient";
-  if (TRANSIENT_PHRASES.some(phrase => lower.includes(phrase))) return "transient";
-  return undefined;
-}
-
-const CONNECTION_TEXT = /\btimed out\b|\btimeout\b|fetch failed|connection error|network error|socket hang up|connection reset|connection closed|econnreset|econnrefused|etimedout/i;
-
 /**
  * A transient failure of the connection itself, as opposed to a transient HTTP 500.
  *
@@ -290,15 +175,13 @@ export function modelConnectionFailed(error: unknown): boolean {
 }
 
 function connectionSignal(error: unknown, seen: Set<unknown>): boolean {
-  if (typeof error === "string") return CONNECTION_TEXT.test(error);
   if (error === null || typeof error !== "object") return false;
   if (seen.has(error)) return false;
   seen.add(error);
   if (isFirstTokenStall(error) || (error as { isStreamIdleStall?: unknown }).isStreamIdleStall === true) return true;
   const record = error as { name?: unknown; code?: unknown; message?: unknown; cause?: unknown; errors?: unknown };
-  if (record.name === "APIConnectionTimeoutError") return true;
+  if (record.name === "APIConnectionTimeoutError" || record.name === "APIConnectionError") return true;
   if (typeof record.code === "string" && TRANSIENT_ERRNO_CODES.has(record.code.toUpperCase())) return true;
-  if (typeof record.message === "string" && CONNECTION_TEXT.test(record.message)) return true;
   if (connectionSignal(record.cause, seen)) return true;
   if (Array.isArray(record.errors)) {
     for (const inner of record.errors) if (connectionSignal(inner, seen)) return true;

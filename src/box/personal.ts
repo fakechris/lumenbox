@@ -1,7 +1,9 @@
+import { personalDockerInstance } from "./personal-instance.ts";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { readFileSync } from "node:fs";
 import { boxRegionArgs } from "../config.ts";
+import { browserPublicKey } from "./browser-key.ts";
 import { BoxManager, defaultBoxImage, networkNameFor, type BoxConfig } from "./docker.ts";
 import type { PersonalBoxDriver, PersonalBoxRecord } from "../host/personal-boxes.ts";
 const execute = promisify(execFile);
@@ -20,10 +22,11 @@ export function personalBoxConfig(record: PersonalBoxRecord, token?: string): Bo
     isolated: true,
     relayed: true,
     runArgs: [],
-    regionArgs: boxRegionArgs,
+    regionArgs: boxRegionArgs, approvalKey: browserPublicKey,
   };
 }
 export class PersonalDocker implements PersonalBoxDriver {
+  readonly isolatedInstance = (record: PersonalBoxRecord, endpoint: string) => personalDockerInstance(record, endpoint);
   get image(): string { return defaultBoxImage(); }
 
   async start(record: PersonalBoxRecord): Promise<string> {

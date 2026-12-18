@@ -25,6 +25,8 @@
  * window is, to its routines, a host that was not running (`gap`).
  */
 
+import { retireProcesses, type ScopeBox } from "./routine-resources.ts";
+import { RoutineExecutions } from "./routine-execution.ts";
 import type { AuthorityCarrier } from "./routine-authority.ts";
 import type { MissedEvents } from "./event-undelivered.ts";
 import type { Urgency } from "./event-urgency.ts";
@@ -36,7 +38,7 @@ import type { RunResult } from "./run-result.ts";
 import type { RoutineOutcomeDeclaration } from "./routine-outcome.ts";
 
 type Routine = { slug: string; name: string; boxId?: string; urgency?: Urgency; escalate?: string };
-type Outcome = { result?: RunResult | undefined; reason?: string | undefined; code?: string | undefined };
+type Outcome = { modelFailure?: string; result?: RunResult | undefined; reason?: string | undefined; code?: string | undefined };
 type Started = { ok: true } | { ok: false; reason: string };
 
 /**
@@ -47,12 +49,14 @@ type Started = { ok: true } | { ok: false; reason: string };
  */
 export interface Run extends AuthorityCarrier {
   onAdmitted?: () => void;
+  admitted?: true;
   reconcile?: boolean;
   routineSlug?: string;
   hostOutbound?: boolean;
   toolScope?: readonly string[];
   clarifying?: boolean;
   historyLength?: number;
+  coalesced?: number;
   resumedFrom?: string;
   alertIds?: string[];
   incident?: import("./routine-incidents.ts").IncidentActions;
@@ -67,7 +71,7 @@ export interface Run extends AuthorityCarrier {
   outcome?: Outcome;
   missed?: MissedEvents;
   /** What its tools recorded of its ending as they were called: the declared outcome, a send held in the Outbox (INV-2973). */
-  requestHelp?: (kind: import("./routine-help.ts").HelpKind, ids?: string[]) => void;
+  requestHelp?: (kind: import("./routine-help.ts").HelpKind, ids?: string[], asked?: string) => void;
   declared?: RoutineOutcomeDeclaration;
   parked?: { draftId?: string; reason: string };
 }
@@ -116,7 +120,7 @@ export interface LiveDoors {
   holds: RoutineHolds;
   now: () => Date;
   log: (line: string) => void;
-  record: (key: string, event: "finished" | "held", extra: Omit<RunRecord, "slug" | "at" | "event">) => void;
+  record: (key: string, event: "finished" | "held", extra: Omit<RunRecord, "slug" | "at" | "event">) => boolean | void;
   failed: (failure: NamedFailure) => void;
   retry: (skill: Routine, n: number, of: string) => Promise<Started>;
   /** The exception list's line for a run that ended: the scheduler's `finished`. */
@@ -130,7 +134,7 @@ export class LiveRuns {
   private readonly retries = new Map<string, Retry>();
   private readonly accounted = new Map<string, Date>();
   /** The `started` line of each run with no end yet. After the replay at start, those are the runs a restart cut. */
-  private readonly open = new Map<string, RunRecord>();
+  readonly executions = new RoutineExecutions();
   private tickedAt: Date | undefined;
 
   constructor(private readonly doors: LiveDoors) {}
@@ -139,11 +143,13 @@ export class LiveRuns {
   note(record: RunRecord): void {
     const key = record.slug;
     if (accountsWindow(record)) this.accounted.set(key, new Date(record.at));
+    const started = this.executions.open.get(key);
+    this.executions.note(record);
     if (record.event !== "started" && record.event !== "finished") return;
-    const started = this.open.get(key);
+    this.needsIsolationCheck.delete(key);
+    this.faults.delete(key);
     this.forget(key);
-    if (record.event === "started") { this.open.set(key, record); return; }
-    this.open.delete(key);
+    if (record.event === "started") return;
     if (record.retrying === undefined) return;
     this.retries.set(key, {
       ids: record.outcomeAlerts ?? started?.alertIds ?? [],
@@ -160,7 +166,7 @@ export class LiveRuns {
   }
 
   /** The routines whose last run has a start and no end. */
-  unfinished(): string[] { return [...this.open.keys()]; }
+  unfinished(): string[] { return [...this.executions.open.keys()]; }
 
   /** When a window of the routine was last accounted for. */
   lastRun(key: string): Date | undefined { return this.accounted.get(key); }
@@ -170,7 +176,7 @@ export class LiveRuns {
 
   /** Takes the routine for one run, or undefined when a run of it is going. Nothing may be awaited between this and the start it is for. */
   begin(key: string, trigger: RunTrigger = "window"): Run | undefined {
-    if (this.going.has(key)) return undefined;
+    if (this.going.has(key) || this.executions.open.has(key)) return undefined;
     const run: Run = { id: randomUUID(), key, trigger, state: "taken" };
     this.going.set(key, run);
     return run;
@@ -196,12 +202,34 @@ export class LiveRuns {
    * today's report was not coming. It is now one `finished` line, failed as interrupted, noted and said like any other
    * failure — but not counted toward a pause, because the routine did not fail. Written once: the next start finds it ended.
    */
-  closeCut(routineOf: (key: string) => Routine): void {
-    for (const [key, started] of [...this.open]) {
-      if (this.going.has(key)) continue; // this process's own run
+  private readonly needsIsolationCheck = new Map<string, string>();
+
+  isolationPending(key: string) {
+    const row = this.executions.open.get(key);
+    return row?.run && !this.going.has(key) && this.needsIsolationCheck.get(key) === row.run
+      ? { run: row.run, agent: row.agent } : undefined;
+  }
+
+  attestIsolation(key: string, run: string, by: string) {
+    const row = this.executions.open.get(key);
+    if (!row || this.isolationPending(key)?.run !== run || !by) return false;
+    return this.doors.record(key, "finished", { run, by, ...(row.boot ? { boot: row.boot } : {}), ...(row.agent ? { agent: row.agent } : {}),
+      result: "failed", code: INTERRUPTED, reason: "Operator verified prior processes stopped. Delivery still requires its own evidence." }) === true;
+  }
+
+  async closeCut(routineOf: (key: string) => Routine, boxFor?: (agent: string) => ScopeBox | undefined, only?: string) {
+    for (const [key, started] of [...this.executions.open]) {
+      if (only !== undefined && only !== key) continue;
+      if (this.going.has(key) || (this.executions.decision(started.run) === "active" && !this.faultOf(key))) continue; // this process's own run
       const skill = routineOf(key), agent = started.agent ?? "";
+      if (!await retireProcesses(started, boxFor)) {
+        if (this.executions.open.get(key)?.run !== started.run || !this.executions.current) continue;
+        if (started.run) this.needsIsolationCheck.set(key, started.run);
+        this.fault(key, agent, "Cannot confirm that the previous processes stopped. Reconnect the original sandbox or verify isolation before retrying.");
+        continue;
+      }
       const outcome = { result: "failed" as const, code: INTERRUPTED, reason: CUT_BY_RESTART };
-      this.doors.record(key, "finished", { agent, ...(started.run ? { run: started.run } : {}), ...outcome });
+      if (this.doors.record(key, "finished", { agent, ...(started.boot ? { boot: started.boot } : {}), ...(started.run ? { run: started.run } : {}), ...outcome }) === false) continue;
       try { this.doors.noted?.(skill, agent, outcome, started.alertIds, started.run); this.doors.failed(buildNamedFailure(skill, agent, outcome.reason, started.deliver, undefined)); } catch (error) {
         this.doors.log(`${skill.name}: could not say its run was cut by a restart (${error instanceof Error ? error.message : String(error)})`);
       }
@@ -214,14 +242,44 @@ export class LiveRuns {
     return missed?.note ?? "";
   }
 
-  running(key: string): boolean { return this.going.has(key); }
+  persist(key: string, event: RunRecord["event"], extra: Omit<RunRecord, "slug" | "at" | "event">,
+    commit: (fields: Omit<RunRecord, "slug" | "at" | "event">) => void) {
+    try {
+      return this.executions.write(key, event, extra, commit);
+    } catch (error) {
+      const reason = "Routine journal unavailable. Check storage and permissions before retrying.";
+      const run = this.activeFor(key);
+      if (run && run.id === extra.run && (event === "started" || event === "finished")) this.end(run);
+      this.fault(key, extra.agent ?? this.executions.open.get(key)?.agent ?? "", reason);
+      if (event !== "started" && event !== "finished") throw error;
+      return false;
+    }
+  }
+
+  private readonly faults = new Map<string, string>();
+  fault(key: string, agent: string, reason: string) {
+    if (this.faults.get(key) === reason) return;
+    this.faults.set(key, reason);
+    this.doors.log(key + ": " + reason);
+    try { this.doors.failed(buildNamedFailure({ slug: key, name: key }, agent, reason, undefined, undefined)); }
+    catch { this.doors.log("Could not record the routine fault notification."); }
+  }
+  faultOf(key: string) { return this.faults.get(key); }
+
+  running(key: string): boolean { return this.going.has(key) || this.executions.open.has(key); }
 
   activeFor(key: string): Run | undefined { return this.going.get(key); }
 
   /** Resolve a late child by the original run even when two boxes share a conversation name. */
   activeIn(conversation: string, workId?: string): Run | undefined {
-    for (const run of this.going.values()) if (run.conversation === conversation && (!workId || run.id === workId)) return run;
-    return undefined;
+    let found: Run | undefined;
+    for (const run of this.going.values()) {
+      if (run.conversation !== conversation) continue;
+      if (workId !== undefined) { if (run.id === workId) return run; continue; }
+      if (found) return undefined; // ambiguous inspection across boxes
+      found = run;
+    }
+    return found;
   }
 
   /**
@@ -236,7 +294,7 @@ export class LiveRuns {
 
   /** Which retry a run that ended this way is owed, when it is: `taken` is the retry that run itself was. */
   retryOwed(key: string, outcome: Outcome, taken: number | undefined): number | undefined {
-    if (outcome.result !== "failed" || !passingFailure(outcome.reason)) return undefined;
+    if (outcome.result !== "failed" || outcome.code !== undefined || !passingFailure(outcome.modelFailure)) return undefined;
     const n = (taken ?? 0) + 1;
     return n <= ROUTINE_RETRIES && this.doors.holds.holdOf(key) === undefined ? n : undefined;
   }
@@ -277,16 +335,14 @@ export class LiveRuns {
   }
 
   finish(skill: Routine, key: string, agent: string, outcome: Outcome, deliver: string | undefined,
-    original: Retry | undefined, run: string, ids: string[], inspect: boolean, response: boolean): void {
+    original: Retry | undefined, run: string, ids: string[], inspect: boolean): void {
     // Scheduling consumed the pending retry, but admission can still decline its turn.
     if (tookNothing(outcome.code)) {
       if (original) this.missedRetry(key, skill, original, outcome.code);
       return;
     }
-    if (!(response && outcome.code === "desktop_unavailable")) {
-      try { this.doors.noted?.(skill, agent, outcome, ids, run, inspect); }
-      catch (error) { this.doors.log(skill.name + ": could not note the end: " + String(error)); }
-    }
+    try { this.doors.noted?.(skill, agent, outcome, ids, run, inspect); }
+    catch (error) { this.doors.log(skill.name + ": could not note the end: " + String(error)); }
     this.settle(skill, key, agent, outcome, deliver);
   }
 

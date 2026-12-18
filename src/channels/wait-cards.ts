@@ -134,13 +134,12 @@ export class WaitCards {
   }
 
   /**
-   * A consent request, to whoever can answer it from a chat. Buttons where the wire has them; the word path stays open
-   * either way, because a person answering "允许" at a card is right, not wrong.
+   * Text and buttons both identify the wait, including when several cards share a chat.
    */
   approval(to: Addressed, card: ApprovalCardState & { agentId: string }): void {
     const { agentId, ...drawn } = card;
     const post = to.adapter.postApprovalCard;
-    const words = `${drawn.action !== undefined ? `${drawn.action}\n` : ""}${consentFallbackText(drawn.agentName, drawn.description)}${drawn.agentCase !== undefined ? `\n${drawn.agentCase}` : ""}`;
+    const words = `${drawn.action !== undefined ? `${drawn.action}\n` : ""}${consentFallbackText(drawn.agentName, drawn.description, drawn.approvalId)}${drawn.agentCase !== undefined ? `\n${drawn.agentCase}` : ""}`;
     this.push(to, { kind: "approval", waitId: drawn.approvalId, agentId, card: drawn }, post !== undefined ? () => post.call(to.adapter, to.identity, drawn, to.chatKey) : undefined, words);
   }
 
@@ -183,24 +182,22 @@ export class WaitCards {
   ): string | undefined {
     const targeted = parseTargetedConsent(message.text);
     if (targeted === "usage") return chatCommand("consent").usage;
-    if (targeted !== undefined) {
-      const { id } = targeted;
-      const sent = this.ledger.get(id);
-      if (sent?.kind !== "approval" || sent.adapter !== adapter || !this.deps.waits("approval", id)) return CONSENT_GONE;
-      // It still waits, for somebody else: said so, not that it ended (INV-2977).
-      if (!mayAnswerCard(sent.identity, message.identity)) return tr("card.notYours", DEFAULT_LOCALE, { who: this.deps.personName?.(sent.identity) ?? tr("card.addressee") });
-      if (sent.chatKey === undefined || sent.chatKey !== (message.threadKey ?? message.chatKey)) return CONSENT_GONE;
-      pending = { approvalId: id, ended: false };
-    }
-    if (pending === undefined) return undefined;
     pushed.forgetEnded(message);
-    const reply = targeted?.reply ?? parseApprovalReply(message.text);
-    if (reply === undefined) return undefined;
-    const { approvalId, ended } = pending;
-    const result = this.tryApproval(approvalId, pushed, () => ended ? undefined : answer?.(approvalId, reply, message.identity),
-      () => !ended && this.deps.waits("approval", approvalId));
-    return result.line ??
-      (targeted !== undefined ? CONSENT_GONE : "That consent is no longer waiting — it may have been answered from the app, or the turn moved on. Send the request again if it still needs doing.");
+    if (!targeted) {
+      if (!pending || !parseApprovalReply(message.text)) return undefined;
+      return pending.ended ? CONSENT_GONE : chatCommand("consent").usage;
+    }
+    const { id, reply } = targeted;
+    const sent = this.ledger.get(id);
+    if (sent?.kind !== "approval" || sent.adapter !== adapter || !this.deps.waits("approval", id)) return CONSENT_GONE;
+    if (!mayAnswerCard(sent.identity, message.identity)) return tr("card.notYours", DEFAULT_LOCALE, { who: this.deps.personName?.(sent.identity) ?? tr("card.addressee") });
+    if (sent.chatKey !== (message.threadKey ?? message.chatKey)) return CONSENT_GONE;
+    return this.tryApproval(id, pushed, () => answer?.(id, reply, message.identity), () => this.deps.waits("approval", id)).line ?? CONSENT_GONE;
+  }
+
+  addressedTo(id: string, adapter: string, identity: string): boolean {
+    const sent = this.ledger.get(id);
+    return sent?.kind === "approval" && sent.adapter === adapter && mayAnswerCard(sent.identity, identity);
   }
 
   /** The wait ended. Its card, when one went into a chat, is brought up to date; a wait never pushed is nothing here. */

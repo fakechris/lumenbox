@@ -1,3 +1,4 @@
+import { fixtureAdmission } from "../testing/admission.ts";
 /**
  * Every way a turn ends, at the bus (INV-2850): one terminal event with the outcome the runner returned, the
  * conversation free when it is told, and a fate for every message the turn had taken. The events older readers
@@ -74,7 +75,7 @@ test("each exit ends its turn once: the outcome, a free conversation, a fate for
     const w = world();
     try {
       if (exit.script) w.scripts.set(exit.say, exit.script);
-      w.bus.sendFromUser(w.mia.id, exit.say);
+      w.bus.sendFromUser(w.mia.id, exit.say, fixtureAdmission());
       const run = w.bus.runExclusive(w.mia.id, { userDriven: true });
       if (exit.rejects) await assert.rejects(run, exit.rejects, exit.name); else await run;
       const [end, ...more] = w.ended();
@@ -104,7 +105,8 @@ test("a turn that fails before it takes its messages keeps them for recovery, co
     const told = (bus: AgentBus) => bus.pendingCount(w.bob.id) + new Inbox<InboundMessage>(w.path).pending().filter(item => item.agentId === w.bob.id).length;
     const attempts = () => w.records().filter(record => record.event === "attempted").length;
     w.scripts.set("fail early", async () => { throw new Error("the turn ledger cannot be written"); });
-    w.bus.send({ fromId: w.bob.id, toId: w.mia.id, text: "fail early" });
+    w.bus.send({ fromId: w.bob.id, toId: w.mia.id, text: "fail early",
+      childScope: { lineage: { id: "bob-request", participants: [{ agent: w.bob.id, conversation: "main", box: w.registry.boxOf(w.bob.id).id }] } } });
     await w.bus.idle().catch(() => {});
     // First failure: failed while opening, kept, counted; the sender is told nothing yet, because it will be tried again.
     const first = w.ended()[0]!;
@@ -147,7 +149,7 @@ test("a failed turn nobody awaits is told as turn_failed after its end; one some
   const w = world();
   try {
     w.scripts.set("fail late", async ({ acknowledge }) => { acknowledge(); throw new Error("the model gave up"); });
-    w.bus.sendFromUser(w.mia.id, "fail late");
+    w.bus.sendFromUser(w.mia.id, "fail late", fixtureAdmission());
     await w.bus.wake(w.mia.id);
     assert.deepEqual(typesOf(w.events), ["turn_started", "turn_ended", "turn_finished", "turn_failed"]);
     const end = w.ended()[0]!, told = w.events.at(-1)!;
@@ -161,7 +163,7 @@ test("a person's Stop, pressed twice, is one request and one ending; three prior
   try {
     w.scripts.set("long job", async ({ signal, acknowledge }) => { acknowledge(); await aborted(signal); return interrupted(stepInterrupt(signal).request); });
     // A person's Stop.
-    w.bus.sendFromUser(w.mia.id, "long job");
+    w.bus.sendFromUser(w.mia.id, "long job", fixtureAdmission());
     const stopped = w.bus.runExclusive(w.mia.id, { userDriven: true });
     await new Promise(resolve => setImmediate(resolve));
     w.bus.interruptAgents([w.mia.id], "stopped", "person"); w.bus.interruptAgents([w.mia.id], "stopped", "person");
@@ -212,7 +214,7 @@ test("a listener that throws at a turn's start or end changes neither the outcom
     const mia = registry.create({ name: "Mia" });
     const seen: BusEvent[] = [];
     const bus = new TestBus(registry, async () => {}, event => { seen.push(event); if (event.type === "turn_started" || event.type === "turn_ended") throw new Error("a listener broke"); });
-    bus.sendFromUser(mia.id, "hello");
+    bus.sendFromUser(mia.id, "hello", fixtureAdmission());
     await bus.runExclusive(mia.id, { userDriven: true });
     const ends = seen.filter((event): event is TurnEnded => event.type === "turn_ended");
     assert.deepEqual(ends.map(event => event.outcome), [{ how: "completed", as: "done" }]);
@@ -225,7 +227,7 @@ test("a process that ends mid-turn tells no ending: what the turn had not taken 
     const w = world();
     try {
       w.scripts.set("still running", ({ acknowledge }) => { if (taken) acknowledge(); return new Promise<void>(() => {}); });
-      w.bus.sendFromUser(w.mia.id, "still running");
+      w.bus.sendFromUser(w.mia.id, "still running", fixtureAdmission());
       void w.bus.runExclusive(w.mia.id, { userDriven: true });
       await new Promise(resolve => setImmediate(resolve));
       assert.deepEqual(typesOf(w.events), ["turn_started"], "the process is gone before any ending");
@@ -270,7 +272,7 @@ test("a run asks whether its own turn was cut off, not whether its conversation 
   try {
     const conversation = "routine/queue-check";
     w.scripts.set("first run", async ({ signal, acknowledge }) => { acknowledge(); await aborted(signal); return interrupted(stepInterrupt(signal).request); });
-    w.bus.sendFromUser(w.mia.id, "first run", { conversation, messageId: "run-1", synthetic: true, steerable: false });
+    w.bus.sendFromUser(w.mia.id, "first run", fixtureAdmission({ conversation, messageId: "run-1", synthetic: true, steerable: false }));
     const first = w.bus.runExclusive(w.mia.id, { conversation });
     await new Promise(resolve => setImmediate(resolve));
     // An urgent event takes the agent's attention; its own work lasts a long time.
@@ -281,7 +283,7 @@ test("a run asks whether its own turn was cut off, not whether its conversation 
     assert.equal(madeWay(w.bus.outcomeOf("run-1"), w.bus.cutOffUntil(w.mia.id, conversation) !== undefined), true, "the run that was cut made way");
 
     // The routine's next window, while the urgent work is still going: nothing interrupts this turn.
-    w.bus.sendFromUser(w.mia.id, "second run", { conversation, messageId: "run-2", synthetic: true, steerable: false });
+    w.bus.sendFromUser(w.mia.id, "second run", fixtureAdmission({ conversation, messageId: "run-2", synthetic: true, steerable: false }));
     await w.bus.runExclusive(w.mia.id, { conversation });
     assert.ok(w.bus.cutOffUntil(w.mia.id, conversation) !== undefined, "the conversation's mark still stands");
     assert.deepEqual(w.bus.outcomeOf("run-2"), { how: "completed", as: "done" });
@@ -297,10 +299,10 @@ test("a failure before any turn started is told for its conversation and says it
     w.bus.heard = { note: () => { throw new Error("the heard record cannot be written"); } } as unknown as NonNullable<AgentBus["heard"]>;
     /** The id the bus gave what was sent with these words: still admitted, since no turn took it. */
     const idOf = (text: string) => new Inbox<InboundMessage>(w.path).pending().find(item => item.message.text === text)!.message.id;
-    w.bus.sendFromUser(w.mia.id, "never begins", { conversation: "telegram-1" });
+    w.bus.sendFromUser(w.mia.id, "never begins", fixtureAdmission({ conversation: "telegram-1" }));
     await w.bus.wake(w.mia.id);
     assert.deepEqual(typesOf(w.events), ["turn_failed"], "no turn started, so none ended");
-    w.bus.sendFromUser(w.mia.id, "nor does this", { conversation: "telegram-2" });
+    w.bus.sendFromUser(w.mia.id, "nor does this", fixtureAdmission({ conversation: "telegram-2" }));
     await w.bus.wake(w.mia.id);
     const failures = w.events.filter(event => event.type === "turn_failed");
     assert.deepEqual(failures[0],

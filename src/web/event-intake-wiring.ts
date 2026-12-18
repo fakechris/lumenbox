@@ -24,7 +24,7 @@ export interface IntakeHost {
   registry: Pick<AgentRegistry, "readTranscript" | "resolve" | "tryGet" | "box">;
   pendingWork?: Pick<PendingWork, "forks"> | undefined;
   exceptions: ExceptionLedger;
-  scheduler: Pick<Scheduler, "intake" | "makeWay" | "missed">;
+  scheduler: Pick<Scheduler, "intake" | "makeWay" | "missed"> & Partial<Pick<Scheduler, "executions" | "liveRunIn">>;
   /** Approvals waiting on a person, by the agent that asked. */
   policy?: { pending(): readonly { agentId: string }[] };
   settleIn(agentId: string, conversation?: string): Promise<void>;
@@ -52,7 +52,19 @@ export interface IntakeDoors {
 export function wireEventIntake(host: IntakeHost, doors: IntakeDoors): EventIntake {
   const forks = (agentId: string) => host.pendingWork?.forks?.children(agentId) ?? [];
   const redact = doors.redact ?? (text => text);
+  const canYield = (conversation: string, id: string, key?: string) => {
+    const run = host.scheduler.liveRunIn?.(conversation, id);
+    return run?.id === id && run.state === "taken" && !run.parked && !run.reconcile && (key === undefined || key === run.key);
+  };
+  // Waiting on a person: a request held in that conversation, a fork stopped at an approval, or — the gate does not say
+  // which turn asked — any approval of this agent's still unanswered, in which case nothing of its is cut off.
+  const parked = (agentId: string, conversation: string) =>
+      host.bus.workAttention?.get(agentId, conversation)?.status === "waiting" ||
+      forks(agentId).some(fork => fork.child === conversation && fork.waitingApprovalId !== undefined) ||
+      host.policy?.pending().some(approval => approval.agentId === agentId) === true;
   const intake = new EventIntake({
+    canYield,
+    ...(host.scheduler.executions ? { executions: host.scheduler.executions } : {}),
     path: doors.path,
     bus: host.bus,
     forks,
@@ -61,18 +73,14 @@ export function wireEventIntake(host: IntakeHost, doors: IntakeDoors): EventInta
     replyFor: (agentId, messageId, conversation) => host.replyForMessage(agentId, messageId, conversation),
     toldIn: (agentId, messageId, conversation) =>
       (host.registry.readTranscript(agentId, conversation) as { role?: string; turnId?: string; causedBy?: readonly string[] }[])
-        .some(entry => entry.role === "user" && entry.turnId !== undefined && entry.causedBy?.includes(messageId) === true && host.bus.heard?.saidIn(agentId, entry.turnId).some(row => row.kind === "told") === true),
-    // Waiting on a person: a request held in that conversation, a fork stopped at an approval, or — the gate does not say
-    // which turn asked — any approval of this agent's still unanswered, in which case nothing of its is cut off.
-    parked: (agentId, conversation) =>
-      host.bus.workAttention?.get(agentId, conversation)?.status === "waiting" ||
-      forks(agentId).some(fork => fork.child === conversation && fork.waitingApprovalId !== undefined) ||
-      host.policy?.pending().some(approval => approval.agentId === agentId) === true,
+        .some(entry => entry.role === "user" && entry.turnId !== undefined && entry.causedBy?.includes(messageId) === true &&
+          host.bus.heard?.saidIn(agentId, entry.turnId).some(row => row.kind === "told" && row.conversation === conversation) === true),
+    parked,
     toChat: async (chatKey, text, how) => {
       const words = redact(text);
       // What somebody asked for is owed, not counted; what is urgent is counted as what needs a person, and never held.
       if (how.urgent === true) doors.pushBudget.admit({ agentId: how.agentId, chatKey, text: words, exempt: true });
-      return doors.channels.tryPushToChat(chatKey, words, { kind: "notice", about: how.about, urgent: true, from: how.agentId });
+      return doors.channels.tryPushToChat(chatKey, words, { kind: "notice", about: how.about, ...(how.eventReceipt ? { eventReceipt: how.eventReceipt } : {}), urgent: true, from: how.agentId });
     },
     toPeople: (agentId, text, about) => doors.toPeople(agentId, locale => redact(text(locale)), about),
     needsPerson: (event, text, again) => noteUrgentEvent(host.exceptions, event, redact(text), again),
@@ -83,14 +91,18 @@ export function wireEventIntake(host: IntakeHost, doors: IntakeDoors): EventInta
   });
   host.scheduler.intake = (event, work) => {
     intake.take({
-      source: event.source, agentId: host.registry.resolve(event.agent).id, subject: event.subject, conversation: routineConversation(event.skill.slug),
+      ...(event.runId ? { runId: event.runId } : {}), source: event.source, agentId: host.registry.resolve(event.agent).id, subject: event.subject, conversation: routineConversation(event.skill.slug),
       routine: { slug: event.skill.slug, name: event.skill.name },
       ...(event.skill.urgency !== undefined ? { urgency: event.skill.urgency } : {}), ...(event.replyTo !== undefined ? { replyTo: event.replyTo } : {}),
       ...(event.refused !== undefined ? { refused: event.refused } : {}), ...(event.carried === true ? { carried: true as const } : {}),
     }, work);
   };
   host.scheduler.missed = slug => intake.missed(slug);
-  host.scheduler.makeWay = (agent, slug, until) => { host.bus.supersede(host.registry.resolve(agent).id, conversation => conversation === routineConversation(slug), until); };
+  host.scheduler.makeWay = (agent, _slug, until, key) => {
+    const agentId = host.registry.resolve(agent).id;
+    return host.bus.supersede(agentId, (conversation, id) => !!id && canYield(conversation, id, key)
+      && !parked(agentId, conversation), until).length > 0;
+  };
   host.pendingWork?.forks?.onEvent((event, fork) => intake.forkEvent(event, fork));
   host.eventIntake = intake;
   // What was open when the last process stopped: a result that landed meanwhile is delivered, work a restart dropped is said as lost.

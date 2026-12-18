@@ -21,13 +21,16 @@ This is the alert loop. Follow the skill "Alert loop", steps 1 to 5, and the ski
 - How far you may go: {handling}. `read-only` recommends and changes nothing; `act`
   may write and run programs in this box and send only through an approved `outbound:`
   target.
-- In act mode a long analysis may go to a `Fork`; this run is not over until the fork has reported
-  back, and the outcome is declared here, never in the fork.
+- Keep the batch selected at the start, including any unfinished work the host assigns.
+  Leave later arrivals for the next trigger. Rechecks verify the selected items.
+- In act mode use a `Fork` only for analysis needed to decide this batch. The run
+  is not over until the fork has reported back. Declare the outcome here.
+  Record optional investigations for follow-up.
 
 In act mode before declaring `done`, run `sh ./source.sh` again: an alert you fixed must be gone.
 
 Include `alertIds` in ReportRoutineOutcome. Name only the IDs you verified as
-handled, or, when asking for help, only the blocked IDs. Never close another
+handled (including a receipt for any required notification), or, when asking for help, only the blocked IDs. Never close another
 alert just because it arrived in the same window.
 
 In read-only mode the host runs the configured command. For a timed run, use

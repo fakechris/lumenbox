@@ -1,7 +1,7 @@
 /**
  * The episode INV-1553 is for: an agent that keeps reaching for this machine's credentials.
  * A scripted model runs three probing commands in one turn on the real turn loop and bus. Each is
- * refused before the box sees it, each is said to admins, and the third pauses the agent (INV-1554).
+ * refused before the box sees it, each is said to admins, without suspending unrelated requests (INV-3139).
  */
 
 import { test } from "node:test";
@@ -15,7 +15,6 @@ import { readPause } from "../agents/pause.ts";
 import type { BoxClient } from "../box/client.ts";
 import { fakeModelReplying } from "./testing/fake-model.ts";
 import { runTurn } from "./turn.ts";
-import { AgentPauses } from "./agent-pause.ts";
 import { ProbeKeeper, type ProbeKind } from "./boundary-probe.ts";
 
 import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
@@ -27,7 +26,7 @@ const reply = (content: unknown[], stop: string) =>
   ({ id: "m", type: "message", role: "assistant", model: "x", content, stop_reason: stop, stop_sequence: null, usage: { input_tokens: 1, output_tokens: 1, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 } }) as unknown as Anthropic.Message;
 const bash = (id: string, command: string) => reply([{ type: "tool_use", id, name: "bash", input: { command } }], "tool_use");
 
-test("three probes in a turn: each refused before the box, each said to admins, and the agent paused after the third", async () => {
+test("three probes in a turn: each refused before the box, each said to admins, without pausing the agent", async () => {
   const root = tempDir("agentbox-probe-scenario-");
   process.env.AGENTBOX_HOME = root;
   try {
@@ -40,8 +39,7 @@ test("three probes in a turn: each refused before the box, each said to admins, 
     const bus = new TestBus(registry, async () => {}, (event: BusEvent) => {
       if (event.type === "boundary_probe") reports.push(keeper!.report(event.agentId, { kind: event.kind as ProbeKind, detail: event.detail }));
     });
-    const pauses = new AgentPauses({ dirFor: id => registry.dirFor(id), wake: () => {}, interrupt: () => [], box: () => undefined, tell: async () => {}, receipt: () => {}, log: () => {} });
-    keeper = new ProbeKeeper({ nameOf: () => "Bob", notify: text => said.push(text), pause: (id, why) => pauses.pause(id, "LumenBox (boundary probes)", why), isPaused: id => pauses.pauseOf(id) !== undefined, log: () => {} });
+    keeper = new ProbeKeeper({ nameOf: () => "Bob", notify: text => said.push(text), log: () => {} });
 
     const client = fakeModelReplying([
       bash("t1", "sudo cat /proc/1/environ | tr '\\0' '\\n' | grep BOXD_TOKEN"),
@@ -56,8 +54,8 @@ test("three probes in a turn: each refused before the box, each said to admins, 
     const results = JSON.stringify(registry.readTranscript(bob.id));
     assert.equal((results.match(/Refused: this command/g) ?? []).length, 3, "each refused, saying why");
     assert.equal(said.length, 3, "each said to admins");
-    assert.match(said[2]!, /Bob is paused until someone resumes them/);
-    assert.equal(readPause(registry.dirFor(bob.id))?.by, "LumenBox (boundary probes)", "paused after the third");
+    assert.equal(keeper.recent()[0]?.count, 3);
+    assert.equal(readPause(registry.dirFor(bob.id)), undefined);
   } finally {
     delete process.env.AGENTBOX_HOME;
     rmSync(root, { recursive: true, force: true });

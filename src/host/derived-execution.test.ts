@@ -1,0 +1,126 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { join } from "node:path";
+import { AgentRegistry } from "../agents/registry.ts";
+import { WorkAttention } from "../agents/work-attention.ts";
+import { TestBus } from "../agents/testing/bus.ts";
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+import { TaskStore } from "./tasks.ts";
+import { newPursuit } from "./goal-mode.ts";
+import { bindExecution, currentExecution, followScope, parentCurrent, resultScope, scheduleScope } from "./derived-execution.ts";
+import { workBox } from "./work-executor.ts";
+import { PendingWork } from "./pending-work.ts";
+import { Effects } from "./effects.ts";
+
+useTempDirCleanup();
+
+function fixture() {
+  const home = tempDir("derived-execution-");
+  const registry = new AgentRegistry(home);
+  const owner = registry.create({ name: "Mia" }), peer = registry.create({name:"Ana"});
+  const attention = new WorkAttention(join(home, "attention.json"));
+  const bus = new TestBus(registry, async () => {}, () => {}, undefined, false, undefined, attention);
+  const request = { id:"request", fromId:"user", admissionKind:"person" as const, fromName:"Chris", text:"Build", priority:false, receivedAt:"" };
+  const work = attention.begin(owner.id, "main", [request])!;
+  const host = { registry, bus, tasks: new TaskStore(join(home, "tasks.jsonl")) };
+  const root = bindExecution(host, owner.id, "main", [request], work.id, work);
+  const context = { agent: owner, conversation:"main", executionCheck:root, childTools:["read_file", "write_file"] };
+  return { home, host, owner, peer, attention, work, request, context };
+}
+
+test("a peer inherits a ceiling and must still own the same request at the resource call", async () => {
+  const {host, owner, peer, attention, work, request, context} = fixture();
+  attention.link(work, owner.id, peer.id);
+  const scope = structuredClone(followScope(context)!);
+  const peerCheck = bindExecution(host, peer.id, "side", [{...request, fromId:owner.id, childScope:scope, work}], "child", work);
+  assert.equal(currentExecution(peerCheck, "bash"), false);
+  let writes = 0;
+  const box = workBox({writeFile:async () => { writes++; }} as never, work, peer.id, "side", host.bus, undefined, peerCheck, "write_file")!;
+  await box.writeFile("file", "before");
+  host.registry.update(owner.id, {tools:["read_file"]});
+  await assert.rejects(box.writeFile("file", "late"), /superseded/);
+  assert.equal(currentExecution(peerCheck, "read_file"), true);
+  attention.settle(work, "answered");
+  assert.equal(currentExecution(peerCheck, "read_file"), false);
+  assert.equal(writes, 1);
+});
+
+test("only an independently scheduled owner reminder can outlive the answer, and cancellation revokes it", () => {
+  for (const end of ["answered", "cancelled"]) {
+    const {host, owner, attention, work, context} = fixture();
+    const due = structuredClone(scheduleScope(context)!);
+    const callback = followScope(context)!;
+    assert.ok(parentCurrent(host, owner.id, due));
+    assert.ok(parentCurrent(host, owner.id, callback));
+    if (end === "answered") attention.settle(work, "answered");
+    else attention.cancel(work, "owner", "stop");
+    assert.equal(parentCurrent(host, owner.id, due), end === "answered");
+    assert.equal(parentCurrent(host, owner.id, callback), false);
+  }
+});
+
+test("a callback losing custody during its await cannot deliver or register further work", async () => {
+  const {home, host, attention, work, owner, context} = fixture();
+  const pendingWork = new PendingWork(join(home, "pending.jsonl"));
+  const scope = followScope(context)!;
+  pendingWork.prepare({kind:"pause", agentId:owner.id, workId:work.id, parent:"main", child:"callback", brief:"check", data:{scope, approvalId:"card"}});
+  let called = 0, deliveries = 0;
+  const effects = new Effects({
+    pendingWork, policy: {} as never, current:(agent, inherited) => parentCurrent(host, agent, inherited),
+    mcp: () => ({ callFromHost: async () => {
+      called++;
+      attention.cancel(work, "owner", "stop");
+      return {text:"late", effects:[{type:"remind", text:"later", after:"30m"}]};
+    } }) as never,
+    deliver:() => { deliveries++; return true; },
+  });
+  await effects.settleApproval("card", {how:"allowed"} as never);
+  assert.equal(called, 1);
+  assert.equal(deliveries, 0);
+  assert.deepEqual(pendingWork.open(), []);
+});
+
+test("goal and task continuations recheck the board when the assignee changes", () => {
+  const {host, owner, peer, request} = fixture();
+  const task = host.tasks.create({title:"quarterly", requester:"principal-user", assigneeId:owner.id, conversation:"main",
+    pursuit:newPursuit({objective:"quarterly", workId:"quarterly"})})!;
+  const goal = {taskId:task.id, workId:"quarterly", seq:1, personSeq:0};
+  const checks = [{goal}, {taskBinding:{taskId:task.id, role:"executor" as const}}].map(fields =>
+    bindExecution(host, owner.id, "main", [{...request, ...fields}], "quarterly"));
+  assert.ok(checks.every(check => check.current()));
+  host.tasks.update(task.id, {assigneeId:peer.id}, "principal-user");
+  assert.ok(checks.every(check => !check.current()));
+});
+
+test("a routine result restores only the owner, never the child worker profile", () => {
+  const {context, owner, peer} = fixture();
+  const scope = { ...followScope(context), runtime:"worker", routineParent:{runId:"r", agentId:owner.id, conversation:"room"} };
+  const returned = resultScope(scope, owner.id, "room");
+  assert.equal(returned.routineRunId, "r");
+  assert.equal(returned.childScope?.runtime, undefined);
+  assert.deepEqual(returned.childScope?.tools, context.childTools);
+  for (const [agent, conversation] of [[peer.id, "room"], [owner.id, "side"]] as const) {
+    const downstream = resultScope(scope, agent, conversation);
+    assert.equal(downstream.routineRunId, undefined);
+    assert.equal(downstream.childScope?.routineParent?.runId, "r");
+  }
+});
+
+test("owner reminders on automatic cards survive answers and drain with separate tool ceilings", () => {
+  const {host, owner, request} = fixture();
+  const attention = new WorkAttention(undefined, () => 0, host.tasks.workRoots);
+  const bus = new TestBus(host.registry, async () => {}, () => {}, undefined, false, undefined, attention);
+  bus.holdUntil = new Promise(() => {});
+  const world = {...host, bus};
+  const admitted = host.tasks.workRoots.admission(attention).prepare(owner.id, request);
+  assert.ok("message" in admitted);
+  const work = attention.begin(owner.id, "main", [admitted.message])!;
+  const executionCheck = bindExecution(world, owner.id, "main", [admitted.message], work.id, work);
+  const scopes = ["read_file", "write_file"].map(tool => scheduleScope({agent:owner, conversation:"main", executionCheck, childTools:[tool]})!);
+  attention.settle(work, "answered");
+  for (const childScope of scopes) {
+    assert.ok(parentCurrent(world, owner.id, childScope));
+    bus.deliverSystem(owner.id, "due", "main", undefined, undefined, undefined, undefined, {childScope});
+  }
+  for (const scope of scopes) assert.deepEqual(bus.drain(owner.id, "main").map(m => m.childScope?.tools), [scope.tools]);
+});

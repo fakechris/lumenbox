@@ -1,6 +1,5 @@
 /** Host-owned delegation boundary. Never parse these fields out of a model's brief. */
 import { createHash } from "node:crypto";
-import { isRoutineConversation } from "./routine-session.ts";
 import type { ToolContext } from "./tools.ts";
 import type { Runtime } from "./provider-fallback.ts";
 import { workerSlots } from "../config-custom-models.ts";
@@ -9,6 +8,7 @@ import type { TaskBinding } from "./execution-binding.ts";
 import type { MemberStamp } from "./org-reads.ts";
 
 export interface ChildScope {
+  lineage?: import("./derived-execution.ts").Lineage;
   principalId?: string;
   orgReader?: MemberStamp;
   workId?: string;
@@ -87,14 +87,16 @@ export function itemScope(scope: ChildScope | undefined, index: number) {
   return choice ? { ...base, worker: choice } : base;
 }
 
-/** A peer retains its own identity, runtime and policy. Carry only the routine's constraints. */
+/** A peer retains its own identity, runtime and policy. Carry its sender's execution constraints. */
 export function routinePeerScope(context: ToolContext): ChildScope | undefined {
-  const run = context.conversation ? context.routineRunOf?.(context.conversation) : undefined;
-  const parent = context.routineParent ?? (context.conversation && isRoutineConversation(context.conversation)
+  const run = context.conversation && context.routineRunId ? context.routineRunOf?.(context.conversation) : undefined;
+  const parent = context.routineParent ?? (context.conversation && context.routineRunId
     ? { runId: context.routineRunId, agentId: context.agent.id, conversation: context.conversation, routineSlug: run?.routineSlug, hostOutbound: run?.hostOutbound }
     : undefined);
-  if (!parent) return undefined;
-  return { routineParent: parent, tools: context.childTools, boxId: context.registry?.boxOf?.(context.agent.id)?.id };
+  const inherited = context.executionCheck ? { lineage: context.executionCheck.lineage, tools: context.childTools } : undefined;
+  if (!parent) return inherited;
+  if (!parent.runId) throw new Error("Missing delegated routine identity.");
+  return { ...inherited, routineParent: parent, tools: context.childTools, boxId: context.registry?.boxOf?.(context.agent.id)?.id };
 }
 
 export function childScope(context: ToolContext): ChildScope {
@@ -147,7 +149,8 @@ export function planChild(bus: ToolContext["bus"], registry: ToolContext["regist
   return async (agentId, conversation, brief, workId, parent, scope, itemId) => {
     const work = workId ? bus.workAttention?.forId(agentId, parent ?? "main", workId) : undefined;
     if (workId && !work) throw new Error("Plan work is cancelled or no longer admitted");
-    bus.sendFromUser(agentId, brief, { conversation, ...childAdmission(scope, itemId ?? conversation), ...(work ? {work} : {}), steerable: false, origin: "host:orchestrate", maxTextLength: brief.length });
+    bus.sendFromUser(agentId, brief, { execution: {kind:"derived",source:"child",id:itemId ?? conversation},
+      conversation, ...childAdmission(scope, itemId ?? conversation), ...(work ? {work} : {}), steerable: false, origin: "host:orchestrate", maxTextLength: brief.length });
     await bus.runExclusive(agentId, { conversation });
     return (registry.readTranscript(agentId, conversation) as { role?: string; kind?: string; text?: string }[])
       .filter(entry => entry.role === "assistant" && entry.kind === undefined && typeof entry.text === "string")

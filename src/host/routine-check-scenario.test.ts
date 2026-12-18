@@ -1,3 +1,4 @@
+import { fixtureAdmission } from "../testing/admission.ts";
 /**
  * A routine with a check of its own, on the real stack with a scripted model (docs/43): the scheduler, the run ledger
  * on disk, `runRoutine`, the bus and the registry are the real ones; the box is the episode's, with a shell that plays
@@ -80,7 +81,7 @@ test("a routine whose check finds nothing new starts no turn: every idle window 
             const run = runRoutine({
               registry, bus, usage: { spentByTurns: () => 0 },
               prompt: (who, text, options) => registry.withContext(who, options.conversation ?? "main", async () => {
-                bus.sendFromUser(who, text, options);
+                bus.sendFromUser(who, text, fixtureAdmission(options));
                 await bus.runExclusive(who, { userDriven: true, conversation: options.conversation ?? "main" });
               }),
               settleIn: (agentId, conversation) => conversationIdle(bus, agentId, conversation),

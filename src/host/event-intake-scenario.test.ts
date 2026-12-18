@@ -1,3 +1,4 @@
+import { fixtureAdmission } from "../testing/admission.ts";
 /**
  * The one intake for events, on the real stack with a scripted model (INV-2643, docs/117 §3.3, docs/43).
  *
@@ -76,7 +77,7 @@ async function hostOver(world: { bus: AgentBus; registry: AgentRegistry; frontId
         const run = runRoutine({
           registry, bus, usage: { spentByTurns: () => 0 },
           prompt: (who, text, options) => registry.withContext(who, options.conversation ?? "main", async () => {
-            bus.sendFromUser(who, text, options);
+            bus.sendFromUser(who, text, fixtureAdmission(options));
             await bus.runExclusive(who, { conversation: options.conversation ?? "main" });
           }),
           settleIn: (agentId, conversation) => conversationIdle(bus, agentId, conversation),
@@ -112,7 +113,7 @@ async function hostOver(world: { bus: AgentBus; registry: AgentRegistry; frontId
     const ask = async (chat: string, messageId: string, text: string): Promise<void> => {
       const conversation = conversationIdFor(chat);
       const reply = await answerEvent(intake, { agentId: frontId, subject: text, conversation, replyTo: chat, messageId }, async () => {
-        bus.sendFromUser(frontId, text, { conversation, steerable: false, messageId });
+        bus.sendFromUser(frontId, text, fixtureAdmission({ conversation, steerable: false, messageId }));
         await bus.runExclusive(frontId, { userDriven: true, conversation });
         await conversationIdle(bus, frontId, conversation);
         return replyFor(frontId, messageId, conversation);
@@ -191,6 +192,11 @@ test("while a routine is mid-run a simple group question is answered at once; a 
       await world.settled();
       await bus.idle();
 
+      assert.ok(!world.ledger().some(event => /Queue is empty/.test(event.subject)), "old owner cannot publish a late result");
+      await host.scheduler.tick();
+      assert.ok((await host.scheduler.runNow("queue-check")).ok);
+      await until(() => world.ledger().some(event => /Queue is empty/.test(event.subject)), "a new execution reports its result");
+
       // The ledger, as a third process would read it: each event and what was done about it.
       const events = world.ledger();
       const steps = (subject: RegExp) => events.find(event => subject.test(event.subject))?.steps.map(step => step.how);
@@ -236,8 +242,8 @@ test("work taken to the background that a restart dropped is said to the group t
       const second = world.process(reborn);
       const dropped = await reborn.sweep({
         dropForkAdmissions: () => bus.dropAdmissionsWhere(isForkChild), endForkTurns: () => 0, agentExists: () => true, jobStatus: async () => undefined,
-        lastWordsOf: () => undefined, noteQueued: (agentId, conversation, tag) => bus.hasQueuedText(agentId, conversation, tag),
-        deliver: (agentId, text, conversation, workId) => bus.deliverSystem(agentId, text, conversation, workId) !== undefined || bus.inboxless,
+        lastWordsOf: () => undefined, noteQueued: (agentId, conversation, id) => bus.hasQueuedFork(agentId, conversation, { forkReceipt: id }),
+        deliver: (agentId, text, conversation, workId, forkReceipt) => bus.deliverSystem(agentId, text, conversation, workId, undefined, undefined, undefined, { forkReceipt }) !== undefined || bus.inboxless,
       });
       assert.equal(dropped.length, 1, "the restart dropped the fork");
       const inGroup = () => world.sent.filter(row => row.chat === GROUP).map(row => row.text);
@@ -278,7 +284,7 @@ test("an urgent call while a routine is mid-run: the run makes way within one ro
       return { say: "db-1 was at 97%. I cleared the temp files; it is at 61% now." }; }
     if (opened.includes("Queue check")) {
       routineRounds += 1;
-      if (routineRounds === 1) return { call: "bash", input: { command: "echo checking the queue" } };
+      if (routineRounds === 1) return { call: "read_file", input: { path: "/home/box/work/queue" } };
       await routine.held;
       return { say: "Queue is empty." };
     }
@@ -326,7 +332,9 @@ test("an urgent call while a routine is mid-run: the run makes way within one ro
       const said = world.sent.slice(before);
       assert.match(said.find(row => row.chat === GROUP)!.text, /紧急：Disk alert——db-1 disk at 97%。Nova ?正在处理/);
       assert.deepEqual(said.find(row => row.chat === GROUP)!.purpose, { kind: "notice", about: "urgent event: disk-alert", urgent: true, from: frontId }, "not kept waiting for a quiet conversation");
-      assert.match(said.find(row => row.chat === OTHER)!.text, /Nova ?同时在处理一件紧急的事（Disk alert：db-1 disk at 97%），你这边的回答不受影响/);
+      const other = said.find(row => row.chat === OTHER)!;
+      assert.match(other.text, /Nova ?同时在处理一件紧急的事，你这边的回答不受影响/);
+      assert.doesNotMatch(JSON.stringify(other), /Disk alert|disk-alert|db-1 disk/);
       assert.equal(alertAtWork && world.sent.every(row => !row.text.includes("cleared the temp files")), true, "all of that before the agent's own turn on it ended");
       const listed = world.exceptions.list().filter(entry => entry.urgent === true && entry.resolvedAt === undefined);
       assert.deepEqual(listed.map(entry => [entry.subject, entry.agent]), [["disk-alert", frontId]], "and it is listed as needing a person");

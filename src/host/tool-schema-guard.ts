@@ -35,9 +35,9 @@ export class WireProtocolError extends Error {
 
   constructor(toolName: string, missingFields: readonly string[], streak: number) {
     super(
-      `Wire protocol error: ${streak} consecutive tool calls arrived with empty arguments ` +
+      `[wire_protocol_error] ${streak} tool calls requiring input arrived with empty arguments ` +
         `(latest: ${toolName} missing ${missingFields.join(", ")}). ` +
-        `Check the custom model wire protocol setting (anthropic vs openai).`
+        `These calls did not run. Check model output and argument handling before changing protocol settings.`
     );
     this.name = "WireProtocolError";
     this.toolName = toolName;

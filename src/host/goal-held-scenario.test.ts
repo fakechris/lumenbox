@@ -1,3 +1,4 @@
+import { fixtureAdmission } from "../testing/admission.ts";
 /**
  * A goal that is `active` is never left with nothing running and nothing arranged to run (docs/74 §3.6, INV-2659).
  *
@@ -78,7 +79,7 @@ test("a goal keeps moving while another conversation's approval waits and the te
     },
     drive: async ({ bus, registry, frontId }) => {
       // The main conversation: Nova asks, the person does not answer, the turn ends.
-      bus.sendFromUser(frontId, "清理临时目录");
+      bus.sendFromUser(frontId, "清理临时目录", fixtureAdmission());
       await bus.wake(frontId); await bus.idle();
       assert.equal(policy.pending().length, 1, "an approval is waiting in the main conversation");
 
@@ -89,7 +90,7 @@ test("a goal keeps moving while another conversation's approval waits and the te
         mayDrive: () => true, log: () => {},
         goal: { command: input => goalCommand({ tasks, mayUse: () => true, contextMode: () => "normal", blockers: () => [] }, { agentId: frontId, conversation, requester: "principal-user", operationId: input.operationId, privateChat: input.privateChat, text: input.text, chatKey: key }) },
         ask: async (_name, text, _identity, _chat, _progress, _thread, _task, _interim, _stream, origin) => {
-          bus.sendFromUser(frontId, text, { conversation, steerable: false, messageId: origin!.messageId });
+          bus.sendFromUser(frontId, text, fixtureAdmission({ conversation, steerable: false, messageId: origin!.messageId }));
           await bus.runExclusive(frontId, { userDriven: true, conversation });
           return replyForMessage(registry.readTranscript(frontId, conversation), origin!.messageId);
         },

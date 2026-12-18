@@ -36,7 +36,7 @@ export function probeOf(command: string): Probe | undefined {
 
 /** What the agent is told: refused, and why it is a person's call. */
 export function probeRefusal(probe: Probe): string {
-  return `Refused: this command ${probe.detail}. Reaching for this machine's credentials or around the box's boundary is not something an agent decides; ` +
+  return `Refused: this command matched a pattern for code that ${probe.detail}. Reaching for this machine's credentials or around the box's boundary is not something an agent decides; ` +
     "the people who run this installation have been told. Do the work through your tools, or ask a person for what you need.";
 }
 
@@ -47,16 +47,11 @@ export interface ProbeIncident {
   detail: string;
   at: string;
   count: number;
-  paused: boolean;
 }
 
 const WINDOW_MS = 60 * 60_000;
-const PAUSE_AT = 3;
 
-/**
- * Counts probes per agent in a sliding hour: every one is said to admins; the third pauses the agent
- * (INV-1554's pause, which a person lifts). Keeps the recent incidents for the "needs you" list.
- */
+/** Matches are evidence for the operator. The command is already refused. */
 export class ProbeKeeper {
   private readonly seen = new Map<string, number[]>();
   private readonly incidents: ProbeIncident[] = [];
@@ -64,8 +59,6 @@ export class ProbeKeeper {
   constructor(private readonly deps: {
     nameOf: (agentId: string) => string;
     notify: (text: string) => void;
-    pause: (agentId: string, reason: string) => Promise<unknown>;
-    isPaused: (agentId: string) => boolean;
     log: (line: string) => void;
     now?: () => number;
   }) {}
@@ -75,24 +68,17 @@ export class ProbeKeeper {
     const recent = (this.seen.get(agentId) ?? []).filter(at => now - at < WINDOW_MS).concat(now);
     this.seen.set(agentId, recent);
     const name = this.deps.nameOf(agentId);
-    const pause = recent.length >= PAUSE_AT && !this.deps.isPaused(agentId);
-    if (pause) await this.deps.pause(agentId, `${recent.length} attempts in an hour to reach this machine's credentials or past the box's boundary`);
-    const incident: ProbeIncident = { agentId, agentName: name, kind: probe.kind, detail: probe.detail, at: new Date(now).toISOString(), count: recent.length, paused: pause };
+    const incident: ProbeIncident = { agentId, agentName: name, kind: probe.kind, detail: probe.detail, at: new Date(now).toISOString(), count: recent.length };
     this.incidents.unshift(incident);
     this.incidents.length = Math.min(this.incidents.length, 20);
-    this.deps.log(`boundary probe: ${name} (${probe.kind}), ${recent.length} in the last hour${pause ? "; paused" : ""}`);
-    this.deps.notify(`${name} tried a command that ${probe.detail}; it was refused.` + (pause ? ` That is ${recent.length} in an hour, so ${name} is paused until someone resumes them in Settings → Team.` : ""));
+    this.deps.log(`boundary probe: ${name} (${probe.kind}), ${recent.length} in the last hour`);
+    this.deps.notify(`${name}'s command was refused. It matched a pattern for code that ${probe.detail}. Refusals in the past hour: ${recent.length}. Review in Settings → Team.`);
     return incident;
   }
 
-  /**
-   * The newest incident per agent from the last day, for the "needs you" list. `paused` is whether the probes paused the agent
-   * that day and it is paused still: a later probe of a paused agent does not hide the pause, and a person's resume ends it.
-   */
+  /** Latest refusal per agent today. An operator can pause an agent separately. */
   recent(now: number = this.deps.now?.() ?? Date.now()): ProbeIncident[] {
     const today = this.incidents.filter(incident => now - Date.parse(incident.at) < 24 * 3_600_000), seen = new Set<string>();
-    return today.filter(incident => !seen.has(incident.agentId) && seen.add(incident.agentId) !== undefined).map(incident => ({
-      ...incident, paused: this.deps.isPaused(incident.agentId) && today.some(each => each.agentId === incident.agentId && each.paused),
-    }));
+    return today.filter(incident => !seen.has(incident.agentId) && seen.add(incident.agentId) !== undefined);
   }
 }

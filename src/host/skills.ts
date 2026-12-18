@@ -14,6 +14,7 @@ import { type RoutineEnd, routineEndFrom } from "./routine-end.ts";
 import { type RoutineOutboundDeclaration, routineOutboundFrom } from "./routine-grants.ts";
 import { declaredTools, routineReadDefaults, routineReadTool } from "./side-effects.ts";
 import { declaresDesktop } from "./desktop-tools.ts";
+import { isMcpEntry } from "./scopes.ts";
 import { engineToolNames } from "./engine-tools.ts";
 import { DOCKER_BOX_PATHS } from "./box-paths.ts";
 import { type Urgency, urgencyOf } from "./event-urgency.ts";
@@ -129,17 +130,11 @@ export interface Skill {
   authoredBy?: string;
   /** Why it exists, in the author's words. Shown wherever the routine is listed. */
   because?: string;
-  /**
-   * Off until a person turns it on.
-   *
-   * `paused: true` in the frontmatter. A routine that arrived from a template starts this way
-   * (docs/29): the host writes the line if the importing bot forgot it, the scheduler and the
-   * listener skip it, and the automations row is where it is switched on. One line, no second
-   * store — the same reason a schedule is a line and not an object.
-   */
+  /** A template routine starts paused in its frontmatter. Automations changes that same line (docs/29). */
   paused?: boolean;
   /** `when_idle: run` — it runs however long nobody has written to the box (INV-741); a weekly report, say. `pause` is said explicitly, which holds an organisation's routine too (INV-3001). */
   whenIdle?: "run" | "pause";
+  overlap?: "coalesce" | "skip";
   /** How the routine may act (INV-1458); absent means auto. */
   mode?: "off" | "observe" | "auto";
   /** `urgency: urgent` — what this routine is fired by, finds, or stops for takes attention (event-intake.ts, INV-2643). */
@@ -273,14 +268,7 @@ const PRIOR_CONTEXT = /\bas (?:above|discussed|mentioned)\b|\bearlier in (?:this
 /** Our own tool names, from the one place every tool is declared. */
 export const KNOWN_TOOL_NAMES: ReadonlySet<string> = new Set([...declaredTools(), "connector_request", "FindMcpTool", "UseMcpTool"]);
 
-/**
- * `allowed-tools:` read into our names, and what could not be read.
- *
- * Accepts a comma- or space-separated list, optionally in `[brackets]`. Claude Code's names map
- * through `engine-tools.ts`, which is what hub skills are written against. `mcp__server__tool` is
- * Claude Code's spelling of our `server__tool`. A name that is neither ours nor mapped is reported
- * and contributes nothing.
- */
+/** Map hub names and validated MCP entries. Unknown names grant nothing. */
 export function allowedToolsFrom(raw: string, ours: ReadonlySet<string> | undefined = undefined): { tools: string[]; unknown: string[] } {
   const names = raw.replace(/^\s*\[|\]\s*$/g, "").split(/[\s,]+/).map(name => name.trim().replace(/^["']|["']$/g, "")).filter(name => name !== "");
   const tools = new Set<string>();
@@ -288,8 +276,12 @@ export function allowedToolsFrom(raw: string, ours: ReadonlySet<string> | undefi
   for (const name of names) {
     const mapped = engineToolNames(name);
     if (mapped !== undefined) for (const tool of mapped) tools.add(tool);
-    else if (name.startsWith("mcp__")) tools.add(name.slice("mcp__".length));
-    else if (ours === undefined || ours.has(name) || name.includes("__")) tools.add(name);
+    else if (name.includes("__")) {
+      const target = name.startsWith("mcp__") ? name.slice("mcp__".length) : name;
+      if (isMcpEntry(target)) tools.add(target);
+      else unknown.push(name);
+    }
+    else if (ours === undefined || ours.has(name)) tools.add(name);
     else unknown.push(name);
   }
   return { tools: [...tools], unknown };
@@ -319,6 +311,7 @@ export const SKILL_FRONTMATTER_KEYS: ReadonlySet<string> = new Set([
   "match",
   "chat",
   "paused",
+  "overlap",
   "when_idle",
   "urgency",
   "until",
@@ -557,6 +550,10 @@ export function skillFrom(
   }
 
   // Whether it runs when nobody has written to the box for days (INV-741, routine-idle.ts). Absent is pause.
+  const overlap = parsed.meta.overlap?.trim();
+  if (overlap && (!schedule || schedule.at !== undefined || (overlap !== "coalesce" && overlap !== "skip"))) {
+    return { problem: slug + ': overlap requires a recurring schedule and "coalesce" or "skip".' };
+  }
   const whenIdle = parsed.meta.when_idle?.trim();
   if (whenIdle !== undefined && whenIdle !== "" && whenIdle !== "run" && whenIdle !== "pause") {
     return { problem: `${slug}: when_idle must be "run" or "pause", not "${whenIdle}".` };
@@ -596,6 +593,7 @@ export function skillFrom(
       ...(parsed.meta.authored_by ? { authoredBy: parsed.meta.authored_by.trim() } : {}),
       ...(parsed.meta.because ? { because: parsed.meta.because.trim() } : {}),
       ...(parsed.meta.paused?.trim() === "true" ? { paused: true } : {}),
+      ...(overlap === "coalesce" || overlap === "skip" ? { overlap } : {}),
       ...(whenIdle === "run" || whenIdle === "pause" ? { whenIdle } : {}),
       ...(mode !== undefined ? { mode } : {}),
       ...(urgency === "urgent" ? { urgency } : {}),
@@ -872,17 +870,11 @@ export async function loadSkills(
  */
 export class SkillCache {
   private loaded: SkillsLoad = { skills: [], problems: [], read: false };
-  /**
-   * When the last read finished, or undefined if there has not been one.
-   *
-   * Undefined rather than zero, because "never read" and "read at time zero" are different states
-   * and conflating them means the first call can be mistaken for a fresh cache. With a wall clock
-   * that never happens — the difference from zero is decades — so it works by accident and fails the
-   * moment the clock is injected, which is exactly what the test that found this does.
-   */
+  // Undefined distinguishes "never read" from a read at time zero.
   private attemptAt: number | undefined;
   private inFlight: Promise<void> | undefined;
   private started = 0;
+  private readAt = 0;
 
   constructor(
     private readonly source: () => SkillSource | undefined,
@@ -899,6 +891,12 @@ export class SkillCache {
   /** What was last read. Synchronous, because prompt assembly is. */
   current(): SkillsLoad {
     return this.loaded;
+  }
+
+  async readFresh(): Promise<SkillsLoad | undefined> {
+    const before = this.started;
+    const loaded = await this.refresh(true);
+    return this.readAt > before ? loaded : undefined;
   }
 
   /**
@@ -942,6 +940,7 @@ export class SkillCache {
         // one reads as "you have none" rather than "we could not check".
         if (loaded.read) {
           this.loaded = loaded;
+          this.readAt = this.started;
         }
       } catch {
         // Same reasoning for anything loadSkills did not catch itself.

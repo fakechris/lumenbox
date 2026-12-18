@@ -24,7 +24,7 @@
 
 import { CODE_TOOLS, DESK_TOOLS, TEAM_TOOLS, WEB_TOOLS } from "./catalog.ts";
 import type { Rule } from "./rules.ts";
-import { sideEffectOf, tierAsks, type TierGateMode } from "./side-effects.ts";
+import { fixedToolTier, tierAsks, type TierGateMode } from "./side-effects.ts";
 import { isHostCommand, namesTool } from "./local-tool-names.ts";
 
 export type ToolPermission = "allow" | "ask";
@@ -147,7 +147,7 @@ export function orgFloor(
   let floor: OrgFloor | undefined;
   for (const rule of context.rules) {
     if (rule.source === "agent" || rule.effect === "allow") continue;
-    if (rule.commands.length > 0 || rule.hosts.length > 0 || rule.principals.length > 0) continue;
+    if (rule.commands.length > 0 || rule.paths?.length || rule.hosts.length > 0 || rule.principals.length > 0) continue;
     if (rule.tools.length === 0 || !(rule.tools.includes("*") || namesTool(rule.tools, tool))) continue;
     const agents = rule.agents ?? [];
     if (agents.length > 0 && !agents.some(entry => entry === agent.id || entry.toLowerCase() === agent.name.toLowerCase())) continue;
@@ -157,7 +157,7 @@ export function orgFloor(
   if (floor !== undefined) return floor;
   if (isHostCommand(tool)) return { effect: "ask", source: "a command on the person's own machine always asks" };
   if (context.approvalTools.includes(tool)) return { effect: "ask", source: "the installation's approval list of tools that always ask" };
-  const tier = sideEffectOf(tool).tier;
-  if (context.tierGate === "enforce" && tierAsks(tier)) return { effect: "ask", source: `the side-effect gate asks for every ${tier} call` };
+  const tier = fixedToolTier(tool);
+  if (context.tierGate === "enforce" && tier && tierAsks(tier)) return { effect: "ask", source: `the side-effect gate asks for every ${tier} call` };
   return undefined;
 }

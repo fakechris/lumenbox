@@ -8,7 +8,8 @@
  */
 
 import { envNumber } from "../config.ts";
-import { spawn, type ChildProcess } from "node:child_process";
+import type { ChildProcess } from "node:child_process";
+import { scopedSpawn, stopSupervisor } from "./scope-supervisor.ts";
 import { createHash } from "node:crypto";
 import { closeSync, mkdirSync, openSync, readdirSync, statSync, unlinkSync, writeSync } from "node:fs";
 import { join } from "node:path";
@@ -408,7 +409,7 @@ export type Adopt = (input: { child: ChildProcess; command: string; head: Buffer
  * `confine` is the native box's sandbox (confinement.ts, INV-1700): given, the shell is started
  * inside it or not at all, and a failure that looks like one of its refusals says so.
  */
-export function runShell(request: ExecRequest, pinned: Record<string, string> = {}, adopt?: Adopt, confine?: Confine): Promise<ExecResult> {
+export function runShell(request: ExecRequest, pinned: Record<string, string> = {}, adopt?: Adopt, confine?: Confine, onSpawn?: (child: ChildProcess) => void): Promise<ExecResult> {
   const command = request.command?.trim();
   if (!command) {
     return Promise.reject(new Error("command must be a non-empty string"));
@@ -444,7 +445,7 @@ export function runShell(request: ExecRequest, pinned: Record<string, string> = 
     // Inherited by everything the command starts, which is the point — the expensive thing
     // is usually a build, not the shell. Not a guarantee: the agent has sudo and could
     // renice itself back. It is the same accident-prevention line as the desktop tokens.
-    const child = spawn(argv.command, argv.args, {
+    const child = scopedSpawn(!!onSpawn, argv.command, argv.args, {
       // With a session the script does its own cd; without one, honour the request.
       cwd: startIn,
       env: {
@@ -464,6 +465,7 @@ export function runShell(request: ExecRequest, pinned: Record<string, string> = 
       detached: true,
     });
 
+    onSpawn?.(child);
     // One spool pair per command, named by time and a short random suffix so two
     // concurrent commands cannot collide.
     const runId = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
@@ -522,7 +524,7 @@ export function runShell(request: ExecRequest, pinned: Record<string, string> = 
     const timer = setTimeout(() => {
       timedOut = true;
       try {
-        process.kill(-child.pid!, "SIGKILL");
+        if (!stopSupervisor(child.pid!)) process.kill(-child.pid!, "SIGKILL");
       } catch {
         child.kill("SIGKILL");
       }

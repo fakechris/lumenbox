@@ -20,11 +20,11 @@ One Markdown file per rule under ~/.agentbox/rules (AGENTBOX_RULES overrides the
 | `name` | — | one value | no | no | What the rule is called on a consent card and in the audit; the file name when absent. |
 | `effect` | — | one value | yes | no | One of allow, ask, deny. |
 | `tool` | `tools` | comma-separated list | no | yes | Tool names, or * for any tool. |
-| `command` | `commands` | comma-separated list | no | yes | For bash / RunOnHost: the command must start with one of these prefixes. |
-| `host` | `hosts` | comma-separated list, case-insensitive | no | yes | For a tool whose input carries a URL (browser_open, WebFetch): the URL's host, exact or *.example.com. |
-| `path` | `paths` | comma-separated list | no | yes | For a tool whose input carries a path (write_file, edit_file): the path is this directory or under it; `~` is the home directory (INV-1700). |
-| `principal` | `principals` | comma-separated list | no | yes | Only while the turn runs for one of these people, by principal id or name (INV-156). A turn nobody is attributed to — a schedule, a webhook, a restart — never matches. |
-| `agent` | `agents` | comma-separated list | no | yes | Only for these agents' own calls, by id or name (INV-1664). A call by any other agent, or by nobody in particular, never matches. |
+| `command` | `commands` | comma-separated list | no | yes | For bash / RunOnHost, allow matches a complete literal command exactly. List each argument variant separately. ask and deny match text prefixes only, so they cannot enforce general command bans. |
+| `host` | `hosts` | comma-separated list, case-insensitive | no | yes | For browser_open, WebFetch and PoppyRequest, the requested URL's host, exact or *.example.com. Shell commands and redirects need network controls. |
+| `path` | `paths` | comma-separated list | no | yes | File tools only. Match the requested absolute path under this directory. In rules ~ means the execution home. Filesystem controls govern symlinks. |
+| `principal` | `principals` | comma-separated list | no | yes | Only while the turn runs for one of these people, by principal id or name (INV-156). Allow rules bind a unique registered name to its id on first load. Use registered ids to resolve a collision. A turn nobody is attributed to — a schedule, a webhook, a restart — never matches. |
+| `agent` | `agents` | comma-separated list | no | yes | Only for these agents' own calls, by id or name (INV-1664). Allow rules bind names once, just like principal. A call by any other agent, or by nobody in particular, never matches. |
 | body | — | text after the frontmatter | yes | no | The standing instruction, in words a person and the reviewer can read. Required. |
 
 ## 效果

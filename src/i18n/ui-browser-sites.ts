@@ -1,5 +1,6 @@
 /** Settings → Sandboxes → Private sites the browser may open (INV-2368). */
 export const UI_BROWSER_SITES: Record<string, readonly [string, string]> = {
+  "ui.bsites.embedded": ["这台机器和沙盒共享 root 权限。浏览器审批不能隔离沙盒内的程序，已停用签名放行。需要确认的操作请接管桌面完成。", "The host and sandbox share root access. Browser approvals cannot isolate programs in the sandbox. Signed approvals are disabled. Take over the desktop to complete actions that need confirmation."],
   "ui.bsites.title": ["浏览器可打开的内网站点", "Private sites the browser may open"],
   "ui.bsites.about": [
     "一个条目是确切的主机名、地址或 CIDR。主机名在每次连接时解析，只放行它当时解析到的内网地址。",

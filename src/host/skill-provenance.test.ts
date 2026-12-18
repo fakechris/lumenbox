@@ -31,14 +31,20 @@ test("the last writer is remembered across a restart, and the ledger tolerates a
     assert.equal(first.noteWrite({ path: "/home/box/work/skills/retro/SKILL.md", agentId: "bob", agentName: "Bob", tool: "write_file" }), "retro");
     assert.equal(first.noteWrite({ path: "/home/box/work/notes.md", agentId: "bob", agentName: "Bob", tool: "write_file" }), undefined);
     assert.deepEqual(first.noteCommand({ command: "echo x >> ~/work/skills/retro/SKILL.md", agentId: "ada", agentName: "Ada" }), ["retro"]);
-    assert.equal(first.writerOf("retro")?.agentName, "Ada");
-    assert.equal(first.writerOf("retro")?.tool, "bash");
+    assert.equal(first.writerOf("retro")?.agentName, "Bob");
+    assert.equal(first.writerOf("retro")?.tool, "write_file");
 
     appendFileSync(path, "{torn");
     const second = new SkillProvenance(path);
-    assert.equal(second.writerOf("retro")?.agentId, "ada");
+    assert.equal(second.writerOf("retro")?.agentId, "bob");
     assert.equal(second.writerOf("nothing"), undefined);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+test("legacy shell guesses never establish writer authority on upgrade", () => {
+  const path = join(tempDir("upgrade-"), "prov.jsonl");
+  appendFileSync(path, JSON.stringify({ agentId: "ada", slug: "old", tool: "bash" }) + "\n");
+  assert.equal(new SkillProvenance(path).writerOf("old"), undefined);
 });

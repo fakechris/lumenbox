@@ -34,6 +34,7 @@ export type ForkEventKind =
   | "fork.cancelled"
   | "fork.fenced"
   | "fork.reported"
+  | "fork.retained"
   | "fork.merged"
   | "fork.dropped";
 
@@ -41,6 +42,7 @@ export type ForkEventKind =
 export type ForkStatus = "running" | "waiting" | "done" | "stuck" | "fenced" | "cancelled" | "dropped";
 
 export interface ForkEvent {
+  causes?: readonly { id: string; forkReceipt?: string }[];
   report?: string;
   event: ForkEventKind;
   /** The fork ledger's id (pw-…). */
@@ -168,6 +170,13 @@ function statusOf(steps: ForkChild["steps"]): Pick<ForkChild, "status" | "reason
   return { status: "running" };
 }
 
+// Only the host records "stuck" when stop cannot be confirmed. Handoff status
+// from a child is restricted to done, partial, blocked or unstated.
+export function stopUnconfirmed(fork: Pick<ForkChild, "steps">): boolean {
+  return fork.steps.some(step => step.event === "fork.reported" && step.status === "stuck") &&
+    !fork.steps.some(step => step.event === "fork.cancelled");
+}
+
 export class ForkEvents {
   private readonly path: string | undefined;
   private readonly forks = new Map<string, ForkChild>();
@@ -205,7 +214,7 @@ export class ForkEvents {
       scope?: string;
       doNotTouch?: string[];
       doneWhen?: string;
-      childScope?: import("./child-scope.ts").ChildScope; forwardedRequest?: string;
+      causes?: ForkEvent["causes"]; childScope?: import("./child-scope.ts").ChildScope; forwardedRequest?: string;
       routineRunId?: string;
       mode?: ForkMode;
       cwd?: string;
@@ -220,7 +229,7 @@ export class ForkEvents {
     const brief = input.brief.replace(/\s+/g, " ").trim().slice(0, 120);
     const scope = input.scope ?? (brief !== input.brief.trim() ? input.brief : undefined);
     this.record({
-      event: "fork.spawned",
+      event: "fork.spawned", causes: input.causes,
       id: input.id,
       agentId: input.agentId,
       parent: input.parent,
@@ -316,6 +325,10 @@ export class ForkEvents {
   fenced(agentId: string, child: string, tool: string, now = new Date()): void {
     const fork = this.childOf(agentId, child);
     if (fork !== undefined) this.record({ event: "fork.fenced", id: fork.id, detail: tool, at: now.toISOString() });
+  }
+
+  retained(id: string, worktreeStatus: string, now: Date): void {
+    this.record({ event: "fork.retained", id, worktreeStatus: boundWorktreeStatus(worktreeStatus), at: now.toISOString() });
   }
 
   reported(id: string, status: string, reason?: string, now = new Date(), worktreeStatus?: string, report?: string): void {

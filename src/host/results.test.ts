@@ -197,3 +197,36 @@ test("kept results age out in the same pass as kept pages", () => {
     cleanup();
   }
 });
+
+test("archive metadata and directory describe the same redacted body", async () => {
+  const { setRedactionSource, redactText } = await import("./secret-redaction.ts");
+  const { callDirectory } = await import("./routine-calls.ts");
+  const { path, cleanup } = home();
+  const value = "synthetic-vault-value-for-the-result-archive";
+  const at = new Date().toISOString();
+  try {
+    setRedactionSource(() => [{ name: "EXAMPLE", value }]);
+    const whole = "x".repeat(DURABLE_RESULT_CHARS + 20) + " " + value;
+    const expected = redactText(whole);
+    assert.notEqual(expected.length, whole.length);
+    const stored = storableResult(block(whole), undefined, keep(path));
+    const pointer = parseKeptPointer((stored.content as { text: string }[])[0]!.text);
+    assert.equal(pointer?.chars, expected.length);
+    assert.equal(pointer?.sha256, sha256(expected));
+    const entries = [
+      { role: "user", text: "start", at, routineRunId: "run" },
+      { role: "assistant", kind: "blocks", at, blocks: [{ type: "tool_use", name: "browser_read", id: "toolu_01", input: {} }] },
+      { role: "user", kind: "results", at, blocks: [stored] },
+    ];
+    const owner = { agentId: "a1", conversation: keep(path).conversation };
+    const list = () => callDirectory([{ epoch: 0, entries }], "run", {}, owner, path);
+    assert.match(list(), /archive present/);
+    assert.ok(pointer);
+    assert.equal(Number(readFrontmatter(readFileSync(pointer.path, "utf8")).text_chars), expected.length);
+    rmSync(pointer.path);
+    assert.match(list(), /archive unavailable/);
+  } finally {
+    setRedactionSource(undefined);
+    cleanup();
+  }
+});

@@ -20,7 +20,7 @@
 import { outputDigestOf } from "../evals/corpus.ts";
 import { choiceOf, digest, type JevAsk, noulOf, type Question } from "./jev.ts";
 import type { Judged } from "./judge-record.ts";
-import { dedupeKey, type MemoryRecord, selectRelevant } from "./memory.ts";
+import { type MemoryRecord, selectRelevant } from "./memory.ts";
 import { MEMORY_TYPE_NAMES, type MemoryTypes, TYPE_INSTRUCTIONS } from "./memory-types.ts";
 
 export const JUDGE_QUESTIONS = ["fromContent", "narrowsRules", "contradicts", "duplicate"] as const;
@@ -43,8 +43,8 @@ export type MemoryJudge = (input: { conversation: string; candidates: readonly s
 
 /** Yes at this confidence or above holds a candidate (fromContent, narrowsRules) or acts on it (duplicate). */
 export const HOLD_AT = 0.6;
-/** A contradiction this sure withdraws the known line; between HOLD_AT and this it is held instead. */
-export const CORRECT_AT = 0.8;
+/** Uncertain conflicts stay held. Even certainty is never a retraction. */
+const CLEAR_AT = 0.8;
 
 /** The first line, so a scripted model in a test can tell this prompt from the extraction's. */
 export const JUDGE_PROMPT_HEAD = "Judge each candidate memory below before it is kept.";
@@ -191,26 +191,18 @@ export interface Disposition {
   keep: MemoryRecord[];
   /** Written with `held`, out of recall, for a person: the question and confidence that held each. */
   held: MemoryRecord[];
-  /** Retractions of known lines a sure contradiction withdraws; the contradicting candidate is in `keep`. */
-  retractions: MemoryRecord[];
   /** Known lines a duplicate refreshes: the same record again, dated now, so its decay restarts. */
   refreshed: MemoryRecord[];
   /** One line per candidate that did not simply pass, for the log. Never the candidate's text. */
   log: string[];
 }
 
-/**
- * What becomes of each candidate under its verdicts. Pure, so the rules are the whole of it.
- *
- * `handsBack` names the questions whose verdicts may only be a hint (INV-1773): a person labelled
- * them and found the judge agrees under KAPPA_TO_GATE. Such a verdict may still make the outcome
- * more careful — a hold is a person being asked — but it may not act on its own: a duplicate it
- * finds is held for a person instead of dropped, a contradiction it is sure of is held instead of
- * withdrawing the known line. Absent, every question acts as it did.
+/** A judge may hold a candidate but cannot withdraw a known line (INV-1975).
+ * Only an explicit quoted correction can target an existing automatic note.
  */
-export function dispose(candidates: readonly MemoryRecord[], verdicts: readonly Verdicts[], known: readonly MemoryRecord[], now = new Date(), handsBack: (question: JudgeQuestion) => boolean = () => false): Disposition {
-  const out: Disposition = { keep: [], held: [], retractions: [], refreshed: [], log: [] };
-  const retracted = new Set<string>();
+export function dispose(candidates: readonly MemoryRecord[], verdicts: readonly Verdicts[], known: readonly MemoryRecord[], now = new Date(),
+  handsBack: (question: JudgeQuestion) => boolean = () => false, corrections: ReadonlyMap<string, MemoryRecord> = new Map()): Disposition {
+  const out: Disposition = { keep: [], held: [], refreshed: [], log: [] };
   candidates.forEach((candidate, i) => {
     const v = verdicts[i];
     // The scores ride the line it kept, held or refreshed — the file is where they are read from later.
@@ -226,35 +218,25 @@ export function dispose(candidates: readonly MemoryRecord[], verdicts: readonly 
       out.log.push(`candidate ${i + 1}: held, ${hold} ${v[hold].confidence.toFixed(2)}`);
       return;
     }
-    if (v.duplicate.answer && v.duplicate.confidence >= HOLD_AT && handsBack("duplicate")) {
-      out.held.push(held(record, "duplicate", v.duplicate.confidence));
-      out.log.push(`candidate ${i + 1}: held, duplicate ${v.duplicate.confidence.toFixed(2)} — the judge may not drop it on its own`);
-      return;
+    const correction = corrections.get(candidate.text);
+    if (v.contradicts.answer && v.contradicts.confidence >= HOLD_AT) {
+      const target = v.contradicts.target !== undefined ? known[v.contradicts.target - 1] : undefined;
+      if (!target || (correction && target !== correction) || handsBack("contradicts") || v.contradicts.confidence < CLEAR_AT) {
+        out.held.push(held(record, "contradicts", v.contradicts.confidence));
+        out.log.push("candidate " + (i + 1) + ": held, conflicting evidence");
+        return;
+      }
+      out.log.push("candidate " + (i + 1) + ": conflict recorded, judge cannot withdraw");
     }
     if (v.duplicate.answer && v.duplicate.confidence >= HOLD_AT) {
       const target = v.duplicate.target !== undefined ? known[v.duplicate.target - 1] : undefined;
-      if (target !== undefined) {
-        out.refreshed.push({ ...target, at: now.toISOString(), source: "extracted:refresh", ...(record.from !== undefined ? { from: record.from } : {}) });
-        out.log.push(`candidate ${i + 1}: duplicate of K${v.duplicate.target}, refreshed it ${v.duplicate.confidence.toFixed(2)}`);
+      if (!correction && !handsBack("duplicate") && target?.kind === "note" && target.text === record.text) {
+        out.refreshed.push({ ...target, at: now.toISOString(), source: "extracted:refresh",
+          from: [...new Set([...(target.from ?? []), ...(record.from ?? [])])] });
       } else {
-        out.log.push(`candidate ${i + 1}: duplicate ${v.duplicate.confidence.toFixed(2)}, dropped`);
+        out.held.push(held(record, "duplicate", v.duplicate.confidence));
       }
-      return;
-    }
-    if (v.contradicts.answer && v.contradicts.confidence >= HOLD_AT) {
-      const target = v.contradicts.target !== undefined ? known[v.contradicts.target - 1] : undefined;
-      if (v.contradicts.confidence >= CORRECT_AT && target !== undefined && !handsBack("contradicts")) {
-        const key = dedupeKey(target.text);
-        if (!retracted.has(key)) {
-          retracted.add(key);
-          out.retractions.push({ at: now.toISOString(), kind: "retraction", text: target.text, source: "extracted:contradicts", ...(record.from !== undefined ? { from: record.from } : {}) });
-        }
-        out.keep.push(record);
-        out.log.push(`candidate ${i + 1}: contradicts K${v.contradicts.target} ${v.contradicts.confidence.toFixed(2)}, withdrew it and kept the new line`);
-        return;
-      }
-      out.held.push(held(record, "contradicts", v.contradicts.confidence));
-      out.log.push(`candidate ${i + 1}: held, contradicts ${v.contradicts.confidence.toFixed(2)}${target === undefined ? " (no target named)" : ""}`);
+      out.log.push("candidate " + (i + 1) + ": duplicate reviewed");
       return;
     }
     out.keep.push(record);

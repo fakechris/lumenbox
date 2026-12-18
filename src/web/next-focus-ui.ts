@@ -209,27 +209,32 @@ function expiredAskCard(tool, agent) {
 function renderSideNeeds() {
   var box = $("needs-box"), needs = $("needs"), list = $("needs-list"), meta = $("needs-meta");
   if (!needs) return;
-  var count = next.mine.length, toRead = (next.unread || []).length; // only what needs the person is counted (docs/121 §3)
+  var groups = inboxGroups(next.mine), count = groups.length, toRead = (next.unread || []).length; // only what needs the person is counted (docs/121 §3)
   needs.hidden = count === 0;
   needs.textContent = t("ui.next.side.needs", { n: count });
   var snoozed = taskRows().filter(function (row) { return putOff(row); }).length;
   var todayStart = new Date(); todayStart.setHours(0, 0, 0, 0);
   var resolvedToday = taskRows().filter(function (row) { return row.receipt && Date.parse(row.receipt.at || "") >= todayStart.getTime(); }).length;
-  if (box) box.hidden = count === 0 && snoozed === 0 && resolvedToday === 0 && toRead === 0;
+  var past = next.noticeHistory && next.noticeHistory.length;
+  if (box) box.hidden = count === 0 && snoozed === 0 && resolvedToday === 0 && toRead === 0 && !past;
   if (list) {
     list.replaceChildren();
-    next.mine.slice(0, 3).forEach(function (item) {
+    groups.slice(0, 3).forEach(function (rows) {
+      var item = rows[0];
       var btn = el("button", "side-need-item");
       btn.type = "button";
-      btn.appendChild(el("span", "", itemTitle(item) || owedText(item)));
+      btn.appendChild(el("span", "", (itemTitle(item) || owedText(item)) + (rows.length > 1 ? " (" + rows.length + ")" : "")));
       btn.addEventListener("click", function () {
+        if (rows.length > 1) { showInboxRow(item); return; }
         if (goToItem(item)) return; // its message, else the place that resolves it, as its inbox row (next-land-ui.ts)
         // Neither: it is in its agent's conversation, as an entry of the pill (INV-2871); open that entry. Never a press that shows nothing.
         var targetAgent = itemAgent(item), targetConv = itemConversation(item);
-        if (!targetAgent) { navigateView("inbox"); return; }
+        if (!targetAgent) { showInboxRow(item); return; }
         if (targetConv !== "main" && typeof showConversation === "function") showConversation(targetAgent, targetConv); else openChat(targetAgent);
         var agent = next.agents[chat.agentId], entry = agent ? entryFor(dockEntries(agent), item) : null;
-        openFocusNeed(entry ? entry.id : "");
+        // No entry of the pill stands for it in the conversation that opened: its row of the inbox, never a chat that says nothing (INV-3239).
+        if (!entry) { showInboxRow(item); return; }
+        openFocusNeed(entry.id);
       });
       list.appendChild(btn);
     });
@@ -241,6 +246,11 @@ function renderSideNeeds() {
       var read = el("button", "side-to-read", t("ui.next.side.toRead", { n: toRead }));
       read.type = "button"; read.addEventListener("click", function () { navigateView("inbox"); });
       meta.appendChild(read);
+    }
+    if (past && !count && !toRead) {
+      var older = el("button", "side-to-read", t("ui.next.inbox.history", { n: past }));
+      older.type = "button"; older.addEventListener("click", function () { navigateView("inbox"); });
+      meta.appendChild(older);
     }
     if (snoozed > 0) meta.appendChild(el("span", "", t("ui.next.side.snoozed", { n: snoozed })));
     if (resolvedToday > 0) meta.appendChild(el("span", "", t("ui.next.side.resolvedToday", { n: resolvedToday })));

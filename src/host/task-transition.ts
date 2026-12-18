@@ -137,6 +137,18 @@ function endsContinuation(task: Task, changes: TaskUpdate, status: TaskStatus | 
 }
 
 /**
+ * A person can end a request paused by the continuation gate or held for authorization. This retires the continuation,
+ * not the authorization check. An agent's word is not enough: it delivers, or hands off.
+ */
+function personEndsPaused(task: Task, status: TaskStatus | undefined, by: string, world: TransitionWorld): boolean {
+  if (task.pursuit?.completion !== "answer" || (status !== "done" && status !== "dropped")) return false;
+  const authorizationHeld = task.pursuit.status === "active" && task.mandate?.stale !== undefined && task.mandate.withdrawn === undefined;
+  if (task.pursuit.status !== "paused" && !authorizationHeld) return false;
+  // The page's own actor ("web") is a person here: it is who a personal installation's owner is at the page.
+  return world.agents !== undefined && resolveOrigin(by, task.assigneeId, world.agents.has(by)) === "person";
+}
+
+/**
  * The gates a status asked for through `update` passes, in order; the first that refuses is the answer and the task
  * does not move. `update` has no table of from → to: any status may follow any other, and what is refused is who asks
  * for which status on which kind of task.
@@ -162,14 +174,15 @@ export const STATUS_GATES: readonly { rule: string; says: string; refuses?: (inp
     // A pursuit's status is derived from the goal's state and moves only through the gate (docs/74 §7 R1). The
     // requester keeps two words: accepting a completed goal, and clearing it. An answered request is ordinary again.
     rule: "goal-moves-by-its-gate",
-    says: "a goal's card moves for the goal gate, for its requester (review → done, or dropped), or on delivery of an ordinary request and thereafter",
-    refuses: ({ task, status, by, changes }) => {
+    says: "a goal's card moves for the goal gate, for its requester (review → done, or dropped), on delivery of an ordinary request and thereafter, or when a person ends an ordinary request whose continuation is paused",
+    refuses: ({ task, status, by, changes, world }) => {
       const pursuit = task.pursuit;
       if (pursuit === undefined || status === task.status) return undefined;
       if (by === GOAL_GATE_ACTOR || !pursuitControlsCard(pursuit)) return undefined;
       if (by === task.requester && ((status === "done" && task.status === "review") || status === "dropped")) return undefined;
       if (pursuit.completion === "answer") {
         if (endsContinuation(task, changes, status)) return undefined;
+        if (personEndsPaused(task, status, by, world)) return undefined;
         return pursuit.status === "active"
           ? `${task.id} is an ordinary request. Use Tasks submit to deliver the result or handoff to explain a blocker.`
           : `${task.id} is an ordinary request whose continuation is ${pursuit.status}. Its status has not changed.`;
@@ -280,7 +293,10 @@ function update(task: Task, changes: TaskUpdate, by: string, run: string | undef
   const postponed = snoozesNudge(task, changes);
   const updated: Task = {
     ...task,
-    ...(changes.delivery ? { delivery: changes.delivery } : {}),
+    // Notes can roll out of history. The recorded stop remains current only
+    // until the next status write. Keep delivery identity for idempotency.
+    ...(changes.delivery ? { delivery: changes.delivery } :
+      status !== undefined && task.delivery?.stopReason ? { delivery: { ...task.delivery, stopReason: undefined } } : {}),
     ...(changes.title !== undefined && changes.title.trim() !== "" ? { title: changes.title.replace(/\s+/g, " ").trim().slice(0, 200) } : {}),
     ...(changes.description !== undefined ? { description: clampDescription(changes.description) } : {}),
     ...(status !== undefined ? { status } : {}),
@@ -309,6 +325,8 @@ function update(task: Task, changes: TaskUpdate, by: string, run: string | undef
   if (updated.pursuit && endsContinuation(task, changes, status)) updated.pursuit = { ...updated.pursuit, status: "complete" };
   // The requester clearing a goal is the goal ending; the pursuit record says so too.
   if (updated.pursuit !== undefined && status === "dropped" && by === task.requester) updated.pursuit = { ...updated.pursuit, status: "cleared", pausedReason: "person" };
+  // A person ending a paused request ends its continuation with it: nothing is left for a later press to resume.
+  else if (updated.pursuit !== undefined && personEndsPaused(task, status, by, world)) updated.pursuit = { ...updated.pursuit, status: "cleared", pausedReason: "person" };
   return { task: updated };
 }
 
@@ -725,6 +743,7 @@ export const NOTE_ONLY_WRITERS = ["commit", "revalidate (mandate stale or renewe
 
 /** The fields that say what a task's lines meant (task-meaning.ts): kept by `transition` for every door, each with the one legacy fallback an old record is read by. */
 export const FIELDS: readonly { field: string; written: string; ends: string; legacy: string }[] = [
+  { field: "closed", written: "a status move records whether it closed on delivery or lapsed", ends: "the next status move", legacy: "legacyClose" },
   {
     field: "wait", written: "the assignee moves the task to blocked or review: which line asked, whom it waits on, its note and options",
     ends: "replaced by the next ask; dropped when the task is handed to another assignee", legacy: "legacyWait",

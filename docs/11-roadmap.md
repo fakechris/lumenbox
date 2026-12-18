@@ -3,9 +3,12 @@
      family: spec
      status: current
      domain: roadmap
-     updated: 2026-09-28
+     updated: 2026-12-15
 -->
 # Roadmap and backlog
+
+> [Box authority](130-box-authority.md) takes precedence for permissions inside and
+> across Boxes. Verify implementation separately for the version in use.
 
 Everything deferred on purpose, in one place, ranked. The ranking lens is the one used
 throughout: **(current risk × user impact) ÷ effort**, with hard dependencies noted.
@@ -864,12 +867,9 @@ Two layers, and they sit on opposite sides of the vault line:
   chat inbox — the person did not think of the link as different from an attachment.
 - **Box-side identity tooling (the far half, R29's territory).** Real scenarios need more
   than reading — 建群、拉人、发日程、查审批流. That is CLI/MCP-shaped and wants presets,
-  but a Feishu CLI in the box implies a credential in the box, which the vault forbids and
-  the observed case does not require. The honest shape is the one the model relay already
-  established: **the tool runs in the box, the credential stays on the host, calls go
-  through a narrow authenticated proxy** — per-capability, auditable, revocable. This is
-  R29's MCP preset story with an identity attached, and it should be designed there, not
-  improvised per-platform.
+  and a CLI may use its own explicitly granted business credential inside the Box.
+  A host-side proxy remains an option for capabilities whose credentials must stay on
+  the host. See [Box authority](130-box-authority.md).
 
 What was actually observed also carried a second, unrelated defect, fixed the same day:
 the AskUser options reached the person as four lines of `[object Object]` — a model sent
@@ -991,14 +991,11 @@ identity headers blindly (S-4), and the control-plane key not sitting beside its
 database (S-6). Large. The current single-operator model does not need these, and doing
 them speculatively is the over-engineering the whole project avoids.
 
-### R29. The box has no MCP, and a preset has no MCP face
-MCP servers are host child processes over stdio — the right default, and the reason a
-secret never enters the box. The consequence is that **anything running inside the box has
-no external tools at all**, including a delegated preset engine, and `presets.ts` names
-five faces (packaging, interface, skills, metering, acceptance) with no MCP among them. So
-a preset ships instructions without the ground truth that makes them checkable, which is
-the eyeballing failure under another name: a skill says *how*, an MCP is what lets an agent
-verify instead of assume.
+### R29. Original gap in MCP access from the Box
+This entry describes the original lack of access to host MCP servers from a delegated
+engine. [The MCP face decision](33-mcp-face.md) records the subsequent host route.
+Its credential handling applies to that route. Explicit sandbox grants remain available
+to programs inside the Box.
 
 The seam exists and is already proven in shape — presets point model traffic at a relay so
 the key stays outside the box; tool calls could travel the same way, with the host holding
@@ -2193,8 +2190,6 @@ recorded on the ISSUE: copyleft and source-available code is read for design, ne
 
 ## Explicitly not now, with the reason
 
-- **Box-side credential delivery.** Weakens the vault's one strong property (a secret
-  never enters the box). The host-side path is the honest one.
 - **Trash instead of delete.** Three products route deletes through a trash; the box's
   exposure is `/home/box/work`, excluded from backups, and a real implementation
   (intercepting `/bin/rm`) is not cheap while a half-measure (an alias) is decoration.

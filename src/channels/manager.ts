@@ -40,7 +40,7 @@ import { type Addressed, type EndedWaitCard, type SentWaitCard, WaitCards } from
 import { claimsReference, contextMode, isContextCommand, isGoalCommand, isPlainRetry, isRecoveryCommand, isRetryCommand, parseAcceptance, parseAddress, parseBind, parseBoardRequest, parseContinuation, parseDesktopRequest, parseDigestRequest, parseHelpRequest, parseMeetingJoinRequest, parseRecoveryCommand, parseRosterRequest, parseSchedulesRequest, parseScopeRequest, parseScreenRequest, parseStopRequest, parseUpgradeApproval, renderHelp, chatCommand } from "./commands.ts";
 export { parseAcceptance, parseAddress, parseApprovalReply, parseBind, parseBoardRequest, parseDesktopRequest, parseDigestRequest, parseMeetingJoinRequest, parseRosterRequest, parseSchedulesRequest, parseScopeRequest, parseScreenRequest, parseStopRequest, parseUpgradeApproval, type ApprovalReply, type DigestRequest, type ScopeRequest } from "./commands.ts";
 import type { ApprovalReply } from "./commands.ts";
-import { roomDecision } from "./identity.ts"; import { personChatKey } from "./person-chat.ts";
+import { type RoomRules, roomDecision } from "./identity.ts"; import { personChatKey } from "./person-chat.ts";
 import type { Ingress } from "./ingress.ts";
 import type { Messages } from "./messages.ts";
 import { randomUUID } from "node:crypto";
@@ -103,10 +103,9 @@ export interface InboundMessage {
    * (a Telegram chat id already is one).
    */
   chatKey?: string;
-  /**
-   * The room's own name, when the adapter knows it — what a door's room rules match on
-   * (INV-429). Absent is normal for a direct message and for platforms that do not say.
-   */
+  /** Stable room identity from the wire, independent of routing or sender fallbacks. */
+  roomKey?: string;
+  /** Display only. */
   chatName?: string;
   /**
    * The wire's own id for this message, when it has one. It is what a reply anchors
@@ -128,12 +127,7 @@ export interface InboundMessage {
   text: string;
   /** Files carried by the message, bytes already fetched off the wire by the adapter. */
   files?: { name: string; base64: string }[];
-  /**
-   * Whether the message was for the bot: a direct message, a mention, or a reply to
-   * something it said. `false` is a group message that names nobody. Absent means the
-   * adapter cannot tell, which is read as addressed — the old behaviour, fail-open on
-   * purpose: a bot that stays silent when spoken to is the worse failure.
-   */
+  /** Explicit mention, direct message or reply to the bot. Unknown is not proof of address. */
   addressed?: boolean;
   privateChat?: boolean; // positive evidence from the wire, never inferred
   to?: { agent?: string; fallback?: string }; // whom it is for, written once at admission (INV-2221): the agent it names and the one that answers when it names nobody — ids where `route` gave them
@@ -415,7 +409,7 @@ export interface ChannelManagerDeps extends ReplyOutcomeDeps {
   /** The door's group-message rule (identity.ts `groupMessages`). Absent means `all`. */
   groupMessagesFor?: (adapterName: string) => "all" | "addressed" | undefined;
   /** The door's room rules and guest switch (INV-429), by adapter name. */
-  roomRulesFor?: (adapterName: string) => { allow: string[]; deny: string[] } | undefined;
+  roomRulesFor?: (adapterName: string) => RoomRules | undefined;
   guestFor?: (adapterName: string) => "on" | "off" | undefined;
   guestTurn?: (adapterName: string, message: InboundMessage) => Promise<{ reply?: string } | undefined>; // a guest's addressed group message: a guest turn when the host says so, `reply` undefined for silence; undefined means knock (INV-1708)
   /**
@@ -514,7 +508,7 @@ export interface ChannelManagerDeps extends ReplyOutcomeDeps {
     /** The reply as it is being written — everything so far, each time it grows. */
     onText?: (soFar: string) => void,
     /** The message's own id, when this ask is one message becoming a turn (INV-613). */
-    origin?: { messageId: string; questionId?: string; addressed?: false; interaction?: true }
+    origin?: { messageId: string; questionId?: string; addressed?: false; interaction?: true; peer?: true }
   ) => Promise<AskReply>;
   /**
    * How many requests are ahead of a new one for this agent and chat. Zero means it
@@ -556,10 +550,10 @@ export interface ChannelManagerDeps extends ReplyOutcomeDeps {
    * pending, "upgrade" is somebody talking about upgrading.
    */
   upgrade?: {
-    /** The image waiting on a decision, or undefined when nothing is. */
+    /** The notice id waiting on a decision, or undefined when nothing is. */
     waiting: () => string | undefined;
     /** Records this person's approval of the waiting image. Returns the line the chat sees. */
-    approve: (identity: string) => string;
+    approve: (identity: string, noticeId: string) => string;
   };
   /**
    * This chat's scope binding: what bounds every task the chat drives. Each returns
@@ -798,13 +792,13 @@ export class ChannelManager {
   }
 
   private startAdapter(adapter: ChannelAdapter): void {
-    // A button in a room is pressable by whoever the room trusts to drive — the same set the text verbs trust — checked at press time, not at render time, because a card
-    // outlives the moment it was posted.
     adapter.onApprovalAction?.(async press => {
       if (!this.deps.mayDrive(press.identity)) return undefined;
+      if (!this.waitCards.addressedTo(press.approvalId, adapter.name, press.identity)) return CONSENT_GONE;
       const result = this.waitCards.tryApproval(press.approvalId, this.awaitingApproval,
         () => this.deps.answerApproval?.(press.approvalId, press.reply, press.identity),
         () => this.deps.approvalWaiting?.(press.approvalId) === true);
+      if (!result.settled && result.line) await adapter.send(press.identity, result.line);
       return result.settled ? result.line ?? CONSENT_GONE : undefined;
     });
     adapter
@@ -995,8 +989,7 @@ export class ChannelManager {
   }
 
   /**
-   * Pushes a pending approval to whoever last drove this agent from a chat, and
-   * remembers it so a one-word reply from them answers it. Nothing when the agent was
+   * Pushes a pending approval and remembers its target. Nothing when the agent was
    * not driven from a channel — the web page covers that. False when it reached no chat.
    */
   notifyApproval(agentId: string, approvalId: string, agentName: string, description: string, action?: string, agentCase?: string,
@@ -1263,32 +1256,36 @@ export class ChannelManager {
     if (failed.length > 0) throw new Error(`${failed.length} 个附件未确认投递，不能标记交付完成；请检查后再补发。`);
   }
 
+  private track(pending: Promise<unknown>, key: string): void {
+    const task = pending.finally(() => { this.inflight.delete(task); this.inflightContexts.delete(task); });
+    this.inflight.add(task);
+    this.inflightContexts.set(task, key);
+  }
+
   private async handle(
     adapter: ChannelAdapter,
     message: InboundMessage
   ): Promise<string | undefined> {
+    // Room policy applies before invite redemption, guest admission and work.
+    const key = message.chatKey && message.roomKey !== message.chatKey ? undefined : message.roomKey;
+    const room = message.privateChat === true ? "answer" : roomDecision(this.deps.roomRulesFor?.(adapter.name), adapter.name, key);
+    if (room !== "answer") {
+      if (message.messageId !== undefined) this.deps.ingress?.decided(message.messageId, "refused", message.identity);
+      this.deps.log(room === "migrate"
+        ? "channel " + adapter.name + ": group access paused. Replace legacy or invalid autoJoin rules with verified chatKeys in channels.json (docs/50 I3)."
+        : "channel " + adapter.name + ": group access refused by room policy (" + room + ")");
+      return undefined;
+    }
     // Button labels are data, not commands such as "停" or "桌面".
     if (message.questionId !== undefined) message = { ...message, text: `/answer ${message.questionId} ${message.text}` };
     // An invite code is checked before the allow list: the sender not being on it yet
     // is the whole reason codes exist. A non-code message from a stranger still knocks.
-    const code = parseBind(message.text);
+    const heardOnly = message.privateChat !== true && message.addressed !== true && this.deps.groupMessagesFor?.(adapter.name) === "addressed";
+    const code = message.admittedByDoor || heardOnly ? undefined : parseBind(message.text);
     if (code !== undefined && this.deps.bind !== undefined) {
       // A fate, or the catch-up sweep re-offers the code every ten minutes for two hours.
       if (message.messageId !== undefined) this.deps.ingress?.decided(message.messageId, "admitted");
       return this.deps.bind(code, message.identity, message.senderLabel);
-    }
-
-    // Which rooms this door answers in (INV-429). Before identity, before the knock:
-    // a room the operator kept out is not a place to explain oneself in; a direct message is in no room (INV-2225).
-    const room = message.privateChat === true ? "answer" : roomDecision(this.deps.roomRulesFor?.(adapter.name), message.chatName);
-    if (room !== "answer" && message.chatKey !== undefined) {
-      if (message.messageId !== undefined) this.deps.ingress?.decided(message.messageId, "refused", message.identity);
-      this.deps.log(
-        room === "refuse"
-          ? `channel ${adapter.name}: not answering in ${message.chatName ?? message.chatKey} — the door's room rules exclude it`
-          : `channel ${adapter.name}: ${message.chatKey} has an allowlist and no readable name; staying out of it`
-      );
-      return undefined;
     }
 
     if (message.admittedByDoor !== true && !this.deps.mayDrive(message.identity)) {
@@ -1302,7 +1299,7 @@ export class ChannelManager {
         this.deps.log(`channel ${adapter.name}: ${message.identity} is unknown and this door takes no guests`);
         return guestsClosed();
       }
-      const guest = message.chatKey !== undefined && message.privateChat !== true && message.addressed !== false ? await this.deps.guestTurn?.(adapter.name, message).catch(() => undefined) : undefined; if (guest !== undefined) return guest.reply; // a guest turn, not a knock (INV-1708, docs/97): returned before the command table, so nothing a guest writes is a verb
+      const guest = message.chatKey !== undefined && message.privateChat !== true && !heardOnly && message.addressed !== false ? await this.deps.guestTurn?.(adapter.name, message).catch(() => undefined) : undefined; if (guest !== undefined) return guest.reply; // a guest turn, not a knock (INV-1708, docs/97): returned before the command table, so nothing a guest writes is a verb
       if (this.deps.knock !== undefined) {
         this.deps.knock({ identity: message.identity, senderLabel: message.senderLabel, channel: adapter.name, privateChat: message.privateChat === true });
         return knockRefusal(message.identity);
@@ -1320,7 +1317,7 @@ export class ChannelManager {
     // several messages into one prompt.
     message.id = randomUUID();
     this.deps.messages?.admitted({
-      id: message.id, ...(message.interaction ? { kind: "interaction" as const } : {}),
+      id: message.id, ...(message.admittedByDoor ? { kind: "peer" as const } : message.interaction ? { kind: "interaction" as const } : {}),
       channel: adapter.name,
       ...(message.messageId !== undefined ? { channelMessageId: message.messageId } : {}),
       chatKey: message.chatKey ?? message.identity,
@@ -1346,7 +1343,7 @@ export class ChannelManager {
     // A group message that names nobody, on a door that only answers when addressed:
     // heard, not run. After the listeners (a routine may still be watching the room)
     // and before every verb below, because a verb said to the room is not said to us.
-    if (message.addressed === false && this.deps.groupMessagesFor?.(adapter.name) === "addressed") {
+    if (heardOnly) {
       const chatKey = message.chatKey ?? message.identity;
       this.deps.heard?.({
         agentName: to.fallback?.id,
@@ -1359,11 +1356,18 @@ export class ChannelManager {
       return undefined;
     }
 
-    // A one-word answer to a consent this person was asked for is a decision, not a
-    // new instruction: answer the approval and do not start a turn. Checked before
-    // address parsing, so "allow" is never read as a message to an agent named allow.
     if (to.say !== undefined) return to.say;
     message.to = { ...(to.agent !== undefined ? { agent: to.agent.id } : {}), ...(to.fallback !== undefined ? { fallback: to.fallback.id } : {}) };
+    // A peer may deliver a letter to an agent. It cannot enter the human
+    // command table, answer a wait, or open work in the person's name.
+    if (message.admittedByDoor) {
+      const { agentName, text } = addressOf(message);
+      const addressed = agentName ?? to.fallback?.id;
+      if (addressed === undefined && this.deps.route !== undefined) return to.none?.();
+      this.track(this.runTask(adapter, message, addressed, text, undefined, { skipTask: true })
+        .catch(error => this.requestFailed(adapter, message, error)), message.threadKey ?? message.chatKey ?? message.identity);
+      return undefined;
+    }
     const pending = this.awaitingApproval.awaited(message);
     const control = addressOf(message);
     if (isContextCommand(control.text)) {
@@ -1404,17 +1408,12 @@ export class ChannelManager {
       if (result.draft !== undefined) {
         // The first turn of a new goal: host text, run without a task of its own — the
         // pursuit task is the work, and a turn ending must not close it (docs/74 §7 R1).
-        const drafting = this.runTask(adapter, message, control.agentName, result.draft.prompt, undefined, {
+        this.track(this.runTask(adapter, message, control.agentName, result.draft.prompt, undefined, {
           cardTitle: result.draft.title,
           skipTask: true,
         }).catch(error => {
           this.deps.log(`channel ${adapter.name}: goal drafting turn failed (${error instanceof Error ? error.message : String(error)})`);
-        }).finally(() => {
-          this.inflight.delete(drafting);
-          this.inflightContexts.delete(drafting);
-        });
-        this.inflight.add(drafting);
-        this.inflightContexts.set(drafting, key);
+        }), key);
       }
       return result.text;
     }
@@ -1440,18 +1439,13 @@ export class ChannelManager {
         taskId,
       });
       if (prepared.status !== "ready") return prepared.text;
-      const recovery = this.runTask(adapter, message, control.agentName, prepared.prompt, undefined, {
+      this.track(this.runTask(adapter, message, control.agentName, prepared.prompt, undefined, {
         existingTaskId: prepared.taskId,
         cardTitle: `恢复：${prepared.title}`,
         recoveryOperationId: prepared.operationId,
       }).catch(error => {
         this.deps.log(`channel ${adapter.name}: recovery task failed (${error instanceof Error ? error.message : String(error)})`);
-      }).finally(() => {
-        this.inflight.delete(recovery);
-        this.inflightContexts.delete(recovery);
-      });
-      this.inflight.add(recovery);
-      this.inflightContexts.set(recovery, key);
+      }), key);
       return prepared.text;
     }
     if (isRetryCommand(control.text)) {
@@ -1472,32 +1466,22 @@ export class ChannelManager {
         blockers: blocked ? ["渠道仍有运行中、排队、待回答/审批或待处理附件"] : [],
       });
       if (prepared.status !== "ready") return prepared.text;
-      const retry = this.runTask(adapter, message, control.agentName, prepared.prompt, undefined, {
+      this.track(this.runTask(adapter, message, control.agentName, prepared.prompt, undefined, {
         cardTitle: "无副作用重答",
         skipTask: true,
       }).catch(error => {
         this.deps.log(`channel ${adapter.name}: retry failed (${error instanceof Error ? error.message : String(error)})`);
-      }).finally(() => {
-        this.inflight.delete(retry);
-        this.inflightContexts.delete(retry);
-      });
-      this.inflight.add(retry);
-      this.inflightContexts.set(retry, key);
+      }), key);
       return prepared.text;
     }
     const consent = this.waitCards.answerApprovalText(adapter.name, message, this.awaitingApproval, pending, this.deps.answerApproval);
     if (consent !== undefined) return consent;
 
-    // The one verb that authorises destroying something. Three gates, in this order:
-    // there has to be a question pending (otherwise the word is somebody talking about
-    // upgrading, not answering), the person has to be an admin (a driver commands agents
-    // inside the rules; replacing the machine they run on is changing the rules), and
-    // only then is the decision recorded. Checked before the running-work routing, like
-    // every other verb, so answering while a task runs is not read as steering it.
-    if (parseUpgradeApproval(message.text) && this.deps.upgrade !== undefined) {
-      if (this.deps.upgrade.waiting() === undefined) return NO_UPGRADE_WAITING;
-      if (this.deps.mayAdmin?.(message.identity) !== true) return UPGRADE_IS_ADMIN_CALL;
-      return this.deps.upgrade.approve(message.identity);
+    const notice = parseUpgradeApproval(message.text);
+    if (notice !== undefined) {
+      if (message.admittedByDoor || this.deps.mayAdmin?.(message.identity) !== true) return UPGRADE_IS_ADMIN_CALL;
+      if (this.deps.upgrade?.waiting() !== notice) return NO_UPGRADE_WAITING;
+      return this.deps.upgrade.approve(message.identity, notice);
     }
 
     // The scope verbs change what every task in this chat may do: reading is open,
@@ -1566,12 +1550,7 @@ export class ChannelManager {
     // A wordless drop is a delivery; a file with an instruction starts work.
     if (message.files !== undefined && message.files.length > 0 && parseContinuation(parseAddress(message.text).text) === undefined) {
       if (control.agentName === undefined && to.fallback === undefined && this.deps.route !== undefined) return to.none?.(); // nobody here to hand a file to (INV-2221)
-      const drop = this.runDrop(adapter, message).catch(error => this.requestFailed(adapter, message, error)).finally(() => {
-        this.inflight.delete(drop);
-        this.inflightContexts.delete(drop);
-      });
-      this.inflight.add(drop);
-      this.inflightContexts.set(drop, message.threadKey ?? message.chatKey ?? message.identity);
+      this.track(this.runDrop(adapter, message).catch(error => this.requestFailed(adapter, message, error)), message.threadKey ?? message.chatKey ?? message.identity);
       return undefined;
     }
 
@@ -1620,12 +1599,10 @@ export class ChannelManager {
       const mandate = this.deps.board?.revalidate?.(owner.taskId, message.identity);
       if (mandate?.status === "stale") return reauthorisationNeeded(owner.taskId, mandate);
       if (owner.agent !== undefined) this.agentNames.set(owner.agent.id, owner.agent.name);
-      const followUp = this.runTask(adapter, message, agentName ?? owner.agent?.id ?? to.fallback?.id, followUpPrompt({ id: owner.taskId, title: owner.title }, text), undefined, { existingTaskId: owner.taskId, cardTitle: `跟进：${owner.title}` })
+      this.track(this.runTask(adapter, message, agentName ?? owner.agent?.id ?? to.fallback?.id, followUpPrompt({ id: owner.taskId, title: owner.title }, text), undefined, { existingTaskId: owner.taskId, cardTitle: `跟进：${owner.title}` })
         .then(refused => {
           const why = refused ? undefined : this.deps.board?.handedBack?.(owner.taskId); if (why !== undefined) { this.deps.log(`channel ${adapter.name}: ${owner.taskId} handed the follow-up back (${why}); routing it as new work`); return this.runTask(adapter, {...message,id:`reroute:${message.id}`,requestOf:message.id}, agentName ?? to.fallback?.id, text, undefined, { cardTitle: firstLine(text) }); } return undefined; })
-        .catch(error => this.requestFailed(adapter, message, error))
-        .finally(() => { this.inflight.delete(followUp); this.inflightContexts.delete(followUp); });
-      this.inflight.add(followUp); this.inflightContexts.set(followUp, conversationKey);
+        .catch(error => this.requestFailed(adapter, message, error)), conversationKey);
       return undefined;
     }
     if (running !== undefined) {
@@ -1639,8 +1616,8 @@ export class ChannelManager {
     } else if (answering === undefined && parseStopRequest(text)) {
       return NOTHING_RUNNING;
     } else if (answering === undefined && parseAcceptance(text)) {
-      // "可以" with a task waiting on this person closes it; with nothing waiting it is chat.
-      const waiting = this.lastTask.get(conversationKey);
+      const waiting = parseAcceptance(text);
+      if (waiting !== this.lastTask.get(conversationKey)) return "请核对这段对话中等待验收的任务编号。";
       if (waiting !== undefined && this.deps.board?.accept !== undefined) {
         const verdict = this.deps.board.accept(waiting, message.identity);
         if (verdict === "done") {
@@ -1648,6 +1625,7 @@ export class ChannelManager {
           return accepted(waiting);
         }
       }
+      return "这项任务未验收，请在应用里核对任务状态和验收人。";
     }
 
     // Explicit references retain their agent; otherwise the door owns the default.
@@ -1746,7 +1724,7 @@ export class ChannelManager {
    */
   private readonly runningWork = new Map<string, { agentName: string | undefined; identity: string; adapterName: string; taskId?: string }[]>();
 
-  /** The conversation's most recent board task — what an acceptance word refers to. */
+  /** The task a targeted review command can accept in this conversation. */
   private readonly lastTask = new Map<string, string>();
 
   /** Explicit question bindings. Ordinary messages neither consume nor answer them. */
@@ -2191,7 +2169,7 @@ export class ChannelManager {
         onText,
         message.id !== undefined
           ? {
-              messageId: message.id, ...(message.interaction ? { interaction: true as const } : {}),
+              messageId: message.id, ...(message.admittedByDoor ? { peer: true as const } : message.interaction ? { interaction: true as const } : {}),
               ...(options?.questionId !== undefined ? { questionId: options.questionId } : {}),
               // A room message that named nobody, on a door that runs every message: the turn
               // is a person's, but nobody is waiting on this agent, so it may stay silent (INV-775).
@@ -2237,15 +2215,13 @@ export class ChannelManager {
         }
         else if (review.mode() === "shadow") void review.review(input).catch(() => {});
       }
-      // A routine result judged not worth an interruption rides along here, under the reply the person was waiting for anyway (INV-776).
+      // Consume attachments only after the wait, with their current grants.
+      if (reply.trim() === interim) await interimDelivery;
       const attached = this.deps.attachToReply?.(targetChatKey) ?? this.deps.attachToReply?.(chatKey), ofTask = taskId !== undefined ? [this.deps.forkTally?.(taskId), this.deps.owedUnderReply?.(taskId, reply)] : [];
       const trailer = [suggestion, attached, ...ofTask].filter((part): part is string => part !== undefined).join("\n\n");
       if (reply.trim() !== interim) {
         await deliver(`${reply.trim() === "" ? EMPTY_REPLY_NOTE : reply}${trailer === "" ? "" : `\n\n${trailer}`}`);
-      } else {
-        await interimDelivery;
-        if (trailer !== "") await deliver(trailer);
-      }
+      } else if (trailer !== "") await deliver(trailer);
       replied(this.deps, message);
       // Whatever the turn left in the chat's outbox follows the reply — images shown
       // as images, everything else as a file. What was pushed is marked delivered;

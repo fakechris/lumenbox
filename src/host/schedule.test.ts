@@ -848,6 +848,24 @@ test("a routine's declared tools travel with every run of it, timed or by hand (
   assert.deepEqual(scopes, [["read_file", "WebSearch"], undefined, ["read_file", "WebSearch"]]);
 });
 
+test("routine status names its effective runner separately from the configured agent", async () => {
+  const routine = { slug: "watch", name: "Watch", path: "/watch", schedule: scheduleOf("@every 30m") };
+  const scheduler = new Scheduler({
+    due: async () => [
+      { ...routine, boxId: "home" },
+      { ...routine, boxId: "east" },
+      { ...routine, slug: "borrowed", boxId: "east", runAs: "ada" },
+    ],
+    listeners: async () => [{ slug: "listen", name: "Listen", path: "/listen", match: "deploy", boxId: "east" }],
+    defaultAgent: box => box === "east" ? "mia" : "ada",
+    resolveAgent: name => name, run: async () => {}, path: null,
+  });
+  const rows = await scheduler.status({ includeListeners: true });
+  assert.deepEqual(rows.map(row => [row.slug, row.agent, row.runnerId]), [
+    ["watch", undefined, "ada"], ["watch", undefined, "mia"], ["borrowed", "ada", undefined], ["listen", undefined, "mia"],
+  ]);
+});
+
 test("observe mode records what would have run and runs nothing; off is never evaluated; auto runs (INV-1458)", async () => {
   const runs: string[] = [];
   const observed: { slug: string; would: string }[] = [];
@@ -1017,7 +1035,7 @@ test("a waiting webhook whose turn never started is told it did not run, and thr
     for (let call = 0; call < 3; call++) {
       const fired = await scheduler.fireWebhook({ slug: hook.slug }, "payload", undefined, { wait: true });
       assert.equal(fired.ok, false, "never {ok:true} with empty text");
-      assert.match(!fired.ok ? fired.reason : "", /Intake did not run: its agent is busy with an earlier request; send it again later/);
+      assert.match(!fired.ok ? fired.reason : "", /Intake did not start. Review its status in Automations before retrying/);
       assert.doesNotMatch(!fired.ok ? fired.reason : "", /secret plan/, "the caller holds the routine's secret, not the chat: no wait reason");
       assert.equal(scheduler.runs(hook.slug)[0]?.outcome, "failed");
       assert.match(scheduler.runs(hook.slug)[0]?.reason ?? "", /its turn did not start/);
@@ -1219,6 +1237,19 @@ test("windows that passed while the host was not running are written down once a
 
 // INV-2643. A second alert to a routine that was still handling the first was refused as "already running", and a
 // routine an urgent event stopped was written down as having failed: three alerts and the monitor was paused.
+test("urgent listener waits for protected work to finish without cancelling or losing the next message", async () => {
+  let end!: () => void;
+  let calls = 0;
+  const scheduler = new Scheduler({
+    path: null, due: async () => [], defaultAgent: () => "ada",
+    listeners: async () => [{ slug: "watch", name: "Watch", path: "/watch", match: "watch", urgency: "urgent" }],
+    run: async () => { if (++calls === 1) await new Promise<void>(resolve => { end = resolve; }); return { result: "done" }; },
+  });
+  scheduler.makeWay = () => { setImmediate(end); return false; };
+  for (const messageId of ["a", "b"]) assert.deepEqual(await scheduler.heard({ messageId, chatKey: "test:room", text: "watch" }), ["watch"]);
+  assert.equal(calls, 2);
+});
+
 test("an urgent call to a routine that is still running takes its place instead of being refused; an ordinary one is refused as before; a run that made way is not a failure", async () => {
   const dir = tempDir("webhook-urgent-");
   try {
@@ -1239,7 +1270,7 @@ test("an urgent call to a routine that is still running takes its place instead 
 
     assert.deepEqual(await scheduler.fireWebhook({ slug: "intake" }, "first"), { ok: true });
     const second = await scheduler.fireWebhook({ slug: "intake" }, "second");
-    assert.match(!second.ok ? second.reason : "", /Intake is already running/, "an ordinary routine does not make way for itself");
+    assert.deepEqual(second, { ok: true, pending: true }, "the ordinary run retains ownership while the next call waits");
 
     for (let call = 0; call < 4; call++) assert.deepEqual(await scheduler.fireWebhook({ slug: "disk-alert" }, `db-1 at 9${call}%`), { ok: true }, "each alert is taken");
     assert.equal(runs, 5, "one run of the ordinary routine, and one for every alert");
@@ -1250,7 +1281,7 @@ test("an urgent call to a routine that is still running takes its place instead 
     assert.deepEqual(events.map(event => [event.source, event.slug, event.subject, event.work]), [
       ["webhook", "intake", "first", true],
       ...[0, 1, 2, 3].map(call => ["webhook", "disk-alert", `db-1 at 9${call}%`, true]),
-    ], "every call that started work went through the one intake; the refused second press did not start any");
+    ], "every call that started work went through the one intake; the queued second press did not start any");
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -1259,7 +1290,7 @@ test("an urgent call to a routine that is still running takes its place instead 
 test("failExplain fires on non-retrying routine failures and holds, but stays quiet while auto-retrying passing failures", async () => {
   const dir = tempDir("routine-fail-explain-");
   try {
-    let result: { result: "failed" | "done"; reason?: string } = { result: "failed", reason: "its turn failed (network)" };
+    let result: { result: "failed" | "done"; reason?: string; modelFailure?: string } = { result: "failed", modelFailure: "network", reason: "its turn failed (network)" };
     const parsed = parseSchedule("@every 1h");
     if (!("schedule" in parsed)) throw new Error(parsed.problem);
     const failed: { slug: string; reason: string; held: boolean; deliver?: string }[] = [];
@@ -1492,7 +1523,7 @@ test("a run by hand while the tick waits for the routine's check is refused, and
   assert.equal(ends.length, 2, "the change the cut-short window found is still owed, so this one ran");
 });
 
-test("two webhook calls that pass the check before a run together start one run; the other is told it is already running", async () => {
+test("two concurrent webhook calls start one run and serially admit the second", async () => {
   let open = (): void => {}, runs = 0;
   const gate = new Promise<void>(resolve => { open = resolve; }), ends: (() => void)[] = [];
   const scheduler = new Scheduler({
@@ -1505,10 +1536,13 @@ test("two webhook calls that pass the check before a run together start one run;
   open();
   const [first, second] = await Promise.all(calls);
   assert.deepEqual(first, { ok: true });
-  assert.match(!second!.ok ? second!.reason : "started a second run", /Intake is already running/);
+  assert.deepEqual(second, { ok: true, pending: true });
   assert.equal(runs, 1);
   assert.equal((await scheduler.status())[0]?.running, true);
   ends[0]!();
+  await turn();
+  assert.equal(runs, 2);
+  ends[1]!();
   await turn();
   assert.equal((await scheduler.status())[0]?.running, false);
   assert.deepEqual(await scheduler.fireWebhook({ slug: "intake" }, "third"), { ok: true }, "and the routine is free again once that run ends");
@@ -1519,7 +1553,7 @@ test("two webhook calls that pass the check before a run together start one run;
 /** A daily routine whose runs fail on the network until told otherwise, with what a person was told and the retry timer under the test's hand. */
 function retryWorld(path: string | null = null) {
   const world = {
-    clock: at("2026-12-08T09:00:10Z"), outcome: { result: "failed", reason: "its turn failed (network)" } as { result: "failed" | "done"; reason?: string; code?: string },
+    clock: at("2026-12-08T09:00:10Z"), outcome: { result: "failed", modelFailure: "network", reason: "its turn failed (network)" } as { result: "failed" | "done"; reason?: string; modelFailure?: string; code?: string },
     ran: 0, noted: [] as string[], told: [] as string[], busy: undefined as RoutineReason | undefined,
     skill: { slug: "brief", name: "Brief", path: "/p", schedule: scheduleOf("0 9 * * *"), timezone: "UTC", deliver: "feishu:oc_x" } as Scheduled,
     open() {
@@ -1675,7 +1709,7 @@ test("a run by hand and a retry leave a schedule's phase alone after a restart, 
   mock.timers.enable({ apis: ["setTimeout"] });
   try {
     const path = join(tempDir("agentbox-phase-"), "schedules.jsonl");
-    let clock = at("2026-12-08T06:30:00Z"), outcome: { result: "done" | "failed"; reason?: string } = { result: "failed", reason: "its turn failed (network)" };
+    let clock = at("2026-12-08T06:30:00Z"), outcome: { result: "done" | "failed"; reason?: string; modelFailure?: string } = { result: "failed", modelFailure: "network", reason: "its turn failed (network)" };
     const skill = { slug: "daily", name: "Daily", path: "/p", schedule: scheduleOf("@every 24h") };
     const open = () => new Scheduler({ due: async () => [skill], defaultAgent: () => "ada", path, now: () => clock, log: () => {}, run: async () => outcome });
     const scheduler = open();
@@ -1802,4 +1836,35 @@ test("rerunMissed never resumes a hold and consumes only the missed window shown
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("listener identity follows durable admission across restart, not reads, text or bare message IDs", async () => {
+  const path = join(tempDir("listener-admission-"), "runs");
+  let fail = true;
+  const seen: string[] = [];
+  const open = () => new Scheduler({
+    path, due: async () => [], defaultAgent: () => "ada",
+    listeners: async () => {
+      if (fail) { fail = false; throw new Error("offline"); }
+      return ["a", "b"].map(slug => ({ slug, name: slug, path: "/p", match: "/observe/i" }));
+    },
+    run: async (_agent, _prompt, chat) => { seen.push(chat!); return { result: "done" }; },
+  });
+  const first = open(), message = { chatKey: "test:room", messageId: "unique-id", text: "observe" };
+  assert.deepEqual(await first.heard(message), []);
+  assert.deepEqual(await first.heard(message), ["a", "b"]);
+  await new Promise(resolve => setImmediate(resolve));
+  const next = open();
+  assert.deepEqual(await next.heard({ ...message, text: "observe again" }), []);
+  assert.deepEqual(await next.heard({ ...message, chatKey: "test:other" }), ["a", "b"]);
+  assert.deepEqual(seen, ["test:room", "test:room", "test:other", "test:other"]);
+  assert.equal(readFileSync(path, "utf8").includes(message.messageId), false);
+});
+
+test("a listener pattern cannot hold the scheduler indefinitely", async () => {
+  const { listenerMatches } = await import("./routine-kinds.ts");
+  let failed = false;
+  assert.equal(listenerMatches("/^(a+)+$/", "a".repeat(64) + "b", () => { failed = true; }), false);
+  assert.equal(failed, true);
+  assert.equal(listenerMatches("/a+/i", "A"), true);
 });

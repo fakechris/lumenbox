@@ -179,9 +179,9 @@ try {
   console.log(`conversation walk: ${root}`);
   const steps = STEPS.filter(step => !only || only.test(step.name));
   // Scenarios that change the installation or preseed its work run in their own fixture.
-  for (const [group, env] of [[steps.filter(step => !step.budgetFixture && !step.replyFixture && !step.memberFixture)],
+  for (const [group, env] of [[steps.filter(step => !step.budgetFixture && !step.replyFixture && !step.memberFixture && !step.closeWaitFixture)],
     [steps.filter(step => step.budgetFixture)], [steps.filter(step => step.replyFixture), { WALK_REPLY_FIXTURE: "1" }],
-    [steps.filter(step => step.memberFixture)]]) {
+    [steps.filter(step => step.memberFixture)], [steps.filter(step => step.closeWaitFixture), { WALK_CLOSE_WAIT_FIXTURE: "1" }]]) {
     if (group.length === 0) continue;
     // The two languages at once, each on its own server and home. --serial walks one after the other.
     if (process.argv.includes("--serial")) for (const lang of langs) failed += (await walk(lang, browser, words, group, env)).length;

@@ -12,6 +12,7 @@
  * uses for everything else, and so can a human with an editor.
  */
 
+import { checkpointsFor, mergeCheckpoints } from "./checkpoints.ts";
 import { randomBytes, randomUUID } from "node:crypto";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { normalizeAgentName } from "./name.ts";
@@ -47,7 +48,7 @@ import {
   type MemoryRecord,
 } from "../host/memory.ts";
 import { envNumber } from "../config.ts";
-import { redactDeep } from "../host/secret-redaction.ts";
+import { redactEntry } from "../host/admitted-text.ts";
 import { TranscriptCache } from "./transcript-cache.ts"; import { readBoundedEpochs, type TranscriptReadBudget, type TranscriptEpochs } from "./transcript-bounded.ts";
 
 export const AGENT_DESCRIPTION_MAX_LENGTH = 12_000;
@@ -1010,7 +1011,8 @@ export class AgentRegistry {
   }
 
   writeCheckpoints(agentId: string, checkpoints: readonly Checkpoint[], conversation = MAIN_CONVERSATION): void {
-    this.writeAtomic(this.checkpointsPathFor(agentId, conversation), `${JSON.stringify(checkpoints, null, 2)}\n`);
+    const path = this.checkpointsPathFor(agentId, conversation);
+    this.writeAtomic(path, `${JSON.stringify(mergeCheckpoints(path, checkpoints), null, 2)}\n`);
   }
 
   todosPathFor(agentId: string, conversation = MAIN_CONVERSATION): string {
@@ -1024,7 +1026,7 @@ export class AgentRegistry {
    * the plan being shown, and neither must stop a turn. A lost list is recoverable — the agent will
    * write a new one — while a turn that will not start is not.
    */
-  readDurableState(agentId: string, conversation = MAIN_CONVERSATION): DurableState {
+  readDurableState(agentId: string, conversation = MAIN_CONVERSATION, progressScope?: string): DurableState {
     const state: DurableState = {};
     const planPath = this.planPathFor(agentId, conversation);
     if (existsSync(planPath)) {
@@ -1052,20 +1054,8 @@ export class AgentRegistry {
         // Same: an unreadable list is no list.
       }
     }
-    const checkpointsPath = this.checkpointsPathFor(agentId, conversation);
-    if (existsSync(checkpointsPath)) {
-      try {
-        const parsed = JSON.parse(readFileSync(checkpointsPath, "utf8")) as unknown;
-        if (Array.isArray(parsed)) {
-          state.checkpoints = parsed.filter(
-            (entry): entry is Checkpoint =>
-              typeof entry?.name === "string" && typeof entry?.value === "string" && typeof entry?.at === "string"
-          );
-        }
-      } catch {
-        // Left absent: a torn file is no checkpoints, not a broken prompt.
-      }
-    }
+    const notes = checkpointsFor(this.checkpointsPathFor(agentId, conversation), progressScope);
+    if (notes) state.checkpoints = notes;
     return state;
   }
 
@@ -1376,7 +1366,7 @@ export class AgentRegistry {
   appendTranscript(agentId: string, entry: unknown, conversation = MAIN_CONVERSATION): void {
     mkdirSync(dirname(this.transcriptPathFor(agentId, conversation)), { recursive: true });
     // Vault values never land in the record in clear (INV-1186): hygiene, not containment.
-    appendLine(this.transcriptPathFor(agentId, conversation), JSON.stringify(redactDeep(entry)));
+    appendLine(this.transcriptPathFor(agentId, conversation), JSON.stringify(redactEntry(entry)));
   }
 
   readTranscript(agentId: string, conversation = MAIN_CONVERSATION): unknown[] {

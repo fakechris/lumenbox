@@ -1,3 +1,12 @@
+For host controls, link the proposal’s [five recovery answers](../docs/130-box-authority.md#recovery-belongs-in-the-requirement).
+What could be removed? Which facts decide? What stays runnable? Show the refusal,
+working control and recovery. Explain execution register changes and guarantee limits.
+
+For Box permissions, link the [current authority spec](https://github.com/fakechris/lumenbox/blob/main/docs/130-box-authority.md)
+and the revision used in the proposal. Which resource does the host control? Show a
+working path with a different tool, a refusal with changed authority, and recovery.
+Identify any conflicting historical requirement and its disposition.
+
 ## What was wrong
 
 <!-- For host controls, compare with the original request and prior acceptance (AGENTS.md).

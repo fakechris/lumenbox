@@ -26,6 +26,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type Anthropic from "@anthropic-ai/sdk";
+import { Inbox } from "../../agents/inbox.ts";
+import type { InboundMessage } from "../../agents/admitted-message.ts";
 import { AgentRegistry } from "../../agents/registry.ts";
 import type { BoxClient } from "../../box/client.ts";
 import { Deliveries } from "../deliveries.ts";
@@ -188,7 +190,7 @@ const paths = (root: string) => ({ agents: join(root, "agents"), turns: join(roo
 export const REQUEST = "m1", CHAT = "feishu:oc_room";
 
 /** One host over the directory: the dying one when `point` is set (it kills itself there), the restarted one otherwise. */
-export function host(root: string, point: string | undefined) {
+export function host(root: string, point: string | undefined, durableInbox = false) {
   const at = cutter(point);
   const p = paths(root);
   const registry = new AgentRegistry(p.agents);
@@ -216,7 +218,7 @@ export function host(root: string, point: string | undefined) {
     return respond(params);
   });
   const tasks = new TaskStore(p.tasks), deliveries = new Deliveries(p.deliveries);
-  const orch = new Orchestrator({ registry, useBox: true, boxClient: fileBox(root, at), inbox: null, turns, steps, tasks, client });
+  const orch = new Orchestrator({ registry, useBox: true, boxClient: fileBox(root, at), inbox: durableInbox ? new Inbox<InboundMessage>(join(root, "inbox.jsonl")) : null, turns, steps, tasks, client });
   return { orch, registry, steps, turns, tasks, deliveries, modelCalls: () => calls };
 }
 
@@ -239,9 +241,9 @@ export function rootFor(): string {
 }
 
 /** The dying host as a child of this process, killed at the cut by its own hand. */
-export function dieAt(point: string, root: string): Promise<Death> {
+export function dieAt(point: string, root: string, replay = false): Promise<Death> {
   return new Promise(resolve => {
-    const child = spawn(process.execPath, ["--experimental-transform-types", CHILD, "--child", point, root], { env: { ...process.env, AGENTBOX_HOME: root }, stdio: ["ignore", "ignore", "pipe"] });
+    const child = spawn(process.execPath, ["--experimental-transform-types", CHILD, "--child", point, root, ...(replay ? ["--replay"] : [])], { env: { ...process.env, AGENTBOX_HOME: root }, stdio: ["ignore", "ignore", "pipe"] });
     let stderr = "";
     child.stderr.setEncoding("utf8");
     child.stderr.on("data", chunk => { stderr += chunk; });
@@ -250,14 +252,14 @@ export function dieAt(point: string, root: string): Promise<Death> {
 }
 
 /** The restart on a directory a host died in, and the rules checked against what it finds. */
-export async function restartAndCheck(point: string, root: string, died: Death): Promise<void> {
+export async function restartAndCheck(point: string, root: string, died: Death, onResumed?: (count: number) => void): Promise<void> {
   const previousHome = process.env.AGENTBOX_HOME;
   process.env.AGENTBOX_HOME = root;
   try {
     assert.equal(died.signal, "SIGKILL", `${point}: the host did not die at this cut (exit ${died.code}); the boundary is not where the turn passes.\n${died.stderr.slice(-800)}`);
 
     // The restart: the same directory, a fresh host in this process.
-    const fresh = host(root, undefined);
+    const fresh = host(root, undefined, onResumed !== undefined);
     const ada = fresh.registry.list()[0]!;
     assert.equal((await fresh.orch.connectBox()).connected, true);
     // The three recoveries, as a start runs them (start-recovery.ts, INV-2852): the turn ledger continues the turn, the delivery
@@ -283,6 +285,7 @@ export async function restartAndCheck(point: string, root: string, died: Death):
     });
     // The card is settled just before the turn's end is written, so at that one cut it is no longer being worked on.
     assert.deepEqual(recovered.left, { turns: 1, replies: 1, doing: point === "turn:end" ? 0 : 1 }, `${point}: what the dying host left is one turn, one reply owed and its card`);
+    onResumed?.(recovered.turns.resumed);
     assert.equal(recovered.turns.resumed, 1, `${point}: the dying turn is found open and resumed`);
     assert.deepEqual(recovered.rescued, [], `${point}: a card whose turn is continued is not called lost`);
     await Promise.all([firstSweep, worstMoment]);
@@ -306,13 +309,10 @@ export async function restartAndCheck(point: string, root: string, died: Death):
     const transcript = fresh.registry.readTranscript(ada.id) as { role: string; kind?: string; text?: string; blocks?: { type: string; content?: { text?: string }[] | string }[] }[];
     const resultTexts = transcript.filter(e => e.kind === "results").flatMap(e => e.blocks ?? []).map(b => (typeof b.content === "string" ? b.content : (b.content ?? []).map(p => p.text ?? "").join("\n")));
     const unknowns = resultTexts.filter(t => /outcome_unknown/.test(t)).length;
-    // `bash` is the one call here the protocol declares unsafe: cut between its dispatch and its
-    // result, it is answered outcome_unknown and the model goes to look. `read_file` is a read and
-    // `write_file` with the whole content is declared idempotent (INV-525), so both are re-run by the
-    // host; the re-run write finds the same content and changes nothing, which is what "at most once" measures.
-    if (/^effect:bash:|^results:before:1$/.test(point)) assert.ok(unknowns >= 1, `${point}: a call cut between dispatch and its result reads outcome_unknown`);
+    // Neither a command nor a target path deduplicates a request. Only reads replay.
+    if (/^effect:(bash|write):|^results:before:[13]$/.test(point)) assert.ok(unknowns >= 1, `${point}: a call cut between dispatch and its result reads outcome_unknown`);
     else assert.equal(unknowns, 0, `${point}: only an unsafe call cut mid-flight is called unknown`);
-    if (/^effect:(read|write):|^results:before:[23]$/.test(point)) assert.ok(resultTexts.some(t => /Re-run on resume/.test(t)), `${point}: the interrupted read or idempotent write is re-run by the host`);
+    if (/^effect:read:|^results:before:2$/.test(point)) assert.ok(resultTexts.some(t => /Re-run on resume/.test(t)), `${point}: the interrupted read is re-run by the host`);
     if (/^results:after:|^model:|^turn:end$/.test(point)) assert.ok(!resultTexts.some(t => /Re-run on resume|not_started/.test(t)), `${point}: a call whose result is on disk is neither re-run nor restarted`);
     assert.ok(transcript.some(e => e.role === "assistant" && e.text?.includes("done")), `${point}: the turn ends where the uninterrupted one would`);
     assert.deepEqual(new TurnLedger(paths(root).turns).interrupted(), [], `${point}: no turn is left open`);

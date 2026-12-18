@@ -30,7 +30,6 @@ function retryDeps(over: Partial<RetryDeps> = {}): { deps: RetryDeps; calls: str
     calls,
     deps: {
       rerunTurn: async (agent, conversation, note) => { calls.push(`turn ${agent}/${conversation}: ${note.split("\n")[0]}`); },
-      rerunCommand: async (agent, conversation, command) => { calls.push(`job ${agent}/${conversation}: ${command}`); return { exit_code: 0 }; },
       redeliver: async chatKey => { calls.push(`delivery ${chatKey}`); return { tried: 1, sent: 1 }; },
       runRoutine: async slug => { calls.push(`routine ${slug}`); return { ok: true }; },
       reconnectBox: async () => { calls.push("box"); return { connected: true, detail: "answering" }; },
@@ -44,7 +43,7 @@ test("each of the five sources enters the list under its task, and a success res
   try {
     assert.equal(LEDGER_KIND, "feed");
     noteTurnEnd(f.ledger, "ada", "c1", [{ lane: "user" }], new Error("429 Too Many Requests: the plan ran out"));
-    noteJobEnd(f.ledger, { agentId: "ada", conversation: "c1", command: "npm run build" }, { exit_code: 2, tail: "compiling\nerror TS2304: Cannot find name" });
+    noteJobEnd(f.ledger, { agentId: "ada", conversation: "c1", jobId: "build-id", command: "npm run build" }, { exit_code: 2, tail: "compiling\nerror TS2304: Cannot find name" });
     noteDelivery(f.ledger, "failed", { chatKey: "feishu:oc_room", error: "socket hang up" }, chatKey => (chatKey === "feishu:oc_room" ? "t7" : undefined));
     noteRoutineEnd(f.ledger, "morning-brief", "ada", "failed", "its turn failed (network)");
     f.ledger.failed({ kind: "box", subject: "box-1", reason: "connect ECONNREFUSED" });
@@ -62,7 +61,7 @@ test("each of the five sources enters the list under its task, and a success res
     assert.deepEqual(groups.slice(1).map(group => group.title).sort(), ["box", "routine"]);
 
     // Each source's success resolves its own entry and nothing else.
-    noteJobEnd(f.ledger, { agentId: "ada", conversation: "c1", command: "npm run build" }, { exit_code: 0, tail: "" });
+    noteJobEnd(f.ledger, { agentId: "ada", conversation: "c1", jobId: "build-id", command: "npm run build" }, { exit_code: 0, tail: "" });
     noteTurnEnd(f.ledger, "ada", "c1", [{ lane: "user" }]);
     noteDelivery(f.ledger, "sent", { chatKey: "feishu:oc_room" }, () => undefined);
     noteRoutineEnd(f.ledger, "morning-brief", "ada", "partial", undefined);
@@ -78,7 +77,7 @@ test("each of the five sources enters the list under its task, and a success res
 test("the same failure is one entry with a count; a new kind of reason or a break after a fix is a new one", () => {
   const f = fixture();
   try {
-    const job = { agentId: "ada", conversation: "c1", command: "pytest" };
+    const job = { agentId: "ada", conversation: "c1", jobId: "tests-id", command: "pytest" };
     noteJobEnd(f.ledger, job, { exit_code: 1, tail: "1 failed" });
     f.advance(60_000);
     noteJobEnd(f.ledger, job, { exit_code: 1, tail: "2 failed" });
@@ -133,13 +132,13 @@ test("Retry goes down each kind's own path and settles what it can know at once"
     await new Promise(resolve => setImmediate(resolve));
     assert.equal(calls[0], "turn ada/c1: [host] Your last turn here failed (1 time): tool exploded");
 
-    assert.deepEqual(await retryException(f.ledger, id("job"), "Chris", deps), { ok: true, detail: "the command succeeded", resolved: true });
+    assert.equal((await retryException(f.ledger, id("job"), "Chris", deps)).ok, false);
     assert.deepEqual(await retryException(f.ledger, id("delivery"), "Chris", deps), { ok: true, detail: "1 message sent", resolved: true });
     assert.deepEqual(await retryException(f.ledger, id("routine"), "Chris", deps), { ok: true, detail: "the routine is running" });
     assert.deepEqual(await retryException(f.ledger, id("box"), "Chris", deps), { ok: true, detail: "answering", resolved: true });
-    assert.deepEqual(calls.slice(1), ["job ada/c1: make", "delivery dingtalk:cid", "routine digest", "box"]);
+    assert.deepEqual(calls.slice(1), ["delivery dingtalk:cid", "routine digest", "box"]);
 
-    assert.deepEqual(await retryException(f.ledger, id("job"), "Chris", deps), { ok: false, detail: "already resolved" });
+    assert.deepEqual(await retryException(f.ledger, id("box"), "Chris", deps), { ok: false, detail: "already resolved" });
 
     // A task still blocked by another (INV-1740) is not started by a Retry: the turn is refused, the entry left as it was.
     noteTurnEnd(f.ledger, "ada", "c9", [{ lane: "user" }], new Error("tool exploded"));
@@ -156,24 +155,23 @@ test("Retry goes down each kind's own path and settles what it can know at once"
   }
 });
 
-test("a Retry that fails again counts again; one that outlives its window is left to the job watch", async () => {
+test("job summaries cannot be replayed, unknown exits stay open and delivery retries report partial failures", async () => {
   const f = fixture();
   try {
     noteJobEnd(f.ledger, { agentId: "ada", conversation: "c1", command: "make" }, { exit_code: 2, tail: "" });
     const id = f.ledger.list()[0]!.id;
-    const failing = retryDeps({ rerunCommand: async () => ({ exit_code: 2, tail: "make: *** [all] Error 2\n" }) });
-    assert.deepEqual(await retryException(f.ledger, id, "Chris", failing.deps), { ok: false, detail: "exit code 2: make: *** [all] Error 2" });
-    assert.equal(f.ledger.get(id)!.attempt, 2);
-    const unreachable = retryDeps({ rerunCommand: async () => { throw new Error("the agent's box is not connected"); } });
-    assert.deepEqual(await retryException(f.ledger, id, "Chris", unreachable.deps), { ok: false, detail: "the agent's box is not connected" });
-    assert.equal(f.ledger.list().length, 1, "a Retry that fails for another reason still counts on the entry it retried");
-    assert.equal(f.ledger.get(id)!.attempt, 3);
-
-    const slow = retryDeps({ rerunCommand: async () => ({ running: true }) });
-    assert.equal((await retryException(f.ledger, id, "Chris", slow.deps)).ok, true);
-    assert.equal(f.ledger.get(id)!.resolvedAt, undefined);
-    noteJobEnd(f.ledger, { agentId: "ada", conversation: "c1", command: "make" }, { exit_code: 0, tail: "" });
-    assert.equal(f.ledger.get(id)!.resolution, "succeeded", "the watch's end settles it");
+    const legacy = retryDeps();
+    assert.equal((await retryException(f.ledger, id, "Chris", legacy.deps)).ok, false);
+    assert.deepEqual(legacy.calls, []);
+    const command = "x".repeat(510);
+    const job = { agentId: "ada", conversation: "c1", command, jobId: "original" };
+    noteJobEnd(f.ledger, job, { tail: "" });
+    noteJobEnd(f.ledger, { ...job, jobId: "different" }, { exit_code: 0, tail: "" });
+    const open = f.ledger.list().find(entry => entry.subject.includes("original"))!;
+    assert.equal(open.reason, "exit unknown");
+    assert.equal(open.resolvedAt, undefined);
+    assert.equal((await retryException(f.ledger, open.id, "Chris", legacy.deps)).ok, false);
+    assert.equal(f.ledger.get(open.id)!.retriedBy, undefined);
 
     noteDelivery(f.ledger, "failed", { chatKey: "dingtalk:cid", error: "timeout" }, () => undefined);
     const delivery = f.ledger.list().find(entry => entry.kind === "delivery")!.id;
@@ -365,4 +363,28 @@ test("reading a connector preserves retry eligibility, writing requires reconcil
   assert.equal(run.reconcile, undefined);
   noteRoutineAction(run, "connector_request", { method: "POST" });
   assert.equal(run.reconcile, true);
+});
+
+test("one command groups failures for display but only a matching job can discharge its own failure", () => {
+  const f = fixture();
+  try {
+    const report = (jobId: string, exit_code: number) => noteJobEnd(f.ledger,
+      { agentId: "ada", conversation: "c1", command: "make", jobId }, { exit_code, tail: "" });
+    report("a", 1); report("b", 1);
+    report("other", 0);
+    const [entry] = f.ledger.list();
+    assert.equal(entry?.attempt, 2);
+    assert.equal(entry?.resolvedAt, undefined);
+    f.ledger.compact();
+    report("a", 0);
+    assert.deepEqual(f.ledger.get(entry!.id)?.jobIds, ["b"]);
+    f.ledger.compact();
+    assert.equal(f.ledger.get(entry!.id)?.resolvedAt, undefined);
+    report("b", 0);
+    assert.equal(f.ledger.get(entry!.id)?.resolution, "succeeded");
+    f.advance(60_000);
+    noteJobEnd(f.ledger, { agentId: "ada", conversation: "c1", command: "make" }, { exit_code: 1, tail: "" });
+    report("new", 0);
+    assert.equal(f.ledger.list().filter(row => !row.resolvedAt).length, 1);
+  } finally { f.cleanup(); }
 });

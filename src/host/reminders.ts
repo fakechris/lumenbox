@@ -29,6 +29,8 @@
 import { MAIN_CONVERSATION } from "../agents/registry.ts";
 import { outcomeLine } from "../protocol/index.ts";
 import type { PendingWork } from "./pending-work.ts";
+import type { ChildScope } from "./child-scope.ts";
+import { scheduleScope } from "./derived-execution.ts";
 import type { ToolContext, ToolOutcome } from "./tools.ts";
 
 export const REMINDER = "Reminder";
@@ -97,7 +99,7 @@ export function pendingReminders(ledger: Pick<PendingWork, "open">, agentId?: st
 /** Writes a reminder down, unless the member already holds its twenty. Durable before it returns. */
 export function setReminder(
   ledger: Ledger,
-  input: { agentId: string; conversation: string; text: string; due: Date; chat?: string; tool?: string; now?: Date }
+  input: { scope?: ChildScope; agentId: string; conversation: string; text: string; due: Date; chat?: string; tool?: string; now?: Date }
 ): { ok: true; reminder: Reminder } | { ok: false; reason: string } {
   const waiting = pendingReminders(ledger, input.agentId).length;
   if (waiting >= REMINDERS_PER_AGENT) {
@@ -110,7 +112,8 @@ export function setReminder(
     parent: input.conversation,
     child: SET_BY_SOMEONE,
     brief: text,
-    data: { text, at: due, ...(input.chat !== undefined ? { chat: input.chat } : {}), ...(input.tool !== undefined ? { tool: input.tool } : {}) },
+    ...(input.scope?.lineage?.work ? { workId: input.scope.lineage.work.id } : {}),
+    data: { text, at: due, ...(input.scope ? { scope: input.scope } : {}), ...(input.chat !== undefined ? { chat: input.chat } : {}), ...(input.tool !== undefined ? { tool: input.tool } : {}) },
     now,
   });
   return { ok: true, reminder: { id, agentId: input.agentId, text, due, setAt: now.toISOString(), conversation: input.conversation, ...(input.chat !== undefined ? { chat: input.chat } : {}) } };
@@ -123,7 +126,7 @@ export function setReminder(
  * restart too, and it stays on the list until then. Not counted against the twenty: it is one the
  * member already held. Durable before it returns, or it throws.
  */
-export function owedReminder(ledger: Pick<PendingWork, "prepare">, fired: Pick<Reminder, "agentId" | "text" | "conversation"> & { chat: string; workId?: string }, why: string, now: Date): string {
+export function owedReminder(ledger: Pick<PendingWork, "prepare">, fired: Pick<Reminder, "agentId" | "text" | "conversation"> & { chat: string; workId?: string; scope?: ChildScope }, why: string, now: Date): string {
   return ledger.prepare({
     agentId: fired.agentId,
     kind: "reminder",
@@ -131,7 +134,7 @@ export function owedReminder(ledger: Pick<PendingWork, "prepare">, fired: Pick<R
     child: SET_BY_SOMEONE,
     brief: fired.text,
     ...(fired.workId !== undefined ? { workId: fired.workId } : {}),
-    data: { text: fired.text, at: now.toISOString(), missedChat: fired.chat, why: why.slice(0, 200) },
+    data: { ...(fired.scope ? { scope: fired.scope } : {}), text: fired.text, at: now.toISOString(), missedChat: fired.chat, why: why.slice(0, 200) },
     now,
   });
 }
@@ -183,7 +186,7 @@ function line(reminder: Reminder): string {
   return `${reminder.id} · due ${reminder.due}${where} · ${reminder.text.replace(/\s+/g, " ").slice(0, 160)}`;
 }
 
-export function reminderTool(context: Pick<ToolContext, "agent" | "conversation" | "pendingWork">, input: unknown, now = new Date()): ToolOutcome {
+export function reminderTool(context: Pick<ToolContext, "agent" | "conversation" | "pendingWork" | "executionCheck" | "caller" | "childTools" | "routineParent" | "routineRunId">, input: unknown, now = new Date()): ToolOutcome {
   const ledger = context.pendingWork;
   if (ledger === undefined) return refused("this host keeps no reminders (it has no pending-work ledger)");
   const args = (input ?? {}) as Record<string, unknown>;
@@ -196,7 +199,8 @@ export function reminderTool(context: Pick<ToolContext, "agent" | "conversation"
       if (word("due") === "") return refused("a reminder needs `due`: `30m`, `2h`, `3d`, `1w`, or an ISO time");
       const due = parseDue(word("due"), now);
       if (typeof due === "string") return refused(due);
-      const set = setReminder(ledger, { agentId, conversation: context.conversation ?? MAIN_CONVERSATION, text: word("message"), due, ...(word("chat") !== "" ? { chat: word("chat") } : {}), tool: REMINDER, now });
+      const set = setReminder(ledger, { scope: scheduleScope(context),
+        agentId, conversation: context.conversation ?? MAIN_CONVERSATION, text: word("message"), due, ...(word("chat") !== "" ? { chat: word("chat") } : {}), tool: REMINDER, now });
       if (!set.ok) return refused(set.reason);
       return { text: `Reminder ${set.reminder.id} set for ${set.reminder.due}. ${set.reminder.chat !== undefined ? `What you say then is reported to ${set.reminder.chat}.` : "You will be woken with the note in this conversation."}` };
     }

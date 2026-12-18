@@ -466,6 +466,7 @@ export class DeliveryRecovery {
     this.record(delivery, view.title, "sending", by, { proof, ...again, ...(again.afterUnconfirmed ? { reason: view.reason, externalEffectUnconfirmed: view.externalEffectUnconfirmed === true } : {}) });
     this.busy.add(id);
     try {
+      if (again.afterUnconfirmed) this.deps.outbox.release(proof.receiptId);
       await this.deps.send(delivery, content);
       if (this.decisions().get(id)?.phase === "discarded") {
         this.record(delivery, view.title, "discarded", by, {

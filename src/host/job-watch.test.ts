@@ -1,3 +1,4 @@
+import { parentScope } from "./testing/recovery-owner.ts";
 /** The watch on a command a turn let go of (INV-1461): its end wakes the agent under the job's policy (INV-1613), ends close together share one wake, the cap kills it, a chosen job is never touched. */
 
 import { test } from "node:test";
@@ -176,9 +177,9 @@ test("the wake a job's end owes is written down as the watch begins and outlives
     // The first process starts watching a build and dies before it ends.
     const stillRunning: JobWatchBox = { waitForJob: () => new Promise(() => {}), killJob: async () => {} };
     const first = host(stillRunning);
-    first.watch({ agentId: "a1", conversation: "feishu-oc_1", jobId: "job-build", command: "npm run build", onEnd: "wake" });
+    first.watch({ scope: parentScope("a1", "feishu-oc_1"), agentId: "a1", conversation: "feishu-oc_1", jobId: "job-build", command: "npm run build", onEnd: "wake" });
     first.watch({ agentId: "a1", conversation: "feishu-oc_1", jobId: "job-poll", command: "sleep 20; curl -s http://host/api", onEnd: "record" });
-    first.watch({ agentId: "a1", conversation: "main", jobId: "job-gone", command: "make deploy" });
+    first.watch({ scope: parentScope("a1", "main"), agentId: "a1", conversation: "main", jobId: "job-gone", command: "make deploy" });
     assert.deepEqual(owed(), ["job-build", "job-gone"], "durable before the turn moves on; an end that only goes on the record owes no wake");
 
     // The box returned an exit to Jobs, but the host died before persisting the tool result.
@@ -188,8 +189,11 @@ test("the wake a job's end owes is written down as the watch begins and outlives
       { waitForJob: async () => ({ job_id: "job-build", reason: "exited", running: false, exit_code: 0, tail: "build ready", log_path: "/tmp/build.log" }) } as unknown as Parameters<typeof jobsTool>[2],
       () => false);
     assert.ok(result.afterPersist);
+    first.watch({ agentId: "a1", conversation: "routine/old", jobId: "legacy", command: "task", onEnd: "wake" });
+    first.watch({ scope: parentScope("a1", "child"), agentId: "a1", conversation: "child", jobId: "inherited", command: "task", onEnd: "wake",
+      execution: { root: "run", boot: "old", id: "inherited", parent: "turn" } });
     first.stop();
-    assert.deepEqual(owed(), ["job-build", "job-gone"], "an unpersisted wait must leave a recoverable notification");
+    assert.deepEqual(owed(), ["job-build", "job-gone", "legacy", "inherited"]);
 
     // A new process: nothing in memory, the ledger on disk, the build finished meanwhile and one job the box has forgotten.
     const after: JobWatchBox = {
@@ -210,7 +214,7 @@ test("the wake a job's end owes is written down as the watch begins and outlives
 
     // A box that is not connected yet: the wake stays owed for the next start.
     const third = host(stillRunning);
-    third.watch({ agentId: "a1", conversation: "main", jobId: "job-later", command: "npm test", onEnd: "wake" });
+    third.watch({ scope: parentScope("a1", "main"), agentId: "a1", conversation: "main", jobId: "job-later", command: "npm test", onEnd: "wake" });
     const waiting = host(undefined, 60_000);
     assert.equal(waiting.recover(), 1);
     await settle();
@@ -262,8 +266,8 @@ test("a recovered watch reports an observation that could not be recorded", asyn
   } finally { watch.stop(); }
 });
 
-test("implicit exit-0 wakes for the same work are capped to stop runaway polling loops while failures still wake", async () => {
-  const { IMPLICIT_OK_WAKE_CAP, MERGE_WINDOW_MS } = await import("./job-watch.ts");
+test("parallel job endings share a wake without consuming the last job’s notification", async () => {
+  const { MERGE_WINDOW_MS } = await import("./job-watch.ts");
   assert.equal(MERGE_WINDOW_MS, 30_000);
   const woken: string[] = [];
   const work = { id: "work-poll", owner: "a1", conversation: "main", generation: 1, epoch: 1 };
@@ -284,17 +288,16 @@ test("implicit exit-0 wakes for the same work are capped to stop runaway polling
     wake: async (_agent, _conv, text) => { woken.push(text); },
   });
   try {
-    for (const id of ["j1", "j2", "j3", "j4"]) {
-      watch.watch({ agentId: "a1", conversation: "main", work, jobId: id, command: "timeout 45 curl -s x", onEnd: "wake", implicitWake: true });
-      await new Promise(r => setTimeout(r, 15));
+    for (const id of ["j1", "j2", "j3"]) {
+      watch.watch({ agentId: "a1", conversation: "main", work, jobId: id, command: "build", onEnd: "wake" });
     }
-    assert.equal(woken.length, IMPLICIT_OK_WAKE_CAP, "4th consecutive implicit exit-0 wake must be downgraded to record");
-    const recorded = watch.takeRecorded("a1", "main", "work-poll");
-    assert.deepEqual(recorded.map(r => r.jobId), ["j4"]);
-
-    // A non-zero failure still wakes even after the exit-0 cap was reached.
-    watch.watch({ agentId: "a1", conversation: "main", work, jobId: "j5", command: "timeout 45 curl -s x", onEnd: "wake", implicitWake: true });
-    await settle(() => woken.length === IMPLICIT_OK_WAKE_CAP + 1);
+    await settle(() => woken.length === 1);
+    for (const id of ["j1", "j2", "j3"]) assert.ok(woken[0]!.includes(id));
+    for (const id of ["j4", "j5"]) {
+      watch.watch({ agentId: "a1", conversation: "main", work, jobId: id, command: "deploy", onEnd: "wake" });
+      await settle(() => woken.at(-1)?.includes(id) === true);
+    }
+    assert.deepEqual(watch.takeRecorded("a1", "main", "work-poll"), []);
     assert.match(woken.at(-1)!, /download failed/);
   } finally { watch.stop(); }
 });
@@ -322,10 +325,9 @@ test("a job that ends after the host reconnected to the same boxd still wakes it
   }
 });
 
-test("the cap on wakes nobody chose survives a restart: a polling loop that reached it is not woken again by the next host (INV-2852)", async () => {
+test("a fourth notification remains owed after restart (INV-2814)", async () => {
   const { join } = await import("node:path");
   const { PendingWork } = await import("./pending-work.ts");
-  const { IMPLICIT_OK_WAKE_CAP } = await import("./job-watch.ts");
   const dir = tempDir("agentbox-job-wake-cap-");
   try {
     const path = join(dir, "pending-work.jsonl");
@@ -346,19 +348,49 @@ test("the cap on wakes nobody chose survives a restart: a polling loop that reac
     // The first host: three polls end and wake the agent, which starts a fourth; the host stops while that one runs.
     const first = host(id => id !== "j4");
     for (const id of ["j1", "j2", "j3"]) {
-      first.watch({ agentId: "a1", conversation: "main", work, jobId: id, command: "timeout 45 curl -s x", onEnd: "wake", implicitWake: true });
+      first.watch({ scope: parentScope("a1", "main"), agentId: "a1", conversation: "main", work, jobId: id, command: "timeout 45 curl -s x", onEnd: "wake" });
       await settle(() => woken.length === Number(id.slice(1)));
     }
-    first.watch({ agentId: "a1", conversation: "main", work, jobId: "j4", command: "timeout 45 curl -s x", onEnd: "wake", implicitWake: true });
+    first.watch({ scope: parentScope("a1", "main"), agentId: "a1", conversation: "main", work, jobId: "j4", command: "timeout 45 curl -s x", onEnd: "wake" });
     first.stop();
-    assert.equal(woken.length, IMPLICIT_OK_WAKE_CAP);
+    assert.equal(woken.length, 3);
 
-    // The next host finds the fourth owed, and the job has ended meanwhile: the cap still holds.
+    // The next host finds the fourth owed, and the job has ended meanwhile: the notification is still due.
     const second = host(() => true);
     try {
       assert.equal(second.recover(), 1);
-      await settle(() => second.takeRecorded("a1", "main", "work-poll").length === 1 || woken.length > IMPLICIT_OK_WAKE_CAP);
-      assert.equal(woken.length, IMPLICIT_OK_WAKE_CAP, "the fourth is put on the record for the agent's next turn, not a fourth wake");
+      await settle(() => woken.length === 4);
+      assert.match(woken[3]!, /j4/);
     } finally { second.stop(); }
   } finally { (await import("node:fs")).rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("a routine owes its background job time to exit, including a silent job, without giving it an independent grant", async () => {
+  const { PendingWork } = await import("./pending-work.ts");
+  const { settleWork, workOfRun } = await import("./work-owed.ts");
+  for (const onEnd of ["record", "wake", "wake_on_failure"] as const) {
+    const ledger = new PendingWork(tempDir("held-job-") + "/pending.jsonl");
+    let finish!: () => void;
+    const ready = new Promise<void>(done => { finish = done; });
+    const box = fakeBox([]);
+    const wait = box.waitForJob.bind(box);
+    box.waitForJob = async (...args) => { await ready; return wait(...args); };
+    const events: string[] = [];
+    const watch = new JobWatch({ ledger: () => ledger, box: () => box, mergeMs: 1, log() {},
+      wake: async () => { events.push("wake"); }, ended: () => { events.push("exit"); } });
+    try {
+      watch.watch({ agentId:"a", jobId:"j", conversation:"c", command:"build", onEnd,
+        execution:{root:"r", boot:"boot", parent:"turn", id:"j"} });
+      assert.equal(ledger.open()[0]?.workId, "r");
+      const settling = settleWork({approvals:()=>[], queued:()=>0, ledger:()=>ledger.open()}, workOfRun("r","a","c"),
+        async () => {}, { onSettled: listener => ledger.onSettled(listener) }).then(() => events.push("closed"));
+      await new Promise(resolve => setImmediate(resolve));
+      assert.deepEqual(events, []);
+      finish();
+      const timer = setTimeout(() => {}, 3000); // Wake coalescing intentionally uses an unref timer.
+      try { await settling; } finally { clearTimeout(timer); }
+      assert.deepEqual(events, onEnd === "wake" ? ["exit","wake","closed"] : ["exit","closed"]);
+      assert.equal(ledger.open().length, 0);
+    } finally { watch.stop(); }
+  }
 });

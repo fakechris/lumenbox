@@ -4,7 +4,7 @@
  * MiniMax answered a request carrying a WebP screenshot with 400 "invalid image content: decode
  * image config: image: unknown format (2013)", and the turn died on it: the person got nothing,
  * four times out of four in the INV-1340 eval. A provider refusing one attachment is the same
- * class of event as a provider refusing a request for size (turn.ts, `shedForRetry`): recoverable,
+ * class of event as a provider refusing a request for size (turn-overflow.ts, `shedForRetry`): recoverable,
  * by taking the attachment out and saying so where it was, then asking again.
  *
  * Two smaller things live here too. `sniffImage` reads the magic bytes, so `read_file` attaches an

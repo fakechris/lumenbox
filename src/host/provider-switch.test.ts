@@ -1,3 +1,4 @@
+import { fixturePrompt } from "../testing/admission.ts";
 /**
  * Switching the default model without a restart (INV-1268).
  *
@@ -51,12 +52,12 @@ test("a running turn keeps the model it started with; the next turn and the hous
     );
     orchestrator = new Orchestrator({ registry, provider: old, client, useBox: false, inbox: null, turns: null });
 
-    await orchestrator.prompt(ada.id, "start");
+    await orchestrator.prompt(ada.id, "start", undefined, fixturePrompt(undefined, {}));
     const models = capture.params.map(p => p.model);
     assert.deepEqual(models, ["model-old", "model-old"], "both rounds of the turn that saw the swap ran on the old model");
     assert.equal(orchestrator.provider.model, "model-new");
 
-    await orchestrator.prompt(ada.id, "again");
+    await orchestrator.prompt(ada.id, "again", undefined, fixturePrompt(undefined, {}));
     assert.equal(capture.params[capture.params.length - 1]?.model, "model-new", "the next turn runs on the new model");
 
     // The housekeeping path (steward / handoff) reads the default per call.

@@ -9,7 +9,7 @@ import type { UsageLog, UsageRecord } from "./usage.ts";
 export function reserveFailedModelSpend(profile: ProviderProfile, scope: Pick<UsageRecord, "agentId" | "agentName" | "workId" | "turnId" | "conversation" | "round">, limits?: SpendLimits, usage?: Pick<UsageLog, "record">, recovery?: Pick<ModelRetries, "holdCost">) {
   // The model's entire window plus maximum output is a ceiling, not a token estimate.
   // Cache classes are priced at the highest configured input rate by SpendLimits.
-  const bound = { inputTokens: profile.contextWindow ?? knownContextWindow(profile.model) ?? 200_000, outputTokens: profile.maxTokens, cacheReadTokens: 0, cacheWriteTokens: 0 };
+  const bound = { inputTokens: Math.max(profile.contextWindow ?? 0, knownContextWindow(profile) ?? 0) || 200_000, outputTokens: profile.maxTokens, cacheReadTokens: 0, cacheWriteTokens: 0 };
   const row = { ...scope, kind: "turn" as const, provider: profile.label, model: profile.model };
   const weights = profile.tokenWeights ?? DEFAULT_TOKEN_WEIGHTS;
   const goalCostBound = bound.inputTokens * Math.max(weights.input, weights.cacheRead, weights.cacheWrite) + bound.outputTokens * weights.output;

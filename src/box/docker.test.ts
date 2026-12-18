@@ -72,7 +72,7 @@ if (args[0] === 'version') {
   fs.rmSync(${JSON.stringify(absent)}, { force: true });
   if (fs.existsSync(${JSON.stringify(pullFixes)})) fs.writeFileSync(${JSON.stringify(imageAnswer)}, fs.readFileSync(${JSON.stringify(serverAnswer)}, 'utf8'));
   console.log('pulled ' + args[args.length - 1]);
-} else if (args[0] === 'inspect') { console.error('No such object'); process.exit(1); }
+} else if (args[0] === 'inspect' || (args[0] === 'network' && args[1] === 'inspect')) { console.error('No such object'); process.exit(1); }
 else if (args[0] === 'run') { console.error('reached run'); process.exit(1); }
 else if (args[0] === 'buildx' && args[1] === 'inspect') console.log('Driver: docker-container');
 else if (args[0] === 'buildx' && args[1] === 'build') { console.error('reached publish'); process.exit(1); }

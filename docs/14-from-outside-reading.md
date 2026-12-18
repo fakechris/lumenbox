@@ -6,6 +6,10 @@
 -->
 # Ideas taken from outside reading
 
+> **Scope notice.** The credential discussion below records its original context.
+> [Box authority](130-box-authority.md) governs sandbox grants today. The historical
+> host-only examples cannot rule out explicitly granted business credentials.
+
 A running record of things worth building that came from somewhere other than this
 codebase. Kept separate from [the roadmap](11-roadmap.md) so that ranked, committed work
 does not fill up with things nobody has decided on yet. An entry graduates to the roadmap

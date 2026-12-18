@@ -32,6 +32,7 @@ import { dirname, isAbsolute, join } from "node:path";
 
 /** A name and the labels it carries. Everything else about an object is kind-specific. */
 export interface KubeObjectMeta {
+  uid?: string;
   name: string;
   labels?: Record<string, string>;
   annotations?: Record<string, string>;
@@ -54,7 +55,7 @@ export interface KubePod {
     phase?: string;
     conditions?: readonly { type: string; status: string; reason?: string; message?: string }[];
     /** Lets a watcher say "ErrImagePull" in seconds instead of timing out blind. */
-    containerStatuses?: readonly { state?: { waiting?: { reason?: string; message?: string } } }[];
+    containerStatuses?: readonly { name?: string; containerID?: string; restartCount?: number; ready?: boolean; state?: { waiting?: { reason?: string; message?: string } } }[];
   };
 }
 
@@ -88,6 +89,8 @@ export interface KubeSecret {
  * reason — destroy after a half-finished create is a normal path, not an error.
  */
 export interface KubeApi {
+  getNetworkPolicy?(name: string): Promise<KubeNetworkPolicy | undefined>;
+  getSecretKeys?(name: string): Promise<string[] | undefined>;
   applyPod(pod: KubePod): Promise<void>;
   getPod(name: string): Promise<KubePod | undefined>;
   deletePod(name: string): Promise<void>;
@@ -482,6 +485,13 @@ export class HttpKubeApi implements KubeApi {
     });
   }
 
+  async getNetworkPolicy(name: string): Promise<KubeNetworkPolicy | undefined> {
+    return (await this.get("networkpolicies", name)) as KubeNetworkPolicy | undefined;
+  }
+  async getSecretKeys(name: string): Promise<string[] | undefined> {
+    const secret = (await this.get("secrets", name)) as KubeSecret | undefined;
+    return secret?.data && !secret.metadata.deletionTimestamp ? Object.keys(secret.data) : undefined;
+  }
   applyPod(pod: KubePod): Promise<void> {
     return this.apply("pods", pod.metadata.name, { ...pod, apiVersion: "v1", kind: "Pod" });
   }

@@ -70,7 +70,9 @@ export function parseEffects(raw: unknown): { effects: ToolEffect[]; problems: s
   return { effects, problems };
 }
 
+type Scope = import("./child-scope.ts").ChildScope;
 export interface EffectsDeps {
+  current?: (agent: string, scope: Scope) => boolean;
   returnFor?: (agentId:string,conversation:string,workId:string) => import("../agents/work-attention.ts").WorkReturn | undefined;
   isCancelled?: (workId: string) => boolean;
   pendingWork: PendingWork;
@@ -80,13 +82,13 @@ export interface EffectsDeps {
   };
   mcp: () => McpManager | undefined;
   /** Queues a system note durably in the conversation; returns whether it was admitted. */
-  deliver: (agentId: string, text: string, conversation: string, related?: string | WorkStamp) => boolean;
+  deliver: (agentId: string, text: string, conversation: string, related?: string | WorkStamp, scope?: Scope, taskId?: string) => boolean;
   /**
    * Runs a member's turn on a reminder that names a chat and reports what it said there — the
    * routine's report door, so nothing reaches a person by a second way. Absent, such a reminder is
    * delivered as a note like any other.
    */
-  report?: (reminder: Reminder & { chat: string }) => Promise<void>;
+  report?: (reminder: Reminder & { chat: string }, scope?: Scope) => Promise<void>;
   log?: (line: string) => void;
   now?: () => Date;
 }
@@ -124,7 +126,7 @@ export class Effects {
    * callback it names must be a host-only tool of the same server — a result cannot aim the
    * harness at another server's tools, or at a tool the model could call itself.
    */
-  apply(input: { agentId: string; agentName: string; conversation: string; workId?: string; principalId?: string | undefined; tool: string; effects: readonly ToolEffect[] }): Applied {
+  apply(input: { scope?: Scope; agentId: string; agentName: string; conversation: string; workId?: string; principalId?: string | undefined; tool: string; effects: readonly ToolEffect[] }): Applied {
     const applied: Applied = { notes: [] };
     if (input.workId && this.deps.isCancelled?.(input.workId)) return { notes: ["Work cancelled; no follow-up effects were admitted."] };
     for (const effect of input.effects) {
@@ -154,7 +156,7 @@ export class Effects {
             parent: input.conversation,
             child: resume,
             brief: effect.reason,
-            data: { approvalId: approval.id, reason: effect.reason, resumeInput: effect.resumeInput ?? {}, agentName: input.agentName },
+            data: { scope: input.scope, approvalId: approval.id, reason: effect.reason, resumeInput: effect.resumeInput ?? {}, agentName: input.agentName },
           });
           applied.approval = { id: approval.id };
           applied.notes.push(
@@ -176,7 +178,7 @@ export class Effects {
             parent: input.conversation,
             child: `${serverOf(input.tool)}:${effect.jobId}`,
             brief: effect.brief ?? effect.jobId,
-            data: { jobId: effect.jobId, server: serverOf(input.tool), resumeTool: resume, brief: effect.brief ?? effect.jobId },
+            data: { scope: input.scope, jobId: effect.jobId, server: serverOf(input.tool), resumeTool: resume, brief: effect.brief ?? effect.jobId },
           });
           applied.notes.push(`[Background job ${effect.jobId} is running; its result is delivered to you when it finishes. Do not wait for it or poll.]`);
           break;
@@ -188,7 +190,7 @@ export class Effects {
             applied.notes.push(`[The reminder was not set: "${effect.at}" is not a time within a year.]`);
             continue;
           }
-          const set = setReminder(this.deps.pendingWork, { agentId: input.agentId, conversation: input.conversation, text: effect.text, due: at, tool: input.tool, now });
+          const set = setReminder(this.deps.pendingWork, { scope: input.scope, agentId: input.agentId, conversation: input.conversation, text: effect.text, due: at, tool: input.tool, now });
           applied.notes.push(set.ok ? `[Reminder set for ${at.toISOString()}.]` : `[The reminder was not set: ${set.reason}.]`);
           break;
         }
@@ -214,8 +216,17 @@ export class Effects {
     return pauses.length > 0;
   }
 
+  private active(row: OpenFork) {
+    const scope = row.data?.scope as Scope | undefined;
+    if (scope && !this.deps.current?.(row.agentId, scope)) {
+      this.deps.pendingWork.commit([{ id: row.id, how: "late", why: "Parent execution no longer active" }], this.now());
+      return false;
+    }
+    return this.deps.pendingWork.resourceAllowed(row.id);
+  }
+
   private async settlePause(pause: OpenFork, ending: ApprovalEnding): Promise<void> {
-    if (!this.deps.pendingWork.resourceAllowed(pause.id)) return;
+    if (!this.active(pause)) return;
     // The extension's callback is told yes or no; the agent is told how the no came about.
     const approved = ending.how === "allowed";
     const reason = String(pause.data?.reason ?? pause.brief);
@@ -226,14 +237,15 @@ export class Effects {
       if (mcp === undefined) throw new Error("no tool servers are loaded");
       const result = await mcp.callFromHost(pause.child, { ...((pause.data?.resumeInput as Record<string, unknown>) ?? {}), approved });
       text = result.text;
-      if (!this.deps.pendingWork.resourceAllowed(pause.id)) return;
-      const follow = this.apply({ agentId: pause.agentId, agentName: String(pause.data?.agentName ?? ""), conversation: pause.parent, workId: pause.workId, tool: pause.child, effects: result.effects ?? [] });
+      if (!this.active(pause)) return;
+      const follow = this.apply({ scope: pause.data?.scope as Scope | undefined,
+        agentId: pause.agentId, agentName: String(pause.data?.agentName ?? ""), conversation: pause.parent, workId: pause.workId, tool: pause.child, effects: result.effects ?? [] });
       if (follow.notes.length > 0) text = `${text}\n${follow.notes.join("\n")}`;
     } catch (error) {
       failed = true;
       text = `The follow-up could not run: ${error instanceof Error ? error.message : String(error)}`;
     }
-    if (!this.deps.pendingWork.resourceAllowed(pause.id)) return;
+    if (!this.active(pause)) return;
     const message = `[You asked the person to confirm "${reason}"; ${confirmationWords(ending)}.] ${text}`;
     // The callback has run and must not run again, so what it said is made durable before the
     // pause is closed: a note due now, which `deliverDue` retries until the inbox takes it —
@@ -244,7 +256,7 @@ export class Effects {
       parent: pause.parent,
       child: "pause-result", workId: pause.workId,
       brief: reason,
-      data: { text: message, at: this.now().toISOString(), verbatim: true },
+      data: { scope: pause.data?.scope, text: message, at: this.now().toISOString(), verbatim: true },
     });
     this.deps.pendingWork.commit([{ id: pause.id, how: failed ? "failed" : "done" }], this.now());
     this.deliverDue();
@@ -253,8 +265,8 @@ export class Effects {
   /** An extension says its background job finished. Delivers once; returns whether a job was open. */
   jobDone(server: string, jobId: string, text: string, ok = true): boolean {
     const job = this.openOf("ext-job").find(work => work.child === `${server}:${jobId}`);
-    if (job === undefined) return false;
-    const delivered = this.deps.deliver(job.agentId, `[Background job ${jobId} (${job.brief}) ${ok ? "finished" : "failed"}] ${text}`, job.parent, job.workId);
+    if (job === undefined || !this.active(job)) return false;
+    const delivered = this.deps.deliver(job.agentId, `[Background job ${jobId} (${job.brief}) ${ok ? "finished" : "failed"}] ${text}`, job.parent, job.workId, job.data?.scope as Scope | undefined);
     if (!delivered) return false;
     this.deps.pendingWork.commit([{ id: job.id, how: ok ? "done" : "failed" }], this.now());
     return true;
@@ -267,6 +279,8 @@ export class Effects {
     for (const reminder of this.openOf("reminder")) {
       const at = new Date(String(reminder.data?.at ?? ""));
       if (Number.isNaN(at.getTime()) || at > now) continue;
+      if (!this.active(reminder)) continue;
+      const scope = reminder.data?.scope as Scope | undefined;
       const body = String(reminder.data?.text ?? reminder.brief);
       const missed = typeof reminder.data?.missedChat === "string" ? ` [It was to be reported to ${reminder.data.missedChat}, but that turn could not run: ${String(reminder.data.why ?? "")}]` : "";
       const text = reminder.data?.verbatim === true ? body : `[Reminder you set: ${body}]${missed}`;
@@ -278,8 +292,8 @@ export class Effects {
         // the chat rather than lost, and retried until the inbox takes it rather than dropped (INV-2009).
         this.deps.pendingWork.commit([{ id: reminder.id, how: "done" }], now);
         count += 1;
-        const fired = { agentId: reminder.agentId, text: body, conversation: reminder.parent, chat, ...(reminder.workId !== undefined ? { workId: reminder.workId } : {}) };
-        void report({ id: reminder.id, agentId: reminder.agentId, text: body, due: at.toISOString(), setAt: reminder.at, conversation: reminder.parent, chat }).catch(error => {
+        const fired = { scope, agentId: reminder.agentId, text: body, conversation: reminder.parent, chat, ...(reminder.workId !== undefined ? { workId: reminder.workId } : {}) };
+        void report({ id: reminder.id, agentId: reminder.agentId, text: body, due: at.toISOString(), setAt: reminder.at, conversation: reminder.parent, chat }, scope).catch(error => {
           const why = error instanceof Error ? error.message : String(error);
           try {
             const owed = owedReminder(this.deps.pendingWork, fired, why, this.now());
@@ -304,7 +318,8 @@ export class Effects {
         }
         related = saved;
       }
-      if (!this.deps.deliver(reminder.agentId, text, reminder.parent, related)) continue;
+      const taskId = typeof reminder.data?.taskId === "string" ? reminder.data.taskId : undefined;
+      if (!this.deps.deliver(reminder.agentId, text, reminder.parent, related, scope, taskId)) continue;
       this.deps.pendingWork.commit([{ id: reminder.id, how: "done" }], now);
       count += 1;
     }
@@ -321,7 +336,7 @@ export class Effects {
     const outcome = { resumedJobs: 0, lostJobs: 0, closedPauses: 0 };
     const mcp = this.deps.mcp();
     for (const job of this.openOf("ext-job")) {
-      if (!this.deps.pendingWork.resourceAllowed(job.id)) continue;
+      if (!this.active(job)) continue;
       const resume = String(job.data?.resumeTool ?? "");
       if (mcp?.isHostOnly(resume) === true) {
         try {
@@ -332,7 +347,8 @@ export class Effects {
           this.log(`job ${job.child}: ${resume} failed on recovery: ${error instanceof Error ? error.message : String(error)}`);
         }
       }
-      if (this.deps.pendingWork.resourceAllowed(job.id) && this.deps.deliver(job.agentId, `[Background job ${String(job.data?.jobId)} (${job.brief}) was lost in a restart: nothing picked it back up. Anything it did is an attempt, not a result.]`, job.parent, job.workId)) {
+      if (this.active(job) && this.deps.deliver(job.agentId,
+        `[Background job ${String(job.data?.jobId)} (${job.brief}) was lost in a restart: nothing picked it back up. Anything it did is an attempt, not a result.]`, job.parent, job.workId, job.data?.scope as Scope | undefined)) {
         this.deps.pendingWork.dropped(job.id, "restart", this.now());
         outcome.lostJobs += 1;
       }
@@ -340,7 +356,7 @@ export class Effects {
     const waiting = new Set(this.deps.policy.pending().map(approval => approval.id));
     for (const pause of this.openOf("pause")) {
       if (waiting.has(String(pause.data?.approvalId))) continue;
-      if (this.deps.pendingWork.resourceAllowed(pause.id) && this.deps.deliver(pause.agentId, `[The confirmation you asked for ("${String(pause.data?.reason ?? pause.brief)}") is no longer waiting after a restart, and its follow-up did not run. Ask again if it is still needed.]`, pause.parent, pause.workId)) {
+      if (this.active(pause) && this.deps.deliver(pause.agentId, `[The confirmation you asked for ("${String(pause.data?.reason ?? pause.brief)}") is no longer waiting after a restart, and its follow-up did not run. Ask again if it is still needed.]`, pause.parent, pause.workId, pause.data?.scope as Scope | undefined)) {
         this.deps.pendingWork.dropped(pause.id, "restart", this.now());
         outcome.closedPauses += 1;
       }

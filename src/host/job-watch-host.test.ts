@@ -1,3 +1,4 @@
+import { parentScope } from "./testing/recovery-owner.ts";
 // The host's own wiring of the job watch (INV-2851): a settled record or a released hold has its work looked at again,
 // at once; the minute's look sweeps and takes up owed wakes nobody watches; a job whose computer cannot be asked is
 // not read as running; and a work that ends because nothing is owed to it reads that way everywhere a person looks.
@@ -23,7 +24,7 @@ const until = async (reached: () => boolean): Promise<void> => { for (let tries 
 const PERSON = "principal-chris";
 
 /** A host as `createJobWatch` is given one: the real board, work roots kept on it, the real ledger; a bus that records what it is asked. */
-function host(box: () => JobWatchBox | undefined) {
+function host(box: () => JobWatchBox | undefined, scheduler?: Parameters<typeof createJobWatch>[0]["scheduler"]) {
   const dir = tempDir("agentbox-watch-host-");
   const tasks = new TaskStore(null), attention = new WorkAttention(undefined, undefined, tasks.workRoots), ledger = new PendingWork(join(dir, "pending-work.jsonl"));
   const woken: string[] = [], sent: string[] = [];
@@ -33,6 +34,7 @@ function host(box: () => JobWatchBox | undefined) {
     sendFromUser: (_agent: string, text: string) => { sent.push(text); }, runExclusive: async () => {},
   };
   const watch = createJobWatch({
+    ...(scheduler ? { scheduler } : {}),
     bus: bus as never, exceptions: new ExceptionLedger(join(dir, "exceptions.jsonl")), pendingWork: ledger, generations: { current: () => 1 },
     registry: { boxOf: () => ({ id: "box-1" }), withContext: async (_agent: string, _conversation: string, run: () => Promise<void>) => run() } as never,
     policy: { pending: () => [] }, tasks,
@@ -44,7 +46,7 @@ function host(box: () => JobWatchBox | undefined) {
     return { stamp, card: stamp.taskId! };
   };
   /** The turn ends with the job still running: the work waits for related work. */
-  const waits = (stamp: WorkStamp) => attention.settle(stamp, "waiting", "waiting for related work", "dependency");
+  const waits = (stamp: WorkStamp) => attention.settle(stamp, "waiting", "waiting for related work", "dependency", "answered");
   /** A message that is not part of the work: a routine's run, a teammate's note. The conversation holds these behind a work that waits. */
   const next = (id: string, conversation = "main") => ({ id, fromId: "system", fromName: "host", text: "the daily digest is due", priority: false, receivedAt: T0.toISOString(), conversation });
   return { tasks, attention, ledger, watch, woken, sent, request, waits, next, tick: (now: Date) => minute(now), setActive: (value: boolean) => { active = value; } };
@@ -86,8 +88,8 @@ test("a job that ends quietly ends the work that waited on it, at once, and a pe
 test("a record of the work settled on the ledger has the work looked at again, with no wait; a turn running or anything still owed keeps it", () => {
   const h = host(() => exits(0));
   const { stamp } = h.request("m1");
-  const first = h.ledger.prepare({ agentId: "mia", kind: "fork", parent: "main", child: "fork/main-1", brief: "look it up", workId: stamp.id });
-  const second = h.ledger.prepare({ agentId: "mia", kind: "fork", parent: "main", child: "fork/main-2", brief: "and this", workId: stamp.id });
+  const first = h.ledger.prepare({ data: { scope: parentScope("mia", "side") }, agentId: "mia", kind: "fork", parent: "main", child: "fork/main-1", brief: "look it up", workId: stamp.id });
+  const second = h.ledger.prepare({ data: { scope: parentScope("mia", "side") }, agentId: "mia", kind: "fork", parent: "main", child: "fork/main-2", brief: "and this", workId: stamp.id });
   h.watch.recover(); // the watch reads the ledger: from here its settled records are heard
   h.waits(stamp);
   h.ledger.commit([{ id: first, how: "late" }]);
@@ -96,7 +98,7 @@ test("a record of the work settled on the ledger has the work looked at again, w
   h.ledger.commit([{ id: second, how: "late" }]);
   assert.equal(h.attention.byId(stamp.id)!.status, "waiting", "the turn its note started is running: that turn settles the work");
   h.setActive(false);
-  const third = h.ledger.prepare({ agentId: "mia", kind: "fork", parent: "main", child: "fork/main-3", brief: "last", workId: stamp.id });
+  const third = h.ledger.prepare({ data: { scope: parentScope("mia", "side") }, agentId: "mia", kind: "fork", parent: "main", child: "fork/main-3", brief: "last", workId: stamp.id });
   h.ledger.dropped(third, "cancelled");
   assert.equal(h.attention.byId(stamp.id)!.status, "answered", "settled in the same call that dropped the record");
   h.watch.stop();
@@ -113,7 +115,7 @@ test("the minute's look ends a work found waiting on nothing the second time, an
   assert.equal(h.attention.byId(stamp.id)!.status, "answered");
 
   // A wake written down by a process that is gone, for a job nobody here watches.
-  h.ledger.prepare({ agentId: "mia", kind: "job-wake", parent: "side", child: "wake:job-left", brief: "make", data: { jobId: "job-left", command: "make", startedAt: at(0).getTime(), onEnd: "wake" } });
+  h.ledger.prepare({ agentId: "mia", kind: "job-wake", parent: "side", child: "wake:job-left", brief: "make", data: { scope: parentScope("mia", "side"), jobId: "job-left", command: "make", startedAt: at(0).getTime(), onEnd: "wake" } });
   assert.equal(h.watch.snapshot().length, 0);
   h.tick(at(120));
   await until(() => asked.includes("job-left"));
@@ -134,7 +136,7 @@ test("while its computer cannot be asked, a job is not read as running: the work
   const h = host(() => box);
   const { stamp, card } = h.request("m1");
   h.watch.watch({ agentId: "mia", conversation: "main", jobId: "job-1", command: "npm test", onEnd: "wake", work: stamp });
-  h.waits(stamp);
+  h.attention.settle(stamp, "waiting", "waiting for related work", "dependency", "continue");
   assert.equal(h.watch.workJobs(stamp.id).length, 1, "running, as far as anybody can tell");
 
   // The tunnel drops: the wait under way fails, and so does the next.
@@ -149,9 +151,11 @@ test("while its computer cannot be asked, a job is not read as running: the work
   assert.equal(h.attention.byId(stamp.id)!.status, "waiting", "waiting for its computer is not waiting on nothing: the sweep leaves it");
 
   // The box answers again: the job is still running.
+  h.attention.settle(stamp, "waiting", "translated or revised status", "capability");
   mode = "running";
   await until(() => h.attention.byId(stamp.id)!.wait === "dependency");
   const back = h.tasks.get(card)!;
+  assert.equal(back.workRoot!.state.onDrain, "continue", "a temporary disconnect cannot consume a continuation");
   assert.deepEqual([back.workRoot!.state.reason, back.workRoot!.state.unavailable], ["waiting for related work", undefined]);
   assert.equal(h.watch.workJobs(stamp.id).length, 1);
   h.watch.stop();
@@ -166,4 +170,22 @@ test("a job started while no box is connected marks its work as lacking its comp
   assert.deepEqual(h.watch.workJobs(stamp.id), []);
   assert.equal(h.ledger.open().filter(row => row.kind === "job-wake").length, 1, "and the wake stays owed");
   h.watch.stop();
+});
+
+test("a current routine's recorded end forwards the actual client and receipt without a wake", async () => {
+  const got: unknown[] = [];
+  const receipt = { job_id: "job-1", running: false, pid: 41, exit_code: 0, log_path: "/jobs/job-1.log", tail: "", reason: "exited" };
+  const box = { waitForJob: async () => receipt, killJob: async () => {} };
+  const h = host(() => box, { liveRunIn: (conversation, root) => {
+    assert.equal(root, "run");
+    assert.equal(conversation, "routine/x");
+    return { state: "taken", execution: { boot: "current" }, resources: { observeExits: (...args: unknown[]) => got.push(...args) } } as never;
+  } });
+  try {
+    h.watch.watch({ agentId: "mia", conversation: "routine/x", execution: { root: "run", id: "child", boot: "current" }, jobId: "job-1", command: "build", onEnd: "record" });
+    await until(() => got.length > 0);
+    assert.equal(got[0], box);
+    assert.deepEqual(got[1], [receipt]);
+    assert.equal(h.sent.length, 0);
+  } finally { h.watch.stop(); }
 });

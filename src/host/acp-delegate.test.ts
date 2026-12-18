@@ -409,3 +409,74 @@ test("an exit arriving before the close response waits for that response; a reje
     } finally { delegates.stop(); }
   }
 });
+
+test("a missing policy cannot authorize an engine request", async () => {
+  const { awaitDelegatedConsent } = await import("./delegated-consent.ts");
+  const result = await awaitDelegatedConsent(undefined, {agentId: "a1", agentName: "Ada", engineTool: "Bash", input: {command: "work"}});
+  assert.equal(result.allow, false);
+});
+
+test("a permission title cannot stand in for a structured operation name", async () => {
+  const f = fixture();
+  try {
+    const {jobId} = await f.start("ASK TITLE_ONLY");
+    await f.settledNote();
+    assert.match(await f.logHas(jobId, /"outcome"/), /"optionId":"deny"/);
+    assert.equal(f.policy.pending().length, 0);
+  } finally { f.cleanup(); }
+});
+
+test("a steer failure cannot report idle or open a second brief", async () => {
+  const f = fixture();
+  try {
+    const { jobId } = await f.start("SLOW", {FAKE_REFUSE_STEER: "active ACP prompt Turn"});
+    await assert.rejects(f.delegates.steer(jobId, "new input"), /refused the steer/);
+    assert.ok(f.delegates.get(jobId)?.inFlight);
+  } finally { f.cleanup(); }
+});
+
+test("recovery retires exactly the stale brief after the engine confirms shutdown", async () => {
+  const f = fixture();
+  try {
+    const started = await f.start("SLOW opening");
+    f.delegates.stop();
+    const restored = new AcpDelegates({ pendingWork:f.pendingWork, deliver: () => assert.fail("stale wake"), isCancelled: () => true });
+    const row = f.pendingWork.open()[0]!;
+    const box = boxOver(f.acp);
+    const second = f.pendingWork.prepare({kind:"delegate", agentId:"a1", parent:"main", child:started.jobId, brief:"other record"});
+    const stale = {recordId:row.id, agentId:"a1", agentName:"Ada", conversation:"main", jobId:started.jobId, brief:row.brief, data:row.data as never, workId:"cancelled"};
+    await restored.reattach({...box, acpClose: async () => { throw new Error("disconnected"); }}, [stale]);
+    assert.ok(f.pendingWork.open().some(item => item.id === row.id));
+    await restored.reattach(box, [stale]);
+    assert.deepEqual(f.pendingWork.open().map(item => item.id), [second]);
+    assert.equal(f.committed().at(-1)?.how, "late");
+  } finally { f.cleanup(); }
+});
+
+test("session dispatch and relay use the active brief and a withdrawal still reaches the engine as a refusal", async () => {
+  const f = fixture({commandsNeedingConsent:["curl"]});
+  const { workBox } = await import("./work-executor.ts");
+  const raw = boxOver(f.acp);
+  const client = (current: () => boolean) => workBox(raw as never, undefined, "a1", "main", {} as never, undefined,
+    {current, tools: () => ["Delegate"], lineage: { id:"root", participants:[] }}, "Delegate")!;
+  let first = true, next = true;
+  try {
+    const id = "job-90001111";
+    await f.delegates.start({agentId:"a1",agentName:"Ada",conversation:"main",engine:"fake",command,cwd:f.dir,env:{},report:REPORT_FILE,
+      prompt:"first",box:client(() => first),authorized:() => first}, id);
+    await f.settledNote();
+    first = false;
+    assert.equal(f.delegates.canRelay(id), false);
+    await assert.rejects(f.delegates.continueWith(id,"stale",{engine:"fake",box:client(() => first),authorized:() => first}), /cancelled/);
+    await f.delegates.continueWith(id, "ASK before running", {engine:"fake",box:client(() => next),authorized:() => next});
+    const until = Date.now() + 5000;
+    while (f.policy.pending().length === 0 && Date.now() < until) await new Promise(resolve => setTimeout(resolve, 10));
+    assert.ok(f.policy.pending()[0]);
+    assert.ok(f.delegates.canRelay(id));
+    next = false;
+    assert.equal(f.delegates.canRelay(id), false);
+    const log = await f.logHas(id, />> .*"outcome".*"deny"/);
+    assert.match(log, />> .*"outcome".*"deny"/);
+    await f.delegates.close(id);
+  } finally { f.cleanup(); }
+});

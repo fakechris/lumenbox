@@ -216,15 +216,6 @@ export function markdownPost(text: string): string {
 export { looksLikeMarkdown } from "./markdown.ts";
 
 /**
- * Feishu words a malformed post as a content/format problem; the network words
- * itself otherwise. Only the former earns the plain-text fallback.
- */
-function isContentRefusal(error: unknown): boolean {
-  const detail = error instanceof Error ? error.message : String(error);
-  return /content|format|invalid|incorrect/i.test(detail);
-}
-
-/**
  * A chatKey split into the room and, when the key names one, the topic thread in it.
  *
  * `feishu:{chatId}` addresses the room; `feishu:{chatId}:{rootId}` addresses one topic
@@ -244,13 +235,6 @@ export function splitChatKey(chatKey: string): { chatId: string; rootId?: string
   return rootId === undefined || rootId === "" ? { chatId } : { chatId, rootId };
 }
 
-/**
- * What one of the SDK's own log lines means for the socket, since the SDK exposes
- * no state and no close hook (see `stop`). Its logger is the only witness: it says
- * `client ready` when the long connection is up, and `connect failed` when the
- * vendor refused — which it does for ~a minute after a restart, while the dead
- * process's registration lingers (roadmap R35). Exported for its test.
- */
 /** Rejects when `promise` has not settled in `ms`. The timer never keeps the process alive. */
 export function withTimeout<T>(promise: Promise<T>, ms: number, what: string): Promise<T> {
   return new Promise<T>((resolve, reject) => {
@@ -269,16 +253,58 @@ export function withTimeout<T>(promise: Promise<T>, ms: number, what: string): P
   });
 }
 
-export function classifySocketLine(line: string): "ready" | "failed" | "retrying" | undefined {
-  // "ws client ready" is the socket. The HTTP client logs a bare "client ready" from its
-  // constructor, which is not evidence of anything listening.
-  if (/ws client ready/i.test(line)) return "ready";
-  if (/connect failed|connection failed/i.test(line)) return "failed";
-  // The SDK's own reconnect loop says this, at info level, once per attempt. It used to
-  // be dropped with the heartbeats — so a socket that had been failing to come back for
-  // eighteen hours had said exactly one thing ("socket lost") in that time (2026-09-13).
-  if (/unable to connect to the server after trying/i.test(line)) return "retrying";
-  return undefined;
+interface SocketEvents {
+  onReady(): void;
+  onError(error: Error): void;
+  onReconnecting(): void;
+  onReconnected(): void;
+}
+
+/** The SDK may print "ws client ready" even after a failed handshake.
+ * Only callbacks from the active client can change state or trigger catch-up. */
+export function followSocket(
+  create: (events: SocketEvents) => { start(): Promise<void>; close(): void },
+  report: (state: SocketState["state"], reason?: string) => void
+): { stop(): void; reopen(): void } {
+  let current: ReturnType<typeof create> | undefined;
+  let timer: NodeJS.Timeout | undefined;
+  let attempts = 0;
+  let stopped = false;
+  const retire = () => {
+    clearTimeout(timer);
+    const previous = current;
+    current = undefined;
+    try { previous?.close(); } catch { /* retired callbacks already have no authority */ }
+  };
+  const open = () => {
+    if (stopped) return;
+    retire();
+    report("connecting");
+    const ready = () => {
+      if (current !== client) return;
+      clearTimeout(timer);
+      attempts = 0;
+      report("ready");
+    };
+    const failed = (error: unknown) => {
+      if (current !== client) return;
+      retire();
+      const delay = SOCKET_RETRY_MS[Math.min(attempts++, SOCKET_RETRY_MS.length - 1)]!;
+      report("lost", (error instanceof Error ? error.message : String(error)) + " — retry in " + delay / 1000 + "s");
+      timer = setTimeout(open, delay);
+      timer.unref?.();
+    };
+    const client = create({
+      onReady: ready, onReconnected: ready, onError: failed,
+      onReconnecting: () => { if (current === client) report("lost"); },
+    });
+    current = client;
+    timer = setTimeout(() => failed(new Error("handshake timed out")), SOCKET_READY_TIMEOUT_MS);
+    timer.unref?.();
+    try { void client.start().catch(failed); } catch (error) { failed(error); }
+  };
+  open();
+  return { stop: () => { stopped = true; retire(); }, reopen: open };
 }
 
 /**
@@ -357,10 +383,7 @@ const LABEL_LOOKUP_TIMEOUT_MS = 5_000;
 /**
  * How long a fresh socket may stay silent before it is not believed.
  *
- * The SDK logs "ws client ready" when its socket is up and "connect failed" when the
- * connect was refused — and nothing at all in the case that happened on 2026-09-02: a
- * restart eight minutes before a question, no ready, no failure, no traffic, for an hour.
- * A socket that has said nothing in this long is closed and opened again, out loud.
+ * A handshake without a readiness callback is closed even if the SDK logged success.
  */
 export const SOCKET_READY_TIMEOUT_MS = 45_000;
 
@@ -369,7 +392,7 @@ export const SOCKET_READY_TIMEOUT_MS = 45_000;
  *
  * A direct chat always is. In a group: a mention of the bot's own open_id, or a reply
  * whose parent (or root) is a message the bot sent. `undefined` when the bot's own id is
- * not known yet — the manager reads that as addressed, which is the old behaviour.
+ * not known yet. The manager applies the configured group policy.
  */
 export function isAddressed(
   message: {
@@ -381,7 +404,7 @@ export function isAddressed(
   botOpenId: string | undefined,
   sentByUs: (messageId: string) => boolean
 ): boolean | undefined {
-  if (message.chat_type !== "group") return true;
+  if (message.chat_type === "p2p") return true;
   if (message.parent_id !== undefined && sentByUs(message.parent_id)) return true;
   if (message.root_id !== undefined && sentByUs(message.root_id)) return true;
   if (botOpenId === undefined) return undefined;
@@ -649,10 +672,7 @@ export class FeishuChannel implements ChannelAdapter {
    */
   private readonly chatTypes = new Map<string, string>();
   /**
-   * chat_id → the room's own name, for the door's room rules (INV-429). Filled by the
-   * catch-up sweep, which lists every chat this bot is in anyway. A room whose name is
-   * not here yet is reported as unnamed, and an allowlisted door stays out of it rather
-   * than guessing — fail-closed, and self-correcting on the next sweep.
+   * Room labels from catch-up are presentation metadata only. Admission uses the room ID.
    */
   private readonly chatNames = new Map<string, string>();
   /** Held while this process is the app's websocket consumer. */
@@ -865,7 +885,7 @@ export class FeishuChannel implements ChannelAdapter {
       this.log(
         `channel ${this.name}: could not learn the bot's own open_id (${
           error instanceof Error ? error.message : String(error)
-        }); group messages are read as addressed until it is known`
+        }); unconfirmed mentions follow the group policy`
       );
     }
     return this.ownOpenIdCache;
@@ -916,8 +936,7 @@ export class FeishuChannel implements ChannelAdapter {
   private catchUpStartedAt = 0;
   /** The socket as last seen; undefined before start(). */
   private socket: SocketState | undefined;
-  /** The live SDK client, held so a watchdog can close it and rebuild. */
-  private wsClient: { close(options?: { force?: boolean }): void } | undefined;
+  private closeSocket?: () => void;
   /** Rebuilds the socket from scratch; set by start(). */
   private reopenSocket: ((reason: string) => void) | undefined;
   private lostTimer: NodeJS.Timeout | undefined;
@@ -972,10 +991,11 @@ export class FeishuChannel implements ChannelAdapter {
     onMessage: (message: InboundMessage) => Promise<string | undefined>
   ): Promise<void> {
     this.messageHandler = onMessage;
-    // Before anything connects: a second consumer on the same app id would not fail,
-    // it would silently take half the events. Refused loudly instead.
-    this.releaseLock = acquireConsumerLock(this.appId);
+    // Lock before connecting. A second consumer silently takes half the events.
+    const owner = acquireConsumerLock(this.appId);
+    this.releaseLock = owner;
     const lark = await import("@larksuiteoapi/node-sdk");
+    if (this.releaseLock !== owner) return;
     const domain = process.env.FEISHU_DOMAIN === "lark" ? lark.Domain.Lark : lark.Domain.Feishu;
 
     this.apiClient = new lark.Client({
@@ -984,7 +1004,7 @@ export class FeishuChannel implements ChannelAdapter {
       domain,
     }) as unknown as FeishuChannel["apiClient"];
 
-    const receiveMessage = this.receiverFor(onMessage);
+    const receiveMessage = this.receiverFor(message => this.releaseLock === owner ? onMessage(message) : Promise.resolve(undefined));
     this.receiveMessage = receiveMessage;
 
     const dispatcher = new lark.EventDispatcher({}).register({
@@ -1072,15 +1092,16 @@ export class FeishuChannel implements ChannelAdapter {
               : undefined;
           void this.labelFor(openId, targetChatId || (chatId ?? ""))
             .then(senderLabel =>
-              this.messageHandler!({
+              this.releaseLock === owner ? onMessage({
                 identity: `${this.name}:${openId}`,
+                ...(chatId ? { roomKey: this.name + ":" + chatId } : {}),
                 ...(targetChatId !== "" ? { chatKey: `${this.name}:${targetChatId}` } : {}),
                 ...(threadKey !== undefined ? { threadKey } : {}),
                 ...(cardMessageId !== undefined ? { messageId: cardMessageId } : {}),
                 senderLabel,
-                text: chosen, interaction: true,
+                text: chosen, interaction: true, addressed: true,
                 ...(data.action?.value?.questionId !== undefined ? { questionId: data.action.value.questionId } : {}),
-              })
+              }) : undefined
             )
             .then(line =>
               line !== undefined && line !== "" && (threadKey ?? resolvedChatKey) !== undefined
@@ -1116,175 +1137,27 @@ export class FeishuChannel implements ChannelAdapter {
       },
     });
 
-    // The connect that retries, because the SDK's does not: after a restart the vendor can refuse the
-    // new connection for ~a minute while the dead process's registration lingers, and the SDK logs
-    // `connect failed` once and never tries again — a bot that is deaf forever, reading exactly like a
-    // quiet afternoon (roadmap R35; it cost a dropped message and four minutes to diagnose). The SDK
-    // exposes no state and no close hook, so its own logger is the witness: `client ready` ends the
-    // retrying, `connect failed` schedules the next attempt, and every attempt is said out loud.
-    let attempts = 0;
-    let retryTimer: NodeJS.Timeout | undefined;
-    let readyTimer: NodeJS.Timeout | undefined;
-    const openSocket = (): void => {
-      this.noteSocket("connecting");
-      const logger = {
-        error: (...parts: unknown[]) => {
-          const line = parts.map(part => String(part)).join(" ");
-          if (classifySocketLine(line) === "failed") {
-            if (retryTimer !== undefined) return;
-            const delay = SOCKET_RETRY_MS[Math.min(attempts, SOCKET_RETRY_MS.length - 1)]!;
-            attempts += 1;
-            this.log(
-              `channel ${this.name}: socket connect failed; retry #${attempts} in ` +
-                `${delay / 1000}s (after a restart the vendor holds the old ` +
-                `registration for about a minute)`
-            );
-            retryTimer = setTimeout(() => {
-              retryTimer = undefined;
-              openSocket();
-            }, delay);
-            retryTimer.unref?.();
-            return;
-          }
-          if (this.socket?.state === "lost") this.socket.why = line.slice(0, 120);
-          this.log(`channel ${this.name}: ws ${line}`);
-        },
-        warn: () => {},
-        info: (...parts: unknown[]) => {
-          // Info narrates every heartbeat; the one line worth keeping is the
-          // evidence of life the old "connected" log never actually had.
-          const line = parts.map(part => String(part)).join(" ");
-          const kind = classifySocketLine(line);
-          if (kind === "retrying") {
-            // Once per attempt, on the SDK's two-minute cadence: cheap, and the difference
-            // between "reconnecting" and eighteen hours of silence.
-            this.log(`channel ${this.name}: ws ${line}`);
-            return;
-          }
-          if (kind === "ready") {
-            attempts = 0;
-            this.noteSocket("ready");
-            if (readyTimer !== undefined) {
-              clearTimeout(readyTimer);
-              readyTimer = undefined;
-            }
-            this.log(`channel ${this.name}: socket ready`);
-            // "Ready" is the SDK's claim about its own socket, and the failure it
-            // cannot see is the one that happened: after three quick restarts the
-            // vendor kept dispatching to a registration that was already dead, the
-            // fresh socket reported ready, and a question sat unanswered in the group
-            // for an hour while the ledger recorded a quiet afternoon (2026-09-01).
-            // So the connection is not trusted — it is checked, against the vendor's
-            // own message history, over HTTPS rather than over the socket in doubt.
-            void this.catchUp().catch(error => {
-              this.log(
-                `channel ${this.name}: catch-up failed (${
-                  error instanceof Error ? error.message : String(error)
-                })`
-              );
-            });
-          }
-        },
-        debug: () => {},
-        trace: () => {},
-      };
-      const wsClient = new lark.WSClient({
-        appId: this.appId,
-        appSecret: this.appSecret,
-        domain,
-        loggerLevel: lark.LoggerLevel.info,
-        logger,
-        // The failure the SDK cannot see by default: a laptop sleeps, the TCP session
-        // underneath the socket is gone, and the socket object still reports connected —
-        // no error, no close, and the vendor's pings stop being answered into a void.
-        // The SDK has a watchdog for exactly this, off unless asked (2026-09-05: a message
-        // sat unanswered for hours behind a socket that said it was fine). With it on, a
-        // ping that gets no answer within this many seconds terminates the socket and the
-        // SDK's own reconnect loop takes over. Pings are on the vendor's cadence (about
-        // two minutes), so a dead socket is found within about that plus the window.
+    const socket = followSocket(events => {
+      const client = new lark.WSClient({
+        appId: this.appId, appSecret: this.appSecret, domain,
         wsConfig: { pingTimeout: SOCKET_PONG_TIMEOUT_S },
-        // A handshake that hangs on a stuck proxy or DNS otherwise hangs forever.
         handshakeTimeoutMs: SOCKET_READY_TIMEOUT_MS,
-        onReconnecting: () => {
-          this.noteSocket("lost");
-          this.log(`channel ${this.name}: socket lost; the SDK is reconnecting (rebuilt here if not back in ${Math.round(SOCKET_LOST_GRACE_MS / 60_000)}m)`);
+        logger: {
+          error: (...parts: unknown[]) => this.log("channel " + this.name + ": ws " + parts.map(String).join(" ")),
+          info() {}, warn() {}, debug() {}, trace() {},
         },
-        // The SDK's loop has ended for good: a non-retryable answer from the vendor, or
-        // its attempts ran out. Without this hook that was the last anyone heard.
-        onError: (error: unknown) => {
-          const why = error instanceof Error ? error.message : String(error);
-          this.noteSocket("lost", why);
-          if (retryTimer !== undefined) return;
-          const delay = SOCKET_RETRY_MS[Math.min(attempts, SOCKET_RETRY_MS.length - 1)]!;
-          attempts += 1;
-          this.log(`channel ${this.name}: the SDK gave up on the socket (${why}); rebuilding it in ${delay / 1000}s (#${attempts})`);
-          retryTimer = setTimeout(() => {
-            retryTimer = undefined;
-            openSocket();
-          }, delay);
-          retryTimer.unref?.();
-        },
-        // A reconnect is a connect: whatever was said while the socket was dead is in the
-        // vendor's history and nowhere else, so it is swept exactly like a first connect.
-        onReconnected: () => {
-          attempts = 0;
-          this.noteSocket("ready");
-          this.log(`channel ${this.name}: socket reconnected; sweeping what it missed`);
-          void this.catchUp().catch(error => {
-            this.log(
-              `channel ${this.name}: catch-up after reconnect failed (${
-                error instanceof Error ? error.message : String(error)
-              })`
-            );
-          });
-        },
+        ...events,
       });
-      // Held so the watchdog can close it; the client keeps itself alive through its socket.
-      this.wsClient = wsClient as unknown as FeishuChannel["wsClient"];
-      wsClient.start({ eventDispatcher: dispatcher });
-      // The case the retry above cannot see: no ready, no failure, nothing. Close what
-      // may be half-open and go again, with the same backoff a refused connect gets.
-      readyTimer = setTimeout(() => {
-        readyTimer = undefined;
-        if (retryTimer !== undefined) return;
-        const delay = SOCKET_RETRY_MS[Math.min(attempts, SOCKET_RETRY_MS.length - 1)]!;
-        attempts += 1;
-        this.log(
-          `channel ${this.name}: socket reported neither ready nor failed within ` +
-            `${SOCKET_READY_TIMEOUT_MS / 1000}s; closing it and reconnecting (#${attempts}) in ${delay / 1000}s`
-        );
-        try {
-          wsClient.close({ force: true });
-        } catch {
-          // A client that never opened has nothing to close.
-        }
-        retryTimer = setTimeout(() => {
-          retryTimer = undefined;
-          openSocket();
-        }, delay);
-        retryTimer.unref?.();
-      }, SOCKET_READY_TIMEOUT_MS);
-      readyTimer.unref?.();
-    };
-    this.reopenSocket = (reason: string) => {
-      if (retryTimer !== undefined) {
-        clearTimeout(retryTimer);
-        retryTimer = undefined;
+      return { start: () => client.start({ eventDispatcher: dispatcher }), close: () => client.close({ force: true }) };
+    }, (state, reason) => {
+      this.noteSocket(state, reason);
+      this.log("channel " + this.name + ": socket " + state + (reason ? " — " + reason : ""));
+      if (state === "ready") {
+        void this.catchUp().catch(error => this.log("channel " + this.name + ": catch-up failed (" + String(error) + ")"));
       }
-      if (readyTimer !== undefined) {
-        clearTimeout(readyTimer);
-        readyTimer = undefined;
-      }
-      try {
-        this.wsClient?.close({ force: true });
-      } catch {
-        // A client that is already gone has nothing to close.
-      }
-      this.wsClient = undefined;
-      this.socket = { state: "lost", since: this.socket?.since ?? Date.now(), why: reason };
-      openSocket();
-    };
-    openSocket();
+    });
+    this.reopenSocket = socket.reopen;
+    this.closeSocket = socket.stop;
   }
 
   /**
@@ -1407,10 +1280,13 @@ export class FeishuChannel implements ChannelAdapter {
               const reply = await onMessage({
                 identity,
                 chatKey: `${this.name}:${chatId}`,
+                roomKey: this.name + ":" + chatId,
+                ...(data.message?.chat_type === "p2p" ? { privateChat: true } : {}),
                 threadKey: this.conversationKeyFor(data.message ?? {}),
                 messageId,
                 senderLabel,
                 text: "",
+                addressed: isAddressed(data.message ?? {}, await this.ownOpenId(), id => this.sentRoots?.chatKeyFor(id) !== undefined) === true,
                 files: [{ name, base64 }],
               });
               // Anchored under the message it answers. `send(identity)` posts at the chat
@@ -1482,13 +1358,15 @@ export class FeishuChannel implements ChannelAdapter {
           };
           const inviteIdentity = `${this.name}:${openId}`;
           this.log(`channel ${this.name}: meeting invite ${meetingNo} via video_chat message`);
-          void onMessage({
+          void this.ownOpenId().then(botId => onMessage({
             identity: inviteIdentity,
-            ...(chatId !== "" ? { chatKey: `${this.name}:${chatId}` } : {}),
+            ...(chatId !== "" ? { roomKey: this.name + ":" + chatId, chatKey: `${this.name}:${chatId}` } : {}),
             messageId,
             senderLabel: invite.inviterName !== "" ? invite.inviterName : inviteIdentity,
+            ...(data.message?.chat_type === "p2p" ? { privateChat: true } : {}),
+            addressed: isAddressed(data.message ?? {}, botId, id => this.sentRoots?.chatKeyFor(id) !== undefined) === true,
             text: meetingInvitePrompt(invite, { allowRemoteControl: this.meetingRemoteControl }),
-          })
+          }))
             .then(reply =>
               reply !== undefined && reply !== "" && chatId !== ""
                 ? this.sendToChat(`${this.name}:${chatId}`, reply, { replyTo: messageId })
@@ -1583,10 +1461,8 @@ export class FeishuChannel implements ChannelAdapter {
             return onMessage({
               identity,
               chatKey: `${this.name}:${chatId}`,
+              roomKey: this.name + ":" + chatId,
               ...(data.message?.chat_type === "p2p" ? { privateChat: true } : {}),
-              // The room's name when the sweep has seen it, for the door's room rules
-              // (INV-429). Absent is honest: an allowlisted door stays out rather than
-              // guessing, and the next sweep fills it in.
               ...(this.chatNames.get(chatId) !== undefined ? { chatName: this.chatNames.get(chatId)! } : {}),
               threadKey: this.conversationKeyFor(data.message ?? {}),
               ...(messageId !== undefined ? { messageId } : {}),
@@ -1621,9 +1497,14 @@ export class FeishuChannel implements ChannelAdapter {
       clearTimeout(this.lostTimer);
       this.lostTimer = undefined;
     }
-    // The SDK offers no close; the process ending is the close. Said rather than hidden.
-    // The consumer lock is released though, so a successor can start without a takeover.
+    this.reopenSocket = undefined;
+    this.closeSocket?.();
+    this.closeSocket = undefined;
+    this.socket = undefined;
+    this.messageHandler = undefined;
+    this.receiveMessage = undefined;
     this.releaseLock?.();
+    this.releaseLock = undefined;
   }
 
   /**
@@ -1785,9 +1666,7 @@ export class FeishuChannel implements ChannelAdapter {
         if (data?.has_more !== true || data.page_token === undefined) break;
         chatPage = data.page_token;
       }
-      // The room names this bot can see, kept for the door's room rules (INV-429). The
-      // sweep already lists every chat; remembering the name costs nothing and saves an
-      // API call per unknown room on the hot path.
+      // Cache optional display names from the existing listing.
       for (const chat of items) {
         if (chat.chat_id !== undefined && chat.name !== undefined && chat.name !== "") this.chatNames.set(chat.chat_id, chat.name);
       }
@@ -1837,8 +1716,7 @@ export class FeishuChannel implements ChannelAdapter {
   /**
    * Reaches Feishu over HTTPS, deliberately not over the event socket.
    *
-   * The socket is the thing in doubt, and the SDK exposes neither its state nor a close
-   * hook — so this asks the vendor for a tenant token instead, which needs only the
+   * The socket is in doubt, so this uses only tenant
    * credentials. A success here alongside a long silence is the signal that was missing
    * the day the socket died quietly: the account is fine and nothing is listening.
    */
@@ -2079,21 +1957,10 @@ export class FeishuChannel implements ChannelAdapter {
     // Markdown or plain is decided once for the whole message: per-chunk decisions
     // would render a long message's plain halves with literal ** markers.
     const markdown = looksLikeMarkdown(text);
-    let degraded = false;
     for (let at = 0; at < text.length; at += FeishuChannel.CHUNK) {
       const chunk = text.slice(at, at + FeishuChannel.CHUNK);
-      if (markdown && !degraded) {
-        try {
-          await connectRetry(() => this.post(chatId, "post", markdownPost(chunk), anchor, chatKey));
-          continue;
-        } catch (error) {
-          // A refused post is about the formatting; the words still deserve
-          // delivery, so this chunk and every later one goes as plain text.
-          if (!isContentRefusal(error)) throw error;
-          degraded = true;
-        }
-      }
-      await connectRetry(() => this.post(chatId, "text", JSON.stringify({ text: chunk }), anchor, chatKey));
+      const content = markdown ? markdownPost(chunk) : JSON.stringify({ text: chunk });
+      await connectRetry(() => this.post(chatId, markdown ? "post" : "text", content, anchor, chatKey));
     }
   }
 

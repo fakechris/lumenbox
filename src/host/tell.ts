@@ -35,7 +35,7 @@ export const TELL = "Tell";
 /** What a turn hands the tool, as part of `ToolContext`. */
 export interface TellContext {
   /** Says one thing to the person mid-turn. Absent: nobody is reachable, and the tool says so. */
-  tell?: Pick<Teller, "tell"> & Partial<Pick<Teller, "takeBack">>;
+  tell?: Pick<Teller, "tell"> & Partial<Pick<Teller, "takeBack" | "hasChat">>;
   /** A person started this turn and is waiting on it; false for a wake nobody is watching. Decides whether a Tell spends the daily allowance. */
   personWaiting?: boolean;
 }
@@ -179,6 +179,8 @@ export class Teller {
   private readonly turns = new Map<string, { told: number; lastAt?: number }>();
   /** The files of Tells that are waiting, to put in the chat's outbox when they go. In memory: after a restart the words go and the page still has the files. */
   private readonly staging = new Map<string, TellAttachments>();
+
+  hasChat(conversation: string): boolean { return this.deps.chatOf(conversation) !== undefined; }
 
   constructor(private readonly deps: TellerDeps) {
     deps.quiet?.door("tell", async message => {

@@ -45,7 +45,9 @@ export const INSTALLATIONS_JS = `(function () {
   }
   function nameOf(entry) { return entry.kind === "personal" ? "{{ui.installations.personal}}" : entry.name; }
   function summary(entry) {
-    var parts = [nameOf(entry), ROLE[entry.role] || entry.role];
+    var parts = [nameOf(entry)];
+    if (entry.person) parts.push(entry.person);
+    parts.push(ROLE[entry.role] || entry.role);
     if (entry.unknown) parts.push("{{ui.installations.counts-unknown}}");
     else { parts.push(entry.needsYou + " {{ui.installations.need-you}}"); parts.push(entry.unread + " {{ui.installations.unread}}"); }
     return parts.join(" · ");
@@ -54,6 +56,8 @@ export const INSTALLATIONS_JS = `(function () {
     last = list;
     rail.textContent = "";
     document.body.classList.toggle("has-rail", list.length > 1);
+    var nameCount = {};
+    list.forEach(function (entry) { var n = nameOf(entry); nameCount[n] = (nameCount[n] || 0) + 1; });
     list.forEach(function (entry) {
       var shown = entry.kind === "personal" ? Object.assign({}, entry, personal) : entry;
       var b = el("button", { type: "button", class: "instl", "data-install": entry.id, "aria-current": entry.selected ? "true" : "false", title: summary(shown), "aria-label": summary(shown) });
@@ -61,7 +65,9 @@ export const INSTALLATIONS_JS = `(function () {
       if (!shown.unknown && shown.needsYou > 0) mark.appendChild(el("span", { class: "instl-need", "data-install-need": entry.id }, String(shown.needsYou > 99 ? "99+" : shown.needsYou)));
       b.appendChild(mark);
       b.appendChild(el("span", { class: "instl-name" }, nameOf(entry)));
-      b.appendChild(el("span", { class: "instl-role", "data-install-role": entry.id }, ROLE[entry.role] || entry.role));
+      var roleLabel = ROLE[entry.role] || entry.role;
+      var sub = entry.person && nameCount[nameOf(entry)] > 1 ? entry.person + " · " + roleLabel : roleLabel;
+      b.appendChild(el("span", { class: "instl-role", "data-install-role": entry.id }, sub));
       b.appendChild(el("span", { class: "instl-unread", "data-install-unread": entry.id }, shown.unknown ? "—" : shown.unread > 0 ? shown.unread + " {{ui.installations.unread}}" : ""));
       b.onclick = function () { choose(entry.id); };
       rail.appendChild(b);

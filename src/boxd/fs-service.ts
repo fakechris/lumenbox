@@ -104,13 +104,15 @@ function requireInside(path: string, mode: "ro" | "rw"): string {
  * box the agent's shell can swap a link in between the check and the open. So the open never follows a final link, and
  * what was opened is judged by its descriptor (Linux) or by matching its identity to the path judged again (elsewhere).
  */
-async function openInside(path: string, mode: "ro" | "rw", flags: number): Promise<FileHandle> {
+async function openInside(path: string, mode: "ro" | "rw", flags: number, exact = false): Promise<FileHandle> {
   const current = requireInsideOf(roots(), path, mode);
-  if (!current.restricted) return open(path, flags);
+  if (!current.restricted && !exact) return open(path, flags);
   const target = realOrResolved(path);
+  if (exact && target !== path) throw new Error("A report path may not follow a link.");
   const handle = await open(target, flags | constants.O_NOFOLLOW);
   try {
     const opened = process.platform === "linux" ? await realpath(`/proc/self/fd/${handle.fd}`) : realOrResolved(target);
+    if (exact && opened !== path) throw new Error("Report path changed while opening the file.");
     const refusal = current.refusal(opened, mode);
     if (refusal !== undefined) throw new Error(refusal);
     if (process.platform !== "linux") {
@@ -182,7 +184,9 @@ async function requireDownloadable(path: string | undefined, workRoot?: string):
 }
 
 export async function downloadFile(request: DownloadFileRequest): Promise<DownloadFileResult> {
-  const path = await requireDownloadable(request.path);
+  const root = resolve(DOWNLOAD_ROOT);
+  const resolved = await realpath(root).catch(() => root);
+  const path = await requireDownloadable(request.path, resolved);
   const info = await stat(path);
   if (info.isDirectory()) throw new Error(`${path} is a directory`);
   if (!info.isFile()) throw new Error(`${path} is not a regular file`);
@@ -195,6 +199,7 @@ export async function downloadFile(request: DownloadFileRequest): Promise<Downlo
   const bytes = await fsReadFile(path);
   return {
     path,
+    ...(root === resolved ? {} : { work_root: { path: root, resolved } }),
     size: info.size,
     media_type: MEDIA_TYPES[extname(path).toLowerCase()] ?? "application/octet-stream",
     base64: bytes.toString("base64"),
@@ -326,22 +331,45 @@ export async function readFile(
   };
 }
 
+/** Never create report directories through an existing alias, even for deep missing paths. */
+async function prepareReportParent(path: string): Promise<void> {
+  const missing: string[] = [];
+  let parent = dirname(path);
+  for (;;) {
+    try {
+      if (await realpath(parent) !== parent) throw new Error("A report path may not follow a link.");
+      break;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT" || parent === dirname(parent)) throw error;
+      missing.push(parent);
+      parent = dirname(parent);
+    }
+  }
+  for (const folder of missing.reverse()) {
+    try { await mkdir(folder); }
+    catch (error) { if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error; }
+    if (await realpath(folder) !== folder) throw new Error("A report path may not follow a link.");
+  }
+}
+
 export async function writeFile(
-  request: WriteFileRequest
+  request: WriteFileRequest, exact = false
 ): Promise<WriteFileResult> {
   const path = requireInside(requirePath(request.path), "rw");
   if (typeof request.content !== "string") {
     throw new Error("content must be a string");
   }
 
-  if (request.mkdirp !== false) {
+  if (exact && request.mkdirp !== false) await prepareReportParent(path);
+  else if (request.mkdirp !== false) {
     await mkdir(dirname(currentRoots().restricted ? realOrResolved(path) : path), { recursive: true });
   }
   // Truncated only once the open file is known to be inside the roots, never by the open itself.
-  const handle = await openInside(path, "rw", constants.O_WRONLY | constants.O_CREAT | constants.O_NONBLOCK);
+  const handle = await openInside(path, "rw", constants.O_WRONLY | constants.O_CREAT | constants.O_NONBLOCK, exact);
   try {
     const info = await handle.stat();
     if (!info.isFile()) throw new Error(`${path} is not a regular file, so it cannot be written as text.`);
+    if (exact && info.nlink !== 1) throw new Error("A report file cannot have another name.");
     await handle.truncate(0);
     await handle.writeFile(request.content, "utf8");
   } finally {

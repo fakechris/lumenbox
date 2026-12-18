@@ -143,8 +143,8 @@ test("the same event delivered twice keeps its id; a person's dismissal is sent 
   assert.equal(opened!.subject, closed!.subject);
 });
 
-test("a receiver answering 500 is retried with backoff to the limit, said once under Needs you, and cleared when it answers again", async () => {
-  let status = 500;
+test("a receiver answering 429 is retried with backoff to the limit, said once under Needs you, and cleared when it answers again", async () => {
+  let status = 429;
   const w = await world(() => status);
   w.targets.set(ORG_SCOPE, "https://hooks.example/");
   noteRoutineEnd(w.ledger, "a", "ada", "failed", undefined);
@@ -171,7 +171,7 @@ test("a receiver answering 500 is retried with backoff to the limit, said once u
 });
 
 test("what was still on its way when the host stopped goes after a restart, through the same door", async () => {
-  let status = 500;
+  let status = 429;
   const w = await world(() => status);
   w.targets.set(ORG_SCOPE, "https://hooks.example/");
   const stalled = new OutboxSender(w.outbox, () => {}, () => new Promise<void>(() => {}), NOW_FN);
@@ -371,7 +371,7 @@ test("after a restart: what cleared while the host was down is told cleared once
 
 test("INV-3010: recovery supersedes only the matching open, including after restart and operator retry", async () => {
   const dir = tempDir("hook-order-"), statePath = join(dir, "state.json");
-  const before = await world(() => 500, { dir, statePath });
+  const before = await world(() => 429, { dir, statePath });
   before.targets.set(ORG_SCOPE, "https://hooks.example/");
   for (const slug of ["a", "b"]) noteRoutineHelp(before.ledger, slug, "ada", "credential", "chris");
   await settle();
@@ -423,7 +423,7 @@ test("INV-3011: a delayed spend recovery pairs with its original window after an
     since: new Date(at).toISOString(), expires: at + 86_400_000 });
   raise(START);
   await settle();
-  status = 500;
+  status = 429;
   w.hook.clear("spend", () => true);
   await settle();
   status = 204;
@@ -434,4 +434,14 @@ test("INV-3011: a delayed spend recovery pairs with its original window after an
   assert.equal(events.at(-1)!.type, "spend.alert.resolved");
   assert.equal(events.at(-1)!.subject, events[0]!.subject);
   assert.notEqual(events.at(-2)!.subject, events[0]!.subject);
+});
+
+test("a 500 response does not prove the receiving service skipped processing", async () => {
+  const w = await world(() => 500);
+  w.targets.set(ORG_SCOPE, "https://hooks.example/");
+  noteRoutineEnd(w.ledger, "a", "ada", "failed", undefined);
+  await settle();
+  assert.equal(w.received.length, 1);
+  assert.equal(w.outbox.problems()[0]?.uncertain, true);
+  assert.deepEqual(w.waits, []);
 });

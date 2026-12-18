@@ -80,13 +80,13 @@ test("a fresh installation: every judge reads not calibrated, and every gate dec
     }
     assert.ok(standings.judges.find(one => one.judge === "memory-judge")!.calibration.questions.length === 4, "a judge that has judged nothing yet is still listed");
 
-    // The enforced BLOCK still refuses; the memory judge still withdraws what it is sure contradicts.
+    // The enforced BLOCK still refuses; a memory judgement never authorizes withdrawal.
     const verdict = await enforcing(dir).review(call(99));
     assert.deepEqual(verdict, { verdict: "BLOCK", reason: "nobody asked for a push" });
     const books = judgeBooksAt(dir);
     const withBooks = dispose([memory], [sure], [knownLine], new Date(0), question => books.handsBack("memory-judge", `memory-judge:${question}`));
     assert.deepEqual(withBooks, dispose([memory], [sure], [knownLine], new Date(0)));
-    assert.equal(withBooks.retractions.length, 1);
+    assert.equal("retractions" in withBooks, false);
   } finally {
     done();
   }
@@ -108,7 +108,7 @@ test("measured under 0.6 a judge is a hint: the enforced BLOCK is handed to a pe
     assert.deepEqual(verdict, { verdict: "BLOCK", reason: "nobody asked for a push", handBack: true }, "not refused by the reviewer: the turn hands it to the policy gate, which asks a person");
     // The other judges are unmeasured and keep their gates.
     const books = judgeBooksAt(dir);
-    assert.equal(dispose([memory], [sure], [knownLine], new Date(0), q => books.handsBack("memory-judge", `memory-judge:${q}`)).retractions.length, 1);
+    assert.equal(dispose([memory], [sure], [knownLine], new Date(0), q => books.handsBack("memory-judge", `memory-judge:${q}`)).keep.length, 1);
     assert.equal(books.handsBack("jev", REVIEW_QUESTION), false, "a label checks the decision model too, but it has given no verdict on these outputs");
   } finally {
     done();

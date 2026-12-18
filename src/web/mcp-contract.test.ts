@@ -13,9 +13,13 @@ test("the board's six statuses read as the contract's five states, with the turn
   assert.deepEqual(outcomeOf(task("blocked")), { status: "failed", reason: "blocked" });
   assert.deepEqual(outcomeOf(task("dropped")), { status: "cancelled", reason: "dropped" });
   assert.deepEqual(outcomeOf(task("review", ["turn ended; not closed because it has acceptance criteria"])), { status: "incomplete", reason: "held_for_review" });
-  assert.deepEqual(outcomeOf(task("review", ["something", "incomplete (turn_budget): 60 model calls, handed back"])), { status: "incomplete", reason: "turn_budget" });
-  assert.deepEqual(outcomeOf(task("review", ["incomplete (rounds): Stopping: the last 4 rounds…"])), { status: "incomplete", reason: "rounds" });
-  assert.deepEqual(outcomeOf(task("review", ["incomplete (partial): 3 of 5 done"])), { status: "incomplete", reason: "partial" }, "part done is incomplete, not completed (INV-1404)");
+  for (const note of ["incomplete (turn_budget): handed back", "incomplete (rounds)", "incomplete (partial)"]) {
+    assert.deepEqual(outcomeOf(task("review", [note])), { status: "incomplete", reason: "held_for_review" });
+    assert.deepEqual(outcomeOf(task("blocked", [note])), { status: "failed", reason: "blocked" });
+  }
+  const stop = { at:"t", by:"a", status:"blocked" as const, delivery:{ action:"handoff" as const, at:"t", by:"a", version:"v" } };
+  assert.deepEqual(outcomeOf({status:"blocked", history:[stop]}), { status:"incomplete", reason:"partial" });
+  assert.deepEqual(outcomeOf({status:"blocked", history:[stop, {at:"t",by:"a",status:"doing"}, {at:"t",by:"a",status:"blocked"}]}), {status:"failed",reason:"blocked"});
   assert.equal(describeOutcome({ status: "incomplete", reason: "turn_budget" }), "status: incomplete (turn_budget)");
   assert.equal(describeOutcome({ status: "completed" }), "status: completed");
 });

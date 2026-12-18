@@ -68,9 +68,9 @@ for (const fixture of MEMORY_FIXTURES.filter(f => f.shape !== "wrong-box")) {
     }
     if (fixture.shape === "synonym") {
       const phrasings = fixture.records.filter(record => !fixture.required.includes(record.text));
-      const kept = recalled.records.filter(record => phrasings.some(p => p.text === record.text));
-      assert.ok(kept.length <= 1, `one phrasing of the repeated fact is enough; kept ${kept.length}`);
-      assert.ok(shown.length === 0 || shown[0]!.filter(c => phrasings.some(p => c.includes(p.text))).length <= 1, "and the selector was shown one, not all");
+      for (const record of dedupe(phrasings)) {
+        assert.ok(!shown.length || shown[0]!.some(c => c.includes(record.text)), "selector sees each distinct candidate");
+      }
     }
   });
 }
@@ -105,6 +105,12 @@ test("wrong-box: a shared record from another box is never seen — not in body,
   }
 });
 
+test("conflicting records that share tokens can both reach the reader", () => {
+  const records = ["never deploy billing on Fridays", "deploy billing on Fridays"].map(text => ({ text, kind: "fact" as const, at: new Date(NOW).toISOString() }));
+  assert.equal(nearDuplicate(records[0]!.text, records[1]!.text), true);
+  assert.deepEqual(recall(records, 500, NOW).records, records);
+});
+
 test("nearDuplicate: decoration is a rephrasing, a changed value is a different fact", () => {
   assert.equal(nearDuplicate("the user prefers short answers", "the user prefers short answers, always (confirmed)"), true);
   assert.equal(nearDuplicate("work happens on the develop branch", "the develop branch is where work happens"), true);
@@ -120,7 +126,11 @@ test("A5: the comparison report — collapse off (old) versus on (new), same bud
   let oldDup = 0;
   let newDup = 0;
   let required = 0;
-  const cases = MEMORY_FIXTURES.filter(f => f.shape !== "wrong-box");
+  const cases = [...MEMORY_FIXTURES.filter(f => f.shape !== "wrong-box"), {
+    id: "tight diversity budget", budget: 65, required: ["Mia maintains billing"],
+    records: ["deployment uses release tags", "deployment uses tags", "Mia maintains billing"]
+      .map(text => ({ text, kind: "fact" as const, at: new Date(NOW).toISOString() })),
+  }];
   for (const fixture of cases) {
     const before = recall(fixture.records, fixture.budget, NOW, undefined, { collapseNearDuplicates: false });
     const after = recall(fixture.records, fixture.budget, NOW);
@@ -136,6 +146,6 @@ test("A5: the comparison report — collapse off (old) versus on (new), same bud
   }
   console.log(`memory-eval (${cases.length} fixtures, scored recall only, no selector):\n${rows.join("\n")}\nrecall old ${oldRecall}/${required} → new ${newRecall}/${required}; near-duplicates in body old ${oldDup} → new ${newDup}`);
   assert.ok(newRecall >= oldRecall, "the change must not lose recall");
-  assert.equal(newDup, 0, "no phrasing of a kept fact reaches the body twice");
+  assert.ok(newDup <= oldDup, "deferring similar lines still preserves budget diversity");
   assert.ok(newRecall > oldRecall || newDup < oldDup, "and it must buy something the fixtures can see");
 });

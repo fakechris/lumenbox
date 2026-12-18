@@ -32,6 +32,7 @@ export interface BrowserBatchOutcome {
 }
 
 export interface BrowserBatchStepRun extends BrowserBatchOutcome {
+  sent?: boolean; navigated?: boolean;
   snapshotId?: string;
   url?: string;
 }
@@ -81,19 +82,6 @@ export function parseBrowserBatch(
   return { steps, topSnapshot };
 }
 
-export function extractSnapshotMeta(rendered: string): { snapshotId?: string; url?: string } {
-  const line = rendered
-    .split("\n")
-    .find((entry) => entry.includes(" — ") && (entry.startsWith("Snapshot ") || / — [a-z]+:/i.test(entry)));
-  if (!line) return {};
-  const idMatch = /^Snapshot\s+([^\s:]+):/.exec(line);
-  const urlMatch = / — (\S+)\s*$/.exec(line);
-  return {
-    ...(idMatch ? { snapshotId: idMatch[1] } : {}),
-    ...(urlMatch ? { url: urlMatch[1] } : {}),
-  };
-}
-
 function describeStep(step: BrowserBatchStep): string {
   const target = step.ref
     ? ` ref=${step.ref}`
@@ -125,20 +113,13 @@ export async function runBrowserActBatch(
     };
     const label = describeStep(effective);
     const stepRun = await runStep(effective, i);
-    const meta =
-      stepRun.snapshotId !== undefined || stepRun.url !== undefined
-        ? { snapshotId: stepRun.snapshotId, url: stepRun.url }
-        : extractSnapshotMeta(stepRun.text);
-
-    // Unverified writes without an `expect` clause legitimately return outcome="unknown"
-    // alongside a fresh snapshot (protocol/index.ts actionOutcome). Only stop on an actual
-    // refusal, failure, approval wait, or missing/broken post-action snapshot.
-    const unverifiedWriteOk =
-      stepRun.outcome === "unknown" &&
-      stepRun.approval === undefined &&
-      meta.snapshotId !== undefined &&
-      !stepRun.text.includes("The action may have been sent");
-    const stoppedOutcome =
+    // A sent action without an expected postcondition is usable only with a fresh
+    // observation. The rendered page and the diagnostic can both contain arbitrary text.
+    const meta = stepRun;
+    const observed = stepRun.sent === true && !!meta.snapshotId && !!meta.url;
+    const unverifiedWriteOk = observed && effective.expect === undefined &&
+      stepRun.outcome === "unknown" && stepRun.approval === undefined;
+    const stoppedOutcome = !observed || !stepRun.outcome ||
       stepRun.outcome === "failed" ||
       stepRun.outcome === "refused" ||
       stepRun.approval !== undefined ||
@@ -151,7 +132,7 @@ export async function runBrowserActBatch(
       return {
         text: `${header}${prefix}\n${stepRun.text}`,
         isError: true,
-        outcome: stepRun.outcome ?? "failed",
+        outcome: stepRun.outcome === "ok" || !stepRun.outcome ? "unknown" : stepRun.outcome,
         ...(stepRun.approval !== undefined ? { approval: stepRun.approval } : {}),
       };
     }
@@ -161,17 +142,15 @@ export async function runBrowserActBatch(
     if (meta.snapshotId !== undefined) currentSnapshot = meta.snapshotId;
 
     if (
-      lastUrl !== undefined &&
-      meta.url !== undefined &&
-      meta.url !== lastUrl &&
+      (stepRun.navigated || (lastUrl !== undefined && meta.url !== lastUrl)) &&
       i < steps.length - 1
     ) {
       const skipped = steps.length - 1 - i;
       return {
-        outcome: "ok",
+        outcome: "unknown", isError: true,
         text:
           `Batch stopped after step ${i + 1}/${steps.length} (${label}) because the page navigated ` +
-          `from ${lastUrl} to ${meta.url}; skipped ${skipped} remaining step(s).\n` +
+          `from ${lastUrl ?? "the initial page"} to ${meta.url}; skipped ${skipped} remaining step(s).\n` +
           `Steps:\n${completed.join("\n")}\n\n${lastText}`,
       };
     }

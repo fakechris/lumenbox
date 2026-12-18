@@ -1,3 +1,5 @@
+import { fixtureAdmission } from "../testing/admission.ts";
+import { registerScenarioRun } from "./scenario-routine.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type Anthropic from "@anthropic-ai/sdk";
@@ -113,7 +115,7 @@ test("formatForkPrompt and formatForkSteerPrompt preserve routine delegation con
   assert.match(FORK_PROMPT_LINE, /host:fork/, "child fork prompt explains host:fork relay standing");
 });
 
-test("an unbound synthetic turn withholds Fork, Orchestrate, Delegate, and SendToAgent unless allowed-tools declares them (INV-2957)", async () => {
+test("an unbound turn withholds delegation and run-only tools, a scheduled run gets its declared scope (INV-2957)", async () => {
   const offeredByCase: Record<string, string[]> = {};
 
   // 1) Unattended routine without allowed-tools: orchestration tools withheld.
@@ -121,12 +123,12 @@ test("an unbound synthetic turn withholds Fork, Orchestrate, Delegate, and SendT
     team: [{ name: "Nova" }, { name: "Rex" }],
     says: [],
     drive: async ({ bus, frontId }) => {
-      bus.sendFromUser(frontId, SCHEDULED_TRIGGER, {
+      bus.sendFromUser(frontId, SCHEDULED_TRIGGER, fixtureAdmission({
         conversation: "routine/cluster-watch",
         steerable: false,
         lane: "background",
         synthetic: true,
-      });
+      }));
       await bus.runExclusive(frontId, { conversation: "routine/cluster-watch" });
     },
     client: fakeModel(async ({ params }) => {
@@ -148,13 +150,16 @@ test("an unbound synthetic turn withholds Fork, Orchestrate, Delegate, and SendT
     team: [{ name: "Nova" }, { name: "Rex" }],
     says: [],
     drive: async ({ bus, frontId }) => {
-      bus.sendFromUser(frontId, SCHEDULED_TRIGGER, {
+      const toolScope = ["read_file", "Fork", "SendToAgent", "SendRoutineMessage"];
+      registerScenarioRun(bus, "routine/cluster-watch", "run-declared", toolScope);
+      bus.sendFromUser(frontId, SCHEDULED_TRIGGER, fixtureAdmission({
+        routineRunId: "run-declared",
         conversation: "routine/cluster-watch",
         steerable: false,
         lane: "background",
         synthetic: true,
-        toolScope: ["read_file", "Fork", "SendToAgent", "SendRoutineMessage"],
-      });
+        toolScope,
+      }));
       await bus.runExclusive(frontId, { conversation: "routine/cluster-watch" });
     },
     client: fakeModel(async ({ params }) => {
@@ -199,14 +204,15 @@ test("explicit Fork from a routine forwards delegation context on spawn and on s
     pendingWork,
     drive: async ({ bus, frontId }) => {
       frontAgentId = frontId;
-      bus.sendFromUser(frontId, SCHEDULED_TRIGGER, {
+      registerScenarioRun(bus, "routine/cluster-watch", "run-1", ["read_file", "Fork"]);
+      bus.sendFromUser(frontId, SCHEDULED_TRIGGER, fixtureAdmission({
         conversation: "routine/cluster-watch",
         steerable: false,
         lane: "background",
         synthetic: true,
         toolScope: ["read_file", "Fork"],
         routineRunId: "run-1", // as runRoutine stamps it (routine-run.ts)
-      });
+      }));
       await bus.runExclusive(frontId, { conversation: "routine/cluster-watch" });
       const deadline = Date.now() + 8_000;
       while ((pendingWork.open().length > 0 || childMessages.length < 2) && Date.now() < deadline) {
@@ -286,7 +292,8 @@ test("a Fork from a routine outside routine/* gets its delegation on spawn and o
     pendingWork,
     drive: async ({ bus, frontId }) => {
       frontAgentId = frontId;
-      bus.sendFromUser(frontId, reworded, { conversation: "ops-room", steerable: false, lane: "background", synthetic: true, toolScope: ["read_file", "Fork"], routineRunId: "run-77" });
+      registerScenarioRun(bus, "ops-room", "run-77", ["read_file", "Fork"]);
+      bus.sendFromUser(frontId, reworded, fixtureAdmission({ conversation: "ops-room", steerable: false, lane: "background", synthetic: true, toolScope: ["read_file", "Fork"], routineRunId: "run-77" }));
       await bus.runExclusive(frontId, { conversation: "ops-room" });
       const deadline = Date.now() + 8_000;
       while ((pendingWork.open().length > 0 || childMessages.length < 2) && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 25));

@@ -5,22 +5,37 @@ import { requestedSecrets } from "./sandbox-secrets.ts";
 import type { PolicyGate, PolicyRequest } from "./policy.ts";
 import { routineStateDir } from "./box-paths.ts";
 import { markRoutineParked } from "./routine-outcome.ts";
-import { routineOfConversation } from "./routine-session.ts";
 import { sameRoutes } from "./routine-authority.ts";
 import type { ToolContext } from "./tools.ts";
 
 type ToolRequest = Extract<PolicyRequest, { kind: "tool" }>;
 type Launch = { request: ToolRequest; offline?: boolean; notice?: string; stateDir?: string; cwdFile?: string; restore?: boolean };
 
-type LaunchContext = Pick<ToolContext, "routineParent" | "routineOriginOf" | "conversation" | "routineRunOf" |
-  "routineOutbound" | "boxKind" | "boxWorkDir" | "defaultCwd" | "mcp"> & {
+type LaunchContext = Pick<ToolContext, "routineRunId" | "routineParent" | "routineOriginOf" | "conversation" | "routineRunOf" |
+  "tasks" | "taskBinding" | "routineOutbound" | "boxKind" | "boxWorkDir" | "defaultCwd" | "mcp"> & {
   agent: { id: string };
   registry?: ToolContext["registry"];
-  policy?: Partial<Pick<PolicyGate, "checkRoutineOutbound">>;
+  policy?: Partial<Pick<PolicyGate, "checkRoutineOutbound" | "taint">>;
   check?: { slug: string; hostOutbound?: boolean; boxId?: string };
 };
 
 export async function routineShellGate(request: ToolRequest, context: LaunchContext): Promise<Launch | { refused: string }> {
+  const launch = await resolveLaunch(request, context);
+  if ("refused" in launch || request.tool !== "bash" || request.gateway || context.mcp?.owns(request.tool)) return launch;
+  const input = request.input;
+  const offlineTask = context.taskBinding && context.tasks?.get(context.taskBinding.taskId)?.offline;
+  const explicitLevel = !request.defaultTaskLevel && (request.taskLevel === 3 || request.taskLevel === 4);
+  const isolated = context.boxKind !== "host" && !input.network && !input.desktop &&
+    !requestedSecrets(input.secrets, input.secret_stdin).names.length;
+  // The same launch object drives both foreground and background taskCommand. Never
+  // derive the policy exemption from a request flag without enforcing it at launch.
+  const tainted = context.policy?.taint?.sourcesOf(request.turnId).some(source => source === "vault" || source === "unknown");
+  if (!launch.offline && !(isolated && (offlineTask || explicitLevel || (tainted && input.network === false)))) return launch;
+  return { ...launch, offline: true, request: { ...launch.request, shellOffline: true },
+    notice: launch.notice ?? "Network isolated for this command. Request network: true if needed.\n" };
+}
+
+async function resolveLaunch(request: ToolRequest, context: LaunchContext): Promise<Launch | { refused: string }> {
   const mcp = !!request.gateway || context.mcp?.owns(request.tool);
   // Structured sends have a separate exact-route check and approval queue.
   if (!mcp && (request.tool === "SendRoutineMessage" || !routineExternal(request.tool))) return { request };
@@ -30,8 +45,12 @@ export async function routineShellGate(request: ToolRequest, context: LaunchCont
   const conversation = context.routineParent?.conversation ?? context.conversation ?? "";
   const runOf = context.routineParent ? context.routineOriginOf : context.routineRunOf;
   const run = runOf?.(conversation);
-  const slug = context.check?.slug ?? context.routineParent?.routineSlug ?? run?.routineSlug ?? routineOfConversation(conversation);
-  if (slug === undefined) return { request };
+  if (!context.check && !context.routineParent && !context.routineRunId && !run) return { request };
+  const slug = context.check?.slug ?? run?.routineSlug ?? context.routineParent?.routineSlug;
+  const expected = context.routineParent?.runId ?? context.routineRunId;
+  if (!slug || (expected && (run?.id !== expected || run.state !== "taken")) ||
+      (run && context.routineParent?.routineSlug && context.routineParent.routineSlug !== run.routineSlug))
+    return { refused: "Outcome: refused — no matching live routine definition for this launch." };
   const stateDir = routineStateDir({ kind: context.boxKind, workDir: context.boxWorkDir }, slug) + "/data";
   const { routineOutbound: bridge, policy, agent } = context;
   const bound = context.check?.hostOutbound || context.routineParent?.hostOutbound || run?.hostOutbound;

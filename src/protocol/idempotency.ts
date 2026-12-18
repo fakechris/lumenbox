@@ -41,15 +41,17 @@ export const TOOL_IDEMPOTENCY: Readonly<Record<string, Idempotency>> = {
   // Reads and inspections: repeating them changes nothing.
   read_file: { kind: "read" },
   list_dir: { kind: "read" },
+  SearchHistory: { kind: "read" },
   ReadHistory: { kind: "read" },
   Recall: { kind: "read" },
   browser_read: { kind: "read" },
   browser_snapshot: { kind: "read" },
-  // Writes that land the same state however many times they run, keyed by what they name.
-  write_file: { kind: "idempotent", key: "path" },
-  browser_open: { kind: "idempotent", key: "url" },
-  Tasks: { kind: "idempotent", key: "id" },
-  RememberFact: { kind: "idempotent", key: "text" },
+  // A target does not deduplicate requests. A later write can replace an intervening
+  // edit, a navigation can trigger another request, and a task id names no operation.
+  write_file: { kind: "unsafe" },
+  browser_open: { kind: "unsafe" },
+  Tasks: { kind: "unsafe" },
+  RememberFact: { kind: "unsafe" },
   // Writes that do it again when they run again. Named rather than implied, so that
   // adding one and forgetting this file leaves it `unsafe` anyway.
   bash: { kind: "unsafe" },
@@ -63,29 +65,13 @@ export const TOOL_IDEMPOTENCY: Readonly<Record<string, Idempotency>> = {
 };
 
 export function idempotencyOf(tool: string): Idempotency {
-  return TOOL_IDEMPOTENCY[tool] ?? { kind: "unsafe" };
+  return Object.hasOwn(TOOL_IDEMPOTENCY, tool) ? TOOL_IDEMPOTENCY[tool]! : { kind: "unsafe" };
 }
 
-/**
- * HTTP's own answer, for the connector door: the method says it, and a caller that sent an
- * idempotency key says it louder. `POST` and `PATCH` are unsafe by definition; `PUT` and
- * `DELETE` are idempotent by definition; `GET` and `HEAD` are reads.
- */
-export function idempotencyOfHttp(method: string, headers: Record<string, unknown> = {}): Idempotency {
+/** Generic connectors have no verified replay contract for writes. */
+export function idempotencyOfHttp(method: string): Idempotency {
   const verb = method.trim().toUpperCase();
-  if (verb === "GET" || verb === "HEAD") return { kind: "read" };
-  if (verb === "PUT" || verb === "DELETE") return { kind: "idempotent", key: "method" };
-  const keyed = Object.keys(headers).some(name => /^idempotency-key$/i.test(name));
-  return keyed ? { kind: "idempotent", key: "Idempotency-Key" } : { kind: "unsafe" };
-}
-
-/** What an MCP server's own annotations say, when it says anything (MCP `tools/list`). */
-export function idempotencyOfAnnotations(annotations: Record<string, unknown> | undefined): Idempotency | undefined {
-  if (annotations === undefined) return undefined;
-  if (annotations.readOnlyHint === true) return { kind: "read" };
-  if (annotations.idempotentHint === true) return { kind: "idempotent" };
-  if (annotations.idempotentHint === false) return { kind: "unsafe" };
-  return undefined;
+  return verb === "GET" || verb === "HEAD" ? { kind: "read" } : { kind: "unsafe" };
 }
 
 export interface RetryPlan {

@@ -309,7 +309,11 @@ test("approvals, grants, tokens and the restart answer to the boxes a person may
     assert.match(JSON.stringify(vault.data), /TEST_TOKEN/);
     assert.doesNotMatch(JSON.stringify(vault.data), /private credential instructions|synthetic-test-value/);
     assert.equal((await call("olga", "/api/vault", { id: "TEST_TOKEN", value: "not-mine" })).status, 403);
-    assert.equal((await call("olga", "/api/vault/remove", { id: "TEST_TOKEN" })).status, 200, "security revocation remains global");
+    const entry = (vault.data.secrets as { id: string; name: string }[]).find(row => row.name === "TEST_TOKEN")!;
+    assert.equal((await call("olga", "/api/vault", { id: entry.id, value: "not-mine" })).status, 403);
+    assert.equal((await call("olga", "/api/vault/remove", { id: "TEST_TOKEN" })).status, 404);
+    assert.equal((await call("olga", "/api/vault/remove", { id: entry.id })).status, 200, "security revocation remains global");
+    assert.doesNotMatch(JSON.stringify((await call("olga", "/api/vault")).data), /TEST_TOKEN/);
     const made = await call("ada", "/api/tasks", { title: "Ada's private task", assigneeId: one });
     assert.equal(made.status, 200);
     const task = made.data.task as { id: string };

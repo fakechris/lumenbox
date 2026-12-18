@@ -2,7 +2,7 @@
  * Commitments a routine writes down are checked against what it set up (INV-528): the
  * block is found under its heading in either language, dates are read in three
  * spellings, a card with a due date holds a commitment, an @at routine is the other
- * reminder, gaps are said and cued, and the next run is told where last time's stand.
+ * reminder, gaps are reported, and the next run is told where last time's stand.
  */
 
 import { test } from "node:test";
@@ -58,8 +58,7 @@ test("a commitment is held by a card with a due date, an @at routine, or a remin
   ]);
   const gaps = describeGaps(checks);
   assert.match(gaps.toChat ?? "", /^Commitments in this report that nothing is holding:\n- send the person one Q1-Q5 default proposal .* \(by 2026-09-17\): the card has no due date, nothing will remind anyone by then\n- close 2 items in the review queue: no task card$/);
-  assert.match(gaps.cue ?? "", /^\[commitments\] The report you just delivered lists 3 commitment\(s\); 2 of them are not held by anything:/);
-  assert.match(gaps.cue ?? "", /create a task card for each with Tasks/);
+  assert.deepEqual(Object.keys(gaps), ["toChat"]);
   assert.deepEqual(describeGaps(reconcileCommitments([items[0]!], [{ id: "t183", title: "close t12", status: "open", due: "2026-09-19T00:00:00Z" }], [])), {}, "all held: silence");
   // A reminder the agent set for itself holds the item too (INV-2652) — when it is about it and due by the day the item names.
   const q = [items[1]!], card = [{ id: "t190", title: "Q1-Q5 default proposal card to the person", status: "open" }];
@@ -81,7 +80,7 @@ test("the ledger keeps each run's commitments, and the next run opens with where
     ledger.record({ at: "2026-09-14T02:00:00.000Z", slug: "weekly-retro", agentId: "a1", commitments: items, checks: reconcileCommitments(items, [], []) });
     ledger.record({ at: "2026-09-14T02:05:00.000Z", slug: "other-routine", agentId: "a1", commitments: [{ text: "x" }], checks: [] });
     const prompt = priorCommitmentsPrompt(ledger.lastFor("weekly-retro"), [{ id: "t183", title: "close t12", status: "done", due: "2026-09-19T23:59:59.000Z" }]);
-    assert.match(prompt ?? "", /^Last time \(2026-09-14\) this routine committed to:\n- close t12 — t183 done before 9\/19 \(by 2026-09-19\) — t183 is done, due 2026-09-19\n- send the person .* — no card was ever created\n- close 2 items in the review queue — no card was ever created\nSay where each stands before anything else/);
+    assert.match(prompt ?? "", /^Last time \(2026-09-14\) this routine committed to:\n- close t12 — t183 done before 9\/19 \(by 2026-09-19\) — t183 is done, due 2026-09-19\n- send the person .* — no card was ever created\n- close 2 items in the review queue — no card was ever created/);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

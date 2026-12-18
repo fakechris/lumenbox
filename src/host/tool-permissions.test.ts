@@ -114,3 +114,20 @@ test("at the gate: the organisation's policy, then the agent's setting, then the
     w.cleanup();
   }
 });
+
+test("a conditional tier or path cannot force an approval floor across every call", () => {
+  const w = world({ tierGate: "enforce" }, { "scoped": "---\neffect: ask\ntool: read_file\npath: /one\n---\nReview reads under /one.\n" });
+  try {
+    const gate = w.make();
+    const context = gate.floorContext();
+    assert.equal(context.rules.length, 1);
+    const floor = (tool: string) => orgFloor(tool, { id: "a-1", name: "Nova" }, context);
+    for (const tool of ["read_file", "FeishuWrite", "PoppyRequest", "connector_request"]) assert.equal(floor(tool), undefined, tool);
+    assert.equal(floor("DingTalkWrite")?.effect, "ask");
+    const search = { action: "bitable_search" };
+    assert.equal(w.call(gate, "FeishuWrite", "s1", "a-1", search).allow, true);
+    assert.equal(w.call(gate, "FeishuWrite", "w1", "a-1", { action: "doc_append" }).allow, false);
+    w.permissions.set("a-1", { tools: { FeishuWrite: "ask" } });
+    assert.equal(w.call(gate, "FeishuWrite", "s2", "a-1", search).allow, false);
+  } finally { w.cleanup(); }
+});

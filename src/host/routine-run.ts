@@ -10,6 +10,7 @@
  * in, with that chat's history, as before.
  */
 
+import { isHelpCode } from "./routine-help.ts";
 import type { TurnOutcome } from "../agents/turn-outcome.ts";
 import { randomUUID } from "node:crypto";
 import { routineSource } from "./routine-process.ts";
@@ -31,7 +32,7 @@ import { forkedFrom, ownRun, type RunResult } from "./run-result.ts";
 import { type LiveOwedWorld, settleWork, workOfRun } from "./work-owed.ts";
 
 /** `found`: what the run told a person — its report as its chat got it, or with no chat what it said — for the event it is (event-intake.ts). */
-export type RoutineEnd = { result: RunResult; reason?: string; code?: string; tokens?: number; said?: string; found?: string };
+export type RoutineEnd = { result: RunResult; reason?: string; code?: string; modelFailure?: string; tokens?: number; said?: string; found?: string };
 
 /** What a run needs from the host around it, narrowed so an episode on the real stack can stand in for the orchestrator. */
 /** The last lines a chat's conversation holds, oldest first: what the routine judge reads (INV-776). */
@@ -52,7 +53,7 @@ export function buildRoutineHost(host: {
   routineResults: ReturnType<NonNullable<RoutineRunHost["delivery"]>>["ledger"];
   recentChatLines: (agentId: string, conversation: string, count: number) => string[];
   deliverToChat?: ReturnType<NonNullable<RoutineRunHost["delivery"]>>["deliverToChat"];
-  routineAttachments: { add: (chatKey: string, text: string) => void };
+  routineAttachments: Pick<import("./routine-resolve.ts").PendingAttachments, "add">;
   askCheaply: (record: AgentRecord, question: string) => Promise<string | undefined>;
 }): RoutineRunHost {
   const log = (line: string) => console.error(`[routine] ${line}`);
@@ -62,7 +63,7 @@ export function buildRoutineHost(host: {
     delivery: record => ({
       ledger: host.routineResults, recentChat: (chatKey, count) => host.recentChatLines(record.id, conversationIdFor(chatKey), count),
       deliverToChat: host.deliverToChat,
-      attachNext: (chatKey, text) => host.routineAttachments.add(chatKey, text), mode: routineResolveMode(), ask: question => host.askCheaply(record, question), log,
+      attachNext: (chatKey, text, _agent, current) => host.routineAttachments.add(chatKey, text, current), mode: routineResolveMode(), ask: question => host.askCheaply(record, question), log,
     }),
   };
 }
@@ -108,6 +109,8 @@ export interface RoutineRunHost {
 type Unstarted = { result: "failed"; code: string; reason: string };
 
 export interface RoutineRunInput {
+  scope?: import("./child-scope.ts").ChildScope;
+  current?: () => boolean;
   agent: string;
   prompt: string;
   deliver?: string | undefined;
@@ -129,7 +132,7 @@ async function execute(host: RoutineRunHost, run: RoutineRunInput) {
   const record = host.registry.resolve(run.agent), agentId = record.id;
   const routine = run.origin === undefined ? run.slug ?? run.identity : undefined;
   const conversation = routine !== undefined ? routineConversation(routine) : run.deliver !== undefined ? conversationIdFor(run.deliver) : MAIN_CONVERSATION;
-  if (host.desktops?.wants(agentId, conversation, run.toolScope) !== true) return during(host, run, record, routine, conversation);
+  if (host.desktops?.wants(agentId, run.toolScope) !== true) return during(host, run, record, routine, conversation);
   // Borrowed before the turn, the loan written down before anything is awaited; given back once the run's turns are over.
   const lent = host.desktops.borrow(agentId, conversation);
   try {
@@ -153,10 +156,13 @@ async function during(host: RoutineRunHost, run: RoutineRunInput, record: AgentR
   const stamp = host.generations?.stamp(host.registry.boxOf(agentId).id);
   // Taken before the turn: "what it said" is everything past this point, and why a reply survives a restart.
   const before = host.registry.readTranscript(agentId, conversation).length;
+  if (run.current?.() === false) throw new Error("Reminder request no longer active");
   await host.prompt(run.agent, run.prompt, {
+    ...(run.scope ? { childScope: run.scope, orgReader: run.scope.orgReader } : {}),
     ...(run.run?.onAdmitted ? { onAdmitted: run.run.onAdmitted } : {}),
     steerable: false,
     lane: "background",
+    execution: run.scope?.lineage ? { kind:"derived", source:"child", id:run.scope.lineage.id } : routine !== undefined ? {kind:"derived",source:"routine",id:runId} : {kind:"root",source:"scheduler",subject:agentId},
     synthetic: true, // model-text: routine
     conversation,
     messageId,
@@ -176,7 +182,7 @@ async function during(host: RoutineRunHost, run: RoutineRunInput, record: AgentR
   } else {
     await host.settleIn(agentId, conversation);
   }
-  const unstarted = run.origin !== undefined ? undefined : routineNotStarted(host.bus, agentId, conversation, run.prompt, record.profile.name);
+  const unstarted = run.origin !== undefined ? undefined : routineNotStarted(host.bus, agentId, conversation, messageId, record.profile.name);
   const entries = host.registry.readTranscript(agentId, conversation);
   const ended = (): RoutineEnd => ownRun(host.turns, host.usage, messageId, { agentId, conversations: forkedFrom(host.forks?.(agentId) ?? [], conversation, sinceMs), sinceMs });
   const stale = (): boolean => stamp !== undefined && host.generations!.stale(stamp, `routine ${run.slug ?? run.identity ?? "ad-hoc"} delivery`);
@@ -199,13 +205,14 @@ export async function runRoutine(host: RoutineRunHost, run: RoutineRunInput): Pr
   const said = replyAfter(entries, before).trim(), silent = silenceAfter(entries, before);
   // What the run declared and what the host held were recorded on the Run as the tools were called (INV-2973).
   const resolvedEnd = routine !== undefined ? routineRunEnd(ended(), run.run, silent?.silent) : ended();
-  if (resolvedEnd.code?.startsWith("help_")) return resolvedEnd;
+  if (isHelpCode(resolvedEnd.code)) return resolvedEnd;
   const reported = routine !== undefined ? reportedLine(said, silent?.silent) : undefined;
   if (run.run?.clarifying) return {
     ...resolvedEnd, ...(reported ? { said: reported } : {}),
     ...(resolvedEnd.result === "done" || resolvedEnd.result === "noop"
       ? { result: "blocked" as const, code: "awaiting_clarification", reason: "Waiting for clarification." } : {}),
   };
+  if (run.run?.resources?.active === false) return { ...resolvedEnd, result: "failed", code: "interrupted" };
   const end: RoutineEnd = { ...resolvedEnd, ...(reported !== undefined ? { said: reported } : {}) };
   // The box was reconnected under the run (INV-1476): its result is the old incarnation's and is not delivered.
   if (stale()) return end;
@@ -236,7 +243,7 @@ export async function runRoutine(host: RoutineRunHost, run: RoutineRunInput): Pr
   // Execute is over. What it said is written down and a resolve step decides whether the chat hears it (INV-776).
   const deliver = run.deliver;
   const resolved = await finishRoutineRun(
-    { ...source, slug, result: end.result, agentId, agentName: record.profile.name, deliver,
+    { ...source, slug, result: end.result, agentId, agentName: record.profile.name, deliver, current: run.current,
       ...(run.run?.source?.key === slug && host.registry.listBoxes?.().length === 1 ? { singleSandbox: true } : {}),
       ...(run.deliverWhen !== undefined ? { deliverWhen: run.deliverWhen } : {}), said, ...(silent ?? {}) },
     {
@@ -246,7 +253,12 @@ export async function runRoutine(host: RoutineRunHost, run: RoutineRunInput): Pr
         if (!door) return { delivered: false, why: "no chat door is configured" };
         if (run.run) run.run.reconcile = true;
         const send = (incident?: string) => door(chatKey, text, fromAgentId, urgent, incident);
-        return run.run?.incident ? run.run.incident.send(chatKey, "deliver_report", text, send) : send();
+        if (run.run?.incident) return run.run.incident.send(chatKey, "deliver_report", text, send);
+        const id = randomUUID();
+        run.run?.activity?.({ kind: "attempt", tool: "deliverToChat", id });
+        const result = await send();
+        run.run?.activity?.({ kind: "result", id, outcome: result.delivered || result.queued ? "ok" : result.notSent ? "refused" : "unknown" });
+        return result;
       },
     }
   );
@@ -263,5 +275,6 @@ export async function runRoutineAndSay(host: RoutineRunHost, run: Pick<RoutineRu
   const said = replyForMessage(entries, messageId, host.bus.heard === undefined ? undefined : turn => host.bus.heard!.saidIn(agentId, turn)).trim();
   const silent = silenceAfter(entries, before);
   const resolvedEnd = routine !== undefined ? routineRunEnd(ended(), run.run, silent?.silent) : ended();
-  return { ...resolvedEnd, said: resolvedEnd.code?.startsWith("help_") ? "" : said };
+  if (run.run?.resources?.active === false) return { ...resolvedEnd, result: "failed", code: "interrupted", said: "" };
+  return { ...resolvedEnd, said: isHelpCode(resolvedEnd.code) ? "" : said };
 }

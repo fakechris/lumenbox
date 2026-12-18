@@ -101,7 +101,9 @@ function makeHarness(opts: {
     },
   });
 
+  const active: RoutineRunMarks = { id: "attempt", routineSlug: skill.slug, state: "taken" };
   const context = {
+    routineRunId: active.id, routineRunOf: (conversation: string) => conversation === "routine/daily-brief" ? active : undefined,
     agent: { id: "agent-ada", profile: { name: "Ada" } },
     conversation: opts.conversation ?? "routine/daily-brief",
     policy,
@@ -198,7 +200,7 @@ test("valid hash-bound grant delivers directly; editing SKILL.md invalidates gra
     });
 
     const scheduler = new Scheduler({ path: null, due: async () => [], defaultAgent: () => "agent-ada", run: async () => {} });
-    const run = { id: "attempt", key: "daily-brief", state: "taken" as const, trigger: "event" as const };
+    const run = { id: "attempt", routineSlug: "daily-brief", key: "daily-brief", state: "taken" as const, trigger: "event" as const };
     scheduler.incidents.bind(run, "agent-ada", ["A"]);
     const context = { ...h.context, routineRunOf: () => run };
     const send = (body: string) => dispatchRoutineOutbound(context, {
@@ -301,7 +303,7 @@ test("hard policy deny stays refused and does NOT park in Outbox", async () => {
 test("a send held in the Outbox is recorded on the live Run as it happens, so the run is blocked whatever it declares (INV-2973)", async () => {
   const h = makeHarness({});
   try {
-    const run: RoutineRunMarks = { state: "taken" };
+    const run: RoutineRunMarks = { id: "attempt", routineSlug: "daily-brief", state: "taken" };
     const context = { ...h.context, routineRunOf: () => run } as ToolContext;
     await dispatchRoutineOutbound(context, { action: "send_message", channel: "feishu", target: "oc_customer", body: "hi", why: "daily" });
     assert.match(run.parked?.draftId ?? "", /^ob-/);
@@ -408,7 +410,7 @@ test("real dispatch checks a repeated send once and makes one Outbox consent for
 
 test("an Outbox approval owns the input wait without suppressing a separate risk", () => {
   const opened: string[] = [];
-  const marks: RoutineRunMarks = { state: "taken", parked: { draftId: "ob-1", reason: "pending" }, requestHelp: kind => opened.push(kind) };
+  const marks: RoutineRunMarks = { id: "attempt", routineSlug: "daily-brief", state: "taken", parked: { draftId: "ob-1", reason: "pending" }, requestHelp: kind => opened.push(kind) };
   dispatchRoutineOutcome({ outcome: "blocked", needsHuman: "input" }, "routine/daily", () => marks);
   assert.deepEqual(opened, []);
   assert.deepEqual(routineRunEnd({ result: "done" as const }, marks, undefined), { result: "blocked", code: "outbox_pending", reason: "pending" });
@@ -437,7 +439,7 @@ test("uncertain, queued and concurrent deliveries block rewrites on this run and
     const h = makeHarness({});
     try {
       const declaration = h.skill.outbound![0]!;
-      const marks: RoutineRunMarks = { state: "taken", declared: { outcome: "done" } };
+      const marks: RoutineRunMarks = { id: "attempt", routineSlug: "daily-brief", state: "taken", declared: { outcome: "done" } };
       const context = { ...h.context, routineRunOf: () => marks };
       const bridge = context.routineOutbound!;
       h.routineGrants.approve({ slug: "daily-brief", agentId: "agent-ada", contentHash: h.currentHash(), grants: [declaration], by: "user:ada" });
@@ -464,7 +466,7 @@ test("only a confirmed retry of the same direct send clears its hold, independen
   const h = makeHarness({});
   try {
     const declaration = { action: "send_message" as const, channel: "feishu", target: "oc_customer" };
-    const marks: RoutineRunMarks = { state: "taken", declared: { outcome: "done" } };
+    const marks: RoutineRunMarks = { id: "attempt", routineSlug: "daily-brief", state: "taken", declared: { outcome: "done" } };
     const context = { ...h.context, routineRunOf: () => marks };
     const bridge = context.routineOutbound!;
     const deliver = bridge.deliver;
@@ -495,4 +497,32 @@ test("routine drafts preserve and distinguish long bodies even beyond the previe
     assert.deepEqual(h.outbox.waiting().map(d => d.body), [prefix + "A", prefix + "B"]);
     assert.equal(h.policy.pending().length, 2);
   } finally { h.cleanup(); }
+});
+
+test("a session name cannot authorize a send after execution replacement or when no run is attached", async () => {
+  const h = makeHarness({});
+  try {
+    const input = { action: "send_message", channel: "feishu", target: "oc_customer", body: "hi", why: "daily" };
+    for (const context of [{...h.context, routineRunId:undefined}, {...h.context, routineRunId:"different"}, {...h.context, routineRunOf:undefined}]) {
+      assert.equal((await dispatchRoutineOutbound(context,input)).isError,true);
+    }
+    const current = h.context.routineRunOf!;
+    const context = {...h.context,routineRunOf:(c:string) => ({...current(c)!})};
+    assert.equal((await dispatchRoutineOutbound(context,input)).isError,true);
+    assert.equal(h.outbox.waiting().length,0);
+    assert.equal(h.delivered.length,0);
+  } finally {h.cleanup();}
+});
+
+test("parking does not depend on grant refusal wording", async () => {
+  const h = makeHarness({});
+  try {
+    const check = h.policy.check.bind(h.policy);
+    h.policy.check = req => {
+      const decision = check(req);
+      return decision.allow ? decision : {...decision,reason:"translated"};
+    };
+    await dispatchRoutineOutbound(h.context, { action:"send_message",channel:"feishu",target:"oc_customer",body:"hi",why:"daily" });
+    assert.equal(h.outbox.waiting().length,1);
+  } finally {h.cleanup();}
 });

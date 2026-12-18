@@ -1,6 +1,8 @@
 import type { Lane } from "../agents/bus.ts";
 
 export interface PromptOptions {
+  childScope?: import("./child-scope.ts").ChildScope;
+  execution: import("../agents/execution-ref.ts").Admission["execution"];
   orgReader?: import("../host/org-reads.ts").MemberStamp;
   sendNow?: boolean;
       workRelation?: "new" | "continue"; onAdmitted?: (receivedAt?: string) => void;
@@ -21,8 +23,10 @@ export interface PromptOptions {
       routineRunId?: string;
 }
 
-export function admissionFields(options: PromptOptions, userId?: string): import("../agents/admission-options.ts").SendFromUserOptions {
+export function admissionFields(options: PromptOptions, userId?: string): import("../agents/execution-ref.ts").Admission {
   return {
+    execution: options.execution,
+    ...(options.childScope ? { childScope: options.childScope } : {}),
     ...(options.taskBinding !== undefined ? { taskBinding: options.taskBinding } : {}),
     ...(userId !== undefined ? { principalId: userId } : {}),
     ...(options.orgReader ? { orgReader: options.orgReader } : {}),

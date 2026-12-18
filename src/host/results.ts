@@ -63,6 +63,7 @@ export interface KeepResultInput {
 }
 
 export interface KeptResult {
+  chars: number;
   path: string;
   sha256: string;
 }
@@ -123,9 +124,9 @@ export function keepToolResult(input: KeepResultInput, home = agentboxHome()): K
   // Kept whole for ReadHistory, so kept without vault values in clear (INV-1186).
   const text = redactText(input.text);
   const digest = sha256(text);
-  writeFileSync(path, `${resultFrontmatter(input, digest)}${text}\n`, { mode: 0o600 });
+  writeFileSync(path, `${resultFrontmatter({ ...input, text }, digest)}${text}\n`, { mode: 0o600 });
   pruneKeptOccasionally(line => console.error(line), home, input.at, referencedKeptPaths(home));
-  return { path, sha256: digest };
+  return { path, sha256: digest, chars: text.length };
 }
 
 /** How often a write is allowed to trigger the retention pass. */
@@ -248,9 +249,10 @@ export function findKeptResult(
         continue;
       }
       const head = readFrontmatter(text);
-      if (head.agent_id !== owner.agentId) return undefined;
+      // A filename suffix is only an index. Different call ids can share it.
+      if (head.tool_use_id !== toolUseId || head.agent_id !== owner.agentId) continue;
       // A result from another conversation is another room's, even for the same agent.
-      if (head.conversation !== undefined && head.conversation !== owner.conversation) return undefined;
+      if ((head.conversation ?? "main") !== (owner.conversation ?? "main")) continue;
       const end = text.indexOf("\n---\n", 4);
       const body = end === -1 ? "" : text.slice(end + 5).replace(/\n$/, "");
       return {

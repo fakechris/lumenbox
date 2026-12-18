@@ -81,6 +81,10 @@ try {
     await page.waitForSelector("#panel-inner h3"); await page.waitForTimeout(350);
     assert.equal(await page.locator("#need-focus").isHidden(), true, `${where}: opening work panel closes focus dialog`);
     inside(await box("#panel"), { x: 0, width }, "the work panel"); await fits("the work panel");
+    // Wide, the panel stands beside the conversation and nothing dims it (INV-3256); narrow, it is over the page.
+    const beside = await box("#panel"), main = await box("main");
+    if (width >= 1100) { assert.ok(main.x + main.width <= beside.x + 1, `${where}: the work panel covers the conversation`); assert.equal(await page.locator("#scrim").isVisible(), false, `${where}: the conversation is dimmed beside the panel`); }
+    else assert.equal(await page.locator("#scrim").isVisible(), true, `${where}: the panel over the page has nothing behind it to close it`);
     await page.locator("#panel-close").click();
     if (width === 480) {
       await page.route("**/desktop/**", route => route.fulfill({ contentType: "text/html", body: "<p>Desktop fixture</p>" }));
@@ -94,6 +98,10 @@ try {
         await page.setViewportSize({ width: deskWidth, height: 679 });
         if (deskWidth === 390) {
           await page.locator("#screen-toggle").click();
+          await page.locator(".overview-pane").waitFor(); // the workspace opens on what is bound to the agent (INV-3243)
+          const closeBox = await page.locator("#screen-close").boundingBox();
+          assert.ok(closeBox && closeBox.x + closeBox.width <= deskWidth + 1, "five tabs leave the close button on screen at " + deskWidth);
+          await page.locator('[data-screen="desktop"]').click();
           await page.locator(".screen-offline").waitFor();
           assert.equal(await page.locator(".desk .acts button").count(), 0);
           await page.route("**/api/boxes?*", desktopBoxes);
@@ -211,6 +219,80 @@ try {
     extraHTTPHeaders: { authorization: "Bearer layout-fixture", "x-agentbox-user": "web:layout-viewer" },
   });
   const settings = await admin.newPage();
+  for (const lang of ["en", "zh"]) for (const width of [1360, 320]) {
+    const where = `routine history ${lang} ${width}`, page = await admin.newPage();
+    const title = "QA Refresh Inspection " + "LongRoutineName".repeat(5);
+    const summary = "QA inspection finished. The routine inspected its environment, recorded the result and sent nothing.";
+    await page.setViewportSize({ width, height: 900 });
+    await page.route("**/api/schedules", route => route.fulfill({ json: { schedules: [{
+      slug: "inspection", name: title, kind: "schedule", modeDefaulted: true, schedule: "*/5 * * * *",
+    }] } }));
+    await page.route("**/api/schedules/runs?*", route => route.fulfill({ json: { runs: [{
+      run: "inspection-run", at: new Date().toISOString(), outcome: "done", said: summary,
+      agentName: "QAInspector".repeat(12), ms: 8000, tokens: 70049,
+    }] } }));
+    await page.route("**/api/schedules/runs/process?*", route => route.fulfill({ json: { coverage: "none" } }));
+    await page.route("**/api/schedules/results?*", route => route.fulfill({ json: { results: [{ text: summary }] } }));
+    await page.goto(`${meta.base}/?ui=next&lang=${lang}&view=auto`);
+    const card = page.locator("#view > .list > .row");
+    await card.locator(".open").click();
+    const run = page.locator(".runs .run-row"), check = async () => {
+      const row = await run.boundingBox(), said = await run.locator(".run-summary").boundingBox();
+      const when = await run.locator(".run-when").boundingBox(), cost = await run.locator(".run-cost").boundingBox();
+      assert.ok(said.width > row.width * 0.65 && said.height < 100 && said.y >= when.y + when.height - 1,
+        `${where}: the result should have room below the timestamp, not squeeze between the timestamp and cost`);
+      assert.ok(cost.x >= row.x && cost.x + cost.width <= row.x + row.width + 1, `${where}: the cost leaves the row`);
+      const mode = page.locator(".auto-mode");
+      const note = await mode.locator(".body").boundingBox(), switchMode = await mode.locator("button").boundingBox();
+      assert.ok(note.width > 180 && switchMode.y >= note.y + note.height - 1, `${where}: the mode action squeezes its description`);
+      assert.ok(await card.evaluate(row => row.querySelector(".title").clientWidth > 100 && row.scrollWidth <= row.clientWidth + 1),
+        `${where}: the routine name or actions are squeezed out of the card`);
+    };
+    await run.locator("[data-run-open]").click();
+    await page.locator("#panel .run-body").waitFor();
+    assert.equal(await page.locator("#panel").evaluate(node => getComputedStyle(node).position), width === 1360 ? "static" : "fixed");
+    assert.ok(await page.locator("#panel").evaluate(panel => {
+      const header = panel.querySelector("header"), close = header.querySelector(".x"), body = panel.querySelector(".inner");
+      return close.clientWidth >= 24 && close.getBoundingClientRect().right <= header.getBoundingClientRect().right
+        && body.scrollWidth <= body.clientWidth + 1;
+    }), `${where}: the run title or agent name pushes the panel past its edge`);
+    if (width === 320) {
+      if (process.env.UI_LAYOUT_SHOTS) await page.screenshot({ path: join(process.env.UI_LAYOUT_SHOTS, `run-panel-${lang}-${width}.png`) });
+      await page.locator("#panel-close").click();
+    }
+    await check();
+    if (process.env.UI_LAYOUT_SHOTS) await page.screenshot({ path: join(process.env.UI_LAYOUT_SHOTS, `routine-history-${lang}-${width}.png`) });
+    await page.close(); cases++;
+  }
+  for (const width of [480, 1120]) {
+    const inbox = await admin.newPage();
+    await inbox.setViewportSize({ width, height: 800 });
+    await inbox.route("**/api/schedules/runs?*", route => route.fulfill({ json: { runs: [{
+      run: "layout-run", at: "2026-12-17T13:59:50Z", outcome: "done", said: "The synthetic routine completed.",
+      receipts: [{ kind: "send", id: "receipt", destination: "fixture:isolated", action: "deliver", status: "delivered" }],
+      ms: 5000, tokens: 1234,
+    }] } }));
+    await inbox.goto(`${meta.base}/?ui=next&lang=en&view=inbox`);
+    await inbox.waitForSelector(".agent", { state: "attached" });
+    await inbox.evaluate(() => {
+      document.getElementById("view").appendChild(inboxRow({
+        kind: "nudged", ref: "layout-run", title: "Routine", resolution: { kind: "inspect", subject: "layout-routine" },
+      }, false));
+    });
+    await inbox.getByRole("button", { name: "Check runs", exact: true }).click();
+    for (const token of ["fixture:isolated", "tokens"]) {
+      const text = inbox.locator(".inbox-row .fact > span").filter({ hasText: token });
+      await text.waitFor();
+      assert.equal(await text.evaluate((element, word) => {
+        const text = element.firstChild, at = text.textContent.indexOf(word), range = document.createRange();
+        range.setStart(text, at);
+        range.setEnd(text, at + word.length);
+        const rects = [...range.getClientRects()], bounds = element.closest(".under").getBoundingClientRect();
+        return rects.length === 1 && rects[0].left >= bounds.left && rects[0].right <= bounds.right + 1;
+      }, token), true, `Inbox ${width}: ${token} splits or leaves the row`);
+    }
+    await inbox.close(); cases++;
+  }
   const people = settings.getByRole("heading", { name: "People", exact: true });
   const nav = settings.locator(".settings-shell .settings-nav");
   await settings.goto(`${meta.base}/?ui=next&lang=en`);
@@ -289,7 +371,7 @@ try {
     await sales.locator("button.act").click();
     const notice = making.locator("#made-notice");
     await notice.waitFor();
-    assert.match(await notice.textContent(), lang === "en" ? /The mcp:crm connector is missing\.These routines do not run yet: Morning sales brief\./ : /缺少 mcp:crm 连接器。这些例行任务暂时不会运行：Morning sales brief。/, `${where}: the notice does not name the connector and the routine`);
+    assert.match(await notice.textContent(), lang === "en" ? /The mcp:crm connector is missing\.These routines do not run yet: Morning sales brief\./ : /缺少 mcp:crm 连接器。这些定时任务暂时不会运行：Morning sales brief。/, `${where}: the notice does not name the connector and the routine`);
     for (const part of [notice, ...await notice.locator("button").all()]) {
       const b = await part.boundingBox();
       assert.ok(b.x >= panel.x && b.x + b.width <= panel.x + panel.w + 1 && b.y + b.height <= height + 1, `${where}: the notice leaves the panel`);

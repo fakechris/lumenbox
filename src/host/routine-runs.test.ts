@@ -78,7 +78,7 @@ test("MCP wildcard permission lets a reply-only routine run, but a named missing
 test("a run that failed on a passing cause is retried 1, 2 then 4 minutes later, and only the window's last failure counts (INV-1741)", async () => {
   mock.timers.enable({ apis: ["setTimeout"] });
   try {
-    const rateLimited = fail("429 Too Many Requests");
+    const rateLimited = async () => ({ result: "failed" as const, modelFailure: "rate_limit", reason: "unrelated description" });
     const f = fixture(null, [rateLimited, rateLimited, rateLimited, rateLimited, fail("the API said 401")]);
     const scheduler = f.make();
     assert.deepEqual([1, 2, 3].map(routineRetryDelayMs), [60_000, 120_000, 240_000]);
@@ -107,7 +107,7 @@ test("a run that failed on a passing cause is retried 1, 2 then 4 minutes later,
     await settle();
     assert.equal(f.fired.length, 5);
     assert.equal(scheduler.holds.streakOf("hourly"), 2);
-    assert.equal(passingFailure("its turn failed (network)"), true);
+    assert.equal(passingFailure("network"), true);
     assert.equal(passingFailure("its turn failed (tool_error)"), false);
   } finally {
     mock.timers.reset();
@@ -331,4 +331,28 @@ test("on an organisation an explicit failures-before-pause still pauses at its c
   scheduler.setPauseAfter(3);
   for (let hour = 0; hour < 12 && scheduler.holds.holdOf("watch") === undefined; hour++) { await scheduler.tick(); await settle(); clock = new Date(clock.getTime() + 3_600_000); }
   assert.match(scheduler.holds.holdOf("watch")?.reason ?? "", /failed 3 times in a row/);
+});
+
+test("neither a model reason nor an exception message grants automatic retry (INV-3151)", async () => {
+  for (const reason of ["network", "its turn failed (network)", "timeout", "429 Too Many Requests"]) {
+    for (const outcome of [fail(reason), async () => ({ result: "failed" as const, reason })]) {
+      const f = fixture(null, [outcome]);
+      const scheduler = f.make();
+      await scheduler.tick();
+      await settle();
+      assert.equal(scheduler.runs("hourly")[0]?.retrying, undefined, reason);
+      assert.equal(scheduler.holds.streakOf("hourly"), 1);
+    }
+  }
+});
+
+test("only a provider field survives as retry evidence across turn settlement", async () => {
+  const { ownRun } = await import("./run-result.ts");
+  const { classifyStructuredFailureOf } = await import("./failure-taxonomy.ts");
+  for (const status of [429, 401, undefined]) {
+    const error = Object.assign(new Error("network"), { status });
+    const ends = [{ how: "failed", category: "network", modelFailure: classifyStructuredFailureOf(error) }];
+    const run = ownRun({ turnsOf: () => ({ ids: new Set<string>(), ends }) }, { spentByTurns: () => 0 }, "m");
+    assert.equal(passingFailure(run.modelFailure), status === 429);
+  }
 });

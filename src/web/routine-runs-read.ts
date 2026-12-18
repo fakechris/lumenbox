@@ -4,6 +4,8 @@
  */
 
 import { conversationIdFor } from "../agents/registry.ts";
+import { executionReadBudget, type TranscriptEpochs, type TranscriptReadBudget } from "../agents/transcript-bounded.ts";
+import { toDisplayEntries } from "./transcript.ts";
 import type { Scheduler } from "../host/schedule.ts";
 import { DONE_MEANS, type RoutineHold, type RoutineRun } from "../host/routine-runs.ts";
 import { type RoutineStall, stallListed, wayOut } from "../host/routine-stall.ts";
@@ -31,12 +33,18 @@ export interface RunLook {
 }
 
 /** The registry's half of `RunLook`: an agent by id or by name, and a chat's conversation. */
-export function runLookup(registry: { tryGet(id: string): { id: string; profile: { name: string } } | undefined; list(): readonly { id: string; profile: { name: string } }[] }) {
+export function runLookup(registry: {
+  tryGet(id: string): { id: string; profile: { name: string } } | undefined; list(): readonly { id: string; profile: { name: string } }[];
+  readContextTranscriptsByEpoch?(agentId: string, conversation: string, budget: TranscriptReadBudget): TranscriptEpochs;
+}) {
   const agentOf = (nameOrId: string) => {
     const agent = registry.tryGet(nameOrId) ?? registry.list().find(entry => entry.profile.name === nameOrId);
     return agent === undefined ? undefined : { id: agent.id, name: agent.profile.name };
   };
-  return { agentOf, conversationOf: conversationIdFor };
+  // One run's own entries (routine-run-process.ts): every stretch of the routine's conversation, drawn as a thread is.
+  const stretches = (agentId: string, conversation: string): TranscriptEpochs => registry.readContextTranscriptsByEpoch?.(agentId, conversation, executionReadBudget()) ?? [];
+  const display = (entries: readonly unknown[]) => toDisplayEntries(entries, registry.list().map(record => ({ id: record.id, name: record.profile.name })));
+  return { agentOf, conversationOf: conversationIdFor, stretches, display };
 }
 
 export type ReadRun = RoutineRun & { agentId?: string; agentName?: string; own?: boolean };

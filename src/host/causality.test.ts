@@ -1,3 +1,4 @@
+import { fixtureAdmission } from "../testing/admission.ts";
 /**
  * Tests for being able to say which message caused which turn.
  *
@@ -64,8 +65,8 @@ test("every message has an id, including the user's", () => {
       for (const message of inbound) seen.push(message.id);
     });
 
-    bus.sendFromUser(ada.id, "one");
-    bus.sendFromUser(ada.id, "two");
+    bus.sendFromUser(ada.id, "one", fixtureAdmission());
+    bus.sendFromUser(ada.id, "two", fixtureAdmission());
     return bus.wake(ada.id).then(() => {
       assert.equal(seen.length, 2);
       assert.notEqual(seen[0], seen[1], "two messages are two things, not one");
@@ -144,8 +145,8 @@ test("a message that already has an id — one minted at the door — keeps it t
     const bus = new TestBus(registry, async (_agent, inbound) => {
       for (const message of inbound) seen.push(message.id);
     });
-    bus.sendFromUser(ada.id, "from the door", { messageId: "11111111-2222-4333-8444-555555555555" });
-    bus.sendFromUser(ada.id, "from anywhere else");
+    bus.sendFromUser(ada.id, "from the door", fixtureAdmission({ messageId: "11111111-2222-4333-8444-555555555555" }));
+    bus.sendFromUser(ada.id, "from anywhere else", fixtureAdmission());
     return bus.wake(ada.id).then(() => {
       assert.equal(seen[0], "11111111-2222-4333-8444-555555555555");
       assert.notEqual(seen[1], seen[0]);

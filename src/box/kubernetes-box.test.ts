@@ -314,7 +314,8 @@ test("kubernetes is a server's backend: the desktop app refuses it, and docker s
   t.after(() => rmSync(home, { recursive: true, force: true }));
   writeFileSync(join(home, "token"), "box-token");
   const record = { id: "box_1", owner: "alice", request: "r", name: "personal-1", tokenFile: join(home, "token"), status: "ready" as const, createdAt: "" };
-  await provisionedBoxDriver(false, { api: cluster.api, env: { AGENTBOX_BOX_BACKEND: "kubernetes" } }).start(record);
+  await provisionedBoxDriver(false, { api: cluster.api, approvalKey: () => "test-public", env: { AGENTBOX_BOX_BACKEND: "kubernetes" } }).start(record);
+  assert.equal(Buffer.from(cluster.secrets.get("personal-1-tokens")!.data.BOXD_BROWSER_APPROVAL_KEY!, "base64").toString(), "test-public");
   assert.deepEqual([...cluster.pvcs.keys()].sort(), ["personal-1-config", "personal-1-work"]);
   const pod = cluster.pods.get("personal-1")!;
   assert.deepEqual((pod.spec.volumes as { name: string }[]).map(({ name }) => name), ["work", "config", "shm"]);
@@ -449,4 +450,63 @@ test("explicit personal image change uses the selected box only, preserves volum
     assert.deepEqual(writes.map(c => c.verb), ["delete", "apply", "delete", "apply", "delete", "apply"]);
     assert.ok(writes.every(c => c.kind === "pod" && c.name === before.name));
   } finally { cleanup(); }
+});
+
+test("current pod, route, dedicated claims and runtime agree before a personal instance is identified", async t => {
+  const { fake, entries, open, cleanup } = fixture();
+  t.after(cleanup);
+  const boxes = open();
+  const { name, id } = await boxes.create("alice", "instance");
+  const original = fake.pods.get(name)!;
+  const service = fake.services.get(name)!;
+  const policy = fake.policies.get(name)!;
+  const work = fake.pvcs.get(name + "-work")!, config = fake.pvcs.get(name + "-config")!;
+  const query = () => boxes.isolatedInstance(entries[0]!, "alice");
+  assert.equal(await query(), undefined, "a ready condition and membership alone do not prove isolation");
+  for (const obj of [original, service, policy, work, config]) obj.metadata.uid = "uid-" + obj.metadata.name;
+  const running = { name: "box", ready: true, restartCount: 0, containerID: "container-1" };
+  original.status!.containerStatuses = [running];
+  fake.api.getNetworkPolicy = async key => fake.policies.get(key);
+  fake.api.getSecretKeys = async key => Object.keys(fake.secrets.get(key)!.data);
+  for (const claim of [work, config]) claim.spec.volumeName = "pv-" + claim.metadata.name;
+  assert.equal(await query(), undefined, "ReadWriteOnce alone is node scoped");
+  work.spec.accessModes = ["ReadWriteOncePod"];
+  config.metadata.annotations = { "agentbox/isolated-for": "different" };
+  assert.equal(await query(), undefined);
+  config.metadata.annotations["agentbox/isolated-for"] = id;
+  const first = await query();
+  assert.ok(first);
+  running.restartCount++;
+  const second = await query();
+  assert.ok(second && first !== second);
+  const { spec } = original;
+  const box = (spec.containers as Record<string, unknown>[])[0]!;
+  for (const drift of [
+    { hostNetwork: true }, { hostPID: true }, { automountServiceAccountToken: true }, { shareProcessNamespace: true },
+    { initContainers: [box] }, { containers: [box, box] }, { volumes: [...spec.volumes as unknown[], { hostPath: { path: "/host" } }] },
+    { containers: [{ ...box, env: [{ name: "AGENTBOX_HOST_ENABLED", value: "1" }] }] },
+    { containers: [{ ...box, securityContext: { privileged: true } }] },
+    { containers: [{ ...box, volumeMounts: [] }] }, { containers: [{ ...box, image: "unexpected" }] },
+  ]) {
+    fake.pods.set(name, { ...original, spec: { ...spec, ...drift } });
+    assert.equal(await query(), undefined);
+  }
+  fake.pods.set(name, original);
+  const getPod = fake.api.getPod;
+  let count = 0;
+  fake.api.getPod = async () => ++count === 1 ? original : { ...original, metadata: { ...original.metadata, uid: "replaced" } };
+  assert.equal(await query(), undefined);
+  fake.api.getPod = getPod;
+  fake.api.getSecretKeys = async () => ["BOXD_TOKEN", "AGENTBOX_HOST_ENABLED"];
+  assert.equal(await query(), undefined);
+  fake.api.getSecretKeys = async () => ["BOXD_TOKEN"];
+  assert.equal(await query(), second);
+  fake.services.set(name, { ...service, spec: { ...service.spec, selector: {} } });
+  assert.equal(await query(), undefined);
+  fake.services.set(name, service);
+  fake.policies.delete(name);
+  assert.equal(await query(), undefined);
+  fake.policies.set(name, policy);
+  work.metadata.deletionTimestamp = new Date().toISOString();
+  assert.equal(await query(), undefined);
 });

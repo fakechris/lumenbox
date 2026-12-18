@@ -27,6 +27,7 @@
  */
 
 import { createHash } from "node:crypto";
+import { personalPodInstance } from "./personal-pod.ts";
 import { BOXD_PORT, UI_PORT } from "../protocol/index.ts";
 import type { BoxSpec } from "./allocator.ts";
 import { DEFAULT_RELAY_PROVIDER } from "./allocator.ts";
@@ -104,6 +105,7 @@ export class BoxStartError extends KubernetesError {
 }
 
 export interface KubeBoxTokens {
+  browserApprovalKey?: string;
   box: string;
   /** Only a box running its own orchestrator serves a UI; one driven from outside has none. */
   ui?: string;
@@ -195,6 +197,12 @@ export class KubeBoxes {
     return VOLUMES.filter(({ name }) => this.options.volumes.includes(name));
   }
 
+  async isolatedInstance(placement: KubeBoxPlacement, boxId: string, endpoint: string): Promise<string | undefined> {
+    if (endpoint !== this.boxdUrlFor(placement.name) || this.options.requireHostdReady ||
+        this.mounted.length !== 2 || !this.options.volumes.includes("config")) return;
+    return personalPodInstance(this.options.api, boxId, this.manifests(placement));
+  }
+
   /** The addresses never move — that is the entire reason the Service exists. */
   boxdUrlFor(name: string): string {
     return `http://${name}.${this.namespace}.svc:${BOXD_PORT}`;
@@ -263,6 +271,7 @@ export class KubeBoxes {
 
     // Everything another box — or anyone with pod-read access — must not learn.
     const secretData: Record<string, string> = { BOXD_TOKEN: tokens.box };
+    if (tokens.browserApprovalKey) secretData.BOXD_BROWSER_APPROVAL_KEY = tokens.browserApprovalKey;
     if (tokens.ui !== undefined) secretData.AGENTBOX_UI_TOKEN = tokens.ui;
     if (tokens.uiPrevious !== undefined) Object.assign(secretData, { AGENTBOX_UI_TOKEN_PREVIOUS: tokens.uiPrevious.token, AGENTBOX_UI_TOKEN_PREVIOUS_UNTIL: tokens.uiPrevious.until });
     if (this.options.relayUrl !== undefined && tokens.relay !== undefined) {

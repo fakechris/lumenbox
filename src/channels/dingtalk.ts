@@ -72,7 +72,7 @@ import type { SocketLine } from "./status-line.ts";
 import { roomFactsOf, type RoomFacts } from "./dingtalk-room.ts";
 import { CardNames, CardPresses, unknownCardWords } from "./dingtalk-press.ts";
 import { ExternalCardSenders, identityOf, isExternalIdentity, senderOf, staffIdOf, SENDER_ID_PREFIX } from "./dingtalk-sender.ts";
-import { personOfChatKey, writingFirst } from "./person-chat.ts";
+import { FirstContactDenied, personOfChatKey, writingFirst } from "./person-chat.ts";
 
 /**
  * The callback topic a bot's messages arrive on, and its REST twin's path.
@@ -342,17 +342,6 @@ export function freshWebhookOf(
     : undefined;
 }
 
-/**
- * Whether a refused push was about what the words looked like rather than whether
- * they could be delivered. Only the former earns the plain-text fallback — retrying
- * markdown as text against a dead network answers nobody, and degrading on every
- * failure would dress real delivery problems up as formatting ones.
- */
-export function isContentRefusal(error: unknown): boolean {
-  const detail = error instanceof Error ? error.message : String(error);
-  return /content|format|invalid|incorrect/i.test(detail);
-}
-
 const NUDGE_LINE =
   "(You mentioned me with no other words — I am here. Say what you need done and " +
   "I will get on it.)";
@@ -473,15 +462,6 @@ export class DingTalkChannel implements ChannelAdapter {
   private readonly cardNames = new CardNames();
   private readonly cardPresses: CardPresses;
   private cardCounter = 0;
-
-  /**
-   * Texts just admitted, fingerprint → first-arrival ms. The wire mints a fresh
-   * msgId when a sender's client retries, so the msgId dedupe above cannot see a
-   * message that arrives twice within seconds — the words can. Observed: one paste
-   * delivered as two frames 0.9s apart under two msgIds, both admitted, the prompt
-   * written into the transcript twice. Memory-only, pruned by age and size.
-   */
-  private readonly recentTexts = new Map<string, number>();
 
   constructor(
     private readonly clientId: string,
@@ -641,31 +621,6 @@ export class DingTalkChannel implements ChannelAdapter {
     if (messageId !== undefined) this.ingress?.decided(messageId, "dropped", reason);
   }
 
-  /**
-   * Whether these exact words landed in this room moments ago, recording first
-   * sights. Whitespace is collapsed because the two copies of one send differ in
-   * envelope (text vs rich text) more reliably than in spacing. A person who
-   * genuinely repeats a line inside the window loses the repeat — the cheap price
-   * of not running one prompt twice; the window is deliberately short.
-   */
-  private isRepeatedArrival(chatKey: string, text: string): boolean {
-    const REPEAT_WINDOW_MS = 10_000;
-    const now = Date.now();
-    const fingerprint = `${chatKey}\u0000${text.replace(/\s+/g, " ").trim()}`;
-    const seenAt = this.recentTexts.get(fingerprint);
-    // Refreshed on every admission, not just the first sight: a timestamp pinned at
-    // first-ever sight goes blind from the second occurrence onward — a retry 30s
-    // after the first pass reads as expired, and its own retry 1s later runs free.
-    this.recentTexts.set(fingerprint, now);
-    if (this.recentTexts.size > 512) {
-      for (const [key, at] of this.recentTexts) {
-        if (now - at > 60_000 || this.recentTexts.size > 512) this.recentTexts.delete(key);
-        else break;
-      }
-    }
-    return seenAt !== undefined && now - seenAt < REPEAT_WINDOW_MS;
-  }
-
   /** An access token, cached to just shy of its stated expiry, fetched in one flight. */
   private async accessToken(): Promise<string> {
     // The slot is claimed before fetching, so a burst of concurrent callers waits on
@@ -809,6 +764,7 @@ export class DingTalkChannel implements ChannelAdapter {
       return;
     }
 
+    const room = { ...roomFactsOf(payload), ...(payload.conversationId ? { roomKey: this.name + ":" + payload.conversationId } : {}) };
     const chatKey = `${this.name}:${
       payload.conversationId ?? payload.senderStaffId ?? payload.senderId ?? "unknown"
     }`;
@@ -881,7 +837,10 @@ export class DingTalkChannel implements ChannelAdapter {
       this.discard(inboundId !== "" ? inboundId : undefined, "no sender identity on the message");
       return;
     }
-    const messageId = typeof payload.msgId === "string" && payload.msgId !== "" ? payload.msgId : undefined;
+    // Use the same identity as the durable ingress log. When no business id is
+    // provided we can recognise only the same transport frame. Distinct ids may
+    // be independent instructions even if the same person sends identical text.
+    const messageId = inboundId || undefined;
     if (messageId !== undefined && this.alreadySeen(messageId)) {
       this.discard(messageId, "delivered more than once");
       return;
@@ -911,7 +870,7 @@ export class DingTalkChannel implements ChannelAdapter {
         senderLabel(payload, sender),
         "",
         attachments,
-        roomFactsOf(payload), onMessage
+        room, onMessage
       );
       return;
     }
@@ -924,14 +883,6 @@ export class DingTalkChannel implements ChannelAdapter {
       const rendered = flattenRichText(payload.content?.richText);
       body = rendered.text.trim();
       embeddedPictures = rendered.pictureCodes;
-    }
-
-    // Ahead of the nudge and the turn: a retried send carries a fresh msgId, so
-    // this is the only net that catches it, and a caught duplicate should not
-    // spend picture downloads on its way out.
-    if (body !== "" && this.isRepeatedArrival(chatKey, body)) {
-      this.discard(messageId ?? transportId, "the same words arrived twice within seconds");
-      return;
     }
 
     if (body === "") {
@@ -963,7 +914,7 @@ export class DingTalkChannel implements ChannelAdapter {
       senderLabel(payload, sender),
       body,
       files,
-      roomFactsOf(payload), onMessage
+      room, onMessage
     );
   }
 
@@ -1037,33 +988,23 @@ export class DingTalkChannel implements ChannelAdapter {
    *
    * `PushOptions.replyTo` is accepted because the manager hands it to every adapter,
    * but threads do not exist between a person and a DingTalk bot: there is nowhere
-   * to anchor, and inventing an anchor would put a lie in the interface. Markdown
-   * travels as the wire's markdown type; a chunk whose rendering the wire refuses
-   * degrades to plain text for it and every chunk after, so the words arrive either
-   * way — the bargain the Feishu adapter strikes too.
+   * to anchor, and inventing an anchor would put a lie in the interface. An error after the write may mean a lost
+   * acknowledgement. Its wording cannot authorise another send.
    */
   async sendToChat(chatKey: string, text: string, options?: { replyTo?: string }): Promise<void> {
     void options; // see doc comment: anchoring is not expressible on this wire
     const { conversationId } = parseChatKey(chatKey);
-    if (conversationId === "") return; const person = personOfChatKey(chatKey); // a person's key (INV-2221): the robot's one-to-one send by user id, which needs no conversation and lets the bot write first
-    if (person !== undefined) return writingFirst(async () => { for (const chunk of chunkText(text, CHUNK_CHARS)) await this.transmit({ route: "direct", conversationId: "", userId: person }, "text", chunk); });
+    if (conversationId === "") throw new Error("dingtalk delivery unavailable: empty chat");
+    const person = personOfChatKey(chatKey);
+    if (person !== undefined) return writingFirst(chunkText(text, CHUNK_CHARS), chunk => this.transmit({ route: "direct", conversationId: "", userId: person }, "text", chunk));
     const known = this.conversations.get(conversationId); // a direct one carries its user id, the road once its webhook has expired (INV-2221)
     const target: ChatTarget = { route: outboundRoute(known?.conversationType), conversationId, ...(known?.userId !== undefined ? { userId: known.userId } : {}) };
     // Decided once for the whole message: per-chunk verdicts would render a long
     // message's plain halves with literal ** markers.
     const markdown = looksLikeMarkdown(text);
-    let degraded = false;
     for (const chunk of chunkText(text, CHUNK_CHARS)) {
-      if (markdown && !degraded) {
-        try {
-          await this.transmit(target, "markdown", chunk, markdownTitle(chunk));
-          continue;
-        } catch (error) {
-          if (!isContentRefusal(error)) throw error;
-          degraded = true;
-        }
-      }
-      await this.transmit(target, "text", chunk);
+      if (markdown) await this.transmit(target, "markdown", chunk, markdownTitle(chunk));
+      else await this.transmit(target, "text", chunk);
     }
   }
 
@@ -1114,8 +1055,11 @@ export class DingTalkChannel implements ChannelAdapter {
         });
         if (!response.ok) throw new Error(await describeFailure(response));
         // A satisfied status can still carry an errcode body; that is a refusal.
-        const verdict = (await response.json().catch(() => ({}))) as { errcode?: number };
-        if (verdict.errcode !== undefined && verdict.errcode !== 0) {
+        const verdict = await response.json().catch(() => null) as { errcode?: unknown } | null;
+        if (typeof verdict?.errcode !== "number") {
+          throw new Error("dingtalk webhook delivery unconfirmed: missing errcode; check before retrying");
+        }
+        if (verdict.errcode !== 0) {
           throw new Error(`webhook errcode ${verdict.errcode}`);
         }
         return;
@@ -1144,9 +1088,7 @@ export class DingTalkChannel implements ChannelAdapter {
     msgKey: string,
     msgParam: Record<string, unknown>
   ): Promise<void> {
-    // Each route is missing exactly one address: a group push without the room, or a
-    // direct push without the person, would go out with an empty identifier and fail
-    // at the vendor after looking deliverable here.
+    // Validate the address for each route before contacting the vendor.
     if (target.route === "group" && target.conversationId === "") {
       throw new Error("nowhere to deliver: the group's conversation id is blank");
     }
@@ -1182,7 +1124,12 @@ export class DingTalkChannel implements ChannelAdapter {
         signal: AbortSignal.timeout(15_000),
       }
     ));
+    if (response.status === 403) throw new FirstContactDenied(await describeFailure(response));
     if (!response.ok) throw new Error(await describeFailure(response));
+    const result = await response.json().catch(() => null) as { processQueryKey?: unknown } | null;
+    if (typeof result?.processQueryKey !== "string" || !result.processQueryKey.trim()) {
+      throw new Error("dingtalk delivery unconfirmed: missing process query key; check before retrying");
+    }
   }
 
   /** Set by the manager before start; a press with no handler is acknowledged and dropped. */

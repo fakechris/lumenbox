@@ -1,3 +1,4 @@
+import { fixtureAdmission } from "../testing/admission.ts";
 /**
  * A task that stops at a plan can still hand the plan in (INV-2399).
  *
@@ -44,7 +45,7 @@ test("at L2 the agent reads the board, keeps its plan as a file and submits it o
       const task = tasks.create({ title: "分析一下这份日志，给出改进建议", level: 2, requester: "chris", assigneeId: frontId })!;
       taskId = task.id;
       tasks.update(task.id, { status: "doing" }, frontId);
-      bus.sendFromUser(frontId, task.title, { taskBinding: { taskId: task.id, role: "executor" } });
+      bus.sendFromUser(frontId, task.title, fixtureAdmission({ taskBinding: { taskId: task.id, role: "executor" } }));
       await bus.wake(frontId);
       await bus.idle();
     },
@@ -62,5 +63,30 @@ test("at L2 the agent reads the board, keeps its plan as a file and submits it o
   } finally {
     result.cleanup();
     rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("report writes and edits carry the authorized path only for restricted task levels", async () => {
+  for (const level of [1, 2, 3] as const) {
+    const tasks = new TaskStore(null);
+    const path = "/home/box/work/report.md", seen: (string | undefined)[] = [];
+    let step = 0;
+    const episode = await runEpisode({
+      team: [{ name: "Ada" }], says: [], tasks,
+      script: () => ++step === 1 ? { call: "write_file", input: { path, content: "first" } }
+        : step === 2 ? { call: "edit_file", input: { path, old: "first", new: "edited" } }
+        : { say: "Report ready" },
+      wrote: (target, _content, authorized) => { if (target === path) seen.push(authorized); },
+      drive: async ({ bus, frontId }) => {
+        const task = tasks.create({ title: "Prepare report", requester: "chris", assigneeId: frontId, level })!;
+        tasks.update(task.id, { status: "doing" }, frontId);
+        bus.sendFromUser(frontId, task.title, fixtureAdmission({ taskBinding: { taskId: task.id, role: "executor" } }));
+        await bus.wake(frontId); await bus.idle();
+      },
+    });
+    try {
+      assert.deepEqual(seen, level < 3 ? [path, path] : [undefined, undefined]);
+      assert.equal(episode.files.get(path), "edited");
+    } finally { episode.cleanup(); }
   }
 });

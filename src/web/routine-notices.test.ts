@@ -21,6 +21,7 @@ function wired(owner?: string) {
   const pushBudget = new PushBudget();
   const scheduler: Parameters<typeof routineNotices>[0] = { onLifecycle: undefined };
   const deps = {
+    noticeAllowed: ({ chatKey }: { chatKey: string }) => ["feishu:oc_ops", "dingtalk:cid_ops"].includes(chatKey),
     followUps: { compose: () => undefined, reserve: () => {}, release: () => {}, record: () => {} },
     pushBudget,
     channels: { tryPushToChat: async (chatKey: string, text: string, purpose: OutboundPurpose) => { pushed.push({ chatKey, text, purpose }); return { delivered: true }; } },
@@ -35,7 +36,8 @@ function wired(owner?: string) {
   const explain = async (which: NamedStall) => { scheduler.onLifecycle!({ kind: "stalled", stall: which }); await new Promise(resolve => setImmediate(resolve)); };
   const ended = async (which: NamedEnd) => { scheduler.onLifecycle!({ kind: "ended", ended: which }); await new Promise(resolve => setImmediate(resolve)); };
   const failed = async (which: NamedFailure) => { scheduler.onLifecycle!({ kind: "failed", failure: which }); await new Promise(resolve => setImmediate(resolve)); };
-  return { pushed, told, logged, shown, pushBudget, explain, ended, failed };
+  const idle = (deliver: string) => scheduler.onLifecycle!({ kind: "idle", days: 7, routines: [{ deliver, agent: "ada", name: "Inbox watch", slug: "watch" }] });
+  return { pushed, told, logged, shown, pushBudget, explain, ended, failed, idle };
 }
 
 test("a stalled routine never pollutes its business deliver chat; it escalates to an explicit escalate room or its owner (INV-2646, INV-2960)", async () => {
@@ -52,7 +54,7 @@ test("a stalled routine never pollutes its business deliver chat; it escalates t
   assert.equal(w.pushed.length, 1, "explicit escalate room receives the alert even past daily budget");
   assert.equal(w.pushed[0]!.chatKey, "feishu:oc_ops", "sent to escalate room, never to deliver room");
   assert.deepEqual(w.pushed[0]!.purpose, { kind: "notice", about: "routine not running: watch", urgent: true, from: "ada" }, "marked as what cannot wait for a quiet conversation");
-  assert.match(w.pushed[0]!.text, /例行任务「Inbox watch」没有在运行：Ada 在这个任务的对话里还在等 t12 "Host work: 39b1a312"/, "in the language of the door, naming the card that is in the way");
+  assert.match(w.pushed[0]!.text, /定时任务「Inbox watch」没有在运行：Ada 在这个任务的对话里还在等 t12 "Host work: 39b1a312"/, "in the language of the door, naming the card that is in the way");
   assert.match(w.pushed[0]!.text, /从 2026-12-03 11:54Z 起.*回答它或者停止它/, "since when, and what ends it");
   assert.equal(w.pushBudget.counts("ada").exempt, 1, "and counted on the agent's day as that");
   assert.deepEqual(w.told, [], "the escalate room was told; nobody is told twice");
@@ -69,8 +71,8 @@ test("one that reports to no chat tells its agent's own person; an agent that is
   const shared = wired();
   await shared.explain(stall({ held: true, code: "missing_credentials", reason: "its key is not in the vault" }));
   assert.deepEqual(shared.told.map(row => row.to), ["chris", "lin"], "the admins, not everybody on the roster");
-  assert.match(shared.told[0]!.text, /Routine Inbox watch is paused: its key is not in the vault\. Fix the cause, then turn it on again in Automations\./, "one the host paused says paused, and where it is turned on");
-  assert.match(shared.told[1]!.text, /例行任务「Inbox watch」已被暂停：its key is not in the vault。处理好原因后，在“自动化”里重新开启它。/);
+  assert.equal(shared.told.every(row => !row.text.includes("Inbox watch") && !row.text.includes("vault")), true);
+  assert.notEqual(shared.told[0]!.text, shared.told[1]!.text);
   assert.deepEqual(shared.logged, [], "somebody was reached");
 });
 
@@ -79,7 +81,7 @@ test("a routine that ended is said in the chat it reports to, or to its agent's 
   const chat = wired("chris");
   await chat.ended({ ...end, deliver: "feishu:oc_ops" });
   assert.deepEqual(chat.pushed.map(row => row.purpose), [{ kind: "notice", about: "routine ended: nightly", from: "ada" }], "not urgent, and not counted as what needs a person");
-  assert.match(chat.pushed[0]!.text, /例行任务「Nightly inbox」已结束：已过它的截止时间 2026-12-16。它不会再运行/, "in the language of the door: that it ended, why, and that it runs no more");
+  assert.match(chat.pushed[0]!.text, /定时任务「Nightly inbox」已结束：已过它的截止时间 2026-12-16。它不会再运行/, "in the language of the door: that it ended, why, and that it runs no more");
   assert.deepEqual([chat.told, chat.shown, chat.pushBudget.counts("ada").exempt], [[], [], 0], "nobody else is told, and nothing is put under Needs you");
 
   const mine = wired("chris");
@@ -92,7 +94,7 @@ test("a routine that ended is said in the chat it reports to, or to its agent's 
   const room = wired("chris"), person = wired("chris");
   await room.ended({ ...missed, deliver: "feishu:oc_ops" });
   await person.ended(missed);
-  assert.equal(room.pushed[0]!.text, "例行任务「Remind」定在 2026-12-08 09:00Z 运行一次，但当时和之后的一天里都没能运行。它已经错过，不会再运行。如果仍然需要，请在“自动化”里手动运行它，或者在它的文件里给它一个新的时间。");
+  assert.equal(room.pushed[0]!.text, "定时任务「Remind」定在 2026-12-08 09:00Z 运行一次，但当时和之后的一天里都没能运行。它已经错过，不会再运行。如果仍然需要，请在“定时任务”里手动运行它，或者在它的文件里给它一个新的时间。");
   assert.equal(person.told[0]!.text, "Routine Remind was to run once at 2026-12-08 09:00Z and could not run then or in the day after. It was missed and will not run. If it is still wanted, run it by hand in Automations, or give it a new time in its file.");
 });
 
@@ -125,7 +127,7 @@ test("a routine run that fails (or gets paused after repeated failures) notifies
   assert.equal(chat.pushed.length, 1);
   assert.equal(chat.pushed[0]!.chatKey, "dingtalk:cid_ops");
   assert.deepEqual(chat.pushed[0]!.purpose, { kind: "notice", about: "routine failed: morning-brief", urgent: true, from: "ada" });
-  assert.match(chat.pushed[0]!.text, /例行任务「钉钉晨报」本次运行失败：dws binary missing after rebuild。/);
+  assert.match(chat.pushed[0]!.text, /定时任务「钉钉晨报」本次运行失败：dws binary missing after rebuild。/);
   assert.equal(chat.pushBudget.counts("ada").exempt, 1, "counted as exempt so daily budget never silences a failure");
   assert.match(chat.shown.join(), /^ada: .*钉钉晨报/);
 
@@ -189,4 +191,38 @@ test("an organisation's failing routine is said from its exception episode: thre
   assert.match(told[1]!, new RegExp(`since ${opened.slice(0, 16).replace("T", " ")}`), "and the chat says the same opening");
   assert.equal(hooked[1]!.occurredAt, clock.toISOString(), "and closed at the success");
   help.stop();
+});
+
+test("routine notice destinations are exact operator entries and revocation takes effect immediately", async () => {
+  const { permitsNotice } = await import("./routine-notice-route.ts");
+  const { tempDir } = await import("../testing/temp-dir.ts");
+  const { writeFileSync } = await import("node:fs");
+  const path = tempDir("notice-ops-") + "/routes.json";
+  const row = { agent: "ada", boxId: "box", slug: "watch", purpose: "escalate" as const, chatKey: "im:ops" };
+  assert.equal(permitsNotice(row, path), false);
+  writeFileSync(path, JSON.stringify([row]));
+  assert.equal(permitsNotice(row, path), true);
+  for (const key of Object.keys(row)) assert.equal(permitsNotice({ ...row, [key]: "other" }, path), false);
+  writeFileSync(path, "[");
+  assert.equal(permitsNotice(row, path), false);
+});
+
+test("an unapproved room gets no lifecycle notices even when it has a valid address", async () => {
+  const room = wired();
+  const common = { agent: "ada", slug: "watch", name: "Sensitive", deliver: "im:private", escalate: "im:private", reason: "Sensitive" };
+  await room.explain(stall({ ...common, urgency: "urgent" }));
+  await room.failed(common);
+  await room.ended({ ...common, code: "until", value: "2026-12-01" });
+  room.idle(common.deliver);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(room.pushed, []);
+  assert.equal(room.told.length, 8);
+  assert.equal(room.told.every(row => !row.text.includes("Sensitive")), true);
+});
+
+test("an explicit administrator audience gets a review prompt, not private details", async () => {
+  const room = wired("owner");
+  await room.failed({ agent: "ada", slug: "sensitive", name: "sensitive", escalate: "admins", reason: "sensitive" });
+  assert.deepEqual(room.told.map(row => row.to), ["chris", "lin"]);
+  assert.doesNotMatch(JSON.stringify(room.told), /sensitive/);
 });

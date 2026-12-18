@@ -69,3 +69,12 @@ test("continuous routine calls count past the ordinary threshold and keep repeat
   budget.ran("Bash", {}, "done", true);
   assert.ok(budget.replayFor("Bash", {}));
 });
+
+test("changing successful external responses keep polling within the absolute limit", () => {
+  const budget = new TurnBudget({ calls: 60, repeats: 2 });
+  for (let i = 0; i < 8; i++) {
+    assert.equal(budget.replayFor("inspect", {}), undefined);
+    budget.ran("inspect", {}, String(i), false, true);
+  }
+  assert.equal(budget.replayFor("inspect", {}), "7");
+});

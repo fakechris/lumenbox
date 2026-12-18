@@ -56,7 +56,7 @@ test("an ask stays the ask, with its options and whom it waits on, when lines la
   assert.equal(told.length, 0);
 
   // The person answers by typing in the conversation: the newest ask that stands is found without the line that made it.
-  answerTyped(tasks, MIA, { id: "m1", fromId: "user", fromName: "user", text: "EU first", priority: false, receivedAt: "", principalId: PERSON } as never, at(60).getTime());
+  answerTyped(tasks, MIA, { id: "m1", admissionKind: "person" as const, fromId: "user", fromName: "user", text: "EU first", priority: false, receivedAt: "", principalId: PERSON } as never, at(60).getTime());
   const answered = tasks.get(task.id)!;
   assert.deepEqual([receiptOf(answered, isAgent)?.what, receiptOf(answered, isAgent)?.text, receiptOf(answered, isAgent)?.heard], ["answered", "EU first", true]);
   assert.equal(answered.wait!.answer!.by, PERSON, "answered by whom, in which line, and that it was typed");
@@ -242,7 +242,7 @@ const HISTORY_READS: Record<string, { reads: number; why: string }> = {
   "host/orchestrator.ts": { reads: 2, why: "the audit trigger and the pitfall writer read the line just written; the file is being changed for INV-2850 and was left alone" },
   "web/server.ts": { reads: 3, why: "the blocked announcer's text and the restart sweep; the file is at its size ceiling and was left alone" },
   "web/task-board-record.ts": { reads: 2, why: "what the board card shows as last said: display" },
-  "web/mcp-contract.ts": { reads: 2, why: "the incomplete-reason a side-door record reports, parsed from the note that carried it" },
+  "web/mcp-contract.ts": { reads: 1, why: "legacy structured handoff fallback only, no note parsing" },
   "channels/board-view.ts": { reads: 1, why: "the chat board's last line: display" },
 };
 

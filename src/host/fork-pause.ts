@@ -20,6 +20,7 @@
  * dropped with that turn (pending-work.ts `sweep`).
  */
 
+import { childAdmission } from "./child-scope.ts";
 import type { Pause } from "../agents/pause.ts";
 import type { ToolContext } from "./tools.ts";
 
@@ -73,7 +74,9 @@ export async function holdThroughPause(
     context.pendingWork?.forks?.waiting(agent.id, conversation, `agent paused ${pauseLine(pause)}`);
     // Nothing queued for it means its turn was cut off: the brief is spent, so it needs a reason to speak again.
     if (bus.queuedCount(agent.id, conversation) === 0) {
+      const fork = context.pendingWork?.forks?.byChildConversation(agent.id, conversation);
       bus.sendFromUser(agent.id, cutOffNote(pause), {
+        execution: {kind:"derived",source:"child",id:fork?.id ?? context.work?.id ?? conversation}, ...(fork?.childScope ? childAdmission(fork.childScope, fork.id) : {}),
         conversation,
         ...(context.work ? { work: context.work } : {}),
         steerable: false,

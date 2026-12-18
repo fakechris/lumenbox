@@ -118,7 +118,7 @@ test("an interrupted webhook retains fork evidence and an owner can settle an un
   for (let i = 0; i < 11; i++) await fire(scheduler, "other-" + i);
   assert.ok(!scheduler.runs("collect", 10).some(row => row.run === original.id));
   assert.equal(scheduler.incidents.waiting("collect")[0]?.receipt.destination, "room");
-  await fire(scheduler);
+  assert.equal((await fire(scheduler)).ok, false, "an unresolved receipt cannot report completion");
   assert.equal(scheduler.runs("collect")[0]?.code, "awaiting-receipt");
   assert.equal(exceptions.list().filter(row => row.help?.alertId === "A" && !row.resolvedAt).length, 1);
   assert.equal((await confirm("other"))?.status, 409);
@@ -232,4 +232,118 @@ test("closing A settles that occurrence across restart without closing B", async
   assert.deepEqual(next.incidents.waiting("watch"), []);
   assert.equal(next.incidents.done("watch", "A"), true);
   assert.equal(next.incidents.done("watch", "B"), false);
+});
+
+test("unknown CLI actions remain visible only to their owning routine (INV-3127)", async () => {
+  const { RoutineIncidents } = await import("./routine-incidents.ts");
+  const rows: import("./routine-runs.ts").RunRecord[] = [];
+  const base = { slug: "watch", agent: "ada", run: "old", at: new Date().toISOString() };
+  rows.push({ ...base, event: "started", alertIds: ["a", "b"] }, { ...base, event: "finished", result: "failed", code: "interrupted", effect: "unknown" });
+  const read = () => {
+    const ledger = new RoutineIncidents((origin, receipt) => rows.push({ ...base, event: "receipt", alertIds: origin.ids, receipt }));
+    for (const row of rows) ledger.note(row);
+    return ledger;
+  };
+  const first = read();
+  assert.deepEqual(first.waiting("other"), []);
+  assert.equal(first.ignored("watch", "c"), undefined);
+  const [hold] = first.waiting("watch");
+  assert.deepEqual(hold?.ids, ["a", "b"]);
+  assert.ok(first.confirm("watch", "old", hold!.receipt.id, true, "owner", () => true));
+  assert.equal(read().ignored("watch", "b"), undefined);
+  assert.deepEqual(read().waiting("watch"), []);
+});
+
+test("verifying an opaque action and a pending transport are independent in either order", async () => {
+  const { RoutineIncidents } = await import("./routine-incidents.ts");
+  for (const effectFirst of [true, false]) {
+    const base = { slug: "watch", agent: "ada", run: "old", at: new Date().toISOString(), alertIds: ["a"] };
+    const ledger = new RoutineIncidents((_, receipt) => ledger.note({ ...base, event: "receipt", receipt }));
+    ledger.note({ ...base, event: "started" });
+    ledger.note({ ...base, event: "execution", activity: { kind: "attempt", tool: "bash", id: "a" } });
+    ledger.note({ ...base, event: "receipt", receipt: { kind: "send", id: "s", status: "pending", attempt: "old" } });
+    ledger.note({ ...base, event: "finished", effect: "unknown" });
+    const opaque = ledger.waiting("watch").find(x => x.receipt.kind === "effect")?.receipt.id;
+    assert.ok(opaque);
+    const order = effectFirst ? [opaque, "s"] : ["s", opaque];
+    for (const id of order) {
+      assert.ok(ledger.waiting("watch").some(row => row.receipt.id === id));
+      assert.ok(ledger.confirm("watch", "old", id, true, "owner", () => true));
+    }
+    assert.deepEqual(ledger.waiting("watch"), []);
+  }
+});
+
+test("a queued report cannot lend queue status to a later payload", async () => {
+  const { RoutineIncidents } = await import("./routine-incidents.ts");
+  const ledger = new RoutineIncidents((origin, receipt) => ledger.note({
+    slug: origin.key, agent: origin.agent, run: origin.run, alertIds: [], at: new Date().toISOString(), event: "receipt", receipt,
+  }));
+  const send = async (id: string, body: string) => {
+    const run: import("./routine-runs-live.ts").Run = { id, state: "taken", trigger: "window", key: "watch" };
+    ledger.bind(run, "ada", []);
+    return run.incident!.send("chat", "report", body, async () => {
+      assert.equal(id, "first");
+      return { delivered: false, queued: true };
+    });
+  };
+  assert.ok((await send("first", "A")).queued);
+  const next = await send("second", "B");
+  assert.ok(next.notSent && !next.queued);
+  const other: import("./routine-runs-live.ts").Run = { id: "independent", state: "taken", trigger: "window", key: "watch" };
+  ledger.bind(other, "ada", []);
+  assert.ok((await other.incident!.send("other", "report", "B", async () => ({ delivered: true }))).delivered);
+});
+
+test("waiting webhooks expose only settled success and keep failure detail private (INV-3138)", async () => {
+  const hook = { slug: "wait", name: "Wait", path: "/p", webhook: true };
+  for (const result of ["blocked", "partial", "unreported", "failed", "noop", "done"] as const) {
+    const scheduler = new Scheduler({
+      path: join(tempDir("hook-"), "runs.jsonl"), due: async () => [], hooked: async () => [hook],
+      defaultAgent: () => "ada", log: () => {}, run: async () => {},
+      runAndSay: async () => ({ result, reason: "private", said: "reply", ...(result === "failed" ? { code: "interrupted" } : {}) }),
+    });
+    const answer = await scheduler.fireWebhook(hook, "payload", undefined, { wait: true });
+    if (result === "noop" || result === "done") assert.deepEqual(answer, { ok: true, said: "reply" });
+    else {
+      assert.ok(!answer.ok && answer.accepted);
+      assert.doesNotMatch(JSON.stringify(answer), /private|reply|busy/);
+      if (result === "failed") assert.match(answer.reason, /interrupted/);
+    }
+  }
+});
+
+test("restart reconciles a routine transport before dispatch but preserves a lost acknowledgement", async () => {
+  for (const dispatched of [false, true]) {
+    const start = deliveryFixture(), first = start("first");
+    let id = "";
+    await first.action.send("chat", "alert", "report", async transport => {
+      id = transport;
+      first.outbox.enqueue({ id, incident: true, chatKey: "chat", purpose: "notice", text: "report" });
+      if (dispatched) assert.ok(first.outbox.dispatch(id));
+      throw Error("interrupted");
+    });
+    const next = start("second");
+    assert.equal(next.incidents.waiting("watch").length, dispatched ? 1 : 0);
+    assert.equal(next.outbox.get(id)?.status, dispatched ? "pending" : "dropped");
+    assert.equal(start("third").incidents.unresolved("watch", ["A"]), dispatched);
+  }
+});
+
+test("an independent transport receipt repairs a lost return, but discarding a pending dispatch proves nothing", async () => {
+  for (const proof of ["sent", "discard", "rejected"]) {
+    const start = deliveryFixture(), first = start("first");
+    const outcome = await first.action.send("chat", "alert", "report", async id => {
+      first.outbox.enqueue({ id, incident: true, chatKey: "chat", purpose: "notice", text: "report" });
+      assert.ok(first.outbox.dispatch(id));
+      if (proof === "sent") first.outbox.sent(id);
+      else first.outbox.dropped(id, "closed", proof === "rejected" ? "rejected" : undefined);
+      throw Error("caller lost the result");
+    });
+    assert.equal(outcome.delivered, proof === "sent");
+    assert.equal(!!outcome.notSent, proof === "rejected");
+    const after = start("second");
+    assert.equal(after.incidents.unresolved("watch", ["A"]), proof === "discard");
+    if (proof === "sent") assert.ok((await after.action.send("chat", "alert", "report", async () => assert.fail("duplicate"))).delivered);
+  }
 });

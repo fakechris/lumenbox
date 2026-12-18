@@ -1,3 +1,4 @@
+import { fixturePrompt } from "../testing/admission.ts";
 import {test} from "node:test";
 import { type PersonWait, PersonWaits } from "./person-waits.ts";
 import assert from "node:assert/strict";
@@ -16,7 +17,7 @@ import {fakeModel} from "./testing/fake-model.ts";
 import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
 
 useTempDirCleanup();
-const user=(id:string)=>({id,fromId:"user",fromName:"Chris",principalId:"chris",text:"Install the package",priority:false,receivedAt:new Date().toISOString()});
+const user=(id:string)=>({id,admissionKind: "person" as const, fromId: "user",fromName:"Chris",principalId:"chris",text:"Install the package",priority:false,receivedAt:new Date().toISOString()});
 
 test("the real host revokes a task and its native waits before callbacks, retains other work, and rejects stale previews", async()=>{
   const dir=tempDir("work-control-host-"), previous=process.env.AGENTBOX_HOME;process.env.AGENTBOX_HOME=dir;
@@ -92,7 +93,7 @@ test("the real host revokes a task and its native waits before callbacks, retain
     assert.equal(pendingWork.open().some(row=>row.id===item),false);
     assert.ok(ended.resources.some(row=>row.kind==="ext-job" && row.state==="unconfirmed"),"unknown external work is not called stopped");
     host.bus.deliverSystem(mia.id,"LATE_CANCELLED_RESULT","main",root.id);await host.bus.idle();assert.equal(calls,0);
-    await host.prompt(zed.id,"Continue independent work",undefined,{work:other,synthetic:true,origin:"host:jobs"});assert.equal(calls,1);
+    await host.prompt(zed.id,"Continue independent work",undefined,fixturePrompt(undefined, {work:other,synthetic:true,origin:"host:jobs"}));assert.equal(calls,1);
     let read=false;
     const response=await workControlRoute("POST /api/work-control/cancel",new URL("http://localhost/"),control,{host,pauses,refused:()=>true,refusedRole:()=>true,mayReadAgent:()=>false,mayReadTask:()=>false,by:()=>"stranger",readJson:async()=>{read=true;return {};}});
     assert.equal(response!.status,0);assert.equal(read,false);

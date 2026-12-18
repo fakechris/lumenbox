@@ -3,7 +3,13 @@
  * the next brief. Out of tools.ts, which the architecture ratchet holds at its length
  * (INV-1225). The session must be this agent's; a session id someone else holds is not a handle.
  */
+import { currentExecution, followScope } from "./derived-execution.ts";
 import type { ToolContext } from "./tools.ts";
+
+export function sessionBrief(context: ToolContext) {
+  return { box: context.box, scope: followScope(context), workId: context.workId, turnId: context.turnId,
+    authorized: () => currentExecution(context.executionCheck, "Delegate") };
+}
 
 export async function actOnDelegateSession(
   context: ToolContext,
@@ -29,13 +35,13 @@ export async function actOnDelegateSession(
     if (typeof input.steer === "string" && input.steer.trim() !== "") {
       const verdict = await sessions.steer(sessionId, input.steer.trim());
       if (verdict === "idle") {
-        await sessions.continueWith(sessionId, input.steer.trim(), { engine: engine, ...(context.workId !== undefined ? { workId: context.workId } : {}), ...(context.turnId !== undefined ? { turnId: context.turnId } : {}) });
+        await sessions.continueWith(sessionId, input.steer.trim(), { engine, ...sessionBrief(context) });
         return { text: `${sessionId} had no brief in flight, so the text went in as a new brief; you will be told when it finishes.` };
       }
       return { text: verdict === "delivered" ? `${sessionId}: the engine took the steer into its current brief. Taken is not followed — check what it does with it.` : `${sessionId}: that steer was already delivered; not sent twice.` };
     }
     if (prompt !== "") {
-      await sessions.continueWith(sessionId, prompt, { engine: engine, ...(context.workId !== undefined ? { workId: context.workId } : {}), ...(context.turnId !== undefined ? { turnId: context.turnId } : {}) });
+      await sessions.continueWith(sessionId, prompt, { engine, ...sessionBrief(context) });
       return { text: `${sessionId}: next brief sent; you will be told when it finishes.` };
     }
     return { text: `With session_id, say what to do: prompt (the next brief), steer, cancel or close.`, isError: true };

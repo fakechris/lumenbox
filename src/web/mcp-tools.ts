@@ -11,7 +11,7 @@ import type { Orchestrator } from "../host/orchestrator.ts";
 import type { StageWorld } from "../host/task-stage.ts";
 import { describeTask, isLive, type Task, type TaskStore } from "../host/tasks.ts";
 import type { TurnEvent } from "../host/turn.ts";
-import { describeOutcome, outcomeOf } from "./mcp-contract.ts";
+import { describeOutcome, mcpRequest, outcomeOf } from "./mcp-contract.ts";
 import { fetchDeliverableTool } from "./mcp-deliverable-tool.ts";
 import { agentNamed, coordinatorOf, mcpGoalTools } from "./mcp-goal-tools.ts";
 import { taskRecord } from "./mcp-record.ts";
@@ -105,8 +105,8 @@ export function mcpServerTools(deps: McpToolsDeps): McpServerTool[] {
         // it closes, so task_status can say `incomplete (turn_budget)` rather than `done`.
         const stop = task === undefined ? () => {} : deps.listen(event => {
           if (event.agentId !== agent.id || event.taskId !== task.id || (event.conversation !== undefined && event.conversation !== "main")) return;
-          if (event.type === "turn_budget_hit") orchestrator.tasks?.deliveryCommand(task.id, "handoff", agent.id, { note: `incomplete (turn_budget): ${event.calls} model calls, handed back` });
-          if (event.type === "stuck") orchestrator.tasks?.deliveryCommand(task.id, "handoff", agent.id, { note: `incomplete (rounds): ${event.reason.split("\n")[0]?.slice(0, 160) ?? "stopped"}` });
+          if (event.type === "turn_budget_hit") orchestrator.tasks?.deliveryCommand(task.id, "handoff", agent.id, { stopReason: "turn_budget", note: `incomplete (turn_budget): ${event.calls} model calls, handed back` });
+          if (event.type === "stuck") orchestrator.tasks?.deliveryCommand(task.id, "handoff", agent.id, { stopReason: "rounds", note: `incomplete (rounds): ${event.reason.split("\n")[0]?.slice(0, 160) ?? "stopped"}` });
         });
         // Not awaited: the caller gets an id now and asks later, which is the only
         // shape that works for work measured in minutes. The task closes when the turn does,
@@ -115,7 +115,7 @@ export function mcpServerTools(deps: McpToolsDeps): McpServerTool[] {
         // The reply is read by the message's own id, so a turn queued beside it is never taken for its answer.
         const messageId = randomUUID();
         void orchestrator
-          .prompt(agent.id, brief, { userId: principalId }, { lane: "agent", messageId, ...(task ? { taskBinding: { taskId: task.id, role: "executor" as const } } : {}) })
+          .prompt(agent.id, brief, { userId: principalId }, { ...mcpRequest(principalId), messageId, ...(task ? { taskBinding: { taskId: task.id, role: "executor" as const } } : {}) })
           .then(() => {
             if (task === undefined) return;
             const said = orchestrator.replyForMessage(agent.id, messageId);

@@ -23,7 +23,6 @@ import {
   routineOutboundFrom,
 } from "./routine-grants.ts";
 import { processOf } from "./routine-process.ts";
-import { isRoutineConversation, routineOfConversation } from "./routine-session.ts";
 import { markRoutineParked } from "./routine-outcome.ts";
 import type { BoxClient } from "../box/client.ts";
 import { parseSkillFile, type Skill } from "./skills.ts";
@@ -180,9 +179,9 @@ export function hostExtrasForTurn<T extends { orgKnowledge?: unknown; outbox?: u
   isolated: boolean, workId?: string, parent?: ToolContext["routineParent"]
 ): Pick<T, "orgKnowledge" | "outbox" | "routineOutbound" | "routineRunOf"> & { routineOriginOf?: T["routineRunOf"]; routineParent?: ToolContext["routineParent"] } {
   // The live routine Run, so the outcome and Outbox tools record on it as they are called (INV-2973).
-  const run = deps.routineRunOf === undefined ? {} : { routineRunOf: ((conversation: string) => {
+  const run = !workId || deps.routineRunOf === undefined ? {} : { routineRunOf: ((conversation: string) => {
     const active = deps.routineRunOf?.(conversation, workId);
-    return workId === undefined || active?.id === workId ? active : undefined;
+    return active?.id === workId ? active : undefined;
   }) as T["routineRunOf"] };
   const scope = parent ? { ...run, routineParent: parent } : run;
   if (isolated) return scope;
@@ -251,7 +250,7 @@ function parkRoutineDraft(
     agentName: context.agent.profile.name,
     description,
     action: `send a message for routine ${input.routine.slug}`,
-    phrase: { en: `send a message for routine ${input.routine.slug}`, zh: `代表例行任务「${input.routine.slug}」对外发送消息` },
+    phrase: { en: `send a message for routine ${input.routine.slug}`, zh: `代表定时任务「${input.routine.slug}」对外发送消息` },
     why: input.why,
     ...(task?.level !== undefined ? { taskLevel: task.level as 1 | 2 | 3 | 4 | 5 } : {}),
   });
@@ -280,12 +279,10 @@ export async function dispatchRoutineOutbound(
   input: Record<string, unknown>
 ): Promise<ToolOutcome> {
   const conversation = context.conversation ?? "main";
-  if (!isRoutineConversation(conversation)) {
+  const run = context.routineRunOf?.(conversation);
+  const slug = run?.routineSlug;
+  if (!slug || !run?.id || run.id !== context.routineRunId || context.routineParent || run.state !== "taken") {
     return { text: `Outcome: refused — ${ROUTINE_OUTBOUND_TOOL} is only available inside a routine run.`, isError: true };
-  }
-  const slug = context.routineRunOf?.(conversation)?.routineSlug ?? routineOfConversation(conversation);
-  if (slug === undefined) {
-    return { text: `Outcome: refused — could not determine routine slug for conversation "${conversation}".`, isError: true };
   }
   const body = String(input.body ?? "");
   const why = String(input.why ?? "").trim();
@@ -311,11 +308,9 @@ export async function dispatchRoutineOutbound(
 
   const { toolGateRequest } = await import("./run-later-gate.ts");
   const resolved = await bridge.resolve(slug, context.agent.id);
-  const run = context.routineRunOf?.(conversation);
-  if (context.routineRunOf) {
-    if (run?.state !== "taken" || run.clarifying || run.declared?.needsHuman) {
-      return { text: "Outcome: refused — the run ended or requested help. Nothing was sent.", isError: true };
-    }
+  if (context.routineRunOf?.(conversation) !== run || run.state !== "taken" || run.resources?.active === false ||
+      context.policy.isStopped(context.agent.id) || run.clarifying || run.declared?.needsHuman) {
+    return { text: "Outcome: refused — the run ended or requested help. Nothing was sent.", isError: true };
   }
   if (resolved === undefined || resolved.unverified !== undefined) {
     const why = resolved?.unverified === undefined ? "" : ` (${resolved.unverified})`;
@@ -382,9 +377,7 @@ export async function dispatchRoutineOutbound(
 
   // Hard operator deny (rules.yaml deny, spend/stop, etc.) stays refused and does NOT park in Outbox.
   if (!decision.allow && !decision.outboxAsk && decision.approval === undefined) {
-    if (grantVerdict.allowed || decision.reason !== grantVerdict.message) {
-      return { text: `Outcome: refused — ${decision.reason}`, isError: true };
-    }
+    return { text: `Outcome: refused — ${decision.reason}`, isError: true };
   }
 
   // Unapproved routine, changed content hash, undeclared target, or taint/ask: intercept into Outbox.

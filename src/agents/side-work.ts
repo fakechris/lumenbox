@@ -17,7 +17,6 @@
  */
 import type { InboundMessage } from "./admitted-message.ts";
 import { WORK_WAITS, type WorkAttention } from "./work-attention.ts";
-import { personMessage } from "./work-attention.ts";
 
 /** The key side work serialises on. Never a conversation's name: nothing is written under it. */
 export const SIDE_LANE = "\u0001side";
@@ -47,9 +46,9 @@ export const SIDE_TURN_NOTE = "\n\nThis turn answers a colleague while a person'
 
 /** Whether this queued message is a colleague's errand that may run beside the person's waiting work. */
 export function isSideWork(focus: WorkAttention | undefined, agentId: string, message: InboundMessage): boolean {
-  if (focus === undefined || message.fromId === "user" || message.fromId === "system" || personMessage(message)) return false;
-  if (message.lane !== undefined && message.lane !== "agent") return false;
-  if (message.informational || message.goal !== undefined || message.resumeOf !== undefined || message.audit !== undefined) return false;
+  // A notice or an unstamped legacy row waits on its normal lane. Only the
+  // teammate request door can grant the right to start beside waiting work.
+  if (!focus || message.admissionKind !== "peer-request") return false;
   const conversation = message.conversation ?? "main";
   // Something that may go where it was addressed goes there: a result the person's work is waiting for.
   if (focus.cancelledMessage(message) || focus.eligible(agentId, conversation, message)) return false;

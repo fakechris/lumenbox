@@ -44,6 +44,7 @@ import type { KnowledgeFields } from "./memory-scope.ts";
 /** A single thing remembered. One JSON object per line, appended, never edited in place. Scope, surface, owner and evidence: memory-scope.ts (docs/98 §4). */
 export interface MemoryRecord extends KnowledgeFields {
   policyGeneration?: string;
+  policyLabel?: string;
   at: string;
   kind: MemoryKind;
   text: string;
@@ -356,7 +357,7 @@ export function renderMemoryIndex(omitted: readonly MemoryRecord[], budget = MEM
   for (const record of [...omitted].sort((a, b) => b.at.localeCompare(a.at))) {
     const flat = record.text.replace(/\s+/g, " ").trim();
     const head = flat.length > INDEX_HEAD_CHARS ? `${flat.slice(0, INDEX_HEAD_CHARS)}…` : flat;
-    const line = `- ${record.at.slice(0, 10)} ${record.kind}: ${head}`;
+    const line = `- ${record.policyLabel ?? ""}${record.at.slice(0, 10)} ${record.kind}: ${head}`;
     if (used + line.length + 1 > budget) break;
     lines.push(line);
     used += line.length + 1;
@@ -406,15 +407,20 @@ export function recall(
 
   const kept: MemoryRecord[] = [];
   let used = 0;
-  for (const { record } of ranked) {
-    // A rephrasing of something already kept adds nothing and costs a slot (A3): it is
-    // omitted like a budget casualty, and still listed by head, so it is not hidden.
-    if (collapse && kept.some(seen => nearDuplicate(seen.text, record.text))) continue;
+  // Similarity ranks for diversity. It cannot prove that two records say
+  // the same thing. Fill spare budget with deferred records.
+  const deferred: MemoryRecord[] = [];
+  const take = (record: MemoryRecord) => {
     const cost = record.text.length + 4; // the bullet and newline it is rendered with
-    if (used + cost > budget && (options.strictBudget || kept.length > 0)) continue;
+    if (used + cost > budget && (options.strictBudget || kept.length > 0)) return;
     kept.push(record);
     used += cost;
+  };
+  for (const { record } of ranked) {
+    if (collapse && kept.some(seen => nearDuplicate(seen.text, record.text))) deferred.push(record);
+    else take(record);
   }
+  for (const record of deferred) take(record);
   // Chronological for the prompt even though selection was by score: a model reading a list of
   // facts benefits from knowing which came after which, and the scoring has already decided *which*
   // facts it sees.
@@ -460,7 +466,7 @@ export function renderSharedMemory(
     const day = record.at.slice(0, 10);
     const who = record.via === undefined ? "" : ` — ${nameOf(record.via)}`;
     const about = record.about === undefined ? "" : ` (about ${record.about})`;
-    return `- (${day})${about} ${record.text}${who}`;
+    return `- ${record.policyLabel ?? ""}(${day})${about} ${record.text}${who}`;
   });
   const tail =
     recalled.omitted > 0 ? [``, `${recalled.omitted} more are not shown.`] : [];
@@ -505,10 +511,9 @@ export function renderMemory(recalled: MemoryRecall, mirrorDir?: string): string
 
   const lines = recalled.records.map(record => {
     const day = record.at.slice(0, 10);
-    // The kind is shown because it says how much to trust the line: something the agent chose to
-    // keep is not the same as something extracted from a conversation without review.
+    // Distinguish reviewed facts from automatic extractions.
     const mark = record.kind === "fact" ? "" : ` [${record.kind}]`;
-    return `- (${day})${mark} ${record.text}`;
+    return `- ${record.policyLabel ?? ""}(${day})${mark} ${record.text}`;
   });
 
   // Memory is quoted, not commanded. A line that reads like an instruction is a record of
@@ -764,13 +769,7 @@ export async function chooseRelevant(options: {
     .sort((a, b) => b.score - a.score || b.record.at.localeCompare(a.record.at))
     .slice(0, MAX_SELECTION_CANDIDATES).map(entry => entry.record);
   const lexical = selectRelevant(options.query, deduped, 20);
-  const candidates: MemoryRecord[] = [];
-  // The selector is shown one phrasing of each fact, not six: a list padded with rephrasings crowds out the sixtieth distinct fact, which may be the one asked about.
-  for (const record of [...byScore, ...lexical]) {
-    if (candidates.includes(record)) continue;
-    if (candidates.some(seen => nearDuplicate(seen.text, record.text))) continue;
-    candidates.push(record);
-  }
+  const candidates = [...new Set([...byScore, ...lexical])];
 
   try {
     const own = async () => { // the selector; the decision model replaces it when its switch says so (INV-1414)

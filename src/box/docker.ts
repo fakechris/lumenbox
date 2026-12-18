@@ -7,6 +7,7 @@
  * reimplement. Every call is execFile with an argument array — no shell.
  */
 
+import { browserPublicKey } from "./browser-key.ts";
 import { agentboxHome, boxRegionArgs, chosenBoxCpus, envNumber, loadConfig } from "../config.ts";
 import { execFile, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
@@ -15,8 +16,8 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { BOXD_PORT, UI_PORT } from "../protocol/index.ts";
-import { boxNetworkArguments, describeOutbound, gateNameFor, networkNameFor, outboundPlan, prepareBoxNetwork, removeGate, startGate, stopGate, type OutboundPlan } from "./box-network.ts";
-import { assertCompatible, BoxClient } from "./client.ts"; import { ensureCpuLimit } from "./box-cpus.ts"; import { redactSecretAssignments, secretsOutOfArgs } from "./secret-env.ts"; import { runContainer } from "./run-container.ts";
+import { inspectOptional, boxNetworkArguments, describeOutbound, gateNameFor, networkNameFor, outboundPlan, prepareBoxNetwork, removeGate, startGate, stopGate, type OutboundPlan } from "./box-network.ts";
+import { assertCompatible, BoxClient } from "./client.ts"; import { ensureCpuLimit } from "./box-cpus.ts"; import { secretsOutOfArgs } from "./secret-env.ts"; import { runContainer } from "./run-container.ts";
 import { DockerError, RecreateRefusedError } from "./docker-error.ts";
 import { withContainerIntent } from "./container-intent.ts";
 import { ensureLocalImage } from "./ensure-image.ts";
@@ -135,6 +136,7 @@ export interface BoxConfig {
   /** Extra `docker run` arguments, e.g. volume mounts. */
   runArgs: string[];
   /** Resolves the installation's current region settings when a container is created. */
+  approvalKey?: () => string;
   regionArgs?: () => string[];
 }
 
@@ -272,7 +274,7 @@ export function defaultBoxConfig(overrides: Partial<BoxConfig> = {}): BoxConfig 
     displayWidth: envNumber("AGENTBOX_WIDTH", 1280),
     displayHeight: envNumber("AGENTBOX_HEIGHT", 800),
     runArgs: [],
-    regionArgs: boxRegionArgs,
+    regionArgs: boxRegionArgs, approvalKey: browserPublicKey,
     withHost: process.env.AGENTBOX_HOST_ENABLED === "1",
     ...overrides,
   };
@@ -307,9 +309,9 @@ export async function docker(
   args: readonly string[],
   timeoutMs = 120_000
 ): Promise<string> {
-  const secretFree = secretsOutOfArgs(args); // INV-1560: secret values travel as environment, not argv
+  const secretFree = args[0] === "run" ? secretsOutOfArgs(args) : { args, cleanup() {}, redact: (s: string) => s };
   try {
-    const { stdout } = await execFileAsync("docker", secretFree.args, { env: { ...process.env, ...secretFree.env },
+    const { stdout } = await execFileAsync("docker", secretFree.args, {
       timeout: timeoutMs,
       maxBuffer: 16 * 1024 * 1024,
     });
@@ -322,8 +324,8 @@ export async function docker(
     const how =
       stderr ||
       `${failure.message.replace(/\n[\s\S]*$/, "")} (exit ${String(failure.code ?? "?")}${failure.signal ? `, signal ${failure.signal}` : ""}; docker resolved on PATH=${(process.env.PATH ?? "").split(":").slice(0, 3).join(":")}…)`;
-    throw new DockerError(redactSecretAssignments(`docker ${args[0]} failed: ${how}`), redactSecretAssignments(stderr));
-  }
+    throw new DockerError(secretFree.redact(`docker ${args[0]} failed: ${how}`), secretFree.redact(stderr));
+  } finally { secretFree.cleanup(); }
 }
 
 /** docker pull/push talk on stderr for the whole transfer. A person waiting needs those lines. */
@@ -481,23 +483,9 @@ export class BoxManager {
   }
 
   async state(): Promise<ContainerState> {
-    try {
-      const out = await docker(
-        [
-          "inspect",
-          "--format",
-          "{{.State.Status}}",
-          this.config.containerName,
-        ],
-        20_000
-      );
-      return (out || "missing") as ContainerState;
-    } catch (error) {
-      if (error instanceof DockerError && /No such object|no such container/i.test(error.stderr)) {
-        return "missing";
-      }
-      throw error;
-    }
+    const out = await inspectOptional(docker, ["inspect", "--format", "{{.State.Status}}", this.config.containerName]);
+    if (out === "") throw new DockerError("Docker returned no container state", "");
+    return (out ?? "missing") as ContainerState;
   }
 
   /** Resolves the host port Docker assigned to a container port: on the box, or on the gate that publishes for a confined one. */
@@ -607,6 +595,7 @@ export class BoxManager {
       config.containerName,
       // The network, the daemon's publication and the relay: one home, box-network.ts, because a confined box (INV-816) wires all three differently.
       ...boxNetworkArguments(config.containerName, this.outbound(), this.boxdPublication()),
+      ...(config.approvalKey ? ["--env", `BOXD_BROWSER_APPROVAL_KEY=${config.approvalKey()}`] : []),
       "--env",
       `BOXD_TOKEN=${config.token}`,
       "--env",

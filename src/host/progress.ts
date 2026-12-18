@@ -9,9 +9,8 @@
  * Both are now answerable because the agent keeps state that says what it is trying to do
  * ([durable.ts](durable.ts)). So:
  *
- *   - **A loop is detected when it starts, not at round four hundred.** An agent repeating the same
- *     call has already wasted every round since the second one; there is nothing to learn from
- *     letting it do three hundred more.
+ *   - **Bound repeats independently of the round limit.** Observations may vary without any
+ *     change we can verify. They can use the existing repeat budget inside the turn.
  *   - **At the limit, the two cases are distinguished and reported differently.** A loop is stopped
  *     with the repeated call quoted, which is worth more than any adjective. Real progress means the
  *     turn hit a *budget*, not a wall, and is continued rather than abandoned.
@@ -25,21 +24,46 @@
 import { envNumber } from "../config.ts";
 import { createHash } from "node:crypto";
 import type { DurableState } from "./durable.ts";
+import type { ToolOutcome } from "./tool-outcome.ts";
 
-/** What one round did, reduced to what matters for deciding whether anything is happening. */
 export interface RoundRecord {
-  /** One entry per tool call: the tool and a hash of its input. */
   signatures: readonly string[];
-  /** A hash of the plan and todo list as they stood at the end of the round. */
   stateHash: string;
-  /** A hash of what the round's calls returned (INV-3002): the same call bringing back something new is progress. */
+  /** Distinct outcomes of actual calls, keyed by the operation. */
+  statuses?: readonly string[];
+  /** Ephemeral successful observations, used only inside the current turn budget. */
   resultHash?: string;
 }
 
-/** The hash of a round's tool results, for `RoundRecord.resultHash`: what came back, not the call ids it came back under. */
-export function resultHashOf(results: readonly unknown[]): string {
-  const said = results.map(result => (result !== null && typeof result === "object" && "content" in result ? (result as { content: unknown }).content : result));
-  return createHash("sha256").update(JSON.stringify(said)).digest("hex").slice(0, 16);
+/** Distinguish what actually ran from a repeated refusal, skip or replay. */
+export class RoundOutcomes {
+  private readonly states = new Set<string>();
+  private readonly fresh = new Set<string>();
+
+  record(id: string, name: string, input: unknown, outcome: ToolOutcome) {
+    if (outcome.approval || outcome.unavailable || outcome.outcome === "refused") return;
+    const state = outcome.processStatus ?? outcome.outcome ?? (outcome.isError ? "failed" : "ok");
+    this.states.add(signatureOf(name, input) + ":" + state);
+    if (state === "ok" && !outcome.isError) this.fresh.add(id);
+  }
+
+  finish(results: readonly { tool_use_id: string; content?: unknown }[]) {
+    const values = results.filter(r => this.fresh.has(r.tool_use_id)).map(r => r.content);
+    return { statuses: [...this.states].sort(), resultHash: values.length ? digest(values) : undefined };
+  }
+}
+
+function digest(values: readonly unknown[]): string {
+  return createHash("sha256").update(JSON.stringify(values)).digest("hex").slice(0, 16);
+}
+
+/** A goal compares work, independent of batch order, repeat counts and output bytes. */
+export function activityHash(rounds: readonly RoundRecord[]): string {
+  return digest([...new Set(rounds.flatMap(r => [...r.signatures, ...(r.statuses ?? [])]))].sort());
+}
+
+function statusChanged(rounds: readonly RoundRecord[]): boolean {
+  return new Set(rounds.flatMap(r => r.statuses?.length ? [r.statuses.join(",")] : [])).size > 1;
 }
 
 /**
@@ -89,14 +113,15 @@ export interface LoopFinding {
 /**
  * Whether the recent rounds are one call repeating with nothing else moving.
  *
- * Three conditions, all required, because any one alone has a false positive:
+ * Four conditions, all required, because any one alone has a false positive:
  *
  *   - the same single signature in every recent round — varied work is not a loop;
  *   - no other tool called alongside it — an agent alternating two calls is doing something;
+ *   - no execution status changed. A changing successful observation can use its existing repeat allowance;
  *   - the plan and todo list unchanged — an agent that ticked something off made progress, whatever
  *     its calls looked like.
  */
-export function detectLoop(rounds: readonly RoundRecord[]): LoopFinding | undefined {
+export function detectLoop(rounds: readonly RoundRecord[], repeatCeiling = 0): LoopFinding | undefined {
   if (rounds.length < LOOP_THRESHOLD) return undefined;
   const window = rounds.slice(-LOOP_THRESHOLD);
 
@@ -106,7 +131,18 @@ export function detectLoop(rounds: readonly RoundRecord[]): LoopFinding | undefi
   if (window.some(round => round.signatures.length === 0)) return undefined;
 
   const states = new Set(window.map(round => round.stateHash));
-  if (states.size > 1) return undefined;
+  if (states.size > 1 || statusChanged(window)) return undefined;
+
+  // An observation may need several reads. Changed bytes can spend the existing
+  // repeat allowance but cannot renew it, prove progress or authorize a fresh turn.
+  if (window.at(-1)?.resultHash !== undefined &&
+      new Set(window.flatMap(r => r.resultHash === undefined ? [] : [r.resultHash])).size > 1) {
+    let count = 0;
+    for (let i = rounds.length - 1; i >= 0 && count < repeatCeiling; i--) {
+      count += rounds[i]!.signatures.filter(s => signatures.has(s)).length;
+    }
+    if (count < repeatCeiling) return undefined;
+  }
 
   return { signature: [...signatures][0]!, rounds: window.length };
 }
@@ -121,7 +157,7 @@ export function detectLoop(rounds: readonly RoundRecord[]): LoopFinding | undefi
 export function hasProgressed(rounds: readonly RoundRecord[]): boolean {
   if (rounds.length === 0) return false;
   const states = new Set(rounds.map(round => round.stateHash));
-  if (states.size > 1) return true;
+  if (states.size > 1 || statusChanged(rounds)) return true;
   // No state change: progress is then whether the work itself varied, since an agent doing many
   // different things without a todo list is still working.
   const signatures = new Set(rounds.flatMap(round => round.signatures));
@@ -154,17 +190,10 @@ export const MAX_CONTINUATIONS = envNumber("AGENTBOX_MAX_CONTINUATIONS", 3);
 /** What the agent is told when its turn is continued rather than ended. */
 export function continuationPrompt(round: number, continuation: number, uncounted = false): string {
   return [
-    `You have used ${round} tool rounds, which is the limit for one turn, and you were still making`,
-    `progress — so this is a fresh turn rather than a failure. This is continuation ${continuation}`,
-    uncounted ? "; the work goes on while it makes progress." : `of at most ${MAX_CONTINUATIONS}.`,
-    "",
-    "Your plan and todo list are in your instructions above and are unchanged; the earlier part of",
-    "the conversation may have been summarised. Pick up from the first item that is not done.",
-    "",
-    uncounted
-      ? "Fresh turns that make only calls already made and get back only what was already seen are taken as stuck."
-      : "If the work will not fit in the remaining continuations, stop and say what is left instead of",
-    ...(uncounted ? [] : ["starting something you cannot finish."]),
+    `You have used ${round} tool rounds, which is the limit for one turn. This is continuation ${continuation}${uncounted ? "" : ` of at most ${MAX_CONTINUATIONS}`}.`,
+    "Continue the task under the current instructions. Earlier messages may have been summarised.",
+    "Use the available records to decide what remains, if anything.",
+    ...(uncounted ? [] : ["If the remaining work will not fit, stop and say what is left."]),
   ].join("\n");
 }
 
@@ -173,8 +202,8 @@ export function loopReport(finding: LoopFinding, round: number): string {
   const tool = finding.signature.split(":")[0] ?? "a tool";
   return [
     `Stopping: the last ${finding.rounds} rounds all made the same \`${tool}\` call with the same`,
-    `arguments, and neither the plan nor the todo list changed. That is a loop rather than slow`,
-    `progress, and ${round} rounds of it is enough to be sure.`,
+    `arguments. No change in plan, todos or execution status was observed. The repeat limit`,
+    `was reached at round ${round}.`,
     "",
     "Say what you were trying to achieve with that call and what you expected it to change. If it",
     "needs something you do not have, say so rather than repeating it.",

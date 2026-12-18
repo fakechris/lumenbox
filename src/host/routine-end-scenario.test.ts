@@ -1,3 +1,4 @@
+import { fixtureAdmission } from "../testing/admission.ts";
 /**
  * A routine's end and a new routine's first mode, on the real stack with a scripted model (docs/43):
  * the agent's own write_file and edit_file calls, the real parse of what landed in the box, the
@@ -9,7 +10,11 @@ import { readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { conversationIdle } from "../agents/conversation-idle.ts";
-import { runEpisode, type Script } from "./scenario.ts";
+import { runEpisode, type Script, type ScriptedReply } from "./scenario.ts";
+import { routinesOf } from "./routine-kinds.ts";
+import { Scheduler } from "./schedule.ts";
+import { parseSkillFile, skillFrom } from "./skills.ts";
+import { SkillProvenance } from "./skill-provenance.ts";
 
 import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
 
@@ -26,10 +31,94 @@ const MORNING = `---\nname: Morning brief\ndescription: Use when the morning bri
 const NIGHTLY = `---\nname: Nightly inbox\ndescription: Use when the nightly inbox check is due.\nschedule: "0 22 * * *"\ntimezone: UTC\nuntil: 2026-12-16\nmode: auto\nauthored_by: Nova\nbecause: asked for every night until the 16th\n---\nCheck the inbox and say what is new.\n`;
 const PRICES = `---\nname: Price watch\ndescription: Use when prices are to be checked.\nschedule: "0 21 * * *"\ntimezone: UTC\nauthored_by: Nova\nbecause: they mentioned prices twice\n---\nLook at the price page and say what moved.\n`;
 
+test("confirmed organisation Skill schedule registers separately and stays paused without delivery", async () => {
+  const path = `${SKILLS}/weekly-notes-local/SKILL.md`, home = tempDir("skill-paused-");
+  const misplaced = "/home/box/work/.lumenbox/skills/weekly-notes-local/SKILL.md";
+  const confirmed = "I confirm Monday at 09:00 Asia/Shanghai. Leave the routine paused.";
+  const content = '---\ndescription: Run weekly notes\nschedule: "0 9 * * 1"\ntimezone: Asia/Shanghai\nagent: Nova\nmode: auto\npaused: true\n---\nUse the organisation weekly-notes Skill.';
+  const provenance = new SkillProvenance(null);
+  const receipts: string[] = [];
+  const result = await runEpisode({
+    team: [{ name: "Nova" }], says: [],
+    skillProvenance: provenance,
+    onEvent: event => { if (event.type === "told") receipts.push(event.text); },
+    script: ({ messages }): ScriptedReply => {
+      const latest = JSON.stringify(messages.at(-1)?.content);
+      if (latest.includes(confirmed)) return { call: "write_file", input: { path: misplaced, content } };
+      if (latest.includes("Retry in the indexed directory")) return { call: "write_file", input: { path, content } };
+      return { say: "No automatic delivery configured." };
+    },
+    drive: async ({ say, files, frontId }) => {
+      const due = async () => {
+        const file = files.get(path);
+        if (file === undefined) return [];
+        const made = skillFrom("weekly-notes-local", parseSkillFile(file));
+        assert.ok("skill" in made);
+        return routinesOf("personal", [made.skill]).scheduled;
+      };
+      const scheduler = new Scheduler({ path: join(home, "schedules.jsonl"), due,
+        defaultAgent: () => frontId, resolveAgent: () => frontId, run: async () => assert.fail("paused routine ran") });
+      provenance.pausedSchedule = async slug => (await scheduler.status()).some(row => row.slug === slug && row.boxId === "personal" && row.paused);
+      await say("Set up weekly notes for manual use only.");
+      assert.equal(files.has(path), false);
+      assert.equal(receipts.length, 0);
+      await say(confirmed);
+      assert.equal(files.has(misplaced), false);
+      assert.deepEqual(await scheduler.status(), []);
+      assert.match(receipts.at(-1) ?? "", /was not registered: that directory is not indexed/);
+      assert.ok(receipts.at(-1)?.includes(path));
+      await say("Retry in the indexed directory");
+      assert.match(receipts.at(-1) ?? "", /weekly-notes-local.*registered as paused/);
+      const scheduled = await due();
+      assert.equal(scheduled[0]?.timezone, "Asia/Shanghai");
+      assert.equal(scheduled[0]?.deliver, undefined);
+      assert.equal(scheduled[0]?.hostOutbound, undefined);
+      const [row] = await scheduler.status();
+      assert.equal(row?.boxId, "personal");
+      assert.equal(row?.paused, true);
+      assert.equal(row?.nextRun, undefined);
+      assert.match(JSON.stringify(await scheduler.runNow("weekly-notes-local", "personal")), /is paused/);
+    },
+  });
+  result.cleanup();
+});
+
+test("repairing an invalid paused schedule gives a new registration receipt", async () => {
+  const path = `${SKILLS}/repair-weekly/SKILL.md`;
+  const provenance = new SkillProvenance(null);
+  const receipts: string[] = [];
+  const result = await runEpisode({
+    team: [{ name: "Nova" }], says: [], skillProvenance: provenance,
+    onEvent: event => { if (event.type === "told") receipts.push(event.text); },
+    script: ({ messages }): ScriptedReply => {
+      const latest = JSON.stringify(messages.at(-1)?.content);
+      if (latest.includes("Create the paused schedule")) return { call: "write_file", input: { path,
+        content: '---\ndescription: Run weekly notes\nschedule: invalid-cron\npaused: true\n---\nRead the notes.' } };
+      if (latest.includes("Fix the invalid cron")) return { call: "edit_file", input: { path, old: "invalid-cron", new: '"0 9 * * 1"' } };
+      if (latest.includes("Update only the instructions")) return { call: "edit_file", input: { path, old: "Read the notes.", new: "Review the notes." } };
+      return { say: "Done." };
+    },
+    drive: async ({ say, files }) => {
+      provenance.pausedSchedule = async slug => {
+        const loaded = skillFrom(slug, parseSkillFile(files.get(path)!));
+        return "skill" in loaded && !!loaded.skill.schedule && loaded.skill.paused === true;
+      };
+      await say("Create the paused schedule");
+      assert.match(receipts.join("\n"), /could not be verified/);
+      await say("Fix the invalid cron");
+      assert.equal(parseSkillFile(files.get(path)!).meta.schedule, "0 9 * * 1", "the repair was written");
+      assert.match(receipts.at(-1) ?? "", /registered as paused/);
+      await say("Update only the instructions");
+      assert.equal(receipts.length, 2, "unchanged valid registration needs no new receipt");
+    },
+  });
+  result.cleanup();
+});
+
 test("an agent-written routine with no mode observes; one asked for ten nights runs ten and says once that it ended; a person's routine is unchanged (INV-2654)", { timeout: 120_000 }, async () => {
   const { mock } = await import("node:test");
   const { Scheduler } = await import("./schedule.ts");
-  const { runRoutine } = await import("./routine-run.ts");
+  const { runRoutine } = await import("./scenario-routine.ts");
   const { RoutineResultLedger } = await import("./routine-resolve.ts");
   const { routinesOf } = await import("./routine-kinds.ts");
   const { parseSkillFile, skillFrom } = await import("./skills.ts");
@@ -78,16 +167,16 @@ test("an agent-written routine with no mode observes; one asked for ten nights r
         const boot = () => {
           const scheduler = new Scheduler({
             due: async () => routines(),
-            run: (agent, prompt, deliver, slug, toolScope, deliverWhen, identity, origin) => {
+            run: (agent, prompt, deliver, slug, toolScope, deliverWhen, identity, origin, urgency, liveRun) => {
               const run = runRoutine({
                 registry, bus, usage: { spentByTurns: () => 0 },
                 prompt: (id, text, options) => registry.withContext(id, options.conversation ?? "main", async () => {
-                  bus.sendFromUser(id, text, options);
+                  bus.sendFromUser(id, text, fixtureAdmission(options));
                   await bus.runExclusive(id, { userDriven: true, conversation: options.conversation ?? "main" });
                 }),
                 settleIn: (agentId, conversation) => conversationIdle(bus, agentId, conversation),
                 delivery: () => ({ ledger: results, recentChat: () => [], deliverToChat: async () => ({ delivered: true }) }),
-              }, { agent, prompt, deliver, slug, toolScope, deliverWhen, identity, origin });
+              }, { agent, prompt, deliver, slug, toolScope, deliverWhen, identity, origin, urgency, run: liveRun });
               pending.push(run.catch(() => {}));
               return run;
             },

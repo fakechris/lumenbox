@@ -223,10 +223,9 @@ c632f015，3 条致命、7 条重大、2 条次要。下面每一条都是对一
 "每条消息一个任务"路径；起草清单的第一回合是挂在 pursuit 任务下的合成唤醒，不会把别的任务记成 done。
 
 **R2 验证结论活不过重启（致命）。** `pursuit.status` 增加 `verifying { turnId, startedAt }`，持久化。
-验证 turn 结束时，宿主从它的 transcript 解析报告（`parseAuditReport` 终于有生产调用方），写入
-`lastVerdict`。启动扫描：`verifying` 且该 turn 在 ledger 中已结束 → 解析；未结束、不可解析、超时 →
-判不通过（`rejections + 1`，`nextAction` 写明"验证被中断"），回到 `active`。工作区 manifest 在验证
-期间有差异、或 manifest 缺失 → 判不通过，不是备注。
+只有本次验证回合正常结束、执行身份和工作区证据均匹配，宿主才采纳唯一的逐项结论。重启发现
+未结算的验证时，回到 active 并要求重新验证，不从历史文本合成终态，也不增加驳回次数。
+清单显式要求的仓库或文件检查不可用时先恢复访问，再次申请验证。
 
 **R3 清单命令以宿主身份、绕过策略门执行（致命）。** 宿主永不执行清单里的命令。带命令的条目在人
 **确认**前只是提案（回复卡片或 `/goal confirm <n>`）；确认过的命令由**验证者的 turn** 通过它自己的
@@ -278,13 +277,12 @@ usage 按权重折算加到 `pursuit.spent.cost`，单位是"折算输入 token"
 四道闸里的"停滞"只看 plan + todos + 工作区的 hash 没变，判不出"换了说法再试同一招"。现在每次续跑结束，host
 用便宜档问一个问题——这一轮试了什么假设、做了什么、结果如何、是新假设 / 重复旧假设 / 收尾——答案记进
 `pursuit.experiments`（最多 20 条，最旧的丢）。下一轮的续跑提示附上账本摘要，并要求：不得重复账本里失败过
-的假设；没有新假设就报告 blocked 而不是继续。接了 judge 时，停滞判定改为**连续两轮被判重复**（`repeating`），
-hash 不变本身不再暂停——一轮试了新东西但失败，hash 也不变；没接 judge 时沿用 hash 规则。`/goal` 显示账本。
+的假设；没有新假设就报告 blocked 而不是继续。实验标签只供阅读。停滞按计划、待办、工作区和已完成工具调用及结果的指纹判断。连续两次指纹相同会暂停，即使评审不可用或给出不同标签。
 
 ```
 Task.pursuit.experiments?: [{ n, kind: "new" | "repeat" | "wrapup", hypothesis, action, outcome, at }]
 Task.pursuit.spent.repeatStreak?: number
-pausedReason 增 "repeating"
+旧记录仍可显示 "repeating"
 ```
 
 ## 9. 从门进来的目标（INV-1507，2026-11-02）

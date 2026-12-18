@@ -1,0 +1,2 @@
+{"event":"fork.spawned","id":"pw-c992a43b-f27","agentId":"7b025076-18be-4425-8fd5-e43bc85d588e","parent":"routine/watch","child":"fork/watch-child","brief":"Review the report","at":"2026-12-15T23:15:36.603Z"}
+{"event":"fork.started","id":"pw-c992a43b-f27","at":"2026-12-15T23:15:36.603Z"}

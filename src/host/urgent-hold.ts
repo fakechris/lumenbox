@@ -14,6 +14,7 @@
  * (pending-work.ts `sweep`), and the event that asked for the work says so to whoever asked.
  */
 
+import { childAdmission } from "./child-scope.ts";
 import type { ToolContext } from "./tools.ts";
 
 /** What a child reads when it goes on. */
@@ -42,7 +43,9 @@ export async function holdThroughUrgent(context: Pick<ToolContext, "agent" | "bu
     await new Promise(resolve => setImmediate(resolve));
     if (cancelled()) return;
     context.pendingWork?.forks?.resumed(agent.id, conversation, "the urgent work is over");
-    bus.sendFromUser(agent.id, urgentCutOffNote(), { conversation, ...(context.work ? { work: context.work } : {}), steerable: false, origin: "host:fork" });
+    const fork = context.pendingWork?.forks?.byChildConversation(agent.id, conversation);
+    bus.sendFromUser(agent.id, urgentCutOffNote(), { execution: {kind:"derived",source:"child",id:fork?.id ?? context.work?.id ?? conversation},
+      conversation, ...(fork ? childAdmission(fork.childScope, fork.id) : {}), ...(context.work ? { work: context.work } : {}), steerable: false, origin: "host:fork" });
     await bus.runExclusive(agent.id, { conversation });
   }
 }

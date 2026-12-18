@@ -7,20 +7,15 @@
  *   POST /api/exceptions/dismiss    { id }
  *
  * Reading follows who may read the agent; acting needs the right to drive it — the same right a
- * prompt needs, since a Retry starts a turn or runs a command as that agent. An entry with no
+ * prompt needs, since a Retry can start a turn as that agent. An entry with no
  * agent (the box, a delivery the host sent) needs an admin.
  */
 
-import { dutyAction, startingDuty, dutyChoices, type DutyDeps } from "./routine-duty.ts";
+import { displayDuties, dutyAction, startingDuty, dutyChoices, type DutyDeps } from "./routine-duty.ts";
 import { maySeeHelp } from "../host/routine-help.ts";
-import type { BoxClient } from "../box/client.ts";
 import { canRetryException } from "../host/routine-retry-policy.ts";
 import { type ExceptionEntry, type ExceptionLedger, groupExceptions, retryException, type RetryDeps } from "../host/exceptions.ts";
-import type { WatchedJob } from "../host/job-watch.ts";
 import { apiError } from "./api-error.ts";
-
-/** How long a retried command holds the request before it runs on as a job the watch settles. */
-const FOREGROUND_MS = 10_000;
 
 export interface ExceptionRouteDeps {
   ledger: ExceptionLedger;
@@ -58,6 +53,7 @@ export async function exceptionRoute(route: string, deps: ExceptionRouteDeps): P
   if (action === undefined) return undefined;
   const body = await deps.readJson().catch(() => undefined);
   if (!body || typeof body !== "object" || Array.isArray(body)) return { status: 400, body: apiError("body-invalid") };
+  if (action === "duty" && (body.action === "archive" || body.action === "restore")) return displayDuties(body, deps);
   const id = String(body.id ?? "");
   const entry = deps.ledger.get(id);
   const operational = action === "dismiss" && entry?.help && deps.viewer?.admin && deps.viewer.person;
@@ -77,15 +73,11 @@ export async function exceptionRoute(route: string, deps: ExceptionRouteDeps): P
   return { status: 200, body: { ...outcome, entry: deps.ledger.get(id) } };
 }
 
-/** The five Retry paths, from what the server already holds: the orchestrator, the outbox, the box watch. */
+/** Retry paths, from what the server already holds: the orchestrator, the outbox, the box watch. */
 export function exceptionRetryDeps(input: {
   ledger: ExceptionLedger;
   viewer?: { person: string | undefined; admin: boolean };
   prompt: (agentId: string, text: string, conversation: string) => Promise<unknown>;
-  boxFor: (agentId: string) => BoxClient | undefined;
-  ownerOf: (agentId: string) => string | undefined;
-  watch: (job: Omit<WatchedJob, "startedAt">) => void;
-  by: () => string;
   redeliver: (chatKey: string) => Promise<{ tried: number; sent: number }>;
   runRoutine: (key: string) => Promise<{ ok: true } | { ok: false; reason: string }>;
   reconnectBox: () => Promise<{ connected: boolean; detail: string }>;
@@ -93,19 +85,6 @@ export function exceptionRetryDeps(input: {
 }): RetryDeps {
   return {
     rerunTurn: async (agentId, conversation, note) => { await input.prompt(agentId, note, conversation); },
-    rerunCommand: async (agentId, conversation, command) => {
-      const box = input.boxFor(agentId);
-      if (box === undefined) throw new Error("the agent's box is not connected");
-      // The agent's own shell session for the conversation, so the command runs where it ran: same directory, same environment.
-      const owner = input.ownerOf(agentId);
-      const result = await box.exec(command, { session: `${agentId}/${conversation}`, foregroundMs: FOREGROUND_MS, actor: `person:${input.by()}`, ...(owner !== undefined ? { owner } : {}) });
-      if (result.still_running !== undefined) {
-        input.watch({ agentId, conversation, jobId: result.still_running.job_id, command, onEnd: "wake_on_failure" });
-        return { running: true };
-      }
-      const tail = `${result.stdout ?? ""}\n${result.stderr ?? ""}`;
-      return { exit_code: result.exit_code, tail };
-    },
     redeliver: input.redeliver,
     runRoutine: input.runRoutine,
     reconnectBox: input.reconnectBox,

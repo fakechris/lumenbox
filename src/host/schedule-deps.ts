@@ -9,8 +9,10 @@ import type { Urgency } from "./event-urgency.ts";
 import type { DeliverWhen } from "./routine-resolve.ts";
 import type { RunResult } from "./run-result.ts";
 /** How one run ended, as its runner tells it: the result, why, a code, its own turns' tokens (INV-2153), and what it reported in one line (INV-2641). */
-export type RunEnd = { result: RunResult; reason?: string; code?: string; tokens?: number; said?: string; found?: string };
+export type RunEnd = { result: RunResult; reason?: string; code?: string; modelFailure?: string; tokens?: number; said?: string; found?: string };
 export interface SchedulerDeps {
+  routineDrafts?: () => readonly import("./outbox-drafts.ts").Draft[];
+  scopeBox?: (agent: string) => import("./routine-resources.ts").ScopeBox | undefined;
   allowed?: (skill: { slug: string; boxId?: string }) => boolean;
   /** The installation's own box: its routines keep their bare slug as their key, on disk and in memory (routine-ledger.ts, INV-2756). */
   homeBox?: () => string;
@@ -53,7 +55,7 @@ export interface SchedulerDeps {
   /** When a person last wrote to a box, so a routine nobody is around for pauses (INV-741, routine-idle.ts). Absent: never. */
   idle?: IdleOwner;
   /** Every run's end (INV-1741): the exception list counts a failed one and resolves on a success. */
-  requestHelp?: (key: string, agent: string, kind: import("./routine-help.ts").HelpKind, ids?: string[], origin?: import("./routine-help.ts").HelpOrigin) => void;
+  requestHelp?: (key: string, agent: string, kind: import("./routine-help.ts").HelpKind, ids?: string[], origin?: import("./routine-help.ts").HelpOrigin, asked?: string) => void;
   definition?: (agent: string, slug: string, revision: string | undefined) => Promise<string | undefined>;
   readInput?: (agent: string, conversation: string) => readonly unknown[];
   finished?: (skill: { slug: string; name: string }, agent: string, result: RunResult | undefined, reason: string | undefined, code?: string, ids?: string[], run?: string, inspect?: boolean) => void;
@@ -85,7 +87,7 @@ export interface SchedulerDeps {
    * Who the host saw write this skill, when it saw anyone (skill-provenance.ts). What lets a skill
    * run as the agent that wrote it, and nobody else.
    */
-  writerOf?: (slug: string) => { agentId: string; agentName: string } | undefined;
+  writerOf?: (slug: string, boxId?: string) => { agentId: string; agentName: string } | undefined;
   now?: () => Date;
   log?: (line: string) => void;
   /** What an agent has been billed since a moment, so each run's cost goes on its record. */

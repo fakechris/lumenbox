@@ -26,6 +26,9 @@ import { MESSAGES, tr } from "../i18n/messages.ts";
 import { APP_HTML } from "./app-html.ts";
 import { LOGIN_HTML } from "./login-html.ts";
 import { NEXT_HTML } from "./next-page-ui.ts";
+import {
+  brandHomeHtml, brandLoginTitle, brandNameHtml, brandSignInHeading, escapeBrandHtml, productBrand,
+} from "./brand.ts";
 
 const MARKER = /\{\{(@?[\w.-]+)\}\}/g;
 
@@ -58,9 +61,22 @@ function fill(name: string, locale: Locale, inScript: boolean): string {
   if (name === "@lang") return locale === "zh" ? "zh-CN" : "en";
   if (name === "@locale") return locale;
   if (name === "@messages") return pageMessages(locale);
+  if (name.startsWith("@brand.")) return brandFill(name, locale, inScript);
   if (!(name in MESSAGES[locale])) throw new Error(`the page names {{${name}}}, which the bundle does not have`);
   const text = tr(name, locale);
   return inScript ? escapeJs(text) : escapeHtml(text);
+}
+
+/** The OEM name. Already safe HTML where the field is markup; never a script string. */
+function brandFill(name: string, locale: Locale, inScript: boolean): string {
+  if (inScript) throw new Error(`{{${name}}} belongs in the page, not in a script`);
+  const brand = productBrand();
+  if (name === "@brand.title") return escapeBrandHtml(brand.title);
+  if (name === "@brand.home") return brandHomeHtml(brand);
+  if (name === "@brand.name") return brandNameHtml(brand);
+  if (name === "@brand.loginTitle") return escapeBrandHtml(brandLoginTitle(brand, locale));
+  if (name === "@brand.signIn") return escapeBrandHtml(brandSignInHeading(brand, locale));
+  throw new Error(`the page names {{${name}}}, which is not a brand field`);
 }
 
 /** A page template, filled: markup escaped as HTML, inline scripts as JavaScript. */

@@ -294,11 +294,11 @@ export class RoutineResultLedger {
  * the reply.
  */
 export class PendingAttachments {
-  private readonly byChat = new Map<string, string[]>();
+  private readonly byChat = new Map<string, { text: string; current?: () => boolean }[]>();
 
-  add(chatKey: string, text: string): void {
+  add(chatKey: string, text: string, current?: () => boolean): void {
     const list = this.byChat.get(chatKey) ?? [];
-    list.push(text);
+    list.push({ text, current });
     this.byChat.set(chatKey, list);
   }
 
@@ -307,7 +307,13 @@ export class PendingAttachments {
     const list = this.byChat.get(chatKey);
     if (list === undefined || list.length === 0) return undefined;
     this.byChat.delete(chatKey);
-    return list.join("\n\n");
+    // A chat can contain reminders from unrelated executions. A revoked or
+    // unavailable parent must not suppress another reminder or the reply.
+    const live = list.filter(({ current }) => {
+      try { return current === undefined || current(); }
+      catch { return false; }
+    });
+    return live.length ? live.map(item => item.text).join("\n\n") : undefined;
   }
 
   size(chatKey?: string): number {
@@ -319,6 +325,7 @@ export class PendingAttachments {
 }
 
 export interface RoutineRun {
+  current?: () => boolean;
   singleSandbox?: boolean;
   /** How the turns of this run ended, as a word (INV-1404). */
   result?: RunResult;
@@ -345,7 +352,7 @@ export interface RoutineDeliveryDeps {
    */
   deliverToChat: (chatKey: string, text: string, fromAgentId: string) => Promise<DeliveryOutcome>;
   /** Absent means `attach_next` is delivered as `push_now`. */
-  attachNext?: (chatKey: string, text: string, fromAgentId: string) => void;
+  attachNext?: (chatKey: string, text: string, fromAgentId: string, current?: () => boolean) => void;
   /**
    * Checks the report's commitments against what holds them and comes back with the note
    * for what nothing holds, or nothing. Runs only for a result that will be delivered.
@@ -438,8 +445,10 @@ export async function finishRoutineRun(run: RoutineRun, deps: RoutineDeliveryDep
   deps.ledger.record({ ...resolved, delivered: false });
   let outcome: DeliveryOutcome;
   try {
-    if (resolution.verdict === "attach_next" && deps.attachNext !== undefined) {
-      deps.attachNext(run.deliver, delivered, run.agentId);
+    if (run.current && !run.current()) {
+      outcome = { delivered: false, notSent: true, why: "Reminder request ended" };
+    } else if (resolution.verdict === "attach_next" && deps.attachNext !== undefined) {
+      deps.attachNext(run.deliver, delivered, run.agentId, run.current);
       outcome = { delivered: false, queued: true };
     } else {
       outcome = await deps.deliverToChat(run.deliver, delivered, run.agentId);

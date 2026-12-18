@@ -6,13 +6,12 @@
  * round limit and a Goal's count of continuations and active time are not stops for a continuous
  * agent. Whether work goes on is decided by progress, as progress.ts measures it:
  *
- *   - inside a turn, `detectLoop`: the same single call four rounds running with plan and todos
- *     unchanged ends the turn as stuck;
- *   - at the round limit, `classifyLimit`: a turn that repeated itself, or neither changed its plan
- *     and todos nor varied its calls, ends;
- *   - across fresh turns, `ContinuousRun`: three in a row that made no new call, got back no new
- *     result and left the plan and todos as they were end the run as stuck;
- *   - for a Goal, goal-loop.ts's anti-spin, stall and repeat counters.
+ *   - inside a turn, `detectLoop`: repeats with unchanged plan, todos and status stop at the loop
+ *     threshold. Fresh successful observations can spend the remaining repeat allowance;
+ *   - at the round limit, `classifyLimit`: calls, statuses or durable state must have changed;
+ *   - across fresh turns, `ContinuousRun`: three in a row that made no new call, recorded no new
+ *     execution status and left the plan and todos as they were end the run as stuck;
+ *   - for a Goal, goal-loop.ts's anti-spin and stall counters.
  *
  * What else still stops a continuous agent is unchanged: a person's stop or pause, the policy gates
  * and grants, the wake rate checked before each fresh turn, the emergency token ceiling
@@ -31,7 +30,7 @@ const GOAL_ALERT_HOURS = 24;
 export const FLAT_SLICES = 3;
 /** The admins hear about one agent's long run at most once in this many hours; the count is in the conversation. */
 export const LONG_RUN_ALERT_HOURS = 24;
-/** How many recent calls and results a run remembers when judging what is new. */
+/** How many recent calls and statuses a run remembers when judging what is new. */
 const SEEN_LIMIT = 50_000;
 
 /** Whether this agent runs continuously: an organisation's, not put back on stopping lines. */
@@ -45,8 +44,8 @@ export function runsContinuously(lines: Pick<SpendLimits, "alertsOnly"> | undefi
  *
  * Progress across fresh turns is what the host already records for each round (progress.ts): the
  * calls made (tool and input, so a file written or a message sent with new content is a new call),
- * what they returned, and the plan and todo list. A fresh turn is flat when it made no call the run
- * had not made before, got back no result it had not seen before, and left the plan and todos as they
+ * their execution statuses, and the plan and todo list. A fresh turn is flat when it made no call the run
+ * had not made before, saw no new execution status, and left the plan and todos as they
  * were. The todo list is one input among these: on its own it never stops anything, since a monitor
  * or an investigation can work for many turns without touching it.
  */
@@ -71,7 +70,7 @@ export class ContinuousRun {
   private broughtSomethingNew(rounds: readonly RoundRecord[]): boolean {
     let fresh = false;
     for (const round of rounds) {
-      for (const mark of [...round.signatures.map(signature => `call ${signature}`), ...(round.resultHash !== undefined ? [`result ${round.resultHash}`] : [])]) {
+      for (const mark of [...round.signatures.map(signature => `call ${signature}`), ...(round.statuses ?? [])]) {
         if (!this.seen.has(mark)) fresh = true;
         // Evict only the last copy of a mark. Repeated observations stay recent.
         const old = this.recent[this.cursor];
@@ -96,15 +95,15 @@ export class ContinuousRun {
     if (!progressing || !runsContinuously(this.lines, this.agentId)) return undefined;
     this.flat = this.broughtSomethingNew(rounds) ? 0 : this.flat + 1;
     if (this.flat >= FLAT_SLICES) {
-      const note = `Stopping: ${FLAT_SLICES} fresh turns in a row of ${maxRounds} rounds each made only calls already made, got back only results already seen `
-        + "and left the plan and todo list as they were, so nothing new is happening. Say what is left and what is in the way.";
+      const note = `Stopping: ${FLAT_SLICES} fresh turns in a row of ${maxRounds} rounds each made only calls already made, saw no new execution status `
+        + "and left the plan and todo list unchanged. Say what is left and what is in the way.";
       return { cap: 0, note, stuck: true };
     }
     if (next > MAX_CONTINUATIONS) {
       this.lines?.alertOnce(`long run ${this.agentId}`, LONG_RUN_ALERT_HOURS, `${this.name} has been working on one piece of work for more than ${MAX_CONTINUATIONS * maxRounds} rounds `
-        + "and is still bringing back new results. On this organisation it continues; stop it from the agent's page if it should not.", this.agentId);
+        + "under this organisation's continuous work setting. You can stop it from the agent's page.", this.agentId);
     }
-    return { cap: Number.POSITIVE_INFINITY, note: `Used all ${maxRounds} rounds and was still making progress; continuing in a fresh turn (continuation ${next}).` };
+    return { cap: Number.POSITIVE_INFINITY, note: `Reached the limit of ${maxRounds} tool rounds. Requesting continuation ${next}.` };
   }
 }
 
@@ -125,7 +124,7 @@ export function goalBudgetOnlyAlerts(lines: Lines | undefined, agentId: string |
 export function goalRunOnlyAlerts(lines: Lines | undefined, agentId: string | undefined, taskId: string, limit: "continuations" | "deadline"): boolean {
   if (!runsContinuously(lines, agentId)) return false;
   const what = limit === "continuations" ? "number of continuations" : "active time";
-  lines!.alertOnce(`goal ${taskId} ${limit}`, GOAL_ALERT_HOURS, `Goal ${taskId} has gone past its usual ${what} and is still making progress. On this organisation it continues; /goal pause stops it.`, agentId);
+  lines!.alertOnce(`goal ${taskId} ${limit}`, GOAL_ALERT_HOURS, `Goal ${taskId} has gone past its usual ${what}. Use /goal pause to stop it.`, agentId);
   return true;
 }
 

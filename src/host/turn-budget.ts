@@ -18,6 +18,7 @@
  * honest episodes finished in 3–40 calls, the runaways in 100–362.
  */
 
+import { isDeepStrictEqual } from "node:util";
 import type Anthropic from "@anthropic-ai/sdk";
 import { signatureOf } from "./progress.ts";
 
@@ -59,15 +60,18 @@ export class TurnBudget {
     return this.used;
   }
 
+  /** The lifetime allowance for an identical call, even when its output keeps changing. */
+  get repeatCeiling(): number { return this.limits.repeats * TOTAL_FACTOR; }
+
   /** The replay for a call seen too often, or undefined when the call should run. */
   replayFor(tool: string, input: unknown): Anthropic.ToolResultBlockParam["content"] | undefined {
     const entry = this.seen.get(signatureOf(tool, input));
     if (entry === undefined || entry.result === undefined) return undefined;
-    return entry.count >= this.limits.repeats || entry.total >= this.limits.repeats * TOTAL_FACTOR ? entry.result : undefined;
+    return entry.count >= this.limits.repeats || entry.total >= this.repeatCeiling ? entry.result : undefined;
   }
 
   /** A call that ran, and what it returned, so the next identical one can be answered from here. */
-  ran(tool: string, input: unknown, result: Anthropic.ToolResultBlockParam["content"], changedTheWorld = false): void {
+  ran(tool: string, input: unknown, result: Anthropic.ToolResultBlockParam["content"], changedTheWorld = false, externalResult = false): void {
     const key = signatureOf(tool, input);
     const entry = this.seen.get(key);
     // Past the limit the stored result is the last real one; a replay must not replace it with itself.
@@ -76,7 +80,10 @@ export class TurnBudget {
     // a different call that acted starts every other call's run of repeats afresh. The total still
     // stands, so two calls taking turns cannot go round for ever.
     if (changedTheWorld) for (const [other, seen] of this.seen) if (other !== key) seen.count = 0;
-    this.seen.set(key, { count: (entry?.count ?? 0) + 1, total: (entry?.total ?? 0) + 1, result: kept });
+    // A changed successful MCP response resets consecutive repeats only. The absolute
+    // cap still applies to a service returning unique values indefinitely.
+    const changed = externalResult && entry !== undefined && !isDeepStrictEqual(entry.result, kept);
+    this.seen.set(key, { count: changed ? 1 : (entry?.count ?? 0) + 1, total: (entry?.total ?? 0) + 1, result: kept });
   }
 
   /** How many times this exact call has run. */
@@ -121,7 +128,7 @@ export function budgetReport(budget: TurnBudget, calls: readonly string[], chine
 }
 
 /** The final tool call can already have submitted the result. A slice limit says nothing about acceptance. */
-function deliveryAtLimit(task: import("./tasks.ts").Task | undefined, turnId: string, chinese: boolean): string | undefined {
+export function deliveryReceipt(task: import("./tasks.ts").Task | undefined, turnId: string, chinese: boolean): string | undefined {
   if (task?.delivery?.deliveredTurn !== turnId || task.delivery.action === "handoff") return;
   if (task.status === "done") return chinese ? "结果已提交，任务已结单。" : "Result submitted. The task is closed.";
   if (task.status === "review") return chinese ? "结果已提交，当前处于验收阶段。" : "Result submitted for review.";
@@ -133,7 +140,7 @@ export function turnLimitReport(
 ): { note: string; reason?: "spend_limit" | "goal_budget" | "turn_budget" } {
   if (spend) return { note: spend.report, reason: "spend_limit" };
   if (goalCap) return { note: "The Goal budget has been reached. Progress is saved; only a final progress report can still run.", reason: "goal_budget" };
-  const submitted = deliveryAtLimit(task, turnId, chinese);
+  const submitted = deliveryReceipt(task, turnId, chinese);
   if (submitted) return { note: submitted };
   return { note: budgetReport(budget, calls, chinese, continued), reason: "turn_budget" };
 }

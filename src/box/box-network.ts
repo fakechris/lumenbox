@@ -222,35 +222,36 @@ export function gateRunArguments(o: { containerName: string; image: string; publ
     "128m",
     "--entrypoint",
     "node",
-    o.image,
+    "--", o.image,
     "-e",
     GATE_SCRIPT,
     gateForwards(o.containerName, o.plan),
   ];
 }
 
-const missing = (error: unknown) => /no such|not found/i.test(error instanceof Error ? `${error.message} ${(error as { stderr?: string }).stderr ?? ""}` : String(error));
-
-async function inspect(run: DockerRunner, args: string[]): Promise<string | undefined> {
-  try {
-    return await run(args, 30_000);
-  } catch (error) {
-    if (missing(error)) return undefined;
-    throw error;
+/** On failure, only a successful inventory can prove absence. */
+export async function inspectOptional(run: DockerRunner, args: string[]): Promise<string | undefined> {
+  try { return await run(args, 30_000); }
+  catch (error) {
+    const list = args[0] === "network" ? ["network", "ls", "--format", "{{.Name}}"] : ["ps", "-a", "--format", "{{.Names}}"];
+    const names = await run(list, 30_000);
+    if (names.split(/\r?\n/).includes(args.at(-1)!)) throw error;
+    return undefined;
   }
 }
 
 async function ensureNetwork(run: DockerRunner, name: string, internal: boolean): Promise<void> {
-  const existing = await inspect(run, ["network", "inspect", "--format", "{{.Internal}}", name]);
-  if (existing !== undefined && (existing === "true") === internal) return;
+  const existing = await inspectOptional(run, ["network", "inspect", "--format", "{{.Internal}}", name]);
+  if (existing === String(internal)) return;
+  if (existing !== undefined && existing !== String(!internal)) throw new Error("Docker did not report network isolation");
   // Left by a box that was started the other way. Nothing is on it — the box it belonged to
   // is gone, which is the only time this runs — and a network's kind cannot be changed.
   if (existing !== undefined) await run(["network", "rm", name], 30_000);
   try {
     await run(["network", "create", ...(internal ? ["--internal"] : []), name], 60_000);
   } catch (error) {
-    // Two `box up` runs at once: "already exists" is the outcome we wanted.
-    if (!/already exists/i.test(error instanceof Error ? error.message : String(error))) throw error;
+    // Another creator may have won. Check the resulting network before use.
+    if (await run(["network", "inspect", "--format", "{{.Internal}}", name], 30_000) !== String(internal)) throw error;
   }
 }
 
@@ -273,11 +274,11 @@ export async function prepareBoxNetwork(run: DockerRunner, o: { containerName: s
 
 /** Starts the gate of a box that is being started again. A box that has none is not confined, and nothing happens. */
 export async function startGate(run: DockerRunner, containerName: string): Promise<void> {
-  await inspect(run, ["start", gateNameFor(containerName)]);
+  await inspectOptional(run, ["start", gateNameFor(containerName)]);
 }
 
 export async function stopGate(run: DockerRunner, containerName: string): Promise<void> {
-  await inspect(run, ["stop", "--timeout", "5", gateNameFor(containerName)]);
+  await inspectOptional(run, ["stop", "--timeout", "5", gateNameFor(containerName)]);
 }
 
 /** The gate and its network go with the box. Swallowed like the box's own network: a teardown whose container is gone must not fail on what is left. */
@@ -294,10 +295,10 @@ export async function removeGate(run: DockerRunner, containerName: string): Prom
  * the silence this line exists to end.
  */
 export async function describeOutbound(run: DockerRunner, containerName: string, plan: OutboundPlan): Promise<string> {
-  const internal = (await inspect(run, ["network", "inspect", "--format", "{{.Internal}}", networkNameFor(containerName)])) === "true";
-  const attached = (await inspect(run, ["inspect", "--format", "{{range $name, $_ := .NetworkSettings.Networks}}{{$name}} {{end}}", containerName])) ?? "";
+  const internal = (await inspectOptional(run, ["network", "inspect", "--format", "{{.Internal}}", networkNameFor(containerName)])) === "true";
+  const attached = (await inspectOptional(run, ["inspect", "--format", "{{range $name, $_ := .NetworkSettings.Networks}}{{$name}} {{end}}", containerName])) ?? "";
   const only = attached.split(/\s+/).filter(Boolean);
-  const gate = await inspect(run, ["inspect", "--format", `{{.State.Status}}|{{index .Config.Labels "${GATE_LABEL}"}}`, gateNameFor(containerName)]);
+  const gate = await inspectOptional(run, ["inspect", "--format", `{{.State.Status}}|{{index .Config.Labels "${GATE_LABEL}"}}`, gateNameFor(containerName)]);
   const steered = "proxy variables and the browser's proxy setting point at the relay, and a command that ignores them connects directly";
   if (internal && only.length === 1 && only[0] === networkNameFor(containerName)) {
     // The first rule is the daemon's, inwards; the rest are the ways out.

@@ -1,3 +1,6 @@
+import { estimateRequestTokens } from "./compaction.ts";
+import { clearColdResults } from "./cold-results.ts";
+import { fixtureAdmission } from "../testing/admission.ts";
 /**
  * Integration tests for the turn loop, with the model and the box stubbed.
  *
@@ -28,7 +31,7 @@ import { HookRunner } from "./hooks.ts";
 import type { BoxClient } from "../box/client.ts";
 import { DisplayLease } from "../box/display-lease.ts";
 import {
-  classifyOverflow,
+  classifyOverflow, rejectedInput,
   isTruncatedByContext,
   historyToMessages,
   runTurn,
@@ -239,9 +242,14 @@ test("a goal continuation turn: the pursuit's workId, a host inbound entry, unde
       message([textBlock("做完了 1 和 2；3 还差数据。")]),
     ], capture);
     const reports: GoalTurnReport[] = [];
-    const marker: GoalMarker = { taskId: "t1", workId: "work-goal-1", seq: 1, personSeq: 0 };
+    const { TaskStore } = await import("./tasks.ts");
+    const { newPursuit } = await import("./goal-mode.ts");
+    const tasks = new TaskStore(join(home, "tasks.jsonl"));
+    const task = tasks.create({ title: "quarterly", requester: "principal-user", assigneeId: ada.id, conversation: "main",
+      pursuit: newPursuit({ objective: "quarterly report", workId: "work-goal-1", chatKey: "app" }) })!;
+    const marker: GoalMarker = { taskId: task.id, workId: "work-goal-1", seq: 1, personSeq: 0 };
     const inbound = (goal: GoalMarker, text: string) => [{ id: `g-${goal.seq}`, fromId: "user", fromName: "user", text, priority: false, receivedAt: "", synthetic: true, goal }];
-    await runTurn(ada, inbound(marker, "<host_notification source=\"goal\">continue</host_notification>"), new AbortController().signal, { client, registry, bus, box: undefined, resolution: undefined, turns, onGoalTurn: report => reports.push(report) });
+    await runTurn(ada, inbound(marker, "<host_notification source=\"goal\">continue</host_notification>"), new AbortController().signal, { client, registry, bus, box: undefined, resolution: undefined, tasks, turns, onGoalTurn: report => reports.push(report) });
 
     const transcript = registry.readTranscript(ada.id) as { role: string; kind?: string; text?: string; host?: true; silent?: { reason: string }; blocks?: { text?: string }[] }[];
     const opener = transcript.find(entry => entry.role === "user" && entry.kind === undefined)!;
@@ -258,7 +266,7 @@ test("a goal continuation turn: the pursuit's workId, a host inbound entry, unde
 
     // Finish-only: one response, tools withheld by tool_choice on round 0, the last-round note given.
     const finish: GoalMarker = { ...marker, seq: 2, finishOnly: true, reason: "continuations" };
-    await runTurn(ada, inbound(finish, "<host_notification source=\"goal\">pausing</host_notification>"), new AbortController().signal, { client, registry, bus, box: undefined, resolution: undefined, turns, onGoalTurn: report => reports.push(report) });
+    await runTurn(ada, inbound(finish, "<host_notification source=\"goal\">pausing</host_notification>"), new AbortController().signal, { client, registry, bus, box: undefined, resolution: undefined, tasks, turns, onGoalTurn: report => reports.push(report) });
     const last = capture.params.at(-1)!;
     assert.deepEqual(last.tool_choice, { type: "none" }, "no tools on a finish-only turn");
     assert.match(JSON.stringify(last.messages.at(-1)?.content), /\[last round\] You have one response left/);
@@ -269,7 +277,7 @@ test("a goal continuation turn: the pursuit's workId, a host inbound entry, unde
     const { box } = stubBox();
     let asked = false;
     await runTurn(ada, inbound({ ...marker, seq: 3 }, "continue"), new AbortController().signal, {
-      client: waiting.client, registry, bus, box, resolution: undefined, turns,
+      client: waiting.client, registry, bus, box, resolution: undefined, tasks, turns,
       askUser: async () => { asked = true; return "in the app"; }, onGoalTurn: report => reports.push(report),
     });
     assert.ok(asked, "the continuation delivered its question");
@@ -278,7 +286,7 @@ test("a goal continuation turn: the pursuit's workId, a host inbound entry, unde
     const needsSecret = stubClient([message([toolUseBlock("AskSecret", { id: "SERVICE_KEY", description: "Needed for the report." })], "tool_use"), message([])], { params: [] });
     let requested = false;
     await runTurn(ada, inbound({ ...marker, seq: 4 }, "continue"), new AbortController().signal, {
-      client: needsSecret.client, registry, bus, box, resolution: undefined, turns,
+      client: needsSecret.client, registry, bus, box, resolution: undefined, tasks, turns,
       askSecret: () => { requested = true; return "in the app"; }, onGoalTurn: report => reports.push(report),
     });
     assert.ok(requested, "the continuation requested the secret");
@@ -446,7 +454,7 @@ test("a computer tool_use reaches the box and returns a screenshot image block",
         client,
         registry,
         bus,
-        box,
+        box, displayIndex: 1,
         resolution: {
           display: { width: 1280, height: 800 },
           api: { width: 1280, height: 800 },
@@ -521,14 +529,14 @@ test("SendToAgent from a turn actually wakes the other agent", async () => {
   }
 });
 
-test("a tool that throws is reported to the model, not the caller", async () => {
+test("a missing box is reported to the model without dispatching the tool", async () => {
   const { registry, cleanup } = fixture();
   try {
     const ada = registry.create({ name: "Ada" });
     const bus = new TestBus(registry, async () => {});
     const capture: Capture = { params: [] };
 
-    // No box, so the computer tool is unavailable and dispatch throws.
+    // No box, so the computer tool is unavailable.
     const { client } = stubClient(
       [
         message([toolUseBlock("computer", { actions: [{ action: "screenshot" }] })], "tool_use"),
@@ -1053,7 +1061,7 @@ function stubClientRejectingLargeRequests(
   return fakeModel(
     ({ params }) => {
       const refusal = rejectWhile(params);
-      if (refusal !== undefined) throw new Error(refusal);
+      if (refusal !== undefined) throw Object.assign(new Error(refusal), { status: 400 });
       return replies[Math.min(served++, replies.length - 1)]!;
     },
     { capture }
@@ -1217,9 +1225,9 @@ test("a turn that overflows mid-way on context window sheds tool results and fin
         );
         if (hasLongToolResult && !rejectedOnce) {
           rejectedOnce = true;
-          throw new Error(
+          throw Object.assign(new Error(
             '400 {"type":"error","error":{"type":"invalid_request_error","message":"invalid params, context window exceeds limit (2013)"},"request_id":"06f19a6acde5861557ae9996ecf863c7"}'
-          );
+          ), { status: 400 });
         }
         return replies[params.messages.length > 2 ? 1 : 0]!;
       },
@@ -1299,7 +1307,9 @@ test("a request that cannot be made to fit fails with a usable message", async (
   }
 });
 
-test("a summary is prepared in the background and adopted without a wait", async () => {
+for (const prune of [true, false]) test(prune
+  ? "a pruned request in the background band needs no speculative summary"
+  : "a summary is prepared in the background and adopted without a wait", async () => {
   const { registry, cleanup } = fixture();
   const previousTrigger = DEFAULT_POLICY.triggerTokens;
   const previousKeep = DEFAULT_POLICY.keepTailTokens;
@@ -1307,18 +1317,20 @@ test("a summary is prepared in the background and adopted without a wait", async
     const ada = registry.create({ name: "Ada" });
     const bus = new TestBus(registry, async () => {});
 
-    const entries = bulkyHistory(12, 400);
+    const entries = bulkyHistory(12, prune ? 400 : 130);
     for (const entry of entries) {
       registry.appendTranscript(ada.id, entry as never);
     }
     // The trigger is derived from what this history actually measures, so the test lands in the
     // background band (above 75% of the trigger, below the trigger) regardless of how estimation
     // changes later. Guessing a constant here is how a test starts passing for the wrong reason.
-    const measured = estimateTokens(entries as HistoryEntry[]);
+    const projected = clearColdResults(entries as HistoryEntry[], { now: Date.now(), pressure: true, readKept: true });
+    assert.equal(projected.cleared > 0, prune);
+    const measured = estimateTokens(projected.entries);
     DEFAULT_POLICY.triggerTokens = Math.ceil(measured / 0.85);
     DEFAULT_POLICY.keepTailTokens = Math.ceil(measured / 4);
     assert.equal(
-      compactionUrgency(entries as HistoryEntry[], DEFAULT_POLICY),
+      compactionUrgency(projected.entries, DEFAULT_POLICY),
       "background",
       "the fixture has to sit in the band this test is about"
     );
@@ -1348,6 +1360,11 @@ test("a summary is prepared in the background and adopted without a wait", async
     // Turn one: in the background band. It must complete while the summariser is still blocked.
     await runTurn(ada, [first], new AbortController().signal, deps);
     assert.equal(capture.params.length, 1, "the turn went out");
+    if (prune) {
+      released?.();
+      assert.equal(summaryCalls, 0);
+      return;
+    }
     assert.equal(summaryCalls, 1, "and a summary was started");
 
     const stored = registry.readTranscript(ada.id) as TranscriptEntry[];
@@ -1914,7 +1931,7 @@ test("a looping agent is stopped early, with the repeated call named", async () 
     assert.ok(last && !("kind" in last));
     // The call is quoted, which is worth more to whoever reads this than an adjective.
     assert.match(last.text, /same `bash` call with the same/);
-    assert.match(last.text, /That is a loop rather than slow[\s\S]*progress/);
+    assert.ok(last.text.includes(String(capture.params.length)), "report includes the stopping round");
   } finally {
     cleanup();
   }
@@ -1963,10 +1980,10 @@ test("a turn that is still working continues instead of being abandoned", async 
 
     const transcript = registry.readTranscript(ada.id) as TranscriptEntry[];
     const text = JSON.stringify(transcript);
-    assert.match(text, /still making progress; continuing in a fresh turn/);
-    assert.match(text, /this is a fresh turn rather than a failure/, "the agent was told why");
+    assert.match(text, /Requesting continuation 1 of 3/);
+    assert.match(text, /This is continuation 1 of at most 3/, "the agent was told why");
     // And it ends by saying it ran out of budget rather than claiming a conclusion.
-    assert.match(text, /Stopped after 3 continuations/);
+    assert.match(text, /Stopped at the limit of 3 continuations/);
   } finally {
     if (previousMax === undefined) delete process.env.AGENTBOX_MAX_ROUNDS;
     else process.env.AGENTBOX_MAX_ROUNDS = previousMax;
@@ -2087,7 +2104,7 @@ test("NothingToSay is withheld from a turn a person opened, and refused if calle
 
     await runTurn(
       ada,
-      [{ id: "m-person", fromId: "user", fromName: "user", text: "anything for me?", priority: false, receivedAt: "" }],
+      [{ id: "m-person", admissionKind: "person" as const, fromId: "user", fromName: "user", text: "anything for me?", priority: false, receivedAt: "" }],
       new AbortController().signal,
       { client, registry, bus, box: undefined, resolution: undefined }
     );
@@ -2526,7 +2543,7 @@ test("a user message during a running turn steers the next round instead of wait
     const bus = new TestBus(registry, async () => {});
     const box = {
       exec: async () => {
-        bus.sendFromUser(ada.id, "actually, also change the title");
+        bus.sendFromUser(ada.id, "actually, also change the title", fixtureAdmission());
         return { stdout: "ok", stderr: "", exit_code: 0, timed_out: false };
       },
     } as unknown as BoxClient;
@@ -2708,7 +2725,7 @@ test("the transcript records when a tool batch started and when its results were
       ada,
       [{ id: "m-test", fromId: "user", fromName: "user", text: "look", priority: false, receivedAt: "" }],
       new AbortController().signal,
-      { client, registry, bus, box: slowBox, resolution: undefined }
+      { client, registry, bus, box: slowBox, displayIndex: 1, resolution: undefined }
     );
 
     const transcript = registry.readTranscript(ada.id) as TranscriptEntry[];
@@ -2900,7 +2917,7 @@ test("auto-review in shadow mode records a verdict and changes nothing; enforce 
     const run = (mode: "shadow" | "enforce", capture: Capture, handBack = false) =>
       runTurn(
         ada,
-        [{ id: `m-${mode}`, fromId: "user", fromName: "user", text: "tidy the repo", priority: false, receivedAt: "" }],
+        [{ id: `m-${mode}`, admissionKind: "person" as const, fromId: "user", fromName: "user", text: "tidy the repo", priority: false, receivedAt: "" }],
         new AbortController().signal,
         {
           client: fakeModel(
@@ -3048,7 +3065,7 @@ test("steering is left queued while the model is finishing: a Stop hook's send-b
       ({ index }) => {
         if (index === 0) {
           // The user's follow-up lands while the model is producing its final text.
-          bus.sendFromUser(ada.id, "one more thing: rename it");
+          bus.sendFromUser(ada.id, "one more thing: rename it", fixtureAdmission());
           return message([textBlock("done")]);
         }
         return message([textBlock("goodbye")]);
@@ -3157,7 +3174,7 @@ test("the opening line beside the first tool calls is handed to the chat once, a
     );
     await runTurn(
       ada,
-      [{ id: "m-int", fromId: "user", fromName: "user", text: "GLM-5.3 和 Qwen3.8-27B 是新发布的吧", priority: false, receivedAt: "" }],
+      [{ id: "m-int", admissionKind: "person" as const, fromId: "user", fromName: "user", text: "GLM-5.3 和 Qwen3.8-27B 是新发布的吧", priority: false, receivedAt: "" }],
       new AbortController().signal,
       { client, registry, bus, box, resolution: undefined, onEvent: event => events.push(event as { type: string; text?: string }) }
     );
@@ -3301,7 +3318,7 @@ test("acknowledged, ran tools, ended silent: one closing nudge, then the result 
     );
     await runTurn(
       ada,
-      [{ id: "m-close", fromId: "user", fromName: "user", text: "看一下目录", priority: false, receivedAt: "" }],
+      [{ id: "m-close", admissionKind: "person" as const, fromId: "user", fromName: "user", text: "看一下目录", priority: false, receivedAt: "" }],
       new AbortController().signal,
       { client, registry, bus, box, resolution: undefined, provider: MINIMAX_PROFILE }
     );
@@ -3320,7 +3337,7 @@ test("acknowledged, ran tools, ended silent: one closing nudge, then the result 
     let requested = false;
     await runTurn(
       ada,
-      [{ id: "m-connect", fromId: "user", fromName: "user", text: "Connect the service", priority: false, receivedAt: "" }],
+      [{ id: "m-connect", admissionKind: "person" as const, fromId: "user", fromName: "user", text: "Connect the service", priority: false, receivedAt: "" }],
       new AbortController().signal,
       { client: needsSecret.client, registry, bus, box, resolution: undefined, provider: MINIMAX_PROFILE, askSecret: () => { requested = true; return "in the app"; } }
     );
@@ -3331,7 +3348,7 @@ test("acknowledged, ran tools, ended silent: one closing nudge, then the result 
     assert.equal(instructions.text, "Open the app to supply the service key securely.");
 
     const focus = new WorkAttention();
-    const request = { id: "m-connect-again", fromId: "user", fromName: "user", text: "Connect another service", priority: false, receivedAt: "" };
+    const request = { id: "m-connect-again", admissionKind: "person" as const, fromId: "user", fromName: "user", text: "Connect another service", priority: false, receivedAt: "" };
     const work = focus.begin(ada.id, "main", [request]);
     assert.ok(work);
     const silent = stubClient([message([textBlock("I'll check what is needed."), toolUseBlock("AskSecret", { id: "OTHER_KEY", description: "Needed to connect the other service." })], "tool_use"), message([]), message([])], { params: [] });
@@ -3529,11 +3546,13 @@ test("a turn opened by a teammate is offered no tool that reaches the person", a
     const bob = registry.create({ name: "Bob" });
     const bus = new TestBus(registry, async () => {});
     const capture: Capture = { params: [] };
+    registry.appendTranscript(ada.id, {role:"user", text:"An earlier request", fromPerson:true, at:new Date().toISOString()});
     const { client } = stubClient([message([textBlock("noted")])], capture);
     await runTurn(ada, [peerMessage(bob, "what colour?", true)], new AbortController().signal, {
       client, registry, bus, box: undefined, resolution: undefined, askUser: async () => "in the app",
     });
     const offered = (capture.params[0]!.tools ?? []).map(tool => ("name" in tool ? tool.name : ""));
+    assert.ok(!offered.includes("Tell") && !offered.includes("ShowUI"), "old transcript entries provide no return channel");
     assert.ok(!offered.includes("AskUser"), "AskUser withheld on a peer-opened turn");
     assert.ok(!offered.includes("AskSecret"));
     const system = String(capture.params[0]!.system ?? "");
@@ -3566,9 +3585,9 @@ test("a background fork returns at once and its findings arrive in the parent as
     });
     const bus = new TestBus(registry, async (agent, inbound, signal, conversation) => {
       for (const m of inbound) woken.push(`${conversation}:${m.fromId}:${m.text.slice(0, 40)}`);
-      await runTurn(agent, inbound, signal, { client, registry, bus, box: undefined, resolution: undefined, conversation });
+      await runTurn(agent, inbound, signal, { client, registry, bus, box: stubBox().box, resolution: undefined, conversation });
     });
-    bus.sendFromUser(ada.id, "how many files?");
+    bus.sendFromUser(ada.id, "how many files?", fixtureAdmission());
     await bus.wake(ada.id);
     await bus.idle();
     // The child ran in its fork conversation, and its findings came back to main as a system message.
@@ -3593,7 +3612,7 @@ test("a model cannot execute a tool omitted by its profile, while a default agen
         message([textBlock("Finished.")]),
       ], capture);
       await runTurn(agent, [{ id: "permission-check", fromId: "user", fromName: "user", text: "look", priority: false, receivedAt: "" }],
-        new AbortController().signal, { client, registry, bus: new TestBus(registry, async () => {}), box, resolution: undefined });
+        new AbortController().signal, { client, registry, bus: new TestBus(registry, async () => {}), box, displayIndex: 1, resolution: undefined });
       if (agent.id === restricted.id) {
         assert.equal(calls.length, 0);
         assert.match(JSON.stringify(capture.params[1]?.messages), /unavailable in the current execution context/);
@@ -4135,7 +4154,7 @@ test("a 15K analysis filed before a bookkeeping call is the channel's reply, not
     const interim: string[] = [];
     await runTurn(
       ada,
-      [{ id: "m-long", fromId: "user", fromName: "user", text: "帮我对比这两篇论文", priority: false, receivedAt: "" }],
+      [{ id: "m-long", admissionKind: "person" as const, fromId: "user", fromName: "user", text: "帮我对比这两篇论文", priority: false, receivedAt: "" }],
       new AbortController().signal,
       { client, registry, bus, box: undefined, resolution: undefined, onEvent: event => { if (event.type === "interim") interim.push(event.text); } }
     );
@@ -4169,7 +4188,7 @@ test("an identical read remains a current observation past the repeats budget", 
     const { client } = stubClient([read("t1"), read("t2"), read("t3"), message([textBlock("done")])], capture);
     await runTurn(
       ada,
-      [{ id: "m-rep", fromId: "user", fromName: "user", text: "read it", priority: false, receivedAt: "" }],
+      [{ id: "m-rep", admissionKind: "person" as const, fromId: "user", fromName: "user", text: "read it", priority: false, receivedAt: "" }],
       new AbortController().signal,
       { client, registry, bus, box, resolution: undefined, turnBudget: { calls: 60, repeats: 2 } }
     );
@@ -4480,7 +4499,7 @@ test("a model that leaves out one required field, in one batch or across rounds,
       const { client } = stubClient(replies, { params: [] });
       const ac = new AbortController();
       const outcome = await runForOutcome(ac.signal,
-        onEnd => runTurn(ada, [{ id, fromId: "user", fromName: "user", text: "go", priority: false, receivedAt: "" }], ac.signal,
+        onEnd => runTurn(ada, [{ id, admissionKind: "person" as const, fromId: "user", fromName: "user", text: "go", priority: false, receivedAt: "" }], ac.signal,
           { client, registry, bus, box, resolution: undefined, displayIndex: 1, onEnd }),
         () => {});
       const results = (registry.readTranscript(ada.id) as TranscriptEntry[]).filter(entry => "kind" in entry && entry.kind === "results");
@@ -4579,9 +4598,9 @@ test("a continuous agent's own request goes past the call count and past three f
       { client, registry, bus, box, spendLimits, resolution: undefined, turnBudget: { calls: 60, repeats: 3 }, displayIndex: 1 });
     assert.equal(capture.params.length, 2_101, "past 60 calls and past 1,600 rounds, to the end");
     const text = JSON.stringify(registry.readTranscript(ada.id));
-    assert.match(text, /continuing in a fresh turn \(continuation 4\)/);
-    assert.match(text, /continuing in a fresh turn \(continuation 5\)/);
-    assert.doesNotMatch(text, /Stopped after 3 continuations/);
+    assert.match(text, /Requesting continuation 4[.]/);
+    assert.match(text, /Requesting continuation 5[.]/);
+    assert.doesNotMatch(text, /Stopped at the limit of 3 continuations/);
     assert.doesNotMatch(text, /of at most 3/);
     assert.equal(alerts.length, 1, "one alert for the long run, not one per fresh turn");
   } finally {
@@ -4606,11 +4625,110 @@ test("a continuous agent going round the same calls with the same results is sto
     const client = fakeModel(({ index }) => message([toolUseBlock("bash", { command: `check ${index % 5}` }, `toolu_${index}`)], "tool_use"), { capture });
     await assert.rejects(runTurn(ada, [{ id: "m-flat", fromId: "user", fromName: "user", text: "work", priority: false, receivedAt: "" }], new AbortController().signal,
       { client, registry, bus, box, spendLimits, resolution: undefined, turnBudget: { calls: 100_000, repeats: 100_000 }, displayIndex: 1, onEvent: event => events.push(event) }),
-      /3 fresh turns in a row[\s\S]*nothing new is happening/);
+      /3 fresh turns in a row[\s\S]*plan and todo list unchanged/);
     assert.equal(capture.params.length, 1_600, "one fresh turn that found things, then three that found nothing new");
-    assert.match(JSON.stringify(registry.readTranscript(ada.id)), /nothing new is happening/, "the reason is in the conversation");
+    assert.match(JSON.stringify(registry.readTranscript(ada.id)), /plan and todo list unchanged/, "the reason is in the conversation");
     assert.ok(events.some(event => event.type === "stuck"), "said as an event as well as in the conversation");
   } finally {
+    cleanup();
+  }
+});
+
+test("a side conversation cannot dispatch an unoffered tool even when its agent has no explicit tool list", async () => {
+  const { registry, cleanup } = fixture();
+  try {
+    const ada = registry.create({ name: "Ada" });
+    const bus = new TestBus(registry, async () => {});
+    for (const desktopLent of [false, true]) {
+      const { box, calls } = stubBox();
+      const capture: Capture = { params: [] };
+      const { client } = stubClient([
+        message([toolUseBlock("computer", { actions: [{ action: "screenshot" }] })], "tool_use"),
+        message([textBlock("Finished.")]),
+      ], capture);
+      await runTurn(ada, [{ id: "m-" + desktopLent, fromId: "user", fromName: "user", text: "inspect", priority: false, receivedAt: "" }],
+        new AbortController().signal, { client, registry, bus, box, conversation: "side-" + desktopLent, displayIndex: 1, desktopLent, resolution: undefined });
+      const offered = capture.params[0]!.tools!.some(t => "name" in t && t.name === "computer");
+      assert.equal(offered, desktopLent);
+      assert.equal(calls.some(call => call.kind === "computer"), offered);
+    }
+  } finally { cleanup(); }
+});
+
+test("request shedding requires an input rejection regardless of the echoed phrase", () => {
+  for (const message of ["prompt is too long", "invalid image content", "too many images"]) {
+    for (const status of [undefined, 400, 401, 403, 413, 422, 429, 500]) {
+      assert.equal(rejectedInput(Object.assign(new Error(message), { status })), [400, 413, 422].includes(status ?? 0));
+    }
+  }
+});
+
+test("a pressure rebuild before first observation retains the live read while the transcript labels its excerpt", async () => {
+  const { registry, cleanup } = fixture();
+  const previous = DEFAULT_POLICY.triggerTokens;
+  const home = process.env.AGENTBOX_HOME;
+  process.env.AGENTBOX_HOME = tempDir("agentbox-live-read-");
+  try {
+    DEFAULT_POLICY.triggerTokens = 6900;
+    const ada = registry.create({ name: "Ada", tools: ["read_file"] });
+    const bus = new TestBus(registry, async () => {});
+    const box = { readFile: async () => ({ content: "a".repeat(6200) + "END-7962", truncated: false, total_lines: 1 }) } as unknown as BoxClient;
+    const capture: Capture = { params: [] };
+    const client = fakeModel(({ index, params }) => {
+      const reply = index === 0
+      ? message([toolUseBlock("read_file", { path: "/a" }, "r1")], "tool_use")
+      : message([textBlock("done")]);
+      reply.usage.input_tokens = estimateRequestTokens(params).total;
+      return reply;
+    }, { capture });
+    await runTurn(ada, [{ id: "m-test", fromId: "user", fromName: "user", text: "x".repeat(14500), priority: false, receivedAt: "" }],
+      new AbortController().signal, { client, registry, bus, box, resolution: undefined, provider: { ...MINIMAX_PROFILE, label: "pressure", model: "short-pressure" } });
+    assert.match(JSON.stringify(capture.params[1]!.messages), /END-7962/);
+    const record = JSON.stringify(registry.readTranscript(ada.id));
+    assert.match(record, /read: clipped; transcript excerpt/);
+    assert.doesNotMatch(record, /END-7962/);
+  } finally {
+    DEFAULT_POLICY.triggerTokens = previous;
+    if (home === undefined) delete process.env.AGENTBOX_HOME;
+    else process.env.AGENTBOX_HOME = home;
+    cleanup();
+  }
+});
+
+test("restored evidence stays visible across small follow-ups without repeated rebuilding", async t => {
+  const logs: string[] = [];
+  t.mock.method(console, "error", (...args: unknown[]) => logs.push(args.join(" ")));
+  const { registry, cleanup } = fixture();
+  const previous = DEFAULT_POLICY.triggerTokens;
+  const home = process.env.AGENTBOX_HOME;
+  process.env.AGENTBOX_HOME = tempDir("agentbox-live-read-");
+  try {
+    DEFAULT_POLICY.triggerTokens = 6900;
+    const ada = registry.create({ name: "Ada", tools: ["read_file"] });
+    const bus = new TestBus(registry, async () => {});
+    const box = { readFile: async (path: string) => ({ content: path !== "/a" ? "small" : "a".repeat(6200) + "END-7962", truncated: false, total_lines: 1 }) } as unknown as BoxClient;
+    const capture: Capture = { params: [] };
+    const client = fakeModel(({ index, params }) => {
+      const reply = index < 4
+      ? message([toolUseBlock("read_file", { path: ["/a","/b","/c","/d"][index] }, "r"+index)], "tool_use")
+      : message([textBlock("done")]);
+      reply.usage.input_tokens = estimateRequestTokens(params).total;
+      return reply;
+    }, { capture });
+    await runTurn(ada, [{ id: "m-test", fromId: "user", fromName: "user", text: "x".repeat(5700), priority: false, receivedAt: "" }],
+      new AbortController().signal, { client, registry, bus, box, resolution: undefined, provider: { ...MINIMAX_PROFILE, label: "pressure", model: "small-followup" } });
+    const pressure = logs.filter(line => line.includes("small-followup"));
+    assert.equal(pressure.filter(line => line.includes('"phase":"refresh"')).length, 1, pressure.join("\n"));
+    assert.ok(pressure.some(line => line.includes('"refresh":false')), pressure.join("\n"));
+    assert.equal(capture.params.length, 5);
+    for (const params of capture.params.slice(1)) assert.match(JSON.stringify(params.messages), /END-7962/);
+    const record = JSON.stringify(registry.readTranscript(ada.id));
+    assert.match(record, /read: clipped; transcript excerpt/);
+    assert.doesNotMatch(record, /END-7962/);
+  } finally {
+    DEFAULT_POLICY.triggerTokens = previous;
+    if (home === undefined) delete process.env.AGENTBOX_HOME;
+    else process.env.AGENTBOX_HOME = home;
     cleanup();
   }
 });

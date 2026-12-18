@@ -339,18 +339,13 @@ machinery's, not the model's:
   list; the wrong-box cases run against a real `AgentRegistry` with two boxes, both ways.
 - **A2** a retraction withdraws its fact in every phrasing `dedupeKey` collapses; a fact
   re-recorded *after* its retraction is live again.
-- **A3** the change this landed: `nearDuplicate` (one key wholly inside the other, or
-  ≥0.8 Jaccard at three tokens and more) collapses rephrasings in `recall` and in the
-  selector's candidates. Before it, six phrasings of "prefers short answers" filled a
-  200-character budget and pushed out the one fact the question needed. A changed value
-  ("eu-west-1" → "us-east-1") is deliberately *not* a near-duplicate: that is a conflict.
+- **A3** similar records are deferred to make room for distinct topics, then fill
+  remaining space. The selector sees all distinct candidates within its input budget.
 - **A4** conflicting facts are both kept, each with its own date, for the reader to weigh;
   a retraction plus a new fact is the verified correction chain and shows only the new one.
 - **A5** the report, printed by the test and re-runnable with
   `node --experimental-transform-types --test src/host/memory-quality.test.ts`: over the
-  20 non-registry fixtures, scored recall alone finds 16/21 required records before and
-  after (the remaining 5 need the selector, which the fixtures also exercise), and
-  near-duplicates in the body go from 11 to 0 at unchanged budgets.
+  non-registry fixtures, diversity ranking must preserve recall at the same budgets.
 
 Not here: a vector store, training, or a real-model comparison in `npm test`. The
 fixtures are a regression floor, not a claim of significance.
@@ -376,41 +371,24 @@ key, from/to version, before/after text). `src/host/memory-admin.ts`,
 
 ## Memory maintenance: the model proposes, the code verifies and applies (INV-781, 2026-09-26)
 
-Until this, staleness only showed as recall-time decay (`scoreOf`): a record never
-retired, dedupe and near-duplicate collapse were read-side only, `compactMemoryLines`
-kept every live line byte-for-byte, and `condense` only turned notes into episodes — so
-the file only grew, one fact lived in several wordings, and an expired "next Tuesday"
-floated at a low score forever. `src/host/memory-maintenance.ts` is the pass, run by the
-`Rememberer` after every `AGENTBOX_MAINTAIN_EVERY` episodes (default 2; 0 disables) on
-the agent's write chain, or on demand via `Rememberer.maintain`. Three steps and only
-three. **Propose**: a bounded snapshot of the live view (`AGENTBOX_MAINTAIN_CANDIDATES`,
-default 60; most-duplicated first, then oldest) goes to the cheap profile as
-`{id, version, kind, at, text}` lines, and the model answers with a JSON list of
-`merge` / `retire` (with `expiredOn`) / `rewrite` proposals, told in our own words to
-retire what has expired by its own date or wording, merge exact and semantic duplicates
-into one wording that keeps every detail, rewrite only a relative time into the absolute
-date it meant, never invent, and propose nothing when unsure. **Verify**, in code: every
-id must exist and its `version` (the `memory-admin` digest) must still be the live one
-when the reply arrives — the same compare-and-swap Settings → Memory uses, so a line
-that moved between snapshot and apply is dropped, not overwritten; a merge names at least
-two lines and its text must carry at least `AGENTBOX_MAINTAIN_COVERAGE` (0.7) of each
-source's tokens and may add no date, number, month or capitalised name and no more than
-`AGENTBOX_MAINTAIN_NOVEL_SHARE` (0.2) new words; a rewrite is exactly one substitution —
-one relative expression out, one ISO date within 90 days of the line's own `at` in, every
-other word kept in order (no coverage ratio: INV-800 found 70% let "never deploy X"
-become "deploy X"); a retire needs a past `expiredOn` that the line itself implies — an
-ISO date it writes, or a relative expression resolved against its `at` — so a made-up
-past date cannot retire an upcoming event. Everything refused is logged with its reason and never applied; at most
-`AGENTBOX_MAINTAIN_MAX_CHANGES` (10) proposals apply per pass. **Apply**: one append of
-a retraction per record that goes (`source: maintenance:merged-into:<version>`,
-`maintenance:rewritten-as:<version>`, `maintenance:expired:<date>`) plus the replacement
-record, whose `from` is the union of its sources' and whose kind is the strongest source's.
-No original line is ever deleted or edited; `memoryView` renders the retraction as
-"superseded by <version> (merged)" or "retired: expired on <date>", and `recall`, the
-mirror and `Recall` stop showing the withdrawn line because a retraction is what they
-already honour. `AGENTBOX_MAINTAIN_DRY_RUN=1` proposes, verifies and logs what it would
-write, and writes nothing. Shared memory is not tidied by this pass. Tests:
-`memory-maintenance.test.ts` (merge keeps all sources, expired record retired and out of
-recall, version conflict dropped, invented date/name refused, rewrite is one substitution
-only, expiredOn must be the line's own date, cap, dry run, cadence);
-the INV-147 fixture floor is unchanged and green.
+The agent runs memory maintenance after every two episodes by default. Set
+AGENTBOX_MAINTAIN_EVERY to zero to disable it. A bounded snapshot of the live
+view (AGENTBOX_MAINTAIN_CANDIDATES, default 60) goes to the cheap profile as
+JSON records with an ID, version, kind, timestamp and exact text. The model may propose
+merges. Each proposal must identify live, distinct source versions with matching scope
+and metadata. The only accepted replacement joins the original lines with “ • ” in ID
+order (INV-3137). Token similarity cannot authorise a change. The earlier coverage and
+novelty settings no longer apply. Automatic extraction can confirm an existing
+record on creation only if its text is identical. Other key collisions are
+reported as dropped and leave the existing record unchanged.
+
+Dates in prose cannot establish expiry. A start date can describe an ongoing rule.
+Maintenance no longer withdraws records or rewrites relative dates based on text
+(INV-3173). Old proposals are rejected and logged. Retractions already written remain
+visible in Settings → Memory and excluded from recall. Stale items continue to decay
+in ranking and can be withdrawn explicitly.
+
+The pass applies up to AGENTBOX_MAINTAIN_MAX_CHANGES (default 10). It appends
+supersessions and replacements together with their source references. Dry runs
+(AGENTBOX_MAINTAIN_DRY_RUN=1) log proposals without changing records. Shared
+items can be referenced for review but cannot be changed by this pass.

@@ -1,11 +1,13 @@
-import { connectorTool, readCaller } from "./connector-tools.ts";
+import { embeddedHostEnabled } from "../config.ts"; import { connectorTool, readCaller } from "./connector-tools.ts";
 import { beginComparison } from "./artifact-check.ts";
 import { offlineRefusal, taskCommand } from "./offline-task.ts";
-import { deliveryTool, reviewerInspectionRefusal } from "./task-delivery-tools.ts"; import { PROPOSED_INSTEAD } from "./turn-standing.ts";
+import { deliveryTool } from "./task-delivery-tools.ts"; import { PROPOSED_INSTEAD } from "./turn-standing.ts";
 import { isDeliveryAction } from "./task-delivery.ts"; import { evidenceDigest } from "./review-dispatch.ts";
 import { executionTarget } from "./tool-roster.ts"; import { resolveAllowedMcpTools, type AllowedMcpTools } from "./mcp-view.ts";
 import { TASK_PROGRESS_TOOL, runTaskProgressTool } from "./task-progress-tool.ts";
-import { noteRoutineAction } from "./routine-retry-policy.ts";
+import { childExecution, routineOwner } from "./routine-execution.ts";
+import { routineAction, shellDisposition } from "./routine-retry-policy.ts";
+import { saveCheckpoint } from "./routine-progress.ts";
 import { policySource } from "./routine-authority.ts";
 import { ROUTINE_OUTCOME_TOOL, type RoutineRunOf, dispatchRoutineOutcome, routineOutcomeToolDefinition } from "./routine-outcome.ts";
 import { ROUTINE_OUTBOUND_TOOL, type RoutineOutboundBridge, dispatchRoutineOutbound, routineOutboundToolDefinition } from "./routine-outbound.ts"; import { routineShellGate } from "./routine-shell-outbound.ts";
@@ -14,11 +16,12 @@ import { parseBrowserBatch, runBrowserActBatch } from "./browser-batch.ts";
 export type { ToolOutcome } from "./tool-outcome.ts";
 import { isComputerWrite } from "../cua/execution.ts";
 import { inputValueHash, parseSensitiveInput, SENSITIVE_INPUT_TTL_MS } from "../protocol/sensitive-input.ts";
-import { approvalOf, computerWithVision, desktopGuard, visionActionSchema, visionExpectSchema } from "./computer-vision.ts";
-import { deliveryLine } from "../cua/delivery.ts";
+import { approvalOf, computerWithVision, visionActionSchema, visionExpectSchema } from "./computer-vision.ts";
+import { deliveryLine, deliveryOf } from "../cua/delivery.ts";
 import { formatExec } from "./exec-format.ts";
 import { type TellContext, tellTool, withTellTool } from "./tell.ts"; import { reminderTool, withReminderTool } from "./reminders.ts"; import { searchHistoryTool, withSearchHistoryTool } from "./search-history-tool.ts";
-import { isPollingCommand, isWaitOnly, onEndSchema, parseOnEnd } from "./job-end.ts"; import { VERIFY_TOOL, verifyTool, withVerifyTool } from "./verification-report.ts"; import { currentTaskOf, parseLevel, type Level } from "./autonomy-level.ts"; import { splitWhy, WHY_FIELD } from "./consent-case.ts"; import { describeDiscovery, DISCOVERY_FIELDS, parseDiscovery } from "./discovery.ts"; import type { JobWatch } from "./job-watch.ts"; import { deliverFileTool, withDeliverFileTool } from "./deliver-file-tool.ts"; import { promoteTool, withPromoteTool } from "./promote-tool.ts";
+import { ensureService, needsServiceValidation } from "./box-service.ts";
+import { foregroundOnEnd, onEndSchema, parseOnEnd } from "./job-end.ts"; import { VERIFY_TOOL, verifyTool, withVerifyTool } from "./verification-report.ts"; import { currentTaskOf, parseLevel, type Level } from "./autonomy-level.ts"; import { splitWhy, WHY_FIELD } from "./consent-case.ts"; import { describeDiscovery, DISCOVERY_FIELDS, parseDiscovery } from "./discovery.ts"; import type { JobWatch } from "./job-watch.ts"; import { deliverFileTool, withDeliverFileTool } from "./deliver-file-tool.ts"; import { promoteTool, withPromoteTool } from "./promote-tool.ts";
 /**
  * Tool definitions and dispatch.
  *
@@ -30,6 +33,8 @@ import { isPollingCommand, isWaitOnly, onEndSchema, parseOnEnd } from "./job-end
 import { showUIRequiresPerson } from "./show-ui.ts";
 import { randomBytes } from "node:crypto";
 import { join } from "node:path";
+import { packTemplateTool } from "./pack-template-tool.ts";
+import { previewShare } from "./skill-share.ts";
 import type Anthropic from "@anthropic-ai/sdk";
 import type { AgentBus } from "../agents/bus.ts";
 import type { AgentRecord, AgentRegistry } from "../agents/registry.ts";
@@ -60,7 +65,7 @@ import { type Claims, heldElsewhere } from "./claims.ts";
 import { namesControlSurface } from "./control-surfaces.ts";
 import { deliveryInstructions, reportPath } from "./delegate-report.ts";
 import { boxPaths, type BoxPlace, DOCKER_WORK, inBox, memoryDir, skillsDir, standingRoot, workDir } from "./box-paths.ts";
-import { actOnDelegateSession } from "./delegate-session-actions.ts";
+import { actOnDelegateSession, sessionBrief } from "./delegate-session-actions.ts";
 import type { DelegateSessions } from "./delegate-sessions.ts";
 import {
   describeTodos,
@@ -71,7 +76,6 @@ import {
   validateCheckpoint,
   validatePlan,
   validateTodos,
-  withCheckpoint,
 } from "./durable.ts";
 import { jobsTool } from "./jobs-tool.ts";
 import { describeEnvShape, envShape, looksLikeEnvFile } from "./env-shape.ts";
@@ -80,7 +84,8 @@ import { ABSENT, type FileVersions, versionOf } from "./files.ts";
 import { executeForget, ForgetPlans, forgetOutcomeReport, forgetPlanReport, forgettable, inventory } from "./forget.ts";
 import type { GoalGate } from "./goal-gate.ts";
 import { checklistAdditions, describePursuit, MAX_VERIFY_REJECTIONS } from "./goal-mode.ts"; import { CLAIM_ACCOUNT_SCHEMA, claimAccountOf } from "./claim-account.ts";
-import { AROUND_ENTRY_CHARS, describeHistory, ENTRY_CHARS, readEpochHistory, readHistory } from "./history.ts";
+import { callDirectory } from "./routine-calls.ts";
+import { describeHistory, historyReading, readEpochHistory, readHistory } from "./history.ts";
 import type { HostRunner } from "./host-runner.ts";
 import { type HostOffer, withHostTools } from "./local-tool-defs.ts"; import { isLocalCall, localTool } from "./local-tools.ts"; import type { LocalReach } from "./local-reach.ts";
 import { sniffImage } from "./image-refusal.ts";
@@ -94,20 +99,21 @@ import { routePaths } from "./box-paths.ts";
 import { delegateRoute, routinePeerScope, routedScope, workerFields, runtimeId } from "./child-scope.ts";
 import type { ModelRelay } from "./model-relay.ts";
 import { type OAuthGate, type OAuthProvider, oauthProvider, scrubToken, tokenHeaders } from "./oauth.ts";
-import { dingtalkWrite, feishuWrite } from "./office-write-tools.ts";
-import { runOperationTool, withOperationTool } from "./operation-tool.ts"; import { ORG_CORRECTION_TOOL, runOrgCorrectionTool, withOrgCorrectionTool } from "./org-correction-tool.ts"; import { OUTBOX_TOOL, runOutboxTool, withOutboxTool } from "./outbox-tool.ts"; import type { OutboxDrafts } from "./outbox-drafts.ts";
+import { dingtalkWrite, feishuWrite } from "./office-write-tools.ts"; import { officeConnector } from "./office-write.ts";
+import { prepareDesktop, withOperationTool } from "./operation-tool.ts"; import { ORG_CORRECTION_TOOL, runOrgCorrectionTool, withOrgCorrectionTool } from "./org-correction-tool.ts"; import { OUTBOX_TOOL, runOutboxTool, withOutboxTool } from "./outbox-tool.ts"; import type { OutboxDrafts } from "./outbox-drafts.ts";
 import { type Orchestrations, parsePlan } from "./orchestrate.ts";
 import type { PendingWork } from "./pending-work.ts";
 import { awaitForkConsent } from "./fork-consent.ts";
 import { forkTool, runForkTool } from "./fork-tool.ts"; import { ASYNC_CONTRACT } from "./async-contract.ts";
-import { EXPLORE_WITHHELD_TOOLS, type ForkMode, isExploreMutatingCall, resolveChildToolPath } from "./worktree-isolation.ts";
+import { exploreAllows } from "./side-effects.ts";
+import { type ForkMode, resolveChildToolPath } from "./worktree-isolation.ts";
 import type { PolicyGate } from "./policy.ts";
 import { delegateCommand, delegateEnv, delegateModel, engineMissing, installCommand, presetsIn, probeCommand, quoteForShell } from "./presets.ts"; import { delegateTool } from "./delegate-tool.ts";
 import { readOutcome, textShape, withReadOutcome } from "./read-outcome.ts";
 import { findKeptResult } from "./results.ts"; import { recordedResult } from "./cold-results.ts";
 import type { ScopeStore } from "./scopes.ts";
 import { skillWriteRefusal } from "./skill-contract.ts";
-import { skillSlugOf } from "./skill-provenance.ts"; import { shellSkillWrites, skillFileAsWritten } from "./routine-written.ts";
+import { skillSlugOf } from "./skill-provenance.ts"; import { pausedRoutineReceipt, shellSkillWrites, skillFileAsWritten, unindexedRoutine } from "./routine-written.ts";
 import { SKILL_FILENAME } from "./skills.ts";
 import { capRefusal, standingFileOf, writeStandingFromAgent } from "./standing.ts";
 import { clampContract, CLOSE_PROPOSAL_MS, describeTask, isLive, isTaskStatus, TASK_NUDGES_BEFORE_ARCHIVE, TASK_STATUSES, type Task, type TaskStore } from "./tasks.ts"; import { BlockerError, notReady, parseBlockers } from "./task-deps.ts"; import { waitingNeedsReview } from "./task-wakes.ts"; import { citationFor, DEFAULT_REVIEWERS_PER_CLAIM, type VerificationLedger } from "./review-dispatch.ts";
@@ -119,12 +125,13 @@ import {
   packTemplate,
   TEMPLATE_SOURCE_PREFIX,
 } from "./template.ts";
-import { describeDeferred } from "./tool-roster.ts";
-import { guardShellCommand } from "./ui-automation-guard.ts";
+import { describeDeferred, RESIDENT_TOOLS } from "./tool-roster.ts";
+import { bindPrivateAction, privateRefusal, PRIVATE_WORKSPACE } from "./box-authority.ts"; import { guardShellCommand } from "./ui-automation-guard.ts";
 import { runLaterContentCheck, toolGateRequest } from "./run-later-gate.ts";
 import type { Vault } from "./vault.ts";
 import { canSearch, type FetchedPage, fetchPage, guardUrl, isSearchEngine, MAX_TEXT, pageReadOutcome, searchWeb, WebError } from "./web.ts";
 import { poppyCall, poppyJoin, poppyToolDefinitions } from "./poppy-tools.ts";
+import { currentExecution, type ExecutionCheck } from "./derived-execution.ts";
 import { interruptedCommand, unlessStopped } from "./stop.ts";
 import { stopAndConfirmJob } from "./job-watch.ts";
 import { afterCommit, withWritePath, writePathKey, writePaths } from "./write-path.ts";
@@ -139,6 +146,8 @@ function foregroundWindowMs(): number {
 }
 
 export interface ToolContext extends TellContext {
+  executionCheck?: ExecutionCheck;
+  forkCauses?: import("./fork-events.ts").ForkEvent["causes"];
   delegation?: import("./work-brief.ts").ReadDelegation;
   /** A live person opened this invocation and can answer a new request. */
   personCanAnswer?: boolean;
@@ -237,6 +246,7 @@ export interface ToolContext extends TellContext {
     fallback?: string; recommended?: string; // which answer it leans to, in its words (INV-1651)
     /** How long the question is open before the default (or a skip) is applied. */
     expiresInMinutes?: number;
+    taskId?: string;
     conversation?: string; work?: import("../agents/work-attention.ts").WorkStamp;
   }) => Promise<string | undefined>;
   /**
@@ -274,7 +284,7 @@ export interface ToolContext extends TellContext {
    * The box refuses input for a desktop bound to someone else, which is what keeps one
    * agent out of another's screen — see AgentRegistry.boxOwnerTokenFor.
    */
-  boxOwner?: string;
+  boxOwner?: string; boxAuthority?: import("./box-authority.ts").BoxAuthority; privateAction?: symbol; verifyPrivate?: () => Promise<void>;
   /**
    * Guards one desktop against two agents. Normally moot now that displays are
    * per-agent, and kept for the case where two are deliberately pointed at one.
@@ -326,12 +336,7 @@ export interface ToolContext extends TellContext {
    */
   toolUseId?: string;
   /**
-   * The tools this turn has called so far, this one included. A reviewer accepting a task
-   * with nothing here but `Tasks` has read the assignee's summary and checked nothing.
-   */
-  toolsUsedThisTurn?: ReadonlySet<string>;
-  /**
-   * The same calls, one line each, in order — what a reviewer's acceptance is recorded
+   * Calls on this turn, one line each, in order — what a reviewer's acceptance is recorded
    * against: "read_file src/app.ts", "bash npm test". The evidence a later reader can
    * check, where the reviewer's prose is what it thought of it.
    */
@@ -366,6 +371,7 @@ export interface ToolContext extends TellContext {
   allowedMcpTools?: AllowedMcpTools;
   /** Built-ins this turn offers only through the lookup pair (INV-1341): found and called by name, gated as themselves. */
   deferredTools?: readonly Anthropic.Tool[];
+  offeredTools?: readonly Anthropic.Tool[];
   /** What kind of box the agent's is (an attached one cannot reach the host's loopback), and its work directory: with the kind, where an engine's files go (box-paths.ts). */
   boxKind?: "docker" | "attached" | "host";
   boxWorkDir?: string; /** The engines the box's image carries (INV-2359); absent when it does not say, and then every preset. */ boxEngines?: readonly string[];
@@ -380,6 +386,8 @@ export interface ToolContext extends TellContext {
     noteWrite(input: { path: string; agentId: string; agentName: string; tool: string; skills?: string; born?: boolean }): string | undefined;
     noteCommand(input: { command: string; agentId: string; agentName: string; skills?: string }): string[];
     routineBorn?: ((slug: string, agentId: string) => void) | undefined;
+    pausedSchedule?: ((slug: string, agentId: string) => Promise<boolean>) | undefined;
+    indexedRoots?: (() => readonly string[]) | undefined;
   };
   /**
    * The template this turn is installing, when it is an imported bot's setup turn (docs/29).
@@ -453,8 +461,7 @@ export const SILENCE_TOOL = "NothingToSay";
  * `OtherThreads` goes too: fork siblings share a prefix and would otherwise read each other.
  *
  * `RunOnHost` goes because it asks the person for approval, `computer` because it was never
- * offered outside the main conversation and a forged call must not run it; MCP tools are not
- * offered and the fork's context carries no MCP client, so a forged one is "unknown tool".
+ * offered outside the main conversation and a forged call must not run it; explore forks have no MCP client.
  *
  * Stated, not solved: `bash` and the browser reach the network. The fence is over *our*
  * channels; egress is a scope's policy (R4), not a tool list's.
@@ -944,7 +951,7 @@ export function buildTools(
           type: "object",
           properties: {
             check: { type: "array", items: { type: "string" }, description: "[absolute output path (optional #ZIP-entry), absolute input paths...]. Host compares bytes. Print ONLY the independent recomputation from inputs to foreground stdout. For fields prepend reference (compute), then extract (read output) in separate calls." },
-            command: { type: "string" }, network: { type: "boolean", description: "Require network or refuse before launch." }, ...WHY_FIELD,
+            command: { type: "string" }, network: { type: "boolean", description: "True requires network. At explicit L3/L4 the sandbox defaults offline. After vault use, false requests isolation." }, ...WHY_FIELD,
             secrets: { type: "array", items: { type: "string" }, description: "Secrets the person let your sandbox use, by name, in this command's environment only." },
             secret_stdin: { type: "string", description: "One of them also on stdin, for a --…-stdin flag." },
             ...(canUseDesktop ? { desktop: { type: "boolean", description: "Set true when launching a GUI application. Starts your desktop first. Ordinary shell and file work need no desktop." } } : {}),
@@ -957,9 +964,7 @@ export function buildTools(
               description: "Kill the command after this long. Default 120000; never more than 600000.",
             },
             background: {
-              type: "boolean",
-              description:
-                "Start a long-running job. Use Jobs to wait, read its output or stop it.",
+              type: "boolean", description: "Start a job. Routines wait for its exit unless service is set.",
             }, ...onEndSchema(), // what its end is worth (INV-1613)
           },
           required: ["command"],
@@ -1091,8 +1096,7 @@ export function buildTools(
           "person taps. Never number choices in your prose and wait for a digit; that is this " +
           "tool's job. Each option is one plain string.\n\n" +
           "Name a `default`: what you do if they say something else or nothing. The person can " +
-          "move past a question, and you then proceed on that default. Two questions in a row is " +
-          "the most this tool allows; a third is refused and you decide.",
+          "move past a question. Group related questions and avoid unnecessary interruptions. Defaults never grant consent.",
         input_schema: {
           type: "object",
           properties: {
@@ -1492,7 +1496,7 @@ export function buildTools(
         "teammate actually did rather than taking their account of it. Returns a bounded, compact " +
         "reading with entry anchors (#42, or e1#42 once a conversation has started over with /new), " +
         "not the raw content, so it will not undo the summarising. Pass an anchor as around to read " +
-        "that entry in full with what was said just before and after it.",
+        "a longer excerpt and its neighbours. Only the transcript is searched.",
       input_schema: {
         type: "object",
         properties: {
@@ -1529,12 +1533,9 @@ export function buildTools(
     {
       name: "ReadKept",
       description:
-        "Read back the whole of something you already read, when the copy in this conversation " +
-        "was cut. Any result over about two thousand characters is kept whole and replayed short, " +
-        "with a pointer where the rest was; this takes the id of the call that produced it, which " +
-        "is the id you used when you made the call. Reach for it instead of fetching a page again: " +
-        "the page may say something different now, and this is what you actually read. Only your " +
-        "own calls, only in this conversation.",
+        "Read missing evidence from a recorded tool result by original call ID. Only your own calls " +
+        "in this conversation. Omit both bounds for a whole read up to the output limit. A selected " +
+        "range is partial by design. Retrieve only what is missing for the next decision.",
       input_schema: {
         type: "object",
         properties: {
@@ -2146,89 +2147,7 @@ evidence: {
   // Sharing a template is a conversation the bot leads (docs/29 §4): it reads its own memory,
   // skills and routines, chooses, rewrites, and calls this once. The host packs from the live
   // files, so the bot can generalise a skill it has and cannot invent one it does not.
-  if (canPackTemplate) {
-    tools.push({
-      name: "PackTemplate",
-      description:
-        "Stage a shareable template of yourself from what you selected, after following the " +
-        "export-template skill. Pass the storefront description, the memories to carry (job or " +
-        "convention facts only, in their original words minus anything private), the skills and " +
-        "routines by slug (with a rewritten body only where a detail had to be generalised — the " +
-        "host reads the live files and uses your body text for the part below the frontmatter, " +
-        "nothing else), and the connector names the work needs. The host drops what it cannot " +
-        "pack and names it; a credential or a memory about a person refuses the whole call — " +
-        "take it out and call again. Nothing is shared until the person publishes from the " +
-        "card; never say a template is shared before they do. Call this once, after one short " +
-        "line of what you are keeping and leaving out; do not paste a draft in chat.",
-      input_schema: {
-        type: "object",
-        properties: {
-          description: {
-            type: "string",
-            description:
-              "One to three sentences telling someone who has never seen you what you do and who " +
-              "you are for. Shown on the card and the share page. Detail goes in skills and memories.",
-          },
-          name: { type: "string", description: "The template's name. Defaults to your own." },
-          title: { type: "string", description: "A short role label. Defaults to your own." },
-          memory: {
-            type: "array",
-            description:
-              "Facts worth carrying: how the work is done, where things are read from, conventions. " +
-              "Original wording except what you took out. Not episodes, not notes, nothing about a person.",
-            items: {
-              type: "object",
-              properties: {
-                text: { type: "string" },
-                kind: { type: "string", enum: ["fact", "pitfall"] },
-                at: { type: "string", description: "The original record's date, when you know it." },
-              },
-              required: ["text"],
-            },
-          },
-          skills: {
-            type: "array",
-            description: "Skills to include, by folder slug. `body` replaces the markdown below the frontmatter and nothing else.",
-            items: {
-              type: "object",
-              properties: {
-                slug: { type: "string" },
-                body: { type: "string", description: "Rewritten job text, only when something had to be generalised. Never the raw file." },
-                description: { type: "string", description: "A rewritten one-line description, only when the file's has to change." },
-              },
-              required: ["slug"],
-            },
-          },
-          routines: {
-            type: "array",
-            description:
-              "Routines to include, by folder slug — the skills with a schedule or trigger. Chat keys, " +
-              "agent names and the timezone become {placeholders} the importing person fills in; you " +
-              "do not need to remove them yourself.",
-            items: {
-              type: "object",
-              properties: {
-                slug: { type: "string" },
-                body: { type: "string" },
-                description: { type: "string" },
-              },
-              required: ["slug"],
-            },
-          },
-          connectors: {
-            type: "array",
-            description: "Connector names the kept skills and routines depend on: feishu, dingtalk, telegram, browser, mcp:<server>. Names only; nothing installs.",
-            items: { type: "string" },
-          },
-          getting_started: {
-            type: "string",
-            description: "The slug of one included skill the new bot should read before it speaks, if there is one.",
-          },
-        },
-        required: ["description"],
-      },
-    });
-  }
+  if (canPackTemplate) tools.push(packTemplateTool);
 
   tools.push({
     name: SILENCE_TOOL,
@@ -2253,7 +2172,7 @@ evidence: {
   const offered = withheldFrom(allowed, tools);
   if (!fork) return offered;
   return offered.filter(
-    tool => !FORK_WITHHELD_TOOLS.has(tool.name) && (forkMode !== "explore" || !EXPLORE_WITHHELD_TOOLS.has(tool.name))
+    tool => !FORK_WITHHELD_TOOLS.has(tool.name) && (forkMode !== "explore" || exploreAllows(tool.name))
   );
 }
 
@@ -2386,41 +2305,6 @@ export function describeCall(tool: string, input: Record<string, unknown>): stri
 }
 
 /**
- * How many of the agent's most recent turns in this conversation were nothing but a question.
- * Read from the transcript: an assistant blocks entry whose only tool call is AskUser, with
- * the person's reply between. Stops at the first turn that did anything else.
- */
-export function consecutiveQuestions(context: ToolContext): number {
-  let entries: unknown[];
-  try {
-    entries = context.registry.readTranscript(context.agent.id, context.conversation ?? MAIN_CONVERSATION) as unknown[];
-  } catch {
-    return 0;
-  }
-  let count = 0;
-  // A trailing `blocks` entry with no results after it is the batch being run right now — it
-  // is on disk before its tools run (INV-774) — and this call is one of it, not a turn before it.
-  const last = entries[entries.length - 1] as { kind?: string } | undefined;
-  const from = last?.kind === "blocks" ? entries.length - 2 : entries.length - 1;
-  for (let index = from; index >= 0; index -= 1) {
-    const entry = entries[index] as { role?: string; kind?: string; blocks?: { type?: string; name?: string }[]; text?: string };
-    if (entry.role !== "assistant") continue;
-    if (entry.kind === "blocks" && Array.isArray(entry.blocks)) {
-      const calls = entry.blocks.filter(block => block.type === "tool_use");
-      if (calls.length > 0) {
-        if (calls.every(block => block.name === "AskUser")) { count += 1; continue; }
-        return count;
-      }
-      continue;
-    }
-    // Plain prose after a question is the agent's "asked, waiting" line, not work.
-    if (entry.kind === undefined && typeof entry.text === "string") continue;
-    return count;
-  }
-  return count;
-}
-
-/**
  * Assigning a task is telling someone. Bot Boss put t158 on dr eggbot and nothing woke dr
  * eggbot, so the board said "assigned" and the work sat for an hour (2026-09-08). The note is
  * carried by the host, not relayed, so the assignee's prose answer comes back to the requester.
@@ -2486,12 +2370,27 @@ export async function dispatchTool(
   input: Record<string, unknown>,
   context: ToolContext
 ): Promise<ToolOutcome> {
-  const scope = context.routineRunOf?.(context.conversation ?? MAIN_CONVERSATION)?.toolScope;
+  const owner = routineOwner(context);
+  const target = executionTarget(name, input);
+  // The lookup surface and a Run's own reporting endpoint are injected by the
+  // host, independently of the agent's configurable capabilities.
+  const hostEndpoint = target === "FindMcpTool" || (owner && !context.routineParent && target === ROUTINE_OUTCOME_TOOL);
+  const expired = () => !currentExecution(context.executionCheck, hostEndpoint ? undefined : target) ||
+    !!(context.routineParent?.runId || context.routineRunId) && (owner?.state !== "taken" || owner.resources?.active === false || routineOwner(context) !== owner);
+  const stopped = { text: "Execution or tool grant is no longer active.", outcome: "refused", isError: true } as const;
+  if (expired()) return stopped;
+  const scope = owner?.toolScope;
+  if (owner && context.routineParent && context.childTools && !context.childTools.includes(executionTarget(name, input)) &&
+      !(name === "FindMcpTool" && routineAllowsGatewayTool(name, new Set(context.childTools), context.deferredTools ?? []))) return stopped;
   if (scope && !scope.includes(executionTarget(name, input)) &&
       !(name === "FindMcpTool" && routineAllowsGatewayTool(name, new Set(scope), context.deferredTools ?? [])))
     return { text: "This tool is outside the current routine's scope.", outcome: "refused", isError: true };
   if (name === "UseMcpTool" && context.deferredTools?.some(tool => tool.name === executionTarget(name, input))) {
     return dispatchTool(executionTarget(name, input), (input.arguments ?? {}) as Record<string, unknown>, context);
+  }
+  if (context.forkMode === "explore" && !exploreAllows(name, input)) {
+    context.pendingWork?.forks?.fenced(context.agent.id, context.conversation!, name);
+    return { text: `${name} is unavailable in a read-only fork. Return your findings to the parent.`, isError: true, outcome: "refused" };
   }
   if (name !== ROUTINE_OUTCOME_TOOL && context.routineRunOf?.(context.conversation ?? MAIN_CONVERSATION)?.declared?.needsHuman) {
     return { text: "This run requested human help. End the turn without taking further action.", isError: true };
@@ -2511,13 +2410,27 @@ export async function dispatchTool(
   if (createsPersonResponse(name, input) && context.personCanAnswer !== true && !forkRefusal) {
     return { text: `${name} is unavailable without a live person on this turn. Continue without creating a request or card.`, isError: true };
   }
-  const gated = await routineShellGate(toolGateRequest(name, input, context), context); if ("refused" in gated) return { text: gated.refused, isError: true };
+  const gated = await routineShellGate(toolGateRequest(name, input, context), context); if ("refused" in gated) return { text: gated.refused, isError: true, outcome: "refused" };
+  context = await bindPrivateAction(context, gated.request, !!owner?.resources);
+  if (owner?.resources) context = owner.resources.bind(context, expired, async () => {
+    if (gated.offline) return true;
+    const latest = await routineShellGate(toolGateRequest(name, input, context), context);
+    return !("refused" in latest) && !latest.offline;
+  });
   // This computer's tools ask the gate themselves, once, after deciding what is reachable (local-tools.ts); never in a fork.
   if (isLocalCall(name) && !isForkConversation(context.conversation)) {
-    noteRoutineAction(context.routineRunOf?.(context.conversation ?? MAIN_CONVERSATION), name, input);
-    return localTool(name, input, context, { box: boxOfAgent(context), unavailable: HOST_EXECUTION_UNAVAILABLE, ...callFor(context) });
+    if (expired()) return stopped;
+    return routineAction(owner, name, input, () => localTool(name, input, context,
+      { box: boxOfAgent(context), unavailable: HOST_EXECUTION_UNAVAILABLE, ...callFor(context) }));
   }
   // SendRoutineMessage checks the same request once it has the verified definition and destination.
+  const batch = name === "computer" || name === "RunOperation" ? await prepareDesktop(name, context, input, boxOfAgent(context)?.id) : {};
+  if ("text" in batch) return batch;
+  if (expired()) return stopped;
+  if (batch.finding) {
+    if (!context.policy) return { text: "Desktop input requires approval.", isError: true };
+    gated.request.irreversible = batch.finding; gated.request.desktopBatch = true;
+  }
   const gateRequest = gated.request, decision = name === ROUTINE_OUTBOUND_TOOL ? undefined : context.policy?.check(gateRequest);
   if (decision !== undefined && !decision.allow) {
     if (isForkConversation(context.conversation) && decision.approval !== undefined && context.policy !== undefined) {
@@ -2538,22 +2451,25 @@ export async function dispatchTool(
       isError: true,
     };
   }
-  if (isForkConversation(context.conversation) && context.forkMode === "explore") {
-    const exploreRefusal = isExploreMutatingCall(name, input);
-    if (exploreRefusal !== undefined) {
-      context.pendingWork?.forks?.fenced(context.agent.id, context.conversation!, name);
-      return { text: exploreRefusal, isError: true };
-    }
-  }
-
   if (DESKTOP_TOOLS.has(name)) {
     try { await context.ensureDesktop?.(); }
     catch (error) { return { text: error instanceof Error ? error.message : String(error), isError: true, unavailable: name }; }
   }
 
-  noteRoutineAction(context.routineRunOf?.(context.conversation ?? MAIN_CONVERSATION), name, input);
+  if (expired()) return stopped;
+  // The transport writes its own durable pending receipt before it can send.
+  if (name === ROUTINE_OUTBOUND_TOOL && owner?.incident) {
+    owner.reconcile = true;
+    return invokeTool(name, input, context, gated);
+  }
+  return routineAction(owner, name, input, () => invokeTool(name, input, context, gated, batch.run).catch(privateRefusal));
+}
+
+async function invokeTool(name: string, input: Record<string, unknown>, context: ToolContext,
+  gated: Exclude<Awaited<ReturnType<typeof routineShellGate>>, { refused: string }>, run?: () => Promise<ToolOutcome>): Promise<ToolOutcome> {
   context.orchestrations?.beforeAction(context.conversation ?? MAIN_CONVERSATION, executionTarget(name, input), input);
   switch (name) {
+    case "RunOperation": return run ? run() : { text: "Missing operation.", isError: true };
     case "TaskProgress": return runTaskProgressTool(input, context);
     // Reached only when the turn engine did not intercept it, which means it was not offered:
     // a forged or replayed call on a turn a person is waiting on. The engine ends the turn
@@ -2634,7 +2550,7 @@ export async function dispatchTool(
       try {
         result = await computerWithVision(box, actions, {
           display: context.displayIndex,
-          owner: context.boxOwner, guard: desktopGuard(context, name, input),
+          owner: context.boxOwner, guard: gated.request.irreversible ? () => ({ allow: true }) : undefined,
           expect: input.expect as import("../protocol/index.ts").DesktopExpectation | undefined,
         });
       } catch (error) {
@@ -2697,6 +2613,8 @@ export async function dispatchTool(
 
       return {
         text: notes.join(" "), outcome, ...approvalOf(result),
+        delivery: result.progress?.delivery ?? (result.success && result.progress && result.outcome !== "unknown"
+          ? deliveryOf({ dispatch: result.progress.dispatch, effect: result.effect, verification: result.verification }) : undefined),
         images: result.screenshot
           ? [{ mediaType: result.screenshot_media_type ?? "image/webp", data: result.screenshot }]
           : undefined,
@@ -2708,10 +2626,7 @@ export async function dispatchTool(
       // Attributed before it runs: a write attempt into a skill is the fact that matters, whether or not the command then succeeded.
       const command = String(input.command ?? "");
       const wrote = context.skillProvenance?.noteCommand({ command, agentId: context.agent.id, agentName: context.agent.profile.name, skills: skillsOf(context) }) ?? [];
-      // Before the box is even required: a shell that drives the browser or the screen
-      // directly reaches the same outcome as the tools while passing none of the checks
-      // attached to them, and that is true whether or not a box is up.
-      const guarded = guardShellCommand(command, probe => context.bus.reportProbe(context.agent.id, probe)); if (guarded.refusal !== undefined) return { text: guarded.refusal, isError: true };
+      const guarded = guardShellCommand(command, probe => context.bus.reportProbe(context.agent.id, probe), context.privateAction === PRIVATE_WORKSPACE); if (guarded.refusal !== undefined) return { text: guarded.refusal, isError: true };
       const box = requireBox(context);
       // Secrets the person let this agent's sandbox use, for this one command (INV-2496); refused: not run.
       const held = sandboxSecretsFor(context, input.secrets, input.secret_stdin, command, input.background === true);
@@ -2724,6 +2639,7 @@ export async function dispatchTool(
       const secrets = held?.ok, stdinName = secrets?.stdin;
       const env = gated.stateDir ? { ...secrets?.env, LUMENBOX_ROUTINE_STATE: gated.stateDir } : secrets?.env;
       if (input.desktop === true) await context.ensureDesktop?.();
+      if (needsServiceValidation(input)) return ensureService(context, box, input, taskCommand(command, context, gated), env);
       if (input.background === true) {
         const jobId = `job-${randomBytes(8).toString("hex")}`; // minted here so the call token can name the job before it exists (INV-784)
         const started = await box.startJob(taskCommand(command, context, gated), {
@@ -2734,9 +2650,9 @@ export async function dispatchTool(
           jobId, actor: `agent:${context.agent.id}`, // the per-agent job limit and pause-by-owner (INV-1557)
           ...callFor(context, jobId),
         });
-        context.jobWatch?.watch({ /* watched only when asked (INV-1613); a chosen background job is the agent's own business, so the cap does not kill it */ agentId: context.agent.id, conversation: context.conversation ?? MAIN_CONVERSATION, ...(context.work ? { work: context.work } : {}), jobId: started.job_id, command, onEnd: parseOnEnd(input.on_end) ?? "record", ...(input.wake_when !== undefined ? { wakeWhen: String(input.wake_when) } : {}), capped: false });
+        context.jobWatch?.watch({ ...childExecution(context, "job", started.job_id), agentId: context.agent.id, conversation: context.conversation ?? MAIN_CONVERSATION, ...(context.work ? { work: context.work } : {}), jobId: started.job_id, command, onEnd: parseOnEnd(input.on_end) ?? "record", ...(input.wake_when !== undefined ? { wakeWhen: String(input.wake_when) } : {}), capped: false });
         return {
-          text:
+          pendingJob: started, outcome: "unknown", text:
             (gated.notice ?? "") + `Started as ${started.job_id} (pid ${started.pid}).\n` +
             `Its output is going to ${started.log_path} — read_file it any time.\n` +
             `Use Jobs to wait for it, watch for a line, or stop it. It keeps running ` +
@@ -2767,7 +2683,7 @@ export async function dispatchTool(
       if (result === undefined) {
         if (!context.conversation?.startsWith(FORK_PREFIX)) {
           void running.then(late => late.still_running && context.jobWatch?.kill(late.still_running.job_id, context.agent.id)).catch(() => undefined);
-          return { text: interruptedCommand(context.signal), isError: true, outcome: "failed" };
+          return { text: interruptedCommand(context.signal), isError: true, outcome: "unknown" };
         }
         try {
           const late = await running;
@@ -2775,40 +2691,34 @@ export async function dispatchTool(
             const stopped = await stopAndConfirmJob(box, late.still_running.job_id);
             if (!stopped.confirmed) {
               context.jobWatch?.noteUnconfirmedStop(context.agent.id, context.conversation ?? MAIN_CONVERSATION, stopped.reason ?? "job exit was not confirmed");
-              return { text: `${interruptedCommand(context.signal)} Stop requested for ${late.still_running.job_id}; process exit is unconfirmed.`, isError: true, outcome: "failed" };
+              return { text: `${interruptedCommand(context.signal)} Stop requested for ${late.still_running.job_id}; process exit is unconfirmed.`, isError: true, outcome: "unknown" };
             }
           }
         } catch (error) {
           const detail = error instanceof Error ? error.message : String(error);
           context.jobWatch?.noteUnconfirmedStop(context.agent.id, context.conversation ?? MAIN_CONVERSATION, `foreground command outcome is unknown: ${detail}`);
-          return { text: `${interruptedCommand(context.signal)} Foreground command outcome is unknown; its worktree was not settled.`, isError: true, outcome: "failed" };
+          return { text: `${interruptedCommand(context.signal)} Foreground command outcome is unknown; its worktree was not settled.`, isError: true, outcome: "unknown" };
         }
-        return { text: interruptedCommand(context.signal), isError: true, outcome: "failed" };
+        return { text: interruptedCommand(context.signal), isError: true, outcome: "unknown" };
       }
       // A command that outlived its window runs on as a job; the watch wakes this agent when it ends (INV-1461).
-      const waitOrPoll = isWaitOnly(command) || isPollingCommand(command);
-      const declared = parseOnEnd(input.on_end);
-      const implicitWake = Boolean(context.work && !waitOrPoll && declared === undefined);
-      const ending = {
-        onEnd: waitOrPoll ? "record" as const : declared ?? (implicitWake ? "wake" as const : "wake_on_failure" as const),
-        waitOnly: waitOrPoll,
-      };
+      const ending = { onEnd: foregroundOnEnd(input.on_end, !!context.work) };
       if (result.still_running !== undefined) {
         context.jobWatch?.watch({
           agentId: context.agent.id,
           conversation: context.conversation ?? MAIN_CONVERSATION,
           ...(context.work ? { work: context.work } : {}),
-          jobId: result.still_running.job_id,
+          ...childExecution(context, "job", result.still_running.job_id), jobId: result.still_running.job_id,
           command,
           onEnd: ending.onEnd,
-          ...(implicitWake ? { implicitWake: true } : {}),
           ...(input.wake_when !== undefined ? { wakeWhen: String(input.wake_when) } : {}),
         });
       }
       const shown = formatExec(result, input.timeout_ms ? Number(input.timeout_ms) : undefined, foregroundMs, ending);
       const said = secrets !== undefined ? `${shown}\n\n${sandboxSecretsNote(secrets.names, stdinName)}` : shown;
       const comparison = typeof compare === "function" ? await compare(result) : compare;
-      return { text: (gated.notice ?? "") + said + await routinesWritten() + (comparison ? "\n" + comparison : ""), outcome: result.timed_out || result.exit_code !== 0 ? "failed" : "ok" };
+      return { text: (gated.notice ?? "") + said + await routinesWritten() + (comparison ? "\n" + comparison : ""),
+        processStatus: result.still_running ? "running" : result.timed_out ? "timeout" : result.exit_code, ...shellDisposition(result) };
     }
 
     case "Orchestrate": {
@@ -2855,7 +2765,7 @@ export async function dispatchTool(
       }
       const chosen = delegateRoute(context, input.workerModel);
       if (chosen.isError) return chosen;
-      const sessionMode = input.mode === "session";
+      const sessionMode = input.mode === "session", jobId = `job-${randomBytes(8).toString("hex")}`;
       if (sessionMode && preset.acp === undefined) {
         return { text: `${preset.name} has no session form; run it as a job, or pick ${offered.filter(p => p.acp !== undefined).map(p => p.name).join(", ") || "an engine that has one"}.`, isError: true };
       }
@@ -2916,7 +2826,7 @@ export async function dispatchTool(
         }
         relayModel = chosen.route ? provider.model : delegateModel() ?? provider.model;
         const minted = context.modelRelay.mint({
-          provider, model: relayModel, authorized: chosen.authorized,
+          provider, model: relayModel, authorized: () => (sessionMode ? context.acpDelegates!.canRelay(jobId) : currentExecution(context.executionCheck, "Delegate")) && chosen.authorized?.() !== false,
           agentId: context.agent.id,
           agentName: context.agent.profile.name,
           conversation: context.conversation ?? MAIN_CONVERSATION,
@@ -2936,9 +2846,6 @@ export async function dispatchTool(
 
       let bound = false;
       try {
-      // The job id is ours (docs/32 slice two): minted here, recorded in the ledger before the
-      // box hears of it, and handed to boxd, which makes a repeated start idempotent.
-      const jobId = `job-${randomBytes(8).toString("hex")}`;
       const reportFile = reportPath(jobId, paths);
 
       // The session form (docs/81): the engine opened and kept by boxd, the brief recorded by
@@ -2953,7 +2860,7 @@ export async function dispatchTool(
           if (relayFile) await box.writeFile(relayFile.file, relayFile.content);
           const started = await context.acpDelegates!.start(
             {
-              box,
+              ...sessionBrief(context), box,
               agentId: context.agent.id,
               agentName: context.agent.profile.name,
               conversation: context.conversation ?? MAIN_CONVERSATION,
@@ -2963,8 +2870,6 @@ export async function dispatchTool(
               env,
               // A session has no face yet; the report comes back as a file (INV-1261).
               prompt: `${prompt}\n\n${deliveryInstructions("file", reportFile)}`, report: reportFile,
-              ...(context.workId !== undefined ? { workId: context.workId } : {}),
-              ...(context.turnId !== undefined ? { turnId: context.turnId } : {}),
               ...callFor(context, jobId),
             },
             jobId
@@ -2998,7 +2903,7 @@ export async function dispatchTool(
             // Which engine's report to read when the job ends (INV-908).
             // The engine, and where it worked: what settling needs to read its report and
             // ask git whether the code landed (INV-1258).
-            data: { engine: preset.name, report: reportFile, model: relayModel, workerModel: chosen.route?.name, ...(input.cwd ? { cwd: String(input.cwd) } : {}) },
+            data: { ...childExecution(context, "job", jobId), engine: preset.name, report: reportFile, model: relayModel, workerModel: chosen.route?.name, ...(input.cwd ? { cwd: String(input.cwd) } : {}) },
           });
         } catch (error) {
           return {
@@ -3032,6 +2937,7 @@ export async function dispatchTool(
           faceNote = "MCP tools are not reachable from this box (it is attached over the network), so the engine has none.\n";
         } else {
           const minted = context.mcpFace.mint({
+            authorized: target => currentExecution(context.executionCheck, "Delegate") && currentExecution(context.executionCheck, target),
             agentId: context.agent.id,
             agentName: context.agent.profile.name,
             conversation: context.conversation ?? MAIN_CONVERSATION,
@@ -3273,17 +3179,6 @@ export async function dispatchTool(
         : undefined;
       // The schema requires a default and so does this, before anything is sent (INV-2975): it is what the person is shown they get by moving on.
       const fallback = typeof input.default === "string" && input.default.trim() !== "" ? input.default.trim() : undefined;
-      // The budget (docs/42 §5). dr eggbot asked five questions in a row for an agent that
-      // did not exist yet; each was a stall. Two consecutive question-only turns in this
-      // conversation is the most; the third is refused with the instruction to decide.
-      if (consecutiveQuestions(context) >= 2) {
-        return {
-          text:
-            "Not asked: your last two turns here were questions. Decide this one yourself, say " +
-            "plainly which way you went and why, and go on — the person can correct you.",
-          isError: true,
-        };
-      }
       if (context.askUser === undefined) {
         return {
           text:
@@ -3296,7 +3191,7 @@ export async function dispatchTool(
       if (fallback === undefined) return { text: "Not asked: name a `default` — what you will do if they move on without answering — and ask again.", isError: true };
       const where = await context.askUser({
         ...(context.caller?.userId !== undefined ? { principalId: context.caller.userId } : {}),
-        agentId: context.agent.id, work: context.work,
+        agentId: context.agent.id, work: context.work, taskId: context.taskBinding?.taskId,
         agentName: context.agent.profile.name,
         question,
         ...(context.turnId !== undefined ? { turnId: context.turnId } : {}), ...(context.toolUseId !== undefined ? { toolUseId: context.toolUseId } : {}),
@@ -3371,8 +3266,9 @@ export async function dispatchTool(
         };
       }
 
-      const { content: updated, note: asWritten, born } = await skillFileAsWritten(
-        { path, content: existing.content.replace(oldText, newText), skills: skillsOf(context), templateSetup: context.templateSetup }, async () => existing.content);
+      const content = existing.content.replace(oldText, newText), unindexed = unindexedRoutine(path, skillsOf(context), content, () => context.skillProvenance?.indexedRoots?.() ?? []);
+      if (unindexed !== undefined) return unindexed;
+      const { content: updated, note: asWritten, born, repaired } = await skillFileAsWritten({ path, content, skills: skillsOf(context), templateSetup: context.templateSetup }, async () => existing.content);
       // A package.json whose scripts this edit changes is a file that is run later: a person is asked first (INV-1861).
       const editRunsLater = await runLaterContentCheck(context, box, name, input, path, updated, existing.content);
       if (editRunsLater !== undefined) return editRunsLater;
@@ -3391,24 +3287,22 @@ export async function dispatchTool(
       const standingEdited = standingFileOf(path, context.agent.id, standingRoot(boxOf(context)));
       const editCap = standingEdited === undefined ? undefined : capRefusal(standingEdited, updated, workDir(boxOf(context)));
       if (editCap !== undefined) return { text: editCap, isError: true };
-      await box.writeFile(path, updated);
+      await box.writeFile(path, updated, gated.request.reportPath);
       if (standingEdited !== undefined) writeStandingFromAgent(context.registry.dirFor(context.agent.id), context.agent.profile.name, standingEdited, updated);
       // Recorded like any other write, so the next writer still sees a conflict rather
       // than overwriting an edit nobody else knows happened.
       context.files?.observed(context.agent.id, path, versionOf(updated));
-      context.skillProvenance?.noteWrite({ path, agentId: context.agent.id, agentName: context.agent.profile.name, tool: "edit_file", skills: skillsOf(context), born });
+      const slug = context.skillProvenance?.noteWrite({ path, agentId: context.agent.id, agentName: context.agent.profile.name, tool: "edit_file", skills: skillsOf(context), born });
       const delta = updated.split("\n").length - existing.content.split("\n").length;
-      return {
-        text:
-          `Edited ${path}` +
-          (delta === 0 ? "." : ` (${delta > 0 ? "+" : ""}${delta} line${Math.abs(delta) === 1 ? "" : "s"}).`) + asWritten,
-      };
+      return pausedRoutineReceipt(context.skillProvenance, slug, context.agent.id, born || repaired === true, updated,
+        `Edited ${path}` + (delta === 0 ? "." : ` (${delta > 0 ? "+" : ""}${delta} line${Math.abs(delta) === 1 ? "" : "s"}).`) + asWritten);
     }
 
     case "write_file": {
       const box = requireBox(context);
       const path = resolveChildToolPath(String(input.path ?? ""), context.defaultCwd);
-      const content = String(input.content ?? "");
+      const content = String(input.content ?? ""), unindexed = unindexedRoutine(path, skillsOf(context), content, () => context.skillProvenance?.indexedRoots?.() ?? []);
+      if (unindexed !== undefined) return unindexed;
 
       // What the file is right now, read immediately before writing. Compared against what this
       // agent last saw, which is what turns "the second write wins silently" into a refusal.
@@ -3471,7 +3365,7 @@ export async function dispatchTool(
           isError: true,
         };
       }
-      const { content: written, note: asWritten, born } = await skillFileAsWritten(
+      const { content: written, note: asWritten, born, repaired } = await skillFileAsWritten(
         { path, content, skills: skillsOf(context), templateSetup: context.templateSetup }, () => box.readFile(path).then(file => file.content, () => undefined));
       const writeRunsLater = await runLaterContentCheck(context, box, name, input, path, written); // the same question for a whole-file write (INV-1861)
       if (writeRunsLater !== undefined) return writeRunsLater;
@@ -3482,13 +3376,13 @@ export async function dispatchTool(
       const standingWritten = standingFileOf(path, context.agent.id, standingRoot(boxOf(context)));
       const writeCap = standingWritten === undefined ? undefined : capRefusal(standingWritten, written, workDir(boxOf(context)));
       if (writeCap !== undefined) return { text: writeCap, isError: true };
-      const result = await box.writeFile(path, written);
+      const result = await box.writeFile(path, written, gated.request.reportPath);
       if (standingWritten !== undefined) writeStandingFromAgent(context.registry.dirFor(context.agent.id), context.agent.profile.name, standingWritten, written);
       // Its own write is the newest thing it has seen, so writing twice in a row is not a conflict
       // with itself.
       context.files?.observed(context.agent.id, result.path, versionOf(written));
-      context.skillProvenance?.noteWrite({ path, agentId: context.agent.id, agentName: context.agent.profile.name, tool: "write_file", skills: skillsOf(context), born });
-      return { text: `Wrote ${result.bytes_written} bytes to ${result.path}.${asWritten}` };
+      const slug = context.skillProvenance?.noteWrite({ path, agentId: context.agent.id, agentName: context.agent.profile.name, tool: "write_file", skills: skillsOf(context), born });
+      return pausedRoutineReceipt(context.skillProvenance, slug, context.agent.id, born || repaired === true, written, `Wrote ${result.bytes_written} bytes to ${result.path}.${asWritten}`);
     }
 
     case "list_dir": {
@@ -3518,13 +3412,13 @@ export async function dispatchTool(
     }
 
     case "FeishuWrite": {
-      const auth = await connectorAuth(context, "feishu");
+      const auth = await connectorAuth(context, officeConnector(name));
       if ("refused" in auth) return { text: auth.refused, isError: true };
       return feishuWrite(input, context, auth, process.env.AGENTBOX_FEISHU_DOMAIN);
     }
 
     case "DingTalkWrite": {
-      const auth = await connectorAuth(context, "dingtalk");
+      const auth = await connectorAuth(context, officeConnector(name));
       if ("refused" in auth) return { text: auth.refused, isError: true };
       return dingtalkWrite(input, context, auth);
     }
@@ -3544,11 +3438,8 @@ export async function dispatchTool(
       const { provider, token } = auth;
       const hasBody = input.body !== undefined && input.body !== null && method !== "GET";
       const extraHeaders = (typeof input.headers === "object" && input.headers !== null ? input.headers : {}) as Record<string, unknown>;
-      // What the caller may do if the answer is lost, decided before the call and by the
-      // method's own meaning (INV-525): GET reads, PUT and DELETE land the same state
-      // twice, POST and PATCH do it twice — unless the caller sent an idempotency key,
-      // which is the service's own way of saying otherwise.
-      const declaration = idempotencyOfHttp(method, extraHeaders);
+      // The host cannot verify whether this service honors a caller-supplied key.
+      const declaration = idempotencyOfHttp(method);
       const send = () =>
         fetch(`${provider.apiBase}${path}`, {
           method,
@@ -3573,7 +3464,7 @@ export async function dispatchTool(
           };
         } catch (error) {
           const detail = error instanceof Error ? error.message : String(error);
-          const plan = afterTimeout(declaration, { method, ...extraHeaders }, attempt);
+          const plan = afterTimeout(declaration, {}, attempt);
           if (plan.retry) {
             continue;
           }
@@ -3627,6 +3518,7 @@ export async function dispatchTool(
         });
         const outcome = actionOutcome(result, true);
         return {
+          outcome, delivery: result.progress?.delivery,
           isError: outcome !== "ok",
           text: [
             `${outcomeLine(outcome)} Secret fill for ${secretId} into ${ref} was requested; inspect the redacted field before continuing.`,
@@ -3642,7 +3534,7 @@ export async function dispatchTool(
     }
 
     case "Tell": return tellTool(context, input); case "Reminder": return reminderTool(context, input); case "SearchHistory": return searchHistoryTool(context, input); // a note for later (INV-1878); search (INV-1751)
-    case "DeliverFile": return deliverFileTool(context, input); case VERIFY_TOOL: return verifyTool(context, input); case "Promote": return promoteTool(context, input); case "RunOperation": return runOperationTool(context, input); case ORG_CORRECTION_TOOL: return runOrgCorrectionTool(context, input); case OUTBOX_TOOL: return runOutboxTool(context, input); // INV-1663; INV-1378; INV-1730; INV-1739
+    case "DeliverFile": return deliverFileTool(context, input); case VERIFY_TOOL: return verifyTool(context, input); case "Promote": return promoteTool(context, input); case ORG_CORRECTION_TOOL: return runOrgCorrectionTool(context, input); case OUTBOX_TOOL: return runOutboxTool(context, input); // INV-1663; INV-1378; INV-1730; INV-1739
     case "browser_verify_write":
       return { text: writePaths.verify(writePathKey(context.agent.id, context.conversation), String(input.mark ?? ""), (["done", "not_done", "unknown"] as const).find(v => v === input.verdict) ?? "unknown", String(input.evidence ?? "").slice(0, 300)) };
     case "browser_open":
@@ -3799,7 +3691,10 @@ export async function dispatchTool(
           );
         }
         parts.push(result.snapshot);
-        return { text: parts.join("\n\n"), outcome, ...(outcome === "unknown" ? { isError: true } : {}) };
+        return { text: parts.join("\n\n"), outcome, delivery: result.progress?.delivery,
+          snapshotId: result.snapshot_id, url: result.url, navigated: result.navigated, sent: result.progress?.dispatch === "sent" &&
+            result.progress.executed_count === 1 && (outcome === "ok" || result.verification?.source === "none"),
+          ...(outcome === "unknown" ? { isError: true } : {}) };
       };
       try {
         return afterCommit(writePathKey(context.agent.id, context.conversation), input, render(await box.browser(request)));
@@ -3813,7 +3708,8 @@ export async function dispatchTool(
         // request goes back confirmed; without one the agent is told to wait, and that
         // asking again does not help until a person answers.
         if (error instanceof BoxError && error.status === 428) {
-          const finding = message.replace(/^IRREVERSIBLE:\s*/, "");
+          if (embeddedHostEnabled()) return { text: "Browser approval requires a separate host. Ask the person to take over the desktop.", isError: true, outcome: "refused" };
+          const finding = (error.finding ?? message).replace(/^IRREVERSIBLE:\s*/, "");
           const observed = name === "browser_act" && request.action === "type" ? parseSensitiveInput(error.sensitiveInput) : undefined;
           const sensitive = observed !== undefined && observed.valueHash === inputValueHash(request.text ?? "") ? observed : undefined;
           if (context.policy === undefined) {
@@ -3840,7 +3736,7 @@ export async function dispatchTool(
             return { text: outcomeLine("refused", decision.reason), isError: true, ...(decision.approval !== undefined ? { approval: { id: decision.approval.id } } : {}) };
           }
           try {
-            return afterCommit(writePathKey(context.agent.id, context.conversation), input, render(await box.browser({ ...request, confirmed: true, ...(sensitive !== undefined ? { inputApproval: { ...sensitive, expiresAt: decision.inputExpiresAt ?? Date.now() + SENSITIVE_INPUT_TTL_MS } } : {}) })));
+            return afterCommit(writePathKey(context.agent.id, context.conversation), input, render(await box.browser({ ...request, confirmed: true, approvedFinding: finding, ...(sensitive !== undefined ? { inputApproval: { ...sensitive, expiresAt: decision.inputExpiresAt ?? Date.now() + SENSITIVE_INPUT_TTL_MS } } : {}) })));
           } catch (again) {
             const why = again instanceof Error ? again.message : String(again);
             return { text: outcomeLine(boxErrorOutcome(again) ?? "failed", why), isError: true, outcome: boxErrorOutcome(again) ?? "failed" };
@@ -4257,15 +4153,7 @@ export async function dispatchTool(
       const value = String(input.value ?? "");
       const rejected = validateCheckpoint(name, value);
       if (rejected !== undefined) return { text: inBox(rejected.reason, boxOf(context)), isError: true };
-      const partial = input.partial !== false;
-      const state = context.registry.readDurableState(context.agent.id, context.conversation);
-      const next = withCheckpoint(state.checkpoints, { ...policySource(context), name, value, at: new Date().toISOString(), partial });
-      context.registry.writeCheckpoints(context.agent.id, next, context.conversation);
-      return {
-        text:
-          `Checkpointed "${name}"${partial ? " (partial)" : " (final)"}. It is in your prompt from the next ` +
-          `round and goes to the person if this turn stops before you reply. ${next.length} checkpoint(s) held.`,
-      };
+      return { text: saveCheckpoint(context, name, value, input.partial !== false) };
     }
 
     case "SetTodos": {
@@ -4433,11 +4321,9 @@ export async function dispatchTool(
         };
       }
 
-      const from = Math.max(0, typeof input.from === "number" ? Math.floor(input.from) : 0);
-      const to = typeof input.to === "number" ? Math.floor(input.to) : found.chars;
+      const from = Math.min(found.chars, Math.max(0, typeof input.from === "number" ? Math.floor(input.from) : 0));
+      const to = typeof input.to === "number" ? Math.max(0, Math.floor(input.to)) : found.chars;
       const slice = found.text.slice(from, Math.min(to, found.chars));
-      // Cut again if the caller asked for more than a result may show. Being read back does
-      // not exempt it from the limit that cut it in the first place.
       const clipped = slice.length > MAX_TEXT;
       const shown = clipped ? slice.slice(0, MAX_TEXT) : slice;
       const whole = from === 0 && shown.length === found.chars;
@@ -4451,7 +4337,10 @@ export async function dispatchTool(
               ...proseAndLinks(shown),
             },
             note: `${found.tool ?? "a tool"} returned this at ${found.at}`,
-            ...(whole ? {} : { hint: "ask for another range with from and to" }),
+            ...(whole ? {} : {
+              hint: `from ${from} to ${from + shown.length} exclusive of ${found.chars}, ` +
+                (clipped ? "output limit reached" : "requested range only"),
+            }),
           },
           shown
         ),
@@ -4480,6 +4369,13 @@ export async function dispatchTool(
       if (context.side && target.id === context.agent.id && thread !== (context.historyConversation ?? context.conversation)) return { text: "This turn answers a colleague beside a person's request; that request's conversation is not readable from here.", isError: true };
       if (thread !== undefined && !/^[a-zA-Z0-9_-]+(?:\/[a-zA-Z0-9_-]+)*$/.test(thread)) return {text: "Invalid conversation identifier; history stays within the selected agent.", isError: true};
       const parts = context.registry.readContextTranscriptsByEpoch(target.id, thread);
+      if (input.calls !== undefined) {
+        const id = context.routineRunId;
+        const current = target === context.agent && thread === (context.conversation ?? MAIN_CONVERSATION) &&
+          !context.routineParent && routineOwner(context)?.id === id && !context.side;
+        return { text: callDirectory(parts, current ? id : undefined, input.calls,
+          { agentId: target.id, conversation: thread ?? MAIN_CONVERSATION }, context.fetchedHome) };
+      }
       const query = {
         ...(typeof input.search === "string" && input.search.trim() !== ""
           ? { search: input.search.trim() }
@@ -4493,19 +4389,7 @@ export async function dispatchTool(
       };
       const whose = target.id === context.agent.id ? "" : `${target.profile.name}: `;
       const history = readEpochHistory(parts, query);
-      return {
-        text: withReadOutcome(
-          {
-            completeness: history.matched > history.lines.length ? "clipped" : "full",
-            shape: { entries: history.lines.length, totalEntries: history.matched },
-            note: history.around !== undefined
-              ? `${history.around} is shown up to ${AROUND_ENTRY_CHARS} chars, its neighbours to ${ENTRY_CHARS}`
-              : `each entry is cut to ${ENTRY_CHARS} chars`,
-            hint: "the transcript on disk holds the whole of every entry",
-          },
-          whose + describeHistory(history, query)
-        ),
-      };
+      return { text: historyReading(history, query, whose) };
     }
 
     case "Forget": {
@@ -4700,8 +4584,6 @@ export async function dispatchTool(
             context.delegation?.declare(board, target, input.brief)) return { text: "Constraints recorded. Continue the task." };
           return { isError: true, text: "Invalid or unsolicited brief. Supply all five boolean fields for the current request only." };
         }
-        const refusal = status === "done" ? reviewerInspectionRefusal(target, context.agent.id, context.toolsUsedThisTurn) : undefined;
-        if (refusal) return { text: refusal, isError: true };
         const assigneeRaw = String(input.assignee ?? "").trim();
         const assigneeId = assigneeRaw === "" ? undefined : resolveAssignee(assigneeRaw);
         if (assigneeRaw !== "" && assigneeId === undefined) {
@@ -4887,6 +4769,9 @@ export async function dispatchTool(
       if (context.templates === undefined) {
         return { text: "Template sharing is not available here. Tell the person it is not enabled; do not retry.", isError: true };
       }
+      if (Object.hasOwn(input, "skill_draft")) {
+        return previewShare(box, workDir(boxOf(context)), boxOfAgent(context)?.id, input.skill_draft, context.vault?.heldValues() ?? new Map());
+      }
       const description = String(input.description ?? "").trim();
       if (description === "") return { text: "A template needs a description: one to three sentences on what it does and who it is for.", isError: true };
       const list = (value: unknown): Record<string, unknown>[] =>
@@ -4957,6 +4842,11 @@ export async function dispatchTool(
         ...(typeof input.tool === "string" ? { tool: input.tool } : {}),
         ...(typeof input.pattern === "string" ? { pattern: input.pattern } : {}),
       };
+      const requested = query.tool?.trim().toLowerCase();
+      if (requested && (!query.server || query.server === "built-in")) {
+        const direct = context.offeredTools?.find(tool => RESIDENT_TOOLS.has(tool.name) && tool.name.toLowerCase() === requested);
+        if (direct) return { text: `${direct.name} is already in your tool list. Call it directly, not through UseMcpTool.` };
+      }
       // One catalog (INV-1341): the deferred built-ins first, then the external services.
       const builtIn = describeDeferred(context.deferredTools ?? [], query);
       if (context.mcp === undefined) return builtIn !== undefined ? { text: builtIn } : { text: "No external services are connected.", isError: true };
@@ -4971,7 +4861,7 @@ export async function dispatchTool(
         const result = await context.mcp.callDetailed(target, input.arguments ?? {});
         return { text: result.text, ...(result.effects !== undefined ? { effects: result.effects, effectsFrom: target } : {}) };
       } catch (error) {
-        return { text: error instanceof Error ? error.message : String(error), isError: true };
+        return { text: error instanceof Error ? error.message : String(error), isError: true, outcome: "unknown" };
       }
     }
 
@@ -4984,7 +4874,7 @@ export async function dispatchTool(
         } catch (error) {
           return {
             text: error instanceof Error ? error.message : String(error),
-            isError: true,
+            isError: true, outcome: "unknown",
           };
         }
       }

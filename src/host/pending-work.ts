@@ -20,6 +20,8 @@
  * and each pick-up is counted (`resumed`) so it is not picked up forever.
  */
 
+import { recordedParent } from "../agents/recovery-identity.ts";
+import { inheritedRoutine } from "../agents/routine-identity.ts";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { randomUUID } from "node:crypto";
@@ -51,7 +53,7 @@ export interface CommitNote {
   /** The repository's state after the run, in words (INV-1258). */
   worktree?: string;
 }
-export type DropWhy = "restart" | "unrecorded" | "refused" | "cancelled" | "expired" | "withdrawn"; // the last two: a plan whose confirmation ended with no answer (INV-2849)
+export type DropWhy = "unverified-owner" | "restart" | "unrecorded" | "refused" | "cancelled" | "expired" | "withdrawn"; // the last two: a plan whose confirmation ended with no answer (INV-2849)
 
 /**
  * `fork` and `delegate` are the fork ledger's own (docs/32). `pause`, `ext-job` and `reminder`
@@ -129,9 +131,9 @@ export interface SweepDeps {
   fail?: (fork: OpenFork, why: string) => boolean;
   lastWordsOf: (agentId: string, conversation: string) => string | undefined;
   /** Queues a system note durably; returns whether it was admitted. */
-  deliver: (agentId: string, text: string, conversation: string, workId?: string) => boolean;
-  /** Whether a note carrying this tag already waits in the parent's inbox. */
-  noteQueued: (agentId: string, conversation: string, tag: string) => boolean;
+  deliver: (agentId: string, text: string, conversation: string, workId?: string, forkReceipt?: string) => boolean;
+  /** Whether the host receipt for this fork already waits in the parent's inbox. */
+  noteQueued: (agentId: string, conversation: string, forkId: string) => boolean;
   agentExists: (agentId: string) => boolean;
   /**
    * What the box says about a delegated job (docs/32 slice two): running, exited with a
@@ -165,6 +167,7 @@ export class PendingWork {
   private lines = 0;
   /** What a person sees of the same forks (INV-1667): told of every commit and drop, and reachable from wherever the ledger is. */
   forks: ForkEvents | undefined;
+  recoveryStopped?: import("../agents/recovery-identity.ts").RecoveryStop;
 
   constructor(
     path: string | null = pendingWorkPath(),
@@ -249,9 +252,9 @@ export class PendingWork {
    * throws and the caller must not start it — a fork running with no record is the one a restart
    * loses without a word (INV-2644).
    */
-  reopen(fork: { id: string; agentId: string; parent: string; child: string; brief: string; workId?: string }, now = new Date()): void {
+  reopen(fork: { scope?: import("./child-scope.ts").ChildScope; id: string; agentId: string; parent: string; child: string; brief: string; workId?: string }, now = new Date()): void {
     const open = this.open().find(item => item.id === fork.id);
-    if (open === undefined) this.prepare({ ...fork, data: { background: true }, now });
+    if (open === undefined) this.prepare({ ...fork, data: { background: true, scope: fork.scope }, now });
     else if (!open.background) this.detached(fork.id, now);
   }
 
@@ -275,6 +278,11 @@ export class PendingWork {
   }
 
   dropped(id: string, why: DropWhy, now = new Date()): void {
+    if (why === "unverified-owner") {
+      const item = this.open().find(row => row.id === id);
+      if (item && (item.kind === "fork" || item.kind === "delegate" || item.kind === "job-wake"))
+        this.recoveryStopped?.(item.kind, item.agentId, id);
+    }
     const ending = this.settling([id]);
     this.append({ event: "dropped", id, why, at: now.toISOString() });
     this.forks?.settled(id, "dropped", why, now);
@@ -370,8 +378,8 @@ export class PendingWork {
     const kept = new Map<string, OpenFork>();
     const refused = new Map<string, string>();
     for (const fork of this.open()) {
-      if (fork.kind !== "fork" || !fork.background || deps.refusal === undefined) continue;
-      if (!deps.agentExists(fork.agentId) || deps.noteQueued(fork.agentId, fork.parent, forkTag(fork.id))) continue;
+      if (fork.kind !== "fork" || inheritedRoutine(fork) || !recordedParent(fork.data?.scope, fork.agentId, fork.parent) || !fork.background || deps.refusal === undefined) continue;
+      if (!deps.agentExists(fork.agentId) || deps.noteQueued(fork.agentId, fork.parent, fork.id)) continue;
       const why = deps.refusal(fork);
       if (why === undefined) kept.set(fork.child, fork);
       else refused.set(fork.id, why);
@@ -384,6 +392,17 @@ export class PendingWork {
     for (const fork of this.open()) {
       // Effect records outlive a restart on purpose; effects.ts recovers them.
       if (!isForkLedgerKind(fork.kind)) continue;
+      if (inheritedRoutine(fork)) {
+        // Keep its evidence, but no continuation or partial-result wake into a later window.
+        this.dropped(fork.id, "restart", now);
+        dropped.push(fork);
+        continue;
+      }
+      if (!recordedParent(fork.data?.scope, fork.agentId, fork.parent)) {
+        this.dropped(fork.id, "unverified-owner", now);
+        dropped.push(fork);
+        continue;
+      }
       const tag = forkTag(fork.id);
       const exists = deps.agentExists(fork.agentId);
       if (fork.kind === "delegate") {
@@ -417,7 +436,7 @@ export class PendingWork {
               `. ` +
               (status.log_path !== undefined ? `Its log is at ${status.log_path} — read_file it. ` : "") +
               `Anything it did is an attempt, not a result; nothing was re-run.`,
-            fork.parent, fork.workId
+            fork.parent, fork.workId, fork.id
           );
           if (!admitted) continue;
         }
@@ -427,7 +446,7 @@ export class PendingWork {
       }
       // A late result that reached the parent's inbox before the process died is delivered
       // work, not dropped work: the note is already queued, and it says so.
-      if (exists && deps.noteQueued(fork.agentId, fork.parent, tag)) {
+      if (exists && deps.noteQueued(fork.agentId, fork.parent, fork.id)) {
         this.commit([{ id: fork.id, how: "late" }], now);
         continue;
       }
@@ -453,7 +472,7 @@ export class PendingWork {
               ? `Its last words: "${last.replace(/\s+/g, " ").trim().slice(0, 300)}". `
               : "It had said nothing yet. ") +
             `Anything it did is an attempt, not a result; nothing was re-run. Decide whether the piece still needs doing.`,
-          fork.parent, fork.workId
+          fork.parent, fork.workId, fork.id
         );
         // A note that could not be admitted leaves the record open, so the next start tries
         // again — the one case where staying open is right.

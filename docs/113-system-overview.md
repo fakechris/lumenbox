@@ -3,9 +3,12 @@
      family: spec
      status: current
      domain: architecture
-     updated: 2026-12-03
+     updated: 2026-12-15
 -->
 # The whole system: who reaches what, what runs where, and where data lives
+
+> [Box authority](130-box-authority.md) takes precedence for permissions inside and
+> across Boxes. Verify implementation separately for the version in use.
 
 One page that shows LumenBox running, in four views: **logical** (who and what talks to whom),
 **runtime** (five paths that matter, step by step, with the process each step runs in),
@@ -671,7 +674,7 @@ relative to `AGENTBOX_HOME` unless a volume is named.
 | Policy and audit ledgers | `policy.jsonl` (record, archives), `administration.jsonl`, `sign-ins.jsonl`, `desktop-sessions.jsonl`, `vault-audit.jsonl`, `delegate-calls.jsonl`, `network-events.jsonl` (20 MB, one `.1`) | `src/host/policy.ts`, `src/host/admin-ledger.ts`, `src/web/sign-in-limits.ts`, `src/web/desktop-streams.ts`, `src/host/vault.ts`, `src/egress/events.ts` → audit export; docs/111 §3 says which an Admin sees | policy record; the others append-only | kept (archives too); all exported | medium: who did what, addresses; never a credential |
 | Tokens and devices | `ui-token`, `tokens/<container>`, `personal-boxes/<id>.token` (plaintext, 0600); `mcp-tokens.json` (hashes); `devices.json` (hashes, push capability); `tokens.jsonl` (minted, revoked, rotated) | `src/box/docker.ts`, `src/web/mcp-tokens.ts`, `src/web/device-credentials.ts`, `src/web/token-ledger.ts` → `src/web/auth.ts`, the sandbox client | devices state; `tokens.jsonl` append-only | `tokens.jsonl` exported; `devices.json` not | **secret**: `ui-token` and sandbox tokens open everything they name |
 | Change ledger | `changes.jsonl` | `src/web/client-api/change-ledger.ts` → `GET /api/v1/changes`, `/api/v1/events` replay, push `seq` | feed | 30 days and at most 200,000 lines; not exported (it says what changed, not who did) | low: ids only, never a title |
-| Vault | `vault.json` (0600, values in plaintext); reads in `vault-audit.jsonl` | `src/host/vault.ts` → `RunOnHost`, outside the sandbox | document | retired values kept 30 days for redaction; values never exported | **secret** |
+| Vault | `vault.json` (0600, values in plaintext); reads in `vault-audit.jsonl` | `src/host/vault.ts` → host tools or explicitly authorized sandbox commands ([grants](22-domain-model.md)) | document | retired values kept 30 days for redaction; values never exported | **secret** |
 | Settings | `config.json` (0600) | `src/config.ts` (`saveConfig`) → everything | document | no history; read by the export only to redact | secret where it holds a key |
 | Sandbox records | `agents/boxes.json`; `personal-boxes/personal-boxes.sqlite` | `src/agents/registry.ts`, `src/host/personal-boxes.ts` → provisioning, membership | document; SQLite | kept | low |
 | Sandbox work files | volume `work` at `/home/box/work`: work, `skills/`, `chats/<conv>/{inbox,outbox,sent}` (chat uploads land here), `recordings/`, `.jobs/` | boxd (`src/boxd/fs-service.ts`, `src/web/chat-files.ts`) → agents, the page's file routes | files | recordings 14 days or 2,048 MB, ended job logs 7 days or 1,024 MB (`src/boxd/record-service.ts`, `src/boxd/log-retention.ts`); other files kept; `backupVolumes()` in `src/box/docker.ts` | high: the member's work |
@@ -744,8 +747,8 @@ a desktop per agent, the filesystem as the database, polling capture) stays ther
    expected to install things; nothing in a sandbox should be anything its owner would not hand to
    the model. This is why an organisation gives each member a sandbox (docs/109 §1).
 2. **The desktop.** One X display per agent: separate server, window manager, compositor and VNC
-   (`src/boxd/displays.ts`). Synthetic input is delivered by display, so two agents cannot type into
-   each other's windows.
+   (`src/boxd/displays.ts`). The desktop interface routes input by display. Separate displays
+   cannot isolate processes with root access to the same container.
 3. **Desktop ownership.** A desktop is bound to an agent, and boxd refuses computer or exec requests
    for it that carry another agent's token (`src/boxd/display-ownership.test.ts`). It prevents the
    accident, not a determined agent.

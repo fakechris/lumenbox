@@ -484,6 +484,27 @@ test("three continuations without a working tool pause the goal as anti_spin, an
   } finally { h.cleanup(); }
 });
 
+test("INV-3200: a change of exit code resets a goal stall, changing elapsed times and repeat counts do not", async () => {
+  const { activityHash } = await import("./progress.ts");
+  const h = harness({ manifest: async () => new Map() });
+  try {
+    const run = async (exit: number) => {
+      h.loop.onTurnFinished("nova"); h.fire();
+      const wake = h.wakes.at(-1)!;
+      h.loop.turnStarting("nova", CONV, [{ id: `g${h.wakes.length}`, fromId: "user", fromName: "user", text: wake.text, priority: false, receivedAt: "", synthetic: true, goal: wake.goal }]);
+      const activity = activityHash(Array.from({ length: h.wakes.length }, (_, i) =>
+        ({ signatures: ["op"], statuses: ["op:" + exit], resultHash: "duration " + i, stateHash: "fixed" })));
+      await h.loop.turnEnded({ marker: wake.goal!, how: "done", worked: true, activity });
+    };
+    await run(1); await run(1);
+    assert.equal(h.pursuit().spent.stallStreak, 1);
+    await run(0);
+    assert.equal(h.pursuit().spent.stallStreak, 0);
+    for (let i = 0; i < STALL_LIMIT; i++) await run(0);
+    assert.equal(h.pursuit().pausedReason, "stalled");
+  } finally { h.cleanup(); }
+});
+
 test("a working continuation resets the idle streak; an unchanged plan, todos and workspace across continuations is a stall", async () => {
   let manifest = new Map([["/home/box/work/a.md", "aaa"]]);
   const h = harness({ manifest: async () => manifest });
@@ -718,24 +739,24 @@ test("on an organisation a Goal goes past its count of continuations while it ma
   } finally { h.cleanup(); }
 });
 
-test("each continuation leaves one experiment on the ledger; two rounds repeating an old hypothesis pause the goal, and the next notice carries the ledger (INV-1475)", async () => {
+test("each continuation leaves one experiment on the ledger; experiment labels cannot pause progress or conceal stalls, and the next notice carries the ledger (INV-1475)", async () => {
   const answers: string[] = [];
   const prompts: string[] = [];
   const h = harness({ judgeExperiment: async prompt => { prompts.push(prompt); return answers.shift(); } });
   try {
-    const run = async (finalText: string, answer: string | undefined) => {
+    const run = async (finalText: string, answer: string | undefined, activity = "same") => {
       if (answer !== undefined) answers.push(answer);
       h.loop.onTurnFinished("nova"); h.fire();
       const wake = h.wakes.at(-1)!;
       h.loop.turnStarting("nova", CONV, [{ id: `g${h.wakes.length}`, fromId: "user", fromName: "user", text: wake.text, priority: false, receivedAt: "", synthetic: true, goal: wake.goal }]);
-      await h.loop.turnEnded({ marker: wake.goal!, how: "done", worked: true, finalText });
+      await h.loop.turnEnded({ marker: wake.goal!, how: "done", worked: true, finalText, activity });
     };
     await run("Tried the vendor API; it 403s.", '{"kind":"new","hypothesis":"the vendor API can list orders","action":"called /orders","outcome":"403, no scope"}');
     assert.deepEqual(h.pursuit().experiments?.map(e => `${e.n} ${e.kind} ${e.hypothesis}`), ["1 new the vendor API can list orders"]);
     assert.match(prompts[0]!, /## Ledger\n\(nothing yet\)/);
     assert.match(h.wakes.at(-1)!.text, /Continue working/);
     // The judge could not read round two: no entry, no streak.
-    await run("Looked around.", "not json at all");
+    await run("Looked around.", "not json at all", "different");
     assert.equal(h.pursuit().experiments?.length, 1);
     assert.equal(h.pursuit().spent.repeatStreak, 0);
     // The notice for the next round carries the ledger and the rule.
@@ -744,13 +765,16 @@ test("each continuation leaves one experiment on the ledger; two rounds repeatin
     assert.match(prompts.at(-1)!, /## Ledger\n1\. the vendor API can list orders → 403, no scope/);
     assert.equal(h.pursuit().spent.repeatStreak, 1);
     assert.equal(h.pursuit().status, "active", "one repeat is a warning, not a stop");
-    await run("Retried /orders once more.", '{"kind":"repeat","hypothesis":"the vendor API can list orders","action":"retried","outcome":"403"}');
+    await run("Retried /orders once more.", '{"kind":"repeat","hypothesis":"the vendor API can list orders","action":"retried","outcome":"403"}', "fresh");
     assert.equal(h.pursuit().spent.repeatStreak, 2);
+    assert.equal(h.pursuit().status, "active", "model repetition alone cannot stop a round that had changed receipts");
+    await run("New idea.", '{"kind":"new","hypothesis":"different idea","action":"same call","outcome":"403"}', "fresh");
+    assert.equal(h.pursuit().status, "active");
+    await run("Newer idea.", "invalid", "fresh");
     assert.equal(h.pursuit().status, "paused");
-    assert.equal(h.pursuit().pausedReason, "repeating");
-    assert.match(h.told.at(-1) ?? "", /连续两轮都在重复账本里已经试过的假设/);
-    assert.equal(h.pursuit().experiments?.length, 3);
-    assert.equal(h.pursuit().spent.stallStreak, 3, "the hash streak is still counted, but with a judge it no longer pauses");
+    assert.equal(h.pursuit().pausedReason, "stalled");
+    assert.equal(h.pursuit().experiments?.length, 4);
+    assert.equal(h.pursuit().spent.stallStreak, STALL_LIMIT);
   } finally { h.cleanup(); }
 });
 

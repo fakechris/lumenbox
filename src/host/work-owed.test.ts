@@ -18,7 +18,7 @@ useTempDirCleanup();
 
 const T0 = new Date("2026-12-10T09:00:00Z");
 const at = (seconds: number) => new Date(T0.getTime() + seconds * 1000);
-const said = (id: string) => ({ id, fromId: "user", fromName: "user", text: "build it and tell me", priority: false, receivedAt: "" });
+const said = (id: string) => ({ id, admissionKind:"person" as const, fromId:"user", fromName: "user", text: "build it and tell me", priority: false, receivedAt: "" });
 const until = async (reached: () => boolean): Promise<void> => { for (let tries = 0; tries < 400 && !reached(); tries += 1) await new Promise(resolve => setTimeout(resolve, 5)); };
 
 /** One host as the rule reads it: real work roots, a real ledger on disk, a real job watch, wired as the host wires them. */
@@ -45,7 +45,7 @@ function host(box: JobWatchBox | (() => JobWatchBox | undefined), more: Partial<
     const stamp = attention.begin("mia", conversation, [said(`m-${job.jobId}`)])!;
     watch.watch({ ...job, conversation, work: stamp });
     assert.ok(owedCount(owedTo(world, attention.byId(stamp.id)!)) > 0, "the turn ends with something owed");
-    attention.settle(stamp, "waiting", "waiting for related work", "dependency");
+    attention.settle(stamp, "waiting", "waiting for related work", "dependency", "answered");
     return stamp;
   };
   const owedWakes = () => ledger.open().filter(row => row.kind === "job-wake").map(row => String(row.data?.jobId));
@@ -115,7 +115,7 @@ test("a job whose end does wake leaves its work waiting until that turn, and a w
 test("the sweep ends a work found waiting on nothing on its second look, and nothing that is owed, running, or waiting for something else", () => {
   const h = host(exits(0));
   const stranded = h.attention.begin("mia", "main", [said("m1")])!, owed = h.attention.begin("mia", "side", [said("m2")])!, asked = h.attention.begin("mia", "third", [said("m3")])!;
-  for (const stamp of [stranded, owed]) h.attention.settle(stamp, "waiting", "waiting for related work", "dependency");
+  for (const stamp of [stranded, owed]) h.attention.settle(stamp, "waiting", "waiting for related work", "dependency", "answered");
   h.attention.settle(asked, "waiting", "waiting for confirmation", "confirmation");
   h.ledger.prepare({ agentId: "mia", kind: "fork", parent: "side", child: "fork/side-1", brief: "look it up", workId: owed.id });
   const sweep = new WaitingSweep(h.world, 60_000);
@@ -128,7 +128,7 @@ test("the sweep ends a work found waiting on nothing on its second look, and not
 
   // Seen stranded, then something arrives for it: the next look starts over.
   const back = h.attention.begin("mia", "fourth", [said("m4")])!;
-  h.attention.settle(back, "waiting", "waiting for related work", "dependency");
+  h.attention.settle(back, "waiting", "waiting for related work", "dependency", "answered");
   sweep.pass(at(300));
   const row = h.ledger.prepare({ agentId: "mia", kind: "fork", parent: "fourth", child: "fork/fourth-1", brief: "one more", workId: back.id });
   assert.deepEqual(sweep.pass(at(400)), []);
@@ -145,7 +145,7 @@ test("a work that ends with a card closes the card by the board's rule for a tur
   const stamp = h.attention.begin("mia", "main", [said("m1")])!;
   const card = tasks.create({ title: "Build it", requester: "principal-chris", assigneeId: "mia", conversation: "main", workRoot: { state: { ...h.attention.byId(stamp.id)! }, automatic: true }, now: T0 })!;
   tasks.update(card.id, { status: "doing" }, "host", undefined, at(1));
-  h.attention.settle(stamp, "waiting", "waiting for related work", "dependency");
+  h.attention.settle(stamp, "waiting", "waiting for related work", "dependency", "answered");
   const world: WaitingWorld = { ...h.world, attention: { ...h.world.attention, all: () => h.attention.all().map(work => ({ ...work, taskId: card.id })), byId: id => ({ ...h.attention.byId(id)!, taskId: card.id }), get: (a, c) => h.attention.get(a, c), settle: (s, status, reason) => h.attention.settle(s, status, reason) }, tasks };
   assert.equal(reconsider(world, stamp.id, at(2)), "ended");
   assert.equal(tasks.get(card.id)!.status, "done", "a one-shot request ends when its work does");
@@ -251,4 +251,16 @@ test("a plan is on the ledger before its cards are on the board, and a task wait
   assert.deepEqual(failed.tasks.list().filter(task => task.id !== "t1").map(task => task.status), ["dropped", "dropped"], "the cards made so far are closed");
   assert.equal(failed.tasks.get("t1")!.blockedBy, undefined);
   assert.deepEqual(half.open(), [], "no plan is left open with nothing behind it");
+});
+
+test("a legacy dependency without an answer remains actionable after the quiet sweep", () => {
+  const h = host(() => undefined);
+  const stamp = h.attention.begin("mia", "main", [said("old")])!;
+  h.attention.settle(stamp, "waiting", "answered", "dependency");
+  const sweep = new WaitingSweep(h.world);
+  sweep.pass(at(0));
+  assert.deepEqual(sweep.pass(at(61)), []);
+  const state = h.attention.byId(stamp.id)!;
+  assert.deepEqual([state.status, state.wait], ["waiting", "handoff"]);
+  assert.equal(reconsider(h.world, stamp.id), "not-waiting");
 });

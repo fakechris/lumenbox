@@ -42,5 +42,6 @@ export function isRoutineTrigger(entry: HistoryEntry): boolean {
 export function isHostAuthored(entry: HistoryEntry): boolean {
   if ("kind" in entry) return false;
   if (entry.host === true) return true;
+  if (entry.role === "user" && entry.fromPerson && entry.personRanges?.length) return false;
   return entry.role === "user" && (LEGACY_HOST_PROMPTS.some(pattern => pattern.test(entry.text)) || isRoutineTrigger(entry));
 }

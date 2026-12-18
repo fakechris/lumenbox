@@ -1,3 +1,4 @@
+import { fixturePrompt } from "../testing/admission.ts";
 /**
  * An agent that may build the team adds a team template itself (INV-2396).
  *
@@ -126,7 +127,7 @@ test("CreateAgent from a team template installs every member through the templat
     assert.ok(TOOL_TIERS.web.includes(WITHHELD), "the brief's template asks for the withheld tool");
     const builder = f.registry.create({ name: "Builder", description: "builds the team", tools: [...held] });
 
-    await f.orchestrator.prompt(builder.id, "Build the sales team.", { userId: "u-person" });
+    await f.orchestrator.prompt(builder.id, "Build the sales team.", { userId: "u-person" }, fixturePrompt({ userId: "u-person" }, {}));
     await f.quiet(2);
 
     const inBox = f.registry.agentsIn(f.registry.boxOf(builder.id).id);
@@ -162,7 +163,7 @@ test("CreateAgent from a team template installs every member through the templat
 
     // Asked again: nobody is made twice, and the answer names who is already there.
     const before = f.registry.list().length;
-    await f.orchestrator.prompt(builder.id, "Build the sales team again.", { userId: "u-person" });
+    await f.orchestrator.prompt(builder.id, "Build the sales team again.", { userId: "u-person" }, fixturePrompt({ userId: "u-person" }, {}));
     await f.quiet(2);
     assert.equal(f.registry.list().length, before, "nothing was created the second time");
     assert.equal(f.answers.length, 2);

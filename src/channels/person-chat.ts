@@ -1,3 +1,4 @@
+import { NotDelivered } from "../host/outbox.ts";
 /**
  * A chat key that addresses a person instead of a conversation (INV-2221, docs/109 §4).
  *
@@ -22,15 +23,17 @@ export function personOfChatKey(chatKey: string): string | undefined {
   return chatKey.includes(":") && address.startsWith("@") && address.length > 1 ? address.slice(1) : undefined;
 }
 
-/**
- * A send that writes to a person first. A vendor's refusal (a 4xx that is not rate limiting: the
- * app may not start one-to-one chats, the person is outside its range) is worded so the outbox
- * reads it as a verdict (`conversationGone`): recorded once, shown with the other delivery
- * problems, not retried. Anything else is thrown as it came, and is tried again as any send is.
- */
-export async function writingFirst(send: () => Promise<void>): Promise<void> {
-  try { await send(); } catch (error) {
-    const detail = error instanceof Error ? error.message : String(error);
-    throw /^(?:HTTP )?4(?!29)\d\d\b/.test(detail) ? new Error(`no permission to write to this person first (${detail})`) : error;
+/** A 403 is authoritative for one request. A later chunk cannot reject the entire message. */
+export class FirstContactDenied extends Error {}
+
+export async function writingFirst(chunks: string[], send: (chunk: string) => Promise<void>): Promise<void> {
+  let sent = false;
+  for (const chunk of chunks) {
+    try { await send(chunk); sent = true; }
+    catch (error) {
+      if (!sent && error instanceof FirstContactDenied)
+        throw new NotDelivered(`no permission to write to this person first (${error.message})`, true);
+      throw error;
+    }
   }
 }

@@ -8,6 +8,7 @@
  * and the agent's reply follows it there: context two readers see differently is the failure everything else avoids.
  */
 
+import { personRoot } from "../agents/principal-root.ts";
 import type { WorkStamp } from "../agents/work-attention.ts";
 import { MAIN_CONVERSATION } from "../agents/registry.ts";
 import { isContextCommand } from "../host/context-recovery.ts";
@@ -127,7 +128,7 @@ export async function sendMessage(deps: SendMessageDeps, input: SendMessage): Pr
       });
       resolve({ admitted: true, messageId: input.messageId, conversation, ...(at !== undefined ? { at } : {}) });
     };
-    void deps.turn(agentId, text, input.userId !== undefined ? { userId: input.userId } : {}, { conversation, messageId: input.messageId, ...work,
+    void deps.turn(agentId, text, input.userId !== undefined ? { userId: input.userId } : {}, { execution: personRoot(input.userId), conversation, messageId: input.messageId, ...work,
       ...(input.orgReader ? { orgReader: input.orgReader } : {}), onAdmitted, sendNow: input.sendNow === true })
       .then(async refusal => {
         if (refusal !== undefined) {

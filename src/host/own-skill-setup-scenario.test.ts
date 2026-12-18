@@ -1,3 +1,4 @@
+import { fixtureAdmission } from "../testing/admission.ts";
 /**
  * A box's own skill that brings its own tool, on the real stack with a scripted model (docs/43, INV-2746): the bus,
  * the registry, the routine runner and the host's set-up accounting (`attachOrgSkills` on a personal installation)
@@ -20,7 +21,7 @@ import { DOCKER_WORK } from "./box-paths.ts";
 import { ORG_SKILL_SETUP_LEDGER } from "./org-skill-setup.ts";
 import { attachOrgSkills } from "./org-skill-sync.ts";
 import { OrgSkills } from "./org-skills.ts";
-import { runRoutine } from "./routine-run.ts";
+import { runRoutine } from "./scenario-routine.ts";
 import { runEpisode, type Script } from "./scenario.ts";
 import { loadSkills, type SkillsLoad } from "./skills.ts";
 import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
@@ -98,11 +99,12 @@ test("a box's own skill declares its tool: rebuilt over the volume without it, t
         await runRoutine({
           registry, bus, usage: { spentByTurns: () => 0 },
           prompt: (who, text, options) => registry.withContext(who, options.conversation ?? "main", async () => {
-            bus.sendFromUser(who, text, options);
+            bus.sendFromUser(who, text, fixtureAdmission(options));
             await bus.runExclusive(who, { userDriven: true, conversation: options.conversation ?? "main" });
           }),
           settleIn: (agentId, conversation) => conversationIdle(bus, agentId, conversation),
-        }, { agent: frontId, prompt: "[scheduled] hello-report: say who Hello says is signed in.", slug: "hello-report" });
+        }, { agent: frontId, prompt: "[scheduled] hello-report: say who Hello says is signed in.", slug: "hello-report",
+          run: { id: "timed", routineSlug: "hello-report", key: "hello-report", conversation: "routine/hello-report", trigger: "window", state: "taken" } });
         await looked;
         await host.skillsFor().refresh();
       };

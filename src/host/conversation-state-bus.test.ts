@@ -1,3 +1,4 @@
+import { fixtureAdmission } from "../testing/admission.ts";
 /**
  * The A / B / person episode on the real bus (INV-1625): what each arrival does to A's row.
  * The turn runner stands where the model would, and classifies each inbound message the way
@@ -53,7 +54,7 @@ test("A messages the person → unread 1; A waits on an approval → blocked wit
     assert.deepEqual(state.summary(ada.id, "main"), before, "a teammate's message is not activity");
 
     // The host wakes A (a job ended): also not activity.
-    bus.sendFromUser(ada.id, "[A command you started earlier finished with exit code 1]", { conversation: "main", lane: "background", synthetic: true, origin: "host:jobs" });
+    bus.sendFromUser(ada.id, "[A command you started earlier finished with exit code 1]", fixtureAdmission({ conversation: "main", lane: "background", synthetic: true, origin: "host:jobs" }));
     await bus.runExclusive(ada.id, { userDriven: true, conversation: "main" });
     assert.deepEqual(state.summary(ada.id, "main"), before, "the host's own prompt is not activity");
 
@@ -63,7 +64,7 @@ test("A messages the person → unread 1; A waits on an approval → blocked wit
 
     // The person speaks to A from the page: the conversation moved, nothing unread, and any awaiting would clear.
     state.setAwaiting(ada.id, "main", { kind: "question", reason: "Which account?", since: new Date().toISOString() });
-    bus.sendFromUser(ada.id, "the staging one", { conversation: "main" });
+    bus.sendFromUser(ada.id, "the staging one", fixtureAdmission({ conversation: "main" }));
     await bus.runExclusive(ada.id, { userDriven: true, conversation: "main" });
     assert.ok(turns.includes("Ada <- user") || turns.some(t => t.startsWith("Ada <-")));
     const after = state.summary(ada.id, "main");

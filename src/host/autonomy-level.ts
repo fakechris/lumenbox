@@ -8,9 +8,9 @@
  *
  *   L1  understand and tidy: extract what is asked, summarise the background; no action.
  *   L2  analyse and propose: a plan or recommendation, handed back; no action in the world.
- *   L3  do part of it: intermediate results a person finishes; nothing outside the box.
+ *   L3  do part of it: intermediate results a person finishes. Outward steps need authorization.
  *   L4  do most of it: every step that reaches outside — a send, a publish, a payment, a
- *       delete — stops for the person's confirmation, then goes on.
+ *       delete — needs applicable authorization.
  *   L5  end to end: do it, verify it (the goal gate), deliver it.
  *
  * A scope is a ceiling. Only explicit settings narrow it or grant L5 outside evaluation.
@@ -23,7 +23,7 @@ export type Level = 1 | 2 | 3 | 4 | 5;
 export const LEVEL_MEANING: Record<Level, string> = {
   1: "L1 — understand and tidy only: extract, summarise, organise; take no action",
   2: "L2 — analyse and propose: hand back a plan or recommendation; do not act on it",
-  3: "L3 — do part of it: produce intermediate results inside the box for a person to finish; nothing reaches outside",
+  3: "L3 — produce intermediate results for a person to finish. Outward steps need applicable authorization",
   4: "L4 — do most of it: any step that reaches outside the box (a send, a publish, a payment, a delete) needs applicable authorization; a message or a post to someone else is drafted with the Outbox tool and sent once approved",
   5: "L5 — end to end: do it, verify it, deliver it",
 };
@@ -48,10 +48,12 @@ const HAND_IN = new Set(["update", "submit", "request_check", "handoff", "propos
  * asking them a question. L1 and L2 end in exactly that, so the task's level does not refuse it; every other call is still asked.
  */
 export function handsBack(tool: string, input: Record<string, unknown>, taskId: string | undefined): boolean {
-  if (tool === "ReportRoutineOutcome" || tool === "ShowUI" || tool === "Tell" || tool === "AskUser") return true; // each speaks to the person and changes nothing
+  if (tool === "Tell") return !Array.isArray(input.files) || input.files.length === 0;
+  if (tool === "ReportRoutineOutcome" || tool === "ShowUI" || tool === "AskUser") return true;
   if (tool !== "Tasks") return false;
   const action = String(input.action ?? "");
   if (action === "read" || action === "list") return true;
+  if (action === "update" && (String(input.assignee ?? "").trim() || input.assignee_id || input.level !== undefined)) return false;
   return taskId !== undefined && input.id === taskId && HAND_IN.has(action);
 }
 
@@ -61,8 +63,11 @@ export function handsBack(tool: string, input: Record<string, unknown>, taskId: 
  * folders the agent's own skills, routines, memory and standing files live in, and in no hidden folder. A file
  * that runs later is judged by `runsLater` and never counts. Shell, browser and messages are still refused.
  */
-export function keepsOwnWork(tool: string, input: Record<string, unknown>, place: { work: string; apart: readonly string[]; runsLater: (path: string) => boolean }): boolean {
-  if (tool === "DeliverFile") return true;
+export function keepsOwnWork(tool: string, input: Record<string, unknown>, place: { work: string; apart: readonly string[]; runsLater: (path: string) => boolean }, taskId?: string): boolean {
+  if (tool === "DeliverFile") {
+    const named = String(input.task_id ?? "").trim();
+    return named === "" || named === taskId;
+  }
   if (tool !== "write_file" && tool !== "edit_file") return false;
   if (typeof input.path !== "string" || !input.path.startsWith("/")) return false;
   const path = posix.normalize(input.path);

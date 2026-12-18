@@ -3,9 +3,12 @@
      family: spec
      status: current
      domain: skills
-     updated: 2026-12-07
+     updated: 2026-12-15
 -->
 # Skills: the SKILL.md contract, where skills live, and how a skill becomes a routine
+
+> [Box authority](130-box-authority.md) takes precedence for permissions inside and
+> across Boxes. Verify implementation separately for the version in use.
 
 This is the one home of what a skill is. The parser is `src/host/skills.ts`; the scheduler,
 listener and webhook runner are `src/host/schedule.ts`; the starters are
@@ -144,6 +147,7 @@ refused, because the description is the only thing read when choosing a skill.
 | `match` | With `trigger: message`, a `/regex/flags` or a phrase matched case-insensitively. Fires once per matching message from a person and replies where it was said. | — | Missing with `trigger: message`; set without it; set with `trigger: webhook`; an invalid regex. |
 | `chat` | With `trigger: message`, the one chatKey (or its threads) to listen in. | Every chat. | — (ignored without a listener). |
 | `paused` | `true`: off until a person turns it on. | Not paused. Only the exact word `true` pauses. | — |
+| `overlap` | Recurring schedules only. `coalesce` retains one follow-up when scheduled windows find an active run. It checks the same agent, schedule and destination, and uses the ordinary pause, check and permission gates on the next available tick. The skill decides coverage from its own cursor. `skip` samples only at future due times. Neither replays pre-upgrade skips or downtime. | `coalesce` | Other values, one-shot or non-scheduled skills. |
 | `when_idle` | `run`: the routine keeps its schedule when nobody has written to the box for days (a weekly report). `pause`: it stops with the rest and resumes when a person writes (docs/04 §14, INV-741). | `pause`; on an organisation server `run`, and only a written `pause` holds it (INV-3001). | Any other word. |
 | `urgency` | `urgent`: what fires the routine, what it reports and that it stopped running take attention — background work makes way, the person is told at once past the quiet window and the daily allowance, and it leads "Needs you" (docs/118, INV-2643). Only a person sets it: an agent's write that adds the line loses it. | `normal`. | Any word but `normal` or `urgent`. |
 | `mode` | `off`, `observe` or `auto`: how a routine may act (§4). | `auto`. | Any other word — "observe" misspelt must not mean "run". |
@@ -161,7 +165,7 @@ refused, because the description is the only thing read when choosing a skill.
 | `connectors` | The connectors the skill's work needs, comma- or space-separated: an OAuth connection (`github`, kept in the vault as `oauth:github`) or an MCP door / configured server (`mcp:notion`). Read before a run, a task or a template's setup starts (`credential-coverage.ts`, INV-1666): a routine missing one is skipped and paused with `missing_credentials`, a task waits with a "before this can start" card. A statement, never a grant. | Nothing is checked. | — |
 | `secrets` | The vault secret ids its host commands name (`RunOnHost`'s `secrets`), same list form. Checked the same way: the secret must exist and a live grant (or the box's bundle) must cover the agent. | Nothing is checked. | — |
 | `outbound` | Structured outbound actions this routine asks to perform, comma- or semicolon-separated `<action>:<channel>:<target>` entries (`send_message`, `send_alert`, `post_update`, `deliver_report`). A declaration, never a grant: actual sending requires a human-approved proof on the host ledger bound to the routine's current content hash (INV-2961). | No outbound sends declared. | Prose, wildcards (`*`, `all`, `any`), unknown actions, or missing `<action>:<channel>:<target>` parts. |
-| `escalate` | Where failures, blocks, and stalls go — `owner` (default), `admins`, or an internal chatKey (`feishu:oc_…`). Kept separate from business `deliver` so error alerts never pollute customer rooms (INV-2960). | `owner` (falls back to admins when the agent has no owner). | — |
+| `escalate` | Where failures, blocks, and stalls go — `owner` (default), `admins`, or an operator-approved internal chatKey (`feishu:oc_…`). Kept separate from business `deliver` so error alerts never pollute customer rooms (INV-2960). | `owner` (falls back to admins when the agent has no owner). | — |
 | `install` | A shell line, run in the skill's own directory, that installs the tool the skill needs into the box's kept volumes (§2a). Kept as written: quotes and `#` are the shell's. | — | Without `installed`. |
 | `installed` | A shell line that exits 0 once the tool is installed (§2a). | — | Without `install`. |
 | `sign_in` | The name of what the person signs in to themselves, e.g. `DingTalk` (§2a). | — | Without `sign_in_start` and `signed_in`. |
@@ -170,6 +174,8 @@ refused, because the description is the only thing read when choosing a skill.
 | `on_boot` | A shell line run once each time the box connects — a reboot, a recreate, an image upgrade (§2b). It must finish. It is not an agent turn. | — | The line names nothing a rebuild keeps (§2b). |
 | `daemon` | A shell line the host keeps running in the box. Started when the box connects, and again when it exits (§2b). | — | The line names nothing a rebuild keeps (§2b). |
 | `restart` | `always` brings the daemon back after it exits. `no` starts it once per connect. | `always` when `daemon` is set. | Any other word, or set without `daemon`. |
+
+The operator lists permitted notice destinations in `$AGENTBOX_HOME/routine-notices.json`, outside the skill volume. Each JSON array item identifies one room, agent, Box and routine. For example, `[{"boxId":"box-1","agent":"agent-id","slug":"watch","purpose":"escalate","chatKey":"feishu:oc_ops"}]` authorizes failure, stall and recovery notices. Use `"purpose":"lifecycle"` separately to allow end and idle notices to the room named by `deliver`. Changes apply to new notices. If the file is missing or unreadable, or no row matches, the agent’s owner is notified instead. Without a unique owner, administrators receive a reminder to check Automations. This file does not grant business delivery permissions.
 
 A live run may use the agent’s existing collaboration tools unless restricted by the skill or agent.
 Forks and teammates inherit the tool intersection. Teammates keep their own identity and
@@ -350,8 +356,17 @@ a second mechanism.
 store: the difference between a recipe and an automation is a line of frontmatter. All of
 them are listed in the web app's Automations tab, and their runs go through the ordinary turn:
 the routine's agent, the policy gate, the budget, the same records. Runs of one routine never
-overlap (a fire that finds the last still going is skipped and logged), and a missed window is
-not caught up. A run is told it was started by a timer, a message or a webhook, not by a person.
+overlap. Listener and webhook events wait individually. Overlapping recurring timers keep
+one follow-up by default. Sampling routines can specify `overlap: skip`. A host restart
+preserves a recorded follow-up, without inventing work for downtime. The timer supplies
+the first and last observed trigger and the count. Check actual coverage against the skill's
+own durable progress. A missed trigger alone cannot prove a business operation is outstanding.
+Automations reports runs that finished after their next scheduled time among up to 20
+recently finished recurring runs. This is a timing signal only. It never stops a run or
+confirms an external delivery. Where a host send receipt exists, run history also
+reports time from the observed trigger (including queue time) to the last channel delivery
+receipt. Manual verification, process exits and model text supply no delivery timestamp.
+A timer observes a window, not the upstream business event's exact arrival time.
 
 Two switches, for two different reasons:
 

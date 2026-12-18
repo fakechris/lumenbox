@@ -17,6 +17,15 @@
 
 import type { Task } from "../host/tasks.ts";
 
+/** A token supplies the requester, never proof of who wrote the content.
+ * Separate submissions must not merge into the same turn or steer another request. */
+export function mcpRequest(principalId: string) {
+  return {
+    execution: { kind: "root", source: "integration", subject: principalId },
+    origin: "integration:mcp", lane: "agent", steerable: false,
+  } as const;
+}
+
 export type TaskState = "in_progress" | "completed" | "failed" | "incomplete" | "cancelled";
 export type IncompleteReason = "turn_budget" | "rounds" | "continuations" | "partial" | "held_for_review";
 
@@ -25,25 +34,22 @@ export interface TaskOutcome {
   reason?: IncompleteReason | "blocked" | "dropped";
 }
 
-/** The note a turn's own stop leaves on the task, so the outcome can say why (written by mcp-tools.ts). */
-export const INCOMPLETE_NOTE = /^incomplete \((turn_budget|rounds|continuations|partial)\)/;
-
 /** Our board's status and history, read as the contract's terminal state. */
-export function outcomeOf(task: Pick<Task, "status" | "history">): TaskOutcome {
+export function outcomeOf(task: Pick<Task, "status" | "history" | "delivery">): TaskOutcome {
   switch (task.status) {
     case "done":
       return { status: "completed" };
-    case "blocked": { // handed back unfinished waits blocked on the person's choice (docs/121 §5): still the turn's own stop
-      const reason = INCOMPLETE_NOTE.exec(task.history.findLast(change => change.status === "blocked")?.note ?? "")?.[1] as IncompleteReason | undefined;
-      return reason !== undefined ? { status: "incomplete", reason } : { status: "failed", reason: "blocked" };
+    case "blocked": {
+      if (task.delivery?.action === "handoff" && task.delivery.stopReason) return { status: "incomplete", reason: task.delivery.stopReason };
+      const delivery = task.history.findLast(change => change.status !== undefined)?.delivery;
+      return delivery?.action === "handoff"
+        ? { status: "incomplete", reason: delivery.stopReason ?? "partial" }
+        : { status: "failed", reason: "blocked" };
     }
     case "dropped":
       return { status: "cancelled", reason: "dropped" };
-    case "review": {
-      const note = [...task.history].reverse().find(change => change.note !== undefined && INCOMPLETE_NOTE.test(change.note))?.note;
-      const reason = note === undefined ? undefined : (INCOMPLETE_NOTE.exec(note)?.[1] as IncompleteReason | undefined);
-      return { status: "incomplete", reason: reason ?? "held_for_review" };
-    }
+    case "review":
+      return { status: "incomplete", reason: "held_for_review" };
     default:
       return { status: "in_progress" };
   }

@@ -1,3 +1,4 @@
+import { fixtureAdmission } from "../testing/admission.ts";
 /** Which run of the host began a turn is written on it, and a start resumes only what an earlier run left (INV-2852). */
 
 import { test } from "node:test";
@@ -48,7 +49,7 @@ test("a turn this host is running is not resumed as if an earlier run had left i
   const ada = registry.create({ name: "Ada" });
   const turnsPath = join(home, "turns.jsonl");
   // An earlier run left one turn open; this run has one of its own in flight when it reads the ledger.
-  new TurnLedger(turnsPath).begin({ id: "t-old", agentId: ada.id, about: "an earlier request", conversation: "feishu-oc_room" });
+  new TurnLedger(turnsPath).begin({ recoveryOwner: { kind: "person" }, id: "t-old", agentId: ada.id, about: "an earlier request", conversation: "feishu-oc_room" });
   const answering = signal(), finish = signal();
   let calls = 0;
   const turns = new TurnLedger(turnsPath);
@@ -56,7 +57,7 @@ test("a turn this host is running is not resumed as if an earlier run had left i
     registry, useBox: false, inbox: null, turns, steps: new StepLedger(join(home, "turn-steps.jsonl")),
     client: fakeModel(async () => { calls += 1; if (calls === 1) { answering.resolve(); await finish.promise; } return say("ok"); }),
   });
-  host.bus.sendFromUser(ada.id, "a new request");
+  host.bus.sendFromUser(ada.id, "a new request", fixtureAdmission());
   const running = host.bus.wake(ada.id);
   await answering.promise; // its turn has begun and is waiting on the model
   assert.equal(turns.interrupted().length, 2, "both are open in the ledger");
@@ -87,7 +88,7 @@ test("a stop asked for while a turn is in flight: the next start continues that 
     registry, useBox: false, inbox: null, turns: stoppedTurns, steps: new StepLedger(stepsPath),
     client: fakeModel(() => { asked.resolve(); return new Promise<never>(() => {}); }),
   });
-  stopping.bus.sendFromUser(ada.id, "summarise the release notes", { messageId: "m1" });
+  stopping.bus.sendFromUser(ada.id, "summarise the release notes", fixtureAdmission({ messageId: "m1" }));
   void stopping.bus.wake(ada.id);
   await asked.promise;
   assert.equal(stopping.noteCleanShutdown(), 1, "the one open turn is marked as stopped on purpose");

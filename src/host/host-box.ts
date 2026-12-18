@@ -1,22 +1,7 @@
-/**
- * What an agent does on the person's own machine, and what it is told about it (INV-438, INV-1700).
- *
- * The native-environment box has two locks. The box daemon runs every command under the OS sandbox
- * (src/boxd/confinement.ts): writes outside the granted directories cannot happen. And the host
- * asks the person before every write it can see coming — a file written or edited, a shell command
- * that is not plainly a look — because on someone's own machine "inside the granted directory" is
- * still their files. Before this, the second lock was a classification the auto-reviewer recorded
- * in shadow mode and nobody acted on.
- *
- * The read-only test is the approval card's (shell-readonly.ts), which fails closed: a command is a
- * look only when every part of it is a known reader with no redirection, substitution or flag that
- * writes. Anything else asks. An operator's allow rule (`tool: bash`, `command: npm test`, `path: ~/proj`) lifts the
- * ask for routine work; it cannot lift the sandbox.
- */
-
+/** A host box can write in the user's granted folders. A shell string cannot
+ * establish read-only execution. Explicit grants and the OS sandbox still apply. */
 import { attachedBox, type BoxEntry } from "../box/boxes.ts";
 import type { BundleStore, Repository } from "./bundles.ts";
-import { classifyShell } from "./shell-readonly.ts";
 import { isComputerWrite } from "../cua/execution.ts";
 
 /** Tools that change the machine they run on; `computer` where a node opened the machine's own screen (INV-1707). */
@@ -25,10 +10,7 @@ export const HOST_WRITES: ReadonlySet<string> = new Set(["bash", "write_file", "
 /** Why this call writes on the person's machine and asks first, or undefined when it only looks. */
 export function hostBoxWrite(tool: string, input: Record<string, unknown>): string | undefined {
   if (!HOST_WRITES.has(tool)) return undefined;
-  if (tool === "bash") {
-    const shell = classifyShell(String(input.command ?? ""));
-    return shell.readOnly ? undefined : `a shell command on the person's own machine that is not known to only read (${shell.because})`;
-  }
+  if (tool === "bash") return "run a shell command on the person's own machine";
   if (tool === "write_file" || tool === "edit_file") return `writes ${String(input.path ?? "a file")} on the person's own machine`;
   if (tool === "computer") {
     // A look at the screen does not ask; a click, a key or typing does, and the card says what it would send.

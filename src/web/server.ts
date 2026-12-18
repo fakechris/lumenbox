@@ -1,3 +1,4 @@
+import { personRoot } from "../agents/principal-root.ts";
 import { ConversationLive } from "./conversation-live.ts";
 import { WorkGovernance, resourceKey } from "../host/work-governance.ts";
 import { CodeAttempts } from "./code-attempts.ts";
@@ -47,7 +48,6 @@ import { taskExportRoute } from "./task-export-routes.ts";
  * reach this port can already drive the agents; keeping it off the network is the
  * control.
  */
-
 import { randomBytes, randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { WebhookStartup } from "./webhook-startup.ts";
@@ -99,7 +99,7 @@ import { BackupSchedule, backupRoot } from "../host/backup.ts";
 import { ALL_TOOLS, Orchestrator } from "../host/orchestrator.ts";
 import { installationBoxRuns, runnableAgents, startsWithStarterTeam, strandedAgentsRoute } from "./installation-box-here.ts";
 import { setupRoute, yoursOf } from "./first-screen-route.ts"; import { agentTargetOf } from "./agent-target-route.ts";
-import { describeProvider, providerApiKey, providerNames, resolveProvider, resolveProviderPreset, testProvider, type ProviderProfile } from "../host/provider.ts";
+import { effectiveProviderFor, describeProvider, providerApiKey, providerNames, resolveProvider, resolveProviderPreset, testProvider, type ProviderProfile } from "../host/provider.ts";
 import { modelConfigured } from "../host/model-readiness.ts";
 import { modelReady, modelReadinessRoute } from "./model-readiness.ts";
 import { slotEnv, customSlotSave, customSlotTest, fallbackPresets, modelPresets, modelProbeProfile, modelSettingsEnv, modelTestError, parseWireSetting, sameProviderRuntime, savedModelSettings, searchSettingsEnv, userAgentSettings, visibleCustomSlots } from "./model-settings.ts";
@@ -109,7 +109,9 @@ import type { TurnEvent } from "../host/turn.ts";
 import { LOGIN_PAGE, pageChoice, localeOf, localizeScript, requestLocaleOf } from "./page-locale.ts";
 import { apiError, localizedBody } from "./api-error.ts";
 import { bootstrapPage, desktopWaitingPage, oauthResultPage, signInRecoveryPage } from "./server-pages.ts";
+import { installProductBrand, readProductBrand } from "./brand.ts";
 import { doorSignInFor, doorSignInHandler } from "./door-sign-in.ts";
+import { accountRoute, inviteLoginRoute, listBrowserAccounts, signInCookies } from "./account-routes.ts";
 import { signInCallbackUrl, parsePublicUrlInput, invitationLink, loginPageWithDoors, signsInOnWeb, webSignInDoors, wantsHtml, type WebSignInType } from "./sign-in.ts";
 import { organisationDiscoveryQr } from "./organisation-discovery.ts";
 import { HSTS, isDirectLocal, resolveExposure, type Exposure } from "./exposure.ts";
@@ -142,11 +144,9 @@ import {
   readSession,
   SESSION_COOKIE,
   SESSION_MAX_AGE_SECONDS,
-  sessionCookie,
   sessionKey,
 } from "./session.ts";
 import { PreferenceStore } from "./preferences.ts";
-
 /**
  * The one directory a person may browse, and the one that survives a rebuild: the work directory of
  * the box the file routes talk to, `workDir(box)` (INV-1736), unless the environment names one.
@@ -154,7 +154,6 @@ import { PreferenceStore } from "./preferences.ts";
  * tomorrow" are then one rule rather than two.
  */
 const workRootOf = (box: BoxPlace): string => process.env.AGENTBOX_WORK_DIR ?? workDir(box);
-
 /**
  * The tool list from a request body: an array of known names, `null` for "all",
  * `undefined` for "not provided", or an Error naming what was wrong.
@@ -172,7 +171,6 @@ function readToolList(value: unknown): readonly string[] | null | undefined | Er
   return value as string[];
 }
 
-
 /**
  * The exit code that means "start me again with the new config".
  *
@@ -181,12 +179,10 @@ function readToolList(value: unknown): readonly string[] | null | undefined | Er
  * stop or a crash and is treated as one.
  */
 export const RESTART_EXIT_CODE = 75;
-
 import {
   agentboxHome, boxRegionSettings, configCredentialSource, egressRelayFromEnv, holdHostToken, isPersonalBoxQuota,
   trustsGatewayIdentity, loadConfig, lockedConfigEnv, reapplyConfigEnv, saveConfig, type AgentboxConfig,
 } from "../config.ts";
-
 type AgentboxConfigHostExec = NonNullable<AgentboxConfig["hostExec"]>;
 import { ChannelManager } from "../channels/manager.ts";
 import { needsEnv, STARTING } from "../channels/status-line.ts";
@@ -207,7 +203,6 @@ import { outboundRedactor } from "../host/redact-outbound.ts";
 import { blockedQuestion, describePurpose, outboundVerdict } from "../host/outbound.ts";
 import { decidePart, partIn, type PartKey, partViews, strayOverrides } from "../host/prompt-parts.ts";
 import { ownerOf } from "../host/follow-up.ts";
-import { Outbox } from "../host/outbox.ts";
 import { OutboxSender } from "../channels/outbox-sender.ts";
 import { SentLedger } from "../channels/sent-ledger.ts";
 import { withSent } from "./sent-in-thread.ts";
@@ -231,7 +226,7 @@ import {
   presentedSecret,
   liveSecrets,
   presentedSignature,
-  presentedTimestamp, webhookCaller, waitSecondsOf, notStarted,
+  presentedTimestamp, webhookCaller, waitSecondsOf, webhookProblem,
   secretMatches,
   signatureMatches,
   withinReplayWindow,
@@ -242,7 +237,7 @@ import { SentRootsLedger, sentRootsPath } from "../channels/sent-roots.ts";
 import { poppyRoute } from "./poppy-routes.ts";
 import { isLive, isTaskStatus, type Task } from "../host/tasks.ts";
 import { UnknownAgentError } from "../host/task-agents.ts";
-import { adminRecipients, UPGRADE_WORD } from "../host/upgrade.ts";
+import { adminRecipients, upgradePrompt } from "../host/upgrade.ts";
 import { BoxUpdateService, boxUpdateRoute, upgradeNotice, type UpgradeNotice } from "./box-update-routes.ts";
 import { personRoute } from "./person-routes.ts";
 import { agentFactsRoute, agentWaits } from "./agent-facts.ts";
@@ -276,7 +271,7 @@ import { browserSitesRoute, createSiteSessions } from "./browser-sites-routes.ts
 import { providerRests, quotaStatusLine } from "../host/provider-rest.ts";
 import { providerRestRoute, restNotice } from "./provider-rest-routes.ts";
 import { fallbackRoute } from "./provider-fallback-routes.ts";
-import { processFields } from "../host/routine-process.ts";
+import { automationFile } from "./automation-file.ts";
 import { reviewDeps } from "./routine-review.ts";
 import { scheduleRows, selectedHook, visibleResults } from "./process-view.ts";
 import { routineRunsRoute, runLookup } from "./routine-runs-routes.ts"; import { eventLedgerRoute, ledgerAccess } from "./event-ledger-routes.ts";
@@ -351,10 +346,10 @@ import { receiptChecks } from "./routine-receipts.ts";
 import { routineChatDeliveries, routineNotices } from "./routine-notices.ts"; import { answerEvent } from "../host/event-intake.ts";
 import { SessionEpochs } from "./session-epochs.ts";
 import { OpenDesktops } from "./open-desktops.ts";
-import { type DecisionWorld, decisionNames, decisionsFor, viewerOf } from "./decisions.ts";
+import { type DecisionWorld, decisionNames, decisionsFor, viewerOf, routineAttention } from "./decisions.ts";
 import { type ApprovalAnswerDeps, type ChatAnswerDeps, answerApproval, answerFolderRequest, answerFromChat } from "./approval-answer.ts";
 import { broadcastSettlements, pendingEvent } from "./approval-broadcast.ts";
-import type { SecretAnswerDeps, SecretRequest } from "./secret-requests.ts"; import { secretAsker, secretRequestRoute } from "./secret-routes.ts";
+import { secretAnswerDelivery, type SecretAnswerDeps, type SecretRequest } from "./secret-requests.ts"; import { secretAsker, secretRequestRoute } from "./secret-routes.ts";
 import { readerSnapshot, appConnectorRoute, createOrgConnectorStores, hasChannelCredentials, isAppConnectorRoute, summarizeChatChannels } from "./app-connector-routes.ts";
 import { migrateOrgConnectorSecrets } from "../host/org-connectors.ts";
 import { buildServerTopologyDeps } from "./topology-routes.ts";
@@ -364,7 +359,7 @@ import { type Handover, handBack, handOverFor } from "./handover-requests.ts";
 import { agentRemoved, broadcastWaits, questionExpired } from "./wait-events.ts";
 import { PersonWaits } from "../host/person-waits.ts";
 import type { SentWaitCard } from "../channels/wait-cards.ts";
-import { carryDraft, unsendDraft } from "../host/outbox-carry.ts";
+import { deliveryOutbox, draftTransport } from "../host/outbox-carry.ts";
 import { owedBlockersOf, replyViewsOf, tellOfUnsent } from "./unsent-replies.ts";
 import { replyClaimsOf } from "./reply-claims.ts";
 import { personActions, personMessage } from "./person-actions.ts";
@@ -462,6 +457,7 @@ export async function startWebServer(options: WebOptions): Promise<() => void> {
 }
 
 async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdHome>, log: (line: string) => void): Promise<() => void> {
+  installProductBrand(readProductBrand(process.env)); // the sidebar and the document title; a bad file refuses to start
   try { applyPendingMerge(mergePaths(), log); } catch (error) { log(`upgrade: the confirmed merge of this installation's people did not run (${error instanceof Error ? error.message : String(error)}); it stays pending and is tried again at the next start (INV-1698)`); } // a confirmed "these are all me", before any store is opened
   const registry = new AgentRegistry();
   /**
@@ -712,7 +708,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
   const pendingSecrets = new PersonWaits<SecretRequest>(join(agentboxHome(), "secret-requests.jsonl"), log);
   const pendingHandovers = new PersonWaits<Handover>(join(agentboxHome(), "handovers.jsonl"), log);
 
-  let probeKeeper: ProbeKeeper | undefined; // set once the pauses exist; a probe before that is only broadcast (INV-1553)
+  let probeKeeper: ProbeKeeper | undefined; // set on admin notification setup; a probe before that is only broadcast (INV-1553)
   const channelBox = (id: string) => channelRecords.find(row => row.id === id)?.boxId;
   const routineDoors = routineChatDeliveries({ registry, pushBudget, chats: () => chats, log, channelBox });
   const orchestrator = new Orchestrator({ local: lateReach(() => thisComputer.reach),
@@ -787,7 +783,9 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
       // conversation is the one that was asked.
       // It waits on the person whose turn asked, not on all who share the sandbox (INV-2329); a turn nobody signed in to is the installation's one Admin's, as GET /api/me (INV-2343).
       const forPerson = input.principalId ?? soleAdmin(principals.list());
-      const watched = questions.ask({ work: input.work,
+      const taskId = input.taskId ?? input.work?.taskId, task = taskId ? orchestrator.tasks?.get(taskId) : undefined;
+      if (task?.status === "done" || task?.status === "dropped") return undefined;
+      const watched = questions.ask({ work: input.work, taskId,
         agentId: input.agentId,
         agentName: input.agentName,
         conversation: input.conversation ?? "main",
@@ -892,7 +890,6 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
   const auditStream = organisationAuditStream(agentboxHome(), registry, () => vault.heldValues()); // the organisation's audit package (INV-2314)
   const auditTimeline = organisationAuditTimeline(agentboxHome(), registry, principals, () => vault.heldValues()); // Settings → Audit's timeline (INV-2315)
   const boxDriver = options.personalBoxDriver ?? provisionedBoxDriver(options.desktop === true, { log });
-  // The private sites the sandbox's browser may open (INV-2368): sent with every browser action, and on a cluster put into its network rules.
   const browserSiteList = new BrowserSitesStore(agentboxHome()); feedBrowserSites(() => browserSiteList.sent(principals.installation().mode));
   const siteSessions = createSiteSessions(agentboxHome(), () => registry.box.id, orchestrator);
   void boxDriver.allowBrowserSites?.(browserSiteList.list()).catch((error: unknown) => log(`private sites not carried to the cluster's network rules: ${String(error)}`));
@@ -904,12 +901,15 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
     detach: id => { orchestrator.detachBox(id); openDesktops.recheck(); }, residents: id => registry.agentsIn(id).length,
     driver: boxDriver,
   });
+  orchestrator.isolatedInstance = (entry, owner) => personalBoxes.isolatedInstance(entry, owner);
   const unavailableHere = () => { const boxes = personalBoxes.unavailable(), own = hiddenBox(); if (own !== undefined) boxes.add(own); return boxes; };
   /** The language a person is written to before they have opened anything: their door's. */
   const localeOfPerson = (id: string) => resolveLocale({ channelType: channelRecords.find(record => record.id === (principals.byId(id)?.identities[0] ?? "").split(":")[0])?.type });
   // A box made for a member came up: reconnected, their agent made, and told if an activation asked for it (INV-2220, member-onboarding.ts).
   const members = new MemberOnboarding({ registry, principals, boxes: personalBoxes, log, locale: localeOfPerson, memberTemplate: () => loadConfig().memberTemplate,
-    changed: () => broadcast({ type: "activation_progress" }), reconnectBox: entry => orchestrator.reconnectBox(entry),
+    changed: () => broadcast({ type: "activation_progress" }), reconnectBox: async entry => {
+      if ((await orchestrator.reconnectBox(entry)).connected) await seedConnectedSkills(entry.id);
+    },
     importTemplate: async (template, boxId, owner) => (await orchestrator.importTemplate(template, { caller: { userId: owner }, boxId, connected: ["browser", ...channelRecords.map(record => record.type)], log })).agent });
   const reconnectPersonalBox = (id: string) => members.reconnected(id); // Retry onboarding (INV-2304).
   const autoBoxes = new AutoPersonalBoxes({ home: join(agentboxHome(), "personal-boxes"), boxes: personalBoxes, quota: personalQuota, eligible: mayProvision, log,
@@ -1144,19 +1144,21 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
   const steward = new ContextSteward({
     registry,
     ask: (agentId, request) => orchestrator.askBounded(agentId, request),
-    triggerTokens: () => policyForModel(orchestrator.provider.model).triggerTokens,
+    triggerTokens: id => policyForModel(effectiveProviderFor(registry.get(id).profile, orchestrator.provider)).triggerTokens,
     followUps,
     push: async (chatKey, text) => (chats === undefined ? { delivered: false } : chats.tryPushToChat(chatKey, text, { kind: "notice", about: "context steward" })),
     log,
   });
 
   const acked = new Set<string>();
-  const outbox = new Outbox(join(agentboxHome(), "outbox.jsonl"));
+  const outbox = deliveryOutbox(join(agentboxHome(), "outbox.jsonl"), orchestrator);
   const replyRecovery: DeliveryRecovery = new DeliveryRecovery({
     deliveries, outbox, revoked: id => !!orchestrator.governance.revoked(resourceKey("reply", id)), decisionsPath: join(agentboxHome(), "delivery-dispositions.jsonl"),
     workingSnapshot: inHand.turns, task: id => orchestrator.tasks?.get(id), isWorking: row => inHand.turn(row.agentId, row.conversation), // the evidence the rescue reads too (INV-2852)
     onMark: broadcast, onUnsent: tellOfUnsent({ registry, principals, broadcast, channels: () => channels, log, ownerOf: reply => replyViews.ownerOf(reply) }),
-    reply: row => outboundRedactor(vault.heldValues())(row.messageId !== undefined ? orchestrator.replyForMessage(row.agentId, row.messageId, row.conversation) : orchestrator.replySince(row.agentId, row.before, row.conversation)),
+    reply: row => outboundRedactor(vault.heldValues())(row.messageId !== undefined
+      ? orchestrator.replyForMessage(row.agentId, row.messageId, row.conversation, { publicUrl: configuredPublicUrl() })
+      : orchestrator.replySince(row.agentId, row.before, row.conversation)),
     send: async (row, text) => {
       const result = await channels.tryPushToChat(row.chatKey, text, { kind: "answer", deliveryId: row.id }); if (!result.delivered) throw new Error(result.why ?? "Reply delivery was not confirmed");
       settleAnsweredCard(orchestrator.tasks, row, orchestrator.jobWatch.openJobs(row.agentId, row.conversation).length > 0); // the card its request made is settled when the reply lands (INV-2839)
@@ -1460,11 +1462,12 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
     // update Settings → Boxes → Apply update runs (box-update.ts), which waits for work in
     // flight and keeps the volumes. Approving twice is harmless; a second start is refused.
     upgrade: {
-      waiting: () => upgradeWaiting?.image,
-      approve: identity => {
+      waiting: () => upgradeWaiting?.id,
+      approve: (identity, id) => {
         const waiting = upgradeWaiting;
-        if (waiting === undefined) return NO_UPGRADE_WAITING;
+        if (waiting?.id !== id || !boxUpdate.available() || upgradeNotice(waiting, boxUpdate.available()) !== waiting) return NO_UPGRADE_WAITING;
         const started = boxUpdate.start({ whenIdle: true, backup: false });
+        if (started) upgradeWaiting = undefined;
         log(`box update ${started ? "started" : "already running"}: ${waiting.image} by ${identity}`);
         return started ? `Updating the box to ${waiting.image}. It waits for work in progress first; files and logins stay. Progress: Settings → Boxes.` : "An update is already running; progress is in Settings → Boxes.";
       },
@@ -1574,19 +1577,11 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
       // The agent the door was given for this person, asked again here (INV-2221): among the agents they may reach, never a name over the whole installation, never the first agent.
       const agent = chatRoute.asked(agentName, identity);
       if (typeof agent === "string") return agent;
-      // The thread rides along, so a later question or approval from this work goes
-      // back into the topic that asked instead of loose at the bottom of the room.
-      channels.remember(agent.id, identity.split(":")[0] ?? "", identity, threadKey ?? chatKey, {
+      // Only human senders are return addresses for approvals.
+      if (!origin?.peer) channels.remember(agent.id, identity.split(":")[0] ?? "", identity, threadKey ?? chatKey, {
         conversation: conversationIdFor(threadKey ?? chatKey), principalId: principals.resolve(identity).id,
       });
-      // Each outside chat is its own conversation thread: two groups talking to the
-      // same agent never read each other's context. Permission stays with the person
-      // (identity); context stays with the room (chatKey); spend is billed to the
-      // principal the identity resolves to, so one person's several phones are one bill.
-      // The thread, not the chat. A room running for days was one unbounded transcript,
-      // so a finished investigation kept steering unrelated questions; every mature
-      // integration read for this keys on the thread and falls back to the message. The
-      // chat stays the address — replies, files and the outbox still go to the room.
+      // The conversation follows the thread. Rights and billing stay with the sender.
       const conversation = conversationIdFor(threadKey ?? chatKey);
       conversations.record(conversation, threadKey ?? chatKey);
       // A topic's first direct message materialises its session (INV-436): it inherits
@@ -1628,11 +1623,11 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
       // later process recover the answer: everything the agent says past `before` in this
       // conversation is the reply to this request, and the transcript is already durable.
       const owed = randomUUID();
-      const asked = { agentId: agent.id, subject: text, conversation, replyTo: threadKey ?? chatKey, messageId: origin?.messageId };
+      const asked = { agentId: agent.id, subject: text, conversation, replyTo: threadKey ?? chatKey, messageId: origin?.messageId ?? randomUUID() };
       return answerEvent(orchestrator.eventIntake, asked, () => replyRecovery.trackOriginal(owed, async () => {
       deliveries.open({
         id: owed, recoveryVersion: 1, kind: origin?.interaction ? "interaction" : "request", requestTitle: redactText(text.split("\n")[0] ?? "").slice(0, 200),
-        ...(origin?.messageId !== undefined ? { messageId: origin.messageId } : {}),
+        messageId: asked.messageId,
         // The thread when there is one. The room key here sent a recovered answer to the
         // bottom of the group while the question sat inside a topic (2026-09-02, "接
         // ipad/android"): the sweep pushes to whatever this says, and a thread key rides
@@ -1649,7 +1644,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
       if (taskId !== undefined) {
         void orchestrator.retitleTask(agent.id, taskId, text).catch(() => {});
       }
-      const prompt = promptAdmission(broadcast, agent.id, origin?.messageId ?? randomUUID(), text, principal, conversation);
+      const prompt = origin?.peer ? { messageId: asked.messageId, synthetic: true, origin: "host:tailmsg" } : promptAdmission(broadcast, agent.id, asked.messageId, text, principal, conversation);
       // The card's one-line answer to "what is it doing": each tool call as it starts,
       // for this agent in this conversation only. Coarse on purpose — a card is not a
       // transcript, and the transcript is where the real record already lives. The
@@ -1711,7 +1706,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
         // was taken by that turn at its next round boundary, the queued `runExclusive`
         // drained nothing (races R6a), and the card that said "排队中" flipped to done
         // showing somebody else's answer. Even explicit channel additions use this path.
-        const refused = await orchestrator.submit(agent.id, text, { userId: principal }, {
+        const refused = await orchestrator.submit(agent.id, text, { userId: principal }, { execution: origin?.peer ? {kind:"root",source:"integration",subject:principal} : personRoot(principal),
           conversation,
           ...(taskId !== undefined ? { taskBinding: { taskId, role: "executor" as const } } : {}),
           steerable: false,
@@ -1729,9 +1724,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
         deliveries.close(owed);
         throw new Error(stuck);
       }
-      const reply = outboundRedactor(vault.heldValues())(origin?.messageId !== undefined // held values scrubbed on the way out (INV-1360)
-        ? orchestrator.replyForMessage(agent.id, origin.messageId, conversation)
-        : orchestrator.replySince(agent.id, before, conversation));
+      const reply = outboundRedactor(vault.heldValues())(orchestrator.replyForMessage(agent.id, asked.messageId, conversation, { publicUrl: configuredPublicUrl() }));
       replyClaims.claim(owed, origin?.messageId, reply); // owed until the channel says it went (INV-2849)
       // A turn that chose silence (NothingToSay, INV-775) is told apart from one that ended
       // with nothing to show: the manager substitutes its empty-reply note for the latter
@@ -2054,7 +2047,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
     }
   const help = startHelpWebhook({ home: agentboxHome(), envUrl: process.env.AGENTBOX_ROUTINE_HELP_WEBHOOK, origin: () => configuredPublicUrl(), host: orchestrator, registry, outbox, sender: outboxSender,
     enabled: organisationOps, turns: channelTurnListeners, chatDoor: key => channels.adapterFor(key), started: startGate.opened, log }); // INV-3000
-  chats = channels; const stopNotices = routineNotices(orchestrator.scheduler, { eventsPath: join(agentboxHome(), "events.jsonl"), started: startGate.opened, followUps, pushBudget, channels, reach, principals, registry, localeOfPerson, broadcast, log, orchestrator, vault }); orchestrator.outboxDrafts.connect({ chatFor: draftChatFor(channels, conversations), deliver: carryDraft({ channelBox, push: (...sent) => channels.tryPushToChat(...sent), outbox }), unsent: draft => unsendDraft(outbox, draft), tell: (agentId, conversation, text, work) => { orchestrator.bus.deliverSystem(agentId, text, conversation,work?.id); }, note: (taskId, text) => { orchestrator.tasks?.update(taskId, { note: text }, "outbox"); }, log });
+  chats = channels; const stopNotices = routineNotices(orchestrator.scheduler, { publicUrl: () => process.env.AGENTBOX_PUBLIC_URL ?? loadConfig().env?.AGENTBOX_PUBLIC_URL, eventsPath: join(agentboxHome(), "events.jsonl"), started: startGate.opened, followUps, pushBudget, channels, reach, principals, registry, localeOfPerson, broadcast, log, orchestrator, vault }); orchestrator.outboxDrafts.connect({ chatFor: draftChatFor(channels, conversations), ...draftTransport({ channelBox, push: (...sent) => channels.tryPushToChat(...sent), outbox }), tell: (agentId, conversation, text, work) => { orchestrator.bus.deliverSystem(agentId, text, conversation,work?.id); }, note: (taskId, text) => { orchestrator.tasks?.update(taskId, { note: text }, "outbox"); }, log });
   orchestrator.heldAnswers.hold(); // an approval answered in a chat before the parked turns are restored is kept for them (INV-2849)
   channels.start();
   // What was still on its way when the process last stopped goes again (INV-1460).
@@ -2163,7 +2156,9 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
         conversation: question.conversation,
       });
       void orchestrator
-        .prompt(question.agentId, expiry.cue, undefined, { conversation: question.conversation, steerable: false, lane: "background", synthetic: true, origin: "host:questions", work: question.work })
+        .prompt(question.agentId, expiry.cue, undefined, {
+              execution: question.work ? {kind:"derived",source:"work",id:question.work.id} : {kind:"host",source:"notice"},
+              conversation: question.conversation, steerable: false, lane: "background", synthetic: true, origin: "host:questions", work: question.work })
         .catch(error => log(`question: could not wake ${question.agentName} after expiry (${error instanceof Error ? error.message : String(error)})`));
     }
   }, 60_000);
@@ -2223,7 +2218,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
               conversation,
               steerable: false,
               lane: "background",
-              synthetic: true, // model-text: involute
+              execution: {kind:"root",source:"integration",subject:agentId}, synthetic: true, // model-text: involute
             });
             await orchestrator.settleIn(agentId, conversation);
             return orchestrator.replySince(agentId, from, conversation);
@@ -2361,9 +2356,10 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
   wedgeTimer.unref();
 
   const boxUpdate = new BoxUpdateService({ manager: () => new BoxManager(defaultBoxConfig({ stateDir: agentboxHome() })), activeTurns: () => orchestrator.bus.activeAgentIds().filter(id => registry.tryGet(id) !== undefined && registry.boxOf(id).id === registry.box.id).length, reconnect: async () => { box = await orchestrator.connectBox(); }, broadcast: (line, done) => broadcast({ type: "box_setup", line, ...(done !== undefined ? { done: true, ok: done.ok } : {}) }), log });
-  probeKeeper = new ProbeKeeper({ nameOf: id => registry.tryGet(id)?.profile.name ?? id, isPaused: id => agentPauses.pauseOf(id) !== undefined, pause: (id, why) => agentPauses.pause(id, "LumenBox (boundary probes)", why), log, notify: text => { broadcast({ type: "error", boxId: registry.box.id, message: text }); for (const { adapter, identity } of adminRecipients(principals.list())) void channels.push(adapter, identity, text); } }); // INV-1553
+  probeKeeper = new ProbeKeeper({ nameOf: id => registry.tryGet(id)?.profile.name ?? id, log, notify: text => { broadcast({ type: "error", boxId: registry.box.id, message: text }); for (const { adapter, identity } of adminRecipients(principals.list())) void channels.push(adapter, identity, text); } }); // INV-1553
   providerRests.on(event => { const text = restNotice(event); log(text); broadcast({ type: "error", boxId: registry.box.id, message: text }); for (const { adapter, identity } of adminRecipients(principals.list())) void channels.push(adapter, identity, text); }); // once when a plan runs out, once when it is back (INV-1577)
-  const agentPauses = new AgentPauses({ dirFor: id => registry.dirFor(id), wake: id => { void orchestrator.bus.wake(id); }, interrupt: (ids, why) => orchestrator.bus.interruptAgents(ids, why), box: id => orchestrator.boxFor(id), log, tell: async (id, text) => { void orchestrator.prompt(id, text, undefined, { lane: "user", synthetic: true, steerable: false }).catch(error => log(`resume: ${error instanceof Error ? error.message : String(error)}`)); }, receipt: (subject, decision, because) => orchestrator.receipts.write({ at: new Date().toISOString(), by: "host", subject, decision, because }) }); const tellAdmins = (text: string) => { broadcast({ type: "error", boxId: registry.box.id, message: text }); for (const { adapter, identity } of adminRecipients(principals.list())) void channels.push(adapter, identity, text); }; const spendLimits = new SpendLimits({ ...help.spendPath(tellAdmins), alertsOnly: organisationOps, ledger: () => todaysRows(orchestrator.usage.since(0, Number.MAX_SAFE_INTEGER), new Date()), rates: () => configuredRates(), pause: (id, why) => agentPauses.pause(id, "LumenBox (spend limit)", why), resume: (id, by) => agentPauses.resume(id, by), isPaused: id => agentPauses.pauseOf(id) !== undefined, nameOf: id => registry.tryGet(id)?.profile.name ?? id, log, notify: tellAdmins }, join(agentboxHome(), "spend-limits.jsonl")); orchestrator.spendLimits = spendLimits; const spendSweep = setInterval(() => { void spendLimits.sweep().catch(error => log(`spend limits: ${error instanceof Error ? error.message : String(error)}`)); }, 60_000); spendSweep.unref(); // INV-1554 // model-text: pause-resume // INV-1615 orchestrator.personName = id => (principals.byId(id) ?? principals.resolve(id)).name; orchestrator.orgKnowledge.mode = () => boxRegistrationModeAt(principalsPath(), options.desktop === true); // the desktop app with no installation field is personal: it never writes L1 (INV-1726)
+  const agentPauses = new AgentPauses({ dirFor: id => registry.dirFor(id), wake: id => { void orchestrator.bus.wake(id); }, interrupt: (ids, why) => orchestrator.bus.interruptAgents(ids, why), box: id => orchestrator.boxFor(id), log, tell: async (id, text) => { void orchestrator.prompt(id, text, undefined, {
+              execution: {kind:"root",source:"operator",subject:id}, lane: "user", synthetic: true, steerable: false }).catch(error => log(`resume: ${error instanceof Error ? error.message : String(error)}`)); }, receipt: (subject, decision, because) => orchestrator.receipts.write({ at: new Date().toISOString(), by: "host", subject, decision, because }) }); const tellAdmins = (text: string) => { broadcast({ type: "error", boxId: registry.box.id, message: text }); for (const { adapter, identity } of adminRecipients(principals.list())) void channels.push(adapter, identity, text); }; const spendLimits = new SpendLimits({ ...help.spendPath(tellAdmins), alertsOnly: organisationOps, ledger: () => todaysRows(orchestrator.usage.since(0, Number.MAX_SAFE_INTEGER), new Date()), rates: () => configuredRates(), pause: (id, why) => agentPauses.pause(id, "LumenBox (spend limit)", why), resume: (id, by) => agentPauses.resume(id, by), isPaused: id => agentPauses.pauseOf(id) !== undefined, nameOf: id => registry.tryGet(id)?.profile.name ?? id, log, notify: tellAdmins }, join(agentboxHome(), "spend-limits.jsonl")); orchestrator.spendLimits = spendLimits; const spendSweep = setInterval(() => { void spendLimits.sweep().catch(error => log(`spend limits: ${error instanceof Error ? error.message : String(error)}`)); }, 60_000); spendSweep.unref(); // INV-1554 // model-text: pause-resume // INV-1615 orchestrator.personName = id => (principals.byId(id) ?? principals.resolve(id)).name; orchestrator.orgKnowledge.mode = () => boxRegistrationModeAt(principalsPath(), options.desktop === true); // the desktop app with no installation field is personal: it never writes L1 (INV-1726)
   orchestrator.orgKnowledge.isAdmin = id => id === undefined || principals.roleOf(id) === "admin"; orchestrator.orgKnowledge.notify = (owner, notice) => { const text = tr("org.unverified-notice", resolveLocale({}), { ...notice, by: principals.byId(notice.by)?.name ?? notice.by }); log(`organisation knowledge: told ${owner} that ${notice.id} was marked unverified`); for (const identity of principals.byId(owner)?.identities ?? []) { const adapter = identity.split(":")[0] ?? ""; if (adapter !== "" && adapter !== "web") void channels.push(adapter, identity, text); } }; // the roster says who is an Admin; an owner is told on their own channels (INV-1730) // the row's "waiting on you" readers (INV-1625); the person's name for the record (INV-1653)
   // The organisation's skill library, placed in every box (INV-2222, docs/109 §6); nothing on a personal installation.
   const orgSkills = startOrgSkills({ home: agentboxHome(), host: orchestrator, mode: () => boxRegistrationModeAt(principalsPath(), options.desktop === true), held: () => vault.heldValues(), log,
@@ -2380,7 +2376,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
       if (notice === upgradeWaiting || (notice && !boxUpdate.available())) return;
       upgradeWaiting = notice;
       if (!notice || !state) return;
-      const text = `Your box lacks required protocol or feature support. Update the box to ${state.expectedVersion ?? state.expectedRef} (it runs ${state.runningVersion ?? state.runningRef ?? "an older image"}). Settings → Boxes → Apply update, or reply "${UPGRADE_WORD}". It waits for work in progress and keeps the box's files and browser logins.`;
+      const text = upgradePrompt(notice.id, state.expectedVersion ?? state.expectedRef, state.runningVersion ?? state.runningRef);
       broadcast({ type: "error", boxId: registry.box.id, message: text });
       for (const { adapter, identity } of adminRecipients(principals.list())) void channels.push(adapter, identity, text);
       log(`box update available (${state.runningRef} -> ${state.expectedRef})`);
@@ -2391,6 +2387,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
   broadcastSettlements(orchestrator.policy, broadcast); // every ending, however it came about (INV-2849)
   broadcastWaits({ secrets: pendingSecrets, handovers: pendingHandovers, questions }, broadcast);
   channels.waitCards.follow(orchestrator.policy.settlements, questions.endings); // a chat's card says how its wait ended (INV-2931)
+  questions.followTasks(orchestrator.tasks);
   orchestrator.policy.onApprovalRequested = approval => {
     broadcast(pendingEvent(approval));
     const to = organisation() ? approvalChatTarget(approval, { owner: ownedWait, mayAnswer: chatApprovals.mayAnswer, personOf: id => principals.personOf(id)?.id,
@@ -2416,7 +2413,8 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
   const keeper = new BoxKeeper({ client: () => orchestrator.boxClient(), connect: () => orchestrator.connectBox(), log, recreating: () => boxUpdate.view().running === true || containerIntent(defaultBoxConfig().containerName, { dir: agentboxHome() }) !== undefined, observe: (state, detail) => { if (state === "down") orchestrator.exceptions.failed({ kind: "box", subject: registry.box.id, reason: detail }); else orchestrator.exceptions.succeeded({ kind: "box", subject: registry.box.id }); }, // INV-1741
     ...(ownDocker ? { container: { name: defaultBoxConfig().containerName, status: () => ownManager().status(), start: async () => { await ownManager().up({ onOutput: () => {} }); } } } : {}),
     heldDown: () => boxHeldDown(defaultBoxConfig().containerName), agentsOnBox: () => registry.list().filter(agent => registry.boxOf(agent.id).id === registry.box.id).map(agent => agent.id),
-    interrupt: (ids, reason) => orchestrator.bus.interruptAgents(ids, reason), wake: (id, text) => { void orchestrator.prompt(id, text, undefined, { lane: "background", synthetic: true, origin: "host:pause", steerable: false }).catch(() => {}); },
+    interrupt: (ids, reason) => orchestrator.bus.interruptAgents(ids, reason), wake: (id, text) => { void orchestrator.prompt(id, text, undefined, {
+              execution: {kind:"root",source:"operator",subject:id}, lane: "background", synthetic: true, origin: "host:pause", steerable: false }).catch(() => {}); },
     notify: text => { broadcast({ type: "error", boxId: registry.box.id, message: text }); for (const { adapter, identity } of adminRecipients(principals.list())) void channels.push(adapter, identity, text); } });
   const boxWatch = setInterval(() => {
     if (!startGate.isOpen()) return;
@@ -2455,7 +2453,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
 
   // Mutable: the UI can bring the box up after this server started without one.
   for (const id of connectCodes.revokedBoxIds()) orchestrator.revokeBox(id); // revoked stays revoked across a restart: nothing redials it (INV-1697)
-  const seedConnectedSkills = () => seedConnectedStarterSkills(orchestrator, id => skillsDir(registry.boxById(id)), log);
+  const seedConnectedSkills = (id?: string) => seedConnectedStarterSkills(orchestrator, boxId => skillsDir(registry.boxById(boxId)), log, id);
   registerTemplateStagedNotification(orchestrator, id => registry.tryGet(id)?.profile.name, broadcast, log);
   let box: Awaited<ReturnType<Orchestrator["connectBox"]>>;
   const sharedStart = new SharedBoxStart({ kubernetes, current: () => box, broadcast, afterConnected: seedConnectedSkills, up: async onOutput => {
@@ -2784,10 +2782,10 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
 
     const waitSeconds = waitSecondsOf(query.get("wait")), from = webhookCaller(req.headers);
     const fired = await orchestrator.scheduler.fireWebhook(record, body, from, waitSeconds > 0 ? { wait: waitingSince + waitSeconds * 1000 } : {});
-    webhooks.record(id, fired.ok ? "ran" : "refused");
+    webhooks.record(id, fired.ok || fired.accepted ? "ran" : "refused");
     if (!fired.ok) {
       log(`webhook ${id} (${record.slug}): ${fired.reason}`);
-      send(res, 409, notStarted(fired));
+      send(res, 409, webhookProblem(fired));
       return;
     }
     const done = waitSeconds > 0 && fired.pending !== true;
@@ -2911,7 +2909,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
     waitStanding,
     tasks: () => orchestrator.tasks?.list() ?? [], questions: () => questions.list(), approvals: () => orchestrator.policy.pending(), drafts: () => orchestrator.outboxDrafts.attention(),
     paused: () => orchestrator.bus.pausedChains(), exceptions: () => orchestrator.exceptions.list(), undeliverable: help.problems, unsentReplies: replyViews.listFor, unanswered: () => involuteUnanswered,
-    routinesHeld: async () => (await orchestrator.scheduler.status()).filter(entry => entry.hold !== undefined).map(entry => ({ slug: entry.slug, name: entry.name, ...entry.hold!, ...(entry.boxId !== undefined ? { boxId: entry.boxId } : {}), ...(entry.agent !== undefined ? { agentId: entry.agent } : {}) })),
+    ...routineAttention(orchestrator.scheduler, id => reach.ownerOf(id)?.id ?? (!organisation() ? soleAdmin(principals.list()) : undefined), () => registry.box.id, runLookup(registry).agentOf),
     nameOf: decisionName, personIds: () => new Set(principals.list().flatMap(person => [person.id, ...person.identities])),
     agentIds: () => new Set(registry.list().map(agent => agent.id)), chatKeyOf: conversation => conversations.chatKeyFor(conversation), active: taskActive, checkPending,
     workOf: id => workRootOf(registry.tryGet(id) !== undefined ? registry.boxOf(id) : undefined), defaultBoxId: () => registry.box.id, secrets: () => pendingSecrets.list(), handovers: () => pendingHandovers.list(),
@@ -2921,7 +2919,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
       reports: () => (orchestrator.tasks?.path ? { reports: new VerificationReports(reportsDir(orchestrator.tasks.path)), board: orchestrator.tasks } : undefined) }, viewer), // INV-2738
   } satisfies DecisionWorld;
   const secretAnswers: SecretAnswerDeps = { pending: pendingSecrets, vault, log, ownerOf: ownedWait,
-    deliverSystem: (id, text, room, work, person) => { orchestrator.bus.deliverSystem(id, text, room, work, undefined, undefined, person); },
+    deliverSystem: secretAnswerDelivery(orchestrator.bus),
     grantFor: (request, scope) => {
       if (!organisation()) return undefined;
       if (isOrgSecretId(request.id.trim())) return undefined;
@@ -2934,7 +2932,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
     const transcript = registry.readTranscript(id, conversation);
     return withKeptState(toDisplayEntries(transcript, registry.list().map(record => ({ id: record.id, name: record.profile.name })),
       callId => orchestrator.policy.verdicts.get(callId), conversations.chatKeyFor(conversation) !== undefined, messageId => orchestrator.bus.heard?.get(id, messageId), turn => orchestrator.bus.heard?.saidIn(id, turn) ?? [],
-      questionIdForCall(transcript, questions.list(), id, conversation)), orchestrator.tasks?.path, id, conversation); // a sent copy let go is said (INV-2769)
+      questionIdForCall(transcript, questions, id, conversation)), orchestrator.tasks?.path, id, conversation);
   };
   keepToConfiguredLimit(orchestrator.tasks?.path, log); // the kept files' limit: at start, then after each Tell that kept a file (kept-limit.ts)
   const sendDeps: SendMessageDeps = { has: id => registry.has(id), modelReady: id => modelReady(registry, orchestrator.provider, id), log, // a person's message (send-message.ts)
@@ -2989,11 +2987,16 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
   void members.catchUp(channelRecords.map(record => record.id), door => directoryCredentials(door)?.source); // and whoever the record owes "assistant ready" is told (INV-2304)
   const directoryRefresh = setInterval(() => { void orgAdmission.refreshStale(channelRecords.map(record => record.id)); }, 60 * 60_000); directoryRefresh.unref();
   // The web sign-in through a Feishu or DingTalk door (INV-1701, INV-729): one dispatcher in door-sign-in.ts.
+  const accountDeps = {
+    principals, epochs, roleLabel,
+    get sessionSecret() { return sessionSecret; },
+    get secureCookies() { return secureCookies; },
+  };
   const handleDoorAuth = doorSignInHandler({
     records: () => channelRecords, envBase: channelEnvBase, env: key => process.env[key] ?? (loadConfig().env ?? {})[key],
     publicUrl: configuredPublicUrl, feishuDomain: () => process.env.FEISHU_DOMAIN ?? "feishu", fetch: options.loginFetch ?? fetch,
     bootstrap, setupPending: bootstrapPending, principals, send, log, admit: (...who) => orgAdmission.admit(...who),
-    sessionCookie: (identity, principalId) => sessionCookie(identity, sessionSecret, epochs.of(principalId), secureCookies),
+    sessionCookie: (identity, principalId, cookieHeader) => signInCookies(cookieHeader, identity, principalId, accountDeps),
     secureCookies: () => secureCookies, device: v1.doorSignIn, // a phone's sign-in through the same door (INV-2214)
     attempts: {
       blocked: res => signIns.blocked(attemptFrom(res.req, "door")),
@@ -3087,7 +3090,18 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
       }
       if (route === "GET /login") {
         const locale = localeOf(req, url); // a code, or a Feishu door to the same session (INV-1701)
-        send(res, 200, loginPageWithDoors(LOGIN_PAGE(locale, bootstrapPending()), webSignInDoors(channelRecords, channelCredentialsSet, configuredPublicUrl()), locale), "text/html");
+        send(res, 200, loginPageWithDoors(LOGIN_PAGE(locale, bootstrapPending()), webSignInDoors(channelRecords, channelCredentialsSet, configuredPublicUrl()), locale, safeNext(url.searchParams.get("next"))), "text/html");
+        return;
+      }
+      const accountReply = await accountRoute(route, req, {
+        ...accountDeps,
+        gateway: callerOf(req.headers, decision.allow, gatewayTrust(trustsGatewayIdentity(), gatewayIdentityKey())).userId !== undefined,
+        readJson: () => readJson(req),
+        log,
+      });
+      if (accountReply !== undefined) {
+        if (accountReply.setCookie) res.setHeader("set-cookie", accountReply.setCookie);
+        send(res, accountReply.status, accountReply.body);
         return;
       }
       // The doors' sign-in (Feishu, DingTalk), also before the gate and for the same reason as
@@ -3188,6 +3202,8 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
             : undefined;
           send(res, 401, signInRecoveryPage(reason, localeOf(req, url), {
             orgView, setup: !orgView && bootstrapPending(), ...(operatorUnlock ? { operatorUnlock } : {}),
+            ...(url.pathname === "/" && url.searchParams.has("skillDraft") && !url.searchParams.has("token")
+              ? { next: safeNext(url.pathname + url.search) } : {}),
           }), "text/html");
           return;
         }
@@ -3766,6 +3782,8 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
             // How this person arranges the list, wherever they open it from (INV-121).
             preferences: preferences.get(caller.userId),
             homeAgentId: (principal ? chatRoute.homeOf(principal.id)?.id : undefined) ?? null, // the agent their direct messages reach (INV-2221)
+            authMode: gatewayCaller.userId !== undefined ? "gateway" : "session",
+            accounts: gatewayCaller.userId !== undefined ? [] : listBrowserAccounts(req.headers.cookie, accountDeps),
           });
           return;
         }
@@ -3803,35 +3821,18 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
         // because one code for two surfaces is the whole point — a person the owner
         // invited can arrive either way and be the same principal either way.
         if (route === "POST /api/login") {
-          const from = attemptFrom(req, "invite-code"), source = `web:${from.address}`, wait = codeAttempts.waitFor(source);
           if (mustWait(req, res, "invite-code")) return;
-          if (wait !== undefined) { if (signIns.enabled) res.setHeader("retry-after", String(wait)); send(res, 429, apiError("code-attempts", { seconds: wait })); return; }
-          const body = await readJson(req);
-          const code = String(body.code ?? "").trim().toUpperCase();
-          const invite = invites.get(code);
-          if (invite === undefined || invite.expiresAt < Date.now()) {
-            invites.delete(code);
-            if (codeAttempts.failed(source)) log(`web login: too many wrong codes from ${source}; refusing codes for a while`); // never the code
-            signIns.failed(from, "wrong-code");
-            send(res, 400, {
-              ...apiError("code-not-live"),
-            });
-            return;
-          }
-          const identity = newWebIdentity();
-          const name = String(body.name ?? "").trim().slice(0, 60);
-          if (invite.principalId === undefined && name === "") {
-            send(res, 400, apiError("say-who-you-are"));
-            return;
-          }
-          invites.delete(code);
-          const redeemed = redeemInvite(principals, invite, identity, name, Date.now() + SESSION_MAX_AGE_SECONDS * 1_000);
-          if (redeemed.kind === "gone") { send(res, 409, apiError("invite-person-gone")); return; }
-          // Two cookies, because they answer different questions: the token says this browser may reach the installation at all, the session says who it is. What the person may then *do* is their roster role.
-          res.setHeader("set-cookie", [sessionCookie(identity, sessionSecret, epochs.of(redeemed.person.id), secureCookies)]);
-          signIns.succeeded({ ...from, account: redeemed.person.id });
-          log(`web login: ${redeemed.kind === "linked" ? `${identity} linked to ${redeemed.person.name}` : `${name} joined as ${invite.role}`}`);
-          send(res, 200, { name: redeemed.person.name, role: redeemed.person.role });
+          const from = attemptFrom(req, "invite-code");
+          const reply = await inviteLoginRoute(req, {
+            ...accountDeps, invites, source: `web:${from.address}`, retryHeader: signIns.enabled,
+            waitFor: s => codeAttempts.waitFor(s), recordCodeFailure: s => codeAttempts.failed(s),
+            signInFailed: reason => signIns.failed(from, reason),
+            signInSucceeded: account => signIns.succeeded({ ...from, account }),
+            readJson: () => readJson(req), log,
+          });
+          if (reply.retryAfter !== undefined) res.setHeader("retry-after", String(reply.retryAfter));
+          if (reply.setCookie) res.setHeader("set-cookie", reply.setCookie);
+          send(res, reply.status, reply.body);
           return;
         }
 
@@ -3868,6 +3869,11 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
             // The places (INV-430): the view groups routines by the box they live in.
             boxes: registry.listBoxes().filter(box => mayReadBox(box.id)).map(box => ({ id: box.id, name: box.name })),
             defaultBox: registry.box.id,
+            routineTargets: registry.list().filter(agent => {
+              const box = registry.boxOf(agent.id);
+              return !!orchestrator.boxClientById(box.id) && mayReadAgent(agent.id) && driveRefusal(agent.id) === undefined
+                && orchestrator.scheduler.runnerDecision({ slug: "", boxId: box.id, runAs: agent.id }).agent === agent.id;
+            }).map(agent => ({ id: agent.id, name: agent.profile.name, boxId: registry.boxOf(agent.id).id })),
             runnerAgents: registry.list().filter(agent => mayReadAgent(agent.id) && orchestrator.scheduler.runnerDecision({ slug: "", boxId: registry.defaultBox().id, runAs: agent.id }).agent !== undefined).map(agent => agent.profile.name),
           });
           return;
@@ -3944,8 +3950,13 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
 
         if (route === "POST /api/automations") {
           if (refused()) return;
-          if (!mayReadBox(registry.defaultBox().id)) { send(res, 403, apiError("box-not-yours")); return; }
           const body = await readJson(req);
+          const target = typeof body.agentId === "string" ? registry.tryGet(body.agentId) : undefined;
+          const place = target ? registry.boxOf(target.id) : registry.defaultBox();
+          if ((body.agentId !== undefined && (!target || !mayReadAgent(target.id))) || !mayReadBox(place.id)) {
+            send(res, 403, apiError("box-not-yours")); return;
+          }
+          if (target && refused(target.id)) return;
           const name = typeof body.name === "string" ? body.name.trim() : "";
           const instruction = typeof body.body === "string" ? body.body.trim() : "";
           if (name === "") {
@@ -3957,54 +3968,19 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
             return;
           }
           
-          const box = orchestrator.boxClient();
+          const box = target ? orchestrator.boxClientById(place.id) : orchestrator.boxClient();
           if (box === undefined) {
             send(res, 503, apiError("no-box"));
             return;
           }
-          const slug = slugify(name), runAs = typeof body.agent === "string" && body.agent.trim() !== "" ? body.agent.trim() : undefined;
-          const decision = orchestrator.scheduler.runnerDecision({ slug: "", boxId: registry.defaultBox().id, runAs }, id => registry.tryGet(id)?.profile.name ?? id);
+          const slug = slugify(name), runAs = target?.id ?? (typeof body.agent === "string" && body.agent.trim() !== "" ? body.agent.trim() : undefined);
+          const decision = orchestrator.scheduler.runnerDecision({ slug: "", boxId: place.id, runAs }, id => registry.tryGet(id)?.profile.name ?? id);
           if (decision.reason) { send(res, 400, { error: decision.reason }); return; }
 
-          const triggerType = typeof body.triggerType === "string" ? body.triggerType : "";
-          let triggerLines = "";
-          if (triggerType === "schedule") {
-            const schedule = typeof body.schedule === "string" ? body.schedule.trim() : "";
-            if (schedule === "") {
-              send(res, 400, apiError("routine-needs-schedule"));
-              return;
-            }
-            triggerLines = `schedule: "${schedule.replace(/"/g, '\\"')}"`;
-          } else if (triggerType === "webhook") {
-            triggerLines = `trigger: webhook`;
-          } else if (triggerType === "message") {
-            const match = typeof body.match === "string" ? body.match.trim() : "";
-            if (match === "") {
-              send(res, 400, apiError("routine-needs-pattern"));
-              return;
-            }
-            triggerLines = `trigger: message\nmatch: "${match.replace(/"/g, '\\"')}"`;
-          } else {
-            send(res, 400, apiError("routine-trigger-invalid"));
-            return;
-          }
-          
-          const firstLine = (instruction.split("\n")[0] ?? "").trim().slice(0, 200).replace(/"/g, '\\"');
-          let frontmatter = `---\nname: "${name.replace(/"/g, '\\"')}"\ndescription: "${firstLine}"\n${triggerLines}\n`;
-          
-          if (typeof body.agent === "string" && body.agent.trim() !== "") {
-            frontmatter += `agent: "${body.agent.trim().replace(/"/g, '\\"')}"\n`;
-          }
-          if (typeof body.deliver === "string" && body.deliver.trim() !== "") {
-            frontmatter += `deliver: "${body.deliver.trim().replace(/"/g, '\\"')}"\n`;
-          }
-          if (triggerType === "schedule" && typeof body.timezone === "string" && body.timezone.trim() !== "") {
-            frontmatter += `timezone: "${body.timezone.trim().replace(/"/g, '\\"')}"\n`;
-          }
-          frontmatter += processFields(body) + `paused: true\nauthored_by: web\n---\n`;
-          
-          const fileContent = frontmatter + instruction + "\n";
-          const dirPath = `${skillsDir(registry.defaultBox())}/${slug}`; // orchestrator.boxClient() is the installation's own box
+          const definition = automationFile(body, name, instruction, runAs);
+          if (definition.code !== undefined) { send(res, 400, apiError(definition.code)); return; }
+          const { fileContent, triggerType } = definition;
+          const dirPath = `${skillsDir(place)}/${slug}`;
           
           try {
             // Refuse to overwrite an existing skill — renaming or editing is a different action.
@@ -4015,10 +3991,10 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
             }
             await box.exec(`mkdir -p '${dirPath}'`, { timeoutMs: 5000 });
             await box.writeFile(`${dirPath}/${SKILL_FILENAME}`, fileContent);
-            orchestrator.scheduler.created(slug, registry.defaultBox().id); // a new routine, in its box (INV-2689, INV-2784)
-            await orchestrator.skills.refresh(true);
+            orchestrator.scheduler.created(slug, place.id); // a new routine, in its box (INV-2689, INV-2784)
+            await orchestrator.skillsFor(place.id).refresh(true);
             log(`automation created: ${slug} (${triggerType})${caller.userId === undefined ? "" : ` by ${caller.userId}`}`);
-            send(res, 200, { ok: true, slug });
+            send(res, 200, { ok: true, slug, boxId: place.id });
           } catch {
             const reachable = await box.health().then(() => true, () => false);
             send(res, reachable ? 500 : 503, apiError(reachable ? "routine-write-failed" : "no-box"));
@@ -5348,7 +5324,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
         const orgReview = await orgKnowledgeRoute(route, { ledger: orchestrator.orgKnowledge, registry, tasks: () => orchestrator.tasks, receipts: orchestrator.receipts, readJson: () => readJson(req) as Promise<Record<string, unknown>>, params: url.searchParams, refusedAdmin: () => refusedRole("admin"), by: () => caller.userId ?? orchestrator.people.operator, nameOf: id => (principals.byId(id) ?? principals.resolve(id)).name ?? id, log, mayReadAgent, mayReadTask }); if (orgReview !== undefined) { if (orgReview.status !== 0) send(res, orgReview.status, orgReview.body); return; } // promotion and review of the organisation's knowledge (INV-1729)
         const orgSkillAnswer = await orgSkillRoute(route, {
           ...orgSkills, box: id => orchestrator.boxClientById(id), readJson: () => readJson(req) as Promise<Record<string, unknown>>, params: url.searchParams,
-          boxes: () => registry.listBoxes().filter(entry => caller.userId === undefined || mayEnterBox(entry, principals.resolve(caller.userId).id)).map(entry => ({ id: entry.id, name: entry.name, skills: skillsDir(entry) })),
+          boxes: () => registry.listBoxes().filter(entry => caller.userId === undefined || mayEnterBox(entry, principals.resolve(caller.userId).id)).map(entry => ({ id: entry.id, name: entry.name, work: workDir(entry), skills: skillsDir(entry) })),
           refusedDriver: () => refusedRole("driver"),
           tell: (id, outcome) => void reach.tell(id, tr(`org-skills.offer-${outcome.decision}`, resolveLocale({}), { name: outcome.name, reason: outcome.reason ?? "" }), { about: "organisation skill offer", exempt: true }), // INV-2221
           refusedAdmin: () => refusedRole("admin"), by: () => caller.userId ?? orchestrator.people.operator, nameOf: id => (principals.byId(id) ?? principals.resolve(id)).name ?? id, log,
@@ -5360,7 +5336,8 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
         }),refused:()=>refusedRole("admin"),readJson:()=>readJson(req),by:caller.userId ?? "web",record:adminAct,log}); if(governanceResponse){if(governanceResponse.status)send(res,governanceResponse.status,governanceResponse.body);return;}
         const workStop = await workControlRoute(route,url,workControl,{host:orchestrator,pauses:agentPauses,mayReadAgent,mayReadTask:id=>{const task=orchestrator.tasks?.get(id);return !!task && mayReadTask(task);},readJson:()=>readJson(req),refused,refusedRole,by:()=>caller.userId ?? "the operator",personOf}); if(workStop!==undefined){if(workStop.status!==0)send(res,workStop.status,workStop.body);return;}
         const longWork = await longWorkRoute(route, { record: adminAct, readJson: () => readJson(req), refusedAdmin: () => refusedRole("admin") }); if (longWork !== undefined) { if (longWork.status !== 0) send(res, longWork.status, longWork.body); return; } const taskArchive = await taskArchiveRoute(route, { tasks: orchestrator.tasks, audience: (() => { const agents = new Set(registry.list().map(agent => agent.id)), people = new Set(principals.list().flatMap(person => [person.id, ...person.identities])); return (task: Task) => taskAudience(task, agents, people); })(), readJson: () => readJson(req) as Promise<Record<string, unknown>>, refusedAdmin: () => refusedRole("admin") }); if (taskArchive !== undefined) { if (taskArchive.status !== 0) send(res, taskArchive.status, taskArchive.body); return; }
-        const person = await personRoute(route, orchestrator.people, { readJson: () => readJson(req) as Promise<Record<string, unknown>>, caller: () => (caller.userId === undefined ? undefined : { id: caller.userId, name: principals.resolve(caller.userId).name ?? caller.userId }) }); if (person !== undefined) { send(res, person.status, person.body); return; } /* INV-1653 */ const factsRoute = await agentFactsRoute(route, orchestrator.agentFacts, { readJson: () => readJson(req) as Promise<Record<string, unknown>>, refused: () => refused(), hasAgent: id => registry.has(id), reader: caller.userId === undefined ? "" : principals.resolve(caller.userId).id }); if (factsRoute !== undefined) { if (factsRoute.status !== 0) send(res, factsRoute.status, factsRoute.body); return; } /* INV-1625 */ const byName = () => (caller.userId !== undefined ? principals.resolve(caller.userId).name ?? caller.userId : "the operator"); const admin = { record: adminAct, readJson: () => readJson(req) as Promise<Record<string, unknown>>, refusedAdmin: () => refusedRole("admin"), agentIds: () => registry.list().map(agent => agent.id) }; const pauseRoute = await agentPauseRoute(route, agentPauses, { ...admin, caller: byName }); if (pauseRoute !== undefined) { if (pauseRoute.status !== 0) send(res, pauseRoute.status, pauseRoute.body); return; } const issues = await exceptionRoute(route, { viewer: { person: personOf(), admin: callerRole === "admin" }, duty: { people: () => principals.list(), onDuty, scheduler: orchestrator.scheduler }, ledger: orchestrator.exceptions, readJson: () => readJson(req) as Promise<Record<string, unknown>>, mayRead: id => id === undefined || mayReadAgent(id), refused: id => (id === undefined ? refusedRole("admin") : refused(id)), by: byName, titleOf: id => orchestrator.tasks?.get(id)?.title, retry: exceptionRetryDeps({ ledger: orchestrator.exceptions, prompt: (id, text, conversation) => orchestrator.prompt(id, text, undefined, { conversation, lane: "user", origin: "host:retry", steerable: false }), boxFor: id => orchestrator.boxFor(id), ownerOf: id => registry.boxOwnerTokenFor(id), watch: job => orchestrator.jobWatch.watch(job), by: byName, redeliver: async chatKey => outboxSender.retry(chatKey, help.mustDoor(chatKey)), runRoutine: key => orchestrator.scheduler.runKey(key), reconnectBox: () => keeper.tick().then(state => { box = state; return state; }), notReady: id => { const task = orchestrator.tasks?.get(id); return task === undefined || orchestrator.tasks === undefined ? undefined : notReady(task, orchestrator.tasks); } }) }); if (issues !== undefined) { if (issues.status !== 0) send(res, issues.status, issues.body); return; } /* the Issues view (INV-1741) */ const helpRoute = await help.route(route, admin); if (helpRoute !== undefined) { if (helpRoute.status !== 0) send(res, helpRoute.status, helpRoute.body); return; } const spendRoute = await spendLimitRoute(route, spendLimits, admin); if (spendRoute !== undefined) { if (spendRoute.status !== 0) send(res, spendRoute.status, spendRoute.body); return; } const permRoute = await toolPermissionRoute(route, url, { refused: id => refused(id), agent: id => { const record = registry.tryGet(id); return record === undefined ? undefined : { id, name: record.profile.name, ...(record.profile.toolPermissions !== undefined ? { toolPermissions: record.profile.toolPermissions } : {}) }; }, allTools: ALL_TOOLS, floorContext: () => orchestrator.policy.floorContext() }); if (permRoute !== undefined) { if (permRoute.status !== 0) send(res, permRoute.status, permRoute.body); return; } const versionRoute = await configVersionRoute(route, url, { registry, refused: id => refused(id), readJson: () => readJson(req) as Promise<Record<string, unknown>>, by: () => (caller.userId !== undefined ? principals.resolve(caller.userId).name ?? caller.userId : "the operator"), log }); if (versionRoute !== undefined) { if (versionRoute.status !== 0) send(res, versionRoute.status, versionRoute.body); return; } const guestsRoute = await guestRoute(route, guestDesk, { record: adminAct, query: () => url.searchParams, send: (chatKey, text) => channels.tryPushToChat(chatKey, text, { kind: "notice", about: "a guest answer an Admin approved" }), readJson: () => readJson(req) as Promise<Record<string, unknown>>, refusedAdmin: () => refusedRole("admin"), agentIds: () => registry.list().map(agent => agent.id), installationMode: () => principals.installation().mode, by: () => (caller.userId !== undefined ? principals.resolve(caller.userId).name ?? caller.userId : "the operator") }); if (guestsRoute !== undefined) { if (guestsRoute.status !== 0) send(res, guestsRoute.status, guestsRoute.body); return; } /* INV-1708 */ const installed = await installationRoute(route, { principals, identity: installationId, record: adminAct, refusedAdmin: () => refusedRole("admin"), readJson: () => readJson(req) as Promise<Record<string, unknown>> }); if (installed !== undefined) { if (installed.status !== 0) send(res, installed.status, installed.body); return; } const merging = await mergeRoute(route, { record: adminAct, paths: mergePaths, desktop: options.desktop === true, doorType: door => channelRecords.find(record => record.id === door)?.type, refusedAdmin: () => refusedRole("admin"), readJson: () => readJson(req) as Promise<Record<string, unknown>>, by: () => (caller.userId !== undefined ? principals.resolve(caller.userId).name : "the operator"), log }); if (merging !== undefined) { if (merging.status !== 0) send(res, merging.status, merging.body); return; } // "these are all me" (INV-1698) // INV-1554, INV-1615, INV-1664, INV-1669
+        const person = await personRoute(route, orchestrator.people, { readJson: () => readJson(req) as Promise<Record<string, unknown>>, caller: () => (caller.userId === undefined ? undefined : { id: caller.userId, name: principals.resolve(caller.userId).name ?? caller.userId }) }); if (person !== undefined) { send(res, person.status, person.body); return; } /* INV-1653 */ const factsRoute = await agentFactsRoute(route, orchestrator.agentFacts, { readJson: () => readJson(req) as Promise<Record<string, unknown>>, refused: () => refused(), hasAgent: id => registry.has(id), reader: caller.userId === undefined ? "" : principals.resolve(caller.userId).id }); if (factsRoute !== undefined) { if (factsRoute.status !== 0) send(res, factsRoute.status, factsRoute.body); return; } /* INV-1625 */ const byName = () => (caller.userId !== undefined ? principals.resolve(caller.userId).name ?? caller.userId : "the operator"); const admin = { record: adminAct, readJson: () => readJson(req) as Promise<Record<string, unknown>>, refusedAdmin: () => refusedRole("admin"), agentIds: () => registry.list().map(agent => agent.id) }; const pauseRoute = await agentPauseRoute(route, agentPauses, { ...admin, caller: byName }); if (pauseRoute !== undefined) { if (pauseRoute.status !== 0) send(res, pauseRoute.status, pauseRoute.body); return; } const issues = await exceptionRoute(route, { viewer: { person: personOf(), admin: callerRole === "admin" }, duty: { people: () => principals.list(), onDuty, scheduler: orchestrator.scheduler }, ledger: orchestrator.exceptions, readJson: () => readJson(req) as Promise<Record<string, unknown>>, mayRead: id => id === undefined || mayReadAgent(id), refused: id => (id === undefined ? refusedRole("admin") : refused(id)), by: byName, titleOf: id => orchestrator.tasks?.get(id)?.title, retry: exceptionRetryDeps({ ledger: orchestrator.exceptions, prompt: (id, text, conversation) => orchestrator.prompt(id, text, undefined, {
+              execution: {kind:"root",source:"operator",subject:caller.userId ?? "local-owner"}, conversation, lane: "user", origin: "host:retry", steerable: false }), redeliver: async chatKey => outboxSender.retry(chatKey, help.mustDoor(chatKey)), runRoutine: key => orchestrator.scheduler.runKey(key), reconnectBox: () => keeper.tick().then(state => { box = state; return state; }), notReady: id => { const task = orchestrator.tasks?.get(id); return task === undefined || orchestrator.tasks === undefined ? undefined : notReady(task, orchestrator.tasks); } }) }); if (issues !== undefined) { if (issues.status !== 0) send(res, issues.status, issues.body); return; } /* the Issues view (INV-1741) */ const helpRoute = await help.route(route, admin); if (helpRoute !== undefined) { if (helpRoute.status !== 0) send(res, helpRoute.status, helpRoute.body); return; } const spendRoute = await spendLimitRoute(route, spendLimits, admin); if (spendRoute !== undefined) { if (spendRoute.status !== 0) send(res, spendRoute.status, spendRoute.body); return; } const permRoute = await toolPermissionRoute(route, url, { refused: id => refused(id), agent: id => { const record = registry.tryGet(id); return record === undefined ? undefined : { id, name: record.profile.name, ...(record.profile.toolPermissions !== undefined ? { toolPermissions: record.profile.toolPermissions } : {}) }; }, allTools: ALL_TOOLS, floorContext: () => orchestrator.policy.floorContext() }); if (permRoute !== undefined) { if (permRoute.status !== 0) send(res, permRoute.status, permRoute.body); return; } const versionRoute = await configVersionRoute(route, url, { registry, refused: id => refused(id), readJson: () => readJson(req) as Promise<Record<string, unknown>>, by: () => (caller.userId !== undefined ? principals.resolve(caller.userId).name ?? caller.userId : "the operator"), log }); if (versionRoute !== undefined) { if (versionRoute.status !== 0) send(res, versionRoute.status, versionRoute.body); return; } const guestsRoute = await guestRoute(route, guestDesk, { record: adminAct, query: () => url.searchParams, send: (chatKey, text) => channels.tryPushToChat(chatKey, text, { kind: "notice", about: "a guest answer an Admin approved" }), readJson: () => readJson(req) as Promise<Record<string, unknown>>, refusedAdmin: () => refusedRole("admin"), agentIds: () => registry.list().map(agent => agent.id), installationMode: () => principals.installation().mode, by: () => (caller.userId !== undefined ? principals.resolve(caller.userId).name ?? caller.userId : "the operator") }); if (guestsRoute !== undefined) { if (guestsRoute.status !== 0) send(res, guestsRoute.status, guestsRoute.body); return; } /* INV-1708 */ const installed = await installationRoute(route, { principals, identity: installationId, record: adminAct, refusedAdmin: () => refusedRole("admin"), readJson: () => readJson(req) as Promise<Record<string, unknown>> }); if (installed !== undefined) { if (installed.status !== 0) send(res, installed.status, installed.body); return; } const merging = await mergeRoute(route, { record: adminAct, paths: mergePaths, desktop: options.desktop === true, doorType: door => channelRecords.find(record => record.id === door)?.type, refusedAdmin: () => refusedRole("admin"), readJson: () => readJson(req) as Promise<Record<string, unknown>>, by: () => (caller.userId !== undefined ? principals.resolve(caller.userId).name : "the operator"), log }); if (merging !== undefined) { if (merging.status !== 0) send(res, merging.status, merging.body); return; } // "these are all me" (INV-1698) // INV-1554, INV-1615, INV-1664, INV-1669
         const stranded = await strandedAgentsRoute(route, { record: adminAct, hidden: hiddenBox, registry, gone: agentGone, busy: () => orchestrator.bus.activeAgentIds(), readJson: () => readJson(req) as Promise<Record<string, unknown>>,
           refusedAdmin: () => refusedRole("admin"), log }); if (stranded !== undefined) { if (stranded.status !== 0) send(res, stranded.status, stranded.body); return; } // INV-2310
         const sited = await browserSitesRoute(route, { store: browserSiteList, record: adminAct, refusedAdmin: () => refusedRole("admin"), readJson: () => readJson(req) as Promise<Record<string, unknown>>,
@@ -6080,7 +6057,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
             ? "Create a template of yourself that I can share with somebody else."
             : "Update the shared template of yourself.";
           void orchestrator
-            .prompt(agent.id, sentence, caller)
+            .prompt(agent.id, sentence, caller, {execution: personRoot(caller.userId)})
             .catch(error => log(`template share for ${agent.profile.name} failed: ${error instanceof Error ? error.message : String(error)}`));
           send(res, 202, { sent: sentence });
           return;
@@ -6281,7 +6258,8 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
           ); if (asks !== undefined && asks !== null) registry.update(created.id, { toolPermissions: asks }); registry.configVersions.saved(created.id, registry.get(created.id).profile, (caller.userId !== undefined ? principals.resolve(caller.userId).name ?? caller.userId : "the operator")); // before its first turn, so that turn already asks; its version 1 (INV-1669)
           // Its first turn, so the new agent speaks before anyone has to.
           void orchestrator
-            .prompt(created.id, firstRunCue(caller.userId !== undefined ? principals.resolve(caller.userId).name ?? caller.userId : undefined), caller, { steerable: false, lane: "background", synthetic: true }) // model-text: cue
+            .prompt(created.id, firstRunCue(caller.userId !== undefined ? principals.resolve(caller.userId).name ?? caller.userId : undefined), caller, {
+              execution: {kind:"root",source:"template",subject:caller.userId ?? "local-owner"}, steerable: false, lane: "background", synthetic: true }) // model-text: cue
             .catch(error => log(`first run for ${created.profile.name} failed: ${error instanceof Error ? error.message : String(error)}`));
           send(res, 200, { id: created.id, name: created.profile.name });
           return;

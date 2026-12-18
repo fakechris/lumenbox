@@ -5,6 +5,10 @@ import type { DeliverWhen } from "./routine-resolve.ts";
 import type { RoutineHold } from "./routine-runs.ts";
 
 export interface RoutineStatus {
+  pendingPushes?: number;
+  oldestPushMs?: number;
+  bufferedWindows?: number;
+  windowTiming?: { completed: number; over: number };
   historyUnavailable?: true;
   hostOutbound?: boolean;
   process?: import("./routine-process.ts").RoutineProcess;
@@ -13,6 +17,7 @@ export interface RoutineStatus {
   described: string;
   schedule: string;
   agent: string | undefined;
+  runnerId?: string | undefined;
   timezone: string | undefined;
   deliver: string | undefined;
   deliverWhen: DeliverWhen | undefined;

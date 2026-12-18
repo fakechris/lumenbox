@@ -255,9 +255,7 @@ export interface AgentboxConfig {
  */
 export type BoxAccess = "private" | "shared";
 
-export const DEFAULT_CONFIG: AgentboxConfig = {
-  activityLimit: 400,
-};
+export const DEFAULT_CONFIG: AgentboxConfig = { activityLimit: 400 };
 
 /** 2 GB: 80 files at the 25 MB a Tell may carry, about twenty months of a heavy user's delivered files (docs/108); measured use was 61 KB (INV-2769). */
 export const KEPT_FILES_LIMIT_MB = 2048;
@@ -270,6 +268,8 @@ export function promptOverridesDir(): string {
   const named = process.env.AGENTBOX_PROMPT_OVERRIDES;
   return named !== undefined && named !== "" ? named : `${agentboxHome()}/prompt-overrides`;
 }
+
+export function embeddedHostEnabled() { return process.env.AGENTBOX_HOST_ENABLED === "1"; }
 
 export function agentboxHome(): string {
   const named = process.env.AGENTBOX_HOME;

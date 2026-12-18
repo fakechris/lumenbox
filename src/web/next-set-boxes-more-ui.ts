@@ -24,6 +24,7 @@ function browserSitesBlock() {
   var box = el("section", "setting"), list = el("div", "tc-sites"), entries = sites.sites || [];
   var save = function (next2) { postJson("/api/browser-sites", { sites: next2 }).then(function (got) { boxMore.sites = got; render(); }, failed); };
   box.appendChild(el("h2", "group", t("ui.bsites.title")));
+  if (sites.embeddedHost) box.appendChild(el("p", "tc-say", t("ui.bsites.embedded")));
   // The rule in force, in one sentence for this edition (owner's decision 2026-11-30): open on a personal computer unless its switch is on.
   var personal = sites.edition === "personal";
   if (!personal) box.appendChild(el("p", "tc-say", t("ui.bsites.rule.organisation")));

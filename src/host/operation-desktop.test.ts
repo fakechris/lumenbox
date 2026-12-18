@@ -85,3 +85,15 @@ test("the runner needs its switches, and with them runs each step as one compute
   assert.equal(casesPass(cases), false, "with the switches off the dry run fails, so the operation cannot be published");
   assert.match(cases.failures[0]!, /COMPUTER_CLICK/);
 });
+
+test("guarded operation input needs whole-run consent, including keys with no commit labels", async () => {
+  const box = fakeBox();
+  const deps = on(["computer_guard"]);
+  const step = {verb:"key" as const,value:"Return",committed:false};
+  const preview = desktopRunner(box, {display:1}, deps);
+  assert.equal((await preview(step)).ok,false);
+  assert.equal((await preview({...step, committed:true})).ok,false);
+  assert.equal(box.sent.length,0);
+  assert.equal((await desktopRunner(box, {display:1}, deps, undefined, true)(step)).ok,true);
+  assert.equal(box.sent.length,1);
+});

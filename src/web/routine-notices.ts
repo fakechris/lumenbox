@@ -15,6 +15,8 @@
  * nothing is told as before. The intake itself is wired here too, because it leaves by the same doors.
  */
 
+import { permitsNotice, type NoticeRoute } from "./routine-notice-route.ts";
+import { tr } from "../i18n/messages.ts";
 import { type AgentRegistry, conversationIdFor } from "../agents/registry.ts";
 import type { ChannelManager } from "../channels/manager.ts";
 import type { FollowUpBudget } from "../host/follow-up-budget.ts";
@@ -36,6 +38,7 @@ import { type IntakeHost, wireEventIntake } from "./event-intake-wiring.ts";
 
 export interface RoutineNoticeDeps {
   followUps: FollowUpBudget;
+  noticeAllowed?: (route: NoticeRoute) => boolean;
   pushBudget: Pick<PushBudget, "admit">;
   channels: Pick<ChannelManager, "tryPushToChat">;
   reach: Pick<PersonReach, "ownerOf" | "tell">;
@@ -45,6 +48,8 @@ export interface RoutineNoticeDeps {
   broadcast: (event: { type: "error"; message: string; boxId: string; agentId?: string }) => void;
   localeOfPerson: (principalId: string) => Locale;
   log: (line: string) => void;
+  /** This installation's address as an operator configured it, for the link in a request for help (INV-3249). */
+  publicUrl?: () => string | undefined;
   /** The orchestrator, for the one intake of events (event-intake-wiring.ts); absent, nothing is taken and a stall is still told. */
   orchestrator?: IntakeHost;
   /** Where the event intake keeps its ledger (`events.jsonl`), given by the caller; required with `orchestrator`. */
@@ -103,11 +108,21 @@ export function routineChatDeliveries(deps: {
 
 export function routineNotices(scheduler: Pick<Scheduler, "onLifecycle">, deps: RoutineNoticeDeps): () => void {
   const { followUps, channels, log } = deps;
+  type Source = { boxId?: string; agent?: string; slug: string };
+  const route = (source: Source, purpose: NoticeRoute["purpose"], chatKey?: string) => {
+    if (!chatKey || chatKey === "owner" || chatKey === "admins") return undefined;
+    const { agent, slug, boxId = deps.registry.box.id } = source;
+    if (agent && (deps.noticeAllowed ?? permitsNotice)({ boxId, agent, slug, purpose, chatKey })) return chatKey;
+    log("Routine notice target not authorized in routine-notices.json. Check Automations.");
+    return undefined;
+  };
+  const review = (locale: Locale) => tr("routine.reviewNotice", locale);
   /** The agent's own person, or the admins, each in their own language: where a notice goes when its routine reports to no chat. */
-  const toPeople = (about: string, exempt: boolean) => async (agentId: string | undefined, text: (locale: Locale) => string) => {
-    const owner = agentId !== undefined ? deps.reach.ownerOf(agentId) : undefined;
+  const toPeople = (about: string, exempt: boolean, target?: string) => async (agentId: string | undefined, text: (locale: Locale) => string) => {
+    const owner = target !== "admins" && agentId !== undefined ? deps.reach.ownerOf(agentId) : undefined;
     const people = owner !== undefined ? [owner.id] : deps.principals.list().filter(person => deps.principals.roleOf(person.id) === "admin").map(person => person.id);
-    const sent = await Promise.all(people.map(id => deps.reach.tell(id, text(deps.localeOfPerson(id)), { about, ...(exempt ? { exempt } : {}), ...(agentId !== undefined ? { from: agentId } : {}) })));
+    const sent = await Promise.all(people.map(id => deps.reach.tell(id, (owner ? text : review)(deps.localeOfPerson(id)), {
+      about: owner ? about : "routine notice", ...(exempt ? { exempt } : {}), ...(agentId !== undefined ? { from: agentId } : {}) })));
     return sent.find(result => result.delivered) ?? sent[0] ?? { delivered: false, why: "its agent is no one person's and there is no admin to tell" };
   };
   const ledger = deps.orchestrator?.exceptions;
@@ -145,19 +160,21 @@ export function routineNotices(scheduler: Pick<Scheduler, "onLifecycle">, deps: 
   const continuous = (agent: string | undefined) => agent !== undefined && deps.orchestrator?.spendLimits?.alertsOnly?.(agent) === true;
   const sayEpisode = (entry: ExceptionEntry, change: EpisodeChange) => {
     if (entry.kind !== "routine" || entry.outcome !== "failed" || !continuous(entry.agent)) return;
-    const slug = routineOfKey(entry.subject).slug;
+    const { slug, boxId = deps.registry.box.id } = routineOfKey(entry.subject);
+    const key = JSON.stringify([boxId, entry.agent, slug]);
     queueMicrotask(() => { // the run's own failure, with its route, is lent right after the episode is written
-      const failure = lastFailure.get(slug), name = failure?.name ?? slug, escalate = failure?.escalate;
+      const failure = lastFailure.get(key), name = failure?.name ?? slug;
+      const escalationChat = route({ slug, boxId, agent: entry.agent }, "escalate", failure?.escalate);
       if (change === "opened") {
         const about = `routine failed: ${slug}`;
-        void explainFailure({ toChat: urgentChat(about), toPeople: toPeople(about, true), localeOf, onPage: onPage(entry.agent), log },
-          { slug, name, reason: entry.reason, continuing: true, ...(entry.agent !== undefined ? { agent: entry.agent } : {}), ...(escalate !== undefined ? { escalate } : {}) });
+        void explainFailure({ escalationChat, toChat: urgentChat(about), toPeople: toPeople(about, true, failure?.escalate), localeOf, onPage: onPage(entry.agent), log },
+          { slug, name, reason: entry.reason, continuing: true, ...(entry.agent !== undefined ? { agent: entry.agent } : {}) });
       } else if (entry.resolution === "succeeded") {
-        lastFailure.delete(slug);
+        lastFailure.delete(key);
         const about = `routine running again: ${slug}`;
-        void explainRecovery({ toChat: (chatKey, text, agentId) => channels.tryPushToChat(chatKey, text, { kind: "notice", about, ...(agentId !== undefined ? { from: agentId } : {}) }),
-          toPeople: toPeople(about, false), localeOf, onPage: onPage(entry.agent), log },
-        { name, failures: entry.attempt, since: entry.firstAt, ...(entry.agent !== undefined ? { agent: entry.agent } : {}), ...(escalate !== undefined ? { escalate } : {}) });
+        void explainRecovery({ escalationChat, toChat: (chatKey, text, agentId) => channels.tryPushToChat(chatKey, text, { kind: "notice", about, ...(agentId !== undefined ? { from: agentId } : {}) }),
+          toPeople: toPeople(about, false, failure?.escalate), localeOf, onPage: onPage(entry.agent), log },
+        { name, failures: entry.attempt, since: entry.firstAt, ...(entry.agent !== undefined ? { agent: entry.agent } : {}) });
       }
     });
   };
@@ -170,18 +187,22 @@ export function routineNotices(scheduler: Pick<Scheduler, "onLifecycle">, deps: 
         void explainEnd({
           toChat: (chatKey, text, agentId) => channels.tryPushToChat(chatKey, text, { kind: "notice", about, ...(agentId !== undefined ? { from: agentId } : {}) }),
           toPeople: toPeople(about, false), localeOf, log,
-        }, event.ended);
+        }, { ...event.ended, deliver: route(event.ended, "lifecycle", event.ended.deliver) });
         return;
       }
-      case "idle":
-        void explainIdlePause({ followUps, push: (chatKey, text) => channels.tryPushToChat(chatKey, text, { kind: "notice", about: "routines paused: nobody is writing" }), log }, event.routines, event.days);
+      case "idle": {
+        const allowed = event.routines.filter(item => route(item, "lifecycle", item.deliver));
+        const fallback = new Set(event.routines.filter(item => !allowed.includes(item)).map(item => item.agent));
+        for (const agent of fallback) void toPeople("routines paused", false)(agent, review).catch(() => log("Routine pause notice unavailable"));
+        void explainIdlePause({ followUps, push: (chatKey, text) => channels.tryPushToChat(chatKey, text, { kind: "notice", about: "routines paused: nobody is writing" }), log }, allowed, event.days);
         return;
+      }
       case "stalled": {
         const { stall } = event, about = `routine not running: ${stall.slug}`;
-        const escalateChat = stall.escalate?.includes(":") ? stall.escalate : undefined;
+        const escalationChat = route(stall, "escalate", stall.escalate);
         void explainStall({
-          toChat: urgentChat(about), toPeople: toPeople(about, true),
-          raised: raise(stall.slug, stall.name, stall.agent, escalateChat),
+          escalationChat, toChat: urgentChat(about), toPeople: toPeople(about, true, stall.escalate),
+          raised: raise(stall.slug, stall.name, stall.agent, escalationChat),
           localeOf, onPage: onPage(stall.agent),
           nameOf: agentId => deps.registry.tryGet(agentId)?.profile.name ?? agentId, log,
         }, stall);
@@ -190,11 +211,11 @@ export function routineNotices(scheduler: Pick<Scheduler, "onLifecycle">, deps: 
       case "failed": {
         const { failure } = event, about = `routine failed: ${failure.slug}`;
         // An organisation's routine (INV-3003): said from its exception episode below, once when it opens and once when it closes.
-        if (failure.continuing === true) { lastFailure.set(failure.slug, failure); return; }
-        const escalateChat = failure.escalate?.includes(":") ? failure.escalate : undefined;
+        if (failure.continuing === true) { lastFailure.set(JSON.stringify([failure.boxId ?? deps.registry.box.id, failure.agent, failure.slug]), failure); return; }
+        const escalationChat = route(failure, "escalate", failure.escalate);
         void explainFailure({
-          toChat: urgentChat(about), toPeople: toPeople(about, true),
-          raised: raise(failure.slug, failure.name, failure.agent, escalateChat),
+          escalationChat, toChat: urgentChat(about), toPeople: toPeople(about, true, failure.escalate),
+          raised: raise(failure.slug, failure.name, failure.agent, escalationChat),
           localeOf, onPage: onPage(failure.agent), log,
         }, failure);
         return;

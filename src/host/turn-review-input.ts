@@ -8,8 +8,9 @@ import type Anthropic from "@anthropic-ai/sdk";
 import { createHash } from "node:crypto";
 import type { InboundMessage } from "../agents/bus.ts";
 import type { ReviewInput } from "./auto-review.ts";
-import { entryChannel, givesTasks, inboundChannel } from "./model-text.ts";
-import type { HistoryEntry } from "./compaction.ts";
+import { givesTasks, inboundChannel } from "./model-text.ts";
+import { personMessage } from "../agents/work-attention.ts";
+import { personAuthoredText, type HistoryEntry } from "./compaction.ts";
 import type { TranscriptEntry } from "./turn.ts";
 
 /**
@@ -34,12 +35,14 @@ export function reviewInputFor(options: {
   // Which side a text goes on is the channel table's call (model-text.ts, INV-1579): only a person's own words give tasks.
   for (const entry of options.transcript) {
     if (entry.role !== "user" || "kind" in entry || typeof entry.text !== "string") continue;
-    (givesTasks(entryChannel(entry as HistoryEntry)) ? trusted : untrusted).push(entry.text);
+    const own = personAuthoredText(entry as HistoryEntry);
+    if (own !== undefined) trusted.push(own);
+    if (own !== entry.text) untrusted.push(entry.text);
   }
   // The turn's own messages are usually already the transcript's last entries; only what is not
   // there yet is added, so nothing is shown to the classifier twice.
   for (const message of options.inbound) {
-    const side = givesTasks(inboundChannel(message)) ? trusted : untrusted;
+    const side = personMessage(message) && (message.admissionKind === "person" || givesTasks(inboundChannel(message))) ? trusted : untrusted;
     if (!trusted.includes(message.text) && !untrusted.includes(message.text)) side.push(message.text);
   }
   for (const message of options.messages) {

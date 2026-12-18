@@ -4,9 +4,10 @@ import { requestControls } from "./request-controls.ts";
 import { createHash } from "node:crypto";
 import { redactText } from "./secret-redaction.ts";
 import type { InboundMessage } from "../agents/admitted-message.ts";
-import { asksToContinue, isBareContinue, joinsCurrentRequest, personMessage, type WorkAttention } from "../agents/work-attention.ts";
+import { isBareContinue } from "../channels/commands.ts";
+import { asksToContinue, joinsCurrentRequest, personMessage, type WorkAttention } from "../agents/work-attention.ts";
 import { transition } from "./task-transition.ts";
-import type { Task, TaskStore } from "./tasks.ts";
+import { isLive, type Task, type TaskStore } from "./tasks.ts";
 import type { CancelledWork, CurrentWork, RootPersistence } from "../agents/work-attention.ts";
 import { SERVER_ERRORS } from "../i18n/server-errors.ts";
 import { notStarted, type ContinuationRefusal, type NotStarted } from "../agents/turn-outcome.ts";
@@ -276,6 +277,17 @@ export class TaskWorkRoots implements RootPersistence {
     if (message.workRelation === "continue" && !continuing)
       throw new Error("There is no live work to continue; select new work explicitly");
     let task = tasks.find(row => row.id === continuing?.taskId) ?? selected;
+    // The board can close a task before focus observes the settlement. A new
+    // human admission cannot inherit that terminal execution by proximity.
+    if (task && task === selected && task.status === "done" && !requested && !message.work) {
+      // A new request explicitly attached to an old result keeps its history,
+      // but starts a new generation. No old callback is renewed.
+      continuing = undefined;
+    } else if (task && !isLive(task.status)) {
+      if (selected || message.work || requested) return continuationRefused("goal-resume-stopped");
+      continuing = undefined;
+      task = undefined;
+    }
     if (task?.pursuit?.completion === "answer" && task.pursuit.status === "paused" && task.pursuit.pausedReason !== "needs_person") {
       if (selected || message.work || requested)
         return continuationRefused("work-continue-paused");
@@ -311,7 +323,7 @@ export class TaskWorkRoots implements RootPersistence {
     const request: RootRequest = {
       id: message.id,
       hash,
-      ...(!message.synthetic && message.fromId === "user" ? { pendingBrief: redactText(message.text) } : {}),
+      ...(!message.synthetic && personMessage(message) ? { pendingBrief: redactText(message.text) } : {}),
       relation: continuing ? "continue" : task ? "explicit" : "new",
       state: "prepared",
       ...(message.requestOf ? { requestOf: message.requestOf } : {}),

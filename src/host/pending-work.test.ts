@@ -1,3 +1,4 @@
+import { parentScope } from "./testing/recovery-owner.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, rmSync } from "node:fs";
@@ -20,7 +21,7 @@ test("a fork is prepared before it is admitted, and open until the engine commit
   try {
     const path = join(root, "pending-work.jsonl");
     const ledger = new PendingWork(path);
-    const id = ledger.prepare({ agentId: "a1", parent: "main", child: "fork/main-x-1", brief: "  read   chapter one  ", workId: "w1", turnId: "t1" });
+    const id = ledger.prepare({ data: { scope: parentScope("a1", "main") }, agentId: "a1", parent: "main", child: "fork/main-x-1", brief: "  read   chapter one  ", workId: "w1", turnId: "t1" });
     const lines = () => readFileSync(path, "utf8").trim().split("\n").map(line => JSON.parse(line) as { event: string; id: string; brief?: string; inboxSeq?: number; how?: string });
     assert.deepEqual(lines().map(line => line.event), ["prepared"], "durable before anything else happens");
     assert.equal(lines()[0]?.brief, "read chapter one");
@@ -42,9 +43,9 @@ test("prepare throws when the record cannot be written, so the caller can refuse
   try {
     // A directory where the file should be: the append cannot succeed.
     const ledger = new PendingWork(root);
-    assert.throws(() => ledger.prepare({ agentId: "a1", parent: "main", child: "fork/main-x-1", brief: "b" }));
+    assert.throws(() => ledger.prepare({ data: { scope: parentScope("a1", "main") }, agentId: "a1", parent: "main", child: "fork/main-x-1", brief: "b" }));
     // No ledger at all is not an error: forks simply go unrecorded.
-    assert.match(new PendingWork(null).prepare({ agentId: "a1", parent: "main", child: "c", brief: "b" }), /^pw-/);
+    assert.match(new PendingWork(null).prepare({ data: { scope: parentScope("a1", "main") }, agentId: "a1", parent: "main", child: "c", brief: "b" }), /^pw-/);
   } finally {
     cleanup();
   }
@@ -64,11 +65,11 @@ test("the sweep cancels every fork admission, ends the children's turns, tells t
     const before = new PendingWork(path);
     const inbox = new Inbox<Msg>(inboxPath);
     const seq2 = inbox.admit("a1", { text: "read chapter two", conversation: "fork/main-x-2" });
-    const id2 = before.prepare({ agentId: "a1", parent: "main", child: "fork/main-x-2", brief: "read chapter two" });
+    const id2 = before.prepare({ data: { scope: parentScope("a1", "main") }, agentId: "a1", parent: "main", child: "fork/main-x-2", brief: "read chapter two" });
     before.admitted(id2, seq2);
-    const id3 = before.prepare({ agentId: "a1", parent: "main", child: "fork/main-x-3", brief: "chapter three" });
+    const id3 = before.prepare({ data: { scope: parentScope("a1", "main") }, agentId: "a1", parent: "main", child: "fork/main-x-3", brief: "chapter three" });
     inbox.admit("a1", { text: "chapter three", conversation: "fork/main-x-3" }); // admitted, never recorded
-    const id4 = before.prepare({ agentId: "a1", parent: "main", child: "fork/main-x-4", brief: "never sent" });
+    const id4 = before.prepare({ data: { scope: parentScope("a1", "main") }, agentId: "a1", parent: "main", child: "fork/main-x-4", brief: "never sent" });
     inbox.admit("a1", { text: "the parent's own next message" }); // main: must survive
     const turns = new TurnLedger(turnsPath);
     turns.begin({ id: "child-2", agentId: "a1", about: "two", conversation: "fork/main-x-2" });
@@ -118,9 +119,9 @@ test("the sweep is told first and settles second; a late result already queued i
   try {
     const path = join(root, "pending-work.jsonl");
     const ledger = new PendingWork(path);
-    const stuck = ledger.prepare({ agentId: "a1", parent: "main", child: "fork/main-x-1", brief: "one" });
+    const stuck = ledger.prepare({ data: { scope: parentScope("a1", "main") }, agentId: "a1", parent: "main", child: "fork/main-x-1", brief: "one" });
     ledger.admitted(stuck, 1);
-    const late = ledger.prepare({ agentId: "a1", parent: "main", child: "fork/main-x-2", brief: "two" });
+    const late = ledger.prepare({ data: { scope: parentScope("a1", "main") }, agentId: "a1", parent: "main", child: "fork/main-x-2", brief: "two" });
     ledger.admitted(late, 2);
 
     // A note that cannot be admitted leaves the record open for the next start.
@@ -146,7 +147,7 @@ test("the sweep is told first and settles second; a late result already queued i
         notes.push(text);
         return true;
       },
-      noteQueued: (_a, _c, tag) => tag === `[fork ${late}]`,
+      noteQueued: (_a, _c, id) => id === late,
       agentExists: () => true,
       jobStatus: async () => undefined,
     });
@@ -186,7 +187,7 @@ test("after a restart a background fork is kept with its brief and its turn, cou
     const path = join(root, "pending-work.jsonl");
     const ledger = new PendingWork(path);
     const start = (child: string, background: boolean) => {
-      const id = ledger.prepare({ agentId: "a1", parent: "main", child, brief: child, ...(background ? { data: { background: true } } : {}) });
+      const id = ledger.prepare({ agentId: "a1", parent: "main", child, brief: child, data: { scope: parentScope("a1", "main"), background } });
       ledger.admitted(id, undefined);
       return id;
     };
@@ -255,11 +256,11 @@ test("a delegated job in the ledger: running stays open, exited commits, gone or
   try {
     const path = join(root, "pending-work.jsonl");
     const ledger = new PendingWork(path);
-    const running = ledger.prepare({ agentId: "a1", kind: "delegate", parent: "main", child: "job-aaaaaaaa", brief: "opencode: fix the tests" });
-    const exited = ledger.prepare({ agentId: "a1", kind: "delegate", parent: "main", child: "job-bbbbbbbb", brief: "opencode: lint" });
-    const gone = ledger.prepare({ agentId: "a1", kind: "delegate", parent: "main", child: "job-cccccccc", brief: "claude: docs" });
-    const interrupted = ledger.prepare({ agentId: "a1", kind: "delegate", parent: "main", child: "job-dddddddd", brief: "claude: build" });
-    ledger.prepare({ agentId: "a1", kind: "delegate", parent: "main", child: "job-eeeeeeee", workId: "uncertain-work", brief: "ACP send acknowledgement lost", data: { mode: "opening-session" } });
+    const running = ledger.prepare({ data: { scope: parentScope("a1", "main") }, agentId: "a1", kind: "delegate", parent: "main", child: "job-aaaaaaaa", brief: "opencode: fix the tests" });
+    const exited = ledger.prepare({ data: { scope: parentScope("a1", "main") }, agentId: "a1", kind: "delegate", parent: "main", child: "job-bbbbbbbb", brief: "opencode: lint" });
+    const gone = ledger.prepare({ data: { scope: parentScope("a1", "main") }, agentId: "a1", kind: "delegate", parent: "main", child: "job-cccccccc", brief: "claude: docs" });
+    const interrupted = ledger.prepare({ data: { scope: parentScope("a1", "main") }, agentId: "a1", kind: "delegate", parent: "main", child: "job-dddddddd", brief: "claude: build" });
+    ledger.prepare({ agentId: "a1", kind: "delegate", parent: "main", child: "job-eeeeeeee", workId: "uncertain-work", brief: "ACP send acknowledgement lost", data: { scope: parentScope("a1", "main"), mode: "opening-session" } });
     for (const id of [running, exited, gone, interrupted]) ledger.admitted(id, undefined);
     assert.ok(ledger.open().every(work => work.kind === "delegate"));
 
@@ -300,8 +301,8 @@ test("after a restart an exited delegation is judged by its engine's report; wit
   try {
     const path = join(root, "pending-work.jsonl");
     const ledger = new PendingWork(path);
-    const quiet = ledger.prepare({ agentId: "a1", kind: "delegate", parent: "main", child: "job-00000001", brief: "pi: lint", data: { engine: "pi" } });
-    ledger.prepare({ agentId: "a1", kind: "delegate", parent: "main", child: "job-00000002", brief: "claude: docs", data: { engine: "claude" } });
+    const quiet = ledger.prepare({ agentId: "a1", kind: "delegate", parent: "main", child: "job-00000001", brief: "pi: lint", data: { scope: parentScope("a1", "main"), engine: "pi" } });
+    ledger.prepare({ agentId: "a1", kind: "delegate", parent: "main", child: "job-00000002", brief: "claude: docs", data: { scope: parentScope("a1", "main"), engine: "claude" } });
     const deps = {
       dropForkAdmissions: () => 0,
       endForkTurns: () => 0,
@@ -330,4 +331,22 @@ test("after a restart an exited delegation is judged by its engine's report; wit
   } finally {
     cleanup();
   }
+});
+
+test("neither legacy nor bound routine forks resume or tell a later window (INV-3122)", async () => {
+  const path = join(tempDir("routine-forks-"), "pending.jsonl");
+  const before = new PendingWork(path);
+  for (const parent of ["routine/watch", "other"]) {
+    const data = parent === "other" ? { background: true, execution: { root: "old", parent: "turn", boot: "gone", id: "fork" } } : { background: true };
+    before.prepare({ agentId: "a1", parent, child: "fork/" + parent, brief: "old", data });
+    before.prepare({ agentId: "a1", kind: "delegate", parent, child: "job/" + parent, brief: "old", data });
+  }
+  const after = new PendingWork(path);
+  await after.sweep({
+    agentExists: () => true, noteQueued: () => false, refusal: () => undefined,
+    dropForkAdmissions: () => 0, endForkTurns: () => 0, lastWordsOf: () => undefined,
+    deliver: () => assert.fail("no orphan wake"), jobStatus: async () => undefined,
+  });
+  assert.deepEqual(after.resumable, []);
+  assert.deepEqual(new PendingWork(path).open(), []);
 });

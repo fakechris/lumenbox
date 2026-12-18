@@ -9,9 +9,8 @@
  * made the call. The scheduler consults it to let an agent run its own skill as itself, and only
  * that.
  *
- * The hole that remains: a write through `bash` is attributed by reading the command text for a
- * skill path and a write-shaped operator, which a determined agent can dodge. A skill with no
- * record is treated as unattributed, and unattributed skills run only as the default agent.
+ * Shell text selects files for change detection only. It cannot establish authorship.
+ * Legacy command guesses invalidate previous attribution until a new observed write.
  */
 
 import { existsSync, readFileSync } from "node:fs";
@@ -54,6 +53,9 @@ export class SkillProvenance {
   private readonly writers = new Map<string, Writer>();
   /** Told the skill a write made a routine of, where there was none before (routine-written.ts). Set by whoever owns the scheduler, which counts its runs from there. */
   routineBorn: ((slug: string, agentId: string) => void) | undefined;
+  pausedSchedule: ((slug: string, agentId: string) => Promise<boolean>) | undefined;
+  /** The directories the operator indexed beyond the box's own (`skillRoots`), as the skill cache reads them. Set by whoever owns that cache. */
+  indexedRoots: (() => readonly string[]) | undefined;
 
   /** `path` null keeps no file, for tests. */
   constructor(private readonly path: string | null) {
@@ -63,6 +65,7 @@ export class SkillProvenance {
       try {
         const record = JSON.parse(line) as Partial<Writer> & { slug?: string };
         if (typeof record.slug === "string" && typeof record.agentId === "string") {
+          if (record.tool === "bash") { this.writers.delete(record.slug); continue; }
           this.writers.set(record.slug, {
             agentId: record.agentId,
             agentName: record.agentName ?? record.agentId,
@@ -84,11 +87,9 @@ export class SkillProvenance {
     return slug;
   }
 
-  /** Records what a shell command looks like it writes. Returns the slugs it attributed. */
+  /** Candidates for before/after inspection only. */
   noteCommand(input: { command: string; agentId: string; agentName: string; skills?: string }): string[] {
-    const slugs = skillsWrittenBy(input.command, input.skills);
-    for (const slug of slugs) this.record(slug, { ...input, tool: "bash" });
-    return slugs;
+    return skillsWrittenBy(input.command, input.skills);
   }
 
   /** The last agent seen writing this skill, or undefined when no tool-path write was ever seen. */

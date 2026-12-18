@@ -122,9 +122,9 @@ export function describeDeferred(deferred: readonly Anthropic.Tool[], input: { s
  * description says what is there — `externalCount` services' tools when they are over budget,
  * the deferred built-ins by name — and `UseMcpTool` to call either kind.
  */
-export function lookupPair(externalCount: number, deferred: readonly Anthropic.Tool[]): Anthropic.Tool[] {
-  if (externalCount === 0 && deferred.length === 0) return [];
-  const external = externalCount > 0 ? `${externalCount} tools from connected external services are available, too many to list in full here. ` : "";
+export function lookupPair(externalCount: number, deferred: readonly Anthropic.Tool[], pending = false): Anthropic.Tool[] {
+  if (!pending && externalCount === 0 && deferred.length === 0) return [];
+  const external = externalCount > 0 ? `${externalCount} tools from connected external services are available, too many to list in full here. ` : pending ? "External tools may finish connecting during this turn. " : "";
   const builtIn = deferred.length > 0 ? `${deferred.length} less-used built-in tools (${deferred.map(tool => tool.name).join(", ")}) are behind this pair as well. ` : "";
   return [
     {

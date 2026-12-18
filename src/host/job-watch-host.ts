@@ -1,3 +1,4 @@
+import { resultScope } from "./derived-execution.ts";
 import type { AgentBus } from "../agents/bus.ts";
 import type { ExceptionLedger } from "./exceptions.ts";
 import { noteJobEnd } from "./exceptions.ts";
@@ -9,6 +10,7 @@ import type { WorkStamp } from "../agents/work-attention.ts";
 import { reconsider, STRANDED_GRACE_MS, WaitingSweep, type WaitingWorld } from "./work-owed.ts";
 
 interface WatchHost {
+  scheduler?: Pick<import("./schedule.ts").Scheduler, "liveRunIn">;
   bus: AgentBus;
   exceptions: ExceptionLedger;
   pendingWork?: PendingWork;
@@ -82,10 +84,11 @@ function watchOwed(host: WatchHost, rewatch: () => void, tick: MinuteTick): (wor
 function readReach(host: WatchHost, job: { work?: WorkStamp; agentId: string }, reachable: boolean): void {
   const attention = host.bus.workAttention, stamp = job.work, root = stamp === undefined ? undefined : attention?.byId(stamp.id);
   if (attention === undefined || stamp === undefined || root === undefined) return;
+  const waitingOnJobBox = root.unavailable?.some(block => block.participant === job.agentId && block.tool === "Bash");
   attention.capability(stamp, job.agentId, "Bash", reachable);
   if (root.status !== "waiting") return;
   if (!reachable && root.wait === "dependency") attention.settle(stamp, "waiting", COMPUTER_OUT_OF_REACH, "capability");
-  else if (reachable && root.wait === "capability" && root.reason === COMPUTER_OUT_OF_REACH) attention.settle(stamp, "waiting", "waiting for related work", "dependency");
+  else if (reachable && root.wait === "capability" && waitingOnJobBox && !attention.byId(stamp.id)?.unavailable?.length) attention.settle(stamp, "waiting", "waiting for related work", "dependency");
 }
 
 export function createJobWatch(host: WatchHost, box: JobWatchDeps["box"],
@@ -98,6 +101,11 @@ export function createJobWatch(host: WatchHost, box: JobWatchDeps["box"],
     ledger: () => { again(undefined); return host.pendingWork; }, // the ledger is opened after the watch is built: its settled records are heard from its first use
     generation: id => host.generations.current(host.registry.boxOf(id).id),
     log: line => console.error(`[jobs] ${line}`),
+    exitReceipt: (job, client, receipt) => {
+      if (!job.execution) return;
+      const run = host.scheduler?.liveRunIn(job.scope?.routineParent?.conversation ?? job.conversation, job.execution.root);
+      if (run?.state === "taken" && run.execution?.boot === job.execution.boot) run.resources?.observeExits(client, [receipt]);
+    },
     observed: (job, end) => {
       if (end.exit_code === undefined && !end.interrupted) return;
       const commands = host.pendingWork?.open().filter(row => row.kind === "command" && row.child === job.jobId && row.workId === job.work?.id);
@@ -108,10 +116,19 @@ export function createJobWatch(host: WatchHost, box: JobWatchDeps["box"],
     released: job => { if (job.work) { host.bus.workAttention?.release(job.work, job.jobId); again(job.work.id); } },
     ended: (job, end) => noteJobEnd(host.exceptions, job, end),
     withdraw: (agent, conversation, id, work) => host.bus.withdrawJobReceipt(agent, conversation, id, work),
-    wake: async (agent, conversation, text, work, receipts) => {
+    wake: async (agent, conversation, text, work, receipts, execution, scope) => {
       if (closed()) return;
       await host.registry.withContext(agent, conversation, async () => {
-        host.bus.sendFromUser(agent, text, { conversation, work, steerable: false, lane: "background", synthetic: true,
+        const run = execution && host.scheduler?.liveRunIn(scope?.routineParent?.conversation ?? conversation, execution.root);
+        if (execution && (!run || run.execution?.boot !== execution.boot || run.resources?.active === false || run.state !== "taken")) return;
+        if (work && !host.bus.workAttention?.valid(work, agent)) return;
+        const receipt = resultScope(scope, agent, conversation);
+        const owner = receipt.childScope?.routineParent ? undefined : run;
+        const id = owner?.id ?? work?.id;
+        host.bus.sendFromUser(agent, text, { conversation, work, ...receipt, execution: id
+            ? { kind: "derived", source: "job", id }
+            : scope?.lineage ? { kind: "derived", source: "child", id: scope.lineage.id } : {kind:"host", source:"notice"},
+          ...(owner ? { routineRunId: owner.id, toolScope: owner.toolScope } : {}), steerable: false, lane: "background", synthetic: true,
           origin: "host:jobs", ...(receipts ? { jobBatch: { work, receipts } } : {}) });
         await host.bus.runExclusive(agent, { userDriven: true, conversation });
       });

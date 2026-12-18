@@ -152,3 +152,55 @@ test("the work's \"…\" menu and the stop confirmation stay open when the panel
   all(acts).find(node => node.text === "ui.next.stopWork.keep")!.press!();
   assert.equal(all(foot()).some(node => node.getAttribute("data-stop-work") === "t1"), false);
 });
+
+test("inbox folds only like routine requests and acknowledges just the displayed expired drafts", async () => {
+  const calls: unknown[] = [];
+  const state = { readOnly: false };
+  const page = pageFunctions(["inboxGroups", "appendInboxRows"], {
+    el, next: state, t: (k: string) => k, readAgain() {}, failed: assert.fail,
+    postJson: async (path: string, body: unknown) => { calls.push([path, body]); return { ok: true }; },
+    inboxRow: (x: { ref: string }) => el("div", "row", x.ref), runWhen: (at: number) => new Date(at).toISOString().slice(0, 16),
+  });
+  const show = (items: unknown[]) => {
+    const root = el("div");
+    page.appendInboxRows!(root, items, true);
+    return root;
+  };
+  const base = { kind: "exception", agentId: "a", decision: false, resolution: { kind: "expired", subject: "watch", help: "no_grant" },
+    expired: { unsent: true, boxId: "one", target: "group", at: "2026-12-01T00:00:00Z" } };
+  const items = [{ ...base, ref: "one" }, { ...base, ref: "two" },
+    { ...base, ref: "other", expired: { ...base.expired, boxId: "two" } },
+    { ...base, ref: "otherTarget", expired: { ...base.expired, target: "other" } },
+    { ...base, ref: "unknown", resolution: { ...base.resolution, help: "unconfirmed" } },
+    { ...base, ref: "waiting", kind: "outbox", decision: true }];
+  const list = show(items);
+  assert.equal(list.kids.length, 5);
+  const buttons = all(list).filter(x => x.tagName === "BUTTON");
+  assert.equal(buttons.length, 1);
+  await buttons[0]!.press!();
+  assert.deepEqual(JSON.parse(JSON.stringify(calls)), ["one","two"].map(id => ["/api/outbox/decide", { id, decision: "acknowledge" }]));
+  state.readOnly = true;
+  assert.equal(all(show(items)).some(x => x.tagName === "BUTTON"), false);
+  const duty = { kind: "risk", process: "watch", version: 0 };
+  const risk = { kind: "exception", agentId: "a", duty, place: { view: "auto", routine: "watch" } };
+  const sub = show([{ ...risk, ref: "r1" }, { ...risk, ref: "r2" }, { ...risk, ref: "ongoing", duty: { ...duty, version: 1 } }, { ...risk, ref: "urgent", urgent: true }]);
+  assert.equal(sub.kids.length, 3);
+  assert.equal(sub.kids[0]!.tagName, "DETAILS");
+  assert.match(sub.textContent, /r1r2/);
+  assert.equal(all(sub).some(x => x.tagName === "BUTTON"), false);
+});
+
+test("an idle inbox refreshes at host notice retirement and replaces its prior deadline", () => {
+  const slot: { timer?: number } = {}, timers = new Map<number, () => void>(), reads: string[] = [];
+  const page = pageFunctions(["installAttention"], {
+    store: {}, storeRead: () => slot, storeInstallAttention: () => "installed", sliceSoon: (name: string) => reads.push(name),
+    clearTimeout: (id: number) => timers.delete(id), setTimeout: (fn: () => void, ms: number) => { timers.set(ms, fn); return ms; },
+  });
+  page.installAttention!({ retireInMs: 6000 });
+  page.installAttention!({ retireInMs: 100 });
+  assert.deepEqual([...timers.keys()], [1100]);
+  timers.get(1100)!();
+  assert.deepEqual(reads, ["attention"]);
+  page.installAttention!({});
+  assert.equal(timers.size, 0);
+});

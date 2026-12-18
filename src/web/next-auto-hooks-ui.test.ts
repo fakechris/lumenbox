@@ -44,6 +44,7 @@ const ROUTINES = [
 
 function page(role: "admin" | "driver" | "viewer", hook: Record<string, unknown> = {}, routines: readonly unknown[] = ROUTINES) {
   const reads: string[] = [], posts: Array<{ path: string; body: Record<string, unknown> }> = [], toasts: string[] = [], copied: string[] = [];
+  let poll: () => void = () => assert.fail("no poll");
   let view = new Node("main");
   const context = vm.createContext({
     settings: { routines: null, me: { role } }, boxes: { state: { connected: true } }, next: { view: "auto", agents: { "a-7f3e": { name: "Ada" } } }, chat: {},
@@ -51,7 +52,7 @@ function page(role: "admin" | "driver" | "viewer", hook: Record<string, unknown>
     canOperateInstallation: () => role === "admin", canDriveAgents: () => role !== "viewer",
     toast: (words: string) => toasts.push(words), failed: (error: Error) => { throw error; },
     navigator: { clipboard: { writeText: (text: string) => { copied.push(text); return Promise.resolve(); } } },
-    setTimeout: () => 0, clearTimeout: () => {},
+    setTimeout: (fn: () => void) => { poll = fn; return 1; }, clearTimeout: () => {},
     getJson: (path: string) => {
       reads.push(path);
       if (path === "/api/schedules") return Promise.resolve({ schedules: structuredClone(routines), runnerAgents: [] });
@@ -66,8 +67,9 @@ function page(role: "admin" | "driver" | "viewer", hook: Record<string, unknown>
   const draw = () => { vm.runInContext("render()", context); return view; };
   const row = (name: string) => view.all().find(node => node.cls === "row" && node.text().includes(name))!;
   const open = async (name: string) => { row(name).children[0]!.handlers.get("click")!(); await settle(); return view; };
+  const historical = () => vm.runInContext('next.mine = [{receiptCheck: { count: 1 }, place: { routine: "daily", boxId: "east" }}]', context);
   const land = () => { vm.runInContext('auto.open = "daily"; auto.targetBox = "east"; render()', context); };
-  return { reads, posts, toasts, copied, settle, draw, row, open, land, get view() { return view; } };
+  return { poll: () => poll(), reads, posts, toasts, copied, settle, draw, row, open, land, historical, get view() { return view; } };
 }
 
 test("an Admin opens a webhook routine and sees its address; the secret only on Show, and New secret and Stop it now are asked first", async () => {
@@ -112,8 +114,8 @@ test("an Admin opens a webhook routine and sees its address; the secret only on 
 test("a routine in observe says what it would have done and offers Let it run; one that runs offers Observe; a viewer gets neither switch", async () => {
   const at = page("driver");
   at.draw(); await at.settle();
-  assert.match(at.row("Deploy hook").text(), /Observing/, "the row says it only watches");
-  assert.doesNotMatch(at.row("Daily report").text(), /Observing|Off/);
+  assert.match(at.row("Deploy hook").text(), /Recording only/, "the row says it only records");
+  assert.doesNotMatch(at.row("Daily report").text(), /Recording only|Off/);
   let view = await at.open("Deploy hook");
   assert.match(view.text(), /Would have run as Ada once · /, "in the reader's words, by the agent's name (INV-2398)");
   assert.doesNotMatch(view.text(), /a-7f3e|webhook call/, "not the host's line, not the agent's id");
@@ -123,7 +125,7 @@ test("a routine in observe says what it would have done and offers Let it run; o
   assert.deepEqual(at.posts[0], { path: "/api/schedules/mode", body: { slug: "deploy-hook", mode: "auto" } });
 
   view = await at.open("Daily report");
-  assert.match(view.text(), /Runs \(no mode set in its file\)/);
+  assert.match(view.text(), /Running normally \(no mode set in its file\)/);
   view.press(t("ui.next.auto.mode.observe")); await at.settle();
   assert.deepEqual(at.posts[1], { path: "/api/schedules/mode", body: { slug: "daily", mode: "observe" } });
 
@@ -168,4 +170,26 @@ test("same-name processes and their open histories stay in their own sandbox", a
   assert.deepEqual(at.reads.filter(path => path.includes("/runs?")).map(path => new URL(path, URL_).searchParams.get("boxId")), ["west"]);
   await at.open("Collect east");
   assert.match(at.reads.at(-1)!, /boxId=east/);
+});
+
+test("a removed routine still opens the exact Box's receipt history without synthesizing a run action", async () => {
+  const at = page("admin", {}, []);
+  at.draw(); await at.settle();
+  at.historical(); at.land(); await at.settle();
+  assert.ok(at.reads.includes("/api/schedules/runs?slug=daily&boxId=east&limit=10"));
+  assert.equal(at.view.buttons(t("ui.next.auto.run")).length, 0);
+  assert.equal(at.posts.length, 0);
+});
+
+test("the open automation list follows waiting events until the backlog clears", async () => {
+  const hook = { ...ROUTINES[0], pendingPushes: 2, oldestPushMs: 10000 };
+  const at = page("admin", {}, [hook]);
+  at.draw(); await at.settle();
+  assert.ok(at.view.text().includes(t("ui.next.auto.pendingPushes", { n: 2, age: 10 })));
+  hook.oldestPushMs += 20000;
+  at.poll(); await at.settle();
+  assert.ok(at.view.text().includes(t("ui.next.auto.pendingPushes", { n: 2, age: 30 })));
+  hook.pendingPushes = 0;
+  at.poll(); await at.settle();
+  assert.ok(!at.view.text().includes(t("ui.next.auto.pendingPushes", { n: 2, age: 30 })));
 });

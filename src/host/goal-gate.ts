@@ -14,8 +14,7 @@ import { progressScope } from "./task-progress.ts";
  * third rejection in a row hands the disagreement to the person.
  *
  * The verifying state is on the board, with the verifier's conversation and attempt, so a
- * process that restarts mid-verification finds it: a verdict already in that conversation's
- * transcript is applied; anything less is the interrupted case and is rejected.
+ * restart can identify an unfinished attempt without guessing a verdict from partial text.
  */
 import { accountedGoalCost, ModelRetries } from "./model-retries.ts";
 import type { InboundMessage } from "../agents/bus.ts";
@@ -23,6 +22,7 @@ import type { AgentRegistry } from "../agents/registry.ts";
 import { createHash, randomUUID } from "node:crypto";
 import type { Task, TaskStore } from "./tasks.ts";
 import {
+  matchesVerification,
   type GoalMarker,
   type GoalVerdict,
   MAX_VERIFY_ATTEMPTS,
@@ -42,7 +42,7 @@ export interface GoalGateDeps {
   modelRecoveryRoot?: string;
   registry: Pick<AgentRegistry, "readDurableState" | "readTranscript">;
   bus: {
-    sendFromUser(agentId: string, text: string, options: { conversation?: string; steerable?: boolean; lane?: "user" | "agent" | "background"; synthetic?: boolean; toolScope?: readonly string[]; goal?: GoalMarker }): number | undefined;
+    sendFromUser(agentId: string, text: string, options: { execution: import("../agents/execution-ref.ts").ExecutionRef; conversation?: string; steerable?: boolean; lane?: "user" | "agent" | "background"; synthetic?: boolean; toolScope?: readonly string[]; goal?: GoalMarker }): number | undefined;
     wake(agentId: string): Promise<void>;
   };
   /** The workspace as path→hash, when there is a box to ask. */
@@ -103,7 +103,16 @@ export class GoalGate {
     if (open.length > 0) {
       return { accepted: false, text: `Not claimed: ${open.length} todo(s) are still ${open.map(todo => `${todo.status} (${todo.text.slice(0, 60)})`).join("; ")}. Finish them, or mark them done with a reason, then claim.` };
     }
-    const manifest = await this.deps.manifest?.();
+    const changed = () => {
+      const current = this.deps.tasks.get(taskId);
+      return current?.pursuit !== pursuit || current.assigneeId !== agentId || current.conversation !== conversation;
+    };
+    const stale = { accepted: false, text: "The goal changed during the check. Review its current state before claiming." };
+    const manifest = await this.deps.manifest?.().catch(() => undefined);
+    if (changed()) return stale;
+    if (!manifest && pursuit.checklist.some(item => item.check?.kind === "artifact")) {
+      return { accepted: false, text: "Cannot verify the required artifact without the workspace manifest. Restore workspace access and claim again." };
+    }
     const missing = pursuit.checklist.filter(item => item.check?.kind === "artifact" && manifest !== undefined && !manifest.has(item.check.path));
     const claimNo = pursuit.spent.rejections + 1;
     const at = this.now().toISOString();
@@ -121,12 +130,15 @@ export class GoalGate {
 
     // The repository check (INV-1258): declared per item, answered by git in the box, no model.
     // Tracked changes left uncommitted refuse the claim; untracked and unpushed are said, not
-    // refused; a repository that cannot be asked is unknown, which refuses nothing.
+    // refused. An unavailable check defers the claim without consuming a rejection.
     const repoItems = pursuit.checklist.filter(item => item.check?.kind === "repo-clean");
-    if (repoItems.length > 0 && this.deps.worktree !== undefined) {
+    if (repoItems.length > 0) {
       const dirty: { item: (typeof repoItems)[number]; state: WorktreeState }[] = [];
       for (const item of repoItems) {
-        const state = await this.deps.worktree((item.check as { path: string }).path);
+        const path = (item.check as { path: string }).path;
+        const state = await this.deps.worktree?.(path).catch(() => undefined);
+        if (changed()) return stale;
+        if (state?.kind !== "repo") return { accepted: false, text: "Cannot verify repo-clean for " + path + ". Check the repository path and git access, then claim again." };
         if (worktreeDirty(state)) dirty.push({ item, state });
       }
       if (dirty.length > 0) {
@@ -177,7 +189,7 @@ export class GoalGate {
       verify: { conversation: pursuit.verifying!.conversation, attempt: pursuit.verifying?.attempt ?? 1, confirmedCommands },
     };
     this.deps.bus.sendFromUser(agentId, verifierPrompt(task, chinese), {
-      conversation: pursuit.verifying!.conversation,
+      execution: { kind: "derived", source: "goal", id: marker.workId }, conversation: pursuit.verifying!.conversation,
       synthetic: true, // model-text: goal
       steerable: false,
       lane: "background",
@@ -193,7 +205,7 @@ export class GoalGate {
     if (marker.verify === undefined) return;
     const task = this.deps.tasks.get(marker.taskId);
     const pursuit = task?.pursuit;
-    if (task === undefined || pursuit === undefined || pursuit.workId !== marker.workId || pursuit.status !== "verifying" || pursuit.verifying?.attempt !== marker.verify.attempt || (report.conversation ?? marker.verify.conversation) !== pursuit.verifying.conversation || (pursuit.verifying.agentId !== undefined && (pursuit.verifying.agentId !== task.assigneeId || pursuit.verifying.taskConversation !== task.conversation))) {
+    if (!task || !pursuit?.verifying || !matchesVerification(task, marker, task.assigneeId, report.conversation)) {
       this.deps.log(`goal ${marker.taskId}: verifier report ignored (${pursuit?.status ?? "no goal"}, attempt ${marker.verify.attempt})`);
       return;
     }
@@ -208,9 +220,13 @@ export class GoalGate {
       await this.noVerdict(task, `the verifier ${report.how === "done" ? "ended without a parsable verdict" : report.how}`, task.assigneeId!);
       return;
     }
-    const manifest = await this.deps.manifest?.();
+    const manifest = await this.deps.manifest?.().catch(() => undefined);
     const current = this.deps.tasks.get(task.id);
-    if (current === undefined || current.assigneeId !== task.assigneeId || current.conversation !== task.conversation || current.pursuit?.workId !== marker.workId || current.pursuit.status !== "verifying" || current.pursuit.verifying?.attempt !== marker.verify.attempt || (report.conversation ?? marker.verify.conversation) !== pursuit.verifying.conversation || current.pursuit.verifying.startedAt !== pursuit.verifying.startedAt || current.pursuit.verifying.conversation !== pursuit.verifying.conversation) return;
+    if (!current || current.conversation !== task.conversation || !matchesVerification(current, marker, task.assigneeId, report.conversation) || current.pursuit?.verifying?.startedAt !== pursuit.verifying.startedAt) return;
+    if (pursuit.verifying.manifestHash && !manifest) {
+      await this.noVerdict(task, "the workspace manifest became unavailable", task.assigneeId!);
+      return;
+    }
     if (pursuit.verifying.manifestHash !== undefined && manifest !== undefined && manifestHashOf(manifest) !== pursuit.verifying.manifestHash) {
       this.reject(task.id, { ...verdict, passed: false, nextAction: "The workspace changed while it was being verified; claim again once the work is still." }, "verification voided: the workspace changed during it", "rejected");
       await this.tell(task, verdictNotice(this.deps.tasks.get(task.id)!, verdict, "rejected"));
@@ -274,35 +290,29 @@ export class GoalGate {
     this.deps.log(`goal ${taskId}: claim rejected (${after.spent.rejections} in a row)${after.status === "paused" ? "; paused for the person" : "; continuing"}`);
   }
 
-  /** On startup: a goal left verifying finds its verdict in the transcript, or fails closed. */
+  /** An assistant entry is not a durable verdict. Return unfinished claims to the loop. */
   async rearm(): Promise<number> {
-    let seen = 0;
+    const notifications: Task[] = [];
     for (const task of this.deps.tasks.list()) {
       const pursuit = task.pursuit;
       if (pursuit?.status !== "verifying" || pursuit.verifying === undefined || task.assigneeId === undefined) continue;
-      seen += 1;
-      const transcript = this.deps.registry.readTranscript(task.assigneeId, pursuit.verifying.conversation) as { role?: string; kind?: string; text?: string; blocks?: { type?: string; text?: string }[] }[];
-      const last = [...transcript].reverse().find(entry => entry.role === "assistant" && (entry.text !== undefined || entry.blocks?.some(block => block.type === "text")));
-      const text = last?.text ?? last?.blocks?.filter(block => block.type === "text").map(block => block.text ?? "").join("\n");
-      const verdict = text === undefined ? undefined : parseGoalVerdict(text, pursuit.checklist);
-      if (verdict !== undefined) {
-        this.deps.log(`goal ${task.id}: verdict found in ${pursuit.verifying.conversation} after restart`);
-        await this.verifierEnded({ marker: { taskId: task.id, workId: pursuit.workId, seq: ++this.seq, personSeq: 0, verify: { conversation: pursuit.verifying.conversation, attempt: pursuit.verifying.attempt, confirmedCommands: [] } }, how: "done", worked: true, finalText: text });
-        continue;
-      }
       const interrupted: GoalVerdict = { passed: false, items: pursuit.checklist.map(item => ({ id: item.id, verdict: "unverified" })), nextAction: "Verification was interrupted by a restart; claim again when the work is still.", body: "interrupted" };
-      this.reject(task.id, interrupted, "verification interrupted by a restart: no verdict in the transcript", "rejected");
-      await this.tell(this.deps.tasks.get(task.id)!, verdictNotice(this.deps.tasks.get(task.id)!, interrupted, "interrupted"));
+      this.deps.tasks.setPursuit(task.id, current => ({
+        ...current, status: "active", verifying: undefined,
+        checklist: current.checklist.map(item => ({ ...item, verdict: "unverified" as const })),
+        lastVerdict: { at: this.now().toISOString(), passed: false, items: interrupted.items, nextAction: interrupted.nextAction },
+      }), "verification interrupted by restart before settlement");
+      notifications.push(this.deps.tasks.get(task.id)!);
     }
-    return seen;
+    for (const task of notifications) await this.tell(task, verdictNotice(task, undefined, "interrupted"));
+    return notifications.length;
   }
 
   /** For the turn loop: whether a goal-marked inbound is a verification the gate still wants. */
   verifierMayRun(inbound: readonly InboundMessage[]): boolean | undefined {
     const marker = inbound.find(message => message.goal?.verify !== undefined)?.goal;
     if (marker === undefined) return undefined;
-    const task = this.deps.tasks.get(marker.taskId), pursuit = task?.pursuit;
-    return pursuit?.workId === marker.workId && pursuit.status === "verifying" && pursuit.verifying?.attempt === marker.verify!.attempt && (pursuit.verifying.agentId === undefined || (pursuit.verifying.agentId === task?.assigneeId && pursuit.verifying.taskConversation === task?.conversation));
+    return matchesVerification(this.deps.tasks.get(marker.taskId), marker);
   }
 
   private async tell(task: Task, text: string): Promise<void> {

@@ -26,7 +26,7 @@ import type { ActionVerification, ComputerProgress, Outcome, WaitOutcome, ActExp
 import { spawn } from "node:child_process";
 import { inputValueHash, sameSensitiveInput, type SensitiveInput, type SensitiveInputApproval } from "../protocol/sensitive-input.ts";
 import { realpathSync, statSync } from "node:fs";
-import { BOX_CDP_HOST, CdpError, CdpSession, closeTarget, listTargets, openTarget, type CdpTarget } from "./cdp.ts";
+import { BOX_CDP_HOST, CdpError, CdpTransportError, CdpSession, closeTarget, listTargets, openTarget, type CdpTarget } from "./cdp.ts";
 import { sameEndpointBinding, type BrowserEndpointRegistry, type EndpointBinding } from "./browser-endpoints.ts";
 import { MAX_NODES, MAX_READ_CHARS, READ_SCRIPT, snapshotScript, findScript, MUTATIONS_SCRIPT, STALE_MUTATIONS } from "./browser-snapshot.ts";
 import { ActionabilityError, actionabilityRefusal, assertElementActionable } from "./browser-actionability.ts";
@@ -255,7 +255,7 @@ export interface InputField {
   name: string;
   /** What a person reads as the field's label: aria-label, a <label>, the placeholder. */
   label: string;
-  /** The field sits in a form that also asks for a password: a sign-in, not a hand-over. */
+  /** The field sits in a form that also asks for a password: for descriptive use only. */
   signIn: boolean;
 }
 
@@ -325,27 +325,24 @@ function luhn(digits: string): boolean {
  * site, because "may I continue?" is not something a person can say yes to. Decided here, from
  * the field and the value, never from the model: a page can talk a model into anything.
  *
- * Not asked: a page on this machine, and the email or phone of a sign-in form (a form that also
- * wants a password) — logging in is what a person asked for when they named the site, and a
- * password there goes through `fill_secret`, bound to the site it belongs to.
+ * A password field supplies no proof of consent.
  */
 export function sensitiveInputReason(field: InputField, text: string, host: string): string | undefined {
-  const kind = sensitiveInputKind(field, text, host);
+  const kind = sensitiveInputKind(field, text);
   if (kind === undefined) return undefined;
   const where = field.label.trim() !== "" ? ` into ${JSON.stringify(field.label.trim().slice(0, 60))}` : "";
-  return `send ${kind} to ${host}: type${where}`;
+  return `send ${kind} to ${host || "(unverified origin)"}: type${where}`;
 }
 
-function sensitiveInputKind(field: InputField, text: string, host: string): string | undefined {
-  // A page on this machine, or one with no host: typing into it hands nothing to anybody.
-  if (text.trim() === "" || host === "" || loopback(host.replace(/:\d+$/, ""))) return undefined;
+function sensitiveInputKind(field: InputField, text: string): string | undefined {
+  // A local page can forward data too. Opaque origins cannot consume scoped consent.
+  if (text.trim() === "") return undefined;
   const words = `${field.name} ${field.label}`;
   for (const entry of SENSITIVE_KINDS) {
     const byField =
       entry.autocomplete.test(field.autocomplete) || (entry.types?.includes(field.type) ?? false) || entry.words.test(words);
     const byValue = entry.value?.(text) ?? false;
     if (!byField && !byValue) continue;
-    if (field.signIn && (entry.kind === "email address" || entry.kind === "phone number")) return undefined;
     return entry.kind;
   }
   return undefined;
@@ -438,7 +435,7 @@ export function verifyBrowserExpectation(expect: ActExpectation | undefined, aft
   return { status: unmet === undefined ? "satisfied" : "unsatisfied", source: "dom", detail: unmet === undefined ? "requested DOM postcondition holds at readback" : "requested DOM postcondition does not hold" };
 }
 
-import { hostAllowed, loopback, SECRET_FIELD_DESCRIPTION, secretFieldRefusal, secretFillNote, type SecretField } from "./secret-field.ts";
+import { hostAllowed, SECRET_FIELD_DESCRIPTION, secretFieldRefusal, secretFillNote, type SecretField } from "./secret-field.ts";
 export { hostAllowed, SECRET_FIELD_DESCRIPTION, secretFieldRefusal, secretFillNote, type SecretField } from "./secret-field.ts";
 
 /** How many tabs one desktop's agent may hold open. Beyond this, close one first. */
@@ -472,6 +469,7 @@ export function pageBudgetReason(open: number, budget = PAGE_BUDGET): string | u
 }
 
 export interface BrowserResult {
+  navigated?: boolean;
   progress?: ComputerProgress;
   verification?: ActionVerification;
   url: string;
@@ -931,17 +929,11 @@ class BrowserPage {
     };
   }
 
-  async click(ref: string, confirmed = false): Promise<void> {
+  async click(ref: string, approvedFinding?: string): Promise<void> {
     const objectId = await this.resolve(ref);
     const { x, y } = await this.centreOf(objectId);
 
-    // Before anything is dispatched: what the click would do. A person's consent is asked
-    // for by the host on a 428, and the same call comes back with `confirmed`.
-    if (!confirmed) {
-      const reason = irreversibleReason(await this.describeTarget(objectId));
-      if (reason !== undefined) throw new IrreversibleActionError(`IRREVERSIBLE: ${reason}`);
-    }
-
+    await this.checkActivation(objectId, approvedFinding);
     await assertElementActionable(this.session, objectId, ref, "click");
 
     this.loaded = false;
@@ -1137,7 +1129,7 @@ class BrowserPage {
       functionDeclaration:
         "function(){ const t = this;" +
         " const own = (t.getAttribute && (t.getAttribute('aria-label') || t.getAttribute('title'))) ||" +
-        "   (t.tagName && t.tagName.toLowerCase() === 'input' ? t.value : '') || t.textContent || '';" +
+        "   (t.matches?.('input[type=submit],input[type=button]') ? t.value : '') || t.textContent || '';" +
         " const role = (t.getAttribute && t.getAttribute('role')) || (t.tagName || '').toLowerCase();" +
         " const scope = t.closest ? (t.closest('form,[role=dialog],dialog,[role=alertdialog],section,article,main') || t.parentElement) : null;" +
         " const nearby = scope ? (scope.innerText || scope.textContent || '') : '';" +
@@ -1159,7 +1151,7 @@ class BrowserPage {
     await this.session.send("Input.dispatchMouseEvent", { type: "mouseMoved", x, y, buttons: 0 });
   }
 
-  async type(ref: string, text: string, replace: boolean, confirmed = false, inputApproval?: SensitiveInputApproval): Promise<void> {
+  async type(ref: string, text: string, replace: boolean, inputApproval?: SensitiveInputApproval): Promise<void> {
     const objectId = await this.resolve(ref);
     await this.session.send("DOM.scrollIntoViewIfNeeded", { objectId }).catch(() => {});
     await assertElementActionable(this.session, objectId, ref, "type");
@@ -1169,7 +1161,7 @@ class BrowserPage {
       if (frameId === undefined) throw new CdpError("The input frame changed; take a fresh snapshot.");
       const target = await this.isolatedTarget(objectId, frameId, "lumenbox-input");
       const described = await this.describeInput(target);
-      const category = sensitiveInputKind(described.field, text, described.host);
+      const category = sensitiveInputKind(described.field, text);
       const scope = category === undefined ? undefined : { origin: described.origin, category, valueHash: inputValueHash(text) };
       if (scope === undefined || !sameSensitiveInput(inputApproval, scope)) {
         throw new IrreversibleActionError("IRREVERSIBLE: the input destination or data scope changed; ask again", scope);
@@ -1182,19 +1174,15 @@ class BrowserPage {
       return;
     }
 
-    // Before a keystroke: typing is sending (INV-895). Same 428 as an irreversible click, and
-    // the same call comes back `confirmed` once a person has read what would go where.
-    if (!confirmed) {
+    {
       const { field, host, origin } = await this.describeInput(objectId);
       const reason = sensitiveInputReason(field, text, host);
-      const category = sensitiveInputKind(field, text, host);
+      const category = sensitiveInputKind(field, text);
       const scope = category === undefined ? undefined : { origin, category, valueHash: inputValueHash(text) };
       if (reason !== undefined) throw new IrreversibleActionError(`IRREVERSIBLE: ${reason}`, scope);
     }
     await this.session.send("DOM.focus", { objectId }).catch(async () => {
-      // Not everything focusable through a click is focusable through DOM.focus. Confirmed:
-      // the click is to focus a field, not to press what the field is.
-      await this.click(ref, true);
+      await this.click(ref);
     });
     if (replace) {
       await this.session.send("Runtime.callFunctionOn", {
@@ -1215,7 +1203,22 @@ class BrowserPage {
     });
   }
 
-  async press(key: string): Promise<void> {
+  private async checkActivation(objectId: string, approved?: string): Promise<void> {
+    const reason = irreversibleReason(await this.describeTarget(objectId));
+    if (reason !== approved) throw new IrreversibleActionError("IRREVERSIBLE: " + (reason ?? "target changed, inspect the page again"));
+  }
+
+  async press(key: string, approved?: string): Promise<void> {
+    if (key === "Enter") {
+      const { result } = await this.session.send("Runtime.evaluate", {
+        expression: "(() => {const t=document.activeElement;" +
+          "if (t?.matches('button,input[type=submit],input[type=image]')) return t;" +
+          "return t?.form?.querySelector('button:not([type]),button[type=submit],input[type=submit]') ?? t})()",
+      }) as { result?: { objectId?: string } };
+      if (!result?.objectId) throw new CdpError("Cannot check the focused element. Take a new snapshot.");
+      try { await this.checkActivation(result.objectId, approved); }
+      finally { await this.session.send("Runtime.releaseObject", { objectId: result.objectId }).catch(() => {}); }
+    }
     const known: Record<string, { code: string; keyCode: number; text?: string }> = {
       Enter: { code: "Enter", keyCode: 13, text: "\r" },
       Tab: { code: "Tab", keyCode: 9 },
@@ -1628,7 +1631,7 @@ export class BrowserService {
         // Not up yet. The deadline is the only thing that decides to give up.
       }
     }
-    throw new CdpError(
+    throw new CdpTransportError(
       `The browser did not start on desktop ${display} within ` +
         `${BROWSER_START_TIMEOUT_MS / 1000}s. Try \`box-doctor\` to see what is wrong with the box.`
     );
@@ -1837,7 +1840,7 @@ export class BrowserService {
       replace?: boolean;
       snapshot?: string;
       find?: { role?: string; name?: string; nth?: number };
-      confirmed?: boolean;
+      approvedFinding?: string;
       inputApproval?: SensitiveInputApproval;
       expect?: ActExpectation;
     }
@@ -1868,16 +1871,16 @@ export class BrowserService {
     try {
     switch (action) {
       case "click":
-        await page.click(ref!, options.confirmed === true);
+        await page.click(ref!, options.approvedFinding);
         break;
       case "hover":
         await page.hover(ref!);
         break;
       case "type":
-        await page.type(ref!, options.text ?? "", options.replace !== false, options.confirmed === true, options.inputApproval);
+        await page.type(ref!, options.text ?? "", options.replace !== false, options.inputApproval);
         break;
       case "key":
-        await page.press(options.key ?? "Enter");
+        await page.press(options.key ?? "Enter", options.approvedFinding);
         break;
       default:
         throw new CdpError(`${action} is not something this does: click, type, key or hover.`);
@@ -1898,7 +1901,7 @@ export class BrowserService {
     const judged = before === undefined ? { effect: "unverifiable" as const, changed: [] } : judgeEffect(before, after, navigated, pageChanged);
     const verification = verifyBrowserExpectation(options.expect, after, options.expect?.appears !== undefined ? await page.visibleText() : "");
     const progress: ComputerProgress = { executed_count: 1, dispatch: "sent" };
-    return { ...result, ...judged, progress, verification, outcome: actionOutcome({ progress, verification }) };
+    return { ...result, ...judged, navigated, progress, verification, outcome: actionOutcome({ progress, verification }) };
     } catch (error) {
       // The irreversible gate runs before dispatch and still goes through host policy.
       if (error instanceof IrreversibleActionError || error instanceof StaleSnapshotError) throw error;

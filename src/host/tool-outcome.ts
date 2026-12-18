@@ -4,14 +4,34 @@ import { BoxError } from "../box/client.ts";
 import type { Outcome } from "../protocol/index.ts";
 import type { CommitHow } from "./pending-work.ts";
 import type { ToolEffect } from "./mcp.ts";
+import { egressDeniedBlock, type NetworkEventLog } from "../egress/events.ts";
+
+export function decorateToolOutcome(outcome: ToolOutcome, id: string, network: Pick<NetworkEventLog, "query"> | undefined, vision: boolean | undefined): ToolOutcome {
+  try {
+    const refused = network && egressDeniedBlock(network.query({ toolUse: id, refused: true, limit: 1000 }).events);
+    if (refused !== undefined) outcome = { ...outcome, text: `${outcome.text}\n\n${refused}` };
+  } catch {
+    // The relay ledger must never decide a tool result.
+  }
+  if (vision !== false || !outcome.images?.length) return outcome;
+  const { images: _unseen, ...rest } = outcome;
+  return { ...rest, text: `${outcome.text}\n[an image was attached, but this model cannot see images]` };
+}
 
 export interface ToolOutcome {
+  pendingJob?: import("../protocol/index.ts").JobStartedResult;
+  snapshotId?: string; url?: string; sent?: boolean; navigated?: boolean; // browser batch step evidence
   /** Explicit disposition on the last successful whole-plan write. */
   nextStep?: "continue" | "stop";
+  /** Process status before rendering output. Never parse console text for progress. */
+  processStatus?: number | "timeout" | "running" | "unknown";
   text: string;
+  skillPreview?: string;
+  routineReceipt?: { slug: string; registered: boolean; destination?: string };
   /** Acknowledge the result only after its transcript entry is durable. */
   afterPersist?: () => Promise<void>;
   /** Structured execution outcome, separate from business verification. */
+  delivery?: import("../protocol/index.ts").Delivery;
   outcome?: Outcome; unavailable?: string; // host preflight failed before dispatch; never inferred from an uncertain write
   /**
    * Fork ledger ids to commit once this result is durably in the parent's transcript

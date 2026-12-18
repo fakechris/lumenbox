@@ -33,7 +33,7 @@ import { askLines, askOf, type PersonAsk } from "./person-ask.ts"; import { rece
 import { questionsOn, STAGE_LABEL, stageWorldOf, type TaskStage, taskStage } from "./task-stage.ts";
 import { routineOfKey } from "./routine-ledger.ts";
 import { endsInAutomations, type StallFacts, stallWords, wayOut } from "./routine-stall.ts";
-import { requestWait } from "./request-settlement.ts";
+import { dispatchablePursuit, requestWait } from "./request-settlement.ts";
 import { holdsConversation } from "./task-attention.ts";
 import { ageingArchiveAt } from "./task-aging-sweep.ts";
 import { APPROVAL_MAX_AGE_MS, describeAge } from "./approval-wait.ts";
@@ -54,6 +54,7 @@ export interface AttentionItem {
   titleParts?: TitleParts;
   /** One line a person can act on without opening anything. */
   detail: string;
+  reauthorization?: { requesterName?: string; accessLost: boolean; automatic: boolean };
   /**
    * For a reply to a chat whose send was not confirmed (INV-2849): the owed reply's id, which sending it again or discarding it
    * names; when; and whether it is known not to have gone (`not-sent`) or may have arrived (`unknown`). `error`: the host's sentence.
@@ -77,7 +78,8 @@ export interface AttentionItem {
   agentId?: string;
   /** The one person it waits on, when it is one person's: a question put to them, their own work's close or re-authorising (INV-2350). */
   for?: string;
-  duty?: { kind: import("./routine-help.ts").HelpKind; version: number; process: string; alertId?: string; question?: string; at?: string; runId?: string };
+  dutyView?: { snapshot: string; hidden: boolean };
+  duty?: { kind: import("./routine-help.ts").HelpKind; version: number; process: string; alertId?: string; question?: string; asked?: string; at?: string; runId?: string };
   /** The task's stage by the table in task-stage.ts (INV-1464), on items that are about a task. */
   stage?: TaskStage;
   /** The request has no registered continuation and is back with its requester. */
@@ -91,10 +93,11 @@ export interface AttentionItem {
   /** An Outbox draft (INV-1739), whole: the page shows the words, the target, the background and the case. */
   /** The member's own request, read from its note (INV-1923): what is in the way, the action, the sentences. */
   ask?: PersonAsk;
-  expired?: { target: string; at: string };
+  receiptCheck?: { routine: string; count: number };
+  expired?: { target: string; at: string; boxId?: string; unsent?: true };
   draft?: Pick<Draft, "id" | "kind" | "target" | "body" | "why" | "background" | "taskId" | "level" | "agentName" | "createdAt" | "routine">;
   /** Routine identity when this item can rerun a missed/blocked routine window from Needs you (INV-2960). */
-  routine?: { slug: string; boxId?: string; missed?: number; since?: string };
+  routine?: { slug: string; boxId?: string; missed?: number; since?: string; /** The run a handed failure is about, so its row is marked among the routine's runs (INV-3240). */ run?: string };
   /** A routine's skipped windows (INV-2646), whole: the page words the count, the cause and the way out in its own language. */
   stall?: StallFacts;
   /** An urgent event, or an urgent routine's stall (INV-2643): listed before everything else. */
@@ -133,6 +136,10 @@ export interface Attention {
   mine: AttentionItem[];
   /** For my information (docs/121 §3): what I may read, each with the default that applies if I do nothing. Never counted under "Needs you". */
   unread: AttentionItem[];
+  /** Past information, still readable. Never an approval, outstanding question or uncertain delivery. */
+  history?: AttentionItem[];
+  /** Relative to the host clock so an idle client can ask again without trusting its own clock. */
+  retireInMs?: number;
   /** Waiting on somebody else, for me. */
   theirs: AttentionItem[];
 }
@@ -175,14 +182,14 @@ export interface AttentionInput {
   /** Urgent events nobody has dismissed (exceptions.ts `noteUrgentEvent`, INV-2643): the host's own sentence about each. */
   urgentEvents?: readonly { id: string; reason: string; attempt: number; agent?: string }[];
   /** Notices no chat door could carry to a person (exceptions.ts `noteForPeople`, INV-2680): the host's sentence about each, until dismissed. */
-  notices?: readonly { firstAt?: string; task?: string; id: string; reason: string; attempt: number; agent?: string; subject?: string; help?: import("./routine-help.ts").RoutineHelp }[];
+  notices?: readonly { dutyView?: AttentionItem["dutyView"]; firstAt?: string; task?: string; id: string; reason: string; attempt: number; agent?: string; subject?: string; help?: import("./routine-help.ts").RoutineHelp }[];
   /**
    * No person: the installation's own credential, which is the operator. They get
    * everything with a clock on it rather than nothing — an empty page for the one caller
    * who can act on all of it would be a strange kind of privacy.
    */
   /** Messages the host could not get into a chat after its retries (INV-1460): everyone's, since no person is in them yet. */
-  undeliverable?: readonly { id: string; chatKey: string; purpose: string; attempts: number; lastError?: string }[];
+  undeliverable?: readonly { id: string; chatKey: string; purpose: string; attempts: number; uncertain?: boolean; lastError?: string }[];
   /** Replies to a chat whose send was not confirmed and that are still owed (delivery-recovery.ts `unsent`, INV-2849). */
   unsentReplies?: readonly (UnsentReply & { standing?: UnsentStanding; ownerId?: string })[];
   /** The chat a task's conversation delivers to, so an undeliverable message is matched to its task (INV-1464). */
@@ -294,7 +301,7 @@ export const TITLE_WORDS = {
   "spend-limit": "{who} is paused: its daily spend line was reached",
   "provider-resting": "{name} is out of usage",
   "probe-paused": "Resume or keep {who} paused: it reached for this machine's credentials",
-  "probe": "{who} reached for this machine's credentials",
+  "probe": "A command from {who} matched a credential or access warning",
   "team-memory": "Approve or reject what {who} wants the team to remember",
   "team-memory-agent": "Approve or reject what an agent wants the team to remember",
   "verification": "{who} verified {id}: {title}",
@@ -337,7 +344,16 @@ export type UnsentStanding = "owner" | "unowned" | "operational";
 
 export function attentionFor(input: AttentionInput): Attention {
   const now = (input.now ?? new Date()).getTime();
-  const mine: AttentionItem[] = [];
+  const mine: AttentionItem[] = [], history: AttentionItem[] = [];
+  // Presentation only. The terminal record must exist and its timestamp must be known.
+  let nextRetirement = Infinity;
+  const noticesAt = (at?: string) => {
+    const remaining = Date.parse(at ?? "") + 24 * 60 * 60_000 - now;
+    if (!Number.isFinite(remaining)) return mine;
+    if (remaining <= 0) return history;
+    nextRetirement = Math.min(nextRetirement, remaining);
+    return mine;
+  };
   const theirs: AttentionItem[] = [];
   const isMe = (id: string | undefined): boolean =>
     input.all === true || (id !== undefined && (id === input.principalId || input.identities.includes(id)));
@@ -350,12 +366,14 @@ export function attentionFor(input: AttentionInput): Attention {
       if (draft.routine && missedRoutineSend(draft)) {
         const { slug, reason } = draft.routine;
         const failed = draft.delivery?.delivered === false;
-        mine.push({ kind: "exception", decision: false, ref: draft.id, agentId: draft.agentId, with: draft.agentName,
+        const destination = draft.status === "expired" && !draft.delivery ? noticesAt(draft.decidedAt) : mine;
+        destination.push({ kind: "exception", decision: false, ref: draft.id, agentId: draft.agentId, with: draft.agentName,
           ...(draft.unowned ? { unowned: true as const } : {}), ignored: { code: "nothing" },
           title: slug + (failed ? " delivery unconfirmed to " : " was not sent to ") + draft.target,
           detail: failed ? "Delivery unconfirmed. Verify the original sender and group before retrying." : "Approval expired. Nothing was sent.",
           resolution: { kind: "expired", subject: slug, help: failed ? "unconfirmed" : reason },
-          expired: { target: draft.target, at: draft.delivery?.at ?? draft.createdAt } });
+          expired: { target: draft.target, at: draft.delivery?.at ?? draft.createdAt,
+            ...(draft.status === "expired" && !draft.delivery ? { unsent: true as const, ...(draft.routine.boxId ? { boxId: draft.routine.boxId } : {}) } : {}) } });
       }
       continue;
     }
@@ -485,16 +503,25 @@ export function attentionFor(input: AttentionInput): Attention {
     if (key && !entry.help?.owner && entry.help?.kind === "credential" && input.routinesHeld?.some(h => (h.key ?? h.slug) === key && h.code === "missing_credentials")) continue;
     const routine = key ? routineOfKey(key) : undefined;
     const who = entry.agent !== undefined ? input.nameOf(entry.agent) : undefined;
-    mine.push({
+    // Repeated notices cannot keep a task in the inbox. Give a newly closed
+    // (including reopened then closed) task a full day from its latest update.
+    let destination = mine;
+    if (!entry.help && !urgent.has(entry) && task && !isLive(task)) {
+      destination = noticesAt(Date.parse(task.updatedAt) > Date.parse(entry.firstAt ?? "") ? task.updatedAt : entry.firstAt);
+    }
+    if (entry.dutyView?.hidden) destination = history;
+    destination.push({
+      ...(entry.dutyView ? { dutyView: entry.dutyView } : {}),
       kind: "exception", ref: entry.id, title: entry.reason, ...(urgent.has(entry) ? { urgent: true as const } : {}), decision: !!entry.help, ignored: entry.help ? { code: "failure-stays" } : { code: "nothing" },
       ...(!entry.help ? { resolution: entry.task ? { kind: "task" as const, subject: task && task.title || entry.task } : { kind: "notice" as const } } :
         !entry.help.owner ? { resolution: { kind: "help" as const, subject: routine?.slug, help: entry.help.kind } } : {}),
       ...(entry.help?.owner ? { for: handler(entry.help)!, duty: { process: entry.help.origin?.process ?? routine?.slug ?? entry.subject ?? "", kind: entry.help.kind, version: entry.help.duty?.length ?? 0,
         ...(entry.firstAt ? { at: entry.firstAt } : {}), ...(entry.help.origin?.runId ? { runId: entry.help.origin.runId } : {}),
         ...(entry.help.duty?.at(-1)?.question ? { question: entry.help.duty.at(-1)!.question } : {}),
+        ...(entry.help.asked ? { asked: entry.help.asked } : {}),
         ...(entry.help.alertId ? { alertId: entry.help.alertId } : {}) } } : {}),
       place: routine ? { view: "auto", routine: routine.slug, ...(routine.boxId ? { boxId: routine.boxId } : {}) } : { view: "system" },
-      detail: entry.help ? entry.help.duty?.at(-1)?.question ?? "Review the routine in Automations. Retry when ready. Dismissing this message does not approve any action."
+      detail: entry.help ? entry.help.duty?.at(-1)?.question ?? entry.help.asked ?? "Review the routine in Automations. Retry when ready. Dismissing this message does not approve any action."
         : `${entry.attempt > 1 ? `${entry.attempt} such events since this was last dismissed; this is the latest. ` : ""}Dismiss it once you have seen it.`,
       ...(entry.agent !== undefined ? { agentId: entry.agent, with: who! } : {}),
     });
@@ -506,7 +533,7 @@ export function attentionFor(input: AttentionInput): Attention {
     mine.push({ kind: "exception", ref: entry.id, ignored: { code: "failure-stays" },
       ...said(entry.task !== undefined ? "retry-task" : "retry", { kind: entry.kind, n: entry.attempt, what: entry.subject.slice(0, 80), ...(entry.task !== undefined ? { id: entry.task } : {}) }), detail: `${entry.reason}${entry.handedBy !== undefined ? ` · handed to ${entry.handedBy}` : ""}; retry it or dismiss it in Issues`,
       ...(routine !== undefined ? { resolution: { kind: entry.outcome === "unreported" ? "unreported" as const : canRetryException(entry) ? "retry" as const : "inspect" as const, subject: routine.slug },
-        routine: { slug: routine.slug, ...(routine.boxId !== undefined ? { boxId: routine.boxId } : {}) } } : {}),
+        routine: { slug: routine.slug, ...(routine.boxId !== undefined ? { boxId: routine.boxId } : {}), ...(entry.work?.run !== undefined ? { run: entry.work.run } : {}) } } : {}),
       ...(entry.agent !== undefined ? { agentId: entry.agent } : {}), place: { view: "system" } });
   }
 
@@ -515,7 +542,9 @@ export function attentionFor(input: AttentionInput): Attention {
       kind: "undeliverable",
       ref: receipt.chatKey,
       ...said("door", { where: receipt.chatKey, what: receipt.purpose }), ignored: { code: "undelivered" },
-      detail: `${receipt.attempts} attempts${receipt.lastError !== undefined ? `; last: ${receipt.lastError}` : ""}; check the door, or the message stays pending`,
+      detail: receipt.uncertain
+        ? `Delivery unconfirmed (${receipt.id}). Check the destination before retrying.`
+        : `${receipt.attempts} attempts${receipt.lastError !== undefined ? `; last: ${receipt.lastError}` : ""}; check the door, or the message stays pending`,
       place: { view: "settings", pane: "doors" },
     });
   }
@@ -573,12 +602,18 @@ export function attentionFor(input: AttentionInput): Attention {
     if (!isLive(task) || input.agentIds && taskAudience(task,input.agentIds,input.personIds) !== "user") continue;
     // A wake the mandate refused (INV-1457): the work waits for the person whose word it was.
     const stale = task.mandate?.stale;
-    if (stale !== undefined && task.mandate?.withdrawn === undefined && isMe(task.mandate?.by ?? task.requester)) {
+    const grantor = task.mandate?.by ?? task.requester;
+    if (stale !== undefined && task.mandate?.withdrawn === undefined && isMe(grantor)) {
+      const requesterName = input.nameOf(grantor);
+      const accessLost = stale.reasons.includes("requester-cannot-drive");
+      const automatic = task.assigneeId !== undefined && task.conversation !== undefined && dispatchablePursuit(task)
+        && (grantor === task.requester || accessLost && stale.reasons.length === 1);
       mine.push({
         kind: "reauthorize",
         ref: task.id, stage: stages[task.id],
         ...said("reauthorize", { id: task.id, title: task.title }), ignored: { code: "stays-stopped" },
         detail: `${describeStale(stale.reasons)}; reply on it to continue, or stop it`,
+        reauthorization: { ...(requesterName && requesterName !== grantor ? { requesterName } : {}), accessLost, automatic },
         ...(task.assigneeId !== undefined ? { with: input.nameOf(task.assigneeId) } : {}),
       });
     }
@@ -722,7 +757,8 @@ export function attentionFor(input: AttentionInput): Attention {
   // What is urgent leads (INV-2643); the rest keep the order above.
   const urgentFirst = (a: AttentionItem, b: AttentionItem): number => Number(b.urgent === true) - Number(a.urgent === true) || byDeadline(a, b);
   const sorted = mine.sort(urgentFirst);
-  return { stages, mine: sorted.filter(isDecision), unread: sorted.filter(item => !isDecision(item)), theirs: theirs.sort(byDeadline) };
+  return { stages, ...(history.length ? { history } : {}), ...(Number.isFinite(nextRetirement) ? { retireInMs: nextRetirement } : {}),
+    mine: sorted.filter(isDecision), unread: sorted.filter(item => !isDecision(item)), theirs: theirs.sort(byDeadline) };
 }
 
 /** What a result set up to be accepted does with no word (review-settle.ts): it lapses, unless other work waits on it. */
@@ -759,6 +795,15 @@ export function nudgeListed(task: Task, reason: "overdue" | "idle", world: Omit<
  * the inbox and an agent's row cannot each word one their own way (architecture-guard.test.ts).
  */
 export const listedItem = {
+  receiptReview: (key: string, member: { id: string; name: string }, count: number): AttentionItem => {
+    const { slug, boxId } = routineOfKey(key);
+    return {
+      kind: "exception", ref: "verify:" + JSON.stringify([key, member.id]), agentId: member.id, with: member.name, ignored: { code: "stays-open" },
+      title: slug + " has unverified actions (" + count + ")",
+      detail: "Check the original records in Automations and confirm the outcome. Manual reruns wait for verification.",
+      place: { view: "auto", routine: slug, ...(boxId ? { boxId } : {}) }, receiptCheck: { routine: slug, count },
+    };
+  },
   boxUpdate: (update: { runningRef?: string | undefined; expectedRef?: string | undefined }): AttentionItem =>
     ({ place: { view: "settings", pane: "boxes" },
       kind: "box-update", ref: "box", ignored: { code: "box-stays" },
@@ -776,7 +821,7 @@ export const listedItem = {
     // It needs a person only once the agent was paused for it: refused, the reach changed nothing (docs/121 §8a row 27).
     decision: probe.paused === true, ignored: probe.paused === true ? { code: "agent-paused", who: probe.agentName } : { code: "nothing" },
     ...said(probe.paused === true ? "probe-paused" : "probe", { who: probe.agentName }),
-    detail: `${probe.count} attempt${probe.count === 1 ? "" : "s"} in the last hour, refused; the latest ${probe.detail}.${probe.paused === true ? ` ${probe.agentName} is paused — Settings → Team.` : ""}`,
+    detail: `${probe.count} attempt${probe.count === 1 ? "" : "s"} in the last hour, refused. The latest matched a pattern for code that ${probe.detail}.${probe.paused === true ? ` ${probe.agentName} is paused — Settings → Team.` : ""}`,
   }),
   teamMemory: (writer: string, writerName: string | undefined, text: string): AttentionItem =>
     ({ place: { view: "settings", pane: "team" },

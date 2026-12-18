@@ -236,6 +236,18 @@ supervise() {
   done
 }
 
+if [[ "${AGENTBOX_HOST_ENABLED:-0}" == "1" ]]; then
+# hostd's state: transcripts, agent profiles, desktop-owner tokens, config. Private to
+# hostd, which is the point of it being a separate user.
+AGENTBOX_HOME="${AGENTBOX_HOME:-/home/hostd/.agentbox}"
+mkdir -p "${AGENTBOX_HOME}"
+chown -R hostd:hostd /home/hostd 2>/dev/null || true
+chmod 700 /home/hostd "${AGENTBOX_HOME}" 2>/dev/null || true
+
+# A root-capable shell shares this trust domain. Never provision a local signer.
+unset BOXD_BROWSER_APPROVAL_KEY
+fi
+
 log "starting boxd"
 supervise boxd as_user box env HOME=/home/box BOXD_TOKEN="${BOXD_TOKEN}" \
   node /opt/boxd/boxd.cjs &
@@ -260,13 +272,6 @@ if ! curl -fsS http://127.0.0.1:1337/health > /dev/null 2>&1; then
   log "FATAL: boxd did not come up; not starting the orchestrator"
   exit 1
 fi
-
-# hostd's state: transcripts, agent profiles, desktop-owner tokens, config. Private to
-# hostd, which is the point of it being a separate user.
-AGENTBOX_HOME="${AGENTBOX_HOME:-/home/hostd/.agentbox}"
-mkdir -p "${AGENTBOX_HOME}"
-chown -R hostd:hostd /home/hostd 2>/dev/null || true
-chmod 700 /home/hostd "${AGENTBOX_HOME}" 2>/dev/null || true
 
 log "starting the orchestrator as hostd (web UI on 7777)"
 # Over loopback: the orchestrator and the daemon are in the same container now, so this

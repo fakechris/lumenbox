@@ -6,6 +6,10 @@
 -->
 # 33 — The box gets an MCP face: a per-job route on the host, never a credential in the box
 
+> **Scope notice.** The credential discussion below records its original context.
+> [Box authority](130-box-authority.md) governs sandbox grants today. The historical
+> host-only examples cannot rule out explicitly granted business credentials.
+
 **Status: v2 after hostile review, 2026-09-03 (R29, docs/11 "needed" #2) — built the same day
 (`feat/mcp-face`).** `src/host/mcp-face.ts` (routes, lease, audit, `expandRequested`,
 `faceBaseUrl`), `policy.ts` `delegated`, `mcp-server.ts` `path`/`serverName`, `/mcp/r/<key>` in

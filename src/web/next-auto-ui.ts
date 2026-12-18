@@ -40,19 +40,30 @@ function showNoticeRuns(item, inspect, under) {
     inspect.disabled = false;
     var runs = got.runs || [];
     under.replaceChildren(el("p", "why", t(runs.length ? "ui.next.resolve.recent" : "ui.next.auto.noRuns")));
+    // The same row as the routine's own history (INV-3240), with the run this notice is about marked.
+    var cause = item.routine && item.routine.run;
     runs.forEach(function (run) {
-      var key = "ui.next.auto.outcome." + run.outcome;
-      var outcome = MSG[key] ? t(key) : run.outcome;
-      var detail = el("details");
-      detail.appendChild(el("summary", "", [new Date(run.at).toLocaleString(), run.agentName, outcome].filter(Boolean).join(" · ")));
-      detail.appendChild(el("pre", "said", [run.reason, run.said].filter(Boolean).join("\\n") || outcome));
-      under.appendChild(detail);
+      var line = runLine(run, { slug: scope.slug, boxId: got.boxId || scope.boxId, pastOnly: true });
+      line.classList.add("notice-run");
+      if (cause && run.run === cause) {
+        line.classList.add("run-cause");
+        line.insertBefore(el("span", "chip", t("ui.next.auto.cause")), line.firstChild);
+      }
+      under.appendChild(line);
     });
   }, function (error) { inspect.disabled = false; failed(error); });
 }
 
-function runsPath(routine) { return "/api/schedules/runs?slug=" + encodeURIComponent(routine.slug) + "&boxId=" + encodeURIComponent(routine.boxId || "") + "&limit=10"; }
-function reloadAuto() { settings.routines = null; autoHooksForget(); render(); }
+function runsPath(routine, limit) { return "/api/schedules/runs?slug=" + encodeURIComponent(routine.slug) + "&boxId=" + encodeURIComponent(routine.boxId || "") + "&limit=" + (limit || 10); }
+function invalidateAuto() { auto.read++; settings.routines = null; autoHooksForget(); }
+function reloadAuto() { invalidateAuto(); render(); }
+function installAutomations(got) {
+  auto.home = got.defaultBox;
+  auto.places = got.boxes;
+  auto.targets = got.routineTargets;
+  settings.routines = got.schedules || [];
+  settings.runnerAgents = got.runnerAgents || [];
+}
 
 function autoComputerNotice(lost) {
   var notice = el("section", lost ? "" : "setting");
@@ -73,9 +84,18 @@ function autoForm() {
   var custom = field(t("ui.next.auto.cron"), draft.cron), match = field(t("ui.next.auto.match"), draft.match);
   var pick = function (labelText, select) { var label = el("label", "", labelText); label.appendChild(select); return label; };
   var option = function (select, value, text) { var node = el("option", "", text); node.value = value; select.appendChild(node); };
-  option(who, "", t("ui.next.auto.anyone"));
-  (settings.runnerAgents || []).forEach(function (name) { option(who, name, name); });
+  var anyone = !auto.targets || (boxes.state?.connected && auto.places?.some(function (box) { return box.id === auto.home; }));
+  if (anyone) option(who, "", t("ui.next.auto.anyone"));
+  if (auto.targets) auto.targets.forEach(function (agent) {
+    var place = (auto.places || []).find(function (box) { return box.id === agent.boxId; });
+    option(who, agent.id, place ? agent.name + " · " + place.name : agent.name);
+  });
+  else (settings.runnerAgents || []).forEach(function (name) { option(who, name, name); });
   who.value = draft.agent;
+  if (!who.value && !anyone && auto.targets?.length) {
+    var personal = auto.targets.find(function (agent) { return agent.id === settings.me?.homeAgentId; });
+    who.value = (personal || auto.targets[0]).id;
+  }
   ["schedule", "webhook", "message"].forEach(function (value) { option(kind, value, t("ui.next.auto.kind." + value)); });
   AUTO_TIMES.forEach(function (pair) { option(when, pair[1], t("ui.next.auto.time." + pair[0])); });
   option(when, "", t("ui.next.auto.time.custom"));
@@ -100,12 +120,12 @@ function autoForm() {
       try { body.timezone = Intl.DateTimeFormat().resolvedOptions().timeZone; } catch (error) {}
     }
     if (kind.value === "message") body.match = match.input.value.trim();
-    if (who.value) body.agent = who.value;
+    if (who.value) body[auto.targets ? "agentId" : "agent"] = who.value;
     if (flow.input.value.trim()) Object.assign(body, { process: flow.input.value.trim(), process_owners: owners.input.value, process_role: role.input.value });
     auto.saving = save.disabled = cancel.disabled = true;
     postJson("/api/automations", body).then(function (result) {
-      auto.saving = false; auto.draft = auto.problem = null; auto.createdSlug = result.slug;
-      if (body.triggerType === "webhook") { auto.open = result.slug; auto.kind = "webhook"; auto.runs = null; } // its address is what a person needs next
+      auto.saving = false; auto.draft = auto.problem = null; auto.createdSlug = autoKey(result);
+      if (body.triggerType === "webhook") { auto.open = auto.createdSlug; auto.kind = "webhook"; auto.runs = null; } // its address is what a person needs next
       reloadAuto();
     }, function (error) { auto.saving = false; auto.problem = error; if (next.view === "auto") render(); });
   });
@@ -233,15 +253,114 @@ function routineReviewPanel(box, routine) {
 }
 
 /** How its recent runs ended, newest first. */
+/** When a run started, in the page's language: the browser's own locale wrote US dates on a Chinese page. */
+function runWhen(at) {
+  var lang = typeof document !== "undefined" && document.documentElement ? document.documentElement.lang : "";
+  return new Date(at).toLocaleString(lang || undefined, { dateStyle: "medium", timeStyle: "short" });
+}
+
+/** A run's outcome in words a person reads; a result with no words of its own is shown as recorded. */
+function runOutcome(run) {
+  var key = "ui.next.auto.outcome." + run.outcome;
+  return MSG[key] ? t(key) : run.outcome;
+}
+
+/** What started a run: a person, a retry, its schedule, or an event from outside. Empty where the record does not say. */
+function runStartedBy(run) {
+  if (run.manual) return t("ui.next.auto.byHand");
+  if (run.retry) return t("ui.next.auto.trigger.retry");
+  if (run.trigger === "window") return t("ui.next.auto.trigger.window");
+  if (run.trigger === "event") return t("ui.next.auto.trigger.event");
+  return "";
+}
+
+/** How a result's delivery stands, in words: sent, failed, waiting, withheld, or kept here and sent nowhere. */
+function runDeliveryWords(result) {
+  if (result.silent) return t("ui.next.auto.sent.silent", { reason: result.silent.reason || "" });
+  if (!result.deliver) return t("ui.next.auto.sent.nowhere");
+  if (result.delivered === true) return t("ui.next.auto.sent.delivered", { to: result.deliver });
+  if (result.delivered === false) return t("ui.next.auto.sent.failed", { to: result.deliver, why: result.deliveryError || "" });
+  return t(result.queued ? "ui.next.auto.sent.queued" : "ui.next.auto.sent.pending", { to: result.deliver });
+}
+
+/**
+ * What a run sent (INV-3244). A send through the host has a receipt, shown above, and a text on the results ledger, read
+ * on a press. A run that finished with no receipt says so: what a command sent from the sandbox is not recorded here, and
+ * the run's own words are all there is. Never "delivered" without a receipt.
+ */
+function runSends(line, run, routine, receipts) {
+  var sent = false;
+  receipts.forEach(function (item) { if (item.kind === "send" || item.kind === "notification") sent = true; });
+  if (run.outcome === "done" && !sent && run.lastDeliveryMs == null) line.appendChild(el("span", "why", t("ui.next.auto.sent.noReceipt")));
+  if (!routine || !routine.slug || run.outcome === "running" || run.outcome === "skipped" || run.outcome === "unchanged") return;
+  // One way in (INV-3264): the run opened whole, with what it produced and how it did it (next-run-ui.ts).
+  if (run.run && typeof openRunPanel === "function") {
+    var whole = el("button", "act", t("ui.next.run.open"));
+    whole.setAttribute("data-run-open", run.run);
+    whole.addEventListener("click", function () { openRunPanel(routine, run); });
+    line.appendChild(whole);
+  }
+}
+
+/** One run as a row, wherever runs are listed: the routine's history and a notice's "check runs" (INV-3240). */
+function runLine(run, routine) {
+  var line = el("div", "fact"); if (line.classList) line.classList.add("run-row");
+  var when = el("span", "why", [runWhen(run.at), runStartedBy(run)].filter(Boolean).join(" · "));
+  if (when.classList) when.classList.add("run-when");
+  line.appendChild(when);
+  // A routine that needed a command on this computer (INV-2394, prototype I1): said in words, with a way to run it now (I2).
+  var needs = run.code === "needs-this-computer" && run.reason;
+  // What it reported is on the row (INV-2641): the run is in the routine's own conversation, which no chat on this page shows.
+  // The outcome in the page's words; a run that reported nothing says only that, not the host's note about which call was missing.
+  var said = [runOutcome(run), run.outcome === "unreported" ? "" : run.reason, run.said].filter(Boolean).join(" · ");
+  // What its check answered before the run (INV-2653): a run started although the check failed says so on its row.
+  if (run.check) said += " · " + t("ui.next.auto.check.run." + run.check, { said: run.checkSaid || "" });
+  line.appendChild(el("span", "run-summary", needs ? t("ui.local.run.needs", { command: run.reason }) : said));
+  if (run.process) {
+    var receipt = [run.process.name, run.process.role, run.agentName || run.agent, t("ui.next.auto.version") + " " + run.process.revision.slice(0, 12)];
+    if (run.process.guidanceInactive) receipt.push(t("ui.next.review.inactive"));
+    if (run.process.amendment) receipt.push(t("ui.next.review.revision") + " " + run.process.amendment.slice(0, 12));
+    if (run.source) receipt.push(t("ui.next.auto.input") + " " + run.source.messageId);
+    line.appendChild(el("span", "why", receipt.filter(Boolean).join(" · ")));
+  }
+  if (run.alertIds) line.appendChild(el("span", "why", t("ui.next.auto.alerts") + " · " + run.alertIds.join(", ")));
+  // What it sent and whether that arrived, whether or not the run named alerts (INV-3244).
+  var receipts = new Map();
+  (run.receipts || []).forEach(function (item) { receipts.set(item.kind + "/" + item.id, item); });
+  receipts.forEach(function (item) {
+    line.appendChild(el("span", "why", [t("ui.next.auto.receipt." + item.kind), item.destination, item.action, item.id, item.status, item.detail, item.by].filter(Boolean).join(" · ")));
+  });
+  runSends(line, run, routine, receipts);
+  // What the run cost and where it is (INV-2036): a run that did nothing shows it, not just "Done".
+  if (run.lastDeliveryMs != null) line.appendChild(el("span", "why", t("ui.next.auto.receiptTime", { s: Math.round(run.lastDeliveryMs / 1000) })));
+  if (run.ms != null) { var cost = el("span", "why", t("ui.next.auto.took", { s: Math.round(run.ms / 1000), tokens: (run.tokens || 0).toLocaleString() })); if (cost.classList) cost.classList.add("run-cost"); line.appendChild(cost); }
+  if (run.agentId && !run.own && (run.outcome === "running" || run.tokens > 0)) { // a run that never started has no chat to open, nor has one in the routine's own conversation
+    var go = el("button", "act", t("ui.next.auto.openRun", { name: run.agentName || "" }));
+    go.addEventListener("click", function () { chat.loadedFor = ""; openChat(run.agentId); }); // read afresh: the run's turn is newer than a thread already open
+    line.appendChild(go);
+  }
+  if (needs && run.agentId && !routine.pastOnly) {
+    var now = el("button", "act", t("ui.local.run.now", { name: run.agentName || "" }));
+    // The person's own message, in their conversation: an explicit button that writes what they would have typed.
+    now.addEventListener("click", function () {
+      now.disabled = true;
+      postJson("/api/prompt", { agent: run.agentId, text: t("ui.local.run.nowText", { command: run.reason }) }).then(function () { chat.loadedFor = ""; openChat(run.agentId); }, failed);
+    });
+    line.appendChild(now);
+  }
+  return line;
+}
+
 function autoRuns(routine) {
-  var box = el("div", "runs");
-  autoDetailHead(box, routine);
-  if (routine.hostOutbound && !routine.historyUnavailable && canDriveAgents()) routineRoutePanel(box, routine);
+  // Read in the order a person asks (INV-3264): what it is and how it stands; what waits on them; its last run; the earlier ones;
+  // and, folded after those, the address and permissions that are set once.
+  var box = el("div", "runs"), more = autoSettingsFold(routine);
+  if (!routine.pastOnly) autoDetailHead(box, routine);
   if (routine.historyUnavailable) box.appendChild(el("p", "warn", t("ui.next.review.unavailable")));
-  else if (routine.process && canDriveAgents()) routineReviewPanel(box, routine);
   if (!auto.runs) {
     box.appendChild(el("p", "why", t("ui.next.auto.reading")));
     getJson(runsPath(routine)).then(function (got) { if (auto.open === autoKey(routine)) { auto.runs = got; render(); } }, failed);
+    if (more) box.appendChild(more);
     return box;
   }
   // An open history follows the runs as they land: sooner while one is running (INV-2036).
@@ -251,70 +370,85 @@ function autoRuns(routine) {
     if (auto.open !== autoKey(routine) || next.view !== "auto" || auto.draft) return;
     getJson(runsPath(routine)).then(function (got) { if (auto.open === autoKey(routine) && next.view === "auto" && !auto.draft) { auto.runs = got; render(); } }, function () {});
   }, busy ? 3000 : 15000);
+  if (auto.runs.isolationRun && canDriveAgents()) {
+    var cutRun = auto.runs.isolationRun, verify = el("button", "act", t("ui.next.auto.stoppedVerified"));
+    box.appendChild(el("p", "why", t("ui.next.auto.isolationCheck") + " " + cutRun));
+    verify.addEventListener("click", function () {
+      if (!window.confirm(t("ui.next.auto.isolationCheck"))) return;
+      verify.disabled = true;
+      postJson("/api/schedules/receipt", { slug: routine.slug, boxId: routine.boxId, run: cutRun, verifiedStopped: true }).then(function () {
+        auto.runs = null; reloadAuto();
+      }, function (error) { verify.disabled = false; failed(error); });
+    });
+    box.appendChild(verify);
+  }
   (auto.runs.waiting || []).forEach(function (run) {
-    var item = run.receipt, line = el("div", "fact");
-    line.appendChild(el("span", "why", [run.ids.join(", "), item.destination, item.action].join(" · ")));
+    var item = run.receipt, line = el("div", "fact"), effect = item.kind === "effect";
+    line.appendChild(el("span", "why", [run.ids.join(", "), item.destination, effect ? [item.action, item.detail, run.run].filter(Boolean).join(" · ") : item.action].filter(Boolean).join(" · ")));
     box.appendChild(line);
     if (!canDriveAgents()) return;
-    line.appendChild(el("span", "why", t(run.operational ? "ui.next.auto.verifyOperator" : "ui.next.auto.verifyDelivery")));
+    line.appendChild(el("span", "why", t(effect ? "ui.next.auto.verifyEffect" : run.operational ? "ui.next.auto.verifyOperator" : "ui.next.auto.verifyDelivery")));
     [true, false].forEach(function (delivered) {
-      var confirm = el("button", "act", t(delivered ? "ui.next.auto.sent" : "ui.next.auto.unsent"));
+      var confirm = el("button", "act", t(effect ? (delivered ? "ui.next.auto.effectDone" : "ui.next.auto.effectAbsent") : delivered ? "ui.next.auto.sent" : "ui.next.auto.unsent"));
       confirm.addEventListener("click", function () {
         confirm.disabled = true;
         postJson("/api/schedules/receipt", { slug: routine.slug, boxId: routine.boxId, run: run.run, id: item.id, delivered: delivered }).then(function () {
-          auto.runs = null; reloadAuto();
+          auto.runs = null; reloadAuto(); readAgain(["attention", "state"]);
         }, function (error) { confirm.disabled = false; failed(error); });
       });
       line.appendChild(confirm);
     });
   });
   if (auto.runs.hold) box.appendChild(el("p", "why", auto.runs.hold.code === "idle_owner" ? t("ui.next.auto.heldIdle") : t("ui.next.auto.held", { reason: auto.runs.hold.reason || "" })));
-  if (!(auto.runs.runs || []).length) box.appendChild(el("p", "why", t("ui.next.auto.noRuns")));
-  (auto.runs.runs || []).forEach(function (run) {
-    var line = el("div", "fact"), known = MSG["ui.next.auto.outcome." + run.outcome];
-    line.appendChild(el("span", "why", new Date(run.at).toLocaleString() + (run.manual ? " · " + t("ui.next.auto.byHand") : "")));
-    // A routine that needed a command on this computer (INV-2394, prototype I1): said in words, with a way to run it now (I2).
-    var needs = run.code === "needs-this-computer" && run.reason;
-    // What it reported is on the row (INV-2641): the run is in the routine's own conversation, which no chat on this page shows.
-    var said = (known ? t("ui.next.auto.outcome." + run.outcome) : run.outcome) + (run.reason ? " · " + run.reason : "") + (run.said ? " · " + run.said : "");
-    // What its check answered before the run (INV-2653): a run started although the check failed says so on its row.
-    if (run.check) said += " · " + t("ui.next.auto.check.run." + run.check, { said: run.checkSaid || "" });
-    line.appendChild(el("span", "", needs ? t("ui.local.run.needs", { command: run.reason }) : said));
-    if (run.process) {
-      var receipt = [run.process.name, run.process.role, run.agentName || run.agent, t("ui.next.auto.version") + " " + run.process.revision.slice(0, 12)];
-      if (run.process.guidanceInactive) receipt.push(t("ui.next.review.inactive"));
-      if (run.process.amendment) receipt.push(t("ui.next.review.revision") + " " + run.process.amendment.slice(0, 12));
-      if (run.source) receipt.push(t("ui.next.auto.input") + " " + run.source.messageId);
-      line.appendChild(el("span", "why", receipt.filter(Boolean).join(" · ")));
-    }
-    if (run.alertIds) {
-      line.appendChild(el("span", "why", t("ui.next.auto.alerts") + " · " + run.alertIds.join(", ")));
-      var receipts = new Map();
-      (run.receipts || []).forEach(function (item) { receipts.set(item.kind + "/" + item.id, item); });
-      receipts.forEach(function (item) {
-        line.appendChild(el("span", "why", [t("ui.next.auto.receipt." + item.kind), item.destination, item.action, item.id, item.status, item.detail, item.by].filter(Boolean).join(" · ")));
-
-      });
-    }
-    // What the run cost and where it is (INV-2036): a run that did nothing shows it, not just "Done".
-    if (run.ms != null) line.appendChild(el("span", "why", t("ui.next.auto.took", { s: Math.round(run.ms / 1000), tokens: (run.tokens || 0).toLocaleString() })));
-    if (run.agentId && !run.own && (run.outcome === "running" || run.tokens > 0)) { // a run that never started has no chat to open, nor has one in the routine's own conversation
-      var go = el("button", "act", t("ui.next.auto.openRun", { name: run.agentName || "" }));
-      go.addEventListener("click", function () { chat.loadedFor = ""; openChat(run.agentId); }); // read afresh: the run's turn is newer than a thread already open
-      line.appendChild(go);
-    }
-    if (needs && run.agentId) {
-      var now = el("button", "act", t("ui.local.run.now", { name: run.agentName || "" }));
-      // The person's own message, in their conversation: an explicit button that writes what they would have typed.
-      now.addEventListener("click", function () {
-        now.disabled = true;
-        postJson("/api/prompt", { agent: run.agentId, text: t("ui.local.run.nowText", { command: run.reason }) }).then(function () { chat.loadedFor = ""; openChat(run.agentId); }, failed);
-      });
-      line.appendChild(now);
-    }
-    box.appendChild(line);
+  var runs = auto.runs.runs || [];
+  if (!runs.length) box.appendChild(el("p", "why", t("ui.next.auto.noRuns")));
+  runs.forEach(function (run, index) {
+    if (index < 2 && runs.length > 1) box.appendChild(el("h2", "group", t(index ? "ui.next.auto.earlier" : "ui.next.auto.latest")));
+    box.appendChild(runLine(run, routine));
   });
+  if (more) box.appendChild(more);
   return box;
+}
+
+/** What is set once and rarely looked at: the address something calls, what it may send where, and its reviewed versions. Open once a person opened it. */
+function autoSettingsFold(routine) {
+  var body = el("div"), fold = el("details", "fold"), key = autoKey(routine);
+  var hook = routine.pastOnly ? null : autoHookBlock(routine);
+  var routes = routine.hostOutbound && !routine.historyUnavailable && canDriveAgents(), reviewed = !routine.historyUnavailable && routine.process && canDriveAgents();
+  if (!hook && !routes && !reviewed) return null;
+  if (hook) body.appendChild(hook);
+  if (routes) routineRoutePanel(body, routine);
+  if (reviewed) routineReviewPanel(body, routine);
+  fold.appendChild(el("summary", "", t("ui.next.auto.settingsFold")));
+  fold.appendChild(body);
+  // A review being read keeps it open: the panel redraws while its answer comes.
+  fold.open = auto.moreOpen === key || !!(auto.review && auto.review.key === key);
+  fold.addEventListener("toggle", function () { auto.moreOpen = fold.open ? key : auto.moreOpen === key ? "" : auto.moreOpen; });
+  return fold;
+}
+
+// Runs and the push backlog change independently. Refresh only queue facts so
+// a background read cannot replace an open form or reset the run-history poll.
+function pollAutoQueues() {
+  if (auto.queuePoll || next.view !== "auto" || auto.draft || !settings.routines ||
+      !settings.routines.some(function (row) { return row.kind === "webhook" || row.kind === "message"; })) return;
+  auto.queuePoll = setTimeout(function () {
+    var rows = settings.routines;
+    function active() { return next.view === "auto" && !auto.draft && rows && rows === settings.routines; }
+    function again() { auto.queuePoll = null; pollAutoQueues(); }
+    if (!active()) { again(); return; }
+    getJson("/api/schedules").then(function (got) {
+      if (!active()) return;
+      var latest = new Map(), changed = false;
+      (got.schedules || []).forEach(function (row) { latest.set(JSON.stringify([row.boxId, row.slug, row.kind]), row); });
+      rows.forEach(function (row) {
+        var fresh = latest.get(JSON.stringify([row.boxId, row.slug, row.kind]));
+        if (!fresh || (row.pendingPushes === fresh.pendingPushes && row.oldestPushMs === fresh.oldestPushMs)) return;
+        row.pendingPushes = fresh.pendingPushes; row.oldestPushMs = fresh.oldestPushMs; changed = true;
+      });
+      if (changed) render();
+    }, function () {}).then(again, again);
+  }, 17000);
 }
 
 function renderAuto(view) {
@@ -323,17 +457,19 @@ function renderAuto(view) {
     view.appendChild(el("p", "why", t("ui.next.auto.reading")));
     getJson("/api/schedules").then(function (got) {
       if (read !== auto.read) return;
-      auto.home = got.defaultBox; auto.places = got.boxes; settings.routines = got.schedules || []; settings.runnerAgents = got.runnerAgents || []; if (next.view === "auto") render();
+      installAutomations(got);
+      if (next.view === "auto") render();
     }, function (error) { if (read === auto.read) failed(error); });
     return;
   }
+  pollAutoQueues();
   if (auto.targetBox) {
     auto.open = autoKey({ slug: auto.open, boxId: auto.targetBox });
     auto.targetBox = "";
   }
   if (auto.draft) view.appendChild(autoForm());
-  else if (!boxes.state) view.appendChild(el("p", "why", t("ui.next.auto.checkingComputer")));
-  else if (!boxes.state.connected) view.appendChild(autoComputerNotice(false));
+  else if (!boxes.state && !auto.targets?.length) view.appendChild(el("p", "why", t("ui.next.auto.checkingComputer")));
+  else if (!boxes.state?.connected && !auto.targets?.length) view.appendChild(autoComputerNotice(false));
   else {
     var add = el("button", "act", t("ui.next.auto.new"));
     add.addEventListener("click", function () {
@@ -342,17 +478,41 @@ function renderAuto(view) {
     });
     view.appendChild(add);
   }
-  if (settings.routines.length === 0) { view.appendChild(el("p", "empty", t("ui.next.auto.empty"))); return; }
+  // A removed definition can still have a pending receipt. Show its records,
+  // without fabricating a runnable routine or exposing its launch controls.
+  var pending = (next.mine || []).find(function (row) {
+    return row.receiptCheck && row.place && autoKey({ slug: row.place.routine, boxId: row.place.boxId }) === auto.open;
+  });
+  if (pending && !settings.routines.some(function (entry) { return autoKey(entry) === auto.open; })) {
+    view.appendChild(el("h2", "group", pending.place.routine));
+    view.appendChild(autoRuns({ slug: pending.place.routine, boxId: pending.place.boxId || auto.home, pastOnly: true }));
+  }
+  if (settings.routines.length === 0) { if (!pending) view.appendChild(el("p", "empty", t("ui.next.auto.empty"))); return; }
   var list = el("div", "list");
   var created = settings.routines.find(function (routine) { return autoKey(routine) === auto.createdSlug; });
   var routines = created ? [created].concat(settings.routines.filter(function (routine) { return routine !== created; })) : settings.routines;
+  // One agent's routines at a time, when more than one agent has any (INV-3243). The open routine is always kept in the list.
+  var owners = settings.routines.map(function (routine) { return routine.agent || ""; }).filter(function (name, index, all) { return name && all.indexOf(name) === index; });
+  if (owners.length > 1) {
+    var who = el("select", "auto-owner"), any = el("option", "", t("ui.next.team.all"));
+    any.value = ""; who.appendChild(any);
+    owners.forEach(function (name) { var option = el("option", "", name); option.value = name; who.appendChild(option); });
+    who.value = owners.indexOf(auto.agent) >= 0 ? auto.agent : "";
+    who.setAttribute("aria-label", t("ui.next.auto.who"));
+    who.addEventListener("change", function () { auto.agent = who.value; render(); });
+    view.appendChild(who);
+    if (who.value) routines = routines.filter(function (routine) { return routine.agent === who.value || autoKey(routine) === auto.open; });
+  }
   var expanded = false;
   autoGroups(routines).forEach(function (routine) {
     if (routine.heading) { list.appendChild(el("h2", "group", routine.heading)); return; }
     var row = el("div", "row"), open = el("button", "open"), body = el("span", "body"), acts = el("span", "acts");
     var toggle = el("button", "act", t(routine.paused ? "ui.app.turn-on" : "ui.next.auto.pause")), run = el("button", "act", t("ui.next.auto.run"));
-    var when = routine.nextRun ? t("ui.next.auto.next", { when: new Date(routine.nextRun).toLocaleString() }) : routine.paused || routine.ended ? "" : t("ui.next.auto.event");
+    var when = routine.nextRun ? t("ui.next.auto.next", { when: runWhen(routine.nextRun) }) : routine.paused || routine.ended ? "" : t("ui.next.auto.event");
     body.appendChild(el("div", "title", routine.name || routine.slug));
+    if (routine.bufferedWindows) body.appendChild(el("div", "why", t("ui.next.auto.buffered", { n: routine.bufferedWindows })));
+    if (routine.windowTiming && routine.windowTiming.over) body.appendChild(el("div", "why", t("ui.next.auto.windowTiming", routine.windowTiming)));
+    if (routine.pendingPushes) body.appendChild(el("div", "why", t("ui.next.auto.pendingPushes", { n: routine.pendingPushes, age: routine.oldestPushMs == null ? "—" : Math.floor(routine.oldestPushMs / 1000) })));
     body.appendChild(el("div", "why", [routine.described || routine.schedule || "", when].filter(Boolean).join(" · ")));
     if (routine.process) {
       body.appendChild(el("div", "why", [routine.process.role, routine.agent || t("ui.next.auto.anyone")].filter(Boolean).join(" · ")));

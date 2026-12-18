@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createServer } from "node:http";
-import { rmSync } from "node:fs";
+import { rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { AgentRegistry } from "../agents/registry.ts";
+import { attachedBox } from "../box/boxes.ts";
 import { AttachedBoxProvisioner } from "../box/provisioner.ts";
 import { BOXD_PROTOCOL } from "../protocol/index.ts";
 import { Principals } from "../host/principals.ts";
@@ -54,6 +55,11 @@ test("automation saves refuse borrowed identities before writing, for timers and
     new Principals().save([{ id: "outsider", name: "Outsider", role: "driver", identities: ["web:outsider"] }]);
     registry.updateBox(registry.defaultBox().id, { members: [] });
     registry.create({ name: "Ada" }); registry.create({ name: "Quinn" });
+    const tokenFile = join(home, "personal.token");
+    writeFileSync(tokenFile, "test-daemon");
+    const personal = registry.attachBox(attachedBox({ name: "Personal", workDir: "/personal", members: ["outsider"],
+      baseUrl: `http://127.0.0.1:${address.port}`, tokenFile }));
+    const assistant = registry.create({ name: "Assistant", boxId: personal.id });
     let base = "";
     stop = await startWebServer({ port: 0, host: "127.0.0.1", token: "fixture", onLog: () => {},
       boxProvisioner: new AttachedBoxProvisioner({ baseUrl: `http://127.0.0.1:${address.port}`, token: "daemon" }),
@@ -93,9 +99,29 @@ test("automation saves refuse borrowed identities before writing, for timers and
       headers: { ...headers, "x-agentbox-user": "web:outsider", "x-agentbox-role": "member" },
     });
     assert.equal(excluded.status, 200);
-    const hidden = await excluded.json() as { runnerAgents: string[]; boxes: unknown[] };
-    assert.deepEqual(hidden.boxes, [], "this caller cannot read the default box");
+    const hidden = await excluded.json() as { runnerAgents: string[]; boxes: { id: string }[]; routineTargets: { id: string }[] };
+    assert.deepEqual(hidden.boxes.map(box => box.id), [personal.id], "this caller cannot read the default box");
     assert.deepEqual(hidden.runnerAgents, [], "the picker must not disclose its default agent's name");
+    assert.deepEqual(hidden.routineTargets.map(agent => agent.id), [assistant.id]);
+    const memberHeaders = { ...headers, "x-agentbox-user": "web:outsider", "x-agentbox-role": "member" };
+    const registered = await fetch(base + "/api/automations", { method: "POST", headers: memberHeaders, body: JSON.stringify({
+      name: "Weekly notes", body: "Use the organisation notes skill.", triggerType: "schedule",
+      schedule: "0 9 * * 1", timezone: "Asia/Shanghai", agentId: assistant.id,
+    }) });
+    const saved = await registered.json();
+    assert.equal(registered.status, 200, JSON.stringify(saved));
+    assert.equal(saved.boxId, personal.id);
+    const file = files.get("/personal/skills/weekly-notes/SKILL.md");
+    assert.ok(file);
+    assert.ok(file.includes(`agent: "${assistant.id}"`));
+    assert.match(file, /^paused: true$/m);
+    assert.doesNotMatch(file, /^deliver:/m);
+    const { schedules } = await (await fetch(base + "/api/schedules", { headers: memberHeaders })).json();
+    const weekly = schedules.find((row: { slug: string }) => row.slug === "weekly-notes");
+    assert.equal(weekly?.boxId, personal.id);
+    assert.equal(weekly?.paused, true);
+    assert.equal(weekly?.timezone, "Asia/Shanghai");
+    assert.equal(weekly?.nextRun, undefined);
     const interrupted = { name: "After reconnect", body: "Report status", triggerType: "webhook" };
     connected = false;
     const lost = await save(interrupted);

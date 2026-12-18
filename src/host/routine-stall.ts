@@ -254,7 +254,8 @@ export function skippedNote(stall: RoutineStall | undefined): string {
   if (stall === undefined) return "";
   const causes = Object.entries(stall.causes).map(([code, cause]) => `${cause.windows} because ${causeForAgent(code, cause)}`).join("; ");
   return `\n\n[host] Since this routine last ran, ${windowsOf(stall.count)} of it ${stall.count === 1 ? "was" : "were"} skipped, the first at ${minute(stall.since)}: ${causes}. ` +
-    "Nothing ran in that time. Do not report results for it, and if what you find now depends on what was missed, say so.";
+    (stall.causes[OVERLAP] ? "No separate run started at those triggers. Check confirmed coverage before repeating work." :
+      "Nothing ran in that time. Do not report results for it, and if what you find now depends on what was missed, say so.");
 }
 
 /**
@@ -267,6 +268,7 @@ export function skippedNote(stall: RoutineStall | undefined): string {
 export async function explainStall(
   deps: {
     /** A chat's door, as what needs a person. */
+    escalationChat?: string;
     toChat: (chatKey: string, text: string, agentId?: string) => Promise<{ delivered: boolean; why?: string }>;
     /** The agent's person, or the admins, each in their own language; who was reached. */
     toPeople: (agentId: string | undefined, text: (locale: Locale) => string) => Promise<{ delivered: boolean; why?: string }>;
@@ -291,7 +293,7 @@ export async function explainStall(
   };
   deps.onPage?.(text);
   // Decouple stall escalation from business deliver (INV-2960): route to explicit escalate chat or owner/admins, never business deliver.
-  const escalateChat = stall.escalate !== undefined && stall.escalate.includes(":") ? stall.escalate : undefined;
+  const escalateChat = deps.escalationChat;
   const sent = await (escalateChat !== undefined ? deps.toChat(escalateChat, text(deps.localeOf(escalateChat)), stall.agent) : deps.toPeople(stall.agent, text))
     .catch((error: unknown) => ({ delivered: false, why: error instanceof Error ? error.message : String(error) }));
   if (!sent.delivered) deps.log(`${stall.name}: not running (${stall.code}), and nobody was told (${sent.why ?? "no reason given"})`);

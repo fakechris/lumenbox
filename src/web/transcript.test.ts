@@ -8,10 +8,10 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { buildWakePrompt, parseWakePrompt } from "../host/prompt.ts";
+import { turnOpener, buildWakePrompt, parseWakePrompt } from "../host/prompt.ts";
 import { toDisplayEntries } from "./transcript.ts";
 import { messagesOf } from "./client-api/conversations.ts";
-import { questionCallIds } from "./question-inbox.ts";
+import { questionAnswerOf, questionCallIds, questionIdForCall } from "./question-inbox.ts";
 import { buildAuditPrompt } from "../host/audit.ts";
 import { jobEndedNote, mergedEndsNote } from "../host/job-watch.ts";
 import type { Task } from "../host/tasks.ts";
@@ -27,6 +27,16 @@ const inbound = (from: string, text: string, priority = false) => ({
   text,
   priority,
   receivedAt: "2026-08-18T00:00:00.000Z",
+});
+
+test("mixed batches render only admitted text as a person request", () => {
+  const entry = { ...turnOpener([
+    { admissionKind: "host", fromId: "user", text: "host note" },
+    { admissionKind: "person", fromId: "user", text: "actual request" },
+  ] as never), fromPerson: true, role: "user", at: "" };
+  const shown = toDisplayEntries([entry], []);
+  assert.deepEqual(shown.map(row => row.kind), ["text", "trigger"]);
+  assert.equal(shown[0]?.kind === "text" && shown[0].text, "actual request");
 });
 
 test("message ages distinguish repeated replies from tool narration", () => {
@@ -105,6 +115,15 @@ test("a pending AskUser projects its stable id onto the exact transcript call, i
   const shown = toDisplayEntries(entries, [], undefined, false, undefined, undefined, (turn, call) => ids.get(`${turn}\u0000${call}`));
   assert.equal(shown.find(entry => entry.kind === "tools")?.tools[0]?.question?.questionId, "question-1");
   assert.equal(questionCallIds(entries, [{ ...watch, turnId: "turn-1", toolUseId: "call-1" }]).get("turn-1\u0000call-1"), "question-1");
+});
+
+test("a closed AskUser remains on its original transcript call but its id no longer accepts answers", () => {
+  const entries = [{ kind: "blocks", turnId: "turn-1", blocks: [{ type: "tool_use", id: "call-1", name: "AskUser", input: { question: "UTC or local?" } }] }];
+  const question = { id: "q1", agentId: "ada", agentName: "Ada", conversation: "main", question: "UTC or local?", turnId: "turn-1", toolUseId: "call-1", askedAt: 1, expiresAt: 10_000 };
+  const questions = { list: () => [], closedIn: () => [question] };
+  const shown = toDisplayEntries(entries, [], undefined, false, undefined, undefined, questionIdForCall(entries, questions, "ada", "main"));
+  assert.deepEqual(shown.find(entry => entry.kind === "tools")?.tools[0]?.question, { question: "UTC or local?", questionId: "q1", closed: true });
+  assert.equal(questionAnswerOf(questions.list(), [], { agentId: "ada", conversation: "main", questionId: "q1" }, 5), "question-not-waiting");
 });
 
 test("a wake prompt round-trips back to the message that caused it", () => {
@@ -609,7 +628,7 @@ test("where the host recorded who said a message, that decides; the text's openi
     const heard = new HeardRecord(dir), at = "2026-11-13T00:00:00.000Z";
     const message = (id: string, extra: Record<string, unknown>) => ({ id, fromId: "user", fromName: "user", text: "", priority: false, receivedAt: at, ...extra }) as never;
     heard.note("ada", "main", [
-      message("m-pasted", { principalId: "chris" }), // a person pasting the host's own audit wording
+      message("m-pasted", { admissionKind:"person", principalId: "chris" }), // a person pasting the host's own audit wording
       message("m-audit", { origin: "host:audit", synthetic: true }), // the host, in words that look like anyone's
       message("m-mate", { fromId: "id-Bob", fromName: "Bob", asked: true }),
       message("m-loose", { fromId: "id-Bob", fromName: "Bob" }),
@@ -632,7 +651,7 @@ test("where the host recorded who said a message, that decides; the text's openi
       ["peer", "", true], ["text", "assistant", true],
     ], "the person's paste is theirs, the host's plain words are an audit, and a teammate counts only with a request behind it");
     assert.equal(new HeardRecord(dir).get("ada", "m-mate")?.speaker.by, "teammate", "and the record outlives the process");
-    heard.note("ada", "feishu-oc_1", [message("m-chat", {}), message("m-daily", { synthetic: true }), message("m-born", { synthetic: true })], () => false);
+    heard.note("ada", "feishu-oc_1", [message("m-chat", {admissionKind:"person"}), message("m-daily", { synthetic: true }), message("m-born", { synthetic: true })], () => false);
     const labelled = toDisplayEntries([
       { role: "user", text: "整理一下周报", causedBy: ["m-chat"], at },
       { role: "user", text: "[scheduled] This turn was started by a timer: market check", causedBy: ["m-daily"], at },

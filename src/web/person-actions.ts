@@ -9,6 +9,7 @@
  * chat door does), and reaches the agent as the person's message in that conversation.
  */
 
+import { personRoot } from "../agents/principal-root.ts";
 import { randomUUID } from "node:crypto";
 import type { Orchestrator } from "../host/orchestrator.ts";
 import type { QuestionWatch } from "../host/question-expiry.ts";
@@ -31,7 +32,7 @@ export interface PersonActionDeps {
 /** `PersonActionDeps.message` on the orchestrator: the person's turn, then its own conversation going quiet — not everybody (INV-2674). */
 export function personMessage(host: Pick<Orchestrator, "prompt" | "settleIn">): PersonActionDeps["message"] {
   return (agentId, text, personId, conversation, onAdmitted) =>
-    host.prompt(agentId, text, { userId: personId }, { conversation, messageId: randomUUID(), ...(onAdmitted ? { onAdmitted } : {}) }).then(() => host.settleIn(agentId, conversation));
+    host.prompt(agentId, text, { userId: personId }, { execution: personRoot(personId), conversation, messageId: randomUUID(), ...(onAdmitted ? { onAdmitted } : {}) }).then(() => host.settleIn(agentId, conversation));
 }
 
 export function personActions(deps: PersonActionDeps) {

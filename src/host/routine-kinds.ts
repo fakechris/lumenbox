@@ -4,6 +4,8 @@
  * skills are stored; `routinesOf` is the one reading of a box's skills into them.
  */
 
+import { runInNewContext } from "node:vm";
+import { createHash } from "node:crypto";
 import type { Refused } from "./event-undelivered.ts";
 import type { Urgency } from "./event-urgency.ts";
 import type { RoutineEnd } from "./routine-end.ts";
@@ -45,6 +47,7 @@ export interface Scheduled {
   paused?: boolean;
   /** Runs however long nobody has written to its box (INV-741); absent, it pauses with the rest, except on an organisation (INV-3001); `pause` always holds. */
   whenIdle?: "run" | "pause";
+  overlap?: "coalesce" | "skip";
   /** Which box the file lives in (docs/30); the run goes to an agent of that box. */
   boxId?: string;
   /** The tools the skill says it needs (INV-691); an unattended run is narrowed to them. */
@@ -106,6 +109,7 @@ export interface Listening {
  * held, or its agent could not (event-undelivered.ts). `carried`: its own report already took the words to `replyTo`.
  */
 export interface RoutineEvent {
+  runId?: string;
   source: "webhook" | "listener" | "routine";
   agent: string;
   skill: { slug: string; name: string; urgency?: Urgency };
@@ -115,13 +119,21 @@ export interface RoutineEvent {
   carried?: true;
 }
 
+/** Same id from another room or for another routine is a different admission. */
+export function listenerReceipt(key: string, chat: string, messageId?: string): string | undefined {
+  return messageId ? createHash("sha256").update(JSON.stringify([key, chat, messageId])).digest("hex") : undefined;
+}
+
 /** Whether a message matches a listener's `match:` — a /regex/flags, or a phrase, case-insensitively. */
-export function listenerMatches(match: string, text: string): boolean {
+export function listenerMatches(match: string, text: string, failed?: () => void): boolean {
   const regex = /^\/(.*)\/([a-z]*)$/s.exec(match);
   if (regex !== null) {
     try {
-      return new RegExp(regex[1]!, regex[2]).test(text);
+      // Constant program. Only strings cross the boundary. A timed execution
+      // bounds synchronous matching. The VM is not a sandbox for author code.
+      return runInNewContext("new RegExp(pattern, flags).test(text)", { pattern: regex[1], flags: regex[2], text }, { timeout: 25 }) === true;
     } catch {
+      failed?.();
       return false;
     }
   }
@@ -155,6 +167,7 @@ export function routinesOf(boxId: string, skills: readonly Skill[]): { scheduled
     scheduled: skills.filter(skill => skill.schedule !== undefined).map(skill => ({
       ...shared(boxId, skill), ...reported(skill), schedule: skill.schedule!,
       ...(skill.timezone !== undefined ? { timezone: skill.timezone } : {}),
+      ...(skill.overlap ? { overlap: skill.overlap } : {}),
       ...(skill.whenIdle !== undefined ? { whenIdle: skill.whenIdle } : {}),
       ...(skill.end !== undefined ? { end: skill.end } : {}),
       ...(skill.handling ? { handling: skill.handling } : {}),

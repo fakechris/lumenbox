@@ -19,13 +19,11 @@
  *   - **No whitelist means nothing is whitelisted.** The relay reads an empty list as "any host"
  *     because it has nothing to compare against; this rule reads it as "no host was named", which
  *     is the safe reading when the question is whether a secret may leave.
- *   - **Unknown is outside.** A shell command that reaches the network with a host this parser
- *     cannot see still asks: refusing to recognise a host must not be a way to pass.
- *   - **Package managers are not counted.** `pip`, `npm`, `apt` reach their registries on every
- *     install; counting them would make a tainted turn unable to build anything. A registry is
- *     an unlikely drop point and the relay still bounds where they go.
+ *   - **Unknown is outside.** A command string cannot prove the destinations of the
+ *     process it starts. Only a host-enforced offline launch exempts that process.
  */
 import { MCP_SEPARATOR } from "./mcp.ts";
+import { officeConnector } from "./office-write.ts";
 import { sideEffectOf } from "./side-effects.ts";
 import { permitted } from "../egress/relay.ts";
 import { isLoopbackHost } from "../egress/loopback.ts";
@@ -36,9 +34,10 @@ import { isLoopbackHost } from "../egress/loopback.ts";
  * connector's or an MCP server's result), so the first call to a service this turn has not used
  * yet asks (INV-1366) — even a read sends its arguments, which the outside text may have chosen.
  */
-export type TaintSource = "vault" | "outside";
+export type TaintSource = "vault" | "outside" | "unknown";
 
 const SOURCE_TEXT: Record<TaintSource, string> = {
+  unknown: "material from a turn without a sensitivity checkpoint",
   vault: "a vault secret",
   outside: "content from outside the box",
 };
@@ -55,23 +54,39 @@ export interface Taint {
 /** Where a call would reach: hosts the host could read off the input, or a target it could not. */
 export type Outbound = { hosts: string[] } | { unknown: string };
 
-/**
- * The turns that read private material, by turn id. In memory, bounded: a turn id is unique
- * and a turn is over within hours, so there is nothing to persist and nothing to grow.
- */
+/** Sources follow the open turn. Service first-use exemptions expire at restart. */
 export class TurnTaint {
   private readonly turns = new Map<string, Set<TaintSource>>();
   /** The services (MCP servers, connectors) each turn has already called, for the first-use rule. */
   private readonly used = new Map<string, Set<string>>();
+
+  private readonly ledgers = new Map<string, Pick<import("./resume.ts").StepLedger, "markSource">>();
+
+  track(id: string, steps?: Pick<import("./resume.ts").StepLedger,"markSource" | "sourcesOf" | "beginTracking">, resume?: string): void {
+    if (steps) this.ledgers.set(id, steps);
+    if (!resume) steps?.beginTracking(id);
+    if (resume) {
+      const sources = steps?.sourcesOf(resume) ?? ["unknown" as const];
+      if (resume === id) this.turns.set(id, new Set(sources));
+      else {
+        for (const source of sources) this.mark(id, source);
+        steps?.beginTracking(id);
+      }
+    }
+  }
+
+  close(id: string): void {
+    this.turns.delete(id);
+    this.used.delete(id);
+    this.ledgers.delete(id);
+  }
 
   /** Records that this turn called the service; a later call to it is not a first use. */
   markUsed(turnId: string, service: string): void {
     if (turnId === "") return;
     const set = this.used.get(turnId) ?? new Set<string>();
     set.add(service);
-    this.used.delete(turnId);
     this.used.set(turnId, set);
-    if (this.used.size > 512) this.used.delete(this.used.keys().next().value!);
   }
 
   hasUsed(turnId: string | undefined, service: string): boolean {
@@ -81,10 +96,10 @@ export class TurnTaint {
   mark(turnId: string, source: TaintSource): void {
     if (turnId === "") return;
     const set = this.turns.get(turnId) ?? new Set<TaintSource>();
+    if (set.has(source)) return;
+    this.ledgers.get(turnId)?.markSource(turnId, source);
     set.add(source);
-    this.turns.delete(turnId);
     this.turns.set(turnId, set);
-    if (this.turns.size > 512) this.turns.delete(this.turns.keys().next().value!);
   }
 
   sourcesOf(turnId: string | undefined): TaintSource[] {
@@ -93,37 +108,7 @@ export class TurnTaint {
   }
 }
 
-const SCHEME_URL = /\b[a-z][a-z0-9+.-]*:\/\/(?:[^@\s'"/]+@)?([^\s'"/:?#]+)(?::(\d+))?/gi;
-/** Commands that reach the network by themselves; a line with one and no readable host is "unknown". */
-const NETWORK_WORDS = /(^|[\s;&|(])(curl|wget|ssh|scp|sftp|rsync|ftp|nc|ncat|telnet|socat|openssl)(\s|$)/;
-const GIT_REMOTE = /(^|[\s;&|(])git\s+(push|pull|fetch|clone|ls-remote|remote\s+add)(\s|$)/;
-
-function hostsInCommand(command: string): { hosts: string[]; named: boolean } {
-  const hosts = new Set<string>();
-  for (const match of command.matchAll(SCHEME_URL)) hosts.add(match[1]!.toLowerCase());
-  // ssh/scp/rsync/sftp targets: `user@host`, `host:path`; for ssh and sftp also a bare host,
-  // since their first non-flag argument is the machine (for scp and rsync it may be a local path).
-  for (const match of command.matchAll(/(^|[\s;&|(])(ssh|scp|sftp|rsync)\s+([^;&|]*)/g)) {
-    const verb = match[2]!;
-    const args = match[3]!.split(/\s+/).filter(arg => arg !== "");
-    let skip = false;
-    for (const arg of args) {
-      if (skip) { skip = false; continue; }
-      if (arg.startsWith("-")) { skip = /^-[pPlioFJ]$/.test(arg) || /^--(port|login-name|identity|rsh)$/.test(arg); continue; }
-      if (arg.includes("://") || arg.startsWith("'") || arg.startsWith('"')) continue;
-      const at = arg.lastIndexOf("@");
-      const target = at >= 0 ? arg.slice(at + 1) : arg;
-      const colon = target.indexOf(":");
-      const host = colon > 0 ? target.slice(0, colon) : at >= 0 || ((verb === "ssh" || verb === "sftp") && target.includes(".")) ? target : "";
-      if (host !== "" && !host.includes("/")) hosts.add(host.toLowerCase());
-      if (verb === "ssh" || verb === "sftp") break;
-    }
-  }
-  for (const match of command.matchAll(/(^|[\s;&|(])(curl|wget|nc|ncat|telnet)\s+((?:-\S+(?:\s+\S+)?\s+)*)([a-z0-9.-]+\.[a-z]{2,}|\d{1,3}(?:\.\d{1,3}){3})(\s|:|\/|$)/gi)) {
-    hosts.add(match[4]!.toLowerCase());
-  }
-  return { hosts: [...hosts].filter(host => !isLoopbackHost(host)), named: hosts.size > 0 };
-}
+const OPAQUE = "an execution with unverified network destinations";
 
 /** Where a call would reach, or undefined when it does not leave the box. */
 export function outboundOf(tool: string, input: Record<string, unknown>): Outbound | undefined {
@@ -144,22 +129,18 @@ export function outboundOf(tool: string, input: Record<string, unknown>): Outbou
       return { unknown: "the web search provider" };
     case "bash":
     case "RunOnHost":
-    case "local_run": {
-      const command = typeof input.command === "string" ? input.command : "";
-      const { hosts, named } = hostsInCommand(command);
-      if (hosts.length > 0) return { hosts };
-      // Every host it named was loopback: the box's own services, not outside.
-      if (named) return undefined;
-      if (NETWORK_WORDS.test(command) || GIT_REMOTE.test(command)) return { unknown: "a host this command names in a way the gate cannot read" };
-      return undefined;
-    }
+    case "local_run":
+      return { unknown: OPAQUE };
     case "Delegate":
       return { unknown: "a delegated engine, which has a network of its own" };
     case "browser_upload":
       return { unknown: "the web page currently open" };
-    // The person's own connected service, called as them: not a drop point for their own secret.
+    case "FeishuWrite":
+      if (input.action === "bitable_search") return {unknown: "a connected service"};
+      break;
     case "connector_request":
-      return undefined;
+    case "PoppyRequest":
+      return { unknown: "a connected service" };
     default:
       break;
   }
@@ -180,21 +161,21 @@ export function allHostsAllowed(hosts: readonly string[], allow: readonly string
  * nothing private, the call stays in the box, or it goes only where the allow list says.
  */
 export function taintOf(
-  call: { tool: string; input: Record<string, unknown>; turnId?: string },
+  call: { tool: string; input: Record<string, unknown>; turnId?: string; shellOffline?: true },
   taint: TurnTaint,
   allow: readonly string[]
 ): Taint | undefined {
   const sources = taint.sourcesOf(call.turnId);
   if (sources.length === 0) return undefined;
   // The egress rule is the vault's: a turn that only read a web page must still be able to browse.
-  if (sources.includes("vault")) {
-    const outbound = outboundOf(call.tool, call.input);
+  if (sources.includes("vault") || sources.includes("unknown")) {
+    const outbound = call.shellOffline && call.tool === "bash" ? undefined : outboundOf(call.tool, call.input);
     if (outbound !== undefined) {
       if (!("hosts" in outbound)) return { sources, target: outbound.unknown };
       if (!allHostsAllowed(outbound.hosts, allow)) return { sources, target: outbound.hosts.join(", ") };
     }
   }
-  if (sources.includes("outside")) {
+  if (sources.includes("outside") || sources.includes("unknown")) {
     const service = serviceOf(call.tool, call.input);
     if (service !== undefined && !taint.hasUsed(call.turnId, service.key)) {
       return { sources: ["outside"], target: service.label, rule: "first-use" };
@@ -213,16 +194,14 @@ export function serviceOf(tool: string, input: Record<string, unknown>): { key: 
     const server = tool.slice(0, tool.indexOf(MCP_SEPARATOR));
     return { key: `mcp:${server}`, label: `the ${server} MCP server` };
   }
-  if (tool === "connector_request") {
-    const connector = String(input.connector ?? "").trim().toLowerCase();
-    return connector === "" ? undefined : { key: `connector:${connector}`, label: `the ${connector} connector` };
-  }
-  return undefined;
+  const connector = tool === "connector_request" ? String(input.connector ?? "").trim().toLowerCase() : officeConnector(tool);
+  return connector ? { key: `connector:${connector}`, label: `the ${connector} connector` } : undefined;
 }
 
 /** The card's and the record's words for a taint: the kind of thing read, never its content. */
 export function describeTaint(taint: Taint): string {
   const read = taint.sources.map(source => SOURCE_TEXT[source]).join(" and ");
+  if (taint.target === OPAQUE) return `[tainted: this turn read ${read}. Network destinations cannot be verified]`;
   if (taint.rule === "first-use") return `[tainted: this turn read ${read}; this is its first call to ${taint.target}]`;
   return `[tainted: this turn read ${read}; ${taint.target} is outside the box's egress allow list]`;
 }

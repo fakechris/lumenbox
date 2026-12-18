@@ -1,3 +1,4 @@
+import { fixtureAdmission } from "../testing/admission.ts";
 /** A paused agent stays paused (INV-1554): on the real bus, across a restart, and until a person resumes it. */
 
 import { TestBus } from "./testing/bus.ts";
@@ -25,11 +26,11 @@ test("resumed: the note comes with what people sent, teammates follow, and a cha
     const turns: { conversation: string; texts: string[] }[] = [];
     const bus = new TestBus(registry, (async (_agent: unknown, inbound: readonly InboundMessage[], _signal: AbortSignal, conversation: string) => { turns.push({ conversation, texts: inbound.map(m => m.text) }); }) as never);
     const pauses = new AgentPauses({ dirFor: id => registry.dirFor(id), interrupt: () => [], box: () => undefined, receipt: () => {}, log: () => {},
-      tell: async (id, text) => { bus.sendFromUser(id, text, { lane: "user" }); }, wake: id => { void bus.wake(id); } });
+      tell: async (id, text) => { bus.sendFromUser(id, text, fixtureAdmission({ lane: "user" })); }, wake: id => { void bus.wake(id); } });
     await pauses.pause(bob.id, "Chris", "looking into it");
     bus.send({ fromId: ada.id, toId: bob.id, text: "from Ada" });
-    bus.sendFromUser(bob.id, "from Chris");
-    bus.sendFromUser(bob.id, "in a chat thread", { conversation: "feishu:chat-1" });
+    bus.sendFromUser(bob.id, "from Chris", fixtureAdmission());
+    bus.sendFromUser(bob.id, "in a chat thread", fixtureAdmission({ conversation: "feishu:chat-1" }));
     await settle();
     assert.equal(turns.length, 0, "nothing while paused");
     await pauses.resume(bob.id, "Chris");
@@ -60,7 +61,7 @@ test("while paused, nothing starts a turn — a person, a teammate, a wake — a
     const bob = w.registry.create({ name: "Bob" }), ada = w.registry.create({ name: "Ada" });
     writePause(w.registry.dirFor(bob.id), { by: "Chris", at: "2026-11-04T00:00:00Z", reason: "probing the host" });
     const bus = w.bus();
-    bus.sendFromUser(bob.id, "first");
+    bus.sendFromUser(bob.id, "first", fixtureAdmission());
     const ack = bus.send({ fromId: ada.id, toId: bob.id, text: "second" });
     await bus.wake(bob.id);
     await settle();
@@ -79,7 +80,7 @@ test("while paused, nothing starts a turn — a person, a teammate, a wake — a
     try {
       const bob2 = base.registry.create({ name: "Bob" }), ada2 = base.registry.create({ name: "Ada" });
       const plain = base.bus();
-      plain.sendFromUser(bob2.id, "first");
+      plain.sendFromUser(bob2.id, "first", fixtureAdmission());
       plain.send({ fromId: ada2.id, toId: bob2.id, text: "second" });
       await plain.wake(bob2.id);
       await settle();

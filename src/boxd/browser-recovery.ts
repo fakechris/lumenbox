@@ -1,26 +1,5 @@
-/**
- * Retry and degrade for the desktop browser (INV-146): the failures a real box shows
- * — a debugger socket that dropped, a page that was mid-navigation when asked, a
- * Chrome that is not running — handled once, here, by one rule each, instead of by
- * the model burning turns on "try again".
- *
- * Three rules:
- *
- * 1. **A dropped connection is retried once, for reads only.** Snapshot, read, wait,
- *    pages, check, open: the page is forgotten, the browser is re-attached (relaunched
- *    if gone), and the op runs again. A write — act, upload, fill_secret — is *not*
- *    repeated: the click may have landed before the socket died, and repeating a write
- *    nobody can see is how a form gets submitted twice. It comes back `unknown` with
- *    the reason, and the model looks before it acts again.
- * 2. **A page caught mid-navigation is retried once after a short wait.** "Execution
- *    context was destroyed", "cannot find context": the page is loading and will be
- *    there in a moment. Same read-only rule.
- * 3. **A browser that will not come back is degraded, not fatal.** For `open` and
- *    `read` with a URL, the page is fetched without a browser: no login state, no
- *    scripts, just the document's text — and the result says so, so the model knows
- *    what it is reading and what it cannot do from there.
- */
-
+// Retry a protocol read at most once. A transport failure does not prove non-delivery.
+import { CdpResponseError, CdpTransportError } from "./cdp.ts";
 import { BROWSER_PORT } from "../egress/proxy.ts";
 import { proxiedGet } from "../egress/proxied-get.ts";
 
@@ -29,12 +8,9 @@ export type BrowserFailure = "connection" | "transient";
 /** The ops that may be repeated without changing anything on the page. */
 const READ_ONLY_OPS = new Set(["snapshot", "read", "wait", "pages", "check"]);
 
-const CONNECTION = /connection (closed|was closed|is not open)|did not answer within|refused the debugger connection|HTTP \d+ listing targets|did not start on desktop|ECONNREFUSED|socket hang up/i;
-const TRANSIENT = /Execution context was destroyed|Cannot find context with specified id|Inspected target navigated or closed|target closed|Session with given id not found/i;
-
-export function classifyFailure(message: string): BrowserFailure | undefined {
-  if (CONNECTION.test(message)) return "connection";
-  if (TRANSIENT.test(message)) return "transient";
+export function classifyFailure(error: unknown): BrowserFailure | undefined {
+  if (error instanceof CdpTransportError) return "connection";
+  if (error instanceof CdpResponseError) return "transient";
   return undefined;
 }
 
@@ -71,7 +47,7 @@ export async function withRecovery<T>(op: string, run: () => Promise<T>, deps: R
   } catch (error) {
     first = error instanceof Error ? error : new Error(String(error));
   }
-  const failure = classifyFailure(first.message);
+  const failure = classifyFailure(first);
   if (failure === undefined) throw first;
   if (!isReadOnlyOp(op)) {
     log(`browser ${op}: ${failure} failure mid-write, not repeated: ${first.message}`);
@@ -84,7 +60,7 @@ export async function withRecovery<T>(op: string, run: () => Promise<T>, deps: R
     return { kind: "ok", result: await run(), recovered: failure };
   } catch (error) {
     const second = error instanceof Error ? error : new Error(String(error));
-    if (classifyFailure(second.message) === "connection") return { kind: "unavailable", error: second };
+    if (classifyFailure(second) === "connection") return { kind: "unavailable", error: second };
     throw second;
   }
 }

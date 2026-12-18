@@ -1,3 +1,4 @@
+import { fixtureAdmission } from "../testing/admission.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { rmSync, mkdirSync,writeFileSync } from "node:fs";
@@ -5,7 +6,7 @@ import { join } from "node:path";
 import { AgentBus, type InboundMessage } from "../agents/bus.ts";
 import { AgentRegistry } from "../agents/registry.ts";
 import { Inbox } from "../agents/inbox.ts";
-import { WorkAttention } from "../agents/work-attention.ts";
+import { asksToContinue, WorkAttention } from "../agents/work-attention.ts";
 import { TaskStore } from "./tasks.ts";
 import { admitProgressMessage } from "./progress-admission.ts";
 import { currentTaskOf } from "./autonomy-level.ts";
@@ -18,7 +19,7 @@ useTempDirCleanup();
 
 const human = (id: string): InboundMessage => ({
 	id,
-	fromId: "user",
+	admissionKind: "person" as const, fromId: "user",
 	fromName: "Chris",
 	principalId: "p",
 	text: "Install the skill",
@@ -75,10 +76,10 @@ test("accepted requests have one durable task and work identity before execution
 	const f = fixture();
 	try {
 		const bus = f.bus();
-		bus.sendFromUser(f.agent.id, "Install the skill", {
+		bus.sendFromUser(f.agent.id, "Install the skill", fixtureAdmission({
 			messageId: "install",
 			principalId: "p",
-		});
+		}));
 		const task = f.tasks.list()[0]!;
 		assert.equal(task.sourceMessageId, "install");
 		assert.equal(task.workRoot?.state.id, "install");
@@ -97,10 +98,10 @@ test("accepted requests have one durable task and work identity before execution
 		});
 		assert.equal(recovered.recover(), 1);
 		await recovered.idle();
-		recovered.sendFromUser(f.agent.id, "Install the skill", {
+		recovered.sendFromUser(f.agent.id, "Install the skill", fixtureAdmission({
 			messageId: "install",
 			principalId: "p",
-		});
+		}));
 		await recovered.idle();
 		assert.equal(runs, 1);
 		assert.equal(f.tasks.list().length, 1);
@@ -110,10 +111,10 @@ test("accepted requests have one durable task and work identity before execution
     assert.equal(f.inbox.pending().length,0,"a started effect is never re-enqueued by root recovery");
 		assert.throws(
 			() =>
-				recovered.sendFromUser(f.agent.id, "Other contents", {
+				recovered.sendFromUser(f.agent.id, "Other contents", fixtureAdmission({
 					messageId: "install",
 					principalId: "p",
-				}),
+				})),
 			/different content/,
 		);
 	} finally {
@@ -132,10 +133,10 @@ test("task tools and execution agree; an unrelated doing task cannot be selected
 		})!;
 		f.tasks.update(old.id, { status: "doing" }, f.agent.id);
 		const bus = f.bus();
-		bus.sendFromUser(f.agent.id, "Install the skill", {
+		bus.sendFromUser(f.agent.id, "Install the skill", fixtureAdmission({
 			messageId: "install",
 			principalId: "p",
-		});
+		}));
 		const message = f.inbox.pending()[0]!.message;
 		const binding = admittedTaskBinding({
 			agentId: f.agent.id,
@@ -162,19 +163,19 @@ test("admission and transition write failures fail closed, and a prepared reques
 		mkdirSync(f.path);
 		const bus = f.bus();
 		assert.throws(() =>
-			bus.sendFromUser(f.agent.id, "Install the skill", {
+			bus.sendFromUser(f.agent.id, "Install the skill", fixtureAdmission({
 				messageId: "install",
 				principalId: "p",
-			}),
+			})),
 		);
 		assert.equal(f.tasks.list().length, 0);
 		assert.equal(f.inbox.pending().length, 0);
 		assert.equal(f.focus.all().length, 0);
 		rmSync(f.path, { recursive: true });
-		bus.sendFromUser(f.agent.id, "Install the skill", {
+		bus.sendFromUser(f.agent.id, "Install the skill", fixtureAdmission({
 			messageId: "install",
 			principalId: "p",
-		});
+		}));
 		const work = f.focus.get(f.agent.id, "main")!;
 		rmSync(f.path);
 		mkdirSync(f.path);
@@ -193,16 +194,16 @@ test("superseded roots remain queryable and revocable after restart without revi
 	const f = fixture();
 	try {
 		const bus = f.bus();
-		bus.sendFromUser(f.agent.id, "Install the skill", {
+		bus.sendFromUser(f.agent.id, "Install the skill", fixtureAdmission({
 			messageId: "install",
 			principalId: "p",
-		});
+		}));
 		const old = f.focus.get(f.agent.id, "main")!;
-		bus.sendFromUser(f.agent.id, "Different work", {
+		bus.sendFromUser(f.agent.id, "Different work", fixtureAdmission({
 			messageId: "next",
 			principalId: "p",
 			workRelation: "new",
-		});
+		}));
     assert.equal(f.focus.get(f.agent.id,"main")!.id,"install","queueing does not steal execution custody");
     await bus.wake(f.agent.id);await bus.idle();
 		assert.equal(f.focus.get(f.agent.id, "main")!.id, "next");
@@ -217,10 +218,10 @@ test("superseded roots remain queryable and revocable after restart without revi
 			() =>
 				f
 					.bus()
-					.sendFromUser(f.agent.id, "Install the skill", {
+					.sendFromUser(f.agent.id, "Install the skill", fixtureAdmission({
 						messageId: "install",
 						principalId: "p",
-					}),
+					})),
 			/cancelled/,
 		);
 	} finally {
@@ -228,11 +229,22 @@ test("superseded roots remain queryable and revocable after restart without revi
 	}
 });
 
+test("continuation is a person command at admission, never inferred by reading replay text", () => {
+  const message = { ...human("m"), text: "继续" };
+  assert.equal(asksToContinue(message), false);
+  const command = { ...message, continuationCommand: true as const };
+  assert.equal(asksToContinue(command), true);
+  assert.equal(asksToContinue({ ...command, workRelation: "new" }), false);
+  assert.equal(asksToContinue({ ...command, fromId: "peer" }), false);
+  assert.equal(asksToContinue({ ...command, synthetic: true }), false);
+  assert.equal(asksToContinue({ ...message, workRelation: "continue", text: "Other words" }), true);
+});
+
 test("a bare continue after mandate withdrawal cannot silently become a new task", () => {
 	const f = fixture();
 	try {
 		const bus = f.bus();
-		bus.sendFromUser(f.agent.id, "Install the skill", { messageId: "install", principalId: "p" });
+		bus.sendFromUser(f.agent.id, "Install the skill", fixtureAdmission({ messageId: "install", principalId: "p" }));
 		const task = f.tasks.list()[0]!;
 		f.tasks.withdraw(task.id, "p", "Mandate withdrawn");
 		// The refusal is the not-started outcome the door returns (INV-2850): its code is what a client is answered with.
@@ -240,11 +252,11 @@ test("a bare continue after mandate withdrawal cannot silently become a new task
 		assert.deepEqual([refused?.how, refused?.code], ["not_started", "work-continue-withdrawn"]);
 		assert.match(refused?.reason ?? "", /authorization was withdrawn/i);
 		assert.equal(f.tasks.workRoots.checkIncomingContinuation("Continue", f.agent.id, "main", "other", f.focus), undefined);
-		const atTheBus = bus.admitFromUser(f.agent.id, "继续", { principalId: "p" });
+		const atTheBus = bus.admitFromUser(f.agent.id, "继续", fixtureAdmission({ principalId: "p" }));
 		assert.ok(typeof atTheBus === "object" && atTheBus.code === "work-continue-withdrawn", "and the bus returns the same refusal, queuing nothing");
-		assert.throws(() => bus.sendFromUser(f.agent.id, "继续", { principalId: "p" }), /authorization was withdrawn/i);
+		assert.throws(() => bus.sendFromUser(f.agent.id, "继续", fixtureAdmission({ principalId: "p" })), /authorization was withdrawn/i);
 		assert.equal(f.tasks.list().length, 1);
-		bus.sendFromUser(f.agent.id, "Summarize a different document", { messageId: "other", principalId: "p", workRelation: "new" });
+		bus.sendFromUser(f.agent.id, "Summarize a different document", fixtureAdmission({ messageId: "other", principalId: "p", workRelation: "new" }));
 		assert.equal(f.tasks.list().length, 2);
 	} finally {
 		f.cleanup();
@@ -261,10 +273,10 @@ test("a crash after inbox admission but before the receipt retries the same root
 		};
 		assert.throws(
 			() =>
-				bus.sendFromUser(f.agent.id, "Install the skill", {
+				bus.sendFromUser(f.agent.id, "Install the skill", fixtureAdmission({
 					messageId: "install",
 					principalId: "p",
-				}),
+				})),
 			/interrupted receipt/,
 		);
 		assert.equal(f.tasks.list().length, 1);
@@ -277,10 +289,10 @@ test("a crash after inbox admission but before the receipt retries the same root
 			runs++;
 			assert.equal(messages[0]!.taskBinding?.progressAdmission?.id, reserved);
 		});
-		retried.sendFromUser(f.agent.id, "Install the skill", {
+		retried.sendFromUser(f.agent.id, "Install the skill", fixtureAdmission({
 			messageId: "install",
 			principalId: "p",
-		});
+		}));
 		await retried.wake(f.agent.id);
 		await retried.idle();
 		assert.equal(runs, 1);
@@ -373,9 +385,9 @@ test("legacy revocations survive migration even after the old focus file is remo
 
 test("a cancellation committed before queue cleanup cannot block recovery of another user request",async()=>{
  const f=fixture();try{
-  const bus=f.bus();bus.sendFromUser(f.agent.id,"Install the skill",{messageId:"cancelled",principalId:"p"});
+  const bus=f.bus();bus.sendFromUser(f.agent.id,"Install the skill",fixtureAdmission({messageId:"cancelled",principalId:"p"}));
   f.focus.cancel(f.focus.byId("cancelled")!,"p","Stop before crash");
-  bus.sendFromUser(f.agent.id,"Other work",{messageId:"other",principalId:"p",workRelation:"new"});
+  bus.sendFromUser(f.agent.id,"Other work",fixtureAdmission({messageId:"other",principalId:"p",workRelation:"new"}));
   f.reopen();const ran:string[]=[];const recovered=f.bus(async messages=>{ran.push(messages[0]!.id);});
   assert.equal(recovered.recover(),1);await recovered.idle();
   assert.deepEqual(ran,["other"]);assert.equal(f.inbox.pending().length,0);
@@ -386,8 +398,8 @@ test("a corrupt root is set aside at load: it grants no execution authority and 
   const f = fixture();
   try {
     const bus = f.bus();
-    bus.sendFromUser(f.agent.id, "Install the skill", { messageId: "install", principalId: "p" });
-    bus.sendFromUser(f.agent.id, "Other work", { messageId: "other", principalId: "p", workRelation: "new" });
+    bus.sendFromUser(f.agent.id, "Install the skill", fixtureAdmission({ messageId: "install", principalId: "p" }));
+    bus.sendFromUser(f.agent.id, "Other work", fixtureAdmission({ messageId: "other", principalId: "p", workRelation: "new" }));
     const data = f.tasks.workRoots.load();
     const corrupt = data.records.find(row => row.id === "install")!;
     corrupt.status = "not-a-state" as never;
@@ -407,7 +419,7 @@ test("a damaged cancellation still revokes its work (INV-1822)", () => {
   const damaged = { id: "stopped", owner: "a", conversation: "main", generation: 1, epoch: 0, sourceMessages: ["m1"] } as never;
   const focus = new WorkAttention(undefined, () => 0, { load: () => ({ records: [], cancellations: [damaged] }), save: () => {} });
   assert.ok(focus.cancelled("stopped"), "a stopped piece of work does not start again because its record was damaged");
-  assert.equal(focus.cancelledMessage({ id: "m1", fromId: "user", fromName: "p", text: "again", priority: false, receivedAt: "" }), true, "nor does the message that asked for it");
+  assert.equal(focus.cancelledMessage({ id: "m1", admissionKind: "person" as const, fromId: "user", fromName: "p", text: "again", priority: false, receivedAt: "" }), true, "nor does the message that asked for it");
   assert.equal(focus.rejected().length, 1);
 });
 
@@ -415,8 +427,8 @@ test("two accepted people or new requests in one conversation are both executed 
  const f=fixture();try {
   const ran:{id:string;work:string;principal:string}[]=[];
   const bus=f.bus(async messages=>{ran.push({id:messages[0]!.id,work:messages[0]!.work!.id,principal:messages[0]!.principalId!});});
-  bus.sendFromUser(f.agent.id,"First request",{messageId:"first",principalId:"p"});
-  bus.sendFromUser(f.agent.id,"Second request",{messageId:"second",principalId:"p2"});
+  bus.sendFromUser(f.agent.id,"First request",fixtureAdmission({messageId:"first",principalId:"p"}));
+  bus.sendFromUser(f.agent.id,"Second request",fixtureAdmission({messageId:"second",principalId:"p2"}));
   await bus.wake(f.agent.id);await bus.idle();
   assert.deepEqual(ran,[{id:"first",work:"first",principal:"p"},{id:"second",work:"second",principal:"p2"}]);
   assert.equal(f.tasks.list().length,2);
@@ -425,9 +437,9 @@ test("two accepted people or new requests in one conversation are both executed 
 
 test("explicit continuation cannot acknowledge a request under another person's execution authority",()=>{
  const f=fixture();try {
-  const bus=f.bus();bus.sendFromUser(f.agent.id,"First request",{messageId:"first",principalId:"p"});
+  const bus=f.bus();bus.sendFromUser(f.agent.id,"First request",fixtureAdmission({messageId:"first",principalId:"p"}));
   const task=f.tasks.list()[0]!;
-  assert.throws(()=>bus.sendFromUser(f.agent.id,"My follow-up",{messageId:"foreign",principalId:"other",taskBinding:{taskId:task.id,role:"executor"}}),/another principal/);
+  assert.throws(()=>bus.sendFromUser(f.agent.id,"My follow-up",fixtureAdmission({messageId:"foreign",principalId:"other",taskBinding:{taskId:task.id,role:"executor"}})),/another principal/);
   assert.equal(f.inbox.pending().length,1);
  }finally{f.cleanup();}
 });
@@ -461,13 +473,13 @@ test("handed-back work needs an explicit continuation, including after a restart
     const f = fixture();
     try {
       const first = f.bus();
-      first.sendFromUser(f.agent.id, "First", {messageId:"first",principalId:"p"});
+      first.sendFromUser(f.agent.id, "First", fixtureAdmission({messageId:"first",principalId:"p"}));
       await first.wake(f.agent.id); await first.idle();
       const current = f.focus.get(f.agent.id,"main")!;
       f.focus.settle(current,"waiting","no registered continuation","handoff");
       f.reopen();
       const second = f.bus();
-      second.sendFromUser(f.agent.id, "Same sentence", {messageId:"second",principalId:"p",workRelation:relation});
+      second.sendFromUser(f.agent.id, "Same sentence", fixtureAdmission({messageId:"second",principalId:"p",workRelation:relation}));
       await second.wake(f.agent.id); await second.idle();
       const active = f.focus.get(f.agent.id,"main")!;
       assert.equal(active.id,relation === "continue" ? "first":"second");
@@ -477,4 +489,51 @@ test("handed-back work needs an explicit continuation, including after a restart
       }
     } finally {f.cleanup();}
   }
+});
+
+test("new admissions require a live issuer and do not turn unowned text into human work", () => {
+  const f = fixture(), bus = f.bus(), agent = f.agent.id;
+  function compileOnly() {
+    // @ts-expect-error Admission always names its authority.
+    bus.sendFromUser(agent, "missing");
+    // @ts-expect-error A plain string is not a verified principal.
+    bus.admitFromUser(agent, "forged", {execution:{kind:"root",source:"person",subject:"p"}});
+    // @ts-expect-error A child needs its execution reference.
+    bus.sendFromUser(agent, "unbound", {execution:{kind:"derived",source:"child"}});
+  }
+  void compileOnly;
+  const real = fixtureAdmission({principalId:"p"});
+  for (const invalid of [undefined, {}, JSON.parse(JSON.stringify(real)), {...real,principalId:"other"},
+    {...real, origin:"host:test"}, {execution:{kind:"derived",source:"routine",id:"other"},routineRunId:"r"}]) {
+    assert.throws(() => bus.sendFromUser(agent, "same bytes", invalid), /requires a verified principal/);
+  }
+  assert.equal(f.inbox.pending().length, 0);
+  bus.sendFromUser(agent, "same bytes", {execution:{kind:"host",source:"notice"}});
+  const notice = bus.drain(agent, "main")[0]!;
+  assert.equal(notice.admissionKind, "host");
+  assert.deepEqual(notice.toolScope, []);
+  assert.equal(notice.work, undefined);
+  bus.sendFromUser(agent, "same bytes", real);
+  const admitted = bus.drain(agent, "main")[0]!;
+  assert.equal(admitted.admissionKind, "person");
+  assert.ok(admitted.work);
+});
+
+for (const status of ["done", "dropped"] as const) test("stale focus after " + status + " cannot capture fresh input or revive a task", () => {
+	const f = fixture();
+	try {
+		const admission = f.tasks.workRoots.admission(f.focus);
+		const first = admission.prepare(f.agent.id, human("first"));
+		assert.ok("message" in first);
+		const task = first.message.taskBinding!.taskId;
+		f.tasks.update(task, { status }, status === "dropped" ? "p" : f.agent.id);
+		assert.equal(f.tasks.get(task)?.status, status);
+		const continued = admission.prepare(f.agent.id, { ...human("explicit"), workRelation: "continue" });
+		assert.ok("how" in continued && continued.how === "not_started");
+		const next = admission.prepare(f.agent.id, human("fresh"));
+		assert.ok("message" in next);
+		assert.equal(next.message.work?.id, "fresh");
+		assert.notEqual(next.message.taskBinding?.taskId, task);
+		assert.equal(f.tasks.get(task)?.status, status);
+	} finally { f.cleanup(); }
 });

@@ -15,11 +15,9 @@ function truncate(text: string, max: number): string {
   return `${text.slice(0, half)}\n\n... [${text.length - max} characters omitted] ...\n\n${text.slice(text.length - half)}`;
 }
 
-export function stillRunningNote(job: JobStartedResult, foregroundMs: number, onEnd: OnEnd = "wake_on_failure", waitOnly = false): string {
+export function stillRunningNote(job: JobStartedResult, foregroundMs: number, onEnd: OnEnd = "wake_on_failure"): string {
   // What its end will do is said here, where the agent decides whether to wait (INV-1613).
-  const ending = waitOnly
-    ? `This command only waits, so its end will not wake you and is not worth a turn: when you need to wait for something, use Jobs wait (until a line, or with a timeout) — it costs nothing while it waits — instead of a sleep.`
-    : onEnd === "wake"
+  const ending = onEnd === "wake"
       ? `You will get a message in this conversation when it ends, so do not wait for it or poll it: go on with what you can, or end your turn.`
       : onEnd === "record"
         ? `Its end will not wake you; your next turn opens with a note that it ended. If you need its result before going on, Jobs wait for it now.`
@@ -42,10 +40,10 @@ export function formatExec(
   },
   requestedTimeoutMs?: number,
   foregroundMs?: number,
-  ending?: { onEnd: OnEnd; waitOnly: boolean }
+  ending?: { onEnd: OnEnd }
 ): string {
   const parts: string[] = [];
-  if (result.still_running !== undefined) parts.push(stillRunningNote(result.still_running, foregroundMs ?? 0, ending?.onEnd, ending?.waitOnly));
+  if (result.still_running !== undefined) parts.push(stillRunningNote(result.still_running, foregroundMs ?? 0, ending?.onEnd));
   if (result.timed_out) {
     const applied = result.timeout_ms;
     // Which timeout killed it, and whether it was the one asked for. A command killed at ten

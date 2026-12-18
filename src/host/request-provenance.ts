@@ -19,7 +19,7 @@
 
 import type { HeardRow } from "../agents/heard-record.ts";
 import type { MessageRecord } from "../channels/messages.ts";
-import { beforeWake, type HistoryEntry } from "./compaction.ts";
+import { personAuthoredText, beforeWake, type HistoryEntry } from "./compaction.ts";
 import { type ChannelId, entryChannel } from "./model-text.ts";
 
 /** Read-only views of the two ingress records. */
@@ -82,10 +82,11 @@ export function openingProvenance(agentId: string, entry: OpeningEntry, evidence
   const heard = sourceIds.map(id => ({ id, row: evidence.heard(agentId, id) }));
   // Until INV-829 a cue opened its turn the way a person's message does, and was heard as theirs.
   const persons = reads === "cue" ? [] : heard.filter(item => item.row?.speaker.by === "person");
-  if (persons.length > 0) {
+  const person = entry.personRanges === undefined ? beforeWake(entry.text) : personAuthoredText(entry);
+  if (persons.length > 0 && person !== undefined) {
     const principal = persons.map(item => item.row!.speaker).find(speaker => speaker.by === "person" && speaker.principal !== undefined);
     return {
-      by: "person", evidence: "heard", text: beforeWake(entry.text), sourceIds: persons.map(item => item.id),
+      by: "person", evidence: "heard", text: person, sourceIds: persons.map(item => item.id),
       ...(principal?.by === "person" && principal.principal !== undefined ? { principal: principal.principal } : {}),
     };
   }

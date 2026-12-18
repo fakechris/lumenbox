@@ -345,3 +345,51 @@ test("deletion intent survives an interrupted detach and cleanup does not requir
     rmSync(home, { recursive: true, force: true });
   }
 });
+
+test("an isolated instance belongs to the current personal record before and after driver I/O", async () => {
+  const home = tempDir("personal-isolation-");
+  const entries: BoxEntry[] = [];
+  let duringRead = () => {};
+  let reads = 0;
+  let authorized = true;
+  const options = {
+    home, entries: () => entries, quota: () => undefined, authorize: () => authorized,
+    attach: (entry: BoxEntry) => { entries[0] = entry; }, detach: () => {}, residents: () => 0,
+    driver: {
+      start: async () => "http://127.0.0.1:4567", remove: async () => {},
+      isolatedInstance: async () => { reads++; duringRead(); return "runtime-1"; },
+    },
+  };
+  const boxes = new PersonalBoxes(options);
+  const { id } = await boxes.create("alice", "original");
+  const original = entries[0]!;
+  const check = () => boxes.isolatedInstance(original, "alice");
+  assert.equal(await boxes.isolatedInstance(original, "bob"), undefined);
+  for (const changed of [
+    { id: "other" }, { kind: "host" as const }, { screen: "native" as const }, { members: ["alice", "bob"] },
+    { workDir: "/other" }, { endpoint: { ...original.endpoint!, baseUrl: "http://other" } },
+    { endpoint: { ...original.endpoint!, tokenFile: "/other" } },
+  ]) {
+    assert.equal(await boxes.isolatedInstance({ ...original, ...changed }, "alice"), undefined);
+  }
+  entries.push({ ...original, id: "also-registered" });
+  assert.equal(await check(), undefined);
+  entries.pop();
+  authorized = false;
+  assert.equal(await check(), undefined);
+  assert.equal(reads, 0);
+  authorized = true;
+  assert.equal(await new PersonalBoxes(options).isolatedInstance(original, "alice"), "runtime-1");
+  duringRead = () => { throw new Error("engine unavailable"); };
+  assert.equal(await check(), undefined);
+  duringRead = () => { entries[0] = { ...original, members: "everyone" }; };
+  assert.equal(await check(), undefined);
+  entries[0] = original;
+  duringRead = () => boxes.askTransfer(id, { to: "bob", toName: "Bob", by: "admin", at: new Date().toISOString(), reason: "move" });
+  assert.equal(await check(), undefined);
+  duringRead = () => {};
+  assert.equal(await check(), undefined);
+  boxes.transfer(id, "bob", "Bob");
+  assert.equal(await check(), undefined);
+  assert.equal(await boxes.isolatedInstance({ ...original, members: ["bob"] }, "bob"), undefined);
+});
