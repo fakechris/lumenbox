@@ -2,6 +2,12 @@ import { readJsonObject, writeSnapshot } from "./snapshot-file.ts";
 import type { AgentboxConfig } from "./config.ts";
 
 export const DEFAULT_CUSTOM_MODEL_SLOT = "default";
+/**
+ * The lowest compaction trigger a slot may save. After a cut the history holds the summary (at most a few hundred
+ * words), the person's words and tool examples kept beside it (at most 4,000 tokens) and a tail of 30% of the trigger:
+ * about 11,000 tokens at this bound, so the next turn does not compact again at once, and a cut point always exists.
+ */
+export const MIN_COMPACT_AT_TOKENS = 20_000;
 const KEY_PREFIX = "custom-slot:";
 
 export interface CustomModelSlot {
@@ -38,7 +44,7 @@ export function slotOptions(raw: Partial<Record<keyof CustomModelSlot, unknown>>
     if (typeof raw[key] === "boolean") result[key] = raw[key];
   for (const key of ["contextWindow", "compactAtTokens", "maxTokens"] as const) {
     const n = raw[key];
-    if (typeof n === "number" && Number.isSafeInteger(n) && n > 0) result[key] = n;
+    if (typeof n === "number" && Number.isSafeInteger(n) && n >= (key === "compactAtTokens" ? MIN_COMPACT_AT_TOKENS : 1)) result[key] = n;
   }
   const { name: _, ...options } = result;
   return options;

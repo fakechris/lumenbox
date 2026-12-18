@@ -1143,5 +1143,11 @@ test("a route's own compact-at wins over the window and the environment, and sta
   }
   assert.equal(policyForModel({ ...route, contextWindow: 200_000 }).triggerTokens, 180_000, "a number above the window compacts before the request is refused");
   assert.equal(policyForModel({ ...route, contextWindow: undefined, compactAtTokens: 500_000 }).triggerTokens, 500_000, "no known window: taken as given");
-  assert.equal(policyForModel({ ...route, compactAtTokens: 0 }).triggerTokens, 650_000, "zero is not a setting");
+  const savedAt = process.env.AGENTBOX_COMPACT_AT_TOKENS;
+  try {
+    delete process.env.AGENTBOX_COMPACT_AT_TOKENS;
+    assert.equal(policyForModel({ ...route, compactAtTokens: 0 }).triggerTokens, 650_000, "zero is not a setting");
+  } finally {
+    if (savedAt === undefined) delete process.env.AGENTBOX_COMPACT_AT_TOKENS; else process.env.AGENTBOX_COMPACT_AT_TOKENS = savedAt;
+  }
 });

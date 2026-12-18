@@ -399,7 +399,7 @@ Past `AGENTBOX_COMPACT_AT_TOKENS` (default 60,000, estimated at four characters 
 entries before a cut point are summarised into one `summary` entry, which is appended to the
 transcript and used from then on. `AGENTBOX_COMPACT_KEEP_TOKENS` (default 20,000) is the tail kept
 verbatim, so recent work is never a paraphrase. A Custom endpoint's own "compact at" (`compactAtTokens` on its saved slot) replaces both the
-variable and the window's 65% for that endpoint, held under 90% of a known window.
+variable and the window's 65% for that endpoint (at least 20,000 tokens), held under 90% of a known window.
 
 Invariants, both load-bearing:
 

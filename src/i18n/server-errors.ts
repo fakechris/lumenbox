@@ -311,6 +311,7 @@ export const SERVER_ERRORS = {
   "err.provider-unknown": ["没有 provider \"{provider}\"。", "Unknown provider \"{provider}\"."],
   "err.wire-unknown": ["不支持的协议 \"{wire}\"。可选：anthropic、openai。", "Unknown wire protocol \"{wire}\". Choose anthropic or openai."],
   "err.custom-slot-name": ["请输入配置名称（最多 64 个字符）。", "Enter a configuration name (up to 64 characters)."],
+  "err.custom-compact-at-small": ["压缩触发阈值至少为{min} token，或留空使用默认策略。", "Compact at must be at least {min} tokens, or blank for the default policy."],
   "err.custom-slot-exists": ["此配置名称已存在，请使用不同的名称。", "That configuration name already exists. Choose a different name."],
   "err.custom-slot-unknown": ["找不到该配置，请刷新后重新选择。", "That configuration was not found. Refresh and select it again."],
   "err.custom-slot-in-use": ["该配置仍在使用中，请先切换安装默认值和引用它的智能体。", "Switch the default and any agents using this configuration before deleting it."],
