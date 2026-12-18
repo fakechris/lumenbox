@@ -15,7 +15,7 @@ import { DELIVERABLES_JS as DELIVERABLES_JS_TEMPLATE } from "../web/deliverables
 import { localizeScript } from "../web/page-locale.ts";
 import { fixtureAdmission } from "../testing/admission.ts";
 import { conversationIdFor } from "../agents/registry.ts";
-import { chatFilesRoot } from "./box-paths.ts";
+import { chatFilesRoot } from "./prompt.ts";
 const DELIVERABLES_JS = localizeScript(DELIVERABLES_JS_TEMPLATE, "en");
 import { replyForMessage } from "./reply.ts";
 import { runEpisode, type Script } from "./scenario.ts";
@@ -34,15 +34,16 @@ for (const outcome of ["text", "tool", "error", "channel"] as const) {
     const summary = "Revenue grew 12%; churn fell to 3%.";
     const final = "The Q3 report is ready.";
     const latePath = "/home/box/work/late-write.txt";
+    const evidencePath = "/home/box/work/internal-notes.md";
     const conversation = outcome === "channel" ? conversationIdFor("feishu:oc_report") : "main";
     const steps = [
       { call: "write_file", input: { path: PATH, content: REPORT } },
       { call: "DeliverFile", input: { path: PATH, note: "Q3 report" } },
-      { call: "Tasks", input: { action: "submit", id: "t1", note: summary } },
+      { call: "Tasks", input: { action: "submit", id: "t1", ...(outcome === "channel" ? { evidence: [evidencePath] } : { note: summary }) } },
     ];
     let calls = 0;
     const episode = await runEpisode({
-      team: [{ name: "Ada" }], says: [], tasks,
+      team: [{ name: "Ada" }], says: [], tasks, files: { [evidencePath]: "# Internal notes" },
       script: async () => {
         const step = calls++;
         if (step < steps.length) return steps[step];
@@ -69,7 +70,7 @@ for (const outcome of ["text", "tool", "error", "channel"] as const) {
       assert.equal(episode.files.has(latePath), false, "execution stayed revoked after closure");
       const transcript = episode.registry.readTranscript(episode.registry.resolve("Ada").id, conversation);
       const file = outcome === "channel" ? "q3-summary.md" : "[q3-summary.md](/api/tasks/deliverable?task=t1&id=d1)";
-      const receipt = "Delivered — no review needed.\n\n" + summary + "\n\n- " + file;
+      const receipt = "Delivered — no review needed.\n\n" + (outcome === "channel" ? "Q3 report" : summary) + "\n\n- " + file;
       if (outcome === "channel") {
         assert.equal(episode.files.get(`${chatFilesRoot(conversation, undefined)}/outbox/q3-summary.md`), REPORT,
           "the normal channel outbox has the marked deliverable, without relying on a web link");
