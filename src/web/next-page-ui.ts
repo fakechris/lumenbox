@@ -297,7 +297,14 @@ header.bar { position: relative; }
 .setting label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--soft); }
 .setting select { padding: 7px 10px; border-radius: 8px; border: 1px solid var(--border-strong); background: var(--bg); color: inherit; font: inherit; }
 .setting > label { margin-bottom: 12px; }
+body[data-view="auto"] #view > .list { container: routines / inline-size; }
 .runs { padding: 4px 14px 12px 52px; }
+body[data-view="auto"] #view > .list > .row > .acts { flex-wrap: wrap; max-width: 100%; }
+@container routines (max-width: 440px) {
+  .list > .row { flex-wrap: wrap; gap: 8px; }
+  .list > .row > .open { flex: 1 1 100%; }
+  .runs { padding-inline: 12px; }
+}
 #work-find { width: 180px; padding: 5px 10px; border-radius: 8px; border: 1px solid var(--border); background: var(--surface); font: inherit; font-size: 13px; }
 .row .under { flex-basis: 100%; display: flex; gap: 8px; align-items: flex-start; }
 .row .under:empty { display: none; } .row .decide { flex: 1; display: flex; flex-direction: column; gap: 6px; padding-left: 42px; } .row .decide .why { white-space: normal; }
@@ -414,13 +421,24 @@ button.row { width: 100%; text-align: left; }
 .setup-done { color: var(--ok); width: 16px; } .setup-todo { color: var(--muted); width: 16px; }
 button.fact { width: 100%; text-align: left; }
 .fact.run-cause { box-shadow: inset 3px 0 0 var(--accent); padding-left: 8px; }
-.fact.run-row { display: grid; grid-template-columns: 13.5em minmax(0, 1fr) max-content; gap: 3px 14px; align-items: baseline; }
+.runs, .under:has(> .notice-run) { container: run-history / inline-size; }
+.fact.run-row { display: grid; grid-template-columns: max-content minmax(0, 1fr) max-content; gap: 3px 14px; align-items: baseline; }
 .fact.run-row > * { grid-column: 2 / -1; justify-self: start; min-width: 0; max-width: 100%; text-align: left; overflow-wrap: anywhere; white-space: normal; }
-.fact.run-row > :first-child { grid-column: 1; grid-row: 1; } .fact.run-row > :nth-child(2) { grid-column: 2; grid-row: 1; }
+.fact.run-row > .run-when { grid-column: 1; grid-row: 1; white-space: nowrap; }
+.fact.run-row > .run-summary { grid-column: 2; grid-row: 1; }
 .fact.run-row > .run-cost { grid-column: 3; grid-row: 1; justify-self: end; text-align: right; white-space: nowrap; }
-@media (max-width: 560px) {
+@container run-history (max-width: 560px) {
+  .fact.auto-mode { flex-wrap: wrap; gap: 6px 12px; }
+  .fact.auto-mode .body { flex-basis: 100%; }
   .fact.run-row { grid-template-columns: minmax(0, 1fr) max-content; } .fact.run-row > * { grid-column: 1 / -1; }
-  .fact.run-row > :first-child { grid-column: 1; } .fact.run-row > :nth-child(2) { grid-column: 1 / -1; grid-row: 2; } .fact.run-row > .run-cost { grid-column: 2; }
+  .fact.run-row > .run-when { white-space: normal; }
+  .fact.run-row > .run-summary { grid-column: 1 / -1; grid-row: 2; }
+  .fact.run-row > .run-cost { grid-column: 2; }
+}
+@container run-history (max-width: 290px) {
+  .fact.run-row { grid-template-columns: minmax(0, 1fr); }
+  .fact.run-row > .run-cost { grid-column: 1; grid-row: 2; justify-self: start; }
+  .fact.run-row:has(> .run-cost) > .run-summary { grid-row: 3; }
 }
 .fact.notice-run { flex-wrap: wrap; justify-content: flex-start; align-items: baseline; gap: 4px 12px; min-width: 0; }
 .fact.notice-run > span { max-width: 100%; overflow-wrap: break-word; text-align: left; }
@@ -492,7 +510,8 @@ body.electron-mac .side { padding-top: 40px; }
 .panel > header .tabs { margin-left: auto; }
 ${NEXT_RUN_CSS}
 #member > header .x { margin-left: auto; }
-.panel > header .x { font-size: 20px; color: var(--muted); width: 28px; margin-left: auto; }
+#panel-who { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.panel > header .x { font-size: 20px; color: var(--muted); width: 28px; margin-left: auto; flex: none; }
 .panel .inner { padding: 18px; overflow: auto; flex: 1; }
 .panel h3 { font-size: 18px; margin: 0 0 6px; overflow-wrap: anywhere; }
 .panel .asked { color: var(--soft); margin: 0 0 16px; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 9em; overflow: auto; }

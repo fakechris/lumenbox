@@ -287,8 +287,8 @@ function runSends(line, run, routine, receipts) {
 
 /** One run as a row, wherever runs are listed: the routine's history and a notice's "check runs" (INV-3240). */
 function runLine(run, routine) {
-  var line = el("div", "fact"); if (line.classList) line.classList.add("run-row"); // three columns: when, what it said, what it cost; every other fact and button under what it said
-  line.appendChild(el("span", "why", [runWhen(run.at), runStartedBy(run)].filter(Boolean).join(" · ")));
+  var line = el("div", "fact"); if (line.classList) line.classList.add("run-row");
+  line.appendChild(el("span", "why run-when", [runWhen(run.at), runStartedBy(run)].filter(Boolean).join(" · ")));
   // A routine that needed a command on this computer (INV-2394, prototype I1): said in words, with a way to run it now (I2).
   var needs = run.code === "needs-this-computer" && run.reason;
   // What it reported is on the row (INV-2641): the run is in the routine's own conversation, which no chat on this page shows.
@@ -296,7 +296,7 @@ function runLine(run, routine) {
   var said = [runOutcome(run), run.outcome === "unreported" ? "" : run.reason, run.said].filter(Boolean).join(" · ");
   // What its check answered before the run (INV-2653): a run started although the check failed says so on its row.
   if (run.check) said += " · " + t("ui.next.auto.check.run." + run.check, { said: run.checkSaid || "" });
-  line.appendChild(el("span", "", needs ? t("ui.local.run.needs", { command: run.reason }) : said));
+  line.appendChild(el("span", "run-summary", needs ? t("ui.local.run.needs", { command: run.reason }) : said));
   if (run.process) {
     var receipt = [run.process.name, run.process.role, run.agentName || run.agent, t("ui.next.auto.version") + " " + run.process.revision.slice(0, 12)];
     if (run.process.guidanceInactive) receipt.push(t("ui.next.review.inactive"));

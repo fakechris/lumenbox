@@ -33,6 +33,7 @@ export const UI_NEXT_LINE: Record<string, readonly [string, string]> = {
   "ui.next.panel.mandateStale.requester-cannot-drive": ["请求人已无权发起工作。", "The requester no longer has permission to direct work."],
   "ui.next.panel.mandateStale.rules-changed": ["授权后，工作规则发生了变化。", "The rules for this work have changed since it was authorised."],
   "ui.next.panel.mandateStale.source-disabled": ["发起这项工作的来源已停用。", "The source that started this work is no longer enabled."],
+  "ui.next.line.reauthorize": ["需要重新授权：有权限的人可到原对话回复；无需继续可关闭请求。", "Someone with permission can reply in the original chat to renew authorization, or close the request."],
   "ui.next.line.reason.proposal": ["等你同意后才开始", "Starts once you agree to it"],
   "ui.next.line.reason.queued": ["排着队，还没开始", "Queued, not started yet"],
   "ui.next.line.reason.working": ["正在做", "Working on it"],

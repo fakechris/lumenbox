@@ -2840,6 +2840,13 @@ export const STEPS = [
         await c.page.locator(`#view [data-question-id="${fixture.questionId}"] .open`).click();
         const card = c.page.locator(`.thread .ask[data-question-id="${fixture.questionId}"]`);
         await card.locator(".question-answer textarea").waitFor({ state: "visible" });
+        if (fixture.held) {
+          const hint = c.t("ui.next.line.reauthorize");
+          await c.page.locator(".thread .pin").filter({ hasText: fixture.title }).getByText(hint, { exact: true }).waitFor();
+          await c.page.locator("#screen-toggle").click();
+          await c.page.locator("#screen .overview-pane [data-work]").filter({ hasText: fixture.title }).getByText(hint, { exact: true }).waitFor();
+          await c.page.locator("#screen-close").click();
+        }
         await c.page.locator('[data-nav="work"]').click();
         await c.page.locator("#view [data-work]").filter({ hasText: fixture.title }).locator("button.open").click();
         const panel = c.page.locator("#panel");
