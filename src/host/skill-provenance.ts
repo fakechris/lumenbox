@@ -54,6 +54,8 @@ export class SkillProvenance {
   /** Told the skill a write made a routine of, where there was none before (routine-written.ts). Set by whoever owns the scheduler, which counts its runs from there. */
   routineBorn: ((slug: string, agentId: string) => void) | undefined;
   pausedSchedule: ((slug: string, agentId: string) => Promise<boolean>) | undefined;
+  /** The directories the operator indexed beyond the box's own (`skillRoots`), as the skill cache reads them. Set by whoever owns that cache. */
+  indexedRoots: (() => readonly string[]) | undefined;
 
   /** `path` null keeps no file, for tests. */
   constructor(private readonly path: string | null) {

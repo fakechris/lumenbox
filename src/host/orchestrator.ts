@@ -890,6 +890,7 @@ export class Orchestrator {
           new SkillProvenance(join(agentboxHome(), "skill-provenance.jsonl")));
     // A routine's count of runs starts where it was made (INV-2689), in the box of the agent that wrote it (INV-2784).
     this.skillProvenance.routineBorn = (slug, agent) => this.scheduler.created(slug, this.registry.tryGet(agent) === undefined ? undefined : this.registry.boxOf(agent).id);
+    this.skillProvenance.indexedRoots = () => this.skillRoots();
     this.skillProvenance.pausedSchedule = async (slug, agent) => {
       const box = this.registry.boxOf(agent);
       const current = await this.skillsFor(box.id).readFresh();

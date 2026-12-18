@@ -69,7 +69,7 @@ export function unindexedRoutine(path: string, skills: string, content: string, 
   const relative = resolved.startsWith(misplaced) ? resolved.slice(misplaced.length) : resolved.startsWith(".lumenbox/skills/") ? resolved.slice(".lumenbox/skills/".length) : "";
   const slug = /^([^/.][^/]*)\/SKILL\.md$/.exec(relative)?.[1];
   if (!slug || !isRoutine(parseSkillFile(content).meta)) return undefined;
-  // Read only for a write that would be refused: the configured list lives in the host's config file.
+  // Asked only for a write that would be refused.
   if ((indexedRoots() ?? []).some(root => absolute.startsWith(`${posix.normalize(root).replace(/\/+$/, "")}/`))) return undefined;
   const destination = `${skills}/${slug}/${SKILL_FILENAME}`;
   return { text: `Routine not registered: ${path} is not indexed. Write it to ${destination} instead.`,
