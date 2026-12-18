@@ -73,7 +73,8 @@ export async function skillShare(raw: string, held: ReadonlyMap<string, string>,
   const problem = publishRefusal(slug, files, held);
   if (problem) return problem;
   for (const [destination, source] of Object.entries(relocations)) {
-    const previous = source.slice(source.indexOf("/") + 1);
+    const relative = source.slice(source.indexOf("/") + 1);
+    const previous = relative.includes("/") ? relative : source;
     for (const [path, content] of Object.entries(files)) {
       if (!referencesOldPath(content, previous, destination)) continue;
       const edit = path === SKILL_FILENAME ? "Update the draft setup or instructions" : "Supply this file as inline content (not copyFrom)";

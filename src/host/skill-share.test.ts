@@ -202,3 +202,17 @@ test("relocation checks generated instructions without mistaking the new path or
   assert.match(stale.why, /SKILL\.md.*vendor\/hello.*draft setup or instructions/);
   assert.ok("files" in await build("Run `./assets/vendor/hello`, not the unrelated `vendor/hello-world`."));
 });
+
+test("relocation allows an explicit install destination with the same basename", async () => {
+  const build = (copyFrom: string, content: string) => skillShare(JSON.stringify({ ...sample, assets: [
+    { path: "assets/hello", copyFrom },
+    { path: "scripts/install.sh", content },
+  ] }), new Map(), async () => "original bytes\n");
+  const installer = 'cp "$(dirname "$0")/../assets/hello" "$LUMENBOX_TOOLS/bin/hello"';
+  assert.ok("files" in await build("notes/hello", installer));
+  assert.ok("files" in await build("notes/vendor/hello", installer));
+  assert.ok("why" in await build("notes/hello", installer.replace("../assets/hello", "../skills/notes/hello")));
+  const stale = await build("notes/vendor/hello", installer.replace("../assets/hello", "../vendor/hello"));
+  assert.ok("why" in stale);
+  assert.match(stale.why, /scripts\/install\.sh.*vendor\/hello.*assets\/hello/);
+});
