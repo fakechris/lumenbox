@@ -84,6 +84,28 @@ Blocked first and submitted after is the opposite fact, and ends with the turn. 
 "does this go into review" is asked again as the turn ends: a reviewer named, or a look asked for,
 after the submission sends the work into review under its own delivery.
 
+### Held, and held again
+
+Four reviews each found one fault of the same shape: two readings of the card were equal, and it was
+taken that nothing had happened between them. A different turn id was read as a dead turn, an unchanged
+status as nothing said, the same assignee as the same assignment. What can be taken away and given
+back is not known by its present value.
+
+- A delivery's standing is ended on the write that says something after it (`afterWrite`), so a later
+  reader has nothing to compare.
+- A turn is let in on one holding of its task. The board counts, as it writes, each time a card is
+  taken from its holder: given to another, moved to another conversation, let go. The turn goes on
+  while that count is the one it was let in on. Given away and given back, the card is held again and
+  the old turn is not the one holding it: it dispatches nothing more, and a new turn delivers as any
+  turn does. The count is not kept on the card and not across a restart; no turn outlives one.
+- `delivery-pairs-*.test.ts` hold three statements against every ordered pair of events at each point
+  of a turn, instead of a case per pair: taken work is not gone on with, only a delivery left standing
+  ends the work, and work nothing took ends as delivered.
+
+Open, and found by that sweep (INV-3290): a card given to someone else while its turn runs keeps the
+old holder's request as its work root, so a person's "done" or a drop after it leaves the card ended
+and the root interrupted. Those pairs are named in the test and skipped there until it is settled.
+
 ## 3a. Not solved here: what the one who waits can read
 
 With nobody between a piece and the work waiting on it, the agent that is woken cannot read what the

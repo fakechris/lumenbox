@@ -17,59 +17,11 @@ import { runEpisode, type ScriptedReply } from "./scenario.ts";
 import { settleDeliveredBy } from "./review-settle.ts";
 import { TaskStore } from "./tasks.ts";
 
+import { FINAL, turn } from "../testing/delivery-turn.ts";
+
 useTempDirCleanup();
 
-const LATE = "/home/box/work/after.txt", FINAL = "The report is ready.";
-type Point = "before-submit" | "after-submit" | "closing";
-type Event = "accept" | "done" | "send-back" | "sweep" | "stop" | "drop" | "reassign" | "reassign-and-back";
 
-/** One turn: a file, a submission, one more call, a closing reply. `event` happens once, as the model call at `point` is in flight. */
-async function turn(point: Point, event: Event, options: { signOff?: boolean } = {}) {
-  const tasks = new TaskStore(join(tempDir("delivery-timing-"), "tasks.jsonl"));
-  const steps: ScriptedReply[] = [
-    { call: "write_file", input: { path: "/home/box/work/report.md", content: "# Report" } },
-    { call: "Tasks", input: { action: "submit", id: "t1", note: "Written." } },
-    { call: "write_file", input: { path: LATE, content: "one more note" }, saying: "One more note." },
-    { say: FINAL },
-  ];
-  const at = { "before-submit": 1, "after-submit": 2, closing: 3 }[point];
-  let calls = 0, happened = "";
-  const ends: string[] = [];
-  let inject: () => string = () => "";
-  const episode = await runEpisode({
-    team: [{ name: "Ada" }, { name: "Bob" }], says: [], tasks,
-    onBusEvent: found => { if (found.type === "turn_ended") ends.push(found.outcome.how); },
-    script: async () => {
-      const step = calls++;
-      if (step === at) { await new Promise<void>(resolve => setImmediate(resolve)); happened = inject(); }
-      return steps[Math.min(step, steps.length - 1)]!;
-    },
-    drive: async ({ bus, frontId, sweep, registry }) => {
-      inject = () => {
-        if (event === "reassign" || event === "reassign-and-back") {
-          const given = tasks.update("t1", { assigneeId: registry.resolve("Bob").id }, "p-chris")?.coerced ?? "applied";
-          return event === "reassign" ? given : tasks.update("t1", { assigneeId: frontId }, "p-chris")?.coerced ?? given;
-        }
-        if (event === "accept") return tasks.deliveryCommand("t1", "accept", "p-chris")?.outcome ?? "none";
-        if (event === "done") return tasks.update("t1", { status: "done" }, "p-chris")?.coerced ?? "applied";
-        if (event === "send-back") return tasks.update("t1", { status: "doing", note: "Add the totals." }, "p-chris")?.coerced ?? "applied";
-        if (event === "drop") return tasks.update("t1", { status: "dropped" }, "p-chris")?.coerced ?? "applied";
-        if (event === "sweep") { sweep(); sweep(new Date(Date.now() + 30 * 86_400_000)); return "swept"; }
-        const running = bus.flight.runningIn(frontId, "main")!;
-        return String(bus.flight.stopTurn(frontId, "main", running.turnId, running.executionId));
-      };
-      tasks.create({ title: "Write the report", requester: "p-chris", conversation: "main", assigneeId: frontId, ...(options.signOff ? { signOff: true } : {}) });
-      tasks.update("t1", { status: "doing" }, frontId);
-      bus.sendFromUser(frontId, "Please write the report.", fixtureAdmission({ conversation: "main", messageId: "ask", principalId: "p-chris", taskBinding: { taskId: "t1", role: "executor" } }));
-      await bus.wake(frontId); await bus.idle();
-      await new Promise<void>(resolve => setImmediate(resolve));
-    },
-  });
-  const transcript = episode.registry.readTranscript(episode.registry.resolve("Ada").id, "main");
-  const seen = { happened, ends, status: tasks.get("t1")!.status, closed: tasks.get("t1")!.history.at(-1)?.closed, reply: replyForMessage(transcript, "ask"), late: episode.files.has(LATE) };
-  episode.cleanup();
-  return seen;
-}
 
 // A person's word that the work is finished, in either of its forms, does not cut the turn that is finishing it.
 for (const event of ["accept", "done"] as const) for (const point of ["after-submit", "closing"] as const) {
@@ -113,6 +65,8 @@ for (const event of ["reassign", "reassign-and-back"] as const) for (const point
     const seen = await turn(point, event);
     assert.equal(seen.happened, "applied");
     assert.notEqual(seen.status, "done", `ended as ${seen.closed} by a turn that ${seen.ends.join(",")}`);
+    assert.notEqual(seen.ends[0], "completed", "the turn admitted under the old assignment is over");
+    if (point === "after-submit") assert.equal(seen.late, false, "and dispatches nothing after the work was given away");
   });
 }
 
@@ -266,5 +220,39 @@ for (const meanwhile of ["nothing", "the same result said again from the web doo
     assert.match(seenAtWake, /^done\|.*Final: totals corrected\./, "the piece had ended, with the turn's last word on it, when the one waiting was woken");
     // Not asserted, because it does not hold yet (INV-3289): what the one waiting can read of the piece. Its details are
     // its assignee's to read, and the wake says only that it finished.
+  } finally { episode.cleanup(); }
+});
+
+// Given away and given back, the turn let in on the first holding cannot earn the ending again by submitting something new;
+// the holder's next turn, let in on the holding it has now, delivers as any turn does.
+test("given away and back: the old turn submits nothing more, and a new turn on the task delivers", async () => {
+  const old = await turn("after-submit", "reassign-and-back", { then: "resubmit" });
+  assert.deepEqual([old.ends[0] === "completed", old.status, old.closed], [false, "doing", undefined]);
+
+  const tasks = new TaskStore(join(tempDir("delivery-timing-"), "tasks.jsonl"));
+  let calls = 0, again = 0, back = () => {};
+  const ends: string[] = [];
+  const episode = await runEpisode({
+    team: [{ name: "Ada" }, { name: "Bob" }], says: [], tasks,
+    onBusEvent: found => { if (found.type === "turn_ended") ends.push(found.outcome.how); },
+    script: async () => {
+      if (calls++ === 0) return { call: "Tasks", input: { action: "submit", id: "t1", note: "Written." } };
+      if (calls === 2) { await new Promise<void>(resolve => setImmediate(resolve)); back(); return { say: FINAL }; }
+      return again++ === 0 ? { call: "Tasks", input: { action: "submit", id: "t1", note: "Checked again.", evidence: ["final proof"] } } : { say: FINAL };
+    },
+    drive: async ({ bus, frontId, registry }) => {
+      const ask = (messageId: string) => bus.sendFromUser(frontId, "Please write the report.", fixtureAdmission({ conversation: "main", messageId, principalId: "p-chris", taskBinding: { taskId: "t1", role: "executor" } }));
+      back = () => { tasks.update("t1", { assigneeId: registry.resolve("Bob").id }, "p-chris"); tasks.update("t1", { assigneeId: frontId }, "p-chris"); };
+      tasks.create({ title: "Write the report", requester: "p-chris", conversation: "main", assigneeId: frontId });
+      tasks.update("t1", { status: "doing" }, frontId);
+      ask("first"); await bus.wake(frontId); await bus.idle();
+      assert.equal(tasks.get("t1")!.status, "doing", "the first turn's delivery did not end work that was taken from it");
+      ask("second"); await bus.wake(frontId); await bus.idle();
+      await new Promise<void>(resolve => setImmediate(resolve));
+    },
+  });
+  try {
+    const task = tasks.get("t1")!;
+    assert.deepEqual([ends.at(-1), task.status, task.history.at(-1)!.closed], ["completed", "done", "delivery"]);
   } finally { episode.cleanup(); }
 });

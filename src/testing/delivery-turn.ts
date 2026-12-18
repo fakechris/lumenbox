@@ -1,0 +1,62 @@
+/** One turn that delivers a task, with events let in at a chosen point of it: the harness of the delivery timing tests (INV-3282). */
+import { join } from "node:path";
+import { fixtureAdmission } from "./admission.ts";
+import { tempDir } from "./temp-dir.ts";
+import { replyForMessage } from "../host/reply.ts";
+import { runEpisode, type ScriptedReply } from "../host/scenario.ts";
+import { TaskStore } from "../host/tasks.ts";
+
+export const LATE = "/home/box/work/after.txt", FINAL = "The report is ready.";
+export type Point = "before-submit" | "after-submit" | "closing";
+export type Event = "accept" | "done" | "send-back" | "sweep" | "stop" | "drop" | "reassign" | "reassign-and-back";
+
+/** One turn: a file, a submission, one more call, a closing reply. `event` happens once, as the model call at `point` is in flight. */
+export async function turn(point: Point, event: Event | Event[], options: { signOff?: boolean; then?: "resubmit" } = {}) {
+  const tasks = new TaskStore(join(tempDir("delivery-timing-"), "tasks.jsonl"));
+  const steps: ScriptedReply[] = [
+    { call: "write_file", input: { path: "/home/box/work/report.md", content: "# Report" } },
+    { call: "Tasks", input: { action: "submit", id: "t1", note: "Written." } },
+    options.then === "resubmit" ? { call: "Tasks", input: { action: "submit", id: "t1", note: "Updated.", evidence: ["final proof"] } }
+      : { call: "write_file", input: { path: LATE, content: "one more note" }, saying: "One more note." },
+    { say: FINAL },
+  ];
+  const at = { "before-submit": 1, "after-submit": 2, closing: 3 }[point];
+  let calls = 0, happened = "";
+  const outcomes: string[] = [];
+  const ends: string[] = [];
+  let one: (event: Event) => string = () => "";
+  const inject = () => { for (const each of [event].flat()) outcomes.push(one(each)); return outcomes.at(-1)!; };
+  const episode = await runEpisode({
+    team: [{ name: "Ada" }, { name: "Bob" }], says: [], tasks,
+    onBusEvent: found => { if (found.type === "turn_ended") ends.push(found.outcome.how); },
+    script: async () => {
+      const step = calls++;
+      if (step === at) { await new Promise<void>(resolve => setImmediate(resolve)); happened = inject(); }
+      return steps[Math.min(step, steps.length - 1)]!;
+    },
+    drive: async ({ bus, frontId, sweep, registry }) => {
+      one = event => {
+        if (event === "reassign" || event === "reassign-and-back") {
+          const given = tasks.update("t1", { assigneeId: registry.resolve("Bob").id }, "p-chris")?.coerced ?? "applied";
+          return event === "reassign" ? given : tasks.update("t1", { assigneeId: frontId }, "p-chris")?.coerced ?? given;
+        }
+        if (event === "accept") return tasks.deliveryCommand("t1", "accept", "p-chris")?.outcome ?? "none";
+        if (event === "done") return tasks.update("t1", { status: "done" }, "p-chris")?.coerced ?? "applied";
+        if (event === "send-back") return tasks.update("t1", { status: "doing", note: "Add the totals." }, "p-chris")?.coerced ?? "applied";
+        if (event === "drop") return tasks.update("t1", { status: "dropped" }, "p-chris")?.coerced ?? "applied";
+        if (event === "sweep") { sweep(); sweep(new Date(Date.now() + 30 * 86_400_000)); return "swept"; }
+        const running = bus.flight.runningIn(frontId, "main");
+        return running ? String(bus.flight.stopTurn(frontId, "main", running.turnId, running.executionId)) : "none";
+      };
+      tasks.create({ title: "Write the report", requester: "p-chris", conversation: "main", assigneeId: frontId, ...(options.signOff ? { signOff: true } : {}) });
+      tasks.update("t1", { status: "doing" }, frontId);
+      bus.sendFromUser(frontId, "Please write the report.", fixtureAdmission({ conversation: "main", messageId: "ask", principalId: "p-chris", taskBinding: { taskId: "t1", role: "executor" } }));
+      await bus.wake(frontId); await bus.idle();
+      await new Promise<void>(resolve => setImmediate(resolve));
+    },
+  });
+  const transcript = episode.registry.readTranscript(episode.registry.resolve("Ada").id, "main");
+  const seen = { happened, outcomes, ends, status: tasks.get("t1")!.status, closed: tasks.get("t1")!.history.at(-1)?.closed, reply: replyForMessage(transcript, "ask"), late: episode.files.has(LATE) };
+  episode.cleanup();
+  return seen;
+}
