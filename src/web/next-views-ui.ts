@@ -308,7 +308,7 @@ function inboxRow(item, readOnly) {
   if (item.kind === "question" && item.answer && item.answer.questionId) node.dataset.questionId = item.answer.questionId;
   if (item.choice || item.resolution || item.duty) node.dataset.direct = "1";
   if (node.dataset) node.dataset.item = (item.kind || "") + ":" + (item.ref || ""); // the same words as inboxRowKey (next-land-ui.ts), which finds this row
-  var headline = el("div", "title", itemTitle(item)), explanation = readOnly ? item.detail : owedText(item);
+  var headline = el("div", "title", itemTitle(item)), explanation = readOnly && item.kind !== "reauthorize" ? item.detail : owedText(item);
   if (item.choice || item.resolution) headline.style.whiteSpace = "normal";
   body.appendChild(headline);
   if ((item.choice || item.resolution && item.resolution.kind === "task") && explanation && !readOnly) {
