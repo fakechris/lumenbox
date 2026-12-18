@@ -10,7 +10,7 @@ import { POPPY_TOOLS } from "./poppy-tools.ts";
 import { needsComputer, unavailableMessage } from "./tool-capabilities.ts"; import { EVAL_WITHHELD_TOOLS, MissingTools } from "./missing-tools.ts";
 import { SIDE_TURN_NOTE, sideTurnBudget } from "../agents/side-work.ts";
 import { requestOutcome } from "./request-settlement.ts";
-import { personMessage, waitHow, workHistoryConversation, workRegistry } from "../agents/work-attention.ts";
+import { noticeHistory, personMessage, waitHow, workHistoryConversation, workRegistry } from "../agents/work-attention.ts";
 import { progressContext as openProgressContext, selectedProgressBinding } from "./progress-admission.ts";
 import { admittedTaskBinding, takenTaskBinding, hasAdmittedTask } from "./execution-binding.ts";
 import { observeExecution, observedReplay } from "./execution-observer.ts";
@@ -2049,7 +2049,7 @@ ${outcome.text}`;
     meter,
   });
 
-  if (!continuing) registry.appendTranscript(agent.id, {
+  if (!continuing) noticeHistory(registry, bus.workAttention, agent.id, conversation, inbound[0]?.noticeOf).appendTranscript(agent.id, {
     role: "user",
     ...openerText,
     at: new Date().toISOString(),
