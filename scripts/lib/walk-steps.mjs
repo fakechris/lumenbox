@@ -1422,9 +1422,14 @@ export const STEPS = [
       await c.idle();
     },
     expect: async c => {
-      const href = await c.page.locator('.thread .msg a[href*="skillDraft=walk-notes"]').first().getAttribute("href", { timeout: 5000 }).catch(() => null);
+      const links = c.page.locator('.thread .msg a[href*="skillDraft=walk-notes"]');
+      const href = await links.first().getAttribute("href", { timeout: 5000 }).catch(() => null);
       const query = new URLSearchParams(href?.split("?")[1]);
-      return want(query.get("skillDraft") === "walk-notes" && query.has("source") && query.has("digest"), "the thread lacks the private digest-bound preview");
+      return [
+        ...want(query.get("skillDraft") === "walk-notes" && query.has("source") && query.has("digest"), "the thread lacks the private digest-bound preview"),
+        ...want(query.get("lang") === (await c.page.locator("html").getAttribute("lang"))?.split("-")[0], "the preview does not carry the chat language"),
+        ...want(await links.count() === 1, "the chat repeats the preview link"),
+      ];
     },
     needs: 0,
     reload: "after the private skill preview",

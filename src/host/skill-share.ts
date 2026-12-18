@@ -77,7 +77,7 @@ export async function previewShare(box: Reader, work: string, source: string | u
   if ("code" in pkg) return { isError: true, text: pkg.why };
   const query = new URLSearchParams({ view: "settings", pane: "mine", skillDraft: slug, source, digest: pkg.digest });
   const skillPreview = "/?" + query;
-  return { skillPreview, text: "Private organisation preview only. Ask the author to review all files and submit for admin review. No publication or schedule yet.\n[Review skill](" + skillPreview + ")" };
+  return { skillPreview, text: "Private organisation preview ready. The app already posted the preview link in chat; do not repeat it. Ask the author to review all files and submit for admin review. No publication or schedule yet." };
 }
 
 export function tellSkillPreview(href: string, callId: string, current: () => boolean, redact: Redactor, chinese: boolean,

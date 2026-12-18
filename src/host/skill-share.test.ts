@@ -24,7 +24,8 @@ test("a suggestion survives packaging without scheduling, granting delivery or l
     assert.equal(path, "/work/skill-drafts/notes.json");
     return { content };
   } }, "/work", "my box", sample.slug, new Map());
-  assert.ok(link.text.includes(result.digest));
+  assert.ok(link.text.includes("do not repeat it"));
+  assert.ok(!link.text.includes(result.digest));
   assert.ok(link.skillPreview);
   assert.deepEqual(Object.fromEntries(new URL(link.skillPreview, "https://example.test").searchParams),
     { view: "settings", pane: "mine", skillDraft: "notes", source: "my box", digest: result.digest });

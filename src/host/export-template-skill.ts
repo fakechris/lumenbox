@@ -26,8 +26,8 @@ Keep manual use available. Ask separately about scheduling and automatic deliver
 Test with synthetic inputs, including the wrong destination. Review all draft text.
 Call PackTemplate with description and skill_draft set to the slug. If it reports a
 draft validation error you can fix, edit the draft JSON and retry before asking the
-author for help. Return its private review link. The author submits the preview and
-an admin decides publication.
+author for help. Point the author to the private preview link already posted in chat;
+do not repeat it. The author submits the preview and an admin decides publication.
 
 ## Whole bot
 

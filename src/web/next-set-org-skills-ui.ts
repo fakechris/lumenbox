@@ -18,7 +18,7 @@ export const NEXT_SET_ORG_SKILLS_CSS = `
 `;
 
 export const NEXT_SET_ORG_SKILLS_JS = `
-var orgSkills = { data: null, loading: false, from: "folder", box: "", boxSkills: null, template: null, note: "", offers: null, declining: "" };
+var orgSkills = { data: null, loading: false, from: "folder", box: "", boxSkills: null, template: null, note: "", offers: null, declining: "", reviews: new Map() };
 
 function loadOrgSkills() {
   if (orgSkills.loading) return;
@@ -121,8 +121,7 @@ function organisationSkillLink(item, review) {
   var line = el("div", "dept-row"), link = el("a", "", t(review ? "ui.next.orgSkills.reviewLink" : "ui.next.orgSkills.shared"));
   var params = new URLSearchParams(review ? { view: "settings", pane: "team", orgOffer: item.id } : { view: "settings", pane: "mine", orgSkill: item.slug });
   params.set("digest", item.digest);
-  var language = new URLSearchParams(location.search).get("lang");
-  if (language === "zh" || language === "en") params.set("lang", language);
+  params.set("lang", "{{@locale}}");
   link.href = "/?" + params.toString();
   line.appendChild(link);
   if (navigator.clipboard && navigator.clipboard.writeText) {
@@ -199,50 +198,65 @@ function offerReviewBlock(offer) {
   var agents = Object.values(next.agents).filter(mine).map(function (a) { return [a.id, a.name + " · " + boxById(a.boxId).name]; });
   if (!agents.length) { pane.appendChild(el("p", "why", t("ui.next.orgSkills.needReviewer"))); return pane; }
   pane.appendChild(el("p", "why", t("ui.next.orgSkills.reviewNote")));
-  var pick = selectOf([["", t("ui.next.orgSkills.chooseAgent")]].concat(agents), "");
+  var key = offer.id + ":" + offer.digest;
+  var state = orgSkills.reviews.get(key) || { agent: "", request: false, error: "" };
+  var pick = selectOf([["", t("ui.next.orgSkills.chooseAgent")]].concat(agents), state.agent);
+  pick.dataset.editKey = "skill-review:" + key;
   var button = el("button", "act", t("ui.next.orgSkills.reviewDraft"));
-  var pending = orgSkills.review;
-  if (pending && pending.offer === offer.id) {
-    pick.value = pending.agent;
-    pick.disabled = true;
-    button.textContent = t("ui.next.orgSkills.preparingReview");
+  var status = el("p", "why");
+  status.setAttribute("role", "status");
+  function update() {
+    pick.disabled = !!state.request;
+    button.disabled = pick.disabled || !pick.value;
+    button.textContent = t(state.request ? "ui.next.orgSkills.preparingReview" : "ui.next.orgSkills.reviewDraft");
+    status.textContent = state.request ? button.textContent : state.error;
+    status.hidden = !status.textContent;
   }
-  button.disabled = true;
-  pick.addEventListener("change", function () { button.disabled = !pick.value; });
+  update();
+  pick.addEventListener("change", function () {
+    state.agent = pick.value; state.error = "";
+    orgSkills.reviews.set(key, state); update();
+  });
   button.addEventListener("click", function () {
     var id = pick.value;
-    if (orgSkills.review && orgSkills.review.offer === offer.id) return;
-    if (!mine(next.agents[id])) { toast(t("ui.next.orgSkills.unavailable")); return; }
-    var target = next.agents[id].boxId;
-    var request = orgSkills.review = { offer: offer.id, agent: id, address: location.search };
-    pick.disabled = button.disabled = true;
-    button.textContent = t("ui.next.orgSkills.preparingReview");
-    function finish() {
-      if (orgSkills.review !== request) return false;
-      orgSkills.review = null;
-      if (next.view !== "settings" || settings.pane !== "team" || location.search !== request.address || !canOperateInstallation()) return false;
-      pick.disabled = button.disabled = false;
-      button.textContent = t("ui.next.orgSkills.reviewDraft");
+    if (state.request) return;
+    function refuse(message) {
+      state.error = message; update();
       if (!button.isConnected) render();
-      return true;
     }
-    getJson("/api/org-skills/offers").then(function (got) {
-      if (!finish()) return;
+    if (!mine(next.agents[id])) { refuse(t("ui.next.orgSkills.unavailable")); return; }
+    var target = next.agents[id].boxId;
+    var address = location.search;
+    state.request = true; state.error = "";
+    orgSkills.reviews.set(key, state); update();
+    function here() {
+      return next.view === "settings" && settings.pane === "team" && location.search === address && canOperateInstallation();
+    }
+    getJson("/api/org-skills/offers", AbortSignal.timeout(15000)).then(function (got) {
+      state.request = false;
+      if (!here()) return;
       var current = got.offers.find(function (row) { return row.id === offer.id && row.digest === offer.digest; });
       if (!current || !current.check.ok || !mine(next.agents[id]) || next.agents[id].boxId !== target) {
-        toast(t("ui.next.orgSkills.unavailable")); loadOrgSkills(); return;
-      }
-      openChat(id);
-      var key = chatTarget();
-      if (chat.agentId !== id || chatComposer.key !== key || watchOnly() || chatDraft(key) || attachCount() || chatComposer.quotes.has(key) || chatComposer.pending.has(key)) {
-        toast(t("ui.next.orgSkills.busyDraft")); return;
+        refuse(t("ui.next.orgSkills.unavailable")); loadOrgSkills(); return;
       }
       var data = JSON.stringify({ offer: current.id, digest: current.digest, files: current.content }, null, 2);
-      setChatDraft(key, t("ui.next.orgSkills.reviewPrompt", { id: current.id }));
-      attachFiles([new File([data], "skill-review.json", { type: "application/json" })]);
-    }).catch(function (error) { if (orgSkills.review === request ? finish() : orgSkills.review === null) failed(error); });
+      var file = new File([data], "skill-review.json", { type: "application/json" });
+      openChat(id);
+      var conversation = chatTarget();
+      if (chat.agentId !== id || chatComposer.key !== conversation || watchOnly() || chatDraft(conversation) || attachCount() ||
+          chatComposer.quotes.has(conversation) || chatComposer.pending.has(conversation)) {
+        toast(t("ui.next.orgSkills.busyDraft")); return;
+      }
+      attachFiles([file]);
+      setChatDraft(conversation, t("ui.next.orgSkills.reviewPrompt", { id: current.id }));
+      orgSkills.reviews.delete(key);
+    }).catch(function (error) {
+      state.request = false;
+      if (here()) refuse(t("ui.next.orgSkills.reviewPrepareFailed", { error: error.message }));
+      else if (chat.agentId === id && next.view === "chat") failed(error);
+    });
   });
-  pane.appendChild(pick); pane.appendChild(button);
+  pane.appendChild(pick); pane.appendChild(button); pane.appendChild(status);
   return pane;
 }
 
