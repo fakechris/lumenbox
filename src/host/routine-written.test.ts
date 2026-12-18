@@ -108,8 +108,8 @@ test("a routine written under .lumenbox/skills is refused unless the operator in
   const refused = unindexedRoutine(misplaced, SKILLS, routine);
   assert.equal(refused?.isError, true);
   assert.match(refused?.text ?? "", /Write it to \/home\/box\/work\/skills\/price-watch\/SKILL\.md instead/);
-  assert.equal(unindexedRoutine(misplaced, SKILLS, routine, ["/home/box/work/.lumenbox/skills/"]), undefined, "an edit in a configured root reaches the box");
-  assert.equal(unindexedRoutine(".lumenbox/skills/price-watch/SKILL.md", SKILLS, routine, ["/home/box/work/.lumenbox/skills"]), undefined, "relative to the work directory too");
-  assert.notEqual(unindexedRoutine(misplaced, SKILLS, routine, ["/home/box/work/.lumenbox/skill"]), undefined, "a root is a directory, not a prefix");
+  assert.equal(unindexedRoutine(misplaced, SKILLS, routine, () => ["/home/box/work/.lumenbox/skills/"]), undefined, "an edit in a configured root reaches the box");
+  assert.equal(unindexedRoutine(".lumenbox/skills/price-watch/SKILL.md", SKILLS, routine, () => ["/home/box/work/.lumenbox/skills"]), undefined, "relative to the work directory too");
+  assert.notEqual(unindexedRoutine(misplaced, SKILLS, routine, () => ["/home/box/work/.lumenbox/skill"]), undefined, "a root is a directory, not a prefix");
   assert.equal(unindexedRoutine(misplaced, SKILLS, file("scope: global")), undefined, "a plain skill is not a routine");
 });

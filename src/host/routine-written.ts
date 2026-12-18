@@ -62,14 +62,15 @@ const isRoutine = (meta: Record<string, string>): boolean => said(meta, "schedul
  * A routine written where the scheduler will never read it: under `.lumenbox/skills/` beside the box's skills directory.
  * A directory the operator indexed (`skillRoots`, read by the skill cache after the box's own) is read, so a write there passes.
  */
-export function unindexedRoutine(path: string, skills: string, content: string, indexedRoots: readonly string[] = []): ToolOutcome | undefined {
+export function unindexedRoutine(path: string, skills: string, content: string, indexedRoots: () => readonly string[] | undefined = () => []): ToolOutcome | undefined {
   const misplaced = `${posix.dirname(skills)}/.lumenbox/skills/`;
   const resolved = posix.normalize(path.replace(/^~\/work\//, `${DOCKER_WORK}/`));
   const absolute = resolved.startsWith("/") ? resolved : `${posix.dirname(skills)}/${resolved}`;
-  if (indexedRoots.some(root => absolute.startsWith(`${posix.normalize(root).replace(/\/+$/, "")}/`))) return undefined;
   const relative = resolved.startsWith(misplaced) ? resolved.slice(misplaced.length) : resolved.startsWith(".lumenbox/skills/") ? resolved.slice(".lumenbox/skills/".length) : "";
   const slug = /^([^/.][^/]*)\/SKILL\.md$/.exec(relative)?.[1];
   if (!slug || !isRoutine(parseSkillFile(content).meta)) return undefined;
+  // Read only for a write that would be refused: the configured list lives in the host's config file.
+  if ((indexedRoots() ?? []).some(root => absolute.startsWith(`${posix.normalize(root).replace(/\/+$/, "")}/`))) return undefined;
   const destination = `${skills}/${slug}/${SKILL_FILENAME}`;
   return { text: `Routine not registered: ${path} is not indexed. Write it to ${destination} instead.`,
     isError: true, routineReceipt: { slug, registered: false, destination } };

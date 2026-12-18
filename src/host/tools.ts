@@ -3265,7 +3265,7 @@ async function invokeTool(name: string, input: Record<string, unknown>, context:
         };
       }
 
-      const content = existing.content.replace(oldText, newText), unindexed = unindexedRoutine(path, skillsOf(context), content, loadConfig(() => {}).skillRoots);
+      const content = existing.content.replace(oldText, newText), unindexed = unindexedRoutine(path, skillsOf(context), content, () => loadConfig(() => {}).skillRoots);
       if (unindexed !== undefined) return unindexed;
       const { content: updated, note: asWritten, born, repaired } = await skillFileAsWritten({ path, content, skills: skillsOf(context), templateSetup: context.templateSetup }, async () => existing.content);
       // A package.json whose scripts this edit changes is a file that is run later: a person is asked first (INV-1861).
@@ -3300,7 +3300,7 @@ async function invokeTool(name: string, input: Record<string, unknown>, context:
     case "write_file": {
       const box = requireBox(context);
       const path = resolveChildToolPath(String(input.path ?? ""), context.defaultCwd);
-      const content = String(input.content ?? ""), unindexed = unindexedRoutine(path, skillsOf(context), content, loadConfig(() => {}).skillRoots);
+      const content = String(input.content ?? ""), unindexed = unindexedRoutine(path, skillsOf(context), content, () => loadConfig(() => {}).skillRoots);
       if (unindexed !== undefined) return unindexed;
 
       // What the file is right now, read immediately before writing. Compared against what this
