@@ -2546,11 +2546,10 @@ export const STEPS = [
       c.routineResultTexts = [];
       // Each run opens whole over the list (INV-3256, INV-3264): its own delivered text, what it was told, and its own words.
       const whole = c.page.locator("#panel");
-      const delivered = whole.locator(".run-part > pre.run-body");
       for (const n of [2, 1]) {
         await rows.filter({ hasText: `Result from run ${n}` }).getByRole("button", { name: c.t("ui.next.run.open"), exact: true }).click();
-        if (!await until(c.page, async () => (await delivered.allTextContents()).some(Boolean) && (await whole.locator(".run-steps li.said").count()) > 0, 5000, 100)) throw new Error(`routine run ${n} did not show a result or its steps`);
-        c.routineResultTexts.unshift((await delivered.allTextContents())[0]);
+        if (!await until(c.page, async () => (await whole.locator("[data-run-delivered]").allTextContents()).some(Boolean) && (await whole.locator(".run-steps li.said").count()) > 0, 5000, 100)) throw new Error(`routine run ${n} did not show a result or its steps`);
+        c.routineResultTexts.unshift((await whole.locator("[data-run-delivered]").allTextContents())[0]);
         if (n === 2) {
           c.runOpened = inc(await whole.innerText(), c.t("ui.next.run.brief")) && (await whole.locator(".run-steps li.said").allTextContents()).some(text => inc(text, "Result from run 2"));
           c.runOpenedOverList = await rows.first().isVisible();

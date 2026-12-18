@@ -8,6 +8,7 @@ import vm from "node:vm";
 import { NEXT_AGENT_OVERVIEW_JS } from "./next-agent-overview-ui.ts";
 import { NEXT_AUTO_JS } from "./next-auto-ui.ts";
 import { NEXT_RUN_JS } from "./next-run-ui.ts";
+import { NEXT_LOGIC_JS } from "./next-logic-ui.ts";
 import { NEXT_PAGE } from "./page-locale.ts";
 import { tr } from "../i18n/messages.ts";
 
@@ -127,7 +128,7 @@ test("entering the overview refreshes the routine page's cached running state an
 
 test("pausing a routine from its run panel refreshes the still-open overview", async () => {
   const at = world(SCHEDULES), posted: string[] = [];
-  vm.runInContext(NEXT_AUTO_JS + NEXT_RUN_JS, at.context);
+  vm.runInContext(NEXT_LOGIC_JS + NEXT_AUTO_JS + NEXT_RUN_JS, at.context);
   at.context.MSG = { "ui.next.auto.outcome.noop": true };
   at.context.canDriveAgents = () => true;
   at.context.runWhen = (at: string) => "@" + at.slice(11, 16);
