@@ -82,25 +82,18 @@ test("a notice's runs are the history's rows: outcome in words, what started it,
   assert.equal(direct(RUNS[0], { slug: "mdr-group-listener", boxId: "ops", pastOnly: true }).text(), quiet);
 });
 
-test("a notice without a box uses the box resolved by run history to read its result", async () => {
+test("a notice without a box opens its run in the box resolved by run history", async () => {
   const context = world("en");
   const under = new Node("div"), inspect = new Node("button");
-  const run = RUNS[2]!;
-  const paths: string[] = [];
-  Object.assign(context, { under, inspect, item: { resolution: { subject: "mdr" } }, getJson: (path: string) => {
-    paths.push(path);
-    return Promise.resolve(path.includes("/runs?") ? { runs: [run], boxId: "ops" } : { results: [] });
-  } });
+  const run = RUNS[2]!, opened: unknown[] = [];
+  Object.assign(context, { under, inspect, item: { resolution: { subject: "mdr" } }, getJson: () => Promise.resolve({ runs: [run], boxId: "ops" }),
+    openRunPanel: (routine: { slug: string; boxId?: string }, one: { run: string }) => opened.push([routine.slug, routine.boxId, one.run]) });
   vm.runInContext("showNoticeRuns(item, inspect, under)", context);
   await new Promise(resolve => setImmediate(resolve));
-  const show = under.all().find(node => node.tag === "button" && node.clicks.length > 0);
-  assert.ok(show);
-  show.clicks[0]!();
-  await new Promise(resolve => setImmediate(resolve));
-  assert.deepEqual(paths, [
-    "/api/schedules/runs?slug=mdr&boxId=&limit=10",
-    "/api/schedules/results?slug=mdr&boxId=ops&run=" + run.run + "&limit=1",
-  ]);
+  const open = under.all().find(node => node.tag === "button" && node.clicks.length > 0);
+  assert.ok(open);
+  open.clicks[0]!();
+  assert.deepEqual(opened, [["mdr", "ops", run.run]]);
 });
 
 test("in English the same rows read in English", async () => {
@@ -110,7 +103,7 @@ test("in English the same rows read in English", async () => {
   assert.match(line.text(), /Ended without saying what happened/);
 });
 
-test("a run says what it sent: a receipt, the result text on a press, or plainly that the system has no receipt (INV-3244)", async () => {
+test("a run says what it sent: a receipt on its row, or plainly that the system has no receipt (INV-3244)", async () => {
   const context = world("zh");
   const results = [
     { at: "2026-12-16T12:00:04Z", deliver: "dingtalk:ops", delivered: true, text: "两条高危告警已通知。" },
@@ -133,40 +126,37 @@ test("a run says what it sent: a receipt, the result text on a press, or plainly
   assert.doesNotMatch(byCommand.text(), /已送达/);
   // A quiet run has nothing to say about sending.
   assert.doesNotMatch(runLine(RUNS[0], { slug: "mdr", pastOnly: true }).text(), /发送回执/);
-  // The result and how its delivery stands, read on a press: only the record for that run.
-  const press = async (row: Node) => {
-    const button = row.children.find(node => node.tag === "button" && node.textContent === "看这次的结果和发送情况");
-    assert.ok(button);
-    button.clicks[0]!();
-    await new Promise(resolve => setImmediate(resolve));
-  };
+  // How a delivery stands, in words: read in the opened run (next-run-ui.ts), which is the row's one way in.
   const words = vm.runInContext("runDeliveryWords", context) as (result: unknown) => string;
   assert.equal(words(results[0]), "已送达 dingtalk:ops");
   assert.equal(words(results[1]), "发到 dingtalk:ops 失败：群不存在");
   assert.match(words({ text: "x" }), /没有设置发送目的地/);
   assert.match(words({ deliver: "dingtalk:ops", silent: { reason: "和上次相同" } }), /这次没有发送：和上次相同/);
-  await press(byCommand);
-  assert.match(byCommand.text(), /已送达 dingtalk:ops.*两条高危告警已通知。/);
-  for (const run of ["r10", undefined]) {
-    const missing = runLine({ run, at: "2026-12-16T12:00:00Z", outcome: "done", ms: 5000 }, scope);
-    await press(missing);
-    assert.match(missing.text(), /没有这次运行的结果记录。/);
-    assert.doesNotMatch(missing.text(), /已送达|两条高危告警/, "no result of another run is shown as this one's");
-  }
 });
 
-test("a run's result a person opened is still open when the page draws the row again (INV-3259)", async () => {
+test("a run's row has one way in: the run opened whole (INV-3264)", () => {
+  const page = world("en"), opened: unknown[] = [];
+  page.openRunPanel = (routine: { slug: string }, run: { run: string }) => opened.push([routine.slug, run.run]);
+  const row = vm.runInContext("(run, routine) => runLine(run, routine)", page)(RUNS[2], { slug: "watch", boxId: "b1" }) as Node;
+  const buttons = row.all().filter(node => node.tag === "button");
+  assert.deepEqual(buttons.map(node => node.textContent), [tr("ui.next.run.open", "en")]);
+  buttons[0]!.clicks[0]!();
+  assert.deepEqual(opened, [["watch", "r1"]]);
+});
+
+test("a routine's detail reads: what it is, what waits on a person, its last run, the earlier ones, then what is set once (INV-3264)", () => {
   const page = world("en");
-  page.getJson = () => Promise.resolve({ results: [{ text: "Two alerts sent to the ops group." }] });
-  page.runDeliveryWords = () => "Sent";
-  const routine = { slug: "watch", boxId: "b1" };
-  const draw = () => vm.runInContext("(run, routine) => runLine(run, routine)", page)(RUNS[2], routine) as Node;
-  const first = draw(), show = first.all().find(node => node.tag === "button" && node.clicks.length > 0 && node.textContent === tr("ui.next.auto.sent.show", "en"))!;
-  assert.doesNotMatch(first.text(), /Two alerts sent to the ops group/);
-  show.clicks[0]!(); await new Promise(resolve => setImmediate(resolve));
-  assert.match(first.text(), /Two alerts sent to the ops group/);
-  // The page's own poll replaces the row: nothing is read again, and the result is there.
-  page.getJson = () => { throw new Error("read again"); };
-  assert.match(draw().text(), /Two alerts sent to the ops group/);
-  assert.doesNotMatch(vm.runInContext("(run, routine) => runLine(run, routine)", page)(RUNS[0], routine).text(), /Two alerts sent/, "another run stays closed");
+  Object.assign(page, {
+    autoDetailHead: (box: Node) => box.appendChild(new Node("div", "head", "HEAD")), autoHookBlock: () => new Node("div", "hook", "HOOK"),
+    setTimeout: () => 0, clearTimeout: () => {}, render: () => {}, openRunPanel: () => {}, readAgain: () => {},
+  });
+  const routine = { slug: "watch", boxId: "b1", kind: "schedule" };
+  const draw = (waiting: unknown[]) => {
+    vm.runInContext("(routine, runs) => { auto.open = autoKey(routine); auto.runs = runs; }", page)(routine, { runs: RUNS, waiting, hold: null });
+    return (vm.runInContext("(routine) => autoRuns(routine)", page)(routine) as Node).children.map(node => node.cls === "group" || node.cls === "head" ? node.textContent : node.tag === "details" ? "FOLD" : node.cls.split(" ")[0]);
+  };
+  assert.deepEqual(draw([]), ["HEAD", tr("ui.next.auto.latest", "en"), "fact", tr("ui.next.auto.earlier", "en"), "fact", "fact", "FOLD"]);
+  const waiting = draw([{ run: "r1", ids: ["A1"], receipt: { kind: "send", id: "s1", destination: "dingtalk:ops", action: "send_alert" } }]);
+  assert.deepEqual(waiting.slice(0, 3), ["HEAD", "fact", tr("ui.next.auto.latest", "en")], "a receipt waiting to be confirmed stands before the runs, and only when there is one");
+  assert.equal(waiting.at(-1), "FOLD");
 });

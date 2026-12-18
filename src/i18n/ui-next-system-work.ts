@@ -34,7 +34,7 @@ export const UI_NEXT_SYSTEM_WORK: Record<string, readonly [string, string]> = {
   "ui.next.manage.promoteRestsFiles": ["依据：这件工作「{title}」和它交付的{n}个文件。", "It rests on this work, “{title}”, and the {n} file(s) it delivered."],
   "ui.next.manage.promoteThen": ["提交后由管理员审阅；通过之前没有人会读到它。", "An admin reviews it; nobody reads it before that."],
   "ui.next.manage.promoteSend": ["提交审阅", "Send for review"],
-  "ui.next.run.open": ["看这次运行的全过程", "Open the whole run"],
+  "ui.next.run.open": ["打开这次运行", "Open this run"],
   "ui.next.run.of": ["定时任务「{name}」的一次运行", "A run of the timed task “{name}”"],
   "ui.next.run.result": ["结果", "Result"],
   "ui.next.run.outputs": ["它产出了什么", "What it produced"],
@@ -68,4 +68,7 @@ export const UI_NEXT_SYSTEM_WORK: Record<string, readonly [string, string]> = {
   "ui.next.run.paused": ["已暂停这个定时任务。", "This timed task is paused."],
   "ui.next.run.askDraft": ["关于定时任务「{name}」在{when}的那次运行：", "About the run of the timed task “{name}” at {when}: "],
   "ui.next.run.openLast": ["看最近一次运行", "Open its last run"],
+  "ui.next.auto.latest": ["最近一次", "Its last run"],
+  "ui.next.auto.earlier": ["更早的运行", "Earlier runs"],
+  "ui.next.auto.settingsFold": ["调用地址、发送权限和已审阅的版本", "Its address, what it may send, and its reviewed versions"],
 };
