@@ -196,7 +196,10 @@ function offerReviewBlock(offer) {
     var box = a && boxById(a.boxId);
     return box && box.yours && box.personal && box.connected;
   };
-  var agents = Object.values(next.agents).filter(mine).map(function (a) { return [a.id, a.name + " · " + boxById(a.boxId).name]; });
+  var agents = Object.values(next.agents).filter(mine).map(function (a) {
+    var box = boxById(a.boxId), name = box.name;
+    return [a.id, a.name + " · " + (name && !/^personal-[0-9a-f-]{36}$/i.test(name) ? name : sandboxTitle(box))];
+  });
   if (!agents.length) { pane.appendChild(el("p", "why", t("ui.next.orgSkills.needReviewer"))); return pane; }
   pane.appendChild(el("p", "why", t("ui.next.orgSkills.reviewNote")));
   var key = offer.id + ":" + offer.digest;
