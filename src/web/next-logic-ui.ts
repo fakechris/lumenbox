@@ -121,7 +121,20 @@ function nextLaterTimes(now: Date): { key: string; at: string }[] {
   return [...(now.getHours() < 17 ? [{ key: "tonight", at: at(0, 18) }] : []), { key: "tomorrow", at: at(1, 9) }, { key: "monday", at: at(toMonday === 1 ? 8 : toMonday, 9) }];
 }
 
-export const nextLogic = { nextStateOf, nextGroupOf, nextWorkGroups, nextWorkSections, nextInboxGroupOf, nextProgressOf, nextAgo, nextNeedOf, nextLaterTimes };
+/**
+ * A message a person sent as a reply to something said: the quoted lines it opens with, and their own words after them.
+ * Bracketed control lines a request may begin with ([offline] and the like) stay with their words.
+ */
+function nextQuotedParts(text: string): { quote: string; rest: string } | undefined {
+  const lines = text.split("\n"), head: string[] = [], quoted: string[] = [];
+  while (lines.length > 0 && /^\[[a-z-]+\]$/.test(lines[0]!.trim())) head.push(lines.shift()!);
+  while (lines.length > 0 && (lines[0] === ">" || lines[0]!.startsWith("> "))) quoted.push(lines.shift()!.slice(2));
+  if (quoted.length === 0) return undefined;
+  while (lines.length > 0 && lines[0]!.trim() === "") lines.shift();
+  return { quote: quoted.join("\n"), rest: [...head, ...lines].join("\n") };
+}
+
+export const nextLogic = { nextStateOf, nextGroupOf, nextWorkGroups, nextWorkSections, nextInboxGroupOf, nextProgressOf, nextAgo, nextNeedOf, nextLaterTimes, nextQuotedParts };
 
 /** The same functions, as page source. */
-export const NEXT_LOGIC_JS = [owedWork, goalPauseOf, nextStateOf, nextGroupOf, nextWorkGroups, nextWorkSections, nextInboxGroupOf, nextProgressOf, nextAgo, nextNeedOf, nextLaterTimes].map(fn => fn.toString()).join("\n");
+export const NEXT_LOGIC_JS = [owedWork, goalPauseOf, nextStateOf, nextGroupOf, nextWorkGroups, nextWorkSections, nextInboxGroupOf, nextProgressOf, nextAgo, nextNeedOf, nextLaterTimes, nextQuotedParts].map(fn => fn.toString()).join("\n");

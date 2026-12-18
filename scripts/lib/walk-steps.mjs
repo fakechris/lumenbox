@@ -469,12 +469,15 @@ export const STEPS = [
       c.quoteSentText = `> ${c.s.reportDone}\n\n${c.w.quoteReply}`;
       await c.send(c.w.quoteReply, c.quoteSentText);
       c.quoteSent = await until(c.page, async () => (await c.seen()).bubbles.some(b => b.text === c.quoteSentText.replace(/\s+/g, " ").trim()), 5000, 50);
+      const mark = c.page.locator(".thread .msg-me .msg-quote").last();
+      c.quoteMark = await mark.innerText(); c.quoteBubble = await mark.evaluate(node => [...node.parentNode.childNodes].filter(n => n.nodeType === 3).map(n => n.textContent).join(""));
       c.quoteCleared = await c.page.locator("#composer-quote").isHidden() && await c.page.locator("#composer-text").inputValue() === "";
       await c.idle();
     },
     expect: async c => [
       ...want(c.quoteAgentAuthor === "Ada" && c.quoteAgentText === c.s.reportDone, `the assistant quote preview has the wrong source: ${JSON.stringify([c.quoteAgentAuthor, c.quoteAgentText])}`),
       ...want(c.quoteDraftAfterSelect === c.w.quoteDraft && c.quoteDraftAfterReplace === c.w.quoteDraft && c.quoteDraftAfterCancel === c.w.quoteDraft, "selecting, replacing, or canceling the quote changed the draft"),
+      ...want(c.quoteMark === c.s.reportDone && c.quoteBubble === c.w.quoteReply, `the sent quote is not a mark over the person's own words: ${JSON.stringify([c.quoteMark, c.quoteBubble])}`),
       ...want(c.quotePersonAuthor === c.t("ui.next.chat.you"), `the replaced quote is not attributed to ${c.t("ui.next.chat.you")}: ${c.quotePersonAuthor}`),
       ...want(c.quoteCanceled && c.quoteCleared, "cancel or successful send left a quote preview behind"),
       ...want(c.quoteSent, `the sent message did not include the quote and reply: ${c.quoteSentText}`),
