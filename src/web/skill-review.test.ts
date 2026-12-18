@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import vm from "node:vm";
+import { FIRST_SCREEN_JS } from "./first-screen-ui.ts";
 import { NEXT_SET_ORG_SKILLS_JS } from "./next-set-org-skills-ui.ts";
 import { tr } from "../i18n/messages.ts";
 
@@ -195,16 +196,24 @@ test("setup rechecks the selected version and agent, never sends and keeps exist
   assert.equal(opens, 2);
 });
 
-test("the published link shows the exact version and offers connected sandboxes by name", () => {
+test("the published link shows the exact version and offers connected sandboxes with readable labels in both languages", () => {
   const data = { slug: "weekly-notes", version: 3, digest: "first", description: "Read the complete instructions. ".repeat(20) };
   const location = { search: "?orgSkill=weekly-notes&digest=first" };
+  const boxes = {
+    "raw-a": { name: "personal-01234567-aaaa-bbbb-cccc-0123456789ab", yours: true, connected: true },
+    "raw-b": { name: "Stopped sandbox", yours: true, connected: false },
+    "raw-c": { name: "Renamed sandbox", yours: true, connected: true },
+  };
+  let locale: "en" | "zh" = "en";
   const state = vm.createContext({ URLSearchParams, location,
-    next: { agents: { a: { id: "a", name: "Assistant", boxId: "raw-a" }, b: { id: "b", name: "Old", boxId: "raw-b" } } },
-    boxById: (id: string) => ({ name: id === "raw-a" ? "My sandbox" : "Stopped sandbox", connected: id === "raw-a" }),
+    next: { agents: { a: { id: "a", name: "助手", boxId: "raw-a" }, b: { id: "b", name: "Old", boxId: "raw-b" },
+      c: { id: "c", name: "Notes", boxId: "raw-c" } } },
+    boxById: (id: keyof typeof boxes) => boxes[id],
     selectOf: (rows: unknown) => Object.assign(new Element(), { rows }),
     el: (_tag: string, _classes: string, text: string) => Object.assign(new Element(), { textContent: text }),
-    t: (key: string, vars: Record<string, string>) => tr(key, "en", vars),
+    t: (key: string, vars: Record<string, string>) => tr(key, locale, vars),
   });
+  vm.runInContext(FIRST_SCREEN_JS, state);
   vm.runInContext(NEXT_SET_ORG_SKILLS_JS, state);
   state.mySkillOffers.linkKey = location.search.slice(1);
   state.mySkillOffers.link = { shared: data };
@@ -212,7 +221,10 @@ test("the published link shows the exact version and offers connected sandboxes 
   assert.equal(section.children[1].textContent, "weekly-notes (version 3)");
   assert.equal(section.children[2].textContent, data.description);
   assert.equal(section.attributes["data-shared-skill"], "");
-  assert.deepEqual(JSON.parse(JSON.stringify(section.children[3].rows)), [["", "Choose an existing agent"], ["a", "Assistant · My sandbox"]]);
+  const rows = (block: typeof section) => JSON.parse(JSON.stringify(block.children[3].rows));
+  assert.deepEqual(rows(section), [["", "Choose an existing agent"], ["a", "助手 · Your sandbox"], ["c", "Notes · Renamed sandbox"]]);
+  locale = "zh";
+  assert.deepEqual(rows(state.skillLinkBlock()), [["", "选择已有智能体"], ["a", "助手 · 你的沙盒"], ["c", "Notes · Renamed sandbox"]]);
 });
 
 test("a failed submission list stays retryable until a successful read confirms the list", async () => {

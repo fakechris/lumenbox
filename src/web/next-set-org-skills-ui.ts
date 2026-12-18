@@ -189,6 +189,11 @@ function orgSkillBoxes(boxes) {
   return part;
 }
 
+function orgSkillAssistantChoice(agent, box) {
+  var name = box.name;
+  return [agent.id, agent.name + " · " + (name && !/^personal-[0-9a-f-]{36}$/i.test(name) ? name : sandboxTitle(box))];
+}
+
 /** Offer files stay in an attachment. Only the review request goes into the person's draft. */
 function offerReviewBlock(offer) {
   var pane = el("div", "fold-body");
@@ -196,10 +201,7 @@ function offerReviewBlock(offer) {
     var box = a && boxById(a.boxId);
     return box && box.yours && box.personal && box.connected;
   };
-  var agents = Object.values(next.agents).filter(mine).map(function (a) {
-    var box = boxById(a.boxId), name = box.name;
-    return [a.id, a.name + " · " + (name && !/^personal-[0-9a-f-]{36}$/i.test(name) ? name : sandboxTitle(box))];
-  });
+  var agents = Object.values(next.agents).filter(mine).map(function (a) { return orgSkillAssistantChoice(a, boxById(a.boxId)); });
   if (!agents.length) { pane.appendChild(el("p", "why", t("ui.next.orgSkills.needReviewer"))); return pane; }
   pane.appendChild(el("p", "why", t("ui.next.orgSkills.reviewNote")));
   var key = offer.id + ":" + offer.digest;
@@ -459,7 +461,7 @@ function skillLinkBlock() {
     box.appendChild(el("p", "why", data.description));
     var agents = Object.values(next.agents).flatMap(function (a) {
       var target = sharedSetupBox(a);
-      return target ? [[a.id, a.name + " · " + target.name]] : [];
+      return target ? [orgSkillAssistantChoice(a, target)] : [];
     });
     if (!agents.length) { box.appendChild(el("p", "why", t("ui.next.orgSkills.needSetupAgent"))); return box; }
     var pick = selectOf([["", t("ui.next.orgSkills.chooseAgent")]].concat(agents), data.preparing || data.agent || "");
