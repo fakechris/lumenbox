@@ -30,11 +30,14 @@ export function skillShare(raw: string, held: ReadonlyMap<string, string>): Pack
     return invalid("Supply a supported schedule suggestion or leave it out.");
   }
   const files: Record<string, string> = Object.create(null);
-  for (const asset of assets) {
-    if (!record(asset) || Object.keys(asset).length !== 2 || !text(asset.path) || !text(asset.content) ||
-        !/^(scripts|references|assets)\//.test(asset.path) || asset.path.split("/").some(part => part.startsWith("."))) {
-      return invalid("Include only named portable scripts, references or assets with their text.");
-    }
+  for (const [index, asset] of assets.entries()) {
+    const field = `assets[${index}]`;
+    if (!record(asset) || Object.keys(asset).length !== 2 || !text(asset.path) || !text(asset.content))
+      return invalid(`${field} must contain exactly a non-empty path and text content. Fix the draft and retry PackTemplate.`);
+    if (!/^(scripts|references|assets)\//.test(asset.path) || asset.path.split("/").some(part => part.startsWith(".")))
+      return invalid(`${field}.path must be relative under scripts/, references/ or assets/, with no hidden or traversal segments. ` +
+        "For example, package a portable text helper from vendor/ under assets/ and update every reference to it in the draft, including installer scripts. " +
+        "Declare nonportable dependencies in setup instead. Edit only the draft JSON, then retry PackTemplate.");
     const path = asset.path.toLowerCase();
     if (Object.keys(files).some(key => key.toLowerCase() === path || key.toLowerCase().startsWith(path + "/") || path.startsWith(key.toLowerCase() + "/"))) {
       return invalid("Two assets have conflicting paths.");

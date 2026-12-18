@@ -17,12 +17,17 @@ Write skill-drafts/<slug>.json under the box work directory, with this shape:
 "instructions":"Prepare a local draft for review.","schedule":"0 9 * * 1",
 "assets":[{"path":"references/style.md","content":"Lead with decisions."}]}
 Omit optional schedule and assets when absent. Use scripts/, references/ or assets/ only.
+These are draft paths, not necessarily the source paths. For example, place a portable
+text helper from vendor/ under assets/ and update every reference in the draft, including
+installer scripts. Describe nonportable dependencies in setup instead of copying them.
 Explain how to check installed dependencies, verify the state directory is on persistent
 storage, guide private login, select the right account and distinguish same-name targets.
 Keep manual use available. Ask separately about scheduling and automatic delivery.
 Test with synthetic inputs, including the wrong destination. Review all draft text.
-Call PackTemplate with description and skill_draft set to the slug. Return its private
-review link. The author submits the preview and an admin decides publication.
+Call PackTemplate with description and skill_draft set to the slug. If it reports a
+draft validation error you can fix, edit the draft JSON and retry before asking the
+author for help. Return its private review link. The author submits the preview and
+an admin decides publication.
 
 ## Whole bot
 

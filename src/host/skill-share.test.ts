@@ -47,3 +47,20 @@ test("draft validation never falls back to packaging the live skill", async () =
   const box = { readFile: async () => ({ content: JSON.stringify(sample), truncated: true }) };
   assert.ok("isError" in await previewShare(box, "/work", "a", "notes", held));
 });
+
+test("an out-of-layout helper points to the draft entry and can be repackaged without editing the source", async () => {
+  const vendor = { path: "vendor/helper", content: "#!/bin/sh\necho ready" };
+  const installer = { path: "scripts/install.sh", content: 'cp "$here/vendor/helper" "$tools/bin/helper"' };
+  const draft = { ...sample, assets: [installer, vendor] };
+  const preview = (assets: typeof draft.assets) => previewShare({
+    readFile: async () => ({ content: JSON.stringify({ ...draft, assets }) }),
+  }, "/work", "mine", sample.slug, new Map());
+  const refused = await preview(draft.assets);
+  assert.equal(refused.isError, true);
+  assert.equal(refused.skillPreview, undefined);
+  assert.match(refused.text, /assets\[1\]\.path.*vendor\/.*update every reference.*retry PackTemplate/);
+  const fixed = [{ ...installer, content: installer.content.replace("vendor/", "assets/") }, { ...vendor, path: "assets/helper" }];
+  assert.ok((await preview(fixed)).skillPreview);
+  assert.equal(vendor.path, "vendor/helper");
+  assert.match(installer.content, /vendor\/helper/);
+});
