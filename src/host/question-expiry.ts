@@ -229,7 +229,7 @@ export class QuestionWatch {
       this.withdraw(question => {
         const bound = question.taskId ?? question.work?.taskId;
         return bound !== undefined ? bound === task.id : question.work !== undefined && question.work.id === task.workRoot?.state.id;
-      }, "work-closed", task.history.at(-1)?.by ?? "host");
+      }, "work-closed", "host");
     };
     tasks.onChange(end);
     if (this.pending.size) tasks.list().forEach(end);
