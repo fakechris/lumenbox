@@ -14,5 +14,8 @@ export function deliveryTool(board: TaskStore, input: Record<string, unknown>, c
     ...(input.action === "accept" ? { checked: context.callsThisTurn?.filter(line => !line.startsWith("Tasks")).slice(-12) } : {}),
   }, context.turnId);
   if (!result) return { text: `No task ${id} on the board.`, isError: true };
-  return { text: result.coerced ?? `${id}: ${input.action} ${result.outcome}; ${result.task.status}. Evidence version: ${result.task.delivery?.version ?? "unknown"}.`, ...(result.outcome === "refused" ? { isError: true } : {}) };
+  // Delivered and not in review: said as what it is, so "doing" is not read as "the submission did not take" (INV-3282).
+  const live = result.task.status === "open" || result.task.status === "doing";
+  const state = input.action === "submit" && result.outcome === "applied" && live ? "delivered; it ends when this turn does" : result.task.status;
+  return { text: result.coerced ?? `${id}: ${input.action} ${result.outcome}; ${state}. Evidence version: ${result.task.delivery?.version ?? "unknown"}.`, ...(result.outcome === "refused" ? { isError: true } : {}) };
 }

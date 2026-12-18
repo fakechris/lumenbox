@@ -43,11 +43,12 @@ test("where a result waits for a person, Confirm is offered exactly to those who
   const shapes: [string, Parameters<typeof delivered>[0], "review" | "done"][] = [
     ["a person's request they asked to see first", { requester: "chris", assigneeId: "bob", signOff: true }, "review"],
     ["a person's request with acceptance criteria", { requester: "chris", assigneeId: "bob", acceptance: "no rule fires twice" }, "review"],
-    ["a person's request other work waits on", { requester: "chris", assigneeId: "bob", blocks: true }, "review"],
+    // Other work waiting on it is not a reason to ask a person: whoever waits looks at it (INV-3282).
+    ["a person's request other work waits on", { requester: "chris", assigneeId: "bob", blocks: true }, "done"],
     ["a person's request with an agent reviewer", { requester: "chris", assigneeId: "bob", signOff: true, reviewerId: "ada" }, "review"],
     ["a person's plain request", { requester: "chris", assigneeId: "bob" }, "done"],
     ["an agent's own task, set up to be accepted", { requester: "bob", assigneeId: "bob", signOff: true }, "review"],
-    ["an agent's own task other work waits on", { requester: "bob", assigneeId: "bob", blocks: true }, "review"],
+    ["an agent's own task other work waits on", { requester: "bob", assigneeId: "bob", blocks: true }, "done"],
     ["an agent's own task with an agent reviewer", { requester: "bob", assigneeId: "bob", reviewerId: "ada" }, "review"],
     ["a teammate's piece, set up to be accepted", { requester: "ada", assigneeId: "bob", acceptance: "cites the rule ids" }, "review"],
     ["an agent's own task with nothing set up", { requester: "bob", assigneeId: "bob" }, "done"],

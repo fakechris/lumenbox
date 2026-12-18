@@ -155,6 +155,7 @@ test("with no check authorized, a person is told the result awaits them only whe
     // A check the person authorized for an agent's task: its record settles it, as before.
     const made = f.tasks.create({ title: "Install the skill", requester: "worker", assigneeId: "worker" })!;
     f.checks.grant(made, MODEL_CHECK, "person");
+    f.tasks.agents = { has: isAgent }; f.tasks.resultChecks = f.checks; // as the host wires the board: the submission reads the grant
     const checked = f.tasks.deliveryCommand(made.id, "submit", "worker", { evidence: ["installed"] })!.task;
     assert.equal(f.checks.authorized(checked), true);
     settleDelivered(f.tasks, checked.id, world);

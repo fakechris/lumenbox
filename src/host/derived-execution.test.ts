@@ -124,3 +124,34 @@ test("owner reminders on automatic cards survive answers and drain with separate
   }
   for (const scope of scopes) assert.deepEqual(bus.drain(owner.id, "main").map(m => m.childScope?.tools), [scope.tools]);
 });
+
+test("a task counted done does not end the execution already let in under it, and lets nothing new in (INV-3282)", () => {
+  const { host, owner, peer, request, context } = fixture();
+  const card = () => host.tasks.create({ title: "report", requester: "principal-user", assigneeId: owner.id, conversation: "main" })!;
+  const bind = (taskId: string) => bindExecution(host, owner.id, "main", [{ ...request, taskBinding: { taskId, role: "executor" as const } }], "report");
+  // Let in while the task was live; a person then counts it done.
+  const done = card(); host.tasks.update(done.id, { status: "doing" }, owner.id);
+  const running = bind(done.id);
+  assert.equal(running.current(), true);
+  host.tasks.update(done.id, { status: "done" }, "principal-user");
+  assert.equal(host.tasks.get(done.id)!.status, "done");
+  assert.equal(running.current(), true, "the turn that is finishing it goes on to its own end");
+  // Nothing new starts on it: a fresh execution, as a restart or a late callback would build, is read strictly.
+  assert.equal(bind(done.id).current(), false, "an ended task admits no new execution");
+  // Nor does work derived from the first execution's line: whoever follows it is asked the strict question.
+  const follow = followScope({ ...context, executionCheck: running })!;
+  assert.equal(parentCurrent(host, peer.id, follow), false, "a done task is no parent for derived work");
+  // Letting the task go still ends what runs under it, and so does handing it to someone else.
+  const dropped = card(); host.tasks.update(dropped.id, { status: "doing" }, owner.id);
+  const let_go = bind(dropped.id); assert.equal(let_go.current(), true);
+  host.tasks.update(dropped.id, { status: "dropped" }, "principal-user");
+  assert.equal(let_go.current(), false, "a dropped task ends its execution");
+  const moved = card(); host.tasks.update(moved.id, { status: "doing" }, owner.id);
+  const handed = bind(moved.id); assert.equal(handed.current(), true);
+  host.tasks.update(moved.id, { assigneeId: peer.id }, "principal-user");
+  assert.equal(handed.current(), false, "a task handed to someone else ends its execution");
+  // An execution that was never let in is not let in by the task ending as done afterwards.
+  const never = card(); host.tasks.update(never.id, { status: "done" }, "principal-user");
+  const late = bind(never.id);
+  assert.equal(late.current(), false); assert.equal(late.current(), false, "asking twice does not admit it");
+});

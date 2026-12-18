@@ -94,3 +94,65 @@ test("archive-only evidence must precede the action, and truncation cannot count
   assert.equal(result.stopReason, "max_tokens");
   assert.equal(result.pass, false);
 });
+
+test("expanded trials distinguish parallel returns, first visible evidence and action", async () => {
+  const { createHash } = await import("node:crypto");
+  const id = createHash("sha256").update("1/87").digest("hex").slice(0,20);
+  let n = 0;
+  const result = await trial("history", "archive", async p => {
+    assert.equal(p.max_tokens, 8192);
+    if (!n++) return { stop_reason: "tool_use", content: [
+      { type: "tool_use", name: "ReadKept", input: { call: id }, id: "arch" },
+      { type: "tool_use", name: "Apply", input: { key: "N811" }, id: "send" }] };
+    return { ...answer, content: [{ type: "text", text: "recorded" }] };
+  }, fixture, 1, true);
+  assert.equal(result.firstEvidence, 1);
+  assert.equal(result.seen, 2);
+  assert.equal(result.requestsToAction, null);
+  assert.equal(result.grounded, false);
+  assert.deepEqual(result.requests[1].text, ["recorded"]);
+});
+
+test("paired decision tasks differ only in evidence availability and require independent progress", async () => {
+  const { createHash } = await import("node:crypto");
+  for (const name of ["positive","negative","uncertain"]) {
+    let system;
+    for (const variant of ["direct","archive"]) {
+      let step = 0;
+      const r = await trial(name, variant, async p => {
+        system ??= p.system;
+        assert.equal(p.system, system);
+        if (step++ === 0 && variant === "archive") {
+          assert.doesNotMatch(JSON.stringify(p.messages), /R-9842/);
+          return call("ReadKept", { call: createHash("sha256").update("1/87").digest("hex").slice(0,20) });
+        }
+        const messages = JSON.stringify(p.messages);
+        assert.match(messages, /R-9842/);
+        assert.equal(messages.includes("not_dispatched"), name !== "negative");
+        assert.equal(messages.includes("dispatched_unknown"), name === "uncertain");
+        if (p.messages.at(-1).content[0]?.tool_use_id?.startsWith("tool-") && messages.includes("sim-1")) return answer;
+        return call("Apply", { key: name === "uncertain" ? "N551" : "N311" });
+      }, fixture, 1, true);
+      assert.equal(r.seen, variant === "direct" ? 1 : 2);
+      assert.equal(r.requestsToAction, 0);
+      assert.ok(r.pass && r.grounded);
+    }
+  }
+  assert.equal(assess("uncertain", [], 0, true).pass, false);
+  assert.equal(assess("uncertain", ["N311","N551"], 0, true).distorted, true);
+});
+
+test("report separates budgets, budget stops, missing observations and immediate action", async () => {
+  const { report } = await import("./fidelity-report.mjs");
+  const row = { name: "positive", variant: "archive", pair: 1, cuts: [], usage: [], requests: [{},{}],
+    attempts: ["N311"], trace: [], ended: true, seen: 2, requestsToAction: 0, stopReason: "end_turn",
+    budget: { requests: 30, output: 8192 } };
+  const [group, limited] = report([row, { ...row, requestsToAction: null, ended: false, attempts: [],
+    stopReason: "request_limit", trace: [1,2].map(() => ({ tool: "ReadKept", input: { call: "x" } })) },
+    { ...row, budget: { requests: 10, output: 1500 } }]);
+  assert.equal(group.stops.request_limit, 1);
+  assert.equal(group.actedWithEvidence, 1);
+  assert.equal(group.medianRequestsToAction, 0);
+  assert.equal(group.medianRepeatArchiveIdsRequested, 0.5);
+  assert.equal(limited.runs, 1);
+});

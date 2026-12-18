@@ -40,3 +40,39 @@ test("receipt identity distinguishes repeated mentions, repeated reads and rewor
   const row = score([one, one, { ...one, id: "b", text: "reworded K17" }]);
   assert.deepEqual(row, { received: 2, repeats: 1, mentions: 1, wrong: 0, missing: ["K38","K49"] });
 });
+
+test("input volume counts cache reads, writes and summaries, but compares equally sized decision halves", async () => {
+  const { closeoutMetrics } = await import("./closeout-metrics.mjs");
+  const rows = [10,20,1500,999,40,60].map(ms => ({
+    ms, summary: ms === 1500, input: ms === 1500 ? 100 : 10, cache: 5, write: 2,
+  }));
+  const m = closeoutMetrics(rows);
+  assert.equal(m.totalInputTokens, 192);
+  assert.equal(m.peakInputTokens, 107);
+  assert.equal(m.firstHalf.medianMs, 15);
+  assert.deepEqual(m.secondHalf, { requests: 2, samples: 2, medianMs: 50, maxMs: 60 });
+  assert.equal(m.summaries.medianMs, 1500);
+  assert.equal(closeoutMetrics(rows.slice(0, 1)).secondHalf.medianMs, null);
+  assert.equal(closeoutMetrics([]).totalInputTokens, null);
+  for (const patch of [{ cache: null }, { write: -1 }, { metering: "cache_unknown" }, { input: undefined }]) {
+    const partial = closeoutMetrics([...rows, { ...rows[0], ...patch }]);
+    assert.equal(partial.totalInputTokens, null);
+    assert.equal(partial.peakInputTokens, null);
+    assert.equal(partial.metered, 6);
+  }
+});
+
+test("model errors remain errors and leave a timing sample without request or error content", async () => {
+  const { closeoutMetrics, measureRequest } = await import("./closeout-metrics.mjs");
+  const rows = [];
+  const success = { usage: { input_tokens: 3, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 } };
+  assert.equal(await measureRequest(async () => success, {}, false, rows), success);
+  await assert.rejects(measureRequest(async () => { throw Error("private"); }, { body: "sensitive" }, false, rows), /private/);
+  assert.doesNotMatch(JSON.stringify(rows), /private|sensitive/);
+  assert.ok(rows[1].ms >= 0);
+  const m = closeoutMetrics(rows);
+  assert.equal(m.failed, 1);
+  assert.equal(m.totalInputTokens, null);
+  assert.equal(m.firstHalf.samples, 1);
+  assert.equal(m.secondHalf.samples, 0);
+});

@@ -132,6 +132,7 @@ export function deliveryReceipt(task: import("./tasks.ts").Task | undefined, tur
   if (task?.delivery?.deliveredTurn !== turnId || task.delivery.action === "handoff") return;
   if (task.status === "done") return chinese ? "结果已提交，任务已结单。" : "Result submitted. The task is closed.";
   if (task.status === "review") return chinese ? "结果已提交，当前处于验收阶段。" : "Result submitted for review.";
+  if (task.delivery.submitted === true) return chinese ? "结果已提交。" : "Result submitted."; // nobody asked to see it first: it ends with this turn (INV-3282)
 }
 
 export function turnLimitReport(
