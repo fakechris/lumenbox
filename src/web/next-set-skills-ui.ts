@@ -61,6 +61,9 @@ function skillHealthChip(item) {
   } else if (item.health === "pending_consent") {
     chip.classList.add("need");
     chip.textContent = t("ui.next.skills.health.pendingConsent");
+  } else if (item.health === "declined") {
+    chip.classList.add("need");
+    chip.textContent = t("ui.next.skills.health.declined");
   } else {
     chip.classList.add("stuck");
     chip.textContent = t("ui.next.skills.health.envNotReady");
@@ -83,7 +86,6 @@ function renderSkillHealthCard(item) {
 
   var badges = el("div", "skill-badges");
   badges.appendChild(el("span", "chip", t("ui.next.skills.source." + (item.source || "personal"))));
-  if (!item.enabled) badges.appendChild(el("span", "chip", t("ui.next.apps.status.paused")));
   card.appendChild(badges);
 
   card.appendChild(el("p", "why", item.description || t("ui.next.skills.noDesc")));
@@ -99,7 +101,7 @@ function renderSkillHealthCard(item) {
       openSettingsPane("doors");
     });
     acts.appendChild(connBtn);
-  } else if (item.health === "pending_consent") {
+  } else if (item.health === "pending_consent" || item.health === "declined") {
     var reviewBtn = el("button", "act-primary", t("ui.next.skills.reviewConsent"));
     reviewBtn.addEventListener("click", function () {
       skillsUi.reviewSlug = skillsUi.reviewSlug === item.slug ? "" : item.slug;
@@ -112,7 +114,7 @@ function renderSkillHealthCard(item) {
       sendPromptToChat(t("ui.next.skills.fixPrompt", { name: item.name || item.slug, reason: item.envReason || "" }));
     });
     acts.appendChild(fixBtn);
-  } else if (item.enabled) {
+  } else {
     var useBtn = el("button", "act", t("ui.next.skills.useInChat"));
     useBtn.addEventListener("click", function () {
       sendPromptToChat(t("ui.next.composer.useSkill", { name: item.name || item.slug }));
@@ -120,17 +122,9 @@ function renderSkillHealthCard(item) {
     acts.appendChild(useBtn);
   }
 
-  var toggleBtn = el("button", "act", t(item.enabled ? "ui.next.apps.pause" : "ui.next.apps.enable"));
-  toggleBtn.addEventListener("click", function () {
-    postJson("/api/skills/toggle", { slug: item.slug, enabled: !item.enabled }).then(function () {
-      toast(t(item.enabled ? "ui.next.skills.paused" : "ui.next.skills.enabled"));
-      loadSkillsUi();
-    }, failed);
-  });
-  acts.appendChild(toggleBtn);
   card.appendChild(acts);
 
-  if (item.health === "pending_consent" && skillsUi.reviewSlug === item.slug) {
+  if ((item.health === "pending_consent" || item.health === "declined") && skillsUi.reviewSlug === item.slug) {
     var box = el("div", "skill-consent-box");
     box.appendChild(el("span", "", item.scriptSummary || t("ui.next.skills.consentDefaultSummary")));
     if (item.canConsent) {

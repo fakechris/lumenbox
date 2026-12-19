@@ -354,7 +354,7 @@ import { readerSnapshot, appConnectorRoute, createOrgConnectorStores, hasChannel
 import { migrateOrgConnectorSecrets } from "../host/org-connectors.ts";
 import { buildServerTopologyDeps } from "./topology-routes.ts";
 import { securityCenterDeps, securityCenterRoute } from "./security-center-routes.ts";
-import { buildServerSkillsDeps, catalogPayload, SkillsPrefsStore, skillsBoxOf, skillsHealthRoute } from "./skills-health-routes.ts";
+import { buildServerSkillsDeps, catalogPayload, skillsBoxOf, skillsHealthRoute } from "./skills-health-routes.ts";
 import { type Handover, handBack, handOverFor } from "./handover-requests.ts";
 import { agentRemoved, broadcastWaits, questionExpired } from "./wait-events.ts";
 import { PersonWaits } from "../host/person-waits.ts";
@@ -649,7 +649,6 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
   setRedactionSource(() => vault.redactionEntries());
   // The OAuth gate over it (INV-422): tokens minted and refreshed here, never shown.
   const { oauth, orgStores } = createOrgConnectorStores(agentboxHome(), vault, registry, () => { principals.reload(); return principals; }, readerSnapshot(() => orchestrator));
-  const skillsPrefs = new SkillsPrefsStore(agentboxHome());
   // Memory as a person sees and corrects it (INV-426): reads the registry's files, writes retractions and edits with a version check, audits to memory-audit.jsonl.
   const memoryAdmin = new MemoryAdmin(registry, join(agentboxHome(), "memory-audit.jsonl"));
   // Connection codes and runner credentials (INV-434): how a machine elsewhere becomes a box here. Codes and credentials are stored hashed and never logged.
@@ -5074,7 +5073,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
           const ownBox = skillsBoxOf(vBoxes, personOf(), principals.installation().mode, registry.box.id, registry.defaultBox().id);
           const scope = { admin: callerRole === "admin", principalId: caller.userId, visibleBoxIds: vBoxes.map(b => b.id), byId: caller.userId ?? orchestrator.people.operator };
           if (await skillsHealthRoute(
-            buildServerSkillsDeps(skillsPrefs, orchestrator, oauth, orchestrator.customConnectors, vault, orgSkills, scope),
+            buildServerSkillsDeps(orchestrator, oauth, orchestrator.customConnectors, vault, orgSkills, scope),
             { route, role: callerRole, principalId: caller.userId, boxId: ownBox, body: () => readJson(req), send: (s, b) => send(res, s, b), adminActRefused: a => adminActRefused(a), log },
           )) return;
         }
