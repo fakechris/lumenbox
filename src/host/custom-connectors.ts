@@ -136,6 +136,7 @@ export function namesSecret(name: string): boolean {
     words.some(word => ["token", "secret", "key", "apikey", "auth", "authorization", "password", "passwd", "pwd", "cookie", "bearer", "credential", "credentials"].includes(word));
 }
 
+const safeDecode = (text: string): string => { try { return decodeURIComponent(text.replace(/\+/g, " ")); } catch { return text; } };
 const looksSecret = (value: string): boolean => INLINE_SECRET_VALUE_RE.test(value.trim()) || credentialIn(value) !== undefined;
 
 /**
@@ -151,17 +152,18 @@ export function sanitizeUrlSecrets(rawUrl: string, keyPrefix: string): {
   const extracted: { key: string; value: string }[] = [];
   const prefix = toSecretKeyName(keyPrefix);
   const take = (key: string, value: string): string => { extracted.push({ key, value }); return `\${${key}}`; };
-  const user = parsed.username ? take(`${prefix}_URL_USER`, decodeURIComponent(parsed.username)) : "";
-  const password = parsed.password ? take(`${prefix}_URL_PASSWORD`, decodeURIComponent(parsed.password)) : "";
+  // Each value is kept exactly as it was written in the address, escapes and all, so filling it back gives the same URL.
+  const user = parsed.username ? take(`${prefix}_URL_USER`, parsed.username) : "";
+  const password = parsed.password ? take(`${prefix}_URL_PASSWORD`, parsed.password) : "";
   const userinfo = user || password ? `${user}${password ? `:${password}` : ""}@` : "";
   const params = (raw: string, part: "QUERY" | "FRAGMENT") => raw.split("&").map(pair => {
     const at = pair.indexOf("=");
     if (at <= 0) return pair;
-    const name = pair.slice(0, at), value = decodeURIComponent(pair.slice(at + 1).replace(/\+/g, " "));
-    if (!value.trim() || value.trim().startsWith("${") || !(namesSecret(name) || looksSecret(value))) return pair;
-    return `${name}=${take(`${prefix}_${part}_${toSecretKeyName(decodeURIComponent(name))}`, value.trim())}`;
+    const name = pair.slice(0, at), raw = pair.slice(at + 1), value = safeDecode(raw);
+    if (!value.trim() || value.trim().startsWith("${") || !(namesSecret(safeDecode(name)) || looksSecret(value))) return pair;
+    return `${name}=${take(`${prefix}_${part}_${toSecretKeyName(safeDecode(name))}`, raw)}`;
   }).join("&");
-  const path = parsed.pathname.split("/").map((segment, at) => segment && looksSecret(decodeURIComponent(segment)) ? take(`${prefix}_PATH_${at}`, decodeURIComponent(segment)) : segment).join("/");
+  const path = parsed.pathname.split("/").map((segment, at) => segment && looksSecret(safeDecode(segment)) ? take(`${prefix}_PATH_${at}`, segment) : segment).join("/");
   const query = parsed.search ? `?${params(parsed.search.slice(1), "QUERY")}` : "";
   const fragment = parsed.hash ? `#${parsed.hash.slice(1).includes("=") ? params(parsed.hash.slice(1), "FRAGMENT") : parsed.hash.slice(1)}` : "";
   return { sanitizedUrl: `${parsed.protocol}//${userinfo}${parsed.host}${path}${query}${fragment}`, extracted };
@@ -563,32 +565,36 @@ export class CustomConnectorStore {
 
   /**
    * Migrates legacy unscoped `mcp_<name>_<KEY>` secret IDs into scope+sandbox-isolated IDs so existing connectors keep
-   * working while never colliding with other scopes/sandboxes (INV-2788), and never reaching further than before
-   * (INV-2812): a record gets a copy only where the legacy secret's own grants already covered it, and otherwise loses that
-   * credential and is switched off to be connected again. A legacy secret nothing names afterwards is removed. A
-   * credential still written in a stored URL or argument is moved into the Vault and left as `${KEY}` there.
+   * working while never colliding with other scopes/sandboxes (INV-2788), and never reaching further or longer than
+   * before (INV-2812): a record gets a copy only where a live grant of the legacy secret already covered it, granted to that
+   * record's scope alone and expiring when that grant did; otherwise it loses the credential and is switched off to be
+   * connected again. A credential still written in a stored URL or argument is moved into the Vault and left as `${KEY}`.
+   * Nothing is removed until the new records are on disk and read back: a legacy secret nothing names then is removed, and
+   * a save that fails leaves every old secret in place and the migration to run again.
    */
   migrateLegacySecretIds(vault: {
     heldValues?(): ReadonlyMap<string, string>;
     list?(): readonly { id: string; grants: readonly { holder: string; expiresAt?: string }[] }[];
-    setSecret?(input: { id: string; value: string; grants: { holder: string }[]; description?: string }): void;
-    put?(id: string, value: string, grants: readonly { holder: string }[], meta?: { label?: string }): void;
+    setSecret?(input: { id: string; value: string; grants: { holder: string; expiresAt?: string }[]; description?: string }): void;
+    put?(id: string, value: string, grants: readonly { holder: string; expiresAt?: string }[], meta?: { label?: string }): void;
     removeSecret?(id: string): unknown;
     remove?(id: string): unknown;
-  }): number {
+  }, now: Date = new Date()): number {
     if (this.migrated) return 0;
     const values = vault.heldValues?.();
     if (!values) return 0;
     this.migrated = true;
+    const before = structuredClone(this.data);
     const grantsOf = new Map((vault.list?.() ?? []).map(secret => [secret.id, secret.grants]));
-    const covers = (sid: string, item: CustomConnectorRecord): boolean => {
-      const grants = grantsOf.get(sid);
-      if (grants === undefined) return false;
-      return grants.some(grant => grant.holder === "*" || (item.boxId !== undefined && grant.holder === `box:${item.boxId}`));
-    };
-    const store = (item: CustomConnectorRecord, key: string, value: string): string => {
+    const holder = (item: CustomConnectorRecord) => item.boxId ? `box:${item.boxId}` : "*";
+    // The live grant of the legacy secret that already reached this record, or undefined: what the copy may have, no more.
+    const covering = (sid: string, item: CustomConnectorRecord): { expiresAt?: string } | undefined => (grantsOf.get(sid) ?? [])
+      .filter(grant => grant.expiresAt === undefined || Date.parse(grant.expiresAt) > now.getTime())
+      .filter(grant => grant.holder === "*" || grant.holder === holder(item))
+      .sort((a, b) => (a.expiresAt === undefined ? 1 : 0) - (b.expiresAt === undefined ? 1 : 0) || Date.parse(b.expiresAt ?? "") - Date.parse(a.expiresAt ?? ""))[0];
+    const store = (item: CustomConnectorRecord, key: string, value: string, expiresAt?: string): string => {
       const newId = buildScopedConnectorSecretId(item.scope, item.boxId, item.name, key);
-      const grants = item.boxId ? [{ holder: `box:${item.boxId}` }] : [{ holder: "*" }];
+      const grants = [{ holder: holder(item), ...(expiresAt !== undefined ? { expiresAt } : {}) }];
       if (vault.setSecret) vault.setSecret({ id: newId, value, grants, description: `${item.name} (migrated)` });
       else vault.put?.(newId, value, grants, { label: `${item.name} (migrated)` });
       return newId;
@@ -607,13 +613,14 @@ export class CustomConnectorStore {
         changed = true;
         const val = values.get(sid);
         nextOwned.delete(sid);
-        if (val === undefined || !covers(sid, item)) {
+        const grant = covering(sid, item);
+        if (val === undefined || grant === undefined) {
           // Not this record's to have: it keeps no credential, and is not left on as though it had one.
           for (const [key, id] of Object.entries(refs)) if (id === sid) delete refs[key];
           item.enabled = false; item.status = "error"; item.lastError = "Its credential belonged to another sandbox. Connect it again.";
           continue;
         }
-        const newId = store(item, sid.slice(4), val);
+        const newId = store(item, sid.slice(4), val, grant.expiresAt);
         for (const [key, id] of Object.entries(refs)) if (id === sid) refs[key] = newId;
         nextIds.push(newId); nextOwned.add(newId);
         migrated++;
@@ -642,12 +649,22 @@ export class CustomConnectorStore {
         anyChanged = true;
       }
     }
+    if (anyChanged) {
+      try {
+        this.save();
+        if (JSON.stringify(readJsonObject(this.filePath)) !== JSON.stringify(JSON.parse(JSON.stringify(this.data)))) throw new Error("the saved connectors did not read back");
+      } catch {
+        // Nothing removed: the old records and their secrets are as they were on disk, and the next start migrates again.
+        this.migrated = false;
+        this.data = before;
+        return 0;
+      }
+    }
     const stillNamed = new Set(this.data.items.flatMap(item => item.secretIds));
     for (const sid of legacyIds) {
       if (stillNamed.has(sid)) continue;
       if (vault.removeSecret) vault.removeSecret(sid); else vault.remove?.(sid);
     }
-    if (anyChanged) this.save();
     return migrated;
   }
 

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { chmodSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createServer, type Server } from "node:http";
@@ -8,6 +8,7 @@ import { connect as netConnect, type AddressInfo } from "node:net";
 import type { DialTarget } from "../egress/outbound.ts";
 import {
   CustomConnectorStore,
+  buildScopedConnectorSecretId,
   customConnectorsToMcpConfigs,
   parseMcpServersJson,
   placeCredentials,
@@ -665,4 +666,70 @@ test("credentials keep their place, and the common ways of writing one are clean
   const args = sanitizeArgsSecrets(["--header", "Authorization: Bearer FAKEhdr123", "X-API-Key: FAKExak", "--keyboard-layout", "us", "--api-key", "FAKEak"], "svc");
   assert.deepEqual(args.sanitizedArgs.slice(0, 5), ["--header", "Authorization: Bearer ${SVC_ARG_AUTHORIZATION_1}", "X-API-Key: ${SVC_ARG_X_API_KEY_2}", "--keyboard-layout", "us"]);
   assert.deepEqual(args.extracted.map(({ value }) => value), ["FAKEhdr123", "FAKExak", "FAKEak"]);
+});
+
+// INV-2812: what a copy may have is what the legacy grant had, no more and no longer: its expiry is kept, an expired
+// grant gives nothing, and a grant to everyone becomes a grant to the record's own box.
+test("migration keeps each grant's expiry, gives nothing for an expired one, and narrows a grant to everyone", () => {
+  const { dir, cleanup } = makeTempHome();
+  try {
+    const store = new CustomConnectorStore(dir);
+    const base = { kind: "mcp" as const, source: "wizard-url" as const, scope: "sandbox" as const, transport: "url" as const, url: "https://x.example.com/mcp", discoveredTools: [], enabled: true, backgroundSync: false, status: "connected" as const };
+    store.upsert({ ...base, name: "dated", boxId: "box-a", secretIds: ["mcp_dated_TOKEN"] });
+    store.upsert({ ...base, name: "lapsed", boxId: "box-a", secretIds: ["mcp_lapsed_TOKEN"] });
+    store.upsert({ ...base, name: "open", boxId: "box-a", secretIds: ["mcp_open_TOKEN"] });
+    const vault = new Map([["mcp_dated_TOKEN", "FAKEdated"], ["mcp_lapsed_TOKEN", "FAKElapsed"], ["mcp_open_TOKEN", "FAKEopen"]]);
+    const grants = new Map<string, { holder: string; expiresAt?: string }[]>([
+      ["mcp_dated_TOKEN", [{ holder: "box:box-a", expiresAt: "2027-01-31T00:00:00.000Z" }]],
+      ["mcp_lapsed_TOKEN", [{ holder: "box:box-a", expiresAt: "2026-12-01T00:00:00.000Z" }]],
+      ["mcp_open_TOKEN", [{ holder: "*" }]],
+    ]);
+    store.migrateLegacySecretIds({
+      heldValues: () => vault, list: () => [...grants].map(([id, g]) => ({ id, grants: g })),
+      setSecret: ({ id, value, grants: g }) => { vault.set(id, value); grants.set(id, g); }, removeSecret: id => { vault.delete(id); grants.delete(id); },
+    }, new Date("2026-12-19T00:00:00.000Z"));
+    const named = (name: string) => store.listAll().find(item => item.name === name)!;
+    assert.deepEqual(grants.get(named("dated").secretIds[0]!), [{ holder: "box:box-a", expiresAt: "2027-01-31T00:00:00.000Z" }]);
+    assert.deepEqual([named("lapsed").secretIds, named("lapsed").enabled], [[], false], "an expired grant gives nothing");
+    assert.deepEqual(grants.get(named("open").secretIds[0]!), [{ holder: "box:box-a" }], "everyone's grant is the record's box's");
+  } finally { cleanup(); }
+});
+
+// INV-2812: nothing old is removed before the new records are on disk. A save that fails leaves the legacy secret and the
+// old records as they were, and the next start migrates.
+test("a migration whose save fails removes nothing, and the next one completes", () => {
+  const { dir, cleanup } = makeTempHome();
+  try {
+    const seed = new CustomConnectorStore(dir);
+    seed.upsert({ name: "gh", kind: "mcp", source: "wizard-url", scope: "installation", transport: "url", url: "https://x.example.com/mcp", secretIds: ["mcp_gh_TOKEN"], discoveredTools: [], enabled: true, backgroundSync: false, status: "connected" });
+    const vault = new Map([["mcp_gh_TOKEN", "FAKEgh"]]);
+    const deps = { heldValues: () => vault, list: () => [{ id: "mcp_gh_TOKEN", grants: [{ holder: "*" }] }], setSecret: ({ id, value }: { id: string; value: string }) => { vault.set(id, value); }, removeSecret: (id: string) => { vault.delete(id); } };
+    const store = new CustomConnectorStore(dir);
+    chmodSync(dir, 0o500);
+    try { assert.equal(store.migrateLegacySecretIds(deps), 0); } finally { chmodSync(dir, 0o700); }
+    assert.equal(vault.get("mcp_gh_TOKEN"), "FAKEgh", "the legacy secret is still there");
+    assert.deepEqual(store.listAll()[0]!.secretIds, ["mcp_gh_TOKEN"], "and so is the record that names it");
+    assert.deepEqual(new CustomConnectorStore(dir).listAll()[0]!.secretIds, ["mcp_gh_TOKEN"], "on disk too");
+    assert.equal(store.migrateLegacySecretIds(deps), 1, "the next start migrates");
+    assert.equal(vault.has("mcp_gh_TOKEN"), false);
+    assert.match(new CustomConnectorStore(dir).listAll()[0]!.secretIds[0]!, /^mcp_org_gh_GH_TOKEN$/);
+  } finally { cleanup(); }
+});
+
+// INV-2812: an address comes back byte for byte, escapes and reserved characters included; one connector's secret is one
+// id, different in another box; and a record saved before credentials kept their place still sends its first as Bearer.
+test("addresses round-trip exactly, secret ids are one per connector and key, and older records keep connecting", () => {
+  const original = "https://us%40er:p%3Ass%2Fw@h.example.com/mcp/ghp_FAKEpath0000000000000000?api_key=a%2Bb%26c%3Dd&x=1&token=t+u#token=t%23z";
+  const { sanitizedUrl, extracted } = sanitizeUrlSecrets(original, "svc");
+  assert.equal(sanitizedUrl.includes("a%2Bb"), false);
+  const refs = Object.fromEntries(extracted.map(({ key }) => [key, key])), held = new Map(extracted.map(({ key, value }) => [key, value]));
+  assert.equal(placeCredentials(sanitizedUrl, undefined, refs, held).url, new URL(original).href);
+
+  assert.notEqual(buildScopedConnectorSecretId("sandbox", "box-a", "gh", "TOKEN"), buildScopedConnectorSecretId("sandbox", "box-b", "gh", "TOKEN"));
+  assert.equal(buildScopedConnectorSecretId("sandbox", "box-a", "gh", "TOKEN"), buildScopedConnectorSecretId("sandbox", "box-a", "gh", "TOKEN"));
+
+  const older = { id: "c1", name: "old", kind: "mcp" as const, source: "wizard-url" as const, scope: "installation" as const, transport: "url" as const, url: "https://x.example.com/mcp",
+    secretIds: ["s1"], discoveredTools: [], enabled: true, backgroundSync: false, status: "connected" as const, createdAt: "", updatedAt: "" };
+  const [config] = customConnectorsToMcpConfigs([older], { heldValues: () => new Map([["s1", "FAKEold"]]) });
+  assert.deepEqual(config!.headers, { Authorization: "Bearer FAKEold" });
 });
