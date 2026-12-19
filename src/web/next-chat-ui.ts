@@ -516,9 +516,7 @@ function drawEntries(target, entries, between, conversation) {
         target.appendChild(feedSurface(tool.surface.surfaceId, tool.surface.title, tool.surface.messages || [], true, conversation, tool.toolUseId));
         drawn[tool.surface.surfaceId] = true;
       });
-      // Something committed to memory is a line of its own, not a step to find inside a fold (next-fold-ui.ts).
-      (entry.tools || []).forEach(function (tool) { if (stepStands(tool)) { flush(); target.appendChild(rememberedRow(tool)); } });
-      var added = (entry.tools || []).filter(function (tool) { return !tool.question && !stepStands(tool) && !((tool.surface || tool.delegate) && !tool.isError); });
+      var added = (entry.tools || []).filter(function (tool) { return !tool.question && !((tool.surface || tool.delegate) && !tool.isError); });
       if (added.length && !stepOrigin) stepOrigin = entry.turnId || entry.at || String(index);
       steps = steps.concat(stepsAt(added, entry.at));
       return;

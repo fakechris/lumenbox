@@ -1182,7 +1182,7 @@ function pageFunction(name: string, globals: Record<string, unknown>, locale: "z
     throw new Error(`${wanted} does not end`);
   };
   // What every page function asks about the page it is on (next-session-ui.ts): the page's own, unless the test gives its own.
-  const scope = ["consentHistory", "sessionRunId", "sessionIsMain", "sessionShows", "sessionHolds", "workedFor", "stepsFold", "stepLine", "stepLooks", "stepsAt", "stepStands", "rememberedRow"].filter(one => one !== name && !(one in globals)).map(source).join("\n");
+  const scope = ["consentHistory", "sessionRunId", "sessionIsMain", "sessionShows", "sessionHolds", "workedFor", "stepsFold", "stepLine", "stepWhole", "stepLooks", "stepsAt"].filter(one => one !== name && !(one in globals)).map(source).join("\n");
   // Inside a function of their own: declared at the top they would become properties of the globals a test hands on to the next call.
   return vm.runInNewContext(`(function () { ${scope}\nreturn (${source(name)}); })()`, withWork(globals)) as (...args: unknown[]) => unknown;
 }

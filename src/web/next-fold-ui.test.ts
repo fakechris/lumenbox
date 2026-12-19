@@ -18,16 +18,18 @@ class Node {
 }
 
 function page(rows: unknown[] = [], shows: (conversation?: string) => boolean = () => true) {
-  const opened: string[] = [];
+  const opened: string[] = [], previews: Record<string, unknown> = {};
   const t = (key: string, vars?: Record<string, unknown>) => key.replace("ui.next.chat.", "") + (vars ? `(${Object.values(vars).join("|")})` : "");
   const context = vm.createContext({
     el: (tag: string, cls?: string, text?: string) => new Node(tag, cls, text ?? ""), t, tCount: (key: string, n: number) => t(key, { n }),
     clip: (text: string, limit: number) => { const flat = String(text ?? "").replace(/\s+/g, " "); return flat.length > limit ? flat.slice(0, limit) + "…" : flat; },
     clock: (iso: string) => iso.slice(11, 16), bytes: (size: number) => `${size} B`, Date, Math, String, Object,
-    chat: { agentId: "ada" }, taskRows: () => rows, sessionShows: shows, openReviewPane: (id: string) => { opened.push(id); },
+    chat: { agentId: "ada", expandedMsgs: {} }, taskRows: () => rows, sessionShows: shows, render: () => {},
+    store: { ui: { deliveredPreviews: { review: previews } } }, deliverablePreview: (task: string, file: { id: string }) => `preview of ${task}/${file.id}`,
+    openReviewPane: (id: string) => { opened.push(id); },
   });
   vm.runInContext(NEXT_FOLD_JS.replaceAll("{{@locale}}", "en"), context);
-  return { run: <T>(code: string) => vm.runInContext(code, context) as T, context, opened };
+  return { run: <T>(code: string) => vm.runInContext(code, context) as T, context, opened, previews };
 }
 
 const AT = (seconds: number) => new Date(Date.UTC(2026, 10, 20, 9, 0, seconds)).toISOString();
@@ -66,7 +68,7 @@ test("a step whose approval lapsed is said as that, in its place, and is not fol
   const ended = (step: { toolUseId?: string }) => step.toolUseId === "r3" ? { head: "read_file", text: "approval expired: read the ledger" } : null;
   const fold = (context.stepsFold as (...args: unknown[]) => Node)([look(1), look(2), look(3), look(4), look(5)], AT(0), AT(9), "k", ended);
   assert.equal(fold.of("fold-group").length, 0, "the run of looking is broken where one never ran");
-  assert.match(fold.children[1]!.children[2]!.text(), /read_file \|  approval expired: read the ledger/);
+  assert.match(fold.children[1]!.children[2]!.text(), /reading a file \|  approval expired: read the ledger/);
   assert.equal(fold.children[1]!.children[2]!.of("step").length, 0, "nothing to open: it did not run");
 });
 
@@ -80,8 +82,20 @@ test("a step says when, and opens on the whole of what it was given and what cam
   assert.equal(box.dataset.foldKey, "k:1", "what a person opened stays open across redraws");
   assert.match(box.children[0]!.text(), /running a command \|  npm test \| 09:00/);
   assert.equal(box.of("step-full")[0]!.textContent, long, "all of it, not the first 160 characters");
-  const huge = line({ name: "bash", detail: "cat big", result: "x".repeat(30000) }).of("step-full")[0]!.textContent;
-  assert.ok(huge.length < 20100 && huge.endsWith("stepCut"), "what a page cannot hold is cut, and says where the rest is");
+  // A result too long to draw at once: its beginning, and one press for all of it, which then stays shown.
+  const tail = "x".repeat(30000) + "THE-END";
+  const cut = line({ name: "bash", detail: "cat big", result: tail, toolUseId: "big" });
+  assert.equal(cut.of("step-full")[0]!.textContent.length, 20000);
+  const more = cut.all().find(node => node.dataset.stepAll === "k:1")!;
+  assert.match(more.textContent, /stepAll\(30,007\)/);
+  more.clicks[0]!();
+  const whole = line({ name: "bash", detail: "cat big", result: tail, toolUseId: "big" });
+  assert.ok(whole.of("step-full")[0]!.textContent.endsWith("THE-END"), "the end of it is there to read");
+  assert.equal(whole.all().some(node => node.dataset.stepAll !== undefined), false);
+
+  // An edit opens on what it changed.
+  const edit = line({ name: "edit_file", detail: "/w/a.ts", result: "ok", diff: { path: "/w/a.ts", lines: [{ op: " ", text: "keep" }, { op: "-", text: "old" }, { op: "+", text: "new" }] } });
+  assert.match(edit.of("step-full")[0]!.textContent, /  keep\n- old\n\+ new\n\nok/);
 
   const plain = line({ name: "list_dir", detail: "/w", at: AT(7) });
   assert.equal(plain.of("step").length, 0, "nothing behind it: nothing to open");
@@ -92,25 +106,37 @@ test("a step says when, and opens on the whole of what it was given and what cam
   assert.match(wordy.of("step-full")[0]!.textContent, /^echo (word ){80}$/, "a long command is whole inside");
 });
 
-test("what was committed to memory and what was delivered are lines of their own, each at its time", () => {
+test("what an agent committed to memory stays a step with the call's own answer: a returned call is not a fact that it was kept", () => {
+  // Review of INV-3303: a note waiting for a person's approval returns like one that was kept, and so does a call with no
+  // answer yet. Both were drawn as "Committed to memory", and the step with the real answer was taken out of the fold.
+  const { context } = page();
+  const waiting = { name: "RememberFact", phrase: { en: "noting something" }, detail: "The export uses UTC.", result: "Kept for the team, waiting for a person's approval: teammates will have it once it is approved, not before." };
+  const fold = (context.stepsFold as (...args: unknown[]) => Node)([look(1), look(2), waiting, { name: "RememberFact", detail: "no answer yet" }, look(3), look(4)], AT(0), AT(20), "k");
+  assert.equal(fold.of("fold-group").length, 0, "steps are drawn in their order: the reads before and after are not gathered across it");
+  assert.equal(fold.children[1]!.children.length, 6);
+  assert.match(fold.children[1]!.children[2]!.of("step-full")[0]!.textContent, /waiting for a person's approval/, "what the call answered is there to read");
+  assert.equal(fold.of("made-row").length, 0);
+  assert.equal(context.stepStands, undefined, "no step is promoted to a line of its own by its name");
+});
+
+test("a delivered file is a line of its own at the time it was delivered, and opens that file: two of one name each open their own", () => {
   const rows = [
-    { id: "t1", assigneeId: "ada", deliverables: [{ id: "d1", name: "report.md", size: 3200, at: AT(30) }, { id: "d2", name: "data.csv", size: 12, at: AT(90) }] },
+    { id: "t1", assigneeId: "ada", deliverables: [{ id: "d1", name: "report.md", size: 3200, at: AT(30) }, { id: "d2", name: "report.md", size: 3300, at: AT(90) }] },
     { id: "t2", assigneeId: "ada", conversation: "routine/other", deliverables: [{ id: "d1", name: "elsewhere.md", size: 1, at: AT(10) }] },
     { id: "t3", assigneeId: "mia", deliverables: [{ id: "d1", name: "not-hers.md", size: 1, at: AT(20) }] },
   ];
-  const { run, opened, context } = page(rows, conversation => conversation === undefined);
-  assert.equal(run(`stepStands({ name: "RememberFact" })`), true);
-  assert.equal(run(`stepStands({ name: "RememberFact", isError: true })`), false, "a failed attempt is a step that went wrong, not a thing remembered");
-  assert.equal(run(`stepStands({ name: "bash" })`), false);
-  assert.match((context.rememberedRow as (tool: unknown) => Node)({ name: "RememberFact", detail: "The export uses UTC." }).text(), /remembered\(The export uses UTC\.\)/);
-
+  const { run, opened, previews } = page(rows, conversation => conversation === undefined);
   const made = run<{ before(entry: unknown): Node[]; rest(): Node[] }>("deliveredAmong()");
   assert.deepEqual(made.before({ at: AT(5) }).length, 0);
   const first = made.before({ at: AT(60) });
   assert.deepEqual(Array.from(first, node => node.dataset.delivered), ["t1/d1"], "before what was said after it; another conversation's and another agent's are not this page's");
   assert.match(first[0]!.text(), /delivered\(report\.md\|3200 B\)/);
+  const second = made.rest();
+  assert.deepEqual(Array.from(second, node => node.dataset.delivered), ["t1/d2"]);
   first[0]!.clicks[0]!();
-  assert.deepEqual(opened, ["t1"], "it opens that delivery beside the page");
-  assert.deepEqual(Array.from(made.rest(), node => node.dataset.delivered), ["t1/d2"]);
+  assert.deepEqual({ ...previews }, { "t1/d1": "preview of t1/d1" }, "the first version's own content, by its id");
+  second[0]!.clicks[0]!();
+  assert.deepEqual({ ...previews }, { "t1/d1": "preview of t1/d1", "t1/d2": "preview of t1/d2" }, "the second opens the second, not the task's list again");
+  assert.deepEqual(opened, ["t1", "t1"], "each beside the page, on that delivery");
   assert.equal(made.rest().length, 0, "each once");
 });

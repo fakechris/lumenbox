@@ -16,8 +16,7 @@ export const UI_NEXT_SESSION: Record<string, readonly [string, string]> = {
   "ui.next.chat.stepsWrongOne": ["{n}步出错", "{n} went wrong"],
   "ui.next.chat.looked": ["查看了{n}处", "Looked at {n} things"],
   "ui.next.chat.lookedOne": ["查看了{n}处", "Looked at {n} thing"],
-  "ui.next.chat.stepCut": ["（更长的内容在这件工作的技术细节里）", "(the rest is in the work's technical detail)"],
-  "ui.next.chat.remembered": ["记住了：{what}", "Committed to memory: {what}"],
+  "ui.next.chat.stepAll": ["查看全部（共{n}字）", "Show all of it ({n} characters)"],
   "ui.next.chat.delivered": ["交付了{name}（{size}）", "Delivered {name} ({size})"],
   "ui.next.chat.deliveredOpen": ["打开", "Open"],
 };

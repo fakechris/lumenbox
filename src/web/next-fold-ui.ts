@@ -1,8 +1,12 @@
 /**
  * The folded line of work in a thread (INV-3303), the same in every session: how long it took to the second, how many
  * steps and how many went wrong, without opening it; opened, a run of looking-at-things is one line, each step says when,
- * and a step opens on the whole of what it was given and what came back. A delivered file and something committed to
- * memory are not steps to find inside a fold: each is a line of its own.
+ * and a step opens on the whole of what it was given, what changed and what came back. A delivered file is not a step to
+ * find inside a fold: it is a line of its own, from the record of the delivery.
+ *
+ * A line of its own is drawn only from a fact the host recorded. That a tool call returned is not one: a note sent for a
+ * person's approval returns like one that was kept, so what an agent committed to memory stays a step, with what the
+ * call answered inside it.
  *
  * Every fold here is a <details> with a key, so what a person opened stays open across the page's redraws (keepEdits).
  */
@@ -44,6 +48,13 @@ function workedFor(from, to) {
 /** The steps of one entry, each knowing when: a step has no time of its own, its entry has. */
 function stepsAt(tools, at) { return at ? tools.map(function (tool) { return tool.at ? tool : Object.assign({ at: at }, tool); }) : tools; }
 
+/** Whether a long step is shown whole: asked for by its key, and kept with what else a person unfolded in this conversation. */
+function stepWhole(key, show) {
+  var kept = typeof chat !== "undefined" && chat.expandedMsgs ? chat.expandedMsgs : null;
+  if (show && kept) kept["step:" + key] = true;
+  return !!(kept && kept["step:" + key]);
+}
+
 /** One step as a line that opens: what it was, when, and inside it the whole of what it was given and what came back. */
 function stepLine(step, key) {
   var item = el("li", step.isError ? "bad" : ""), head = (step.phrase && step.phrase["{{@locale}}"]) || step.name || "";
@@ -54,7 +65,7 @@ function stepLine(step, key) {
   what.appendChild(path ? el("code", "", detail) : el("span", "", " " + clip(detail, 160)));
   var when = typeof clock === "function" && step.at ? clock(step.at) : "";
   // Nothing more to show than the line holds: it stays a plain line.
-  if (!result && detail.replace(/\\s+/g, " ").length <= 160) {
+  if (!result && !(step.diff && step.diff.lines && step.diff.lines.length) && detail.replace(/\\s+/g, " ").length <= 160) {
     item.appendChild(what); if (when) item.appendChild(el("time", "", when));
     return item;
   }
@@ -62,9 +73,20 @@ function stepLine(step, key) {
   if (box.dataset) box.dataset.foldKey = key;
   top.appendChild(what); if (when) top.appendChild(el("time", "", when));
   box.appendChild(top);
-  var full = (path || detail.replace(/\\s+/g, " ").length <= 160 ? "" : detail + (result ? String.fromCharCode(10, 10) : "")) + result;
-  // The whole of it, up to what a page can hold: a longer result is read in the work's technical detail.
-  box.appendChild(el("pre", "step-full", full.length > 20000 ? full.slice(0, 20000) + String.fromCharCode(10) + t("ui.next.chat.stepCut") : full));
+  var line = String.fromCharCode(10), parts = [];
+  if (!path && detail.replace(/\\s+/g, " ").length > 160) parts.push(detail);
+  // What an edit changed, as its lines (line-diff.ts): the change is the step, more than the call's answer is.
+  if (step.diff && Array.isArray(step.diff.lines) && step.diff.lines.length) parts.push(step.diff.lines.map(function (one) { return one.op + " " + one.text; }).join(line));
+  if (result) parts.push(result);
+  var full = parts.join(line + line), all = full.length <= 20000 || stepWhole(key);
+  box.appendChild(el("pre", "step-full", all ? full : full.slice(0, 20000)));
+  if (!all) {
+    // A page is not made to hold every long result at once; the rest of this one is one press away, and stays shown.
+    var more = el("button", "act", t("ui.next.chat.stepAll", { n: full.length.toLocaleString() }));
+    more.type = "button"; if (more.dataset) more.dataset.stepAll = key;
+    more.addEventListener("click", function () { stepWhole(key, true); render(); });
+    box.appendChild(more);
+  }
   item.appendChild(box);
   return item;
 }
@@ -88,7 +110,7 @@ function stepsFold(steps, from, to, key, closedOf) {
   var line = function (step, index) {
     var ended = closed(step), said;
     if (!ended) return stepLine(step, key + ":" + (step.toolUseId || index));
-    said = el("li", ""); said.appendChild(el("b", "", ended.head)); said.appendChild(el("span", "", " " + ended.text));
+    said = el("li", ""); said.appendChild(el("b", "", (step.phrase && step.phrase["{{@locale}}"]) || ended.head)); said.appendChild(el("span", "", " " + ended.text)); // in the reader's words, as any step is
     return said;
   }, at = 0;
   while (at < steps.length) {
@@ -111,17 +133,8 @@ function stepsFold(steps, from, to, key, closedOf) {
   return box;
 }
 
-/** Whether a step is a line of its own in the thread, not a step inside a fold: something the agent committed to memory. */
-function stepStands(tool) { return tool.name === "RememberFact" && !tool.isError; }
-/** What the agent committed to memory, as a line of its own. */
-function rememberedRow(tool) {
-  var row = el("div", "made-row");
-  row.appendChild(el("span", "made-what", t("ui.next.chat.remembered", { what: clip(tool.detail || "", 200) })));
-  return row;
-}
-
 /**
- * The files delivered on this page's work, each a line at the time it was delivered, opening the delivery beside the page.
+ * The files delivered on this page's work, each a line at the time it was delivered, opening that file beside the page.
  * In the order they were made; before(entry) gives the ones older than an entry, rest() the others.
  */
 function deliveredAmong() {
@@ -133,7 +146,12 @@ function deliveredAmong() {
       line.type = "button"; if (line.dataset) line.dataset.delivered = row.id + "/" + file.id;
       line.appendChild(el("span", "made-what", t("ui.next.chat.delivered", { name: file.name, size: typeof bytes === "function" ? bytes(file.size) : "" })));
       line.appendChild(el("span", "why", t("ui.next.chat.deliveredOpen")));
-      line.addEventListener("click", function () { openReviewPane(row.id); });
+      // That delivery, by its id: two files of one name, or two versions of one file, each open their own (next-delivered-ui.ts).
+      line.addEventListener("click", function () {
+        var held = store.ui.deliveredPreviews.review, key = row.id + "/" + file.id;
+        if (!held[key]) held[key] = deliverablePreview(row.id, file);
+        openReviewPane(row.id);
+      });
       made.push({ at: String(file.at || ""), node: line });
     });
   });
