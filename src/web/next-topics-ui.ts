@@ -105,10 +105,10 @@ function topicsBetween(delivered) {
   delivered.forEach(function (row) { var where = row.conversation || "main"; (results[where] = results[where] || []).push(row); });
   ((agent && agent.facts && agent.facts.unreadIn) || []).forEach(function (entry) { unread[entry.conversation] = entry.count; });
   var queue = chat.conversations.concat(chat.topicExtra).filter(function (row) {
-    if (row.id === chat.conversation || seen[row.id]) return false;
+    if (row.id === chat.conversation || seen[row.id] || chat.conversation !== "main") return false; // a session shows itself, not the agent's other topics
     seen[row.id] = true; return true;
   }).map(function (row) { return { at: topicTime(row), draw: function () { return topicNode(row, results[row.id] || [], unread[row.id]); } }; });
-  Object.keys(results).filter(function (where) { return where !== chat.conversation && !seen[where]; }).forEach(function (where) {
+  Object.keys(results).filter(function (where) { return where !== chat.conversation && !seen[where] && chat.conversation === "main"; }).forEach(function (where) {
     results[where].forEach(function (row) { queue.push({ at: String((row.report && row.report.at) || row.createdAt || ""), draw: function () { return resultCard(row); } }); });
   });
   queue.sort(function (x, y) { return x.at.localeCompare(y.at); });
@@ -178,7 +178,7 @@ function openTopic(id, quiet, tail) {
 
 /** Older topics than the thirty newest, asked for. */
 function olderTopicsButton() {
-  if (!(chat.conversationsTotal > chat.conversations.length)) return null;
+  if (!(chat.conversationsTotal > chat.conversations.length) || chat.conversation !== "main") return null;
   var more = el("button", "elsewhere", t("ui.next.chat.older", { n: chat.conversationsTotal - chat.conversations.length }));
   more.disabled = chat.olderPending;
   more.addEventListener("click", function () { loadConversations(chat.agentId, chat.conversations.length); });
@@ -214,7 +214,7 @@ function focusTopic(view) {
 function panelDocked() { return typeof matchMedia === "function" && matchMedia("(min-width: 1100px)").matches; }
 /** Shows a conversation. "beside" is asked from the panel: where the panel stands beside the conversation it stays open, so what was being read is not lost. */
 function showConversation(agentId, conversation, beside) {
-  if (agentId !== chat.agentId) openChat(agentId);
+  if (agentId !== chat.agentId || chat.conversation !== "main") openChat(agentId); // topics open in the main conversation
   enterChat(); if (!(beside && panelDocked())) closePanel();
   if (conversation && conversation !== chat.conversation) chat.focus = conversation; else chat.jump = true;
   render();

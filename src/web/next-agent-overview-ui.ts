@@ -76,7 +76,8 @@ function agentOverviewBlock(agent) {
     body.appendChild(el("div", "title", conversationLabel(talk.id)));
     if (talk.lastReply && talk.lastReply.text) body.appendChild(el("div", "why", String(talk.lastReply.text).replace(/\\s+/g, " ").slice(0, 120)));
     open.appendChild(body);
-    open.addEventListener("click", function () { showConversation(agent.id, talk.id); });
+    // A timed task's conversation or a background run is a session of its own (INV-3300); a topic opens in the main conversation.
+    open.addEventListener("click", function () { if (/^(routine|fork)\\//.test(talk.id)) openSession(agent.id, talk.id); else showConversation(agent.id, talk.id); });
     row.appendChild(open);
     var at = (talk.lastReply && talk.lastReply.at) || talk.lastAt;
     if (at) row.appendChild(el("span", "when", agoText(at)));

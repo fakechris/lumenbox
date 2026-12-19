@@ -1,0 +1,120 @@
+/**
+ * One session in the middle of the page (INV-3300). The main conversation, a timed task's conversation, one run of it and
+ * a background run are the same thing to a reader: what was said, the work folded, and a place to say the next thing. So
+ * they are one target of the chat (`chat.agentId`, `chat.conversation`) drawn by the one thread, never a panel of their
+ * own. What a session is of is kept beside the target in `chat.session`: its label, and for one run of a timed task the
+ * run and its task, whose entries are read from the run's own record instead of the whole conversation.
+ *
+ * Saying something in a session says it in that conversation. A background run is the exception for now: nothing reads a
+ * person's words there once it has ended, so its page says so and points at the conversation it came from.
+ */
+export const NEXT_SESSION_CSS = `
+.session-crumb { display: flex; align-items: center; gap: 6px; min-width: 0; color: var(--muted); font-size: 13px; }
+.session-crumb button { border: 0; background: none; padding: 0; color: inherit; font: inherit; cursor: pointer; text-decoration: underline dotted; }
+.session-crumb .here { color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.session-note { margin: 0 auto; padding: 10px 16px; color: var(--muted); font-size: 13px; text-align: center; }
+`;
+
+export const NEXT_SESSION_JS = `
+/** Opens a session of an agent in the middle: a conversation of its, or with about.run one run of a timed task. */
+function openSession(agentId, conversation, about) {
+  var was = sessionRunId(), now = about && about.run ? String(about.run.run || "") : "";
+  // Another run of the same conversation is another thing to read: what was drawn was the last one's.
+  if (!setChatTarget(agentId, conversation) && was !== now) { chat.live = null; chat.loadedFor = ""; chat.loading = ""; chat.entries = []; chat.unread = []; chat.request++; }
+  chat.session = about || null;
+  if (now) next.scrollTop = 0; // a run is read from its beginning
+  openChat(agentId, conversation);
+}
+function sessionRunId() { return chat.session && chat.session.run ? String(chat.session.run.run || "") : ""; }
+/** Whether a piece of work belongs on this page: all of the agent's in its main conversation, a session's own in a session. */
+function sessionHolds(row) { return chat.conversation === "main" || (row.conversation || "main") === chat.conversation; }
+function sessionIsBackground() { return chat.conversation.indexOf("fork/") === 0; }
+
+/** What this session is called: what it was opened as, else what its conversation is known by. */
+function sessionLabel() {
+  var about = chat.session || {};
+  if (about.label) return about.label;
+  if (about.routine && about.routine.name) return about.routine.name;
+  nameConversation(chat.agentId, chat.conversation, function () { if (next.view === "chat") render(); });
+  return conversationLabel(chat.conversation);
+}
+
+/**
+ * The line over a session saying where it is: the agent's main conversation (one press back to it), what it came from,
+ * and itself. Nothing over the main conversation. A background run's page takes the composer away and says why.
+ */
+function sessionCrumb(agent) {
+  var crumb = $("session-crumb"), note = $("session-note");
+  if (!crumb) return;
+  var inside = !!agent && chat.conversation !== "main";
+  crumb.hidden = !inside; crumb.replaceChildren(); if (note) note.hidden = true;
+  if (!inside) return;
+  var home = el("button", "", t("ui.next.chat.main")), about = chat.session || {};
+  home.type = "button";
+  home.addEventListener("click", function () { openChat(agent.id); });
+  crumb.appendChild(home); crumb.appendChild(el("span", "", "›"));
+  if (about.run && about.routine) {
+    var whole = el("button", "", about.routine.name || about.routine.slug || "");
+    whole.type = "button";
+    whole.addEventListener("click", function () { openSession(agent.id, chat.conversation, { routine: about.routine }); });
+    crumb.appendChild(whole); crumb.appendChild(el("span", "", "›"));
+    crumb.appendChild(el("span", "here", typeof runWhen === "function" ? runWhen(about.run.at) : String(about.run.at || "")));
+  } else crumb.appendChild(el("span", "here", sessionLabel()));
+  if (sessionIsBackground() && note) {
+    $("composer").hidden = true;
+    note.hidden = false; note.textContent = t("ui.next.session.backgroundNote");
+  }
+}
+
+/**
+ * Reads one run's own entries in place of the conversation's (loadThread asks first). True when this session is a run and
+ * the read is under way; the run's record is asked again whenever the conversation's would be, so a run still going is
+ * followed to its end.
+ */
+function sessionRead() {
+  var about = chat.session, run = about && about.run, routine = about && about.routine;
+  if (!run || !routine) return false;
+  var id = chat.agentId, request = ++chat.request, key = chatTarget();
+  chat.loading = id; chat.readFailed = "";
+  var query = "slug=" + encodeURIComponent(routine.slug || "") + "&boxId=" + encodeURIComponent(routine.boxId || "") + "&run=" + encodeURIComponent(run.run);
+  getJson("/api/schedules/runs/process?" + query).then(function (got) {
+    if (request !== chat.request || key !== chatTarget()) return;
+    chat.entries = got.entries || []; chat.unread = [];
+    if (got.run) about.run = got.run;
+    about.elsewhere = !!got.elsewhere; about.inferred = !!got.inferred;
+    chat.loadedFor = id; chat.loading = "";
+    if (next.view === "chat") render();
+  }, function (error) {
+    if (request !== chat.request || key !== chatTarget()) return;
+    chat.loading = ""; chat.readFailed = chatTarget(); failed(error);
+    if (next.view === "chat") render();
+  });
+  return true;
+}
+
+/**
+ * Whether an event of this conversation is not this page's to draw: the page shows one earlier run, and what happens in
+ * the conversation now is a later one's. Something said or started there by a person is the exception, and moves the page
+ * to the whole conversation, where it is.
+ */
+function sessionPast(event) {
+  var about = chat.session, run = about && about.run;
+  if (!run || (typeof nextRunKind === "function" && nextRunKind(run.outcome) === "running")) return false;
+  if (event.type === "prompt") { openSession(chat.agentId, chat.conversation, { routine: about.routine }); return false; }
+  return true;
+}
+
+/** The session in the address, so a reload stays in it: the conversation, and for one run its task and its id. */
+function sessionAddress(url) {
+  var about = chat.session || {};
+  if (chat.conversation === "main") return;
+  url.searchParams.set("session", chat.conversation);
+  if (about.run && about.routine) { url.searchParams.set("routine", about.routine.slug || ""); url.searchParams.set("box", about.routine.boxId || ""); url.searchParams.set("run", about.run.run); }
+}
+function sessionFromAddress() {
+  var params = new URLSearchParams(location.search), session = params.get("session"), run = params.get("run");
+  if (!session || session === "main") return;
+  chat.conversation = session;
+  chat.session = run && params.get("routine") ? { routine: { slug: params.get("routine"), boxId: params.get("box") || "" }, run: { run: run } } : null;
+}
+`;
