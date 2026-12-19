@@ -169,7 +169,7 @@ test("tool set shrinks to messaging-only without a box", () => {
 
 // INV-2836: between being let in and its first round a turn can still fail, and none of that is inside the block
 // whose ending reports a goal turn. The loop must hear of the end anyway, or it counts the turn as running for good.
-test("a continuation turn that fails while it opens — a task binding gone stale, a rollover that cannot open — still ends for the goal loop", async () => {
+test("a continuation turn that fails while it opens — its card let go, a rollover that cannot open — still ends for the goal loop", async () => {
   const { registry, cleanup } = fixture();
   const home = tempDir("agentbox-goal-opening-");
   try {
@@ -212,8 +212,8 @@ test("a continuation turn that fails while it opens — a task binding gone stal
     assert.equal(tasks.get(task.id)!.pursuit!.spent.errorStreak, 1, "a failed continuation, under the retry rule");
     assert.deepEqual(arranged.map(timer => timer.ms), [RETRY_BACKOFF_MS], "with a retry arranged: the loop no longer counts the dead turn as running");
 
-    // The card moved to somebody else while the turn was opening: the turn refuses to run under a binding that no longer holds.
-    await assert.rejects(open({ before: () => { tasks.update(task.id, { assigneeId: bob.id }, "principal-user"); } }), /admitted task binding is no longer valid/);
+    // The card was let go while the turn was opening: the turn does not run under work that is no longer wanted.
+    await assert.rejects(open({ before: () => { tasks.update(task.id, { status: "dropped" }, "principal-user"); } }), /Turn aborted/);
     assert.deepEqual(reports.map(report => [report.marker.seq, report.how]), [[1, "failed"], [2, "failed"]], "that end is reported too, once");
   } finally {
     cleanup();

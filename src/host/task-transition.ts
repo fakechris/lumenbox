@@ -274,6 +274,10 @@ function update(task: Task, changes: TaskUpdate, by: string, run: string | undef
     const reason = gate.refuses?.(input);
     if (reason !== undefined) return refuse(gate.rule, reason);
   }
+  // Work under way stays with whoever is doing it. Nobody asked for a card to change hands mid-work, and every reader of
+  // "whose is it" would have to know it could; someone else is given the work as a card of their own (INV-3290).
+  if (changes.assigneeId !== undefined && task.assigneeId !== undefined && (changes.assigneeId ?? undefined) !== task.assigneeId && task.status !== "open")
+    return refuse("held", `${task.id} is already under way as ${task.assigneeId}'s. To have someone else do this, end or drop it and create a task for them.`);
   const at = now.toISOString();
   const origin: TaskChangeOrigin = changes.origin ?? resolveOrigin(by, task.assigneeId, world.agents?.has(by) === true);
   if (origin === "agent" && changes.level !== undefined && changes.level > (task.level ?? 4))

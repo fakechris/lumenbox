@@ -58,15 +58,13 @@ for (const event of ["stop", "drop"] as const) for (const point of ["before-subm
   });
 }
 
-// Work given to someone else after it was submitted: the turn that delivered it has lost the task, and does not end it for
-// its new owner. Given back at once, the old delivery does not stand again either: who holds the card now is not the question.
-for (const event of ["reassign", "reassign-and-back"] as const) for (const point of ["after-submit", "closing"] as const) {
-  test(`${event} while the turn is ${point}: what the old turn delivered does not end the work`, async () => {
-    const seen = await turn(point, event);
-    assert.equal(seen.happened, "applied");
-    assert.notEqual(seen.status, "done", `ended as ${seen.closed} by a turn that ${seen.ends.join(",")}`);
-    assert.notEqual(seen.ends[0], "completed", "the turn admitted under the old assignment is over");
-    if (point === "after-submit") assert.equal(seen.late, false, "and dispatches nothing after the work was given away");
+// Work under way is not given to someone else (INV-3290): the change is refused whoever asks, and the turn doing the work
+// ends as itself and ends the work with what it delivered.
+for (const point of ["before-submit", "after-submit", "closing"] as const) {
+  test(`given to someone else while the turn is ${point}: refused, and the work ends as its own agent delivered it`, async () => {
+    const seen = await turn(point, "reassign");
+    assert.match(seen.happened, /already under way/);
+    assert.deepEqual([seen.ends, seen.status, seen.closed, seen.reply, seen.late], [["completed"], "done", "delivery", FINAL, true]);
   });
 }
 
@@ -220,39 +218,5 @@ for (const meanwhile of ["nothing", "the same result said again from the web doo
     assert.match(seenAtWake, /^done\|.*Final: totals corrected\./, "the piece had ended, with the turn's last word on it, when the one waiting was woken");
     // Not asserted, because it does not hold yet (INV-3289): what the one waiting can read of the piece. Its details are
     // its assignee's to read, and the wake says only that it finished.
-  } finally { episode.cleanup(); }
-});
-
-// Given away and given back, the turn let in on the first holding cannot earn the ending again by submitting something new;
-// the holder's next turn, let in on the holding it has now, delivers as any turn does.
-test("given away and back: the old turn submits nothing more, and a new turn on the task delivers", async () => {
-  const old = await turn("after-submit", "reassign-and-back", { nextStep: "resubmit" });
-  assert.deepEqual([old.ends[0] === "completed", old.status, old.closed], [false, "doing", undefined]);
-
-  const tasks = new TaskStore(join(tempDir("delivery-timing-"), "tasks.jsonl"));
-  let calls = 0, again = 0, back = () => {};
-  const ends: string[] = [];
-  const episode = await runEpisode({
-    team: [{ name: "Ada" }, { name: "Bob" }], says: [], tasks,
-    onBusEvent: found => { if (found.type === "turn_ended") ends.push(found.outcome.how); },
-    script: async () => {
-      if (calls++ === 0) return { call: "Tasks", input: { action: "submit", id: "t1", note: "Written." } };
-      if (calls === 2) { await new Promise<void>(resolve => setImmediate(resolve)); back(); return { say: FINAL }; }
-      return again++ === 0 ? { call: "Tasks", input: { action: "submit", id: "t1", note: "Checked again.", evidence: ["final proof"] } } : { say: FINAL };
-    },
-    drive: async ({ bus, frontId, registry }) => {
-      const ask = (messageId: string) => bus.sendFromUser(frontId, "Please write the report.", fixtureAdmission({ conversation: "main", messageId, principalId: "p-chris", taskBinding: { taskId: "t1", role: "executor" } }));
-      back = () => { tasks.update("t1", { assigneeId: registry.resolve("Bob").id }, "p-chris"); tasks.update("t1", { assigneeId: frontId }, "p-chris"); };
-      tasks.create({ title: "Write the report", requester: "p-chris", conversation: "main", assigneeId: frontId });
-      tasks.update("t1", { status: "doing" }, frontId);
-      ask("first"); await bus.wake(frontId); await bus.idle();
-      assert.equal(tasks.get("t1")!.status, "doing", "the first turn's delivery did not end work that was taken from it");
-      ask("second"); await bus.wake(frontId); await bus.idle();
-      await new Promise<void>(resolve => setImmediate(resolve));
-    },
-  });
-  try {
-    const task = tasks.get("t1")!;
-    assert.deepEqual([ends.at(-1), task.status, task.history.at(-1)!.closed], ["completed", "done", "delivery"]);
   } finally { episode.cleanup(); }
 });

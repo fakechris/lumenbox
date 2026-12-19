@@ -84,27 +84,31 @@ Blocked first and submitted after is the opposite fact, and ends with the turn. 
 "does this go into review" is asked again as the turn ends: a reviewer named, or a look asked for,
 after the submission sends the work into review under its own delivery.
 
-### Held, and held again
+### Work under way stays whose it is
 
 Four reviews each found one fault of the same shape: two readings of the card were equal, and it was
 taken that nothing had happened between them. A different turn id was read as a dead turn, an unchanged
-status as nothing said, the same assignee as the same assignment. What can be taken away and given
-back is not known by its present value.
+status as nothing said, the same assignee as the same assignment. The last of these led to a counter
+of how often a card had changed hands, then to carrying that counter through everything a turn
+derives, then to handing a running piece of work from one agent to another.
 
-- A delivery's standing is ended on the write that says something after it (`afterWrite`), so a later
-  reader has nothing to compare.
-- A turn is let in on one holding of its task. The board counts, as it writes, each time a card is
-  taken from its holder: given to another, moved to another conversation, let go. The turn goes on
-  while that count is the one it was let in on. Given away and given back, the card is held again and
-  the old turn is not the one holding it: it dispatches nothing more, and a new turn delivers as any
-  turn does. The count is not kept on the card and not across a restart; no turn outlives one.
+Nobody had asked for that. The assignee was a field of the first board that could be written at any
+time; the page has no control for it, no prompt suggests it, and the records of a running installation
+held no case of work changing hands while it ran. Agents work in contexts of their own: what passes
+between them is a task, its result and its evidence, never an execution. So the write is refused
+instead of given a meaning:
+
+- **A card that has started is not given to someone else.** The change is refused at the one place
+  every door goes through (`update` in task-transition.ts). An open card is assigned as before. To have
+  someone else do the work, the card is ended or dropped and they are given one of their own.
+- The counter is gone, and with it the question of what a derived execution inherits.
+- A delivery's standing is still ended on the write that says something after it (`afterWrite`): that
+  is about what a person or the agent said of the result, and is unrelated to who holds the card.
 - `delivery-pairs-*.sweep.ts` hold three statements against every ordered pair of events at each point
   of a turn, instead of a case per pair: taken work is not gone on with, only a delivery left standing
-  ends the work, and work nothing took ends as delivered.
-
-Open, and found by that sweep (INV-3290): a card given to someone else while its turn runs keeps the
-old holder's request as its work root, so a person's "done" or a drop after it leaves the card ended
-and the root interrupted. Those pairs are named in the test and skipped there until it is settled.
+  ends the work, and work nothing took ends as delivered. The sweep lists what the code allows, not
+  what the product needs: it is how the 27 pairs behind INV-3290 were found, and the answer to them
+  was to remove the event, not to settle each pair.
 
 ## 3a. Not solved here: what the one who waits can read
 

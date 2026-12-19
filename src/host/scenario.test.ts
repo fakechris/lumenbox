@@ -5110,27 +5110,27 @@ test("agent suggestions during a user request remain internal until a person com
 
 test("an agent asked to create team work learns when it is actually visible in All work", async () => {
   const tasks = new TaskStore(null), visibility: string[] = [];
-  let reassignedPlanItem: string | undefined, planVisibility: string | undefined;
+  let planItem: string | undefined, planVisibility: string | undefined;
   let takingPlan = false;
   const episode = await runEpisode({
     team: [{ name: "Ada", tools: ["Tasks"] }, { name: "Runner", tools: ["Tasks"] }], tasks, says: [],
     drive: async ({ bus, registry, frontId, say }) => {
       await say("Create a shared task Bob can see.");
-      const parent = tasks.create({ title: "Audit inventory", requester: "web", assigneeId: frontId, conversation: "main" })!;
-      [reassignedPlanItem] = planCards(tasks).open({ agentId: frontId, parent: "main", taskId: parent.id, plan: { brief: "Audit inventory", items: ["Desk"], prompt: "Review {{item}}" } });
-      assert.ok(reassignedPlanItem);
       const runner = registry.resolve("Runner").id;
-      assert.equal(tasks.update(reassignedPlanItem, { assigneeId: runner }, frontId)?.task.assigneeId, runner);
-      bus.sendFromUser(runner, "Take the reassigned plan item.", fixtureAdmission());
+      const parent = tasks.create({ title: "Audit inventory", requester: "web", assigneeId: runner, conversation: "main" })!;
+      [planItem] = planCards(tasks).open({ agentId: runner, parent: "main", taskId: parent.id, plan: { brief: "Audit inventory", items: ["Desk"], prompt: "Review {{item}}" } });
+      assert.ok(planItem);
+      assert.equal(tasks.get(planItem)!.assigneeId, runner);
+      bus.sendFromUser(runner, "Take the plan item.", fixtureAdmission());
       await bus.wake(runner);
       await bus.idle();
     },
     script: ({ agent, round, messages }) => {
       if (agent !== "Ada") {
-        if (reassignedPlanItem === undefined || planVisibility !== undefined) return undefined;
+        if (planItem === undefined || planVisibility !== undefined) return undefined;
         if (!takingPlan) {
           takingPlan = true;
-          return { call: "Tasks", input: { action: "take", id: reassignedPlanItem } };
+          return { call: "Tasks", input: { action: "take", id: planItem } };
         }
         planVisibility = JSON.stringify(messages.at(-1)?.content);
         return { say: "I took the plan item." };

@@ -80,7 +80,7 @@ test("a callback losing custody during its await cannot deliver or register furt
   assert.deepEqual(pendingWork.open(), []);
 });
 
-test("goal and task continuations recheck the board when the assignee changes", () => {
+test("goal and task continuations recheck the board when the card is let go", () => {
   const {host, owner, peer, request} = fixture();
   const task = host.tasks.create({title:"quarterly", requester:"principal-user", assigneeId:owner.id, conversation:"main",
     pursuit:newPursuit({objective:"quarterly", workId:"quarterly"})})!;
@@ -88,7 +88,7 @@ test("goal and task continuations recheck the board when the assignee changes", 
   const checks = [{goal}, {taskBinding:{taskId:task.id, role:"executor" as const}}].map(fields =>
     bindExecution(host, owner.id, "main", [{...request, ...fields}], "quarterly"));
   assert.ok(checks.every(check => check.current()));
-  host.tasks.update(task.id, {assigneeId:peer.id}, "principal-user");
+  host.tasks.update(task.id, {status:"dropped"}, "principal-user");
   assert.ok(checks.every(check => !check.current()));
 });
 
@@ -141,15 +141,16 @@ test("a task counted done does not end the execution already let in under it, an
   // Nor does work derived from the first execution's line: whoever follows it is asked the strict question.
   const follow = followScope({ ...context, executionCheck: running })!;
   assert.equal(parentCurrent(host, peer.id, follow), false, "a done task is no parent for derived work");
-  // Letting the task go still ends what runs under it, and so does handing it to someone else.
+  // Letting the task go still ends what runs under it.
   const dropped = card(); host.tasks.update(dropped.id, { status: "doing" }, owner.id);
   const let_go = bind(dropped.id); assert.equal(let_go.current(), true);
   host.tasks.update(dropped.id, { status: "dropped" }, "principal-user");
   assert.equal(let_go.current(), false, "a dropped task ends its execution");
+  // Work under way is not handed to someone else (INV-3290): the change is refused, and the execution goes on.
   const moved = card(); host.tasks.update(moved.id, { status: "doing" }, owner.id);
-  const handed = bind(moved.id); assert.equal(handed.current(), true);
-  host.tasks.update(moved.id, { assigneeId: peer.id }, "principal-user");
-  assert.equal(handed.current(), false, "a task handed to someone else ends its execution");
+  const kept = bind(moved.id); assert.equal(kept.current(), true);
+  assert.match(host.tasks.update(moved.id, { assigneeId: peer.id }, "principal-user")!.coerced!, /already under way/);
+  assert.deepEqual([host.tasks.get(moved.id)!.assigneeId, kept.current()], [owner.id, true]);
   // An execution that was never let in is not let in by the task ending as done afterwards.
   const never = card(); host.tasks.update(never.id, { status: "done" }, "principal-user");
   const late = bind(never.id);

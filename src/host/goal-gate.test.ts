@@ -312,8 +312,8 @@ test("duplicate verdict fields do not settle a goal", () => {
   }
 });
 
-test("a verifier cannot settle after transfer or a person changing authority during its manifest read", async () => {
-  for (const change of ["transfer", "pause", "replace"] as const) {
+test("a verifier cannot settle after a person changing authority during its manifest read", async () => {
+  for (const change of ["pause", "replace"] as const) {
     let block = false, release!: (value: Map<string, string>) => void;
     const h = harness({ manifest: async () => block ? new Promise(resolve => { release = resolve; }) : new Map([["/home/box/work/q3.md", "aaa"]]) });
     try {
@@ -324,15 +324,12 @@ test("a verifier cannot settle after transfer or a person changing authority dur
       assert.equal(h.gate.verifierMayRun([{ goal: original } as never]), false);
       await h.gate.verifierEnded({ marker: original, conversation: h.pursuit().verifying!.conversation, how: "done", worked: true, finalText: REPORT_PASS });
       assert.equal(h.pursuit().status, "verifying", "late prior claim report cannot settle the new claim");
-      if (change === "transfer") h.tasks.update(h.task.id, { assigneeId: "other" }, "principal-user");
-      else block = true;
+      block = true;
       const pending = h.gate.verifierEnded({ marker: h.wakes.at(-1)!.goal!, how: "done", worked: true, finalText: REPORT_PASS });
-      if (change !== "transfer") {
-        h.tasks.setPursuit(h.task.id, p => change === "pause" ? ({ ...p, status: "paused", pausedReason: "person" }) : ({ ...p, status: "active", workId: "replacement" }), "person changed authority");
-        release(new Map([["/home/box/work/q3.md", "aaa"]]));
-      }
+      h.tasks.setPursuit(h.task.id, p => change === "pause" ? ({ ...p, status: "paused", pausedReason: "person" }) : ({ ...p, status: "active", workId: "replacement" }), "person changed authority");
+      release(new Map([["/home/box/work/q3.md", "aaa"]]));
       await pending;
-      assert.equal(h.pursuit().status, change === "pause" ? "paused" : change === "replace" ? "active" : "verifying");
+      assert.equal(h.pursuit().status, change === "pause" ? "paused" : "active");
       assert.equal(h.pursuit().lastVerdict, undefined);
     } finally { h.cleanup(); }
   }

@@ -120,9 +120,7 @@ export function bindExecution(host: World, agent: string, conversation: string, 
   };
   // Let in once, by the strict reading; after that its own task ending as done does not put it out (INV-3282). The mark is
   // this object's: an execution rebuilt after a restart, or a new one on the same task, is read strictly again.
-  // What it was let in on is one holding of the task: given away and given back, the task is held again and not by this.
-  let admitted = false, hold: number | undefined;
-  const own = lineage.task && !prior?.task ? lineage.task.id : undefined;
+  let admitted = false;
   const valid = () => {
     if (scope && !parentCurrent(host, agent, scope)) return false;
     if (prior?.work && first.work && !sameRequest(prior.work, first.work)) return false;
@@ -131,9 +129,8 @@ export function bindExecution(host: World, agent: string, conversation: string, 
       if (!run || run.id !== root || run.state !== "taken" || run.resources?.active === false) return false;
     }
     // Only its own task is read this way: a task it inherited from the execution it derives from is still that one's to hold.
-    const held = own === undefined ? undefined : host.tasks?.holdOf(own);
-    const current = (!admitted || held === hold) && lineageCurrent(host, lineage, agent, admitted && !prior?.task);
-    if (current && !admitted) { admitted = true; hold = held; }
+    const current = lineageCurrent(host, lineage, agent, admitted && !prior?.task);
+    if (current) admitted = true;
     return current;
   };
   const card = lineage.task && host.tasks?.get(lineage.task.id);

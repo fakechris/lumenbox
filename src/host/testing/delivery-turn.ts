@@ -9,16 +9,15 @@ import { TaskStore } from "../tasks.ts";
 
 export const LATE = `${DOCKER_WORK}/after.txt`, FINAL = "The report is ready.";
 export type Point = "before-submit" | "after-submit" | "closing";
-export type Event = "accept" | "done" | "send-back" | "sweep" | "stop" | "drop" | "reassign" | "reassign-and-back";
+export type Event = "accept" | "done" | "send-back" | "sweep" | "stop" | "drop" | "reassign";
 
 /** One turn: a file, a submission, one more call, a closing reply. `event` happens once, as the model call at `point` is in flight. */
-export async function turn(point: Point, event: Event | Event[], options: { signOff?: boolean; nextStep?: "resubmit" } = {}) {
+export async function turn(point: Point, event: Event | Event[], options: { signOff?: boolean } = {}) {
   const tasks = new TaskStore(join(tempDir("delivery-timing-"), "tasks.jsonl"));
   const steps: ScriptedReply[] = [
     { call: "write_file", input: { path: `${DOCKER_WORK}/report.md`, content: "# Report" } },
     { call: "Tasks", input: { action: "submit", id: "t1", note: "Written." } },
-    options.nextStep === "resubmit" ? { call: "Tasks", input: { action: "submit", id: "t1", note: "Updated.", evidence: ["final proof"] } }
-      : { call: "write_file", input: { path: LATE, content: "one more note" }, saying: "One more note." },
+    { call: "write_file", input: { path: LATE, content: "one more note" }, saying: "One more note." },
     { say: FINAL },
   ];
   const at = { "before-submit": 1, "after-submit": 2, closing: 3 }[point];
@@ -37,10 +36,7 @@ export async function turn(point: Point, event: Event | Event[], options: { sign
     },
     drive: async ({ bus, frontId, sweep, registry }) => {
       one = event => {
-        if (event === "reassign" || event === "reassign-and-back") {
-          const given = tasks.update("t1", { assigneeId: registry.resolve("Bob").id }, "p-chris")?.coerced ?? "applied";
-          return event === "reassign" ? given : tasks.update("t1", { assigneeId: frontId }, "p-chris")?.coerced ?? given;
-        }
+        if (event === "reassign") return tasks.update("t1", { assigneeId: registry.resolve("Bob").id }, "p-chris")?.coerced ?? "applied";
         if (event === "accept") return tasks.deliveryCommand("t1", "accept", "p-chris")?.outcome ?? "none";
         if (event === "done") return tasks.update("t1", { status: "done" }, "p-chris")?.coerced ?? "applied";
         if (event === "send-back") return tasks.update("t1", { status: "doing", note: "Add the totals." }, "p-chris")?.coerced ?? "applied";

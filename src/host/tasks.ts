@@ -629,17 +629,8 @@ export class TaskStore {
     return events;
   }
 
-  /**
-   * How many times this card has been taken from whoever held it: given to someone else, moved to another conversation, or
-   * let go. Counted as it is written, never read back from the card, because the same holder twice is two holds: who holds
-   * it now cannot say whether it was ever taken away (INV-3282). Not kept across a restart, and nothing bound to a hold is.
-   */
-  private readonly taken = new Map<string, number>();
-  holdOf(id: string): number { return this.taken.get(id) ?? 0; }
   private saveTask(task: Task, progressWrite = false, durable = false): void {
-    const was = this.tasks.get(task.id), previous = was?.progress;
-    if (was && (was.assigneeId !== task.assigneeId || was.conversation !== task.conversation || task.status === "dropped" && was.status !== "dropped"))
-      this.taken.set(task.id, this.holdOf(task.id) + 1);
+    const previous = this.tasks.get(task.id)?.progress;
     const progress = alignTaskProgress(task, progressWrite ? task.progress : previous ?? task.progress);
     const next = { ...task, ...(progress ? { progress } : {}) };
     this.append({ kind: "task", task: next }, durable || !!task.workRoot || progressWrite || previous !== progress);
