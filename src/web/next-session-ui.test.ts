@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import vm from "node:vm";
 import { NEXT_CHAT_JS } from "./next-chat-ui.ts";
+import { NEXT_READ_JS } from "./next-read-ui.ts";
 import { NEXT_SESSION_JS } from "./next-session-ui.ts";
 
 class Node {
@@ -42,7 +43,7 @@ function page(search = "") {
     conversationLabel: (id: string) => "talk:" + id, nameConversation: () => {},
   });
   // The real target and its key; opening the chat is the page's, noted here.
-  vm.runInContext(`${source("setChatTarget")}\n${source("chatTarget")}\n${NEXT_SESSION_JS}
+  vm.runInContext(`${NEXT_READ_JS}\n${source("setChatTarget")}\n${source("chatTarget")}\n${NEXT_SESSION_JS}
     function render() { renders++; }
     function openChat(agentId, conversation) { setChatTarget(agentId, conversation); opened.push(chatTarget()); }`, context);
   const run = <T>(code: string) => vm.runInContext(code, context) as T;
@@ -57,7 +58,7 @@ test("each run of a timed task is its own thing to read: another run of the same
   assert.equal(run("chat.conversation"), "routine/mdr");
   assert.equal(run("next.scrollTop"), 0, "a run is read from its beginning");
   assert.equal(run("sessionRead()"), true);
-  assert.deepEqual(asked, ["/api/schedules/runs/process?slug=mdr&boxId=b1&run=r1"]);
+  assert.deepEqual(asked, ["/api/schedules/runs/process?slug=mdr&boxId=b1&run=r1", "/api/schedules/results?slug=mdr&boxId=b1&run=r1&limit=1"], "its record, and what the results ledger holds of it");
   await answer({ entries: [{ kind: "text", text: "first run" }], run: { run: "r1", at: "08:00", outcome: "blocked" } });
   assert.equal(run("chat.loadedFor"), "sec");
   assert.equal(run("chat.entries.length"), 1);
@@ -139,7 +140,7 @@ test("a reload stays in the session: the address names the conversation, and for
   assert.equal(again.run("chat.conversation"), "routine/mdr");
   assert.equal(again.run("sessionRunId()"), "r1");
   again.run("sessionRead()");
-  assert.deepEqual(again.asked, ["/api/schedules/runs/process?slug=mdr&boxId=b1&run=r1"]);
+  assert.equal(again.asked[0], "/api/schedules/runs/process?slug=mdr&boxId=b1&run=r1");
 
   const main = page("?agent=sec");
   main.run(`chat.agentId = "sec"; sessionFromAddress()`);

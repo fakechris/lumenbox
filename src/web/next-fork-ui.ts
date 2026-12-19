@@ -104,6 +104,9 @@ function forkDisplay(fork) {
   return { status: report.status === "failed" ? "failed" : "stuck", reason: report.detail || t("ui.next.fork.noReason") };
 }
 
+/** One titled part of a background run's inspector. */
+function runPart(title) { var part = el("section", "run-part"); part.appendChild(el("h2", "group", title)); return part; }
+
 function forkStatusLabel(status) {
   var key = "ui.next.fork." + (status || "running");
   return t(key);

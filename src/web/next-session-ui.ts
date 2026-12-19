@@ -60,6 +60,7 @@ function sessionCrumb(agent) {
     crumb.appendChild(whole); crumb.appendChild(el("span", "", "›"));
     crumb.appendChild(el("span", "here", typeof runWhen === "function" ? runWhen(about.run.at) : String(about.run.at || "")));
   } else crumb.appendChild(el("span", "here", sessionLabel()));
+  if (about.run && chat.loadedFor === agent.id && typeof runHead === "function") $("view").appendChild(runHead(about));
   if (sessionIsBackground() && note) {
     $("composer").hidden = true;
     note.hidden = false; note.textContent = t("ui.next.session.backgroundNote");
@@ -81,7 +82,7 @@ function sessionRead() {
     if (request !== chat.request || key !== chatTarget()) return;
     chat.entries = got.entries || []; chat.unread = [];
     if (got.run) about.run = got.run;
-    about.elsewhere = !!got.elsewhere; about.inferred = !!got.inferred;
+    about.elsewhere = !!got.elsewhere; about.inferred = !!got.inferred; about.coverage = got.coverage || ""; about.brief = got.brief || "";
     chat.loadedFor = id; chat.loading = "";
     if (next.view === "chat") render();
   }, function (error) {
@@ -89,6 +90,9 @@ function sessionRead() {
     chat.loading = ""; chat.readFailed = chatTarget(); failed(error);
     if (next.view === "chat") render();
   });
+  // What the results ledger holds of this run is its own read, said as it stands over the thread (next-run-ui.ts).
+  var still = function () { return chat.session === about && key === chatTarget(); };
+  pageRead(about, "delivered", function () { return getJson("/api/schedules/results?" + query + "&limit=1").then(function (held) { return (held.results || [])[0] || null; }); }, still, function () { if (next.view === "chat") render(); });
   return true;
 }
 

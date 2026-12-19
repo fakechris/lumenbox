@@ -56,7 +56,7 @@ function page() {
     invalidateAuto: () => { (context.auto as { read: number }).read++; },
     getJson: (path: string) => { asked.push(path); return new Promise(resolve => { answers.push(resolve); }); },
     postJson: (path: string, body: unknown) => { posted.push({ path, body }); return Promise.resolve({}); },
-    failed: () => {}, renderScreen: () => { (context as { renders: number }).renders++; },
+    failed: () => {}, toast: () => {}, renderScreen: () => { (context as { renders: number }).renders++; },
     openSession: (...args: unknown[]) => { opened.push(["session", ...args]); }, openChat: (...args: unknown[]) => { opened.push(["chat", ...args]); },
   });
   vm.runInContext(NEXT_LOGIC_JS.replace(/: \w+(\[\])?(?= [=,)])|: "[^)]*?"(?=\) \{)/g, ""), context);
@@ -83,10 +83,16 @@ test("the timed tasks tab lists the agent's own, each with its switch; a task op
   assert.deepEqual(asked, ["/runs?slug=mdr&limit=30"]);
   await answer({ runs: RUNS });
   pane = run<Node>(`routinesTab({ id: "sec", name: "Security operations" })`);
-  const runs = pane.of("kid");
+  const runs = pane.of("kid").filter(node => node.of("title").length > 0);
   assert.deepEqual(runs.map(node => node.of("title")[0]!.textContent), ["@12-19T12:00", "@12-19T00:00", "@12-18T00:00"], "a window it skipped is not a run to open");
   assert.match(runs[1]!.text(), /<ok> · 风险 6\/10/);
   assert.equal(runs[0]!.of("chip-run").length, 1, "the one still going says so");
+
+  // Running it now is the task's own, on its opened row: the same call the timed tasks page makes.
+  const now = pane.of("act")[0]!;
+  assert.equal(now.textContent, "现在运行");
+  now.clicks[0]!(); await settle();
+  assert.deepEqual(JSON.parse(JSON.stringify(posted.at(-1))), { path: "/api/schedules/run", body: { slug: "mdr" } });
 
   runs[1]!.of("open")[0]!.clicks[0]!();
   runs[2]!.of("open")[0]!.clicks[0]!();

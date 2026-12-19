@@ -2544,18 +2544,18 @@ export const STEPS = [
       await routine.click();
       const rows = c.page.locator("#view .runs .fact");
       c.routineResultTexts = [];
-      // Each run opens whole over the list (INV-3256, INV-3264): its own delivered text, what it was told, and its own words.
-      const whole = c.page.locator("#panel");
+      // Each run opens as a session in the middle (INV-3302, INV-3264): its own delivered text and what it was told over its own words.
+      const whole = c.page.locator("#view");
       for (const n of [2, 1]) {
         await rows.filter({ hasText: `Result from run ${n}` }).getByRole("button", { name: c.t("ui.next.run.open"), exact: true }).click();
-        if (!await until(c.page, async () => (await whole.locator("[data-run-delivered]").allTextContents()).some(Boolean) && (await whole.locator(".run-steps li.said").count()) > 0, 5000, 100)) throw new Error(`routine run ${n} did not show a result or its steps`);
+        if (!await until(c.page, async () => (await whole.locator("[data-run-delivered]").allTextContents()).some(Boolean) && inc(await whole.locator(".thread").innerText().catch(() => ""), `Result from run ${n}`), 5000, 100)) throw new Error(`routine run ${n} did not show a result or its words`);
         c.routineResultTexts.unshift((await whole.locator("[data-run-delivered]").allTextContents())[0]);
         if (n === 2) {
-          c.runOpened = inc(await whole.innerText(), c.t("ui.next.run.brief")) && (await whole.locator(".run-steps li.said").allTextContents()).some(text => inc(text, "Result from run 2"));
-          c.runOpenedOverList = await rows.first().isVisible();
           c.runOpenedText = await whole.innerText();
+          c.runOpened = inc(c.runOpenedText, c.t("ui.next.run.brief")) && inc(await c.page.locator("#session-crumb").innerText(), name);
         }
-        await c.page.locator("#panel-close").click();
+        await c.page.evaluate(() => navigateView("auto"));
+        if (!await until(c.page, () => rows.first().isVisible(), 3000, 100)) await routine.click();
       }
       await c.page.locator(".agent .title").getByText("Ada", { exact: true }).first().click();
       await c.page.locator("#screen-toggle").click();
@@ -2575,7 +2575,7 @@ export const STEPS = [
     expect: async c => [
       ...want(c.routineSnapshotStale, "the overview must follow a routine-page snapshot taken before the results existed"),
       ...want(!inc(c.runOpenedText, c.t("ui.next.run.inferred")), "the run was matched by time, not by the id its opening carries"),
-      ...want(c.runOpened && c.runOpenedOverList && !inc(c.runOpenedText, "Result from run 1"), `the opened run must show its brief and its own words over the list: ${c.runOpenedText}`),
+      ...want(c.runOpened && !inc(c.runOpenedText, "Result from run 1"), `the opened run must show, under its task's name, what it was told and its own words and no other run's: ${c.runOpenedText}`),
       ...want(c.defaultRoutineOpened, "the agent's timed tasks tab did not open its routine's latest run in the middle, alone and under its name"),
       ...want(c.backInMain, "the line over the run did not go back to the main conversation"),
       ...want(c.routineResultsClose && c.routineResultTexts.join("|") === "Result from run 1|Result from run 2",
@@ -2585,7 +2585,9 @@ export const STEPS = [
     needs: 0,
   },
   {
-    name: "asking about a failed routine run twice keeps the edited draft and the docked panel",
+    // INV-3302: a run is a session. Its page has no buttons of its own; what a person wants of it they say there, and what
+    // they type there is that conversation's, not the main one's.
+    name: "a failed run's page says what went wrong, offers no button of its own, and keeps what is typed there apart from the main conversation",
     act: async c => {
       const name = "WALK-ROUTINE-QUESTION";
       const { slug } = await c.api("/api/automations", {
@@ -2598,23 +2600,33 @@ export const STEPS = [
       await c.open();
       await c.page.evaluate(() => navigateView("auto"));
       await c.page.locator("#view .row button.open").filter({ hasText: name }).click();
-      await c.page.locator("#view .runs").getByRole("button", { name: c.t("ui.next.run.open"), exact: true }).first().click();
-      const ask = c.page.locator("#panel").getByRole("button", { name: c.lang === "zh" ? /^去问\s*Ada$/ : /^Ask Ada$/ });
-      const composer = c.page.locator("#composer-text");
-      await ask.click();
-      const drafted = await composer.inputValue();
-      c.runDrafted = inc(drafted, name);
-      const edited = drafted + " Was the sample saved?";
-      await composer.fill(edited);
-      await ask.click();
-      c.runDraftKept = await composer.inputValue() === edited && await ask.isVisible();
+      const open = c.page.locator("#view .runs").getByRole("button", { name: c.t("ui.next.run.open"), exact: true }).first();
+      await open.click();
+      const head = c.page.locator("#view .run-head"), composer = c.page.locator("#composer-text"), crumb = c.page.locator("#session-crumb");
+      await head.waitFor({ state: "visible" });
+      c.failedRunHead = await head.innerText();
+      c.failedRunButtons = await head.locator("button").count();
+      c.failedRunCrumb = await crumb.innerText();
+      const typed = "Was the sample saved?";
+      await composer.fill(typed);
+      await crumb.locator("button").first().click(); // back to the main conversation
+      c.mainDraft = await composer.inputValue();
+      await c.page.evaluate(() => navigateView("auto"));
+      // The page may come back with the task still opened on its runs; it is opened only where it is not.
+      if (!await until(c.page, () => open.isVisible(), 3000, 100)) await c.page.locator("#view .row button.open").filter({ hasText: name }).click();
+      await open.click();
+      await head.waitFor({ state: "visible" });
+      c.runDraftKept = await composer.inputValue() === typed;
       await composer.fill("");
-      await c.page.locator("#panel-close").click();
+      await crumb.locator("button").first().click();
       await c.api("/api/schedules/pause", { slug });
     },
     expect: async c => [
-      ...want(c.runDrafted, "Ask did not draft a question about the failed run"),
-      ...want(c.runDraftKept, "asking again lost the edited draft or closed the docked run panel"),
+      ...want(inc(c.failedRunHead, c.t("ui.next.auto.outcome.failed")), `the run's page does not say it failed: ${c.failedRunHead}`),
+      ...want(c.failedRunButtons === 0, "a run's page offers buttons of its own"),
+      ...want(inc(c.failedRunCrumb, "WALK-ROUTINE-QUESTION"), `the line over the run does not name its timed task: ${c.failedRunCrumb}`),
+      ...want(c.mainDraft === "", `what was typed on the run's page showed in the main conversation: ${c.mainDraft}`),
+      ...want(c.runDraftKept, "what was typed on the run's page was not there on coming back to it"),
     ],
     needs: 0,
   },

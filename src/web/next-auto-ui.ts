@@ -293,11 +293,12 @@ function runSends(line, run, routine, receipts) {
   receipts.forEach(function (item) { if (item.kind === "send" || item.kind === "notification") sent = true; });
   if (run.outcome === "done" && !sent && run.lastDeliveryMs == null) line.appendChild(el("span", "why", t("ui.next.auto.sent.noReceipt")));
   if (!routine || !routine.slug || run.outcome === "running" || run.outcome === "skipped" || run.outcome === "unchanged") return;
-  // One way in (INV-3264): the run opened whole, with what it produced and how it did it (next-run-ui.ts).
-  if (run.run && typeof openRunPanel === "function") {
+  // One way in (INV-3264): the run opened as a session in the middle of the page (INV-3302), with what it produced over how it
+  // did it. A run from before timed tasks had a conversation of their own is read in its agent's chat, by the button beside this.
+  if (run.run && run.own && run.conversation && run.agentId) {
     var whole = el("button", "act", t("ui.next.run.open"));
     whole.setAttribute("data-run-open", run.run);
-    whole.addEventListener("click", function () { openRunPanel(routine, run); });
+    whole.addEventListener("click", function () { openSession(run.agentId, run.conversation, { routine: routine, run: run }); });
     line.appendChild(whole);
   }
 }

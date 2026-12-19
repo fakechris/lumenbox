@@ -94,6 +94,17 @@ function sideRoutineRow(agent, routine) {
   });
   row.appendChild(open); row.appendChild(toggle); box.appendChild(row);
   if (!opened) return box;
+  // Running it now is the task's, said once here; what a person wants of one run they say on that run's page.
+  if (!routine.paused && !routine.ended && !toggle.hidden) {
+    var now = el("button", "act", t("ui.next.auto.run")), bar = el("div", "kid");
+    now.type = "button";
+    now.addEventListener("click", function () {
+      now.disabled = true;
+      postJson("/api/schedules/run", { slug: routine.slug, boxId: routine.boxId })
+        .then(function () { toast(t("ui.next.auto.started")); sideRunsRead(routine, key); invalidateAuto(); renderScreen(); }, function (error) { now.disabled = false; failed(error); });
+    });
+    bar.appendChild(now); box.appendChild(bar);
+  }
   var runs = screen2.sideRuns && screen2.sideRuns.key === key ? screen2.sideRuns : null;
   if (!runs || runs.rows === null) box.appendChild(el("p", "kid-note", t(runs && runs.failed ? "ui.next.chat.readFailed" : "ui.next.auto.reading")));
   else if (!runs.rows.length) box.appendChild(el("p", "kid-note", t("ui.next.auto.noRuns")));
