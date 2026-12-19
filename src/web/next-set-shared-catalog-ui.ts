@@ -137,8 +137,7 @@ function renderSharedCatalogBlock(view, kind) {
       var ch = el("div", "shcat-head");
       ch.appendChild(el("span", "shcat-title", item.name));
       var trackChip = el("span", "chip");
-      if (item.track === "required") trackChip.classList.add("done");
-      trackChip.textContent = t(item.track === "required" ? "ui.next.shcat.trackRequired" : "ui.next.shcat.trackShared");
+      trackChip.textContent = t("ui.next.shcat.trackShared");
       ch.appendChild(trackChip);
       card.appendChild(ch);
 
@@ -200,17 +199,15 @@ function renderOrgCatalogAdminBlock(view) {
       card.appendChild(el("span", "shcat-title", item.name + " (" + item.kind.toUpperCase() + ")"));
       card.appendChild(el("p", "why", t("ui.next.shcat.byAuthor", { author: item.authorName || "" }) + (item.description ? " · " + item.description : "")));
       // What approving it runs, as members will get it: nobody approves a thing they were not shown (INV-2811).
-      var runs = [item.endpointUrl, [item.command].concat(item.args || []).filter(Boolean).join(" "), item.body].filter(Boolean).join("\n\n");
+      var runs = [item.endpointUrl, [item.command].concat(item.args || []).filter(Boolean).join(" "), item.body].filter(Boolean).join("\\n\\n");
       if (runs) { card.appendChild(el("p", "why", t("ui.next.shcat.runs"))); card.appendChild(el("pre", "shcat-runs", runs)); }
       if ((item.secretSlots || []).length) card.appendChild(el("p", "why", t("ui.next.shcat.secretsAsked", { slots: item.secretSlots.join(", ") })));
       var acts = el("div", "acts");
       var okShared = el("button", "act-primary", t("ui.next.shcat.approveShared"));
-      var okReq = el("button", "act", t("ui.next.shcat.approveRequired"));
       var rej = el("button", "act-danger", t("ui.next.shcat.reject"));
       okShared.addEventListener("click", function () { postJson("/api/org-catalog/review", { id: item.id, action: "approve_shared" }).then(loadShcatUi, failed); });
-      okReq.addEventListener("click", function () { postJson("/api/org-catalog/review", { id: item.id, action: "approve_required" }).then(loadShcatUi, failed); });
       rej.addEventListener("click", function () { postJson("/api/org-catalog/review", { id: item.id, action: "reject" }).then(loadShcatUi, failed); });
-      acts.appendChild(okShared); acts.appendChild(okReq); acts.appendChild(rej);
+      acts.appendChild(okShared); acts.appendChild(rej);
       card.appendChild(acts);
       grid.appendChild(card);
     });

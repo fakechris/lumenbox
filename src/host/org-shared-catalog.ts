@@ -3,7 +3,8 @@
  *
  * Dual categories: `mcp` | `skill`
  * Dual tracks:
- *   - `required` (组织标配): Admin-only, auto-distributed to target scope (preserves INV-2222 script consent).
+ *   - `required` (组织标配): withdrawn (INV-2811). Nothing ever distributed it or filled its members' secrets, so none is
+ *     created any more; an older one reads as a shared item each member enables for themselves.
  *   - `shared` (社内共享库): Opt-in catalog; zero context overhead for members who have not enabled it.
  *
  * Security & persistence invariants:
@@ -117,8 +118,8 @@ function slotNameFromKey(raw: string): string {
  */
 function scrubText(text: string, slots: Set<string>, counter: { n: number }): string {
   const held: string[] = [];
-  const hold = (slot: string) => { held.push(`{{SECRET:${slot}}}`); return ` \u0000${held.length - 1}\u0000 `; };
-  const aside = text.replace(/\{\{SECRET:[A-Z0-9_]+\}\}/g, found => { held.push(found); return ` \u0000${held.length - 1}\u0000 `; });
+  const hold = (slot: string) => { held.push(`{{SECRET:${slot}}}`); return ` \uE000${held.length - 1}\uE001 `; };
+  const aside = text.replace(/\{\{SECRET:[A-Z0-9_]+\}\}/g, found => { held.push(found); return ` \uE000${held.length - 1}\uE001 `; });
   const clean = SHAPES.reduce((done, shape) => done.replace(shape, found => {
     counter.n++;
     const userinfo = /^([a-z][a-z0-9+.-]*:\/\/)/i.exec(found);
@@ -127,7 +128,7 @@ function scrubText(text: string, slots: Set<string>, counter: { n: number }): st
     return hold("PERSONAL_API_TOKEN");
   }), aside);
   // Held behind spaces, which no credential shape runs across, and given back without them.
-  return clean.replace(/ \u0000(\d+)\u0000 /g, (_, at: string) => held[Number(at)]!);
+  return clean.replace(/ \uE000(\d+)\uE001 /g, (_, at: string) => held[Number(at)]!);
 }
 
 /** Arguments with the connectors' reading of which flags carry a secret, then every credential shape, made slots. */
@@ -229,8 +230,20 @@ export function checkPersistencePaths(input: Pick<SharedCatalogSubmission, "comm
 
 export function isItemActiveForMember(item: SharedCatalogItem, principalId: string): boolean {
   if (item.status !== "published") return false;
-  if (item.track === "required") return true;
+  // An older "required" item was never installed for anyone: it is on for a member who turned it on, like any other.
   return Boolean(item.enabledBy[principalId]);
+}
+
+/** A stored item cleaned by today's rules: what it would be had it been submitted now. Cleaning a clean item changes nothing. */
+function cleanedItem(item: SharedCatalogItem): SharedCatalogItem {
+  const { sanitized } = sanitizeSharedSubmission({ kind: item.kind, name: item.name, endpointUrl: item.endpointUrl, command: item.command,
+    args: item.args, headers: item.headers ?? {}, env: item.env ?? {}, body: item.body });
+  return {
+    ...item, headers: sanitized.headers, env: sanitized.env,
+    ...(item.endpointUrl !== undefined ? { endpointUrl: sanitized.endpointUrl } : {}), ...(item.command !== undefined ? { command: sanitized.command } : {}),
+    ...(item.args !== undefined ? { args: sanitized.args ?? [] } : {}), ...(item.body !== undefined ? { body: sanitized.body } : {}),
+    secretSlots: [...new Set([...(item.secretSlots ?? []), ...sanitized.secretSlots])],
+  };
 }
 
 export function orgSharedCatalogPath(home: string = agentboxHome()): string {
@@ -249,15 +262,17 @@ export class OrgSharedCatalogStore {
   reload(): void {
     this.data = { allowDirectMemberShare: false, items: [] };
     if (!existsSync(this.filePath)) return;
+    let stored: SharedCatalogItem[];
     try {
       const raw = JSON.parse(readFileSync(this.filePath, "utf8")) as Partial<SharedCatalogFile>;
-      this.data = {
-        allowDirectMemberShare: raw?.allowDirectMemberShare === true,
-        items: Array.isArray(raw?.items) ? raw.items : [],
-      };
+      stored = Array.isArray(raw?.items) ? raw.items : [];
+      this.data = { allowDirectMemberShare: raw?.allowDirectMemberShare === true, items: stored.map(cleanedItem) };
     } catch {
       this.data = { allowDirectMemberShare: false, items: [] };
+      return;
     }
+    // An item saved before the cleaning knew a shape keeps no credential of it: cleaned as it is read, and written so (INV-2811).
+    if (JSON.stringify(this.data.items) !== JSON.stringify(stored)) this.save();
   }
 
   private save(): void {
@@ -295,8 +310,8 @@ export class OrgSharedCatalogStore {
 
     const { sanitized, strippedSlots, redactedCount } = sanitizeSharedSubmission(input);
     const now = new Date().toISOString();
-    // Only an Admin may create `required` track items directly; members always target `shared`.
-    const track: SharedCatalogTrack = actor.admin && actor.requestedTrack === "required" ? "required" : "shared";
+    // Every new item is shared: the required track promised an installation nothing performs (INV-2811).
+    const track: SharedCatalogTrack = "shared";
     const status: SharedCatalogStatus = actor.admin || this.data.allowDirectMemberShare ? "published" : "pending_review";
 
     const item: SharedCatalogItem = {
@@ -322,7 +337,7 @@ export class OrgSharedCatalogStore {
 
   review(
     id: string,
-    decision: { action: "approve_shared" | "approve_required" | "reject"; note?: string },
+    decision: { action: "approve_shared" | "reject"; note?: string },
   ): SharedCatalogItem | undefined {
     const existing = this.data.items.find(item => item.id === id);
     if (!existing) return undefined;
@@ -330,7 +345,7 @@ export class OrgSharedCatalogStore {
       existing.status = "rejected";
     } else {
       existing.status = "published";
-      existing.track = decision.action === "approve_required" ? "required" : "shared";
+      existing.track = "shared";
     }
     if (decision.note !== undefined) existing.reviewNote = decision.note;
     existing.updatedAt = new Date().toISOString();

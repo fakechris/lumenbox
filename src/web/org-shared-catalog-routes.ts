@@ -3,7 +3,7 @@
  *   - GET  /api/org-catalog          (admin & driver: published catalog + pending queue for admin / own pending for driver)
  *   - POST /api/org-catalog/preview  (admin & driver: dry-run secret sanitization + docs/122 persistence check)
  *   - POST /api/org-catalog/submit   (admin & driver: sanitized share to org)
- *   - POST /api/org-catalog/review   (admin only, ledger-recorded: approve_shared / approve_required / reject)
+ *   - POST /api/org-catalog/review   (admin only, ledger-recorded: approve_shared / reject)
  *   - POST /api/org-catalog/policy   (admin only, ledger-recorded: toggle allowDirectMemberShare)
  *   - POST /api/org-catalog/toggle   (admin & driver: opt in/out of a shared catalog item)
  *   - POST /api/org-catalog/remove   (admin only, ledger-recorded: remove item)
@@ -160,7 +160,8 @@ export async function orgSharedCatalogRoute(deps: OrgSharedCatalogDeps, ctx: Org
     const body = await ctx.body();
     const id = String(body.id ?? "").trim();
     const action = body.action;
-    if (action !== "approve_shared" && action !== "approve_required" && action !== "reject") {
+    // Promoting to "required" is no longer offered (INV-2811): it promised an installation nothing performs.
+    if (action !== "approve_shared" && action !== "reject") {
       ctx.send(400, apiError("org-catalog-review-invalid"));
       return true;
     }

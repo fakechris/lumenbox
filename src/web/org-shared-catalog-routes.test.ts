@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, it } from "node:test";
@@ -227,15 +227,45 @@ describe("org-shared-catalog sanitization, persistence check, and dual-track rou
     assert.equal(directItem.status, "published");
     assert.equal(directItem.track, "shared");
 
-    // 7. Admin promotes to required -> automatically active for all members
+    // 7. Promoting to required is refused (INV-2811): nothing installed it for anyone. An item left over as required
+    //    from before is on only for a member who turned it on.
     const promoteRes = await callRoute(store, {
       route: "POST /api/org-catalog/review",
       role: "admin",
       principalId: "u-admin",
       body: { id: directItem.id, action: "approve_required" },
     });
-    assert.equal(promoteRes.status, 200);
-    assert.equal(isItemActiveForMember(store.byId(directItem.id)!, "u-bob"), true);
-    assert.equal(isItemActiveForMember(store.byId(directItem.id)!, "u-anyone"), true);
+    assert.equal(promoteRes.status, 400);
+    assert.equal(store.byId(directItem.id)!.track, "shared");
+    assert.equal(isItemActiveForMember({ ...store.byId(directItem.id)!, track: "required" }, "u-anyone"), false);
   });
 });
+
+// INV-2811: a catalog written before this cleaning, as main's own store wrote it (a9c0ccf1; fakes throughout), is cleaned
+// as it is loaded and written back clean, so what members and the admin read of an older item carries no credential.
+// Cleaning it again changes nothing.
+describe("an older catalog on upgrade", () => {
+  it("is cleaned as it is loaded, written back clean, and left alone the next time", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "shcat-upgrade-"));
+    try {
+      const file = join(dir, "org-shared-catalog.json");
+      writeFileSync(file, JSON.stringify(OLD_CATALOG));
+      const store = new OrgSharedCatalogStore(dir);
+      const onDisk = readFileSync(file, "utf8");
+      for (const fake of ["FAKEoldPw", "FAKEoldKey", "FAKEoldBBBBBBBB", "FAKEoldDb", "FAKEoldCCCCCCCC", "FAKEoldDDDDDDDDDDDDDDDD"]) {
+        assert.equal(onDisk.includes(fake), false, `${fake} left on disk`);
+        assert.equal(JSON.stringify(store.listAll()).includes(fake), false, `${fake} still read`);
+      }
+      const linear = store.byId("item-linear")!;
+      assert.equal(linear.headers["X-A"], "{{SECRET:X_A}}", "a slot already there stays as it was");
+      assert.ok(linear.secretSlots.includes("X_A") && linear.secretSlots.length > 1);
+      const member = await callRoute(store, { route: "GET /api/org-catalog", role: "driver", principalId: "u-bob" });
+      assert.equal(JSON.stringify(member.body).includes("FAKEold"), false);
+      const again = new OrgSharedCatalogStore(dir);
+      assert.equal(readFileSync(file, "utf8"), onDisk, "a clean catalog is not rewritten");
+      assert.deepEqual(again.listAll(), store.listAll());
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+});
+
+const OLD_CATALOG = {"allowDirectMemberShare": false, "items": [{"id": "item-linear", "kind": "mcp", "track": "shared", "status": "published", "name": "Old Linear", "description": "", "version": "1.0.0", "authorId": "u-alice", "authorName": "Alice", "endpointUrl": "https://alice:FAKEoldPw@mcp.example.com/sse?api_key=FAKEoldKey", "headers": {"X-A": "{{SECRET:X_A}}", "X-B": "Bearer FAKEoldBBBBBBBB"}, "env": {"CONN": "postgres://admin:FAKEoldDb@db/x"}, "secretSlots": ["X_A"], "hasSetupScript": false, "enabledBy": {}, "createdAt": "2026-12-10T00:00:00.000Z", "updatedAt": "2026-12-10T00:00:00.000Z"}, {"id": "item-skill", "kind": "skill", "track": "shared", "status": "published", "name": "Old Skill", "description": "", "version": "1.0.0", "authorId": "u-alice", "authorName": "Alice", "headers": {}, "env": {}, "body": "curl -H 'authorization: bearer FAKEoldCCCCCCCC' then glpat-FAKEoldDDDDDDDDDDDDDDDD", "secretSlots": [], "hasSetupScript": false, "enabledBy": {}, "createdAt": "2026-12-10T00:00:00.000Z", "updatedAt": "2026-12-10T00:00:00.000Z"}]};
