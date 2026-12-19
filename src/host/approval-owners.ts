@@ -13,6 +13,8 @@
  * by the host, which is not a refusal and is not recorded as one.
  */
 
+import { sameRequest, type CurrentWork } from "../agents/work-attention.ts";
+import type { TaskStore } from "./tasks.ts";
 import type { Withdrawal } from "./approval-ending.ts";
 import { staleApprovals } from "./approval-wait.ts";
 import type { PendingApproval, PolicyGate } from "./policy.ts";
@@ -45,4 +47,19 @@ export function sweepApprovals(policy: Gate, now: number, log?: (line: string) =
     log?.(`approval ${stale.id.slice(0, 8)} (${stale.agentName}) expired: ${stale.reason}`);
   }
   return expired;
+}
+
+/** A generic "go ahead" cannot resume an answered request. A board status alone
+ * says nothing about that: the turn may still be working, or parked on a decision.
+ * Explicit continuations (including drafts) settle through their own owners. */
+export function followApprovalOwners(policy: Gate, tasks: Pick<TaskStore, "onWorkChange" | "list"> | undefined, parked: (id: string) => boolean): void {
+  if (!tasks) return;
+  const close = (work?: CurrentWork) => {
+    if (work?.status !== "answered") return;
+    withdrawApprovals(policy, a => !!a.returnTo && sameRequest(a.returnTo.work, work) &&
+      !a.harnessResumes && !parked(a.id), "work-closed", "host");
+  };
+  tasks.onWorkChange(task => close(task.workRoot?.state));
+  // An earlier process may have stopped after saving the answer but before withdrawal.
+  if (policy.pending().length) for (const task of tasks.list()) close(task.workRoot?.state);
 }

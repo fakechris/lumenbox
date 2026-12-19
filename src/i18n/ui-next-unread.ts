@@ -36,7 +36,7 @@ export const UI_NEXT_UNREAD: Record<string, readonly [string, string]> = {
   "ui.next.need.pending": ["等你决定", "Needs you"],
   "ui.next.need.addressed": ["已处理", "Addressed"],
   "ui.next.need.moreActions": ["更多选项", "More options"],
-  "ui.next.need.retryPrompt": ["请重新发起「{title}」，之前的请求已过期。", "Please retry “{title}” — the previous request expired."],
+  "ui.next.chat.pastConsents": ["已结束的审批（{n}）", "Closed approvals ({n})"],
   "ui.next.side.snoozed": ["已延后{n}", "Snoozed {n}"],
   "ui.next.side.resolvedToday": ["今日已处理{n}", "Resolved today {n}"],
   "ui.next.agent.deliverables": ["{n}个交付物", "{n} deliverables"],

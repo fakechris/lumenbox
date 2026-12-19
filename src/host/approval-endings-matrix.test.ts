@@ -16,7 +16,7 @@ import { answerApproval } from "../web/approval-answer.ts";
 import { type ApprovalSettledEvent, broadcastSettlements } from "../web/approval-broadcast.ts";
 import { type DecisionWorld, decisionsFor } from "../web/decisions.ts";
 import type { ApprovalEnding, ApprovalSettlement } from "./approval-ending.ts";
-import { sweepApprovals, withdrawApprovals, withdrawApprovalsOf } from "./approval-owners.ts";
+import { followApprovalOwners, sweepApprovals, withdrawApprovals, withdrawApprovalsOf } from "./approval-owners.ts";
 import { APPROVAL_MAX_AGE_MS } from "./approval-wait.ts";
 import { awaitDelegatedConsent, type DelegatedConsent } from "./delegated-consent.ts";
 import { awaitForkConsent, type ForkConsentVerdict } from "./fork-consent.ts";
@@ -305,4 +305,34 @@ test("a listener that throws keeps nobody else from hearing an ending, and chang
   assert.equal(w.policy.grant(command.id, "user:chris"), true);
   assert.deepEqual(heard, ["allowed"]);
   assert.equal(w.policy.check(w.request("rm -rf build")).allow, true, "the grant stands");
+});
+
+test("only generic approvals for the answered request leave the inbox, live and on restart", async () => {
+  for (const restart of [false, true]) {
+    const { policy, request, page } = world();
+    const work = { id: "w1", owner: "ada", conversation: "main", taskId: "t1", generation: 1, epoch: 0 };
+    const returnTo = { work, conversation: "main" };
+    const ask = (command: string, stamp = work) => {
+      const result = policy.check({ ...request(command), returnTo: { ...returnTo, work: stamp } });
+      assert.ok(!result.allow && result.approval);
+      return result.approval.id;
+    };
+    const obsolete = ask("step one"), parked = ask("step two"), newer = ask("step three", { ...work, generation: 2 });
+    const draft = policy.requestConfirmation({ returnTo, agentId: "ada", agentName: "Ada", description: "send draft" });
+    const task = (status: string) => ({ status: "done", workRoot: { state: { ...work, status } } }) as unknown as import("./tasks.ts").Task;
+    let changed!: (value: ReturnType<typeof task>) => void;
+    followApprovalOwners(policy, {
+      onWorkChange: notify => { changed = notify; },
+      list: () => [task(restart ? "answered" : "running")],
+    }, id => id === parked);
+    if (!restart) {
+      changed(task("waiting"));
+      assert.equal(policy.pending().length, 4);
+      changed(task("answered"));
+    }
+    changed(task("answered"));
+    assert.deepEqual(policy.pending().map(a => a.id).sort(), [parked, newer, draft.id].sort());
+    assert.equal(policy.grant(obsolete, "user:p-chris"), false);
+    assert.deepEqual(page.map(e => e.how), ["withdrawn"]);
+  }
 });

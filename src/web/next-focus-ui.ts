@@ -44,7 +44,7 @@ export const NEXT_FOCUS_CSS = `${NEXT_LAND_CSS}
 .decision-anchor { display: inline-flex; align-items: center; gap: 4px; text-decoration: underline; text-decoration-style: dotted; text-underline-offset: 3px; text-align: left; }
 .decision-anchor.decision-done { text-decoration: line-through; color: var(--muted); }
 .decision-note { color: var(--soft); }
-.card-expired { align-self: flex-start; max-width: 82%; border-radius: 12px; padding: 10px 14px; background: var(--surface); border: 1px solid var(--border-strong); display: flex; flex-direction: column; gap: 6px; }
+
 .side-needs-box { display: flex; flex-direction: column; gap: 4px; }
 .side-needs-box[hidden] { display: none; }
 .side-needs-list { display: flex; flex-direction: column; gap: 2px; padding: 0 2px; }
@@ -185,24 +185,6 @@ function renderDecisionCheckpoints(node, decisions) {
     list.appendChild(li);
   });
   node.appendChild(list);
-}
-
-/** Expired question/wait card with a one-click Retry button instead of dead text (INV-2546). */
-function expiredAskCard(tool, agent) {
-  var card = el("div", "card-expired"), acts = el("div", "acts");
-  card.appendChild(el("div", "card-head", clip(tool.question.question, 140)));
-  card.appendChild(el("div", "why", t("ui.next.chat.expired", { name: agent ? agent.name : "" })));
-  var retry = el("button", "act-primary", t("ui.next.act.retry"));
-  retry.type = "button";
-  retry.addEventListener("click", function () {
-    retry.disabled = true;
-    storeExpiredOver(store, chat.agentId, chat.conversation, tool.question);
-    var text = t("ui.next.need.retryPrompt", { title: clip(tool.question.question, 120) });
-    postJson("/api/prompt", { agent: chat.agentId, conversation: chat.conversation, text: text }).then(function () { loadThread(); }, function (error) { retry.disabled = false; failed(error); });
-  });
-  acts.appendChild(retry);
-  card.appendChild(acts);
-  return card;
 }
 
 /** Sidebar inline pending preview + Snoozed / Resolved today counts (INV-2546). */

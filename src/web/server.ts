@@ -388,7 +388,7 @@ import { waitsOn } from "../host/task-meaning.ts";
 import { type AttentionItem, nudgeListed, urgencyOf } from "../host/attention.ts"; import { listedFor } from "./listed-items.ts";
 import { docsReaderAt, involuteStateReader, PACKAGE_DOCS_DIR, watchOrgEvidence } from "../host/org-knowledge-staleness.ts";
 import { parseLevel } from "../host/autonomy-level.ts";
-import { sweepApprovals } from "../host/approval-owners.ts";
+import { followApprovalOwners, sweepApprovals } from "../host/approval-owners.ts";
 import { approvedCallNotice } from "../host/approval-notice.ts";
 import {workRootSummary} from "../host/work-root-store.ts";
 import { stageWorldOf, taskStage } from "../host/task-stage.ts";
@@ -2121,8 +2121,8 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
   const channelState = new Map<string, string>();
   // Expired questions, once a minute: answered means the person spoke in that
   // conversation after the ask (the transcript says); otherwise the agent is woken with
-  // the default or the skip, the chat hears one line, and the ledger keeps the verdict.
-  const questionTimer = setInterval(() => { sweepApprovals(orchestrator.policy, Date.now(), log); // waited too long: expired, which is not refused (INV-1622, INV-2849)
+  // the default or the skip, and the ledger keeps the verdict.
+  const questionTimer = setInterval(() => { sweepApprovals(orchestrator.policy, Date.now(), log);
     // Not consulted for a question a door put to somebody: that person's reply settles it as
     // the door reports it (INV-533). A page question put to the person whose turn asked is
     // settled by their words alone, one put to nobody by anyone's (spokeSince, INV-2340).
@@ -2136,11 +2136,8 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
       const { question } = expiry;
       log(`question: ${question.agentName}'s "${question.question.slice(0, 60)}" expired unanswered → ${expiry.verdict}`);
 
-      // Back to the room that asked, never "whoever drove this agent last" (INV-530); a web question has no room.
-      const askedIn = question.conversation === "main" ? undefined : conversations.chatKeyFor(question.conversation);
-      // Said whatever the budget is: the host reporting what it did on somebody's behalf (docs/51); still counted.
-      if (askedIn !== undefined) void chats?.pushToChat(askedIn, expiry.toChat, { kind: "notice", about: `question ${question.id} expired` }).then(() => followUps.record(askedIn)).catch((error: unknown) => log(`question: could not tell ${askedIn} (${error instanceof Error ? error.message : String(error)})`));
-      else if (question.conversation !== "main") log(`question: expired in ${question.conversation} but no chat is recorded for it; the ledger has it`);
+      // Update the original card and keep the receipt. The resumed agent explains
+      // the decision in context; expiry itself needs no separate message.
       broadcast(questionExpired(expiry));
       // What the host did on a person's behalf, recorded where it can be asked about
       // later (INV-551): the default it took, or that it decided without one.
@@ -2383,10 +2380,11 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
   }, 10 * 60_000);
   upgradeTimer.unref?.();
 
-  broadcastSettlements(orchestrator.policy, broadcast); // every ending, however it came about (INV-2849)
+  broadcastSettlements(orchestrator.policy, broadcast);
   broadcastWaits({ secrets: pendingSecrets, handovers: pendingHandovers, questions }, broadcast);
   channels.waitCards.follow(orchestrator.policy.settlements, questions.endings); // a chat's card says how its wait ended (INV-2931)
   questions.followTasks(orchestrator.tasks);
+  followApprovalOwners(orchestrator.policy, orchestrator.tasks, id => orchestrator.approvalIsParked(id));
   orchestrator.policy.onApprovalRequested = approval => {
     broadcast(pendingEvent(approval));
     const to = organisation() ? approvalChatTarget(approval, { owner: ownedWait, mayAnswer: chatApprovals.mayAnswer, personOf: id => principals.personOf(id)?.id,

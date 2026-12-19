@@ -51,7 +51,7 @@ export function requestedSecrets(asked: unknown, stdin: unknown) {
 
 /** Resolves the secrets a sandbox command named, or says plainly why the command will not run. */
 export function sandboxSecretsFor(
-  context: Pick<ToolContext, "vault" | "agent" | "caller" | "policy" | "turnId">,
+  context: Pick<ToolContext, "vault" | "agent" | "caller" | "policy" | "turnId" | "boxKind">,
   asked: unknown,
   stdin: unknown,
   command: string,
@@ -100,8 +100,9 @@ export function sandboxSecretsFor(
       configuration: { notGranted: missing, hostOnly },
     };
   }
-  // A turn that held a credential is tainted, as RunOnHost's is (INV-1309).
-  context.policy?.taint.mark(context.turnId ?? "", "vault");
+  // The sandbox grant covers this process. Its redacted result does not establish that
+  // the model read a secret. Preserve any independent restrictions already on the turn.
+  if (context.boxKind === "host") context.policy?.taint.mark(context.turnId ?? "", "vault");
   const redact = outboundRedactor(Object.entries(env));
   const scrub = <T extends { stdout: string; stderr: string }>(result: T): T => ({ ...result, stdout: redact(result.stdout), stderr: redact(result.stderr) });
   return { ok: { env, names, ...(stdinName !== undefined ? { stdin: stdinName } : {}), redact, scrub } };

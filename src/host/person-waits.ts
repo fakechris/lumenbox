@@ -27,7 +27,7 @@ import { Notifier } from "./notifier.ts";
 export const LEDGER_KIND: LedgerKind = "record";
 
 /** How a wait on a person ends: they gave what was asked, or one of the endings an approval has that is not "allowed". */
-export type WaitEnding = { how: "answered"; by: string } | { how: "withdrawn"; why: "work-closed"; by: string; reason?: string } | Unallowed;
+export type WaitEnding = { how: "answered"; by: string } | Unallowed;
 
 /** What every wait carries, whatever it asks for. */
 export interface PersonWait {

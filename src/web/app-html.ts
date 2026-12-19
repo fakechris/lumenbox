@@ -4102,6 +4102,7 @@ function drawItem(item) {
     return det;
   }
   if (item.kind === "card") {
+    if (item.state === "closed") { div.hidden = true; return div; }
     div.className = "consent" + (item.state === "settled" ? " settled" : "");
     if (item.at) div.setAttribute("data-at", String(item.at));
     var pending = item.state === "pending";
@@ -6069,6 +6070,11 @@ stream.onmessage = function (raw) {
     return;
   }
   if (e.type === "approval_settled") {
+    if (e.how === "expired" || e.how === "withdrawn") {
+      var old = cards.get("consent:" + e.id);
+      if (old && old.state === "pending") { old.state = "closed"; redrawItem(old); }
+      return;
+    }
     settleCard("consent:" + e.id, e.how === "allowed" ? "{{ui.app.allowed-card}}" + (e.scope === "session" ? " {{ui.app.for-this-session}}" : e.scope === "always" ? "{{ui.app.standing}}" : " {{ui.app.once}}") + " {{ui.app.the-agent-goes-on}}" : e.how === "refused" ? "{{ui.app.refused-card}}" : "{{ui.app.ended-card}}");
     return;
   }

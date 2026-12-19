@@ -42,6 +42,7 @@ export function settleHarnessWaits(host: HarnessWaits, approvalId: string, endin
 const ENDED_AS: Record<Withdrawal, string> = {
   "turn-stopped": "stopped",
   "work-cancelled": "work-cancelled",
+  "work-closed": "approval-withdrawn",
   "agent-removed": "agent-gone",
   "wait-failed": "approval-withdrawn",
   "asker-withdrew": "approval-withdrawn",

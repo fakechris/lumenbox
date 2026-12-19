@@ -109,8 +109,8 @@ export function spokeSince(
 export type Expiry =
   | { question: WatchedQuestion; verdict: "answered" }
   | { question: WatchedQuestion; verdict: "superseded" }
-  | { question: WatchedQuestion; verdict: "default"; cue: string; toChat: string }
-  | { question: WatchedQuestion; verdict: "skipped"; cue: string; toChat: string };
+  | { question: WatchedQuestion; verdict: "default"; cue: string }
+  | { question: WatchedQuestion; verdict: "skipped"; cue: string };
 
 /** The default window, when the agent names none. Long enough for a working day, short enough that a week does not pass. */
 export const QUESTION_TTL_MS = 4 * 3_600_000;
@@ -249,7 +249,7 @@ export class QuestionWatch {
   agentRemoved(agentId: string, by: string): void {
     this.withdraw(question => question.agentId === agentId, "agent-removed", by);
   }
-  private withdraw(owned: (question: WatchedQuestion) => boolean, why: Withdrawal | "work-closed", by: string, reason?: string): void {
+  private withdraw(owned: (question: WatchedQuestion) => boolean, why: Withdrawal, by: string, reason?: string): void {
     for (const [key, question] of this.pending) {
       if (!owned(question)) continue;
       this.pending.delete(key);
@@ -332,7 +332,6 @@ export class QuestionWatch {
           cue:
             `${QUESTION_EXPIRED_CUE} No answer in ${waited} to your question "${question.question}". ` +
             `Proceed on the default you named — ${question.fallback} — and say in one line that you went with it. Do not ask again.`,
-          toChat: `${question.agentName}: no answer to "${question.question}" in ${waited} — going with the default: ${question.fallback}`,
         });
       } else {
         out.push({
@@ -341,7 +340,6 @@ export class QuestionWatch {
           cue:
             `${QUESTION_EXPIRED_CUE} No answer in ${waited} to your question "${question.question}". ` +
             "The person has moved on; treat it as skipped: decide it yourself, say plainly which way you went and why, and go on. Do not ask again.",
-          toChat: `${question.agentName}: no answer to "${question.question}" in ${waited} — deciding without one and saying which way.`,
         });
       }
     }

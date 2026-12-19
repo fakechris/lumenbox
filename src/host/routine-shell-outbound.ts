@@ -15,7 +15,7 @@ type LaunchContext = Pick<ToolContext, "routineRunId" | "routineParent" | "routi
   "tasks" | "taskBinding" | "routineOutbound" | "boxKind" | "boxWorkDir" | "defaultCwd" | "mcp"> & {
   agent: { id: string };
   registry?: ToolContext["registry"];
-  policy?: Partial<Pick<PolicyGate, "checkRoutineOutbound" | "taint">>;
+  policy?: Partial<Pick<PolicyGate, "checkRoutineOutbound">>;
   check?: { slug: string; hostOutbound?: boolean; boxId?: string };
 };
 
@@ -29,8 +29,7 @@ export async function routineShellGate(request: ToolRequest, context: LaunchCont
     !requestedSecrets(input.secrets, input.secret_stdin).names.length;
   // The same launch object drives both foreground and background taskCommand. Never
   // derive the policy exemption from a request flag without enforcing it at launch.
-  const tainted = context.policy?.taint?.sourcesOf(request.turnId).some(source => source === "vault" || source === "unknown");
-  if (!launch.offline && !(isolated && (offlineTask || explicitLevel || (tainted && input.network === false)))) return launch;
+  if (!launch.offline && !(isolated && (offlineTask || explicitLevel || input.network === false))) return launch;
   return { ...launch, offline: true, request: { ...launch.request, shellOffline: true },
     notice: launch.notice ?? "Network isolated for this command. Request network: true if needed.\n" };
 }

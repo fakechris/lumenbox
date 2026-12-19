@@ -636,12 +636,6 @@ function storeExpired(store: PageStore, agentId: string, conversation: string, a
   return !!store.expired[storeExpiredKeys(agentId, conversation, asked)[0]!];
 }
 
-/** The person asked again: the lapsed question is no longer what is shown. */
-function storeExpiredOver(store: PageStore, agentId: string, conversation: string, asked: { questionId?: string; question?: string }): void {
-  const words = storeExpiredKeys(agentId, conversation, { question: asked.question })[0]!;
-  storeExpiredKeys(agentId, conversation, asked).concat([words]).forEach(function (key) { delete store.expired[key]; });
-}
-
 /** Why no turn could be started on what was sent in this conversation, while that is still so. */
 function storeStalled(store: PageStore, agentId: string, conversation: string): Stall | undefined {
   return store.flight.stalled[storeKey(agentId, conversation)];
@@ -658,7 +652,7 @@ export const pageStore = { storeNew, storeStaleRead, storePosition, storeKey, st
   storeListNew, storeEventLists, storeListTouch, storeListLost, storeListStale, storeListAdmit, storeNeedKey, storeNeedGone, storeCardGone, storeSecretsAnswered, storeListsEvent,
   storeInstallAttention, storeInstallState, storeInstallCards,
   storeRead, storeAsk, storeTake, storeCheckpoint, storeInstallFlight, storeAgentRunning, storeRunningIn, storeStalled, storeNotStarted,
-  storeStop, storeStopRefused, storeStopOver, storeStopping, storeExpiredKeys, storeExpired, storeExpiredOver };
+  storeStop, storeStopRefused, storeStopOver, storeStopping, storeExpiredKeys, storeExpired };
 
 /** The store's functions as the page runs them, and the page's one store. */
 export const PAGE_STORE_JS = `${Object.values(pageStore).map(fn => fn.toString()).join("\n")}
