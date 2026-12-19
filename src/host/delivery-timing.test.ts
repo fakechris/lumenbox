@@ -226,7 +226,7 @@ for (const meanwhile of ["nothing", "the same result said again from the web doo
 // Given away and given back, the turn let in on the first holding cannot earn the ending again by submitting something new;
 // the holder's next turn, let in on the holding it has now, delivers as any turn does.
 test("given away and back: the old turn submits nothing more, and a new turn on the task delivers", async () => {
-  const old = await turn("after-submit", "reassign-and-back", { then: "resubmit" });
+  const old = await turn("after-submit", "reassign-and-back", { nextStep: "resubmit" });
   assert.deepEqual([old.ends[0] === "completed", old.status, old.closed], [false, "doing", undefined]);
 
   const tasks = new TaskStore(join(tempDir("delivery-timing-"), "tasks.jsonl"));

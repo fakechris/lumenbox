@@ -11,12 +11,12 @@ export type Point = "before-submit" | "after-submit" | "closing";
 export type Event = "accept" | "done" | "send-back" | "sweep" | "stop" | "drop" | "reassign" | "reassign-and-back";
 
 /** One turn: a file, a submission, one more call, a closing reply. `event` happens once, as the model call at `point` is in flight. */
-export async function turn(point: Point, event: Event | Event[], options: { signOff?: boolean; then?: "resubmit" } = {}) {
+export async function turn(point: Point, event: Event | Event[], options: { signOff?: boolean; nextStep?: "resubmit" } = {}) {
   const tasks = new TaskStore(join(tempDir("delivery-timing-"), "tasks.jsonl"));
   const steps: ScriptedReply[] = [
     { call: "write_file", input: { path: "/home/box/work/report.md", content: "# Report" } },
     { call: "Tasks", input: { action: "submit", id: "t1", note: "Written." } },
-    options.then === "resubmit" ? { call: "Tasks", input: { action: "submit", id: "t1", note: "Updated.", evidence: ["final proof"] } }
+    options.nextStep === "resubmit" ? { call: "Tasks", input: { action: "submit", id: "t1", note: "Updated.", evidence: ["final proof"] } }
       : { call: "write_file", input: { path: LATE, content: "one more note" }, saying: "One more note." },
     { say: FINAL },
   ];
