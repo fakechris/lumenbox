@@ -80,6 +80,10 @@ export function customSlotKeyRef(name: string): string {
 
 let applied: AgentboxConfig | undefined;
 
+export function appliedBudget(provider: string, model: string) {
+  return applied?.modelBudgets?.find(row => row.provider === provider && row.model === model);
+}
+
 export function applyCustomModelSlots(config?: AgentboxConfig): void {
   applied = config;
 }

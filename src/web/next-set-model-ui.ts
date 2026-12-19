@@ -22,7 +22,10 @@ function loadModel() {
 function modelBody(form, savedProvider) {
   var body = { provider: form.provider, model: form.model.trim() || null, vision: form.vision, summaryModel: form.summaryModel.trim() || null };
   if (form.provider === "custom") body.baseUrl = form.baseUrl.trim() || null;
-  else if (form.provider !== savedProvider) body.baseUrl = null;
+  else {
+    if (form.provider !== savedProvider) body.baseUrl = null;
+    if (form.options) Object.assign(body, form.options);
+  }
   if (form.wire !== undefined) body.wire = form.provider === "custom" ? (form.wire || null) : null;
   if (form.provider === "custom" && form.customModelSlot !== undefined) {
     body.customModelSlot = form.customModelSlot;
@@ -44,8 +47,8 @@ function selectOf(rows, chosen) {
 }
 function labelled(text, control) { var label = el("label", "", text); label.appendChild(control); return label; }
 
-function modelKeySource(preset) {
-  return t(preset.keySource === "environment" ? "ui.next.config.keyEnvironment" :
+function modelKeySource(preset, desktop) {
+  return t(preset.keySource === "environment" ? (desktop ? "ui.next.config.keyLocal" : "ui.next.config.keyEnvironment") :
     preset.keySource === "saved" ? "ui.next.config.keySaved" : "ui.next.config.noKey");
 }
 
@@ -64,11 +67,15 @@ function modelForm() {
   var running = effective.customModelSlot ? Object.assign({}, effective, { label: effective.label + " / " + effective.customModelSlot }) : effective;
   box.appendChild(el("p", "why", effective.configured ? t("ui.next.model.now", running) : t("ui.next.model.notConfigured")));
   if (!admin) { box.appendChild(el("p", "why", t("ui.next.set.adminOnly"))); return box; }
+  if (effective.compactAtTokens) box.appendChild(el("p", "why", t("ui.next.model.budget", {
+    window: effective.contextWindow || t("ui.next.model.unknownWindow"), output: effective.maxTokens, tokens: effective.compactAtTokens, entries: effective.maxEntries
+  })));
+  if (effective.locked && effective.locked.length) box.appendChild(el("p", "why", t("ui.next.model.locked", { keys: effective.locked.join(", ") })));
   var chosen = saved.provider || effective.provider || "", searchWas = (search.filter(function (row) { return row.keyPresent; })[0] || {}).name || "";
   var overridesProvider = saved.modelOverridesProvider || saved.provider;
   if (chosen === "compatible") chosen = "custom";
   if (overridesProvider === "compatible") overridesProvider = "custom";
-  var provider = selectOf(presets.map(function (preset) { return [preset.name, preset.label + " · " + preset.model + " · " + modelKeySource(preset)]; }), chosen);
+  var provider = selectOf(presets.map(function (preset) { return [preset.name, preset.label + " · " + preset.model + " · " + modelKeySource(preset, config.desktop)]; }), chosen);
   var name = el("input"), address = el("input"), key = el("input"), keyNote = el("p", "why"), summary = el("input"), searchKey = el("input"), list = el("datalist");
   var userAgent = el("input"); userAgent.id = "set-user-agent"; userAgent.spellcheck = false; userAgent.maxLength = 200;
   userAgent.value = (config.settings || {}).userAgent || ""; userAgent.placeholder = (config.settings || {}).userAgentDefault || "";
@@ -91,14 +98,15 @@ function modelForm() {
     control.addEventListener("input", function () { relaxed.checked = false; });
   });
   wire.addEventListener("change", function () { relaxedLabel.hidden = wire.value !== "openai"; });
-  var advanced = el("details"), fields = {}, removeSlot = el("button", "act", t("ui.next.model.removeSlot"));
+  var advanced = el("details"), fields = {}, labels = {}, removeSlot = el("button", "act", t("ui.next.model.removeSlot"));
   advanced.appendChild(el("summary", "", t("ui.next.model.endpointOptions")));
   ["auth", "contextWindow", "compactAtTokens", "maxTokens", "promptCaching", "adaptiveThinking", "effort", "allowWorkers"].forEach(function (key) {
     var field = key === "auth" ? selectOf([["bearer", t("ui.next.model.bearer")], ["x-api-key", "x-api-key"]], "bearer") : el("input");
     if (key !== "auth") field.type = key === "contextWindow" || key === "compactAtTokens" || key === "maxTokens" ? "number" : "checkbox";
     if (field.type === "number") field.min = key === "compactAtTokens" ? "20000" : "1"; // MIN_COMPACT_AT_TOKENS (config-custom-models.ts)
     fields[key] = field;
-    advanced.appendChild(labelled(t("ui.next.model.option." + key), field));
+    labels[key] = labelled(t("ui.next.model.option." + key), field);
+    advanced.appendChild(labels[key]);
   });
   removeSlot.addEventListener("click", function () {
     if (!slot.value || slot.value === "default" || !window.confirm(t("ui.next.model.confirmDelete", { name: slot.value }))) return;
@@ -116,20 +124,47 @@ function modelForm() {
     });
     name.value = selected.model || ""; address.value = selected.baseUrl || ""; wire.value = selected.wire || "anthropic"; key.value = "";
   };
+  advanced.appendChild(el("p", "why", t("ui.next.model.limitsHint")));
+  var refreshList = el("button", "act", t("ui.next.model.refresh")), hint = el("p", "why", t("ui.next.model.directory"));
+  hint.setAttribute("role", "status");
+  summary.setAttribute("list", list.id);
+  var presetForName = function () { return presets.find(function (row) { return row.name === provider.value; }) || {}; };
+  var showNames = function () {
+    list.replaceChildren();
+    (presetForName().models || []).forEach(function (value) { var node = el("option"); node.value = value; list.appendChild(node); });
+  };
+  refreshList.addEventListener("click", function () {
+    refreshList.disabled = true;
+    getJson("/api/config?refreshModels=1").then(function (got) {
+      presets.forEach(function (row) { if (got.models[row.name]) row.models = got.models[row.name]; });
+      if (typeof agentConfig !== "undefined") agentConfig.presets = null;
+      showNames();
+      hint.textContent = t(got.refreshed && got.models[provider.value] ? "ui.next.model.refreshed" : "ui.next.model.noRefresh");
+    }).catch(function () { hint.textContent = t("ui.next.model.noRefresh"); }).finally(function () { refreshList.disabled = false; });
+  });
+  var fillBudget = function () {
+    if (provider.value === "custom") return;
+    var id = (name.value || "").trim() || presetForName().defaultModel;
+    var row = (config.modelBudgets || []).find(function (item) { return item.provider === provider.value && item.model === id; }) || {};
+    ["contextWindow", "compactAtTokens", "maxTokens"].forEach(function (k) { fields[k].value = row[k] || ""; });
+  };
+  name.addEventListener("input", fillBudget);
   var addressLabel = labelled(t("ui.next.model.baseUrl"), address), wireLabel = labelled(t("ui.next.model.wire"), wire), follow = function () {
     var preset = presets.filter(function (row) { return row.name === provider.value; })[0] || {};
     var isCustom = provider.value === "custom";
     addressLabel.hidden = wireLabel.hidden = slotLabel.hidden = slotHint.hidden = !isCustom;
     relaxedLabel.hidden = !isCustom || wire.value !== "openai";
     slotNameLabel.hidden = !isCustom || slot.value !== "";
-    advanced.hidden = !isCustom || slot.value === "default";
-    removeSlot.hidden = advanced.hidden || !slot.value || ((saved.provider === "custom" || saved.provider === "compatible") && slot.value === saved.customModelSlot);
+    var named = isCustom && slot.value !== "default";
+    Object.keys(labels).forEach(function (k) { labels[k].hidden = !named && fields[k].type !== "number"; });
+    refreshList.hidden = hint.hidden = isCustom;
+    hint.textContent = t("ui.next.model.directory");
+    removeSlot.hidden = !named || !slot.value || ((saved.provider === "custom" || saved.provider === "compatible") && slot.value === saved.customModelSlot);
     wireWhy.hidden = !isCustom || !slot.value;
     if (isCustom) { preset = selectedSlot(); wireWhy.textContent = wireNote(preset); }
-    name.placeholder = preset.model || "";
-    keyNote.textContent = preset.keyPresent ? modelKeySource(preset) : t("ui.next.model.keyMissing");
-    list.replaceChildren();
-    (preset.models || []).forEach(function (value) { var node = el("option"); node.value = value; list.appendChild(node); });
+    name.placeholder = preset.defaultModel || preset.model || "";
+    keyNote.textContent = preset.keyPresent ? modelKeySource(preset, config.desktop) : t("ui.next.model.keyMissing");
+    showNames(); fillBudget();
   };
   var previous = provider.value;
   provider.addEventListener("change", function () {
@@ -137,7 +172,7 @@ function modelForm() {
       if (provider.value === "custom") fillSlot();
       else { vision.value = (config.settings || {}).vision || "auto"; name.value = provider.value === overridesProvider ? saved.model || "" : ""; key.value = ""; }
     }
-    previous = provider.value;
+    key.value = ""; previous = provider.value;
     follow();
   });
   slot.addEventListener("change", function () {
@@ -149,10 +184,11 @@ function modelForm() {
   // Named, because the first-run acceptance drives these four through the window (scripts/onboarding-e2e.mjs).
   provider.id = "set-provider"; key.id = "set-key";
   var form = function () {
-    var options = { nonStrictTools: wire.value === "openai" && relaxed.checked };
-    if (provider.value === "custom" && slot.value !== "default") Object.keys(fields).forEach(function (key) {
+    var options = provider.value === "custom" ? { nonStrictTools: wire.value === "openai" && relaxed.checked } : {};
+    Object.keys(fields).forEach(function (key) {
       var field = fields[key];
-      options[key] = field.type === "checkbox" ? field.checked : field.type === "number" ? Number(field.value) || null : field.value;
+      if (field.type !== "number" && (provider.value !== "custom" || slot.value === "default")) return;
+      options[key] = field.type === "checkbox" ? field.checked : field.type === "number" ? (field.value === "" ? null : Number(field.value)) : field.value;
     });
     return {
       options: options, provider: provider.value, model: name.value, baseUrl: address.value, wire: wire.value, key: key.value,
@@ -162,12 +198,18 @@ function modelForm() {
       customModelSlot: slot.value || slotName.value.trim(), createCustomModelSlot: !slot.value,
     };
   };
-  [labelled(t("ui.next.config.provider"), provider), slotLabel, slotNameLabel, slotHint, removeSlot, advanced, labelled(t("ui.next.model.name"), name),
+  [labelled(t("ui.next.config.provider"), provider), slotLabel, slotNameLabel, slotHint, removeSlot, labelled(t("ui.next.model.name"), name), refreshList, hint, advanced,
     addressLabel, wireLabel, wireWhy, relaxedLabel, labelled(t("ui.next.model.key"), key), keyNote,
     labelled(t("ui.next.model.vision"), vision), labelled(t("ui.next.model.summary"), summary), labelled(t("ui.next.model.search"), searchProvider),
     labelled(t("ui.next.model.searchKey"), searchKey), labelled(t("ui.next.model.userAgent"), userAgent), el("p", "why", t("ui.next.model.userAgentNote")), list].forEach(function (node) { box.appendChild(node); });
   var acts = el("div", "acts"), save = el("button", "act-primary", t("ui.next.settings.save")), test = el("button", "act", t("ui.next.model.test"));
+  var revision = 0;
+  var edited = function () { revision++; model.test = ""; note.textContent = ""; };
+  box.addEventListener("input", edited);
+  box.addEventListener("change", edited);
   save.addEventListener("click", function () {
+    if (Object.values(fields).some(function (field) { return field.type === "number" && field.reportValidity && !field.reportValidity(); })) { advanced.open = true; return; }
+    revision++;
     if (provider.value === "custom" && !slot.value && !slotName.value.trim()) { toast(t("ui.next.model.customSlotNameRequired")); slotName.focus(); return; }
     if (searchKey.value.trim() && !searchProvider.value) { toast(t("ui.next.model.searchNeedsProvider")); searchProvider.focus(); return; }
     save.disabled = true;
@@ -180,9 +222,10 @@ function modelForm() {
     });
   });
   test.addEventListener("click", function () {
-    var asked = form(), body = { provider: asked.provider };
+    var at = revision, asked = form(), body = { provider: asked.provider };
     if (asked.provider === "custom" && !asked.customModelSlot) { toast(t("ui.next.model.customSlotNameRequired")); slotName.focus(); return; }
     if (asked.model.trim()) body.model = asked.model.trim();
+    else if (asked.provider !== "custom" && presetForName().defaultModel) body.model = presetForName().defaultModel;
     if (asked.provider === "custom" && asked.baseUrl.trim()) body.baseUrl = asked.baseUrl.trim();
     if (asked.provider === "custom" && asked.wire) body.wire = asked.wire;
     if (asked.provider === "custom") {
@@ -195,12 +238,13 @@ function modelForm() {
       if (asked.createCustomModelSlot) body.createCustomModelSlot = true;
     }
     if (asked.key.trim()) body.key = asked.key.trim();
-    test.disabled = true; model.test = t("ui.next.model.testing"); note.textContent = model.test;
+    test.disabled = true; model.test = ""; note.textContent = t("ui.next.model.testing");
     postJson("/api/config/test", body).then(function (got) {
+      if (at !== revision || model.testNote !== note) return;
       model.test = got.ok ? t("ui.next.model.testOk", { model: got.model || "", ms: got.latencyMs || 0 }) : t("ui.next.model.testBad", { error: got.error || "" });
-    }, function (error) { model.test = t("ui.next.model.testBad", { error: error.message }); }).then(function () {
+    }, function (error) { if (at === revision && model.testNote === note) model.test = t("ui.next.model.testBad", { error: error.message }); }).then(function () {
       test.disabled = false;
-      model.testNote.textContent = model.test;
+      if (at === revision) note.textContent = model.test;
     });
   });
   var note = el("p", "note", model.test || model.note);
@@ -219,7 +263,7 @@ function fallbackBlock() {
   box.appendChild(el("p", "why", t("ui.next.model.fallbacksNote")));
   [0, 1, 2].forEach(function (index) {
     var rows = [["", t("ui.next.model.noFallback")]].concat((data.presets || []).map(function (preset) {
-      return [preset.name, preset.label + " · " + preset.model + " · " + modelKeySource(preset)];
+      return [preset.name, preset.label + " · " + preset.model + " · " + modelKeySource(preset, model.config && model.config.desktop)];
     }));
     var pick = selectOf(rows, (data.names || [])[index] || "");
     picks.push(pick); box.appendChild(labelled(t("ui.next.model.fallbackN", { n: index + 1 }), pick));
