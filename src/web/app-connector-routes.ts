@@ -303,7 +303,8 @@ export async function appConnectorRoute(deps: AppConnectorRouteDeps, ctx: AppCon
   }
   if (ctx.route.includes("/api/org-topology") && deps.topology) {
     return topologyRoute(deps.topology, {
-      route: ctx.route, role: ctx.role, principalId: ctx.principalId,
+      // The roster id, which boxes and members are recorded under; the login id is not one (INV-2818).
+      route: ctx.route, role: ctx.role, principalId: ctx.personId,
       body: ctx.body, send: ctx.send, refusedAdmin: () => ctx.refusedAdmin?.() ?? false,
     });
   }

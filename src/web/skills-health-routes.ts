@@ -15,6 +15,8 @@ import { agentboxHome } from "../config.ts";
 import type { Skill } from "../host/skills.ts";
 import { CATALOG_CONNECTORS, CATALOG_CREWS, CATALOG_EXPERTS, expertNamed, summaryIn } from "../host/catalog.ts";
 import { apiError } from "./api-error.ts";
+import type { BoxEntry } from "../box/boxes.ts";
+import { yoursOf } from "./first-screen-route.ts";
 
 export function catalogPayload(locale: "zh" | "en") {
   return {
@@ -185,9 +187,16 @@ export function computeSkillHealth(
   };
 }
 
-export async function skillsHealthRoute(deps: SkillsHealthDeps, ctx: SkillsHealthContext): Promise<boolean> {
+export async function skillsHealthRoute(deps: SkillsHealthDeps, ctx: Omit<SkillsHealthContext, "boxId"> & { boxId: string | undefined }): Promise<boolean> {
+  // No box of theirs and none they may read: nothing to show, rather than somebody else's (INV-2817).
+  const boxId = ctx.boxId;
+  if (boxId === undefined) { ctx.send(404, { error: "no-readable-box" }); return true; }
+  return skillsHealthFor(deps, { ...ctx, boxId });
+}
+
+async function skillsHealthFor(deps: SkillsHealthDeps, ctx: SkillsHealthContext): Promise<boolean> {
   if (ctx.route === "GET /api/skills") {
-    const loaded = await deps.loadSkills();
+    const loaded = await deps.loadSkills(ctx.boxId);
     ctx.send(200, {
       skills: loaded.skills.map(skill => ({
         slug: skill.slug,
@@ -267,4 +276,12 @@ export function buildServerSkillsDeps(
     pendingConsents: b => orgSkills.setup.forBox(b).map(s => ({ slug: s.slug, agreed: s.state === "agreed", summary: s.lines.join("\n") })),
     mayConsent: b => orgSkills.mayConsent(b, scope.byId),
   };
+}
+
+/**
+ * Whose skills the page shows (INV-2817): the member's own box, found by the roster id boxes are recorded under, never by
+ * the login id; else the default box, but only where they may read it (it is among `readable`). Undefined when neither.
+ */
+export function skillsBoxOf(readable: readonly BoxEntry[], person: string | undefined, mode: string | undefined, installationBox: string, defaultBox: string): string | undefined {
+  return [...yoursOf(readable, person, mode, installationBox)][0] ?? (readable.some(box => box.id === defaultBox) ? defaultBox : undefined);
 }
