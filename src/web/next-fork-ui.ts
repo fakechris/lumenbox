@@ -38,11 +38,7 @@ export const NEXT_FORK_CSS = `
 .bg-work-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .bg-work-wait { flex: none; font-size: 11.5px; font-weight: 600; padding: 1px 8px; border-radius: 999px; background: var(--warn-soft); color: var(--warn); }
 .bg-work-hint { flex: none; font-size: 11.5px; color: var(--muted); }
-.fork-pane { display: flex; flex-direction: column; gap: 12px; padding: 12px; overflow: auto; height: 100%; box-sizing: border-box; }
-@media (max-width: 720px) {
-  .screen:not([hidden]):has(.fork-pane) { z-index: 4; }
-}
-.fork-pane-head { flex: none; display: flex; flex-direction: column; gap: 8px; border-bottom: 1px solid var(--border); padding-bottom: 10px; }
+.fork-pane { display: flex; flex-direction: column; gap: 8px; max-width: var(--thread, 720px); margin: 0 auto 14px; padding: 12px 14px; border: 1px solid var(--border); border-radius: 12px; background: var(--bg); box-sizing: border-box; }
 .fork-pane-top { display: flex; align-items: center; gap: 8px; }
 .fork-pane-top h3 { margin: 0; font-size: 15px; font-weight: 600; flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .fork-pane-meta { display: flex; flex-wrap: wrap; gap: 6px; font-size: 11.5px; color: var(--muted); }
@@ -56,11 +52,6 @@ export const NEXT_FORK_CSS = `
 .fork-contract-quote { margin: 0; padding: 6px 8px; border-left: 2px solid var(--border-strong); background: var(--surface); border-radius: 4px; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--soft); }
 .fork-boundary-list { display: flex; flex-wrap: wrap; gap: 4px; }
 .fork-boundary-tag { font-size: 11.5px; padding: 2px 7px; border-radius: 6px; background: var(--warn-soft); color: var(--warn); border: 1px solid var(--border); }
-.fork-stream { display: flex; flex-direction: column; gap: 8px; flex: 1 0 auto; }
-.fork-stream-head { font-size: 11.5px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
-.fork-stream-item { padding: 8px 10px; border-radius: 8px; border: 1px solid var(--border); background: var(--surface); font-size: 13px; white-space: pre-wrap; overflow-wrap: anywhere; }
-.fork-stream-tool { font-size: 12px; color: var(--muted); font-family: "IBM Plex Mono", ui-monospace, monospace; padding: 4px 8px; border-radius: 6px; background: var(--bg); }
-.fork-readonly { flex: none; font-size: 11.5px; color: var(--muted); border-top: 1px solid var(--border); padding-top: 8px; }
 @keyframes fork-pulse { 0%, 100% { opacity: .45; } 50% { opacity: 1; } }
 `;
 

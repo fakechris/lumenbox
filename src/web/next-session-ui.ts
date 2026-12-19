@@ -86,6 +86,7 @@ function sessionCrumb(agent) {
   var inside = !!agent && !sessionIsMain();
   crumb.hidden = !inside; crumb.replaceChildren(); if (note) note.hidden = true;
   if (!inside) return;
+  var fork = sessionIsBackground() ? sessionFork(agent) : null; // before the line is drawn: it names where the run came from
   var home = el("button", "", t("ui.next.chat.main")), about = chat.session || {};
   home.type = "button";
   home.addEventListener("click", function () { openChat(agent.id); });
@@ -109,7 +110,6 @@ function sessionCrumb(agent) {
   if (about.run && chat.loadedFor === agent.id && typeof runHead === "function") $("view").appendChild(runHead(about));
   if (!sessionIsBackground()) return;
   // A background run: what it is and what can be done about it stand over its record; nothing is written to it directly.
-  var fork = sessionFork(agent);
   // Its closing words end with a line for the agent that sent it (HANDOFF: {...}): that line is the host's, not something it said.
   if (typeof forkVisibleText === "function") chat.entries = chat.entries.filter(function (entry) {
     if (entry.kind !== "text" || entry.role !== "assistant" || typeof entry.text !== "string") return true;

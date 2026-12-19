@@ -2199,53 +2199,20 @@ export const STEPS = [
 
       const chip = c.page.locator(`.fork-chip[data-fork-id="${c.workerId}"]`);
       if (await c.page.locator("#screen").isVisible()) await c.page.locator("#screen-close").click();
-      const viewport = c.page.viewportSize();
-      await c.page.setViewportSize({ width: 640, height: viewport.height });
-      await c.page.locator("#view").evaluate(node => node.scrollTo({ top: 0 }));
-      const jump = c.page.locator("#chat-jump");
-      const jumpState = await c.page.evaluate(() => {
-        const view = document.querySelector("#view");
-        return {
-          scrollTop: view.scrollTop,
-          scrollHeight: view.scrollHeight,
-          clientHeight: view.clientHeight,
-          gap: view.scrollHeight - view.scrollTop - view.clientHeight,
-          barHidden: document.querySelector("#jump-bar").hidden,
-          chatView: next.view === "chat",
-          loaded: chat.loadedFor === chat.agentId,
-          findOpen: !!chat.find,
-        };
-      });
-      console.log(`  worker 640px scroll geometry: ${JSON.stringify(jumpState)}`);
-      await waitFor("Latest visible before drawer", jump, { state: "visible", timeout: 5000 });
-      c.workerJumpBeforeDrawer = await jump.isVisible();
+      // A background run is read on its own page in the middle (INV-3302): its chip opens it, a line over it goes back, and
+      // nothing is written to it there.
+      const pane = c.page.locator("#view .fork-pane"), steps = c.page.locator("#view .thread .fold");
       await chip.click();
-      await waitFor("worker drawer visible after chip click", c.page.locator(".fork-pane"), { state: "visible", timeout: 5000 });
-      c.workerJumpCoveredByDrawer = await jump.evaluate(node => {
-        const rect = node.getBoundingClientRect();
-        const top = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
-        return !!top && !!top.closest("#screen");
-      });
-      await c.page.locator("#screen-close").click();
-      await waitUntil("drawer screen hidden after close", async () => c.page.locator("#screen").evaluate(node => node.hidden), 5000, 50);
-      await waitFor("Latest visible after drawer close", jump, { state: "visible", timeout: 5000 });
-      c.workerJumpAfterClose = await jump.isVisible();
-      await jump.click();
-      await waitUntil("chat scrolled to latest", async () => c.page.locator("#view").evaluate(node =>
-        node.scrollHeight - node.scrollTop - node.clientHeight < 80), 5000, 50);
-      c.workerJumpWorksAfterClose = await c.page.locator("#view").evaluate(node =>
-        node.scrollHeight - node.scrollTop - node.clientHeight < 80);
-      await c.page.setViewportSize(viewport);
-      await chip.click();
-      await waitUntil("worker tool fold available", async () => (await c.page.locator(".fork-pane .fork-stream .fold").count()) > 0, 20000, 100);
-      await waitUntil("completed read_file result visible", async () => c.page.evaluate(() =>
-        (forkUi.entries || []).some(entry => entry.kind === "tools" && (entry.tools || []).some(tool =>
-          tool.name === "read_file" && !tool.isError && typeof tool.result === "string" && tool.result.includes("Fictional acceptance content.")))), 20000, 100);
-      c.workerToolHistory = await c.page.evaluate(() => (forkUi.entries || []).some(entry =>
-        entry.kind === "tools" && (entry.tools || []).some(tool =>
-          tool.name === "read_file" && !tool.isError && typeof tool.result === "string" && tool.result.includes("Fictional acceptance content."))));
-      await c.page.locator(".fork-pane .fork-stream .fold > summary").first().click();
-      const fileLink = c.page.locator(".fork-pane .fork-stream .workspace-file-path").first();
+      await waitFor("the run's own page after its chip", pane, { state: "visible", timeout: 5000 });
+      c.workerCrumb = await c.page.locator("#session-crumb").innerText();
+      c.workerComposerHidden = !(await c.page.locator("#composer").isVisible());
+      await waitUntil("worker tool fold available", async () => (await steps.count()) > 0, 20000, 100);
+      const readDone = () => c.page.evaluate(() => (chat.entries || []).some(entry => entry.kind === "tools" && (entry.tools || []).some(tool =>
+        tool.name === "read_file" && !tool.isError && typeof tool.result === "string" && tool.result.includes("Fictional acceptance content."))));
+      await waitUntil("completed read_file result visible", readDone, 20000, 100);
+      c.workerToolHistory = await readDone();
+      await steps.locator("summary").first().click();
+      const fileLink = c.page.locator("#view .thread .fold .workspace-file-path").first();
       await waitFor("completed file path link visible", fileLink, { state: "visible", timeout: 10000 });
       c.workerFileLink = await fileLink.getAttribute("aria-label");
       await fileLink.click();
@@ -2253,55 +2220,53 @@ export const STEPS = [
         screen2.open && screen2.tab === "files" && screen2.preview === path && screen2.text !== null, c.workerPath), 15000, 100);
       c.workerOpenedPath = await c.page.evaluate(() => screen2.preview);
       c.workerPreviewHeading = await c.page.locator("#screen-body .report h1").textContent();
+      c.workerFoldAfterRedraw = await steps.first().evaluate(node => node.open);
 
-      await chip.click();
-      await waitFor("contract summary visible after drawer reopen", c.page.locator(".fork-pane .fork-contract summary"), { state: "visible", timeout: 5000 });
-      const reopenedFold = c.page.locator(".fork-pane .fork-stream .fold").first();
-      c.workerFoldAfterRedraw = await reopenedFold.evaluate(node => node.open);
-      const contract = c.page.locator(".fork-pane .fork-contract");
-      if (await contract.evaluate(node => node.open)) await contract.locator("summary").click();
-      await waitUntil("contract collapsed before Stop", async () => !(await contract.evaluate(node => node.open)), 5000, 50);
-      await c.page.locator(`.fork-pane [data-fork-stop="${c.workerId}"]`).click();
+      const contract = pane.locator(".fork-contract");
+      await waitFor("what was handed over, folded, over the run", contract.locator("summary"), { state: "visible", timeout: 5000 });
+      c.workerContractFolded = !(await contract.evaluate(node => node.open));
+      await pane.locator(`[data-fork-stop="${c.workerId}"]`).click();
       // The first press says what becomes of what the run found and of what it was sent for (INV-2741); the second stops it.
-      const stopWords = c.page.locator(`.fork-pane [data-fork-stop-words="${c.workerId}"]`);
+      const stopWords = pane.locator(`[data-fork-stop-words="${c.workerId}"]`);
       c.workerStopWords = await stopWords.waitFor({ state: "visible", timeout: 5000 }).then(() => stopWords.innerText(), () => "");
       // The cancellation event can reach the page before the POST response.
       const [cancelled] = await Promise.all([
         c.page.waitForResponse(res => new URL(res.url()).pathname === "/api/forks/cancel" &&
           res.request().method() === "POST" && res.request().postDataJSON()?.forkId === c.workerId, { timeout: 10000 }),
-        c.page.locator(`.fork-pane [data-fork-stop-confirm="${c.workerId}"]`).click(),
+        pane.locator(`[data-fork-stop-confirm="${c.workerId}"]`).click(),
       ]);
-      await waitUntil("worker cancelled after Stop", async () => c.page.evaluate(id =>
-        (chat.forks || []).some(fork => fork.id === id && fork.status === "cancelled"), c.workerId), 10000, 50);
+      const status = () => c.page.evaluate(() => chat.session?.fork?.status ?? "");
+      await waitUntil("worker cancelled after Stop", async () => (await status()) === "cancelled", 10000, 50);
       c.workerCancelStatus = cancelled.status();
-      c.workerStatus = await c.page.evaluate(id => (chat.forks || []).find(fork => fork.id === id)?.status ?? "", c.workerId);
-      c.workerContractAfterStop = await c.page.locator(".fork-pane .fork-contract").evaluate(node => node.open);
-      const stoppedFold = c.page.locator(".fork-pane .fork-stream .fold").first();
-      c.workerFoldAfterStop = await stoppedFold.evaluate(node => node.open);
-      const stoppedFileLink = c.page.locator(".fork-pane .fork-stream .workspace-file-path").first();
+      c.workerStatus = await status();
+      c.workerContractAfterStop = await contract.evaluate(node => node.open);
+      c.workerFoldAfterStop = await steps.first().evaluate(node => node.open);
+      const stoppedFileLink = c.page.locator("#view .thread .fold .workspace-file-path").first();
       await waitFor("completed file path link visible after Stop", stoppedFileLink, { state: "visible", timeout: 10000 });
       c.workerFileLinkAfterStop = await stoppedFileLink.getAttribute("aria-label");
       await stoppedFileLink.click();
       await waitUntil("completed file path reopens in Files after Stop", async () => c.page.evaluate(path =>
         screen2.open && screen2.tab === "files" && screen2.preview === path, c.workerPath), 15000, 100);
       c.workerOpenedAfterStop = await c.page.evaluate(() => screen2.preview);
+      await c.page.locator("#session-crumb button").first().click(); // back to the conversation that sent it
+      c.workerBack = await until(c.page, () => chip.isVisible(), 10000, 100);
+      await c.idle();
     },
     expect: async c => [
       ...want(c.workerAnchor?.afterSpawn, "the worker pill is not directly below the reply that spawned it"),
       ...want(c.workerAnchor?.beforeFollowup, "the worker pill moved below a later unrelated user message"),
       ...want(c.workerAnchor?.beforeFollowupReply, "the worker pill moved below a later unrelated assistant reply"),
-      ...want(c.workerJumpBeforeDrawer === true, "Latest did not appear when the 640px chat was scrolled up"),
-      ...want(c.workerJumpCoveredByDrawer === true, "Latest remained above the full-screen worker drawer"),
-      ...want(c.workerJumpAfterClose === true && c.workerJumpWorksAfterClose === true, "Latest was not usable after closing the worker drawer"),
+      ...want(c.workerCrumb && c.workerComposerHidden === true, `the run's page has no line back to its conversation, or offers a box to write to the run: "${c.workerCrumb}"`),
+      ...want(c.workerBack === true, "the line over the run did not go back to the conversation that sent it"),
       ...want(c.workerToolHistory === true, "the read_file call has no completed result in the worker transcript"),
       ...want(c.workerFileLink === c.workerPath, `the completed read_file path is not a clickable file reference: ${c.workerFileLink}`),
       ...want(c.workerOpenedPath === c.workerPath && c.workerPreviewHeading === "Synthetic workspace report", "the completed tool's file reference did not open the file in Files"),
-      ...want(c.workerFoldAfterRedraw === true, "the open tool history collapsed when the inspector redrew"),
+      ...want(c.workerFoldAfterRedraw === true, "the open tool history collapsed when the page redrew"),
       ...want(inc(c.workerStopWords, c.t("ui.next.stopWork.fork.findings", { agent: "Ada" })) && inc(c.workerStopWords, c.t("ui.next.stopWork.fork.final")), `Stop did not first say what becomes of the run's findings and that it cannot be resumed: "${c.workerStopWords}"`),
       ...want(c.workerCancelStatus === 200 && c.workerStatus === "cancelled", `Stop was not acknowledged in the UI by /api/forks/cancel: ${c.workerCancelStatus}, ${c.workerStatus}`),
-      ...want(c.workerContractAfterStop === false, "the collapsed Contract reopened after Stop rerendered the inspector"),
-      ...want(c.workerFoldAfterStop === true, "the open tool history collapsed after Stop rerendered the inspector"),
-      ...want(c.workerFileLinkAfterStop === c.workerPath && c.workerOpenedAfterStop === c.workerPath, "the file link was incomplete or unusable after Stop rerendered the inspector"),
+      ...want(c.workerContractFolded === true && c.workerContractAfterStop === false, "what was handed over was not folded, or opened by itself when Stop redrew the page"),
+      ...want(c.workerFoldAfterStop === true, "the open tool history collapsed after Stop redrew the page"),
+      ...want(c.workerFileLinkAfterStop === c.workerPath && c.workerOpenedAfterStop === c.workerPath, "the file link was incomplete or unusable after Stop redrew the page"),
     ],
     note: () => "Stop acknowledgement/UI state only; process exit is runtime acceptance evidence",
     needs: 0,
@@ -2438,15 +2403,18 @@ export const STEPS = [
       // The work the runs were sent out for is the one this conversation was on: the request itself, or what it continued.
       const sent = () => c.page.evaluate(() => (chat.forks || []).filter(fork => / [AB]$/.test(fork.title)).map(fork => fork.taskId || ""));
       await until(c.page, async () => (await sent()).filter(Boolean).length === 2, 20000, 200);
+      const pairTask = (await sent())[0]; // read here: opening a run's own page leaves this conversation's list of runs behind
       const missing = c.page.locator(".thread .fork-chip").filter({ has: c.page.locator(".fork-chip-title", { hasText: / B$/ }) }).first();
       await missing.locator(".fork-chip-badge", { hasText: c.t("ui.next.fork.unstated") }).waitFor({ timeout: 15000 });
       c.missingReason = await missing.locator(".fork-chip-sub").innerText();
       await missing.click();
       const pane = c.page.locator(".fork-pane");
       await pane.getByText(c.t("ui.next.fork.noVerdict"), { exact: true }).waitFor({ timeout: 10000 });
-      await pane.getByRole("button", { name: c.t("ui.next.fork.latest") }).click();
-      c.closedMissing = await pane.isHidden();
-      c.pairWork = (await c.get(`/api/tasks/item?task=${(await sent())[0]}`)).task;
+      // What is said about it is said to the agent that sent it: the press goes to that conversation with the opening words drafted.
+      await pane.getByRole("button", { name: c.t("ui.next.fork.followUp") }).click();
+      c.closedMissing = await pane.isHidden() && !(await c.page.locator("#session-crumb").isVisible()) && (await c.page.locator("#composer-text").inputValue()) !== "";
+      await c.page.locator("#composer-text").fill("");
+      c.pairWork = (await c.get(`/api/tasks/item?task=${pairTask}`)).task;
       // As a person finds it: All work, by its words.
       await c.page.locator('[data-nav="work"]').click();
       await c.page.fill("#work-find", c.pairWork?.title ?? "");
@@ -2460,12 +2428,11 @@ export const STEPS = [
       c.pairHeading = await c.page.locator("#panel-inner h2", { hasText: c.t("ui.next.panel.forks", { n: c.pairListed }) }).count();
       await chips.filter({ has: c.page.locator(".fork-chip-title", { hasText: / A$/ }) }).first().click();
       await c.page.locator(".fork-pane h3").waitFor({ state: "visible", timeout: 10000 });
-      c.pairPanelClosed = await c.page.locator("#panel").isHidden();
       c.pairInspector = await c.page.locator(".fork-pane h3").innerText();
       const back = c.page.locator(".fork-pane [data-fork-work]");
       c.pairBack = await back.innerText();
-      await until(c.page, async () => (await c.page.locator(".fork-pane .fork-stream .fold").count()) > 0, 20000, 100);
-      c.pairStream = await c.page.locator(".fork-pane .fork-stream .fold").count();
+      await until(c.page, async () => (await c.page.locator("#view .thread .fold").count()) > 0, 20000, 100);
+      c.pairStream = await c.page.locator("#view .thread .fold").count();
       await back.click();
       await c.page.locator("#panel-inner h3").waitFor({ state: "visible", timeout: 10000 });
       c.pairReturned = await c.page.locator("#panel-inner h3").innerText();
@@ -2473,12 +2440,12 @@ export const STEPS = [
       await c.open();
     },
     expect: async c => [
-      ...want(c.closedMissing && c.missingReason === c.t("ui.next.fork.noVerdict"), "missing verdict must lead back to the main conversation"),
+      ...want(c.closedMissing && c.missingReason === c.t("ui.next.fork.noVerdict"), "a run that ended without a verdict must lead back to the conversation that sent it, with the follow-up drafted"),
       ...want(c.pairChips.some(chip => / B$/.test(chip.title) && chip.state === c.t("ui.next.fork.unstated") && !chip.did.includes("unstated")), "a missing verdict is not a blocker"),
       ...want(c.pairChips?.length === 2 && c.pairHeading === 1, `the panel does not list the two runs under "${c.t("ui.next.panel.forks", { n: c.pairListed })}": ${JSON.stringify(c.pairChips)}`),
       ...want((c.pairChips ?? []).every(chip => chip.title && chip.did && chip.state), `a run's row lacks its state, its title or what it did last: ${JSON.stringify(c.pairChips)}`),
-      ...want(c.pairPanelClosed === true && c.pairInspector === c.pairChips?.[0]?.title, `the run did not open in the inspector: "${c.pairInspector}"`),
-      ...want(c.pairStream > 0, "the inspector opened from the panel did not read the run's steps"),
+      ...want(c.pairInspector === c.pairChips?.[0]?.title, `the run did not open on its own page: "${c.pairInspector}"`),
+      ...want(c.pairStream > 0, "the run's page opened from the panel did not read the run's steps"),
       ...want(inc(c.pairBack, c.t("ui.next.fork.ofWork", { work: c.pairWork?.title })), `the inspector does not say which work the run belongs to: "${c.pairBack}"`),
       ...want(c.pairReturned === c.pairWork?.title, `the way back did not open the work: "${c.pairReturned}"`),
     ],
@@ -2502,7 +2469,7 @@ export const STEPS = [
         // here), so the page asking for it is what is read; showing a topic that exists is the panel's walked path (openTaskFork).
         const asked = c.page.waitForRequest(request => request.url().includes("/api/conversations?") && request.url().includes("ids=feishu-oc_walk"), { timeout: 10000 }).then(() => "feishu-oc_walk", () => "");
         await row(owed).locator("button[data-fork]").click();
-        c.eventForkWanted = [await c.page.evaluate(() => next.view), await asked, ...(await c.page.evaluate(() => [forkUi.wanted, screen2.tab]))].join(" ");
+        c.eventForkWanted = [await c.page.evaluate(() => next.view), await asked, ...(await c.page.evaluate(() => [forkUi.wanted]))].join(" ");
       }
       await c.open();
     },
@@ -2511,7 +2478,7 @@ export const STEPS = [
       ...want(inc(c.eventOwed, c.meta.events.words) && inc(c.eventOwed, c.t("ui.next.events.how.accepted")) && inc(c.eventOwed, c.t("ui.next.events.owed")), `the question still owed does not say so, with its words: "${c.eventOwed}"`),
       ...want(inc(c.eventOwed, c.t("ui.next.events.toChat", { chat: "feishu:oc_walk" })), `it does not say where its answer goes: "${c.eventOwed}"`),
       ...want(inc(c.eventDelivered, c.t("ui.next.events.how.delivered")) && !inc(c.eventDelivered, c.t("ui.next.events.owed")), `the delivered one does not read as delivered: "${c.eventDelivered}"`),
-      ...want(c.eventOpens === 1 && c.eventForkWanted === "chat feishu-oc_walk pw-walk-1 worker", `the owed one does not open its background work: ${c.eventOpens} / "${c.eventForkWanted}"`),
+      ...want(c.eventOpens === 1 && c.eventForkWanted === "chat feishu-oc_walk pw-walk-1", `the owed one does not open its background work: ${c.eventOpens} / "${c.eventForkWanted}"`),
     ],
     needs: 0,
   },

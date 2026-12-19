@@ -47,7 +47,7 @@ function page(search = "") {
     function render() { renders++; }
     function openChat(agentId, conversation, run) { setChatTarget(agentId, conversation, run); opened.push(chatTarget()); }`, context);
   const run = <T>(code: string) => vm.runInContext(code, context) as T;
-  return { run, asked, nodes, answer: async (got: unknown) => { answers.shift()!(got); await new Promise(resolve => setImmediate(resolve)); } };
+  return { run, asked, nodes, context, answer: async (got: unknown) => { answers.shift()!(got); await new Promise(resolve => setImmediate(resolve)); } };
 }
 
 const ROUTINE = `{ slug: "stock", boxId: "b1", name: "库存核对" }`;
@@ -112,6 +112,30 @@ test("a background run's page offers no box to write in, and says where to say i
   run(`openSession("sec", "routine/stock", { routine: ${ROUTINE} }); $("composer").hidden = false; sessionCrumb(next.agents.sec)`);
   assert.equal(nodes.composer!.hidden, false, "a timed task's conversation is written in like any other");
   assert.equal(nodes["session-note"]!.hidden, true);
+});
+
+test("a background run's page: its head stands over its record, known from how it was opened or from the agent's conversations, and the host's closing line is not drawn as its words", () => {
+  const { run, nodes, context } = page();
+  const view = new Node("div"); (nodes as Record<string, Node>).view = view;
+  Object.assign(context, {
+    clip: (text: string) => text, forkHead: (_agent: unknown, fork: { id: string }) => new Node("section", "fork-pane", "head:" + fork.id),
+    forkFromRow: (row: { forkId: string; id: string }, parent: string, agentId: string) => ({ id: row.forkId, child: row.id, parent, agentId, light: true }),
+    forkVisibleText: (text: string) => text.replace(/\nHANDOFF: .*$/, "").replace(/^HANDOFF: .*$/, ""),
+    showConversation: () => {},
+  });
+  // Opened from its chip: the page was given the run.
+  run(`openSession("sec", "fork/a", { label: "整理供应商名单", parent: "main", fork: { id: "pw-1", child: "fork/a" } })`);
+  run(`chat.entries = [{ kind: "text", role: "assistant", text: "Found three.\\nHANDOFF: {}" }, { kind: "text", role: "assistant", text: "HANDOFF: {}" }, { kind: "text", role: "user", text: "HANDOFF: mine" }]; sessionCrumb(next.agents.sec)`);
+  assert.equal(view.children.at(-1)!.textContent, "head:pw-1");
+  assert.deepEqual(JSON.parse(JSON.stringify(run("chat.entries.map(function (entry) { return entry.text; })"))), ["Found three.", "HANDOFF: mine"], "the line for the agent that sent it is the host's; what a person wrote is theirs");
+
+  // Opened by its address after a reload: the page learns the run from the agent's conversations, once they are read.
+  run(`openChat("sec"); chat.conversation = "fork/b"; chat.session = null; chat.topicsFor = ""; chat.conversations = []; sessionCrumb(next.agents.sec)`);
+  assert.ok(!view.children.some(node => node.textContent === "head:pw-2"), "not known yet: nothing is said of it");
+  run(`chat.topicsFor = "sec"; chat.conversations = [{ id: "topic-1", forks: [{ id: "fork/b", forkId: "pw-2", title: "汇总本周退货" }] }]; sessionCrumb(next.agents.sec)`);
+  assert.equal(view.children.at(-1)!.textContent, "head:pw-2");
+  assert.equal(run("chat.session.parent"), "topic-1", "with the conversation that sent it");
+  assert.match(nodes["session-crumb"]!.text(), /talk:topic-1 › 汇总本周退货/, "the line over it names where it came from");
 });
 
 test("what happens now in a conversation is not drawn on an earlier run's page; what the person sends from it moves the page to the conversation, and nothing else does", () => {

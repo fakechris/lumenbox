@@ -4876,14 +4876,6 @@ test("sidebar agents sort by awaiting > unread > latest message arrival with nam
   assert.match(NEXT_SIDEBAR_COLLAPSE_CSS, /\.agent:has\(\.chip-need\) \.count\s*\{\s*display:\s*none/, "needs-you badge takes priority over unread count when collapsed");
 });
 
-test("fork inspector CSS keeps contract, stream, and read-only footer from shrinking into each other", async () => {
-  const { NEXT_FORK_CSS } = await import("./next-fork-ui.ts");
-  assert.match(NEXT_FORK_CSS, /\.fork-pane-head\s*\{[^}]*flex:\s*none/);
-  assert.match(NEXT_FORK_CSS, /\.fork-contract\s*\{[^}]*flex:\s*none/);
-  assert.match(NEXT_FORK_CSS, /\.fork-stream\s*\{[^}]*flex:\s*1 0 auto/);
-  assert.match(NEXT_FORK_CSS, /\.fork-readonly\s*\{[^}]*flex:\s*none/);
-});
-
 test("sizeChatComposer expands when wrapped placeholder overflows clientHeight", () => {
   const sizeChatComposer = pageFunction("sizeChatComposer", {}) as (input: { value: string; scrollHeight: number; clientHeight: number; style: { height: string } }) => void;
   const wrapped = { value: "", scrollHeight: 64, clientHeight: 42, style: { height: "" } };

@@ -1,0 +1,3 @@
+section: Conversations
+inv: INV-3302
+A background run opens on a page of its own in the middle, from its chip in the conversation, from Sent out, from its work's panel or from an event waiting on it, in place of an inspector beside the conversation. At the top: what it is and how it stands, which work it was sent out for, what was handed to it (folded), and Stop, which still says first what becomes of what it found. Below, its steps and words, drawn as any conversation's. To say more about it, the button opens the conversation that sent it with the opening words drafted. A file an agent read is now a link in the folded steps of every conversation, not only in a background run's.
