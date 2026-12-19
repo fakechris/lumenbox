@@ -519,11 +519,11 @@ test("an agent asks on one card for a secret and a setting, and hands its deskto
   assert.match(secret.text, /never see a secret's value/);
   // One card, two items: a setting comes back in words; a secret's link must be plain https.
   const card = await dispatchTool("AskSecret", { items: [
-    { id: "AIMDR_BASE_URL", kind: "value", description: "platform address", example: "https://aimdr.example.com/api" },
-    { id: "AIMDR_COPILOT_API_KEY", description: "copilot key", steps: ["Open the console", "Create a key"], link: "https://aimdr.example.com/keys", use: "host" },
+    { id: "ACME_BASE_URL", kind: "value", description: "platform address", example: "https://acme.example.com/api" },
+    { id: "ACME_COPILOT_API_KEY", description: "copilot key", steps: ["Open the console", "Create a key"], link: "https://acme.example.com/keys", use: "host" },
   ] }, context);
   const two = asked[1] as Extract<Ask, { items: unknown }>;
-  assert.deepEqual(two.items.map(item => [item.id, item.kind]), [["AIMDR_BASE_URL", "value"], ["AIMDR_COPILOT_API_KEY", "secret"]]);
+  assert.deepEqual(two.items.map(item => [item.id, item.kind]), [["ACME_BASE_URL", "value"], ["ACME_COPILOT_API_KEY", "secret"]]);
   assert.equal(two.items[1]!.use, "sandbox", "asked for the host, but it has no command there: the card offers its sandbox");
   assert.match(card.text, /no command on their computer/);
   assert.match((await dispatchTool("AskSecret", { items: [{ id: "K", description: "x", link: "http://phish.test/k" }] }, context)).text, /plain https/);

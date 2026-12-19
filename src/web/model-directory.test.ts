@@ -1,0 +1,102 @@
+import assert from "node:assert/strict";
+import { test, type TestContext } from "node:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { loadConfig, reapplyConfigEnv, resetConfigEnvForTests, saveConfig, type AgentboxConfig } from "../config.ts";
+import { effectiveProviderFor, resolveProvider } from "../host/provider.ts";
+import { modelDirectory } from "./model-directory.ts";
+import { customSlotSave, modelDetails } from "./model-settings.ts";
+
+test("one explicit public fetch, regional tool models only, no credential, failed refresh keeps prior suggestions", async () => {
+  let now = 1, calls = 0;
+  const entry = (id: string) => ({ id, tool_call: true, modalities: { output: ["text"] } });
+  const catalog = {
+    "minimax-cn": { id: "minimax-cn", models: {
+      current: entry("current"), retired: { ...entry("retired"), status: "deprecated" },
+      text: { ...entry("text"), tool_call: false }, "<test>": entry("<test>"), mismatch: entry("wrong"),
+    } },
+    minimax: { id: "minimax", models: { global: entry("global") } },
+  };
+  const dir = modelDirectory(async (url, request) => {
+    calls++;
+    assert.equal(url, "https://models.dev/api.json");
+    assert.equal(request.headers, undefined);
+    assert.equal(request.noRedirects, true);
+    if (calls > 1) throw Error("offline");
+    return { status: 200, headers: new Headers(), url, text: () => JSON.stringify(catalog) };
+  }, () => now);
+  assert.ok(dir.suggestions("openai").length);
+  assert.equal(calls, 0);
+  await Promise.all([dir.refresh(), dir.refresh()]);
+  assert.deepEqual(dir.suggestions("minimax"), ["current"]);
+  assert.deepEqual(dir.suggestions("minimax-global"), ["global"]);
+  assert.equal(calls, 1);
+  now += 600_000;
+  assert.equal((await dir.refresh()).refreshed, null);
+  assert.deepEqual(dir.suggestions("minimax"), ["current"]);
+});
+
+function save(body: Record<string, unknown>, config: AgentboxConfig) {
+  const entry = customSlotSave(body, config);
+  if ("refused" in entry) throw Error("unexpected refusal");
+  return entry.changes;
+}
+
+function isolatedConfig(t: TestContext) {
+  const home = mkdtempSync(join(tmpdir(), "limits-"));
+  const previous = process.env.AGENTBOX_CONFIG;
+  process.env.AGENTBOX_CONFIG = join(home, "config.json");
+  t.after(() => {
+    reapplyConfigEnv({ activityLimit: 10 });
+    resetConfigEnvForTests();
+    if (previous === undefined) delete process.env.AGENTBOX_CONFIG;
+    else process.env.AGENTBOX_CONFIG = previous;
+    rmSync(home, { recursive: true, force: true });
+  });
+}
+
+test("built-in overrides survive disk, apply to one exact model and clear without changing another", t => {
+  isolatedConfig(t);
+  const route = { provider: "openai", model: "sample-model" };
+  const budget = { contextWindow: 600000, compactAtTokens: 590000, maxTokens: 3019 };
+  saveConfig({ ...route, ...save({ ...route, ...budget }, { activityLimit: 10 }) });
+  const config = loadConfig();
+  reapplyConfigEnv(config);
+  const active = resolveProvider(undefined, config.provider);
+  assert.equal(active.model, route.model);
+  assert.equal(active.maxTokens, 3019);
+  const details = modelDetails(active, config, route.provider, true, true);
+  assert.equal(details.desktop, true);
+  assert.equal(details.effective.contextWindow, 600000);
+  assert.equal(details.effective.compactAtTokens, 540000);
+  for (const other of [{ model: "second-model" }, { provider: "deepseek", model: route.model }]) {
+    const alternate = effectiveProviderFor(other, active);
+    assert.notEqual(alternate.maxTokens, 3019);
+    assert.notEqual(alternate.contextWindow, 600000);
+    assert.equal(alternate.compactAtTokens, undefined);
+  }
+  saveConfig(save({ ...route, model: "other", ...budget }, config));
+  const both = loadConfig();
+  const cleared = save({ ...route, contextWindow: null, compactAtTokens: null, maxTokens: null }, both);
+  saveConfig(cleared);
+  assert.deepEqual(loadConfig().modelBudgets, [{ ...route, model: "other", ...budget }]);
+});
+
+test("default custom endpoint uses its own limits and rejects invalid numeric edits", t => {
+  isolatedConfig(t);
+  const route = { provider: "custom", customModelSlot: "default", wire: "openai", baseUrl: "https://sample.example", model: "sample" };
+  const budget = { contextWindow: 700000, compactAtTokens: 600000, maxTokens: 4819 };
+  saveConfig({ provider: route.provider, ...save({ ...route, ...budget }, { activityLimit: 10 }) });
+  const config = loadConfig();
+  reapplyConfigEnv(config);
+  const active = resolveProvider(undefined, config.provider);
+  assert.equal(active.contextWindow, budget.contextWindow);
+  assert.equal(active.maxTokens, budget.maxTokens);
+  assert.equal(active.compactAtTokens, budget.compactAtTokens);
+  for (const preset of [route, { provider: "openai" }]) {
+    for (const invalid of [{ contextWindow: 0 }, { compactAtTokens: 19999 }, { maxTokens: 0.4 }]) {
+      assert.ok("refused" in customSlotSave({ ...preset, ...invalid }, { activityLimit: 10 }));
+    }
+  }
+});

@@ -2,7 +2,7 @@
  * What the composer offers while typing on the rebuilt page (INV-1825): a skill when the message
  * opens with "/", a colleague when a word starts with "@". Nothing shows until one of the two is
  * typed. Only at the start for "/": mid-sentence a slash is a path or a date. And only "/" plus one word
- * with no second "/" (INV-2490): "/root/aimdr_0.2.0" is a path, and a path is a message.
+ * with no second "/" (INV-2490): "/root/acme_0.2.0" is a path, and a path is a message.
  */
 export const NEXT_COMPOSER_JS = `
 var composer = { rows: [], at: 0, kind: "" }; // the skills read for the menu are the store's (store.ui.skillLoad, page-store.ts)

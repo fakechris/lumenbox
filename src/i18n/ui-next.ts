@@ -858,7 +858,7 @@ export const UI_NEXT: Record<string, readonly [string, string]> = {
   "ui.next.config.default": ["跟随安装的默认设置", "The installation's default"],
   "ui.next.config.noKey": ["还没有密钥", "no key yet"],
   "ui.next.config.keySaved": ["密钥已在设置中保存", "key saved in Settings"],
-  "ui.next.config.keyEnvironment": ["密钥来自服务器环境", "key from server environment"],
+  "ui.next.config.keyEnvironment": ["密钥来自服务器环境变量", "key from server environment variables"],
   "ui.next.config.model": ["模型（留空用供应商默认）", "Model (empty for the provider's default)"],
   "ui.next.config.modelPlaceholder": ["例如 MiniMax-M3", "for example MiniMax-M3"],
   "ui.next.config.teams": ["所属团队（逗号分隔）", "Teams (separated by commas)"],

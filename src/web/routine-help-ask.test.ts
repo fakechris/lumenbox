@@ -39,8 +39,8 @@ test("what the run asked is kept on the request, inside the installation", () =>
 });
 
 test("the reminder that leaves the installation names the routine, the time and this installation's address, and nothing else", () => {
-  const zh = helpReminder({ kind: "input", locale: "zh", routine: "daily-security-posture@box_1369", at: "2026-12-17T01:03:10Z", base: "https://box.example.com/" });
-  assert.equal(zh, "定时任务「daily-security-posture」需要你（2026-12-17 01:03 UTC）。任务缺少只有你能提供的信息。请查看任务记录并补充。在这里处理：https://box.example.com/?view=inbox");
+  const zh = helpReminder({ kind: "input", locale: "zh", routine: "daily-summary@box_1369", at: "2026-12-17T01:03:10Z", base: "https://box.example.com/" });
+  assert.equal(zh, "定时任务「daily-summary」需要你（2026-12-17 01:03 UTC）。任务缺少只有你能提供的信息。请查看任务记录并补充。在这里处理：https://box.example.com/?view=inbox");
   const en = helpReminder({ kind: "credential", locale: "en", routine: "watch" });
   assert.match(en, /^The routine "watch" needs you\. Missing credentials\./);
   assert.match(en, /Open Needs you in LumenBox to handle it\.$/, "no address configured: no link, and it still says where to look");

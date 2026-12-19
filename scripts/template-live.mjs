@@ -69,7 +69,6 @@ export const FIRST_TASKS = [
   },
   { slug: "mention-watch", say: "Run a mention check now, here in this chat. Watch terms: \"LumenBox\". Tell me what you find, or that there is nothing new." },
   { slug: "personal-affairs", say: "Do my morning review now." },
-  { slug: "secops", say: "Run the daily security posture check now." },
   { slug: "ship", to: "Mo", say: "We want a /health endpoint on our Node service that returns the build version. Write the spec and hand it to Lin. Keep it small." },
   { slug: "media-desk", to: "Jian", say: `Turn this into a short article of about 200 words, then pass it to He for a Xiaohongshu note:\n\n${DRAFT}` },
   { slug: "sales-desk", to: "Shang", say: `The CRM is not connected yet. Here is today's pipeline as CSV; write this morning's brief from it and tell Gen which accounts need a follow-up.\n\n${PIPELINE}` },

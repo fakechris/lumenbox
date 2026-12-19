@@ -19,6 +19,7 @@ import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { MINIMAX_CN_KEY, migrateMinimaxGlobalKey } from "./config-migrations.ts";
+import { savedBudgets, type ModelBudget } from "./host/model-budget.ts";
 import { pinLegacyCustom, applyCustomModelSlots, customSlotCredential, customSlotName, savedCustomSlots, type CustomModelSlot } from "./config-custom-models.ts";
 import { readInvolute } from "./config-involute.ts";
 import { readJsonObject, setAside, writeSnapshot } from "./snapshot-file.ts";
@@ -55,13 +56,7 @@ export interface AgentboxConfig {
   tellGapMinutes?: number;
   /** Megabytes the kept files may take (docs/05 §2.7a, host/kept-limit.ts) before the copies sent longest ago go. Absent means `KEPT_FILES_LIMIT_MB`. */ keptFilesLimitMB?: number;
   quiet?: { minutes?: number; capMinutes?: number; urgent?: string[] }; // when a message nobody asked for may go into a conversation (INV-1928); read and bounded by quiet-delivery.ts
-  /**
-   * The local hour (0–23) at which an unattended upgrade may run.
-   *
-   * Absent means any hour, which is right for a laptop: an upgrade that waits for 4am on a
-   * machine that is asleep at 4am never happens. Set it where the box runs continuously and
-   * the interruption should land somewhere nobody is working.
-   */
+  /** Local hour (0–23) for unattended upgrades. Leave unset for any hour on a machine that may be asleep. */
   upgradeHour?: number;
   /** Base URL for the `custom` preset, applied only when `AGENTBOX_BASE_URL` is not set. */
   baseUrl?: string;
@@ -69,6 +64,7 @@ export interface AgentboxConfig {
   wire?: "anthropic" | "openai";
   customModelSlot?: string;
   customModelSlots?: CustomModelSlot[];
+  modelBudgets?: ModelBudget[];
   /** Maximum single-member boxes per person; absent means no limit. */
   personalBoxQuota?: number;
   /** Overrides keyed by canonical principal id. */
@@ -392,6 +388,7 @@ export function loadConfig(onWarn: (message: string) => void = () => {}): Agentb
       : {}),
     ...(readString(raw.baseUrl, "baseUrl", onWarn) !== undefined ? { baseUrl: readString(raw.baseUrl, "baseUrl", onWarn) } : {}),
     ...(wireRaw === "anthropic" || wireRaw === "openai" ? { wire: wireRaw as "anthropic" | "openai" } : {}),
+    ...(Array.isArray(raw.modelBudgets) ? { modelBudgets: savedBudgets(raw.modelBudgets) } : {}),
     ...(customModelSlot && customModelSlots ? { customModelSlot, customModelSlots } : customModelSlots ? { customModelSlots } : {}),
     ...(readString(raw.boxImage, "boxImage", onWarn) !== undefined
       ? { boxImage: readString(raw.boxImage, "boxImage", onWarn) }
@@ -822,8 +819,7 @@ export function resetConfigEnvForTests(): void {
  * already; the file's own mode says so a second time.
  */
 export function saveConfig(
-  changes: Partial<Record<"provider" | "model" | "baseUrl" | "boxImage" | "boxCpus" | "customModelSlot", string | null>> & {
-    customModelSlots?: CustomModelSlot[];
+  changes: Partial<Record<"provider" | "model" | "baseUrl" | "boxImage" | "boxCpus" | "customModelSlot", string | null>> & Pick<AgentboxConfig, "customModelSlots" | "modelBudgets"> & {
     env?: Record<string, string | null>;
     channelAllow?: string[] | null;
     /** Up to three fallback provider presets (INV-1578); null or [] clears the list. */
@@ -848,7 +844,7 @@ export function saveConfig(
   if (stored === "unreadable") setAside(path, message => console.error(`config: ${message}`));
   const raw: Record<string, unknown> = typeof stored === "string" ? { ...DEFAULT_CONFIG } : stored;
 
-  for (const key of ["provider", "model", "baseUrl", "wire", "boxImage", "boxCpus", "boxRegion", "boxTimezone", "customModelSlot", "customModelSlots"] as const) {
+  for (const key of ["provider", "model", "baseUrl", "wire", "boxImage", "boxCpus", "boxRegion", "boxTimezone", "customModelSlot", "customModelSlots", "modelBudgets"] as const) {
     const value = changes[key];
     if (value === undefined) continue;
     if (value === null) delete raw[key];

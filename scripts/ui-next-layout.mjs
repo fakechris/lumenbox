@@ -466,8 +466,8 @@ try {
   // One card for what an agent needs (INV-2496), shown inside the centered focus dialog (INV-2546).
   const agentAsk = waiting.meta.agent, askRow = (id, kind, extra = {}) => ({ agentId: agentAsk, agentName: "Nova", id, kind, description: `what ${id} is for, in one line`, group: "ask-layout", ...extra });
   const askSets = {
-    two: [askRow("AIMDR_BASE_URL", "value", { example: "https://aimdr.example.com/api" }), askRow("AIMDR_COPILOT_API_KEY", "secret", { use: "sandbox", usable: { host: false, sandbox: true }, steps: ["Open the console", "Create a key"], link: "https://console.example.test/keys" })],
-    three: [askRow("AIMDR_BASE_URL", "value"), askRow("AIMDR_COPILOT_API_KEY", "secret", { use: "sandbox", usable: { host: false, sandbox: true } }), askRow("AIMDR_ACCOUNT", "value")],
+    two: [askRow("ACME_BASE_URL", "value", { example: "https://acme.example.com/api" }), askRow("ACME_COPILOT_API_KEY", "secret", { use: "sandbox", usable: { host: false, sandbox: true }, steps: ["Open the console", "Create a key"], link: "https://console.example.test/keys" })],
+    three: [askRow("ACME_BASE_URL", "value"), askRow("ACME_COPILOT_API_KEY", "secret", { use: "sandbox", usable: { host: false, sandbox: true } }), askRow("ACME_ACCOUNT", "value")],
     six: ["A_URL", "B_KEY", "C_KEY", "D_NAME", "E_KEY", "F_KEY"].map((id, n) => askRow(id, n % 3 === 0 ? "value" : "secret", { use: "sandbox", usable: { host: true, sandbox: true } })),
   };
   for (const lang of ["en", "zh"]) for (const [width, height] of [[1440, 900], [800, 600]]) for (const [name, requests] of Object.entries(askSets)) {

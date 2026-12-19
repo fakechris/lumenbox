@@ -1627,7 +1627,7 @@ export const STEPS = [
       const nextCard = c.page.locator("#need-focus .card-ask"); await nextCard.waitFor({ timeout: 10000 });
       c.reaskGeneration = await nextCard.getAttribute("data-held");
       c.reasked = await nextCard.innerText();
-      const nextAddress = nextCard.locator('.ask-item[data-ask="AIMDR_BASE_URL"] input'); c.reaskEditable = await nextAddress.isEnabled(); c.reaskBlank = (await nextAddress.inputValue()) === "";
+      const nextAddress = nextCard.locator('.ask-item[data-ask="ACME_BASE_URL"] input'); c.reaskEditable = await nextAddress.isEnabled(); c.reaskBlank = (await nextAddress.inputValue()) === "";
       await nextAddress.fill(SETUP.url);
       await nextCard.locator("button", { hasText: c.t("ui.next.ask.save") }).click();
       await until(c.page, async () => (await c.page.locator("#need-focus .card-ask").count()) === 0, 10000);
@@ -1636,13 +1636,13 @@ export const STEPS = [
       c.vault = await c.get("/api/vault").catch(() => ({}));
     },
     expect: async (c, seen) => [
-      ...want(inc(c.askCard, "AIMDR_BASE_URL") && inc(c.askCard, "AIMDR_COPILOT_API_KEY"), `one card does not ask for both: ${JSON.stringify(c.askCard)}`),
+      ...want(inc(c.askCard, "ACME_BASE_URL") && inc(c.askCard, "ACME_COPILOT_API_KEY"), `one card does not ask for both: ${JSON.stringify(c.askCard)}`),
       ...want(c.scope === "sandbox", `the card does not preselect the sandbox the agent said it needs it for: ${c.scope}`),
       ...want(inc(c.askCard, c.t("ui.next.ask.means.sandbox")), `the card does not say what the sandbox means: ${JSON.stringify(c.askCard)}`),
-      ...want(inc(c.reasked, "AIMDR_BASE_URL") && c.reaskEditable && c.reaskBlank && c.reaskGeneration !== c.askGeneration, "the same-name request was not a blank, editable new generation"),
+      ...want(inc(c.reasked, "ACME_BASE_URL") && c.reaskEditable && c.reaskBlank && c.reaskGeneration !== c.askGeneration, "the same-name request was not a blank, editable new generation"),
       ...want(inc(seen.visible, c.s.setupDone), `the sandbox command did not get the key, or its output showed it ("${c.s.setupDone}" not in the thread)`),
       ...want(!c.html.includes(SETUP.key), "the key is somewhere in the page"),
-      ...want((c.vault.secrets ?? []).some(one => one.id === "AIMDR_COPILOT_API_KEY" && (one.grants ?? []).some(grant => grant.sandbox === true)), `the vault does not hold the key for its sandbox: ${JSON.stringify(c.vault).slice(0, 200)}`),
+      ...want((c.vault.secrets ?? []).some(one => one.id === "ACME_COPILOT_API_KEY" && (one.grants ?? []).some(grant => grant.sandbox === true)), `the vault does not hold the key for its sandbox: ${JSON.stringify(c.vault).slice(0, 200)}`),
     ],
     needs: 0,
     reload: "after the card",

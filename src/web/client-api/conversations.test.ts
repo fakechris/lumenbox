@@ -313,7 +313,7 @@ test("a file goes into the conversation's inbox in the agent's sandbox, checked 
   // Reply on a card, with a file (INV-2492): the reply carries it, by the path a typed reply takes; another's upload does not go.
   const card = await (await page("/api/tasks", { body: JSON.stringify({ title: "Send the binary", assigneeId: box.writer.id }), type: "application/json" })).json() as { task?: { id: string }; id?: string };
   const cardId = card.task?.id ?? card.id ?? "";
-  const binary = await (await pageUp(box.writer.id, "aimdr", Buffer.from("\x7fELF"), "")).json() as { id: string; path: string };
+  const binary = await (await pageUp(box.writer.id, "acme", Buffer.from("\x7fELF"), "")).json() as { id: string; path: string };
   const reply = (body: Record<string, unknown>, as?: string) => page("/api/tasks/update", { body: JSON.stringify({ id: cardId, note: "", conversation: "main", ...body }), type: "application/json", ...(as !== undefined ? { as } : {}) });
   assert.equal((await reply({ attachments: [binary.id] }, "ding:ann-staff")).status, 400, "an upload is its person's");
   const answered = await reply({ attachments: [binary.id] });
@@ -323,7 +323,7 @@ test("a file goes into the conversation's inbox in the agent's sandbox, checked 
   assert.match(noted, new RegExp(`\\[随这条消息收到的文件: ${binary.path.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} \\(application/octet-stream, 4 bytes\\)\\]`), noted);
 });
 
-// INV-2492: the owner wanted to hand an agent a Linux binary (`aimdr_0.2.0_linux_amd64`, a Go executable, no type, 30–100 MB)
+// INV-2492: the owner wanted to hand an agent a Linux binary (`acme_0.2.0_linux_amd64`, a Go executable, no type, 30–100 MB)
 // and the page took 20 MB at most, held whole in memory. Any type, up to 200 MB, streamed through the host's disk.
 test("a 150 MB file of no type goes from the page into the sandbox in parts, through the host's disk and never whole in memory; over the cap, cancelled or done, nothing stays on the host", async t => {
   const box = await server(t);
@@ -334,7 +334,7 @@ test("a 150 MB file of no type goes from the page into the sandbox in parts, thr
   const { createHash } = await import("node:crypto");
   /** A body of `size` bytes made as it is sent (never held): a 1 MB pattern, numbered so the digest catches a lost or doubled part. */
   const send = (size: number, opts: { declare?: number; stopAt?: number } = {}) => new Promise<{ status: number; body: Record<string, unknown> }>((resolve, reject) => {
-    const url = new URL(`${box.base()}/api/upload?agent=${box.writer.id}&conversation=main&name=aimdr_0.2.0_linux_amd64`);
+    const url = new URL(`${box.base()}/api/upload?agent=${box.writer.id}&conversation=main&name=acme_0.2.0_linux_amd64`);
     const req = request(url, { method: "POST", headers: { cookie, "content-type": "application/octet-stream", ...(opts.declare !== undefined ? { "content-length": String(opts.declare) } : { "transfer-encoding": "chunked" }) } }, res => {
       let text = ""; res.on("data", chunk => { text += chunk; }); res.on("end", () => resolve({ status: res.statusCode ?? 0, body: text ? JSON.parse(text) : {} }));
     });
@@ -368,9 +368,9 @@ test("a 150 MB file of no type goes from the page into the sandbox in parts, thr
   clearInterval(sample);
   const digest = (send as unknown as { last: ReturnType<typeof createHash> }).last.digest("hex");
   assert.equal(up.status, 200, JSON.stringify(up.body));
-  assert.deepEqual([up.body.name, up.body.mimeType, up.body.kind, up.body.sizeBytes], ["aimdr_0.2.0_linux_amd64", "application/octet-stream", "file", SIZE], "any type is a file");
+  assert.deepEqual([up.body.name, up.body.mimeType, up.body.kind, up.body.sizeBytes], ["acme_0.2.0_linux_amd64", "application/octet-stream", "file", SIZE], "any type is a file");
   const landed = box.parts.get(String(up.body.path));
-  assert.ok(String(up.body.path).endsWith("/chats/main/inbox/aimdr_0.2.0_linux_amd64"), String(up.body.path));
+  assert.ok(String(up.body.path).endsWith("/chats/main/inbox/acme_0.2.0_linux_amd64"), String(up.body.path));
   assert.deepEqual([landed?.size, landed?.sha256], [SIZE, digest], "every byte, once, in order");
   assert.ok(landed!.largest <= 8 * 1024 * 1024, `the sandbox was sent parts of at most 8 MB, not ${landed!.largest}`);
   assert.ok(peak - before < 100 * 1024 * 1024, `memory held grew ${Math.round((peak - before) / 1048576)} MB for a 150 MB body: the route held it whole`);

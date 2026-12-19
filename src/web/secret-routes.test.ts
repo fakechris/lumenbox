@@ -62,21 +62,21 @@ test("a card of a setting and two secrets is answered whole: the setting said, o
   const w = world();
   try {
     w.card([
-      { id: "AIMDR_BASE_URL", kind: "value", description: "address" },
-      { id: "AIMDR_COPILOT_API_KEY", kind: "secret", description: "key", use: "host", usable: { host: true, sandbox: true } },
+      { id: "ACME_BASE_URL", kind: "value", description: "address" },
+      { id: "ACME_COPILOT_API_KEY", kind: "secret", description: "key", use: "host", usable: { host: true, sandbox: true } },
       { id: "LATER_KEY", kind: "secret", description: "later", use: "sandbox", usable: { host: false, sandbox: true } },
     ]);
-    assert.deepEqual(w.events.map(event => event.id), ["AIMDR_BASE_URL", "AIMDR_COPILOT_API_KEY", "LATER_KEY"], "one event per item: the classic page draws each");
+    assert.deepEqual(w.events.map(event => event.id), ["ACME_BASE_URL", "ACME_COPILOT_API_KEY", "LATER_KEY"], "one event per item: the classic page draws each");
     const done = await w.post("POST /api/secrets/requests/answer", {
-      answers: [{ id: "AIMDR_BASE_URL", value: "https://aimdr.example.test/api", group: "ask-1" }, { id: "AIMDR_COPILOT_API_KEY", value: FAKE, scope: "sandbox", group: "ask-1" }],
+      answers: [{ id: "ACME_BASE_URL", value: "https://acme.example.test/api", group: "ask-1" }, { id: "ACME_COPILOT_API_KEY", value: FAKE, scope: "sandbox", group: "ask-1" }],
       skip: [{ id: "LATER_KEY", group: "ask-1" }], note: "下周再给",
     });
     assert.equal(done.status, 200);
-    assert.deepEqual(w.vault.list().map(secret => [secret.id, secret.grants]), [["AIMDR_COPILOT_API_KEY", [{ holder: "agent:ada", sandbox: true }]]], "the person's scope, not the agent's preselection; the setting is not stored");
-    assert.deepEqual(w.acts, [{ act: "vault.answer", subject: "AIMDR_COPILOT_API_KEY", after: "agent:ada · this computer and its sandbox" }]);
+    assert.deepEqual(w.vault.list().map(secret => [secret.id, secret.grants]), [["ACME_COPILOT_API_KEY", [{ holder: "agent:ada", sandbox: true }]]], "the person's scope, not the agent's preselection; the setting is not stored");
+    assert.deepEqual(w.acts, [{ act: "vault.answer", subject: "ACME_COPILOT_API_KEY", after: "agent:ada · this computer and its sandbox" }]);
     assert.equal(w.told.length, 1, "one message for one card");
-    assert.match(w.told[0]!, /AIMDR_BASE_URL = https:\/\/aimdr\.example\.test\/api/);
-    assert.match(w.told[0]!, /AIMDR_COPILOT_API_KEY: saved for your sandbox commands too/);
+    assert.match(w.told[0]!, /ACME_BASE_URL = https:\/\/acme\.example\.test\/api/);
+    assert.match(w.told[0]!, /ACME_COPILOT_API_KEY: saved for your sandbox commands too/);
     assert.match(w.told[0]!, /Not now: LATER_KEY/);
     assert.match(w.told[0]!, /They said: 下周再给/);
     assert.equal(w.pending.list().length, 0);
@@ -121,16 +121,16 @@ test("the old one-item body still saves, for commands on this computer when that
 test("INV-2591: a delayed non-secret Save cannot answer a newer AskSecret generation for the same setting", async () => {
   const w = world();
   try {
-    w.card([{ id: "AIMDR_BASE_URL", kind: "value", description: "address" }], "ask-old");
-    w.card([{ id: "AIMDR_BASE_URL", kind: "value", description: "address" }], "ask-new");
-    const stale = await w.post("POST /api/secrets/requests/answer", { id: "AIMDR_BASE_URL", value: "https://old.example.test/api", group: "ask-old" });
+    w.card([{ id: "ACME_BASE_URL", kind: "value", description: "address" }], "ask-old");
+    w.card([{ id: "ACME_BASE_URL", kind: "value", description: "address" }], "ask-new");
+    const stale = await w.post("POST /api/secrets/requests/answer", { id: "ACME_BASE_URL", value: "https://old.example.test/api", group: "ask-old" });
     assert.equal(stale.status, 409);
-    assert.equal(w.pending.list().find(row => row.id === "AIMDR_BASE_URL")?.group, "ask-new");
-    assert.equal((await w.post("POST /api/secrets/requests/answer", { id: "AIMDR_BASE_URL", value: "https://unversioned.example.test/api" })).status, 409,
+    assert.equal(w.pending.list().find(row => row.id === "ACME_BASE_URL")?.group, "ask-new");
+    assert.equal((await w.post("POST /api/secrets/requests/answer", { id: "ACME_BASE_URL", value: "https://unversioned.example.test/api" })).status, 409,
       "a group-less old client cannot answer a grouped current request");
     assert.deepEqual(w.told, [], "the stale setting is not delivered to the agent");
 
-    const current = await w.post("POST /api/secrets/requests/answer", { id: "AIMDR_BASE_URL", value: "https://new.example.test/api", group: "ask-new" });
+    const current = await w.post("POST /api/secrets/requests/answer", { id: "ACME_BASE_URL", value: "https://new.example.test/api", group: "ask-new" });
     assert.equal(current.status, 200);
     assert.match(w.told[0]!, /https:\/\/new\.example\.test\/api/);
     assert.doesNotMatch(w.told[0]!, /old\.example\.test/);

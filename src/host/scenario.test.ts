@@ -5882,7 +5882,7 @@ test("putting a request off is not an answer: nobody is woken, and the card is b
   } finally { result.cleanup(); }
 });
 
-// INV-2491 (INV-2384 for requests for words): Ada parked the work on Chris with "请你做: put the aimdr file on this machine".
+// INV-2491 (INV-2384 for requests for words): Ada parked the work on Chris with "请你做: put the acme file on this machine".
 // He answered in his own words in the conversation; the card kept waiting, because only Reply counted, and "users cannot
 // remember to press Reply". Speaking in the conversation is the response to what the agent waits on there: his message is
 // his own bubble, read by Ada once, under the work it answers, and the request settles on his words. What grants a
@@ -5898,7 +5898,7 @@ test("the person's next message in the conversation answers the request waiting 
   const said = "明白了，你在沙箱里，我上传到 host 机器的 /root 了";
   const replies = [
     { call: "write_file", input: { path: "/home/box/work/shop/.git/hooks/pre-commit", content: "#!/bin/sh\nnpm test\n" } },
-    { call: "Tasks", input: { action: "update", id: "t1", status: "blocked", note: "请你做：把 aimdr_0.2.0_linux_amd64 放进这台机器\n为什么是你：文件在你手上。" } },
+    { call: "Tasks", input: { action: "update", id: "t1", status: "blocked", note: "请你做：把 acme_0.2.0_linux_amd64 放进这台机器\n为什么是你：文件在你手上。" } },
     { say: "钩子等你同意；文件要你放进来。" },
     // His answer: Ada carries on, and asks him something new on the same work.
     { call: "Tasks", input: { action: "update", id: "t1", status: "blocked", note: "请告诉我：装到哪个目录\n为什么是你：目录由你定。" } },
@@ -5913,7 +5913,7 @@ test("the person's next message in the conversation answers the request waiting 
     script: ({ messages }) => { calls++; read.push(JSON.stringify(messages.at(-1)?.content)); return replies.shift() as never; },
     drive: async ({ say, bus, registry: agents, frontId }) => {
       registry = agents; front = frontId;
-      await say("把 aimdr 装上，再加一个提交前跑测试的钩子");
+      await say("把 acme 装上，再加一个提交前跑测试的钩子");
       work = tasks.get("t1")?.workRoot?.state.id;
       result = tasks.create({ title: "导出", requester: "chris", reviewerId: "chris", assigneeId: frontId })!.id;
       tasks.deliveryCommand(result, "submit", frontId, { note: "结论：导出修好了。\n请你确认：合计对不对" });
@@ -7583,7 +7583,7 @@ test("three pending credential cards still report their results after their requ
   episode.cleanup();
 });
 
-// INV-2496: Security operations installed `aimdr` in its sandbox and needed an address and a key. AskSecret took one
+// INV-2496: Security operations installed `acme` in its sandbox and needed an address and a key. AskSecret took one
 // value, the address had to be typed into the chat, the key went to the host vault where no sandbox command could reach
 // it, and the agent then asked the person to type the key into a terminal on its desktop. Now one card asks for both; the
 // person chooses where the key may be used; the agent's sandbox command names it and receives it in that command's
@@ -7592,7 +7592,7 @@ test("an agent in its sandbox needs an address and a key: one card asks for both
   const { secretAsker } = await import("../web/secret-routes.ts");
   const { answerSecrets } = await import("../web/secret-requests.ts");
   const { toDisplayEntries } = await import("../web/transcript.ts");
-  const FAKE = "FAKE-KEY-0123456789abcdef", OTHER = "FAKE-OTHER-KEY-9876543210fedcba", URL_ = "https://aimdr.example.test/api";
+  const FAKE = "FAKE-KEY-0123456789abcdef", OTHER = "FAKE-OTHER-KEY-9876543210fedcba", URL_ = "https://acme.example.test/api";
   const dir = tempDir("agentbox-sandbox-secret-");
   const vault = new Vault(join(dir, "vault.json"), join(dir, "vault-audit.jsonl"));
   const pending = new PersonWaits<import("../web/secret-requests.ts").SecretRequest>(null);
@@ -7602,26 +7602,26 @@ test("an agent in its sandbox needs an address and a key: one card asks for both
   const shell = (async (command: string, options: { env?: Record<string, string>; stdinEnv?: string } = {}) => {
     received.push({ command, ...(options.env !== undefined ? { env: options.env } : {}), ...(options.stdinEnv !== undefined ? { stdinEnv: options.stdinEnv } : {}) });
     // A CLI that echoes its configuration back, key and all, the way a careless one does.
-    const key = options.env?.AIMDR_COPILOT_API_KEY;
-    return { stdout: key !== undefined ? `saved /home/box/.config/aimdr/config.json\ncopilot_api_key: ${key}\n` : "", stderr: "", exit_code: 0, timed_out: false, timeout_ms: 120_000 };
+    const key = options.env?.ACME_COPILOT_API_KEY;
+    return { stdout: key !== undefined ? `saved /home/box/.config/acme/config.json\ncopilot_api_key: ${key}\n` : "", stderr: "", exit_code: 0, timed_out: false, timeout_ms: 120_000 };
   }) as never;
   const script: Script = ({ messages, system }) => {
     requests.push(system + JSON.stringify(messages));
     const text = JSON.stringify(messages.at(-1)?.content ?? "");
     results.push(text);
-    if (/帮我把 aimdr 配好/.test(text)) {
+    if (/帮我把 acme 配好/.test(text)) {
       return { call: "AskSecret", input: { items: [
-        { id: "AIMDR_BASE_URL", kind: "value", description: "平台地址", example: "https://aimdr.example.com/api" },
-        { id: "AIMDR_COPILOT_API_KEY", description: "copilot API 密钥", steps: ["打开控制台 → API 密钥", "新建一个，复制"], link: "https://aimdr.example.test/keys", use: "sandbox" },
+        { id: "ACME_BASE_URL", kind: "value", description: "平台地址", example: "https://acme.example.com/api" },
+        { id: "ACME_COPILOT_API_KEY", description: "copilot API 密钥", steps: ["打开控制台 → API 密钥", "新建一个，复制"], link: "https://acme.example.test/keys", use: "sandbox" },
       ] } };
     }
     if (/再配一个 OTHER_KEY/.test(text)) return { call: "AskSecret", input: { items: [{ id: "OTHER_KEY", description: "另一个密钥", use: "sandbox" }] } };
     if (/Asked the person on one card/.test(text)) return { say: "已经在卡片里问你要了，填好我就接着配。" };
-    if (/AIMDR_BASE_URL = https/.test(text)) {
-      const url = /AIMDR_BASE_URL = (\S+?)\\n/.exec(text)?.[1] ?? "";
-      return { call: "bash", input: { command: `aimdr config init --base-url ${url} --copilot-api-key-stdin`, secrets: ["AIMDR_COPILOT_API_KEY"], secret_stdin: "AIMDR_COPILOT_API_KEY" } };
+    if (/ACME_BASE_URL = https/.test(text)) {
+      const url = /ACME_BASE_URL = (\S+?)\\n/.exec(text)?.[1] ?? "";
+      return { call: "bash", input: { command: `acme config init --base-url ${url} --copilot-api-key-stdin`, secrets: ["ACME_COPILOT_API_KEY"], secret_stdin: "ACME_COPILOT_API_KEY" } };
     }
-    if (/OTHER_KEY: saved for commands on this computer only/.test(text)) return { call: "bash", input: { command: "aimdr ask other", secrets: ["OTHER_KEY"] } };
+    if (/OTHER_KEY: saved for commands on this computer only/.test(text)) return { call: "bash", input: { command: "acme ask other", secrets: ["OTHER_KEY"] } };
     if (/copilot_api_key/.test(text)) return { say: "配好了，可以查告警了。" };
     if (/OTHER_KEY: the person allowed it for commands on this computer only/.test(text)) return { say: "OTHER_KEY 只允许在这台电脑上用，我的沙盒用不了；要用的话请在设置里允许我的沙盒。" };
     return { say: "好。" };
@@ -7630,16 +7630,16 @@ test("an agent in its sandbox needs an address and a key: one card asks for both
     team: [{ name: "Security operations" }], says: [], script, vault, askSecret, shell,
     drive: async ({ bus, frontId }) => {
       const answer = (input: Parameters<typeof answerSecrets>[1]) => answerSecrets({ pending, vault, deliverSystem: (id, text, room, work) => bus.deliverSystem(id, text, room, work), log: line => logs.push(line) }, input, "chris");
-      bus.sendFromUser(frontId, "aimdr 装好了，帮我把 aimdr 配好。", fixtureAdmission());
+      bus.sendFromUser(frontId, "acme 装好了，帮我把 acme 配好。", fixtureAdmission());
       await bus.wake(frontId); await bus.idle();
       // One card: both items wait under the same card; the chat is told where to fill it in and offered nothing to reply with.
-      assert.deepEqual(pending.list().map(row => [row.id, row.kind, row.use]), [["AIMDR_BASE_URL", "value", undefined], ["AIMDR_COPILOT_API_KEY", "secret", "sandbox"]]);
+      assert.deepEqual(pending.list().map(row => [row.id, row.kind, row.use]), [["ACME_BASE_URL", "value", undefined], ["ACME_COPILOT_API_KEY", "secret", "sandbox"]]);
       assert.equal(new Set(pending.list().map(row => row.group)).size, 1, "one card");
       assert.equal(chatCards.length, 1);
       assert.match(JSON.stringify(chatCards[0]), /LumenBox app/);
       assert.doesNotMatch(JSON.stringify(chatCards[0]), /Button|TextField/, "nothing in the chat to type a secret into");
       assert.equal(received.length, 0, "nothing ran before the person answered");
-      assert.equal(answer({ answers: [{ id: "AIMDR_BASE_URL", value: URL_ }, { id: "AIMDR_COPILOT_API_KEY", value: FAKE, scope: "sandbox" }] }).outcome, "saved");
+      assert.equal(answer({ answers: [{ id: "ACME_BASE_URL", value: URL_ }, { id: "ACME_COPILOT_API_KEY", value: FAKE, scope: "sandbox" }] }).outcome, "saved");
       await bus.idle();
       // The agent's next card: a key it says it will use in its sandbox, which the person keeps to this computer.
       bus.sendFromUser(frontId, "再配一个 OTHER_KEY。", fixtureAdmission());
@@ -7651,12 +7651,12 @@ test("an agent in its sandbox needs an address and a key: one card asks for both
   });
   try {
     // The command that named the key got it, in its environment and on its stdin, and its text carries neither.
-    const configured = received.find(entry => entry.command.startsWith("aimdr config init"));
-    assert.deepEqual(configured, { command: `aimdr config init --base-url ${URL_} --copilot-api-key-stdin`, env: { AIMDR_COPILOT_API_KEY: FAKE }, stdinEnv: "AIMDR_COPILOT_API_KEY" });
-    assert.ok(!received.some(entry => entry.command === "aimdr ask other"), "the key kept to this computer never reached the sandbox");
+    const configured = received.find(entry => entry.command.startsWith("acme config init"));
+    assert.deepEqual(configured, { command: `acme config init --base-url ${URL_} --copilot-api-key-stdin`, env: { ACME_COPILOT_API_KEY: FAKE }, stdinEnv: "ACME_COPILOT_API_KEY" });
+    assert.ok(!received.some(entry => entry.command === "acme ask other"), "the key kept to this computer never reached the sandbox");
     const all = results.join("\n");
-    assert.match(all, /AIMDR_BASE_URL = https:\/\/aimdr\.example\.test\/api/, "the address came back to the agent in words");
-    assert.match(all, /copilot_api_key: \[vault:AIMDR_COPILOT_API_KEY\]/, "the echoed key reached the agent as its name");
+    assert.match(all, /ACME_BASE_URL = https:\/\/acme\.example\.test\/api/, "the address came back to the agent in words");
+    assert.match(all, /copilot_api_key: \[vault:ACME_COPILOT_API_KEY\]/, "the echoed key reached the agent as its name");
     assert.match(all, /you have no such command, so you cannot use it\. Do not ask for it in the chat or a terminal/);
     assert.match(all, /OTHER_KEY: the person allowed it for commands on this computer only, not in your sandbox/);
     // Every artefact: the transcript, every model request (the next one included), the steps the page shows, the logs,
@@ -7668,7 +7668,7 @@ test("an agent in its sandbox needs an address and a key: one card asks for both
       const text = JSON.stringify(artefact);
       for (const value of [FAKE, OTHER, Buffer.from(FAKE).toString("base64")]) assert.ok(!text.includes(value), `${name} holds no form of a key`);
     }
-    assert.match(audit, /"where":"sandbox","command":"aimdr config init","allowed":true/);
+    assert.match(audit, /"where":"sandbox","command":"acme config init","allowed":true/);
   } finally {
     episode.cleanup();
     rmSync(dir, { recursive: true, force: true });

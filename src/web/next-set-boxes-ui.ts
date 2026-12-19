@@ -49,9 +49,15 @@ function imageBlock() {
   if (image.last) box.appendChild(el("p", "why", t("ui.next.boxset.last", { outcome: image.last.outcome, when: new Date(image.last.at).toLocaleString() }) + (image.last.detail ? " · " + image.last.detail : "")));
   if (image.running) {
     box.appendChild(el("div", "needbox", t("ui.next.boxset.updating")));
-    var log = el("pre", "raw"); log.textContent = (image.progress || []).slice(-12).join(String.fromCharCode(10)); box.appendChild(log);
+    // Every line the server kept, in a box that scrolls. It stays at the newest line until the person scrolls up to read,
+    // and then stays where they are across the page's reads of the progress; back at the end, it follows again.
+    var log = el("pre", "raw"); log.textContent = (image.progress || []).join(String.fromCharCode(10)); box.appendChild(log);
+    log.addEventListener("scroll", function () { boxSet.logTop = log.scrollTop + log.clientHeight >= log.scrollHeight - 4 ? undefined : log.scrollTop; });
+    var place = function () { log.scrollTop = boxSet.logTop === undefined ? log.scrollHeight : boxSet.logTop; };
+    if (typeof requestAnimationFrame === "function") requestAnimationFrame(place); else setTimeout(place, 0); // after it is on the page: a node not yet there has nothing to scroll
     return box;
   }
+  boxSet.logTop = undefined; // the next update's log starts at its newest line
   // The server's one default (INV-1906); a tick, once made, outlives the redraw "update now" asks through.
   backup.type = "checkbox"; backup.checked = boxSet.backup !== undefined ? boxSet.backup : image.backupByDefault === true;
   backup.addEventListener("change", function () { boxSet.backup = backup.checked; });
