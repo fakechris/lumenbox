@@ -70,7 +70,7 @@ export class BoxUpdateService {
   }
 
   view(): Record<string, unknown> {
-    return { state: this.state ?? null, checkedAt: this.checkedAt ?? null, running: this.running, progress: this.progress.slice(-40), last: this.last ?? null, backupByDefault: BACKUP_BY_DEFAULT };
+    return { state: this.state ?? null, checkedAt: this.checkedAt ?? null, running: this.running, progress: [...this.progress], last: this.last ?? null, backupByDefault: BACKUP_BY_DEFAULT };
   }
 
   private say(line: string): void {

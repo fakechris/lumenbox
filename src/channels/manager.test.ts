@@ -1915,12 +1915,12 @@ test("explicit additions get tracked follow-up tasks; 停 remains a control comm
   assert.equal(stops.length, 1);
 
   // A command is the whole message (INV-2490): a path that starts with one is work, sent as it was written.
-  for (const [n, text] of ["/stop/x", "/root/aimdr_0.2.0_linux_amd64"].entries()) {
+  for (const [n, text] of ["/stop/x", "/root/acme_0.2.0_linux_amd64"].entries()) {
     const reply = await adapter.inject({ ...room, messageId: `m${6 + n}`, text });
     await manager.idle();
     assert.equal(reply, undefined, text);
   }
-  assert.deepEqual([stops.length, asked.slice(-2)], [1, ["/stop/x", "/root/aimdr_0.2.0_linux_amd64"]]);
+  assert.deepEqual([stops.length, asked.slice(-2)], [1, ["/stop/x", "/root/acme_0.2.0_linux_amd64"]]);
 });
 
 test("a fresh request while work runs queues as its own task, visibly, and runs when the conversation is free", async () => {

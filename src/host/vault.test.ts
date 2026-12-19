@@ -122,12 +122,12 @@ test("every resolution — allowed or refused — leaves an audit line", () => {
     vault.resolve("S", { agentId: "ada", agentName: "Ada", principalId: "chris" });
     vault.resolve("S", { agentId: "bob", agentName: "Bob" });
     vault.setSecret({ id: "S", grants: [{ holder: "agent:ada", sandbox: true }] });
-    vault.resolve("S", { agentId: "ada", agentName: "Ada", where: "sandbox", command: "aimdr config init --copilot-api-key-stdin --base-url https://x.test" });
+    vault.resolve("S", { agentId: "ada", agentName: "Ada", where: "sandbox", command: "acme config init --copilot-api-key-stdin --base-url https://x.test" });
 
     const lines = readFileSync(audit, "utf8").trim().split("\n").map(l => JSON.parse(l));
     assert.equal(lines.length, 3);
     // A use in the sandbox says where and the command's first words — never its arguments, never the value (INV-2496).
-    assert.deepEqual([lines[2]!.where, lines[2]!.command, lines[2]!.allowed], ["sandbox", "aimdr config init", true]);
+    assert.deepEqual([lines[2]!.where, lines[2]!.command, lines[2]!.allowed], ["sandbox", "acme config init", true]);
     assert.ok(!readFileSync(audit, "utf8").includes("\"v\""), "no value in the audit");
     assert.deepEqual(vault.lastUses().S, { agentId: "ada", agentName: "Ada", where: "sandbox", at: lines[2]!.at }, "the Secrets list's last use");
     assert.equal(lines[0]!.secretId, "S");

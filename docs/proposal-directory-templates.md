@@ -56,8 +56,8 @@ the JSON is the wire format for API transport.
 {
   "format": "lumenbox-template/2",
   "profile": {
-    "name": "SecOps DingTalk",
-    "title": "SecOps DingTalk",
+    "name": "Ops DingTalk",
+    "title": "Ops DingTalk",
     "description": "...",
     "descriptionZh": "..."
   },
@@ -142,11 +142,11 @@ pass that scans for directories containing `template.json`:
 ```
 catalog-data/templates/
 ├── cooper.lumenbox-template.json         # v1: single file (unchanged)
-├── secops.lumenbox-template.json         # v1: single file (unchanged)
-└── secops-dingtalk/                      # v2: directory (new)
+├── ops.lumenbox-template.json         # v1: single file (unchanged)
+└── ops-dingtalk/                      # v2: directory (new)
     ├── template.json
     ├── skills/
-    │   ├── secops-onboarding/SKILL.md
+    │   ├── ops-onboarding/SKILL.md
     │   ├── alert-triage/SKILL.md
     │   └── ...
     └── routines/
@@ -173,4 +173,4 @@ For personal/local mode where `publicUrl` is `127.0.0.1`:
 1. **Core**: `template-directory.ts` — `toDirectory()` and `fromDirectory()`
 2. **Catalog**: Update `shelfTemplates()` to scan directories
 3. **CLI**: Update `template import/download` to detect and handle directories/zips
-4. **Convert**: Move `secops-dingtalk` to directory format as first user
+4. **Convert**: Move `ops-dingtalk` to directory format as first user

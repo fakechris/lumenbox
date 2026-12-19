@@ -17,6 +17,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import { type AddressInfo, connect as netConnect } from "node:net";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { mock } from "node:test";
 import type Anthropic from "@anthropic-ai/sdk";
 import type { AgentBus } from "../../agents/bus.ts";
@@ -31,7 +32,6 @@ import { helpWebhook } from "../../web/help-webhook.ts";
 import { type RoutineNoticeDeps, routineNotices } from "../../web/routine-notices.ts";
 import { PushBudget } from "../push-budget.ts";
 import { DOCKER_WORK } from "../box-paths.ts";
-import { catalogDataDir } from "../catalog.ts";
 import { ExceptionLedger, noteRoutineEnd, noteRoutineHelp } from "../exceptions.ts";
 import { NotifyTargets, ORG_SCOPE } from "../notify-targets.ts";
 import { Outbox } from "../outbox.ts";
@@ -103,9 +103,9 @@ async function receiver(servers: Server[]) {
   return { received, outbound };
 }
 
-/** The routine as the template writes it, filled in by an organisation that chose `act`, and turned on. */
+/** A routine written to the host's alert-loop contract (fixtures/alert-loop-watch), filled in by an organisation that chose `act`, and turned on. */
 export function alertLoopRoutine(extraFrontmatter = "", handling = "act"): { skill: Skill; files: Record<string, string> } {
-  const dir = join(catalogDataDir(), "templates", "secops", "routines", SLUG);
+  const dir = fileURLToPath(new URL("./fixtures/alert-loop-watch", import.meta.url));
   const values = { timezone: "UTC", alert_source: `cat ${DOCKER_WORK}/alerts/feed.txt`, handling };
   const read = (name: string) => resolvePlaceholders(execFileSync("cat", [join(dir, name)], { encoding: "utf8" }), values, "Ada");
   const text = read("SKILL.md").replace(/^paused: true\n/m, extraFrontmatter);

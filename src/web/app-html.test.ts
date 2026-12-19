@@ -72,7 +72,7 @@ test("classic AskSecret cards distinguish and submit the request generation (INV
   const source = /function secretCardKey\(id, group\) \{[\s\S]*?\n\}/.exec(APP_HTML)?.[0];
   assert.ok(source, "classic cards have one generation-aware key");
   const key = new Function(`${source}; return secretCardKey;`)() as (id: string, group: string) => string;
-  assert.notEqual(key("AIMDR_BASE_URL", "ask-old"), key("AIMDR_BASE_URL", "ask-new"));
+  assert.notEqual(key("ACME_BASE_URL", "ask-old"), key("ACME_BASE_URL", "ask-new"));
   assert.match(APP_HTML, /post\("\/api\/secrets\/requests\/answer", \{ id: item\.id, value: value, group: item\.group \}\)/);
   assert.match(APP_HTML, /post\("\/api\/secrets\/requests\/dismiss", \{ id: item\.id, group: item\.group \}\)/);
   assert.match(APP_HTML, /var key = secretCardKey\(r\.id, r\.group\);[\s\S]{0,200}showCard\(key, \{ card: "secret"/);

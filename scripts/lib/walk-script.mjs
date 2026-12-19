@@ -25,7 +25,7 @@ export const WORDS = {
     later: "催一下合同盖章", two: "建两个", local: "在本机的文件夹里跑一下 npm test", attach: "看看这个文件", sendCopy: "把草稿作为文件发给我",
     planOnly: "整理两份草稿", resumePlan: "继续",
     workerStart: "启动并行子任务检查文件", workerFollowup: "补充一条无关说明", workerPair: "把这个文件分给两个后台子任务核对",
-    setup: "把 aimdr 配好", setupAgain: "把 aimdr 配好，再试一次", slowRead: "用一句话说说进度",
+    setup: "把 acme 配好", setupAgain: "把 acme 配好，再试一次", slowRead: "用一句话说说进度",
     modelConnect: "再发一次，看看模型连不连得上",
     multiStep: "按最新方法论正常重做一次",
     skillPreview: "准备组织技能分享草稿",
@@ -47,7 +47,7 @@ export const WORDS = {
     later: "Chase the contract stamp", two: "Create two", local: "Run npm test in my folder on this computer", attach: "Have a look at this file", sendCopy: "Send me the draft as a file",
     planOnly: "Organize two drafts", resumePlan: "continue",
     workerStart: "Start a background worker to check the file", workerFollowup: "One unrelated follow-up", workerPair: "Split checking this file between two background runs",
-    setup: "Set up aimdr", setupAgain: "Set up aimdr again", slowRead: "Give me the progress in one line",
+    setup: "Set up acme", setupAgain: "Set up acme again", slowRead: "Give me the progress in one line",
     modelConnect: "Send this again and see if the model connects",
     multiStep: "Redo the analysis normally from scratch",
     skillPreview: "Prepare a draft to share a skill with the organisation",
@@ -78,7 +78,7 @@ export const SAYS = {
     workerStarted: "文件检查任务已开始。", workerFollowupDone: "收到，这条补充我也记下了。", workerDone: "文件内容已读取。",
     fileRead: "读到了，里面写着 WALK-42。", sentCopy: "草稿在这里。", fileMissing: "文件里没有我要找的内容。",
     streamA: "三次全中，不是偶发。我把这轮的日志挖出来。", streamB: "三次都失败。我换个方向查：看用的是哪个 client ID。", midwayDone: "是管理员也一样：卡在组织授权上。",
-    setupWait: "在卡片上填一下地址和密钥，我就接着配。", setupDone: "aimdr 配好了，密钥没出现在输出里。", setupLeak: "密钥出现在了输出里。", slowDone: "进度一句话：都在按计划走。",
+    setupWait: "在卡片上填一下地址和密钥，我就接着配。", setupDone: "acme 配好了，密钥没出现在输出里。", setupLeak: "密钥出现在了输出里。", slowDone: "进度一句话：都在按计划走。",
     urlFor: "平台地址", keyFor: "copilot 接口的密钥", keyStep: "在控制台里新建一个密钥，复制到卡片上",
     multiStepNote1: "明白，把标注那套去掉，先读原始数据。", multiStepNote2: "明白了，不搞标注那套，继续读下一份。", multiStepNote3: "数据都读完了，开始整理结果。",
     multiStepTell: "阶段进展：已确认无需标注，正在生成最终稿。", multiStepDone: "已按最新方法论重新整理完成。",
@@ -99,7 +99,7 @@ export const SAYS = {
     workerStarted: "The file-check worker is underway.", workerFollowupDone: "Got it; I have noted that follow-up too.", workerDone: "The file has been read.",
     fileRead: "Read it: it says WALK-42.", sentCopy: "Here is the draft.", fileMissing: "The file did not say what I expected.",
     streamA: "Three out of three: not a fluke. Digging out this round's log.", streamB: "All three failed. Trying another way: which client ID it uses.", midwayDone: "Admin or not: it stops at the organisation's grant.",
-    setupWait: "Fill in the address and the key on the card and I'll carry on.", setupDone: "aimdr is set up; the key never showed in the output.", setupLeak: "The key showed in the output.", slowDone: "Progress in one line: all on plan.",
+    setupWait: "Fill in the address and the key on the card and I'll carry on.", setupDone: "acme is set up; the key never showed in the output.", setupLeak: "The key showed in the output.", slowDone: "Progress in one line: all on plan.",
     urlFor: "the platform address", keyFor: "the copilot API key", keyStep: "Create a key in the console and paste it on the card",
     multiStepNote1: "Got it, dropping the annotation step and reading the raw data.", multiStepNote2: "Understood, skipping annotations and reading the next file.", multiStepNote3: "All files read, compiling the result now.",
     multiStepTell: "Progress update: skipping annotations and writing the final version.", multiStepDone: "Redone normally with the latest methodology.",
@@ -107,7 +107,7 @@ export const SAYS = {
 };
 
 /** What the person fills in on the agent's one card (INV-2496): an address, and a key that must never reach the page. Fake. */
-export const SETUP = { url: "https://aimdr.example.test/api", key: "FAKE-KEY-0123456789abcdef" };
+export const SETUP = { url: "https://acme.example.test/api", key: "FAKE-KEY-0123456789abcdef" };
 
 /** The file the walk gives the agent in the conversation (INV-2492), and the words in it the agent's answer repeats. */
 export const FILE = { name: "walk-notes.txt", text: "WALK-42" };
@@ -193,16 +193,16 @@ export function reply(lang, said, turn) {
   if (handed) return rounds < 1 ? [call("read_file", { path: handed }, "read")] : [text(String(turn.seen ?? "").includes(FILE.text) ? s.fileRead : s.fileMissing)];
   // One card for an address and a key (INV-2496); answered, the sandbox command names the key and the reply says whether the
   // output it read held the key's name or the key itself (the walk's box echoes what it was given, as a careless CLI does).
-  if (said.includes("AIMDR_BASE_URL = ")) {
-    const url = /AIMDR_BASE_URL = (\S+)/.exec(said)?.[1] ?? "";
-    if (rounds < 1) return [call("bash", { command: `aimdr config init --base-url ${url} --copilot-api-key-stdin`, secrets: ["AIMDR_COPILOT_API_KEY"], secret_stdin: "AIMDR_COPILOT_API_KEY" }, "setup")];
+  if (said.includes("ACME_BASE_URL = ")) {
+    const url = /ACME_BASE_URL = (\S+)/.exec(said)?.[1] ?? "";
+    if (rounds < 1) return [call("bash", { command: `acme config init --base-url ${url} --copilot-api-key-stdin`, secrets: ["ACME_COPILOT_API_KEY"], secret_stdin: "ACME_COPILOT_API_KEY" }, "setup")];
     const out = String(turn.seen ?? "");
-    return [text(out.includes("[vault:AIMDR_COPILOT_API_KEY]") && !out.includes(SETUP.key) ? s.setupDone : s.setupLeak)];
+    return [text(out.includes("[vault:ACME_COPILOT_API_KEY]") && !out.includes(SETUP.key) ? s.setupDone : s.setupLeak)];
   }
   if (has(w.setup)) {
     return rounds < 1 ? [call("AskSecret", { items: [
-      { id: "AIMDR_BASE_URL", kind: "value", description: s.urlFor, example: "https://aimdr.example.com/api" },
-      { id: "AIMDR_COPILOT_API_KEY", kind: "secret", description: s.keyFor, steps: [s.keyStep], link: "https://console.aimdr.example.test/keys", use: "sandbox" },
+      { id: "ACME_BASE_URL", kind: "value", description: s.urlFor, example: "https://acme.example.com/api" },
+      { id: "ACME_COPILOT_API_KEY", kind: "secret", description: s.keyFor, steps: [s.keyStep], link: "https://console.acme.example.test/keys", use: "sandbox" },
     ] }, "askcard")] : [text(s.setupWait)];
   }
   // The calls in order, each once; then the closing words.

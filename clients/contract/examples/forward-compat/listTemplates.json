@@ -474,31 +474,6 @@
       "fieldAddedLater": {
         "note": "A field this version of the document does not have."
       }
-    },
-    {
-      "id": "secops",
-      "kind": "added-later",
-      "name": "安全运营",
-      "title": "接入你的 MDR 平台的安全运营分析员",
-      "summary": "通过 AIMDR 平台帮你做安全运营：告警研判、威胁狩猎、事件响应、日志深挖、提取威胁指标并映射到 ATT&CK。每天早上发一份带评分的安全态势报告，有新的严重告警会马上提醒。它只查询、只给建议，处置由你的团队决定和执行。",
-      "domain": "security",
-      "skills": [
-        "alert-triage",
-        "incident-response",
-        "log-deep-dive",
-        "quick-investigate",
-        "security-posture-check",
-        "soc-method",
-        "threat-hunt"
-      ],
-      "routines": [
-        "critical-alert-watch",
-        "daily-security-posture"
-      ],
-      "connectors": [],
-      "fieldAddedLater": {
-        "note": "A field this version of the document does not have."
-      }
     }
   ],
   "fieldAddedLater": {
