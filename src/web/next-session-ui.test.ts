@@ -36,7 +36,7 @@ function page(search = "") {
     chat: { agentId: "", conversation: "main", entries: [], unread: [], forks: [], live: null, loadedFor: "", loading: "", readFailed: "", request: 0, session: null, plan: null, liveSurfaces: {}, landed: "", markQuestion: "" },
     next: { view: "chat", scrollTop: 40, agents: { sec: { id: "sec", name: "Mia" } } }, asked, opened: [] as string[], renders: 0,
     el: (tag: string, cls?: string, text?: string) => new Node(tag, cls, text ?? ""), $: (id: string) => nodes[id],
-    t: (key: string) => key, location: { search }, URL, URLSearchParams, JSON, String,
+    t: (key: string) => key, location: { search, origin: "http://box" }, URL, URLSearchParams, JSON, String,
     getJson: (path: string) => { asked.push(path); return new Promise(resolve => { answers.push(resolve); }); },
     failed: () => {}, runWhen: (at: string) => "@" + at, nextRunKind: (outcome: string) => outcome === "running" ? "running" : "done",
     conversationLabel: (id: string) => "talk:" + id, nameConversation: () => {},
@@ -44,7 +44,7 @@ function page(search = "") {
   // The real target and its key; opening the chat is the page's, noted here.
   vm.runInContext(`${source("setChatTarget")}\n${source("chatTarget")}\n${NEXT_SESSION_JS}
     function render() { renders++; }
-    function openChat(agentId, conversation) { setChatTarget(agentId, conversation); opened.push(chatTarget()); }`, context);
+    function openChat(agentId, conversation, run) { setChatTarget(agentId, conversation, run); opened.push(chatTarget()); }`, context);
   const run = <T>(code: string) => vm.runInContext(code, context) as T;
   return { run, asked, nodes, answer: async (got: unknown) => { answers.shift()!(got); await new Promise(resolve => setImmediate(resolve)); } };
 }
@@ -113,19 +113,48 @@ test("a background run's page offers no box to write in, and says where to say i
   assert.equal(nodes["session-note"]!.hidden, true);
 });
 
-test("what happens now in a conversation is not drawn on an earlier run's page; the person's own words move the page to the conversation", () => {
+test("what happens now in a conversation is not drawn on an earlier run's page; what the person sends from it moves the page to the conversation, and nothing else does", () => {
   const { run } = page();
   run(`openSession("sec", "routine/stock", { routine: ${ROUTINE}, run: { run: "r1", at: "08:00", outcome: "ok" } })`);
-  assert.equal(run(`sessionPast({ type: "text_delta" })`), true, "a later run's words are not this run's");
-  assert.equal(run(`sessionPast({ type: "prompt" })`), false);
-  assert.equal(run("sessionRunId()"), "", "after the person spoke, the page is the whole conversation");
+  assert.equal(run(`sessionPast()`), true, "a later run's words are not this run's");
+  assert.equal(run("sessionRunId()"), "r1", "an event, whoever caused it, moves nothing: another window's words do not take this page away");
+  assert.equal(run(`sessionSaid()`), true, "the person's own send does");
+  assert.equal(run("sessionRunId()"), "", "the page is the whole conversation, where the words are");
   assert.equal(run("chat.conversation"), "routine/stock");
+  assert.equal(run(`sessionSaid()`), false, "and in the whole conversation a send is an ordinary one");
 
   run(`openSession("sec", "routine/stock", { routine: ${ROUTINE}, run: { run: "r2", at: "20:00", outcome: "running" } })`);
-  assert.equal(run(`sessionPast({ type: "text_delta" })`), false, "a run still going is followed as it goes");
-  assert.equal(run(`sessionPast({ type: "text_delta" })`), false);
+  assert.equal(run(`sessionPast()`), false, "a run still going is followed as it goes");
+  assert.equal(run(`sessionSaid()`), false, "and what is said while it goes is said on its page");
   run(`openChat("sec")`);
-  assert.equal(run(`sessionPast({ type: "text_delta" })`), false, "the main conversation draws its own events");
+  assert.equal(run(`sessionPast()`), false, "the main conversation draws its own events");
+  assert.equal(run(`sessionSaid()`), false);
+});
+
+test("the same run opened again keeps what was read of it; one reset serves every change of page", async () => {
+  const { run, asked, answer } = page();
+  run(`chat.liveSurfaces = { card: 1 }; openSession("sec", "routine/stock", { routine: ${ROUTINE}, run: { run: "r1", at: "08:00", outcome: "ok" } })`);
+  assert.deepEqual(JSON.parse(JSON.stringify(run("chat.liveSurfaces"))), {}, "what was drawn for the page before is gone with it");
+  run("sessionRead()");
+  await answer({ entries: [{ kind: "text", text: "said" }], inferred: true });
+  const asks = asked.length;
+  run(`openSession("sec", "routine/stock", { routine: ${ROUTINE}, run: { run: "r1", at: "08:00", outcome: "ok" } })`);
+  assert.equal(run("chat.session.inferred"), true, "what was read of it is not replaced by an unread page");
+  assert.equal(run("chat.loadedFor"), "sec");
+  assert.equal(asked.length, asks, "and nothing is asked again");
+  run(`chat.liveSurfaces = { card: 1 }; openSession("sec", "routine/stock", { routine: ${ROUTINE}, run: { run: "r2", at: "20:00", outcome: "ok" } })`);
+  assert.deepEqual(JSON.parse(JSON.stringify(run("chat.liveSurfaces"))), {}, "another run of the same conversation is another page");
+  assert.equal(run("chat.session.inferred"), undefined);
+});
+
+test("what acts on the conversation asks the page what it is of: the main conversation is the agent's whole, a session only itself", () => {
+  const { run } = page();
+  run(`chat.agentId = "sec"`);
+  assert.equal(run("sessionIsMain()"), true);
+  assert.equal(run("sessionLink()"), "http://box/?agent=sec&conversation=main");
+  run(`openSession("sec", "routine/stock", { routine: ${ROUTINE}, run: { run: "r1", at: "08:00", outcome: "ok" } })`);
+  assert.equal(run("sessionIsMain()"), false);
+  assert.equal(run("sessionLink()"), "http://box/?agent=sec&session=routine%2Fstock&routine=stock&box=b1&run=r1", "the copied link opens this run again");
 });
 
 test("a reload stays in the session: the address names the conversation, and for one run its task and its id", () => {
