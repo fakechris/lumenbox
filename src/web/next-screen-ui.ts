@@ -380,11 +380,6 @@ function renderScreen() {
   // The same four tabs for every agent (INV-3301): two follow the session in the middle, two are the agent's own.
   if (screen2.tab === "routines") { body.replaceChildren(routinesTab(agent)); return; }
   if (screen2.tab === "out") { body.replaceChildren(dispatchedTab(agent)); return; }
-  // A background run's own inspector, opened from its chip in the conversation; it has no tab and goes with INV-3302.
-  if (screen2.tab === "worker") {
-    body.replaceChildren(typeof forkInspectorBlock === "function" ? forkInspectorBlock(agent) : el("p", "empty", t("ui.next.fork.empty")));
-    return;
-  }
   if (screen2.tab === "files") {
     // Files is two readings of one question (INV-3301): what this conversation changed and delivered, and everything in the sandbox.
     var which = filesWhich();

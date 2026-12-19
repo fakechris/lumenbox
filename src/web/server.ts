@@ -207,7 +207,7 @@ import { OutboxSender } from "../channels/outbox-sender.ts";
 import { SentLedger } from "../channels/sent-ledger.ts";
 import { withSent } from "./sent-in-thread.ts";
 import { threadAnswer, threadSnapshot, withHandedFiles } from "./request-thread.ts"; import { consentsIn } from "./consent-in-thread.ts";
-import { bindForkBroadcast, forkAccess, forkChildrenOf, forksForConversation, handleForkCancelRoute } from "./fork-routes.ts";
+import { bindForkBroadcast, forkAccess, forkChildrenOf, forksOnPage, handleForkCancelRoute } from "./fork-routes.ts";
 import { unreadIn } from "../agents/not-read-yet.ts";
 import { lastReply } from "../agents/conversation-tail.ts";
 import {
@@ -5596,7 +5596,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
           const conversation = url.searchParams.get("conversation") ?? MAIN_CONVERSATION;
           const shown = replyViews.marked(displayOf(id, conversation), id, conversation, caller.userId, callerRole), owner = callerRole === "viewer" ? undefined : { id: caller.userId };
           const forks = url.searchParams.get("sync") === "1"
-            ? forksForConversation(orchestrator.pendingWork, conversationLive, orchestrator.bus, id, conversation, forkUsageRecords)
+            ? forksOnPage(orchestrator.pendingWork, conversationLive, orchestrator.bus, id, conversation, forkUsageRecords)
             : undefined;
           send(res, 200, threadSnapshot(url.searchParams, threadAnswer(shown, url.searchParams, asked => withSent(asked, sentLedger.in(conversation), consentLines(id, conversation, shown, caller.userId, organisation() ? seesWait : undefined)),
             () => unreadIn(orchestrator.bus, id, conversation, owner)), events.cursor, conversationLive.snapshot(id, conversation, shown, orchestrator.bus.runningIn(id, conversation)), forks));

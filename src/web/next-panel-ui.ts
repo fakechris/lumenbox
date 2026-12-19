@@ -391,7 +391,6 @@ function loadPanel() {
 
 function openPanel(taskId) {
   if (typeof closeFocusNeed === "function" && typeof need !== "undefined" && need.focusOpen) closeFocusNeed();
-  panel.run = null; delete document.body.dataset.panel;
   panel.taskId = taskId; panel.task = null; panel.steps = []; panel.total = 0; panel.lastAt = ""; panel.processOpen = false; diag.open = ""; diag.detail = null;
   $("panel-inner").replaceChildren(); $("panel-chip").textContent = ""; $("panel-who").textContent = "";
   $("panel").hidden = false; $("scrim").hidden = false;
@@ -401,7 +400,7 @@ function openPanel(taskId) {
 function closePanel() {
   var id = panel.taskId;
   Object.keys(store.ui.forms).forEach(function (key) { if (key.slice(key.indexOf(":") + 1) === id) delete store.ui.forms[key]; });
-  panel.taskId = ""; panel.run = null; delete document.body.dataset.panel; $("panel").hidden = true; $("scrim").hidden = true;
+  panel.taskId = ""; $("panel").hidden = true; $("scrim").hidden = true;
 }
 
 var panelTimer = 0;
@@ -409,6 +408,6 @@ function panelChanged(taskId) { if (panel.taskId === taskId) { clearTimeout(pane
 function panelStart() {
   $("panel-close").addEventListener("click", closePanel);
   $("scrim").addEventListener("click", closePanel);
-  document.addEventListener("keydown", function (event) { if (event.key === "Escape" && (panel.taskId || panel.run)) closePanel(); });
+  document.addEventListener("keydown", function (event) { if (event.key === "Escape" && panel.taskId) closePanel(); });
 }
 `;

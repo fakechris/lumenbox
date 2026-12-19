@@ -62,6 +62,20 @@ function sessionShows(conversation) { return !sessionRunId() && (conversation ||
 function sessionHolds(row) { return sessionIsMain() || sessionShows(row.conversation); }
 function sessionIsBackground() { return chat.conversation.indexOf("fork/") === 0; }
 
+/** The background run this session is the page of: what it was opened with, else the row the agent's conversations list holds of it. */
+function sessionFork(agent) {
+  var about = chat.session || (chat.session = {});
+  // Its whole record comes with this page's own read (forksOnPage): from then on that is the run, kept as events move it.
+  var own = (chat.forks || []).filter(function (fork) { return fork.child === chat.conversation; })[0];
+  if (own) { about.fork = typeof forkLater === "function" ? forkLater(about.fork, own) : own; about.parent = own.parent || about.parent; about.label = about.label || clip(String(own.title || own.brief || ""), 60); return about.fork; }
+  if (about.fork) return about.fork;
+  if (chat.topicsFor !== agent.id || typeof forkFromRow !== "function") return null;
+  (chat.conversations || []).forEach(function (row) {
+    (row.forks || []).forEach(function (one) { if (one.id === chat.conversation) { about.fork = forkFromRow(one, row.id, agent.id); about.parent = row.id; about.label = about.label || clip(one.title || one.brief || "", 60); } });
+  });
+  return about.fork || null;
+}
+
 /** What this session is called: what it was opened as, else what its conversation is known by. */
 function sessionLabel() {
   var about = chat.session || {};
@@ -81,6 +95,7 @@ function sessionCrumb(agent) {
   var inside = !!agent && !sessionIsMain();
   crumb.hidden = !inside; crumb.replaceChildren(); if (note) note.hidden = true;
   if (!inside) return;
+  var fork = sessionIsBackground() ? sessionFork(agent) : null; // before the line is drawn: it names where the run came from
   var home = el("button", "", t("ui.next.chat.main")), about = chat.session || {};
   home.type = "button";
   home.addEventListener("click", function () { openChat(agent.id); });
@@ -91,11 +106,27 @@ function sessionCrumb(agent) {
     whole.addEventListener("click", function () { openSession(agent.id, chat.conversation, { routine: about.routine }); });
     crumb.appendChild(whole); crumb.appendChild(el("span", "", "›"));
     crumb.appendChild(el("span", "here", typeof runWhen === "function" ? runWhen(about.run.at) : String(about.run.at || "")));
-  } else crumb.appendChild(el("span", "here", sessionLabel()));
-  if (sessionIsBackground() && note) {
-    $("composer").hidden = true;
-    note.hidden = false; note.textContent = t("ui.next.session.backgroundNote");
+  } else {
+    var from = about.parent && about.parent !== "main" ? about.parent : "";
+    if (from) {
+      var sent = el("button", "", conversationLabel(from));
+      sent.type = "button";
+      sent.addEventListener("click", function () { showConversation(agent.id, from); });
+      crumb.appendChild(sent); crumb.appendChild(el("span", "", "›"));
+    }
+    crumb.appendChild(el("span", "here", sessionLabel()));
   }
+  if (about.run && chat.loadedFor === agent.id && typeof runHead === "function") $("view").appendChild(runHead(about));
+  if (!sessionIsBackground()) return;
+  // A background run: what it is and what can be done about it stand over its record; nothing is written to it directly.
+  // Its closing words end with a line for the agent that sent it (HANDOFF: {...}): that line is the host's, not something it said.
+  if (typeof forkVisibleText === "function") chat.entries = chat.entries.filter(function (entry) {
+    if (entry.kind !== "text" || entry.role !== "assistant" || typeof entry.text !== "string") return true;
+    entry.text = forkVisibleText(entry.text); return entry.text !== "";
+  });
+  if (fork && typeof forkHead === "function") $("view").appendChild(forkHead(agent, fork));
+  $("composer").hidden = true;
+  if (note) { note.hidden = false; note.textContent = t("ui.next.session.backgroundNote"); }
 }
 
 /**
@@ -113,7 +144,7 @@ function sessionRead() {
     if (request !== chat.request || key !== chatTarget()) return;
     chat.entries = got.entries || []; chat.unread = [];
     if (got.run) about.run = got.run;
-    about.elsewhere = !!got.elsewhere; about.inferred = !!got.inferred;
+    about.elsewhere = !!got.elsewhere; about.inferred = !!got.inferred; about.coverage = got.coverage || ""; about.brief = got.brief || "";
     chat.loadedFor = id; chat.loading = "";
     if (next.view === "chat") render();
   }, function (error) {
@@ -121,6 +152,9 @@ function sessionRead() {
     chat.loading = ""; chat.readFailed = chatTarget(); failed(error);
     if (next.view === "chat") render();
   });
+  // What the results ledger holds of this run is its own read, said as it stands over the thread (next-run-ui.ts).
+  var still = function () { return chat.session === about && key === chatTarget(); };
+  pageRead(about, "delivered", function () { return getJson("/api/schedules/results?" + query + "&limit=1").then(function (held) { return (held.results || [])[0] || null; }); }, still, function () { if (next.view === "chat") render(); });
   return true;
 }
 
@@ -131,6 +165,15 @@ function sessionRead() {
 function sessionPast() {
   var about = chat.session, run = about && about.run;
   return !!run && !(typeof nextRunKind === "function" && nextRunKind(run.outcome) === "running");
+}
+
+/**
+ * A file named in a folded step opens in Files, as one named in a message does. A file that was read is named whole, as
+ * code (drawEntries, fold), so its path is one thing to press however long it is or whatever spaces it holds.
+ */
+function foldLinks(list) {
+  var agent = next.agents[chat.agentId];
+  if (agent && agent.boxId && typeof linkifyWorkspacePaths === "function") linkifyWorkspacePaths(list, agent.boxId);
 }
 
 /** The session in the address, so a reload stays in it: the conversation, and for one run its task and its id. */

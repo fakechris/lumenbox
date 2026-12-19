@@ -85,9 +85,9 @@ test("a notice's runs are the history's rows: outcome in words, what started it,
 test("a notice without a box opens its run in the box resolved by run history", async () => {
   const context = world("en");
   const under = new Node("div"), inspect = new Node("button");
-  const run = RUNS[2]!, opened: unknown[] = [];
+  const run = { ...RUNS[2]!, agentId: "sec", conversation: "routine/daily", own: true }, opened: unknown[] = [];
   Object.assign(context, { under, inspect, item: { resolution: { subject: "daily" } }, getJson: () => Promise.resolve({ runs: [run], boxId: "ops" }),
-    openRunPanel: (routine: { slug: string; boxId?: string }, one: { run: string }) => opened.push([routine.slug, routine.boxId, one.run]) });
+    openSession: (_agent: string, _talk: string, about: { routine: { slug: string; boxId?: string }; run: { run: string } }) => opened.push([about.routine.slug, about.routine.boxId, about.run.run]) });
   vm.runInContext("showNoticeRuns(item, inspect, under)", context);
   await new Promise(resolve => setImmediate(resolve));
   const open = under.all().find(node => node.tag === "button" && node.clicks.length > 0);
@@ -134,21 +134,25 @@ test("a run says what it sent: a receipt on its row, or plainly that the system 
   assert.match(words({ deliver: "dingtalk:ops", silent: { reason: "和上次相同" } }), /这次没有发送：和上次相同/);
 });
 
-test("a run's row has one way in: the run opened whole (INV-3264)", () => {
+test("a run's row has one way in: the run opened as a session in the middle (INV-3264, INV-3302)", () => {
   const page = world("en"), opened: unknown[] = [];
-  page.openRunPanel = (routine: { slug: string }, run: { run: string }) => opened.push([routine.slug, run.run]);
-  const row = vm.runInContext("(run, routine) => runLine(run, routine)", page)(RUNS[2], { slug: "watch", boxId: "b1" }) as Node;
+  page.openSession = (agent: string, talk: string, about: { routine: { slug: string }; run: { run: string } }) => opened.push([agent, talk, about.routine.slug, about.run.run]);
+  const line = vm.runInContext("(run, routine) => runLine(run, routine)", page) as (run: unknown, routine: unknown) => Node;
+  const row = line({ ...RUNS[2], agentId: "sec", conversation: "routine/watch", own: true }, { slug: "watch", boxId: "b1" });
   const buttons = row.all().filter(node => node.tag === "button");
   assert.deepEqual(buttons.map(node => node.textContent), [tr("ui.next.run.open", "en")]);
   buttons[0]!.clicks[0]!();
-  assert.deepEqual(opened, [["watch", "r1"]]);
+  assert.deepEqual(opened, [["sec", "routine/watch", "watch", "r1"]]);
+  // A run from before timed tasks had a conversation of their own has no page of its own: it is read in its agent's chat.
+  const older = line({ ...RUNS[2], agentId: "sec", agentName: "Mia", conversation: "main" }, { slug: "watch", boxId: "b1" });
+  assert.ok(!older.all().some(node => node.tag === "button" && node.textContent === tr("ui.next.run.open", "en")));
 });
 
 test("a routine's detail reads: what it is, what waits on a person, its last run, the earlier ones, then what is set once (INV-3264)", () => {
   const page = world("en");
   Object.assign(page, {
     autoDetailHead: (box: Node) => box.appendChild(new Node("div", "head", "HEAD")), autoHookBlock: () => new Node("div", "hook", "HOOK"),
-    setTimeout: () => 0, clearTimeout: () => {}, render: () => {}, openRunPanel: () => {}, readAgain: () => {},
+    setTimeout: () => 0, clearTimeout: () => {}, render: () => {}, readAgain: () => {},
   });
   const routine = { slug: "watch", boxId: "b1", kind: "schedule" };
   const draw = (waiting: unknown[]) => {

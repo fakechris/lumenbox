@@ -87,11 +87,8 @@ function sideRunRow(agent, routine, run) {
   open.appendChild(el("div", "title", runWhen(run.at)));
   open.appendChild(el("div", "why", [runOutcome(run), clip(run.text || run.reason || "", 80)].filter(Boolean).join(" · ")));
   if (chat.agentId === (run.agentId || agent.id) && sessionRunId() === String(run.run || "")) row.dataset.here = "1";
-  open.addEventListener("click", function () {
-    // A run from before timed tasks had a conversation of their own happened in its agent's chat: that is where it is read.
-    if (run.own && run.conversation && run.run) openSession(run.agentId || agent.id, run.conversation, { routine: routine, run: run });
-    else openChat(run.agentId || agent.id);
-  });
+  // Opened as the timed tasks page opens it (openRun, next-auto-ui.ts): its own page, or its agent's chat for an older run.
+  open.addEventListener("click", function () { openRun(routine, run); });
   row.appendChild(open);
   if (kind === "running") row.appendChild(el("span", "chip-run", t("ui.next.auto.outcome.running")));
   return row;
@@ -114,11 +111,18 @@ function sideRoutineRow(agent, routine) {
   toggle.hidden = !!routine.ended || (typeof watchOnly === "function" && watchOnly());
   toggle.addEventListener("click", function () {
     toggle.disabled = true;
-    postJson(routine.paused ? "/api/schedules/resume" : "/api/schedules/pause", { slug: routine.slug, boxId: routine.boxId })
-      .then(function () { invalidateAuto(); renderScreen(); }, function (error) { toggle.disabled = false; failed(error); });
+    routineSwitch(routine, function () { invalidateAuto(); renderScreen(); }, function () { toggle.disabled = false; });
   });
   row.appendChild(open); row.appendChild(toggle); box.appendChild(row);
   if (!opened) return box;
+  // Running it now is the task's, said once here; what a person wants of one run they say on that run's page.
+  // Offered where the timed tasks page offers it, and done by the same action (routineRunsByHand, routineRunNow in next-auto-ui.ts).
+  if (routineRunsByHand(routine) && !(typeof watchOnly === "function" && watchOnly())) {
+    var now = el("button", "act", t("ui.next.auto.run")), bar = el("div", "kid");
+    now.type = "button";
+    now.addEventListener("click", function () { routineRunNow(routine, now, function () { sideRunsRead(routine, key); invalidateAuto(); renderScreen(); }); });
+    bar.appendChild(now); box.appendChild(bar);
+  }
   var runs = screen2.sideRuns && screen2.sideRuns.key === key ? screen2.sideRuns : null;
   if (!runs || runs.rows === null) box.appendChild(el("p", "kid-note", t(runs && runs.failed ? "ui.next.chat.readFailed" : "ui.next.auto.reading")));
   else if (!runs.rows.length) box.appendChild(el("p", "kid-note", t("ui.next.auto.noRuns")));
@@ -155,7 +159,7 @@ function dispatchedTab(agent) {
     var state = typeof forkStatusLabel === "function" ? forkStatusLabel(fork.status) : fork.status;
     open.appendChild(el("div", "why", [state, t("ui.next.screen.outFrom", { talk: conversationLabel(item.parent) }), clip(fork.waitingFor || fork.reason || "", 80)].filter(Boolean).join(" · ")));
     if (chat.agentId === agent.id && chat.conversation === fork.id) row.dataset.here = "1";
-    open.addEventListener("click", function () { openSession(agent.id, fork.id, { label: clip(fork.title || fork.brief || "", 60), parent: item.parent }); });
+    open.addEventListener("click", function () { openForkPage(forkFromRow(fork, item.parent, agent.id)); });
     row.appendChild(open);
     if (fork.lastAt) row.appendChild(el("span", "when", agoText(fork.lastAt)));
     pane.appendChild(row);

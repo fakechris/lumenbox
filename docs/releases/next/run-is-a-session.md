@@ -1,0 +1,3 @@
+section: Automations
+inv: INV-3302
+A run of a timed task now opens in the middle of the page, as a conversation does, in place of a panel: at the top, when it ran, who started it, how it ended, what it sent with the receipt and what it delivered, with what it was told folded under that; below, the run's own words and steps. The run's page has no buttons of its own. "Run it again" is "Run now" on the timed task (on its row in the Timed tasks tab and on the timed tasks page); pausing is the task's switch; and to ask about a run, write in the box under it, which is that timed task's conversation.

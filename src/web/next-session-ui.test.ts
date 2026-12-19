@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import vm from "node:vm";
 import { NEXT_CHAT_JS } from "./next-chat-ui.ts";
+import { NEXT_READ_JS } from "./next-read-ui.ts";
 import { NEXT_SESSION_JS } from "./next-session-ui.ts";
 
 class Node {
@@ -42,7 +43,7 @@ function page(search = "") {
     conversationLabel: (id: string) => "talk:" + id, nameConversation: () => {},
   });
   // The real target and its key; opening the chat is the page's, noted here.
-  vm.runInContext(`${source("setChatTarget")}\n${source("chatTarget")}\n${NEXT_SESSION_JS}
+  vm.runInContext(`${NEXT_READ_JS}\n${source("setChatTarget")}\n${source("chatTarget")}\n${NEXT_SESSION_JS}
     function render() { renders++; }
     function openChat(agentId, conversation, run) { setChatTarget(agentId, conversation, run); opened.push(chatTarget()); }`, context);
   const run = <T>(code: string) => vm.runInContext(code, context) as T;
@@ -57,7 +58,7 @@ test("each run of a timed task is its own thing to read: another run of the same
   assert.equal(run("chat.conversation"), "routine/stock");
   assert.equal(run("next.scrollTop"), 0, "a run is read from its beginning");
   assert.equal(run("sessionRead()"), true);
-  assert.deepEqual(asked, ["/api/schedules/runs/process?slug=stock&boxId=b1&run=r1"]);
+  assert.deepEqual(asked, ["/api/schedules/runs/process?slug=stock&boxId=b1&run=r1", "/api/schedules/results?slug=stock&boxId=b1&run=r1&limit=1"], "its record, and what the results ledger holds of it");
   await answer({ entries: [{ kind: "text", text: "first run" }], run: { run: "r1", at: "08:00", outcome: "blocked" } });
   assert.equal(run("chat.loadedFor"), "sec");
   assert.equal(run("chat.entries.length"), 1);
@@ -111,6 +112,36 @@ test("a background run's page offers no box to write in, and says where to say i
   run(`openSession("sec", "routine/stock", { routine: ${ROUTINE} }); $("composer").hidden = false; sessionCrumb(next.agents.sec)`);
   assert.equal(nodes.composer!.hidden, false, "a timed task's conversation is written in like any other");
   assert.equal(nodes["session-note"]!.hidden, true);
+});
+
+test("a background run's page: its head stands over its record, known from how it was opened or from the agent's conversations, and the host's closing line is not drawn as its words", () => {
+  const { run, nodes, context } = page();
+  const view = new Node("div"); (nodes as Record<string, Node>).view = view;
+  Object.assign(context, {
+    clip: (text: string) => text, forkHead: (_agent: unknown, fork: { id: string }) => new Node("section", "fork-pane", "head:" + fork.id),
+    forkFromRow: (row: { forkId: string; id: string }, parent: string, agentId: string) => ({ id: row.forkId, child: row.id, parent, agentId, light: true }),
+    forkVisibleText: (text: string) => text.replace(/\nHANDOFF: .*$/, "").replace(/^HANDOFF: .*$/, ""),
+    showConversation: () => {},
+  });
+  // Opened from its chip: the page was given the run.
+  run(`openSession("sec", "fork/a", { label: "整理供应商名单", parent: "main", fork: { id: "pw-1", child: "fork/a" } })`);
+  run(`chat.entries = [{ kind: "text", role: "assistant", text: "Found three.\\nHANDOFF: {}" }, { kind: "text", role: "assistant", text: "HANDOFF: {}" }, { kind: "text", role: "user", text: "HANDOFF: mine" }]; sessionCrumb(next.agents.sec)`);
+  assert.equal(view.children.at(-1)!.textContent, "head:pw-1");
+  assert.deepEqual(JSON.parse(JSON.stringify(run("chat.entries.map(function (entry) { return entry.text; })"))), ["Found three.", "HANDOFF: mine"], "the line for the agent that sent it is the host's; what a person wrote is theirs");
+
+  // Opened by its address after a reload: the page learns the run from the agent's conversations, once they are read.
+  run(`openChat("sec"); chat.conversation = "fork/b"; chat.session = null; chat.topicsFor = ""; chat.conversations = []; sessionCrumb(next.agents.sec)`);
+  assert.ok(!view.children.some(node => node.textContent === "head:pw-2"), "not known yet: nothing is said of it");
+  run(`chat.topicsFor = "sec"; chat.conversations = [{ id: "topic-1", forks: [{ id: "fork/b", forkId: "pw-2", title: "汇总本周退货" }] }]; sessionCrumb(next.agents.sec)`);
+  assert.equal(view.children.at(-1)!.textContent, "head:pw-2");
+  assert.equal(run("chat.session.parent"), "topic-1", "with the conversation that sent it");
+  assert.match(nodes["session-crumb"]!.text(), /talk:topic-1 › 汇总本周退货/, "the line over it names where it came from");
+  assert.equal(run("chat.session.fork.light"), true, "a row of a list: enough to name it, not to act on it");
+
+  // The page's own read brings the run whole (forksOnPage): from then on that record is the run.
+  run(`chat.forks = [{ id: "pw-2", child: "fork/b", parent: "topic-1", title: "汇总本周退货", status: "running", taskId: "t7" }]; sessionCrumb(next.agents.sec)`);
+  assert.equal(run("chat.session.fork.taskId"), "t7");
+  assert.equal(run("chat.session.fork.light"), undefined);
 });
 
 test("what happens now in a conversation is not drawn on an earlier run's page; what the person sends from it moves the page to the conversation, and nothing else does", () => {
@@ -196,7 +227,7 @@ test("a reload stays in the session: the address names the conversation, and for
   assert.equal(again.run("chat.conversation"), "routine/stock");
   assert.equal(again.run("sessionRunId()"), "r1");
   again.run("sessionRead()");
-  assert.deepEqual(again.asked, ["/api/schedules/runs/process?slug=stock&boxId=b1&run=r1"]);
+  assert.equal(again.asked[0], "/api/schedules/runs/process?slug=stock&boxId=b1&run=r1");
 
   const main = page("?agent=sec");
   main.run(`chat.agentId = "sec"; sessionFromAddress()`);

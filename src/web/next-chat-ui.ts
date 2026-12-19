@@ -407,11 +407,11 @@ function fold(summary, lines, key) {
   box.appendChild(el("summary", "", summary));
   lines.forEach(function (line) {
     var item = el("li", line.bad ? "bad" : line.note ? "step-note" : "");
-    if (line.head) { item.appendChild(el("b", "", line.head)); item.appendChild(document.createTextNode(" " + line.text)); }
+    if (line.head) { item.appendChild(el("b", "", line.head)); item.appendChild(line.code && line.text.charAt(0) === "/" ? el("code", "", line.text) : document.createTextNode(" " + line.text)); }
     else item.appendChild(document.createTextNode(line.text));
     list.appendChild(item);
   });
-  box.appendChild(list);
+  box.appendChild(list); if (typeof foldLinks === "function") foldLinks(list);
   return box;
 }
 /** A question the agent put to the person, answerable where it was asked. */
@@ -499,7 +499,7 @@ function drawEntries(target, entries, between, conversation) {
     target.appendChild(fold(summary, steps.map(function (step) {
       return step.note
         ? { head: "", text: clip(step.text, 240), note: true }
-        : { head: (step.phrase && step.phrase["{{@locale}}"]) || step.name, text: clip(step.detail, 160), bad: step.isError };
+        : { head: (step.phrase && step.phrase["{{@locale}}"]) || step.name, text: step.name === "read_file" ? String(step.detail || "") : clip(step.detail, 160), bad: step.isError, code: step.name === "read_file" };
     }), key));
     steps = []; stepOrigin = "";
     since = until || lastAt; // the next run starts where this one ended, not at what was said before it

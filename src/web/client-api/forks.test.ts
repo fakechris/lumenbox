@@ -19,7 +19,7 @@ import { PendingWork } from "../../host/pending-work.ts";
 import { PolicyGate } from "../../host/policy.ts";
 import { runEpisode } from "../../host/scenario.ts";
 import { ConversationLive } from "../conversation-live.ts";
-import { forkAccess, forksForConversation } from "../fork-read.ts";
+import { forkAccess, forksForConversation, forksOnPage } from "../fork-read.ts";
 import { conversationIdOf } from "./conversations.ts";
 import { type Caller, type ClientApiDeps, callAs } from "./frame.ts";
 import { cancelFork, forkOfApproval, getFork, listConversationForks } from "./forks.ts";
@@ -75,6 +75,12 @@ test("two forks on the real stack — one waiting on a bubbled approval, one don
       assert.ok(runtime);
       const { box, jobWatch } = runtime;
       const access = forkAccess({ pendingWork, bus, boxClient: () => box, jobWatch }, registry, live, () => []);
+      // A run's own page reads that run whole, by its conversation, with the runs sent out of the conversation it is in (INV-3302):
+      // what stopping it does is said from this record, so it is not one of a recent few of its parent's.
+      const first = forks()[0]!;
+      const own = forksOnPage(pendingWork, live, bus, frontId, first.child);
+      assert.deepEqual(own.map(fork => [fork.id, fork.child, fork.parent]), [[first.id, first.child, first.parent]], "the run itself, and nothing sent out of it");
+      assert.ok(forksOnPage(pendingWork, live, bus, frontId, "main").every(fork => fork.parent === "main"), "a conversation's page reads what it sent out, as before");
       const deps = {
         forks: access, chat: { conversations: () => [{ id: "main" }] },
         world: { agents: () => [{ id: frontId, name: "Mia", description: "", boxId: registry.box.id, boxName: "box", teams: [], hidden: false, working: false }], tasks: () => [], reachOf: () => ({ box: () => true, agent: () => true, task: () => true }) },

@@ -81,7 +81,7 @@ function chatReadFinish(read, snapshot, install) {
   install(entries);
   if (!Array.isArray(snapshot)) {
     chat.live = snapshot.live ? Object.assign({}, snapshot.live) : null;
-    if (Array.isArray(snapshot.forks)) chat.forks = snapshot.forks;
+    if (Array.isArray(snapshot.forks)) chat.forks = typeof forksInstalled === "function" ? forksInstalled(snapshot.forks) : snapshot.forks;
     if (chat.live && typeof chat.live.doing === "object") chat.live.doing = chat.live.doing["{{@locale}}"] || chat.live.doing.en || "";
     var sendNow = chat.pendingSendNow.get(chatSync.key);
     if (sendNow) {

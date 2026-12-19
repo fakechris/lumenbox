@@ -116,6 +116,23 @@ export function forksForConversation(
   return summarize(children.filter(fork => fork.parent === parentConversation).slice(-24), live, bus, usageRecords);
 }
 
+/**
+ * The runs a page showing this conversation needs (`GET /api/transcript?sync=1`): those sent out of it, and, when the
+ * conversation is a run's own, that run itself, whole, by its conversation and however many runs came after it. A run's
+ * page says what stopping it does from this record, so it is never one of a recent few.
+ */
+export function forksOnPage(
+  pendingWork: PendingWork | undefined,
+  live: ConversationLive,
+  bus: Pick<AgentBus, "isActive">,
+  agentId: string,
+  conversation: string,
+  usageRecords?: () => readonly UsageRecord[]
+): ForkSummaryView[] {
+  const children = pendingWork?.forks?.children(agentId) ?? [];
+  return summarize([...children.filter(fork => fork.child === conversation), ...children.filter(fork => fork.parent === conversation).slice(-24)], live, bus, usageRecords);
+}
+
 /** A thread's children as the page's thread picker folds them under it (`GET /api/conversations`, INV-1667). */
 export function forkChildrenOf(forks: readonly ForkChild[], conversation: string) {
   return forks.filter(fork => fork.parent === conversation).map(fork => ({
