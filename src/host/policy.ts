@@ -527,7 +527,8 @@ export class PolicyGate {
     const defaultAlwaysAsk = this.approvalDefaultMode(request.principalId) === "always_ask" && !handsBack(request.tool, request.input, undefined);
     const configuredAsk = this.needsApproval(request) || (gate === "enforce" && tierWouldAsk) || defaultAlwaysAsk || byLevel === "ask" || hostBoxAsk !== undefined || later !== undefined;
     const mustAsk = (request.gateway !== undefined && this.limits.approvalRequiredTools.includes("UseMcpTool")) || isHostCommand(request.tool) || request.local !== undefined || request.irreversible !== undefined || this.lastTaint !== undefined || request.reviewAsks !== undefined;
-    const asks = rule?.effect === "ask" || mustAsk || (configuredAsk && rule?.effect !== "allow");
+    // A person's own "always ask me" is theirs to lift: an operator's allow rule loosens the installation's lists, not it.
+    const asks = rule?.effect === "ask" || mustAsk || defaultAlwaysAsk || (configuredAsk && rule?.effect !== "allow");
     this.lastAsks = askReasons({ ...(rule !== undefined ? { rule } : {}), hostCommand: isHostCommand(request.tool), ...(request.irreversible !== undefined ? { irreversible: request.irreversible } : {}), tainted: this.lastTaint !== undefined, ...(request.reviewAsks !== undefined ? { reviewAsks: request.reviewAsks } : {}),
       approvalList: this.needsApproval({ ...request, irreversible: undefined }) && !isHostCommand(request.tool), ...(gate === "enforce" && tierWouldAsk ? { tierEnforced: tier } : {}), ...(byLevel === "ask" && request.taskLevel !== undefined ? { levelAsks: request.taskLevel } : {}), ...(hostBoxAsk !== undefined ? { hostBoxWrite: hostBoxAsk } : {}), ...(later !== undefined ? { runLater: later.path } : {}) });
     // What full access never lifts: the asking person's own "always ask me" (an agent's room to act is not their consent),
@@ -676,7 +677,8 @@ export class PolicyGate {
   /** Full access as it stands for this call: on for the turn it runs in (when known) and on the agent now. */
   private fullAccessNow = (agentId: string, turnId?: string): boolean => hasFullAccess(this.agentPermissions?.(agentId, undefined)) && (turnId === undefined || hasFullAccess(this.agentPermissions?.(agentId, turnId)));
 
-  requestConfirmation(input: { returnTo?: WorkReturn; principalId?: string | undefined; agentId: string; agentName: string; description: string; action?: string; why?: string; taskLevel?: 1 | 2 | 3 | 4 | 5; local?: LocalAsk; phrase?: Phrase }): PendingApproval {
+  requestConfirmation(input: { returnTo?: WorkReturn; principalId?: string | undefined; agentId: string; agentName: string; description: string; action?: string; why?: string;
+    taskLevel?: 1 | 2 | 3 | 4 | 5; local?: LocalAsk; phrase?: Phrase; turnId?: string }): PendingApproval {
     // Its own fingerprint space: an extension's reason that happens to read like a gated call's
     // description must neither answer that call's grant nor borrow its approval.
     const fingerprint = fingerprintOf(this.consentSubject(input.agentId, input.principalId), `extension-confirmation\0${input.description}${input.returnTo ? "\0" + JSON.stringify(input.returnTo) : ""}`);
@@ -700,10 +702,11 @@ export class PolicyGate {
     const scoped = input.taskLevel !== undefined && levelAllows(input.taskLevel, "reach") === "deny";
     // Not when the asking person chose to be asked every time; connecting a folder is the person's picker's alone.
     const keptAsk = input.local?.kind === "folder" || this.approvalDefaultMode(input.principalId) === "always_ask";
-    if (!keptAsk && !scoped && this.fullAccessNow(input.agentId, undefined)) {
+    // Read as a tool call in the same turn reads it: off now is off, and on is taken from the next turn.
+    if (!keptAsk && !scoped && this.fullAccessNow(input.agentId, input.turnId)) {
       this.log(`allowed on full access: ${input.description}`);
       // Asked again when the grant runs: switched off in between, it waits for a person like any other.
-      setImmediate(() => { if (this.fullAccessNow(input.agentId, undefined)) this.grant(approval.id, FULL_ACCESS_BY); else try { this.onApprovalRequested?.(approval); } catch { /* changes no decision */ } });
+      setImmediate(() => { if (this.fullAccessNow(input.agentId, input.turnId)) this.grant(approval.id, FULL_ACCESS_BY); else try { this.onApprovalRequested?.(approval); } catch { /* changes no decision */ } });
       return approval;
     }
     this.log(`waiting for a person to confirm: ${input.description}`);

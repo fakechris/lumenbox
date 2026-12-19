@@ -3250,7 +3250,7 @@ ${outcome.text}`;
           agentName: agent.profile.name,
           conversation,
           tool: outcome.effectsFrom ?? toolUse.name,
-          effects: outcome.effects, workId, principalId: deps.caller?.userId, taskLevel: taskBinding && deps.tasks?.get(taskBinding.taskId)?.level as 1 | 2 | 3 | 4 | 5 | undefined,
+          effects: outcome.effects, workId, principalId: deps.caller?.userId, taskLevel: taskBinding && deps.tasks?.get(taskBinding.taskId)?.level as 1 | 2 | 3 | 4 | 5 | undefined, turnId,
           scope: followScope({ executionCheck, childTools, caller: deps.caller, routineParent: inbound[0]?.childScope?.routineParent, routineRunId: rootRun, agent, conversation }),
         });
         if (applied.notes.length) outcome = { ...outcome, text: `${outcome.text}\n\n${applied.notes.join("\n")}` };

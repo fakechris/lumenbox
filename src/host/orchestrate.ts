@@ -300,7 +300,7 @@ export class Orchestrations {
    * to confirm first. A plan identical to one still open is not started twice.
    */
   submit(input: { scope?: ChildScope; taskId?:string; workId?: string; principalId?: string | undefined;
-    taskLevel?: 1 | 2 | 3 | 4 | 5; agentId: string; agentName: string; parent: string; plan: OrchestrationPlan }): { text: string; approval?: { id: string } } {
+    taskLevel?: 1 | 2 | 3 | 4 | 5; turnId?: string; agentId: string; agentName: string; parent: string; plan: OrchestrationPlan }): { text: string; approval?: { id: string } } {
     if (input.workId && this.deps.isCancelled?.(input.workId)) return {text:"Work cancelled; no plan was started."};
     const hash = planHash(input.plan);
     const calls = planCalls(input.plan);
@@ -324,7 +324,7 @@ export class Orchestrations {
     const approval = needsConfirm
       ? this.deps.policy.requestConfirmation({
           agentId: input.agentId,
-          principalId: input.principalId, ...(input.taskLevel !== undefined ? { taskLevel: input.taskLevel } : {}),
+          principalId: input.principalId, ...(input.taskLevel !== undefined ? { taskLevel: input.taskLevel } : {}), ...(input.turnId !== undefined ? { turnId: input.turnId } : {}),
           agentName: input.agentName, ...(input.workId ? {returnTo:this.deps.returnFor?.(input.agentId,input.parent,input.workId)} : {}),
           description: `Run ${calls} sub-agent turns for "${input.plan.brief}" (${input.plan.items.length} items${input.plan.reduce !== undefined ? " and a summary" : ""}).`,
           action: "start a fan-out of sub-agents",

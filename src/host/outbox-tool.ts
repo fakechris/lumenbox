@@ -57,6 +57,7 @@ export function runOutboxTool(context: ToolContext, input: Record<string, unknow
     action: kind === "message" ? "send a message for you" : `${kind} for you`,
     why,
     ...(task?.level !== undefined ? { taskLevel: task.level as 1 | 2 | 3 | 4 | 5 } : {}),
+    ...(context.turnId !== undefined ? { turnId: context.turnId } : {}),
   });
   const background = typeof input.background === "string" && input.background.trim() !== "" ? input.background.trim().slice(0, 1000) : undefined;
   outbox.record({

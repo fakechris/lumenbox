@@ -2738,7 +2738,7 @@ async function invokeTool(name: string, input: Record<string, unknown>, context:
         agentName: context.agent.profile.name,
         parent: context.conversation ?? MAIN_CONVERSATION,
         scope: route.scope, plan: parsed.plan, workId: context.workId, taskId:context.taskBinding?.taskId, principalId: context.caller?.userId,
-        ...(currentTaskOf(context)?.level !== undefined ? { taskLevel: currentTaskOf(context)!.level as Level } : {}),
+        ...(currentTaskOf(context)?.level !== undefined ? { taskLevel: currentTaskOf(context)!.level as Level } : {}), ...(context.turnId !== undefined ? { turnId: context.turnId } : {}),
       });
       return { text: submitted.text };
     }

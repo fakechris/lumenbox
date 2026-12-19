@@ -189,6 +189,11 @@ test("full access: every call that would ask runs and is recorded as such; a den
     await new Promise(resolve => setImmediate(resolve));
     assert.equal(gate.settlements.endingOf(raced.id), undefined, "switched off before the grant ran");
     w.permissions.set("a-1", { fullAccess: true });
+    // Switched on during a turn that began without it: a confirmation from that turn waits, as its tool calls ask.
+    w.held.set("turn-without", {});
+    const midTurn = gate.requestConfirmation({ agentId: "a-1", agentName: "Nova", description: "send the draft", turnId: "turn-without" });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(gate.settlements.endingOf(midTurn.id), undefined, "on is taken from the next turn, for confirmations too");
     // And switched off, the next confirmation waits for a person.
     w.permissions.set("a-1", {});
     const after = gate.requestConfirmation({ agentId: "a-1", agentName: "Nova", description: "send the monthly report" });
@@ -214,6 +219,7 @@ test("full access is a body's true or false, and saving it is a version a person
 // Full access widens what the agent may do; it does not take a person's own choice to be asked away (release check of #1538).
 test("full access leaves a person's own 'always ask me' in force, for calls and confirmations", async () => {
   const dir = tempDir("full-access-always-ask-");
+  mkdirSync(join(dir, "rules"), { recursive: true });
   try {
     const gate = new PolicyGate({
       path: join(dir, "policy.jsonl"), rules: new RuleStore(join(dir, "rules")),
@@ -224,6 +230,19 @@ test("full access leaves a person's own 'always ask me' in force, for calls and 
     const run = (principalId: string, callId: string) => gate.check({ kind: "tool", agentId: "a-1", agentName: "Nova", tool: "write_file", input: { path: "/x" }, callId, principalId } as never);
     assert.equal(run("p-default", "c1").allow, true, "a person with the default: full access acts");
     assert.equal(run("p-careful", "c2").allow, false, "a person who asked to be asked every time is asked");
+    // Paired with an operator's allow rule for the same tool: the rule lifts the installation's list, never a person's own choice.
+    writeFileSync(join(dir, "rules", "allow-writes.md"), "---\neffect: allow\ntool: write_file\n---\nWrites are fine here.\n");
+    const ruled = new PolicyGate({
+      path: join(dir, "policy-ruled.jsonl"), rules: new RuleStore(join(dir, "rules")),
+      limits: { budgetWindowHours: 24, wakesPerWindow: 30, wakeWindowMinutes: 10, approvalRequiredTools: ["write_file"], approvalRequiredCommands: [], tierGate: "off" },
+      approvalDefaultMode: principal => (principal === "p-careful" ? "always_ask" : "important_only"),
+    });
+    for (const full of [true, false]) {
+      ruled.agentPermissions = () => (full ? { fullAccess: true } : {});
+      const call = (principalId: string, callId: string) => ruled.check({ kind: "tool", agentId: "a-1", agentName: "Nova", tool: "write_file", input: { path: "/x" }, callId: `${callId}-${full}`, principalId } as never).allow;
+      assert.equal(call("p-default", "r1"), true, `the allow rule lifts the list (full access ${full})`);
+      assert.equal(call("p-careful", "r2"), false, `and not the person's own "always ask me" (full access ${full})`);
+    }
     const draft = gate.requestConfirmation({ agentId: "a-1", agentName: "Nova", description: "send the report", principalId: "p-careful" });
     await new Promise(resolve => setImmediate(resolve));
     assert.equal(gate.settlements.endingOf(draft.id), undefined);

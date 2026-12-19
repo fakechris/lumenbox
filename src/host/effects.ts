@@ -78,7 +78,7 @@ export interface EffectsDeps {
   pendingWork: PendingWork;
   policy: {
     requestConfirmation(input: { returnTo?: import("../agents/work-attention.ts").WorkReturn; principalId?: string | undefined; agentId: string; agentName: string;
-      description: string; action?: string; phrase?: Phrase; taskLevel?: 1 | 2 | 3 | 4 | 5 }): PendingApproval;
+      description: string; action?: string; phrase?: Phrase; taskLevel?: 1 | 2 | 3 | 4 | 5; turnId?: string }): PendingApproval;
     pending(): PendingApproval[];
   };
   mcp: () => McpManager | undefined;
@@ -128,7 +128,7 @@ export class Effects {
    * harness at another server's tools, or at a tool the model could call itself.
    */
   apply(input: { scope?: Scope; agentId: string; agentName: string; conversation: string; workId?: string; principalId?: string | undefined;
-    taskLevel?: 1 | 2 | 3 | 4 | 5; tool: string; effects: readonly ToolEffect[] }): Applied {
+    taskLevel?: 1 | 2 | 3 | 4 | 5; turnId?: string; tool: string; effects: readonly ToolEffect[] }): Applied {
     const applied: Applied = { notes: [] };
     if (input.workId && this.deps.isCancelled?.(input.workId)) return { notes: ["Work cancelled; no follow-up effects were admitted."] };
     for (const effect of input.effects) {
@@ -146,7 +146,7 @@ export class Effects {
           }
           const approval = this.deps.policy.requestConfirmation({
             agentId: input.agentId,
-            principalId: input.principalId, ...(input.taskLevel !== undefined ? { taskLevel: input.taskLevel } : {}),
+            principalId: input.principalId, ...(input.taskLevel !== undefined ? { taskLevel: input.taskLevel } : {}), ...(input.turnId !== undefined ? { turnId: input.turnId } : {}),
             agentName: input.agentName, ...(input.workId ? {returnTo:this.deps.returnFor?.(input.agentId,input.conversation,input.workId)} : {}),
             description: effect.reason,
             action: `continue ${input.tool} once you answer`,
