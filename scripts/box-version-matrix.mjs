@@ -42,6 +42,7 @@ const currentCommit = git(".");
 const home = mkdtempSync(join(tmpdir(), "box-matrix-"));
 process.env.AGENTBOX_HOME = home;
 
+let oldCapabilities;
 async function exercise(legacy, image) {
   const host = legacy ? stableClient : { BoxClient, assertCompatible };
   const baseUrl = (await target.status()).boxdUrl;
@@ -61,8 +62,10 @@ async function exercise(legacy, image) {
   assert.equal(health.build.commit, image === oldId ? stableCommit : currentCommit);
   host.assertCompatible(health, "matrix");
   if (!legacy) assert.equal(row.selected, 1);
-  if (image === oldId) assert.equal(health.capabilities, undefined);
-  else assert.ok(health.capabilities.includes("fs.upload-part"));
+  // Both advertise what they can do since v0.5.11; the current Box keeps every capability the one it replaces had.
+  assert.ok(health.capabilities.includes("fs.upload-part"));
+  if (image === oldId) oldCapabilities = health.capabilities;
+  else for (const capability of oldCapabilities ?? []) assert.ok(health.capabilities.includes(capability), `the new Box still offers ${capability}`);
   assert.ok(Array.isArray((await client.jobs()).jobs));
   if (!legacy) {
     const upload = await client.uploadPart({ path: "/home/box/work/matrix.txt", id: "12345678", offset: 0, base64: "b2s=", done: true });
