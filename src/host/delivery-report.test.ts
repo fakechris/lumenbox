@@ -58,6 +58,12 @@ test("a chat is told what was not verified, and what it is asked, when the reply
   assert.equal(fresh()(deliver("Fixed.\nMain change: src/export.ts\nNot done or limits: none"), "Fixed."), undefined);
   assert.equal(fresh()(deliver("Fixed the export, not verified live."), "Fixed."), undefined, "a note not written in the order adds nothing");
   assert.equal(fresh()("t999", "Fixed."), undefined);
+  // Said with submit from a turn, where nobody asked to see it first: the submission moves no status, and is the delivery all the same (INV-3282).
+  const submitted = board.create({ title: "Fix the import", requester: "feishu:ou_1", assigneeId: "mia" })!;
+  board.update(submitted.id, { status: "doing" }, "mia");
+  board.deliveryCommand(submitted.id, "submit", "mia", { note: "Import fixed.\nMain change: src/import.ts\nNot done or limits: not run on the live account" }, "turn-1");
+  assert.equal(board.get(submitted.id)!.status, "doing");
+  assert.equal(fresh()(submitted.id, "Fixed, see src/import.ts."), "Not done or limits: not run on the live account");
   // INV-1923: a delivery that also asks the person for something. The chat hears the request the card shows, unless the reply said it.
   const asking = deliver("请你确认：核对第 12 行的差额\n对完了。\n主要改动：report.xlsx\n我同时在做：十一月的对账\n未做与局限：无");
   assert.equal(fresh()(asking, "对完了，见 report.xlsx。"), "请你确认：核对第 12 行的差额\n我同时在做：十一月的对账。");

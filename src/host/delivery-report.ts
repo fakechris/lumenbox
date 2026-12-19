@@ -97,9 +97,12 @@ export function saysNone(text: string): boolean {
   return /^(none|nothing|n\/a|无|没有|暂无)[\s.。!！]*$/i.test(text.trim());
 }
 
-/** The note a member delivered a task with: on its newest move to review or done, by its assignee. */
+/**
+ * The note a member delivered a task with: on its newest submission, which moves no status where nobody asked to see the
+ * result first (INV-3282), or on its newest move to review or done, as a delivery was written before that.
+ */
 function deliveredWith(task: Task): { at: string; note: string } | undefined {
-  const change = task.history.findLast(move => move.by === task.assigneeId && (move.status === "review" || move.status === "done") && (move.note ?? "").trim() !== "");
+  const change = task.history.findLast(move => move.by === task.assigneeId && (move.delivery?.action === "submit" || move.status === "review" || move.status === "done") && (move.note ?? "").trim() !== "");
   return change === undefined ? undefined : { at: change.at, note: change.note! };
 }
 

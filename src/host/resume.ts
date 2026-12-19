@@ -452,6 +452,13 @@ export class TurnLedger {
     return found;
   }
 
+  /**
+   * Told each time a turn is recorded as over, with how. The one place every ending passes, a restart's among them: a turn
+   * the process ended under is ended here as given up, superseded or its agent gone, with no bus event to say so. `resumed`
+   * and `continued` hand the turn on instead of ending its work (a turn continued in place keeps its id, bus.ts).
+   */
+  onEnd?: (id: string, how: string) => void;
+
   /** Records that a turn is over, however it ended. */
   end(id: string, how: string, now = new Date(), category?: string, evidence?: readonly KeptEvidence[], modelFailure?: string): void {
     this.append({
@@ -465,6 +472,7 @@ export class TurnLedger {
     });
     this.executionCommitted(id); this.pendingExecution.delete(id);
     if (this.lines > COMPACT_AT && this.interrupted().length === 0) this.compact();
+    this.onEnd?.(id, how);
   }
 
   /**

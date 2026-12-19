@@ -33,7 +33,8 @@ own records should not exist.
 3. **A result goes into review only where the work was set up to be looked at first**: the person
    asked to see it (`signOff`), wrote what it must meet (`contract.acceptance`), a reviewer is named,
    a person authorized a check of it, or it is a goal, which moves by its own gate. Asking for a
-   check of a result just submitted puts it into review too.
+   check of a result just submitted puts it into review too. A turn that ends without a `submit` is
+   asked the same question by the same function. A proposal nobody committed is not delivered at all.
 4. **Other work waiting on a result is not a reason to ask a person.** Whoever waits on it is woken
    when it ends and judges it for themselves. (docs/121 §5 listed this as a reason. A result already
    in review for it keeps waiting, as before: nothing an upgrade finds is closed or woken by this
@@ -41,13 +42,86 @@ own records should not exist.
 5. **Ending a task does not end a turn that was legitimately admitted, and admits nothing new.** A
    turn is stopped by Stop, by letting the card go, by a withdrawn mandate, or by its own end.
 
-## 3. What the host cannot promise
+## 3. Restart, and saying it twice
 
-If the host stops between a submission and the end of its turn, that end never comes and the task
-stays open with the submission on it. Nothing sweeps it: telling it apart from work a person sent
-back would need a second record of the same fact. Its agent, woken for work still open as for any
-other, says `submit` again, and that turn's end ends it. Within one turn a repeated `submit` is
-still refused as a repeat.
+Corrected the day it was written, after an independent review reproduced the fault. The first version
+let a repeated `submit` from another turn end the work, on the guess that a different turn id meant the
+delivering turn had died. A repeat from the web door, which carries no turn id, ended a piece under the
+turn still correcting it, and the agent waiting on it was woken with the first cut. Nothing is
+inferred now:
+
+- **The same result said again is not a delivery.** It is refused outside review, moves the delivery
+  to no other turn and ends nothing. New evidence from outside any turn is recorded, and the turn that
+  delivered the earlier version, if the bus still holds it, stays the one whose end ends the work.
+- **A turn the process ended under is taken up again under the same id** (bus.ts, a turn continued in
+  place), so its end is the end the delivery waited for.
+- **A turn a restart ends for good** (given up, superseded, its agent gone, its work cancelled) has no
+  bus event. The turn ledger is where every ending is recorded, and it tells the settle rule.
+- A turn resumed under a new id (one with no step record, the older shape) does not end what the old
+  one delivered. The card closes by the board's rule for a turn that ended where that applies
+  (`closesWithTurn`), and is otherwise left open for its agent. This is the boundary: not exercised
+  by a whole-process test yet (INV-3284).
+
+Two more things the first version broke, found the same day:
+
+- The delivery note a chat is owed under a reply (what was not verified, what is asked) was found by
+  the move into review or done. A submission that moves no status is now found by the submission.
+
+Later reviews the same day kept finding one more order of events (submitted and then blocked;
+submitted and then given to someone else; blocked, submitted and blocked again), each fixed by one
+more condition. The conditions are replaced by one definition:
+
+> **What was delivered stays on the record for good. Its standing to end the work when its turn ends
+> does not: it stands only until something is said, after it, of where the work stands or whose it is.**
+
+- A status is written after the submission, the same one included: blocked again with a new reason,
+  a result sent back, work opened again. Done and dropped end the work themselves.
+- The work is given to someone else. The turn that delivered it has lost the task and must not end
+  it for its new owner; given back, the old delivery does not stand again.
+- A note, a file, a date say nothing of where the work stands, and the delivery stands.
+
+Blocked first and submitted after is the opposite fact, and ends with the turn. And the question
+"does this go into review" is asked again as the turn ends: a reviewer named, or a look asked for,
+after the submission sends the work into review under its own delivery.
+
+### Work under way stays whose it is
+
+Four reviews each found one fault of the same shape: two readings of the card were equal, and it was
+taken that nothing had happened between them. A different turn id was read as a dead turn, an unchanged
+status as nothing said, the same assignee as the same assignment. The last of these led to a counter
+of how often a card had changed hands, then to carrying that counter through everything a turn
+derives, then to handing a running piece of work from one agent to another.
+
+Nobody had asked for that. The assignee was a field of the first board that could be written at any
+time; the page has no control for it, no prompt suggests it, and the records of a running installation
+held no case of work changing hands while it ran. Agents work in contexts of their own: what passes
+between them is a task, its result and its evidence, never an execution. So the write is refused
+instead of given a meaning:
+
+- **A card that has a holder keeps it.** The change is refused at the one place every door goes
+  through (`update` in task-transition.ts), whatever the card's status: corrected after review, when
+  the first version refused it only off `open` and a card moved back to `open` was handed on as if it
+  had never been worked. No status says a card was never started, and no new record was added to say
+  it. A card nobody holds is taken or assigned as before. To have someone else do the work, the card
+  is ended or dropped and they are given one of their own; to have someone look at it, they are given
+  a task to look at it.
+- The counter is gone, and with it the question of what a derived execution inherits.
+- A delivery's standing is still ended on the write that says something after it (`afterWrite`): that
+  is about what a person or the agent said of the result, and is unrelated to who holds the card.
+- `delivery-pairs-*.sweep.ts` hold three statements against every ordered pair of events at each point
+  of a turn, instead of a case per pair: taken work is not gone on with, only a delivery left standing
+  ends the work, and work nothing took ends as delivered. The sweep lists what the code allows, not
+  what the product needs: it is how the 27 pairs behind INV-3290 were found, and the answer to them
+  was to remove the event, not to settle each pair.
+
+## 3a. Not solved here: what the one who waits can read
+
+With nobody between a piece and the work waiting on it, the agent that is woken cannot read what the
+piece delivered: a task's details are its assignee's, and the wake says only that it finished. A first
+attempt put the delivery notes into the wake. It was withdrawn before merge: waiting on a task is not
+permission to read it, a clipped note kept the first cut and lost the correction, and a dropped piece's
+notes went out too. The question it skipped is why an agent that delegated work cannot read the result
+of that delegation. That is decided separately (INV-3289).
 
 ## 4. What a person sees
 

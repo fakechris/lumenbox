@@ -153,6 +153,11 @@ function personEndsPaused(task: Task, status: TaskStatus | undefined, by: string
  * does not move. `update` has no table of from → to: any status may follow any other, and what is refused is who asks
  * for which status on which kind of task.
  */
+/** What is said of a proposal somebody tries to start, deliver or finish: the one wording, for a status move and for a delivery (task-delivery.ts). */
+export const proposalNotCommitted = (task: Pick<Task, "id">): string =>
+  `${task.id} is a proposal awaiting a person's commit, so it cannot be started or finished ` +
+  `yet. Ask the person to commit it (the board has a Commit button), then take it.`;
+
 export const STATUS_GATES: readonly { rule: string; says: string; refuses?: (input: GateInput) => string | undefined; becomes?: (input: GateInput) => TaskStatus }[] = [
   {
     rule: "cancelled-work",
@@ -197,9 +202,7 @@ export const STATUS_GATES: readonly { rule: string; says: string; refuses?: (inp
     rule: "proposal-not-committed",
     says: "a proposal is not started, delivered or finished before a person commits it (the harness excepted)",
     refuses: ({ task, status, by }) => task.proposedBy !== undefined && (status === "doing" || status === "review" || status === "done") && !HARNESS_ACTORS.has(by)
-      ? `${task.id} is a proposal awaiting a person's commit, so it cannot be started or finished ` +
-        `yet. Ask the person to commit it (the board has a Commit button), then take it.`
-      : undefined,
+      ? proposalNotCommitted(task) : undefined,
   },
   {
     // Ready means nothing it waits on is open (INV-1740).
@@ -245,6 +248,24 @@ export const STATUS_GATES: readonly { rule: string; says: string; refuses?: (inp
   },
 ];
 
+/**
+ * The delivery record after a write that is not itself a delivery (INV-3282).
+ *
+ * What was delivered, by whom and when stays on the task for good. Its standing to end the work when its turn ends
+ * (`deliveredTurn`) does not: it stands only until something is said, after it, of where the work stands or whose it is.
+ * - A status is written, the same one included: blocked again with a new reason is a new statement, and so is a result
+ *   sent back or work opened again. Done and dropped end the work themselves, and review keeps the turn it must not be
+ *   ended under.
+ * - The work is given to someone else. The turn that delivered it has lost the task (derived-execution.ts), and must
+ *   not end it for its new owner; given back later, the old delivery does not stand again.
+ * The recorded stop is current only until the next status write, as it was.
+ */
+function afterWrite(delivery: DeliveryRecord, status: TaskStatus | undefined, reassigned: boolean): DeliveryRecord {
+  const { stopReason, deliveredTurn, ...kept } = delivery;
+  const stands = !reassigned && (status === undefined || status === "done" || status === "dropped" || status === "review");
+  return { ...kept, ...(status === undefined && stopReason !== undefined ? { stopReason } : {}), ...(stands && deliveredTurn !== undefined ? { deliveredTurn } : {}) };
+}
+
 function update(task: Task, changes: TaskUpdate, by: string, run: string | undefined, now: Date, world: TransitionWorld): Transition {
   let status = changes.status;
   for (const gate of status === undefined ? [] : STATUS_GATES) {
@@ -253,6 +274,11 @@ function update(task: Task, changes: TaskUpdate, by: string, run: string | undef
     const reason = gate.refuses?.(input);
     if (reason !== undefined) return refuse(gate.rule, reason);
   }
+  // A card has one holder from the moment it has one. Nobody asked for a card to change hands, every reader of "whose is
+  // it" would have to know it could, and no status says a card was never started: one that is open now may have been
+  // worked on. Someone else is given the work as a card of their own (INV-3290). A card nobody holds is taken as before.
+  if (changes.assigneeId !== undefined && task.assigneeId !== undefined && (changes.assigneeId ?? undefined) !== task.assigneeId)
+    return refuse("held", `${task.id} is ${task.assigneeId}'s and stays theirs. To have someone else do this work, end or drop it and create a task for them.`);
   const at = now.toISOString();
   const origin: TaskChangeOrigin = changes.origin ?? resolveOrigin(by, task.assigneeId, world.agents?.has(by) === true);
   if (origin === "agent" && changes.level !== undefined && changes.level > (task.level ?? 4))
@@ -291,12 +317,13 @@ function update(task: Task, changes: TaskUpdate, by: string, run: string | undef
   const dated = (value: string | null | undefined): string | undefined | null => value === undefined ? null : value === null ? undefined : dueOf(value) ?? null; // null: leave it
   const due = dated(changes.due), snoozeUntil = dated(changes.snoozeUntil);
   const postponed = snoozesNudge(task, changes);
+  const reassigned = changes.assigneeId !== undefined && (changes.assigneeId ?? undefined) !== task.assigneeId;
   const updated: Task = {
     ...task,
     // Notes can roll out of history. The recorded stop remains current only
     // until the next status write. Keep delivery identity for idempotency.
     ...(changes.delivery ? { delivery: changes.delivery } :
-      status !== undefined && task.delivery?.stopReason ? { delivery: { ...task.delivery, stopReason: undefined } } : {}),
+      task.delivery && (status !== undefined || reassigned) ? { delivery: afterWrite(task.delivery, status, reassigned) } : {}),
     ...(changes.title !== undefined && changes.title.trim() !== "" ? { title: changes.title.replace(/\s+/g, " ").trim().slice(0, 200) } : {}),
     ...(changes.description !== undefined ? { description: clampDescription(changes.description) } : {}),
     ...(status !== undefined ? { status } : {}),

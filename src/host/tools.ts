@@ -1700,8 +1700,8 @@ evidence: {
             type: "string",
             enum: ["create", "take", "update", "list", "read", "propose_close", "submit", "request_check", "accept", "handoff"],
             description:
-              "create a task; take one (assigns it to you, status doing); update one's " +
-              "status/note/assignee; list the board; read current details of your assigned task.",
+              "create a task; take one nobody holds (assigns it to you, status doing); update one's " +
+              "status/note; list the board; read current details of your assigned task.",
           },
           id: { type: "string", description: "The task id, e.g. \"t12\". For read, take, update and propose_close." },
           due: { type: "string", description: "For create or update: when it is due, as YYYY-MM-DD or an ISO instant. A task past its due date wakes its assignee and nudges the requester; after " + TASK_NUDGES_BEFORE_ARCHIVE + " nudges with no movement an open or doing task is archived, while a blocked, review, waiting_on or goal task stays open." },
@@ -1755,7 +1755,7 @@ evidence: {
           assignee: {
             type: "string",
             description:
-              "For create or update: an agent's id or name to put on it. Omit on create to " +
+              "For create, or update of a task nobody holds: an agent's id or name to put on it. Omit on create to " +
               "leave it open for anyone.",
           },
           reviewer: {
@@ -4470,12 +4470,6 @@ async function invokeTool(name: string, input: Record<string, unknown>, context:
       const cited = (task: Task) => { const policy = context.resultChecks?.snapshot(task).policy; const line = context.verifications !== undefined ? citationFor(task, context.verifications, policy?.mode === "model" ? policy.reviewers : policy?.mode === "files" ? 1 : context.reviewersPerClaim ?? DEFAULT_REVIEWERS_PER_CLAIM, nameOf) : undefined; return line === undefined ? "" : `\n  · ${line}`; }; // the record stands in for a re-check (INV-1614)
       const resolveAssignee = (raw: string): string | undefined => teammateNamed(context, raw)?.id ??
         (raw.replace(/^@/, "").toLowerCase() === context.agent.profile.name.toLowerCase() ? context.agent.id : undefined);
-      const mayAssign = (taskId: string): boolean => {
-        const task = board.get(taskId);
-        return task === undefined || task.assigneeId === undefined ||
-          [task.assigneeId, task.requester, task.reviewerId].includes(context.agent.id);
-      };
-
       if (action === "list") {
         const wanted = String(input.list_status ?? "");
         const all = isTaskStatus(wanted)
@@ -4558,9 +4552,6 @@ async function invokeTool(name: string, input: Record<string, unknown>, context:
       }
 
       if (action === "take") {
-        if (!mayAssign(String(input.id ?? ""))) {
-          return { text: "This task belongs to another agent. Ask its assignee, requester or reviewer to reassign it.", isError: true };
-        }
         const unready = board.get(String(input.id ?? "")); if (unready !== undefined && notReady(unready, board) !== undefined) return { text: notReady(unready, board)!, isError: true }; // not ready is not taken (INV-1740)
         const taken = board.update(
           String(input.id ?? ""),
@@ -4571,6 +4562,7 @@ async function invokeTool(name: string, input: Record<string, unknown>, context:
         if (taken === undefined) {
           return { text: `No task ${String(input.id ?? "")} on the board.`, isError: true };
         }
+        if (taken.coerced !== undefined) return { text: taken.coerced, isError: true };
         return { text: `You are on it: ${describeTask(taken.task, nameOf, board)}. ${taskVisibilityNote(taken.task, context.agent.id, context.registry)}` };
       }
 
@@ -4579,6 +4571,7 @@ async function invokeTool(name: string, input: Record<string, unknown>, context:
       if (action === "update") {
         const status = String(input.status ?? "");
         const target = board.get(String(input.id ?? ""));
+        if (String(input.reviewer ?? "").trim() !== "") return { text: "A reviewer is named when a task is created. To have someone look at this work, create a task for them.", isError: true };
         if (typeof input.brief === "string") {
           if (target && target.id === context.taskBinding?.taskId && target.assigneeId === context.agent.id &&
             context.delegation?.declare(board, target, input.brief)) return { text: "Constraints recorded. Continue the task." };
@@ -4588,9 +4581,6 @@ async function invokeTool(name: string, input: Record<string, unknown>, context:
         const assigneeId = assigneeRaw === "" ? undefined : resolveAssignee(assigneeRaw);
         if (assigneeRaw !== "" && assigneeId === undefined) {
           return { text: `No agent called "${assigneeRaw}" to assign.`, isError: true };
-        }
-        if (assigneeId !== undefined && assigneeId !== target?.assigneeId && !mayAssign(String(input.id ?? ""))) {
-          return { text: "Only the current assignee, requester or reviewer may reassign this task.", isError: true };
         }
         // What the reviewer did before saying done, on the record beside the verdict.
         const checked =

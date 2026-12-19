@@ -667,6 +667,7 @@ export async function runEpisode(options: EpisodeOptions): Promise<EpisodeResult
   const board = options.tasks, settleWorld = { isAgent: (id: string) => registry.has(id), checking: () => false, ...(options.resultChecks ? { checks: options.resultChecks } : {}),
     turnRunning: (id: string) => bus.flight.all().some(turn => turn.turnId === id) };
   if (board && options.resultChecks) board.resultChecks = options.resultChecks;
+  if (board) board.turnRunning = settleWorld.turnRunning;
   if (board) turnEnded = turnId => settleDeliveredBy(board, turnId, { board, ...settleWorld });
   // The board's sweep, as the server runs it hourly and at start: the same rule and the same world as every other entrance.
   const sweep = (now = new Date()): string[] => board ? settleReviews(board, { board, ...settleWorld }, now) : [];

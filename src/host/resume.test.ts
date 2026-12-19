@@ -51,6 +51,21 @@ test("a turn that began and never ended is the one that was interrupted", () => 
   }
 });
 
+test("every ending is told where it is recorded, a restart's among them, with how", () => {
+  const { path, cleanup } = ledgerPath();
+  try {
+    const ledger = new TurnLedger(path), told: string[] = [];
+    ledger.onEnd = (id, how) => told.push(`${id}:${how}`);
+    ledger.begin({ id: "t1", agentId: "ada", about: "write the report", causedBy: ["m1"] });
+    ledger.end("t1", "done");
+    ledger.begin({ id: "t2", agentId: "ada", about: "deploy the thing", causedBy: ["m2"] });
+    // The process dies under t2. The next one gives it up: no turn ran, so no bus event says it ended, and this does.
+    const next = new TurnLedger(path); next.onEnd = (id, how) => told.push(`${id}:${how}`);
+    next.end(next.interrupted()[0]!.id, "given-up");
+    assert.deepEqual(told, ["t1:done", "t2:given-up"]);
+  } finally { cleanup(); }
+});
+
 test("however a turn ends, it is not outstanding", () => {
   const { path, cleanup } = ledgerPath();
   try {

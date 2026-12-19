@@ -106,10 +106,10 @@ test("DeliverFile refuses a broken file, a path outside the work tree, and someb
   assert.match(broken.text, /cannot be opened as its name says/);
   assert.match((await deliverFileTool(context, { path: "/etc/passwd", note: "x" })).text, /under \/home\/box\/work/);
   assert.match((await deliverFileTool(context, { path: "/home/box/work/../x.md", note: "x" })).text, /under \/home\/box\/work/);
-  tasks.update(task.id, { assigneeId: "a-bob" }, "p-chris");
+  const theirs = tasks.create({ title: "Somebody else's", requester: task.requester, conversation: task.conversation, assigneeId: "a-bob" })!;
   files.set("/home/box/work/a.md", Buffer.from("a"));
-  assert.match((await deliverFileTool(context, { path: "/home/box/work/a.md", note: "x", task_id: task.id })).text, /assigned to someone else/);
-  assert.equal(tasks.get(task.id)!.deliverables, undefined);
+  assert.match((await deliverFileTool(context, { path: "/home/box/work/a.md", note: "x", task_id: theirs.id })).text, /assigned to someone else/);
+  assert.equal(tasks.get(theirs.id)!.deliverables, undefined);
 });
 
 test("in an outside chat the delivered file goes into the chat's outbox, where the channel push picks it up", async () => {

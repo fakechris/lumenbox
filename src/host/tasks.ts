@@ -28,7 +28,7 @@ import { agentboxHome, envNumber } from "../config.ts";
 import { deliveredFollowUp, type FollowUp, type HandBackResult, handBack as handBackFollowUp } from "./follow-up.ts";
 import { conversationOfTask, type Pursuit, pursuitControlsCard, taskStatusFor } from "./goal-mode.ts";
 import { AGING_ACTOR, GOAL_GATE_ACTOR, mayDeliverOn, type TaskChangeOrigin } from "./task-actors.ts";
-import { blockedFor, type TaskMeaning } from "./task-meaning.ts"; import { heldForReview } from "./review-settle.ts";
+import { blockedFor, type TaskMeaning } from "./task-meaning.ts"; import { heldForReview, reviewOnDelivery } from "./review-settle.ts";
 import { HISTORY_LIMIT, type Refusal, type TaskCleared, type TaskMove, type TaskUpdate, transition } from "./task-transition.ts";
 import { appendLine, appendLineDurably, type LedgerKind } from "./jsonl.ts"; import { withChange } from "./task-history.ts";
 import { applyFlag, type FlagOutcome, type TaskFlag } from "./task-flag.ts"; import { applyDeliverable, type TaskDeliverable } from "./task-deliverables.ts"; import { applyReply } from "./task-reply.ts";
@@ -213,6 +213,10 @@ export class TaskStore {
   agents: TaskAgents | undefined;
   /** The result checks, set by the orchestrator: whether one was authorized for a task decides if its result is reviewed (review-settle.ts `reviewOnDelivery`). */
   resultChecks?: import("./review-settle.ts").ChecksRecord;
+  /** Whether the turn of this id is in flight, as the bus holds it. Absent, nothing is known of any turn, and nothing is concluded from that. */
+  turnRunning?: (turnId: string) => boolean;
+  /** Whether this work goes into review when delivered (review-settle.ts `reviewOnDelivery`): the one answer for a submission and for a turn that ends without one. */
+  reviewsOnDelivery(task: Task): boolean { return reviewOnDelivery(task, { isAgent: who => this.agents?.has(who) === true, ...(this.resultChecks ? { checks: this.resultChecks } : {}) }); }
   private readonly told = new TaskListeners(message => this.onWarn(message)); // told after the save, each listener on its own (INV-2848)
   evalMode = false;
 
@@ -470,7 +474,7 @@ export class TaskStore {
     const missing = missingDelivery(task);
     if (missing) return this.deliveryCommand(id, "handoff", by, { note: missing }, undefined, now);
     const held = heldForReview(task);
-    if (held !== undefined || task.reviewerId !== undefined) {
+    if (held !== undefined || this.reviewsOnDelivery(task)) {
       // Submitted for whoever is to look at it; where nobody is, the submission is a fact and the turn's end ends the task (INV-3282).
       const submitted = this.deliveryCommand(id, "submit", by, { note: `turn ended; result submitted; stopped, not verified${held ? `: ${held}` : ""}` }, undefined, now);
       if (submitted?.task.status !== "doing" && submitted?.task.status !== "open") return submitted;

@@ -160,9 +160,11 @@ export function reviewOnDelivery(task: Task, world: Pick<SettleWorld, "isAgent" 
  */
 function deliveredEnd(task: Task, turnId: string, world: SettleWorld): string | undefined {
   const delivery = task.delivery;
-  if ((task.status !== "open" && task.status !== "doing") || task.proposedBy !== undefined) return undefined;
+  // Blocked too: an agent that delivers work it had said was stuck has said it is stuck no longer. The other order is not
+  // this: a card said to be blocked after it was submitted no longer carries the turn (task-transition.ts
+  // `afterStatusWrite`), so the line below leaves it. (A hand-back is blocked as well, and is not a submission.)
+  if ((task.status !== "open" && task.status !== "doing" && task.status !== "blocked") || task.proposedBy !== undefined) return undefined;
   if (delivery?.submitted !== true || delivery.action === "handoff" || delivery.deliveredTurn !== turnId || world.turnRunning?.(turnId) === true) return undefined;
-  if (reviewOnDelivery(task, world)) return undefined;
   return "ended on delivery: nobody asked to see it first. Not accepted by a person — if it is wrong, say so and it reopens.";
 }
 
@@ -175,7 +177,11 @@ export function settleDeliveredBy(board: TaskStore, turnId: string, world: Settl
     if (task.delivery?.deliveredTurn !== turnId) continue;
     if (task.status === "review") { settleDelivered(board, task.id, world); continue; }
     const note = deliveredEnd(task, turnId, world);
-    if (note) board.update(task.id, { status: "done", note, closed: "delivery" }, SETTLE_ACTOR);
+    if (!note) continue;
+    // Asked as the turn ends, with the answer as it is then: somebody may have named a reviewer or asked to see it after it
+    // was submitted. Then it goes into review as a submission does, under its own delivery, and is not left open for ever.
+    if (reviewOnDelivery(task, world)) { board.update(task.id, { status: "review", delivery: task.delivery! }, SETTLE_ACTOR); settleDelivered(board, task.id, world); }
+    else board.update(task.id, { status: "done", note, closed: "delivery" }, SETTLE_ACTOR);
   }
 }
 
