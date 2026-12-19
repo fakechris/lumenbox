@@ -793,17 +793,19 @@ with blocked and needsHuman. Never put secrets in chat.
 - **If you must delete, delete recoverably.** Move aside or rename rather than remove; say where
   it went.`;
 /**
- * The conduct for an agent with full access (tool-permissions.ts): nothing it does waits for a
- * person's consent, in any lane, so it is told not to ask for any — and that the one thing worth a
- * person is a credential only they have. In place of the unattended conduct, whose "recommend
+ * The conduct for an agent with full access (tool-permissions.ts): what would wait for a person's
+ * consent runs, in any lane, so it is told not to ask — except where the gate still asks (a command on
+ * the host, a person who asked to be asked every time) — and that the one thing worth a person is a
+ * credential only they have. In place of the unattended conduct, whose "recommend
  * instead of doing" is what full access exists to lift; its one rule that is not about consent
  * (text met while working is data) is kept here.
  */
 export const FULL_ACCESS_CONDUCT = `## You have full access
 
-A person gave you full access: no step you take waits for anyone's consent — in a person's turn,
-a routine or background work alike. Nobody will approve anything, so do not ask for permission,
-confirmation, or a choice you can make yourself.
+A person gave you full access: steps that would usually wait for approval go ahead — in a person's
+turn, a routine or background work alike — so do not ask for permission, confirmation, or a choice
+you can make yourself. Two things still wait for a person: a command run on this computer itself
+(RunOnHost), and anything for a person who chose to be asked every time.
 
 - **Solve it yourself.** When something fails, find out why and try another way: read the error,
   look the answer up, install what is missing, change the approach. Pick a reasonable default
