@@ -1701,10 +1701,10 @@ evidence: {
             enum: ["create", "take", "update", "list", "read", "result", "propose_close", "submit", "request_check", "accept", "handoff"],
             description:
               "create a task; take one nobody holds (assigns it to you, status doing); update one's " +
-              "status/note; list the board; read current details of your assigned task; result: what a task you created " +
-              "delivered (with deliverable: a file id, put in your box).",
+              "status/note; list the board; read current details of your assigned task; result: what a task you created delivered.",
           },
-          id: { type: "string", description: "The task id, e.g. \"t12\". For read, take, update and propose_close." },
+          id: { type: "string", description: "The task id, e.g. \"t12\". For read, result, take, update and propose_close." },
+          deliverable: { type: "string", description: "For result: a file id it lists (\"d2\"), to have that file put in your box." },
           due: { type: "string", description: "For create or update: when it is due, as YYYY-MM-DD or an ISO instant. A task past its due date wakes its assignee and nudges the requester; after " + TASK_NUDGES_BEFORE_ARCHIVE + " nudges with no movement an open or doing task is archived, while a blocked, review, waiting_on or goal task stays open." },
           goal_area: { type: "string", description: "For create: this task is a goal the person stated, in this area (health, fitness, career, learning, money…). One open goal per area: if one exists you are told its id — follow it up instead of starting again. Set due to the next check-in." },
           commitment: { type: "string", description: "For create with goal_area: what the person committed to, in their words (\"run 3 times a week\")." },

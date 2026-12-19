@@ -8,7 +8,7 @@ import { test } from "node:test";
 import type { BoxClient } from "../box/client.ts";
 import { DOCKER_WORK } from "./box-paths.ts";
 import { deliverFileTool } from "./deliver-file-tool.ts";
-import { RECEIVED_DIR, taskResultTool } from "./task-result.ts";
+import { RECEIVED_DIR, taskResult, taskResultTool } from "./task-result.ts";
 import { TaskStore } from "./tasks.ts";
 import type { ToolContext } from "./tools.ts";
 import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
@@ -63,7 +63,7 @@ test("whoever created a task reads what it delivered, its files included, and no
   boxes.get(BOB)!.set(`${DOCKER_WORK}/totals.csv`, Buffer.from("overwritten"));
   const file = await result(ADA, piece.id, "d1");
   assert.ok(!file.isError, file.text);
-  const where = `${DOCKER_WORK}/${RECEIVED_DIR}/${piece.id}/totals.csv`;
+  const where = `${DOCKER_WORK}/${RECEIVED_DIR}/${piece.id}/d1/totals.csv`;
   assert.match(file.text, new RegExp(where.replaceAll("/", "\\/")));
   assert.equal(boxes.get(ADA)!.get(where)?.toString(), "q,total\nQ3,1204\n", "byte for byte what was delivered, in the reader's box");
 });
@@ -133,8 +133,8 @@ test("a long result is read whole: the note as written, the file as delivered", 
   await deliverFileTool(as(BOB, piece.id), { path: `${DOCKER_WORK}/memo.md`, note: "The memo" });
   tasks.deliveryCommand(piece.id, "submit", BOB, { note });
   assert.match((await result(ADA, piece.id)).text, /End of summary\./);
-  await result(ADA, piece.id, "memo.md");
-  assert.equal(boxes.get(ADA)!.get(`${DOCKER_WORK}/${RECEIVED_DIR}/${piece.id}/memo.md`)?.toString(), memo);
+  await result(ADA, piece.id, "d1");
+  assert.equal(boxes.get(ADA)!.get(`${DOCKER_WORK}/${RECEIVED_DIR}/${piece.id}/d1/memo.md`)?.toString(), memo);
 });
 
 // A note past what a note keeps is said to its writer, so nothing is cut short without anyone knowing.
@@ -157,11 +157,77 @@ test("read again after a restart: the same reader, the same version", async () =
   assert.equal(after.text, before.text);
   assert.ok((await again.result(CAROL, piece.id)).isError, "nothing granted on the way in survives as a grant");
   await again.result(ADA, piece.id, "d1");
-  assert.equal(again.boxes.get(ADA)!.get(`${DOCKER_WORK}/${RECEIVED_DIR}/${piece.id}/totals.csv`)?.toString(), "q,total\nQ3,1204\n");
+  assert.equal(again.boxes.get(ADA)!.get(`${DOCKER_WORK}/${RECEIVED_DIR}/${piece.id}/d1/totals.csv`)?.toString(), "q,total\nQ3,1204\n");
 });
 
 test("the requester is who created the task, and a proposal nobody committed has no result", () => {
   const { tasks } = world();
   const proposed = tasks.create({ title: "Maybe", requester: ADA, assigneeId: BOB, conversation: "main", proposedBy: BOB })!;
   return taskResultTool(tasks, { action: "result", id: proposed.id }, { agent: { id: ADA } } as ToolContext).then(read => assert.ok(read.isError));
+});
+
+// One read is one delivery: who made it, when, its version, its note and its evidence come from that move and nothing
+// else. A later submission with no note has none; whoever accepted it did not deliver it.
+test("every part of a result is of the newest delivery, none carried over from an earlier one or taken from its acceptance", () => {
+  const { tasks } = world();
+  const piece = tasks.create({ title: "Answer", requester: ADA, assigneeId: BOB, reviewerId: CAROL, conversation: "main" })!;
+  tasks.update(piece.id, { status: "doing" }, BOB);
+  tasks.deliveryCommand(piece.id, "submit", BOB, { note: "old answer", evidence: ["old"] });
+  tasks.update(piece.id, { status: "doing", note: "Redo it." }, CAROL);
+  tasks.deliveryCommand(piece.id, "submit", BOB, { evidence: ["new"] });
+  const submitted = tasks.get(piece.id)!.delivery!;
+  tasks.deliveryCommand(piece.id, "accept", CAROL);
+  assert.equal(tasks.get(piece.id)!.status, "done");
+  const read = taskResult(tasks.get(piece.id), ADA).text;
+  assert.match(read, new RegExp(`Delivered by ${BOB} at ${submitted.at}; evidence version ${submitted.version}\\.`));
+  assert.doesNotMatch(read, new RegExp(CAROL), "its reviewer accepted it; it did not deliver it");
+  assert.match(read, /No note came with it\./);
+  assert.match(read, /- new/);
+  assert.doesNotMatch(read, /old/, "nothing of the earlier submission");
+});
+
+// A file is asked for by its id, and put under its id: a name is not an id, and two files of one name stay two files.
+test("a file is read by its id alone, and two of one name do not overwrite each other", async () => {
+  const { tasks, boxes, as, result } = world();
+  const piece = tasks.create({ title: "Reports", requester: ADA, assigneeId: BOB, conversation: "main" })!;
+  tasks.update(piece.id, { status: "doing" }, BOB);
+  const bob = new Map<string, Buffer>(); boxes.set(BOB, bob);
+  for (const [name, body] of [["d2", "first"], ["report.txt", "second"]] as const) {
+    bob.set(`${DOCKER_WORK}/${name}`, Buffer.from(body));
+    await deliverFileTool(as(BOB, piece.id), { path: `${DOCKER_WORK}/${name}`, note: body });
+  }
+  bob.set(`${DOCKER_WORK}/out/report.txt`, Buffer.from("third"));
+  await deliverFileTool(as(BOB, piece.id), { path: `${DOCKER_WORK}/out/report.txt`, note: "third" });
+  tasks.deliveryCommand(piece.id, "submit", BOB, { note: "Three files." });
+  assert.deepEqual(tasks.get(piece.id)!.deliverables!.map(item => [item.id, item.name]), [["d1", "d2"], ["d2", "report.txt"], ["d3", "report.txt"]]);
+  const got = await result(ADA, piece.id, "d2");
+  assert.match(got.text, /d2 report\.txt/);
+  await result(ADA, piece.id, "d3");
+  const ada = boxes.get(ADA)!, at = (id: string, name: string) => ada.get(`${DOCKER_WORK}/${RECEIVED_DIR}/${piece.id}/${id}/${name}`)?.toString();
+  assert.deepEqual([at("d2", "report.txt"), at("d3", "report.txt")], ["second", "third"]);
+  assert.ok((await result(ADA, piece.id, "report.txt")).isError, "a name is not an id");
+});
+
+// The model asks through the tool it is given: the field is declared there, and the dispatch reaches the read.
+test("the Tasks tool declares the file a result is read with, and its dispatch reads it", async () => {
+  const { buildTools, dispatchTool } = await import("./tools.ts");
+  const tasksTool = buildTools(true, true, ["Tasks"]).find(tool => tool.name === "Tasks")! as { input_schema: { properties: Record<string, unknown> } };
+  assert.ok(tasksTool.input_schema.properties.deliverable, "deliverable is a declared field");
+  assert.ok((tasksTool.input_schema.properties.action as { enum: string[] }).enum.includes("result"));
+  const { tasks, boxes, as, delegate } = world();
+  const piece = await delegate();
+  const read = await dispatchTool("Tasks", { action: "result", id: piece.id, deliverable: "d1" }, { ...as(ADA), agent: { id: ADA, profile: { name: "Ada" } } } as unknown as ToolContext);
+  assert.ok(!read.isError, read.text);
+  assert.equal(boxes.get(ADA)!.get(`${DOCKER_WORK}/${RECEIVED_DIR}/${piece.id}/d1/totals.csv`)?.toString(), "q,total\nQ3,1204\n");
+  assert.ok(tasks.get(piece.id));
+});
+
+// Read and file say the same thing of a task that has no result: a file of work let go is refused as let go.
+test("a file of work that was let go is refused for the same reason the read gives", async () => {
+  const { tasks, result, delegate } = world();
+  const piece = await delegate();
+  tasks.update(piece.id, { status: "doing" }, ADA); tasks.update(piece.id, { status: "dropped" }, ADA);
+  const read = await result(ADA, piece.id), file = await result(ADA, piece.id, "d1");
+  assert.ok(file.isError);
+  assert.equal(file.text, read.text);
 });

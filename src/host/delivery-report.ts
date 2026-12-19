@@ -98,14 +98,17 @@ export function saysNone(text: string): boolean {
 }
 
 /**
- * The note a member delivered a task with: on its newest submission, which moves no status where nobody asked to see the
- * result first (INV-3282), or on its newest move to review or done, as a delivery was written before that. With what it
- * pointed at: this is also what its requester reads back (task-result.ts, INV-3289).
+ * The newest delivery its holder made, as that one move recorded it: on its newest submission, which moves no status where
+ * nobody asked to see the result first (INV-3282), or on its newest move to review or done, as a delivery was written
+ * before that. Nothing is carried over from an earlier one: a submission with no note has none (INV-3289). Also what its
+ * requester reads back (task-result.ts).
  */
-export function deliveredWith(task: Task): { at: string; note: string; evidence?: string[] } | undefined {
-  const change = task.history.findLast(move => move.by === task.assigneeId && (move.delivery?.action === "submit" || move.status === "review" || move.status === "done") &&
-    ((move.note ?? "").trim() !== "" || (move.evidence?.length ?? 0) > 0));
-  return change === undefined ? undefined : { at: change.at, note: change.note ?? "", ...(change.evidence?.length ? { evidence: change.evidence } : {}) };
+export function deliveredWith(task: Task): { at: string; by: string; note: string; evidence?: string[]; version?: string } | undefined {
+  const change = task.history.findLast(move => move.by === task.assigneeId && (move.delivery?.action === "submit" || move.status === "review" || move.status === "done"));
+  return change === undefined ? undefined : {
+    at: change.at, by: change.by, note: change.note ?? "",
+    ...(change.evidence?.length ? { evidence: change.evidence } : {}), ...(change.delivery?.version ? { version: change.delivery.version } : {}),
+  };
 }
 
 /**

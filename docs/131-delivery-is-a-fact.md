@@ -130,14 +130,16 @@ result and its evidence.
   requester is the calling agent: the requester the host wrote when the agent created it, never a name
   the model supplies. Waiting on a task grants nothing, nor does knowing its id; a piece of a piece is
   its own requester's. Nothing is recorded to grant the read, so a restart changes nothing.
-- **What it returns is what came back.** For a task that ended as delivered (or waits for its
-  reviewer): who delivered it and when, the newest submission's note and evidence, and the files. Not
+- **What it returns is one delivery.** For a task that ended as delivered (or waits for its
+  reviewer): the newest delivery its holder made, and everything said of it comes from that one move —
+  who made it, when, its version, its note and its evidence. Nothing is filled in from an earlier
+  submission, and whoever accepted it is not named as having delivered it. Then the files. Not
   the description, which may carry the task's own credentials, nor the other agent's conversation,
   calls or unfinished files. Notes written after the submission are not the result; a revision is a
   new submission. Unfinished work says only that it is, and blocked work says why; work let go is said
   to be let go, and its draft is not handed over.
-- **A file is the host's copy.** Asked for by id, it is put whole in the reader's own box under
-  `received/<task>/`, where the reader's own tools read it by their own rules for long files: nothing
+- **A file is the host's copy.** Asked for by its id (a name is not an id), it is put whole in the
+  reader's own box under `received/<task>/<file id>/`, so two files of one name stay two files, where the reader's own tools read it by their own rules for long files: nothing
   is read from the other agent's box.
 - **The wake carries no result.** A waiter is told the pieces it waited on finished; the one who asked
   for a piece is also told to read it with `Tasks result`.
