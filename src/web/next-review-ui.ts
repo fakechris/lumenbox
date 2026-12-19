@@ -74,7 +74,7 @@ ${extractEntityRefs.toString()}
 /** Opens the right-hand Review pane, optionally highlighting an entity reference clicked in chat. */
 function openReviewPane(refLabel) {
   screen2.open = true;
-  screen2.tab = "review";
+  screen2.tab = "files"; screen2.filesOf = "session"; // what a conversation changed and delivered is the Files tab's (INV-3301)
   screen2.reviewRef = refLabel || "";
   screen2.reviewSig = "";
   renderScreen();

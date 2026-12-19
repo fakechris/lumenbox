@@ -301,17 +301,15 @@ test("automation creation guides an offline user to Computers and preserves the 
   assert.equal(view.find("ui.auto.computerLost"), undefined);
 });
 
-test("member Automations receives connected personal targets from an Overview read", async () => {
+test("member Automations receives connected personal targets from a read made for the timed tasks tab", async () => {
   const settings = { routines: null, runnerAgents: [] }, auto = { read: 0, targets: undefined };
   const screen2 = {};
   const target = { id: "jo-assistant", boxId: "jo-box", name: "Assistant" };
   const installAutomations = pageFunction("installAutomations", { settings, auto });
-  const overview = pageFunction("agentOverviewBlock", {
-    settings, auto, screen2, installAutomations, el: () => ({ appendChild() {} }), t: String,
-    getJson: async () => ({ routineTargets: [target], schedules: [] }),
-    overviewSection() {}, taskRows: () => [], chat: {}, renderScreen() {}, agentRoutines: () => [], overviewRoutineRow() {},
+  const read = pageFunction("sideRoutinesRead", {
+    settings, auto, screen2, installAutomations, getJson: async () => ({ routineTargets: [target], schedules: [] }), renderScreen() {},
   });
-  overview({ id: target.id });
+  read({ id: target.id });
   await Promise.resolve();
   assert.deepEqual(auto.targets, [target]);
 });
