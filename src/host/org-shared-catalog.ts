@@ -19,7 +19,8 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "
 import { dirname, join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { agentboxHome } from "../config.ts";
-import { sanitizeArgsSecrets, sanitizeUrlSecrets, toSecretKeyName } from "./custom-connectors.ts";
+import { setAside } from "../snapshot-file.ts";
+import { sanitizeArgsSecrets, sanitizeUrlSecrets } from "./custom-connectors.ts";
 import { CREDENTIAL_PATTERNS } from "./secret-scan.ts";
 
 export type SharedCatalogKind = "mcp" | "skill";
@@ -131,28 +132,27 @@ function scrubText(text: string, slots: Set<string>, counter: { n: number }): st
   return clean.replace(/ \uE000(\d+)\uE001 /g, (_, at: string) => held[Number(at)]!);
 }
 
-/** Arguments with the connectors' reading of which flags carry a secret, then every credential shape, made slots. */
-function scrubArgs(args: readonly string[], slots: Set<string>, counter: { n: number }): string[] {
-  const { sanitizedArgs, extracted } = sanitizeArgsSecrets(args, "shared");
-  counter.n += extracted.length;
-  return sanitizedArgs.map(arg => scrubText(arg.replace(/\$\{SHARED_ARG_([A-Z0-9_]+)\}/g, (_, name: string) => {
-    const slot = slotNameFromKey(`PERSONAL_${name}`); slots.add(slot); return `{{SECRET:${slot}}}`;
-  }), slots, counter));
+/**
+ * The connectors' own cleaning, used as it is (INV-2811, INV-2812): it leaves `${SHARED_<where>_<NAME>}` where each credential
+ * stood, and a shared item says the same place as a slot each member fills, `{{SECRET:PERSONAL_<NAME>}}`. One reading of
+ * what is secret in an address or an argument, so the two never drift apart.
+ */
+function slotsFor(text: string, slots: Set<string>, counter: { n: number }): string {
+  return text.replace(/\$\{SHARED_(?:ARG_|QUERY_|FRAGMENT_)?([A-Z0-9_]+)\}/g, (_, name: string) => {
+    const slot = slotNameFromKey(`PERSONAL_${name}`); slots.add(slot); counter.n++; return `{{SECRET:${slot}}}`;
+  });
 }
 
-/** A URL with its secret query parameters made slots, by the connectors' own reading of which parameters are secret. */
+/** Arguments as the connectors clean them, then every remaining credential shape, made slots. */
+function scrubArgs(args: readonly string[], slots: Set<string>, counter: { n: number }): string[] {
+  return sanitizeArgsSecrets(args, "shared").sanitizedArgs.map(arg => scrubText(slotsFor(arg, slots, counter), slots, counter));
+}
+
+/** An address as the connectors clean it (user, password, secret parameters and path segments, each in place), made slots. */
 function scrubUrl(url: string, slots: Set<string>, counter: { n: number }): string {
-  let parsed: URL;
-  try { parsed = new URL(url); } catch { return scrubText(url, slots, counter); }
-  const { extracted } = sanitizeUrlSecrets(url, "shared");
-  let kept = url;
-  for (const name of new Set(parsed.searchParams.keys())) {
-    if (!extracted.some(({ key }) => key.endsWith(`_QUERY_${toSecretKeyName(name)}`))) continue;
-    const slot = slotNameFromKey(`PERSONAL_${name}`);
-    const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    kept = kept.replace(new RegExp(`([?&]${escaped}=)[^&#]*`, "g"), (_, head: string) => { counter.n++; slots.add(slot); return `${head}{{SECRET:${slot}}}`; });
-  }
-  return scrubText(kept, slots, counter);
+  let cleaned: string;
+  try { cleaned = sanitizeUrlSecrets(url, "shared").sanitizedUrl; } catch { return scrubText(url, slots, counter); }
+  return scrubText(slotsFor(cleaned, slots, counter), slots, counter);
 }
 
 /**
@@ -261,22 +261,28 @@ export class OrgSharedCatalogStore {
 
   reload(): void {
     this.data = { allowDirectMemberShare: false, items: [] };
+    this.unreadable = false;
     if (!existsSync(this.filePath)) return;
-    let stored: SharedCatalogItem[];
-    try {
-      const raw = JSON.parse(readFileSync(this.filePath, "utf8")) as Partial<SharedCatalogFile>;
-      stored = Array.isArray(raw?.items) ? raw.items : [];
-      this.data = { allowDirectMemberShare: raw?.allowDirectMemberShare === true, items: stored.map(cleanedItem) };
-    } catch {
-      this.data = { allowDirectMemberShare: false, items: [] };
+    let raw: Partial<SharedCatalogFile>;
+    try { raw = JSON.parse(readFileSync(this.filePath, "utf8")) as Partial<SharedCatalogFile>; } catch (error) {
+      // Not read as an empty catalog that the next save would write over: the file is set aside first (`save`), and said.
+      this.unreadable = true;
+      console.error(`organisation catalog: ${this.filePath} could not be read (${error instanceof Error ? error.message : String(error)}); it is kept`);
       return;
     }
-    // An item saved before the cleaning knew a shape keeps no credential of it: cleaned as it is read, and written so (INV-2811).
-    if (JSON.stringify(this.data.items) !== JSON.stringify(stored)) this.save();
+    const stored: SharedCatalogItem[] = Array.isArray(raw?.items) ? raw.items : [];
+    // An item saved before the cleaning knew a shape keeps no credential of it: cleaned as it is read, and written so
+    // (INV-2811). One that cannot be cleaned is kept as it was and nothing is written back, so no record is lost to it.
+    const failed: string[] = [];
+    const items = stored.map(item => { try { return cleanedItem(item); } catch (error) { failed.push(`${item?.id ?? "?"}: ${error instanceof Error ? error.message : String(error)}`); return item; } });
+    this.data = { allowDirectMemberShare: raw?.allowDirectMemberShare === true, items };
+    if (failed.length > 0) console.error(`organisation catalog: ${failed.length} item(s) could not be cleaned and were left as stored: ${failed.join("; ")}`);
+    else if (JSON.stringify(items) !== JSON.stringify(stored)) this.save();
   }
-
+  private unreadable = false;
   private save(): void {
     mkdirSync(dirname(this.filePath), { recursive: true });
+    if (this.unreadable) { setAside(this.filePath, message => console.error(`organisation catalog: ${message}`)); this.unreadable = false; }
     const tmp = `${this.filePath}.tmp-${process.pid}-${Date.now()}`;
     writeFileSync(tmp, `${JSON.stringify(this.data, null, 2)}\n`, { mode: 0o600 });
     renameSync(tmp, this.filePath);

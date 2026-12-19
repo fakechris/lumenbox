@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, it } from "node:test";
@@ -111,7 +111,7 @@ describe("org-shared-catalog sanitization, persistence check, and dual-track rou
     });
     const kept = JSON.stringify(many.sanitized);
     for (const fake of fakes) assert.equal(kept.includes(fake), false, `${fake} was kept`);
-    assert.equal(many.sanitized.endpointUrl, "https://{{SECRET:PERSONAL_URL_CREDENTIAL}}@example.com/mcp?api_key={{SECRET:PERSONAL_API_KEY}}&token={{SECRET:PERSONAL_TOKEN}}&region=eu");
+    assert.equal(many.sanitized.endpointUrl, "https://{{SECRET:PERSONAL_URL_USER}}:{{SECRET:PERSONAL_URL_PASSWORD}}@example.com/mcp?api_key={{SECRET:PERSONAL_API_KEY}}&token={{SECRET:PERSONAL_TOKEN}}&region=eu");
     assert.deepEqual([many.sanitized.headers["X-Plain"], many.sanitized.env.MODE], ["json", "fast"]);
     assert.deepEqual(many.sanitized.args!.slice(-2), ["--port", "8080"]);
     assert.match(many.sanitized.body!, /then run tests$/);
@@ -264,6 +264,28 @@ describe("an older catalog on upgrade", () => {
       const again = new OrgSharedCatalogStore(dir);
       assert.equal(readFileSync(file, "utf8"), onDisk, "a clean catalog is not rewritten");
       assert.deepEqual(again.listAll(), store.listAll());
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+});
+
+// A catalog that cannot be read is not taken for an empty one the next save writes over, and an item that cannot be
+// cleaned is kept as stored, with nothing written back, so no record is lost to either.
+describe("a catalog that cannot be cleaned or read", () => {
+  it("keeps every stored record", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "shcat-broken-"));
+    try {
+      const file = join(dir, "org-shared-catalog.json");
+      const broken = { ...OLD_CATALOG, items: [...OLD_CATALOG.items, { ...OLD_CATALOG.items[0], id: "item-odd", endpointUrl: 12345 }] };
+      writeFileSync(file, JSON.stringify(broken));
+      const store = new OrgSharedCatalogStore(dir);
+      assert.equal(readFileSync(file, "utf8"), JSON.stringify(broken), "nothing was written back over the stored records");
+      assert.equal(store.listAll().length, 3, "the item that could not be cleaned is still there");
+
+      writeFileSync(file, "{ not json");
+      const unreadable = new OrgSharedCatalogStore(dir);
+      assert.deepEqual(unreadable.listAll(), []);
+      unreadable.submit({ kind: "skill", name: "New" }, { principalId: "u-alice", name: "Alice", admin: true });
+      assert.ok(readdirSync(dir).some(name => name !== "org-shared-catalog.json" && name.startsWith("org-shared-catalog.json")), "the unreadable file was set aside, not overwritten");
     } finally { rmSync(dir, { recursive: true, force: true }); }
   });
 });
