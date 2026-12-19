@@ -112,14 +112,11 @@ function sideRoutineRow(agent, routine) {
   row.appendChild(open); row.appendChild(toggle); box.appendChild(row);
   if (!opened) return box;
   // Running it now is the task's, said once here; what a person wants of one run they say on that run's page.
-  if (!routine.paused && !routine.ended && !toggle.hidden) {
+  // Offered where the timed tasks page offers it, and done by the same action (routineRunsByHand, routineRunNow in next-auto-ui.ts).
+  if (routineRunsByHand(routine) && !(typeof watchOnly === "function" && watchOnly())) {
     var now = el("button", "act", t("ui.next.auto.run")), bar = el("div", "kid");
     now.type = "button";
-    now.addEventListener("click", function () {
-      now.disabled = true;
-      postJson("/api/schedules/run", { slug: routine.slug, boxId: routine.boxId })
-        .then(function () { toast(t("ui.next.auto.started")); sideRunsRead(routine, key); invalidateAuto(); renderScreen(); }, function (error) { now.disabled = false; failed(error); });
-    });
+    now.addEventListener("click", function () { routineRunNow(routine, now, function () { sideRunsRead(routine, key); invalidateAuto(); renderScreen(); }); });
     bar.appendChild(now); box.appendChild(bar);
   }
   var runs = screen2.sideRuns && screen2.sideRuns.key === key ? screen2.sideRuns : null;

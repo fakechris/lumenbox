@@ -6,6 +6,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import vm from "node:vm";
+import { NEXT_AUTO_JS } from "./next-auto-ui.ts";
 import { NEXT_LOGIC_JS } from "./next-logic-ui.ts";
 import { NEXT_READ_JS } from "./next-read-ui.ts";
 import { NEXT_SIDE_TABS_JS } from "./next-side-tabs-ui.ts";
@@ -21,6 +22,18 @@ class Node {
   all(): Node[] { return [this, ...this.children.flatMap(child => child.all())]; }
   text(): string { return this.all().map(node => node.textContent).filter(Boolean).join(" | "); }
   of(cls: string): Node[] { return this.all().filter(node => node.cls === cls); }
+}
+
+/** One function's source out of a page script, by name: the tab is tested with the timed tasks page's own "Run now". */
+function source(script: string, name: string): string {
+  const from = script.indexOf(`\nfunction ${name}(`);
+  assert.ok(from >= 0, `${name} is in the page`);
+  let depth = 0;
+  for (let at = script.indexOf("{", from); at < script.length; at++) {
+    if (script[at] === "{") depth++;
+    else if (script[at] === "}" && --depth === 0) return script.slice(from, at + 1);
+  }
+  throw new Error(`${name} does not end`);
 }
 
 const SCHEDULES = [
@@ -41,7 +54,7 @@ const TALKS = [
 ];
 
 function page() {
-  const asked: string[] = [], posted: { path: string; body: unknown }[] = [], opened: unknown[][] = [];
+  const asked: string[] = [], posted: { path: string; body: unknown }[] = [], opened: unknown[][] = [], toasts: string[] = [];
   const tabs = { "screen-tab-routines": new Node("button"), "screen-tab-out": new Node("button") };
   const answers: ((got: unknown) => void)[] = [];
   const context = vm.createContext({
@@ -57,14 +70,14 @@ function page() {
     invalidateAuto: () => { (context.auto as { read: number }).read++; },
     getJson: (path: string) => { asked.push(path); return new Promise(resolve => { answers.push(resolve); }); },
     postJson: (path: string, body: unknown) => { posted.push({ path, body }); return Promise.resolve({}); },
-    failed: () => {}, toast: () => {}, renderScreen: () => { (context as { renders: number }).renders++; },
+    failed: () => {}, toast: (words: string) => { toasts.push(words); }, renderScreen: () => { (context as { renders: number }).renders++; },
     openSession: (...args: unknown[]) => { opened.push(["session", ...args]); }, openChat: (...args: unknown[]) => { opened.push(["chat", ...args]); },
   });
   vm.runInContext(NEXT_LOGIC_JS.replace(/: \w+(\[\])?(?= [=,)])|: "[^)]*?"(?=\) \{)/g, ""), context);
-  vm.runInContext(NEXT_READ_JS + NEXT_SIDE_TABS_JS, context);
+  vm.runInContext(source(NEXT_AUTO_JS, "routineRunsByHand") + source(NEXT_AUTO_JS, "routineRunNow") + NEXT_READ_JS + NEXT_SIDE_TABS_JS, context);
   const run = <T>(code: string) => vm.runInContext(code, context) as T;
   const settle = () => new Promise(resolve => setImmediate(resolve));
-  return { run, asked, posted, opened, tabs, context, answer: async (got: unknown) => { answers.shift()!(got); await settle(); }, settle };
+  return { run, asked, posted, opened, toasts, tabs, context, answer: async (got: unknown) => { answers.shift()!(got); await settle(); }, settle };
 }
 
 test("the timed tasks tab lists the agent's own, each with its switch; a task opens on every time it ran, and a run opens in the middle", async () => {
@@ -101,6 +114,27 @@ test("the timed tasks tab lists the agent's own, each with its switch; a task op
   assert.deepEqual([...opened[0]!.slice(1, 3)], ["sec", "routine/stock"]);
   assert.equal((opened[0]![3] as { run: { run: string } }).run.run, "r1", "the run pressed, by its id");
   assert.deepEqual([...opened[1]!], ["chat", "sec"], "a run from before timed tasks had their own conversation is read in its agent's");
+});
+
+test("Run now on the tab is the timed tasks page's own: offered for what a schedule starts, refused in words for one a person turned off", async () => {
+  const { run, posted, toasts, context, settle } = page();
+  (context.settings as { routines: unknown }).routines = [
+    { slug: "hook", name: "收到回调", kind: "webhook", runnerId: "sec" },
+    { slug: "word", name: "听到消息", kind: "message", runnerId: "sec" },
+    { slug: "off", name: "已停用的", kind: "schedule", runnerId: "sec", paused: true },
+    { slug: "held", name: "主机暂停的", kind: "schedule", runnerId: "sec", paused: true, hold: { reason: "failed twice" } },
+  ];
+  run(`screen2.sideRead = { agentId: "sec", read: auto.read }`);
+  const opened = (slug: string) => { run(`screen2.sideOpen = "${slug}"; screen2.sideRuns = { key: "${slug}", rows: [], failed: false }`); return run<Node>(`routinesTab({ id: "sec", name: "Mia" })`); };
+  assert.equal(opened("hook").of("act").length, 0, "a webhook's task is started by its webhook: the server refuses a run by hand, so none is offered");
+  assert.equal(opened("word").of("act").length, 0);
+
+  opened("off").of("act")[0]!.clicks[0]!(); await settle();
+  assert.equal(posted.length, 0, "one a person turned off is not run behind their back");
+  assert.equal(toasts.length, 1, "it says to turn it on first");
+
+  opened("held").of("act")[0]!.clicks[0]!(); await settle();
+  assert.deepEqual(JSON.parse(JSON.stringify(posted)), [{ path: "/api/schedules/run", body: { slug: "held" } }], "one the host holds may be tried again by hand");
 });
 
 test("the schedules are read once for the tab, and an agent with no timed task says so", async () => {
