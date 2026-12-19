@@ -17,7 +17,7 @@ import { runEpisode, type ScriptedReply } from "./scenario.ts";
 import { settleDeliveredBy } from "./review-settle.ts";
 import { TaskStore } from "./tasks.ts";
 
-import { FINAL, turn } from "../testing/delivery-turn.ts";
+import { FINAL, turn } from "./testing/delivery-turn.ts";
 
 useTempDirCleanup();
 

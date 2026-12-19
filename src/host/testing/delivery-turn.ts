@@ -1,10 +1,10 @@
 /** One turn that delivers a task, with events let in at a chosen point of it: the harness of the delivery timing tests (INV-3282). */
 import { join } from "node:path";
-import { fixtureAdmission } from "./admission.ts";
-import { tempDir } from "./temp-dir.ts";
-import { replyForMessage } from "../host/reply.ts";
-import { runEpisode, type ScriptedReply } from "../host/scenario.ts";
-import { TaskStore } from "../host/tasks.ts";
+import { fixtureAdmission } from "../../testing/admission.ts";
+import { tempDir } from "../../testing/temp-dir.ts";
+import { replyForMessage } from "../reply.ts";
+import { runEpisode, type ScriptedReply } from "../scenario.ts";
+import { TaskStore } from "../tasks.ts";
 
 export const LATE = "/home/box/work/after.txt", FINAL = "The report is ready.";
 export type Point = "before-submit" | "after-submit" | "closing";

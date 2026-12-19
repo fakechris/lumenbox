@@ -98,7 +98,7 @@ back is not known by its present value.
   while that count is the one it was let in on. Given away and given back, the card is held again and
   the old turn is not the one holding it: it dispatches nothing more, and a new turn delivers as any
   turn does. The count is not kept on the card and not across a restart; no turn outlives one.
-- `delivery-pairs-*.test.ts` hold three statements against every ordered pair of events at each point
+- `delivery-pairs.sweep.ts` holds three statements against every ordered pair of events at each point
   of a turn, instead of a case per pair: taken work is not gone on with, only a delivery left standing
   ends the work, and work nothing took ends as delivered.
 
