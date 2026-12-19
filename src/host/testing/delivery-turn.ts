@@ -2,11 +2,12 @@
 import { join } from "node:path";
 import { fixtureAdmission } from "../../testing/admission.ts";
 import { tempDir } from "../../testing/temp-dir.ts";
+import { DOCKER_WORK } from "../box-paths.ts";
 import { replyForMessage } from "../reply.ts";
 import { runEpisode, type ScriptedReply } from "../scenario.ts";
 import { TaskStore } from "../tasks.ts";
 
-export const LATE = "/home/box/work/after.txt", FINAL = "The report is ready.";
+export const LATE = `${DOCKER_WORK}/after.txt`, FINAL = "The report is ready.";
 export type Point = "before-submit" | "after-submit" | "closing";
 export type Event = "accept" | "done" | "send-back" | "sweep" | "stop" | "drop" | "reassign" | "reassign-and-back";
 
@@ -14,7 +15,7 @@ export type Event = "accept" | "done" | "send-back" | "sweep" | "stop" | "drop" 
 export async function turn(point: Point, event: Event | Event[], options: { signOff?: boolean; nextStep?: "resubmit" } = {}) {
   const tasks = new TaskStore(join(tempDir("delivery-timing-"), "tasks.jsonl"));
   const steps: ScriptedReply[] = [
-    { call: "write_file", input: { path: "/home/box/work/report.md", content: "# Report" } },
+    { call: "write_file", input: { path: `${DOCKER_WORK}/report.md`, content: "# Report" } },
     { call: "Tasks", input: { action: "submit", id: "t1", note: "Written." } },
     options.nextStep === "resubmit" ? { call: "Tasks", input: { action: "submit", id: "t1", note: "Updated.", evidence: ["final proof"] } }
       : { call: "write_file", input: { path: LATE, content: "one more note" }, saying: "One more note." },
