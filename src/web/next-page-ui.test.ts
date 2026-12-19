@@ -4495,7 +4495,7 @@ test("in-conversation entity pills, structured Review / Diff pane, and local hos
   assert.ok(cliHint && cliHint.text === "ui.local.cliFallback", "remote folder ask card shows CLI fallback hint");
 });
 
-test("inline parallel worker pills, idle background summary bar, and right-pane Handoff Contract inspector (INV-2604)", async () => {
+test("inline parallel worker pills, idle background summary bar, and the head over a background run's own page (INV-2604, INV-3302)", async () => {
   const { NEXT_FORK_JS } = await import("./next-fork-ui.ts");
   type Fake = {
     tag: string; cls: string; text: string; kids: Fake[]; attrs: Record<string, string>;
@@ -4604,8 +4604,6 @@ test("inline parallel worker pills, idle background summary bar, and right-pane 
     postJson: (url: string, body: unknown) => { posted.push({ url, body }); return Promise.resolve({ ok: true }); },
   };
   const { runInNewContext } = await import("node:vm");
-  // The pane's parts are any run's (next-run-ui.ts): only the part heading is needed here.
-  sandbox.runPart = (title: string) => { const make = sandbox.el as (tag: string, cls?: string, text?: string) => Fake, part = make("section", "run-part"); part.appendChild(make("h2", "group", title)); return part; };
   const actsIn = (pane: Fake) => pane.kids.flatMap(kid => [kid, ...kid.kids]).find(kid => kid.cls === "fork-pane-acts");
   runInNewContext(NEXT_FORK_JS.replaceAll("{{@locale}}", "en"), sandbox);
   runInNewContext((await import("./next-stop-work-ui.ts")).NEXT_STOP_WORK_JS, sandbox); // what stopping a run says (INV-2741)
@@ -4691,57 +4689,39 @@ test("inline parallel worker pills, idle background summary bar, and right-pane 
   assert.ok(bgBar.kids.some(k => k.cls === "bg-work-wait" && k.text.includes("1")));
   assert.ok(bgBar.kids.some(k => k.cls === "bg-work-hint"));
 
-  // 3. Clicking a chip opens the right-pane inspector with collapsible Handoff Contract + Stop & Guide controls.
+  // 3. A chip opens the run's own page in the middle (INV-3302). Over its record stands what it is, what was handed to it,
+  // and Stop and Guide, each with a line saying what it does. How it did it is the thread's: there is no second list here.
+  const openedPages: unknown[][] = [], openedChats: unknown[][] = [];
+  Object.assign(sandbox, {
+    openSession: (...args: unknown[]) => { openedPages.push(args); }, openChat: (...args: unknown[]) => { openedChats.push(args); },
+    chatDraft: () => composerInput.value, taskRows: () => [], agoText: () => "2 min ago",
+  });
   strip.kids[0]!.listeners.click![0]!();
-  await new Promise(resolve => setTimeout(resolve, 10));
-  assert.equal(screen2.open, true);
-  assert.equal(screen2.tab, "worker");
-  const pane = (sandbox.forkInspectorBlock as (a: unknown) => Fake)({ id: "ada", name: "Ada", boxId: "box-ada" });
+  assert.deepEqual(openedPages[0]!.slice(0, 2), ["ada", "fork/main-1"], "the run's conversation, as the middle of the page");
+  assert.equal((openedPages[0]![2] as { parent: string }).parent, "main", "with the conversation that sent it");
+  const head = (fork: unknown, agent: unknown = { id: "ada", name: "Ada", boxId: "box-ada" }) => (sandbox.forkHead as (a: unknown, f: unknown) => Fake)(agent, fork);
+  const pane = head(chat.forks[0]);
   const contract = pane.kids.find(k => k.cls === "fork-contract")!;
-  assert.equal(contract.open, true);
+  assert.equal(contract.open, false, "what was handed over is folded until asked for");
   assert.ok(JSON.stringify(contract).includes("Check iOS parity and keep PR #15 untouched."));
-  // The parts any run has, in one order (INV-3256): what it is and who handed it to whom; what came of it; how it did it; what can be done now.
-  const parts = pane.kids.map(k => k.cls);
-  assert.ok(parts.indexOf("fork-pane-head") < parts.indexOf("run-part") && parts.indexOf("run-part") < parts.indexOf("fork-contract") &&
-    parts.indexOf("fork-contract") < parts.indexOf("fork-stream") && parts.indexOf("fork-stream") < parts.indexOf("foot"), parts.join(" > "));
-  assert.match(JSON.stringify(pane.kids[0]), /ui\.next\.fork\.relation/, "the head says who handed it to whom");
-  assert.ok(pane.kids.find(k => k.cls === "foot")!.kids.some(k => /ui\.next\.fork\.hint\./.test(k.text)), "each action has a line saying what it does");
   assert.ok(JSON.stringify(contract).includes("PR #15"));
-  assert.ok(JSON.stringify(pane).includes("Checked 4 screens cleanly."));
-  assert.ok(JSON.stringify(pane).includes("read_file"));
-  assert.ok(JSON.stringify(pane).includes(spacedWorkerPath));
-  const toolFold = pane.kids.find(k => k.cls === "fork-stream")!.kids.find(k => k.cls === "fold")!;
-  const pathCode = toolFold.kids[1]!.kids[0]!.kids[1]!;
-  assert.equal(pathCode.tag, "code");
-  assert.equal(pathCode.text, " " + spacedWorkerPath, "absolute read_file paths remain complete even when their details exceed the prose clip limit");
-  assert.ok(pane.kids.some(k => k.cls === "fork-stream") && JSON.stringify(pane).includes('"cls":"fold"'), "completed tool entries use the collapsible work UI");
-  assert.ok(linkedWorkspaceTargets.some(item => item.boxId === "box-ada"), "tool details are passed through the existing workspace path linkifier");
-  const firstToolFold = pane.kids.find(k => k.cls === "fork-stream")!.kids.find(k => k.cls === "fold")!;
-  firstToolFold.open = true;
-  firstToolFold.listeners.toggle![0]!();
-  const refreshedPane = (sandbox.forkInspectorBlock as (a: unknown) => Fake)({ id: "ada", name: "Ada", boxId: "box-ada" });
-  const refreshedToolFold = refreshedPane.kids.find(k => k.cls === "fork-stream")!.kids.find(k => k.cls === "fold")!;
-  assert.equal(refreshedToolFold.open, true, "an open tool fold survives a stream redraw");
-  assert.ok(linkedWorkspaceTargets.some(item => item.target === refreshedToolFold && item.boxId === "box-ada"), "redrawn tool folds are passed through the workspace path linkifier again");
-  assert.ok(JSON.stringify(pane).includes("Maple scan in progress"));
-  assert.ok(JSON.stringify(pane).includes("Reading " + spacedWorkerPath));
-  assert.doesNotMatch(JSON.stringify(pane), /HANDOFF/);
-  assert.ok(transcriptUrls[0]?.includes("sync=1"), "the inspector requests the live transcript snapshot");
+  assert.match(JSON.stringify(pane), /ui\.next\.fork\.relation/, "the head says who handed it to whom");
+  assert.ok(pane.kids.find(k => k.cls === "foot")!.kids.some(k => /ui\.next\.fork\.hint\./.test(k.text)), "each action has a line saying what it does");
+  assert.ok(!pane.kids.some(k => k.cls === "fork-stream"), "the run's steps are drawn once, by the thread");
+  contract.open = true; contract.listeners.toggle![0]!();
+  assert.equal(head(chat.forks[0]).kids.find(k => k.cls === "fork-contract")!.open, true, "an opened contract survives a redraw");
 
-  // Guide action prefills main composer without adding a chat input inside the child pane.
-  const guideBtn = actsIn(pane)!.kids.find(k => k.dataset.forkGuide === "pw-1")!;
-  guideBtn.listeners.click![0]!();
+  // Guide is said to the agent that sent it: its conversation is opened with the opening words drafted; nothing is written to the run.
+  actsIn(pane)!.kids.find(k => k.dataset.forkGuide === "pw-1")!.listeners.click![0]!();
+  assert.deepEqual(openedChats.at(-1), ["ada", "main"]);
   assert.match(composerInput.value, /iOS flows/);
 
   // Stop says first what becomes of what the run found and of the work it served (INV-2741); the second press calls
   // POST /api/forks/cancel and the run is cancelled.
-  const stopBtn = actsIn(pane)!.kids.find(k => k.dataset.forkStop === "pw-1")!;
-  contract.open = false;
-  contract.listeners.toggle![0]!();
-  stopBtn.listeners.click![0]!();
+  actsIn(pane)!.kids.find(k => k.dataset.forkStop === "pw-1")!.listeners.click![0]!();
   assert.equal(posted.length, 0, "the first press stops nothing");
-  const asking = (sandbox.forkInspectorBlock as (a: unknown) => Fake)({ id: "ada", name: "Ada", boxId: "box-ada" });
-  const words = asking.kids[0]!.kids.find(k => k.dataset.forkStopWords === "pw-1")!.text;
+  const asking = head(chat.forks[0]);
+  const words = asking.kids.find(k => k.dataset.forkStopWords === "pw-1")!.text;
   assert.match(words, /ui\.next\.stopWork\.fork\.findings\(Ada\)/, "it says what becomes of what the run found");
   assert.match(words, /ui\.next\.stopWork\.fork\.(work|chat)/, "and of what it was sent out for");
   assert.match(words, /ui\.next\.stopWork\.fork\.final/, "and that it cannot be resumed");
@@ -4750,31 +4730,12 @@ test("inline parallel worker pills, idle background summary bar, and right-pane 
   assert.equal(posted.length, 1);
   assert.equal(posted[0]!.url, "/api/forks/cancel");
   assert.equal(chat.forks[0]!.status, "cancelled");
-  assert.equal(chat.forks[1]!.status, "waiting", "stopping one worker leaves the sibling's UI state unchanged");
-  const stoppedPane = (sandbox.forkInspectorBlock as (a: unknown) => Fake)({ id: "ada", name: "Ada", boxId: "box-ada" });
-  assert.equal(stoppedPane.kids.find(k => k.cls === "fork-contract")!.open, false, "status rerenders preserve the collapsed contract");
-  const stoppedToolFold = stoppedPane.kids.find(k => k.cls === "fork-stream")!.kids.find(k => k.cls === "fold")!;
-  assert.equal(stoppedToolFold.open, true, "a completed tool fold stays open after Stop rerenders the inspector");
-  assert.ok(linkedWorkspaceTargets.some(item => item.target === stoppedToolFold && item.boxId === "box-ada"), "tool links are restored after Stop rerenders the inspector");
-  const stoppedActs = actsIn(stoppedPane);
-  assert.ok(!stoppedActs?.kids.some(k => k.dataset.forkGuide === "pw-1"), "a stopped fork has no actionable Guide control");
-
+  assert.equal(chat.forks[1]!.status, "waiting", "stopping one worker leaves the sibling's state unchanged");
+  assert.ok(!actsIn(head(chat.forks[0]))?.kids.some(k => k.dataset.forkGuide === "pw-1" || k.dataset.forkStop === "pw-1"), "a stopped run offers neither Stop nor Guide");
   chat.forks[1]!.status = "done";
-  (sandbox.openForkInspector as (id: string) => void)("pw-2");
-  await new Promise(resolve => setTimeout(resolve, 10));
-  const donePane = (sandbox.forkInspectorBlock as (a: unknown) => Fake)({ id: "ada", name: "Ada" });
-  const doneActs = actsIn(donePane);
-  assert.ok(!doneActs?.kids.some(k => k.dataset.forkGuide === "pw-2"), "a done fork has no actionable Guide control");
-  // A finished run whose record could not be read says that, with a way to read it again, and not that it left no conclusion (INV-3277).
-  const forkUiNow = runInNewContext("forkUi", sandbox) as { entries: unknown[]; failed: unknown; loading: boolean; reading: string };
-  sandbox.pageReadNote = (read: { state: string; error: string }) => (sandbox.el as (tag: string, cls?: string, text?: string) => Fake)("div", "why", `read:${read.state}:${read.error}`);
-  forkUiNow.entries = []; forkUiNow.loading = false; forkUiNow.reading = ""; forkUiNow.failed = { id: "pw-2", error: "offline" };
-  const unreadPane = JSON.stringify((sandbox.forkInspectorBlock as (a: unknown) => Fake)({ id: "ada", name: "Ada" }));
-  assert.ok(unreadPane.includes("read:failed:offline") && !unreadPane.includes("ui.next.fork.noWords"), unreadPane.slice(0, 400));
-  forkUiNow.failed = null;
-  assert.ok(JSON.stringify((sandbox.forkInspectorBlock as (a: unknown) => Fake)({ id: "ada", name: "Ada" })).includes("ui.next.fork.noWords"), "read and empty: now it may be said");
+  assert.ok(!actsIn(head(chat.forks[1]))?.kids.some(k => k.dataset.forkGuide === "pw-2"), "a done run has no Guide");
 
-  // The worker classification survives the inspector and task panel, but not a later resume.
+  // The worker classification survives the page and the task panel, but not a later resume.
   const show = sandbox.forkDisplay as (f: unknown) => {status:string; reason:string};
   const base = { status: "stuck", reason: "unstated" };
   assert.equal(show({ ...base, handoff: { status: "unstated" } }).reason, "ui.next.fork.noVerdict");
@@ -4782,17 +4743,10 @@ test("inline parallel worker pills, idle background summary bar, and right-pane 
   assert.equal(show({ ...base, handoff: { status: "blocked", detail: "missing input" } }).reason, "missing input");
   const update = sandbox.upsertChatFork as (fork: unknown) => void;
   update({ ...base, id: "pw-2", handoff: { status: "unstated" } });
-  const followUpPane = (sandbox.forkInspectorBlock as (a: unknown) => Fake)({ id: "ada", name: "Ada" });
-  const buttons = actsIn(followUpPane)!.kids;
-  const anchored = Object.assign(chat, { anchorRead: { message: "old" } as unknown, tail: 100, jump: false });
-  let reads = 0;
-  sandbox.clearChatJump = () => {};
-  sandbox.loadThread = () => { reads++; };
-  buttons.find(k => k.text === "ui.next.fork.latest")!.listeners.click![0]!();
-  assert.deepEqual([reads, anchored.anchorRead, anchored.tail, anchored.jump], [1, null, 0, true]);
-  const draft = buttons.find(k => k.dataset.forkGuide === "pw-2")!;
+  const followUp = head(chat.forks[1]);
+  assert.match(JSON.stringify(followUp), /ui\.next\.fork\.noVerdict/, "why it stopped stands over its record");
   composerInput.value = "keep this draft";
-  draft.listeners.click![0]!();
+  actsIn(followUp)!.kids.find(k => k.dataset.forkGuide === "pw-2")!.listeners.click![0]!();
   assert.match(composerInput.value, /ui.next.fork.verify.*Remaining iOS[\s\S]*keep this draft/);
   update({ id: "pw-2", status: "running" });
   assert.equal(show(chat.forks[1]).reason, undefined);
@@ -4804,8 +4758,8 @@ test("inline parallel worker pills, idle background summary bar, and right-pane 
   });
   assert.equal(bgBar.hidden, true);
 
-  // 5. From the work (INV-2676): its panel lists the runs sent out for it; one opens the inspector on the conversation that
-  // sent it, and the inspector says which work the run is part of and opens that work again.
+  // 5. From the work (INV-2676): its panel lists the runs sent out for it; one opens that run's page, which says which work
+  // the run is part of and opens that work again.
   const { NEXT_PANEL_MORE_JS } = await import("./next-panel-more-ui.ts");
   const went: string[] = [];
   Object.assign(sandbox, {
@@ -4828,15 +4782,10 @@ test("inline parallel worker pills, idle background summary bar, and right-pane 
     ["iOS flows", "ui.next.fork.step.reported · 2 min ago", "ui.next.fork.running"],
   ], "each run: what it is called, what it did last and when, how it stands");
   listed.kids[0]!.kids[0]!.listeners.click![0]!();
-  assert.deepEqual([went, screen2.tab, chat.forks.length], [["chat mia/topic-3"], "worker", 0], "the run opens beside the conversation that sent it, not over another conversation's runs");
-  const asked = transcriptUrls.length;
-  (sandbox.forkInspectorBlock as (a: unknown) => Fake)({ id: "mia", name: "Mia" });
-  assert.equal(transcriptUrls.length, asked, "nothing is read before that conversation's runs arrive");
-  chat.forks = [{ ...sentOut, taskId: "t7" }];
-  const fromWork = (sandbox.forkInspectorBlock as (a: unknown) => Fake)({ id: "mia", name: "Mia" });
-  assert.ok(transcriptUrls.length === asked + 1 && transcriptUrls.at(-1)!.includes(encodeURIComponent("fork/topic-3-1")), "the run's steps are read once it is there");
-  const back = fromWork.kids[0]!.kids.find(kid => kid.dataset.forkWork === "t7")!;
-  assert.equal(back.text, "ui.next.fork.ofWork(Ship iOS parity)", "the inspector says which work the run belongs to");
+  assert.deepEqual(openedPages.at(-1)!.slice(0, 2), ["mia", "fork/topic-3-1"], "the run opens on its own page, whichever conversation sent it");
+  const fromWork = head({ ...sentOut, taskId: "t7" }, { id: "mia", name: "Mia" });
+  const back = fromWork.kids.find(kid => kid.dataset.forkWork === "t7")!;
+  assert.equal(back.text, "ui.next.fork.ofWork(Ship iOS parity)", "the run's page says which work it belongs to");
   back.listeners.click![0]!();
   assert.equal(went.at(-1), "panel t7", "and leads back to it");
 });

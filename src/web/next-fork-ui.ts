@@ -65,7 +65,7 @@ export const NEXT_FORK_CSS = `
 `;
 
 export const NEXT_FORK_JS = `
-var forkUi = { selectedId: "", wanted: "", workTitles: {}, entries: [], live: null, loading: false, request: 0, stopping: {}, asking: "", liveDoing: {}, contractOpen: {}, toolFoldOpen: {} };
+var forkUi = { wanted: "", workTitles: {}, stopping: {}, asking: "", contractOpen: {} };
 
 function forkDoingText(value) {
   if (!value) return "";
@@ -104,9 +104,6 @@ function forkDisplay(fork) {
   return { status: report.status === "failed" ? "failed" : "stuck", reason: report.detail || t("ui.next.fork.noReason") };
 }
 
-/** One titled part of a background run's inspector. */
-function runPart(title) { var part = el("section", "run-part"); part.appendChild(el("h2", "group", title)); return part; }
-
 function forkStatusLabel(status) {
   var key = "ui.next.fork." + (status || "running");
   return t(key);
@@ -127,13 +124,12 @@ function upsertChatFork(fork) {
 function handleForkEvent(event) {
   if (!event || event.agentId !== chat.agentId) return false;
   if (event.type === "fork_update" && event.fork) {
-    if ((event.conversation || "main") !== chat.conversation) return false;
+    // The run whose own page is open is told of its change too, wherever it was sent from.
+    var shown = chat.session && chat.session.fork && chat.session.fork.id === event.fork.id ? chat.session.fork : null;
+    if (shown) { Object.assign(shown, { handoff: undefined, reason: undefined, waitingFor: undefined, waitingApprovalId: undefined }, event.fork, { light: false }); if (next.view === "chat") render(); }
+    if ((event.conversation || "main") !== chat.conversation) return !!shown;
     upsertChatFork(event.fork);
     if (next.view === "chat") { render(); renderBackgroundForkBar(); }
-    if (screen2.open && screen2.tab === "worker" && forkUi.selectedId === event.fork.id) {
-      loadForkStream(event.fork);
-      renderScreen();
-    }
     return true;
   }
   var conv = event.conversation || "";
@@ -147,12 +143,6 @@ function handleForkEvent(event) {
     target.doing = "";
     if (next.view === "chat") renderBackgroundForkBar();
   }
-  if (screen2.open && screen2.tab === "worker" && forkUi.selectedId === target.id) {
-    if (event.type === "tool_start" || event.type === "tool_end" || event.type === "turn_finished" || event.type === "text") {
-      loadForkStream(target);
-    }
-    renderScreen();
-  }
   return true;
 }
 
@@ -163,7 +153,7 @@ function renderForkChip(fork, open, lastStep) {
   btn.dataset.forkId = fork.id;
   btn.dataset.forkChild = fork.child;
   btn.dataset.status = display.status || "running";
-  if (screen2.open && screen2.tab === "worker" && forkUi.selectedId === fork.id) btn.dataset.selected = "true";
+  if (chat.conversation === fork.child) btn.dataset.selected = "true";
   btn.appendChild(el("span", "fork-chip-dot"));
   var main = el("span", "fork-chip-main");
   main.appendChild(el("span", "fork-chip-title", fork.title || fork.brief || fork.id));
@@ -176,7 +166,7 @@ function renderForkChip(fork, open, lastStep) {
   if (sub) main.appendChild(el("span", "fork-chip-sub", clip(sub, 90)));
   btn.appendChild(main);
   btn.appendChild(el("span", "fork-chip-badge", forkStatusLabel(display.status)));
-  btn.addEventListener("click", function () { if (open) open(); else openForkInspector(fork.id); });
+  btn.addEventListener("click", function () { if (open) open(); else openForkPage(fork); });
   return btn;
 }
 
@@ -247,6 +237,7 @@ function renderConversationForkStrip(thread) {
 /** Quiet, non-blocking background activity bar above the composer when active forks exist. */
 function renderBackgroundForkBar() {
   var bar = $("bg-work-bar");
+  forkOpenWanted();
   if (!bar) return;
   var active = (chat.forks || []).filter(forkActive);
   if (next.view !== "chat" || !chat.agentId || active.length === 0 || chat.live) {
@@ -264,314 +255,176 @@ function renderBackgroundForkBar() {
   var waiting = active.filter(function (f) { return f.status === "waiting"; });
   if (waiting.length > 0) bar.appendChild(el("span", "bg-work-wait", t("ui.next.fork.bgWaiting", { n: waiting.length })));
   bar.appendChild(el("span", "bg-work-hint", t("ui.next.fork.bgHint")));
-  bar.onclick = function () { openForkInspector((waiting[0] || active[0]).id); };
+  bar.onclick = function () { openForkPage(waiting[0] || active[0]); };
+}
+
+/** A background run as the conversations list tells of it (a row under the conversation that sent it), in the shape a run's own record has. */
+function forkFromRow(row, parent, agentId) {
+  return { id: row.forkId, child: row.id, agentId: agentId, parent: parent, title: row.title, brief: row.brief, status: row.status, reason: row.reason, waitingFor: row.waitingFor, lastAt: row.lastAt, light: true };
+}
+
+/** Opens a background run on its own page in the middle (INV-3302): its record is read and drawn as a conversation is. */
+function openForkPage(fork) {
+  if (!fork || !fork.child) return;
+  var name = String(fork.title || fork.brief || "").replace(/\\s+/g, " ").trim();
+  openSession(fork.agentId || chat.agentId, fork.child, { label: clip(name, 60), parent: fork.parent || "main", fork: fork });
 }
 
 /**
- * Reads the run being looked at. One read at a time for one run: what happens while it is out asks for one more when it
- * lands, so a run that streams faster than a read returns is drawn from every read instead of from none (INV-2853).
- * A read for another run does not wait, and the earlier run's answer is then not installed.
+ * The run a press elsewhere asked for (its work's panel, an event that waits on it), opened once the page knows it: among
+ * this conversation's runs, or among those the agent's conversations list. Asked again on each draw until then.
  */
-function loadForkStream(fork) {
-  if (!fork || !chat.agentId) return;
-  if (forkUi.reading === fork.id) { forkUi.again = true; return; }
-  var reqId = ++forkUi.request;
-  forkUi.loading = true; forkUi.reading = fork.id; forkUi.again = false; forkUi.failed = null;
-  var landed = function () { if (reqId !== forkUi.request) return false; forkUi.reading = ""; forkUi.loading = false; return true; };
-  getJson("/api/transcript?sync=1&agent=" + encodeURIComponent(chat.agentId) + "&conversation=" + encodeURIComponent(fork.child)).then(function (snapshot) {
-    if (!landed() || forkUi.selectedId !== fork.id) return;
-    forkUi.entries = Array.isArray(snapshot) ? snapshot : (snapshot && Array.isArray(snapshot.entries) ? snapshot.entries : []);
-    forkUi.live = Array.isArray(snapshot) ? null : snapshot && snapshot.live || null;
-    renderScreen();
-    if (forkUi.again) loadForkStream(fork);
-  }, function (error) {
-    if (!landed()) return;
-    forkUi.live = null;
-    // A read that failed is kept as that, for the run it was of: "it left no conclusion" is not what a failed read found.
-    forkUi.failed = { id: fork.id, error: error && error.message ? error.message : String(error) };
-    renderScreen();
+function forkOpenWanted() {
+  if (!forkUi.wanted || next.view !== "chat") return;
+  var id = forkUi.wanted, found = (chat.forks || []).filter(function (fork) { return fork.id === id; })[0];
+  if (!found && chat.topicsFor === chat.agentId) (chat.conversations || []).forEach(function (row) {
+    (row.forks || []).forEach(function (one) { if (one.forkId === id) found = forkFromRow(one, row.id, chat.agentId); });
   });
-}
-
-function openForkInspector(forkId) {
-  var fork = (chat.forks || []).find(function (item) { return item.id === forkId || item.child === forkId; }) || (chat.forks || [])[0];
-  forkUi.selectedId = fork ? fork.id : "";
+  if (!found) return;
   forkUi.wanted = "";
-  forkUi.entries = [];
-  forkUi.live = null;
-  screen2.open = true;
-  screen2.tab = "worker";
-  if (fork) loadForkStream(fork);
-  renderScreen();
+  setTimeout(function () { openForkPage(found); }, 0); // after this draw: opening it draws again
 }
 
-/**
- * A run opened from its work's panel (INV-2676): the conversation that sent it is shown with the inspector on that run.
- * The conversation's own read brings its runs; the inspector takes this one up when it arrives.
- */
+/** A run opened from its work's panel (INV-2676): its own page, with the panel left beside it where there is room. */
 function openTaskFork(fork, task) {
-  var parent = fork.parent || "main";
-  if (fork.agentId !== chat.agentId || parent !== chat.conversation) chat.forks = [];
   forkUi.workTitles[task.id] = task.title;
-  forkUi.selectedId = fork.id; forkUi.wanted = fork.id; forkUi.entries = []; forkUi.live = null;
-  screen2.open = true; screen2.tab = "worker";
-  showConversation(fork.agentId, parent);
+  if (typeof closePanel === "function" && !(typeof panelDocked === "function" && panelDocked())) closePanel();
+  openForkPage(fork);
 }
 
-function stopForkFromInspector(fork) {
-  if (!fork || !chat.agentId || watchOnly() || forkUi.stopping[fork.id]) return;
+function stopForkFromPage(fork) {
+  var agentId = fork.agentId || chat.agentId;
+  if (!fork || !agentId || watchOnly() || forkUi.stopping[fork.id]) return;
   forkUi.stopping[fork.id] = true;
-  renderScreen();
-  postJson("/api/forks/cancel", { agent: chat.agentId, forkId: fork.id }).then(function () {
+  render();
+  postJson("/api/forks/cancel", { agent: agentId, forkId: fork.id }).then(function () {
     delete forkUi.stopping[fork.id];
     fork.status = "cancelled";
     fork.doing = "";
-    forkUi.live = null;
     toast(t("ui.next.fork.stopped", { title: fork.title || fork.brief }));
     render();
     renderBackgroundForkBar();
-    renderScreen();
   }, function (error) {
     delete forkUi.stopping[fork.id];
     failed(error);
-    renderScreen();
+    render();
   });
 }
 
+/**
+ * Saying more about a background run is said to the agent that sent it, in the conversation it was sent from (docs/42):
+ * that conversation is opened with the opening words drafted, for the person to finish and send.
+ */
 function guideForkViaParent(fork, agent) {
-  var input = $("composer-text");
-  if (!input || watchOnly() || !forkCanGuide(fork)) return;
+  if (watchOnly() || !forkCanGuide(fork)) return;
   var followUp = fork.status === "stuck";
   var prefix = t(followUp ? "ui.next.fork.verify" : "ui.next.fork.guidePrefix", { title: fork.title || fork.brief });
-  if (followUp) { screen2.open = false; renderScreen(); }
-  if (input.value.indexOf(prefix) !== 0) {
-    setChatDraft(chatTarget(), prefix + (followUp && input.value ? "\\n\\n" : "") + input.value);
-  }
-  input.focus();
-  if (typeof input.setSelectionRange === "function") input.setSelectionRange(input.value.length, input.value.length);
+  openChat(agent.id, fork.parent || "main");
+  var key = chatTarget(), had = chatDraft(key);
+  if (had.indexOf(prefix) !== 0) setChatDraft(key, prefix + (followUp && had ? "\\n\\n" : "") + had);
+  render();
+  var input = $("composer-text");
+  if (input && input.focus) input.focus();
 }
 
-/** Right split-pane read-only Worker Session Inspector with collapsible Handoff Contract header. */
-function forkInlineCodePaths(toolFold, lines) {
-  var list = toolFold.childNodes && toolFold.childNodes[1];
-  if (!list || !list.childNodes) return;
-  lines.forEach(function (line, index) {
-    if (!line.inlineCode) return;
-    var item = list.childNodes[index], content = item && item.childNodes && item.childNodes[1];
-    if (!item || !content || typeof item.replaceChild !== "function") return;
-    item.replaceChild(el("code", "", " " + line.text), content);
-  });
+/** The fuller record of a run known only by its row: read once from the conversation that sent it. */
+function forkFill(fork) {
+  if (!fork.light || fork.asked) return;
+  fork.asked = true;
+  getJson("/api/transcript?sync=1&tail=1&agent=" + encodeURIComponent(fork.agentId || chat.agentId) + "&conversation=" + encodeURIComponent(fork.parent || "main")).then(function (snapshot) {
+    var full = ((snapshot && snapshot.forks) || []).filter(function (one) { return one.id === fork.id; })[0];
+    if (!full) return;
+    Object.assign(fork, full, { light: false });
+    if (next.view === "chat") render();
+  }, function () {});
 }
 
-function forkInspectorBlock(agent) {
-  var pane = el("div", "fork-pane");
-  var forks = chat.forks || [];
-  var fork = forks.find(function (item) { return item.id === forkUi.selectedId; }) || forks[forks.length - 1];
-  if (!fork) {
-    pane.appendChild(el("p", "empty", t("ui.next.fork.empty")));
-    return pane;
-  }
-  if (forkUi.selectedId !== fork.id) { forkUi.selectedId = fork.id; loadForkStream(fork); }
-  else if (forkUi.wanted === fork.id) { forkUi.wanted = ""; loadForkStream(fork); }
-  var agentName = (agent && agent.name) || "";
-  var head = el("div", "fork-pane-head");
-  var top = el("div", "fork-pane-top");
+/**
+ * What stands over a background run's page: what it is and how it stands, which work it was sent out for, what was handed
+ * to it, and what can be done about it now, each with a line saying what it does. How it did it is the thread under this.
+ */
+function forkHead(agent, fork) {
+  forkFill(fork);
+  var pane = el("section", "fork-pane"), agentName = (agent && agent.name) || "";
+  var top = el("div", "fork-pane-top"), brief = String(fork.brief || "").replace(/\\s+/g, " ").trim(), display = forkDisplay(fork);
   // A name for it, not the whole of what it was told (INV-3243): the brief is one unfold below, under what was handed over.
-  var brief = String(fork.brief || "").replace(/\\s+/g, " ").trim();
   top.appendChild(el("h3", "", fork.title || (brief.length > 60 ? brief.slice(0, 60) + "…" : brief)));
-  var display = forkDisplay(fork);
-  var badge = el("span", "fork-chip-badge", forkStatusLabel(display.status));
-  top.appendChild(badge);
-  head.appendChild(top);
+  top.appendChild(el("span", "fork-chip-badge", forkStatusLabel(display.status)));
+  pane.appendChild(top);
   var metaRow = el("div", "fork-pane-meta");
-  if (fork.mode) {
-    metaRow.appendChild(el("span", "fork-meta-tag", t(fork.mode === "explore" ? "ui.next.fork.modeExplore" : "ui.next.fork.modeExecute")));
-  }
+  if (fork.mode) metaRow.appendChild(el("span", "fork-meta-tag", t(fork.mode === "explore" ? "ui.next.fork.modeExplore" : "ui.next.fork.modeExecute")));
   if (fork.model) metaRow.appendChild(el("span", "fork-meta-tag", fork.model));
-  if (typeof fork.tokens === "number" && fork.tokens > 0) {
-    metaRow.appendChild(el("span", "fork-meta-tag", t("ui.next.fork.tokens", { n: fork.tokens })));
-  }
-  if (fork.worktreeBranch) {
-    metaRow.appendChild(el("span", "fork-meta-tag", t("ui.next.fork.branch", { branch: fork.worktreeBranch })));
-  }
+  if (typeof fork.tokens === "number" && fork.tokens > 0) metaRow.appendChild(el("span", "fork-meta-tag", t("ui.next.fork.tokens", { n: fork.tokens })));
+  if (fork.worktreeBranch) metaRow.appendChild(el("span", "fork-meta-tag", t("ui.next.fork.branch", { branch: fork.worktreeBranch })));
   if (fork.lastAt) { var when = el("span", "fork-meta-tag", t("ui.next.fork.lastAt", { when: agoText(fork.lastAt) })); when.title = new Date(fork.lastAt).toLocaleString(); metaRow.appendChild(when); }
-  if (metaRow.childNodes.length) head.appendChild(metaRow);
+  if (metaRow.childNodes.length) pane.appendChild(metaRow);
+  var ofWork = fork.taskId ? taskRows().filter(function (row) { return row.id === fork.taskId; })[0] : null;
   if (fork.taskId) {
     // Which work it was sent out for, and the way back to it (INV-2676): a run is read here, the work on its panel.
-    var ofWork = taskRows().filter(function (row) { return row.id === fork.taskId; })[0];
     var back = el("button", "elsewhere", t("ui.next.fork.ofWork", { work: (ofWork && ofWork.title) || forkUi.workTitles[fork.taskId] || fork.taskId }));
     back.type = "button";
     back.dataset.forkWork = fork.taskId;
     back.addEventListener("click", function () { openPanel(fork.taskId); });
-    head.appendChild(back);
+    pane.appendChild(back);
   }
+  // Who handed what to whom (INV-3256): the agent, to a copy of itself that works apart and hands its conclusion back.
+  pane.appendChild(el("p", "why", t("ui.next.fork.relation", { agent: agentName })));
+  // How it stands in words, where there are any: why it stopped, or what it waits on. What it concluded is the thread's last words.
+  var standing = display.reason || (forkActive(fork) ? fork.waitingFor || t("ui.next.fork.stillGoing") : "");
+  if (standing) { var said = el("div", "run-words", standing); said.dataset.forkResult = fork.id; pane.appendChild(said); }
+  if (fork.worktreeBranch) pane.appendChild(el("div", "why", t("ui.next.fork.madeBranch", { branch: fork.worktreeBranch })));
+
+  // What was handed over, folded: the request as forwarded, what it is to do, what it must leave alone, and when it is done.
+  var contract = el("details", "fork-contract");
+  contract.open = forkUi.contractOpen[fork.id] === true;
+  contract.dataset.forkContract = fork.id;
+  contract.addEventListener("toggle", function () { forkUi.contractOpen[fork.id] = contract.open; });
+  contract.appendChild(el("summary", "", t("ui.next.fork.contract")));
+  var cBody = el("div", "fork-contract-body");
+  var part = function (label, body) { var sec = el("div", "fork-contract-sec"); sec.appendChild(el("span", "fork-contract-label", label)); sec.appendChild(body); cBody.appendChild(sec); };
+  if (fork.forwardedRequest) part(t("ui.next.fork.forwarded", { name: agentName }), el("blockquote", "fork-contract-quote", fork.forwardedRequest));
+  if (fork.scope || fork.brief) part(t("ui.next.fork.scope"), el("div", "", fork.scope || fork.brief));
+  if (Array.isArray(fork.doNotTouch) && fork.doNotTouch.length > 0) {
+    var list = el("div", "fork-boundary-list");
+    fork.doNotTouch.forEach(function (item) { list.appendChild(el("span", "fork-boundary-tag", item)); });
+    part(t("ui.next.fork.doNotTouch"), list);
+  }
+  if (fork.doneWhen) part(t("ui.next.fork.doneWhen"), el("div", "", fork.doneWhen));
+  contract.appendChild(cBody);
+  pane.appendChild(contract);
+
   var acts = el("div", "fork-pane-acts"), hints = [];
-  if (fork.status === "stuck") {
-    var latest = el("button", "act", t("ui.next.fork.latest"));
-    latest.type = "button";
-    latest.addEventListener("click", function () {
-      screen2.open = false;
-      renderScreen();
-      clearChatJump();
-      // An anchored read can end hundreds of entries before the tail.
-      if (chat.anchor || chat.anchorRead) {
-        chat.anchor = null;
-        chat.anchorRead = null;
-        chat.tail = 0;
-        chat.loadedFor = "";
-        chat.jump = true;
-        loadThread();
-      } else scrollToEnd($("view"));
-    });
-    acts.appendChild(latest); hints.push(t("ui.next.fork.hint.latest"));
-  }
   if (forkActive(fork) && !watchOnly() && forkUi.asking === fork.id) {
     // The first press says what becomes of what it found and of the work it served (INV-2741); the second stops it.
     var work = fork.taskId ? ((ofWork && ofWork.title) || forkUi.workTitles[fork.taskId] || fork.taskId) : "";
     var words = el("p", "why", t("ui.next.stopWork.fork.ask") + " " + forkStopWords(fork, agentName, work));
-    words.dataset.forkStopWords = fork.id; head.appendChild(words);
+    words.dataset.forkStopWords = fork.id; pane.appendChild(words);
     var sure = el("button", "act-danger", t("ui.next.stopWork.fork.confirm")), keep = el("button", "act", t("ui.next.stopWork.fork.keep"));
     sure.type = "button"; keep.type = "button"; sure.dataset.forkStopConfirm = fork.id; sure.disabled = !!forkUi.stopping[fork.id];
-    sure.addEventListener("click", function () { forkUi.asking = ""; stopForkFromInspector(fork); });
-    keep.addEventListener("click", function () { forkUi.asking = ""; renderScreen(); });
+    sure.addEventListener("click", function () { forkUi.asking = ""; stopForkFromPage(fork); });
+    keep.addEventListener("click", function () { forkUi.asking = ""; render(); });
     acts.appendChild(sure); acts.appendChild(keep);
   } else if (forkActive(fork) && !watchOnly()) {
     var stopBtn = el("button", "act", t("ui.next.fork.stop"));
     stopBtn.type = "button";
     stopBtn.dataset.forkStop = fork.id;
     stopBtn.disabled = !!forkUi.stopping[fork.id];
-    stopBtn.addEventListener("click", function () { forkUi.asking = fork.id; renderScreen(); });
+    stopBtn.addEventListener("click", function () { forkUi.asking = fork.id; render(); });
     acts.appendChild(stopBtn); hints.push(t("ui.next.fork.hint.stop"));
   }
-  if (!watchOnly() && forkCanGuide(fork)) {
+  if (!watchOnly() && forkCanGuide(fork) && agent) {
     var guideBtn = el("button", "act-primary", fork.status === "stuck" ? t("ui.next.fork.followUp") : t("ui.next.fork.guide", { name: agentName }));
     guideBtn.type = "button";
     guideBtn.dataset.forkGuide = fork.id;
     guideBtn.addEventListener("click", function () { guideForkViaParent(fork, agent); });
     acts.appendChild(guideBtn); hints.push(t(fork.status === "stuck" ? "ui.next.fork.hint.followUp" : "ui.next.fork.hint.guide", { name: agentName }));
   }
-  // Who handed what to whom (INV-3256): the agent in this conversation, to a copy of itself that works apart and hands its conclusion back.
-  head.appendChild(el("p", "why", t("ui.next.fork.relation", { agent: agentName })));
-  pane.appendChild(head);
-
-  // The same four parts, in the same order, as any run (next-run-ui.ts): what it is (above); what came of it; what it produced; how it did it.
-  var over = !forkActive(fork), lastSaid = "";
-  (forkUi.entries || []).forEach(function (entry) { if (entry.role === "assistant" && typeof entry.text === "string" && forkVisibleText(entry.text)) lastSaid = forkVisibleText(entry.text); });
-  var outcome = runPart(t("ui.next.run.result"));
-  outcome.dataset.forkResult = fork.id;
-  // "It left no conclusion" is said only once its record has been read: while that is still being read, that is what is said.
-  var failedRead = forkUi.failed && forkUi.failed.id === fork.id ? forkUi.failed : null;
-  var unread = over && !lastSaid && (forkUi.loading || forkUi.reading === fork.id);
-  if (over && !lastSaid && !display.reason && failedRead && typeof pageReadNote === "function") {
-    outcome.appendChild(pageReadNote({ state: "failed", error: failedRead.error, again: function () { loadForkStream(fork); renderScreen(); } }));
-  } else outcome.appendChild(el("div", unread ? "why" : "run-words", display.reason || (unread ? t("ui.next.auto.reading") : over ? lastSaid || t("ui.next.fork.noWords") : fork.waitingFor || t("ui.next.fork.stillGoing"))));
-  pane.appendChild(outcome);
-  if (fork.worktreeBranch) {
-    var made = runPart(t("ui.next.run.outputs"));
-    made.appendChild(el("div", "", t("ui.next.fork.madeBranch", { branch: fork.worktreeBranch })));
-    pane.appendChild(made);
-  }
-  pane.appendChild(el("h2", "group", t("ui.next.run.how")));
-
-  // Pinned collapsible Handoff Contract header
-  var contract = el("details", "fork-contract");
-  contract.open = forkUi.contractOpen[fork.id] !== false;
-  contract.dataset.forkContract = fork.id;
-  contract.addEventListener("toggle", function () { forkUi.contractOpen[fork.id] = contract.open; });
-  contract.appendChild(el("summary", "", t("ui.next.fork.contract")));
-  var cBody = el("div", "fork-contract-body");
-  if (fork.forwardedRequest) {
-    var fSec = el("div", "fork-contract-sec");
-    fSec.appendChild(el("span", "fork-contract-label", t("ui.next.fork.forwarded", { name: agentName })));
-    fSec.appendChild(el("blockquote", "fork-contract-quote", fork.forwardedRequest));
-    cBody.appendChild(fSec);
-  }
-  if (fork.scope || fork.brief) {
-    var sSec = el("div", "fork-contract-sec");
-    sSec.appendChild(el("span", "fork-contract-label", t("ui.next.fork.scope")));
-    sSec.appendChild(el("div", "", fork.scope || fork.brief));
-    cBody.appendChild(sSec);
-  }
-  if (Array.isArray(fork.doNotTouch) && fork.doNotTouch.length > 0) {
-    var dSec = el("div", "fork-contract-sec");
-    dSec.appendChild(el("span", "fork-contract-label", t("ui.next.fork.doNotTouch")));
-    var list = el("div", "fork-boundary-list");
-    fork.doNotTouch.forEach(function (item) { list.appendChild(el("span", "fork-boundary-tag", item)); });
-    dSec.appendChild(list);
-    cBody.appendChild(dSec);
-  }
-  if (fork.doneWhen) {
-    var wSec = el("div", "fork-contract-sec");
-    wSec.appendChild(el("span", "fork-contract-label", t("ui.next.fork.doneWhen")));
-    wSec.appendChild(el("div", "", fork.doneWhen));
-    cBody.appendChild(wSec);
-  }
-  contract.appendChild(cBody);
-  pane.appendChild(contract);
-
-  // Live execution stream (read-only)
-  var stream = el("div", "fork-stream");
-  stream.appendChild(el("div", "fork-stream-head", t("ui.next.fork.steps")));
-  if (forkUi.loading && forkUi.entries.length === 0) {
-    stream.appendChild(el("p", "why", t("ui.next.auto.reading")));
-  } else {
-    var shown = (forkUi.entries || []).filter(function (entry) { return entry.role === "assistant" || entry.kind === "tools" || entry.kind === "tool" || entry.kind === "steps"; });
-    shown.forEach(function (entry) {
-      var lines = [];
-      if (entry.kind === "tools" && Array.isArray(entry.tools)) {
-        lines = entry.tools.map(function (tool, toolIndex) {
-          var detail = tool.detail || "";
-          var inlineCode = tool.name === "read_file" && typeof detail === "string" && detail.charAt(0) === "/";
-          return {
-            head: forkDoingText(tool.phrase) || tool.name || t("ui.next.fork.toolFallback"),
-            text: inlineCode ? detail : clip(detail, 160),
-            bad: !!tool.isError,
-            inlineCode: inlineCode,
-            key: tool.toolUseId || tool.id || (tool.turnId || "") + ":" + (tool.name || "tool") + ":" + toolIndex,
-          };
-        });
-      } else if (entry.kind === "steps" && Array.isArray(entry.steps)) {
-        lines = entry.steps.map(function (step, stepIndex) {
-          return {
-            head: step.tool || step.name || t("ui.next.fork.stepFallback"),
-            text: clip(step.summary || "", 160),
-            bad: !!step.isError,
-            key: step.toolUseId || step.id || (step.turnId || "") + ":" + (step.tool || step.name || "step") + ":" + stepIndex,
-          };
-        });
-      } else if (entry.kind === "tool") {
-        lines = [{ head: entry.tool || t("ui.next.fork.toolFallback"), text: clip(entry.summary || "", 160), bad: !!entry.isError, key: entry.toolUseId || entry.id || entry.tool || "tool" }];
-      }
-      if (lines.length > 0) {
-        var toolFold = fold(tCount("ui.next.chat.steps", lines.length), lines);
-        var entryIndex = (forkUi.entries || []).indexOf(entry);
-        var foldKey = String(fork.id) + ":" + String(entry.id || entry.at || entryIndex) + ":" + String(entry.turnId || "") + ":" + lines.map(function (line, index) { return line.key || String(index); }).join("|");
-        toolFold.dataset.forkToolFold = foldKey;
-        toolFold.open = forkUi.toolFoldOpen[foldKey] === true;
-        toolFold.addEventListener("toggle", function () { forkUi.toolFoldOpen[foldKey] = toolFold.open; });
-        forkInlineCodePaths(toolFold, lines);
-        stream.appendChild(toolFold);
-        if (agent && agent.boxId && typeof linkifyWorkspacePaths === "function") linkifyWorkspacePaths(toolFold, agent.boxId);
-      } else if (typeof entry.text === "string" && forkVisibleText(entry.text)) {
-        stream.appendChild(el("div", "fork-stream-item", forkVisibleText(entry.text)));
-      }
-    });
-    var liveText = forkVisibleText(forkUi.live && forkUi.live.text);
-    if (liveText) stream.appendChild(el("div", "fork-stream-item", liveText));
-    var doing = forkDoingText(forkUi.live && forkUi.live.doing) || forkDoingText(fork.doing);
-    if (forkActive(fork) && doing) {
-      stream.appendChild(el("div", "fork-stream-tool", "••• " + doing));
-    }
-  }
-  pane.appendChild(stream);
-  // What can be done about it now, each with a line saying what it does.
   if (acts.childNodes.length) {
     var foot = el("div", "foot");
     foot.appendChild(acts);
-    hints.forEach(function (words) { foot.appendChild(el("div", "why", words)); });
+    hints.forEach(function (line) { foot.appendChild(el("div", "why", line)); });
     pane.appendChild(foot);
   }
-  pane.appendChild(el("div", "fork-readonly", t("ui.next.fork.readOnly", { name: agentName })));
   return pane;
 }
 `;

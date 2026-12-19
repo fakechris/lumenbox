@@ -23,20 +23,20 @@ class Node {
 }
 
 const SCHEDULES = [
-  { slug: "mdr", name: "MDR 半日深度研判", runnerId: "sec", described: "每天 08:00、20:00", nextRun: "2026-12-20T00:00:00Z", paused: false },
+  { slug: "stock", name: "库存核对", runnerId: "sec", described: "每天 08:00、20:00", nextRun: "2026-12-20T00:00:00Z", paused: false },
   { slug: "daily", name: "每日小结", runnerId: "sec", described: "每天 18:00", paused: true },
   { slug: "brief", name: "晨报", runnerId: "ada", described: "每天 09:00", paused: false },
 ];
 const RUNS = [
-  { run: "r2", at: "2026-12-19T12:00:00Z", outcome: "running", agentId: "sec", conversation: "routine/mdr", own: true },
-  { run: "r1", at: "2026-12-19T00:00:00Z", outcome: "ok", text: "风险 6/10", agentId: "sec", conversation: "routine/mdr", own: true },
+  { run: "r2", at: "2026-12-19T12:00:00Z", outcome: "running", agentId: "sec", conversation: "routine/stock", own: true },
+  { run: "r1", at: "2026-12-19T00:00:00Z", outcome: "ok", text: "差异 3 件", agentId: "sec", conversation: "routine/stock", own: true },
   { at: "2026-12-18T12:00:00Z", outcome: "skipped", reason: "agent paused" },
   { run: "r0", at: "2026-12-18T00:00:00Z", outcome: "ok", text: "旧的一次", agentId: "sec" },
 ];
 const TALKS = [
-  { id: "main", forks: [{ id: "fork/a", forkId: "pw-1", title: "补全资产归属", status: "waiting", waitingFor: "CMDB 密钥", lastAt: "2026-12-19T09:00:00Z" }] },
-  { id: "feishu-oc_1", firstLine: "周报", forks: [{ id: "fork/b", forkId: "pw-2", title: "汇总本周重复告警", status: "done", lastAt: "2026-12-19T10:00:00Z" }] },
-  { id: "routine/mdr" },
+  { id: "main", forks: [{ id: "fork/a", forkId: "pw-1", title: "整理供应商名单", status: "waiting", waitingFor: "仓库系统的密钥", lastAt: "2026-12-19T09:00:00Z" }] },
+  { id: "feishu-oc_1", firstLine: "周报", forks: [{ id: "fork/b", forkId: "pw-2", title: "汇总本周退货", status: "done", lastAt: "2026-12-19T10:00:00Z" }] },
+  { id: "routine/stock" },
 ];
 
 function page() {
@@ -57,7 +57,9 @@ function page() {
     getJson: (path: string) => { asked.push(path); return new Promise(resolve => { answers.push(resolve); }); },
     postJson: (path: string, body: unknown) => { posted.push({ path, body }); return Promise.resolve({}); },
     failed: () => {}, toast: () => {}, renderScreen: () => { (context as { renders: number }).renders++; },
-    openSession: (...args: unknown[]) => { opened.push(["session", ...args]); }, openChat: (...args: unknown[]) => { opened.push(["chat", ...args]); },
+    openSession: (...args: unknown[]) => { opened.push(["session", ...args]); },
+    forkFromRow: (row: { id: string }, parent: string, agentId: string) => ({ child: row.id, parent, agentId }),
+    openForkPage: (fork: { agentId: string; child: string; parent: string }) => { opened.push(["session", fork.agentId, fork.child, fork.parent]); }, openChat: (...args: unknown[]) => { opened.push(["chat", ...args]); },
   });
   vm.runInContext(NEXT_LOGIC_JS.replace(/: \w+(\[\])?(?= [=,)])|: "[^)]*?"(?=\) \{)/g, ""), context);
   vm.runInContext(NEXT_SIDE_TABS_JS, context);
@@ -69,20 +71,20 @@ function page() {
 test("the timed tasks tab lists the agent's own, each with its switch; a task opens on every time it ran, and a run opens in the middle", async () => {
   const { run, asked, posted, opened, answer, settle } = page();
   run(`screen2.sideRead = { agentId: "sec", read: auto.read }`); // the schedules are on the page already
-  let pane = run<Node>(`routinesTab({ id: "sec", name: "Security operations" })`);
-  assert.deepEqual(pane.of("title").map(node => node.textContent), ["MDR 半日深度研判", "每日小结"], "never another agent's");
+  let pane = run<Node>(`routinesTab({ id: "sec", name: "Mia" })`);
+  assert.deepEqual(pane.of("title").map(node => node.textContent), ["库存核对", "每日小结"], "never another agent's");
   const switches = pane.of("switch");
   assert.deepEqual(switches.map(node => node.attributes.get("aria-checked")), ["true", "false"]);
-  assert.deepEqual(switches.map(node => node.attributes.get("aria-label")), ["停用 MDR 半日深度研判", "启用每日小结"]);
+  assert.deepEqual(switches.map(node => node.attributes.get("aria-label")), ["停用库存核对", "启用每日小结"]);
 
   // The switch is the same pause and resume the timed tasks page makes.
   switches[0]!.clicks[0]!(); switches[1]!.clicks[0]!(); await settle();
-  assert.deepEqual(JSON.parse(JSON.stringify(posted)), [{ path: "/api/schedules/pause", body: { slug: "mdr" } }, { path: "/api/schedules/resume", body: { slug: "daily" } }]);
+  assert.deepEqual(JSON.parse(JSON.stringify(posted)), [{ path: "/api/schedules/pause", body: { slug: "stock" } }, { path: "/api/schedules/resume", body: { slug: "daily" } }]);
 
   pane.of("open")[0]!.clicks[0]!();
-  assert.deepEqual(asked, ["/runs?slug=mdr&limit=30"]);
+  assert.deepEqual(asked, ["/runs?slug=stock&limit=30"]);
   await answer({ runs: RUNS });
-  pane = run<Node>(`routinesTab({ id: "sec", name: "Security operations" })`);
+  pane = run<Node>(`routinesTab({ id: "sec", name: "Mia" })`);
   const runs = pane.of("kid").filter(node => node.of("title").length > 0);
   assert.deepEqual(runs.map(node => node.of("title")[0]!.textContent), ["@12-19T12:00", "@12-19T00:00", "@12-18T00:00"], "a window it skipped is not a run to open");
   assert.match(runs[1]!.text(), /<ok> · 风险 6\/10/);
@@ -92,12 +94,12 @@ test("the timed tasks tab lists the agent's own, each with its switch; a task op
   const now = pane.of("act")[0]!;
   assert.equal(now.textContent, "现在运行");
   now.clicks[0]!(); await settle();
-  assert.deepEqual(JSON.parse(JSON.stringify(posted.at(-1))), { path: "/api/schedules/run", body: { slug: "mdr" } });
+  assert.deepEqual(JSON.parse(JSON.stringify(posted.at(-1))), { path: "/api/schedules/run", body: { slug: "stock" } });
 
   runs[1]!.of("open")[0]!.clicks[0]!();
   runs[2]!.of("open")[0]!.clicks[0]!();
   assert.equal(opened[0]![0], "session");
-  assert.deepEqual([...opened[0]!.slice(1, 3)], ["sec", "routine/mdr"]);
+  assert.deepEqual([...opened[0]!.slice(1, 3)], ["sec", "routine/stock"]);
   assert.equal((opened[0]![3] as { run: { run: string } }).run.run, "r1", "the run pressed, by its id");
   assert.deepEqual([...opened[1]!], ["chat", "sec"], "a run from before timed tasks had their own conversation is read in its agent's");
 });
@@ -117,13 +119,14 @@ test("the schedules are read once for the tab, and an agent with no timed task s
 
 test("the work sent out lists every background run, from whichever conversation sent it, and each opens in the middle", () => {
   const { run, opened, tabs } = page();
-  const pane = run<Node>(`dispatchedTab({ id: "sec", name: "Security operations" })`);
+  const pane = run<Node>(`dispatchedTab({ id: "sec", name: "Mia" })`);
   const rows = pane.of("row");
-  assert.deepEqual(rows.map(node => node.of("title")[0]!.textContent), ["汇总本周重复告警", "补全资产归属"], "newest first");
+  assert.deepEqual(rows.map(node => node.of("title")[0]!.textContent), ["汇总本周退货", "整理供应商名单"], "newest first");
   assert.match(rows[0]!.text(), /\[done\] · 来自「周报」/, "one sent from a topic says so");
-  assert.match(rows[1]!.text(), /\[waiting\] · 来自主对话 · CMDB 密钥/);
+  assert.match(rows[1]!.text(), /\[waiting\] · 来自主对话 · 仓库系统的密钥/);
   for (const row of rows) row.of("open")[0]!.clicks[0]!();
   assert.deepEqual(opened.map(call => call.slice(0, 3)), [["session", "sec", "fork/b"], ["session", "sec", "fork/a"]], "each row opens its own");
+  assert.deepEqual(opened.map(call => call[3]), ["feishu-oc_1", "main"], "with the conversation that sent it");
 
   run(`sideTabCounts({ id: "sec" })`);
   assert.equal(tabs["screen-tab-out"].textContent, "派出的工作 2", "the number is the number of rows");
@@ -131,7 +134,7 @@ test("the work sent out lists every background run, from whichever conversation 
 
   // Another agent's conversations are not this one's work.
   run(`chat.topicsFor = "ada"`);
-  assert.match(run<Node>(`dispatchedTab({ id: "sec", name: "Security operations" })`).text(), /它没有派出去的工作/);
+  assert.match(run<Node>(`dispatchedTab({ id: "sec", name: "Mia" })`).text(), /它没有派出去的工作/);
   run(`sideTabCounts({ id: "sec" })`);
   assert.equal(tabs["screen-tab-out"].textContent, "派出的工作 0");
 });

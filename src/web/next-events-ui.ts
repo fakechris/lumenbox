@@ -19,11 +19,9 @@ function loadEvents() {
   }, function () { eventsUi.loading = false; eventsUi.failed = true; if (next.view === "system") render(); });
 }
 
-/** The background run an event is waiting on, in the conversation that took it, as a run opened from its work is (openTaskFork). */
+/** The background run an event is waiting on: its agent's conversation is opened, and the run's own page once the page knows the run (forkOpenWanted). */
 function openEventWork(event, forkId) {
-  if (event.agentId !== chat.agentId || event.conversation !== chat.conversation) chat.forks = [];
-  forkUi.selectedId = forkId; forkUi.wanted = forkId; forkUi.entries = []; forkUi.live = null;
-  screen2.open = true; screen2.tab = "worker";
+  forkUi.wanted = forkId;
   showConversation(event.agentId, event.conversation);
 }
 

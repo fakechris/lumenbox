@@ -40,13 +40,13 @@ function head(about: Record<string, unknown>): Node {
 test("over a run's page: when and how it was started, what came of it, what it sent with the receipt, and what it delivered", () => {
   const box = head({
     run: { ...RUN, receipts: [{ kind: "send", destination: "dingtalk:ops", status: "sent" }] },
-    delivered: READY({ text: "Posture 6/10.", deliveredAt: "2026-12-17T10:00:41Z" }), coverage: "full", brief: "[scheduled] Started by a timer.",
+    delivered: READY({ text: "Counts match.", deliveredAt: "2026-12-17T10:00:41Z" }), coverage: "full", brief: "[scheduled] Started by a timer.",
   });
   const text = box.text();
   assert.match(text, /48 s/); assert.match(text, /254,011/);
   assert.match(text, /No new alerts\./);
   assert.match(text, /dingtalk:ops/);
-  assert.equal(box.all().find(node => node.dataset.runDelivered === "1")?.textContent, "Posture 6/10.");
+  assert.equal(box.all().find(node => node.dataset.runDelivered === "1")?.textContent, "Counts match.");
   assert.doesNotMatch(text, /sent nothing/i);
   assert.equal(box.all().filter(node => node.tag === "button").length, 0, "a run's page offers no action of its own");
 

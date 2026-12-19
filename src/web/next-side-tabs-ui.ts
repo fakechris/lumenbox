@@ -140,7 +140,7 @@ function dispatchedTab(agent) {
     var state = typeof forkStatusLabel === "function" ? forkStatusLabel(fork.status) : fork.status;
     open.appendChild(el("div", "why", [state, t("ui.next.screen.outFrom", { talk: conversationLabel(item.parent) }), clip(fork.waitingFor || fork.reason || "", 80)].filter(Boolean).join(" · ")));
     if (chat.agentId === agent.id && chat.conversation === fork.id) row.dataset.here = "1";
-    open.addEventListener("click", function () { openSession(agent.id, fork.id, { label: clip(fork.title || fork.brief || "", 60), parent: item.parent }); });
+    open.addEventListener("click", function () { openForkPage(forkFromRow(fork, item.parent, agent.id)); });
     row.appendChild(open);
     if (fork.lastAt) row.appendChild(el("span", "when", agoText(fork.lastAt)));
     pane.appendChild(row);

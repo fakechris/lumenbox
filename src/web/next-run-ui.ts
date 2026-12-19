@@ -12,8 +12,6 @@ export const NEXT_RUN_CSS = `
 .run-words { white-space: pre-wrap; overflow-wrap: anywhere; }
 .run-body { margin: 6px 0 0; padding: 8px 10px; border-radius: 8px; background: var(--card, #fff); white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; font-size: 13px; }
 .run-brief { margin-top: 8px; }
-.run-part { margin: 0 0 18px; }
-.run-part > h2 { margin: 0 0 6px; }
 .run-brief > summary { cursor: pointer; color: var(--muted); font-size: 12.5px; }
 `;
 
