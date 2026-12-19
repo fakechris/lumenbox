@@ -1,3 +1,3 @@
 #!/bin/sh
-# The open alerts, one per line, the alert id first. Filled in when the routine is set up.
-{alert_source}
+# What is open now, one per line, its id first. The test fills this in.
+{open_items}
