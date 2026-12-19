@@ -512,3 +512,28 @@ test("a person closes an ordinary request held for authorization without revivin
   assert.equal(tasks.revalidate(task.id, PERSON, { mayDrive: () => true }, NOW).status, "ok");
   assert.equal(dispatchablePursuit(tasks.get(task.id)!), false, "restored authorization cannot wake the closed request");
 });
+
+// A card has one holder from the moment it has one (INV-3290). Said of every status, and of every status reached from every
+// other, because the first version of this rule read "open" as never started: doing → open → someone else → back let the
+// turn that was doing the work go on as if nothing had happened. No walk through the statuses changes who holds a card.
+test("no walk through the statuses lets a held card change hands; a card nobody holds is taken as before", () => {
+  for (const first of TASK_STATUSES) for (const second of TASK_STATUSES) for (const by of ["principal-user", "ada", "bob"]) {
+    const store = new TaskStore(null);
+    const card = store.create({ title: "report", requester: "principal-user", assigneeId: "ada" })!;
+    for (const status of [first, second]) {
+      store.update(card.id, { status }, "principal-user");
+      for (const assigneeId of ["bob", null]) {
+        const tried = store.update(card.id, { assigneeId }, by)!;
+        assert.match(tried.coerced ?? "", /stays theirs/, `${first} → ${second}, at ${store.get(card.id)!.status}, by ${by}, to ${assigneeId}`);
+        // Together with a status, too: the move is one write, and the write is refused whole.
+        assert.match(store.update(card.id, { assigneeId, status: "open" }, by)!.coerced ?? "", /stays theirs/);
+      }
+      assert.equal(store.get(card.id)!.assigneeId, "ada");
+    }
+  }
+  const store = new TaskStore(null);
+  const free = store.create({ title: "anyone's", requester: "principal-user" })!;
+  assert.equal(store.update(free.id, { assigneeId: "bob", status: "doing" }, "bob")!.coerced, undefined);
+  assert.equal(store.get(free.id)!.assigneeId, "bob");
+  assert.equal(store.update(free.id, { assigneeId: "bob" }, "principal-user")!.coerced, undefined, "naming the holder it has is no change");
+});

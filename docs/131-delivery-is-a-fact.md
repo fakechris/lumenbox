@@ -98,9 +98,13 @@ held no case of work changing hands while it ran. Agents work in contexts of the
 between them is a task, its result and its evidence, never an execution. So the write is refused
 instead of given a meaning:
 
-- **A card that has started is not given to someone else.** The change is refused at the one place
-  every door goes through (`update` in task-transition.ts). An open card is assigned as before. To have
-  someone else do the work, the card is ended or dropped and they are given one of their own.
+- **A card that has a holder keeps it.** The change is refused at the one place every door goes
+  through (`update` in task-transition.ts), whatever the card's status: corrected after review, when
+  the first version refused it only off `open` and a card moved back to `open` was handed on as if it
+  had never been worked. No status says a card was never started, and no new record was added to say
+  it. A card nobody holds is taken or assigned as before. To have someone else do the work, the card
+  is ended or dropped and they are given one of their own; to have someone look at it, they are given
+  a task to look at it.
 - The counter is gone, and with it the question of what a derived execution inherits.
 - A delivery's standing is still ended on the write that says something after it (`afterWrite`): that
   is about what a person or the agent said of the result, and is unrelated to who holds the card.

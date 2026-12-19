@@ -1079,21 +1079,34 @@ test("an assignee reads current task details through Tasks without searching hos
   const refreshed = await dispatchTool("Tasks", { action: "read", id: task.id }, context);
   assert.match(refreshed.text, /Use connection incarnation two\./);
   assert.ok(!refreshed.text.includes("incarnation one"), "renewal is read from the current board snapshot");
-  tasks.update(task.id, { assigneeId: "other" }, "web");
-  const former = await dispatchTool("Tasks", { action: "read", id: task.id }, context);
-  assert.ok(former.isError, "a former assignee cannot read the successor's details");
-  assert.ok(!former.text.includes("incarnation two"));
-  const retake = await dispatchTool("Tasks", { action: "take", id: task.id }, context);
-  assert.ok(retake.isError, "a former assignee cannot recover details by stealing the assignment");
-  const reassign = await dispatchTool("Tasks", { action: "update", id: task.id, assignee: "ops" }, {
+  const theirs = tasks.create({ title: "Somebody else's", description: "Use connection incarnation three.", requester: "web", assigneeId: "other" })!;
+  const other = await dispatchTool("Tasks", { action: "read", id: theirs.id }, context);
+  assert.ok(other.isError, "details are for the card's holder, and a card stays its holder's");
+  assert.match(tasks.update(task.id, { assigneeId: "other" }, "web")!.coerced!, /stays theirs/);
+  assert.ok(!other.text.includes("incarnation three"));
+  const steal = await dispatchTool("Tasks", { action: "take", id: theirs.id }, context);
+  assert.ok(steal.isError, "nor are they had by taking the card: a refused take says so");
+  assert.match(steal.text, /stays theirs/);
+  assert.equal(tasks.get(theirs.id)!.assigneeId, "other");
+  const reassign = await dispatchTool("Tasks", { action: "update", id: theirs.id, assignee: "ops" }, {
     ...context, registry: { tryGet: () => undefined, list: () => [{ id: "ops", profile: { name: "Ops" } }] },
   } as unknown as Parameters<typeof dispatchTool>[2]);
   assert.ok(reassign.isError, "update cannot bypass the take restriction");
-  assert.equal(tasks.get(task.id)?.assigneeId, "other");
-  const afterSteal = await dispatchTool("Tasks", { action: "read", id: task.id }, context);
+  assert.equal(tasks.get(theirs.id)?.assigneeId, "other");
+  const afterSteal = await dispatchTool("Tasks", { action: "read", id: theirs.id }, context);
   assert.ok(afterSteal.isError);
   const missing = await dispatchTool("Tasks", { action: "read", id: "missing" }, context);
   assert.ok(missing.isError);
+  // A card nobody holds is taken, and the tool says so only then. A reviewer is not changed by update, and says so.
+  const free = tasks.create({ title: "Anyone's", requester: "web" })!;
+  const took = await dispatchTool("Tasks", { action: "take", id: free.id }, {
+    ...context, registry: { tryGet: () => undefined, boxOf: () => ({ id: "box" }), list: () => [] },
+  } as unknown as Parameters<typeof dispatchTool>[2]);
+  assert.ok(!took.isError && /^You are on it/.test(took.text), took.text);
+  assert.equal(tasks.get(free.id)!.assigneeId, tasks.get(task.id)!.assigneeId);
+  const named = await dispatchTool("Tasks", { action: "update", id: free.id, reviewer: "other" }, context);
+  assert.ok(named.isError, named.text);
+  assert.equal(tasks.get(free.id)!.reviewerId, undefined);
 });
 
 test("Tasks refuses a probe mark on a goal (INV-2827)", async () => {

@@ -63,7 +63,7 @@ for (const event of ["stop", "drop"] as const) for (const point of ["before-subm
 for (const point of ["before-submit", "after-submit", "closing"] as const) {
   test(`given to someone else while the turn is ${point}: refused, and the work ends as its own agent delivered it`, async () => {
     const seen = await turn(point, "reassign");
-    assert.match(seen.happened, /already under way/);
+    assert.match(seen.happened, /stays theirs/);
     assert.deepEqual([seen.ends, seen.status, seen.closed, seen.reply, seen.late], [["completed"], "done", "delivery", FINAL, true]);
   });
 }

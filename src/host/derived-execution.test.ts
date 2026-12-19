@@ -149,7 +149,7 @@ test("a task counted done does not end the execution already let in under it, an
   // Work under way is not handed to someone else (INV-3290): the change is refused, and the execution goes on.
   const moved = card(); host.tasks.update(moved.id, { status: "doing" }, owner.id);
   const kept = bind(moved.id); assert.equal(kept.current(), true);
-  assert.match(host.tasks.update(moved.id, { assigneeId: peer.id }, "principal-user")!.coerced!, /already under way/);
+  assert.match(host.tasks.update(moved.id, { assigneeId: peer.id }, "principal-user")!.coerced!, /stays theirs/);
   assert.deepEqual([host.tasks.get(moved.id)!.assigneeId, kept.current()], [owner.id, true]);
   // An execution that was never let in is not let in by the task ending as done afterwards.
   const never = card(); host.tasks.update(never.id, { status: "done" }, "principal-user");
