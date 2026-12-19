@@ -1,2 +1,0 @@
-section: Fixed
-An opened run no longer says "This run sent nothing" or "No record of this run's steps" while those are still being read, or when reading them failed: it says it is reading, or that the read failed, with a way to read again. A run opened while it was going is followed to its end and shows how it ended without being reopened. A finished background task no longer says it left no conclusion before its record has loaded. "Open its last run" on an agent's overview opens the run the row shows.

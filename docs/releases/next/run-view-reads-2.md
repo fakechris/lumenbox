@@ -1,2 +1,0 @@
-section: Fixed
-An opened run whose refresh fails says the read failed, beside whatever was read before, and no longer falls back to "This run sent nothing" from an earlier empty answer. A finished background task whose record could not be read says that, with a way to read it again. "Open its last run" opens the run its row names or says that run cannot be read, never another one. A run's steps are found by the run's own id; only a conversation from before entries carried one is matched by time, and the panel says so.
