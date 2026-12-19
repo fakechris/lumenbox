@@ -9,7 +9,9 @@
  * person's words there once it has ended, so its page says so and points at the conversation it came from.
  */
 export const NEXT_SESSION_CSS = `
-.session-crumb { display: flex; align-items: center; gap: 6px; min-width: 0; color: var(--muted); font-size: 13px; }
+.session-crumb { display: flex; align-items: center; gap: 6px; flex: 1 1 0; min-width: 0; overflow: hidden; color: var(--muted); font-size: 13px; }
+.session-crumb > * { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.session-crumb > :first-child { flex-shrink: 0; }
 .session-crumb button { border: 0; background: none; padding: 0; color: inherit; font: inherit; cursor: pointer; text-decoration: underline dotted; }
 .session-crumb .here { color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .session-note { margin: 0 auto; padding: 10px 16px; color: var(--muted); font-size: 13px; text-align: center; }
