@@ -5,8 +5,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Skill } from "../host/skills.ts";
-import { computeSkillHealth, skillsBoxOf, skillsHealthRoute, SkillsPrefsStore, type SkillsHealthDeps } from "./skills-health-routes.ts";
-import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+import { computeSkillHealth, skillsBoxOf, skillsHealthRoute, type SkillsHealthDeps } from "./skills-health-routes.ts";
+import { useTempDirCleanup } from "../testing/temp-dir.ts";
 
 useTempDirCleanup();
 
@@ -28,7 +28,6 @@ test("computeSkillHealth classifies ready, missing_connector, pending_consent, a
     connectedConnectors: new Set(["github"]),
     availableSecrets: new Set(),
     canConsent: true,
-    enabled: true,
   });
   assert.equal(ready.health, "ready");
   assert.equal(ready.source, "personal");
@@ -40,7 +39,6 @@ test("computeSkillHealth classifies ready, missing_connector, pending_consent, a
       connectedConnectors: new Set(["github"]),
       availableSecrets: new Set(),
       canConsent: true,
-      enabled: true,
     },
   );
   assert.equal(missingConn.health, "missing_connector");
@@ -54,12 +52,18 @@ test("computeSkillHealth classifies ready, missing_connector, pending_consent, a
       availableSecrets: new Set(),
       pendingConsent: { slug: "org-tool", agreed: undefined, summary: "Installs CLI into $LUMENBOX_TOOLS" },
       canConsent: true,
-      enabled: true,
     },
   );
   assert.equal(pendingConsent.health, "pending_consent");
   assert.equal(pendingConsent.source, "org_required");
   assert.equal(pendingConsent.canConsent, true);
+
+  // Declined is said as declined, and can still be agreed to: not asked again as though nobody had answered (INV-2817).
+  const declined = computeSkillHealth(fakeSkill({ slug: "org-tool", name: "Org Tool", origin: "organisation" }), {
+    boxId: "box-1", connectedConnectors: new Set(), availableSecrets: new Set(), canConsent: true,
+    pendingConsent: { slug: "org-tool", agreed: false, declined: true, summary: "Installs CLI" },
+  });
+  assert.deepEqual([declined.health, declined.canConsent, declined.consentBoxId], ["declined", true, "box-1"]);
 
   const envBad = computeSkillHealth(fakeSkill({ slug: "broken", name: "Broken" }), {
     boxId: "box-1",
@@ -67,17 +71,14 @@ test("computeSkillHealth classifies ready, missing_connector, pending_consent, a
     availableSecrets: new Set(),
     canConsent: false,
     envProblem: "installed check failed: missing jq",
-    enabled: true,
   });
   assert.equal(envBad.health, "env_not_ready");
   assert.match(envBad.envReason ?? "", /missing jq/);
 });
 
-test("skillsHealthRoute serves driver/admin, refuses viewer, and persists per-member skill toggles (INV-2780)", async () => {
-  const prefs = new SkillsPrefsStore(tempDir("inv2780-"));
+test("skillsHealthRoute serves driver/admin, refuses viewer, and refuses a pause that would stop nothing (INV-2780, INV-2817)", async () => {
   const adminActs: string[] = [];
   const deps: SkillsHealthDeps = {
-    prefs,
     loadSkills: async () => ({
       skills: [
         fakeSkill({ slug: "daily-brief", name: "Daily Brief" }),
@@ -117,16 +118,14 @@ test("skillsHealthRoute serves driver/admin, refuses viewer, and persists per-me
   assert.equal(health.body.skills[0].health, "ready");
   assert.equal(health.body.skills[1].health, "pending_consent");
 
-  const pause = await call("POST /api/skills/toggle", "driver", { slug: "daily-brief", enabled: false });
-  assert.equal(pause.status, 200);
-  assert.equal(pause.body.enabled, false);
-
+  // Nothing that loads skills reads a pause, so one is refused, by anyone, rather than recorded as though it stopped the skill.
+  for (const role of ["driver", "admin"] as const) {
+    const pause = await call("POST /api/skills/toggle", role, { slug: "daily-brief", enabled: false });
+    assert.deepEqual([pause.status, pause.body.code], [400, "skills-pause-withdrawn"]);
+  }
   const after = await call("GET /api/skills/health", "driver");
-  assert.equal(after.body.skills[0].enabled, false);
-
-  const adminToggle = await call("POST /api/skills/toggle", "admin", { slug: "daily-brief", enabled: true });
-  assert.equal(adminToggle.status, 200);
-  assert.ok(adminActs.includes("skills.toggle"));
+  assert.equal("enabled" in after.body.skills[0], false, "and no skill is shown as paused or not");
+  assert.deepEqual(adminActs, []);
 });
 
 // A member whose login id is not their roster id gets their own box, and never a box they may not read (INV-2817).

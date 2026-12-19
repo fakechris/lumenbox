@@ -9,9 +9,6 @@
  *   - `ready`: all declared prerequisites satisfied
  */
 
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { agentboxHome } from "../config.ts";
 import type { Skill } from "../host/skills.ts";
 import { CATALOG_CONNECTORS, CATALOG_CREWS, CATALOG_EXPERTS, expertNamed, summaryIn } from "../host/catalog.ts";
 import { apiError } from "./api-error.ts";
@@ -32,12 +29,14 @@ export function catalogPayload(locale: "zh" | "en") {
   };
 }
 
-export type SkillHealthState = "ready" | "missing_connector" | "pending_consent" | "env_not_ready";
+export type SkillHealthState = "ready" | "missing_connector" | "pending_consent" | "declined" | "env_not_ready";
 export type SkillSourceKind = "org_required" | "org_shared" | "personal";
 
 export interface SkillConsentInfo {
   slug: string;
   agreed?: boolean;
+  /** Its setup was declined in this box: said as declined, and may still be agreed to (INV-2817). */
+  declined?: boolean;
   summary?: string;
 }
 
@@ -48,7 +47,6 @@ export interface SkillHealthItem {
   scope: string;
   path: string;
   source: SkillSourceKind;
-  enabled: boolean;
   health: SkillHealthState;
   missingConnector?: string;
   consentBoxId?: string;
@@ -57,58 +55,7 @@ export interface SkillHealthItem {
   envReason?: string;
 }
 
-export class SkillsPrefsStore {
-  private disabled: Record<string, string[]> = {};
-  private readonly filePath: string;
-
-  constructor(home: string = agentboxHome()) {
-    this.filePath = join(home, "skills-prefs.json");
-    this.reload();
-  }
-
-  reload(): void {
-    this.disabled = {};
-    if (!existsSync(this.filePath)) return;
-    try {
-      const raw = JSON.parse(readFileSync(this.filePath, "utf8")) as { disabled?: Record<string, string[]> };
-      if (raw && typeof raw.disabled === "object" && raw.disabled !== null) {
-        for (const [k, list] of Object.entries(raw.disabled)) {
-          if (Array.isArray(list)) this.disabled[k] = list.filter((s): s is string => typeof s === "string");
-        }
-      }
-    } catch {
-      this.disabled = {};
-    }
-  }
-
-  private save(): void {
-    mkdirSync(dirname(this.filePath), { recursive: true });
-    const tmp = `${this.filePath}.tmp-${process.pid}-${Date.now()}`;
-    writeFileSync(tmp, `${JSON.stringify({ disabled: this.disabled }, null, 2)}\n`, { mode: 0o600 });
-    renameSync(tmp, this.filePath);
-  }
-
-  private keyOf(principalId?: string): string {
-    return principalId && principalId.trim() !== "" ? principalId.trim() : "default";
-  }
-
-  isDisabled(principalId: string | undefined, slug: string): boolean {
-    return (this.disabled[this.keyOf(principalId)] ?? []).includes(slug);
-  }
-
-  setEnabled(principalId: string | undefined, slug: string, enabled: boolean): boolean {
-    const key = this.keyOf(principalId);
-    const list = new Set(this.disabled[key] ?? []);
-    if (enabled) list.delete(slug);
-    else list.add(slug);
-    this.disabled[key] = [...list];
-    this.save();
-    return enabled;
-  }
-}
-
 export interface SkillsHealthDeps {
-  prefs: SkillsPrefsStore;
   loadSkills(boxId?: string): Promise<{ skills: readonly Skill[]; problems: readonly string[] }>;
   connectedConnectors(): readonly string[];
   availableSecrets(): readonly string[];
@@ -136,7 +83,6 @@ export function computeSkillHealth(
     pendingConsent?: SkillConsentInfo;
     canConsent: boolean;
     envProblem?: string;
-    enabled: boolean;
   },
 ): SkillHealthItem {
   const source: SkillSourceKind =
@@ -152,7 +98,7 @@ export function computeSkillHealth(
   let envReason: string | undefined;
 
   if (opts.pendingConsent && opts.pendingConsent.agreed !== true) {
-    health = "pending_consent";
+    health = opts.pendingConsent.declined === true ? "declined" : "pending_consent";
     consentBoxId = opts.boxId;
     scriptSummary = opts.pendingConsent.summary ?? "";
     canConsent = opts.canConsent;
@@ -177,7 +123,6 @@ export function computeSkillHealth(
     scope: skill.scope,
     path: skill.path,
     source,
-    enabled: opts.enabled,
     health,
     ...(missingConnector !== undefined ? { missingConnector } : {}),
     ...(consentBoxId !== undefined ? { consentBoxId } : {}),
@@ -234,7 +179,6 @@ async function skillsHealthFor(deps: SkillsHealthDeps, ctx: SkillsHealthContext)
       pendingConsent: consents.get(skill.slug),
       canConsent,
       envProblem: problemsBySlug.get(skill.slug),
-      enabled: !deps.prefs.isDisabled(ctx.principalId, skill.slug),
     }));
     ctx.send(200, {
       boxId: ctx.boxId,
@@ -244,23 +188,13 @@ async function skillsHealthFor(deps: SkillsHealthDeps, ctx: SkillsHealthContext)
     return true;
   }
 
-  // POST /api/skills/toggle
-  const body = await ctx.body();
-  const slug = String(body.slug ?? "").trim();
-  if (!slug) {
-    ctx.send(400, apiError("skills-slug-required"));
-    return true;
-  }
-  const enabled = body.enabled !== false;
-  if (ctx.role === "admin" && ctx.adminActRefused({ act: "skills.toggle", subject: slug, to: String(enabled) })) return true;
-  deps.prefs.setEnabled(ctx.principalId, slug, enabled);
-  ctx.log(`skills: ${slug} ${enabled ? "enabled" : "paused"}`);
-  ctx.send(200, { ok: true, slug, enabled });
+  // POST /api/skills/toggle: pausing a skill is withdrawn (INV-2817). Nothing that loads skills ever read the pause, so a
+  // paused skill went on being offered and used; it is refused rather than recorded as though it stopped anything.
+  ctx.send(400, apiError("skills-pause-withdrawn"));
   return true;
 }
 
 export function buildServerSkillsDeps(
-  prefs: SkillsPrefsStore,
   orchestrator: { skills: { refresh(): Promise<{ skills: readonly Skill[]; problems: readonly string[] }> }; skillsFor(b: string): { refresh(): Promise<{ skills: readonly Skill[]; problems: readonly string[] }> } },
   oauth: { connected(): readonly { provider: string }[] },
   customConnectors: { listVisible(o: { admin: boolean; principalId?: string; visibleBoxIds: readonly string[] }): readonly { enabled: boolean; name: string }[] },
@@ -269,11 +203,10 @@ export function buildServerSkillsDeps(
   scope: { admin: boolean; principalId?: string; visibleBoxIds: readonly string[]; byId: string },
 ): SkillsHealthDeps {
   return {
-    prefs,
     loadSkills: b => (b ? orchestrator.skillsFor(b) : orchestrator.skills).refresh(),
     connectedConnectors: () => [...oauth.connected().map(c => c.provider), ...customConnectors.listVisible(scope).filter(c => c.enabled).map(c => c.name)],
     availableSecrets: () => vault.list().map(s => s.id),
-    pendingConsents: b => orgSkills.setup.forBox(b).map(s => ({ slug: s.slug, agreed: s.state === "agreed", summary: s.lines.join("\n") })),
+    pendingConsents: b => orgSkills.setup.forBox(b).map(s => ({ slug: s.slug, agreed: s.state === "agreed", declined: s.state === "declined", summary: s.lines.join("\n") })),
     mayConsent: b => orgSkills.mayConsent(b, scope.byId),
   };
 }

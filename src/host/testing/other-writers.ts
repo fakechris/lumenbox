@@ -172,7 +172,6 @@ export const otherWriters = new Map<string, string>([
   ["web/server.ts", "writeFile writeFileSync:2"],
   ["web/session-epochs.ts", "renameSync writeFileSync"],
   ["web/sign-in-limits.ts", "appendLine"],
-  ["web/skills-health-routes.ts", "renameSync writeFileSync"],
   ["web/supervision-routes.ts", "renameSync writeFileSync:2"],
   ["web/upload-spool.ts", "createWriteStream"],
 ]);

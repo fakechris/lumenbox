@@ -464,6 +464,7 @@ export const SERVER_ERRORS = {
   "err.apps-stdio-admin-only": ["命令型（command）MCP 服务器会在本机上启动，不在任何沙盒里，所以只有管理员可以为整个组织添加。", "Command (stdio) MCP servers start on this computer, not in a sandbox, so only an Admin can add them, for everyone."],
   "err.apps-host-stdio-confirm": ["请先确认：这条命令会在本机上启动，不在任何沙盒里。", "Confirm first that this command starts on this computer, not in a sandbox."],
   "err.skills-no-readable-box": ["没有你能打开的沙盒，所以这里没有可显示的技能。", "There is no sandbox you can open, so there are no skills to show here."],
+  "err.skills-pause-withdrawn": ["技能已不能暂停：这个开关从未真正停止技能。不想用某个技能，请把它移除。", "Skills can no longer be paused: the switch never actually stopped a skill. To stop using one, remove it."],
   "err.apps-name-taken": ["已有一个全组织使用的 MCP 服务器叫这个名字，请换一个名字。", "An MCP server everyone uses already has this name. Choose another name."],
   "err.apps-probe-failed": ["连接测试没有通过，这个 MCP 服务器保持关闭。", "The connection test failed, so this MCP server stays off."],
   // ── secure store & permissions ledger (INV-2778) ─────────────────────────────────────────────
