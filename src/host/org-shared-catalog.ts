@@ -18,6 +18,8 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "
 import { dirname, join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { agentboxHome } from "../config.ts";
+import { sanitizeArgsSecrets, sanitizeUrlSecrets, toSecretKeyName } from "./custom-connectors.ts";
+import { CREDENTIAL_PATTERNS } from "./secret-scan.ts";
 
 export type SharedCatalogKind = "mcp" | "skill";
 export type SharedCatalogTrack = "required" | "shared";
@@ -86,20 +88,70 @@ interface SharedCatalogFile {
 }
 
 const SECRET_KEY_RE = /(token|secret|key|password|passwd|cookie|authorization|credential)/i;
-const INLINE_TOKEN_RE = /\b(Bearer\s+[A-Za-z0-9._\-+/=]{8,}|ghp_[A-Za-z0-9]{16,}|gho_[A-Za-z0-9]{16,}|sk-[A-Za-z0-9_\-]{12,}|xox[baprs]-[A-Za-z0-9\-]{10,}|lin_api_[A-Za-z0-9]{10,})/g;
 const VOLATILE_PATH_RE = /(?:^|[\s"'=:])(\/(?:tmp|var\/tmp|dev\/shm)(?:\/[^\s"'`;|&]*)?)/g;
+
+/**
+ * Every credential shape a shared item is cleaned of (INV-2811): the vendor and structural shapes the record scanner
+ * knows (secret-scan.ts), and the ones it leaves to a key name: a password in a URL (connection strings too), a bearer
+ * token in any case, GitLab and fine-grained GitHub tokens. Each is matched afresh for every value: a pattern that keeps
+ * its place between calls let the second secret of one submission through.
+ */
+const SHAPES: readonly RegExp[] = [
+  /\b[a-z][a-z0-9+.-]*:\/\/[^\s/:@"']+:[^\s/@"']+@/gi,
+  /\bbearer\s+[A-Za-z0-9._~+/=-]{8,}/gi,
+  /\bglpat-[A-Za-z0-9_-]{16,}/g,
+  /\bgithub_pat_[A-Za-z0-9_]{20,}/g,
+  /\b(?:gh[pousr]_[A-Za-z0-9]{16,}|lin_api_[A-Za-z0-9]{10,}|sk-[A-Za-z0-9_-]{12,}|xox[baprs]-[A-Za-z0-9-]{10,})/g,
+  ...CREDENTIAL_PATTERNS.map(({ pattern }) => pattern),
+];
+const holdsCredential = (text: string): boolean => SHAPES.some(shape => new RegExp(shape.source, shape.flags.replace("g", "")).test(text));
 
 function slotNameFromKey(raw: string): string {
   const clean = raw.toUpperCase().replace(/[^A-Z0-9_]+/g, "_").replace(/^_+|_+$/g, "");
   return clean || "PERSONAL_SECRET";
 }
 
+/**
+ * `text` with every credential in it replaced by a slot; a URL keeps its scheme and host, the password goes. A slot put
+ * in is held aside while the next shapes are tried, so no shape reads a slot's own name as a credential.
+ */
 function scrubText(text: string, slots: Set<string>, counter: { n: number }): string {
-  return text.replace(INLINE_TOKEN_RE, () => {
+  const held: string[] = [];
+  const hold = (slot: string) => { held.push(`{{SECRET:${slot}}}`); return ` \u0000${held.length - 1}\u0000 `; };
+  const aside = text.replace(/\{\{SECRET:[A-Z0-9_]+\}\}/g, found => { held.push(found); return ` \u0000${held.length - 1}\u0000 `; });
+  const clean = SHAPES.reduce((done, shape) => done.replace(shape, found => {
     counter.n++;
+    const userinfo = /^([a-z][a-z0-9+.-]*:\/\/)/i.exec(found);
+    if (userinfo && found.endsWith("@")) { slots.add("PERSONAL_URL_CREDENTIAL"); return `${userinfo[1]}${hold("PERSONAL_URL_CREDENTIAL")}@`; }
     slots.add("PERSONAL_API_TOKEN");
-    return "{{SECRET:PERSONAL_API_TOKEN}}";
-  });
+    return hold("PERSONAL_API_TOKEN");
+  }), aside);
+  // Held behind spaces, which no credential shape runs across, and given back without them.
+  return clean.replace(/ \u0000(\d+)\u0000 /g, (_, at: string) => held[Number(at)]!);
+}
+
+/** Arguments with the connectors' reading of which flags carry a secret, then every credential shape, made slots. */
+function scrubArgs(args: readonly string[], slots: Set<string>, counter: { n: number }): string[] {
+  const { sanitizedArgs, extracted } = sanitizeArgsSecrets(args, "shared");
+  counter.n += extracted.length;
+  return sanitizedArgs.map(arg => scrubText(arg.replace(/\$\{SHARED_ARG_([A-Z0-9_]+)\}/g, (_, name: string) => {
+    const slot = slotNameFromKey(`PERSONAL_${name}`); slots.add(slot); return `{{SECRET:${slot}}}`;
+  }), slots, counter));
+}
+
+/** A URL with its secret query parameters made slots, by the connectors' own reading of which parameters are secret. */
+function scrubUrl(url: string, slots: Set<string>, counter: { n: number }): string {
+  let parsed: URL;
+  try { parsed = new URL(url); } catch { return scrubText(url, slots, counter); }
+  const { extracted } = sanitizeUrlSecrets(url, "shared");
+  let kept = url;
+  for (const name of new Set(parsed.searchParams.keys())) {
+    if (!extracted.some(({ key }) => key.endsWith(`_QUERY_${toSecretKeyName(name)}`))) continue;
+    const slot = slotNameFromKey(`PERSONAL_${name}`);
+    const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    kept = kept.replace(new RegExp(`([?&]${escaped}=)[^&#]*`, "g"), (_, head: string) => { counter.n++; slots.add(slot); return `${head}{{SECRET:${slot}}}`; });
+  }
+  return scrubText(kept, slots, counter);
 }
 
 /**
@@ -112,7 +164,7 @@ export function sanitizeSharedSubmission(input: SharedCatalogSubmission): Saniti
 
   const headers: Record<string, string> = {};
   for (const [k, v] of Object.entries(input.headers ?? {})) {
-    if (SECRET_KEY_RE.test(k) || INLINE_TOKEN_RE.test(v)) {
+    if (SECRET_KEY_RE.test(k) || holdsCredential(v)) {
       const slot = slotNameFromKey(k);
       slots.add(slot);
       counter.n++;
@@ -124,7 +176,7 @@ export function sanitizeSharedSubmission(input: SharedCatalogSubmission): Saniti
 
   const env: Record<string, string> = {};
   for (const [k, v] of Object.entries(input.env ?? {})) {
-    if (SECRET_KEY_RE.test(k) || INLINE_TOKEN_RE.test(v)) {
+    if (SECRET_KEY_RE.test(k) || holdsCredential(v)) {
       const slot = slotNameFromKey(k);
       slots.add(slot);
       counter.n++;
@@ -134,9 +186,9 @@ export function sanitizeSharedSubmission(input: SharedCatalogSubmission): Saniti
     }
   }
 
-  const args = (input.args ?? []).map(arg => scrubText(arg, slots, counter));
+  const args = scrubArgs(input.args ?? [], slots, counter);
   const command = input.command ? scrubText(input.command, slots, counter) : undefined;
-  const endpointUrl = input.endpointUrl ? scrubText(input.endpointUrl, slots, counter) : undefined;
+  const endpointUrl = input.endpointUrl ? scrubUrl(input.endpointUrl, slots, counter) : undefined;
   const body = input.body ? scrubText(input.body, slots, counter) : undefined;
 
   const slotList = [...slots];

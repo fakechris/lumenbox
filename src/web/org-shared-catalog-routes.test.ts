@@ -96,6 +96,26 @@ describe("org-shared-catalog sanitization, persistence check, and dual-track rou
     assert.equal(serialized.includes("sk-secret-inline-1234567890"), false);
     assert.ok(out.strippedSlots.includes("AUTHORIZATION"));
     assert.ok(out.strippedSlots.includes("LINEAR_API_KEY"));
+
+    // Every form the review of INV-2811 found kept (fakes throughout): two of one kind in one submission, a password in a
+    // URL or a connection string, a query key, a bearer token in any case, flags, GitLab and fine-grained GitHub tokens, a
+    // JWT. None survives anywhere, and what is not a secret is left as it was.
+    const fakes = ["FAKEaaaaaaaaaaaa", "FAKEbbbbbbbbbbbb", "FAKEghpAAAAAAAAAAAAAAAA", "FAKEghpBBBBBBBBBBBBBBBB", "FAKEhunter2pass", "FAKEqk1", "FAKEqt2",
+      "FAKEccccccccccccc", "AKIAFAKEFAKEFAKE1234", "glpat-FAKEdddddddddddddddd", "github_pat_FAKEeeeeeeeeeeeeeeeeeeeee", "FAKEs3cretPw", "FAKEsigFAKEsigFAKEsig"];
+    const many = sanitizeSharedSubmission({
+      kind: "mcp", name: "Many", endpointUrl: "https://alice:FAKEhunter2pass@example.com/mcp?api_key=FAKEqk1&token=FAKEqt2&region=eu",
+      headers: { "X-A": "Bearer FAKEaaaaaaaaaaaa", "X-B": "Bearer FAKEbbbbbbbbbbbb", "X-Up": "bearer FAKEccccccccccccc", "X-Plain": "json" },
+      env: { A: "ghp_FAKEghpAAAAAAAAAAAAAAAA", B: "ghp_FAKEghpBBBBBBBBBBBBBBBB", CONN: "postgres://admin:FAKEs3cretPw@db.example.com/x", MODE: "fast" },
+      command: "srv", args: ["--api-key", "AKIAFAKEFAKEFAKE1234", "--auth=glpat-FAKEdddddddddddddddd", "github_pat_FAKEeeeeeeeeeeeeeeeeeeeee", "--port", "8080"],
+      body: "curl -H 'authorization: bearer FAKEccccccccccccc' and eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJGQUtFIn0.FAKEsigFAKEsigFAKEsig then run tests",
+    });
+    const kept = JSON.stringify(many.sanitized);
+    for (const fake of fakes) assert.equal(kept.includes(fake), false, `${fake} was kept`);
+    assert.equal(many.sanitized.endpointUrl, "https://{{SECRET:PERSONAL_URL_CREDENTIAL}}@example.com/mcp?api_key={{SECRET:PERSONAL_API_KEY}}&token={{SECRET:PERSONAL_TOKEN}}&region=eu");
+    assert.deepEqual([many.sanitized.headers["X-Plain"], many.sanitized.env.MODE], ["json", "fast"]);
+    assert.deepEqual(many.sanitized.args!.slice(-2), ["--port", "8080"]);
+    assert.match(many.sanitized.body!, /then run tests$/);
+    assert.ok(!kept.includes("{{{{"), "a slot is never cleaned again");
   });
 
   it("blocks volatile /tmp paths (docs/122) and accepts $LUMENBOX_TOOLS paths", () => {

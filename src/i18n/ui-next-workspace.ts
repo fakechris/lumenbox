@@ -535,6 +535,8 @@ export const UI_NEXT_WORKSPACE: Record<string, readonly [zh: string, en: string]
   "ui.next.shcat.trackRequired": ["组织必装", "Org required"],
   "ui.next.shcat.trackShared": ["同事分享 · 按需启用", "Shared · opt-in"],
   "ui.next.shcat.byAuthor": ["由{author}分享", "Shared by {author}"],
+  "ui.next.shcat.runs": ["批准后将运行：", "Approving it runs:"],
+  "ui.next.shcat.secretsAsked": ["每位成员自己填写：{slots}", "Each member fills in their own: {slots}"],
   "ui.next.shcat.enabledCount": ["{n}人启用", "{n} members enabled"],
   "ui.next.shcat.enabledCountOne": ["1人启用", "1 member enabled"],
   "ui.next.shcat.enabledToast": ["已在你的沙盒启用。", "Enabled in your sandbox."],

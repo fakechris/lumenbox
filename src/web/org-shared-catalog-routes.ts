@@ -79,6 +79,8 @@ function viewItem(item: SharedCatalogItem, principalId: string) {
     endpointUrl: item.endpointUrl ?? "",
     command: item.command ?? "",
     args: item.args ?? [],
+    // As cleaned on the way in: the skill's own text, so whoever approves it reads what members will run (INV-2811).
+    body: item.body ?? "",
     secretSlots: item.secretSlots,
     hasSetupScript: item.hasSetupScript,
     enabledCount: Object.keys(item.enabledBy).length,

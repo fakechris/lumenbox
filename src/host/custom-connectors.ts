@@ -108,7 +108,7 @@ function sanitizeSlug(raw: string): string {
   return cleaned || "custom-mcp";
 }
 
-function toSecretKeyName(raw: string): string {
+export function toSecretKeyName(raw: string): string {
   return raw.trim().toUpperCase().replace(/[^A-Z0-9_]+/g, "_").replace(/^_+|_+$/g, "") || "SECRET";
 }
 

@@ -10,6 +10,8 @@
 export const NEXT_SET_SHARED_CATALOG_CSS = `
 .shcat-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: 10px; }
 .shcat-card { display: flex; flex-direction: column; gap: 8px; padding: 13px 14px; border-radius: 12px; border: 1px solid var(--border); background: var(--surface); }
+.shcat-runs { margin: 0; padding: 8px 10px; border-radius: 8px; background: var(--surface-2, rgba(127,127,127,.08));
+  font: 12px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 16em; overflow: auto; }
 .shcat-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .shcat-title { font-weight: 600; font-size: 14px; }
 .shcat-badges { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
@@ -197,6 +199,10 @@ function renderOrgCatalogAdminBlock(view) {
       var card = el("div", "shcat-card");
       card.appendChild(el("span", "shcat-title", item.name + " (" + item.kind.toUpperCase() + ")"));
       card.appendChild(el("p", "why", t("ui.next.shcat.byAuthor", { author: item.authorName || "" }) + (item.description ? " · " + item.description : "")));
+      // What approving it runs, as members will get it: nobody approves a thing they were not shown (INV-2811).
+      var runs = [item.endpointUrl, [item.command].concat(item.args || []).filter(Boolean).join(" "), item.body].filter(Boolean).join("\n\n");
+      if (runs) { card.appendChild(el("p", "why", t("ui.next.shcat.runs"))); card.appendChild(el("pre", "shcat-runs", runs)); }
+      if ((item.secretSlots || []).length) card.appendChild(el("p", "why", t("ui.next.shcat.secretsAsked", { slots: item.secretSlots.join(", ") })));
       var acts = el("div", "acts");
       var okShared = el("button", "act-primary", t("ui.next.shcat.approveShared"));
       var okReq = el("button", "act", t("ui.next.shcat.approveRequired"));
