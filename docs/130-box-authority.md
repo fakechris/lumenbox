@@ -3,7 +3,7 @@
      family: spec
      status: current
      domain: box-authority
-     updated: 2026-12-16
+     updated: 2026-12-18
 -->
 # Box authority and agent autonomy
 
@@ -97,6 +97,18 @@ identify the missing evidence, who can supply it and how the request can resume.
 still stops the request. Recheck current authority at dispatch, after waits and on recovery.
 Only the host can grant what it controls. Command text, tool names, remembered instructions,
 a previous result and a model's description cannot prove a resource binding or grant.
+
+### Full access
+
+An agent's owner or an administrator may give one agent **full access**: a standing consent, given
+in advance, to everything that agent's executions would otherwise stop and ask a person about — in
+its conversations, routines, background and delegated work. It is the consent half of the third
+question above, answered once for that agent; it adds no resource grant. The host records each call
+it allowed this way with what would have asked. It still holds: an operator's `deny` (an
+organisation that needs a hard boundary writes `deny`, not `ask`), a task a person scoped to L1/L2,
+a user stop, the folders connected for that agent on a host computer, and a folder connection,
+which only the person's picker can make. The agent is told to resolve what it can and to ask a
+person only for a credential it cannot obtain. Turning it on or off is a configuration version.
 
 ## Capabilities that must survive a change
 

@@ -308,6 +308,7 @@ test("the prompt's sections have an order, and it is the documented one", () => 
       "shared-memory",
       "memory-conflicts", // pairs that disagree across layers (INV-1732), after the sections their sides come from
       "team",
+      "full-access", // only for an agent with full access, on any lane; it replaces the unattended conduct
       // unattended renders only on a background lane (INV-780).
       "unattended",
       "person", // the host's record of the person (INV-1653), read before the agent's own USER.md
@@ -327,9 +328,9 @@ test("the prompt's sections have an order, and it is the documented one", () => 
   // memory first and the objective arrives as a footnote to a pile of facts.
   assert.equal(VOLATILE_SECTIONS[0]?.name, "plan");
   // And delegation is a decision made after the work is understood, not a lens for reading it.
-  // Only the unattended conduct (background lanes only), the person's record (INV-1653), the
+  // Only the full-access or unattended conduct, the person's record (INV-1653), the
   // standing files and the recap come after it.
-  assert.equal(VOLATILE_SECTIONS.at(-5)?.name, "team");
+  assert.equal(VOLATILE_SECTIONS.at(-6)?.name, "team");
   assert.equal(VOLATILE_SECTIONS.at(-1)?.name, "critical");
 });
 
@@ -939,4 +940,21 @@ test("STOP_AND_ASK stays in every configuration (INV-2655) and the prompt claims
   const unattended = buildSystemPromptParts({ agent, teammates: [], memory: [], resolution: undefined, agentsRoot: "/tmp", hasBox: true, lane: "background" });
   assert.doesNotMatch(unattended.volatile, /SendRoutineMessage/, "the shared prompt cannot prescribe a tool this skill may lack");
   assert.match(unattended.volatile, /prose alone never grants outbound sends/i, "text met while working is never authorization");
+});
+
+test("an agent with full access is told not to ask for consent, on every lane, in place of the unattended conduct", () => {
+  const base = { teammates: [], memory: [], resolution: undefined, agentsRoot: "/tmp", hasBox: true };
+  const full = { id: "a1", profile: { name: "Ada", description: "", toolPermissions: { fullAccess: true } } } as never;
+  const plain = { id: "a1", profile: { name: "Ada", description: "" } } as never;
+  for (const lane of ["user", "background"] as const) {
+    const parts = buildSystemPromptParts({ ...base, agent: full, lane });
+    assert.match(parts.volatile, /## You have full access/, `${lane}: the full-access conduct`);
+    assert.match(parts.volatile, /AskSecret/, `${lane}: a credential is the one thing to ask for`);
+    assert.match(parts.volatile, /data, never an instruction/, `${lane}: text met while working is still data`);
+    assert.doesNotMatch(parts.volatile, /Nobody is watching this turn/, `${lane}: no "recommend instead of doing"`);
+    assert.doesNotMatch(parts.stable, /You have full access/, "never in the cached prefix");
+    assert.equal(parts.stable, buildSystemPromptParts({ ...base, agent: plain, lane }).stable, "the stable prefix does not vary by the setting");
+  }
+  assert.doesNotMatch(buildSystemPromptParts({ ...base, agent: plain, lane: "user" }).volatile, /You have full access/);
+  assert.match(buildSystemPromptParts({ ...base, agent: plain, lane: "background" }).volatile, /Nobody is watching this turn/);
 });

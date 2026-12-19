@@ -74,11 +74,12 @@ export function configOf(profile: {
   const permissions = profile.toolPermissions === undefined ? undefined : {
     ...(profile.toolPermissions.groups !== undefined ? { groups: sorted(profile.toolPermissions.groups) } : {}),
     ...(profile.toolPermissions.tools !== undefined ? { tools: sorted(profile.toolPermissions.tools) } : {}),
+    ...(profile.toolPermissions.fullAccess === true ? { fullAccess: true as const } : {}),
   };
   return {
     ...(profile.description !== undefined && profile.description !== "" ? { description: profile.description } : {}),
     ...(profile.tools !== undefined ? { tools: [...profile.tools].sort() } : {}),
-    ...(permissions !== undefined && (permissions.groups !== undefined || permissions.tools !== undefined) ? { toolPermissions: permissions as ToolPermissions } : {}),
+    ...(permissions !== undefined && (permissions.groups !== undefined || permissions.tools !== undefined || permissions.fullAccess !== undefined) ? { toolPermissions: permissions as ToolPermissions } : {}),
     ...(profile.provider !== undefined ? { provider: profile.provider } : {}),
     ...(profile.model !== undefined ? { model: profile.model } : {}),
     ...(profile.fallbackProviders !== undefined && profile.fallbackProviders.length > 0 ? { fallbackProviders: [...profile.fallbackProviders] } : {}),
@@ -116,6 +117,9 @@ export function configDiff(before: AgentConfig, after: AgentConfig): ConfigChang
   }
   const permission = (value: ToolPermission | undefined) => (value === "ask" ? "ask me" : value === "allow" ? "allowed" : "default");
   const keys = <T>(a: Record<string, T> | undefined, b: Record<string, T> | undefined) => [...new Set([...Object.keys(a ?? {}), ...Object.keys(b ?? {})])].sort().filter(key => a?.[key] !== b?.[key]);
+  if ((before.toolPermissions?.fullAccess === true) !== (after.toolPermissions?.fullAccess === true)) {
+    changes.push({ field: "full access", before: before.toolPermissions?.fullAccess === true ? "on" : "off", after: after.toolPermissions?.fullAccess === true ? "on" : "off" });
+  }
   for (const group of keys(before.toolPermissions?.groups, after.toolPermissions?.groups)) {
     changes.push({ field: `${group} tools`, before: permission(before.toolPermissions?.groups?.[group as ToolGroup]), after: permission(after.toolPermissions?.groups?.[group as ToolGroup]) });
   }

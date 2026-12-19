@@ -2490,6 +2490,34 @@ test("a tool is allowed, asked about or off; a floor removes the choices below i
   assert.deepEqual(state("AskUser", "team", null).choices, ["allow", "off"], "asking before asking is not a choice");
   const rows = [{ name: "bash", group: "code", value: "allow", inherited: "allow" }, { name: "WebFetch", group: "web", value: "ask", inherited: "ask" }, { name: "edit_file", group: "code", value: "ask", inherited: "allow" }, { name: "computer", group: "desk", value: "off", inherited: "allow" }];
   assert.deepEqual(plain(toolsSaved(rows, ["bash", "ext__tool"], perms)), { tools: ["bash", "WebFetch", "edit_file", "ext__tool"], toolPermissions: { groups: { web: "ask" }, tools: { edit_file: "ask" } } }, "a tool the page does not list is kept");
+  assert.equal(plain(toolsSaved(rows, null, perms, true)).toolPermissions.fullAccess, true, "the full-access box is saved with the rest");
+  assert.equal(plain(toolsSaved(rows, null, perms, false)).toolPermissions.fullAccess, undefined, "and unticked, it is not");
+});
+
+test("the agent page's tool picker shows full access as it is saved, greys it for someone who may not change it, and saves a tick", async () => {
+  type Box = { tag: string; cls: string; text: string; kids: Box[]; type?: string; checked?: boolean; disabled?: boolean; value?: string; attrs: Record<string, string>;
+    appendChild(child: Box): void; replaceChildren(...children: Box[]): void; addEventListener(): void; setAttribute(name: string, value: string): void };
+  const el = (tag: string, cls = "", text = ""): Box => ({ tag, cls, text, kids: [], attrs: {},
+    appendChild(child) { this.kids.push(child); }, replaceChildren(...children) { this.kids = children; }, addEventListener() {}, setAttribute(name, value) { this.attrs[name] = value; } });
+  const find = (node: Box, test: (n: Box) => boolean): Box | undefined => test(node) ? node : node.kids.map(kid => find(kid, test)).find(Boolean);
+  const render = async (got: Record<string, unknown>) => {
+    const toolChoices = pageFunction("toolChoices", {
+      el, t: (key: string) => key, MSG: {}, TOOL_GROUP_ORDER: ["desk", "web", "code", "team", "other"], getJson: async () => got,
+      toolStateOf: pageFunction("toolStateOf", {}), toolsSaved: pageFunction("toolsSaved", {}), toolPicker: () => ({ node: el("div"), value: () => [] }), encodeURIComponent,
+    }) as (agent: { id: string; tools: string[] | null }, creating: boolean) => { node: Box; value: () => { toolPermissions?: { fullAccess?: boolean } } };
+    const picker = toolChoices({ id: "ada", tools: null }, false);
+    await new Promise(resolve => setImmediate(resolve));
+    return { picker, box: find(picker.node, node => node.attrs["data-full-access"] !== undefined)! };
+  };
+  const owner = await render({ groups: { desk: ["bash"] }, permissions: { fullAccess: true }, floors: {}, neverAsked: [], mayChangeFullAccess: true });
+  assert.equal(owner.box.checked, true, "saved on, shown on");
+  assert.equal(owner.box.disabled, false);
+  assert.ok(find(owner.picker.node, node => node.text === "ui.next.tools.fullAccessWhy"), "with what it means");
+  owner.box.checked = false;
+  assert.equal(JSON.parse(JSON.stringify(owner.picker.value())).toolPermissions.fullAccess, undefined, "unticked by the owner, it is saved off");
+  const driver = await render({ groups: { desk: ["bash"] }, permissions: { fullAccess: true }, floors: {}, neverAsked: [], mayChangeFullAccess: false });
+  assert.equal(driver.box.disabled, true, "greyed for someone who may not change it");
+  assert.equal(JSON.parse(JSON.stringify(driver.picker.value())).toolPermissions.fullAccess, true, "and their save keeps it as it was");
 });
 
 // INV-2397: which routines do not run for want of a connector reached a person only if the new agent said it.

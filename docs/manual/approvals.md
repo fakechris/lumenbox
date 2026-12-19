@@ -4,7 +4,7 @@
      status: current
      covers: approval
      audience: user
-     updated: 2026-12-15
+     updated: 2026-12-18
 -->
 # Approvals
 
@@ -35,6 +35,14 @@ the card says "This file will be run later" and who runs it. A change to `packag
 only when its scripts change. Your organisation can allow these writes for one project with a
 rule ([Rules reference](reference-rules.md)).
 
+**Full access** is the opposite of *ask me*, for a whole agent: nothing it does waits for anyone.
+In its conversations, its routines and its background work, every step that would have asked runs
+at once and is recorded as allowed on full access, with what would have asked. That includes your
+organisation's *ask* rules, a command on [this computer](this-computer.md) (in a folder connected
+for that agent), and a send after the agent read a secret. The agent is told not to ask for
+permission and to work things out itself; it comes to you only for a password, key or login it
+cannot get any other way.
+
 ## How to do it
 
 ### In the app
@@ -47,6 +55,9 @@ rule ([Rules reference](reference-rules.md)).
   off; an *off* tool is not offered to the agent at all. The row above sets a whole group —
   Desk, Web, Code, Team, Other — to *allow*, *ask me* or *off*. A dashed chip is one your
   organisation already asks about; hover it to see where that comes from.
+- **Give an agent full access:** on the agent's page → Tools, tick *Full access*. Only the
+  agent's owner or an administrator can tick or untick it; for anyone else it is greyed out.
+  Turning it on or off is a new configuration version, so History shows who did it and when.
 - **Revoke an "always":** Settings → Mine → Standing approvals → *Revoke*. The next identical
   action asks again.
 - **Fill in what is missing:** a "Before <agent> can start <task>" card lists each missing
@@ -117,6 +128,9 @@ rule ([Rules reference](reference-rules.md)).
 - *This session* lasts until the app restarts.
 - An agent's *allowed* never lifts an *ask* or a *deny* your organisation set.
 - Some tools that only talk to you are allowed or off, never *ask me*.
+- Full access never lifts a *deny* your organisation set (an organisation that needs a hard line
+  writes *deny*, not *ask*), a task you scoped to L1 or L2, a stop you pressed, or the folders an
+  agent may reach on this computer. Connecting a new folder still needs you at the picker.
 - A file that is run later is recognised by its path, and in a shell command when the command
   plainly writes it (a redirection, `tee`, `cp`, `mv`). A program that writes such a file itself
   is not seen. A task at L1 or L2 is refused such a write instead of asking.

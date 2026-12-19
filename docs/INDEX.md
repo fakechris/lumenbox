@@ -34,7 +34,7 @@ It takes precedence for this subject even where a historical decision still appl
 | [11-roadmap](11-roadmap.md) | Roadmap and backlog | current | 2026-12-15 |
 | [111-organisation-administration](111-organisation-administration.md) | Administering an organisation: who may do what, what is recorded, and the Admin's console | current | 2026-12-06 |
 | [113-system-overview](113-system-overview.md) | The whole system: who reaches what, what runs where, and where data lives | current | 2026-12-15 |
-| [130-box-authority](130-box-authority.md) | Box authority and agent autonomy | current | 2026-12-16 |
+| [130-box-authority](130-box-authority.md) | Box authority and agent autonomy | current | 2026-12-18 |
 | [21-dingtalk-wire](21-dingtalk-wire.md) | The DingTalk wire | current | 2026-12-11 |
 | [22-domain-model](22-domain-model.md) | The domain model: people, doors, workers, rooms | current | 2026-12-15 |
 | [27-testing-and-release](27-testing-and-release.md) | Testing and release stability: ours, against OpenClaw and Hermes | current | 2026-12-14 |
@@ -50,7 +50,7 @@ It takes precedence for this subject even where a historical decision still appl
 | doc | title | status | updated |
 |---|---|---|---|
 | [manual/agent](manual/agent.md) | Agent | current | 2026-11-27 |
-| [manual/approvals](manual/approvals.md) | Approvals | current | 2026-12-15 |
+| [manual/approvals](manual/approvals.md) | Approvals | current | 2026-12-18 |
 | [manual/automations](manual/automations.md) | Automations | current | 2026-12-07 |
 | [manual/box](manual/box.md) | Sandbox | current | 2026-12-14 |
 | [manual/channels](manual/channels.md) | Channels | current | 2026-12-04 |

@@ -1,0 +1,2 @@
+section: Security
+An agent can be given **full access** (agent page → Tools): nothing it does — in conversations, routines or background work — waits for anyone's approval. Every step that would have asked runs and is recorded with what would have asked; only the organisation's deny rules, a task scoped to L1/L2 and a stop still hold. The agent works things out itself and comes to you only for a password or key it cannot get. Only the agent's owner or an administrator can turn it on or off.
