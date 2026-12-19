@@ -23,16 +23,16 @@ export const RECEIVED_DIR = "received";
 const listed = (item: TaskDeliverable): string => `${item.id} ${item.name} (${item.size} bytes)${item.note !== "" ? ` — ${item.note}` : ""}`;
 
 /**
- * Whether `task` has a result `reader` may read: undefined when it has, else what to say instead. One answer for the read
+ * Whether `task` has a result `reader` may read: the task when it has, else what to say instead. One answer for the read
  * and for a file of it, so neither says something the other does not.
  */
-function standing(task: Task | undefined, reader: string): { text: string; isError?: true } | undefined {
+function standing(task: Task | undefined, reader: string): { task: Task } | { text: string; isError?: true } {
   // Unknown and not yours answer alike: knowing an id is not a reason to be told anything about it.
   if (task === undefined || task.requester !== reader || task.proposedBy !== undefined)
     return { text: "No result you can read: Tasks result is for a task you created for someone else.", isError: true };
   const head = `${task.id} "${task.title}" — ${task.status}`;
   if (task.status === "dropped") return { text: `${head}. It was let go; nothing it produced counts as its result.` };
-  if (task.status === "done" || task.status === "review") return undefined;
+  if (task.status === "done" || task.status === "review") return { task };
   // Blocked says why, in its holder's words: that is where it stands. Anything else unfinished says only that it is, so a
   // draft still being worked on is never read as what came back.
   const why = task.status === "blocked" && task.wait?.for === "blocked" ? task.wait : undefined;
@@ -46,8 +46,9 @@ function standing(task: Task | undefined, reader: string): { text: string; isErr
  * never from whoever accepted it.
  */
 export function taskResult(task: Task | undefined, reader: string): { text: string; isError?: true } {
-  const not = standing(task, reader);
-  if (not !== undefined || task === undefined) return not!;
+  const may = standing(task, reader);
+  if (!("task" in may)) return may;
+  task = may.task;
   const delivered = deliveredWith(task), files = task.deliverables ?? [];
   const lines = [
     `${task.id} "${task.title}" — ${task.status}${task.status === "review" ? " (submitted, waiting for its reviewer)" : ""}.`,
@@ -64,10 +65,11 @@ export function taskResult(task: Task | undefined, reader: string): { text: stri
  * the reader's box, under its id: two files of one name, or two versions of one file, are two files there too.
  */
 export async function taskResultTool(board: TaskStore, input: Record<string, unknown>, context: Pick<ToolContext, "agent" | "box" | "boxKind" | "boxWorkDir">): Promise<ToolOutcome> {
-  const task = board.get(String(input.id ?? "")), wanted = typeof input.deliverable === "string" ? input.deliverable.trim() : "";
-  if (wanted === "") return taskResult(task, context.agent.id);
-  const not = standing(task, context.agent.id);
-  if (not !== undefined || task === undefined) return { ...not!, isError: true };
+  const found = board.get(String(input.id ?? "")), wanted = typeof input.deliverable === "string" ? input.deliverable.trim() : "";
+  if (wanted === "") return taskResult(found, context.agent.id);
+  const may = standing(found, context.agent.id);
+  if (!("task" in may)) return { ...may, isError: true };
+  const task = may.task;
   const item = task.deliverables?.find(entry => entry.id === wanted);
   if (item === undefined) return { text: `${task.id} has no file with id ${wanted}.\n${taskResult(task, context.agent.id).text}`, isError: true };
   const bytes = board.path === null ? undefined : readSnapshot(board.path, task.id, item);

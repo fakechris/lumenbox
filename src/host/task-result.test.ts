@@ -231,3 +231,22 @@ test("a file of work that was let go is refused for the same reason the read giv
   assert.ok(file.isError);
   assert.equal(file.text, read.text);
 });
+
+// A request for a check is not a delivery, whatever status it leaves: the result read before it, during it and after its
+// acceptance is the submission, with or without a word on the request.
+for (const asked of [undefined, "please check"]) test(`submit, then a check is asked for${asked ? " with a note" : ""}, then accepted: the result is the submission`, () => {
+  const { tasks } = world();
+  const piece = tasks.create({ title: "Analysis", requester: ADA, assigneeId: BOB, reviewerId: CAROL, conversation: "main" })!;
+  tasks.update(piece.id, { status: "doing" }, BOB);
+  tasks.deliveryCommand(piece.id, "submit", BOB, { note: "Churn fell to 3%.", evidence: ["cohort table"] });
+  const read = () => taskResult(tasks.get(piece.id), ADA).text;
+  const submitted = read();
+  tasks.deliveryCommand(piece.id, "request_check", BOB, asked ? { note: asked } : {});
+  assert.equal(read(), submitted, "asking for a check changes nothing of what was delivered");
+  tasks.deliveryCommand(piece.id, "accept", CAROL);
+  assert.equal(tasks.get(piece.id)!.status, "done");
+  const accepted = read();
+  assert.match(accepted, /Churn fell to 3%\./);
+  assert.match(accepted, /- cohort table/);
+  assert.doesNotMatch(accepted, /please check/);
+});
