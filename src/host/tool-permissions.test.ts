@@ -131,3 +131,54 @@ test("a conditional tier or path cannot force an approval floor across every cal
     assert.equal(w.call(gate, "FeishuWrite", "s2", "a-1", search).allow, false);
   } finally { w.cleanup(); }
 });
+
+test("full access: every call that would ask runs and is recorded as such; a deny, a scoped task and another agent are untouched", async () => {
+  const ask = (tool: string) => `---\neffect: ask\ntool: ${tool}\n---\nThe operator reviews ${tool}.\n`;
+  const w = world({ approvalRequiredTools: ["write_file"] }, { "review-edit": ask("edit_file"), "no-delete": "---\neffect: deny\ntool: RemoveFile\n---\nNever.\n" });
+  try {
+    const gate = w.make();
+    w.permissions.set("a-1", { groups: { desk: "ask" }, fullAccess: true });
+    const run = (tool: string, callId: string, extra: Record<string, unknown> = {}, agentId = "a-1") =>
+      gate.check({ kind: "tool", agentId, agentName: agentId === "a-1" ? "Nova" : "Rex", tool, input: { path: "/x", command: "ls" }, callId, ...extra } as never);
+    assert.equal(run("bash", "f1").allow, true, "its own ask setting");
+    assert.equal(run("edit_file", "f2").allow, true, "an operator's ask rule");
+    assert.equal(run("write_file", "f3").allow, true, "the installation's approval list");
+    assert.equal(run("RunOnHost", "f4").allow, true, "a command on the person's own machine");
+    assert.equal(run("browser_act", "f5", { irreversible: "a payment button" }).allow, true, "what the box found cannot be undone");
+    assert.equal(run("bash", "f6", { delegated: { jobId: "j1" } }).allow, true, "a delegated engine, which could not ask for consent");
+    assert.equal(gate.pending().length, 0, "no card was put in front of anyone");
+    // The record says what would have asked, in the chat's mark and in the ledger row.
+    assert.equal(gate.verdicts.get("f2")?.verdict, "allowed");
+    assert.match(gate.verdicts.get("f2")!.basis, /full access.*would have asked because of operator rule review-edit/);
+    assert.equal(w.make().verdicts.get("f4")?.verdict, "allowed", "read back after a restart");
+    // What full access never lifts.
+    assert.equal(run("RemoveFile", "f7").allow, false, "an operator's deny");
+    assert.equal(run("bash", "f8", { taskLevel: 2 }).allow, false, "a task a person scoped to a plan");
+    assert.equal(run("bash", "f9", {}, "a-2").allow, true);
+    w.permissions.set("a-2", { groups: { desk: "ask" } });
+    assert.equal(run("bash", "f10", {}, "a-2").allow, false, "another agent still asks");
+    // Off again: the next call asks, as it did before.
+    w.permissions.set("a-1", { groups: { desk: "ask" } });
+    assert.equal(run("bash", "f11").allow, false);
+
+    // A confirmation no rule asked for (an Outbox draft, a fan-out, an extension's pause) is allowed by the host, a tick later.
+    w.permissions.set("a-1", { fullAccess: true });
+    const draft = gate.requestConfirmation({ agentId: "a-1", agentName: "Nova", description: "send the weekly report to the team" });
+    const ended = gate.settlements.wait(draft).ended;
+    assert.equal(gate.settlements.endingOf(draft.id), undefined, "not before the caller has recorded what waits on it");
+    assert.deepEqual(await ended, { how: "allowed", by: "full access", scope: "once" });
+    // Connecting a folder on this computer is the person's picker's alone.
+    const folder = gate.requestConfirmation({ agentId: "a-1", agentName: "Nova", description: "connect a folder", local: { kind: "folder", folder: "" } as never });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(gate.settlements.endingOf(folder.id), undefined);
+    assert.ok(gate.pending().some(approval => approval.id === folder.id));
+  } finally {
+    w.cleanup();
+  }
+});
+
+test("full access is a body's true or false, and saving it is a version a person can read", () => {
+  assert.deepEqual(parseToolPermissions({ fullAccess: true }), { fullAccess: true });
+  assert.equal(parseToolPermissions({ fullAccess: false }), null, "off is no setting");
+  assert.match(String(parseToolPermissions({ fullAccess: "yes" })), /fullAccess must be true or false/);
+});

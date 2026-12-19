@@ -2490,6 +2490,8 @@ test("a tool is allowed, asked about or off; a floor removes the choices below i
   assert.deepEqual(state("AskUser", "team", null).choices, ["allow", "off"], "asking before asking is not a choice");
   const rows = [{ name: "bash", group: "code", value: "allow", inherited: "allow" }, { name: "WebFetch", group: "web", value: "ask", inherited: "ask" }, { name: "edit_file", group: "code", value: "ask", inherited: "allow" }, { name: "computer", group: "desk", value: "off", inherited: "allow" }];
   assert.deepEqual(plain(toolsSaved(rows, ["bash", "ext__tool"], perms)), { tools: ["bash", "WebFetch", "edit_file", "ext__tool"], toolPermissions: { groups: { web: "ask" }, tools: { edit_file: "ask" } } }, "a tool the page does not list is kept");
+  assert.equal(plain(toolsSaved(rows, null, perms, true)).toolPermissions.fullAccess, true, "the full-access box is saved with the rest");
+  assert.equal(plain(toolsSaved(rows, null, perms, false)).toolPermissions.fullAccess, undefined, "and unticked, it is not");
 });
 
 // INV-2397: which routines do not run for want of a connector reached a person only if the new agent said it.

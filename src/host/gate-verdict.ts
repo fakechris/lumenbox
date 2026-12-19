@@ -82,12 +82,18 @@ export function verdictOf(facts: {
   asks: readonly string[];
   /** Allowed while the tier gate only watches, and it would have asked. */
   wouldAsk: boolean;
+  /** Ran without a person because the agent has full access; `asks` says what would have asked. */
+  fullAccess?: boolean;
 }): GateVerdict {
   const rule = facts.rule !== undefined ? { rule: facts.rule.id } : {};
   const because = facts.asks.length > 0 ? ` — asked because of ${facts.asks.join("; ")}` : "";
   if (facts.allow && facts.grant !== undefined) {
     const how = facts.grant === "standing" ? "a standing approval" : facts.grant === "session" ? "an approval for this session" : "a person's approval, once";
     return { verdict: "asked", basis: `ran on ${how}${because}`, ...rule };
+  }
+  if (facts.allow && facts.fullAccess === true) {
+    const would = facts.asks.length > 0 ? ` — would have asked because of ${facts.asks.join("; ")}` : "";
+    return { verdict: "allowed", basis: `ran on the agent's full access, without asking anyone${would}`, ...rule };
   }
   if (facts.allow) {
     const basis = facts.rule?.effect === "allow"

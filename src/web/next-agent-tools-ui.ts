@@ -20,7 +20,7 @@ function toolStateOf(name, group, agentTools, perms, floors, neverAsked) {
 }
 
 /** What a save sends: the tools that are on (with any the page does not list, kept), and only the settings that differ from their group's. */
-function toolsSaved(rows, agentTools, perms) {
+function toolsSaved(rows, agentTools, perms, fullAccess) {
   var listed = {}, tools = [], own = {};
   rows.forEach(function (row) {
     listed[row.name] = true;
@@ -33,6 +33,7 @@ function toolsSaved(rows, agentTools, perms) {
   var permissions = {};
   if (perms.groups) permissions.groups = perms.groups;
   if (Object.keys(own).length) permissions.tools = own;
+  if (fullAccess) permissions.fullAccess = true;
   return { tools: tools, toolPermissions: permissions };
 }
 
@@ -41,11 +42,16 @@ function toolsSaved(rows, agentTools, perms) {
  * cannot be read at all (not this agent's driver), the plain on/off list stands in.
  */
 function toolChoices(agent, creating) {
-  var box = el("div", "toolrows"), rows = null, plain = null, perms = {};
+  var box = el("div", "toolrows"), rows = null, plain = null, perms = {}, full = null;
   box.appendChild(el("p", "why", t("ui.next.auto.reading")));
   getJson("/api/agents/tool-permissions?agent=" + encodeURIComponent(creating ? "" : agent.id)).then(function (got) {
     perms = got.permissions || {}; rows = [];
     box.replaceChildren();
+    // Full access (tool-permissions.ts): nothing this agent does waits for anyone; only its owner or an administrator may change it.
+    var fullLine = el("label", "toolrow"); full = el("input"); full.type = "checkbox"; full.checked = perms.fullAccess === true;
+    full.disabled = got.mayChangeFullAccess === false; full.setAttribute("data-full-access", "");
+    fullLine.appendChild(full); fullLine.appendChild(el("span", "", t("ui.next.tools.fullAccess")));
+    box.appendChild(fullLine); box.appendChild(el("p", "why", t("ui.next.tools.fullAccessWhy")));
     TOOL_GROUP_ORDER.concat(Object.keys(got.groups || {}).filter(function (group) { return TOOL_GROUP_ORDER.indexOf(group) < 0; })).forEach(function (group) {
       var names = (got.groups || {})[group] || [];
       if (!names.length) return;
@@ -60,6 +66,6 @@ function toolChoices(agent, creating) {
       });
     });
   }, function () { plain = toolPicker(creating ? null : agent.tools); box.replaceChildren(plain.node); });
-  return { node: box, value: function () { return rows ? toolsSaved(rows, creating ? null : agent.tools, perms) : plain ? { tools: plain.value() } : {}; } };
+  return { node: box, value: function () { return rows ? toolsSaved(rows, creating ? null : agent.tools, perms, full ? full.checked : perms.fullAccess === true) : plain ? { tools: plain.value() } : {}; } };
 }
 `;

@@ -14,6 +14,7 @@
 import { changesFor, configDiff, type ConfigVersion, switchesInConversation } from "../agents/config-versions.ts";
 import type { AgentRegistry } from "../agents/registry.ts";
 import { apiError } from "./api-error.ts";
+import { fullAccessChangeRefused } from "./tool-permission-routes.ts";
 
 export async function configVersionRoute(
   route: string,
@@ -21,6 +22,8 @@ export async function configVersionRoute(
   deps: {
     registry: AgentRegistry;
     refused: (agentId: string) => boolean;
+    /** Whether this caller may turn the agent's full access on or off (its owner or an administrator). */
+    mayChangeFullAccess?: (agentId: string) => boolean;
     readJson: () => Promise<Record<string, unknown>>;
     /** Who is saving, as a version names them. */
     by: () => string;
@@ -60,6 +63,8 @@ export async function configVersionRoute(
   const target = versionOf(body.version);
   if (target === undefined) return { status: 404, body: apiError("version-unknown") };
   const before = record.profile;
+  // Going back to a version is a save like any other: it may not give or take full access for someone who could not.
+  if (fullAccessChangeRefused(before.toolPermissions, target.config.toolPermissions ?? null, () => deps.mayChangeFullAccess?.(agentId) !== false)) return { status: 403, body: apiError("full-access-owner") };
   const after = deps.registry.update(agentId, changesFor(target.config)).profile;
   const made = store.saved(agentId, after, deps.by(), { before, restoredFrom: target.n });
   deps.log(`agent ${after.name} (${agentId}) went back to configuration version ${target.n} as version ${made.n}`);

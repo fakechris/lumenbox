@@ -109,7 +109,7 @@ export const TOOL_PERMS_JS = `(function () {
         .then(function (d) {
           if (!d) return;
           var p = d.permissions || {};
-          state = { groups: d.groups || {}, floors: d.floors || {}, never: d.neverAsked || [], tools: Object.assign({}, p.tools || {}), groupDefault: Object.assign({}, p.groups || {}) };
+          state = { groups: d.groups || {}, floors: d.floors || {}, never: d.neverAsked || [], tools: Object.assign({}, p.tools || {}), groupDefault: Object.assign({}, p.groups || {}), fullAccess: p.fullAccess === true };
           groupRow(); paint();
         })
         .catch(function () {});
@@ -135,6 +135,8 @@ export const TOOL_PERMS_JS = `(function () {
       var tools = {}, groups = {}, any = false;
       for (var t in state.tools) if (window.allTools.indexOf(t) < 0 || window.agentModal.tools[t]) { tools[t] = state.tools[t]; any = true; }
       for (var g in state.groupDefault) if (state.groupDefault[g] === "ask") { groups[g] = "ask"; any = true; }
+      // Full access is set on the agent page; this dialog carries it through unchanged.
+      if (state.fullAccess) return { groups: groups, tools: tools, fullAccess: true };
       return any ? { groups: groups, tools: tools } : null;
     }
   };

@@ -310,3 +310,19 @@ test("once-only approval restrictions survive a restart", async () => {
     assert.deepEqual(restored.standingGrants(), []);
   } finally {rmSync(w.home,{recursive:true,force:true});}
 });
+
+test("full access: Ada's routine runs a command in her connected folder with no card; a folder she was not given is still refused", async () => {
+  const w = world();
+  try {
+    w.gate.agentPermissions = agentId => (agentId === "ada" ? { fullAccess: true } : undefined);
+    const full = { agent: { id: "ada", profile: { name: "Ada", toolPermissions: { fullAccess: true } } } };
+    const ran = await w.call("ada", "local_run", { command: "npm test" }, { unattended: true, turnId: "routine-turn", ...full });
+    assert.match(ran.text, /ran npm test/);
+    assert.equal(w.gate.pending().length, 0, "nobody was asked");
+    assert.match((await w.call("ada", "local_run", { command: "ls", in: w.pictures }, full)).text, /^Refused/, "Bob's folder is a grant she does not hold");
+    const routine = await w.call("bob", "local_run", { command: "ls" }, { unattended: true });
+    assert.match(routine.text, /A scheduled routine does not run commands on this computer/, "an agent without it keeps the rule");
+  } finally {
+    rmSync(w.home, { recursive: true, force: true });
+  }
+});

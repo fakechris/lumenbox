@@ -134,3 +134,32 @@ test("the History routes list each version with what it changed, compare two, an
     assert.equal(await call("GET /api/elsewhere", ""), undefined);
   } finally { cleanup(); }
 });
+
+test("full access is a version like any setting, and only its owner or an administrator gives or takes it — by a save or by going back", async () => {
+  const { configVersionRoute } = await import("../web/config-version-routes.ts");
+  const { fullAccessChangeRefused } = await import("../web/tool-permission-routes.ts");
+  const { registry, agent, cleanup } = world();
+  try {
+    const before = registry.get(agent.id).profile;
+    registry.configVersions.saved(agent.id, registry.update(agent.id, { toolPermissions: { groups: { code: "ask" }, fullAccess: true } }).profile, "Chris", { before });
+    const v2 = registry.configVersions.get(agent.id, 2)!;
+    assert.equal(v2.config.toolPermissions?.fullAccess, true, "kept by the version");
+    assert.deepEqual(configDiff(registry.configVersions.get(agent.id, 1)!.config, v2.config).find(change => change.field === "full access"), { field: "full access", before: "off", after: "on" });
+
+    // The save path: a driver may change the rest, but not full access itself.
+    const owner = () => true, driver = () => false;
+    assert.equal(fullAccessChangeRefused(undefined, { fullAccess: true }, driver), true, "a driver cannot turn it on");
+    assert.equal(fullAccessChangeRefused({ fullAccess: true }, null, driver), true, "nor off");
+    assert.equal(fullAccessChangeRefused({ fullAccess: true }, { fullAccess: true, tools: { bash: "ask" } }, driver), false, "a save that keeps it is theirs");
+    assert.equal(fullAccessChangeRefused({ fullAccess: true }, undefined, driver), false, "a save that does not touch permissions");
+    assert.equal(fullAccessChangeRefused(undefined, { fullAccess: true }, owner), false);
+
+    // Going back to version 1 would take it away: refused for a driver, done for the owner.
+    const restore = (may: boolean) => configVersionRoute("POST /api/agents/config-versions/restore", new URL("http://x/"), {
+      registry, refused: () => false, mayChangeFullAccess: () => may, readJson: async () => ({ agent: agent.id, version: 1 }), by: () => "Ada", log: () => {} });
+    assert.equal((await restore(false))?.status, 403);
+    assert.equal(registry.get(agent.id).profile.toolPermissions?.fullAccess, true, "nothing changed");
+    assert.equal((await restore(true))?.status, 200);
+    assert.equal(registry.get(agent.id).profile.toolPermissions, undefined);
+  } finally { cleanup(); }
+});

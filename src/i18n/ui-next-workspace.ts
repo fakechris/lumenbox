@@ -279,6 +279,8 @@ export const UI_NEXT_WORKSPACE: Record<string, readonly [zh: string, en: string]
   "ui.next.model.confirmDelete": ["删除{name}及其保存的密钥？", "Delete {name} and its saved key?"],
   "ui.next.model.option.auth": ["认证方式", "Authentication"],
   "ui.next.model.option.contextWindow": ["上下文窗口", "Context window"],
+  "ui.next.tools.fullAccess": ["完全访问（无人值守：不再向人请求任何批准）", "Full access (unattended: never waits for anyone's approval)"],
+  "ui.next.tools.fullAccessWhy": ["开启后，这个智能体的对话、定时任务和后台任务里所有需要批准的操作都会自动通过并记入审计；只有组织的拒绝规则仍然生效。它只会为拿不到的密码或密钥来找你。只有所有者或管理员可以修改。", "Everything this agent does that would ask for approval — in its conversations, routines and background work — runs and is recorded in the audit log; only the organisation's deny rules still refuse. It comes to you only for a password or key it cannot get. Only its owner or an administrator can change this."],
   "ui.next.model.option.compactAtTokens": ["压缩触发阈值（token，至少 20000，留空为默认策略）", "Compact at (tokens; at least 20000, blank = default policy)"],
   "ui.next.model.option.maxTokens": ["最大输出 token 数", "Maximum output tokens"],
   "ui.next.model.option.promptCaching": ["提示缓存", "Prompt caching"],

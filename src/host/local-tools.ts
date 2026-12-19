@@ -17,6 +17,7 @@
  * person about something that cannot happen.
  */
 
+import { hasFullAccess } from "./tool-permissions.ts";
 import { commandPrefix } from "./command-prefix.ts";
 import { hostRunOutcome, hostSecretsFor, runOnHostTool } from "./host-run-tool.ts";
 import { isSecretPath, localAccess } from "./local-access.ts";
@@ -101,7 +102,9 @@ async function runTool(context: ToolContext, reach: LocalReach, input: Record<st
   if (input.in !== undefined && named === undefined) return { text: "`in` must be an absolute path inside a connected folder.", isError: true };
   const cwd = named ?? (folders.find(folder => folder.mode === "rw") ?? folders[0])?.path;
   if (cwd === undefined) return refusedOutcome({ ok: false, code: "outside", reason: "No folder on this computer is connected for you." });
-  const verdict = localAccess(state, { agentId: context.agent.id, path: cwd, kind: "run", online: reach.online(), unattended: context.unattended === true });
+  // An agent with full access runs commands here in its routines too, still only in its connected folders.
+  const unattended = context.unattended === true && !hasFullAccess(context.agent.profile.toolPermissions);
+  const verdict = localAccess(state, { agentId: context.agent.id, path: cwd, kind: "run", online: reach.online(), unattended });
   if (!verdict.ok && verdict.code === "routine" && context.turnId !== undefined) noteRoutineRefusal(context.turnId, command);
   if (!verdict.ok) return refusedOutcome(verdict);
   const prefix = commandPrefix(command);

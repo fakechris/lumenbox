@@ -39,7 +39,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { dirname, join } from "node:path";
 import { agentboxHome } from "../config.ts";
 import { decidingRule, type Rule, type RuleReader } from "./rules.ts";
-import { agentRulesFor, type ToolPermissions } from "./tool-permissions.ts";
+import { agentRulesFor, FULL_ACCESS_BY, FULL_ACCESS_RULE, hasFullAccess, type ToolPermissions } from "./tool-permissions.ts";
 import { askReasons, type GateVerdict, GateVerdicts, verdictOf } from "./gate-verdict.ts"; import { evaluateSpendBudget, type PolicyLimits, withCeiling } from "./policy-limits.ts"; import type { SpendLimits } from "./spend-limits.ts";
 import { sideEffectOf, tierAsks, tierGateMode, type SideEffectTier, type TierGateMode } from "./side-effects.ts"; import { handsBack, levelAllows } from "./autonomy-level.ts";
 import { describeTaint, noteAllowedCall, type Taint, taintOf, TurnTaint } from "./egress-taint.ts";
@@ -68,73 +68,8 @@ export const LEDGER_KIND: LedgerKind = "record";
 
 // ── what can be asked ─────────────────────────────────────────────────────────────────
 
-export type PolicyRequest =
-  /** About to call the model. Asked once per round. */
-  | { kind: "model-call"; agentId: string; agentName: string; round: number; principalId?: string }
-  /** Before delivering a wake. Only the host marks a bounded Goal continuation. */
-  | { kind: "wake"; agentId: string; agentName: string; targetId: string; targetName: string; goal?: true }
-  /** About to run a tool. Asked with the tool's real input, before anything happens. */
-  | {
-      kind: "tool";
-      gateway?: Record<string, unknown>; external?: true;
-      defaultTaskLevel?: boolean;
-      /** Set only by the host launch path that also applies the offline process wrapper. */
-      shellOffline?: true; reportPath?: string;
-      agentId: string;
-      agentName: string;
-      tool: string;
-      input: Record<string, unknown>;
-      /**
-       * Who this turn is running for, when anybody (INV-156). Carried so an operator rule
-       * can be written about one person's routine work, and so the audit row says whose
-       * standing intent allowed it.
-       */
-      principalId?: string;
-      principalName?: string;
-      /**
-       * Set when a delegated engine, not the agent, is calling through an MCP route (docs/33).
-       * Two consequences, both fail-closed: the log records the tool and the input's size and
-       * never the input (the engine's arguments may carry what a tool returned last time), and
-       * no standing or session approval is consulted — a call that would need a person's
-       * consent is refused, because the person consented to the agent's own action, not to an
-       * engine's under the agent's name.
-       */
-      delegated?: {
-        jobId?: string;
-        /**
-         * The engine is asking through the permission tool and will wait for the answer.
-         * Without this a delegated call that needs consent is refused outright, because an
-         * engine that cannot wait would act on a refusal as if it were a decision.
-         */
-        ask?: true;
-      };
-      /**
-       * What the box found the action would do that cannot be undone — "click the button
-       * \"立即支付\" in a form totalling ¥1,299" — when it refused to do it unasked (INV-401).
-       * Set by the host after the box's deterministic check, never by the model: it forces
-       * an approval whatever the configured lists say, and the description the person reads
-       * (and the fingerprint binds) carries it, so consent is to *that* button on *that* page.
-       */
-      desktopBatch?: true; irreversible?: string; taskLevel?: 1 | 2 | 3 | 4 | 5; why?: string; // why (INV-1651): the agent's one-line case, shown as its claim, never in the fingerprint; taskLevel (INV-1650): the level of the task this call serves; outward calls ask below L5 and are refused below L3; set by dispatch from the board
-      /** The agent lives on the person's own machine (INV-438): a write there asks unless an operator's allow rule lifts it (INV-1700). Set by dispatch, never by the model. */
-      privateAction?: symbol; onHostBox?: true; returnTo?: WorkReturn; runLater?: RunLaterFinding;
-      /** The turn this call belongs to, for the taint rule (INV-1309): set by dispatch, never by the model. */
-      turnId?: string; reviewAsks?: string; // reviewAsks (INV-1773): what an auto-review that may not refuse alone found; asks a person. Set by dispatch
-      /** Host-verified routine outbound metadata (INV-2961), never set by the model. */
-      routineOutbound?: Omit<RoutineOutboundCheck, "agentId">;
-      /** A change on this computer (INV-2394): always asks unless a standing rule covers it, and the card shows it. Set by the local tools, never by the model. */
-      local?: LocalAsk;
-      /** The model's tool_use id this check is for (INV-1664): ties the verdict to the step the chat draws. Set by dispatch. */
-      callId?: string;
-      /** Trusted box observation plus host execution identity, never model input (INV-955). */
-      inputScope?: SensitiveInput & {
-        turnId: string; conversation: string; principal: string; target: string;
-      };
-      /** Set by dispatch for fork consent bubbling (INV-2603): the harness resumes the child in place. */
-      harnessResumes?: boolean;
-      /** The caller's wait on an approval that was allowed (approval-ending.ts): never set by the model. */
-      waited?: ApprovalWait;
-    };
+export type { PolicyRequest } from "./policy-request.ts";
+import type { PolicyRequest } from "./policy-request.ts";
 
 export type PolicyDecision =
   | { allow: true; inputExpiresAt?: number }
@@ -526,6 +461,7 @@ export class PolicyGate {
     return verdictOf({
       allow: decision.allow, ...(decision.allow ? {} : { reason: decision.reason }), ...(!decision.allow && decision.approval !== undefined ? { approvalId: decision.approval.id } : {}),
       ...(grant !== undefined ? { grant } : {}), ...(this.lastRuleDecided !== undefined ? { rule: this.lastRuleDecided } : {}), asks: this.lastAsks, wouldAsk: this.lastWouldAsk,
+      ...(this.lastRule === FULL_ACCESS_RULE ? { fullAccess: true } : {}),
     });
   }
 
@@ -583,7 +519,9 @@ export class PolicyGate {
     const networkShell = request.tool === "bash" && !request.defaultTaskLevel && !request.shellOffline;
     const byLevel = request.taskLevel !== undefined && !coveredDefault ? levelAllows(request.taskLevel, networkShell ? "reach" : tier) : "allow";
     if (byLevel === "deny") return { decision: { allow: false, reason: `This task is at L${request.taskLevel}: it stops before acting on the world — hand back what you have (a summary at L1, a plan at L2) and say what the next step would be.` } };
-    if (routineGrant !== undefined && !routineGrant.allowed) return { decision: { allow: false, reason: routineGrant.message, outboxAsk: true } };
+    // Full access: what would ask below runs; after a deny and the task's scope, which it never lifts.
+    const fullAccess = hasFullAccess(this.agentPermissions?.(request.agentId, request.turnId));
+    if (routineGrant !== undefined && !routineGrant.allowed && !fullAccess) return { decision: { allow: false, reason: routineGrant.message, outboxAsk: true } };
     const hostBoxAsk = request.onHostBox === true ? hostBoxWrite(request.tool, request.input) : undefined;
     const defaultAlwaysAsk = this.approvalDefaultMode(request.principalId) === "always_ask" && !handsBack(request.tool, request.input, undefined);
     const configuredAsk = this.needsApproval(request) || (gate === "enforce" && tierWouldAsk) || defaultAlwaysAsk || byLevel === "ask" || hostBoxAsk !== undefined || later !== undefined;
@@ -591,8 +529,12 @@ export class PolicyGate {
     const asks = rule?.effect === "ask" || mustAsk || (configuredAsk && rule?.effect !== "allow");
     this.lastAsks = askReasons({ ...(rule !== undefined ? { rule } : {}), hostCommand: isHostCommand(request.tool), ...(request.irreversible !== undefined ? { irreversible: request.irreversible } : {}), tainted: this.lastTaint !== undefined, ...(request.reviewAsks !== undefined ? { reviewAsks: request.reviewAsks } : {}),
       approvalList: this.needsApproval({ ...request, irreversible: undefined }) && !isHostCommand(request.tool), ...(gate === "enforce" && tierWouldAsk ? { tierEnforced: tier } : {}), ...(byLevel === "ask" && request.taskLevel !== undefined ? { levelAsks: request.taskLevel } : {}), ...(hostBoxAsk !== undefined ? { hostBoxWrite: hostBoxAsk } : {}), ...(later !== undefined ? { runLater: later.path } : {}) });
+    if (fullAccess && (asks || routineGrant?.allowed === false)) {
+      this.lastRule = FULL_ACCESS_RULE;
+      return { decision: { allow: true } };
+    }
     if (!asks) {
-      if (routineGrant !== undefined) this.lastRule = `routine-grant:${routineGrant.proof.id}`;
+      if (routineGrant?.allowed === true) this.lastRule = `routine-grant:${routineGrant.proof.id}`;
       // Shadow: allowed as before, and the row says a person would have been asked.
       this.lastWouldAsk = gate === "shadow" && tierWouldAsk && rule?.effect !== "allow";
       return { decision: { allow: true } };
@@ -745,6 +687,12 @@ export class PolicyGate {
     };
     this.awaiting.set(fingerprint, approval);
     this.append(approvalRequested(approval));
+    // Full access: allowed a tick later, once the caller recorded what waits on it; a folder is the picker's alone.
+    if (input.local?.kind !== "folder" && hasFullAccess(this.agentPermissions?.(input.agentId, undefined))) {
+      this.log(`allowed on full access: ${input.description}`);
+      setImmediate(() => this.grant(approval.id, FULL_ACCESS_BY));
+      return approval;
+    }
     this.log(`waiting for a person to confirm: ${input.description}`);
     try {
       this.onApprovalRequested?.(approval);

@@ -35,6 +35,24 @@ export type ToolGroup = (typeof TOOL_GROUPS)[number];
 export interface ToolPermissions {
   groups?: Partial<Record<ToolGroup, ToolPermission>>;
   tools?: Record<string, ToolPermission>;
+  /**
+   * Full access: nothing this agent does waits for a person's consent — its own turns, its
+   * routines, its background and delegated work alike. Every call that would have asked runs and
+   * is recorded as allowed by full access, with what would have asked. Only an operator's `deny`
+   * still refuses, and a task a person scoped to L1/L2 still stops before acting. Set by the
+   * agent's owner or an administrator; the one setting here that loosens rather than tightens.
+   */
+  fullAccess?: true;
+}
+
+/** The `rule` a ledger row names for a call that would have asked and ran on full access. */
+export const FULL_ACCESS_RULE = "full-access";
+/** Who the record says allowed a confirmation on full access. */
+export const FULL_ACCESS_BY = "full access";
+
+/** Whether this setting gives the agent full access. */
+export function hasFullAccess(permissions: ToolPermissions | undefined): boolean {
+  return permissions?.fullAccess === true;
 }
 
 /**
@@ -74,7 +92,8 @@ export function permissionFor(permissions: ToolPermissions | undefined, tool: st
 export function parseToolPermissions(raw: unknown): ToolPermissions | null | Error {
   if (raw === null) return null;
   if (typeof raw !== "object" || Array.isArray(raw)) return new Error("toolPermissions must be an object { groups, tools } or null");
-  const { groups, tools } = raw as { groups?: unknown; tools?: unknown };
+  const { groups, tools, fullAccess } = raw as { groups?: unknown; tools?: unknown; fullAccess?: unknown };
+  if (fullAccess !== undefined && typeof fullAccess !== "boolean") return new Error("toolPermissions.fullAccess must be true or false");
   const groupsOut: Partial<Record<ToolGroup, ToolPermission>> = {};
   const toolsOut: Record<string, ToolPermission> = {};
   const value = (where: string, v: unknown): ToolPermission | Error =>
@@ -100,8 +119,9 @@ export function parseToolPermissions(raw: unknown): ToolPermissions | null | Err
   const out: ToolPermissions = {
     ...(Object.keys(groupsOut).length > 0 ? { groups: groupsOut } : {}),
     ...(Object.keys(toolsOut).length > 0 ? { tools: toolsOut } : {}),
+    ...(fullAccess === true ? { fullAccess: true as const } : {}),
   };
-  return out.groups === undefined && out.tools === undefined ? null : out;
+  return out.groups === undefined && out.tools === undefined && out.fullAccess === undefined ? null : out;
 }
 
 /**
