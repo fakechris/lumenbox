@@ -12,8 +12,9 @@ import { applyUpdate, dockerUpdateDeps, updateAdvice } from "../src/box/box-upda
 import { verifyBox } from "../src/box/preflight.ts";
 import { BoxClient, assertCompatible } from "../src/box/client.ts";
 
-const stableCommit = "62539aac54325d6806c831249114d2261d1af840";
-const published = "fakechris/lumenbox@sha256:ebbe569b2e5aba77813956a89e714ae3ddfb8d06ba552f7b97db4e4180f4b4db";
+// The release a user upgrades from: v0.5.11's commit, and its Box image as its release notes list it.
+const stableCommit = "45f1926f6f1a791e2804491ec6fbb2f3571d381e";
+const published = "fakechris/lumenbox@sha256:7b5f77d71e4fea0dbdd5163c754dde3561536bbe7b2b7d0d49b4e0dd1413ee58";
 const [checkout, candidate, report, local] = process.argv.slice(2);
 assert.ok(checkout && candidate && report);
 if (local) assert.ok(!process.env.CI && /^p1-local-[a-z0-9.-]+:old$/.test(local));
@@ -41,6 +42,7 @@ const currentCommit = git(".");
 const home = mkdtempSync(join(tmpdir(), "box-matrix-"));
 process.env.AGENTBOX_HOME = home;
 
+let oldCapabilities;
 async function exercise(legacy, image) {
   const host = legacy ? stableClient : { BoxClient, assertCompatible };
   const baseUrl = (await target.status()).boxdUrl;
@@ -60,8 +62,10 @@ async function exercise(legacy, image) {
   assert.equal(health.build.commit, image === oldId ? stableCommit : currentCommit);
   host.assertCompatible(health, "matrix");
   if (!legacy) assert.equal(row.selected, 1);
-  if (image === oldId) assert.equal(health.capabilities, undefined);
-  else assert.ok(health.capabilities.includes("fs.upload-part"));
+  // Both advertise what they can do since v0.5.11; the current Box keeps every capability the one it replaces had.
+  assert.ok(health.capabilities.includes("fs.upload-part"));
+  if (image === oldId) oldCapabilities = health.capabilities;
+  else for (const capability of oldCapabilities ?? []) assert.ok(health.capabilities.includes(capability), `the new Box still offers ${capability}`);
   assert.ok(Array.isArray((await client.jobs()).jobs));
   if (!legacy) {
     const upload = await client.uploadPart({ path: "/home/box/work/matrix.txt", id: "12345678", offset: 0, base64: "b2s=", done: true });
