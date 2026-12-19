@@ -280,6 +280,16 @@ describe("a catalog that cannot be cleaned or read", () => {
       const store = new OrgSharedCatalogStore(dir);
       assert.equal(readFileSync(file, "utf8"), JSON.stringify(broken), "nothing was written back over the stored records");
       assert.equal(store.listAll().length, 3, "the item that could not be cleaned is still there");
+      // Kept, and shown to nobody as it is: members do not get it, the admin is told it is there and why, and it is not offered.
+      const member = await callRoute(store, { route: "GET /api/org-catalog", role: "driver", principalId: "u-bob" });
+      assert.equal(JSON.stringify(member.body).includes("item-odd"), false);
+      assert.equal("needsAttention" in member.body, false);
+      const adminView = await callRoute(store, { route: "GET /api/org-catalog", role: "admin", principalId: "u-admin" });
+      assert.equal((adminView.body.items as { id: string }[]).some(item => item.id === "item-odd"), false);
+      assert.deepEqual((adminView.body.needsAttention as { id: string }[]).map(item => item.id), ["item-odd"]);
+      assert.equal(JSON.stringify(adminView.body.needsAttention).includes("12345"), false, "named and explained, not shown");
+      assert.equal((await callRoute(store, { route: "POST /api/org-catalog/toggle", role: "driver", principalId: "u-bob", body: { id: "item-odd" } })).status, 404);
+      assert.equal((await callRoute(store, { route: "POST /api/org-catalog/review", role: "admin", principalId: "u-admin", body: { id: "item-odd", action: "approve_shared" } })).status, 409);
 
       writeFileSync(file, "{ not json");
       const unreadable = new OrgSharedCatalogStore(dir);

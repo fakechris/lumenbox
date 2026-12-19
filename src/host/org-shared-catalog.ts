@@ -274,12 +274,26 @@ export class OrgSharedCatalogStore {
     // An item saved before the cleaning knew a shape keeps no credential of it: cleaned as it is read, and written so
     // (INV-2811). One that cannot be cleaned is kept as it was and nothing is written back, so no record is lost to it.
     const failed: string[] = [];
-    const items = stored.map(item => { try { return cleanedItem(item); } catch (error) { failed.push(`${item?.id ?? "?"}: ${error instanceof Error ? error.message : String(error)}`); return item; } });
+    this.notCleaned.clear();
+    const items = stored.map(item => {
+      try { return cleanedItem(item); } catch (error) {
+        const why = error instanceof Error ? error.message : String(error);
+        failed.push(`${item?.id ?? "?"}: ${why}`); this.notCleaned.set(item?.id, why);
+        return item;
+      }
+    });
     this.data = { allowDirectMemberShare: raw?.allowDirectMemberShare === true, items };
     if (failed.length > 0) console.error(`organisation catalog: ${failed.length} item(s) could not be cleaned and were left as stored: ${failed.join("; ")}`);
     else if (JSON.stringify(items) !== JSON.stringify(stored)) this.save();
   }
   private unreadable = false;
+  /**
+   * Items kept as stored because they could not be cleaned, with why (INV-2811). Kept, so nothing is lost; never shown or
+   * offered to members as they are, since what they hold was not checked. Known from this load, not stored.
+   */
+  private readonly notCleaned = new Map<string, string>();
+  /** Why an item could not be cleaned, or undefined when it was. */
+  cleanFailure(id: string): string | undefined { return this.notCleaned.get(id); }
   private save(): void {
     mkdirSync(dirname(this.filePath), { recursive: true });
     if (this.unreadable) { setAside(this.filePath, message => console.error(`organisation catalog: ${message}`)); this.unreadable = false; }

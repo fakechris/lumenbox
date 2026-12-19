@@ -215,6 +215,10 @@ function renderOrgCatalogAdminBlock(view) {
   } else {
     sec.appendChild(el("p", "why", t("ui.next.shcat.noPending")));
   }
+  // Items kept as stored because their credentials could not be cleaned: shown to the admin only, by name and why (INV-2811).
+  (data.needsAttention || []).forEach(function (item) {
+    sec.appendChild(el("p", "why", t("ui.next.shcat.notCleaned", { name: item.name, reason: item.reason })));
+  });
   view.appendChild(sec);
 }
 `;

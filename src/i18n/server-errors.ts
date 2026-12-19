@@ -498,6 +498,7 @@ export const SERVER_ERRORS = {
   "err.org-catalog-denied": ["你没有权限访问或操作组织共享库。", "Permission denied."],
   "err.org-catalog-name-required": ["请填写要分享的 MCP 或技能名称。", "Name is required."],
   "err.org-catalog-volatile-path": ["检测到非持久化临时路径（如 /tmp），请改用 $LUMENBOX_TOOLS 或工作卷路径后再分享。", "Detected non-persistent temporary path (such as /tmp). Move tools under $LUMENBOX_TOOLS or the work volume before sharing."],
+  "err.org-catalog-not-cleaned": ["这一项的凭据没能清理（{why}），所以不能发布。请移除它，或让作者重新提交。", "This item's credentials could not be cleaned ({why}), so it cannot be published. Remove it, or have its author submit it again."],
   "err.org-catalog-review-invalid": ["审核动作必须是 approve_shared 或 reject。组织必装已不再提供：它承诺的自动安装从未实现。", "Review action must be approve_shared or reject. Org required is no longer offered: the installation it promised was never performed."],
   "err.org-catalog-not-found": ["未找到指定的共享库条目。", "Shared catalog item not found."],
 } as const satisfies Record<string, readonly [zh: string, en: string]>;

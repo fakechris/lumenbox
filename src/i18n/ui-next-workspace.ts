@@ -546,6 +546,7 @@ export const UI_NEXT_WORKSPACE: Record<string, readonly [zh: string, en: string]
   "ui.next.shcat.allowDirectShare": ["允许成员直接发布到社内共享库（免审核；仅限共享轨，不可设为组织必装）", "Allow members to publish directly to the shared catalog (opt-in track only, never org required)"],
   "ui.next.shcat.approveShared": ["批准进共享库", "Approve to shared"],
   "ui.next.shcat.reject": ["驳回", "Reject"],
+  "ui.next.shcat.notCleaned": ["“{name}”的凭据没能清理（{reason}），成员看不到它。请移除它，或让作者重新提交。", "“{name}”: its credentials could not be cleaned ({reason}), so members do not see it. Remove it, or have its author submit it again."],
   "ui.next.shcat.noPending": ["当前没有待审核的共享提交。", "No pending shared catalog submissions."],
   // ── Security center two-step confirmations (INV-2793) ────────────────────────────────────────
   "ui.next.perm.clearBrowserSure": ["确认清除浏览器 Cookie", "Confirm clear cookies"],
