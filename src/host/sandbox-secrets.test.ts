@@ -26,7 +26,7 @@ function world() {
     // The command prints the value back the ways a careless CLI might: whole, base64'd, percent-encoded.
     exec: async (command: string, options: { env?: Record<string, string>; stdinEnv?: string }) => {
       sent.push({ command, ...(options.env !== undefined ? { env: options.env } : {}), ...(options.stdinEnv !== undefined ? { stdinEnv: options.stdinEnv } : {}) });
-      const value = options.env?.AIMDR_COPILOT_API_KEY ?? "";
+      const value = options.env?.ACME_COPILOT_API_KEY ?? "";
       return { stdout: `key=${value}\nb64=${Buffer.from(value).toString("base64")}\nurl=${encodeURIComponent(value)}\n`, stderr: `warning: ${value}`, exit_code: 0, timed_out: false, timeout_ms: 120_000 };
     },
     startJob: async (command: string, options: { env?: Record<string, string> }) => {
@@ -46,21 +46,21 @@ function world() {
 test("a sandbox command names a secret the person let its sandbox use: the box gets it for that command, and what comes back holds no form of it (INV-2496)", async () => {
   const { audit, vault, sent, context, cleanup } = world();
   try {
-    vault.setSecret({ id: "AIMDR_COPILOT_API_KEY", value: FAKE, grants: [{ holder: "agent:ada", sandbox: true }] });
-    const ran = await dispatchTool("bash", { command: "aimdr config init --copilot-api-key-stdin", secrets: ["AIMDR_COPILOT_API_KEY"], secret_stdin: "AIMDR_COPILOT_API_KEY" }, context("ada"));
+    vault.setSecret({ id: "ACME_COPILOT_API_KEY", value: FAKE, grants: [{ holder: "agent:ada", sandbox: true }] });
+    const ran = await dispatchTool("bash", { command: "acme config init --copilot-api-key-stdin", secrets: ["ACME_COPILOT_API_KEY"], secret_stdin: "ACME_COPILOT_API_KEY" }, context("ada"));
     assert.ok(!ran.isError, ran.text);
-    assert.deepEqual(sent[0], { command: "aimdr config init --copilot-api-key-stdin", env: { AIMDR_COPILOT_API_KEY: FAKE }, stdinEnv: "AIMDR_COPILOT_API_KEY" }, "in that command's environment and on its stdin; never in its text");
+    assert.deepEqual(sent[0], { command: "acme config init --copilot-api-key-stdin", env: { ACME_COPILOT_API_KEY: FAKE }, stdinEnv: "ACME_COPILOT_API_KEY" }, "in that command's environment and on its stdin; never in its text");
     for (const form of [FAKE, Buffer.from(FAKE).toString("base64")]) assert.ok(!ran.text.includes(form), `no ${form} in what the agent reads`);
-    assert.match(ran.text, /key=\[vault:AIMDR_COPILOT_API_KEY\]/);
-    assert.match(ran.text, /in this command's environment only \(AIMDR_COPILOT_API_KEY also on its stdin\)/);
+    assert.match(ran.text, /key=\[vault:ACME_COPILOT_API_KEY\]/);
+    assert.match(ran.text, /in this command's environment only \(ACME_COPILOT_API_KEY also on its stdin\)/);
     // A background job gets it the same way; `secret_stdin` needs a command that is waited for.
-    assert.ok(!(await dispatchTool("bash", { command: "aimdr watch", background: true, secrets: ["AIMDR_COPILOT_API_KEY"] }, context("ada"))).isError);
-    assert.deepEqual(sent[1]?.env, { AIMDR_COPILOT_API_KEY: FAKE });
-    const piped = await dispatchTool("bash", { command: "aimdr watch", background: true, secret_stdin: "AIMDR_COPILOT_API_KEY" }, context("ada"));
+    assert.ok(!(await dispatchTool("bash", { command: "acme watch", background: true, secrets: ["ACME_COPILOT_API_KEY"] }, context("ada"))).isError);
+    assert.deepEqual(sent[1]?.env, { ACME_COPILOT_API_KEY: FAKE });
+    const piped = await dispatchTool("bash", { command: "acme watch", background: true, secret_stdin: "ACME_COPILOT_API_KEY" }, context("ada"));
     assert.match(piped.text, /needs a command you wait for/);
     assert.equal(sent.length, 2, "and was not started");
     const lines = readFileSync(audit, "utf8").trim().split("\n").map(line => JSON.parse(line) as Record<string, unknown>);
-    assert.deepEqual(lines.map(line => [line.agentId, line.where, line.command, line.allowed]), [["ada", "sandbox", "aimdr config init", true], ["ada", "sandbox", "aimdr watch", true]], "each use: who, where, the command's first words");
+    assert.deepEqual(lines.map(line => [line.agentId, line.where, line.command, line.allowed]), [["ada", "sandbox", "acme config init", true], ["ada", "sandbox", "acme watch", true]], "each use: who, where, the command's first words");
     assert.ok(!readFileSync(audit, "utf8").includes(FAKE), "never the value");
   } finally {
     cleanup();
@@ -70,11 +70,11 @@ test("a sandbox command names a secret the person let its sandbox use: the box g
 test("another agent, an agent never granted it, and an agent granted it for this computer only are refused in plain words, and nothing runs (INV-2496)", async () => {
   const { vault, sent, context, cleanup } = world();
   try {
-    vault.setSecret({ id: "AIMDR_COPILOT_API_KEY", value: FAKE, grants: [{ holder: "agent:ada", sandbox: true }] });
+    vault.setSecret({ id: "ACME_COPILOT_API_KEY", value: FAKE, grants: [{ holder: "agent:ada", sandbox: true }] });
     vault.setSecret({ id: "HOST_ONLY", value: "FAKE-HOST-ONLY-0123456789", grants: [{ holder: "agent:ada" }] });
-    const other = await dispatchTool("bash", { command: "env", secrets: ["AIMDR_COPILOT_API_KEY"] }, context("bob"));
+    const other = await dispatchTool("bash", { command: "env", secrets: ["ACME_COPILOT_API_KEY"] }, context("bob"));
     assert.ok(other.isError);
-    assert.match(other.text, /AIMDR_COPILOT_API_KEY: not granted to you/);
+    assert.match(other.text, /ACME_COPILOT_API_KEY: not granted to you/);
     const missing = await dispatchTool("bash", { command: "env", secrets: ["NOBODY_HAS_THIS"] }, context("ada"));
     assert.match(missing.text, /NOBODY_HAS_THIS: not granted to you\. Ask for it with AskSecret/);
     const hostOnly = await dispatchTool("bash", { command: "env", secrets: ["HOST_ONLY"] }, context("ada"));
@@ -107,7 +107,7 @@ test("a worker cannot create AskSecret requests, and a parent without a live per
 test("a standing sandbox grant follows its holder across turns, CLI changes and restart, then stops on withdrawal", async t => {
   const { dir, audit, vault, sent, context, cleanup } = world();
   t.after(cleanup);
-  const id = "AIMDR_COPILOT_API_KEY";
+  const id = "ACME_COPILOT_API_KEY";
   const path = join(dir, "vault.json");
   const policyPath = join(dir, "policy.jsonl");
   const grant = { holder: "principal:kim", sandbox: true } as const;

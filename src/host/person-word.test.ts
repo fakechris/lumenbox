@@ -130,9 +130,9 @@ test("a typed message answers the newest request waiting on whoever typed it, of
   typed("call it Lumen");
   assert.deepEqual([go, act, tell].map(said), ["go ahead", "明白了，我上传到 /root 了", "call it Lumen"], "each next message answers the next newest: a go-ahead, a request to do something, a request for words");
   // Files with no words are the person speaking too (INV-2492): the newest request is answered by what they handed over.
-  const binary = ask("Binary", "Please do: send me the aimdr binary", "2026-11-30T12:30:00Z");
-  typed(handedFilesNote("", [{ path: "/home/box/work/chats/main/inbox/aimdr_0.2.0_linux_amd64", mimeType: "application/octet-stream", sizeBytes: 83886080 }]).trim());
-  assert.match(said(binary) ?? "", /随这条消息收到的文件: \/home\/box\/work\/chats\/main\/inbox\/aimdr_0\.2\.0_linux_amd64/, "a message of files alone settles the request it answers");
+  const binary = ask("Binary", "Please do: send me the acme binary", "2026-11-30T12:30:00Z");
+  typed(handedFilesNote("", [{ path: "/home/box/work/chats/main/inbox/acme_0.2.0_linux_amd64", mimeType: "application/octet-stream", sizeBytes: 83886080 }]).trim());
+  assert.match(said(binary) ?? "", /随这条消息收到的文件: \/home\/box\/work\/chats\/main\/inbox\/acme_0\.2\.0_linux_amd64/, "a message of files alone settles the request it answers");
   typed("and one more thing");
   assert.deepEqual([said(off), said(result)], [undefined, undefined], "one put off is not on show, and a result waiting to be accepted is accepted on its card");
   assert.ok(!told.some(text => /header|go ahead|root|Lumen/.test(text)), "and the member is not told the typed words a second time");

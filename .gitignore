@@ -22,8 +22,10 @@ docker/box/apt-lock/
 *.log
 *.webp
 
-# SecOps DingTalk template — local only, not pushed
+# Private templates — local only, not pushed
 src/host/catalog-data/templates/secops-dingtalk/
+src/host/catalog-data/templates/secops/
+src/host/catalog-data/templates/legacy/secops.lumenbox-template.json
 .DS_Store
 # Research and competitive analysis stay out of the repo (c11f918, 2026-08-18): useful to keep,
 # not useful to ship, and the reasoning they support belongs in commits and code comments
