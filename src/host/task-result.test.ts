@@ -250,3 +250,22 @@ for (const asked of [undefined, "please check"]) test(`submit, then a check is a
   assert.match(accepted, /- cohort table/);
   assert.doesNotMatch(accepted, /please check/);
 });
+
+// Nor is a status its holder sets after submitting: "done" with a closing word, or with none, ends the work and is not a
+// second result. Through the tool the model is given, as the review reproduced it.
+for (const closing of ["closing", undefined]) test(`submit, then its holder marks it done${closing ? " with a note" : ""}: the result is the submission`, async () => {
+  const { dispatchTool } = await import("./tools.ts");
+  const { tasks, as } = world();
+  const piece = tasks.create({ title: "Check", requester: ADA, assigneeId: BOB, conversation: "main" })!;
+  tasks.update(piece.id, { status: "doing" }, BOB);
+  const bob = { ...as(BOB), agent: { id: BOB, profile: { name: "Bob" } }, registry: { tryGet: () => undefined, boxOf: () => ({ id: "box" }), list: () => [] } } as unknown as ToolContext;
+  assert.ok(!(await dispatchTool("Tasks", { action: "submit", id: piece.id, note: "correct", evidence: ["source"] }, bob)).isError);
+  const version = tasks.get(piece.id)!.delivery!.version;
+  await dispatchTool("Tasks", { action: "update", id: piece.id, status: "done", ...(closing ? { note: closing } : {}) }, bob);
+  assert.equal(tasks.get(piece.id)!.status, "done");
+  const read = taskResult(tasks.get(piece.id), ADA).text;
+  assert.match(read, /Result:\ncorrect/);
+  assert.match(read, /- source/);
+  assert.match(read, new RegExp(`evidence version ${version}`));
+  assert.doesNotMatch(read, /closing|No note came/);
+});
