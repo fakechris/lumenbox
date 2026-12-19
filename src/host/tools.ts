@@ -1,7 +1,7 @@
 import { embeddedHostEnabled } from "../config.ts"; import { connectorTool, readCaller } from "./connector-tools.ts";
 import { beginComparison } from "./artifact-check.ts";
 import { offlineRefusal, taskCommand } from "./offline-task.ts";
-import { deliveryTool } from "./task-delivery-tools.ts"; import { PROPOSED_INSTEAD } from "./turn-standing.ts";
+import { deliveryTool } from "./task-delivery-tools.ts"; import { taskResultTool } from "./task-result.ts"; import { PROPOSED_INSTEAD } from "./turn-standing.ts";
 import { isDeliveryAction } from "./task-delivery.ts"; import { evidenceDigest } from "./review-dispatch.ts";
 import { executionTarget } from "./tool-roster.ts"; import { resolveAllowedMcpTools, type AllowedMcpTools } from "./mcp-view.ts";
 import { TASK_PROGRESS_TOOL, runTaskProgressTool } from "./task-progress-tool.ts";
@@ -1698,10 +1698,11 @@ evidence: {
         properties: {
           action: {
             type: "string",
-            enum: ["create", "take", "update", "list", "read", "propose_close", "submit", "request_check", "accept", "handoff"],
+            enum: ["create", "take", "update", "list", "read", "result", "propose_close", "submit", "request_check", "accept", "handoff"],
             description:
               "create a task; take one nobody holds (assigns it to you, status doing); update one's " +
-              "status/note; list the board; read current details of your assigned task.",
+              "status/note; list the board; read current details of your assigned task; result: what a task you created " +
+              "delivered (with deliverable: a file id, put in your box).",
           },
           id: { type: "string", description: "The task id, e.g. \"t12\". For read, take, update and propose_close." },
           due: { type: "string", description: "For create or update: when it is due, as YYYY-MM-DD or an ISO instant. A task past its due date wakes its assignee and nudges the requester; after " + TASK_NUDGES_BEFORE_ARCHIVE + " nudges with no movement an open or doing task is archived, while a blocked, review, waiting_on or goal task stays open." },
@@ -4567,6 +4568,7 @@ async function invokeTool(name: string, input: Record<string, unknown>, context:
       }
 
       if (isDeliveryAction(action)) return deliveryTool(board, input, context);
+      if (action === "result") return taskResultTool(board, input, context);
 
       if (action === "update") {
         const status = String(input.status ?? "");

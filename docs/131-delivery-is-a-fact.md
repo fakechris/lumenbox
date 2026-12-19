@@ -2,7 +2,7 @@
      title: Delivery is a fact: when a result goes into review, and when the work ends
      family: decision
      status: current
-     updated: 2026-12-18
+     updated: 2026-12-19
 -->
 # Delivery is a fact: when a result goes into review, and when the work ends
 
@@ -114,14 +114,38 @@ instead of given a meaning:
   what the product needs: it is how the 27 pairs behind INV-3290 were found, and the answer to them
   was to remove the event, not to settle each pair.
 
-## 3a. Not solved here: what the one who waits can read
+## 3a. What the one who asked can read
 
-With nobody between a piece and the work waiting on it, the agent that is woken cannot read what the
-piece delivered: a task's details are its assignee's, and the wake says only that it finished. A first
+With nobody between a piece and the work waiting on it, the agent that is woken could not read what the
+piece delivered: a task's details are its assignee's, and the wake said only that it finished. A first
 attempt put the delivery notes into the wake. It was withdrawn before merge: waiting on a task is not
 permission to read it, a clipped note kept the first cut and lost the correction, and a dropped piece's
-notes went out too. The question it skipped is why an agent that delegated work cannot read the result
-of that delegation. That is decided separately (INV-3289).
+notes went out too. The question it skipped was why an agent that delegated work could not read the
+result of that delegation.
+
+Decided 2026-12-19 (INV-3289). Agents keep their own contexts; what passes between them is a task, its
+result and its evidence.
+
+- **The one who asked reads the result, and only they.** `Tasks` `result` answers for a task whose
+  requester is the calling agent: the requester the host wrote when the agent created it, never a name
+  the model supplies. Waiting on a task grants nothing, nor does knowing its id; a piece of a piece is
+  its own requester's. Nothing is recorded to grant the read, so a restart changes nothing.
+- **What it returns is what came back.** For a task that ended as delivered (or waits for its
+  reviewer): who delivered it and when, the newest submission's note and evidence, and the files. Not
+  the description, which may carry the task's own credentials, nor the other agent's conversation,
+  calls or unfinished files. Notes written after the submission are not the result; a revision is a
+  new submission. Unfinished work says only that it is, and blocked work says why; work let go is said
+  to be let go, and its draft is not handed over.
+- **A file is the host's copy.** Asked for by id, it is put whole in the reader's own box under
+  `received/<task>/`, where the reader's own tools read it by their own rules for long files: nothing
+  is read from the other agent's box.
+- **The wake carries no result.** A waiter is told the pieces it waited on finished; the one who asked
+  for a piece is also told to read it with `Tasks result`.
+- A note is kept to 1,500 characters, as before; a longer one is now said to its writer, who is told to
+  put the whole result in a file.
+
+Boundary: whether an agent may still read is whether it can still make a call. An agent removed from
+the installation cannot; nothing narrower (a team or scope it has left) is checked here.
 
 ## 4. What a person sees
 

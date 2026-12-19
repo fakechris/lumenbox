@@ -99,11 +99,13 @@ export function saysNone(text: string): boolean {
 
 /**
  * The note a member delivered a task with: on its newest submission, which moves no status where nobody asked to see the
- * result first (INV-3282), or on its newest move to review or done, as a delivery was written before that.
+ * result first (INV-3282), or on its newest move to review or done, as a delivery was written before that. With what it
+ * pointed at: this is also what its requester reads back (task-result.ts, INV-3289).
  */
-function deliveredWith(task: Task): { at: string; note: string } | undefined {
-  const change = task.history.findLast(move => move.by === task.assigneeId && (move.delivery?.action === "submit" || move.status === "review" || move.status === "done") && (move.note ?? "").trim() !== "");
-  return change === undefined ? undefined : { at: change.at, note: change.note! };
+export function deliveredWith(task: Task): { at: string; note: string; evidence?: string[] } | undefined {
+  const change = task.history.findLast(move => move.by === task.assigneeId && (move.delivery?.action === "submit" || move.status === "review" || move.status === "done") &&
+    ((move.note ?? "").trim() !== "" || (move.evidence?.length ?? 0) > 0));
+  return change === undefined ? undefined : { at: change.at, note: change.note ?? "", ...(change.evidence?.length ? { evidence: change.evidence } : {}) };
 }
 
 /**

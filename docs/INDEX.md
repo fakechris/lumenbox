@@ -129,7 +129,7 @@ It takes precedence for this subject even where a historical decision still appl
 | [122-skill-provisioning](122-skill-provisioning.md) | Skill provisioning: installs and state that survive a box rebuild | current | 2026-12-07 |
 | [123-one-person-many-boxes](123-one-person-many-boxes.md) | One person, many boxes: the phone gathers them, a hand-over moves one whole | current | 2026-12-05 |
 | [129-autonomous-recovery](129-autonomous-recovery.md) | 自主恢复与可信交付的目标和验收原则 | current | 2026-12-13 |
-| [131-delivery-is-a-fact](131-delivery-is-a-fact.md) | Delivery is a fact: when a result goes into review, and when the work ends | current | 2026-12-18 |
+| [131-delivery-is-a-fact](131-delivery-is-a-fact.md) | Delivery is a fact: when a result goes into review, and when the work ends | current | 2026-12-19 |
 | [14-from-outside-reading](14-from-outside-reading.md) | Ideas taken from outside reading | current | 2026-08-26 |
 | [15-secrets-in-the-record](15-secrets-in-the-record.md) | R7: secrets an agent reads land in the record in clear | current | 2026-11-01 |
 | [16-long-work](16-long-work.md) | Finishing long work: the protocol, the cost, and the stop | current | 2026-10-20 |
