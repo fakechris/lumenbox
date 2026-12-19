@@ -985,6 +985,24 @@ export const STEPS = [
     act: async c => { await c.page.locator(".thread .card-inline-approval .acts button", { hasText: c.t("ui.next.card.allow.once") }).first().click(); await until(c.page, async () => (await c.seen()).consents.length > 0, 10000); await c.idle(); },
     expect: async (c, seen) => {
       const line = seen.consents.find(text => inc(text, "OpsOne")) ?? "";
+      // Replay the delayed receipts after the work, including on reload. They belong
+      // to the original fold, even though they reached the browser after delivery.
+      const quiet = await c.page.evaluate(() => {
+        const thread = document.createElement("div");
+        document.body.appendChild(thread);
+        try {
+          const past = Array.from({length: 28}, (_, i) => ({
+            kind: "consent", id: "expired-" + i, decision: "expired", detail: "walk-command-" + i, by: {door: "host"},
+          }));
+          drawEntries(thread, [{kind: "tools", tools: past.map(row => ({name: "bash", gate: {approvalId: row.id}}))},
+            {kind: "text", role: "assistant", text: "walk-delivery"}, ...past]);
+          const summary = thread.querySelector("details > summary");
+          if (!summary || thread.querySelector(".consent, .act") || thread.innerText.includes("walk-command-")) return false;
+          summary.click();
+          return thread.innerText.includes("walk-command-27") && thread.innerText.includes("walk-delivery");
+        } finally { thread.remove(); }
+      });
+      if (!quiet) return ["expired approvals did not stay inside the work record"];
       return [...want(inc(line, c.t("ui.next.consent.allowed", { what: "" }).trim()) && inc(line, c.t("ui.next.consent.scope.once")) && inc(line, c.t("ui.next.consent.you")),
         `the consent line does not say allowed · ${c.t("ui.next.consent.scope.once")} · ${c.t("ui.next.consent.you")}: ${JSON.stringify(seen.consents)}`), ...want(seen.approvals.length === 0, "the consent still waits")];
     },

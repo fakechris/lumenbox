@@ -27,6 +27,7 @@ export type Withdrawal =
   | "turn-stopped"
   /** The work it was asked for was cancelled. */
   | "work-cancelled"
+  | "work-closed"
   /** The agent that asked was removed. */
   | "agent-removed"
   /** The wait itself failed, or the call it was for is not being made. */
@@ -72,6 +73,7 @@ export function endedRow(at: string, id: string, ending: Unallowed): PolicyEvent
 
 const WITHDRAWN_BECAUSE: Record<Withdrawal, string> = {
   "turn-stopped": "the turn waiting on it was stopped",
+  "work-closed": "the work it was for has ended",
   "work-cancelled": "the work it was for was cancelled",
   "agent-removed": "the agent that asked was removed",
   "wait-failed": "the call it was for is not being made",

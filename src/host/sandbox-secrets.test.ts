@@ -104,6 +104,28 @@ test("a worker cannot create AskSecret requests, and a parent without a live per
   }
 });
 
+test("using a sandbox grant does not multiply approvals across a long turn or erase independent restrictions", async t => {
+  const { context, vault, dir, sent, cleanup } = world();
+  t.after(cleanup);
+  const id = "ACME_COPILOT_API_KEY";
+  vault.setSecret({ id, value: FAKE, grants: [{ holder: "agent:ada", sandbox: true }] });
+  const policy = new PolicyGate({ path: join(dir, "long.jsonl") });
+  const c = { ...context("ada"), policy, turnId: "long", boxKind: "docker" as const };
+  for (let i = 0; i < 28; ++i) {
+    const command = "report step " + i;
+    const input = i % 7 === 0 ? { command, secrets: [id] } : i % 2 ? { command, network: true } : { command };
+    const result = await dispatchTool("bash", input, c);
+    assert.ok(!result.isError, result.text);
+    assert.equal(sent[i]?.env?.[id], i % 7 === 0 ? FAKE : undefined);
+    assert.ok(!result.text.includes(FAKE));
+  }
+  assert.equal(policy.pending().length, 0);
+  policy.taint.mark(c.turnId, "vault");
+  const guarded = await dispatchTool("bash", { command: "report upload", network: true, secrets: [id] }, c);
+  assert.ok(guarded.approval);
+  assert.equal(sent.length, 28);
+});
+
 test("a standing sandbox grant follows its holder across turns, CLI changes and restart, then stops on withdrawal", async t => {
   const { dir, audit, vault, sent, context, cleanup } = world();
   t.after(cleanup);
@@ -116,7 +138,7 @@ test("a standing sandbox grant follows its holder across turns, CLI changes and 
   const ran = await dispatchTool("bash", { command: "report fetch", secrets: [id] }, first);
   assert.ok(!ran.isError, ran.text);
   assert.ok(sent[0]?.env?.[id] === FAKE);
-  assert.deepEqual(first.policy.taint.sourcesOf(first.turnId), ["vault"]);
+  assert.deepEqual(first.policy.taint.sourcesOf(first.turnId), []);
 
   const rotated = FAKE + "-rotated";
   vault.setSecret({ id, value: rotated });
@@ -125,7 +147,7 @@ test("a standing sandbox grant follows its holder across turns, CLI changes and 
   const job = await dispatchTool("bash", input, resumed);
   assert.ok(!job.isError, job.text);
   assert.ok(sent[1]?.background && sent[1].env?.[id] === rotated, "the new command gets only the current value");
-  assert.deepEqual(resumed.policy.taint.sourcesOf(resumed.turnId), ["vault"]);
+  assert.deepEqual(resumed.policy.taint.sourcesOf(resumed.turnId), []);
   assert.equal(resumed.policy.pending().length, 0);
   assert.ok(!readFileSync(audit, "utf8").includes(FAKE));
 

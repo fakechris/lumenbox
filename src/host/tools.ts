@@ -951,7 +951,7 @@ export function buildTools(
           type: "object",
           properties: {
             check: { type: "array", items: { type: "string" }, description: "[absolute output path (optional #ZIP-entry), absolute input paths...]. Host compares bytes. Print ONLY the independent recomputation from inputs to foreground stdout. For fields prepend reference (compute), then extract (read output) in separate calls." },
-            command: { type: "string" }, network: { type: "boolean", description: "True requires network. At explicit L3/L4 the sandbox defaults offline. After vault use, false requests isolation." }, ...WHY_FIELD,
+            command: { type: "string" }, network: { type: "boolean", description: "True requires network. At explicit L3/L4 the sandbox defaults offline. False requests isolation for non-desktop sandbox commands without credentials." }, ...WHY_FIELD,
             secrets: { type: "array", items: { type: "string" }, description: "Secrets the person let your sandbox use, by name, in this command's environment only." },
             secret_stdin: { type: "string", description: "One of them also on stdin, for a --…-stdin flag." },
             ...(canUseDesktop ? { desktop: { type: "boolean", description: "Set true when launching a GUI application. Starts your desktop first. Ordinary shell and file work need no desktop." } } : {}),

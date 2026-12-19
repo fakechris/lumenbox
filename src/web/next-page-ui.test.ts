@@ -1161,7 +1161,7 @@ test("the panel offers to pick a paused goal up when the server says this person
 function storeFunctions(world: Record<string, unknown> = {}): Record<string, any> {
   const context = vm.createContext({ el: fakeEl, t: (key: string) => key, chat: {}, ...world });
   vm.runInContext(NEXT_STORE_JS, context);
-  const names = ["store", "storeApply", "storeInstallFlight", "storeAgentRunning", "storeRunningIn", "storeStalled", "storeRecordEvent", "storeExpiredKeys", "storeExpired", "storeExpiredOver", "agentRunning", "setChatTarget"];
+  const names = ["store", "storeApply", "storeInstallFlight", "storeAgentRunning", "storeRunningIn", "storeStalled", "storeRecordEvent", "storeExpiredKeys", "storeExpired", "agentRunning", "setChatTarget"];
   return Object.fromEntries(names.map(name => [name, context[name]]));
 }
 
@@ -1182,7 +1182,7 @@ function pageFunction(name: string, globals: Record<string, unknown>, locale: "z
     throw new Error(`${wanted} does not end`);
   };
   // What every page function asks about the page it is on (next-session-ui.ts): the page's own, unless the test gives its own.
-  const scope = ["sessionRunId", "sessionIsMain", "sessionShows", "sessionHolds"].filter(one => one !== name && !(one in globals)).map(source).join("\n");
+  const scope = ["consentHistory", "sessionRunId", "sessionIsMain", "sessionShows", "sessionHolds"].filter(one => one !== name && !(one in globals)).map(source).join("\n");
   // Inside a function of their own: declared at the top they would become properties of the globals a test hands on to the next call.
   return vm.runInNewContext(`(function () { ${scope}\nreturn (${source(name)}); })()`, withWork(globals)) as (...args: unknown[]) => unknown;
 }
@@ -2261,6 +2261,15 @@ test("workedFor and split folds around teammate replies", () => {
   const untimed = fakeEl("div", "thread");
   drawEntries(untimed, [{ kind: "tools", tools: [{ name: "bash" }, { name: "read_file" }] }, { kind: "text", role: "assistant", text: "done" }]);
   assert.equal(untimed.kids[0]!.kids[0]!.text, "ui.next.chat.steps(2)", "a run nobody timed (a live one) still says how many steps");
+  const work = fakeEl("div", "thread");
+  const expired = Array.from({ length: 28 }, (_, i) => ({ kind: "consent", decision: i % 2 ? "expired" : "withdrawn", id: "a" + i, detail: "step-" + i }));
+  drawEntries(work, [
+    { kind: "tools", tools: expired.map(row => ({ name: "bash", gate: { approvalId: row.id } })) },
+    { kind: "text", role: "assistant", text: "Report ready" }, ...expired,
+  ]);
+  assert.deepEqual(work.kids.map(row => row.cls), ["fold", "msg"]);
+  assert.equal(work.kids[0]!.kids[1]!.kids.length, 28);
+  assert.match(JSON.stringify(work.kids[0]!.kids[1]!.kids[27]!.kids.map(child => child.text)), /step-27/);
   // INV-2398: "1 steps", "1 turns": one is said as one wherever English says it differently.
   const one = fakeEl("div", "thread");
   drawEntries(one, [{ kind: "tools", tools: [{ name: "bash" }] }, { kind: "text", role: "assistant", text: "done" }]);
@@ -3576,7 +3585,15 @@ test("an answered consent is one line saying what, for how long, who and when; p
   const { MESSAGES } = await import("../i18n/messages.ts");
   const consentMeta = pageFunction("consentMeta", { t, MSG: MESSAGES.en, agoText: () => "10:42" });
   const consentWords = pageFunction("consentWords", { clip: (text: string, n: number) => text.slice(0, n) }) as (item: unknown) => string;
-  const consentLine = pageFunction("consentLine", { el: fakeEl, t, clip: (text: string) => text, consentMeta, consentWords }) as (entry: unknown) => Fake;
+  const consentLine = pageFunction("consentLine", { postJson: () => assert.fail("history must not dispatch"), el: fakeEl, t, clip: (text: string) => text, consentMeta, consentWords }) as (entry: unknown) => Fake;
+  const history = pageFunction("consentHistory", { t, el: fakeEl, consentLine })(Array.from({ length: 28 }, (_, i) => ({
+    kind: "consent", id: String(i), decision: "expired", detail: "step " + i, by: { door: "host" },
+  }))) as { finish(target: Fake, conversation: string): void };
+  const past = fakeEl("div");
+  history.finish(past, "topic");
+  assert.equal(past.kids.length, 1);
+  assert.equal(past.kids[0]!.kids.length, 29);
+  assert.equal(past.kids[0]!.kids[0]!.text, "ui.next.chat.pastConsents(28)");
   const said = { en: "Run a command: rm build/a.txt", zh: "运行命令：rm build/a.txt" };
   const line = (decision: string, by: Record<string, unknown>, reason?: string) => consentLine({ kind: "consent", id: "a1", at: "2026-11-29T10:42:00.000Z", decision, detail: "Ada: bash — rm build/a.txt", phrase: said, by, ...(reason ? { reason } : {}) });
   const words = (box: Fake) => [box.kids[0]!.kids.map(kid => kid.text), ...box.kids.slice(1).map(kid => kid.text)];
@@ -4187,7 +4204,7 @@ test("running composer names queue vs guide keys, tool approvals use a split but
   assert.deepEqual([taskResult.cls, taskResult.innerHTML], ["msg", "<p>Synthetic result: the example routine completed.</p>"], "task results remain ordinary assistant messages");
 });
 
-test("top floating pill opens centered focus decision popover, inline checkpoints strike through to Addressed, expired asks retry, and sidebar previews pending + today counts (INV-2546)", async () => {
+test("top floating pill opens centered focus decision popover, inline checkpoints strike through to Addressed, expired asks stay in history, and sidebar previews pending + today counts (INV-2546)", async () => {
   const { askCheckpoints } = await import("../host/person-ask.ts");
   const parsed = askCheckpoints("- [x] 定一下 Mac 签名方式，先用临时签名\n- [ ] 定一下旧安装包要不要换\n```md\n- [ ] code block ignored\n```");
   assert.deepEqual(parsed, [
@@ -4290,8 +4307,7 @@ test("top floating pill opens centered focus decision popover, inline checkpoint
   renderDecisionCheckpoints(doneBubble, [{ title: "Signing", addressed: true, taskId: "t1" }]);
   assert.deepEqual([doneBubble.kids[0]!.cls, doneBubble.kids[0]!.text], ["bubble-status status-done", "ui.next.need.addressed"]);
 
-  // 4. Expired ask card offers one-click Retry.
-  const retried: unknown[] = [];
+  // 4. Expired questions remain part of the record.
   // "Expired" is remembered by the question's id (INV-2849); by its words only when nothing names it.
   // It is the store's to remember now (page-store.ts, INV-2853), and the words are kept within their own agent and conversation.
   const held = storeFunctions();
@@ -4299,16 +4315,9 @@ test("top floating pill opens centered focus decision popover, inline checkpoint
   assert.deepEqual([expiredKeys("ada", "main", { questionId: "q7", question: "Connect your Mac?" })[0], expiredKeys("ada", "main", { question: "Connect your Mac?" })[0]], ["id:q7", "words:ada\nmain\nConnect your Mac?"]);
   const expiredMap = held.store.expired as Record<string, boolean>;
   Object.assign(expiredMap, { "words:ada\nmain\nConnect your Mac?": true, "id:q7": true });
-  const expiredAskCard = pageFunction("expiredAskCard", {
-    el: fakeEl, t, clip: (s: string) => s, chat: { agentId: "ada", conversation: "main" }, store: held.store, storeExpiredOver: held.storeExpiredOver,
-    postJson: (p: string, b: unknown) => { retried.push([p, b]); return Promise.resolve({}); }, loadThread: () => {}, failed: () => {},
-  }) as (tool: unknown, agent: unknown) => Fake;
-  const expCard = expiredAskCard({ question: { question: "Connect your Mac?" } }, { id: "ada", name: "Ada" });
-  const retryBtn = expCard.kids[2]!.kids[0]!;
-  assert.equal(retryBtn.text, "ui.next.act.retry");
-  retryBtn.press!();
-  assert.deepEqual(JSON.parse(JSON.stringify(expiredMap)), { "id:q7": true }, "the retry clears that question, and not another asked in the same words");
-  assert.equal(JSON.stringify(retried), JSON.stringify([["/api/prompt", { agent: "ada", conversation: "main", text: "ui.next.need.retryPrompt(Connect your Mac?)" }]]));
+  const expired = held.storeExpired as (store: unknown, agent: string, conversation: string, asked: unknown) => boolean;
+  assert.equal(expired(held.store, "ada", "main", { questionId: "q7" }), true);
+  assert.equal(expired(held.store, "ada", "main", { questionId: "q8" }), false);
 
   // 5. Sidebar inline pending drawer + Snoozed / Resolved today counts.
   const sideBox = makeBox(), sideNeeds = makeBox(), sideList = makeBox(), sideMeta = makeBox();

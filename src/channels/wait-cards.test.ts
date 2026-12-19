@@ -149,11 +149,16 @@ for (const [name, end, how, mark] of ELSEWHERE) {
     assert.equal(await adapter.press(id, "once", "feishu:driver"), CONSENT_GONE);
   });
 
-  test(`a door that cannot rewrite says in one line that the approval was ${name}`, async () => {
+  test(`a door without edits only echoes human decisions when the approval was ${name}`, async () => {
     const { gate, adapter, ask } = await host({ cards: true, edits: false });
     const id = await ask("rm -rf build");
     end(gate, id);
     await tick();
+    if (how === "expired" || how === "withdrawn") {
+      assert.deepEqual(adapter.said, []);
+      assert.equal(await adapter.press(id, "once", "feishu:driver"), CONSENT_GONE);
+      return;
+    }
     assert.equal(adapter.said.length, 1, "one line, once");
     assert.equal(adapter.said[0]!.to, "feishu:oc_room", "in the chat the card went to");
     assert.match(adapter.said[0]!.text, /rm -rf build/);
@@ -182,14 +187,20 @@ test("answered in the chat by a door that cannot rewrite: the reply said it, so 
   assert.equal(adapter.said.length, 1, "nothing after the reply");
 });
 
-test("a request that went out as words is followed by one line when it ends somewhere else", async () => {
+test("text-only channels receive no follow-up for expiry or withdrawal, but still hear a person's decision", async () => {
   const { adapter, ask, gate } = await host({ cards: false, edits: false });
-  const id = await ask("npm publish");
-  gate.end(id, { how: "expired", by: "host" });
+  for (let i = 0; i < 8; ++i) {
+    const id = await ask("step " + i);
+    gate.end(id, i % 2 ? { how: "expired", by: "host" } : { how: "withdrawn", why: "work-cancelled", by: "host" });
+    assert.equal(gate.grant(id, "user:p-ada"), false);
+  }
   await tick();
-  assert.equal(adapter.said.length, 2);
-  assert.match(adapter.said[1]!.text, /npm publish.*已过期/);
-  assert.doesNotMatch(adapter.said[1]!.text, /已拒绝/);
+  assert.equal(adapter.said.length, 8);
+  const live = await ask("npm publish");
+  gate.grant(live, "user:p-ada");
+  await tick();
+  assert.equal(adapter.said.length, 10);
+  assert.match(adapter.said[9]!.text, /npm publish/);
 });
 
 test("a redraw the vendor refuses is logged, changes nothing about the ending, and the old card answers plainly", async () => {

@@ -76,7 +76,7 @@ test("an answered question clears; an expired one goes to its default and says s
   assert.ok(byDefault.verdict === "default");
   assert.ok(byDefault.cue.startsWith(QUESTION_EXPIRED_CUE));
   assert.match(byDefault.cue, /No answer in 4 hours to your question "EU or US region\?"\. Proceed on the default you named — EU, as last quarter — and say in one line/);
-  assert.match(byDefault.toChat, /^Ada: no answer to "EU or US region\?" in 4 hours — going with the default: EU, as last quarter$/);
+  assert.ok(due.every(item => !("toChat" in item)), "expiry itself has no separate message");
   const skipped = due[1]!;
   assert.ok(skipped.verdict === "skipped");
   assert.match(skipped.cue, /The person has moved on; treat it as skipped: decide it yourself/);
