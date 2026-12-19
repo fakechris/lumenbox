@@ -9,7 +9,8 @@ import { TaskStore } from "../tasks.ts";
 
 export const LATE = `${DOCKER_WORK}/after.txt`, FINAL = "The report is ready.";
 export type Point = "before-submit" | "after-submit" | "closing";
-export type Event = "accept" | "done" | "send-back" | "sweep" | "stop" | "drop" | "reassign";
+/** `cancel` is the work-control cancel (the root revoked on disk, then its execution interrupted); `withdraw` a person's stop of the mandate. */
+export type Event = "accept" | "done" | "send-back" | "sweep" | "stop" | "drop" | "reassign" | "cancel" | "withdraw";
 
 /** One turn: a file, a submission, one more call, a closing reply. `event` happens once, as the model call at `point` is in flight. */
 export async function turn(point: Point, event: Event | Event[], options: { signOff?: boolean } = {}) {
@@ -42,6 +43,14 @@ export async function turn(point: Point, event: Event | Event[], options: { sign
         if (event === "send-back") return tasks.update("t1", { status: "doing", note: "Add the totals." }, "p-chris")?.coerced ?? "applied";
         if (event === "drop") return tasks.update("t1", { status: "dropped" }, "p-chris")?.coerced ?? "applied";
         if (event === "sweep") { sweep(); sweep(new Date(Date.now() + 30 * 86_400_000)); return "swept"; }
+        if (event === "withdraw") return tasks.withdraw("t1", "p-chris", "not needed any more")?.mandate?.withdrawn ? "applied" : "none";
+        if (event === "cancel") {
+          // What WorkControl.cancel does with the root, without its preview token: revoke on disk, then interrupt.
+          const root = tasks.get("t1")!.workRoot?.state, work = root && bus.workAttention!.byId(root.id);
+          if (!work || bus.workAttention!.cancelled(work.id)) return "none";
+          bus.workAttention!.cancel(work, "p-chris", "not needed any more"); bus.interruptWork(work.id);
+          return "applied";
+        }
         const running = bus.flight.runningIn(frontId, "main");
         return running ? String(bus.flight.stopTurn(frontId, "main", running.turnId, running.executionId)) : "none";
       };
@@ -53,7 +62,8 @@ export async function turn(point: Point, event: Event | Event[], options: { sign
     },
   });
   const transcript = episode.registry.readTranscript(episode.registry.resolve("Ada").id, "main");
-  const seen = { happened, outcomes, ends, status: tasks.get("t1")!.status, closed: tasks.get("t1")!.history.at(-1)?.closed, reply: replyForMessage(transcript, "ask"), late: episode.files.has(LATE) };
+  const root = tasks.get("t1")!.workRoot;
+  const seen = { happened, outcomes, ends, root: root ? `${root.state.status}${root.cancellation ? ":cancelled" : ""}` : "none", status: tasks.get("t1")!.status, closed: tasks.get("t1")!.history.at(-1)?.closed, reply: replyForMessage(transcript, "ask"), late: episode.files.has(LATE) };
   episode.cleanup();
   return seen;
 }

@@ -18,7 +18,8 @@ const BY_STATUS: Record<TaskStatus, readonly Execution[]> = {
   doing: ["running", "waiting"],
   blocked: ["waiting"],
   review: ["finished"],
-  done: ["finished"],
+  // Done, and what still ran for it stopped by a person (INV-3294): both true. Done beside a request merely interrupted is not.
+  done: ["finished", "stopped"],
   dropped: ["stopped"],
 };
 
