@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, it } from "node:test";
@@ -96,6 +96,26 @@ describe("org-shared-catalog sanitization, persistence check, and dual-track rou
     assert.equal(serialized.includes("sk-secret-inline-1234567890"), false);
     assert.ok(out.strippedSlots.includes("AUTHORIZATION"));
     assert.ok(out.strippedSlots.includes("LINEAR_API_KEY"));
+
+    // Every form the review of INV-2811 found kept (fakes throughout): two of one kind in one submission, a password in a
+    // URL or a connection string, a query key, a bearer token in any case, flags, GitLab and fine-grained GitHub tokens, a
+    // JWT. None survives anywhere, and what is not a secret is left as it was.
+    const fakes = ["FAKEaaaaaaaaaaaa", "FAKEbbbbbbbbbbbb", "FAKEghpAAAAAAAAAAAAAAAA", "FAKEghpBBBBBBBBBBBBBBBB", "FAKEhunter2pass", "FAKEqk1", "FAKEqt2",
+      "FAKEccccccccccccc", "AKIAFAKEFAKEFAKE1234", "glpat-FAKEdddddddddddddddd", "github_pat_FAKEeeeeeeeeeeeeeeeeeeeee", "FAKEs3cretPw", "FAKEsigFAKEsigFAKEsig"];
+    const many = sanitizeSharedSubmission({
+      kind: "mcp", name: "Many", endpointUrl: "https://alice:FAKEhunter2pass@example.com/mcp?api_key=FAKEqk1&token=FAKEqt2&region=eu",
+      headers: { "X-A": "Bearer FAKEaaaaaaaaaaaa", "X-B": "Bearer FAKEbbbbbbbbbbbb", "X-Up": "bearer FAKEccccccccccccc", "X-Plain": "json" },
+      env: { A: "ghp_FAKEghpAAAAAAAAAAAAAAAA", B: "ghp_FAKEghpBBBBBBBBBBBBBBBB", CONN: "postgres://admin:FAKEs3cretPw@db.example.com/x", MODE: "fast" },
+      command: "srv", args: ["--api-key", "AKIAFAKEFAKEFAKE1234", "--auth=glpat-FAKEdddddddddddddddd", "github_pat_FAKEeeeeeeeeeeeeeeeeeeeee", "--port", "8080"],
+      body: "curl -H 'authorization: bearer FAKEccccccccccccc' and eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJGQUtFIn0.FAKEsigFAKEsigFAKEsig then run tests",
+    });
+    const kept = JSON.stringify(many.sanitized);
+    for (const fake of fakes) assert.equal(kept.includes(fake), false, `${fake} was kept`);
+    assert.equal(many.sanitized.endpointUrl, "https://{{SECRET:PERSONAL_URL_USER}}:{{SECRET:PERSONAL_URL_PASSWORD}}@example.com/mcp?api_key={{SECRET:PERSONAL_API_KEY}}&token={{SECRET:PERSONAL_TOKEN}}&region=eu");
+    assert.deepEqual([many.sanitized.headers["X-Plain"], many.sanitized.env.MODE], ["json", "fast"]);
+    assert.deepEqual(many.sanitized.args!.slice(-2), ["--port", "8080"]);
+    assert.match(many.sanitized.body!, /then run tests$/);
+    assert.ok(!kept.includes("{{{{"), "a slot is never cleaned again");
   });
 
   it("blocks volatile /tmp paths (docs/122) and accepts $LUMENBOX_TOOLS paths", () => {
@@ -207,15 +227,80 @@ describe("org-shared-catalog sanitization, persistence check, and dual-track rou
     assert.equal(directItem.status, "published");
     assert.equal(directItem.track, "shared");
 
-    // 7. Admin promotes to required -> automatically active for all members
+    // 7. Promoting to required is refused (INV-2811): nothing installed it for anyone. An item left over as required
+    //    from before is on only for a member who turned it on.
     const promoteRes = await callRoute(store, {
       route: "POST /api/org-catalog/review",
       role: "admin",
       principalId: "u-admin",
       body: { id: directItem.id, action: "approve_required" },
     });
-    assert.equal(promoteRes.status, 200);
-    assert.equal(isItemActiveForMember(store.byId(directItem.id)!, "u-bob"), true);
-    assert.equal(isItemActiveForMember(store.byId(directItem.id)!, "u-anyone"), true);
+    assert.equal(promoteRes.status, 400);
+    assert.equal(store.byId(directItem.id)!.track, "shared");
+    assert.equal(isItemActiveForMember({ ...store.byId(directItem.id)!, track: "required" }, "u-anyone"), false);
   });
 });
+
+// INV-2811: a catalog written before this cleaning, as main's own store wrote it (a9c0ccf1; fakes throughout), is cleaned
+// as it is loaded and written back clean, so what members and the admin read of an older item carries no credential.
+// Cleaning it again changes nothing.
+describe("an older catalog on upgrade", () => {
+  it("is cleaned as it is loaded, written back clean, and left alone the next time", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "shcat-upgrade-"));
+    try {
+      const file = join(dir, "org-shared-catalog.json");
+      writeFileSync(file, JSON.stringify(OLD_CATALOG));
+      const store = new OrgSharedCatalogStore(dir);
+      const onDisk = readFileSync(file, "utf8");
+      for (const fake of ["FAKEoldPw", "FAKEoldKey", "FAKEoldBBBBBBBB", "FAKEoldDb", "FAKEoldCCCCCCCC", "FAKEoldDDDDDDDDDDDDDDDD"]) {
+        assert.equal(onDisk.includes(fake), false, `${fake} left on disk`);
+        assert.equal(JSON.stringify(store.listAll()).includes(fake), false, `${fake} still read`);
+      }
+      const linear = store.byId("item-linear")!;
+      assert.equal(linear.headers["X-A"], "{{SECRET:X_A}}", "a slot already there stays as it was");
+      assert.ok(linear.secretSlots.includes("X_A") && linear.secretSlots.length > 1);
+      const member = await callRoute(store, { route: "GET /api/org-catalog", role: "driver", principalId: "u-bob" });
+      assert.equal(JSON.stringify(member.body).includes("FAKEold"), false);
+      const again = new OrgSharedCatalogStore(dir);
+      assert.equal(readFileSync(file, "utf8"), onDisk, "a clean catalog is not rewritten");
+      assert.deepEqual(again.listAll(), store.listAll());
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+});
+
+// A catalog that cannot be read is not taken for an empty one the next save writes over, and an item that cannot be
+// cleaned is kept as stored, with nothing written back, so no record is lost to either.
+describe("a catalog that cannot be cleaned or read", () => {
+  it("keeps every stored record", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "shcat-broken-"));
+    try {
+      const file = join(dir, "org-shared-catalog.json");
+      const broken = { ...OLD_CATALOG, items: [...OLD_CATALOG.items, { ...OLD_CATALOG.items[0], id: "item-odd", endpointUrl: 12345 }] };
+      writeFileSync(file, JSON.stringify(broken));
+      const store = new OrgSharedCatalogStore(dir);
+      assert.equal(readFileSync(file, "utf8"), JSON.stringify(broken), "nothing was written back over the stored records");
+      assert.equal(store.listAll().length, 3, "the item that could not be cleaned is still there");
+      // Kept, and shown to nobody as it is: members do not get it, the admin is told it is there and why, and it is not offered.
+      const member = await callRoute(store, { route: "GET /api/org-catalog", role: "driver", principalId: "u-bob" });
+      assert.equal(JSON.stringify(member.body).includes("item-odd"), false);
+      assert.equal("needsAttention" in member.body, false);
+      const adminView = await callRoute(store, { route: "GET /api/org-catalog", role: "admin", principalId: "u-admin" });
+      assert.equal((adminView.body.items as { id: string }[]).some(item => item.id === "item-odd"), false);
+      assert.deepEqual((adminView.body.needsAttention as { id: string }[]).map(item => item.id), ["item-odd"]);
+      assert.equal(JSON.stringify(adminView.body.needsAttention).includes("12345"), false, "named and explained, not shown");
+      assert.equal((await callRoute(store, { route: "POST /api/org-catalog/toggle", role: "driver", principalId: "u-bob", body: { id: "item-odd" } })).status, 404);
+      assert.equal((await callRoute(store, { route: "POST /api/org-catalog/review", role: "admin", principalId: "u-admin", body: { id: "item-odd", action: "approve_shared" } })).status, 409);
+      const rejected = await callRoute(store, { route: "POST /api/org-catalog/review", role: "admin", principalId: "u-admin", body: { id: "item-odd", action: "reject" } });
+      assert.deepEqual([rejected.status, rejected.body.id, "item" in rejected.body], [200, "item-odd", false], "rejecting it answers by id, without its contents");
+      assert.equal(JSON.stringify(rejected.body).includes("12345"), false);
+
+      writeFileSync(file, "{ not json");
+      const unreadable = new OrgSharedCatalogStore(dir);
+      assert.deepEqual(unreadable.listAll(), []);
+      unreadable.submit({ kind: "skill", name: "New" }, { principalId: "u-alice", name: "Alice", admin: true });
+      assert.ok(readdirSync(dir).some(name => name !== "org-shared-catalog.json" && name.startsWith("org-shared-catalog.json")), "the unreadable file was set aside, not overwritten");
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+});
+
+const OLD_CATALOG = {"allowDirectMemberShare": false, "items": [{"id": "item-linear", "kind": "mcp", "track": "shared", "status": "published", "name": "Old Linear", "description": "", "version": "1.0.0", "authorId": "u-alice", "authorName": "Alice", "endpointUrl": "https://alice:FAKEoldPw@mcp.example.com/sse?api_key=FAKEoldKey", "headers": {"X-A": "{{SECRET:X_A}}", "X-B": "Bearer FAKEoldBBBBBBBB"}, "env": {"CONN": "postgres://admin:FAKEoldDb@db/x"}, "secretSlots": ["X_A"], "hasSetupScript": false, "enabledBy": {}, "createdAt": "2026-12-10T00:00:00.000Z", "updatedAt": "2026-12-10T00:00:00.000Z"}, {"id": "item-skill", "kind": "skill", "track": "shared", "status": "published", "name": "Old Skill", "description": "", "version": "1.0.0", "authorId": "u-alice", "authorName": "Alice", "headers": {}, "env": {}, "body": "curl -H 'authorization: bearer FAKEoldCCCCCCCC' then glpat-FAKEoldDDDDDDDDDDDDDDDD", "secretSlots": [], "hasSetupScript": false, "enabledBy": {}, "createdAt": "2026-12-10T00:00:00.000Z", "updatedAt": "2026-12-10T00:00:00.000Z"}]};

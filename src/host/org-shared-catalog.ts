@@ -3,7 +3,8 @@
  *
  * Dual categories: `mcp` | `skill`
  * Dual tracks:
- *   - `required` (组织标配): Admin-only, auto-distributed to target scope (preserves INV-2222 script consent).
+ *   - `required` (组织标配): withdrawn (INV-2811). Nothing ever distributed it or filled its members' secrets, so none is
+ *     created any more; an older one reads as a shared item each member enables for themselves.
  *   - `shared` (社内共享库): Opt-in catalog; zero context overhead for members who have not enabled it.
  *
  * Security & persistence invariants:
@@ -18,6 +19,9 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "
 import { dirname, join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { agentboxHome } from "../config.ts";
+import { setAside } from "../snapshot-file.ts";
+import { sanitizeArgsSecrets, sanitizeUrlSecrets } from "./custom-connectors.ts";
+import { CREDENTIAL_PATTERNS } from "./secret-scan.ts";
 
 export type SharedCatalogKind = "mcp" | "skill";
 export type SharedCatalogTrack = "required" | "shared";
@@ -86,20 +90,69 @@ interface SharedCatalogFile {
 }
 
 const SECRET_KEY_RE = /(token|secret|key|password|passwd|cookie|authorization|credential)/i;
-const INLINE_TOKEN_RE = /\b(Bearer\s+[A-Za-z0-9._\-+/=]{8,}|ghp_[A-Za-z0-9]{16,}|gho_[A-Za-z0-9]{16,}|sk-[A-Za-z0-9_\-]{12,}|xox[baprs]-[A-Za-z0-9\-]{10,}|lin_api_[A-Za-z0-9]{10,})/g;
 const VOLATILE_PATH_RE = /(?:^|[\s"'=:])(\/(?:tmp|var\/tmp|dev\/shm)(?:\/[^\s"'`;|&]*)?)/g;
+
+/**
+ * Every credential shape a shared item is cleaned of (INV-2811): the vendor and structural shapes the record scanner
+ * knows (secret-scan.ts), and the ones it leaves to a key name: a password in a URL (connection strings too), a bearer
+ * token in any case, GitLab and fine-grained GitHub tokens. Each is matched afresh for every value: a pattern that keeps
+ * its place between calls let the second secret of one submission through.
+ */
+const SHAPES: readonly RegExp[] = [
+  /\b[a-z][a-z0-9+.-]*:\/\/[^\s/:@"']+:[^\s/@"']+@/gi,
+  /\bbearer\s+[A-Za-z0-9._~+/=-]{8,}/gi,
+  /\bglpat-[A-Za-z0-9_-]{16,}/g,
+  /\bgithub_pat_[A-Za-z0-9_]{20,}/g,
+  /\b(?:gh[pousr]_[A-Za-z0-9]{16,}|lin_api_[A-Za-z0-9]{10,}|sk-[A-Za-z0-9_-]{12,}|xox[baprs]-[A-Za-z0-9-]{10,})/g,
+  ...CREDENTIAL_PATTERNS.map(({ pattern }) => pattern),
+];
+const holdsCredential = (text: string): boolean => SHAPES.some(shape => new RegExp(shape.source, shape.flags.replace("g", "")).test(text));
 
 function slotNameFromKey(raw: string): string {
   const clean = raw.toUpperCase().replace(/[^A-Z0-9_]+/g, "_").replace(/^_+|_+$/g, "");
   return clean || "PERSONAL_SECRET";
 }
 
+/**
+ * `text` with every credential in it replaced by a slot; a URL keeps its scheme and host, the password goes. A slot put
+ * in is held aside while the next shapes are tried, so no shape reads a slot's own name as a credential.
+ */
 function scrubText(text: string, slots: Set<string>, counter: { n: number }): string {
-  return text.replace(INLINE_TOKEN_RE, () => {
+  const held: string[] = [];
+  const hold = (slot: string) => { held.push(`{{SECRET:${slot}}}`); return ` \uE000${held.length - 1}\uE001 `; };
+  const aside = text.replace(/\{\{SECRET:[A-Z0-9_]+\}\}/g, found => { held.push(found); return ` \uE000${held.length - 1}\uE001 `; });
+  const clean = SHAPES.reduce((done, shape) => done.replace(shape, found => {
     counter.n++;
+    const userinfo = /^([a-z][a-z0-9+.-]*:\/\/)/i.exec(found);
+    if (userinfo && found.endsWith("@")) { slots.add("PERSONAL_URL_CREDENTIAL"); return `${userinfo[1]}${hold("PERSONAL_URL_CREDENTIAL")}@`; }
     slots.add("PERSONAL_API_TOKEN");
-    return "{{SECRET:PERSONAL_API_TOKEN}}";
+    return hold("PERSONAL_API_TOKEN");
+  }), aside);
+  // Held behind spaces, which no credential shape runs across, and given back without them.
+  return clean.replace(/ \uE000(\d+)\uE001 /g, (_, at: string) => held[Number(at)]!);
+}
+
+/**
+ * The connectors' own cleaning, used as it is (INV-2811, INV-2812): it leaves `${SHARED_<where>_<NAME>}` where each credential
+ * stood, and a shared item says the same place as a slot each member fills, `{{SECRET:PERSONAL_<NAME>}}`. One reading of
+ * what is secret in an address or an argument, so the two never drift apart.
+ */
+function slotsFor(text: string, slots: Set<string>, counter: { n: number }): string {
+  return text.replace(/\$\{SHARED_(?:ARG_|QUERY_|FRAGMENT_)?([A-Z0-9_]+)\}/g, (_, name: string) => {
+    const slot = slotNameFromKey(`PERSONAL_${name}`); slots.add(slot); counter.n++; return `{{SECRET:${slot}}}`;
   });
+}
+
+/** Arguments as the connectors clean them, then every remaining credential shape, made slots. */
+function scrubArgs(args: readonly string[], slots: Set<string>, counter: { n: number }): string[] {
+  return sanitizeArgsSecrets(args, "shared").sanitizedArgs.map(arg => scrubText(slotsFor(arg, slots, counter), slots, counter));
+}
+
+/** An address as the connectors clean it (user, password, secret parameters and path segments, each in place), made slots. */
+function scrubUrl(url: string, slots: Set<string>, counter: { n: number }): string {
+  let cleaned: string;
+  try { cleaned = sanitizeUrlSecrets(url, "shared").sanitizedUrl; } catch { return scrubText(url, slots, counter); }
+  return scrubText(slotsFor(cleaned, slots, counter), slots, counter);
 }
 
 /**
@@ -112,7 +165,7 @@ export function sanitizeSharedSubmission(input: SharedCatalogSubmission): Saniti
 
   const headers: Record<string, string> = {};
   for (const [k, v] of Object.entries(input.headers ?? {})) {
-    if (SECRET_KEY_RE.test(k) || INLINE_TOKEN_RE.test(v)) {
+    if (SECRET_KEY_RE.test(k) || holdsCredential(v)) {
       const slot = slotNameFromKey(k);
       slots.add(slot);
       counter.n++;
@@ -124,7 +177,7 @@ export function sanitizeSharedSubmission(input: SharedCatalogSubmission): Saniti
 
   const env: Record<string, string> = {};
   for (const [k, v] of Object.entries(input.env ?? {})) {
-    if (SECRET_KEY_RE.test(k) || INLINE_TOKEN_RE.test(v)) {
+    if (SECRET_KEY_RE.test(k) || holdsCredential(v)) {
       const slot = slotNameFromKey(k);
       slots.add(slot);
       counter.n++;
@@ -134,9 +187,9 @@ export function sanitizeSharedSubmission(input: SharedCatalogSubmission): Saniti
     }
   }
 
-  const args = (input.args ?? []).map(arg => scrubText(arg, slots, counter));
+  const args = scrubArgs(input.args ?? [], slots, counter);
   const command = input.command ? scrubText(input.command, slots, counter) : undefined;
-  const endpointUrl = input.endpointUrl ? scrubText(input.endpointUrl, slots, counter) : undefined;
+  const endpointUrl = input.endpointUrl ? scrubUrl(input.endpointUrl, slots, counter) : undefined;
   const body = input.body ? scrubText(input.body, slots, counter) : undefined;
 
   const slotList = [...slots];
@@ -177,8 +230,20 @@ export function checkPersistencePaths(input: Pick<SharedCatalogSubmission, "comm
 
 export function isItemActiveForMember(item: SharedCatalogItem, principalId: string): boolean {
   if (item.status !== "published") return false;
-  if (item.track === "required") return true;
+  // An older "required" item was never installed for anyone: it is on for a member who turned it on, like any other.
   return Boolean(item.enabledBy[principalId]);
+}
+
+/** A stored item cleaned by today's rules: what it would be had it been submitted now. Cleaning a clean item changes nothing. */
+function cleanedItem(item: SharedCatalogItem): SharedCatalogItem {
+  const { sanitized } = sanitizeSharedSubmission({ kind: item.kind, name: item.name, endpointUrl: item.endpointUrl, command: item.command,
+    args: item.args, headers: item.headers ?? {}, env: item.env ?? {}, body: item.body });
+  return {
+    ...item, headers: sanitized.headers, env: sanitized.env,
+    ...(item.endpointUrl !== undefined ? { endpointUrl: sanitized.endpointUrl } : {}), ...(item.command !== undefined ? { command: sanitized.command } : {}),
+    ...(item.args !== undefined ? { args: sanitized.args ?? [] } : {}), ...(item.body !== undefined ? { body: sanitized.body } : {}),
+    secretSlots: [...new Set([...(item.secretSlots ?? []), ...sanitized.secretSlots])],
+  };
 }
 
 export function orgSharedCatalogPath(home: string = agentboxHome()): string {
@@ -196,20 +261,42 @@ export class OrgSharedCatalogStore {
 
   reload(): void {
     this.data = { allowDirectMemberShare: false, items: [] };
+    this.unreadable = false;
     if (!existsSync(this.filePath)) return;
-    try {
-      const raw = JSON.parse(readFileSync(this.filePath, "utf8")) as Partial<SharedCatalogFile>;
-      this.data = {
-        allowDirectMemberShare: raw?.allowDirectMemberShare === true,
-        items: Array.isArray(raw?.items) ? raw.items : [],
-      };
-    } catch {
-      this.data = { allowDirectMemberShare: false, items: [] };
+    let raw: Partial<SharedCatalogFile>;
+    try { raw = JSON.parse(readFileSync(this.filePath, "utf8")) as Partial<SharedCatalogFile>; } catch (error) {
+      // Not read as an empty catalog that the next save would write over: the file is set aside first (`save`), and said.
+      this.unreadable = true;
+      console.error(`organisation catalog: ${this.filePath} could not be read (${error instanceof Error ? error.message : String(error)}); it is kept`);
+      return;
     }
+    const stored: SharedCatalogItem[] = Array.isArray(raw?.items) ? raw.items : [];
+    // An item saved before the cleaning knew a shape keeps no credential of it: cleaned as it is read, and written so
+    // (INV-2811). One that cannot be cleaned is kept as it was and nothing is written back, so no record is lost to it.
+    const failed: string[] = [];
+    this.notCleaned.clear();
+    const items = stored.map(item => {
+      try { return cleanedItem(item); } catch (error) {
+        const why = error instanceof Error ? error.message : String(error);
+        failed.push(`${item?.id ?? "?"}: ${why}`); this.notCleaned.set(item?.id, why);
+        return item;
+      }
+    });
+    this.data = { allowDirectMemberShare: raw?.allowDirectMemberShare === true, items };
+    if (failed.length > 0) console.error(`organisation catalog: ${failed.length} item(s) could not be cleaned and were left as stored: ${failed.join("; ")}`);
+    else if (JSON.stringify(items) !== JSON.stringify(stored)) this.save();
   }
-
+  private unreadable = false;
+  /**
+   * Items kept as stored because they could not be cleaned, with why (INV-2811). Kept, so nothing is lost; never shown or
+   * offered to members as they are, since what they hold was not checked. Known from this load, not stored.
+   */
+  private readonly notCleaned = new Map<string, string>();
+  /** Why an item could not be cleaned, or undefined when it was. */
+  cleanFailure(id: string): string | undefined { return this.notCleaned.get(id); }
   private save(): void {
     mkdirSync(dirname(this.filePath), { recursive: true });
+    if (this.unreadable) { setAside(this.filePath, message => console.error(`organisation catalog: ${message}`)); this.unreadable = false; }
     const tmp = `${this.filePath}.tmp-${process.pid}-${Date.now()}`;
     writeFileSync(tmp, `${JSON.stringify(this.data, null, 2)}\n`, { mode: 0o600 });
     renameSync(tmp, this.filePath);
@@ -243,8 +330,8 @@ export class OrgSharedCatalogStore {
 
     const { sanitized, strippedSlots, redactedCount } = sanitizeSharedSubmission(input);
     const now = new Date().toISOString();
-    // Only an Admin may create `required` track items directly; members always target `shared`.
-    const track: SharedCatalogTrack = actor.admin && actor.requestedTrack === "required" ? "required" : "shared";
+    // Every new item is shared: the required track promised an installation nothing performs (INV-2811).
+    const track: SharedCatalogTrack = "shared";
     const status: SharedCatalogStatus = actor.admin || this.data.allowDirectMemberShare ? "published" : "pending_review";
 
     const item: SharedCatalogItem = {
@@ -270,7 +357,7 @@ export class OrgSharedCatalogStore {
 
   review(
     id: string,
-    decision: { action: "approve_shared" | "approve_required" | "reject"; note?: string },
+    decision: { action: "approve_shared" | "reject"; note?: string },
   ): SharedCatalogItem | undefined {
     const existing = this.data.items.find(item => item.id === id);
     if (!existing) return undefined;
@@ -278,7 +365,7 @@ export class OrgSharedCatalogStore {
       existing.status = "rejected";
     } else {
       existing.status = "published";
-      existing.track = decision.action === "approve_required" ? "required" : "shared";
+      existing.track = "shared";
     }
     if (decision.note !== undefined) existing.reviewNote = decision.note;
     existing.updatedAt = new Date().toISOString();

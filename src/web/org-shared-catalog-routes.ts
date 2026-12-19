@@ -3,7 +3,7 @@
  *   - GET  /api/org-catalog          (admin & driver: published catalog + pending queue for admin / own pending for driver)
  *   - POST /api/org-catalog/preview  (admin & driver: dry-run secret sanitization + docs/122 persistence check)
  *   - POST /api/org-catalog/submit   (admin & driver: sanitized share to org)
- *   - POST /api/org-catalog/review   (admin only, ledger-recorded: approve_shared / approve_required / reject)
+ *   - POST /api/org-catalog/review   (admin only, ledger-recorded: approve_shared / reject)
  *   - POST /api/org-catalog/policy   (admin only, ledger-recorded: toggle allowDirectMemberShare)
  *   - POST /api/org-catalog/toggle   (admin & driver: opt in/out of a shared catalog item)
  *   - POST /api/org-catalog/remove   (admin only, ledger-recorded: remove item)
@@ -79,6 +79,8 @@ function viewItem(item: SharedCatalogItem, principalId: string) {
     endpointUrl: item.endpointUrl ?? "",
     command: item.command ?? "",
     args: item.args ?? [],
+    // As cleaned on the way in: the skill's own text, so whoever approves it reads what members will run (INV-2811).
+    body: item.body ?? "",
     secretSlots: item.secretSlots,
     hasSetupScript: item.hasSetupScript,
     enabledCount: Object.keys(item.enabledBy).length,
@@ -98,7 +100,9 @@ export async function orgSharedCatalogRoute(deps: OrgSharedCatalogDeps, ctx: Org
   const principalKey = ctx.principalId ?? "default";
 
   if (ctx.route === "GET /api/org-catalog") {
-    const all = deps.store.listAll();
+    // An item that could not be cleaned is no one's to read as it is: an admin is told it is there, and why, without it.
+    const stored = deps.store.listAll(), all = stored.filter(i => deps.store.cleanFailure(i.id) === undefined);
+    const needsAttention = admin ? stored.filter(i => deps.store.cleanFailure(i.id) !== undefined).map(i => ({ id: i.id, name: i.name, reason: deps.store.cleanFailure(i.id)! })) : [];
     const published = all.filter(i => i.status === "published").map(i => viewItem(i, principalKey));
     const pending = all
       .filter(i => i.status === "pending_review" && (admin || i.authorId === principalKey))
@@ -108,6 +112,7 @@ export async function orgSharedCatalogRoute(deps: OrgSharedCatalogDeps, ctx: Org
       pending,
       policy: deps.store.policy(),
       isAdmin: admin,
+      ...(needsAttention.length > 0 ? { needsAttention } : {}),
     });
     return true;
   }
@@ -158,7 +163,8 @@ export async function orgSharedCatalogRoute(deps: OrgSharedCatalogDeps, ctx: Org
     const body = await ctx.body();
     const id = String(body.id ?? "").trim();
     const action = body.action;
-    if (action !== "approve_shared" && action !== "approve_required" && action !== "reject") {
+    // Promoting to "required" is no longer offered (INV-2811): it promised an installation nothing performs.
+    if (action !== "approve_shared" && action !== "reject") {
       ctx.send(400, apiError("org-catalog-review-invalid"));
       return true;
     }
@@ -167,13 +173,19 @@ export async function orgSharedCatalogRoute(deps: OrgSharedCatalogDeps, ctx: Org
       ctx.send(404, apiError("org-catalog-not-found"));
       return true;
     }
+    if (action === "approve_shared" && deps.store.cleanFailure(id) !== undefined) {
+      ctx.send(409, apiError("org-catalog-not-cleaned", { why: deps.store.cleanFailure(id)! }));
+      return true;
+    }
     if (ctx.adminActRefused({ act: "org-catalog.review", subject: existing.name, to: action })) return true;
     const updated = deps.store.review(id, {
       action,
       note: typeof body.note === "string" ? body.note : undefined,
     });
     ctx.log(`org-catalog: reviewed ${existing.name} -> ${action}`);
-    ctx.send(200, { ok: true, item: updated ? viewItem(updated, principalKey) : null });
+    // An item that could not be cleaned is answered for by its id alone: its contents were never checked (INV-2811).
+    const unchecked = deps.store.cleanFailure(id) !== undefined;
+    ctx.send(200, { ok: true, ...(unchecked ? { id } : { item: updated ? viewItem(updated, principalKey) : null }) });
     return true;
   }
 
@@ -192,6 +204,7 @@ export async function orgSharedCatalogRoute(deps: OrgSharedCatalogDeps, ctx: Org
     const body = await ctx.body();
     const id = String(body.id ?? "").trim();
     const enabled = body.enabled !== false;
+    if (deps.store.cleanFailure(id) !== undefined) { ctx.send(404, apiError("org-catalog-not-found")); return true; }
     const updated = deps.store.toggleForMember(id, principalKey, ctx.personalBoxId ?? "default", enabled);
     if (!updated) {
       ctx.send(404, apiError("org-catalog-not-found"));
