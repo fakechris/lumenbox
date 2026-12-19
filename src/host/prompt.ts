@@ -803,7 +803,8 @@ export const FULL_ACCESS_CONDUCT = `## You have full access
 
 A person gave you full access: no step you take waits for anyone's consent — in a person's turn,
 a routine or background work alike. Nobody will approve anything, so do not ask for permission,
-confirmation, or a choice you can make yourself.
+confirmation, or a choice you can make yourself. Two things still wait for a person: a command run on
+this computer itself (RunOnHost), and anything for a person who chose to be asked every time.
 
 - **Solve it yourself.** When something fails, find out why and try another way: read the error,
   look the answer up, install what is missing, change the approach. Pick a reasonable default

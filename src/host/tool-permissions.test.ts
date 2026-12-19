@@ -144,14 +144,15 @@ test("full access: every call that would ask runs and is recorded as such; a den
     assert.equal(run("bash", "f1").allow, true, "its own ask setting");
     assert.equal(run("edit_file", "f2").allow, true, "an operator's ask rule");
     assert.equal(run("write_file", "f3").allow, true, "the installation's approval list");
-    assert.equal(run("RunOnHost", "f4").allow, true, "a command on the person's own machine");
+    assert.equal(run("RunOnHost", "f4").allow, false, "a command on the person's own machine keeps its own approval");
     assert.equal(run("browser_act", "f5", { irreversible: "a payment button" }).allow, true, "what the box found cannot be undone");
     assert.equal(run("bash", "f6", { delegated: { jobId: "j1" } }).allow, true, "a delegated engine, which could not ask for consent");
-    assert.equal(gate.pending().length, 0, "no card was put in front of anyone");
+    assert.equal(gate.pending().length, 1, "the only card is the host command's");
+    assert.match(gate.pending()[0]!.description, /RunOnHost|ls/);
     // The record says what would have asked, in the chat's mark and in the ledger row.
     assert.equal(gate.verdicts.get("f2")?.verdict, "allowed");
     assert.match(gate.verdicts.get("f2")!.basis, /full access.*would have asked because of operator rule review-edit/);
-    assert.equal(w.make().verdicts.get("f4")?.verdict, "allowed", "read back after a restart");
+    assert.equal(w.make().verdicts.get("f2")?.verdict, "allowed", "read back after a restart");
     // What full access never lifts.
     assert.equal(run("RemoveFile", "f7").allow, false, "an operator's deny");
     assert.equal(run("bash", "f8", { taskLevel: 2 }).allow, false, "a task a person scoped to a plan");
@@ -182,6 +183,12 @@ test("full access: every call that would ask runs and is recorded as such; a den
       await new Promise(resolve => setImmediate(resolve));
       assert.equal(gate.settlements.endingOf(scoped.id), undefined, `L${taskLevel}`);
     }
+    // Switched off after the grant was arranged and before it ran: it waits for a person.
+    const raced = gate.requestConfirmation({ agentId: "a-1", agentName: "Nova", description: "post the summary" });
+    w.permissions.set("a-1", {});
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(gate.settlements.endingOf(raced.id), undefined, "switched off before the grant ran");
+    w.permissions.set("a-1", { fullAccess: true });
     // And switched off, the next confirmation waits for a person.
     w.permissions.set("a-1", {});
     const after = gate.requestConfirmation({ agentId: "a-1", agentName: "Nova", description: "send the monthly report" });
@@ -202,4 +209,23 @@ test("full access is a body's true or false, and saving it is a version a person
   assert.deepEqual(parseToolPermissions({ fullAccess: true }), { fullAccess: true });
   assert.equal(parseToolPermissions({ fullAccess: false }), null, "off is no setting");
   assert.match(String(parseToolPermissions({ fullAccess: "yes" })), /fullAccess must be true or false/);
+});
+
+// Full access widens what the agent may do; it does not take a person's own choice to be asked away (release check of #1538).
+test("full access leaves a person's own 'always ask me' in force, for calls and confirmations", async () => {
+  const dir = tempDir("full-access-always-ask-");
+  try {
+    const gate = new PolicyGate({
+      path: join(dir, "policy.jsonl"), rules: new RuleStore(join(dir, "rules")),
+      limits: { budgetWindowHours: 24, wakesPerWindow: 30, wakeWindowMinutes: 10, approvalRequiredTools: ["write_file"], approvalRequiredCommands: [], tierGate: "off" },
+      approvalDefaultMode: principal => (principal === "p-careful" ? "always_ask" : "important_only"),
+    });
+    gate.agentPermissions = () => ({ fullAccess: true });
+    const run = (principalId: string, callId: string) => gate.check({ kind: "tool", agentId: "a-1", agentName: "Nova", tool: "write_file", input: { path: "/x" }, callId, principalId } as never);
+    assert.equal(run("p-default", "c1").allow, true, "a person with the default: full access acts");
+    assert.equal(run("p-careful", "c2").allow, false, "a person who asked to be asked every time is asked");
+    const draft = gate.requestConfirmation({ agentId: "a-1", agentName: "Nova", description: "send the report", principalId: "p-careful" });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(gate.settlements.endingOf(draft.id), undefined);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });

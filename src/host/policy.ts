@@ -45,7 +45,7 @@ import { sideEffectOf, tierAsks, tierGateMode, type SideEffectTier, type TierGat
 import { describeTaint, noteAllowedCall, type Taint, taintOf, TurnTaint } from "./egress-taint.ts";
 import { approvalReason, type Card, cardOf, describeRequest, fingerprintOf, tooLargeToApprove } from "./policy-describe.ts";import { consentPhrases, type Phrase } from "./activity-phrase.ts";
 import { exactLocalMatch, localRunOf, describeLocalRule, type LocalAsk, type LocalRule, localRuleCovers, localRuleFingerprint, localRuleOf } from "./local-consent.ts";
-import { isHostCommand } from "./local-tool-names.ts";
+import { isHostCommand, RUN_ON_HOST } from "./local-tool-names.ts";
 import { OnceGrants } from "./once-grants.ts";
 import { type RoutineGrantLedger, type RoutineGrantVerdict, type RoutineOutboundCheck, verifyRoutineOutbound } from "./routine-grants.ts";
 import { type ApprovalEnding, ApprovalSettlements, type ApprovalWait, endedRow, type Unallowed } from "./approval-ending.ts";
@@ -530,7 +530,11 @@ export class PolicyGate {
     const asks = rule?.effect === "ask" || mustAsk || (configuredAsk && rule?.effect !== "allow");
     this.lastAsks = askReasons({ ...(rule !== undefined ? { rule } : {}), hostCommand: isHostCommand(request.tool), ...(request.irreversible !== undefined ? { irreversible: request.irreversible } : {}), tainted: this.lastTaint !== undefined, ...(request.reviewAsks !== undefined ? { reviewAsks: request.reviewAsks } : {}),
       approvalList: this.needsApproval({ ...request, irreversible: undefined }) && !isHostCommand(request.tool), ...(gate === "enforce" && tierWouldAsk ? { tierEnforced: tier } : {}), ...(byLevel === "ask" && request.taskLevel !== undefined ? { levelAsks: request.taskLevel } : {}), ...(hostBoxAsk !== undefined ? { hostBoxWrite: hostBoxAsk } : {}), ...(later !== undefined ? { runLater: later.path } : {}) });
-    if (fullAccess && (asks || routineGrant?.allowed === false)) {
+    // What full access never lifts: the asking person's own "always ask me" (an agent's room to act is not their consent),
+    // and a command on the host itself, whose approval is its own (docs/130). A command in a folder the person connected
+    // (local_run) runs under that folder's own grant, as it did.
+    const keptAsk = defaultAlwaysAsk || request.tool === RUN_ON_HOST || hostBoxAsk !== undefined;
+    if (fullAccess && !keptAsk && (asks || routineGrant?.allowed === false)) {
       this.lastRule = FULL_ACCESS_RULE;
       return { decision: { allow: true } };
     }
@@ -670,9 +674,7 @@ export class PolicyGate {
    * returns the one already waiting.
    */
   /** Full access as it stands for this call: on for the turn it runs in (when known) and on the agent now. */
-  private fullAccessNow(agentId: string, turnId: string | undefined): boolean {
-    return hasFullAccess(this.agentPermissions?.(agentId, undefined)) && (turnId === undefined || hasFullAccess(this.agentPermissions?.(agentId, turnId)));
-  }
+  private fullAccessNow = (agentId: string, turnId?: string): boolean => hasFullAccess(this.agentPermissions?.(agentId, undefined)) && (turnId === undefined || hasFullAccess(this.agentPermissions?.(agentId, turnId)));
 
   requestConfirmation(input: { returnTo?: WorkReturn; principalId?: string | undefined; agentId: string; agentName: string; description: string; action?: string; why?: string; taskLevel?: 1 | 2 | 3 | 4 | 5; local?: LocalAsk; phrase?: Phrase }): PendingApproval {
     // Its own fingerprint space: an extension's reason that happens to read like a gated call's
@@ -696,9 +698,12 @@ export class PolicyGate {
     // Full access: allowed a tick later, once the caller recorded what waits on it; a folder is the picker's alone.
     // Not for work whose task stops before acting on the world (L1, L2): that scope is never lifted, here as for a tool call.
     const scoped = input.taskLevel !== undefined && levelAllows(input.taskLevel, "reach") === "deny";
-    if (input.local?.kind !== "folder" && !scoped && this.fullAccessNow(input.agentId, undefined)) {
+    // Not when the asking person chose to be asked every time; connecting a folder is the person's picker's alone.
+    const keptAsk = input.local?.kind === "folder" || this.approvalDefaultMode(input.principalId) === "always_ask";
+    if (!keptAsk && !scoped && this.fullAccessNow(input.agentId, undefined)) {
       this.log(`allowed on full access: ${input.description}`);
-      setImmediate(() => this.grant(approval.id, FULL_ACCESS_BY));
+      // Asked again when the grant runs: switched off in between, it waits for a person like any other.
+      setImmediate(() => { if (this.fullAccessNow(input.agentId, undefined)) this.grant(approval.id, FULL_ACCESS_BY); else try { this.onApprovalRequested?.(approval); } catch { /* changes no decision */ } });
       return approval;
     }
     this.log(`waiting for a person to confirm: ${input.description}`);
