@@ -16,12 +16,13 @@ function goalPauseOf(row: { reading?: Pick<WorkReadingForPage, "phase" | "paused
   return row.reading?.phase !== "dropped" && row.reading?.phase !== "ended" && reason !== "needs_person" ? reason : undefined;
 }
 
-function nextStateOf(row: { status: string; receipt?: unknown; reading?: { phase: string; blocker?: { kind: string }; pausedReason?: WorkReadingForPage["pausedReason"] } }): { key: string; tone: string } {
+function nextStateOf(row: { status: string; receipt?: unknown; work?: { phase?: string }; reading?: { phase: string; blocker?: { kind: string }; pausedReason?: WorkReadingForPage["pausedReason"] } }): { key: string; tone: string } {
   const phase = row.reading?.phase ?? "";
   const blocker = row.reading?.blocker?.kind ?? "";
   if (phase === "proposal") return { key: "proposal", tone: "idle" };
   if (phase === "dropped") return { key: "stopped", tone: "idle" };
-  if (phase === "ended") return { key: "done", tone: "done" };
+  // Done, and what still ran for it stopped by a person (INV-3294): both said, from the records as they are.
+  if (phase === "ended") return { key: row.work?.phase === "cancelled" ? "doneStopped" : "done", tone: "done" };
   if (goalPauseOf(row)) return { key: "paused", tone: "idle" };
   if (phase === "review") return { key: "review", tone: "need" };
   if (phase === "checking") return { key: "checking", tone: "run" };

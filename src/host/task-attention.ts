@@ -68,3 +68,16 @@ export function wakeOnPersonWord(tasks: TaskStore, bus: AgentBus, isAgent: (id: 
     bus.deliverSystem(task.assigneeId!, text, conversation, live ? id : undefined, true, by, undefined, {taskBinding:{taskId:task.id,role:"executor"}});
   });
 }
+
+/**
+ * At start: a person's stop that is on disk while the request it stops is not cancelled, because the process died between
+ * the two writes (INV-3294). The withdrawal is the record; the request is cancelled from it before recovery looks at it, so
+ * the stopped work is never taken up again and the records agree.
+ */
+export function stopWithdrawn(tasks: TaskStore, bus: AgentBus): void {
+  for (const task of tasks.list()) {
+    const stopped = task.mandate?.withdrawn, root = task.workRoot?.state;
+    const work = stopped && root && task.workRoot?.cancellation === undefined ? bus.workAttention?.byId(root.id) : undefined;
+    if (stopped && work && work.status !== "cancelled" && !bus.workAttention!.cancelled(work.id)) bus.workAttention!.cancel(work, stopped.by, stopped.reason);
+  }
+}

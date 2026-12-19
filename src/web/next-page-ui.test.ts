@@ -373,6 +373,10 @@ test("one word per row: whose move it is decides the word (docs/99 §4)", () => 
   assert.equal(word("needs", "confirmation"), "answer");
   assert.equal(nextLogic.nextStateOf({ ...row("needs"), status: "blocked", receipt: { what: "answered" } }).key, "answered", "answered and not yet moved on: its move, not still \"needs your answer\" beside the Answered line");
   assert.equal(nextLogic.nextGroupOf("answered"), "running");
+  // Done, and what still ran stopped by a person: both said, and it sits with the finished work (INV-3294).
+  assert.equal(nextLogic.nextStateOf({ ...row("ended"), work: { phase: "cancelled" } }).key, "doneStopped");
+  assert.equal(nextLogic.nextStateOf({ ...row("ended"), work: { phase: "answered" } }).key, "done");
+  assert.equal(nextLogic.nextGroupOf("doneStopped"), "done");
   assert.equal(word("needs", "capability"), "stuck", "a missing tool is not a question for the person");
   assert.equal(word("waiting", "failed"), "stuck");
   assert.equal(word("waiting", "execution", "doing"), "waiting", "never imply an unregistered wake is running");
