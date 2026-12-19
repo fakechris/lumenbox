@@ -104,12 +104,14 @@ export function saysNone(text: string): boolean {
  * requester reads back (task-result.ts).
  */
 export function deliveredWith(task: Task): { at: string; by: string; note: string; evidence?: string[]; version?: string } | undefined {
-  // A task that has had a delivery recorded (`task.delivery`) was delivered by submitting, and only a submission is read:
-  // not a request for a check, an acceptance, or a status its holder set after it, whatever note that carried. Only a task
-  // from before deliveries were recorded is read by the status its holder moved it to.
-  const recorded = task.delivery !== undefined;
-  const change = task.history.findLast(move => move.by === task.assigneeId &&
-    (recorded ? move.delivery?.action === "submit" : move.status === "review" || move.status === "done"));
+  // A submission is the delivery wherever there is one: not a request for a check, an acceptance, or a status its holder
+  // set after it, whatever note that carried. Only where its holder never submitted (work delivered before submissions were
+  // recorded) is the newest move it made to review or done read as the delivery. One pass, newest of each kept.
+  const delivering = task.history.filter(move => move.by === task.assigneeId &&
+    (move.delivery?.action === "submit" || move.delivery === undefined && (move.status === "review" || move.status === "done")));
+  const submitted = delivering.findLast(move => move.delivery !== undefined), moved = delivering.at(-1);
+  // A submission the history has let go of is not stood in for by a later move: the task's own record says one was made.
+  const change = submitted ?? (task.delivery?.submitted ? undefined : moved);
   return change === undefined ? undefined : {
     at: change.at, by: change.by, note: change.note ?? "",
     ...(change.evidence?.length ? { evidence: change.evidence } : {}), ...(change.delivery?.version ? { version: change.delivery.version } : {}),

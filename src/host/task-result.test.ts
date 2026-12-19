@@ -3,6 +3,7 @@
  * with one who may not, or a result that stands with one that does not.
  */
 import assert from "node:assert/strict";
+import { appendFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import type { BoxClient } from "../box/client.ts";
@@ -268,4 +269,41 @@ for (const closing of ["closing", undefined]) test(`submit, then its holder mark
   assert.match(read, /- source/);
   assert.match(read, new RegExp(`evidence version ${version}`));
   assert.doesNotMatch(read, /closing|No note came/);
+});
+
+// Work delivered before submissions were recorded: its holder moved it to review with the result. An acceptance made now
+// records a delivery on the task, and that changes nothing of what was delivered.
+test("a result delivered the older way stays its result after it is accepted today", () => {
+  const { file } = world();
+  const at = "2026-10-01T09:00:00.000Z", task = {
+    id: "t1", title: "Old analysis", status: "review", requester: ADA, assigneeId: BOB, reviewerId: CAROL, conversation: "main",
+    createdAt: at, updatedAt: at,
+    history: [{ at, by: ADA, note: "created" }, { at, by: BOB, status: "doing" }, { at, by: BOB, status: "review", note: "Old answer: 42.", evidence: ["old sheet"] }],
+  };
+  appendFileSync(file, `${JSON.stringify({ kind: "task", task })}\n`);
+  const tasks = new TaskStore(file);
+  const before = taskResult(tasks.get("t1"), ADA).text;
+  assert.match(before, /Old answer: 42\./);
+  tasks.deliveryCommand("t1", "accept", CAROL);
+  assert.equal(tasks.get("t1")!.status, "done");
+  assert.ok(tasks.get("t1")!.delivery, "the acceptance recorded a delivery on it");
+  const after = taskResult(tasks.get("t1"), ADA).text;
+  assert.match(after, /Old answer: 42\./);
+  assert.match(after, /- old sheet/);
+});
+
+// A submission the kept history has let go of is said to be so, and a later move of its holder is not read in its place.
+test("a submission older than the kept history is said to be, never replaced by a later word", () => {
+  const { tasks } = world();
+  const piece = tasks.create({ title: "Long thread", requester: ADA, assigneeId: BOB, conversation: "main" })!;
+  tasks.update(piece.id, { status: "doing" }, BOB);
+  tasks.deliveryCommand(piece.id, "submit", BOB, { note: "The answer.", evidence: ["proof"] }, "turn-running");
+  for (let i = 0; i < 40; i++) tasks.update(piece.id, { note: `remark ${i}` }, ADA);
+  tasks.update(piece.id, { status: "done", note: "closing" }, BOB);
+  const task = tasks.get(piece.id)!;
+  assert.equal(task.status, "done");
+  assert.ok(!task.history.some(line => line.delivery?.action === "submit"), "the submission has left the kept history");
+  const read = taskResult(task, ADA).text;
+  assert.match(read, /older than the history this task keeps/);
+  assert.doesNotMatch(read, /closing|Ended without a delivery/);
 });

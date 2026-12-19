@@ -52,7 +52,7 @@ export function taskResult(task: Task | undefined, reader: string): { text: stri
   const delivered = deliveredWith(task), files = task.deliverables ?? [];
   const lines = [
     `${task.id} "${task.title}" — ${task.status}${task.status === "review" ? " (submitted, waiting for its reviewer)" : ""}.`,
-    ...(delivered ? [`Delivered by ${delivered.by} at ${delivered.at}${delivered.version ? `; evidence version ${delivered.version}` : ""}.`] : ["Ended without a delivery from its holder."]),
+    ...(delivered ? [`Delivered by ${delivered.by} at ${delivered.at}${delivered.version ? `; evidence version ${delivered.version}` : ""}.`] : [task.delivery?.submitted ? "It was submitted, but the submission is older than the history this task keeps; its files are below." : "Ended without a delivery from its holder."]),
     delivered?.note ? `Result:\n${delivered.note}` : "No note came with it.",
     ...(delivered?.evidence ? ["Evidence:", ...delivered.evidence.map(line => `- ${line}`)] : []),
     ...(files.length ? [`Files (put one in your box with Tasks result, id ${task.id}, deliverable <file id>):`, ...files.map(item => `- ${listed(item)}`)] : []),
