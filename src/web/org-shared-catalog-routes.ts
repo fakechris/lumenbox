@@ -183,7 +183,9 @@ export async function orgSharedCatalogRoute(deps: OrgSharedCatalogDeps, ctx: Org
       note: typeof body.note === "string" ? body.note : undefined,
     });
     ctx.log(`org-catalog: reviewed ${existing.name} -> ${action}`);
-    ctx.send(200, { ok: true, item: updated ? viewItem(updated, principalKey) : null });
+    // An item that could not be cleaned is answered for by its id alone: its contents were never checked (INV-2811).
+    const unchecked = deps.store.cleanFailure(id) !== undefined;
+    ctx.send(200, { ok: true, ...(unchecked ? { id } : { item: updated ? viewItem(updated, principalKey) : null }) });
     return true;
   }
 

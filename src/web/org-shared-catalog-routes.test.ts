@@ -290,6 +290,9 @@ describe("a catalog that cannot be cleaned or read", () => {
       assert.equal(JSON.stringify(adminView.body.needsAttention).includes("12345"), false, "named and explained, not shown");
       assert.equal((await callRoute(store, { route: "POST /api/org-catalog/toggle", role: "driver", principalId: "u-bob", body: { id: "item-odd" } })).status, 404);
       assert.equal((await callRoute(store, { route: "POST /api/org-catalog/review", role: "admin", principalId: "u-admin", body: { id: "item-odd", action: "approve_shared" } })).status, 409);
+      const rejected = await callRoute(store, { route: "POST /api/org-catalog/review", role: "admin", principalId: "u-admin", body: { id: "item-odd", action: "reject" } });
+      assert.deepEqual([rejected.status, rejected.body.id, "item" in rejected.body], [200, "item-odd", false], "rejecting it answers by id, without its contents");
+      assert.equal(JSON.stringify(rejected.body).includes("12345"), false);
 
       writeFileSync(file, "{ not json");
       const unreadable = new OrgSharedCatalogStore(dir);
