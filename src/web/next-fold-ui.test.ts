@@ -61,6 +61,15 @@ test("four or more steps in a row that only look are one line; fewer, or one tha
   assert.equal(broken.of("bad").length, 1);
 });
 
+test("a step whose approval lapsed is said as that, in its place, and is not folded among the steps that only look", () => {
+  const { context } = page();
+  const ended = (step: { toolUseId?: string }) => step.toolUseId === "r3" ? { head: "read_file", text: "approval expired: read the ledger" } : null;
+  const fold = (context.stepsFold as (...args: unknown[]) => Node)([look(1), look(2), look(3), look(4), look(5)], AT(0), AT(9), "k", ended);
+  assert.equal(fold.of("fold-group").length, 0, "the run of looking is broken where one never ran");
+  assert.match(fold.children[1]!.children[2]!.text(), /read_file \|  approval expired: read the ledger/);
+  assert.equal(fold.children[1]!.children[2]!.of("step").length, 0, "nothing to open: it did not run");
+});
+
 test("a step says when, and opens on the whole of what it was given and what came back; one with nothing more to show is a plain line", () => {
   const { context } = page();
   const line = (step: unknown) => (context.stepLine as (step: unknown, key: string) => Node)(step, "k:1");
