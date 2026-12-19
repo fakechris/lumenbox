@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { chmodSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createServer, type Server } from "node:http";
@@ -695,21 +695,28 @@ test("migration keeps each grant's expiry, gives nothing for an expired one, and
   } finally { cleanup(); }
 });
 
-// INV-2812: nothing old is removed before the new records are on disk. A save that fails leaves the legacy secret and the
-// old records as they were, and the next start migrates.
-test("a migration whose save fails removes nothing, and the next one completes", () => {
+// INV-2812: nothing old is removed before the new records are on disk. A migration that fails, in writing the records or
+// a secret, leaves the legacy secret and the old records as they were, and the next start migrates.
+for (const failing of ["the records", "a secret"] as const) test(`a migration that fails writing ${failing} removes nothing, and the next one completes`, () => {
   const { dir, cleanup } = makeTempHome();
   try {
-    const seed = new CustomConnectorStore(dir);
-    seed.upsert({ name: "gh", kind: "mcp", source: "wizard-url", scope: "installation", transport: "url", url: "https://x.example.com/mcp", secretIds: ["mcp_gh_TOKEN"], discoveredTools: [], enabled: true, backgroundSync: false, status: "connected" });
+    new CustomConnectorStore(dir).upsert({ name: "gh", kind: "mcp", source: "wizard-url", scope: "installation", transport: "url", url: "https://x.example.com/mcp", secretIds: ["mcp_gh_TOKEN"], discoveredTools: [], enabled: true, backgroundSync: false, status: "connected" });
+    let fail = true;
+    class FailingStore extends CustomConnectorStore {
+      protected override save(): void { if (fail && failing === "the records") throw new Error("disk full"); super.save(); }
+    }
     const vault = new Map([["mcp_gh_TOKEN", "FAKEgh"]]);
-    const deps = { heldValues: () => vault, list: () => [{ id: "mcp_gh_TOKEN", grants: [{ holder: "*" }] }], setSecret: ({ id, value }: { id: string; value: string }) => { vault.set(id, value); }, removeSecret: (id: string) => { vault.delete(id); } };
-    const store = new CustomConnectorStore(dir);
-    chmodSync(dir, 0o500);
-    try { assert.equal(store.migrateLegacySecretIds(deps), 0); } finally { chmodSync(dir, 0o700); }
+    const deps = {
+      heldValues: () => vault, list: () => [{ id: "mcp_gh_TOKEN", grants: [{ holder: "*" }] }],
+      setSecret: ({ id, value }: { id: string; value: string }) => { if (fail && failing === "a secret") throw new Error("vault locked"); vault.set(id, value); },
+      removeSecret: (id: string) => { vault.delete(id); },
+    };
+    const store = new FailingStore(dir);
+    assert.equal(store.migrateLegacySecretIds(deps), 0);
     assert.equal(vault.get("mcp_gh_TOKEN"), "FAKEgh", "the legacy secret is still there");
     assert.deepEqual(store.listAll()[0]!.secretIds, ["mcp_gh_TOKEN"], "and so is the record that names it");
     assert.deepEqual(new CustomConnectorStore(dir).listAll()[0]!.secretIds, ["mcp_gh_TOKEN"], "on disk too");
+    fail = false;
     assert.equal(store.migrateLegacySecretIds(deps), 1, "the next start migrates");
     assert.equal(vault.has("mcp_gh_TOKEN"), false);
     assert.match(new CustomConnectorStore(dir).listAll()[0]!.secretIds[0]!, /^mcp_org_gh_GH_TOKEN$/);

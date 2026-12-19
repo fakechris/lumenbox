@@ -530,7 +530,7 @@ export class CustomConnectorStore {
     };
   }
 
-  private save(): void {
+  protected save(): void {
     mkdirSync(dirname(this.filePath), { recursive: true });
     if (this.unreadable) setAside(this.filePath, message => console.error(`connectors: ${message}`));
     this.unreadable = false;
@@ -601,64 +601,63 @@ export class CustomConnectorStore {
     };
     let migrated = 0, anyChanged = false;
     const legacyIds = new Set<string>();
-    for (const item of this.data.items) {
-      if (item.kind !== "mcp") continue;
-      let changed = false;
-      const nextIds: string[] = [];
-      const nextOwned = new Set(item.ownedSecretIds ?? []);
-      const refs = { ...(item.secretRefs ?? {}) };
-      for (const sid of item.secretIds) {
-        if (!(sid.startsWith("mcp_") && !sid.startsWith("mcp_org_") && !sid.startsWith("mcp_box_"))) { nextIds.push(sid); continue; }
-        legacyIds.add(sid);
-        changed = true;
-        const val = values.get(sid);
-        nextOwned.delete(sid);
-        const grant = covering(sid, item);
-        if (val === undefined || grant === undefined) {
-          // Not this record's to have: it keeps no credential, and is not left on as though it had one.
-          for (const [key, id] of Object.entries(refs)) if (id === sid) delete refs[key];
-          item.enabled = false; item.status = "error"; item.lastError = "Its credential belonged to another sandbox. Connect it again.";
-          continue;
+    // Any write that fails, in the Vault or of the records, leaves the records as they were, removes nothing, and leaves
+    // the migration to run again: a new secret already written is overwritten then, under the same id.
+    const failed = () => { this.migrated = false; this.data = before; return 0; };
+    try {
+      for (const item of this.data.items) {
+        if (item.kind !== "mcp") continue;
+        let changed = false;
+        const nextIds: string[] = [];
+        const nextOwned = new Set(item.ownedSecretIds ?? []);
+        const refs = { ...(item.secretRefs ?? {}) };
+        for (const sid of item.secretIds) {
+          if (!(sid.startsWith("mcp_") && !sid.startsWith("mcp_org_") && !sid.startsWith("mcp_box_"))) { nextIds.push(sid); continue; }
+          legacyIds.add(sid);
+          changed = true;
+          const val = values.get(sid);
+          nextOwned.delete(sid);
+          const grant = covering(sid, item);
+          if (val === undefined || grant === undefined) {
+            // Not this record's to have: it keeps no credential, and is not left on as though it had one.
+            for (const [key, id] of Object.entries(refs)) if (id === sid) delete refs[key];
+            item.enabled = false; item.status = "error"; item.lastError = "Its credential belonged to another sandbox. Connect it again.";
+            continue;
+          }
+          const newId = store(item, sid.slice(4), val, grant.expiresAt);
+          for (const [key, id] of Object.entries(refs)) if (id === sid) refs[key] = newId;
+          nextIds.push(newId); nextOwned.add(newId);
+          migrated++;
         }
-        const newId = store(item, sid.slice(4), val, grant.expiresAt);
-        for (const [key, id] of Object.entries(refs)) if (id === sid) refs[key] = newId;
-        nextIds.push(newId); nextOwned.add(newId);
-        migrated++;
-      }
-      // Plaintext left in a stored URL or argument by a record saved before secrets were taken out of them.
-      if (item.url && !item.url.includes("${")) {
-        try {
-          const { sanitizedUrl, extracted } = sanitizeUrlSecrets(item.url, item.name);
+        // Plaintext left in a stored URL or argument by a record saved before secrets were taken out of them.
+        if (item.url && !item.url.includes("${")) {
+          let found: ReturnType<typeof sanitizeUrlSecrets> | undefined;
+          try { found = sanitizeUrlSecrets(item.url, item.name); } catch { /* an address that does not parse is left as it was */ }
+          if (found && found.extracted.length > 0) {
+            for (const { key, value } of found.extracted) { const id = store(item, key, value); refs[key] = id; nextIds.push(id); nextOwned.add(id); }
+            item.url = found.sanitizedUrl; item.headers ??= {}; changed = true;
+          }
+        }
+        if (item.args?.length) {
+          const { sanitizedArgs, extracted } = sanitizeArgsSecrets(item.args, item.name);
           if (extracted.length > 0) {
             for (const { key, value } of extracted) { const id = store(item, key, value); refs[key] = id; nextIds.push(id); nextOwned.add(id); }
-            item.url = sanitizedUrl; item.headers ??= {}; changed = true;
+            item.args = sanitizedArgs; changed = true;
           }
-        } catch { /* an address that does not parse is left as it was */ }
-      }
-      if (item.args?.length) {
-        const { sanitizedArgs, extracted } = sanitizeArgsSecrets(item.args, item.name);
-        if (extracted.length > 0) {
-          for (const { key, value } of extracted) { const id = store(item, key, value); refs[key] = id; nextIds.push(id); nextOwned.add(id); }
-          item.args = sanitizedArgs; changed = true;
+        }
+        if (changed) {
+          item.secretIds = [...new Set(nextIds)];
+          item.ownedSecretIds = Array.from(nextOwned);
+          item.secretRefs = refs;
+          anyChanged = true;
         }
       }
-      if (changed) {
-        item.secretIds = [...new Set(nextIds)];
-        item.ownedSecretIds = Array.from(nextOwned);
-        item.secretRefs = refs;
-        anyChanged = true;
-      }
-    }
-    if (anyChanged) {
-      try {
+      if (anyChanged) {
         this.save();
         if (JSON.stringify(readJsonObject(this.filePath)) !== JSON.stringify(JSON.parse(JSON.stringify(this.data)))) throw new Error("the saved connectors did not read back");
-      } catch {
-        // Nothing removed: the old records and their secrets are as they were on disk, and the next start migrates again.
-        this.migrated = false;
-        this.data = before;
-        return 0;
       }
+    } catch {
+      return failed();
     }
     const stillNamed = new Set(this.data.items.flatMap(item => item.secretIds));
     for (const sid of legacyIds) {
