@@ -76,7 +76,7 @@ function page() {
     openForkPage: (fork: { agentId: string; child: string; parent: string }) => { opened.push(["session", fork.agentId, fork.child, fork.parent]); }, openChat: (...args: unknown[]) => { opened.push(["chat", ...args]); },
   });
   vm.runInContext(NEXT_LOGIC_JS.replace(/: \w+(\[\])?(?= [=,)])|: "[^)]*?"(?=\) \{)/g, ""), context);
-  vm.runInContext(source(NEXT_AUTO_JS, "routineRunsByHand") + source(NEXT_AUTO_JS, "routineRunNow") + NEXT_READ_JS + NEXT_SIDE_TABS_JS, context);
+  vm.runInContext(["routineRunsByHand", "routineRunNow", "routineSwitch", "runHasPage", "openRun"].map(name => source(NEXT_AUTO_JS, name)).join("\n") + NEXT_READ_JS + NEXT_SIDE_TABS_JS, context);
   const run = <T>(code: string) => vm.runInContext(code, context) as T;
   const settle = () => new Promise(resolve => setImmediate(resolve));
   return { run, asked, posted, opened, toasts, tabs, context, answer: async (got: unknown) => { answers.shift()!(got); await settle(); }, settle };

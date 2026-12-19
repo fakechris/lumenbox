@@ -87,11 +87,8 @@ function sideRunRow(agent, routine, run) {
   open.appendChild(el("div", "title", runWhen(run.at)));
   open.appendChild(el("div", "why", [runOutcome(run), clip(run.text || run.reason || "", 80)].filter(Boolean).join(" · ")));
   if (chat.agentId === (run.agentId || agent.id) && sessionRunId() === String(run.run || "")) row.dataset.here = "1";
-  open.addEventListener("click", function () {
-    // A run from before timed tasks had a conversation of their own happened in its agent's chat: that is where it is read.
-    if (run.own && run.conversation && run.run) openSession(run.agentId || agent.id, run.conversation, { routine: routine, run: run });
-    else openChat(run.agentId || agent.id);
-  });
+  // Opened as the timed tasks page opens it (openRun, next-auto-ui.ts): its own page, or its agent's chat for an older run.
+  open.addEventListener("click", function () { openRun(routine, run); });
   row.appendChild(open);
   if (kind === "running") row.appendChild(el("span", "chip-run", t("ui.next.auto.outcome.running")));
   return row;
@@ -114,8 +111,7 @@ function sideRoutineRow(agent, routine) {
   toggle.hidden = !!routine.ended || (typeof watchOnly === "function" && watchOnly());
   toggle.addEventListener("click", function () {
     toggle.disabled = true;
-    postJson(routine.paused ? "/api/schedules/resume" : "/api/schedules/pause", { slug: routine.slug, boxId: routine.boxId })
-      .then(function () { invalidateAuto(); renderScreen(); }, function (error) { toggle.disabled = false; failed(error); });
+    routineSwitch(routine, function () { invalidateAuto(); renderScreen(); }, function () { toggle.disabled = false; });
   });
   row.appendChild(open); row.appendChild(toggle); box.appendChild(row);
   if (!opened) return box;

@@ -136,6 +136,12 @@ test("a background run's page: its head stands over its record, known from how i
   assert.equal(view.children.at(-1)!.textContent, "head:pw-2");
   assert.equal(run("chat.session.parent"), "topic-1", "with the conversation that sent it");
   assert.match(nodes["session-crumb"]!.text(), /talk:topic-1 › 汇总本周退货/, "the line over it names where it came from");
+  assert.equal(run("chat.session.fork.light"), true, "a row of a list: enough to name it, not to act on it");
+
+  // The page's own read brings the run whole (forksOnPage): from then on that record is the run.
+  run(`chat.forks = [{ id: "pw-2", child: "fork/b", parent: "topic-1", title: "汇总本周退货", status: "running", taskId: "t7" }]; sessionCrumb(next.agents.sec)`);
+  assert.equal(run("chat.session.fork.taskId"), "t7");
+  assert.equal(run("chat.session.fork.light"), undefined);
 });
 
 test("what happens now in a conversation is not drawn on an earlier run's page; what the person sends from it moves the page to the conversation, and nothing else does", () => {

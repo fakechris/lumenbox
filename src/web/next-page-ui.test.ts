@@ -4811,21 +4811,34 @@ test("inline parallel worker pills, idle background summary bar, and the head ov
   assert.equal(show({ ...base, handoff: { status: "partial" } }).status, "partial");
   assert.equal(show({ ...base, handoff: { status: "blocked", detail: "missing input" } }).reason, "missing input");
   const update = sandbox.upsertChatFork as (fork: unknown) => void;
-  update({ ...base, id: "pw-2", handoff: { status: "unstated" } });
+  update({ ...base, id: "pw-2", handoff: { status: "unstated" }, lastAt: "2026-12-03T10:00:02Z" });
   const followUp = head(chat.forks[1]);
   assert.match(JSON.stringify(followUp), /ui\.next\.fork\.noVerdict/, "why it stopped stands over its record");
   composerInput.value = "keep this draft";
   actsIn(followUp)!.kids.find(k => k.dataset.forkGuide === "pw-2")!.listeners.click![0]!();
   assert.match(composerInput.value, /ui.next.fork.verify.*Remaining iOS[\s\S]*keep this draft/);
-  update({ id: "pw-2", status: "running" });
+  // A record that is no later does not bring a run back from having ended; a resume, which is later, does.
+  update({ id: "pw-2", status: "running", lastAt: "2026-12-03T10:00:02Z" });
+  assert.equal(show(chat.forks[1]).reason, "ui.next.fork.noVerdict", "a read that left before the event and landed after it changes nothing");
+  update({ id: "pw-2", status: "running", lastAt: "2026-12-03T10:00:09Z" });
   assert.equal(show(chat.forks[1]).reason, undefined);
+  // A run known only as a row of a list offers nothing to do: what stopping it does is said from its whole record.
+  const light = head({ id: "pw-7", child: "fork/main-7", title: "Row only", status: "running", light: true });
+  assert.ok(!actsIn(light) && !JSON.stringify(light).includes("fork-pane-acts"), "no Stop and no Guide before the run's own record is read");
 
   // 4. Settling remaining fork via SSE hides the background bar cleanly (no ghost running state).
   (sandbox.handleForkEvent as (ev: unknown) => boolean)({
     type: "fork_update", agentId: "ada", conversation: "main",
-    fork: { id: "pw-2", child: "fork/main-2", parent: "main", brief: "Remaining iOS", title: "Remaining iOS", status: "done" },
+    fork: { id: "pw-2", child: "fork/main-2", parent: "main", brief: "Remaining iOS", title: "Remaining iOS", status: "done", lastAt: "2026-12-03T10:00:20Z" },
   });
   assert.equal(bgBar.hidden, true);
+  // A read of the page that left before that event and lands after it does not bring the run back (review of INV-3302):
+  // the page showed "done", then the late snapshot said "running" and Stop appeared again.
+  const installed = (sandbox.forksInstalled as (list: unknown[]) => { id: string; status: string }[])([
+    { id: "pw-2", child: "fork/main-2", parent: "main", title: "Remaining iOS", status: "running", lastAt: "2026-12-03T10:00:09Z" },
+    { id: "pw-new", child: "fork/main-9", parent: "main", title: "New", status: "running", lastAt: "2026-12-03T10:00:30Z" },
+  ]);
+  assert.deepEqual(installed.map(fork => [fork.id, fork.status]), [["pw-2", "done"], ["pw-new", "running"]], "each run as it stands now; a run the page did not hold is taken as read");
 
   // 5. From the work (INV-2676): its panel lists the runs sent out for it; one opens that run's page, which says which work
   // the run is part of and opens that work again.

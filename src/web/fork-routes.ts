@@ -12,7 +12,7 @@ import { apiError } from "./api-error.ts";
 import type { ConversationLive } from "./conversation-live.ts";
 import { type CancelDeps, type ForkSummaryView, serializeForkSummary, stopFork } from "./fork-read.ts";
 
-export { type ForkSummaryView, forkAccess, forkChildrenOf, forksForConversation, serializeForkSummary } from "./fork-read.ts";
+export { type ForkSummaryView, forkAccess, forkChildrenOf, forksForConversation, forksOnPage, serializeForkSummary } from "./fork-read.ts";
 
 export interface ForkUpdateEvent {
   type: "fork_update";

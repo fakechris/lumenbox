@@ -2248,7 +2248,7 @@ export const STEPS = [
       await waitUntil("completed file path reopens in Files after Stop", async () => c.page.evaluate(path =>
         screen2.open && screen2.tab === "files" && screen2.preview === path, c.workerPath), 15000, 100);
       c.workerOpenedAfterStop = await c.page.evaluate(() => screen2.preview);
-      await c.page.locator("#session-crumb button").first().click(); // back to the conversation that sent it
+      await c.page.locator("#session-crumb button").first().click(); await until(c.page, () => c.page.evaluate(() => chat.conversation === "main" && chat.loadedFor === chat.agentId), 10000, 100); // back to the conversation that sent it
       c.workerBack = await until(c.page, () => chip.isVisible(), 10000, 100);
       await c.idle();
     },
@@ -2534,7 +2534,7 @@ export const STEPS = [
       const middle = c.page.locator("#view .thread");
       c.defaultRoutineOpened = await until(c.page, async () => inc(await middle.innerText(), "Result from run 2"), 5000, 100)
         && !inc(await middle.innerText(), "Result from run 1") && inc(await c.page.locator("#session-crumb").innerText(), name);
-      await c.page.locator("#session-crumb button").first().click();
+      await c.page.locator("#session-crumb button").first().click(); await until(c.page, () => c.page.evaluate(() => chat.conversation === "main" && chat.loadedFor === chat.agentId), 10000, 100);
       c.backInMain = !await c.page.locator("#session-crumb").isVisible();
       await c.api("/api/schedules/pause", { slug });
       await c.open();
@@ -2584,7 +2584,7 @@ export const STEPS = [
       await c.page.waitForTimeout(500);
       c.page.off("request", note);
       c.scopeViewedElsewhere = viewed.filter(where => where !== c.scopeConversation);
-      await c.page.locator("#session-crumb button").first().click();
+      await c.page.locator("#session-crumb button").first().click(); await until(c.page, () => c.page.evaluate(() => chat.conversation === "main" && chat.loadedFor === chat.agentId), 10000, 100);
       await c.page.locator("#screen-close").click();
     },
     expect: async c => [
@@ -2621,7 +2621,7 @@ export const STEPS = [
       c.failedRunCrumb = await crumb.innerText();
       const typed = "Was the sample saved?";
       await composer.fill(typed);
-      await crumb.locator("button").first().click(); // back to the main conversation
+      await crumb.locator("button").first().click(); await until(c.page, () => c.page.evaluate(() => chat.conversation === "main" && chat.loadedFor === chat.agentId), 10000, 100); // back to the main conversation
       c.mainDraft = await composer.inputValue();
       await c.page.evaluate(() => navigateView("auto"));
       // The page may come back with the task still opened on its runs; it is opened only where it is not.
@@ -2630,7 +2630,7 @@ export const STEPS = [
       await head.waitFor({ state: "visible" });
       c.runDraftKept = await composer.inputValue() === typed;
       await composer.fill("");
-      await crumb.locator("button").first().click();
+      await crumb.locator("button").first().click(); await until(c.page, () => c.page.evaluate(() => chat.conversation === "main" && chat.loadedFor === chat.agentId), 10000, 100);
       await c.api("/api/schedules/pause", { slug });
     },
     expect: async c => [

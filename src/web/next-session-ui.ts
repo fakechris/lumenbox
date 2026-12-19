@@ -65,6 +65,9 @@ function sessionIsBackground() { return chat.conversation.indexOf("fork/") === 0
 /** The background run this session is the page of: what it was opened with, else the row the agent's conversations list holds of it. */
 function sessionFork(agent) {
   var about = chat.session || (chat.session = {});
+  // Its whole record comes with this page's own read (forksOnPage): from then on that is the run, kept as events move it.
+  var own = (chat.forks || []).filter(function (fork) { return fork.child === chat.conversation; })[0];
+  if (own) { about.fork = typeof forkLater === "function" ? forkLater(about.fork, own) : own; about.parent = own.parent || about.parent; about.label = about.label || clip(String(own.title || own.brief || ""), 60); return about.fork; }
   if (about.fork) return about.fork;
   if (chat.topicsFor !== agent.id || typeof forkFromRow !== "function") return null;
   (chat.conversations || []).forEach(function (row) {

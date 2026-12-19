@@ -54,6 +54,20 @@ function showNoticeRuns(item, inspect, under) {
   }, function (error) { inspect.disabled = false; failed(error); });
 }
 
+/**
+ * Whether a run has a page of its own: one made in its timed task's own conversation, by an agent, under an id. A run from
+ * before timed tasks had a conversation of their own happened in its agent's chat, and is read there.
+ */
+function runHasPage(run) { return !!(run.run && run.own && run.conversation && run.agentId); }
+/** Opens a run where it is read: its own page, or the chat of the agent that made it. The one way in, wherever a run is listed. */
+function openRun(routine, run) {
+  if (runHasPage(run)) openSession(run.agentId, run.conversation, { routine: routine, run: run });
+  else if (run.agentId) { chat.loadedFor = ""; openChat(run.agentId); } // read afresh: the run's turn is newer than a thread already open
+}
+/** Turns a timed task on or off: the one action behind its switch and its Pause/Turn on button. */
+function routineSwitch(routine, then, undo) {
+  postJson(routine.paused ? "/api/schedules/resume" : "/api/schedules/pause", { slug: routine.slug, boxId: routine.boxId }).then(then, function (error) { if (undo) undo(); failed(error); });
+}
 /** Whether a timed task can be started by hand: one a schedule starts. A webhook's or a message's needs what starts it. */
 function routineRunsByHand(routine) { return routine.kind !== "webhook" && routine.kind !== "message"; }
 /**
@@ -306,10 +320,10 @@ function runSends(line, run, routine, receipts) {
   if (!routine || !routine.slug || run.outcome === "running" || run.outcome === "skipped" || run.outcome === "unchanged") return;
   // One way in (INV-3264): the run opened as a session in the middle of the page (INV-3302), with what it produced over how it
   // did it. A run from before timed tasks had a conversation of their own is read in its agent's chat, by the button beside this.
-  if (run.run && run.own && run.conversation && run.agentId) {
+  if (runHasPage(run)) {
     var whole = el("button", "act", t("ui.next.run.open"));
     whole.setAttribute("data-run-open", run.run);
-    whole.addEventListener("click", function () { openSession(run.agentId, run.conversation, { routine: routine, run: run }); });
+    whole.addEventListener("click", function () { openRun(routine, run); });
     line.appendChild(whole);
   }
 }
@@ -348,7 +362,7 @@ function runLine(run, routine) {
   if (run.ms != null) { var cost = el("span", "why", t("ui.next.auto.took", { s: Math.round(run.ms / 1000), tokens: (run.tokens || 0).toLocaleString() })); if (cost.classList) cost.classList.add("run-cost"); line.appendChild(cost); }
   if (run.agentId && !run.own && (run.outcome === "running" || run.tokens > 0)) { // a run that never started has no chat to open, nor has one in the routine's own conversation
     var go = el("button", "act", t("ui.next.auto.openRun", { name: run.agentName || "" }));
-    go.addEventListener("click", function () { chat.loadedFor = ""; openChat(run.agentId); }); // read afresh: the run's turn is newer than a thread already open
+    go.addEventListener("click", function () { openRun(routine, run); });
     line.appendChild(go);
   }
   if (needs && run.agentId && !routine.pastOnly) {
@@ -544,12 +558,7 @@ function renderAuto(view) {
     var modeChip = autoModeChip(routine);
     if (modeChip) row.appendChild(modeChip);
     row.appendChild(el("span", routine.paused ? "chip" : "chip-run", t(routine.paused ? "ui.next.auto.paused" : "ui.next.auto.on")));
-    toggle.addEventListener("click", function () {
-      postJson(routine.paused ? "/api/schedules/resume" : "/api/schedules/pause", { slug: routine.slug, boxId: routine.boxId }).then(function () {
-        if (routine === created) auto.createdSlug = "";
-        reloadAuto();
-      }, failed);
-    });
+    toggle.addEventListener("click", function () { routineSwitch(routine, function () { if (routine === created) auto.createdSlug = ""; reloadAuto(); }); });
     run.addEventListener("click", function () { routineRunNow(routine, run, function () { auto.runs = null; reloadAuto(); }); });
     if (routineRunsByHand(routine)) acts.appendChild(run);
     acts.appendChild(toggle); row.appendChild(acts);

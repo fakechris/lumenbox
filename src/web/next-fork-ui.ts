@@ -100,12 +100,30 @@ function forkStatusLabel(status) {
   return t(key);
 }
 
+/**
+ * Of two records of one run, the one that says how it stands now: the later by its last step, and at the same instant one
+ * that has ended over one still going. A read that left before an event and lands after it does not bring a run back.
+ */
+function forkLater(held, came) {
+  if (!held || held.light) return came;
+  var was = String(held.lastAt || ""), now = String(came.lastAt || "");
+  if (was > now || (was === now && !forkActive(held) && forkActive(came))) return held;
+  return came;
+}
+/** The runs a read of this page brought (next-chat-sync.ts), each as it stands now: what an event said since is not undone. */
+function forksInstalled(list) {
+  return list.map(function (came) { return forkLater((chat.forks || []).filter(function (held) { return held.id === came.id; })[0], came); });
+}
+/** The runs sent out of this conversation: all the page holds but the run whose own page this is. */
+function forksSent() { return (chat.forks || []).filter(function (fork) { return fork.child !== chat.conversation; }); }
+
 function upsertChatFork(fork) {
   if (!fork || !fork.id) return;
   if (!Array.isArray(chat.forks)) chat.forks = [];
   var idx = chat.forks.findIndex(function (item) { return item.id === fork.id; });
   if (idx >= 0) {
     var prev = chat.forks[idx];
+    if (forkLater(prev, fork) === prev) return;
     chat.forks[idx] = Object.assign({}, prev, { handoff: undefined, reason: undefined, waitingFor: undefined, waitingApprovalId: undefined }, fork, fork.doing ? {} : { doing: forkActive(fork) ? prev.doing : "" });
   } else {
     chat.forks = chat.forks.concat([fork]);
@@ -116,10 +134,8 @@ function handleForkEvent(event) {
   if (!event || event.agentId !== chat.agentId) return false;
   if (event.type === "fork_update" && event.fork) {
     if (typeof sideOutStale === "function") sideOutStale(event.agentId); // the tab that lists every run sent out (next-side-tabs-ui.ts)
-    // The run whose own page is open is told of its change too, wherever it was sent from.
-    var shown = chat.session && chat.session.fork && chat.session.fork.id === event.fork.id ? chat.session.fork : null;
-    if (shown) { Object.assign(shown, { handoff: undefined, reason: undefined, waitingFor: undefined, waitingApprovalId: undefined }, event.fork, { light: false }); if (next.view === "chat") render(); }
-    if ((event.conversation || "main") !== chat.conversation) return !!shown;
+    // A run sent out of this conversation, or the run whose own page this is, wherever it was sent from.
+    if ((event.conversation || "main") !== chat.conversation && event.fork.child !== chat.conversation) return false;
     upsertChatFork(event.fork);
     if (next.view === "chat") { render(); renderBackgroundForkBar(); }
     return true;
@@ -205,7 +221,7 @@ function forkFallbackAnchor(thread) {
 
 /** Renders inline parallel worker chips for forks belonging to the current conversation. */
 function renderConversationForkStrip(thread) {
-  var forks = chat.forks || [];
+  var forks = forksSent();
   if (forks.length === 0) return;
   var groups = new Map();
   forks.forEach(function (fork) {
@@ -231,7 +247,7 @@ function renderBackgroundForkBar() {
   var bar = $("bg-work-bar");
   forkOpenWanted();
   if (!bar) return;
-  var active = (chat.forks || []).filter(forkActive);
+  var active = forksSent().filter(forkActive);
   if (next.view !== "chat" || !chat.agentId || active.length === 0 || chat.live) {
     bar.hidden = true;
     bar.replaceChildren();
@@ -319,24 +335,14 @@ function guideForkViaParent(fork, agent) {
   if (input && input.focus) input.focus();
 }
 
-/** The fuller record of a run known only by its row: read once from the conversation that sent it. */
-function forkFill(fork) {
-  if (!fork.light || fork.asked) return;
-  fork.asked = true;
-  getJson("/api/transcript?sync=1&tail=1&agent=" + encodeURIComponent(fork.agentId || chat.agentId) + "&conversation=" + encodeURIComponent(fork.parent || "main")).then(function (snapshot) {
-    var full = ((snapshot && snapshot.forks) || []).filter(function (one) { return one.id === fork.id; })[0];
-    if (!full) return;
-    Object.assign(fork, full, { light: false });
-    if (next.view === "chat") render();
-  }, function () {});
-}
-
 /**
  * What stands over a background run's page: what it is and how it stands, which work it was sent out for, what was handed
  * to it, and what can be done about it now, each with a line saying what it does. How it did it is the thread under this.
+ *
+ * Nothing can be done from a record that is only a row of a list ("light"): it does not say which work the run serves or
+ * what was handed to it, and stopping says what becomes of those. The whole record comes with the page's own read.
  */
 function forkHead(agent, fork) {
-  forkFill(fork);
   var pane = el("section", "fork-pane"), agentName = (agent && agent.name) || "";
   var top = el("div", "fork-pane-top"), brief = String(fork.brief || "").replace(/\\s+/g, " ").trim(), display = forkDisplay(fork);
   // A name for it, not the whole of what it was told (INV-3243): the brief is one unfold below, under what was handed over.
@@ -386,6 +392,7 @@ function forkHead(agent, fork) {
   pane.appendChild(contract);
 
   var acts = el("div", "fork-pane-acts"), hints = [];
+  if (fork.light) return pane;
   if (forkActive(fork) && !watchOnly() && forkUi.asking === fork.id) {
     // The first press says what becomes of what it found and of the work it served (INV-2741); the second stops it.
     var work = fork.taskId ? ((ofWork && ofWork.title) || forkUi.workTitles[fork.taskId] || fork.taskId) : "";
