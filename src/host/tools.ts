@@ -4571,6 +4571,7 @@ async function invokeTool(name: string, input: Record<string, unknown>, context:
       if (action === "update") {
         const status = String(input.status ?? "");
         const target = board.get(String(input.id ?? ""));
+        if (String(input.reviewer ?? "").trim() !== "") return { text: "A reviewer is named when a task is created. To have someone look at this work, create a task for them.", isError: true };
         if (typeof input.brief === "string") {
           if (target && target.id === context.taskBinding?.taskId && target.assigneeId === context.agent.id &&
             context.delegation?.declare(board, target, input.brief)) return { text: "Constraints recorded. Continue the task." };
@@ -4581,7 +4582,6 @@ async function invokeTool(name: string, input: Record<string, unknown>, context:
         if (assigneeRaw !== "" && assigneeId === undefined) {
           return { text: `No agent called "${assigneeRaw}" to assign.`, isError: true };
         }
-        if (String(input.reviewer ?? "").trim() !== "") return { text: "A reviewer is named when a task is created. To have someone look at this work, create a task for them.", isError: true };
         // What the reviewer did before saying done, on the record beside the verdict.
         const checked =
           status === "done" && target !== undefined && target.reviewerId === context.agent.id

@@ -526,7 +526,10 @@ test("no walk through the statuses lets a held card change hands; a card nobody 
         const tried = store.update(card.id, { assigneeId }, by)!;
         assert.match(tried.coerced ?? "", /stays theirs/, `${first} → ${second}, at ${store.get(card.id)!.status}, by ${by}, to ${assigneeId}`);
         // Together with a status, too: the move is one write, and the write is refused whole.
-        assert.match(store.update(card.id, { assigneeId, status: "open" }, by)!.coerced ?? "", /stays theirs/);
+        const before = store.get(card.id)!;
+        assert.match(store.update(card.id, { assigneeId, status: before.status === "open" ? "doing" : "open", note: "handing over" }, by)!.coerced ?? "", /stays theirs/);
+        const after = store.get(card.id)!;
+        assert.deepEqual([after.status, after.history.some(line => line.note === "handing over")], [before.status, false], "nothing of a refused write is kept");
       }
       assert.equal(store.get(card.id)!.assigneeId, "ada");
     }

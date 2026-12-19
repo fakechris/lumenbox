@@ -1104,9 +1104,12 @@ test("an assignee reads current task details through Tasks without searching hos
   } as unknown as Parameters<typeof dispatchTool>[2]);
   assert.ok(!took.isError && /^You are on it/.test(took.text), took.text);
   assert.equal(tasks.get(free.id)!.assigneeId, tasks.get(task.id)!.assigneeId);
-  const named = await dispatchTool("Tasks", { action: "update", id: free.id, reviewer: "other" }, context);
-  assert.ok(named.isError, named.text);
-  assert.equal(tasks.get(free.id)!.reviewerId, undefined);
+  for (const extra of [{ note: "Over to review." }, { brief: "{}" }]) {
+    const named = await dispatchTool("Tasks", { action: "update", id: free.id, reviewer: "other", ...extra }, context);
+    assert.ok(named.isError && /reviewer is named when a task is created/.test(named.text), named.text);
+    const kept = tasks.get(free.id)!;
+    assert.deepEqual([kept.reviewerId, kept.history.some(line => line.note === "Over to review.")], [undefined, false], "the whole update is refused");
+  }
 });
 
 test("Tasks refuses a probe mark on a goal (INV-2827)", async () => {
