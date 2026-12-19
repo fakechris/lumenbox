@@ -190,7 +190,7 @@ export function computeSkillHealth(
 export async function skillsHealthRoute(deps: SkillsHealthDeps, ctx: Omit<SkillsHealthContext, "boxId"> & { boxId: string | undefined }): Promise<boolean> {
   // No box of theirs and none they may read: nothing to show, rather than somebody else's (INV-2817).
   const boxId = ctx.boxId;
-  if (boxId === undefined) { ctx.send(404, { error: "no-readable-box" }); return true; }
+  if (boxId === undefined) { ctx.send(404, apiError("skills-no-readable-box")); return true; }
   return skillsHealthFor(deps, { ...ctx, boxId });
 }
 
