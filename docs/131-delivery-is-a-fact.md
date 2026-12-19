@@ -118,7 +118,7 @@ instead of given a meaning:
 
 The turn ledger writes a turn's end and then tells the settle rule (`onEnd`). A process that dies between the two left
 the end on disk and the task in progress for good: nothing told the settle rule again, and the turn, being ended, was
-not resumed. At start the ledger is read for every delivery whose turn has an end recorded (`TurnLedger.endOf`), and
+not resumed. At start the ledger is read for every delivery whose turn has an end recorded (`TurnLedger.endsOf`, in one reading for every live delivery still waiting), and
 that end is told then (`settleEndedDeliveries`). A turn with no end on the ledger is recovery's, as before. Proved on a
 host process killed at both points (`delivery-restart.sweep.ts`, 16/16).
 

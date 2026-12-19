@@ -475,8 +475,8 @@ export class TurnLedger {
     this.onEnd?.(id, how);
   }
 
-  /** How turn `id` ended, as this file last recorded it; undefined while it has no end here (running, or compacted away). */
-  endOf(id: string): string | undefined { const end = this.read().findLast(record => record.event === "end" && record.id === id); return end?.event === "end" ? end.how : undefined; }
+  /** How each of these turns last ended, in one reading of this file; a turn with no end here (running, compacted) is absent. */
+  endsOf(ids: ReadonlySet<string>): ReadonlyMap<string, string> { const ends = new Map<string, string>(); for (const r of this.read()) if (r.event === "end" && ids.has(r.id)) ends.set(r.id, r.how); return ends; }
   /**
    * Everything the turns in this file say they read and kept, newest first.
    *
