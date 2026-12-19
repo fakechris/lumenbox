@@ -99,10 +99,10 @@ import { BackupSchedule, backupRoot } from "../host/backup.ts";
 import { ALL_TOOLS, Orchestrator } from "../host/orchestrator.ts";
 import { installationBoxRuns, runnableAgents, startsWithStarterTeam, strandedAgentsRoute } from "./installation-box-here.ts";
 import { setupRoute, yoursOf } from "./first-screen-route.ts"; import { agentTargetOf } from "./agent-target-route.ts";
-import { effectiveProviderFor, describeProvider, providerApiKey, providerNames, resolveProvider, resolveProviderPreset, testProvider, type ProviderProfile } from "../host/provider.ts";
+import { effectiveProviderFor, describeProvider, providerApiKey, providerNames, resolveProvider, testProvider, type ProviderProfile } from "../host/provider.ts";
 import { modelConfigured } from "../host/model-readiness.ts";
 import { modelReady, modelReadinessRoute } from "./model-readiness.ts";
-import { slotEnv, customSlotSave, customSlotTest, fallbackPresets, modelPresets, modelProbeProfile, modelSettingsEnv, modelTestError, parseWireSetting, sameProviderRuntime, savedModelSettings, searchSettingsEnv, userAgentSettings, visibleCustomSlots } from "./model-settings.ts";
+import { slotEnv, customSlotSave, customSlotTest, fallbackPresets, modelPresets, modelProbeProfile, modelSettingsEnv, modelTestError, parseWireSetting, sameProviderRuntime, savedModelSettings, searchSettingsEnv, directory as modelDirectory, modelDetails, visibleCustomSlots } from "./model-settings.ts";
 import { boxSettingsChange } from "./box-settings.ts"; import { exitOnPurpose, noteCleanExit, watchExits } from "./clean-exit.ts"; import { holdHome } from "../host/home-lock.ts";
 import { configuredProviders, SEARCH_PROVIDERS } from "../host/web.ts";
 import type { TurnEvent } from "../host/turn.ts";
@@ -181,7 +181,7 @@ function readToolList(value: unknown): readonly string[] | null | undefined | Er
 export const RESTART_EXIT_CODE = 75;
 import {
   agentboxHome, boxRegionSettings, configCredentialSource, egressRelayFromEnv, holdHostToken, isPersonalBoxQuota,
-  trustsGatewayIdentity, loadConfig, lockedConfigEnv, reapplyConfigEnv, saveConfig, type AgentboxConfig,
+  trustsGatewayIdentity, loadConfig, reapplyConfigEnv, saveConfig, type AgentboxConfig,
 } from "../config.ts";
 type AgentboxConfigHostExec = NonNullable<AgentboxConfig["hostExec"]>;
 import { ChannelManager } from "../channels/manager.ts";
@@ -5142,29 +5142,14 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
             send(res, 200, { presets: modelPresets(orchestrator.provider).map(({ name, label, models }) => ({ name, label, models })) });
             return;
           }
+          if (url.searchParams.get("refreshModels") === "1") { send(res, 200, await modelDirectory.refresh()); return; }
           const config = loadConfig();
           const live = orchestrator.provider;
           const presets = modelPresets(live);
           const effectiveProvider = presets.find(preset => preset.label === live.label)?.name ?? null;
           send(res, 200, {
             current: describeProvider(live),
-            // What is in force right now, and which of the file's variables the shell overrides
-            // (INV-1268): a saved model that the page cannot make effective says so.
-            effective: {
-              provider: effectiveProvider,
-              customModelSlot: live.customModelSlot ?? (live.label === resolveProviderPreset("custom")!.label ? "default" : null),
-              configured: await modelConfigured(live),
-              label: live.label,
-              model: live.model,
-              wire: live.wire ?? "anthropic",
-              vision: live.vision,
-              summaryModel: process.env.AGENTBOX_SUMMARY_MODEL ?? null,
-              locked: lockedConfigEnv(config),
-            },
-            settings: {
-              vision: config.env?.AGENTBOX_VISION === "1" ? "on" : config.env?.AGENTBOX_VISION === "0" ? "off" : "auto",
-              summaryModel: config.env?.AGENTBOX_SUMMARY_MODEL ?? null, ...userAgentSettings(config.env), // INV-2325
-            },
+            ...modelDetails(live, config, effectiveProvider, await modelConfigured(live), options.desktop === true, process.env.AGENTBOX_SUMMARY_MODEL),
             config: {
               ...savedModelSettings(config, effectiveProvider, process.env.AGENTBOX_PROVIDER),
               boxImage: config.boxImage ?? null,
@@ -5308,9 +5293,9 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
             restartNeeded,
             ...(box.recreate ? { recreateNeeded: true } : {}),
             note: restartNeeded
-              ? "Model settings are in force now; a change to host execution, the startup item or the box image takes effect when the server restarts."
+              ? "Model settings are in force now; a change to host execution, the startup item or the box image takes effect after restarting LumenBox."
               : locked.length > 0
-                ? `Saved. ${locked.join(", ")} is set in the server's environment and overrides the file until the server starts without it.`
+                ? `Saved. ${locked.join(", ")} is set in the environment and overrides the file until LumenBox starts without it.`
                 : "Saved and in force. Turns already running finish on the previous model.",
           });
           return;

@@ -1352,7 +1352,7 @@ if (navigator.userAgent.indexOf("Electron") >= 0) {
 // ── settings ───────────────────────────────────────────────────────────────
 // The dialog edits the config file the server reads at startup, so a saved change needs a restart to act. Under the desktop shell "Save & restart" is seamless — the shell
 // relaunches the server; under a bare CLI the page says the process has ended.
-var settingsPresets = [];
+var settingsPresets = [], settingsDesktop = false;
 /** The search providers /api/config reported, and which one (if any) holds a key. */
 var searchPresets = [];
 var searchConfigured = "";
@@ -1467,7 +1467,7 @@ function openSettings(tab) {
   fetch("/api/config")
     .then(function (r) { return r.json(); })
     .then(function (data) {
-      settingsPresets = data.presets || [];
+      settingsDesktop = !!data.desktop; settingsPresets = data.presets || [];
       var sel = $("setprovider");
       renderClassicModelPresets(sel, settingsPresets);
       var chosen = (data.config && data.config.provider) || (data.effective && data.effective.provider) || "";
@@ -2447,13 +2447,13 @@ function settingsProviderChanged() {
   $("modellist").innerHTML = (preset.models || []).map(function (m) {
     return '<option value="' + esc(m) + '">';
   }).join("");
-  $("setmodel").placeholder = "{{ui.app.preset-default}} " + preset.model;
+  $("setmodel").placeholder = "{{ui.app.preset-default}} " + (preset.defaultModel || preset.model);
   // Whether a credential is present is worth showing; the credential itself never leaves the server.
   $("setkeynote").textContent = preset.keyPresent
     ? "{{ui.app.a-key-for}} " + preset.keyEnv + " {{ui.app.is-already-provided-leave-blank}}"
     : "{{ui.app.no}} " + preset.keyEnv + " {{ui.app.found-paste-a-key-here}}";
   $("setkey").placeholder = preset.keySource === "saved" ? "{{ui.next.config.keySaved}}" :
-    preset.keyPresent ? "{{ui.app.provided-by-environment}}" : "{{ui.app.paste-api-key}}";
+    preset.keyPresent ? (settingsDesktop ? "{{ui.next.config.keyLocal}}" : "{{ui.app.provided-by-environment}}") : "{{ui.app.paste-api-key}}";
 }
 
 ${CLASSIC_MODEL_SETTINGS_JS}
@@ -2492,7 +2492,7 @@ function saveSettings(thenRestart) {
     })
     .then(function (d) {
       rememberClassicModel(provider, body);
-      settingsPresets = d.presets;
+      settingsDesktop = !!d.desktop; settingsPresets = d.presets;
       renderClassicModelPresets(provider, settingsPresets);
       settingsProviderChanged();
       markOnboarded();

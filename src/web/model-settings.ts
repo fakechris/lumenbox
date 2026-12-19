@@ -1,8 +1,13 @@
-import { configCredentialSource, type AgentboxConfig } from "../config.ts";
+import { directory } from "./model-directory.ts";
+import { knownContextWindow } from "../host/context-window.ts";
+import { policyForModel } from "../host/compaction.ts";
+import { budgetKeys, savedBudgets, validBudget } from "../host/model-budget.ts";
+export { directory };
+import { lockedConfigEnv, configCredentialSource, type AgentboxConfig } from "../config.ts";
 import { bindLegacyAgents, agentSlotName, slotOptions, customModelSlots, customSlotName, DEFAULT_CUSTOM_MODEL_SLOT, type CustomModelSlot, MIN_COMPACT_AT_TOKENS } from "../config-custom-models.ts";
 import { OpenAIWireError } from "../host/openai-wire.ts";
 import { WireProbeError } from "../host/wire-probe.ts";
-import { defaultUserAgent, PRESET_MODELS, providerForChoice, providerForCustomSlot, providerNames, resolveProviderPreset, userAgentProblem, type ProviderProfile } from "../host/provider.ts";
+import { defaultUserAgent, providerForChoice, providerForCustomSlot, providerNames, resolveProviderPreset, userAgentProblem, type ProviderProfile } from "../host/provider.ts";
 import { SEARCH_PROVIDERS } from "../host/web.ts";
 import { apiError, type ApiError } from "./api-error.ts";
 
@@ -67,7 +72,7 @@ export function modelPresets(active: ProviderProfile) {
     const choice = name === "custom" && active.customModelSlot ? active : providerForChoice(name, active), { label, model, keyEnv } = choice;
     const keySource = configCredentialSource(keyEnv) ??
       (keyEnv === "ANTHROPIC_API_KEY" ? configCredentialSource("ANTHROPIC_AUTH_TOKEN") : null);
-    return { name, label, model, keyEnv, keySource, keyPresent: keySource !== null, models: PRESET_MODELS[name] ?? [], ...(name === "custom" ? customWire(choice) : {}) };
+    return { name, label, model, keyEnv, keySource, keyPresent: keySource !== null, defaultModel: resolveProviderPreset(name)?.model, models: directory.suggestions(name), ...(name === "custom" ? customWire(choice) : {}) };
   });
 }
 
@@ -139,14 +144,17 @@ function customSlotEdit(body: Record<string, unknown>, config: AgentboxConfig): 
   if (!creating && !existing) return { refused: apiError("custom-slot-unknown") } as const;
   const wire = parseWireSetting(body.wire);
   if ("refused" in wire) return wire;
+  if (budgetKeys.some(k => k !== "compactAtTokens" && body[k] != null && !validBudget(k, body[k])))
+    return { refused: apiError("model-limit-invalid") } as const;
   const compactAt = body.compactAtTokens;
-  if (compactAt !== undefined && compactAt !== null && !(typeof compactAt === "number" && Number.isSafeInteger(compactAt) && compactAt >= MIN_COMPACT_AT_TOKENS))
+  if (compactAt != null && !validBudget("compactAtTokens", compactAt))
     return { refused: apiError("custom-compact-at-small", { min: MIN_COMPACT_AT_TOKENS }) } as const;
   const field = (value: unknown, previous?: string) => value === undefined ? previous : typeof value === "string" ? value.trim() || undefined : undefined;
   const legacyRequest = body.customModelSlot === undefined && existing?.name !== DEFAULT_CUSTOM_MODEL_SLOT;
   const slot: CustomModelSlot = {
     ...((existing?.name ?? requested) !== DEFAULT_CUSTOM_MODEL_SLOT ? slotOptions({ ...existing, ...body,
-      vision: body.vision === undefined ? existing?.vision : body.vision === "on" || body.vision === true }) : {}),
+      vision: body.vision === undefined ? existing?.vision : body.vision === "on" || body.vision === true }) :
+      slotOptions(Object.fromEntries(budgetKeys.map(k => [k, k in body ? body[k] : existing?.[k]])))),
     name: existing?.name ?? requested,
     model: field(legacyRequest && body.model === null ? undefined : body.model, existing?.model),
     baseUrl: field(legacyRequest && body.baseUrl === null ? undefined : body.baseUrl, existing?.baseUrl),
@@ -181,7 +189,18 @@ export function customSlotSave(body: Record<string, unknown>, config: AgentboxCo
   const custom = provider === "custom" || provider === "compatible" || (provider === undefined && config.baseUrl !== undefined);
   if (!custom || (body.customModelSlot === undefined && !config.customModelSlots)) {
     const slots = !custom && body.provider !== undefined ? configuredCustomSlots(config) : [];
-    return { legacyKey: true, changes: slots.some(slot => slot.baseUrl || slot.wire || slot.model) ? { customModelSlots: bindLegacyAgents(slots, config) } : {} } as const;
+    const changes: Pick<AgentboxConfig, "customModelSlot" | "customModelSlots" | "modelBudgets"> = {};
+    if (slots.some(slot => slot.baseUrl || slot.wire || slot.model)) changes.customModelSlots = bindLegacyAgents(slots, config);
+    if (!custom && provider && budgetKeys.some(k => k in body)) {
+      if (budgetKeys.some(k => body[k] != null && !validBudget(k, body[k]))) return { refused: apiError("model-limit-invalid") } as const;
+      const model = (typeof body.model === "string" && body.model.trim()) || resolveProviderPreset(provider)?.model;
+      if (model) {
+        const rows = config.modelBudgets ?? [];
+        const same = (row: typeof rows[number]) => row.provider === provider && row.model === model;
+        changes.modelBudgets = [...rows.filter(row => !same(row)), ...savedBudgets([{ ...rows.find(same), ...body, provider, model }])];
+      }
+    }
+    return { legacyKey: true, changes } as const;
   }
   if (body.customModelSlot === undefined && !["provider", "model", "baseUrl", "wire", "key"].some(field => field in body))
     return { legacyKey: true, changes: {} } as const;
@@ -227,4 +246,31 @@ export function modelTestError(provider: string, error: unknown, key?: string) {
   if (error instanceof WireProbeError) return apiError(error.reason === "wire-mismatch" ? "model-test-wire-mismatch" : "model-test-no-tool-call");
   const message = error instanceof Error ? error.message : String(error);
   return { error: key ? message.replaceAll(key, "[redacted]") : message };
+}
+
+
+export function modelDetails(live: ProviderProfile, config: AgentboxConfig, effectiveProvider: string | null, configured: boolean, desktop: boolean, summaryModel?: string) {
+  const policy = policyForModel(live);
+  return {
+    desktop, modelBudgets: config.modelBudgets ?? [],
+    // What is in force right now, and which of the file's variables the shell overrides
+    // (INV-1268): a saved model that the page cannot make effective says so.
+    effective: {
+      provider: effectiveProvider,
+      customModelSlot: live.customModelSlot ?? (live.label === resolveProviderPreset("custom")!.label ? "default" : null),
+      configured,
+      label: live.label,
+      model: live.model,
+      wire: live.wire ?? "anthropic",
+      vision: live.vision,
+      summaryModel: summaryModel ?? null,
+      contextWindow: knownContextWindow(live) ?? null, maxTokens: live.maxTokens,
+      compactAtTokens: policy.triggerTokens, maxEntries: policy.maxEntries,
+      locked: lockedConfigEnv(config),
+    },
+    settings: {
+      vision: config.env?.AGENTBOX_VISION === "1" ? "on" : config.env?.AGENTBOX_VISION === "0" ? "off" : "auto",
+      summaryModel: config.env?.AGENTBOX_SUMMARY_MODEL ?? null, ...userAgentSettings(config.env), // INV-2325
+    },
+  };
 }

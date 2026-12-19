@@ -5448,3 +5448,34 @@ test("the work panel says who handed the work to whom, and keeps its technical d
   const fold = technicalBlock({ id: "t1" });
   assert.deepEqual([fold.kids[0]!.text, fold.kids[1]!.kids.map(kid => kid.cls)], ["ui.next.panel.technical", ["diag", "gate"]]);
 });
+
+test("public suggestions refresh without replacing a typed model, and region changes clear a draft key", async () => {
+  for (const desktop of [true, false]) {
+    const screen = drawFirstScreen({ state: { agents: [], box: {} }, computers: { boxes: [], own: "" },
+      setup: {}, me: { role: "admin" }, t: (key: string) => key });
+    const presets = ["minimax", "minimax-global"].map(name => ({ name, keySource: "environment", keyPresent: true, models: ["old"] }));
+    Object.assign(screen.globals, {
+      model: { config: { desktop, presets, config: { provider: "minimax", model: "typed" } } },
+      getJson: async (path: string) => {
+        assert.equal(path, "/api/config?refreshModels=1");
+        return { refreshed: 1, models: { minimax: ["new"] } };
+      },
+    });
+    const page = pageFunctions(["modelForm", "modelBody", "selectOf", "labelled", "modelKeySource", "wireNote"], screen.globals);
+    const all = (node: PageFake): PageFake[] => [node, ...node.kids.flatMap(all)];
+    const nodes = all(page.modelForm!() as PageFake) as (PageFake & { id?: string; value?: string })[];
+    const provider = nodes.find(n => n.id === "set-provider")!;
+    assert.ok(String(texts(provider)).includes(desktop ? "ui.next.config.keyLocal" : "ui.next.config.keyEnvironment"));
+    provider.value = "minimax";
+    const name = nodes.find(n => n.value === "typed")!;
+    nodes.findLast(n => texts(n).includes("ui.next.model.refresh"))!.press!();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(presets[0]?.models, ["new"]);
+    assert.equal(name.value, "typed");
+    const key = nodes.find(n => n.id === "set-key")!;
+    key.value = "unsaved";
+    provider.value = "minimax-global";
+    provider.press!();
+    assert.equal(key.value, "");
+  }
+});
