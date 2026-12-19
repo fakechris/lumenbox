@@ -18,6 +18,7 @@ import {
   parseMcpServersJson,
   probeMcpEntry,
   sanitizeUrlSecrets,
+  placeCredentials,
 } from "../host/custom-connectors.ts";
 import type { Grant } from "../host/vault.ts";
 import { routineOutboundForHost } from "../host/routine-outbound.ts";
@@ -86,7 +87,7 @@ export interface AppConnectorRouteDeps {
   redirectUri?(): string;
   mcpStatuses(): McpServerStatus[];
   reloadMcp?(): void;
-  probe?: (entry: ParsedMcpEntry, bearerToken?: string) => Promise<McpProbeResult>;
+  probe?: (entry: ParsedMcpEntry, secrets?: Readonly<Record<string, string>>) => Promise<McpProbeResult>;
   chatChannels?(includeDetail: boolean): ChatChannelSummary[];
   orgConnectors?: OrgConnectorStore;
   routineSnapshot?: import("../host/org-reads.ts").RoutineSnapshot;
@@ -158,7 +159,21 @@ function checkMemberConnectorWrite(
   return null;
 }
 
-function parseWizardInput(body: Record<string, unknown>): { ok: true; entries: ParsedMcpEntry[]; bearerToken?: string; source: "wizard-url" | "wizard-json" } | { ok: false; refusal: ApiError | { error: string } } {
+/** Removes the given connector secrets nothing references any more, those the caller may manage. */
+function dropUnusedSecrets(deps: AppConnectorRouteDeps, ctx: AppConnectorRouteContext, ids: readonly string[]): void {
+  const stillReferenced = new Set(deps.store.listAll().flatMap(item => item.secretIds));
+  for (const secretId of ids) {
+    if (stillReferenced.has(secretId)) continue;
+    if (deps.vault.list && !callerOwnsVaultSecret(deps.vault, secretId, ctx)) continue;
+    if (deps.vault.removeSecret) deps.vault.removeSecret(secretId);
+    else deps.vault.remove?.(secretId);
+  }
+}
+
+/** What a probe fills each `${KEY}` of an entry with: the values just extracted from it, never stored to be read back. */
+const secretsOf = (entry: ParsedMcpEntry): Record<string, string> => Object.fromEntries(entry.extractedSecrets.map(({ key, value }) => [key, value]));
+
+function parseWizardInput(body: Record<string, unknown>): { ok: true; entries: ParsedMcpEntry[]; source: "wizard-url" | "wizard-json" } | { ok: false; refusal: ApiError | { error: string } } {
   const mode = body.mode === "json" ? "json" : "url";
   if (mode === "json") {
     const parsed = parseMcpServersJson(String(body.json ?? ""));
@@ -184,17 +199,13 @@ function parseWizardInput(body: Record<string, unknown>): { ok: true; entries: P
     ? body.authMode
     : urlSanitized.extracted.length > 0 ? "bearer" : "none";
   const token = typeof body.token === "string" && body.token.trim() ? body.token.trim() : undefined;
-  const extractedSecrets = [
-    ...urlSanitized.extracted,
-    ...(authMode === "bearer" && token
-      ? [{ key: `${name.toUpperCase().replace(/[^A-Z0-9_]/g, "_")}_TOKEN`, value: token }]
-      : []),
-  ];
+  // A token typed into the form is a Bearer header; what came in the address goes back in the address (INV-2812).
+  const tokenKey = `${name.toUpperCase().replace(/[^A-Z0-9_]/g, "_")}_TOKEN`, bearer = authMode === "bearer" && token !== undefined;
+  const extractedSecrets = [...urlSanitized.extracted, ...(bearer ? [{ key: tokenKey, value: token }] : [])];
   return {
     ok: true,
     source: "wizard-url",
-    bearerToken: token,
-    entries: [{ name, transport: "url", url: urlSanitized.sanitizedUrl, authMode, extractedSecrets }],
+    entries: [{ name, transport: "url", url: urlSanitized.sanitizedUrl, authMode, headers: bearer ? { Authorization: `Bearer \${${tokenKey}}` } : {}, extractedSecrets }],
   };
 }
 
@@ -440,7 +451,7 @@ export async function appConnectorRoute(deps: AppConnectorRouteDeps, ctx: AppCon
       return true;
     }
     const first = parsed.entries[0]!;
-    const result = await probeFn(first, parsed.bearerToken ?? first.extractedSecrets[0]?.value);
+    const result = await probeFn(first, secretsOf(first));
     ctx.send(200, {
       ...result,
       parsedName: first.name,
@@ -480,6 +491,7 @@ export async function appConnectorRoute(deps: AppConnectorRouteDeps, ctx: AppCon
       : undefined;
     const saved: CustomConnectorRecord[] = [];
     for (const entry of parsed.entries) {
+      const replaced = deps.store.listAll().find(item => item.name.toLowerCase() === entry.name.toLowerCase() && item.scope === scope && (item.boxId ?? "") === (boxId ?? ""));
       const secretIds: string[] = [];
       const secretRefs: Record<string, string> = {};
       for (const secret of entry.extractedSecrets) {
@@ -496,7 +508,7 @@ export async function appConnectorRoute(deps: AppConnectorRouteDeps, ctx: AppCon
       let verifiedError: string | undefined;
       let discoveredTools: { name: string; description?: string }[] = [];
       if (entry.transport === "url") {
-        const probeResult = await probeFn(entry, parsed.bearerToken ?? entry.extractedSecrets[0]?.value);
+        const probeResult = await probeFn(entry, secretsOf(entry));
         verifiedStatus = probeResult.ok ? "connected" : "error";
         verifiedError = probeResult.ok ? undefined : (probeResult.error ?? "Connection failed.");
         discoveredTools = probeResult.ok ? probeResult.tools : [];
@@ -518,6 +530,7 @@ export async function appConnectorRoute(deps: AppConnectorRouteDeps, ctx: AppCon
         command: entry.command,
         args: entry.args,
         ...(entry.env !== undefined ? { env: entry.env } : {}),
+        ...(entry.headers !== undefined ? { headers: entry.headers } : {}),
         secretRefs,
         ...(entry.transport === "stdio" ? { hostStdioConfirmed: true } : {}),
         persistentPath: entry.persistentPath,
@@ -532,6 +545,8 @@ export async function appConnectorRoute(deps: AppConnectorRouteDeps, ctx: AppCon
         lastTestedAt: new Date().toISOString(),
       });
       saved.push(record);
+      // What the record it replaced held and this one does not is removed, not left behind in the Vault (INV-2812).
+      if (replaced?.ownedSecretIds) dropUnusedSecrets(deps, ctx, replaced.ownedSecretIds);
       ctx.audit?.("apps.mcp.save", record.name, `${record.scope}:${record.transport}`);
     }
     deps.reloadMcp?.();
@@ -610,8 +625,11 @@ export async function appConnectorRoute(deps: AppConnectorRouteDeps, ctx: AppCon
     if (ctx.adminActRefused?.({ act: "apps.toggle", subject: existing.name })) return true;
     // Switching on a server the probe never reached probes it again first: a failed record does not start (INV-2806).
     if (body.enabled === true && existing.kind === "mcp" && existing.transport === "url" && existing.status !== "connected" && existing.url) {
-      const token = existing.secretIds.map(sid => deps.vault.heldValues?.().get(sid)).find(value => typeof value === "string" && value.length > 0);
-      const probed = await probeFn({ name: existing.name, transport: "url", url: existing.url, extractedSecrets: [] }, token);
+      // Probed as it connects: a record that keeps its credentials' places is filled from the Vault, an older one by its first secret as Bearer.
+      const held = deps.vault.heldValues?.(), refs = existing.secretRefs ?? {};
+      const legacy = existing.headers === undefined && !existing.url.includes("${"), token = existing.secretIds.map(sid => held?.get(sid)).find(value => typeof value === "string" && value.length > 0);
+      const placed = legacy ? { url: existing.url, headers: token ? { Authorization: "Bearer ${TOKEN}" } : {} } : placeCredentials(existing.url, existing.headers, refs, held);
+      const probed = await probeFn({ name: existing.name, transport: "url", url: placed.url, headers: placed.headers, extractedSecrets: [] }, legacy && token ? { TOKEN: token } : {});
       deps.store.upsert({
         ...existing,
         status: probed.ok ? "connected" : "error",
@@ -649,16 +667,7 @@ export async function appConnectorRoute(deps: AppConnectorRouteDeps, ctx: AppCon
     if (ctx.adminActRefused?.({ act: "apps.remove", subject: existing.name })) return true;
     const removed = deps.store.remove(id);
     if (removed) {
-      const stillReferenced = new Set(deps.store.listAll().flatMap(item => item.secretIds));
-      const removable = removed.ownedSecretIds !== undefined
-        ? removed.ownedSecretIds
-        : removed.secretIds.filter(sid => sid.startsWith("mcp_"));
-      for (const secretId of removable) {
-        if (stillReferenced.has(secretId)) continue;
-        if (deps.vault.list && !callerOwnsVaultSecret(deps.vault, secretId, ctx)) continue;
-        if (deps.vault.removeSecret) deps.vault.removeSecret(secretId);
-        else deps.vault.remove?.(secretId);
-      }
+      dropUnusedSecrets(deps, ctx, removed.ownedSecretIds ?? removed.secretIds.filter(sid => sid.startsWith("mcp_")));
       if (removed.kind === "mcp") deps.reloadMcp?.();
       ctx.audit?.("apps.remove", removed.name, removed.id);
     }
