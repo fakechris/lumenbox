@@ -35,7 +35,7 @@ function page(search = "") {
   const answers: ((got: unknown) => void)[] = [];
   const context = vm.createContext({
     chat: { agentId: "", conversation: "main", entries: [], unread: [], forks: [], live: null, loadedFor: "", loading: "", readFailed: "", request: 0, session: null, plan: null, liveSurfaces: {}, landed: "", markQuestion: "" },
-    next: { view: "chat", scrollTop: 40, agents: { sec: { id: "sec", name: "Security operations" } } }, asked, opened: [] as string[], renders: 0,
+    next: { view: "chat", scrollTop: 40, agents: { sec: { id: "sec", name: "Mia" } } }, asked, opened: [] as string[], renders: 0,
     el: (tag: string, cls?: string, text?: string) => new Node(tag, cls, text ?? ""), $: (id: string) => nodes[id],
     t: (key: string) => key, location: { search }, URL, URLSearchParams, JSON, String,
     getJson: (path: string) => { asked.push(path); return new Promise(resolve => { answers.push(resolve); }); },
@@ -50,34 +50,34 @@ function page(search = "") {
   return { run, asked, nodes, answer: async (got: unknown) => { answers.shift()!(got); await new Promise(resolve => setImmediate(resolve)); } };
 }
 
-const ROUTINE = `{ slug: "mdr", boxId: "b1", name: "MDR 半日深度研判" }`;
+const ROUTINE = `{ slug: "stock", boxId: "b1", name: "库存核对" }`;
 
 test("each run of a timed task is its own thing to read: another run of the same conversation starts over, from the run's own record", async () => {
   const { run, asked, answer } = page();
-  run(`openSession("sec", "routine/mdr", { routine: ${ROUTINE}, run: { run: "r1", at: "08:00", outcome: "blocked" } })`);
-  assert.equal(run("chat.conversation"), "routine/mdr");
+  run(`openSession("sec", "routine/stock", { routine: ${ROUTINE}, run: { run: "r1", at: "08:00", outcome: "blocked" } })`);
+  assert.equal(run("chat.conversation"), "routine/stock");
   assert.equal(run("next.scrollTop"), 0, "a run is read from its beginning");
   assert.equal(run("sessionRead()"), true);
-  assert.deepEqual(asked, ["/api/schedules/runs/process?slug=mdr&boxId=b1&run=r1", "/api/schedules/results?slug=mdr&boxId=b1&run=r1&limit=1"], "its record, and what the results ledger holds of it");
+  assert.deepEqual(asked, ["/api/schedules/runs/process?slug=stock&boxId=b1&run=r1", "/api/schedules/results?slug=stock&boxId=b1&run=r1&limit=1"], "its record, and what the results ledger holds of it");
   await answer({ entries: [{ kind: "text", text: "first run" }], run: { run: "r1", at: "08:00", outcome: "blocked" } });
   assert.equal(run("chat.loadedFor"), "sec");
   assert.equal(run("chat.entries.length"), 1);
 
   const first = run<string>("chatTarget()");
-  run(`openSession("sec", "routine/mdr", { routine: ${ROUTINE}, run: { run: "r2", at: "20:00", outcome: "running" } })`);
+  run(`openSession("sec", "routine/stock", { routine: ${ROUTINE}, run: { run: "r2", at: "20:00", outcome: "running" } })`);
   assert.notEqual(run<string>("chatTarget()"), first, "two runs are two targets: a draft or a failed read of one is not the other's");
   assert.equal(run("chat.loadedFor"), "", "what was drawn was the first run's");
   assert.equal(run("chat.entries.length"), 0);
 
   // An answer for the run that was left is not drawn as the one now open.
-  run("sessionRead()"); run(`openSession("sec", "routine/mdr", { routine: ${ROUTINE}, run: { run: "r1", at: "08:00", outcome: "blocked" } })`);
+  run("sessionRead()"); run(`openSession("sec", "routine/stock", { routine: ${ROUTINE}, run: { run: "r1", at: "08:00", outcome: "blocked" } })`);
   await answer({ entries: [{ kind: "text", text: "second run" }, { kind: "text", text: "more" }] });
   assert.equal(run("chat.entries.length"), 0, "a late answer for another run changes nothing");
 });
 
 test("the main conversation is read as before, and going back to it leaves the session behind", () => {
   const { run } = page();
-  run(`openSession("sec", "routine/mdr", { routine: ${ROUTINE}, run: { run: "r1", at: "08:00", outcome: "ok" } })`);
+  run(`openSession("sec", "routine/stock", { routine: ${ROUTINE}, run: { run: "r1", at: "08:00", outcome: "ok" } })`);
   run(`openChat("sec")`);
   assert.equal(run("chat.conversation"), "main");
   assert.equal(run("chat.session"), null);
@@ -89,40 +89,40 @@ test("the line over a session says where it is and goes back; over the main conv
   run(`chat.agentId = "sec"; sessionCrumb(next.agents.sec)`);
   assert.equal(nodes["session-crumb"]!.hidden, true);
 
-  run(`openSession("sec", "routine/mdr", { routine: ${ROUTINE}, run: { run: "r1", at: "08:00", outcome: "ok" } }); sessionCrumb(next.agents.sec)`);
+  run(`openSession("sec", "routine/stock", { routine: ${ROUTINE}, run: { run: "r1", at: "08:00", outcome: "ok" } }); sessionCrumb(next.agents.sec)`);
   const crumb = nodes["session-crumb"]!;
   assert.equal(crumb.hidden, false);
-  assert.equal(crumb.text(), "ui.next.chat.main › MDR 半日深度研判 › @08:00");
+  assert.equal(crumb.text(), "ui.next.chat.main › 库存核对 › @08:00");
   crumb.children[2]!.clicks[0]!(); // the task's name: its whole conversation
-  assert.equal(run("chat.conversation"), "routine/mdr");
+  assert.equal(run("chat.conversation"), "routine/stock");
   assert.equal(run("sessionRunId()"), "", "the whole conversation, not one run of it");
   run(`sessionCrumb(next.agents.sec)`);
-  assert.equal(crumb.text(), "ui.next.chat.main › MDR 半日深度研判");
+  assert.equal(crumb.text(), "ui.next.chat.main › 库存核对");
   crumb.children[0]!.clicks[0]!();
   assert.equal(run("chat.conversation"), "main");
 });
 
 test("a background run's page offers no box to write in, and says where to say it instead", () => {
   const { run, nodes } = page();
-  run(`openSession("sec", "fork/abc", { label: "补全资产归属" }); sessionCrumb(next.agents.sec)`);
+  run(`openSession("sec", "fork/abc", { label: "整理供应商名单" }); sessionCrumb(next.agents.sec)`);
   assert.equal(nodes.composer!.hidden, true);
   assert.equal(nodes["session-note"]!.hidden, false);
   assert.equal(nodes["session-note"]!.textContent, "ui.next.session.backgroundNote");
-  assert.equal(nodes["session-crumb"]!.text(), "ui.next.chat.main › 补全资产归属");
-  run(`openSession("sec", "routine/mdr", { routine: ${ROUTINE} }); $("composer").hidden = false; sessionCrumb(next.agents.sec)`);
+  assert.equal(nodes["session-crumb"]!.text(), "ui.next.chat.main › 整理供应商名单");
+  run(`openSession("sec", "routine/stock", { routine: ${ROUTINE} }); $("composer").hidden = false; sessionCrumb(next.agents.sec)`);
   assert.equal(nodes.composer!.hidden, false, "a timed task's conversation is written in like any other");
   assert.equal(nodes["session-note"]!.hidden, true);
 });
 
 test("what happens now in a conversation is not drawn on an earlier run's page; the person's own words move the page to the conversation", () => {
   const { run } = page();
-  run(`openSession("sec", "routine/mdr", { routine: ${ROUTINE}, run: { run: "r1", at: "08:00", outcome: "ok" } })`);
+  run(`openSession("sec", "routine/stock", { routine: ${ROUTINE}, run: { run: "r1", at: "08:00", outcome: "ok" } })`);
   assert.equal(run(`sessionPast({ type: "text_delta" })`), true, "a later run's words are not this run's");
   assert.equal(run(`sessionPast({ type: "prompt" })`), false);
   assert.equal(run("sessionRunId()"), "", "after the person spoke, the page is the whole conversation");
-  assert.equal(run("chat.conversation"), "routine/mdr");
+  assert.equal(run("chat.conversation"), "routine/stock");
 
-  run(`openSession("sec", "routine/mdr", { routine: ${ROUTINE}, run: { run: "r2", at: "20:00", outcome: "running" } })`);
+  run(`openSession("sec", "routine/stock", { routine: ${ROUTINE}, run: { run: "r2", at: "20:00", outcome: "running" } })`);
   assert.equal(run(`sessionPast({ type: "text_delta" })`), false, "a run still going is followed as it goes");
   assert.equal(run(`sessionPast({ type: "text_delta" })`), false);
   run(`openChat("sec")`);
@@ -131,16 +131,16 @@ test("what happens now in a conversation is not drawn on an earlier run's page; 
 
 test("a reload stays in the session: the address names the conversation, and for one run its task and its id", () => {
   const { run } = page();
-  run(`openSession("sec", "routine/mdr", { routine: ${ROUTINE}, run: { run: "r1", at: "08:00", outcome: "ok" } })`);
+  run(`openSession("sec", "routine/stock", { routine: ${ROUTINE}, run: { run: "r1", at: "08:00", outcome: "ok" } })`);
   const address = run<string>(`(function () { var url = new URL("http://box/?agent=sec"); sessionAddress(url); return url.search; })()`);
-  assert.equal(address, "?agent=sec&session=routine%2Fmdr&routine=mdr&box=b1&run=r1");
+  assert.equal(address, "?agent=sec&session=routine%2Fstock&routine=stock&box=b1&run=r1");
 
   const again = page(address);
   again.run(`chat.agentId = "sec"; sessionFromAddress()`);
-  assert.equal(again.run("chat.conversation"), "routine/mdr");
+  assert.equal(again.run("chat.conversation"), "routine/stock");
   assert.equal(again.run("sessionRunId()"), "r1");
   again.run("sessionRead()");
-  assert.equal(again.asked[0], "/api/schedules/runs/process?slug=mdr&boxId=b1&run=r1");
+  assert.equal(again.asked[0], "/api/schedules/runs/process?slug=stock&boxId=b1&run=r1");
 
   const main = page("?agent=sec");
   main.run(`chat.agentId = "sec"; sessionFromAddress()`);
@@ -151,8 +151,8 @@ test("a reload stays in the session: the address names the conversation, and for
 
 test("a session shows its own work, the main conversation all of the agent's", () => {
   const { run } = page();
-  assert.equal(run(`sessionHolds({ conversation: "routine/mdr" })`), true);
-  run(`openSession("sec", "routine/mdr", { routine: ${ROUTINE} })`);
-  assert.equal(run(`sessionHolds({ conversation: "routine/mdr" })`), true);
+  assert.equal(run(`sessionHolds({ conversation: "routine/stock" })`), true);
+  run(`openSession("sec", "routine/stock", { routine: ${ROUTINE} })`);
+  assert.equal(run(`sessionHolds({ conversation: "routine/stock" })`), true);
   assert.equal(run(`sessionHolds({})`), false, "work of the main conversation is not pinned over a timed task's");
 });

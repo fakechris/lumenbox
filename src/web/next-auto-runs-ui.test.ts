@@ -85,7 +85,7 @@ test("a notice's runs are the history's rows: outcome in words, what started it,
 test("a notice without a box opens its run in the box resolved by run history", async () => {
   const context = world("en");
   const under = new Node("div"), inspect = new Node("button");
-  const run = { ...RUNS[2]!, agentId: "sec", conversation: "routine/mdr", own: true }, opened: unknown[] = [];
+  const run = { ...RUNS[2]!, agentId: "sec", conversation: "routine/daily", own: true }, opened: unknown[] = [];
   Object.assign(context, { under, inspect, item: { resolution: { subject: "mdr" } }, getJson: () => Promise.resolve({ runs: [run], boxId: "ops" }),
     openSession: (_agent: string, _talk: string, about: { routine: { slug: string; boxId?: string }; run: { run: string } }) => opened.push([about.routine.slug, about.routine.boxId, about.run.run]) });
   vm.runInContext("showNoticeRuns(item, inspect, under)", context);
@@ -144,7 +144,7 @@ test("a run's row has one way in: the run opened as a session in the middle (INV
   buttons[0]!.clicks[0]!();
   assert.deepEqual(opened, [["sec", "routine/watch", "watch", "r1"]]);
   // A run from before timed tasks had a conversation of their own has no page of its own: it is read in its agent's chat.
-  const older = line({ ...RUNS[2], agentId: "sec", agentName: "Security operations", conversation: "main" }, { slug: "watch", boxId: "b1" });
+  const older = line({ ...RUNS[2], agentId: "sec", agentName: "Mia", conversation: "main" }, { slug: "watch", boxId: "b1" });
   assert.ok(!older.all().some(node => node.tag === "button" && node.textContent === tr("ui.next.run.open", "en")));
 });
 
