@@ -719,7 +719,7 @@ for (const failing of ["the records", "a secret"] as const) test(`a migration th
     fail = false;
     assert.equal(store.migrateLegacySecretIds(deps), 1, "the next start migrates");
     assert.equal(vault.has("mcp_gh_TOKEN"), false);
-    assert.match(new CustomConnectorStore(dir).listAll()[0]!.secretIds[0]!, /^mcp_org_gh_GH_TOKEN$/);
+    assert.match(new CustomConnectorStore(dir).listAll()[0]!.secretIds[0]!, /^mcp_org_gh_GH_TOKEN_[0-9a-f]{12}$/);
   } finally { cleanup(); }
 });
 
@@ -744,7 +744,7 @@ test("addresses round-trip exactly, secret ids are one per connector and key, an
 // INV-2812: two parameters of one name with different values are two credentials. Saved through the route, read back from
 // disk by a new store (a restart), and connected, the address is the one that was given, each value where it stood. The
 // probe sees the same address the connection will.
-test("a connector whose address repeats a parameter keeps each value, through save, restart and connection", async () => {
+for (const name of ["Twice", "weekly-reporting-finance-team-west-region-ops-and-planning-tools"]) test(`a connector whose address repeats a parameter keeps each value, through save, restart and connection: ${name.length} characters`, async () => {
   const { dir, cleanup } = makeTempHome();
   try {
     const store = new CustomConnectorStore(dir);
@@ -759,15 +759,31 @@ test("a connector whose address repeats a parameter keeps each value, through sa
     let status = 0;
     await appConnectorRoute(deps, {
       route: "POST /api/apps/mcp/save", locale: "en", role: "admin", principalId: "u-admin", isOrganisation: true, visibleBoxIds: [],
-      body: async () => ({ mode: "url", name: "Twice", url: original, scope: "installation", riskAcknowledged: true }),
+      body: async () => ({ mode: "url", name, url: original, scope: "installation", riskAcknowledged: true }),
       send: s => { status = s; },
     });
     assert.equal(status, 200);
     assert.equal(probed, new URL(original).href, "probed with the address as given");
-    const record = new CustomConnectorStore(dir).listAll().find(item => item.name === "Twice")!;
+    const record = new CustomConnectorStore(dir).listAll().find(item => item.name === name)!;
     assert.equal(readFileSync(join(dir, "custom-connectors.json"), "utf8").includes("FAKEfirst111"), false, "no value on disk");
     assert.notEqual(record.secretRefs![Object.keys(record.secretRefs!)[0]!], record.secretRefs![Object.keys(record.secretRefs!)[1]!], "two credentials, two secrets");
+    assert.ok(Object.values(record.secretRefs!).every(id => id.length <= 96), "each id fits");
+    assert.equal(new Set(record.secretIds).size, 2, "two ids as persisted, however long the name");
     const [config] = customConnectorsToMcpConfigs([record], { heldValues: () => vault });
     assert.equal(config!.url, new URL(original).href, "each value back where it stood, in order");
   } finally { cleanup(); }
+});
+
+// INV-2812: an id is decided by the exact scope, box, name and key, never by how they print: a long name that cuts the
+// readable part, or words that split differently, do not make two secrets one.
+test("a connector secret id is one per scope, box, name and key, and fits", () => {
+  const long = "weekly-reporting-finance-team-west-region-ops-and-planning-tools";
+  const ids = [
+    buildScopedConnectorSecretId("sandbox", "box-a", long, "QUERY_API_KEY"), buildScopedConnectorSecretId("sandbox", "box-a", long, "QUERY_API_KEY_2"),
+    buildScopedConnectorSecretId("installation", undefined, "a_b", "c"), buildScopedConnectorSecretId("installation", undefined, "a", "b_c"),
+    buildScopedConnectorSecretId("sandbox", "box-a", "gh", "TOKEN"), buildScopedConnectorSecretId("sandbox", "box-b", "gh", "TOKEN"),
+  ];
+  assert.equal(new Set(ids).size, ids.length);
+  assert.ok(ids.every(id => id.length <= 96 && id.startsWith("mcp_")));
+  assert.equal(buildScopedConnectorSecretId("sandbox", "box-a", "gh", "TOKEN"), ids[4], "the same one twice is one id");
 });

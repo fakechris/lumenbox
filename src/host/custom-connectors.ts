@@ -12,7 +12,7 @@ import { commandName } from "./vault-names.ts";
 import { mkdirSync } from "node:fs";
 import { readJsonObject, setAside, writeSnapshot } from "../snapshot-file.ts";
 import { dirname, join } from "node:path";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { guardedFetch, OutboundRefused, type OutboundDeps } from "../egress/outbound.ts";
 import { TOOL_BUDGET_WARNING, type McpServerConfig } from "./mcp.ts";
 import { streamAnswered } from "./mcp-remote.ts";
@@ -122,8 +122,11 @@ export function buildScopedConnectorSecretId(
   const scopeTag = scope === "installation" ? "org" : `box_${sanitizeSlug(boxId || "sandbox")}`;
   const nameTag = sanitizeSlug(connectorName).replace(/-/g, "_");
   const keyTag = toSecretKeyName(secretKey);
-  // The same connector's same secret is one id, so saving it again replaces its value instead of leaving the last one (INV-2812).
-  return `mcp_${scopeTag}_${nameTag}_${keyTag}`.slice(0, 96);
+  // The same connector's same secret is one id, so saving it again replaces its value instead of leaving the last one; and
+  // two different ones are never one id (INV-2812). The readable part may be cut to fit; the digest of the exact scope,
+  // box, name and key after it is what keeps them apart, however long the name or however its words split.
+  const digest = createHash("sha256").update(JSON.stringify([scope, boxId ?? "", connectorName, secretKey])).digest("hex").slice(0, 12);
+  return `${`mcp_${scopeTag}_${nameTag}_${keyTag}`.slice(0, 83)}_${digest}`;
 }
 
 /**
