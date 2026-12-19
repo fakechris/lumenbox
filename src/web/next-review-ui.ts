@@ -133,15 +133,8 @@ function matchReviewTask(mine, ref) {
   })[0] || null;
 }
 
-/**
- * The work whose report and files stand beside this page: the agent's, and in a session that session's own (sessionHolds).
- * Beside one run of a timed task there is none: a piece of work records its conversation, not the run it was done in, and
- * the conversation's work is not offered as that run's.
- */
-function reviewTasks(agent) {
-  if (typeof sessionRunId === "function" && sessionRunId()) return [];
-  return taskRows().filter(function (row) { return agent && row.assigneeId === agent.id && sessionHolds(row); });
-}
+/** The work whose report and files stand beside this page: the agent's, and in a session what that page holds (sessionHolds: beside one run, none). */
+function reviewTasks(agent) { return taskRows().filter(function (row) { return agent && row.assigneeId === agent.id && sessionHolds(row); }); }
 
 /** Stable signature for the Review tab so streaming chat deltas do not tear down expanded files or scroll position. */
 function reviewSignature(agent) {
