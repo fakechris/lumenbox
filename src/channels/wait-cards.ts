@@ -12,7 +12,7 @@
  *
  *   - a door that can rewrite what it sent (`endWaitCard`) redraws the card as ended, with how it ended on the card
  *     itself and no buttons;
- *   - a door that cannot, or a wait that went out as words, gets one short line in the same chat saying how it ended,
+ *   - a door that cannot, or a wait that went out as words, only echoes decisions made by people,
  *     unless it was answered in that chat, where the reply has already said so;
  *   - a redraw the vendor refuses is logged and the card stays as it was: a press on it is still answered plainly.
  *
@@ -248,7 +248,9 @@ export class WaitCards {
       }
       return;
     }
-    if (here) return;
+    // A text-only channel cannot edit a stale card. Never turn timeouts or
+    // withdrawals into another message per action. Late answers still fail closed.
+    if (here || ending.how === "expired" || ending.how === "withdrawn" || ending.how === "gone") return;
     try {
       if (sent.chatKey !== undefined && adapter.sendToChat !== undefined) await adapter.sendToChat(sent.chatKey, endedLine(ended));
       else await adapter.send(sent.identity, endedLine(ended));

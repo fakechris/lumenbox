@@ -72,8 +72,9 @@ function stepLine(step, key) {
 /**
  * A stretch of work as one fold. Its line says how long, how many steps, and how many went wrong. Inside, four or more
  * steps in a row that only look are one line saying how many; a note the agent made between steps is a line of its own.
+ * closedOf(step), when given, says what became of a step that never ran.
  */
-function stepsFold(steps, from, to, key) {
+function stepsFold(steps, from, to, key, closedOf) {
   var box = el("details", "fold"), top = el("summary", ""), list = el("ul");
   var tools = steps.filter(function (step) { return !step.note; }), bad = tools.filter(function (step) { return step.isError; }).length;
   if (box.dataset) box.dataset.foldKey = key;
@@ -82,12 +83,19 @@ function stepsFold(steps, from, to, key) {
   if (took && tools.length) top.appendChild(el("span", "fold-n", count));
   if (bad) top.appendChild(el("span", "fold-bad", tCount("ui.next.chat.stepsWrong", bad)));
   box.appendChild(top);
-  var at = 0, line = function (step, index) { return stepLine(step, key + ":" + (step.toolUseId || index)); };
+  // A step whose approval lapsed or was withdrawn is said as that (consentHistory, next-dock-ui.ts), in place of what it would have run.
+  var closed = function (step) { return closedOf ? closedOf(step) : null; };
+  var line = function (step, index) {
+    var ended = closed(step), said;
+    if (!ended) return stepLine(step, key + ":" + (step.toolUseId || index));
+    said = el("li", ""); said.appendChild(el("b", "", ended.head)); said.appendChild(el("span", "", " " + ended.text));
+    return said;
+  }, at = 0;
   while (at < steps.length) {
     var step = steps[at];
     if (step.note) { list.appendChild(el("li", "step-note", clip(step.text, 240))); at++; continue; }
     var end = at;
-    while (end < steps.length && !steps[end].note && stepLooks(steps[end])) end++;
+    while (end < steps.length && !steps[end].note && stepLooks(steps[end]) && !closed(steps[end])) end++;
     if (end - at >= 4) {
       var group = el("details", "fold-group"), inside = el("ul"), holder = el("li", "");
       if (group.dataset) group.dataset.foldKey = key + ":looks:" + (steps[at].toolUseId || at);

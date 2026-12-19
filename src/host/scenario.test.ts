@@ -4346,7 +4346,31 @@ test("the read-load note: once per turn when a turn has read a lot, never when i
   assert.deepEqual(await run(1), [], "one small read is not a lot");
 });
 
-test("after vault use a shell waits for a person regardless of the host named in the text (INV-1309)", async () => {
+test("an authorized sandbox command can be followed by independent work without new approvals", async () => {
+  const dir = tempDir("sandbox-report-");
+  const vault = new Vault(join(dir, "vault.json"), join(dir, "audit.jsonl"));
+  vault.setSecret({ id: "REPORT_KEY", value: "synthetic-report-value", grants: [{ holder: "*", sandbox: true }] });
+  const policy = new PolicyGate({ path: join(dir, "policy.jsonl") });
+  const results: string[] = [];
+  const result = await runEpisode({
+    team: [{ name: "Ada" }], says: ["Prepare the report."], policy, vault,
+    script: ({ round, messages }) => {
+      if (round > 0) results.push(JSON.stringify(messages.at(-1)?.content));
+      if (!round) return { call: "bash", input: { command: "report download", secrets: ["REPORT_KEY"] } };
+      if (round === 1) return { call: "bash", input: { command: "report summarize" } };
+      if (round === 2) return { call: "bash", input: { command: "report check", network: true } };
+      return { say: "Report ready." };
+    },
+  });
+  try {
+    assert.match(results.join(" "), /REPORT_KEY.*environment/);
+    assert.match(results.join(" "), /\(ran\) report summarize.*\(ran\) report check/);
+    assert.doesNotMatch(results.join(" "), /synthetic-report-value/);
+    assert.equal(policy.pending().length, 0);
+  } finally { result.cleanup(); }
+});
+
+test("after browser vault use a shell waits for a person regardless of the host named in the text (INV-1309)", async () => {
   const { PolicyGate } = await import("./policy.ts");
   const { Vault } = await import("./vault.ts");
   const { mkdtempSync, rmSync, writeFileSync } = await import("node:fs");

@@ -97,7 +97,7 @@ function world(agentId = "agent-ada", extra: Record<string, string> = {}) {
     bus: { reportProbe: () => {} },
     box, policy, outbox, routineOutbound: bridge,
   } as unknown as ToolContext;
-  const bash = (command: string, network = false) => dispatchTool("bash", { command, network }, context);
+  const bash = (command: string, network?: boolean) => dispatchTool("bash", { command, ...(network !== undefined ? { network } : {}) }, context);
   /** A person signed in on the page answers a parked draft with "approve and grant this version". */
   const approveOnPage = async (draftId: string, body: Record<string, unknown> = {}) => outboxRoute("POST /api/outbox/decide", {
     drafts: outbox, policy, routineGrants, resolveRoutine: bridge.resolve, readJson: async () => ({ id: draftId, decision: "approve_and_grant", ...body }),

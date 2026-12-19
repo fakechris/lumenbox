@@ -395,19 +395,35 @@ function consentLine(entry) {
     exact = el("code", "card-code", entry.detail); box.appendChild(exact);
   });
   box.appendChild(line);
-  if (entry.decision === "expired" && typeof postJson === "function") {
-    var retry = el("button", "act", t("ui.next.act.retry"));
-    retry.type = "button";
-    retry.addEventListener("click", function () {
-      retry.disabled = true;
-      var text = t("ui.next.need.retryPrompt", { title: consentWords(entry) });
-      postJson("/api/prompt", { agent: chat.agentId, conversation: chat.conversation, text: text })
-        .then(function () { loadThread(); }, function (error) { retry.disabled = false; failed(error); });
-    });
-    box.appendChild(retry);
-  }
   if (entry.reason) box.appendChild(el("div", "why", t("ui.next.consent.reason", { reason: clip(entry.reason, 300) })));
   return box;
+}
+
+/** Put host-ended decisions back in the steps they came from. No new message
+ * at expiry time. Keep unmatched records together for older pages without a step. */
+function consentHistory(entries) {
+  var ended = new Map(), recorded = new Set();
+  entries.forEach(function (entry) {
+    if (entry.kind === "consent" && (entry.decision === "expired" || entry.decision === "withdrawn")) ended.set(entry.id, entry);
+  });
+  return {
+    holds: function (entry) { return entry.kind === "consent" && ended.has(entry.id); },
+    step: function (step) {
+      var result = step.gate && ended.get(step.gate.approvalId);
+      if (!result) return null;
+      recorded.add(result.id);
+      return { head: step.name, text: t("ui.next.consent." + result.decision, { what: result.detail }) };
+    },
+    finish: function (target, convKey) {
+      var past = Array.from(ended.values()).filter(function (entry) { return !recorded.has(entry.id); });
+      if (!past.length) return;
+      var history = el("details", "fold");
+      history.dataset.foldKey = "consent:" + convKey + ":" + past[0].id;
+      history.appendChild(el("summary", "", t("ui.next.chat.pastConsents", { n: past.length })));
+      past.forEach(function (entry) { history.appendChild(consentLine(entry)); });
+      target.appendChild(history);
+    }
+  };
 }
 
 /** For how long, who answered and through which door, and when: "this once · you · 10:42". */

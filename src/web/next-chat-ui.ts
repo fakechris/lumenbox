@@ -482,13 +482,15 @@ function withMembers(messages) {
 function drawEntries(target, entries, between, conversation) {
   var steps = [], lastAsk = null, drawn = {}, since = "", lastAt = "", stepOrigin = "";
   var convKey = conversation || (typeof chat !== "undefined" && chat.conversation) || "main";
+  var history = consentHistory(entries);
   function flush(until) {
     if (steps.length === 0) return;
-    target.appendChild(stepsFold(steps, since, until || lastAt, "steps:" + convKey + ":" + stepOrigin)); // next-fold-ui.ts
+    target.appendChild(stepsFold(steps, since, until || lastAt, "steps:" + convKey + ":" + stepOrigin, history.step)); // next-fold-ui.ts
     steps = []; stepOrigin = "";
     since = until || lastAt; // the next run starts where this one ended, not at what was said before it
   }
   entries.forEach(function (entry, index) {
+    if (history.holds(entry)) return;
     var before = between ? between(entry) : [];
     if (before.length) { flush(); before.forEach(function (node) { target.appendChild(node); }); }
     if (entry.at) lastAt = entry.at;
@@ -548,6 +550,7 @@ function drawEntries(target, entries, between, conversation) {
     else if (entry.kind === "trigger" && entry.skipped) target.appendChild(earlierRow(entry, conversation));
   });
   flush();
+  history.finish(target, convKey);
   return { lastAsk: lastAsk, drawn: drawn };
 }
 
@@ -611,7 +614,7 @@ function renderThread(view) {
   // A card drawn in the turn still running is not in the record yet: it is kept from the live event.
   Object.keys(chat.liveSurfaces).forEach(function (id) { if (!drew.drawn[id]) thread.appendChild(feedSurface(id, "", [], false)); });
   if (lastAsk && storeExpired(store, chat.agentId, chat.conversation, lastAsk.question)) {
-    thread.appendChild(typeof expiredAskCard === "function" ? expiredAskCard(lastAsk, agent) : el("div", "aside", t("ui.next.chat.expired", { name: agent ? agent.name : "" })));
+    thread.appendChild(fold(t("ui.next.chat.expired"), [{ text: lastAsk.question.question }], "expired:" + lastAsk.question.questionId));
   }
   if (chat.live) {
     // Its words and its steps are shown as they come only for what the person asked; other work is one line saying it is busy.
