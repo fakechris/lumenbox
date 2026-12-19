@@ -105,7 +105,7 @@ function stallWay(stall, who) {
  * two cannot differ; pressing one opens its panel, where it is stopped.
  */
 function heldLines() {
-  return next.mine.filter(function (item) { return item.holds && item.agentId === chat.agentId; }).map(function (item) {
+  return next.mine.filter(function (item) { return item.holds && item.agentId === chat.agentId && sessionIsMain(); }).map(function (item) {
     var pin = el("button", "pin"), body = el("span", "body");
     pin.dataset.holds = item.ref;
     body.appendChild(el("div", "title", itemTitle(item)));

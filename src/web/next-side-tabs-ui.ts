@@ -37,13 +37,21 @@ function sideOutRead(agent) {
   if (!held || held.agentId !== agent.id) held = screen2.sideOut = { agentId: agent.id, read: null };
   if (!held.read) pageRead(held, "read", function () {
     return getJson("/api/conversations?agent=" + encodeURIComponent(agent.id) + "&limit=200").then(function (got) { return got.conversations || []; });
-  }, function () { return screen2.sideOut === held; }, renderScreen);
+  }, function () { return screen2.sideOut === held; }, function () {
+    // What changed while this read was out is not in its answer: it is read once more, over what this one brought.
+    if (held.again && held.read.state !== "loading") { held.again = false; held.read.again(); return; }
+    renderScreen();
+  });
   return held.read;
 }
-/** A background run of this agent changed: what the tab holds is read again, over what it shows. */
+/**
+ * A background run of this agent changed, or the tab was come back to: what it holds is read again, over what it shows.
+ * A change that arrives while a read is out is not lost: it asks for one more read when that one lands.
+ */
 function sideOutStale(agentId) {
   var held = screen2.sideOut;
-  if (held && held.agentId === agentId && held.read && held.read.state !== "loading") held.read.again();
+  if (!held || held.agentId !== agentId || !held.read) return;
+  if (held.read.state === "loading") held.again = true; else held.read.again();
 }
 
 /** The work the agent sent out: every background run under each of its conversations, newest first, with where it came from. */

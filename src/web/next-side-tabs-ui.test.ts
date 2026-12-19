@@ -186,6 +186,20 @@ test("the work sent out lists every background run, from whichever conversation 
   assert.match(run<Node>(`dispatchedTab({ id: "sec", name: "Mia" })`).text(), /它没有派出去的工作/, "read and empty: now it may be said");
 });
 
+test("a run that starts while the list is being read is not lost: the list is read once more when that read lands", async () => {
+  // Review of INV-3301: open the tab (read starts), a run starts (event), the read returns the old empty list: the page said 0 for good.
+  const { run, asked, answer } = page();
+  run(`dispatchedTab({ id: "sec", name: "Mia" })`);
+  run(`sideOutStale("sec")`); // the event, while the read is out
+  assert.equal(asked.length, 1, "not a second read on top of the first");
+  await answer({ conversations: [] }); // the old answer
+  assert.equal(asked.length, 2, "one more read for what changed meanwhile");
+  assert.doesNotMatch(run<Node>(`dispatchedTab({ id: "sec", name: "Mia" })`).text(), /它没有派出去的工作/, "an answer that a change has overtaken is not said as how things are");
+  await answer({ conversations: TALKS });
+  assert.equal(run<Node>(`dispatchedTab({ id: "sec", name: "Mia" })`).of("row").length, 2);
+  assert.equal(asked.length, 2, "and no read after that without a reason");
+});
+
 test("a read of the work sent out that failed says so, with a way to read again, and never that there is none", async () => {
   const { run, context, asked } = page();
   (context as { getJson: unknown }).getJson = (path: string) => { asked.push(path); return Promise.reject(new Error("offline")); };

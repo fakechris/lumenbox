@@ -486,7 +486,9 @@ function screenStart() {
   $("screen-toggle").addEventListener("click", function () { screen2.open = !screen2.open; renderScreen(); });
   $("screen-close").addEventListener("click", function () { screen2.open = false; renderScreen(); });
   document.querySelectorAll("[data-screen]").forEach(function (button) {
-    button.addEventListener("click", function () { screen2.tab = button.dataset.screen; if (screen2.tab === "files" && screen2.filesOf === "all") loadFiles(screen2.dir); else renderScreen(); });
+    button.addEventListener("click", function () { screen2.tab = button.dataset.screen; if (screen2.tab === "out" && typeof sideOutStale === "function") sideOutStale(chat.agentId); // come back to: read again
+      if (screen2.tab === "files" && screen2.filesOf === "all") loadFiles(screen2.dir); else renderScreen();
+    });
   });
 }
 `;

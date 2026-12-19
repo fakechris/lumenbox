@@ -68,7 +68,7 @@ function setChatTarget(agentId, conversation, run) {
   if (agentId === chat.agentId && conversation === chat.conversation && run === (typeof sessionRunId === "function" ? sessionRunId() : "")) return false;
   chat.live = null; chat.forks = []; chat.loadedFor = ""; chat.loading = ""; chat.readFailed = ""; chat.entries = []; chat.unread = []; chat.conversation = conversation; chat.session = null; chat.plan = null; chat.liveSurfaces = {};
   chat.landed = ""; chat.markQuestion = ""; // what a press on "Needs you" landed on was that agent's (next-land-ui.ts)
-  if (typeof need !== "undefined") need.focusOpen = false;
+  if (typeof need !== "undefined") { need.focusOpen = false; need.replying = ""; } // a card to reply on was the last page's: the box is this page's
   if (typeof clearChatJump === "function") clearChatJump();
   chat.agentId = agentId; chat.request++;
   return true;

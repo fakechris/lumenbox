@@ -52,8 +52,14 @@ function sessionSaid() {
   return true;
 }
 function sessionRunId() { return chat.session && chat.session.run ? String(chat.session.run.run || "") : ""; }
-/** Whether a piece of work belongs on this page: all of the agent's in its main conversation, a session's own in a session. */
-function sessionHolds(row) { return sessionIsMain() || (row.conversation || "main") === chat.conversation; }
+/**
+ * Whether something recorded for one of the agent's conversations — a piece of work, a receipt, something waiting on the
+ * person, a card to reply on — belongs on this page. Such a record names its conversation, never the run it came of: so
+ * the page of one run of a timed task shows none of them, and they stand on the timed task's whole conversation.
+ */
+function sessionShows(conversation) { return !sessionRunId() && (conversation || "main") === chat.conversation; }
+/** Whether a piece of work is pinned on this page: all of the agent's in its main conversation, a session's own in a session. */
+function sessionHolds(row) { return sessionIsMain() || sessionShows(row.conversation); }
 function sessionIsBackground() { return chat.conversation.indexOf("fork/") === 0; }
 
 /** The background run this session is the page of: what it was opened with, else the row the agent's conversations list holds of it. */

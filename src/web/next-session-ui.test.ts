@@ -172,6 +172,34 @@ test("the same run opened again keeps what was read of it; one reset serves ever
   assert.equal(run("chat.session.inferred"), undefined);
 });
 
+test("a card to reply on is left behind with its page: after another run is opened, what is typed is said to the conversation, not written on that card", () => {
+  // Review of INV-3300: Reply pressed on a card in a timed task's newest run, another run opened, a question typed about
+  // it: the words were written on the first run's card (/api/tasks/update), because the reset kept need.replying.
+  const { run, context } = page();
+  Object.assign(context, { need: { focusOpen: true, replying: "" } });
+  run(`openSession("sec", "routine/stock", { routine: ${ROUTINE}, run: { run: "r2", at: "20:00", outcome: "running" } })`);
+  run(`need.replying = "t-card"`);
+  run(`openSession("sec", "routine/stock", { routine: ${ROUTINE}, run: { run: "r1", at: "08:00", outcome: "ok" } })`);
+  assert.equal(run("need.replying"), "", "the box is the page's own again");
+  run(`need.replying = "t-card"; openSession("sec", "routine/stock", { routine: ${ROUTINE}, run: { run: "r1", at: "08:00", outcome: "ok" } })`);
+  assert.equal(run("need.replying"), "t-card", "the same page asked for again changes nothing a person set on it");
+  run(`openChat("sec")`);
+  assert.equal(run("need.replying"), "");
+});
+
+test("what is recorded for a conversation stands on that conversation's page, and on no single run's", () => {
+  const { run } = page();
+  run(`chat.agentId = "sec"`);
+  assert.equal(run(`sessionShows(undefined)`), true, "the main conversation's own");
+  assert.equal(run(`sessionShows("routine/stock")`), false);
+  run(`openSession("sec", "routine/stock", { routine: ${ROUTINE} })`);
+  assert.equal(run(`sessionShows("routine/stock")`), true, "a timed task's whole conversation shows its work, its receipts and what waits in it");
+  assert.equal(run(`sessionShows("main")`), false);
+  run(`openSession("sec", "routine/stock", { routine: ${ROUTINE}, run: { run: "r1", at: "08:00", outcome: "ok" } })`);
+  assert.equal(run(`sessionShows("routine/stock")`), false, "a record names its conversation, not its run: one run's page offers none as its own");
+  assert.equal(run(`sessionHolds({ conversation: "routine/stock" })`), false);
+});
+
 test("what acts on the conversation asks the page what it is of: the main conversation is the agent's whole, a session only itself", () => {
   const { run } = page();
   run(`chat.agentId = "sec"`);

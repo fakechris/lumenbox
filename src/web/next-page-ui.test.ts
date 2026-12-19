@@ -1171,14 +1171,20 @@ const LIST_READS = ["sliceRead", "sliceSoon", "installState", "installAttention"
 /** One function out of the page's own script, run with the globals it reads. */
 function pageFunction(name: string, globals: Record<string, unknown>, locale: "zh" | "en" = "en"): (...args: unknown[]) => unknown {
   const script = pageScripts(NEXT_PAGE(locale)).sort((a, b) => b.length - a.length)[0]!;
-  const start = script.indexOf(`function ${name}(`);
-  assert.ok(start >= 0, `the page has ${name}`);
-  let depth = 0, end = start;
-  for (let i = script.indexOf("{", start); i < script.length; i++) {
-    if (script[i] === "{") depth++;
-    if (script[i] === "}" && --depth === 0) { end = i + 1; break; }
-  }
-  return vm.runInNewContext(`(${script.slice(start, end)})`, withWork(globals)) as (...args: unknown[]) => unknown;
+  const source = (wanted: string) => {
+    const start = script.indexOf(`function ${wanted}(`);
+    assert.ok(start >= 0, `the page has ${wanted}`);
+    let depth = 0;
+    for (let i = script.indexOf("{", start); i < script.length; i++) {
+      if (script[i] === "{") depth++;
+      if (script[i] === "}" && --depth === 0) return script.slice(start, i + 1);
+    }
+    throw new Error(`${wanted} does not end`);
+  };
+  // What every page function asks about the page it is on (next-session-ui.ts): the page's own, unless the test gives its own.
+  const scope = ["sessionRunId", "sessionIsMain", "sessionShows", "sessionHolds"].filter(one => one !== name && !(one in globals)).map(source).join("\n");
+  // Inside a function of their own: declared at the top they would become properties of the globals a test hands on to the next call.
+  return vm.runInNewContext(`(function () { ${scope}\nreturn (${source(name)}); })()`, withWork(globals)) as (...args: unknown[]) => unknown;
 }
 
 /**
@@ -3252,8 +3258,7 @@ test("the files beside a page are that page's: a session shows its own work's re
   const at = { conversation: "main", run: "" };
   const globals: Record<string, unknown> = {
     taskRows: () => rows, screen2: { reviewRef: "" }, collectThreadDiffs: () => [], extractEntityRefs: () => [],
-    sessionRunId: () => at.run, sessionHolds: (row: { conversation?: string }) => at.conversation === "main" || (row.conversation ?? "main") === at.conversation,
-    chatTarget: () => JSON.stringify(["sec", at.conversation, at.run]),
+    chat: at, sessionRunId: () => at.run, chatTarget: () => JSON.stringify(["sec", at.conversation, at.run]),
   };
   globals.reviewTasks = pageFunction("reviewTasks", globals); globals.matchReviewTask = pageFunction("matchReviewTask", globals);
   const tasks = globals.reviewTasks as (agent: unknown) => { id: string }[], signature = pageFunction("reviewSignature", globals) as (agent: unknown) => string;
@@ -4446,7 +4451,7 @@ test("in-conversation entity pills, structured Review / Diff pane, and local hos
   reviewGlobals.collectThreadDiffs = pageFunction("collectThreadDiffs", reviewGlobals);
   reviewGlobals.countDiffStats = pageFunction("countDiffStats", reviewGlobals);
   reviewGlobals.matchReviewTask = pageFunction("matchReviewTask", reviewGlobals);
-  reviewGlobals.sessionHolds = () => true; reviewGlobals.sessionRunId = () => ""; reviewGlobals.reviewTasks = pageFunction("reviewTasks", reviewGlobals);
+  reviewGlobals.sessionHolds = () => true; reviewGlobals.reviewTasks = pageFunction("reviewTasks", reviewGlobals);
   reviewGlobals.reviewSignature = pageFunction("reviewSignature", reviewGlobals);
   const reviewBlock = pageFunction("reviewBlock", reviewGlobals) as (agent: unknown) => Fake;
 
