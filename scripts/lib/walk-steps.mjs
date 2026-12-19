@@ -2585,6 +2585,51 @@ export const STEPS = [
     needs: 0,
   },
   {
+    // INV-3300: the page in the middle is one scope, and everything that acts on "the conversation" asks it. On a run's page
+    // search and export used to go through all of the agent's conversations, and its other topics were marked as read.
+    name: "a run's page is what search, export, its link and the read marks act on: that run, and nothing else of the agent's",
+    act: async c => {
+      const name = "WALK-ROUTINE-RESULT", viewed = [];
+      await c.open();
+      const note = request => { if (new URL(request.url()).pathname === "/api/agents/viewed") viewed.push(request.postDataJSON()?.conversation ?? "main"); };
+      c.page.on("request", note);
+      if (!await c.page.locator("#screen").isVisible()) await c.page.locator("#screen-toggle").click();
+      await c.page.locator('[data-screen="routines"]').click();
+      await c.page.locator("#screen .side-tab .row").filter({ hasText: name }).locator(".open").click();
+      await c.page.locator("#screen .side-tab .kid .open").first().click();
+      const thread = c.page.locator("#view .thread");
+      if (!await until(c.page, async () => inc(await thread.innerText().catch(() => ""), "Result from run 2"), 5000, 100)) throw new Error("the run did not open in the middle");
+      c.scopeConversation = await c.page.evaluate(() => chat.conversation);
+      const found = async words => {
+        await c.page.locator("#thread-more").click(); await c.page.locator("#thread-find").click();
+        await c.page.locator("#find-text").fill(words);
+        await c.page.waitForTimeout(200);
+        const said = await thread.innerText().catch(() => "");
+        await c.page.locator("#find-close").click();
+        return said;
+      };
+      c.scopeFindsOwn = await found("Result from run 2");
+      c.scopeFindsOther = await found("Result from run 1");
+      await c.page.locator("#thread-more").click();
+      const [download] = await Promise.all([c.page.waitForEvent("download"), c.page.locator("#thread-export").click()]);
+      c.scopeExport = readFileSync(await download.path(), "utf8");
+      c.scopeLink = await c.page.evaluate(() => sessionLink());
+      await c.page.waitForTimeout(500);
+      c.page.off("request", note);
+      c.scopeViewedElsewhere = viewed.filter(where => where !== c.scopeConversation);
+      await c.page.locator("#session-crumb button").first().click();
+      await c.page.locator("#screen-close").click();
+    },
+    expect: async c => [
+      ...want(inc(c.scopeFindsOwn, "Result from run 2"), `search on the run's page does not find the run's own words: ${c.scopeFindsOwn}`),
+      ...want(!inc(c.scopeFindsOther, "Result from run 1"), `search on a run's page found another run's words: ${c.scopeFindsOther}`),
+      ...want(inc(c.scopeExport, "Result from run 2") && !inc(c.scopeExport, "Result from run 1"), `the export of a run's page is not that run alone: ${c.scopeExport.slice(0, 600)}`),
+      ...want(/[?&]session=/.test(c.scopeLink) && /[?&]run=/.test(c.scopeLink), `the link of a run's page does not name the run: ${c.scopeLink}`),
+      ...want(c.scopeViewedElsewhere.length === 0, `opening a run marked other conversations as read: ${JSON.stringify(c.scopeViewedElsewhere)}`),
+    ],
+    needs: 0,
+  },
+  {
     // INV-3302: a run is a session. Its page has no buttons of its own; what a person wants of it they say there, and what
     // they type there is that conversation's, not the main one's.
     name: "a failed run's page says what went wrong, offers no button of its own, and keeps what is typed there apart from the main conversation",

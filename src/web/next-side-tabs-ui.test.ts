@@ -7,6 +7,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import vm from "node:vm";
 import { NEXT_LOGIC_JS } from "./next-logic-ui.ts";
+import { NEXT_READ_JS } from "./next-read-ui.ts";
 import { NEXT_SIDE_TABS_JS } from "./next-side-tabs-ui.ts";
 import { tr } from "../i18n/messages.ts";
 
@@ -60,7 +61,7 @@ function page() {
     openSession: (...args: unknown[]) => { opened.push(["session", ...args]); }, openChat: (...args: unknown[]) => { opened.push(["chat", ...args]); },
   });
   vm.runInContext(NEXT_LOGIC_JS.replace(/: \w+(\[\])?(?= [=,)])|: "[^)]*?"(?=\) \{)/g, ""), context);
-  vm.runInContext(NEXT_SIDE_TABS_JS, context);
+  vm.runInContext(NEXT_READ_JS + NEXT_SIDE_TABS_JS, context);
   const run = <T>(code: string) => vm.runInContext(code, context) as T;
   const settle = () => new Promise(resolve => setImmediate(resolve));
   return { run, asked, posted, opened, tabs, context, answer: async (got: unknown) => { answers.shift()!(got); await settle(); }, settle };
@@ -115,23 +116,45 @@ test("the schedules are read once for the tab, and an agent with no timed task s
   assert.match(pane.text(), /跟 Iris 说/);
 });
 
-test("the work sent out lists every background run, from whichever conversation sent it, and each opens in the middle", () => {
-  const { run, opened, tabs } = page();
-  const pane = run<Node>(`dispatchedTab({ id: "sec", name: "Mia" })`);
+test("the work sent out lists every background run, from whichever conversation sent it, and each opens in the middle", async () => {
+  const { run, asked, opened, tabs, answer } = page();
+  // Not read yet is not "none": the tab says it is reading, and its number waits.
+  let pane = run<Node>(`dispatchedTab({ id: "sec", name: "Mia" })`);
+  assert.deepEqual(asked, ["/api/conversations?agent=sec&limit=200"]);
+  assert.match(pane.text(), /正在读取/);
+  assert.doesNotMatch(pane.text(), /它没有派出去的工作/);
+  run(`sideTabCounts({ id: "sec" })`);
+  assert.equal(tabs["screen-tab-out"].textContent, "派出的工作", "no number before it is known");
+
+  await answer({ conversations: TALKS });
+  pane = run<Node>(`dispatchedTab({ id: "sec", name: "Mia" })`);
   const rows = pane.of("row");
   assert.deepEqual(rows.map(node => node.of("title")[0]!.textContent), ["汇总本周退货", "整理供应商名单"], "newest first");
   assert.match(rows[0]!.text(), /\[done\] · 来自「周报」/, "one sent from a topic says so");
   assert.match(rows[1]!.text(), /\[waiting\] · 来自主对话 · 仓库系统的密钥/);
   for (const row of rows) row.of("open")[0]!.clicks[0]!();
   assert.deepEqual(opened.map(call => call.slice(0, 3)), [["session", "sec", "fork/b"], ["session", "sec", "fork/a"]], "each row opens its own");
-
   run(`sideTabCounts({ id: "sec" })`);
   assert.equal(tabs["screen-tab-out"].textContent, "派出的工作 2", "the number is the number of rows");
   assert.equal(tabs["screen-tab-routines"].textContent, "定时任务 2");
 
-  // Another agent's conversations are not this one's work.
-  run(`chat.topicsFor = "ada"`);
-  assert.match(run<Node>(`dispatchedTab({ id: "sec", name: "Mia" })`).text(), /它没有派出去的工作/);
-  run(`sideTabCounts({ id: "sec" })`);
-  assert.equal(tabs["screen-tab-out"].textContent, "派出的工作 0");
+  // A run of this agent changed: read again, with what was read still on show; another agent's change asks nothing.
+  run(`sideOutStale("ada")`);
+  assert.equal(asked.length, 1);
+  run(`sideOutStale("sec")`);
+  assert.equal(asked.length, 2);
+  assert.equal(run<Node>(`dispatchedTab({ id: "sec", name: "Mia" })`).of("row").length, 2, "the rows stay while they are read again");
+  await answer({ conversations: [] });
+  assert.match(run<Node>(`dispatchedTab({ id: "sec", name: "Mia" })`).text(), /它没有派出去的工作/, "read and empty: now it may be said");
+});
+
+test("a read of the work sent out that failed says so, with a way to read again, and never that there is none", async () => {
+  const { run, context, asked } = page();
+  (context as { getJson: unknown }).getJson = (path: string) => { asked.push(path); return Promise.reject(new Error("offline")); };
+  run(`dispatchedTab({ id: "sec", name: "Mia" })`);
+  await new Promise(resolve => setImmediate(resolve));
+  const pane = run<Node>(`dispatchedTab({ id: "sec", name: "Mia" })`);
+  assert.match(pane.text(), /offline/);
+  assert.doesNotMatch(pane.text(), /它没有派出去的工作/);
+  assert.equal(pane.all().filter(node => node.tag === "button").length, 1, "one press reads it again");
 });

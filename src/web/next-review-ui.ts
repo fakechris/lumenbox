@@ -133,20 +133,30 @@ function matchReviewTask(mine, ref) {
   })[0] || null;
 }
 
+/**
+ * The work whose report and files stand beside this page: the agent's, and in a session that session's own (sessionHolds).
+ * Beside one run of a timed task there is none: a piece of work records its conversation, not the run it was done in, and
+ * the conversation's work is not offered as that run's.
+ */
+function reviewTasks(agent) {
+  if (typeof sessionRunId === "function" && sessionRunId()) return [];
+  return taskRows().filter(function (row) { return agent && row.assigneeId === agent.id && sessionHolds(row); });
+}
+
 /** Stable signature for the Review tab so streaming chat deltas do not tear down expanded files or scroll position. */
 function reviewSignature(agent) {
-  var mine = taskRows().filter(function (row) { return agent && row.assigneeId === agent.id; });
+  var mine = reviewTasks(agent);
   var target = matchReviewTask(mine, screen2.reviewRef || "");
   var diffs = collectThreadDiffs();
   var diffSig = diffs.map(function (f) { return f.path + ":" + f.lines.length; }).join("|");
   var taskSig = target ? [target.id, target.updatedAt || "", target.report ? target.report.at || "" : "", (target.deliverables || []).length].join(":") : "";
-  return [agent ? agent.id : "", screen2.reviewRef || "", taskSig, diffSig].join("::");
+  return [typeof chatTarget === "function" ? chatTarget() : agent ? agent.id : "", screen2.reviewRef || "", taskSig, diffSig].join("::");
 }
 
 /** Structured Review tab in the right pane: delivery report via reportBlock() and collapsible applied file diffs (INV-2547). */
 function reviewBlock(agent) {
   var box = el("div", "review-pane");
-  var mine = taskRows().filter(function (row) { return agent && row.assigneeId === agent.id; });
+  var mine = reviewTasks(agent);
   var ref = screen2.reviewRef || "";
   var target = matchReviewTask(mine, ref);
   var diffs = collectThreadDiffs();

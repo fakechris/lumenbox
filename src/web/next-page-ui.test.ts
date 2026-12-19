@@ -3195,7 +3195,7 @@ test("an agent's topics stay its own: a refresh keeps the older ones, a stale re
   assert.deepEqual(chat.conversations[0], answered, "an older first-page response cannot restore the initial reply or its unread state (INV-2909)");
 
   const doorOf = pageFunction("doorOf", {}), marked = pageFunction("marked", {});
-  const entries = pageFunction("conversationEntries", { chat, doorOf, marked, topicTime: pageFunction("topicTime", { String }) });
+  const entries = pageFunction("conversationEntries", { sessionIsMain: () => true, chat, doorOf, marked, topicTime: pageFunction("topicTime", { String }) });
   chat.conversations = [row("main", "z"), row("feishu-room-t1", "2026-11-16T02:00:00Z", { lastReply: { text: "answered", at: "2026-11-16T02:00:00Z" } })];
   chat.topics = {};
   chat.entries = [{ kind: "text", role: "user", text: "early", at: "2026-11-16T01:00:00Z" }, { kind: "text", role: "user", text: "late", at: "2026-11-16T03:00:00Z" }];
@@ -3240,6 +3240,34 @@ test("the box update's backup is unticked unless the server says otherwise, and 
   assert.equal(redrawn.find(node => node.type === "checkbox")!.checked, true, "the person's tick outlives the redraw");
   boxSet = {};
   assert.equal(draw({ state: {}, backupByDefault: true }).find(node => node.type === "checkbox")!.checked, true, "the server's default, whatever it is");
+});
+
+test("the files beside a page are that page's: a session shows its own work's report, a run none of the conversation's, and no two pages share a drawing", () => {
+  // INV-3300 review: "this conversation's files" showed the main conversation's delivery beside a timed task's page, under one cache key.
+  const rows = [
+    { id: "T-main", assigneeId: "sec", report: { at: "1" } },
+    { id: "T-b", assigneeId: "sec", conversation: "routine/b", report: { at: "2" } },
+    { id: "T-other", assigneeId: "ada", report: { at: "3" } },
+  ];
+  const at = { conversation: "main", run: "" };
+  const globals: Record<string, unknown> = {
+    taskRows: () => rows, screen2: { reviewRef: "" }, collectThreadDiffs: () => [], extractEntityRefs: () => [],
+    sessionRunId: () => at.run, sessionHolds: (row: { conversation?: string }) => at.conversation === "main" || (row.conversation ?? "main") === at.conversation,
+    chatTarget: () => JSON.stringify(["sec", at.conversation, at.run]),
+  };
+  globals.reviewTasks = pageFunction("reviewTasks", globals); globals.matchReviewTask = pageFunction("matchReviewTask", globals);
+  const tasks = globals.reviewTasks as (agent: unknown) => { id: string }[], signature = pageFunction("reviewSignature", globals) as (agent: unknown) => string;
+  const sec = { id: "sec" };
+  assert.deepEqual(Array.from(tasks(sec), row => row.id), ["T-main", "T-b"], "the main conversation is the agent's whole");
+  const main = signature(sec);
+  at.conversation = "routine/b";
+  assert.deepEqual(Array.from(tasks(sec), row => row.id), ["T-b"], "a timed task's page shows its own work, not the main conversation's");
+  const session = signature(sec);
+  assert.notEqual(session, main, "two pages are two drawings");
+  assert.match(session, /T-b/); assert.doesNotMatch(session, /T-main/);
+  at.run = "r1";
+  assert.equal(tasks(sec).length, 0, "work records its conversation, not its run: beside one run it is not offered as that run's");
+  assert.notEqual(signature(sec), session);
 });
 
 test("a request the agent wrote is the card: its title, its sentences, and the buttons that fit what is in the way", async () => {
@@ -4383,6 +4411,7 @@ test("in-conversation entity pills, structured Review / Diff pane, and local hos
   reviewGlobals.collectThreadDiffs = pageFunction("collectThreadDiffs", reviewGlobals);
   reviewGlobals.countDiffStats = pageFunction("countDiffStats", reviewGlobals);
   reviewGlobals.matchReviewTask = pageFunction("matchReviewTask", reviewGlobals);
+  reviewGlobals.sessionHolds = () => true; reviewGlobals.sessionRunId = () => ""; reviewGlobals.reviewTasks = pageFunction("reviewTasks", reviewGlobals);
   reviewGlobals.reviewSignature = pageFunction("reviewSignature", reviewGlobals);
   const reviewBlock = pageFunction("reviewBlock", reviewGlobals) as (agent: unknown) => Fake;
 
