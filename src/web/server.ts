@@ -354,7 +354,7 @@ import { readerSnapshot, appConnectorRoute, createOrgConnectorStores, hasChannel
 import { migrateOrgConnectorSecrets } from "../host/org-connectors.ts";
 import { buildServerTopologyDeps } from "./topology-routes.ts";
 import { securityCenterDeps, securityCenterRoute } from "./security-center-routes.ts";
-import { buildServerSkillsDeps, catalogPayload, SkillsPrefsStore, skillsHealthRoute } from "./skills-health-routes.ts";
+import { buildServerSkillsDeps, catalogPayload, SkillsPrefsStore, skillsBoxOf, skillsHealthRoute } from "./skills-health-routes.ts";
 import { type Handover, handBack, handOverFor } from "./handover-requests.ts";
 import { agentRemoved, broadcastWaits, questionExpired } from "./wait-events.ts";
 import { PersonWaits } from "../host/person-waits.ts";
@@ -5071,11 +5071,11 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
         }
         if (route === "GET /api/skills" || route === "GET /api/skills/health" || route === "POST /api/skills/toggle") {
           const vBoxes = registry.listBoxes().filter(b => mayReadBox(b.id));
-          const ownBox = vBoxes.find(b => b.members !== "everyone" && b.members.length === 1 && b.members[0] === caller.userId);
+          const ownBox = skillsBoxOf(vBoxes, personOf(), principals.installation().mode, registry.box.id, registry.defaultBox().id);
           const scope = { admin: callerRole === "admin", principalId: caller.userId, visibleBoxIds: vBoxes.map(b => b.id), byId: caller.userId ?? orchestrator.people.operator };
           if (await skillsHealthRoute(
             buildServerSkillsDeps(skillsPrefs, orchestrator, oauth, orchestrator.customConnectors, vault, orgSkills, scope),
-            { route, role: callerRole, principalId: caller.userId, boxId: ownBox?.id ?? registry.defaultBox().id, body: () => readJson(req), send: (s, b) => send(res, s, b), adminActRefused: a => adminActRefused(a), log },
+            { route, role: callerRole, principalId: caller.userId, boxId: ownBox, body: () => readJson(req), send: (s, b) => send(res, s, b), adminActRefused: a => adminActRefused(a), log },
           )) return;
         }
 

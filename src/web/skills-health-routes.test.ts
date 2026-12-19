@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Skill } from "../host/skills.ts";
-import { computeSkillHealth, skillsHealthRoute, SkillsPrefsStore, type SkillsHealthDeps } from "./skills-health-routes.ts";
+import { computeSkillHealth, skillsBoxOf, skillsHealthRoute, SkillsPrefsStore, type SkillsHealthDeps } from "./skills-health-routes.ts";
 import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
 
 useTempDirCleanup();
@@ -127,4 +127,15 @@ test("skillsHealthRoute serves driver/admin, refuses viewer, and persists per-me
   const adminToggle = await call("POST /api/skills/toggle", "admin", { slug: "daily-brief", enabled: true });
   assert.equal(adminToggle.status, 200);
   assert.ok(adminActs.includes("skills.toggle"));
+});
+
+// A member whose login id is not their roster id gets their own box, and never a box they may not read (INV-2817).
+test("the skills page shows the member's own box by the roster, and the default box only where it is readable", () => {
+  const own = { id: "alice-box", name: "Alice", kind: "docker", members: ["alice"] }, shared = { id: "default", name: "Default", kind: "docker", members: ["bob", "carol"] };
+  const boxes = [own, shared] as unknown as Parameters<typeof skillsBoxOf>[0];
+  assert.equal(skillsBoxOf(boxes, "alice", "organisation", "default", "default"), "alice-box", "by the roster id, not the login id");
+  assert.equal(skillsBoxOf([own] as unknown as Parameters<typeof skillsBoxOf>[0], "alice", "organisation", "default", "default"), "alice-box");
+  assert.equal(skillsBoxOf([] as unknown as Parameters<typeof skillsBoxOf>[0], "web:alice@x.com", "organisation", "default", "default"), undefined, "no box of theirs and the default unreadable: nothing");
+  assert.equal(skillsBoxOf([shared] as unknown as Parameters<typeof skillsBoxOf>[0], "dave", "organisation", "default", "default"), "default", "the default box where it is readable");
+  assert.equal(skillsBoxOf([] as unknown as Parameters<typeof skillsBoxOf>[0], undefined, "single-machine", "home", "home"), "home", "one-person edition: the installation's box");
 });

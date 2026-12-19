@@ -4,7 +4,7 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { topologyRoute, type TopologyRouteDeps } from "./topology-routes.ts";
+import { buildServerTopologyDeps, topologyRoute, type TopologyRouteDeps } from "./topology-routes.ts";
 
 test("INV-2782: Admin sees full 3-pivot topology and machine blast radius; driver sees redacted collaboration map", async () => {
   const deps: TopologyRouteDeps = {
@@ -109,4 +109,21 @@ test("INV-2782: Admin sees full 3-pivot topology and machine blast radius; drive
   assert.equal(impact.status, 200);
   assert.equal(impact.body.affectedSandboxes.length, 2);
   assert.ok(impact.body.affectedMembers.includes("Alice"));
+});
+
+// Built the way the server builds it (INV-2818): a member reads their own box and no other, and is known by the roster id
+// the boxes are recorded under. A box two others share is not shown to a third, name, members, agents or count.
+test("a member sees only the boxes they may read, through the real builder", async () => {
+  const roster = [{ id: "alice", name: "Alice", role: "driver" }, { id: "bob", name: "Bob", role: "driver" }, { id: "carol", name: "Carol", role: "driver" }];
+  const boxes = [{ id: "box-deal", name: "Alice+Bob deal room", kind: "docker", members: ["alice", "bob"] }, { id: "box-carol", name: "Carol box", kind: "docker", members: ["carol"] }];
+  const agents = [{ id: "a1", profile: { name: "DealBot" }, box: "box-deal" }, { id: "a2", profile: { name: "CarolBot" }, box: "box-carol" }];
+  const deps = buildServerTopologyDeps({ installation: () => ({ mode: "organisation" }), list: () => roster },
+    { listBoxes: () => boxes, list: () => agents, boxOf: id => ({ id: agents.find(a => a.id === id)!.box }) }, id => id === "box-carol", false);
+  let out: { sandboxes: { name: string; ownerName: string; agentNames: string[] }[]; members: { id: string; personalSandboxes: unknown[]; teamSandboxes: unknown[] }[] } | undefined;
+  await topologyRoute(deps, { route: "GET /api/org-topology", role: "driver", principalId: "carol", body: async () => ({}), send: (_status, body) => { out = body as typeof out; }, refusedAdmin: () => false });
+  assert.deepEqual(out!.sandboxes.map(sb => [sb.name, sb.ownerName, sb.agentNames]), [["Carol box", "Carol", ["CarolBot"]]]);
+  assert.doesNotMatch(JSON.stringify(out), /deal room|DealBot/);
+  const carol = out!.members.find(member => member.id === "carol")!;
+  assert.equal(carol.personalSandboxes.length, 1, "her own row has her own box");
+  assert.ok(out!.members.every(member => member.teamSandboxes.length === 0));
 });

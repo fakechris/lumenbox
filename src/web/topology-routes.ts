@@ -71,7 +71,8 @@ export function buildTopologyPayload(
 
   const visibleSandboxes = caller.admin
     ? allSandboxes
-    : allSandboxes.filter(sb => sb.kind === "team" || sb.canAccess || (caller.principalId !== undefined && sb.ownerId === caller.principalId));
+    // A member sees the boxes they may read and no other: a box shared by two others is theirs, whatever its kind (INV-2818).
+    : allSandboxes.filter(sb => sb.canAccess);
 
   const visibleMachineIds = new Set(visibleSandboxes.map(sb => sb.machineId));
   const visibleMachines = caller.admin
