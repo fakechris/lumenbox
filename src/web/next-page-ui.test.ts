@@ -3244,6 +3244,41 @@ test("the box update's backup is unticked unless the server says otherwise, and 
   assert.equal(draw({ state: {}, backupByDefault: true }).find(node => node.type === "checkbox")!.checked, true, "the server's default, whatever it is");
 });
 
+test("a sandbox update's log shows every line kept, follows the newest, and stays where the person scrolled to across redraws", () => {
+  // 2026-12-19: the page showed the last 12 lines, fewer than its box holds, so nothing could be scrolled and the earlier lines could not be read.
+  interface Log { tag: string; kids: Log[]; textContent: string; scrollTop: number; scrollHeight: number; clientHeight: number; scrolled?: () => void; appendChild(kid: Log): void; addEventListener(name: string, run: () => void): void }
+  const el = (tag: string): Log => {
+    const node: Log = { tag, kids: [], textContent: "", scrollTop: 0, scrollHeight: 720, clientHeight: 320, appendChild(kid) { node.kids.push(kid); }, addEventListener(name, run) { if (name === "scroll") node.scrolled = run; } };
+    return node;
+  };
+  const boxSet: Record<string, unknown> = {}, frames: (() => void)[] = [];
+  const lines = Array.from({ length: 40 }, (_, n) => `layer ${n}: Download complete`);
+  const draw = (image: Record<string, unknown>) => {
+    boxSet.image = image;
+    const block = pageFunction("imageBlock", {
+      el, t: (key: string) => key, fact: () => el("div"), imageWord: () => "pull", boxSet, document: { createTextNode: () => el("#text") }, String, Date,
+      requestAnimationFrame: (run: () => void) => { frames.push(run); }, postJson: () => Promise.resolve({}), loadBoxSet: () => {}, failed: () => {}, render: () => {},
+    })() as Log;
+    const log = block.kids.find(node => node.tag === "pre");
+    for (const run of frames.splice(0)) run(); // the log is on the page
+    return log;
+  };
+  const first = draw({ running: true, progress: lines, state: {} })!;
+  assert.equal(first.textContent.split("\n").length, 40, "every line the server kept, not the last twelve");
+  assert.equal(first.scrollTop, 720, "at the newest line");
+
+  first.scrollTop = 100; first.scrolled!(); // the person scrolls up to read
+  const second = draw({ running: true, progress: [...lines, "layer 40: Pull complete"], state: {} })!;
+  assert.equal(second.scrollTop, 100, "a read of the progress does not take them back to the end");
+
+  second.scrollTop = 400; second.scrolled!(); // back at the end: 400 + 320 reaches 720
+  assert.equal(draw({ running: true, progress: lines, state: {} })!.scrollTop, 720, "at the end it follows the newest again");
+
+  second.scrollTop = 100; second.scrolled!();
+  assert.equal(draw({ running: false, state: {} }), undefined, "no log once the update is over");
+  assert.equal(draw({ running: true, progress: lines, state: {} })!.scrollTop, 720, "the next update's log starts at its newest line");
+});
+
 test("a request the agent wrote is the card: its title, its sentences, and the buttons that fit what is in the way", async () => {
   // INV-1923: "needs you" was one sentence per category and the same buttons whatever was in the way. The agent now writes
   // the card; what is in the way decides the buttons; and where it wrote nothing the note and the fixed sentence stand.
