@@ -1,4 +1,4 @@
-/** Every pair of events against one delivering turn, at one point of it (INV-3282): 64 episodes on the real stack a point, so each point is its own sweep file. */
+/** Every pair of events against one delivering turn, at one point of it (INV-3282, INV-3284): 81 episodes on the real stack a point, so each point is its own sweep file. */
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { type Event, FINAL, type Point, turn } from "./delivery-turn.ts";
@@ -6,8 +6,8 @@ import { type Event, FINAL, type Point, turn } from "./delivery-turn.ts";
 // Every pair of things that can happen to a task, in both orders, at each point of the turn that is delivering it. Nothing
 // here says what each pair should come to: three statements are held against all of them, because each defect found in
 // this rule was one legitimate thing done at a moment, or after another, that no case had been written for (INV-3282).
-const EVENTS: Event[] = ["accept", "done", "send-back", "sweep", "stop", "drop", "reassign"];
-const TAKES = new Set<Event>(["stop", "drop"]);
+const EVENTS: Event[] = ["accept", "done", "send-back", "sweep", "stop", "drop", "reassign", "cancel", "withdraw"];
+const TAKES = new Set<Event>(["stop", "drop", "cancel", "withdraw"]);
 export function pairsAt(point: Point): void {
   test(`any two events while the turn is ${point}: taken work is not gone on with, and only a delivery left standing ends it`, async () => {
     const broken: string[] = [];

@@ -39,6 +39,7 @@ export const UI_NEXT: Record<string, readonly [string, string]> = {
   "ui.next.state.waiting": ["等待中", "Waiting"],
   "ui.next.state.noReply": ["没有回复", "No reply"],
   "ui.next.state.done": ["完成", "Done"],
+  "ui.next.state.doneStopped": ["已完成 · 后续执行已停止", "Done · the rest was stopped"],
   "ui.next.state.stopped": ["已停止", "Stopped"],
   "ui.next.state.proposal": ["提议", "Proposed"],
   "ui.next.view.list": ["列表", "List"],

@@ -252,7 +252,7 @@ test("no production file reads meaning out of a task's history, beyond the liste
   const read = /\b\w*(?:task|card|record|held|changed)\w*\??\.history(?:\.(?:at|find|findLast|findIndex|findLastIndex|some|filter|forEach|reverse|every)\(|\[)|\[\.\.\.\w*(?:task|card|record)\w*\.history\]\.reverse/gi;
   const exempt = new Set(["host/task-history.ts", "host/task-legacy.ts", "host/task-meaning.ts"]);
   const found = Object.fromEntries((readdirSync(src, { recursive: true }) as string[])
-    .filter(file => file.endsWith(".ts") && !file.endsWith(".test.ts") && !file.endsWith("-ui.ts"))
+    .filter(file => file.endsWith(".ts") && !file.endsWith(".test.ts") && !file.endsWith(".sweep.ts") && !file.endsWith("-ui.ts")) // a sweep is a test
     .map(file => [relative(src, join(src, file)).replaceAll("\\", "/"), (readFileSync(join(src, file), "utf8").match(read) ?? []).length] as const)
     .filter(([file, count]) => count > 0 && !exempt.has(file)));
   const allowed = Object.fromEntries(Object.entries(HISTORY_READS).map(([file, entry]) => [file, entry.reads]));

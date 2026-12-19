@@ -48,13 +48,16 @@ test("sent back while the turn is closing: the turn ends as itself and the work 
   assert.notEqual(seen.status, "done");
 });
 
-// A stop, and a card let go, end the turn at once: nothing more is dispatched, and the records agree afterwards.
-for (const event of ["stop", "drop"] as const) for (const point of ["before-submit", "after-submit"] as const) {
+// A stop, a card let go, the work cancelled through work control and the mandate withdrawn by a person all end the turn at
+// once (INV-3284): nothing more is dispatched, the card is let go, and its request is revoked, so the records agree.
+for (const event of ["stop", "drop", "cancel", "withdraw"] as const) for (const point of ["before-submit", "after-submit", "closing"] as const) {
   test(`${event} while the turn is ${point}: nothing more is dispatched`, async () => {
     const seen = await turn(point, event);
     assert.notEqual(seen.ends[0], "completed", seen.ends.join(","));
-    assert.equal(seen.late, false, "no call was dispatched after it");
-    if (event === "drop") assert.equal(seen.status, "dropped");
+    // Closing, the last call had already run; before it, nothing is dispatched after the work is taken.
+    if (point !== "closing") assert.equal(seen.late, false, "no call was dispatched after it");
+    assert.notEqual(seen.reply, FINAL, "no closing reply is written for work that was taken");
+    if (event !== "stop") assert.deepEqual([seen.status, seen.root], ["dropped", "cancelled:cancelled"]);
   });
 }
 

@@ -3,7 +3,8 @@ import { PermissionsPrefsStore } from "./permissions-store.ts";
 import { CustomConnectorStore, customConnectorsToMcpConfigs } from "./custom-connectors.ts";
 import { GovernanceLedger, resourceKey, routineResource } from "./work-governance.ts";
 import { ResultChecks } from "./result-check-policy.ts";
-import { runResultCheck } from "./result-check-runner.ts"; import { settleDelivered, settleDeliveredBy, settleReviews, type SettleWorld } from "./review-settle.ts";
+import { runResultCheck } from "./result-check-runner.ts"; import { settleDelivered, settleDeliveredBy, settleEndedDeliveries, settleReviews, type SettleWorld } from "./review-settle.ts";
+import { stopWithdrawn } from "./task-attention.ts";
 import { requestsResultCheck } from "./task-delivery.ts";
 import { taskAttentionChanged, wakeOnPersonWord } from "./task-attention.ts"; import { workOf } from "./person-word.ts"; import { taskHasStanding } from "./turn-standing.ts"; import { HeardRecord } from "../agents/heard-record.ts";
 import { longRequestLimits } from "./long-request.ts";
@@ -2024,6 +2025,7 @@ export class Orchestrator {
   }
 
   resumeInterrupted(only?: (turn: InterruptedTurn) => boolean): { resumed: number; abandoned: number; parked?: number } {
+    if (this.tasks && this.turns) { stopWithdrawn(this.tasks, this.bus); settleEndedDeliveries(this.tasks, this.turns, this.settleWorld()); }
     const outstanding = recoveryTurns(this.turns, this.steps, only, this.scheduler.executions, this.bus.recoveryStopped);
     let resumed = 0;
     let abandoned = 0;

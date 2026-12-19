@@ -57,12 +57,13 @@ export function taskCurrent(tasks: TaskStore | undefined, id: string, agent: str
 /**
  * Whether an execution that was already let in may go on under this task (INV-3282). The task being counted as done does
  * not end it: an acceptance, or a person's "done", is a fact about the work, and the turn that is finishing it ends by
- * itself. What ends it is the task being let go (dropped), handed to someone else, or moved to another conversation.
+ * itself. What ends it is the task being let go (dropped), moved to another conversation, or a person's stop: a withdrawn
+ * mandate ends what runs under it even on a task already counted done (INV-3284), where the stop drops nothing.
  * Never asked at admission: nothing new starts on a task that has ended (`taskCurrent`).
  */
 function taskStillHeld(tasks: TaskStore | undefined, id: string, agent: string, conversation: string) {
   const task = heldTask(tasks, id, agent, conversation);
-  return !!task && task.status !== "dropped";
+  return !!task && task.status !== "dropped" && task.mandate?.withdrawn === undefined;
 }
 
 export function lineageCurrent(host: World, lineage: Lineage, target: string, admitted = false): boolean {

@@ -38,14 +38,18 @@ export function taskAttentionChanged(bus: AgentBus, task: Task): void {
   // A card let go while its turn runs is stopped now, in the root's word for that (INV-3282): the turn loses its authority
   // on the same change, and left for its end the root read "interrupted" beside a card that said "dropped". A card counted
   // done while its turn runs waits for that turn: the turn ends as itself and settles its own request.
-  const letGo = task.status === "dropped";
+  // A person's stop through the mandate is the same stop on a card already done (INV-3294): the card stays done, and what still
+  // ran for it is cancelled in this write, so no restart lets it go on.
+  const stopped = task.mandate?.withdrawn;
+  const letGo = task.status === "dropped" || stopped !== undefined;
   if (!task.assigneeId || taskHoldsAttention(task, conversation) || (!letGo && bus.isActive(task.assigneeId, conversation))) return;
   const work = bus.workAttention?.get(task.assigneeId, conversation);
   if (work?.taskId !== task.id) return;
   // A stopped card's own request is stopped with it, in the root's word for that: the two records may not say different
   // things (docs/99 §4), and what was still queued for it is revoked rather than run later.
   const last = task.history.at(-1);
-  if (task.status === "dropped" && task.workRoot?.state.id === work.id) bus.workAttention!.cancel(work, last?.by ?? "host", last?.note ?? "stopped on the board");
+  if (stopped !== undefined && task.workRoot?.state.id === work.id) bus.workAttention!.cancel(work, stopped.by, stopped.reason);
+  else if (task.status === "dropped" && task.workRoot?.state.id === work.id) bus.workAttention!.cancel(work, last?.by ?? "host", last?.note ?? "stopped on the board");
   else bus.workAttention!.settle(work, "answered");
   void bus.wake(task.assigneeId);
 }
@@ -63,4 +67,17 @@ export function wakeOnPersonWord(tasks: TaskStore, bus: AgentBus, isAgent: (id: 
     // Their words, carried in the host's voice, are still theirs: the transcript entry the member hears them under says who spoke (INV-2387).
     bus.deliverSystem(task.assigneeId!, text, conversation, live ? id : undefined, true, by, undefined, {taskBinding:{taskId:task.id,role:"executor"}});
   });
+}
+
+/**
+ * At start: a person's stop that is on disk while the request it stops is not cancelled, because the process died between
+ * the two writes (INV-3294). The withdrawal is the record; the request is cancelled from it before any interrupted turn is
+ * resumed (`resumeInterrupted`), so the stopped work is never taken up again and the records agree.
+ */
+export function stopWithdrawn(tasks: TaskStore, bus: AgentBus): void {
+  for (const task of tasks.list()) {
+    const stopped = task.mandate?.withdrawn, root = task.workRoot?.state;
+    const work = stopped && root && task.workRoot?.cancellation === undefined ? bus.workAttention?.byId(root.id) : undefined;
+    if (stopped && work && work.status !== "cancelled" && !bus.workAttention!.cancelled(work.id)) bus.workAttention!.cancel(work, stopped.by, stopped.reason);
+  }
 }

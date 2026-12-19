@@ -114,6 +114,27 @@ instead of given a meaning:
   what the product needs: it is how the 27 pairs behind INV-3290 were found, and the answer to them
   was to remove the event, not to settle each pair.
 
+### A restart between the end and its telling (INV-3284)
+
+The turn ledger writes a turn's end and then tells the settle rule (`onEnd`). A process that dies between the two left
+the end on disk and the task in progress for good: nothing told the settle rule again, and the turn, being ended, was
+not resumed. At start the ledger is read for every delivery whose turn has an end recorded (`TurnLedger.endsOf`, in one reading for every live delivery still waiting), and
+that end is told then (`settleEndedDeliveries`). A turn with no end on the ledger is recovery's, as before. Proved on a
+host process killed at both points (`delivery-restart.sweep.ts`, 16/16).
+
+### Done, and the rest stopped (INV-3294)
+
+A person can count a task done and then stop what its agent is still doing. Both are kept: the task is done, what was
+delivered stays and stays readable, an acceptance stands; the request is cancelled and the turn interrupted, and nothing
+more is dispatched. The page says "done · the rest was stopped", read from the task and its request as they are. A
+person's stop through the mandate ends what runs under the task even when it was already done, and cancels its request.
+These are two writes, the stop and then the cancellation: a process that dies between them is put right at start from the
+stop on disk (`stopWithdrawn`, run as interrupted turns are resumed and before any of them is), so the work is not taken
+up again and the records agree; proved on a host killed at that point, for a task let go and for one already done
+(`delivery-restart.sweep.ts`, 16/16). Other start-up work that runs earlier does not resume a turn. The
+consistency check allows a done task beside a stopped request; a done task beside an interrupted one stays a contradiction,
+because nothing a person said explains it.
+
 ## 3a. What the one who asked can read
 
 With nobody between a piece and the work waiting on it, the agent that is woken could not read what the

@@ -197,3 +197,15 @@ export function settleReviews(board: TaskStore, world: SettleWorld, now: Date): 
     return [`${task.id} "${task.title}" ${note}`];
   });
 }
+
+/**
+ * A delivery whose turn's end is on the ledger but was never told to the settle rule, because the process died between the
+ * two (INV-3284). The ledger is the record of that end, so it is told at start. Only live work that a submission still
+ * waits on is asked about, each turn once, in one reading of the ledger; a turn with no end recorded is recovery's.
+ */
+export function settleEndedDeliveries(board: TaskStore, ledger: { endsOf(ids: ReadonlySet<string>): ReadonlyMap<string, string> }, world: SettleWorld): void {
+  const turns = new Set(board.list().flatMap(task => (task.status === "open" || task.status === "doing" || task.status === "blocked") && task.delivery?.submitted
+    && task.delivery.deliveredTurn !== undefined ? [task.delivery.deliveredTurn] : []));
+  if (turns.size === 0) return;
+  for (const [turn, how] of ledger.endsOf(turns)) if (how !== "resumed" && how !== "continued") settleDeliveredBy(board, turn, world);
+}
