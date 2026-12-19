@@ -1,3 +1,4 @@
+import { NOTE_LIMIT } from "./task-transition.ts";
 import type { TaskStore } from "./tasks.ts";
 import { isDeliveryAction } from "./task-delivery.ts";
 import type { WorkStamp } from "../agents/work-attention.ts";
@@ -17,5 +18,8 @@ export function deliveryTool(board: TaskStore, input: Record<string, unknown>, c
   // Delivered and not in review: said as what it is, so "doing" is not read as "the submission did not take" (INV-3282).
   const live = result.task.status === "open" || result.task.status === "doing";
   const state = input.action === "submit" && result.outcome === "applied" && live ? "delivered; it ends when this turn does" : result.task.status;
-  return { text: result.coerced ?? `${id}: ${input.action} ${result.outcome}; ${state}. Evidence version: ${result.task.delivery?.version ?? "unknown"}.`, ...(result.outcome === "refused" ? { isError: true } : {}) };
+  // A note is kept to its limit: past it, the one who asked would read a result cut short without anyone saying so (INV-3289).
+  const long = typeof input.note === "string" && input.note.trim().length > NOTE_LIMIT && result.outcome === "applied"
+    ? ` Your note was ${input.note.trim().length} characters and only the first ${NOTE_LIMIT} are kept: put the whole result in a file and mark it with DeliverFile.` : "";
+  return { text: result.coerced ?? `${id}: ${input.action} ${result.outcome}; ${state}. Evidence version: ${result.task.delivery?.version ?? "unknown"}.${long}`, ...(result.outcome === "refused" ? { isError: true } : {}) };
 }

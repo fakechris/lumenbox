@@ -79,6 +79,7 @@ test("release: the last open blocker closing wakes the assignee once, with the r
   tasks.update("t2", { status: "dropped" }, "p");
   assert.deepEqual(woken.map(w => [w.agent, w.task]), [["ada", page.id]]);
   assert.match(woken[0]!.text, /t3 "Page" is ready: t1, t2 are finished/);
+  assert.doesNotMatch(woken[0]!.text, /Tasks result/, "waiting on work somebody else asked for reads none of it (INV-3289)");
   assert.match(tasks.get(page.id)!.history.at(-1)!.note!, /is ready/);
   tasks.update("t2", { note: "a late remark" }, "p");
   tasks.update(page.id, { note: "noted" }, "ada");
@@ -148,4 +149,16 @@ test("an Orchestrate plan from a turn working a task: one card per item, the tas
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+// The one who asked for a piece is pointed at what it delivered; the wake carries none of it, and a piece let go is not offered.
+test("release: a piece its waiter asked for is named for Tasks result; one let go is not", () => {
+  const { tasks, woken } = board();
+  tasks.create({ title: "Totals", requester: "ada", assigneeId: "bob" });
+  tasks.create({ title: "Charts", requester: "ada", assigneeId: "bob" });
+  tasks.create({ title: "Summary", requester: "p", assigneeId: "ada", blockedBy: ["t1", "t2"] });
+  tasks.update("t2", { status: "dropped" }, "ada");
+  tasks.update("t1", { status: "done", note: "Totals: 1,204." }, "bob");
+  assert.match(woken[0]!.text, /What t1 delivered: Tasks result\./);
+  assert.doesNotMatch(woken[0]!.text, /t2 delivered|1,204/);
 });

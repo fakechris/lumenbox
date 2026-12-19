@@ -177,13 +177,17 @@ test("a check a person authorized is not passed over by a turn that ends without
 for (const meanwhile of ["nothing", "the same result said again from the web door", "new evidence from the web door"] as const) test(`a delegated piece ends with its turn and wakes whoever waits on it, with no person in between: ${meanwhile}`, async () => {
   const tasks = new TaskStore(join(tempDir("delivery-delegated-"), "tasks.jsonl"));
   const order: string[] = [], registryIds = { bob: "" };
-  let bobCalls = 0, woken = "", seenAtWake = "";
+  let bobCalls = 0, woken = "", seenAtWake = "", readBack = "";
   const episode = await runEpisode({
     team: [{ name: "Ada" }, { name: "Bob" }], says: [], tasks,
     onBusEvent: found => { if (found.type === "turn_ended") order.push(`ended:${found.agentId}`); },
-    script: ({ agent, opened }) => {
+    script: ({ agent, opened, messages }) => {
       if (agent === "Ada") {
-        if (woken === "") { woken = opened; order.push("ada-woken"); const piece = tasks.get("t2")!; seenAtWake = `${piece.status}|${piece.history.map(line => line.note ?? "").join("|")}`; }
+        if (woken === "") {
+          woken = opened; order.push("ada-woken"); const piece = tasks.get("t2")!; seenAtWake = `${piece.status}|${piece.history.map(line => line.note ?? "").join("|")}`;
+          return { call: "Tasks", input: { action: "result", id: "t2" } };
+        }
+        if (readBack === "") readBack = JSON.stringify(messages.at(-1)?.content);
         return { say: "Carrying on with the whole." };
       }
       // Between the first cut and the correction, somebody outside the turn speaks of the piece through the web door (no turn id).
@@ -194,7 +198,7 @@ for (const meanwhile of ["nothing", "the same result said again from the web doo
       }
       const steps: ScriptedReply[] = [
         { call: "Tasks", input: { action: "submit", id: "t2", note: "First cut." } },
-        { call: "Tasks", input: { action: "update", id: "t2", note: "Final: totals corrected." }, saying: "One correction." },
+        { call: "Tasks", input: { action: "submit", id: "t2", note: "Final: totals corrected.", evidence: ["the corrected sheet"] }, saying: "One correction." },
         { say: "The piece is done." },
       ];
       return steps[Math.min(bobCalls++, steps.length - 1)]!;
@@ -216,7 +220,11 @@ for (const meanwhile of ["nothing", "the same result said again from the web doo
     assert.notEqual(woken, "", "the one waiting on it was woken");
     assert.ok(order.indexOf(`ended:${bob}`) >= 0 && order.indexOf(`ended:${bob}`) < order.indexOf("ada-woken"), `woken after the delivering turn ended: ${order.join(",")}`);
     assert.match(seenAtWake, /^done\|.*Final: totals corrected\./, "the piece had ended, with the turn's last word on it, when the one waiting was woken");
-    // Not asserted, because it does not hold yet (INV-3289): what the one waiting can read of the piece. Its details are
-    // its assignee's to read, and the wake says only that it finished.
+    // What it reads of the piece is what it asked for, read back by itself (INV-3289): the wake says only that the piece
+    // finished and where to read it, and the read is the turn's final submission, not the first cut.
+    assert.match(woken, /Tasks result/);
+    assert.doesNotMatch(woken, /totals corrected|First cut/, "the wake carries no result");
+    assert.match(readBack, /Final: totals corrected\./);
+    assert.doesNotMatch(readBack, /First cut/);
   } finally { episode.cleanup(); }
 });

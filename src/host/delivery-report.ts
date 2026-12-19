@@ -98,12 +98,24 @@ export function saysNone(text: string): boolean {
 }
 
 /**
- * The note a member delivered a task with: on its newest submission, which moves no status where nobody asked to see the
- * result first (INV-3282), or on its newest move to review or done, as a delivery was written before that.
+ * The newest delivery its holder made, as that one move recorded it: on its newest submission, which moves no status where
+ * nobody asked to see the result first (INV-3282), or on its newest move to review or done, as a delivery was written
+ * before that. Nothing is carried over from an earlier one: a submission with no note has none (INV-3289). Also what its
+ * requester reads back (task-result.ts).
  */
-function deliveredWith(task: Task): { at: string; note: string } | undefined {
-  const change = task.history.findLast(move => move.by === task.assigneeId && (move.delivery?.action === "submit" || move.status === "review" || move.status === "done") && (move.note ?? "").trim() !== "");
-  return change === undefined ? undefined : { at: change.at, note: change.note! };
+export function deliveredWith(task: Task): { at: string; by: string; note: string; evidence?: string[]; version?: string } | undefined {
+  // A submission is the delivery wherever there is one: not a request for a check, an acceptance, or a status its holder
+  // set after it, whatever note that carried. Only where its holder never submitted (work delivered before submissions were
+  // recorded) is the newest move it made to review or done read as the delivery. One pass, newest of each kept.
+  const delivering = task.history.filter(move => move.by === task.assigneeId &&
+    (move.delivery?.action === "submit" || move.delivery === undefined && (move.status === "review" || move.status === "done")));
+  const submitted = delivering.findLast(move => move.delivery !== undefined), moved = delivering.at(-1);
+  // A submission the history has let go of is not stood in for by a later move: the task's own record says one was made.
+  const change = submitted ?? (task.delivery?.submitted ? undefined : moved);
+  return change === undefined ? undefined : {
+    at: change.at, by: change.by, note: change.note ?? "",
+    ...(change.evidence?.length ? { evidence: change.evidence } : {}), ...(change.delivery?.version ? { version: change.delivery.version } : {}),
+  };
 }
 
 /**

@@ -154,7 +154,10 @@ export function watchDependencies(
       store.update(candidate.id, { note: text }, "host");
       const planned = after.length > 0 && after.every(id => closedBy(store.get(id)) === PLAN_ACTOR);
       if (candidate.assigneeId === undefined || candidate.proposedBy !== undefined || planned) continue;
-      wake(store.get(candidate.id) ?? candidate, `[${text} Nothing it waits on is open; pick it up now (Tasks read ${candidate.id}).]`);
+      // Its holder reads back what it asked for, and only that: waiting on a piece is when to start, not what to read (INV-3289).
+      const asked = after.filter(id => store.get(id)?.requester === candidate.assigneeId && store.get(id)?.status !== "dropped");
+      const read = asked.length > 0 ? ` What ${asked.join(", ")} delivered: Tasks result.` : "";
+      wake(store.get(candidate.id) ?? candidate, `[${text} Nothing it waits on is open; pick it up now (Tasks read ${candidate.id}).${read}]`);
     }
   });
 }
