@@ -17,7 +17,7 @@ import { runEpisode, type ScriptedReply } from "./scenario.ts";
 import { settleDeliveredBy } from "./review-settle.ts";
 import { TaskStore } from "./tasks.ts";
 
-import { FINAL, turn } from "./testing/delivery-turn.ts";
+import { FINAL, LATE, turn } from "./testing/delivery-turn.ts";
 
 useTempDirCleanup();
 
@@ -220,6 +220,43 @@ for (const meanwhile of ["nothing", "the same result said again from the web doo
     assert.match(seenAtWake, /^done\|.*Final: totals corrected\./, "the piece had ended, with the turn's last word on it, when the one waiting was woken");
     // Not asserted, because it does not hold yet (INV-3289): what the one waiting can read of the piece. Its details are
     // its assignee's to read, and the wake says only that it finished.
+  } finally { episode.cleanup(); }
+});
+
+// Work given to someone else while its turn runs is still wanted: the one it was given to takes it up under a request of
+// their own, delivers, and the card ends as theirs. The request the first holder had is released, never cancelled.
+for (const back of [false, true]) test(`given away${back ? " and back" : ""} while its turn runs: whoever holds it next takes it up and delivers`, async () => {
+  const tasks = new TaskStore(join(tempDir("delivery-timing-"), "tasks.jsonl"));
+  let calls = 0, give = () => {};
+  const ends: string[] = [], roots: string[] = [];
+  const root = () => { const held = tasks.get("t1")!.workRoot!; return `${held.state.id}:${held.state.generation}:${held.state.status}${held.cancellation ? ":cancelled" : ""}`; };
+  const episode = await runEpisode({
+    team: [{ name: "Ada" }, { name: "Bob" }], says: [], tasks,
+    onBusEvent: found => { if (found.type === "turn_ended") ends.push(found.outcome.how); },
+    script: async () => {
+      const step = calls++;
+      if (step === 0) return { call: "Tasks", input: { action: "submit", id: "t1", note: "Written." } };
+      if (step === 1) { await new Promise<void>(resolve => setImmediate(resolve)); give(); return { call: "write_file", input: { path: LATE, content: "one more note" } }; }
+      return step === 2 ? { call: "Tasks", input: { action: "submit", id: "t1", note: "Checked and finished.", evidence: ["final proof"] } } : { say: FINAL };
+    },
+    drive: async ({ bus, frontId, registry }) => {
+      const bob = registry.resolve("Bob").id, next = back ? frontId : bob;
+      const ask = (to: string, messageId: string) => bus.sendFromUser(to, "Please write the report.", fixtureAdmission({ conversation: "main", messageId, principalId: "p-chris", taskBinding: { taskId: "t1", role: "executor" } }));
+      give = () => { roots.push(root()); tasks.update("t1", { assigneeId: bob }, "p-chris"); if (back) tasks.update("t1", { assigneeId: frontId }, "p-chris"); roots.push(root()); };
+      tasks.create({ title: "Write the report", requester: "p-chris", conversation: "main", assigneeId: frontId });
+      tasks.update("t1", { status: "doing" }, frontId);
+      ask(frontId, "first"); await bus.wake(frontId); await bus.idle();
+      assert.equal(tasks.get("t1")!.status, "doing", "still wanted, and not ended by the turn it was taken from");
+      ask(next, "second"); await bus.wake(next); await bus.idle();
+      await new Promise<void>(resolve => setImmediate(resolve));
+      roots.push(root());
+    },
+  });
+  try {
+    const task = tasks.get("t1")!;
+    assert.deepEqual([ends, task.status, task.history.at(-1)!.closed, episode.files.has(LATE)], [["interrupted", "completed"], "done", "delivery", false]);
+    assert.match(roots[0]!, /:running$/); assert.match(roots[1]!, /:answered$/, "released on the write that took the card");
+    assert.notEqual(roots[2]!.split(":").slice(0, 2).join(":"), roots[0]!.split(":").slice(0, 2).join(":"), "and the next holder's request is not the one released");
   } finally { episode.cleanup(); }
 });
 

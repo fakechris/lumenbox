@@ -33,6 +33,14 @@ export function taskAttentionChanged(bus: AgentBus, task: Task): void {
   // Execution lifecycle is owned by the root transitions, not inferred from the board — except its end (INV-2676): a card a
   // person stopped or counted as done kept its conversation, and every routine in it, waiting behind work that was over.
   const ended = task.status === "done" || task.status === "dropped";
+  // A card taken from its holder (given to someone else, moved to another conversation) releases the request it was being
+  // done under, on the write that takes it: the work goes on, and nothing let in on that request does. Released, not
+  // cancelled: cancelling says the work is not wanted, and lets the card go with it.
+  const held = task.workRoot?.cancellation === undefined ? task.workRoot?.state : undefined;
+  if (held && held.status !== "answered" && held.status !== "cancelled" && (held.owner !== task.assigneeId || held.conversation !== (task.conversation ?? "main"))) {
+    bus.workAttention?.settle(held, "answered", "given to someone else");
+    void bus.wake(held.owner);
+  }
   if (task.workRoot?.automatic && (!task.pursuit || task.pursuit.completion === "answer") && !ended) return;
   const conversation = task.conversation ?? "main";
   // A card let go while its turn runs is stopped now, in the root's word for that (INV-3282): the turn loses its authority
@@ -40,7 +48,9 @@ export function taskAttentionChanged(bus: AgentBus, task: Task): void {
   // done while its turn runs waits for that turn: the turn ends as itself and settles its own request.
   const letGo = task.status === "dropped";
   if (!task.assigneeId || taskHoldsAttention(task, conversation) || (!letGo && bus.isActive(task.assigneeId, conversation))) return;
-  const work = bus.workAttention?.get(task.assigneeId, conversation);
+  // The card's request is the one written on the card. Whoever holds the card now may never have had a request for it.
+  const mine = bus.workAttention?.get(task.assigneeId, conversation);
+  const work = mine?.taskId === task.id ? mine : letGo && task.workRoot ? bus.workAttention?.byId(task.workRoot.state.id) : undefined;
   if (work?.taskId !== task.id) return;
   // A stopped card's own request is stopped with it, in the root's word for that: the two records may not say different
   // things (docs/99 §4), and what was still queued for it is revoked rather than run later.

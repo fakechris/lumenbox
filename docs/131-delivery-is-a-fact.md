@@ -102,9 +102,30 @@ back is not known by its present value.
   of a turn, instead of a case per pair: taken work is not gone on with, only a delivery left standing
   ends the work, and work nothing took ends as delivered.
 
-Open, and found by that sweep (INV-3290): a card given to someone else while its turn runs keeps the
-old holder's request as its work root, so a person's "done" or a drop after it leaves the card ended
-and the root interrupted. Those pairs are named in the test and skipped there until it is settled.
+### Taken is released, not cancelled
+
+The sweep found that a card given to someone else while its turn ran kept the old holder's request as
+its work root: a person's "done" or a drop after it left the card ended and the root interrupted
+(INV-3290, 27 of the 192 pairs). The same gap let what a turn had derived go on after the card came
+back, since only the turn itself read the count above.
+
+The host already had the thing the count was imitating. A request admitted as work has an identity
+(id, generation, epoch), is checked by identity at every dispatch by everything derived from it, and
+its ending is on disk. What was missing was one write: a card taken from its holder (given to
+another, moved to another conversation) now **releases** the request written on it, as that change is
+told. Released is the root's word for an agent let go of a request; cancelling says the work is not
+wanted and lets the card go with it, which is wrong for work that only changed hands. Whoever holds
+the card next is admitted under a request of their own. A dropped card cancels the request written on
+it, not one looked up by whoever holds the card now.
+
+Three things stay apart, because each answers its own question:
+
+- **May this execution act?** The request it was let in on. Where a turn is bound to a card with no
+  request of its own behind it (a person's word on work that has ended, a surface action whose work
+  is over), the card is all there is, and the count above still guards it.
+- **Whose is the work?** The card.
+- **Does this delivery still end the work?** The delivery and what was said after it (`afterWrite`).
+  A request can be live and its delivery no longer stand: blocked or sent back after it was submitted.
 
 ## 3a. Not solved here: what the one who waits can read
 

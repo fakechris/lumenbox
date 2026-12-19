@@ -10,6 +10,7 @@ import { newPursuit } from "./goal-mode.ts";
 import { bindExecution, currentExecution, followScope, parentCurrent, resultScope, scheduleScope } from "./derived-execution.ts";
 import { workBox } from "./work-executor.ts";
 import { PendingWork } from "./pending-work.ts";
+import { taskAttentionChanged } from "./task-attention.ts";
 import { Effects } from "./effects.ts";
 
 useTempDirCleanup();
@@ -154,4 +155,46 @@ test("a task counted done does not end the execution already let in under it, an
   const never = card(); host.tasks.update(never.id, { status: "done" }, "principal-user");
   const late = bind(never.id);
   assert.equal(late.current(), false); assert.equal(late.current(), false, "asking twice does not admit it");
+});
+
+// A card given to someone else releases the request it was being done under, on that write. So what was let in on the
+// request, and what that derived, stops with it and stays stopped when the card comes back: nothing here reads who holds
+// the card now. An unrelated card moving does nothing to it, and a board read again from disk says the same.
+test("a card given away and back: the request it was done under is released, and nothing derived from it goes on", async () => {
+  const home = tempDir("derived-handover-");
+  const registry = new AgentRegistry(home);
+  const owner = registry.create({ name: "Mia" }), other = registry.create({ name: "Bob" }), peer = registry.create({ name: "Ana" });
+  const tasks = new TaskStore(join(home, "tasks.jsonl"));
+  const attention = new WorkAttention(join(home, "attention.json"), undefined, tasks.workRoots);
+  const bus = new TestBus(registry, async () => {}, () => {}, undefined, false, undefined, attention);
+  tasks.onChange(task => taskAttentionChanged(bus, task));
+  const task = tasks.create({ title: "report", requester: "principal-user", assigneeId: owner.id, conversation: "main" })!;
+  tasks.update(task.id, { status: "doing" }, owner.id);
+  const beside = tasks.create({ title: "another", requester: "principal-user", assigneeId: owner.id, conversation: "main" })!;
+  const request = { id: "request", fromId: "user", admissionKind: "person" as const, fromName: "Chris", text: "Build", priority: false, receivedAt: "",
+    taskBinding: { taskId: task.id, role: "executor" as const } };
+  const work = attention.begin(owner.id, "main", [request])!;
+  assert.equal(tasks.get(task.id)!.workRoot?.state.id, work.id, "the request is written on the card it is for");
+  const host = { registry, bus, tasks };
+  const root = bindExecution(host, owner.id, "main", [request], work.id, work);
+  attention.link(work, owner.id, peer.id);
+  const scope = structuredClone(followScope({ agent: owner, conversation: "main", executionCheck: root, childTools: ["write_file"] })!);
+  const derived = bindExecution(host, peer.id, "side", [{ ...request, taskBinding: undefined, fromId: owner.id, childScope: scope, work }], "child", work);
+  let writes = 0;
+  const box = workBox({ writeFile: async () => { writes++; } } as never, work, peer.id, "side", bus, undefined, derived, "write_file")!;
+  await box.writeFile("file", "before");
+
+  tasks.update(beside.id, { assigneeId: other.id }, "principal-user");
+  assert.deepEqual([root.current(), derived.current()], [true, true], "another card changing hands takes nothing from this one");
+  tasks.update(task.id, { assigneeId: other.id }, "principal-user");
+  assert.deepEqual([root.current(), derived.current()], [false, false]);
+  tasks.update(task.id, { assigneeId: owner.id }, "principal-user");
+  assert.deepEqual([root.current(), derived.current()], [false, false], "held again is not held still");
+  await assert.rejects(box.writeFile("file", "late"), /superseded/);
+  assert.equal(writes, 1);
+  assert.equal(tasks.get(task.id)!.status, "doing", "the work is still wanted: released, not cancelled");
+
+  const reread = new TaskStore(join(home, "tasks.jsonl"));
+  const again = new WorkAttention(join(home, "attention.json"), undefined, reread.workRoots);
+  assert.deepEqual([again.valid(work, owner.id), again.valid(work, peer.id), reread.get(task.id)!.status], [false, false, "doing"], "and it does not come back with a restart");
 });
