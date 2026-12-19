@@ -124,6 +124,7 @@ function upsertChatFork(fork) {
 function handleForkEvent(event) {
   if (!event || event.agentId !== chat.agentId) return false;
   if (event.type === "fork_update" && event.fork) {
+    if (typeof sideOutStale === "function") sideOutStale(event.agentId); // the tab that lists every run sent out (next-side-tabs-ui.ts)
     // The run whose own page is open is told of its change too, wherever it was sent from.
     var shown = chat.session && chat.session.fork && chat.session.fork.id === event.fork.id ? chat.session.fork : null;
     if (shown) { Object.assign(shown, { handoff: undefined, reason: undefined, waitingFor: undefined, waitingApprovalId: undefined }, event.fork, { light: false }); if (next.view === "chat") render(); }

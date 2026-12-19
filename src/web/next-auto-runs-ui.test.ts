@@ -59,7 +59,7 @@ test("every outcome a run can record has words in both languages", () => {
 test("a notice's runs are the history's rows: outcome in words, what started it, what it said, its receipts, and the run it is about marked", async () => {
   const context = world("zh");
   const under = new Node("div"), inspect = new Node("button");
-  Object.assign(context, { under, inspect, item: { resolution: { subject: "mdr-group-listener" }, routine: { slug: "mdr-group-listener", boxId: "ops", run: "r2" } } });
+  Object.assign(context, { under, inspect, item: { resolution: { subject: "group-listener" }, routine: { slug: "group-listener", boxId: "ops", run: "r2" } } });
   vm.runInContext("showNoticeRuns(item, inspect, under)", context);
   for (let i = 0; i < 4; i++) await new Promise(resolve => setImmediate(resolve));
   const rows = under.children.filter(node => node.cls.split(" ")[0] === "fact");
@@ -79,21 +79,21 @@ test("a notice's runs are the history's rows: outcome in words, what started it,
 
   // The same function draws the routine's own history.
   const direct = vm.runInContext("runLine", context) as (run: unknown, routine: unknown) => Node;
-  assert.equal(direct(RUNS[0], { slug: "mdr-group-listener", boxId: "ops", pastOnly: true }).text(), quiet);
+  assert.equal(direct(RUNS[0], { slug: "group-listener", boxId: "ops", pastOnly: true }).text(), quiet);
 });
 
 test("a notice without a box opens its run in the box resolved by run history", async () => {
   const context = world("en");
   const under = new Node("div"), inspect = new Node("button");
   const run = { ...RUNS[2]!, agentId: "sec", conversation: "routine/daily", own: true }, opened: unknown[] = [];
-  Object.assign(context, { under, inspect, item: { resolution: { subject: "mdr" } }, getJson: () => Promise.resolve({ runs: [run], boxId: "ops" }),
+  Object.assign(context, { under, inspect, item: { resolution: { subject: "daily" } }, getJson: () => Promise.resolve({ runs: [run], boxId: "ops" }),
     openSession: (_agent: string, _talk: string, about: { routine: { slug: string; boxId?: string }; run: { run: string } }) => opened.push([about.routine.slug, about.routine.boxId, about.run.run]) });
   vm.runInContext("showNoticeRuns(item, inspect, under)", context);
   await new Promise(resolve => setImmediate(resolve));
   const open = under.all().find(node => node.tag === "button" && node.clicks.length > 0);
   assert.ok(open);
   open.clicks[0]!();
-  assert.deepEqual(opened, [["mdr", "ops", run.run]]);
+  assert.deepEqual(opened, [["daily", "ops", run.run]]);
 });
 
 test("in English the same rows read in English", async () => {
@@ -110,22 +110,22 @@ test("a run says what it sent: a receipt on its row, or plainly that the system 
     { at: "2026-12-16T09:00:00Z", deliver: "dingtalk:ops", delivered: false, deliveryError: "群不存在", text: "旧的一次" },
   ];
   Object.assign(context, { getJson: (path: string) => {
-    assert.match(path, /^\/api\/schedules\/results\?slug=mdr&boxId=ops&run=(r9|r10)&limit=1$/);
+    assert.match(path, /^\/api\/schedules\/results\?slug=daily&boxId=ops&run=(r9|r10)&limit=1$/);
     return Promise.resolve({ results: path.includes("run=r9") ? [results[0]] : [] });
   } });
   const runLine = vm.runInContext("runLine", context) as (run: unknown, routine: unknown) => Node;
   // Sent through the host: the receipt is on the row without naming an alert, and no note about a missing receipt.
-  const hosted = runLine({ ...RUNS[2], alertIds: undefined }, { slug: "mdr", pastOnly: true });
+  const hosted = runLine({ ...RUNS[2], alertIds: undefined }, { slug: "daily", pastOnly: true });
   assert.match(hosted.text(), /dingtalk:ops · send_alert · s1 · delivered/);
   assert.doesNotMatch(hosted.text(), /没有这次运行的发送回执/);
   // Done with no receipt: said plainly, and never as delivered.
-  const scope = { slug: "mdr", boxId: "ops", pastOnly: true };
+  const scope = { slug: "daily", boxId: "ops", pastOnly: true };
   const byCommand = runLine({ run: "r9", at: "2026-12-16T12:00:00Z", outcome: "done", said: "已用命令行发到群里。", ms: 5000 }, scope);
   assert.match(byCommand.text(), /已用命令行发到群里。/);
   assert.match(byCommand.text(), /系统没有这次运行的发送回执。用命令行工具从沙盒里发出的内容不在这里记录/);
   assert.doesNotMatch(byCommand.text(), /已送达/);
   // A quiet run has nothing to say about sending.
-  assert.doesNotMatch(runLine(RUNS[0], { slug: "mdr", pastOnly: true }).text(), /发送回执/);
+  assert.doesNotMatch(runLine(RUNS[0], { slug: "daily", pastOnly: true }).text(), /发送回执/);
   // How a delivery stands, in words: read in the opened run (next-run-ui.ts), which is the row's one way in.
   const words = vm.runInContext("runDeliveryWords", context) as (result: unknown) => string;
   assert.equal(words(results[0]), "已送达 dingtalk:ops");

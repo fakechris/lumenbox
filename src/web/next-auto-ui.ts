@@ -54,6 +54,17 @@ function showNoticeRuns(item, inspect, under) {
   }, function (error) { inspect.disabled = false; failed(error); });
 }
 
+/** Whether a timed task can be started by hand: one a schedule starts. A webhook's or a message's needs what starts it. */
+function routineRunsByHand(routine) { return routine.kind !== "webhook" && routine.kind !== "message"; }
+/**
+ * Runs a timed task now: the one action behind "Run now" wherever it is offered (this page, the tab beside a conversation).
+ * One a person turned off says to turn it on first; one the host holds may be run, which is how a person tries it again.
+ */
+function routineRunNow(routine, button, then) {
+  if (routine.paused && !routine.hold) { toast(t("ui.next.auto.runPaused")); return; }
+  button.disabled = true;
+  postJson("/api/schedules/run", { slug: routine.slug, boxId: routine.boxId }).then(function () { toast(t("ui.next.auto.started")); then(); }, function (error) { button.disabled = false; failed(error); });
+}
 function runsPath(routine, limit) { return "/api/schedules/runs?slug=" + encodeURIComponent(routine.slug) + "&boxId=" + encodeURIComponent(routine.boxId || "") + "&limit=" + (limit || 10); }
 function invalidateAuto() { auto.read++; settings.routines = null; autoHooksForget(); }
 function reloadAuto() { invalidateAuto(); render(); }
@@ -539,12 +550,8 @@ function renderAuto(view) {
         reloadAuto();
       }, failed);
     });
-    run.addEventListener("click", function () {
-      if (routine.paused && !routine.hold) { toast(t("ui.next.auto.runPaused")); return; }
-      run.disabled = true;
-      postJson("/api/schedules/run", { slug: routine.slug, boxId: routine.boxId }).then(function () { toast(t("ui.next.auto.started")); auto.runs = null; reloadAuto(); }, function (error) { run.disabled = false; failed(error); });
-    });
-    if (routine.kind !== "webhook" && routine.kind !== "message") acts.appendChild(run);
+    run.addEventListener("click", function () { routineRunNow(routine, run, function () { auto.runs = null; reloadAuto(); }); });
+    if (routineRunsByHand(routine)) acts.appendChild(run);
     acts.appendChild(toggle); row.appendChild(acts);
     list.appendChild(row);
     if (!expanded && auto.open === autoKey(routine) && (!auto.kind || auto.kind === routine.kind)) { expanded = true; auto.kind = routine.kind; list.appendChild(autoRuns(routine)); }

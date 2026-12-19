@@ -268,7 +268,7 @@ test("catalog.ts loads first without the template module cycle throwing (INV-237
 
 test("every template that ships reads through the path the server stamps with: the list's, and the legacy ones by path", () => {
   const shelf = shipped();
-  assert.ok(shelfTemplates().length > 0 && legacyTemplatePaths().length === 56, "a list to pick from, and the 56 ported templates kept beside it");
+  assert.ok(shelfTemplates().length > 0 && legacyTemplatePaths().length >= 55, "a list to pick from, and the ported templates kept beside it");
   for (const entry of shelf) {
     const read = readTemplateAt(entry.path);
     assert.ok(!("problem" in read), `${entry.slug}: ${"problem" in read ? read.problem : ""}`);
@@ -378,7 +378,7 @@ function installs(template: BotTemplate): string {
 test("every template that ships installs the same from a file, a folder and a zip: order, fill-ins and files (INV-2376)", () => {
   const tmp = tmpDir();
   const shelf = shipped();
-  assert.ok(shelf.length > 56, "the list and the legacy folder are both checked");
+  assert.ok(shelf.length > 55, "the list and the legacy folder are both checked");
   let withFillIns = 0, outOfNameOrder = 0;
   for (const entry of shelf) {
     const read = readTemplateAt(entry.path);

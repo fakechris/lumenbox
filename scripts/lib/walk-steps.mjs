@@ -1627,7 +1627,7 @@ export const STEPS = [
       const nextCard = c.page.locator("#need-focus .card-ask"); await nextCard.waitFor({ timeout: 10000 });
       c.reaskGeneration = await nextCard.getAttribute("data-held");
       c.reasked = await nextCard.innerText();
-      const nextAddress = nextCard.locator('.ask-item[data-ask="AIMDR_BASE_URL"] input'); c.reaskEditable = await nextAddress.isEnabled(); c.reaskBlank = (await nextAddress.inputValue()) === "";
+      const nextAddress = nextCard.locator('.ask-item[data-ask="ACME_BASE_URL"] input'); c.reaskEditable = await nextAddress.isEnabled(); c.reaskBlank = (await nextAddress.inputValue()) === "";
       await nextAddress.fill(SETUP.url);
       await nextCard.locator("button", { hasText: c.t("ui.next.ask.save") }).click();
       await until(c.page, async () => (await c.page.locator("#need-focus .card-ask").count()) === 0, 10000);
@@ -1636,13 +1636,13 @@ export const STEPS = [
       c.vault = await c.get("/api/vault").catch(() => ({}));
     },
     expect: async (c, seen) => [
-      ...want(inc(c.askCard, "AIMDR_BASE_URL") && inc(c.askCard, "AIMDR_COPILOT_API_KEY"), `one card does not ask for both: ${JSON.stringify(c.askCard)}`),
+      ...want(inc(c.askCard, "ACME_BASE_URL") && inc(c.askCard, "ACME_COPILOT_API_KEY"), `one card does not ask for both: ${JSON.stringify(c.askCard)}`),
       ...want(c.scope === "sandbox", `the card does not preselect the sandbox the agent said it needs it for: ${c.scope}`),
       ...want(inc(c.askCard, c.t("ui.next.ask.means.sandbox")), `the card does not say what the sandbox means: ${JSON.stringify(c.askCard)}`),
-      ...want(inc(c.reasked, "AIMDR_BASE_URL") && c.reaskEditable && c.reaskBlank && c.reaskGeneration !== c.askGeneration, "the same-name request was not a blank, editable new generation"),
+      ...want(inc(c.reasked, "ACME_BASE_URL") && c.reaskEditable && c.reaskBlank && c.reaskGeneration !== c.askGeneration, "the same-name request was not a blank, editable new generation"),
       ...want(inc(seen.visible, c.s.setupDone), `the sandbox command did not get the key, or its output showed it ("${c.s.setupDone}" not in the thread)`),
       ...want(!c.html.includes(SETUP.key), "the key is somewhere in the page"),
-      ...want((c.vault.secrets ?? []).some(one => one.id === "AIMDR_COPILOT_API_KEY" && (one.grants ?? []).some(grant => grant.sandbox === true)), `the vault does not hold the key for its sandbox: ${JSON.stringify(c.vault).slice(0, 200)}`),
+      ...want((c.vault.secrets ?? []).some(one => one.id === "ACME_COPILOT_API_KEY" && (one.grants ?? []).some(grant => grant.sandbox === true)), `the vault does not hold the key for its sandbox: ${JSON.stringify(c.vault).slice(0, 200)}`),
     ],
     needs: 0,
     reload: "after the card",
@@ -2581,6 +2581,51 @@ export const STEPS = [
       ...want(c.routineResultsClose && c.routineResultTexts.join("|") === "Result from run 1|Result from run 2",
         `each run must show its own result: ${JSON.stringify(c.routineResultTexts)}`),
       ...want(inc(c.routineNextTime, c.routineExpectedTime), `next run should use the page's language: ${c.routineNextTime}`),
+    ],
+    needs: 0,
+  },
+  {
+    // INV-3300: the page in the middle is one scope, and everything that acts on "the conversation" asks it. On a run's page
+    // search and export used to go through all of the agent's conversations, and its other topics were marked as read.
+    name: "a run's page is what search, export, its link and the read marks act on: that run, and nothing else of the agent's",
+    act: async c => {
+      const name = "WALK-ROUTINE-RESULT", viewed = [];
+      await c.open();
+      const note = request => { if (new URL(request.url()).pathname === "/api/agents/viewed") viewed.push(request.postDataJSON()?.conversation ?? "main"); };
+      c.page.on("request", note);
+      if (!await c.page.locator("#screen").isVisible()) await c.page.locator("#screen-toggle").click();
+      await c.page.locator('[data-screen="routines"]').click();
+      await c.page.locator("#screen .side-tab .row").filter({ hasText: name }).locator(".open").click();
+      await c.page.locator("#screen .side-tab .kid .open").first().click();
+      const thread = c.page.locator("#view .thread");
+      if (!await until(c.page, async () => inc(await thread.innerText().catch(() => ""), "Result from run 2"), 5000, 100)) throw new Error("the run did not open in the middle");
+      c.scopeConversation = await c.page.evaluate(() => chat.conversation);
+      const found = async words => {
+        await c.page.locator("#thread-more").click(); await c.page.locator("#thread-find").click();
+        await c.page.locator("#find-text").fill(words);
+        await c.page.waitForTimeout(200);
+        const said = await thread.innerText().catch(() => "");
+        await c.page.locator("#find-close").click();
+        return said;
+      };
+      c.scopeFindsOwn = await found("Result from run 2");
+      c.scopeFindsOther = await found("Result from run 1");
+      await c.page.locator("#thread-more").click();
+      const [download] = await Promise.all([c.page.waitForEvent("download"), c.page.locator("#thread-export").click()]);
+      c.scopeExport = readFileSync(await download.path(), "utf8");
+      c.scopeLink = await c.page.evaluate(() => sessionLink());
+      await c.page.waitForTimeout(500);
+      c.page.off("request", note);
+      c.scopeViewedElsewhere = viewed.filter(where => where !== c.scopeConversation);
+      await c.page.locator("#session-crumb button").first().click();
+      await c.page.locator("#screen-close").click();
+    },
+    expect: async c => [
+      ...want(inc(c.scopeFindsOwn, "Result from run 2"), `search on the run's page does not find the run's own words: ${c.scopeFindsOwn}`),
+      ...want(!inc(c.scopeFindsOther, "Result from run 1"), `search on a run's page found another run's words: ${c.scopeFindsOther}`),
+      ...want(inc(c.scopeExport, "Result from run 2") && !inc(c.scopeExport, "Result from run 1"), `the export of a run's page is not that run alone: ${c.scopeExport.slice(0, 600)}`),
+      ...want(/[?&]session=/.test(c.scopeLink) && /[?&]run=/.test(c.scopeLink), `the link of a run's page does not name the run: ${c.scopeLink}`),
+      ...want(c.scopeViewedElsewhere.length === 0, `opening a run marked other conversations as read: ${JSON.stringify(c.scopeViewedElsewhere)}`),
     ],
     needs: 0,
   },

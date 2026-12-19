@@ -61,9 +61,9 @@ function page(lang: Locale, rows: Record<string, unknown>[], submit: (path: stri
 }
 
 const ROWS = [
-  { agentId: "ada", agentName: "Security operations", id: "AIMDR_BASE_URL", kind: "value", description: "platform address", example: "https://aimdr.example.com/api", group: "ask-1" },
-  { agentId: "ada", agentName: "Security operations", id: "AIMDR_COPILOT_API_KEY", kind: "secret", description: "copilot API key", steps: ["Open the console", "Create a key"],
-    link: "https://console.aimdr.example.test/keys", use: "sandbox", usable: { host: false, sandbox: true }, group: "ask-1" },
+  { agentId: "ada", agentName: "Security operations", id: "ACME_BASE_URL", kind: "value", description: "platform address", example: "https://acme.example.com/api", group: "ask-1" },
+  { agentId: "ada", agentName: "Security operations", id: "ACME_COPILOT_API_KEY", kind: "secret", description: "copilot API key", steps: ["Open the console", "Create a key"],
+    link: "https://console.acme.example.test/keys", use: "sandbox", usable: { host: false, sandbox: true }, group: "ask-1" },
   { agentId: "bob", agentName: "Bob", id: "BOBS", kind: "secret", description: "not Ada's", use: "host", group: "ask-2" },
 ];
 
@@ -74,10 +74,10 @@ for (const lang of ["en", "zh"] as const) {
     assert.equal(drawn.length, 1, "one card for Ada's one call; Bob's is not hers");
     const card = drawn[0]!, text = words(card);
     assert.doesNotMatch(text, /ui\.next\.|«/, "every word is in the reader's language");
-    assert.match(text, /AIMDR_BASE_URL.*AIMDR_COPILOT_API_KEY/);
+    assert.match(text, /ACME_BASE_URL.*ACME_COPILOT_API_KEY/);
     const [url, key] = all(card).filter(node => node.tag === "input");
     assert.deepEqual([url!.type, key!.type], ["text", "password"], "a setting in clear, a secret as a password");
-    assert.match(url!.placeholder, /aimdr\.example\.com/);
+    assert.match(url!.placeholder, /acme\.example\.com/);
     const pick = find(card, node => node.tag === "select");
     assert.equal(pick.value, "sandbox", "preselected from what the agent said it needs it for");
     const means = () => all(card).filter(node => node.cls.includes("ask-means") && !node.hidden).map(node => [node.textContent, node.dataset.warn ?? ""]);
@@ -87,8 +87,8 @@ for (const lang of ["en", "zh"] as const) {
     pick.value = "sandbox"; pick.on.change!();
     // The steps and the whole address, one "Show more" away.
     const link = find(card.more!, node => node.tag === "a");
-    assert.equal(link.href, "https://console.aimdr.example.test/keys");
-    assert.match(link.textContent, /console\.aimdr\.example\.test.*https:\/\/console\.aimdr\.example\.test\/keys/);
+    assert.equal(link.href, "https://console.acme.example.test/keys");
+    assert.match(link.textContent, /console\.acme\.example\.test.*https:\/\/console\.acme\.example\.test\/keys/);
     assert.match(words(card.more!), /Create a key/);
     // Save with a field empty asks for it; nothing is sent.
     const save = find(card, node => node.textContent === tr("ui.next.ask.save", lang));
@@ -96,14 +96,14 @@ for (const lang of ["en", "zh"] as const) {
     assert.equal(view.posts.length, 0);
     assert.ok(url!.focused);
     // The address given, the key put off for now: one answer for the card.
-    url!.value = "https://aimdr.example.test/api";
+    url!.value = "https://acme.example.test/api";
     const notNow = all(card).filter(node => node.textContent === tr("ui.next.ask.notNow", lang));
     assert.equal(notNow.length, 2, "Not now on each item");
     key!.value = FAKE; notNow[1]!.on.click!();
     assert.ok(key!.disabled, "a put-off item's field is set aside");
     assert.equal(notNow[1]!.textContent, tr("ui.next.ask.give", lang), "and the same button takes it back");
     save.on.click!();
-    assert.deepEqual(view.posts, [{ path: "/api/secrets/requests/answer", body: { answers: [{ id: "AIMDR_BASE_URL", value: "https://aimdr.example.test/api", group: "ask-1" }], skip: [{ id: "AIMDR_COPILOT_API_KEY", group: "ask-1" }] } }]);
+    assert.deepEqual(view.posts, [{ path: "/api/secrets/requests/answer", body: { answers: [{ id: "ACME_BASE_URL", value: "https://acme.example.test/api", group: "ask-1" }], skip: [{ id: "ACME_COPILOT_API_KEY", group: "ask-1" }] } }]);
     assert.ok(all(card).filter(node => node.tag === "input").every(node => node.value === ""), "no value is left on the page once sent");
   });
 }
@@ -172,13 +172,13 @@ test("INV-2591: a late 409 reports after re-ask and restores only exact pending 
   const inputFor = (card: Node, id: string) => all(find(card, node => node.dataset.ask === id)).find(node => node.tag === "input")!;
   loadCards();
   const oldCard = draw({ id: "ada", name: "Security operations" })[0]!;
-  inputFor(oldCard, "AIMDR_BASE_URL").value = "https://old.example.test/api";
-  inputFor(oldCard, "AIMDR_COPILOT_API_KEY").value = FAKE;
+  inputFor(oldCard, "ACME_BASE_URL").value = "https://old.example.test/api";
+  inputFor(oldCard, "ACME_COPILOT_API_KEY").value = FAKE;
   inputFor(oldCard, "RESOLVED_SETTING").value = "FAKE-RESOLVED-0123456789abcdef";
   find(oldCard, node => node.textContent === "Save").on.click!();
   assert.deepEqual(posts[0]!.body, { answers: [
-    { id: "AIMDR_BASE_URL", value: "https://old.example.test/api", group: "ask-old" },
-    { id: "AIMDR_COPILOT_API_KEY", value: FAKE, scope: "sandbox", group: "ask-old" },
+    { id: "ACME_BASE_URL", value: "https://old.example.test/api", group: "ask-old" },
+    { id: "ACME_COPILOT_API_KEY", value: FAKE, scope: "sandbox", group: "ask-old" },
     { id: "RESOLVED_SETTING", value: "FAKE-RESOLVED-0123456789abcdef", group: "ask-old" },
   ], skip: [] });
 
@@ -191,14 +191,14 @@ test("INV-2591: a late 409 reports after re-ask and restores only exact pending 
   assert.equal(listReads, 2, "the stale list is discarded and the refresh is queued");
   resolveFresh({ requests: [replacement, unchanged] });
   await new Promise(resolve => setImmediate(resolve));
-  assert.deepEqual(cards.secrets.map(row => [row.id, row.group]), [["AIMDR_BASE_URL", "ask-new"], ["AIMDR_COPILOT_API_KEY", "ask-old"]]);
+  assert.deepEqual(cards.secrets.map(row => [row.id, row.group]), [["ACME_BASE_URL", "ask-new"], ["ACME_COPILOT_API_KEY", "ask-old"]]);
   assert.equal(cards.secrets.some(row => row.id === "RESOLVED_SETTING"), false, "resolved entries are not retained");
   const refreshed = draw({ id: "ada", name: "Security operations" });
   const newCard = refreshed.find(card => card.dataset.held === "ask-ask-new")!, unchangedCard = refreshed.find(card => card.dataset.held === "ask-ask-old")!;
-  assert.equal(inputFor(newCard, "AIMDR_BASE_URL").value, "", "the replaced generation starts blank");
-  assert.equal(inputFor(unchangedCard, "AIMDR_COPILOT_API_KEY").value, FAKE, "the exact still-pending item keeps its answer");
+  assert.equal(inputFor(newCard, "ACME_BASE_URL").value, "", "the replaced generation starts blank");
+  assert.equal(inputFor(unchangedCard, "ACME_COPILOT_API_KEY").value, FAKE, "the exact still-pending item keeps its answer");
 
-  const unchangedInput = inputFor(unchangedCard, "AIMDR_COPILOT_API_KEY"), unchangedSave = find(unchangedCard, node => node.textContent === "Save");
+  const unchangedInput = inputFor(unchangedCard, "ACME_COPILOT_API_KEY"), unchangedSave = find(unchangedCard, node => node.textContent === "Save");
   unchangedSave.on.click!();
   rejectSecond(Object.assign(new Error("request changed"), { status: 409 }));
   await new Promise(resolve => setImmediate(resolve));
@@ -209,13 +209,13 @@ test("INV-2591: a late 409 reports after re-ask and restores only exact pending 
   assert.equal((globals.secretListError as boolean), true);
 
   seedSecrets(globals, [lateOld]);
-  const lateCard = draw({ id: "ada", name: "Security operations" })[0]!, lateInput = inputFor(lateCard, "AIMDR_BASE_URL");
+  const lateCard = draw({ id: "ada", name: "Security operations" })[0]!, lateInput = inputFor(lateCard, "ACME_BASE_URL");
   lateInput.value = "https://old.example.test/api";
   find(lateCard, node => node.textContent === "Save").on.click!();
   loadCards(true);
   await new Promise(resolve => setImmediate(resolve));
-  assert.deepEqual(cards.secrets.map(row => [row.id, row.group]), [["AIMDR_BASE_URL", "ask-late-new"]], "the other client re-asks the same key before the old POST completes");
-  const reaskedCard = draw({ id: "ada", name: "Security operations" })[0]!, newInput = inputFor(reaskedCard, "AIMDR_BASE_URL"), newSave = find(reaskedCard, node => node.textContent === "Save");
+  assert.deepEqual(cards.secrets.map(row => [row.id, row.group]), [["ACME_BASE_URL", "ask-late-new"]], "the other client re-asks the same key before the old POST completes");
+  const reaskedCard = draw({ id: "ada", name: "Security operations" })[0]!, newInput = inputFor(reaskedCard, "ACME_BASE_URL"), newSave = find(reaskedCard, node => node.textContent === "Save");
   assert.equal(lateInput.value, "", "the replaced card's value is cleared");
   assert.equal(newInput.value, "", "the replacement starts blank");
   assert.equal(newInput.disabled, false, "the replacement is editable while the old POST is pending");
@@ -232,7 +232,7 @@ test("INV-2591: a late 409 reports after re-ask and restores only exact pending 
 });
 
 test("a failed save can be retried; a late list cannot restore it over a new request, and GET failure keeps that request editable", async () => {
-  const oldRequest = { agentId: "ada", agentName: "Security operations", id: "AIMDR_COPILOT_API_KEY", kind: "secret", description: "copilot API key", group: "ask-old" };
+  const oldRequest = { agentId: "ada", agentName: "Security operations", id: "ACME_COPILOT_API_KEY", kind: "secret", description: "copilot API key", group: "ask-old" };
   type AskRow = typeof oldRequest;
   const newRequest = { ...oldRequest, group: "ask-new" };
   let resolveOld!: (value: { requests: AskRow[] }) => void;
@@ -322,19 +322,19 @@ test("a secret saved for its sandbox carries the choice; the whole card put off;
   view.set([ROWS[1]!]);
   card = view.draw()[0]!;
   find(card, node => node.textContent === "Save").on.click!();
-  assert.deepEqual(view.posts.at(-1)!.body, { answers: [{ id: "AIMDR_COPILOT_API_KEY", value: FAKE, group: "ask-1", scope: "sandbox" }], skip: [] });
+  assert.deepEqual(view.posts.at(-1)!.body, { answers: [{ id: "ACME_COPILOT_API_KEY", value: FAKE, group: "ask-1", scope: "sandbox" }], skip: [] });
   await new Promise(resolve => setImmediate(resolve));
   view.set(ROWS.slice(0, 2).map(row => ({ ...row, group: "ask-reopened" })));
   card = view.draw()[0]!;
   find(card, node => node.textContent === "Not now").on.click!();
-  assert.deepEqual(view.posts.at(-1)!.body, { answers: [], skip: [{ id: "AIMDR_BASE_URL", group: "ask-reopened" }, { id: "AIMDR_COPILOT_API_KEY", group: "ask-reopened" }] });
+  assert.deepEqual(view.posts.at(-1)!.body, { answers: [], skip: [{ id: "ACME_BASE_URL", group: "ask-reopened" }, { id: "ACME_COPILOT_API_KEY", group: "ask-reopened" }] });
 });
 
 test("Settings → Team → Secrets says who may use a secret where, and when it was last used, and changes where in place (INV-2496)", async () => {
   const { pageFunctions, fakeEl, texts } = await import("./testing/first-screen-page.ts");
   const posts: { path: string; body: unknown }[] = [];
-  const team = { vault: { secrets: [{ id: "AIMDR_COPILOT_API_KEY", description: "copilot key", grants: [{ holder: "agent:ada", sandbox: true }, { holder: "principal:chris" }] }], neededBy: {},
-    lastUsed: { AIMDR_COPILOT_API_KEY: { agentId: "ada", agentName: "Security operations", where: "sandbox", at: "2026-11-30T10:00:00.000Z" } } } };
+  const team = { vault: { secrets: [{ id: "ACME_COPILOT_API_KEY", description: "copilot key", grants: [{ holder: "agent:ada", sandbox: true }, { holder: "principal:chris" }] }], neededBy: {},
+    lastUsed: { ACME_COPILOT_API_KEY: { agentId: "ada", agentName: "Security operations", where: "sandbox", at: "2026-11-30T10:00:00.000Z" } } } };
   // What the vault holds by the time a button is pressed: a card has since lent the key to Bob as well.
   const now = { ...team.vault, secrets: [{ ...team.vault.secrets[0]!, grants: [...team.vault.secrets[0]!.grants, { holder: "agent:bob" }] }] };
   const { secretHolder, secretsBlock } = pageFunctions(["secretHolder", "secretHoldersTyped", "secretsBlock"], {
@@ -348,18 +348,18 @@ test("Settings → Team → Secrets says who may use a secret where, and when it
   const all = (node: { kids: unknown[] }): { text: string; press?: () => void; kids: unknown[] }[] => [node as never, ...node.kids.flatMap(kid => all(kid as never))];
   all(block).find(node => node.text === "This computer only for Security operations")!.press!();
   await new Promise(resolve => setImmediate(resolve));
-  assert.deepEqual(posts, [{ path: "/api/vault", body: { id: "AIMDR_COPILOT_API_KEY", grants: [{ holder: "agent:ada" }, { holder: "principal:chris" }, { holder: "agent:bob" }] } }],
+  assert.deepEqual(posts, [{ path: "/api/vault", body: { id: "ACME_COPILOT_API_KEY", grants: [{ holder: "agent:ada" }, { holder: "principal:chris" }, { holder: "agent:bob" }] } }],
     "only that grant changes, Bob's newer one stays; the value is not sent");
   // A new value for the same holders: who could use it in the sandbox still can.
   const [id, value, holders, sites, save] = block.kids.slice(-5) as unknown as (Record<string, unknown> & { press?: () => void })[];
-  Object.assign(id!, { value: "AIMDR_COPILOT_API_KEY", focus() {} }); value!.value = FAKE; holders!.value = "Security operations,Ops, night"; sites!.value = ""; // by the names the list shows, one with a comma in it
+  Object.assign(id!, { value: "ACME_COPILOT_API_KEY", focus() {} }); value!.value = FAKE; holders!.value = "Security operations,Ops, night"; sites!.value = ""; // by the names the list shows, one with a comma in it
   save!.press!();
   id!.value = "SOMETHING_ELSE"; // edited while the vault is read: this Save still writes what was typed when it was pressed
   await new Promise(resolve => setImmediate(resolve));
-  assert.equal((posts.at(-1)!.body as { id: string }).id, "AIMDR_COPILOT_API_KEY");
+  assert.equal((posts.at(-1)!.body as { id: string }).id, "ACME_COPILOT_API_KEY");
   assert.deepEqual((posts.at(-1)!.body as { grants: unknown }).grants, [{ holder: "agent:ada", sandbox: true }, { holder: "agent:bob" }], "replacing the value takes no sandbox away");
   const sent = posts.length;
-  Object.assign(holders!, { focus() {} }); holders!.value = "Nobody"; id!.value = "AIMDR_COPILOT_API_KEY"; save!.press!();
+  Object.assign(holders!, { focus() {} }); holders!.value = "Nobody"; id!.value = "ACME_COPILOT_API_KEY"; save!.press!();
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(posts.length, sent, "a holder naming no agent is never saved as a grant");
   assert.equal(secretHolder!("agent:zed"), "zed (an agent not listed here)");

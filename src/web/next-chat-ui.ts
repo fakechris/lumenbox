@@ -160,9 +160,9 @@ function renderSide() {
   }
 }
 
-function openChat(agentId, conversation) {
+function openChat(agentId, conversation, run) {
   chat.find = ""; $("find").hidden = true; $("find-text").value = "";
-  setChatTarget(agentId, conversation); // another agent's half-written words and its thread are not this one's
+  setChatTarget(agentId, conversation, run); // another agent's half-written words and its thread are not this one's
   // Out of another view, the address leaves it too: else ?view=settings stayed and a reload went back to Settings (INV-2324).
   if (next.view !== "chat") { selectView("chat"); writeViewAddress("chat"); }
   document.body.dataset.open = "1";
@@ -893,7 +893,7 @@ async function sendMessage(now) {
       if (stillHere() && to) openChat(agent);
     }
     if (typeof clearChatJump === "function") clearChatJump();
-    if (!reply && stillHere()) { chat.jump = true; loadThread(); }
+    if (!reply && stillHere()) { chat.jump = true; if (!(typeof sessionSaid === "function" && sessionSaid())) loadThread(); }
   } finally {
     chatComposer.pending.delete(key); renderChatSend();
   }
@@ -902,7 +902,7 @@ async function sendMessage(now) {
 /** Live events for the open conversation: words as they come, what it is doing, and a re-read when the turn ends. */
 function applyChatEvent(event) {
   if (!event || event.agentId !== chat.agentId) return;
-  if ((event.conversation || "main") !== chat.conversation || (typeof sessionPast === "function" && sessionPast(event))) { topicEvent(event); return; }
+  if ((event.conversation || "main") !== chat.conversation || (typeof sessionPast === "function" && sessionPast())) { topicEvent(event); return; }
   if (next.view !== "chat") return;
   if (event.type === "prompt") noteSent(event.agentId, event.conversation, event.messageId, event.text, event.handed, event.at); // from another page of the person's too
   if (event.type === "turn_started") {

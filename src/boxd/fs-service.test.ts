@@ -206,10 +206,10 @@ test("with roots set, reads and writes outside them are refused, and inside they
 // INV-2492: a person hands an agent a 100 MB binary; one JSON body cannot carry it, so it is written in parts, confined the same.
 test("a file written in parts arrives whole and not executable, in order only, confined as a whole upload is, and an abort leaves nothing", async () => {
   const { uploadPart } = await import("./upload-part.ts");
-  const path = join(ROOT, "aimdr_linux_amd64"), id = "0123abcd";
+  const path = join(ROOT, "acme_linux_amd64"), id = "0123abcd";
   await uploadPart({ path, id, offset: 0, base64: base64("ELF-") });
   await assert.rejects(uploadPart({ path, id, offset: 2, base64: base64("x") }), /refused/, "a part that does not start where the file ends");
-  assert.equal(readdirSync(ROOT).includes("aimdr_linux_amd64"), false, "nothing under the final name until the last part");
+  assert.equal(readdirSync(ROOT).includes("acme_linux_amd64"), false, "nothing under the final name until the last part");
   const done = await uploadPart({ path, id, offset: 4, base64: base64("body"), done: true });
   assert.equal(done.size, 8);
   assert.equal(readFileSync(path, "utf8"), "ELF-body");

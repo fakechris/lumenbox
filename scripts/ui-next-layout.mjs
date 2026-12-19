@@ -222,6 +222,7 @@ try {
   for (const lang of ["en", "zh"]) for (const width of [1360, 320]) {
     const where = `routine history ${lang} ${width}`, page = await admin.newPage();
     const title = "QA Refresh Inspection " + "LongRoutineName".repeat(5);
+    let runner = ""; // the agent the run is of: one on this page, known once the page is up
     const summary = "QA inspection finished. The routine inspected its environment, recorded the result and sent nothing.";
     await page.setViewportSize({ width, height: 900 });
     await page.route("**/api/schedules", route => route.fulfill({ json: { schedules: [{
@@ -229,39 +230,42 @@ try {
     }] } }));
     await page.route("**/api/schedules/runs?*", route => route.fulfill({ json: { runs: [{
       run: "inspection-run", at: new Date().toISOString(), outcome: "done", said: summary,
-      agentName: "QAInspector".repeat(12), ms: 8000, tokens: 70049,
+      agentName: "QAInspector".repeat(12), ms: 8000, tokens: 70049, agentId: runner, conversation: "routine/inspection", own: true,
     }] } }));
     await page.route("**/api/schedules/runs/process?*", route => route.fulfill({ json: { coverage: "none" } }));
     await page.route("**/api/schedules/results?*", route => route.fulfill({ json: { results: [{ text: summary }] } }));
     await page.goto(`${meta.base}/?ui=next&lang=${lang}&view=auto`);
+    await page.waitForSelector(".agent", { state: "attached" });
+    runner = await page.evaluate(() => Object.keys(next.agents)[0]);
     const card = page.locator("#view > .list > .row");
     await card.locator(".open").click();
     const run = page.locator(".runs .run-row"), check = async () => {
       const row = await run.boundingBox(), said = await run.locator(".run-summary").boundingBox();
       const when = await run.locator(".run-when").boundingBox(), cost = await run.locator(".run-cost").boundingBox();
-      assert.ok(said.width > row.width * 0.65 && said.height < 100 && said.y >= when.y + when.height - 1,
-        `${where}: the result should have room below the timestamp, not squeeze between the timestamp and cost`);
+      // Narrow, the result has its own line below the timestamp; wide (nothing stands beside the list now), it is the middle
+      // of three columns and keeps most of the row. Either way it is not squeezed between the timestamp and the cost.
+      const below = said.y >= when.y + when.height - 1;
+      assert.ok(said.height < 100 && (below ? said.width > row.width * 0.65 : said.width > row.width * 0.4),
+        `${where}: the result should have room, below the timestamp or as the wide middle column, not squeeze between the timestamp and cost`);
       assert.ok(cost.x >= row.x && cost.x + cost.width <= row.x + row.width + 1, `${where}: the cost leaves the row`);
       const mode = page.locator(".auto-mode");
       const note = await mode.locator(".body").boundingBox(), switchMode = await mode.locator("button").boundingBox();
-      assert.ok(note.width > 180 && switchMode.y >= note.y + note.height - 1, `${where}: the mode action squeezes its description`);
+      assert.ok(note.width > 180 && (switchMode.y >= note.y + note.height - 1 || switchMode.x >= note.x + note.width - 1), `${where}: the mode action squeezes or covers its description`);
       assert.ok(await card.evaluate(row => row.querySelector(".title").clientWidth > 100 && row.scrollWidth <= row.clientWidth + 1),
         `${where}: the routine name or actions are squeezed out of the card`);
     };
-    await run.locator("[data-run-open]").click();
-    await page.locator("#panel .run-body").waitFor();
-    assert.equal(await page.locator("#panel").evaluate(node => getComputedStyle(node).position), width === 1360 ? "static" : "fixed");
-    assert.ok(await page.locator("#panel").evaluate(panel => {
-      const header = panel.querySelector("header"), close = header.querySelector(".x"), body = panel.querySelector(".inner");
-      return close.clientWidth >= 24 && close.getBoundingClientRect().right <= header.getBoundingClientRect().right
-        && body.scrollWidth <= body.clientWidth + 1;
-    }), `${where}: the run title or agent name pushes the panel past its edge`);
-    if (width === 320) {
-      if (process.env.UI_LAYOUT_SHOTS) await page.screenshot({ path: join(process.env.UI_LAYOUT_SHOTS, `run-panel-${lang}-${width}.png`) });
-      await page.locator("#panel-close").click();
-    }
     await check();
     if (process.env.UI_LAYOUT_SHOTS) await page.screenshot({ path: join(process.env.UI_LAYOUT_SHOTS, `routine-history-${lang}-${width}.png`) });
+    // The run opens as a page in the middle (INV-3302): what stands over it, a long name in the line above it and its
+    // delivered text all stay inside the page at every width.
+    await run.locator("[data-run-open]").click();
+    await page.locator("#view .run-head .run-body").waitFor();
+    assert.ok(await page.evaluate(() => {
+      const view = document.querySelector("#view"), head = view.querySelector(".run-head"), bar = document.querySelector("main > header.bar");
+      const inside = node => node.getBoundingClientRect().right <= document.documentElement.clientWidth + 1;
+      return view.scrollWidth <= view.clientWidth + 1 && head.scrollWidth <= head.clientWidth + 1 && inside(head) && inside(bar) && bar.scrollWidth <= bar.clientWidth + 1;
+    }), `${where}: the run's head or the line naming its timed task pushes the page past its edge`);
+    if (process.env.UI_LAYOUT_SHOTS) await page.screenshot({ path: join(process.env.UI_LAYOUT_SHOTS, `run-page-${lang}-${width}.png`) });
     await page.close(); cases++;
   }
   for (const width of [480, 1120]) {
@@ -466,8 +470,8 @@ try {
   // One card for what an agent needs (INV-2496), shown inside the centered focus dialog (INV-2546).
   const agentAsk = waiting.meta.agent, askRow = (id, kind, extra = {}) => ({ agentId: agentAsk, agentName: "Nova", id, kind, description: `what ${id} is for, in one line`, group: "ask-layout", ...extra });
   const askSets = {
-    two: [askRow("AIMDR_BASE_URL", "value", { example: "https://aimdr.example.com/api" }), askRow("AIMDR_COPILOT_API_KEY", "secret", { use: "sandbox", usable: { host: false, sandbox: true }, steps: ["Open the console", "Create a key"], link: "https://console.example.test/keys" })],
-    three: [askRow("AIMDR_BASE_URL", "value"), askRow("AIMDR_COPILOT_API_KEY", "secret", { use: "sandbox", usable: { host: false, sandbox: true } }), askRow("AIMDR_ACCOUNT", "value")],
+    two: [askRow("ACME_BASE_URL", "value", { example: "https://acme.example.com/api" }), askRow("ACME_COPILOT_API_KEY", "secret", { use: "sandbox", usable: { host: false, sandbox: true }, steps: ["Open the console", "Create a key"], link: "https://console.example.test/keys" })],
+    three: [askRow("ACME_BASE_URL", "value"), askRow("ACME_COPILOT_API_KEY", "secret", { use: "sandbox", usable: { host: false, sandbox: true } }), askRow("ACME_ACCOUNT", "value")],
     six: ["A_URL", "B_KEY", "C_KEY", "D_NAME", "E_KEY", "F_KEY"].map((id, n) => askRow(id, n % 3 === 0 ? "value" : "secret", { use: "sandbox", usable: { host: true, sandbox: true } })),
   };
   for (const lang of ["en", "zh"]) for (const [width, height] of [[1440, 900], [800, 600]]) for (const [name, requests] of Object.entries(askSets)) {

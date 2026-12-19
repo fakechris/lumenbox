@@ -28,19 +28,36 @@ export const NEXT_SIDE_TABS_JS = `
 /** The agent's timed tasks: the ones the scheduler runs as it. */
 function sideRoutines(agent) { return (settings.routines || []).filter(function (routine) { return routine.runnerId === agent.id; }); }
 
+/**
+ * The agent's conversations with the background runs sent out of each, read for this tab (next-read-ui.ts): being read,
+ * failed, or ready. "It has sent no work out" is said only of a read that came back.
+ */
+function sideOutRead(agent) {
+  var held = screen2.sideOut;
+  if (!held || held.agentId !== agent.id) held = screen2.sideOut = { agentId: agent.id, read: null };
+  if (!held.read) pageRead(held, "read", function () {
+    return getJson("/api/conversations?agent=" + encodeURIComponent(agent.id) + "&limit=200").then(function (got) { return got.conversations || []; });
+  }, function () { return screen2.sideOut === held; }, renderScreen);
+  return held.read;
+}
+/** A background run of this agent changed: what the tab holds is read again, over what it shows. */
+function sideOutStale(agentId) {
+  var held = screen2.sideOut;
+  if (held && held.agentId === agentId && held.read && held.read.state !== "loading") held.read.again();
+}
+
 /** The work the agent sent out: every background run under each of its conversations, newest first, with where it came from. */
 function sideDispatched(agent) {
-  if (chat.topicsFor !== agent.id) return [];
-  var out = [];
-  (chat.conversations || []).forEach(function (row) { (row.forks || []).forEach(function (fork) { out.push({ fork: fork, parent: row.id }); }); });
+  var read = sideOutRead(agent), out = [];
+  (pageReadHas(read) ? read.value : []).forEach(function (row) { (row.forks || []).forEach(function (fork) { out.push({ fork: fork, parent: row.id }); }); });
   return out.sort(function (a, b) { return String(b.fork.lastAt || "").localeCompare(String(a.fork.lastAt || "")); });
 }
 
-/** The numbers on the two tabs: how many rows each lists. */
+/** The numbers on the two tabs: how many rows each lists, once that is known. */
 function sideTabCounts(agent) {
   var routines = $("screen-tab-routines"), out = $("screen-tab-out");
   if (routines) routines.textContent = t("ui.next.screen.routines") + (settings.routines ? " " + sideRoutines(agent).length : "");
-  if (out) out.textContent = t("ui.next.screen.out") + " " + sideDispatched(agent).length;
+  if (out) out.textContent = t("ui.next.screen.out") + (pageReadHas(sideOutRead(agent)) ? " " + sideDispatched(agent).length : "");
 }
 
 /** The schedules, read once per visit of the tab and again when something on the page changed them. */
@@ -95,14 +112,11 @@ function sideRoutineRow(agent, routine) {
   row.appendChild(open); row.appendChild(toggle); box.appendChild(row);
   if (!opened) return box;
   // Running it now is the task's, said once here; what a person wants of one run they say on that run's page.
-  if (!routine.paused && !routine.ended && !toggle.hidden) {
+  // Offered where the timed tasks page offers it, and done by the same action (routineRunsByHand, routineRunNow in next-auto-ui.ts).
+  if (routineRunsByHand(routine) && !(typeof watchOnly === "function" && watchOnly())) {
     var now = el("button", "act", t("ui.next.auto.run")), bar = el("div", "kid");
     now.type = "button";
-    now.addEventListener("click", function () {
-      now.disabled = true;
-      postJson("/api/schedules/run", { slug: routine.slug, boxId: routine.boxId })
-        .then(function () { toast(t("ui.next.auto.started")); sideRunsRead(routine, key); invalidateAuto(); renderScreen(); }, function (error) { now.disabled = false; failed(error); });
-    });
+    now.addEventListener("click", function () { routineRunNow(routine, now, function () { sideRunsRead(routine, key); invalidateAuto(); renderScreen(); }); });
     bar.appendChild(now); box.appendChild(bar);
   }
   var runs = screen2.sideRuns && screen2.sideRuns.key === key ? screen2.sideRuns : null;
@@ -131,8 +145,9 @@ function routinesTab(agent) {
 }
 
 function dispatchedTab(agent) {
-  var pane = el("div", "side-tab"), rows = sideDispatched(agent);
-  if (!rows.length) pane.appendChild(el("p", "note", t("ui.next.screen.outNone")));
+  var pane = el("div", "side-tab"), read = sideOutRead(agent), rows = sideDispatched(agent), unread = pageReadNote(read);
+  if (unread) { var said = el("div", "note"); said.appendChild(unread); pane.appendChild(said); }
+  else if (!rows.length) pane.appendChild(el("p", "note", t("ui.next.screen.outNone")));
   rows.forEach(function (item) {
     var fork = item.fork, row = el("div", "row"), open = el("button", "open");
     open.type = "button";

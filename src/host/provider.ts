@@ -18,7 +18,7 @@
  */
 
 import { configCredentialSource, envNumber } from "../config.ts";
-import { agentSlotName, agentSlot, appliedCustomSlot, customSlotCredential, customSlotKeyRef, type CustomModelSlot } from "../config-custom-models.ts";
+import { agentSlotName, agentSlot, appliedBudget, appliedCustomSlot, customSlotCredential, customSlotKeyRef, type CustomModelSlot } from "../config-custom-models.ts";
 import { snapshot } from "./model-limits.ts";
 import Anthropic from "@anthropic-ai/sdk";
 import { OpenAIWireClient } from "./openai-wire.ts";
@@ -410,6 +410,16 @@ export function resolveProviderPreset(name: string): ProviderProfile | undefined
 // Select only by the original built-in route. A custom label never identifies a preset.
 function applyLimits(p: ProviderProfile) {
   if (!p.catalogPreset) return;
+  const budget = appliedBudget(p.catalogPreset, p.model);
+  if (budget?.contextWindow && p.windowSource !== "configured") {
+    p.contextWindow = budget.contextWindow;
+    p.windowSource = "configured";
+  }
+  if (budget?.compactAtTokens) p.compactAtTokens = budget.compactAtTokens;
+  if (budget?.maxTokens && !process.env.AGENTBOX_MAX_TOKENS) {
+    p.uncappedOutput ??= p.maxTokens;
+    p.maxTokens = budget.maxTokens;
+  }
   const limits = snapshot.find(([name, , id]) => name === p.catalogPreset && id === p.model)?.[3];
   if (!limits) return;
   if (!p.contextWindow) {
@@ -417,12 +427,13 @@ function applyLimits(p: ProviderProfile) {
     p.windowSource = "snapshot";
   }
   if (p.maxTokens > limits.output) {
-    p.uncappedOutput = p.maxTokens;
+    p.uncappedOutput ??= p.maxTokens;
     p.maxTokens = limits.output;
   }
 }
 
 function resetLimits(p: ProviderProfile) {
+  if (p.catalogPreset || !p.customModelSlot) delete p.compactAtTokens;
   delete p.windowSource;
   delete p.contextWindow;
   if (p.uncappedOutput !== undefined) p.maxTokens = p.uncappedOutput;
@@ -503,8 +514,9 @@ export function resolveProvider(name?: string, configuredDefault?: string, defau
    * thinking off and produced an agent that could not see its own screen.
    */
   if (process.env.AGENTBOX_KEY_ENV) profile.keyEnv = process.env.AGENTBOX_KEY_ENV;
+  withInstallationOverrides(profile);
   if (chosen === "custom" || chosen === "compatible") applyDefaultToolMode(profile);
-  return withInstallationOverrides(profile);
+  return profile;
 }
 
 /**
@@ -555,6 +567,17 @@ export function effectiveProviderFor(
 
 function applyDefaultToolMode(profile: ProviderProfile) {
   const slot = agentSlot("default");
+  if (slot && slot.model === profile.model && slot.baseUrl === profile.baseUrl && (!slot.wire || slot.wire === profile.wire)) {
+    if (slot.contextWindow && !profile.contextWindow) {
+      profile.contextWindow = slot.contextWindow;
+      profile.windowSource = "configured";
+    }
+    if (slot.compactAtTokens) profile.compactAtTokens = slot.compactAtTokens;
+    if (slot.maxTokens) {
+      profile.uncappedOutput = profile.maxTokens;
+      profile.maxTokens = envNumber("AGENTBOX_MAX_TOKENS", slot.maxTokens);
+    }
+  }
   if (slot?.nonStrictTools && slot.wire === "openai" && profile.wire === slot.wire &&
       profile.baseUrl === slot.baseUrl && profile.model === slot.model) profile.nonStrictTools = true;
 }

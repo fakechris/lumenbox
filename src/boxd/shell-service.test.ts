@@ -303,20 +303,20 @@ test("a secret given to one command reaches it, on stdin too, and neither the se
   const session = `own-${Date.now()}`;
   const files = () => readdirSync("/tmp").filter(name => name.startsWith(`boxd-session-${session.replace(/[^A-Za-z0-9_-]/g, "")}`)).map(name => join("/tmp", name));
   try {
-    await runShell({ command: "export AIMDR_KEY=stale-from-before; export KEPT=yes", session });
-    const used = await runShell({ command: "echo \"[${#AIMDR_KEY}]\"; read -r line; echo \"[${#line}]\"; [ \"$line\" = \"$AIMDR_KEY\" ] && echo same", session, env: { AIMDR_KEY: FAKE }, stdin_env: "AIMDR_KEY" });
+    await runShell({ command: "export ACME_KEY=stale-from-before; export KEPT=yes", session });
+    const used = await runShell({ command: "echo \"[${#ACME_KEY}]\"; read -r line; echo \"[${#line}]\"; [ \"$line\" = \"$ACME_KEY\" ] && echo same", session, env: { ACME_KEY: FAKE }, stdin_env: "ACME_KEY" });
     assert.equal(used.stdout.trim(), `[${FAKE.length}]\n[${FAKE.length}]\nsame`, "the value, not the stale export; and the same value on stdin");
-    const after = await runShell({ command: "echo \"[$AIMDR_KEY][$KEPT]\"", session });
+    const after = await runShell({ command: "echo \"[$ACME_KEY][$KEPT]\"", session });
     assert.equal(after.stdout.trim(), "[][yes]", "the next command does not have it; the rest of the session is kept");
     assert.ok(files().length > 0, "the session was saved");
     for (const file of files()) assert.ok(!readFileSync(file, "utf8").includes(FAKE), `${file} never holds the value`);
     // Without `stdin_env`, stdin ends at once: a reader sees what /dev/null would give it.
-    assert.equal((await runShell({ command: "cat; echo end", env: { AIMDR_KEY: FAKE } })).stdout.trim(), "end");
+    assert.equal((await runShell({ command: "cat; echo end", env: { ACME_KEY: FAKE } })).stdout.trim(), "end");
     // A job: the value is in its environment while it runs, and in none of the files the job service writes.
     const dir = tempDir("boxd-jobs-secret-");
     try {
       const jobs = new JobService(dir);
-      const started = jobs.start({ command: "test -n \"$AIMDR_KEY\" && echo has-it", env: { AIMDR_KEY: FAKE }, nice: 0, scrubbedEnv: {} });
+      const started = jobs.start({ command: "test -n \"$ACME_KEY\" && echo has-it", env: { ACME_KEY: FAKE }, nice: 0, scrubbedEnv: {} });
       const done = await jobs.wait({ job_id: started.job_id, timeout_ms: 10_000 });
       assert.match(done?.tail ?? "", /has-it/);
       for (const name of readdirSync(dir)) assert.ok(!readFileSync(join(dir, name), "utf8").includes(FAKE), `${name} never holds the value`);

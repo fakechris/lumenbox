@@ -43,16 +43,31 @@ function modelFields(agent) {
   var teams = field(t("ui.next.config.teams"), (agent.tags || []).join(", "));
   var providerLabel = el("label", "", t("ui.next.config.provider")), scopeLabel = el("label", "", t("ui.next.config.scope"));
   var option = function (select, value, text, chosen) { var node = el("option", "", text); node.value = value; node.selected = chosen; select.appendChild(node); };
+  var suggestions = el("datalist");
+  suggestions.id = "agent-model-names";
+  model.input.setAttribute("list", suggestions.id);
+  model.label.appendChild(suggestions);
+  var suggest = function () {
+    var chosen = (agentConfig.presets || []).find(function (p) { return p.name === (provider.value || agentConfig.defaultProvider); });
+    suggestions.replaceChildren();
+    (chosen && chosen.models || []).forEach(function (id) { option(suggestions, id, "", false); });
+  };
+  var selectedProvider, selectedScope;
+  provider.addEventListener("change", function () { selectedProvider = provider.value; suggest(); });
+  scope.addEventListener("change", function () { selectedScope = scope.value; });
   var fill = function () {
     provider.replaceChildren(); scope.replaceChildren();
     option(provider, "", t("ui.next.config.default"), !agent.provider);
     (agentConfig.presets || []).forEach(function (preset) {
-      option(provider, preset.name, preset.label + " · " + modelKeySource(preset), preset.name === agent.provider);
+      option(provider, preset.name, preset.label + " · " + modelKeySource(preset, agentConfig.desktop), preset.name === agent.provider);
     });
     // A provider this installation no longer lists is still the agent's until somebody changes it.
     if (agent.provider && !(agentConfig.presets || []).some(function (preset) { return preset.name === agent.provider; })) option(provider, agent.provider, agent.provider, true);
     option(scope, "", t("ui.next.config.noScope"), !agent.scopeId);
     (agentConfig.scopes || []).forEach(function (row) { option(scope, row.id, row.name || row.id, row.id === agent.scopeId); });
+    if (selectedProvider !== undefined) provider.value = selectedProvider;
+    if (selectedScope !== undefined) scope.value = selectedScope;
+    suggest();
     scopeLabel.hidden = !(agentConfig.scopes || []).length && !agent.scopeId;
   };
   providerLabel.appendChild(provider); scopeLabel.appendChild(scope);
@@ -61,6 +76,7 @@ function modelFields(agent) {
   if (agentConfig.presets === null) {
     agentConfig.presets = [];
     getJson("/api/config").then(function (got) {
+      agentConfig.desktop = got.desktop; agentConfig.defaultProvider = (got.effective || {}).provider;
       agentConfig.presets = (got.presets || []).filter(function (row) { return row.name !== "custom" || !got.customModelSlots; });
       (got.customModelSlots || []).forEach(function (row) {
         agentConfig.presets.push({ name: "custom:" + row.name, label: t("ui.next.model.slotLabel", { name: row.name }), keySource: row.keySource, keyPresent: row.keyPresent });
