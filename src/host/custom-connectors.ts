@@ -7,6 +7,7 @@
  * store them in the Vault and pass only Vault secret IDs here.
  */
 
+import { credentialIn } from "./secret-scan.ts";
 import { commandName } from "./vault-names.ts";
 import { mkdirSync } from "node:fs";
 import { readJsonObject, setAside, writeSnapshot } from "../snapshot-file.ts";
@@ -38,7 +39,9 @@ export interface CustomConnectorRecord {
   args?: string[];
   /** A stdio server's variables; a secret one is `${KEY}`, filled from the Vault when it starts (INV-2806). */
   env?: Record<string, string>;
-  /** Which Vault secret each `${KEY}` in `args` and `env` names. Values never live here. */
+  /** A URL server's request headers, a secret one as `${KEY}` (INV-2812). Absent on a record saved before it: those send their first secret as Bearer. */
+  headers?: Record<string, string>;
+  /** Which Vault secret each `${KEY}` in `url`, `headers`, `args` and `env` names. Values never live here. */
   secretRefs?: Record<string, string>;
   /**
    * An Admin confirmed that this stdio command starts on this computer, outside any sandbox
@@ -81,6 +84,8 @@ export interface ParsedMcpEntry {
   args?: string[];
   /** A stdio server's variables, a secret one as `${KEY}` naming an extracted secret. */
   env?: Record<string, string>;
+  /** A URL server's request headers, a secret one as `${KEY}` naming an extracted secret (INV-2812). */
+  headers?: Record<string, string>;
   persistentPath?: string;
   /** Extracted secret key/value pairs to store in Vault (stripped from config). */
   extractedSecrets: { key: string; value: string }[];
@@ -117,11 +122,27 @@ export function buildScopedConnectorSecretId(
   const scopeTag = scope === "installation" ? "org" : `box_${sanitizeSlug(boxId || "sandbox")}`;
   const nameTag = sanitizeSlug(connectorName).replace(/-/g, "_");
   const keyTag = toSecretKeyName(secretKey);
-  const suffix = randomUUID().slice(0, 8);
-  return `mcp_${scopeTag}_${nameTag}_${keyTag}_${suffix}`.slice(0, 96);
+  // The same connector's same secret is one id, so saving it again replaces its value instead of leaving the last one (INV-2812).
+  return `mcp_${scopeTag}_${nameTag}_${keyTag}`.slice(0, 96);
 }
 
-/** Strips userinfo (`user:pass@`) and secret-like query parameters from a URL into extracted Vault secrets (INV-2788). */
+/**
+ * Whether a flag or parameter name names a secret, read as words (INV-2812): `--api-key`, `--auth`, `access_token` do,
+ * `--keyboard-layout` does not, though "key" is in it.
+ */
+export function namesSecret(name: string): boolean {
+  const words = name.replace(/^-+/, "").toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+  return /^api[-_]?key$/i.test(name.replace(/^-+/, "")) ||
+    words.some(word => ["token", "secret", "key", "apikey", "auth", "authorization", "password", "passwd", "pwd", "cookie", "bearer", "credential", "credentials"].includes(word));
+}
+
+const looksSecret = (value: string): boolean => INLINE_SECRET_VALUE_RE.test(value.trim()) || credentialIn(value) !== undefined;
+
+/**
+ * Takes the credentials out of a URL and leaves `${KEY}` where each was (INV-2788, INV-2812): the user and password, a
+ * secret query or fragment parameter, a path segment shaped like a credential. Filled from the Vault where the URL is
+ * used, each goes back where it came from, never moved into an Authorization header.
+ */
 export function sanitizeUrlSecrets(rawUrl: string, keyPrefix: string): {
   sanitizedUrl: string;
   extracted: { key: string; value: string }[];
@@ -129,25 +150,28 @@ export function sanitizeUrlSecrets(rawUrl: string, keyPrefix: string): {
   const parsed = new URL(rawUrl);
   const extracted: { key: string; value: string }[] = [];
   const prefix = toSecretKeyName(keyPrefix);
-  if (parsed.username || parsed.password) {
-    if (parsed.username) extracted.push({ key: `${prefix}_URL_USER`, value: decodeURIComponent(parsed.username) });
-    if (parsed.password) extracted.push({ key: `${prefix}_URL_PASSWORD`, value: decodeURIComponent(parsed.password) });
-    parsed.username = "";
-    parsed.password = "";
-  }
-  const secretParams: string[] = [];
-  for (const [k, v] of parsed.searchParams.entries()) {
-    if (!v.trim() || v.trim().startsWith("${")) continue;
-    if (SECRET_KEY_PATTERN.test(k) || INLINE_SECRET_VALUE_RE.test(v.trim())) {
-      extracted.push({ key: `${prefix}_QUERY_${toSecretKeyName(k)}`, value: v.trim() });
-      secretParams.push(k);
-    }
-  }
-  for (const k of secretParams) parsed.searchParams.delete(k);
-  return { sanitizedUrl: parsed.toString(), extracted };
+  const take = (key: string, value: string): string => { extracted.push({ key, value }); return `\${${key}}`; };
+  const user = parsed.username ? take(`${prefix}_URL_USER`, decodeURIComponent(parsed.username)) : "";
+  const password = parsed.password ? take(`${prefix}_URL_PASSWORD`, decodeURIComponent(parsed.password)) : "";
+  const userinfo = user || password ? `${user}${password ? `:${password}` : ""}@` : "";
+  const params = (raw: string, part: "QUERY" | "FRAGMENT") => raw.split("&").map(pair => {
+    const at = pair.indexOf("=");
+    if (at <= 0) return pair;
+    const name = pair.slice(0, at), value = decodeURIComponent(pair.slice(at + 1).replace(/\+/g, " "));
+    if (!value.trim() || value.trim().startsWith("${") || !(namesSecret(name) || looksSecret(value))) return pair;
+    return `${name}=${take(`${prefix}_${part}_${toSecretKeyName(decodeURIComponent(name))}`, value.trim())}`;
+  }).join("&");
+  const path = parsed.pathname.split("/").map((segment, at) => segment && looksSecret(decodeURIComponent(segment)) ? take(`${prefix}_PATH_${at}`, decodeURIComponent(segment)) : segment).join("/");
+  const query = parsed.search ? `?${params(parsed.search.slice(1), "QUERY")}` : "";
+  const fragment = parsed.hash ? `#${parsed.hash.slice(1).includes("=") ? params(parsed.hash.slice(1), "FRAGMENT") : parsed.hash.slice(1)}` : "";
+  return { sanitizedUrl: `${parsed.protocol}//${userinfo}${parsed.host}${path}${query}${fragment}`, extracted };
 }
 
-/** Strips secret-like CLI flags and inline tokens from stdio args into extracted Vault secrets (INV-2788). */
+/**
+ * Takes the credentials out of a stdio server's arguments and leaves `${KEY}` where each was (INV-2788, INV-2812): a
+ * value after or in a flag that names a secret, a header given as an argument (`--header "Authorization: Bearer …"`), a
+ * URL's credentials, and anything shaped like a credential.
+ */
 export function sanitizeArgsSecrets(args: readonly string[], keyPrefix: string): {
   sanitizedArgs: string[];
   extracted: { key: string; value: string }[];
@@ -155,35 +179,38 @@ export function sanitizeArgsSecrets(args: readonly string[], keyPrefix: string):
   const extracted: { key: string; value: string }[] = [];
   const sanitizedArgs: string[] = [];
   const prefix = toSecretKeyName(keyPrefix);
+  const take = (key: string, value: string): string => { extracted.push({ key, value }); return `\${${key}}`; };
+  const header = (arg: string, at: number): string | undefined => {
+    const match = /^([A-Za-z0-9-]+):\s*(Bearer\s+|Basic\s+|Token\s+)?(.+)$/i.exec(arg.trim());
+    if (!match || match[3]!.startsWith("${") || !(namesSecret(match[1]!) || /^(?:x-)?api-?key$/i.test(match[1]!) || looksSecret(match[3]!))) return undefined;
+    return `${match[1]}: ${match[2] ?? ""}${take(`${prefix}_ARG_${toSecretKeyName(match[1]!)}_${at}`, match[3]!.trim())}`;
+  };
   for (let i = 0; i < args.length; i++) {
     const arg = args[i]!;
+    if (/^[a-z][a-z0-9+.-]*:\/\//i.test(arg.trim())) {
+      try { const url = sanitizeUrlSecrets(arg.trim(), `${prefix}_ARG_${i}`); extracted.push(...url.extracted); sanitizedArgs.push(url.sanitizedUrl); continue; } catch { /* not a URL after all */ }
+    }
+    const asHeader = /^(?:-H|--header)$/.test(arg) && i + 1 < args.length ? header(args[i + 1]!, i + 1) : undefined;
+    if (asHeader !== undefined) { sanitizedArgs.push(arg, asHeader); i++; continue; }
+    const inline = header(arg, i);
+    if (inline !== undefined && !arg.startsWith("-")) { sanitizedArgs.push(inline); continue; }
     const eqIdx = arg.indexOf("=");
-    if (eqIdx > 0) {
-      const lhs = arg.slice(0, eqIdx);
-      const rhs = arg.slice(eqIdx + 1);
-      if (rhs && !rhs.startsWith("${") && (SECRET_KEY_PATTERN.test(lhs) || INLINE_SECRET_VALUE_RE.test(rhs))) {
-        const key = `${prefix}_ARG_${toSecretKeyName(lhs.replace(/^-+/, ""))}`;
-        extracted.push({ key, value: rhs });
-        sanitizedArgs.push(`${lhs}=\${${key}}`);
+    if (eqIdx > 0 && arg.startsWith("-")) {
+      const lhs = arg.slice(0, eqIdx), rhs = arg.slice(eqIdx + 1);
+      if (rhs && !rhs.startsWith("${") && (namesSecret(lhs) || looksSecret(rhs))) {
+        sanitizedArgs.push(`${lhs}=${take(`${prefix}_ARG_${toSecretKeyName(lhs.replace(/^-+/, ""))}`, rhs)}`);
         continue;
       }
     }
-    if (/^-{1,2}[A-Za-z0-9_-]+$/.test(arg) && SECRET_KEY_PATTERN.test(arg) && i + 1 < args.length) {
+    if (/^-{1,2}[A-Za-z0-9_-]+$/.test(arg) && namesSecret(arg) && i + 1 < args.length) {
       const next = args[i + 1]!;
       if (next && !next.startsWith("-") && !next.startsWith("${")) {
-        const key = `${prefix}_ARG_${toSecretKeyName(arg.replace(/^-+/, ""))}`;
-        extracted.push({ key, value: next });
-        sanitizedArgs.push(arg, `\${${key}}`);
+        sanitizedArgs.push(arg, take(`${prefix}_ARG_${toSecretKeyName(arg.replace(/^-+/, ""))}`, next));
         i++;
         continue;
       }
     }
-    if (INLINE_SECRET_VALUE_RE.test(arg.trim())) {
-      const key = `${prefix}_ARG_SECRET_${i}`;
-      extracted.push({ key, value: arg.trim() });
-      sanitizedArgs.push(`\${${key}}`);
-      continue;
-    }
+    if (!arg.startsWith("${") && looksSecret(arg)) { sanitizedArgs.push(take(`${prefix}_ARG_SECRET_${i}`, arg.trim())); continue; }
     sanitizedArgs.push(arg);
   }
   return { sanitizedArgs, extracted };
@@ -287,18 +314,21 @@ export function parseMcpServersJson(raw: string): { ok: true; entries: ParsedMcp
       const urlSanitized = sanitizeUrlSecrets(parsedUrl.toString(), name);
       extractedSecrets.push(...urlSanitized.extracted);
       let authMode: "none" | "bearer" | "oauth" = urlSanitized.extracted.length > 0 ? "bearer" : "none";
+      // Every header is kept under its own name, a secret one's value as `${KEY}` behind any scheme word (INV-2812).
+      const headers: Record<string, string> = {};
       if (row.headers && typeof row.headers === "object" && !Array.isArray(row.headers)) {
         for (const [hk, hv] of Object.entries(row.headers as Record<string, unknown>)) {
-          if (typeof hv === "string" && hv.trim() && SECRET_KEY_PATTERN.test(hk)) {
-            const cleanVal = hv.trim().replace(/^Bearer\s+/i, "");
-            if (cleanVal && !cleanVal.startsWith("${")) {
-              extractedSecrets.push({ key: `${sanitizeSlug(name).toUpperCase().replace(/-/g, "_")}_${hk.toUpperCase().replace(/[^A-Z0-9_]/g, "_")}`, value: cleanVal });
-              authMode = "bearer";
-            }
-          }
+          if (typeof hv !== "string" || !hv.trim()) continue;
+          const scheme = /^(Bearer|Basic|Token)\s+/i.exec(hv.trim())?.[0] ?? "", cleanVal = hv.trim().slice(scheme.length);
+          if (cleanVal && !cleanVal.startsWith("${") && (namesSecret(hk) || /^(?:x-)?api-?key$/i.test(hk) || looksSecret(cleanVal))) {
+            const key = `${sanitizeSlug(name).toUpperCase().replace(/-/g, "_")}_${hk.toUpperCase().replace(/[^A-Z0-9_]/g, "_")}`;
+            extractedSecrets.push({ key, value: cleanVal });
+            headers[hk] = `${scheme}\${${key}}`;
+            authMode = "bearer";
+          } else headers[hk] = hv;
         }
       }
-      entries.push({ name: name.trim(), transport: "url", url: urlSanitized.sanitizedUrl, authMode, extractedSecrets });
+      entries.push({ name: name.trim(), transport: "url", url: urlSanitized.sanitizedUrl, authMode, headers, extractedSecrets });
     } else if (typeof row.command === "string" && row.command.trim()) {
       const command = row.command.trim();
       const rawArgs = Array.isArray(row.args) ? row.args.map(v => String(v)) : [];
@@ -346,20 +376,23 @@ const PROBE_TIMEOUT_MS = 8_000;
  * resolved once and the judged address is the one dialled, every redirect hop is judged again and
  * loses the token when it leaves the origin, the answer is capped, and no remote body is echoed.
  */
-export async function probeMcpEntry(entry: ParsedMcpEntry, bearerToken?: string, deps: OutboundDeps = {}): Promise<McpProbeResult> {
+export async function probeMcpEntry(entry: ParsedMcpEntry, secrets: Readonly<Record<string, string>> = {}, deps: OutboundDeps = {}): Promise<McpProbeResult> {
   if (entry.transport === "stdio") return { ok: true, tools: [], overBudget: false, budget: TOOL_BUDGET_WARNING };
   if (!entry.url) return failedProbe("URL is required.");
-  const headers: Record<string, string> = { "content-type": "application/json", accept: "application/json, text/event-stream" };
-  if (bearerToken?.trim()) headers.authorization = `Bearer ${bearerToken.trim()}`;
+  // The same request the connection will make: each credential where it was given (INV-2812).
+  const placed = placeCredentials(entry.url, entry.headers, Object.fromEntries(Object.keys(secrets).map(key => [key, key])), new Map(Object.entries(secrets)));
+  const url = placed.url;
+  const headers: Record<string, string> = { "content-type": "application/json", accept: "application/json, text/event-stream", ...placed.headers };
+  if (headers.Authorization !== undefined) { headers.authorization = headers.Authorization; delete headers.Authorization; }
   const post = (url: string, body: { id: number } & Record<string, unknown>) =>
     guardedFetch(url, { method: "POST", headers, body: JSON.stringify(body), timeoutMs: PROBE_TIMEOUT_MS, maxBytes: PROBE_MAX_BYTES, complete: streamAnswered(body.id) }, deps);
   try {
-    const initRes = await post(entry.url, { jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2024-11-05", capabilities: {}, clientInfo: { name: "lumenbox", version: "1.0.0" } } });
+    const initRes = await post(url, { jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2024-11-05", capabilities: {}, clientInfo: { name: "lumenbox", version: "1.0.0" } } });
     if (initRes.status < 200 || initRes.status > 299) return failedProbe(`Handshake failed (HTTP ${initRes.status})`);
     const sessionId = initRes.headers.get("mcp-session-id");
     if (sessionId) headers["mcp-session-id"] = sessionId;
     // The list goes where the handshake ended, which issued the session; a token never follows it to another origin.
-    if (new URL(initRes.url).origin !== new URL(entry.url).origin) delete headers.authorization;
+    if (new URL(initRes.url).origin !== new URL(url).origin) for (const name of ["authorization", ...Object.keys(placed.headers)]) delete headers[name];
     const listRes = await post(initRes.url, { jsonrpc: "2.0", id: 2, method: "tools/list", params: {} });
     if (listRes.status < 200 || listRes.status > 299) return failedProbe(`tools/list failed (HTTP ${listRes.status})`);
     const text = listRes.text();
@@ -405,6 +438,14 @@ function fillSecrets(text: string, refs: Readonly<Record<string, string>>, held:
 }
 
 /**
+ * A URL server's address and headers with each `${KEY}` filled where it stands (INV-2812). Shared by the probe and the
+ * live connection, so what was tested is what connects. A placeholder whose secret is gone stays as written.
+ */
+export function placeCredentials(url: string, headers: Readonly<Record<string, string>> | undefined, refs: Readonly<Record<string, string>>, held: ReadonlyMap<string, string> | undefined): { url: string; headers: Record<string, string> } {
+  return { url: fillSecrets(url, refs, held), headers: Object.fromEntries(Object.entries(headers ?? {}).map(([name, value]) => [name, fillSecrets(value, refs, held)])) };
+}
+
+/**
  * Projects enabled custom MCP connector records into `McpServerConfig` entries for `McpManager`
  * (INV-2790, INV-2806). Values are filled in memory here and never written back.
  * - A `url` connector runs only once its server-side probe passed (`status: "connected"`); its
@@ -434,8 +475,11 @@ export function customConnectorsToMcpConfigs(
     const allowed = item.allowedTools !== undefined && item.allowedTools.length > 0 ? { allowedTools: [...item.allowedTools] } : {};
     const refs = item.secretRefs ?? {};
     if (item.transport === "url" && item.url && item.status === "connected") {
-      const token = item.secretIds.map(id => held?.get(id)).find(v => typeof v === "string" && v.length > 0);
-      (box === undefined ? installation : boxes).push({ name, url: item.url, ...(box !== undefined ? { box } : {}), ...(token ? { headers: { Authorization: `Bearer ${token}` } } : {}), ...allowed });
+      // A record saved before credentials kept their place sent its first secret as Bearer; it still does, until saved again.
+      const legacy = item.headers === undefined && !item.url.includes("${");
+      const token = legacy ? item.secretIds.map(id => held?.get(id)).find(v => typeof v === "string" && v.length > 0) : undefined;
+      const placed = legacy ? { url: item.url, headers: token ? { Authorization: `Bearer ${token}` } : {} } : placeCredentials(item.url, item.headers, refs, held);
+      (box === undefined ? installation : boxes).push({ name, url: placed.url, ...(box !== undefined ? { box } : {}), ...(Object.keys(placed.headers).length > 0 ? { headers: placed.headers } : {}), ...allowed });
     } else if (item.transport === "stdio" && item.command && item.scope === "installation" && item.hostStdioConfirmed === true) {
       const args = (item.args ?? []).map(arg => fillSecrets(arg, refs, held));
       const env = Object.fromEntries(Object.entries(item.env ?? {}).map(([key, value]) => [key, fillSecrets(value, refs, held)]));
@@ -518,48 +562,92 @@ export class CustomConnectorStore {
   }
 
   /**
-   * Migrates legacy unscoped `mcp_<name>_<KEY>` secret IDs into scope+sandbox-isolated IDs so
-   * existing connectors keep working while never colliding with other scopes/sandboxes (INV-2788).
+   * Migrates legacy unscoped `mcp_<name>_<KEY>` secret IDs into scope+sandbox-isolated IDs so existing connectors keep
+   * working while never colliding with other scopes/sandboxes (INV-2788), and never reaching further than before
+   * (INV-2812): a record gets a copy only where the legacy secret's own grants already covered it, and otherwise loses that
+   * credential and is switched off to be connected again. A legacy secret nothing names afterwards is removed. A
+   * credential still written in a stored URL or argument is moved into the Vault and left as `${KEY}` there.
    */
   migrateLegacySecretIds(vault: {
     heldValues?(): ReadonlyMap<string, string>;
+    list?(): readonly { id: string; grants: readonly { holder: string; expiresAt?: string }[] }[];
     setSecret?(input: { id: string; value: string; grants: { holder: string }[]; description?: string }): void;
     put?(id: string, value: string, grants: readonly { holder: string }[], meta?: { label?: string }): void;
+    removeSecret?(id: string): unknown;
+    remove?(id: string): unknown;
   }): number {
     if (this.migrated) return 0;
     const values = vault.heldValues?.();
     if (!values) return 0;
     this.migrated = true;
-    let migrated = 0;
-    let changed = false;
+    const grantsOf = new Map((vault.list?.() ?? []).map(secret => [secret.id, secret.grants]));
+    const covers = (sid: string, item: CustomConnectorRecord): boolean => {
+      const grants = grantsOf.get(sid);
+      if (grants === undefined) return false;
+      return grants.some(grant => grant.holder === "*" || (item.boxId !== undefined && grant.holder === `box:${item.boxId}`));
+    };
+    const store = (item: CustomConnectorRecord, key: string, value: string): string => {
+      const newId = buildScopedConnectorSecretId(item.scope, item.boxId, item.name, key);
+      const grants = item.boxId ? [{ holder: `box:${item.boxId}` }] : [{ holder: "*" }];
+      if (vault.setSecret) vault.setSecret({ id: newId, value, grants, description: `${item.name} (migrated)` });
+      else vault.put?.(newId, value, grants, { label: `${item.name} (migrated)` });
+      return newId;
+    };
+    let migrated = 0, anyChanged = false;
+    const legacyIds = new Set<string>();
     for (const item of this.data.items) {
       if (item.kind !== "mcp") continue;
+      let changed = false;
       const nextIds: string[] = [];
       const nextOwned = new Set(item.ownedSecretIds ?? []);
+      const refs = { ...(item.secretRefs ?? {}) };
       for (const sid of item.secretIds) {
-        if (sid.startsWith("mcp_") && !sid.startsWith("mcp_org_") && !sid.startsWith("mcp_box_")) {
-          const val = values.get(sid);
-          if (val !== undefined) {
-            const newId = buildScopedConnectorSecretId(item.scope, item.boxId, item.name, sid.slice(4));
-            const grants = item.boxId ? [{ holder: `box:${item.boxId}` }] : [{ holder: "*" }];
-            if (vault.setSecret) vault.setSecret({ id: newId, value: val, grants, description: `${item.name} (migrated)` });
-            else vault.put?.(newId, val, grants, { label: `${item.name} (migrated)` });
-            nextIds.push(newId);
-            nextOwned.delete(sid);
-            nextOwned.add(newId);
-            migrated++;
-            changed = true;
-            continue;
-          }
+        if (!(sid.startsWith("mcp_") && !sid.startsWith("mcp_org_") && !sid.startsWith("mcp_box_"))) { nextIds.push(sid); continue; }
+        legacyIds.add(sid);
+        changed = true;
+        const val = values.get(sid);
+        nextOwned.delete(sid);
+        if (val === undefined || !covers(sid, item)) {
+          // Not this record's to have: it keeps no credential, and is not left on as though it had one.
+          for (const [key, id] of Object.entries(refs)) if (id === sid) delete refs[key];
+          item.enabled = false; item.status = "error"; item.lastError = "Its credential belonged to another sandbox. Connect it again.";
+          continue;
         }
-        nextIds.push(sid);
+        const newId = store(item, sid.slice(4), val);
+        for (const [key, id] of Object.entries(refs)) if (id === sid) refs[key] = newId;
+        nextIds.push(newId); nextOwned.add(newId);
+        migrated++;
+      }
+      // Plaintext left in a stored URL or argument by a record saved before secrets were taken out of them.
+      if (item.url && !item.url.includes("${")) {
+        try {
+          const { sanitizedUrl, extracted } = sanitizeUrlSecrets(item.url, item.name);
+          if (extracted.length > 0) {
+            for (const { key, value } of extracted) { const id = store(item, key, value); refs[key] = id; nextIds.push(id); nextOwned.add(id); }
+            item.url = sanitizedUrl; item.headers ??= {}; changed = true;
+          }
+        } catch { /* an address that does not parse is left as it was */ }
+      }
+      if (item.args?.length) {
+        const { sanitizedArgs, extracted } = sanitizeArgsSecrets(item.args, item.name);
+        if (extracted.length > 0) {
+          for (const { key, value } of extracted) { const id = store(item, key, value); refs[key] = id; nextIds.push(id); nextOwned.add(id); }
+          item.args = sanitizedArgs; changed = true;
+        }
       }
       if (changed) {
-        item.secretIds = nextIds;
+        item.secretIds = [...new Set(nextIds)];
         item.ownedSecretIds = Array.from(nextOwned);
+        item.secretRefs = refs;
+        anyChanged = true;
       }
     }
-    if (changed) this.save();
+    const stillNamed = new Set(this.data.items.flatMap(item => item.secretIds));
+    for (const sid of legacyIds) {
+      if (stillNamed.has(sid)) continue;
+      if (vault.removeSecret) vault.removeSecret(sid); else vault.remove?.(sid);
+    }
+    if (anyChanged) this.save();
     return migrated;
   }
 

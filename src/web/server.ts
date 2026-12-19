@@ -4202,17 +4202,18 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
           return;
         }
 
+        const boxesOf = () => { const v = registry.listBoxes().filter(b => mayReadBox(b.id)); return { vBoxes: v, ownBoxId: [...yoursOf(v, personOf(), principals.installation().mode, registry.box.id)][0] }; };
+        const agentsIn = (box?: string) => registry.list().filter(a => box && registry.boxOf(a.id).id === box).map(a => a.id);
         // Credential vault, scoped Secure Store & Permissions Ledger (INV-402, INV-2778).
         if (route.includes("/api/vault") || route.includes("/api/secure-store") || route.includes("/api/permissions")) {
-          const vBoxes = registry.listBoxes().filter(b => mayReadBox(b.id));
-          const ownBoxId = [...yoursOf(vBoxes, personOf(), principals.installation().mode, registry.box.id)][0];
+          const { vBoxes, ownBoxId } = boxesOf();
           if (await securityCenterRoute(
             securityCenterDeps({ vault, orchestrator, sessions: siteSessions, browserSites: () => browserSiteList.list(),
               neededBy: () => secretsNeededBy(orchestrator.credentials, registry.list().map(a => a.id), registry.listBoxes().flatMap(b => orchestrator.skillsFor(b.id).current().skills)) }),
             {
               route, role: callerRole === "admin" || callerRole === "driver" || callerRole === "viewer" ? callerRole : "none",
               principalId: personOf(), isOrganisation: organisation(), personalBoxId: ownBoxId, ...(organisation() ? { seesGrant: seesWait } : {}),
-              visibleBoxIds: vBoxes.map(b => b.id), ownAgentIds: registry.list().filter(a => ownBoxId && registry.boxOf(a.id).id === ownBoxId).map(a => a.id),
+              visibleBoxIds: vBoxes.map(b => b.id), ownAgentIds: agentsIn(ownBoxId),
               seesAgent, body: () => readJson(req), send: (s, b) => send(res, s, b),
               refusedAdmin: () => refusedRole("admin"), adminActRefused: a => adminActRefused(a), log,
             },
@@ -4220,8 +4221,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
         }
 
         if (isAppConnectorRoute(route)) {
-          const vBoxes = registry.listBoxes().filter(b => mayReadBox(b.id));
-          const ownBoxId = [...yoursOf(vBoxes, personOf(), principals.installation().mode, registry.box.id)][0];
+          const { vBoxes, ownBoxId } = boxesOf();
           if (await appConnectorRoute(
             {
               store: orchestrator.customConnectors, vault, ...orgStores,
@@ -4235,7 +4235,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
               route, locale: localeOf(req, url), role: callerRole === "admin" || callerRole === "driver" || callerRole === "viewer" ? callerRole : "none",
               principalId: caller.userId, principalName: caller.userId ? principals.byId(caller.userId)?.name : undefined, isOrganisation: principals.installation().mode === "organisation",
               personId: personOf(),
-              personalBoxId: ownBoxId, visibleBoxIds: vBoxes.map(b => b.id),
+              personalBoxId: ownBoxId, visibleBoxIds: vBoxes.map(b => b.id), ownAgentIds: agentsIn(ownBoxId),
               body: () => readJson(req), send: (s, b) => send(res, s, b), refusedAdmin: () => refusedRole("admin"),
               adminActRefused: a => adminActRefused(a), audit: (a, s, d) => log(`apps: ${a} ${s} ${d ?? ""}`), log,
             },
