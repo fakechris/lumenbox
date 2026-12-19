@@ -240,7 +240,18 @@ export interface PoppyCallContext {
   agent: { id: string; profile: { name: string } };
   conversation?: string;
   caller?: { userId?: string | undefined } | undefined;
-  policy?: { requestConfirmation(input: { principalId?: string | undefined; agentId: string; agentName: string; description: string; action?: string; phrase?: Phrase }): { id: string } };
+  /** The turn this call runs in and its task's level: a confirmation reads full access and the task's scope as the turn's tool calls do. */
+  turnId?: string; taskLevel?: 1 | 2 | 3 | 4 | 5;
+  policy?: { requestConfirmation(input: { principalId?: string | undefined; agentId: string; agentName: string; description: string; action?: string; phrase?: Phrase;
+    turnId?: string; taskLevel?: 1 | 2 | 3 | 4 | 5 }): { id: string } };
+}
+
+/** How a Poppy approval is put to the gate: who asked, and the turn and task it serves, as any confirmation is. */
+export function poppyConfirmation(context: PoppyCallContext) {
+  return (request: { agentId: string; agentName: string; description: string; action?: string; phrase?: Phrase }) => context.policy!.requestConfirmation({
+    ...request, principalId: context.caller?.userId,
+    ...(context.turnId !== undefined ? { turnId: context.turnId } : {}), ...(context.taskLevel !== undefined ? { taskLevel: context.taskLevel } : {}),
+  });
 }
 
 /** One Poppy tool call, refused plainly when Poppy is off on this host. */
@@ -252,7 +263,7 @@ export async function poppyCall(name: string, input: Record<string, unknown>, co
     who: context.agent.id,
     conversation: context.conversation ?? "main",
     agentName: context.agent.profile.name,
-    ...(context.policy !== undefined ? { requestConfirmation: request => context.policy!.requestConfirmation({ ...request, principalId: context.caller?.userId }) } : {}),
+    ...(context.policy !== undefined ? { requestConfirmation: poppyConfirmation(context) } : {}),
     log: line => console.error(`[poppy] ${line}`),
   });
   return { text: result.text, ...(result.isError ? { isError: true } : {}) };

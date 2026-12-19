@@ -248,3 +248,14 @@ test("full access leaves a person's own 'always ask me' in force, for calls and 
     assert.equal(gate.settlements.endingOf(draft.id), undefined);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
+
+// Poppy's approval goes to the gate with the turn and the task it serves, so full access and the task's scope read there as
+// they do for any confirmation: an L2 task's purchase waits for a person (release check of #1538).
+test("a Poppy approval carries its turn and its task's level to the gate", async () => {
+  const { poppyConfirmation } = await import("./poppy-tools.ts");
+  const seen: Record<string, unknown>[] = [];
+  const ask = poppyConfirmation({ agent: { id: "a-1", profile: { name: "Nova" } }, caller: { userId: "p-1" }, turnId: "turn-7", taskLevel: 2,
+    policy: { requestConfirmation: input => { seen.push(input); return { id: "ap-1" }; } } });
+  ask({ agentId: "a-1", agentName: "Nova", description: "approve the order" });
+  assert.deepEqual([seen[0]!.principalId, seen[0]!.turnId, seen[0]!.taskLevel], ["p-1", "turn-7", 2]);
+});

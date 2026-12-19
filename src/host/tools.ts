@@ -3878,7 +3878,7 @@ async function invokeTool(name: string, input: Record<string, unknown>, context:
     }
 
     case "PoppyDiscover": case "PoppyRequest": case "PoppyConverse": case "PoppyStatus":
-      return await poppyCall(name, input, context);
+      return await poppyCall(name, input, { ...context, ...(currentTaskOf(context)?.level !== undefined ? { taskLevel: currentTaskOf(context)!.level as Level } : {}) });
 
     case "WebFetch": {
       const target = String(input.url ?? "");
