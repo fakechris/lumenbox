@@ -1,0 +1,3 @@
+section: Conversations
+inv: INV-3303
+The folded line of an agent's work now says how much work it was without being opened: how long to the second ("Worked for 3 s" and "Worked for 11 min 38 s", where both used to read "under a minute" or a rounded minute), how many steps, and how many went wrong. Opened, four or more steps in a row that only look at things are one line saying how many; each step says when it happened and opens on the whole of what it ran and what came back, where a step used to be cut at 160 characters. A file an agent delivered and something it committed to memory are lines of their own in the conversation, the file's opening the delivery beside it. This is the same in the main conversation, a timed task's and a background run's.

@@ -141,7 +141,6 @@ export const UI_NEXT: Record<string, readonly [string, string]> = {
   "ui.next.chat.steps": ["{n}步", "{n} steps"],
   "ui.next.chat.worked": ["做了{n}分钟", "Worked for {n} min"],
   "ui.next.chat.workedHours": ["做了{n}小时", "Worked for {n} h"],
-  "ui.next.chat.workedBrief": ["做了不到 1 分钟", "Worked for under a minute"],
   "ui.next.chat.with": ["与{who}的{n}条往来", "{n} messages with {who}"],
   "ui.next.chat.sep": ["、", ", "],
   "ui.next.chat.earlier": ["还有更早的{n}条 · 加载", "{n} earlier entries · load them"],

@@ -468,15 +468,6 @@ function planCard() {
 
 function clip(text, limit) { text = String(text || "").replace(/\\s+/g, " "); return text.length > limit ? text.slice(0, limit) + "…" : text; }
 
-/** A run of steps by how long it took, from what was drawn before it to what came after; "" when the entries carry no times. */
-function workedFor(from, to) {
-  var ms = Date.parse(to) - Date.parse(from);
-  if (!(ms >= 0)) return "";
-  if (ms < 60000) return t("ui.next.chat.workedBrief");
-  var minutes = Math.round(ms / 60000);
-  return minutes >= 60 ? t("ui.next.chat.workedHours", { n: Math.round(minutes / 6) / 10 }) : t("ui.next.chat.worked", { n: minutes });
-}
-
 /** What teammates said, by who said it and how much: the words themselves are one click away. */
 function withMembers(messages) {
   var who = [];
@@ -493,14 +484,7 @@ function drawEntries(target, entries, between, conversation) {
   var convKey = conversation || (typeof chat !== "undefined" && chat.conversation) || "main";
   function flush(until) {
     if (steps.length === 0) return;
-    var toolCount = steps.filter(function (step) { return !step.note; }).length;
-    var summary = workedFor(since, until || lastAt) || tCount("ui.next.chat.steps", toolCount || steps.length);
-    var key = "steps:" + convKey + ":" + stepOrigin;
-    target.appendChild(fold(summary, steps.map(function (step) {
-      return step.note
-        ? { head: "", text: clip(step.text, 240), note: true }
-        : { head: (step.phrase && step.phrase["{{@locale}}"]) || step.name, text: step.name === "read_file" ? String(step.detail || "") : clip(step.detail, 160), bad: step.isError, code: step.name === "read_file" };
-    }), key));
+    target.appendChild(stepsFold(steps, since, until || lastAt, "steps:" + convKey + ":" + stepOrigin)); // next-fold-ui.ts
     steps = []; stepOrigin = "";
     since = until || lastAt; // the next run starts where this one ended, not at what was said before it
   }
@@ -530,9 +514,11 @@ function drawEntries(target, entries, between, conversation) {
         target.appendChild(feedSurface(tool.surface.surfaceId, tool.surface.title, tool.surface.messages || [], true, conversation, tool.toolUseId));
         drawn[tool.surface.surfaceId] = true;
       });
-      var added = (entry.tools || []).filter(function (tool) { return !tool.question && !((tool.surface || tool.delegate) && !tool.isError); });
+      // Something committed to memory is a line of its own, not a step to find inside a fold (next-fold-ui.ts).
+      (entry.tools || []).forEach(function (tool) { if (stepStands(tool)) { flush(); target.appendChild(rememberedRow(tool)); } });
+      var added = (entry.tools || []).filter(function (tool) { return !tool.question && !stepStands(tool) && !((tool.surface || tool.delegate) && !tool.isError); });
       if (added.length && !stepOrigin) stepOrigin = entry.turnId || entry.at || String(index);
-      steps = steps.concat(added);
+      steps = steps.concat(stepsAt(added, entry.at));
       return;
     }
     if (entry.kind === "text" && entry.role === "user") lastAsk = null; // answered by what was said next
@@ -602,7 +588,7 @@ function renderThread(view) {
   var mine = taskRows().filter(function (row) { return row.assigneeId === chat.agentId && sessionHolds(row); }), delivered = mine.filter(function (row) { return nextStateOf(row).key === "review" && !putOff(row); });
   var asking = mine.filter(function (row) { return row.status === "blocked" && nextNeedOf(row) && !putOff(row) && (row.conversation || "main") === chat.conversation; });
   // Waiting items show via the top floating pill + centered focus popover (next-focus-ui.ts, INV-2546).
-  var settled = receiptsAmong(); placeDock(agent ? needDock(agent) : null, agent);
+  var settled = receiptsAmong(), made = deliveredAmong(); placeDock(agent ? needDock(agent) : null, agent);
   var owed = new Set(owedWork(next.mine).map(function (item) { return item.ref; }));
   mine.filter(function (row) { return nextGroupOf(nextStateOf(row).key) !== "done" && delivered.indexOf(row) < 0 && asking.indexOf(row) < 0; }).forEach(function (row) {
     var pin = el("button", "pin"), body = el("span", "body"), notMine = !owed.has(row.id);
@@ -619,8 +605,8 @@ function renderThread(view) {
   if (setup) thread.appendChild(setup);
   if (plan) thread.appendChild(plan);
   var older = olderTopicsButton(); if (older) thread.appendChild(older);
-  var topics = topicsBetween(delivered), drew = drawEntries(thread, chat.entries, function (entry) { return settled.before(entry).concat(topics.before(entry)); });
-  topics.rest().concat(settled.rest()).forEach(function (node) { thread.appendChild(node); });
+  var topics = topicsBetween(delivered), drew = drawEntries(thread, chat.entries, function (entry) { return settled.before(entry).concat(made.before(entry), topics.before(entry)); });
+  topics.rest().concat(settled.rest(), made.rest()).forEach(function (node) { thread.appendChild(node); });
   var lastAsk = drew.lastAsk;
   // A card drawn in the turn still running is not in the record yet: it is kept from the live event.
   Object.keys(chat.liveSurfaces).forEach(function (id) { if (!drew.drawn[id]) thread.appendChild(feedSurface(id, "", [], false)); });

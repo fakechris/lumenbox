@@ -1182,7 +1182,7 @@ function pageFunction(name: string, globals: Record<string, unknown>, locale: "z
     throw new Error(`${wanted} does not end`);
   };
   // What every page function asks about the page it is on (next-session-ui.ts): the page's own, unless the test gives its own.
-  const scope = ["sessionRunId", "sessionIsMain", "sessionShows", "sessionHolds"].filter(one => one !== name && !(one in globals)).map(source).join("\n");
+  const scope = ["sessionRunId", "sessionIsMain", "sessionShows", "sessionHolds", "workedFor", "stepsFold", "stepLine", "stepLooks", "stepsAt", "stepStands", "rememberedRow"].filter(one => one !== name && !(one in globals)).map(source).join("\n");
   // Inside a function of their own: declared at the top they would become properties of the globals a test hands on to the next call.
   return vm.runInNewContext(`(function () { ${scope}\nreturn (${source(name)}); })()`, withWork(globals)) as (...args: unknown[]) => unknown;
 }
@@ -2184,8 +2184,8 @@ test("a turn's process is one line saying how long it took, a teammate's message
   const thread = fakeEl("div", "thread");
   drawEntries(thread, entries);
   const said = (node: Fake): string => node.text + node.kids.map(said).join("");
-  assert.deepEqual(thread.kids.map(node => node.cls === "fold" ? node.kids[0]!.text : node.text),
-    ["Fix the export time zone.", "Looking now.", "ui.next.chat.worked(8)", "Fixed; Bob is checking.", "ui.next.chat.with(Bob|2)", "Bob confirmed."],
+  assert.deepEqual(thread.kids.map(node => node.cls === "fold" ? (node.kids[0]!.text || node.kids[0]!.kids[0]!.text) : node.text),
+    ["Fix the export time zone.", "Looking now.", "ui.next.chat.workedMinSec(7|48)", "Fixed; Bob is checking.", "ui.next.chat.with(Bob|2)", "Bob confirmed."],
     "opening reply stays a standalone bubble (INV-2794); both runs of steps between it and the closing reply are one fold; the teammate's two messages one more");
   const [steps, peer] = thread.kids.filter(node => node.cls === "fold");
   assert.ok(!thread.kids.filter(node => node.cls !== "fold").some(node => said(node).includes("npm test") || said(node).includes("one failing")), "no step input or unshown aside is drawn outside its fold");
@@ -2243,7 +2243,9 @@ test("workedFor and split folds around teammate replies", () => {
   const shared = { t, tCount, el: fakeEl, document, clip: pageFunction("clip", { String }), workedFor, withMembers: pageFunction("withMembers", { t }), bubble, drawnSaid: pageFunction("drawnSaid", { bubble, entryKey: pageFunction("entryKey", {}) }) };
   const drawEntries = pageFunction("drawEntries", { ...shared, fold: pageFunction("fold", shared) }) as (target: Fake, entries: unknown[]) => unknown;
 
-  assert.equal(workedFor("2026-11-20T09:00:00Z", "2026-11-20T09:00:40Z"), "ui.next.chat.workedBrief");
+  assert.equal(workedFor("2026-11-20T09:00:00Z", "2026-11-20T09:00:40Z"), "ui.next.chat.workedSeconds(40)", "under a minute is said in seconds: three seconds and fifty are not the same work");
+  assert.equal(workedFor("2026-11-20T09:00:00Z", "2026-11-20T09:00:03Z"), "ui.next.chat.workedSeconds(3)");
+  assert.equal(workedFor("2026-11-20T09:00:00Z", "2026-11-20T09:11:38Z"), "ui.next.chat.workedMinSec(11|38)");
   assert.equal(workedFor("2026-11-20T09:00:00Z", "2026-11-20T10:30:00Z"), "ui.next.chat.workedHours(1.5)");
   // A run a teammate's reply started is timed from that reply, and a card between two runs splits the time between them (Devin Review on #752).
   const card = fakeEl("div", "card", "the card");
@@ -2256,15 +2258,15 @@ test("workedFor and split folds around teammate replies", () => {
     { kind: "tools", at: "2026-11-20T09:13:00Z", tools: [{ name: "bash" }] },
     { kind: "text", role: "assistant", text: "Done.", at: "2026-11-20T09:15:00Z" },
   ]);
-  assert.deepEqual(split.kids.map(node => node.cls === "fold" ? node.kids[0]!.text : node.text),
+  assert.deepEqual(split.kids.map(node => node.cls === "fold" ? (node.kids[0]!.text || node.kids[0]!.kids[0]!.text) : node.text),
     ["Asked Bob.", "ui.next.chat.with(Bob|1)", "ui.next.chat.worked(2)", "the card", "ui.next.chat.worked(3)", "Done."], "not the ten minutes waiting for Bob, and not the first run twice");
   const untimed = fakeEl("div", "thread");
   drawEntries(untimed, [{ kind: "tools", tools: [{ name: "bash" }, { name: "read_file" }] }, { kind: "text", role: "assistant", text: "done" }]);
-  assert.equal(untimed.kids[0]!.kids[0]!.text, "ui.next.chat.steps(2)", "a run nobody timed (a live one) still says how many steps");
+  assert.equal(untimed.kids[0]!.kids[0]!.kids[0]!.text, "ui.next.chat.steps(2)", "a run nobody timed (a live one) still says how many steps");
   // INV-2398: "1 steps", "1 turns": one is said as one wherever English says it differently.
   const one = fakeEl("div", "thread");
   drawEntries(one, [{ kind: "tools", tools: [{ name: "bash" }] }, { kind: "text", role: "assistant", text: "done" }]);
-  assert.equal(one.kids[0]!.kids[0]!.text, "ui.next.chat.stepsOne(1)");
+  assert.equal(one.kids[0]!.kids[0]!.kids[0]!.text, "ui.next.chat.stepsOne(1)");
   const fill = (key: string, n: number, locale: "en" | "zh") => MESSAGES[locale][key]!.replace("{n}", String(n));
   assert.deepEqual([fill("ui.next.chat.stepsOne", 1, "en"), fill("ui.next.diag.turnsOne", 1, "en"), fill("ui.next.chat.steps", 2, "en"), fill("ui.next.chat.stepsOne", 1, "zh")], ["1 step", "1 turn", "2 steps", "1步"]);
   // A question put to the person is recorded with its delivery as the call's result; the card waited for "no result" and so
