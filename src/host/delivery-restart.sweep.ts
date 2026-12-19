@@ -30,15 +30,15 @@ function killAt(root: string, point: string): Promise<{ signal: NodeJS.Signals |
 }
 
 // Both children start as the file loads: nearly all of each one's time is importing the host.
-const POINTS = ["after-submit", "end-before-settle", "withdrawn-before-cancel"] as const;
+const POINTS = ["after-submit", "end-before-settle", "withdrawn-before-cancel", "done-then-withdrawn-before-cancel"] as const;
 const runs = POINTS.map(point => { const root = mkdtempSync(join(tmpdir(), `delivery-restart-${point}-`)); return { point, root, killed: killAt(root, point) }; });
 
-for (const { point, root, killed } of runs) test(`killed ${point}: the restarted host ends the delivery once, and the records agree`, async () => {
+for (const { point, root, killed } of runs) test(`killed ${point}: the restarted host puts the records right, and nothing runs twice`, async () => {
   try {
     const { signal, stderr } = await killed;
     assert.equal(signal, "SIGKILL", stderr);
     const before = new TaskStore(join(root, "tasks.jsonl")).get("t1")!;
-    if (point === "withdrawn-before-cancel") assert.ok(before.mandate?.withdrawn && before.workRoot?.state.status !== "cancelled", "withdrawn on disk, the request not yet cancelled");
+    if (point.endsWith("withdrawn-before-cancel")) assert.ok(before.mandate?.withdrawn && before.workRoot?.state.status !== "cancelled", "withdrawn on disk, the request not yet cancelled");
     else {
       assert.ok(before.delivery?.submitted, "the submission was on disk before the process died");
       assert.notEqual(before.status, "done", "and had not ended the task");
@@ -52,9 +52,12 @@ for (const { point, root, killed } of runs) test(`killed ${point}: the restarted
       await new Promise<void>(resolve => setImmediate(resolve));
       const task = tasks.get("t1")!;
       assert.equal(executionDisagreement(task), undefined, "the task, its request and its pursuit agree");
-      if (point === "withdrawn-before-cancel") {
-        // The person's stop was saved and its cancellation was not: nothing goes on after the restart, and the request is stopped.
-        assert.deepEqual([task.status, task.mandate?.withdrawn?.by, task.workRoot?.state.status], ["dropped", "alice", "cancelled"]);
+      if (point.endsWith("withdrawn-before-cancel")) {
+        // The person's stop was saved and its cancellation was not: nothing goes on after the restart, and the request is
+        // stopped. A task already done stays done, its delivery still on it (INV-3294).
+        const done = point.startsWith("done");
+        assert.deepEqual([task.status, task.mandate?.withdrawn?.by, task.workRoot?.state.status], [done ? "done" : "dropped", "alice", "cancelled"]);
+        if (done) assert.ok(task.delivery?.submitted && task.history.some(line => line.delivery?.action === "submit" && line.note === "Written."), "what was delivered is still on it, readable");
         const calls = (f.registry.readTranscript(f.agent.id) as { role?: string; tool?: string }[]).filter(entry => entry.role === "tool" || entry.tool !== undefined);
         assert.equal(calls.length, 0, "no call after the restart");
         return;

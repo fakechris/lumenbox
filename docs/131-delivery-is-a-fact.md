@@ -129,8 +129,9 @@ delivered stays and stays readable, an acceptance stands; the request is cancell
 more is dispatched. The page says "done · the rest was stopped", read from the task and its request as they are. A
 person's stop through the mandate ends what runs under the task even when it was already done, and cancels its request.
 These are two writes, the stop and then the cancellation: a process that dies between them is put right at start from the
-stop on disk (`stopWithdrawn`, before recovery looks at anything), so the work is not taken up again and the records agree;
-proved on a host killed at that point (`delivery-restart.sweep.ts`, 16/16). The
+stop on disk (`stopWithdrawn`, run as interrupted turns are resumed and before any of them is), so the work is not taken
+up again and the records agree; proved on a host killed at that point, for a task let go and for one already done
+(`delivery-restart.sweep.ts`, 16/16). Other start-up work that runs earlier does not resume a turn. The
 consistency check allows a done task beside a stopped request; a done task beside an interrupted one stays a contradiction,
 because nothing a person said explains it.
 

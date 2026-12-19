@@ -71,8 +71,8 @@ export function wakeOnPersonWord(tasks: TaskStore, bus: AgentBus, isAgent: (id: 
 
 /**
  * At start: a person's stop that is on disk while the request it stops is not cancelled, because the process died between
- * the two writes (INV-3294). The withdrawal is the record; the request is cancelled from it before recovery looks at it, so
- * the stopped work is never taken up again and the records agree.
+ * the two writes (INV-3294). The withdrawal is the record; the request is cancelled from it before any interrupted turn is
+ * resumed (`resumeInterrupted`), so the stopped work is never taken up again and the records agree.
  */
 export function stopWithdrawn(tasks: TaskStore, bus: AgentBus): void {
   for (const task of tasks.list()) {
