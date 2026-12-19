@@ -740,3 +740,34 @@ test("addresses round-trip exactly, secret ids are one per connector and key, an
   const [config] = customConnectorsToMcpConfigs([older], { heldValues: () => new Map([["s1", "FAKEold"]]) });
   assert.deepEqual(config!.headers, { Authorization: "Bearer FAKEold" });
 });
+
+// INV-2812: two parameters of one name with different values are two credentials. Saved through the route, read back from
+// disk by a new store (a restart), and connected, the address is the one that was given, each value where it stood. The
+// probe sees the same address the connection will.
+test("a connector whose address repeats a parameter keeps each value, through save, restart and connection", async () => {
+  const { dir, cleanup } = makeTempHome();
+  try {
+    const store = new CustomConnectorStore(dir);
+    const vault = new Map<string, string>();
+    let probed = "";
+    const deps: AppConnectorRouteDeps = {
+      store, vault: { setSecret: ({ id, value }) => { vault.set(id, value); }, removeSecret: id => vault.delete(id), heldValues: () => vault },
+      oauthProviders: () => [], oauthConnected: () => [], mcpStatuses: () => [],
+      probe: async (entry, secrets) => { probed = placeCredentials(entry.url!, entry.headers, Object.fromEntries(Object.keys(secrets ?? {}).map(key => [key, key])), new Map(Object.entries(secrets ?? {}))).url; return { ok: true, tools: [], overBudget: false, budget: 30 }; },
+    };
+    const original = "https://x.example.com/mcp?api_key=FAKEfirst111&api_key=FAKEsecond22&region=eu";
+    let status = 0;
+    await appConnectorRoute(deps, {
+      route: "POST /api/apps/mcp/save", locale: "en", role: "admin", principalId: "u-admin", isOrganisation: true, visibleBoxIds: [],
+      body: async () => ({ mode: "url", name: "Twice", url: original, scope: "installation", riskAcknowledged: true }),
+      send: s => { status = s; },
+    });
+    assert.equal(status, 200);
+    assert.equal(probed, new URL(original).href, "probed with the address as given");
+    const record = new CustomConnectorStore(dir).listAll().find(item => item.name === "Twice")!;
+    assert.equal(readFileSync(join(dir, "custom-connectors.json"), "utf8").includes("FAKEfirst111"), false, "no value on disk");
+    assert.notEqual(record.secretRefs![Object.keys(record.secretRefs!)[0]!], record.secretRefs![Object.keys(record.secretRefs!)[1]!], "two credentials, two secrets");
+    const [config] = customConnectorsToMcpConfigs([record], { heldValues: () => vault });
+    assert.equal(config!.url, new URL(original).href, "each value back where it stood, in order");
+  } finally { cleanup(); }
+});

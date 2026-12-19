@@ -140,6 +140,20 @@ const safeDecode = (text: string): string => { try { return decodeURIComponent(t
 const looksSecret = (value: string): boolean => INLINE_SECRET_VALUE_RE.test(value.trim()) || credentialIn(value) !== undefined;
 
 /**
+ * Records one taken credential under its key and returns the `${KEY}` left in its place. A key already used in this
+ * address or argument list (two `api_key=` parameters, two `--token` flags) gets its occurrence after it, `_2`, `_3`, so
+ * each place keeps its own value and filling it back gives what was written (INV-2812).
+ */
+function takeInto(extracted: { key: string; value: string }[]): (key: string, value: string) => string {
+  return (key, value) => {
+    let unique = key;
+    for (let n = 2; extracted.some(entry => entry.key === unique); n++) unique = `${key}_${n}`;
+    extracted.push({ key: unique, value });
+    return `\${${unique}}`;
+  };
+}
+
+/**
  * Takes the credentials out of a URL and leaves `${KEY}` where each was (INV-2788, INV-2812): the user and password, a
  * secret query or fragment parameter, a path segment shaped like a credential. Filled from the Vault where the URL is
  * used, each goes back where it came from, never moved into an Authorization header.
@@ -151,7 +165,7 @@ export function sanitizeUrlSecrets(rawUrl: string, keyPrefix: string): {
   const parsed = new URL(rawUrl);
   const extracted: { key: string; value: string }[] = [];
   const prefix = toSecretKeyName(keyPrefix);
-  const take = (key: string, value: string): string => { extracted.push({ key, value }); return `\${${key}}`; };
+  const take = takeInto(extracted);
   // Each value is kept exactly as it was written in the address, escapes and all, so filling it back gives the same URL.
   const user = parsed.username ? take(`${prefix}_URL_USER`, parsed.username) : "";
   const password = parsed.password ? take(`${prefix}_URL_PASSWORD`, parsed.password) : "";
@@ -181,7 +195,7 @@ export function sanitizeArgsSecrets(args: readonly string[], keyPrefix: string):
   const extracted: { key: string; value: string }[] = [];
   const sanitizedArgs: string[] = [];
   const prefix = toSecretKeyName(keyPrefix);
-  const take = (key: string, value: string): string => { extracted.push({ key, value }); return `\${${key}}`; };
+  const take = takeInto(extracted);
   const header = (arg: string, at: number): string | undefined => {
     const match = /^([A-Za-z0-9-]+):\s*(Bearer\s+|Basic\s+|Token\s+)?(.+)$/i.exec(arg.trim());
     if (!match || match[3]!.startsWith("${") || !(namesSecret(match[1]!) || /^(?:x-)?api-?key$/i.test(match[1]!) || looksSecret(match[3]!))) return undefined;
