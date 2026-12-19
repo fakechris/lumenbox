@@ -16,7 +16,7 @@ import {
 } from "./skill-residence.ts";
 
 const skill = (lines: string): ResidenceSkill => {
-  const read = skillFrom("mdr-listener", parseSkillFile(`---\nname: MDR listener\ndescription: Use when a group message arrives.\n${lines}\n---\nListen.\n`));
+  const read = skillFrom("chat-listener", parseSkillFile(`---\nname: Chat listener\ndescription: Use when a group message arrives.\n${lines}\n---\nListen.\n`));
   assert.ok("skill" in read, "problem" in read ? read.problem : "");
   return read.skill;
 };
@@ -33,14 +33,14 @@ test("a residence line is kept only when it names the volume, ~/.config, or a sc
 test("on_boot and daemon are read, and a line the next image would lose is refused with the fix named", () => {
   const kept = skill('on_boot: sh scripts/on-boot.sh\ndaemon: sh scripts/listen.sh\nrestart: always');
   assert.deepEqual(kept.residence, { onBoot: "sh scripts/on-boot.sh", daemon: "sh scripts/listen.sh", restart: "always" });
-  const absent = residenceFrom("mdr-listener", {});
+  const absent = residenceFrom("chat-listener", {});
   assert.deepEqual(absent, {});
 
-  const bare = skillFrom("mdr-listener", parseSkillFile("---\ndescription: Use when listening.\ndaemon: dws event listen\n---\nListen.\n"));
+  const bare = skillFrom("chat-listener", parseSkillFile("---\ndescription: Use when listening.\ndaemon: dws event listen\n---\nListen.\n"));
   assert.ok("problem" in bare && /reboot and an image update keep/.test(bare.problem) && /dws event listen/.test(bare.problem));
-  const restart = skillFrom("mdr-listener", parseSkillFile("---\ndescription: Use when listening.\nrestart: always\n---\nListen.\n"));
+  const restart = skillFrom("chat-listener", parseSkillFile("---\ndescription: Use when listening.\nrestart: always\n---\nListen.\n"));
   assert.ok("problem" in restart && /no daemon/.test(restart.problem));
-  const word = skillFrom("mdr-listener", parseSkillFile("---\ndescription: Use when listening.\ndaemon: sh scripts/listen.sh\nrestart: on-failure\n---\nListen.\n"));
+  const word = skillFrom("chat-listener", parseSkillFile("---\ndescription: Use when listening.\ndaemon: sh scripts/listen.sh\nrestart: on-failure\n---\nListen.\n"));
   assert.ok("problem" in word && /"always" or "no"/.test(word.problem));
 });
 
@@ -92,10 +92,10 @@ test("a connect runs on_boot once and starts the daemon under the skill's lock; 
   assert.equal(world.started.length, 1);
   const started = world.started[0]!;
   assert.match(started, /LUMENBOX_TOOLS='\/home\/box\/work\/\.lumenbox\/tools'/);
-  assert.match(started, /mkdir -p "\$LUMENBOX_TOOLS\/state\/mdr-listener"/);
-  assert.match(started, /exec flock "\$LUMENBOX_TOOLS\/state\/mdr-listener\/daemon.lock"/);
+  assert.match(started, /mkdir -p "\$LUMENBOX_TOOLS\/state\/chat-listener"/);
+  assert.match(started, /exec flock "\$LUMENBOX_TOOLS\/state\/chat-listener\/daemon.lock"/);
   assert.match(started, /sh scripts\/listen\.sh/);
-  assert.match(supervisedDaemon("mdr-listener", "sh scripts/listen.sh"), /daemon\.lock/);
+  assert.match(supervisedDaemon("chat-listener", "sh scripts/listen.sh"), /daemon\.lock/);
 
   const before = world.started.length;
   await residence.reconcile("box");

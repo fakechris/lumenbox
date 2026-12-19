@@ -61,8 +61,8 @@ test("a routine's prompt names exactly the tools it is offered: everything it is
     }
     if (told.includes("NothingToSay")) silent.push(routine.name.split("/").at(-2)!);
   }
-  // The seven the bug named declare NothingToSay and are told to use it; morning-affairs reports every run.
-  for (const slug of ["morning-brief", "mention-check", "due-commitments", "daily-security-posture", "nightly-audit", "morning-sales-brief", "friday-report"]) {
+  // The ones the bug named that the shelf carries declare NothingToSay and are told to use it; morning-affairs reports every run.
+  for (const slug of ["morning-brief", "mention-check", "due-commitments", "nightly-audit", "morning-sales-brief", "friday-report"]) {
     assert.ok(silent.includes(slug), `${slug} is offered NothingToSay and told to use it`);
   }
   assert.ok(!silent.includes("morning-affairs"));

@@ -13,8 +13,8 @@ paused: true
 allowed-tools: bash, read_file, write_file, edit_file, list_dir, Fork, SendRoutineMessage, ReportRoutineOutcome, NothingToSay
 ---
 
-This is the alert loop. Follow the skill "Alert loop", steps 1 to 5, and the skill
-"SOC method" for the platform's rules.
+This is the alert loop: judge each new alert, act only as far as is allowed below, check
+what you did, and declare the outcome.
 
 - Where alerts come from: `sh ./source.sh` in this folder prints the open alerts, one
   per line, the alert id first. It runs: `{alert_source}`

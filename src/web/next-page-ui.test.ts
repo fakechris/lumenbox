@@ -714,7 +714,7 @@ test("what would be refused is said on the chip before anything is sent; a stopp
   const add = (...files: Array<{ name: string; type: string; size: number }>) => run("attachFiles")(files);
   const chip = (index: number) => f.attachRow.kids[index]!.kids.find(kid => kid.cls === "sz")!.text;
   // Any type goes (a Linux binary has none); only size is said before upload: a picture 10 MB, anything else 200 MB.
-  add({ name: "huge.png", type: "image/png", size: 11 * 1024 * 1024 }, { name: "aimdr_linux_amd64", type: "", size: 80 * 1024 * 1024 },
+  add({ name: "huge.png", type: "image/png", size: 11 * 1024 * 1024 }, { name: "acme_linux_amd64", type: "", size: 80 * 1024 * 1024 },
     { name: "clip.mp4", type: "video/mp4", size: 10 }, { name: "disk.img", type: "application/octet-stream", size: 201 * 1024 * 1024 });
   assert.deepEqual([chip(0), chip(1), chip(2), chip(3)], ["ui.attach.tooLarge", "ui.attach.uploading", "ui.attach.uploading", "ui.attach.tooLarge"], "said before upload, in plain words");
   assert.deepEqual(f.uploads.map(up => up.headers["content-type"]), ["application/octet-stream", "video/mp4"], "an 80 MB binary and a video go up");
@@ -775,8 +775,8 @@ test("files go with the next message, with words or without; while one uploads o
   f.posts[1]!.accept(); await bare;
   // After Reply on a card, the files go with the reply, by the same path a typed reply takes (INV-2492).
   f.withCard("card-1"); f.need.replying = "card-1";
-  run("attachFiles")([{ name: "aimdr", type: "", size: 80 * 1024 * 1024 }]);
-  Object.assign(f.uploads[2]!, { status: 200, responseText: JSON.stringify({ ...done, id: "up_3", name: "aimdr" }) }); f.uploads[2]!.onload!();
+  run("attachFiles")([{ name: "acme", type: "", size: 80 * 1024 * 1024 }]);
+  Object.assign(f.uploads[2]!, { status: 200, responseText: JSON.stringify({ ...done, id: "up_3", name: "acme" }) }); f.uploads[2]!.onload!();
   const replied = f.press(); await f.settle();
   assert.deepEqual(JSON.parse(JSON.stringify([f.posts[2]!.path, f.posts[2]!.body])), ["/api/tasks/update", { id: "card-1", note: "", attachments: ["up_3"] }]);
   f.posts[2]!.accept(); await replied;
@@ -794,9 +794,9 @@ test("files go with the next message, with words or without; while one uploads o
 
 test("a reply of files alone is heard when the record holds those files, not because an earlier answer on the work was (INV-2492)", () => {
   const earlier = { kind: "text", role: "user", text: "first answer", answers: { task: "t1" } };
-  const heard = (entries: unknown[]) => pageFunction("receiptHeard", { chat: { entries } })({ id: "t1", receipt: { text: "", handed: [{ path: "/w/inbox/aimdr" }] } });
+  const heard = (entries: unknown[]) => pageFunction("receiptHeard", { chat: { entries } })({ id: "t1", receipt: { text: "", handed: [{ path: "/w/inbox/acme" }] } });
   assert.equal(heard([earlier]), false, "still drawn as the person's bubble until the record has it");
-  assert.equal(heard([earlier, { ...earlier, text: "", handed: [{ path: "/w/inbox/aimdr" }] }]), true);
+  assert.equal(heard([earlier, { ...earlier, text: "", handed: [{ path: "/w/inbox/acme" }] }]), true);
 });
 
 test("a person's bubble draws what it carried: a picture as a thumbnail, a file as a card, each opening through the sandbox's file route (INV-2492)", () => {
@@ -2132,10 +2132,10 @@ test("a draft, a proposal to close, and a nudge are decided on their own inbox r
     exceptionWhy: pageFunction("exceptionWhy", { t: said }), system: { exceptions: {} },
     openPanel: () => {}, postJson: () => Promise.resolve({}), loadSystem: () => {}, failed: () => {},
   }) as (entry: unknown) => Fake;
-  const silent = plainRow({ id: "e1", agent: "mia", at: "", subject: "mdr-group-listener@box_1369d81d", reason: "routine ended without calling ReportRoutineOutcome", outcome: "unreported", handedAt: "x", handedBy: "host" });
+  const silent = plainRow({ id: "e1", agent: "mia", at: "", subject: "group-listener@box_1369d81d", reason: "routine ended without calling ReportRoutineOutcome", outcome: "unreported", handedAt: "x", handedBy: "host" });
   const silentBody = silent.kids[1]!;
   assert.deepEqual([silentBody.kids[0]!.text, (silentBody.kids[0] as unknown as { title?: string }).title, silentBody.kids[1]!.text],
-    ["mdr-group-listener", "mdr-group-listener@box_1369d81d", "ui.next.system.why.unreported · ui.next.system.handedHost"]);
+    ["group-listener", "group-listener@box_1369d81d", "ui.next.system.why.unreported · ui.next.system.handedHost"]);
   assert.equal(silentBody.kids.length, 2, "nothing raw to unfold");
   const refused = plainRow({ id: "e2", agent: "mia", at: "", subject: "daily-owner-summary@box_1", attempt: 3, reason: '429 {"type":"error","error":{"type":"GoUsageLimitError"}}' });
   const refusedBody = refused.kids[1]!;
@@ -2409,7 +2409,7 @@ test("\"/\" opening a message asks for a skill, \"@\" at a word asks for a colle
   assert.deepEqual(plain(composerQuery("ask @bo about it", 7)), { kind: "mention", query: "bo" }, "at the caret, not at the end");
   assert.equal(composerQuery("mail a@b.com", 12), null);
   // INV-2490: a path that opens a message is a message: "/" plus one word, never a second "/".
-  for (const path of ["/root/aimdr_0.2.0_linux_amd64", "/stop/x", "//", "/su\nmore"]) assert.equal(composerQuery(path, path.length), null, path);
+  for (const path of ["/root/acme_0.2.0_linux_amd64", "/stop/x", "//", "/su\nmore"]) assert.equal(composerQuery(path, path.length), null, path);
   assert.deepEqual(plain(composerPick("ask @bo about it", 7, "mention", "Bob", "")), { value: "ask @Bob  about it", caret: 9 });
   assert.deepEqual(plain(composerPick("/res", 4, "skill", "research-brief", "Use the research-brief skill.")), { value: "Use the research-brief skill.", caret: 29 });
   // The menu itself (INV-2490): it shows what matches and nothing else — no "No skill matches" over a path or a sentence.
@@ -2426,15 +2426,15 @@ test("\"/\" opening a message asks for a skill, \"@\" at a word asks for a colle
     return [menu.hidden, vm.runInContext("composer.rows.map(function (row) { return row.name; }).join()", page)];
   };
   assert.deepEqual(await typed("/su"), [false, "summarise"]);
-  assert.deepEqual(await typed("/root/aimdr_0.2.0_linux_amd64"), [true, ""], "a path: no menu");
+  assert.deepEqual(await typed("/root/acme_0.2.0_linux_amd64"), [true, ""], "a path: no menu");
   assert.deepEqual(await typed("/zzzz"), [true, ""], "nothing matches: nothing shows");
   assert.deepEqual(await typed("@zz"), [true, ""], "nor for a colleague");
   await typed("/su"); assert.deepEqual(await typed(""), [true, ""], "cleared: closed");
   // Sent: the box is emptied by the page, not by typing, and the menu goes with it; the path is sent as it was typed.
   const f = chatComposerTest();
-  f.input.value = "/root/aimdr_0.2.0_linux_amd64"; f.menu.hidden = false;
+  f.input.value = "/root/acme_0.2.0_linux_amd64"; f.menu.hidden = false;
   const sent = f.press(); await f.settle(); f.posts[0]!.accept(); await sent;
-  assert.deepEqual([f.menu.hidden, (f.posts[0]!.body as { text: string }).text], [true, "/root/aimdr_0.2.0_linux_amd64"]);
+  assert.deepEqual([f.menu.hidden, (f.posts[0]!.body as { text: string }).text], [true, "/root/acme_0.2.0_linux_amd64"]);
 });
 
 test("slash reopens with fresh skills and ignores a response from a previously selected agent", async () => {
@@ -4329,7 +4329,7 @@ test("top floating pill opens centered focus decision popover, inline checkpoint
   assert.deepEqual(jumped, ["inbox:x2"], "an item with no agent has no conversation: its row of the inbox");
   // A routine's notice is settled on its own row (INV-3239). Its place is the system page, which an admin was sent to and nobody
   // else could open; whoever presses it now, and whether or not the page knows their role yet, lands on that row.
-  side.mine = [{ kind: "exception", ref: "x3", agentId: "ada", place: { view: "system" }, resolution: { kind: "unreported", subject: "mdr-group-listener" } }];
+  side.mine = [{ kind: "exception", ref: "x3", agentId: "ada", place: { view: "system" }, resolution: { kind: "unreported", subject: "group-listener" } }];
   jumped.length = 0;
   renderSideNeeds(); sideList.kids[0]!.press!();
   assert.deepEqual(jumped, ["inbox:x3"], "one place for a routine's notice: its inbox row, never the system page or a bare chat");

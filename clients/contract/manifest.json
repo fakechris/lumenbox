@@ -1,6 +1,6 @@
 {
   "name": "lumenbox-contract",
-  "version": "1.30.27",
+  "version": "1.30.28",
   "api": "1.30",
   "about": "What the LumenBox server promises a client, for lumenbox-ios and lumenbox-android to vendor at a version. Built by scripts/contract-package.mjs; every example fits openapi/v1.openapi.json and every vector replays there.",
   "files": [
@@ -682,8 +682,8 @@
       "operationId": "listTemplates",
       "schema": "TemplatePage",
       "source": "contract test",
-      "sha256": "f7cb955dd27b6ba1374aae9aae0d5d0241877b839491b6c0363f9765f786c7a0",
-      "bytes": 11164
+      "sha256": "9ee26f8ed24454c332cba7cb9f83468e5ac562d20e477664b8bae396a82e148d",
+      "bytes": 10324
     },
     {
       "path": "examples/forward-compat/listTemplates.json",
@@ -691,8 +691,8 @@
       "operationId": "listTemplates",
       "schema": "TemplatePage",
       "source": "examples/responses/listTemplates.json, as a newer server",
-      "sha256": "62260873a0be72ae5f083ea175394a5db2c95db6cbb2acf48fc950beb54ecd90",
-      "bytes": 15466
+      "sha256": "6639803527e82a8b0a9f300b8ef09c881d8a331015b5e8228f923473ada8ff5e",
+      "bytes": 14517
     },
     {
       "path": "examples/responses/listWork.json",
