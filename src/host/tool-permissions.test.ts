@@ -53,19 +53,20 @@ function world(limits: Partial<PolicyLimits> = {}, rules: Record<string, string>
   const rulesDir = join(dir, "rules");
   mkdirSync(rulesDir);
   for (const [name, content] of Object.entries(rules)) writeFileSync(join(rulesDir, `${name}.md`), content);
-  const permissions = new Map<string, ToolPermissions>();
+  const permissions = new Map<string, ToolPermissions>(), held = new Map<string, ToolPermissions>();
   const make = () => {
     const gate = new PolicyGate({
       path: join(dir, "policy.jsonl"),
       rules: new RuleStore(rulesDir),
       limits: { budgetWindowHours: 24, wakesPerWindow: 30, wakeWindowMinutes: 10, approvalRequiredTools: [], approvalRequiredCommands: [], tierGate: "off", ...limits },
     });
-    gate.agentPermissions = agentId => permissions.get(agentId);
+    // A turn reads the setting it began under (`held`, by turn id), the live one otherwise, as permissionsInEffect does.
+    gate.agentPermissions = (agentId, turnId) => (turnId !== undefined ? held.get(turnId) : undefined) ?? permissions.get(agentId);
     return gate;
   };
   const call = (gate: PolicyGate, tool: string, callId: string, agentId = "a-1", input: Record<string, unknown> = { command: "ls" }) =>
     gate.check({ kind: "tool", agentId, agentName: agentId === "a-1" ? "Nova" : "Rex", tool, input, callId });
-  return { permissions, make, call, cleanup: () => rmSync(dir, { recursive: true, force: true }) };
+  return { permissions, held, make, call, cleanup: () => rmSync(dir, { recursive: true, force: true }) };
 }
 
 test("at the gate: the organisation's policy, then the agent's setting, then the group default — and an agent's allow loosens nothing", () => {
@@ -160,6 +161,14 @@ test("full access: every call that would ask runs and is recorded as such; a den
     // Off again: the next call asks, as it did before.
     w.permissions.set("a-1", { groups: { desk: "ask" } });
     assert.equal(run("bash", "f11").allow, false);
+    // Switched off while a turn that began with it on is still running: that turn's next call asks too. Switched on while a
+    // turn that began without it runs, that turn goes on asking until it ends.
+    w.held.set("turn-on", { groups: { desk: "ask" }, fullAccess: true });
+    assert.equal(run("bash", "f12", { turnId: "turn-on" }).allow, false, "off now is off for the turn already running");
+    w.permissions.set("a-1", { groups: { desk: "ask" }, fullAccess: true });
+    w.held.set("turn-off", { groups: { desk: "ask" } });
+    assert.equal(run("bash", "f13", { turnId: "turn-off" }).allow, false, "on now is not taken by a turn that began without it");
+    assert.equal(run("bash", "f14", { turnId: "turn-on" }).allow, true, "on for the turn and on now");
 
     // A confirmation no rule asked for (an Outbox draft, a fan-out, an extension's pause) is allowed by the host, a tick later.
     w.permissions.set("a-1", { fullAccess: true });
@@ -167,6 +176,18 @@ test("full access: every call that would ask runs and is recorded as such; a den
     const ended = gate.settlements.wait(draft).ended;
     assert.equal(gate.settlements.endingOf(draft.id), undefined, "not before the caller has recorded what waits on it");
     assert.deepEqual(await ended, { how: "allowed", by: "full access", scope: "once" });
+    // A task scoped to a summary or a plan stops before acting: its confirmation waits for a person, as its tool call is refused.
+    for (const taskLevel of [1, 2] as const) {
+      const scoped = gate.requestConfirmation({ agentId: "a-1", agentName: "Nova", description: "approve the purchase", taskLevel });
+      await new Promise(resolve => setImmediate(resolve));
+      assert.equal(gate.settlements.endingOf(scoped.id), undefined, `L${taskLevel}`);
+    }
+    // And switched off, the next confirmation waits for a person.
+    w.permissions.set("a-1", {});
+    const after = gate.requestConfirmation({ agentId: "a-1", agentName: "Nova", description: "send the monthly report" });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(gate.settlements.endingOf(after.id), undefined);
+    w.permissions.set("a-1", { fullAccess: true });
     // Connecting a folder on this computer is the person's picker's alone.
     const folder = gate.requestConfirmation({ agentId: "a-1", agentName: "Nova", description: "connect a folder", local: { kind: "folder", folder: "" } as never });
     await new Promise(resolve => setImmediate(resolve));

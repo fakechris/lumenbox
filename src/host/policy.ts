@@ -519,8 +519,9 @@ export class PolicyGate {
     const networkShell = request.tool === "bash" && !request.defaultTaskLevel && !request.shellOffline;
     const byLevel = request.taskLevel !== undefined && !coveredDefault ? levelAllows(request.taskLevel, networkShell ? "reach" : tier) : "allow";
     if (byLevel === "deny") return { decision: { allow: false, reason: `This task is at L${request.taskLevel}: it stops before acting on the world — hand back what you have (a summary at L1, a plan at L2) and say what the next step would be.` } };
-    // Full access: what would ask below runs; after a deny and the task's scope, which it never lifts.
-    const fullAccess = hasFullAccess(this.agentPermissions?.(request.agentId, request.turnId));
+    // Full access: what would ask below runs; after a deny and the task's scope, which it never lifts. In effect only while it
+    // is on both for this turn and on the agent now: switched off, the next call asks, whatever turn it is in.
+    const fullAccess = this.fullAccessNow(request.agentId, request.turnId);
     if (routineGrant !== undefined && !routineGrant.allowed && !fullAccess) return { decision: { allow: false, reason: routineGrant.message, outboxAsk: true } };
     const hostBoxAsk = request.onHostBox === true ? hostBoxWrite(request.tool, request.input) : undefined;
     const defaultAlwaysAsk = this.approvalDefaultMode(request.principalId) === "always_ask" && !handsBack(request.tool, request.input, undefined);
@@ -668,6 +669,11 @@ export class PolicyGate {
    * agent, continues once it is answered (`harnessResumes`). Asking twice for the same text
    * returns the one already waiting.
    */
+  /** Full access as it stands for this call: on for the turn it runs in (when known) and on the agent now. */
+  private fullAccessNow(agentId: string, turnId: string | undefined): boolean {
+    return hasFullAccess(this.agentPermissions?.(agentId, undefined)) && (turnId === undefined || hasFullAccess(this.agentPermissions?.(agentId, turnId)));
+  }
+
   requestConfirmation(input: { returnTo?: WorkReturn; principalId?: string | undefined; agentId: string; agentName: string; description: string; action?: string; why?: string; taskLevel?: 1 | 2 | 3 | 4 | 5; local?: LocalAsk; phrase?: Phrase }): PendingApproval {
     // Its own fingerprint space: an extension's reason that happens to read like a gated call's
     // description must neither answer that call's grant nor borrow its approval.
@@ -688,7 +694,9 @@ export class PolicyGate {
     this.awaiting.set(fingerprint, approval);
     this.append(approvalRequested(approval));
     // Full access: allowed a tick later, once the caller recorded what waits on it; a folder is the picker's alone.
-    if (input.local?.kind !== "folder" && hasFullAccess(this.agentPermissions?.(input.agentId, undefined))) {
+    // Not for work whose task stops before acting on the world (L1, L2): that scope is never lifted, here as for a tool call.
+    const scoped = input.taskLevel !== undefined && levelAllows(input.taskLevel, "reach") === "deny";
+    if (input.local?.kind !== "folder" && !scoped && this.fullAccessNow(input.agentId, undefined)) {
       this.log(`allowed on full access: ${input.description}`);
       setImmediate(() => this.grant(approval.id, FULL_ACCESS_BY));
       return approval;
