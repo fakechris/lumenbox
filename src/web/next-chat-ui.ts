@@ -18,7 +18,7 @@ var chat = { sent: [], agentId: "", conversation: "main", conversations: [], for
   loading: "", loadedFor: "", request: 0, jump: false, liveSurfaces: {}, find: "", changing: "", tail: 0,
   pendingSendNow: new Map(),
   topicsFor: "", topics: {}, topicSeen: {}, topicExtra: [], topicAsked: 0, olderPending: false, focus: "", focusAsked: "",
-  unread: [], expandedMsgs: {}, anchor: null, landed: "", markQuestion: "" }; // what the server's queue says the agent has not read yet (INV-2386), and unfolded long user messages (INV-2545)
+  unread: [], expandedMsgs: {}, anchor: null, landed: "", markQuestion: "", session: null }; // what the server's queue says the agent has not read yet (INV-2386), and unfolded long user messages (INV-2545)
 var chatComposer = { key: "", drafts: new Map(), quotes: new Map(), pending: new Set(), notices: new Map() };
 var markdown = window.markdownit ? window.markdownit({ html: false, linkify: true, breaks: true }) : null;
 
@@ -160,9 +160,9 @@ function renderSide() {
   }
 }
 
-function openChat(agentId) {
+function openChat(agentId, conversation, run) {
   chat.find = ""; $("find").hidden = true; $("find-text").value = "";
-  setChatTarget(agentId); // another agent's half-written words and its thread are not this one's
+  setChatTarget(agentId, conversation, run); // another agent's half-written words and its thread are not this one's
   // Out of another view, the address leaves it too: else ?view=settings stayed and a reload went back to Settings (INV-2324).
   if (next.view !== "chat") { selectView("chat"); writeViewAddress("chat"); }
   document.body.dataset.open = "1";
@@ -183,8 +183,8 @@ function rememberPlace() {
   // The address names the agent only while its conversation is open: that is how readViewAddress reads it back,
   // and a narrow screen showing the list is not in a conversation. Nothing else in the address is touched.
   var url = new URL(location.href), open = !!chat.agentId && document.body.dataset.open === "1";
-  ["agent", "conversation"].forEach(function (key) { url.searchParams.delete(key); });
-  if (open) url.searchParams.set("agent", chat.agentId);
+  ["agent", "conversation", "session", "routine", "box", "run"].forEach(function (key) { url.searchParams.delete(key); });
+  if (open) { url.searchParams.set("agent", chat.agentId); if (typeof sessionAddress === "function") sessionAddress(url); }
   if (url.href !== location.href) history.replaceState(null, "", url);
   try { localStorage.setItem(PLACE_KEY, JSON.stringify({ box: chat.box || "", agent: chat.agentId || "" })); } catch (error) {}
 }
@@ -599,7 +599,7 @@ function renderThread(view) {
     return;
   }
   // What waits on the person is a card: a result to look at, or a request the agent wrote. One the person put off is a pin again until then.
-  var mine = taskRows().filter(function (row) { return row.assigneeId === chat.agentId; }), delivered = mine.filter(function (row) { return nextStateOf(row).key === "review" && !putOff(row); });
+  var mine = taskRows().filter(function (row) { return row.assigneeId === chat.agentId && sessionHolds(row); }), delivered = mine.filter(function (row) { return nextStateOf(row).key === "review" && !putOff(row); });
   var asking = mine.filter(function (row) { return row.status === "blocked" && nextNeedOf(row) && !putOff(row) && (row.conversation || "main") === chat.conversation; });
   // Waiting items show via the top floating pill + centered focus popover (next-focus-ui.ts, INV-2546).
   var settled = receiptsAmong(); placeDock(agent ? needDock(agent) : null, agent);
@@ -673,7 +673,7 @@ function renderChat(view) {
   $("view-hint").textContent = agent ? roleOf(agent) : "";
   $("composer").hidden = !agent;
   $("composer-plus").hidden = !agent || watchOnly(); renderLocalBand(agent); renderPlusMenu(agent); // a file (INV-2492), this computer's folders (INV-2394)
-  renderWatchOnly();
+  renderWatchOnly(); if (typeof sessionCrumb === "function") sessionCrumb(agent);
   syncChatComposer(agent ? chatTarget() : "");
   var shortcut = /Mac/i.test((typeof navigator !== "undefined" && navigator.platform) || "") ? "⌘↵" : "Ctrl+Enter";
   var composerInput = $("composer-text");
@@ -771,7 +771,7 @@ function newMessageId() {
 
 function loadThread() {
   var id = chat.agentId;
-  if (!id) return;
+  if (!id || sessionRead()) return; // one run of a timed task is read from its own record (next-session-ui.ts)
   var read = chatReadBegin(); if (!read) return;
   var request = ++chat.request;
   chat.loading = id; chat.readFailed = "";
@@ -812,7 +812,7 @@ function addressed(text) {
   return other ? { agent: other, text: text.slice(match[0].length) } : null;
 }
 
-function chatTarget() { return JSON.stringify([chat.agentId, chat.conversation]); }
+function chatTarget() { return JSON.stringify([chat.agentId, chat.conversation].concat(sessionRunId() || [])); }
 
 function sizeChatComposer(input) {
   if (!input || !input.style) return;
@@ -893,7 +893,7 @@ async function sendMessage(now) {
       if (stillHere() && to) openChat(agent);
     }
     if (typeof clearChatJump === "function") clearChatJump();
-    if (!reply && stillHere()) { chat.jump = true; loadThread(); }
+    if (!reply && stillHere()) { chat.jump = true; if (!(typeof sessionSaid === "function" && sessionSaid())) loadThread(); }
   } finally {
     chatComposer.pending.delete(key); renderChatSend();
   }
@@ -902,7 +902,7 @@ async function sendMessage(now) {
 /** Live events for the open conversation: words as they come, what it is doing, and a re-read when the turn ends. */
 function applyChatEvent(event) {
   if (!event || event.agentId !== chat.agentId) return;
-  if ((event.conversation || "main") !== chat.conversation) { topicEvent(event); return; }
+  if ((event.conversation || "main") !== chat.conversation || (typeof sessionPast === "function" && sessionPast())) { topicEvent(event); return; }
   if (next.view !== "chat") return;
   if (event.type === "prompt") noteSent(event.agentId, event.conversation, event.messageId, event.text, event.handed, event.at); // from another page of the person's too
   if (event.type === "turn_started") {
@@ -985,7 +985,7 @@ function chatStart() {
   // Back is always to the agents: from a conversation, and from the two views that cut across them.
   $("back").addEventListener("click", function () { enterChat(); delete document.body.dataset.open; render(); });
   var asked = new URLSearchParams(location.search).get("agent"), thread = new URLSearchParams(location.search).get("conversation");
-  if (asked) { chat.agentId = asked; if (thread && thread !== "main") chat.focus = thread; document.body.dataset.open = "1"; }
+  if (asked) { chat.agentId = asked; if (thread && thread !== "main") chat.focus = thread; sessionFromAddress(); document.body.dataset.open = "1"; }
   else if (!/[?&](view|task|pane|import)=/.test(location.search)) recallPlace();
 }
 `;

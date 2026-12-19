@@ -7,7 +7,7 @@
  */
 export const NEXT_SCREEN_JS = `
 var screen2 = {
-  open: false, tab: "overview", box: "", dir: "", root: "", entries: [], error: "", filesRequest: 0,
+  open: false, tab: "desktop", filesOf: "session", box: "", dir: "", root: "", entries: [], error: "", filesRequest: 0,
   mine: {}, recording: {}, pinned: {}, preview: "", previewRequest: 0, previewRaw: false,
   previewLoading: false, previewError: "", previewTruncated: false, previewObjectUrl: "", previewObjectUrlUsed: false, text: null, reviewRef: "", reviewOpen: {}, reviewSig: ""
 };
@@ -52,7 +52,7 @@ function openSandboxFile(path) {
   if (box !== screen2.box) {
     screen2.box = box; screen2.root = ""; screen2.entries = []; screen2.error = ""; screen2.errorCode = ""; screen2.loading = false;
   }
-  screen2.open = true; screen2.tab = "files"; screen2.preview = path; screen2.text = null; screen2.previewReady = false;
+  screen2.open = true; screen2.tab = "files"; screen2.filesOf = "all"; screen2.preview = path; screen2.text = null; screen2.previewReady = false;
   screen2.error = ""; screen2.errorCode = "";
   screen2.previewRequest++; screen2.previewRaw = false; screen2.previewLoading = false; screen2.previewError = ""; screen2.previewTruncated = false;
   screen2.previewFailure = "";
@@ -372,29 +372,33 @@ function renderScreen() {
   pane.hidden = !shown;
   $("screen-toggle").hidden = next.view !== "chat" || !agent;
   $("screen-toggle").setAttribute("aria-pressed", String(shown));
-  if (!shown || screen2.tab !== "overview") screen2.overview = null;
   if (!shown) { body.replaceChildren(); return; }
+  if (typeof sideTabCounts === "function") sideTabCounts(agent);
   document.querySelectorAll("[data-screen]").forEach(function (button) {
     button.setAttribute("aria-pressed", String(button.dataset.screen === screen2.tab));
   });
-  // What is bound to this agent comes first (INV-3243); the tabs are the same for every agent.
-  if (screen2.tab === "overview") { body.replaceChildren(agentOverviewBlock(agent)); return; }
+  // The same four tabs for every agent (INV-3301): two follow the session in the middle, two are the agent's own.
+  if (screen2.tab === "routines") { body.replaceChildren(routinesTab(agent)); return; }
+  if (screen2.tab === "out") { body.replaceChildren(dispatchedTab(agent)); return; }
+  // A background run's own inspector, opened from its chip in the conversation; it has no tab and goes with INV-3302.
   if (screen2.tab === "worker") {
     body.replaceChildren(typeof forkInspectorBlock === "function" ? forkInspectorBlock(agent) : el("p", "empty", t("ui.next.fork.empty")));
     return;
   }
-  if (screen2.tab === "review") {
-    var sig = typeof reviewSignature === "function" ? reviewSignature(agent) : "";
-    if (body.firstChild && body.firstChild.className === "review-pane" && screen2.reviewSig === sig) return;
-    var savedScroll = body.scrollTop || 0;
-    screen2.reviewSig = sig;
-    body.replaceChildren(typeof reviewBlock === "function" ? reviewBlock(agent) : el("p", "empty", t("ui.next.review.empty")));
-    body.scrollTop = savedScroll;
-    return;
-  }
   if (screen2.tab === "files") {
+    // Files is two readings of one question (INV-3301): what this conversation changed and delivered, and everything in the sandbox.
+    var which = filesWhich();
+    if (screen2.filesOf === "session") {
+      var sig = typeof reviewSignature === "function" ? reviewSignature(agent) : "";
+      if (body.lastChild && body.lastChild.className === "review-pane" && screen2.reviewSig === sig) return;
+      var savedScroll = body.scrollTop || 0;
+      screen2.reviewSig = sig;
+      body.replaceChildren(which, typeof reviewBlock === "function" ? reviewBlock(agent) : el("p", "empty", t("ui.next.review.empty")));
+      body.scrollTop = savedScroll;
+      return;
+    }
     if (screen2.box !== screenBox()) loadFiles("");
-    body.replaceChildren(filesBlock()); return;
+    body.replaceChildren(which, filesBlock()); return;
   }
   var box = boxById(agent.boxId);
   if (box && box.connected === false) { body.replaceChildren(offlineScreen(box)); return; }
@@ -472,11 +476,24 @@ function deskControls(agent) {
   return box;
 }
 
+/** Which files the Files tab shows: this conversation's, or all of the sandbox's. */
+function filesWhich() {
+  var bar = el("div", "files-which"), mine = el("button", "seg", t("ui.next.screen.ofSession")), all = el("button", "seg", t("ui.next.screen.allFiles"));
+  mine.type = "button"; mine.setAttribute("aria-pressed", String(screen2.filesOf === "session"));
+  all.type = "button"; all.setAttribute("aria-pressed", String(screen2.filesOf === "all"));
+  mine.addEventListener("click", function () { screen2.filesOf = "session"; screen2.reviewSig = ""; renderScreen(); });
+  all.addEventListener("click", function () { screen2.filesOf = "all"; loadFiles(screen2.dir); });
+  bar.appendChild(mine); bar.appendChild(all);
+  return bar;
+}
+
 function screenStart() {
   $("screen-toggle").addEventListener("click", function () { screen2.open = !screen2.open; renderScreen(); });
   $("screen-close").addEventListener("click", function () { screen2.open = false; renderScreen(); });
   document.querySelectorAll("[data-screen]").forEach(function (button) {
-    button.addEventListener("click", function () { screen2.tab = button.dataset.screen; if (screen2.tab === "files") loadFiles(screen2.dir); else renderScreen(); });
+    button.addEventListener("click", function () { screen2.tab = button.dataset.screen; if (screen2.tab === "out" && typeof sideOutStale === "function") sideOutStale(chat.agentId); // come back to: read again
+      if (screen2.tab === "files" && screen2.filesOf === "all") loadFiles(screen2.dir); else renderScreen();
+    });
   });
 }
 `;

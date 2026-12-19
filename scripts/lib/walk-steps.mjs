@@ -2559,10 +2559,16 @@ export const STEPS = [
       }
       await c.page.locator(".agent .title").getByText("Ada", { exact: true }).first().click();
       await c.page.locator("#screen-toggle").click();
-      const overview = c.page.locator("#screen .overview-pane .row").filter({ hasText: name });
-      await overview.getByRole("button", { name: c.t("ui.next.run.openLast"), exact: true }).click();
-      c.defaultRoutineOpened = await until(c.page, async () => inc(await whole.innerText(), "Result from run 2"), 5000, 100);
-      await c.page.locator("#panel-close").click();
+      // The agent's own timed tasks are a tab beside its conversation (INV-3301): a task opens on its runs, and a run opens in
+      // the middle as a conversation does (INV-3300), holding that run's words and no other's, under a line that goes back.
+      await c.page.locator('[data-screen="routines"]').click();
+      await c.page.locator("#screen .side-tab .row").filter({ hasText: name }).locator(".open").click();
+      await c.page.locator("#screen .side-tab .kid .open").first().click();
+      const middle = c.page.locator("#view .thread");
+      c.defaultRoutineOpened = await until(c.page, async () => inc(await middle.innerText(), "Result from run 2"), 5000, 100)
+        && !inc(await middle.innerText(), "Result from run 1") && inc(await c.page.locator("#session-crumb").innerText(), name);
+      await c.page.locator("#session-crumb button").first().click();
+      c.backInMain = !await c.page.locator("#session-crumb").isVisible();
       await c.api("/api/schedules/pause", { slug });
       await c.open();
     },
@@ -2570,10 +2576,56 @@ export const STEPS = [
       ...want(c.routineSnapshotStale, "the overview must follow a routine-page snapshot taken before the results existed"),
       ...want(!inc(c.runOpenedText, c.t("ui.next.run.inferred")), "the run was matched by time, not by the id its opening carries"),
       ...want(c.runOpened && c.runOpenedOverList && !inc(c.runOpenedText, "Result from run 1"), `the opened run must show its brief and its own words over the list: ${c.runOpenedText}`),
-      ...want(c.defaultRoutineOpened, "the default agent's overview did not open its routine's latest run"),
+      ...want(c.defaultRoutineOpened, "the agent's timed tasks tab did not open its routine's latest run in the middle, alone and under its name"),
+      ...want(c.backInMain, "the line over the run did not go back to the main conversation"),
       ...want(c.routineResultsClose && c.routineResultTexts.join("|") === "Result from run 1|Result from run 2",
         `each run must show its own result: ${JSON.stringify(c.routineResultTexts)}`),
       ...want(inc(c.routineNextTime, c.routineExpectedTime), `next run should use the page's language: ${c.routineNextTime}`),
+    ],
+    needs: 0,
+  },
+  {
+    // INV-3300: the page in the middle is one scope, and everything that acts on "the conversation" asks it. On a run's page
+    // search and export used to go through all of the agent's conversations, and its other topics were marked as read.
+    name: "a run's page is what search, export, its link and the read marks act on: that run, and nothing else of the agent's",
+    act: async c => {
+      const name = "WALK-ROUTINE-RESULT", viewed = [];
+      await c.open();
+      const note = request => { if (new URL(request.url()).pathname === "/api/agents/viewed") viewed.push(request.postDataJSON()?.conversation ?? "main"); };
+      c.page.on("request", note);
+      if (!await c.page.locator("#screen").isVisible()) await c.page.locator("#screen-toggle").click();
+      await c.page.locator('[data-screen="routines"]').click();
+      await c.page.locator("#screen .side-tab .row").filter({ hasText: name }).locator(".open").click();
+      await c.page.locator("#screen .side-tab .kid .open").first().click();
+      const thread = c.page.locator("#view .thread");
+      if (!await until(c.page, async () => inc(await thread.innerText().catch(() => ""), "Result from run 2"), 5000, 100)) throw new Error("the run did not open in the middle");
+      c.scopeConversation = await c.page.evaluate(() => chat.conversation);
+      const found = async words => {
+        await c.page.locator("#thread-more").click(); await c.page.locator("#thread-find").click();
+        await c.page.locator("#find-text").fill(words);
+        await c.page.waitForTimeout(200);
+        const said = await thread.innerText().catch(() => "");
+        await c.page.locator("#find-close").click();
+        return said;
+      };
+      c.scopeFindsOwn = await found("Result from run 2");
+      c.scopeFindsOther = await found("Result from run 1");
+      await c.page.locator("#thread-more").click();
+      const [download] = await Promise.all([c.page.waitForEvent("download"), c.page.locator("#thread-export").click()]);
+      c.scopeExport = readFileSync(await download.path(), "utf8");
+      c.scopeLink = await c.page.evaluate(() => sessionLink());
+      await c.page.waitForTimeout(500);
+      c.page.off("request", note);
+      c.scopeViewedElsewhere = viewed.filter(where => where !== c.scopeConversation);
+      await c.page.locator("#session-crumb button").first().click();
+      await c.page.locator("#screen-close").click();
+    },
+    expect: async c => [
+      ...want(inc(c.scopeFindsOwn, "Result from run 2"), `search on the run's page does not find the run's own words: ${c.scopeFindsOwn}`),
+      ...want(!inc(c.scopeFindsOther, "Result from run 1"), `search on a run's page found another run's words: ${c.scopeFindsOther}`),
+      ...want(inc(c.scopeExport, "Result from run 2") && !inc(c.scopeExport, "Result from run 1"), `the export of a run's page is not that run alone: ${c.scopeExport.slice(0, 600)}`),
+      ...want(/[?&]session=/.test(c.scopeLink) && /[?&]run=/.test(c.scopeLink), `the link of a run's page does not name the run: ${c.scopeLink}`),
+      ...want(c.scopeViewedElsewhere.length === 0, `opening a run marked other conversations as read: ${JSON.stringify(c.scopeViewedElsewhere)}`),
     ],
     needs: 0,
   },
@@ -2589,10 +2641,9 @@ export const STEPS = [
       const runs = () => c.get("/api/schedules/runs?slug=" + encodeURIComponent(slug));
       if (!await until(c.page, async () => (await runs()).runs?.[0]?.outcome === "failed", 10000, 100)) throw new Error("the failed routine did not finish");
       await c.open();
-      await c.page.locator("#screen-toggle").click();
-      const overview = c.page.locator("#screen .overview-pane .row").filter({ hasText: name });
-      await overview.getByRole("button", { name: c.t("ui.next.run.openLast"), exact: true }).click();
-      await c.page.locator("#screen-toggle").click();
+      await c.page.evaluate(() => navigateView("auto"));
+      await c.page.locator("#view .row button.open").filter({ hasText: name }).click();
+      await c.page.locator("#view .runs").getByRole("button", { name: c.t("ui.next.run.open"), exact: true }).first().click();
       const ask = c.page.locator("#panel").getByRole("button", { name: c.lang === "zh" ? /^去问\s*Ada$/ : /^Ask Ada$/ });
       const composer = c.page.locator("#composer-text");
       await ask.click();
@@ -2908,10 +2959,7 @@ export const STEPS = [
         if (fixture.held) {
           const hint = c.t("ui.next.line.reauthorize.automaticAfterAccess", { requester: "Chris" });
           const conversationHint = await c.page.locator(".thread .pin").filter({ hasText: fixture.title }).locator(".why").innerText();
-          await c.page.locator("#screen-toggle").click();
-          const overviewHint = await c.page.locator("#screen .overview-pane [data-work]").filter({ hasText: fixture.title }).locator(".why").innerText();
-          if (![conversationHint, overviewHint].every(text => sq(text) === sq(hint))) throw new Error("expected the original requester's recovery steps in the conversation and overview");
-          await c.page.locator("#screen-close").click();
+          if (sq(conversationHint) !== sq(hint)) throw new Error("expected the original requester's recovery steps in the conversation");
         }
         await c.page.locator('[data-nav="work"]').click();
         await c.page.locator("#view [data-work]").filter({ hasText: fixture.title }).locator("button.open").click();

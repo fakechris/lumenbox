@@ -124,6 +124,7 @@ function upsertChatFork(fork) {
 function handleForkEvent(event) {
   if (!event || event.agentId !== chat.agentId) return false;
   if (event.type === "fork_update" && event.fork) {
+    if (typeof sideOutStale === "function") sideOutStale(event.agentId); // the tab that lists every run sent out (next-side-tabs-ui.ts)
     if ((event.conversation || "main") !== chat.conversation) return false;
     upsertChatFork(event.fork);
     if (next.view === "chat") { render(); renderBackgroundForkBar(); }

@@ -99,7 +99,7 @@ test("an offline local computer has in-panel recovery actions instead of desktop
   vm.runInContext(NEXT_FILE_ICONS_JS, context);
   vm.runInContext(NEXT_SCREEN_JS, context);
   for (const tab of ["desktop", "files"]) {
-    vm.runInContext(`screen2.open = true; screen2.tab = "${tab}"; renderScreen()`, context);
+    vm.runInContext(`screen2.open = true; screen2.tab = "${tab}"; screen2.filesOf = "all"; renderScreen()`, context);
     assert.equal(body.querySelector("h2")!.textContent, "Sandbox not connected");
     assert.match(body.querySelector("p")!.textContent, tab === "files" ? /Connect My computer to see its files/ : /Connect My computer to see its desktop/);
     assert.equal(body.querySelector("iframe"), undefined);
@@ -411,7 +411,7 @@ test("the panel's Files tab reads the open agent's sandbox and says what it is, 
   });
   vm.runInContext(NEXT_FILE_ICONS_JS, context);
   vm.runInContext(NEXT_SCREEN_JS, context);
-  vm.runInContext(`screen2.open = true; screen2.tab = "files"; renderScreen()`, context);
+  vm.runInContext(`screen2.open = true; screen2.tab = "files"; screen2.filesOf = "all"; renderScreen()`, context);
   assert.deepEqual(asked.map(row => row.path), ["/api/files?boxId=grok"], "the sandbox the Desktop tab shows, not the installation's own");
   const text = () => JSON.stringify(body);
   asked[0]!.answer({ root: "/w", path: "/w", entries: [{ name: "report.md", type: "file", size: 12 }] });
@@ -419,7 +419,7 @@ test("the panel's Files tab reads the open agent's sandbox and says what it is, 
   assert.match(text(), /Files in this sandbox's work folder.*report\.md/);
   assert.doesNotMatch(text(), /Upload/, "an upload lands in the installation's own sandbox, so it is not offered beside another one's files");
   vm.runInContext(`screen2.preview = "/w/report.md"; screen2.text = ""; renderScreen()`, context);
-  const links = body.children[0]!.querySelector(".acts")!.children.filter(link => link.tag === "a").map(link => link.attributes.get("href") ?? (link as unknown as { href: string }).href);
+  const links = body.children[1]!.querySelector(".acts")!.children.filter(link => link.tag === "a").map(link => link.attributes.get("href") ?? (link as unknown as { href: string }).href);
   assert.deepEqual(links, ["/api/file?boxId=grok&path=%2Fw%2Freport.md&download=0", "/api/file?boxId=grok&path=%2Fw%2Freport.md&download=1"]);
   vm.runInContext(`screen2.preview = ""; chat.agentId = "ada"; renderScreen()`, context);
   assert.equal(asked[1]!.path, "/api/files?boxId=own", "another agent brings its own sandbox");

@@ -53,7 +53,7 @@ var RECEIPT_KEEP = 86400000;
 
 /** Whether a row still asks something of the person here: a result to look at, or a request nobody has answered. */
 function waitsHere(row) {
-  if (row.assigneeId !== chat.agentId || (row.conversation || "main") !== chat.conversation) return false;
+  if (row.assigneeId !== chat.agentId || !sessionShows(row.conversation)) return false;
   return waitsOnPerson(row); // next-line-ui.ts: answered is the agent's move now
 }
 
@@ -79,7 +79,7 @@ function dockEntries(agent) {
 function listedEntries(agent, standing) {
   var out = [];
   next.mine.forEach(function (item) {
-    if (itemAgent(item) !== agent.id || itemConversation(item) !== chat.conversation || entryFor(standing.concat(out), item)) return;
+    if (itemAgent(item) !== agent.id || !sessionShows(itemConversation(item)) || entryFor(standing.concat(out), item)) return;
     out.push(itemCard(item, agent) || { id: itemEntryId(item), item: item });
   });
   return out;
@@ -442,7 +442,7 @@ function receiptHeard(row) {
  */
 function receiptsAmong() {
   var left = taskRows().filter(function (row) {
-    return row.receipt && row.assigneeId === chat.agentId && (row.conversation || "main") === chat.conversation && Date.now() - Date.parse(row.receipt.at) < RECEIPT_KEEP;
+    return row.receipt && row.assigneeId === chat.agentId && sessionShows(row.conversation) && Date.now() - Date.parse(row.receipt.at) < RECEIPT_KEEP;
   }).sort(function (a, b) { return String(a.receipt.at).localeCompare(String(b.receipt.at)); });
   // What the person wrote is shown as theirs: from the record once the agent has heard it, as a bubble until then.
   left = left.filter(function (row) { return !(receiptSaid(row.receipt) && !row.receipt.heard && receiptHeard(row)); });

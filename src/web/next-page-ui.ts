@@ -18,8 +18,9 @@ import { NEXT_CHAT_JS } from "./next-chat-ui.ts";
 import { NEXT_CHAT_PATH_LINKIFIER_JS } from "./next-chat-path-linkifier-ui.ts";
 import { NEXT_DIAGNOSTICS_JS } from "./next-diagnostics-ui.ts";
 import { NEXT_SCREEN_JS } from "./next-screen-ui.ts";
-import { NEXT_AGENT_OVERVIEW_JS } from "./next-agent-overview-ui.ts";
 import { NEXT_RUN_CSS, NEXT_RUN_JS } from "./next-run-ui.ts";
+import { NEXT_SESSION_CSS } from "./next-session-ui.ts";
+import { NEXT_SIDE_TABS_CSS, NEXT_SIDE_TABS_JS } from "./next-side-tabs-ui.ts";
 import { NEXT_READ_JS } from "./next-read-ui.ts";
 import { NEXT_FILES_JS } from "./next-files-ui.ts";
 import { NEXT_FILE_ICONS_JS } from "./next-file-icons-ui.ts";
@@ -510,6 +511,8 @@ body.electron-mac .side { padding-top: 40px; }
 .panel > header { display: flex; align-items: center; gap: 10px; padding: 14px 18px; border-bottom: 1px solid var(--border); }
 .panel > header .tabs { margin-left: auto; }
 ${NEXT_RUN_CSS}
+${NEXT_SESSION_CSS}
+${NEXT_SIDE_TABS_CSS}
 #member > header .x { margin-left: auto; }
 #panel-who { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .panel > header .x { font-size: 20px; color: var(--muted); width: 28px; margin-left: auto; flex: none; }
@@ -617,7 +620,7 @@ ${NEXT_ACCOUNT_HTML}
   <header class="bar">
     <button class="back" id="back" aria-label="{{ui.next.side.label}}">‹</button>
     <button type="button" class="chat-avatar" id="chat-agent-avatar" aria-label="{{ui.next.member.label}}" title="{{ui.next.member.label}}" hidden></button>
-    <h1 id="view-title"></h1><span class="hint" id="view-hint"></span>
+    <h1 id="view-title"></h1><span class="hint" id="view-hint"></span><span class="session-crumb" id="session-crumb" hidden></span>
     <button class="act" id="screen-toggle" aria-pressed="false" hidden>{{ui.next.screen.toggle}}</button>
     <button class="act" id="thread-more" aria-label="{{ui.next.thread.more}}" title="{{ui.next.thread.more}}" hidden>⋯</button>
     <div class="menu" id="thread-menu" hidden>
@@ -644,6 +647,7 @@ ${NEXT_ACCOUNT_HTML}
   <div class="jumpbar" id="jump-bar" hidden><div class="inner"><button type="button" class="jump-btn" id="chat-jump"></button></div></div>
   <div class="dockbar" id="dock" hidden></div>
   <div class="bg-work-bar" id="bg-work-bar" role="status" hidden></div>
+  <div class="session-note" id="session-note" hidden></div>
   <div class="composer" id="composer" hidden>
     <div class="picker" id="composer-menu" hidden></div>
     <div class="reply-to" id="reply-to" hidden></div>
@@ -663,11 +667,10 @@ ${NEXT_ACCOUNT_HTML}
 <aside class="screen" id="screen" aria-label="{{ui.next.screen.label}}" hidden>
   <header>
     <span class="tabs">
-      <button class="seg" data-screen="overview" aria-pressed="true">{{ui.next.screen.overview}}</button>
-      <button class="seg" data-screen="desktop" aria-pressed="false">{{ui.next.screen.desktop}}</button>
+      <button class="seg" data-screen="desktop" aria-pressed="true">{{ui.next.screen.desktop}}</button>
       <button class="seg" data-screen="files" aria-pressed="false">{{ui.next.screen.files}}</button>
-      <button class="seg" data-screen="review" aria-pressed="false">{{ui.next.screen.review}}</button>
-      <button class="seg" data-screen="worker" aria-pressed="false">{{ui.next.screen.worker}}</button>
+      <button class="seg" data-screen="routines" id="screen-tab-routines" aria-pressed="false">{{ui.next.screen.routines}}</button>
+      <button class="seg" data-screen="out" id="screen-tab-out" aria-pressed="false">{{ui.next.screen.out}}</button>
     </span>
     <button class="x" id="screen-close" aria-label="{{ui.next.act.close}}">×</button>
   </header>
@@ -742,9 +745,9 @@ ${NEXT_PANEL_JS}
 ${NEXT_DIAGNOSTICS_JS}
 ${NEXT_FILE_ICONS_JS}
 ${NEXT_SCREEN_JS}
-${NEXT_AGENT_OVERVIEW_JS}
 ${NEXT_READ_JS}
 ${NEXT_RUN_JS}
+${NEXT_SIDE_TABS_JS}
 ${NEXT_FILES_JS}
 ${NEXT_SETTINGS_WORKSPACE_JS}
 ${NEXT_SETTINGS_JS}

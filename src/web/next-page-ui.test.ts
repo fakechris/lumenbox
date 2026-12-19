@@ -301,17 +301,15 @@ test("automation creation guides an offline user to Computers and preserves the 
   assert.equal(view.find("ui.auto.computerLost"), undefined);
 });
 
-test("member Automations receives connected personal targets from an Overview read", async () => {
+test("member Automations receives connected personal targets from a read made for the timed tasks tab", async () => {
   const settings = { routines: null, runnerAgents: [] }, auto = { read: 0, targets: undefined };
   const screen2 = {};
   const target = { id: "jo-assistant", boxId: "jo-box", name: "Assistant" };
   const installAutomations = pageFunction("installAutomations", { settings, auto });
-  const overview = pageFunction("agentOverviewBlock", {
-    settings, auto, screen2, installAutomations, el: () => ({ appendChild() {} }), t: String,
-    getJson: async () => ({ routineTargets: [target], schedules: [] }),
-    overviewSection() {}, taskRows: () => [], chat: {}, renderScreen() {}, agentRoutines: () => [], overviewRoutineRow() {},
+  const read = pageFunction("sideRoutinesRead", {
+    settings, auto, screen2, installAutomations, getJson: async () => ({ routineTargets: [target], schedules: [] }), renderScreen() {},
   });
-  overview({ id: target.id });
+  read({ id: target.id });
   await Promise.resolve();
   assert.deepEqual(auto.targets, [target]);
 });
@@ -1173,14 +1171,20 @@ const LIST_READS = ["sliceRead", "sliceSoon", "installState", "installAttention"
 /** One function out of the page's own script, run with the globals it reads. */
 function pageFunction(name: string, globals: Record<string, unknown>, locale: "zh" | "en" = "en"): (...args: unknown[]) => unknown {
   const script = pageScripts(NEXT_PAGE(locale)).sort((a, b) => b.length - a.length)[0]!;
-  const start = script.indexOf(`function ${name}(`);
-  assert.ok(start >= 0, `the page has ${name}`);
-  let depth = 0, end = start;
-  for (let i = script.indexOf("{", start); i < script.length; i++) {
-    if (script[i] === "{") depth++;
-    if (script[i] === "}" && --depth === 0) { end = i + 1; break; }
-  }
-  return vm.runInNewContext(`(${script.slice(start, end)})`, withWork(globals)) as (...args: unknown[]) => unknown;
+  const source = (wanted: string) => {
+    const start = script.indexOf(`function ${wanted}(`);
+    assert.ok(start >= 0, `the page has ${wanted}`);
+    let depth = 0;
+    for (let i = script.indexOf("{", start); i < script.length; i++) {
+      if (script[i] === "{") depth++;
+      if (script[i] === "}" && --depth === 0) return script.slice(start, i + 1);
+    }
+    throw new Error(`${wanted} does not end`);
+  };
+  // What every page function asks about the page it is on (next-session-ui.ts): the page's own, unless the test gives its own.
+  const scope = ["sessionRunId", "sessionIsMain", "sessionShows", "sessionHolds"].filter(one => one !== name && !(one in globals)).map(source).join("\n");
+  // Inside a function of their own: declared at the top they would become properties of the globals a test hands on to the next call.
+  return vm.runInNewContext(`(function () { ${scope}\nreturn (${source(name)}); })()`, withWork(globals)) as (...args: unknown[]) => unknown;
 }
 
 /**
@@ -3197,7 +3201,7 @@ test("an agent's topics stay its own: a refresh keeps the older ones, a stale re
   assert.deepEqual(chat.conversations[0], answered, "an older first-page response cannot restore the initial reply or its unread state (INV-2909)");
 
   const doorOf = pageFunction("doorOf", {}), marked = pageFunction("marked", {});
-  const entries = pageFunction("conversationEntries", { chat, doorOf, marked, topicTime: pageFunction("topicTime", { String }) });
+  const entries = pageFunction("conversationEntries", { sessionIsMain: () => true, chat, doorOf, marked, topicTime: pageFunction("topicTime", { String }) });
   chat.conversations = [row("main", "z"), row("feishu-room-t1", "2026-11-16T02:00:00Z", { lastReply: { text: "answered", at: "2026-11-16T02:00:00Z" } })];
   chat.topics = {};
   chat.entries = [{ kind: "text", role: "user", text: "early", at: "2026-11-16T01:00:00Z" }, { kind: "text", role: "user", text: "late", at: "2026-11-16T03:00:00Z" }];
@@ -3242,6 +3246,33 @@ test("the box update's backup is unticked unless the server says otherwise, and 
   assert.equal(redrawn.find(node => node.type === "checkbox")!.checked, true, "the person's tick outlives the redraw");
   boxSet = {};
   assert.equal(draw({ state: {}, backupByDefault: true }).find(node => node.type === "checkbox")!.checked, true, "the server's default, whatever it is");
+});
+
+test("the files beside a page are that page's: a session shows its own work's report, a run none of the conversation's, and no two pages share a drawing", () => {
+  // INV-3300 review: "this conversation's files" showed the main conversation's delivery beside a timed task's page, under one cache key.
+  const rows = [
+    { id: "T-main", assigneeId: "sec", report: { at: "1" } },
+    { id: "T-b", assigneeId: "sec", conversation: "routine/b", report: { at: "2" } },
+    { id: "T-other", assigneeId: "ada", report: { at: "3" } },
+  ];
+  const at = { conversation: "main", run: "" };
+  const globals: Record<string, unknown> = {
+    taskRows: () => rows, screen2: { reviewRef: "" }, collectThreadDiffs: () => [], extractEntityRefs: () => [],
+    chat: at, sessionRunId: () => at.run, chatTarget: () => JSON.stringify(["sec", at.conversation, at.run]),
+  };
+  globals.reviewTasks = pageFunction("reviewTasks", globals); globals.matchReviewTask = pageFunction("matchReviewTask", globals);
+  const tasks = globals.reviewTasks as (agent: unknown) => { id: string }[], signature = pageFunction("reviewSignature", globals) as (agent: unknown) => string;
+  const sec = { id: "sec" };
+  assert.deepEqual(Array.from(tasks(sec), row => row.id), ["T-main", "T-b"], "the main conversation is the agent's whole");
+  const main = signature(sec);
+  at.conversation = "routine/b";
+  assert.deepEqual(Array.from(tasks(sec), row => row.id), ["T-b"], "a timed task's page shows its own work, not the main conversation's");
+  const session = signature(sec);
+  assert.notEqual(session, main, "two pages are two drawings");
+  assert.match(session, /T-b/); assert.doesNotMatch(session, /T-main/);
+  at.run = "r1";
+  assert.equal(tasks(sec).length, 0, "work records its conversation, not its run: beside one run it is not offered as that run's");
+  assert.notEqual(signature(sec), session);
 });
 
 test("a sandbox update's log shows every line kept, follows the newest, and stays where the person scrolled to across redraws", () => {
@@ -4420,6 +4451,7 @@ test("in-conversation entity pills, structured Review / Diff pane, and local hos
   reviewGlobals.collectThreadDiffs = pageFunction("collectThreadDiffs", reviewGlobals);
   reviewGlobals.countDiffStats = pageFunction("countDiffStats", reviewGlobals);
   reviewGlobals.matchReviewTask = pageFunction("matchReviewTask", reviewGlobals);
+  reviewGlobals.sessionHolds = () => true; reviewGlobals.reviewTasks = pageFunction("reviewTasks", reviewGlobals);
   reviewGlobals.reviewSignature = pageFunction("reviewSignature", reviewGlobals);
   const reviewBlock = pageFunction("reviewBlock", reviewGlobals) as (agent: unknown) => Fake;
 

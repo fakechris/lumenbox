@@ -74,7 +74,7 @@ ${extractEntityRefs.toString()}
 /** Opens the right-hand Review pane, optionally highlighting an entity reference clicked in chat. */
 function openReviewPane(refLabel) {
   screen2.open = true;
-  screen2.tab = "review";
+  screen2.tab = "files"; screen2.filesOf = "session"; // what a conversation changed and delivered is the Files tab's (INV-3301)
   screen2.reviewRef = refLabel || "";
   screen2.reviewSig = "";
   renderScreen();
@@ -133,20 +133,23 @@ function matchReviewTask(mine, ref) {
   })[0] || null;
 }
 
+/** The work whose report and files stand beside this page: the agent's, and in a session what that page holds (sessionHolds: beside one run, none). */
+function reviewTasks(agent) { return taskRows().filter(function (row) { return agent && row.assigneeId === agent.id && sessionHolds(row); }); }
+
 /** Stable signature for the Review tab so streaming chat deltas do not tear down expanded files or scroll position. */
 function reviewSignature(agent) {
-  var mine = taskRows().filter(function (row) { return agent && row.assigneeId === agent.id; });
+  var mine = reviewTasks(agent);
   var target = matchReviewTask(mine, screen2.reviewRef || "");
   var diffs = collectThreadDiffs();
   var diffSig = diffs.map(function (f) { return f.path + ":" + f.lines.length; }).join("|");
   var taskSig = target ? [target.id, target.updatedAt || "", target.report ? target.report.at || "" : "", (target.deliverables || []).length].join(":") : "";
-  return [agent ? agent.id : "", screen2.reviewRef || "", taskSig, diffSig].join("::");
+  return [typeof chatTarget === "function" ? chatTarget() : agent ? agent.id : "", screen2.reviewRef || "", taskSig, diffSig].join("::");
 }
 
 /** Structured Review tab in the right pane: delivery report via reportBlock() and collapsible applied file diffs (INV-2547). */
 function reviewBlock(agent) {
   var box = el("div", "review-pane");
-  var mine = taskRows().filter(function (row) { return agent && row.assigneeId === agent.id; });
+  var mine = reviewTasks(agent);
   var ref = screen2.reviewRef || "";
   var target = matchReviewTask(mine, ref);
   var diffs = collectThreadDiffs();

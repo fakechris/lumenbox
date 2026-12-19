@@ -40,8 +40,7 @@ function threadStart() {
     setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
   });
   $("thread-link").addEventListener("click", function () {
-    var url = location.origin + "/?agent=" + encodeURIComponent(chat.agentId) + "&conversation=" + encodeURIComponent(chat.conversation);
-    navigator.clipboard.writeText(url).then(function () { toast(t("ui.next.thread.linkCopied")); }, failed);
+    navigator.clipboard.writeText(sessionLink()).then(function () { toast(t("ui.next.thread.linkCopied")); }, failed);
   });
 }
 
