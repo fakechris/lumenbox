@@ -14,7 +14,7 @@ import { join } from "node:path";
 import { CATALOG_CREWS, type CatalogDomain, catalogDataDir, catalogMenu, expertNamed, legacyTemplatePaths, memberTemplatePath, shelfListing, shelfTemplates } from "./catalog.ts";
 import { catalogMembers } from "./catalog-install.ts";
 import { allowedToolsFrom, KNOWN_TOOL_NAMES } from "./skills.ts";
-import type { BotTemplate } from "./template.ts";
+import { type BotTemplate, pendingOf, renderRecipe } from "./template.ts";
 import { readTemplateAt, readTemplatePath } from "./template-directory.ts";
 import { ROUTINE_DEFAULT_WITHHELD_TOOLS } from "./tools.ts";
 
@@ -125,4 +125,19 @@ test("the CreateAgent menu offers every team template by its slug, the ones that
   assert.ok(crews >= 0);
   for (const crew of CATALOG_CREWS) assert.ok(menu.indexOf(`${crew.slug} (`, crews) > crews, `${crew.slug}: made by CreateAgent`);
   assert.doesNotMatch(menu, /adds themselves|From a template/);
+});
+
+test("the operations assistant starts with a handover alone, without a service or a running schedule", () => {
+  const entry = shelfTemplates().find(item => item.slug === "operations");
+  assert.ok(entry);
+  const read = readTemplateAt(entry.path);
+  assert.ok("template" in read);
+  const { template } = read;
+  assert.equal(template.profile.tools, "desk");
+  assert.deepEqual(template.skills.map(skill => skill.slug), ["ops-duty"]);
+  assert.deepEqual(template.routines, []);
+  assert.deepEqual(pendingOf(template, []), { fillIns: [], connectors: [], bundles: [] });
+  const recipe = renderRecipe(template, { self: "Robin" });
+  const instructions = template.skills[0]!.files["SKILL.md"]!;
+  assert.ok(instructions.length > 0 && recipe.includes(instructions.trim()));
 });

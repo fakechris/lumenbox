@@ -68,6 +68,7 @@ export const FIRST_TASKS = [
     say: "Do tonight's audit now on this repository: https://github.com/jonschlinkert/is-odd . You have no push access here and that is expected: find the one clean-up you would make, make it on a local branch, run the checks, and tell me what the pull request would say. Do not try to push.",
   },
   { slug: "mention-watch", say: "Run a mention check now, here in this chat. Watch terms: \"LumenBox\". Tell me what you find, or that there is nothing new." },
+  { slug: "operations", say: "Take over today’s workshop bookings. Room A seats 20 and is confirmed. Room B seats 40 and has a cancellation pending. Attendance just rose to 32. What needs attention? Use only this handover and do not contact anyone." },
   { slug: "personal-affairs", say: "Do my morning review now." },
   { slug: "ship", to: "Mo", say: "We want a /health endpoint on our Node service that returns the build version. Write the spec and hand it to Lin. Keep it small." },
   { slug: "media-desk", to: "Jian", say: `Turn this into a short article of about 200 words, then pass it to He for a Xiaohongshu note:\n\n${DRAFT}` },
