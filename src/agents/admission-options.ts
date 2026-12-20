@@ -6,6 +6,7 @@ import type { WorkStamp } from "./work-attention.ts";
 export type Lane = "user" | "agent" | "background";
 
 export interface SendFromUserOptions {
+  chatModel?: string;
   execution?: import("./execution-ref.ts").ExecutionRef;
   orgReader?: import("../host/org-reads.ts").MemberStamp;
   jobBatch?: import("./job-receipt.ts").JobBatch;

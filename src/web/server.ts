@@ -327,7 +327,7 @@ import {
 } from "./mcp-server.ts";
 import { McpTokenStore } from "./mcp-tokens.ts";
 import { mountClientApi } from "./client-api/mount.ts";
-import { promptAdmission, type SendMessageDeps, sendMessage } from "./send-message.ts";
+import { consolePrompt, promptAdmission, type SendMessageDeps, sendMessage } from "./send-message.ts";
 import { recordSent } from "./client-api/chat-access.ts";
 import { keptUsage, removeAgent } from "../host/kept-files.ts"; import { keepToConfiguredLimit, limitBytesOf, limitState, withKeptState } from "../host/kept-limit.ts";
 import { reachOf, readerOf } from "./reach.ts";
@@ -2937,7 +2937,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
       questionIdForCall(transcript, questions, id, conversation)), orchestrator.tasks?.path, id, conversation);
   };
   keepToConfiguredLimit(orchestrator.tasks?.path, log); // the kept files' limit: at start, then after each Tell that kept a file (kept-limit.ts)
-  const sendDeps: SendMessageDeps = { has: id => registry.has(id), modelReady: id => modelReady(registry, orchestrator.provider, id), log, // a person's message (send-message.ts)
+  const sendDeps: SendMessageDeps = { has: id => registry.has(id), modelReady: (id, pick) => modelReady(registry, orchestrator.provider, id, pick), log, // a person's message (send-message.ts)
     settleIn: (id, conversation) => orchestrator.settleIn(id, conversation),
     surfaceWork: input => surfaceActionWork({ ...input, surfaces, focus: orchestrator.bus.workAttention, tasks: orchestrator.tasks }), chatKeyFor: id => conversations.chatKeyFor(id),
     pushToChat: (chatKey, text, about) => { void channels.pushToChat(chatKey, text, { kind: "notice", about }); }, turn: (...args) => orchestrator.submit(...args),
@@ -6350,16 +6350,16 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
           send(res, 200, { id: agentId, name: updated.profile.name });
           return;
         }
-        if (await modelReadinessRoute(route, url, registry, orchestrator.provider, refused, body => send(res, 200, body))) return;
+        if (await modelReadinessRoute(route, url, registry, orchestrator.provider, refused, body => send(res, 200, body), callerRole === "admin")) return;
         if (route === "POST /api/prompt") { // one path with a phone's message (send-message.ts)
           const body = await readJson(req), agentId = String(body.agent ?? "");
           if (refused(agentId)) return;
+          if (body.chatModel !== undefined && callerRole !== "admin") { send(res, 403, apiError("role-needed", { need: "admin", role: callerRole })); return; }
           const messageId = typeof body.messageId === "string" && /^[a-zA-Z0-9_-]{1,128}$/.test(body.messageId) ? body.messageId : randomUUID();
-          const text = promptWithFiles(v1.files.uploads, body, agentId, personOf()); // with its files (INV-2492)
+          const text = promptWithFiles(v1.files.uploads, body, agentId, personOf());
           if (text === "upload-unknown" || text === "attachments-too-many") { send(res, 400, apiError(text)); return; }
-          const sent = await sendMessage(sendDeps, { agentId, text, conversation: typeof body.conversation === "string" ? body.conversation : undefined,
-            ...(caller.userId !== undefined ? { userId: caller.userId, orgReader: { member: personOf()!, gateway: gatewayRoster } } : {}), messageId, surfaceAction: body.surfaceAction, workRelation: body.workRelation,
-            sendNow: body.sendNow === true, ...(typeof body.questionId === "string" ? { questionId: body.questionId } : {}) });
+          const sent = await sendMessage(sendDeps, { agentId, text, ...consolePrompt(body), messageId,
+            ...(caller.userId !== undefined ? { userId: caller.userId, orgReader: { member: personOf()!, gateway: gatewayRoster } } : {}) });
           if ("refused" in sent) send(res, sent.status, apiError(sent.refused, sent.vars));
           else if ("failed" in sent) send(res, 500, { error: sent.failed });
           else send(res, 202, { accepted: true, at: sent.at });

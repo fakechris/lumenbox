@@ -6,16 +6,34 @@
  */
 export const NEXT_COMPOSER_JS = `
 var composer = { rows: [], at: 0, kind: "" }; // the skills read for the menu are the store's (store.ui.skillLoad, page-store.ts)
-var modelReadiness = { agent: "", configured: null, request: 0, notice: null };
+var modelReadiness = { agent: "", configured: null, request: 0, notice: null, picks: new Map(), directory: null };
 
 function refreshModelReadiness(agent) {
   var id = agent || chat.agentId, owner = chat.agentId, request = ++modelReadiness.request;
   modelReadiness.agent = owner; modelReadiness.configured = null;
   if (!id) return Promise.resolve(true);
   return getJson("/api/model-readiness?agent=" + encodeURIComponent(id)).then(function (got) {
-    if (request === modelReadiness.request && owner === chat.agentId) { modelReadiness.configured = got.configured; renderModelNotice(); }
+    if (request === modelReadiness.request && owner === chat.agentId) { if (owner === id) modelReadiness.directory = got; modelReadiness.configured = got.configured; renderModelNotice(); }
     return got.configured !== false;
   }, function () { return true; });
+}
+
+function drawChatModel() {
+  var got = modelReadiness.directory, pick = $("chat-model");
+  if (!pick) return;
+  var key = chatTarget(), saved = modelReadiness.picks.get(key);
+  var choices = got && got.choices || [];
+  pick.hidden = watchOnly() || !choices.length && !saved;
+  if (pick.hidden) return;
+  var add = function (value, text) { var node = el("option", "", text); node.value = value; pick.appendChild(node); };
+  pick.replaceChildren();
+  add("", t("ui.next.session.inherit", { name: got && got.model || "…" }));
+  choices.forEach(function (row) { add(row.id, row.model); });
+  if (saved && !choices.some(function (row) { return row.id === saved; })) add(saved, t("ui.next.session.unavailable"));
+  pick.value = saved || "";
+  pick.onchange = function () {
+    if (pick.value) modelReadiness.picks.set(key, pick.value); else modelReadiness.picks.delete(key);
+  };
 }
 
 function renderModelNotice() {
@@ -25,7 +43,8 @@ function renderModelNotice() {
     notice.setAttribute("role", "status");
     $("composer").prepend(notice);
   }
-  if (modelReadiness.agent !== chat.agentId) refreshModelReadiness();
+  if (modelReadiness.agent !== chat.agentId) { modelReadiness.directory = null; refreshModelReadiness(); }
+  if (typeof chatTarget === "function") drawChatModel();
   // One place for the sentence (INV-2311): while Getting started shows its model step, the footer says nothing; the words are the list's.
   notice.replaceChildren(); notice.hidden = modelReadiness.configured !== false || !!settings.listShowsModel;
   if (notice.hidden) return;

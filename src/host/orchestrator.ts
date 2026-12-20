@@ -131,7 +131,7 @@ import { runTurn, type TurnDeps } from "./turn.ts"; import type { HostSink } fro
 import { orThrow, type NotStarted, type TurnOutcome } from "../agents/turn-outcome.ts";
 import { readHandoff, type ToolContext } from "./tools.ts";
 import { createJobWatch } from "./job-watch-host.ts"; import { ConversationState } from "./conversation-state.ts"; import { AgentFacts } from "../web/agent-facts.ts"; import { memberNow } from "../web/member-now.ts";
-import { evalMode, loadConfig } from "../config.ts"; import { FallbackRuntimes, fallbackNames } from "./provider-fallback.ts"; import { setRejectionNote } from "./provider-rest.ts";
+import { evalMode, loadConfig } from "../config.ts"; import { selectedRuntime } from "./chat-model.ts"; import { FallbackRuntimes, fallbackNames } from "./provider-fallback.ts"; import { setRejectionNote } from "./provider-rest.ts";
 import { McpManager } from "./mcp.ts";
 import { mcpServersFrom } from "./mcp-connectors.ts";
 import { CapabilityLedger } from "./mcp-capabilities.ts";
@@ -1843,7 +1843,7 @@ export class Orchestrator {
 
     // Agent identity and runtime are separate: an agent may name its own provider or
     // model, and gets its own client for it. Absent, it runs on the installation's.
-    const primary = this.runtimeForAgent(agent);
+    const primary = this.runtimeForAgent(agent, inbound[0]?.chatModel);
     const { runtime, fallbacks } = childRuntime(inbound[0]?.childScope, agentBoxId, primary,
       this.fallbackRuntimes.for(fallbackNames(agent.profile.fallbackProviders, loadConfig(() => {}).fallbackProviders, primary.provider)));
 
@@ -2160,8 +2160,8 @@ export class Orchestrator {
   private readonly runtimeCache = new Map<string, { client: Anthropic; provider: ProviderProfile }>(); private readonly fallbackRuntimes = new FallbackRuntimes(); runtimeOf(agentId: string): { client: Anthropic; provider: ProviderProfile } { return this.runtimeForAgent(this.registry.get(agentId)); } // and the providers a turn goes on with (INV-1578); the model a guest turn runs on, the agent's own (INV-1708)
 
   resetAgentClients() { this.runtimeCache.clear(); this.fallbackRuntimes.clear(); }
-  private runtimeForAgent(agent: AgentRecord): { client: Anthropic; provider: ProviderProfile } {
-    const provider = effectiveProviderFor(agent.profile, this.provider);
+  private runtimeForAgent(agent: AgentRecord, selection?: string): { client: Anthropic; provider: ProviderProfile } {
+    const provider = selectedRuntime(effectiveProviderFor(agent.profile, this.provider), selection);
     if (provider === this.provider) return { client: this.client, provider: this.provider };
     const key = JSON.stringify(provider);
     const cached = this.runtimeCache.get(key);

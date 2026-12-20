@@ -25,7 +25,6 @@ export type { Lane } from "./admission-options.ts";
  * Turns are serialized per agent and conversation by an exclusive-run queue: one turn at
  * a time in a conversation, so its transcript has a single writer; conversations run side by side.
  */
-
 import { randomUUID } from "node:crypto";
 import { batchLimitsFrom, boundBatch } from "./turn-batch.ts";
 import type { Inbox } from "./inbox.ts";
@@ -93,8 +92,9 @@ interface Unattended { told: boolean; took?: string[]; batch?: Set<string> }
 interface OpeningTurn { inbound: InboundMessage[]; custody?: TurnCustody; started?: StartedTurn }
 
 /** A message a running turn may absorb at a round boundary: the user's, and not a kickoff. */
-function isSteering(message: InboundMessage): boolean {
-  return message.fromId === "user" && message.steerable !== false;
+function isSteering(message: InboundMessage): boolean { return message.fromId === "user" && message.steerable !== false; }
+function sameSpeaker(message: InboundMessage, other?: Pick<InboundMessage, "principalId" | "chatModel">) {
+  return message.principalId === other?.principalId && message.chatModel === other?.chatModel;
 }
 export class AgentBus {
   /** Recent sends per sender→recipient, for the repeat check in `send`. */
@@ -398,7 +398,7 @@ export class AgentBus {
 
     if (isSteering(message)) {
       const key = workerKey(agentId, message.conversation ?? MAIN_CONVERSATION);
-      if (message.principalId === this.active.get(key)?.principalId) {
+      if (sameSpeaker(message, this.active.get(key))) {
         this.steeringListeners.get(key)?.notify();
       }
     }
@@ -473,7 +473,7 @@ export class AgentBus {
     return this.admit(agentId, {
       execution, admissionKind: execution.source === "person" ? "person" : "host",
       id: options.messageId ?? randomUUID(),
-      ...(options.work ? {work: options.work} : {}), ...(options.workRelation?{workRelation:options.workRelation}:{}),
+      ...(options.chatModel ? { chatModel: options.chatModel } : {}), ...(options.work ? {work: options.work} : {}), ...(options.workRelation?{workRelation:options.workRelation}:{}),
       ...(options.audit !== undefined ? { audit: options.audit } : {}),
       ...(options.resumeOf !== undefined ? { resumeOf: options.resumeOf } : {}),
       ...(options.principalId !== undefined ? { principalId: options.principalId, ...(options.orgReader ? { orgReader: options.orgReader } : {}) } : {}),
@@ -528,7 +528,7 @@ export class AgentBus {
     // running turn were drained into one turn together, and the three cards that
     // promised three answers all showed the same one.
     // Different principals must never share the authority of a batched turn.
-    const otherPrincipal = inLane.findIndex(message => message.principalId !== inLane[0]?.principalId);
+    const otherPrincipal = inLane.findIndex(message => !sameSpeaker(message, inLane[0]));
     const sameAuthority = inLane.findIndex(message => message.work?.id !== inLane[0]?.work?.id || message.work?.generation !== inLane[0]?.work?.generation || message.fromId !== inLane[0]?.fromId && chosen === "agent");
     const boundary = Math.min(otherPrincipal < 0 ? inLane.length : otherPrincipal, sameAuthority < 0 ? inLane.length : sameAuthority);
     const samePrincipal = inLane.slice(0, boundary);
@@ -570,7 +570,7 @@ export class AgentBus {
           (this.active.has(workerKey(agentId, conversation)) && message.fromId !== SYSTEM_SENDER && this.registry.has(message.fromId) &&
             this.workAttention?.awaitedResult(agentId, conversation, message) === true) || (isSteering(message) &&
         (!this.userWork || message.work?.id===this.active.get(workerKey(agentId,conversation))?.workId) &&
-        message.principalId === this.active.get(workerKey(agentId, conversation))?.principalId))
+        sameSpeaker(message, this.active.get(workerKey(agentId, conversation)))))
     );
     if (taken.length === 0) return [];
     const work = this.workAttention?.begin(agentId, conversation, taken);
@@ -603,7 +603,7 @@ export class AgentBus {
     const queued = (this.pending.get(agentId) ?? []).some(
       message =>
         (message.conversation ?? MAIN_CONVERSATION) === conversation && isSteering(message) &&
-        message.principalId === this.active.get(workerKey(agentId, conversation))?.principalId
+        sameSpeaker(message, this.active.get(workerKey(agentId, conversation)))
     );
     if (queued) listener();
     return () => {
@@ -775,7 +775,7 @@ export class AgentBus {
     if (!message || !eligible(message)) return false;
     const running = this.active.get(workerKey(agentId, conversation));
     if (running?.controller.canSendNow) {
-      const steer = running.userDriven && messages.filter(eligible).every(row => isSteering(row) && row.principalId === running.principalId &&
+      const steer = running.userDriven && messages.filter(eligible).every(row => isSteering(row) && sameSpeaker(row, running) &&
         (!this.userWork || row.work?.id === running.workId));
       running.controller.abort(steer ? "steer" : "yield");
       this.onEvent({ type: "step_interrupted", agentId, conversation, turnId: running.turnId, reason: SEND_NOW });
@@ -852,7 +852,7 @@ export class AgentBus {
       // One id for the turn (INV-2850): a turn continued in place keeps the id it began under, and the turn ledger is handed this one.
       turnId: first.resumeOf?.continues === true ? first.resumeOf.id : randomUUID(), startedAt: new Date().toISOString(),
       for: side ? "errand" : inbound.some(message => message.goal !== undefined) ? "goal" : first.resumeOf !== undefined ? "resume" : person ? "person" : this.registry.has(first.fromId) ? "colleague" : "host",
-      ...(first.origin !== undefined ? { origin: first.origin } : {}), workId: messageWorkId(first), principalId: first.principalId,
+      ...(first.origin !== undefined ? { origin: first.origin } : {}), workId: messageWorkId(first), principalId: first.principalId, chatModel: first.chatModel,
       ...(first.routineRunId ? { routineRunId: first.routineRunId } : {}),
       controller: new TurnInterrupt(), userDriven: person || (first.resumeOf !== undefined && first.goal === undefined), ...(!side && (ownWork || person || continued) ? { forPerson: true } : {}),
     };

@@ -104,9 +104,11 @@ function heardAt(raw: unknown): { at?: string } {
   return at ? { at } : {};
 }
 
-function stamp(raw: unknown): { at?: string; messageAt?: string; turnId?: string; executionId?: string; textThrough?: number; causedBy?: string[] } {
-  const entry = raw as { at?: unknown; messageAt?: unknown; turnId?: unknown; executionId?: unknown; textThrough?: unknown; causedBy?: unknown };
-  return { ...(Array.isArray(entry.causedBy) ? { causedBy: entry.causedBy.filter((id): id is string => typeof id === "string") } : {}),
+function stamp(raw: unknown): { answeredBy?: string; fallbackFrom?: string; at?: string; messageAt?: string; turnId?: string; executionId?: string; textThrough?: number; causedBy?: string[] } {
+  const entry = raw as { answeredBy?: unknown; fallbackFrom?: unknown; at?: unknown; messageAt?: unknown; turnId?: unknown; executionId?: unknown; textThrough?: unknown; causedBy?: unknown };
+  return { ...(typeof entry.answeredBy === "string" ? { answeredBy: entry.answeredBy } : {}),
+    ...(typeof entry.fallbackFrom === "string" ? { fallbackFrom: entry.fallbackFrom } : {}),
+    ...(Array.isArray(entry.causedBy) ? { causedBy: entry.causedBy.filter((id): id is string => typeof id === "string") } : {}),
     ...(typeof entry.at === "string" && entry.at ? { at: entry.at } : {}),
     ...(entry.messageAt !== undefined ? { messageAt: typeof entry.messageAt === "string" ? entry.messageAt : "" } : {}),
     ...(typeof entry.turnId === "string" ? { turnId: entry.turnId } : {}),
@@ -144,7 +146,7 @@ export type DisplayEntry = (
       decisions?: AskCheckpoint[];
       /** When it was said, from the transcript; absent on entries written before it was kept. */
       at?: string;
-      turnId?: string; executionId?: string; textThrough?: number; causedBy?: string[];
+      turnId?: string; executionId?: string; textThrough?: number; answeredBy?: string; fallbackFrom?: string; causedBy?: string[];
     }
   /** A turn a teammate started: the messages, without the scaffolding around them. */
   | { kind: "peer"; messages: WakeMessage[]; at?: string }

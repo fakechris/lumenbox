@@ -423,6 +423,9 @@ export const STEPS = [
         await c.send(c.w.offlineHintFalse);
         c.offlineSendAccepted = await until(c.page, async () => (await c.seen()).bubbles.some(b => b.text === c.w.offlineHintFalse), 10000, 50);
         await c.idle();
+        const picker = c.page.locator("#chat-model");
+        await picker.selectOption({ index: 1 });
+        const chosen = await picker.locator("option:checked").innerText();
         await c.page.route(pattern, fail);
         await c.page.fill("#composer-text", c.w.failedRequestDraft);
         await c.page.keyboard.press("Enter");
@@ -437,12 +440,15 @@ export const STEPS = [
         c.retryAccepted = await until(c.page, async () => (await c.seen()).bubbles.some(b => b.text === c.w.failedRequestDraft), 10000, 50);
         c.retryClearedDraft = await c.page.locator("#composer-text").inputValue() === "";
         await c.idle();
+        c.modelKept = await until(c.page, async () => await c.page.locator(".msg-time[data-answered-by]").last().getAttribute("data-answered-by") === chosen, 5000, 50);
+        await picker.selectOption("");
       } finally {
         await c.page.unroute(pattern, fail);
         await c.page.evaluate(() => { delete navigator.onLine; });
       }
     },
     expect: async c => [
+      ...want(c.modelKept, "the reply did not use the selected conversation model after retry"),
       ...want(c.offlineSendAccepted, "navigator.onLine=false prevented the reachable backend from accepting a message"),
       ...want(c.failureDraftRetained && !!c.failureNotice, "the failed request did not leave a recoverable draft and notice"),
       ...want(c.retryAccepted && c.retryClearedDraft, "retry did not send the retained draft and clear it after acceptance"),

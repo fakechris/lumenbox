@@ -1,4 +1,5 @@
 import { neutralBrief } from "../host/testing/brief.ts";
+import { toDisplayEntries } from "./transcript.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, existsSync, rmSync } from "node:fs";
@@ -23,10 +24,12 @@ test("missing model auth refuses before admission; configuring a model allows a 
   process.env.HOME = home; process.env.AGENTBOX_HOME = home; process.env.ANTHROPIC_CONFIG_DIR = join(home, "anthropic");
   resetConfigEnvForTests();
   let stop: (() => void) | undefined, base = "";
+  const requests: string[] = [];
   const model = createServer(async (req, res) => {
     let body = "";
     for await (const chunk of req) body += chunk;
     const request = JSON.parse(body);
+    if (request.stream) requests.push(request.model);
     const content = neutralBrief(request.messages[0]?.content)?.content[0]?.text ?? "Hello from Ada.";
     if (!request.stream) {
       res.writeHead(200, { "content-type": "application/json" });
@@ -67,6 +70,23 @@ test("missing model auth refuses before admission; configuring a model allows a 
       await new Promise(resolve => setTimeout(resolve, 20));
     }
     assert.match(readFileSync(turns, "utf8"), /executionId/);
+    const listing = await (await fetch(base + "/api/model-readiness?agent=" + agent.id, { headers })).json();
+    const pick = listing.choices.find((row: {model:string}) => row.model === "gpt-4o") ?? listing.choices.at(-1);
+    assert.ok(pick);
+    const submit = (conversation: string, chatModel?: string) => post("/api/prompt", { agent: agent.id, text: "Next", conversation, chatModel });
+    assert.equal((await submit("main", "unlisted")).status, 409);
+    assert.equal((await submit("topic", pick.id)).status, 202);
+    assert.equal((await submit("main")).status, 202);
+    const answers = (conversation: string) => toDisplayEntries(registry.readTranscript(agent.id, conversation), [])
+      .flatMap(entry => entry.kind === "text" && entry.role === "assistant" ? [entry.answeredBy] : []);
+    const until = Date.now() + 10000;
+    while (!answers("topic").length || answers("main").length < 2) {
+      assert.ok(Date.now() < until, JSON.stringify({ requests, topic: answers("topic"), main: answers("main") }));
+      await new Promise(resolve => setTimeout(resolve, 25));
+    }
+    assert.deepEqual(answers("topic"), [pick.model]);
+    assert.deepEqual(answers("main"), ["fixture", "fixture"]);
+    assert.ok(requests.includes(pick.model));
   } finally {
     stop?.(); model.closeAllConnections(); model.close();
     for (const [key, value] of saved) { if (value === undefined) delete process.env[key]; else process.env[key] = value; }

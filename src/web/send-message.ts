@@ -22,7 +22,7 @@ import type { ErrorCode } from "../i18n/server-errors.ts";
 
 export interface SendMessageDeps {
   has(agentId: string): boolean;
-  modelReady(agentId: string): Promise<boolean>;
+  modelReady(agentId: string, pick?: unknown): Promise<boolean | "model-choice-gone">;
   /** A card press continues the work its card was drawn for (surface-action.ts), or is refused with why. */
   surfaceWork(input: { action: unknown; text: string; agentId: string; conversation: string }): { work?: WorkStamp; taskBinding: { taskId: string; role: "executor" } } | { error: string } | undefined;
   /** The outside chat a conversation belongs to, when it belongs to one. */
@@ -46,6 +46,7 @@ export interface SendMessageDeps {
 }
 
 export interface SendMessage {
+  chatModel?: unknown;
   orgReader?: import("../host/org-reads.ts").MemberStamp;
   agentId: string;
   text: string;
@@ -58,6 +59,14 @@ export interface SendMessage {
   workRelation?: unknown;
   sendNow?: boolean;
   questionId?: string;
+}
+
+export function consolePrompt(body: Record<string, unknown>) {
+  return {
+    chatModel: body.chatModel, conversation: typeof body.conversation === "string" ? body.conversation : undefined,
+    surfaceAction: body.surfaceAction, workRelation: body.workRelation, sendNow: body.sendNow === true,
+    ...(typeof body.questionId === "string" ? { questionId: body.questionId } : {}),
+  };
 }
 
 export type SendResult =
@@ -104,7 +113,9 @@ export async function sendMessage(deps: SendMessageDeps, input: SendMessage): Pr
     const refusal = deps.questionAnswer ? deps.questionAnswer({ agentId, conversation, questionId: input.questionId, ...(input.userId !== undefined ? { userId: input.userId } : {}) }) : "question-not-waiting";
     if (refusal) return { refused: refusal, status: refusal === "question-not-for-you" ? 403 : 409 };
   }
-  if (!(await deps.modelReady(agentId))) return { refused: "model-not-configured", status: 409 };
+  const ready = await deps.modelReady(agentId, input.chatModel);
+  if (ready === "model-choice-gone") return { refused: ready, status: 409 };
+  if (!ready) return { refused: "model-not-configured", status: 409 };
   const surfaceWork = input.surfaceAction ? deps.surfaceWork({ action: input.surfaceAction, text, agentId, conversation }) : undefined;
   if (surfaceWork !== undefined && "error" in surfaceWork) return { refused: "surface-work-unavailable", status: 409, vars: { reason: surfaceWork.error } };
   const chatKey = conversation === MAIN_CONVERSATION ? undefined : deps.chatKeyFor(conversation);
@@ -129,6 +140,7 @@ export async function sendMessage(deps: SendMessageDeps, input: SendMessage): Pr
       resolve({ admitted: true, messageId: input.messageId, conversation, ...(at !== undefined ? { at } : {}) });
     };
     void deps.turn(agentId, text, input.userId !== undefined ? { userId: input.userId } : {}, { execution: personRoot(input.userId), conversation, messageId: input.messageId, ...work,
+      ...(typeof input.chatModel === "string" ? { chatModel: input.chatModel } : {}),
       ...(input.orgReader ? { orgReader: input.orgReader } : {}), onAdmitted, sendNow: input.sendNow === true })
       .then(async refusal => {
         if (refusal !== undefined) {
