@@ -39,7 +39,13 @@ export function controlFor(failure: RoutineRun, other: RoutineRun) {
 }
 
 export function repeatNotice(runs: readonly RoutineRun[], scope: RevisionKey, version: string, trigger: string | undefined) {
-  const [last, prior] = runs.filter(r => !["skipped", "running", "unchanged", "observed"].includes(r.outcome));
+  const recent: RoutineRun[] = [];
+  for (const run of runs) {
+    if (["skipped", "running", "unchanged", "observed"].includes(run.outcome)) continue;
+    recent.push(run);
+    if (recent.length === 2) break;
+  }
+  const [last, prior] = recent;
   if (!last || !prior || !trigger || last.trigger !== trigger || !failedRun(last) ||
       prior.outcome !== last.outcome || prior.code !== last.code || !separate(last, prior)) return "";
   if ([last, prior].some(r => !sameRevision(r, scope, version) || r.retry !== undefined || r.source?.resumedFrom)) return "";

@@ -36,7 +36,8 @@ test("retries, resumed work, shared items and policy changes are not independent
   newer.alertIds = ["same"];
   const notice = (other: RoutineRun) => repeatNotice([newer, other], scope, scope.base, "event");
   assert.match(notice(older), /partial/);
-  assert.match(repeatNotice([newer, run("empty", "unchanged"), older], scope, scope.base, "event"), /partial/);
+  const idle = Array.from({ length: 30 }, (_, i) => run(String(i), "unchanged"));
+  assert.match(repeatNotice([newer, ...idle, older], scope, scope.base, "event"), /partial/);
   assert.equal(repeatNotice([newer, run("quiet", "noop"), older], scope, scope.base, "event"), "");
   for (const other of [
     { ...older, retry: 1 }, { ...older, alertIds: ["same"] },

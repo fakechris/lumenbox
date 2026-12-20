@@ -2569,13 +2569,13 @@ export const STEPS = [
     name: "routine comparison identifies an unreproduced outcome and changed actions " + (previewOnly ? "in preview only" : "before approval"),
     act: async c => {
       const { page } = c, actions = [];
-      const row = { slug: "book-return", name: "Book returns", kind: "schedule", mode: "auto", paused: false, observed: [], lastRun: "2026-01-01T00:00:00Z", process: previewOnly ? undefined : { name: "Catalog" } };
+      const row = { slug: "book-return", name: "Book returns", kind: "schedule", mode: "auto", paused: false, observed: [], process: previewOnly ? undefined : { name: "Catalog" } };
       const actual = { run: "sample", at: "now", result: "blocked", sends: [], tools: [], gaps: [] };
       const before = { result: "done", answer: "Return", human: true, actions: ["ask"] };
       const after = { result: "done", answer: "Wait", human: false, actions: [] };
       const routes = [
         ["**/api/schedules", r => r.fulfill({ json: { defaultBox: "home", schedules: [row], runnerAgents: [] } })],
-        ["**/api/schedules/runs?*", r => r.fulfill({ json: { runs: [] } })],
+        ["**/api/schedules/runs?*", r => r.fulfill({ json: { runs: [{ at: "2026-10-01T00:00:00Z", manual: true, outcome: "blocked" }] } })],
         ["**/api/schedules/review", r => {
           const action = r.request().postDataJSON().action;
           actions.push(action);

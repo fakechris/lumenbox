@@ -476,7 +476,9 @@ function autoRuns(routine) {
 function autoSettingsFold(routine) {
   var body = el("div"), fold = el("details", "fold"), key = autoKey(routine);
   var hook = routine.pastOnly ? null : autoHookBlock(routine);
-  var routes = routine.hostOutbound && !routine.historyUnavailable && canDriveAgents(), reviewed = !routine.historyUnavailable && (routine.process || routine.lastRun) && canDriveAgents();
+  var routes = routine.hostOutbound && !routine.historyUnavailable && canDriveAgents();
+  var hasRuns = routine.lastRun || (auto.runs && auto.runs.runs && auto.runs.runs.length);
+  var reviewed = !routine.historyUnavailable && (routine.process || hasRuns) && canDriveAgents();
   if (!hook && !routes && !reviewed) return null;
   if (hook) body.appendChild(hook);
   if (routes) routineRoutePanel(body, routine);
