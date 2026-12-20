@@ -155,6 +155,7 @@ try {
       await page.locator("#autocancel").click();
       await page.locator("#autocreate").waitFor({ state: "hidden" });
     }
+    await page.unrouteAll({ behavior: "wait" }); // Finish in-flight state reads before disposing their responses.
     assert.deepEqual(errors, []);
     await context.close();
   }
