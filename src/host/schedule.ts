@@ -193,6 +193,11 @@ export class Scheduler {
     return runsOf(this.records, key, { limit, running: this.live.running(key) });
   }
 
+  /** Include the original trigger references only for same-owner learning, not the public run list. */
+  reviewRuns(key: string, limit = 100): RoutineRun[] {
+    return runsOf(this.records, key, { limit, running: this.live.running(key), review: true });
+  }
+
   /**
    * A window that came round and did not run, written down with why (INV-1665). The overlap rule
    * is one reason; a check before the run (INV-1666's credentials) is another through the same door.
@@ -383,7 +388,7 @@ export class Scheduler {
       ...(run.trigger === "event" ? { channel: "match" in skill ? "listener" : "webhook" } : {}),
     }, asked);
     const prepared = prepareGuidance(run, agent, prompt, triggerLength, definition, skill.process, this.revisions,
-      !!this.deps.requestHelp || !!assigned.length, () => this.runs(run.key));
+      !!this.deps.requestHelp || !!assigned.length, () => this.reviewRuns(run.key, 20));
     prompt = prepared.prompt;
     if (!this.record(run.key, "started", { run: run.id, agent, conversation, ...(definition ? { definition } : {}), ...(run.toolScope ? { scope: run.toolScope } : {}), trigger: run.trigger, ...(run.source ? { source: run.source } : {}),
       ...(prepared.process ? { process: prepared.process } : {}),

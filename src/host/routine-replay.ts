@@ -53,7 +53,7 @@ export function sampleOf(run: RoutineRun, entries: readonly unknown[], guidance:
   const visible = tools.slice(0, 40).map(tool => ({ ...tool, replayed: reads.has(tool) }));
   if (visible.some(tool => !tool.replayed && tool.output)) gaps.push("tool-output-withheld");
   const observed = {
-    input: input ? clean(input) : undefined, definition: run.process?.definition, message: source?.messageId,
+    input: input ? clean(input) : undefined, definition: run.process?.definition ?? source?.definition, message: source?.messageId,
     run: run.run, at: run.at, result: run.outcome, code: run.code, reason: clean(run.reason ?? ""), answer: clean(run.said ?? "").slice(0, 1600),
     requestedHelp: isHelpCode(run.code), sends, tools: visible, gaps: [...new Set(gaps)],
   };
@@ -113,7 +113,7 @@ export function replayPair(runs: readonly RoutineRun[], entries: readonly unknow
   for (const row of runs) {
     if (!failedRun(row)) continue;
     const failure = read(row);
-    if (!fallback?.frozen) fallback = failure;
+    if (!fallback || (!fallback.frozen && failure.frozen)) fallback = failure;
     if (!failure.frozen) continue;
     for (const other of runs) {
       if (!controlFor(row, other)) continue;

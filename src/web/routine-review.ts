@@ -4,7 +4,7 @@ import { approveRoutineRoute, routineContentHash, type RoutineGrantLedger } from
 import { processOf } from "../host/routine-process.ts";
 import { parseSkillFile } from "../host/skills.ts";
 import { failedRun, sameRevision } from "../host/routine-learning.ts";
-import { compareRoutine, replayPair } from "../host/routine-replay.ts";
+import { compareRoutine, replayPair, type Sample } from "../host/routine-replay.ts";
 import { redactText } from "../host/secret-redaction.ts";
 import type { Scheduler } from "../host/schedule.ts";
 import { apiError } from "./api-error.ts";
@@ -43,7 +43,9 @@ export async function routineReview(scheduler: Scheduler, body: Record<string, u
   const key = scheduler.keyOf({ slug, boxId });
   const row = (await scheduler.status({ includeListeners: true })).find(r => r.slug === slug && r.boxId === boxId);
   const routes = action === "routes" || action === "grantRoute" || action === "releaseRoutes";
-  if (!row || (routes ? !row.hostOutbound || deps.signedIn?.() !== by : !row.process)) return denied;
+  const previewOnly = !row?.process;
+  if (!row || (routes ? !row.hostOutbound || deps.signedIn?.() !== by :
+    previewOnly && action !== "inspect" && action !== "compare")) return denied;
   const runner = scheduler.runnerDecision({ slug, boxId, ...(row.agent ? { runAs: row.agent } : {}) });
   const agent = runner.agent;
   if (!agent || runner.reason) return denied;
@@ -83,10 +85,9 @@ export async function routineReview(scheduler: Scheduler, body: Record<string, u
     approveRoutineRoute(deps.grants, agent, { slug, contentHash, declaration: selected }, "user:" + by);
     return { status: 200, body: { granted: true } };
   }
-  if (!row.process) return denied;
   const file = live?.files["SKILL.md"];
-  const revision = row.process.revision;
-  if (!live?.contentHash || live.unverified || live.boxId !== boxId || !file || processOf(parseSkillFile(file)).process?.revision !== revision) return stale;
+  const revision = row.process?.revision;
+  if (!live?.contentHash || live.unverified || live.slug !== slug || live.boxId !== boxId || !file || processOf(parseSkillFile(file)).process?.revision !== revision) return stale;
   const base = routineContentHash(live.files);
   const scope = { key, agent, base }, revisions = scheduler.revisions;
   const version = revisions.head(scope), history = revisions.history(scope);
@@ -109,11 +110,18 @@ export async function routineReview(scheduler: Scheduler, body: Record<string, u
     pending.delete(identity);
     return { status: 200, body: { version: decision.id } };
   }
-  const runs = scheduler.runs(key, 100).filter(r => sameRevision(r, scope, version));
-  const conversation = runs.find(failedRun)?.conversation;
-  const entries = conversation ? deps.entries(agent, conversation) : [];
-  const { failure, control } = replayPair(runs.filter(r => r.conversation === conversation), entries, current, redactText);
-  const view = { version, current, previous: revisions.previous(scope), inactive: revisions.inactive(scope), history: history.slice(-10), failed: failure?.observed.run, control: control?.observed.run,
+  const runs = scheduler.reviewRuns(key).filter(r => sameRevision(r, scope, version));
+  let failure: Sample | undefined, control: Sample | undefined;
+  for (const conversation of new Set(runs.filter(failedRun).map(r => r.conversation))) {
+    const entries = conversation ? deps.entries(agent, conversation) : [];
+    const pair = replayPair(runs.filter(r => r.conversation === conversation), entries, current, redactText);
+    if (!failure || (!failure.frozen && pair.failure?.frozen)) failure = pair.failure;
+    if (pair.control) {
+      ({ failure, control } = pair);
+      break;
+    }
+  }
+  const view = { previewOnly, version, current, previous: revisions.previous(scope), inactive: revisions.inactive(scope), history: history.slice(-10), failed: failure?.observed.run, control: control?.observed.run,
     ...(failure ? { failure: failure.observed } : {}) };
   if (action === "inspect") return { status: 200, body: view };
   if (action !== "compare" || version !== body.version || !failure || !control || body.failed !== view.failed || body.control !== view.control) return stale;
@@ -123,6 +131,7 @@ export async function routineReview(scheduler: Scheduler, body: Record<string, u
       return redactText(await deps.draft(agent, prompt, by));
     }, redactText(file), current, failure, control, live.dir + "/SKILL.md");
     if (!allowed() || revisions.head(scope) !== version) return stale;
+    if (previewOnly) return { status: 200, body: { ...view, proposal: report.proposal, comparisons: report.comparisons } };
     pending.set(identity, { ticket: report.ticket, by, version, fingerprint: live.contentHash,
       text: report.proposal, evidence: report.evidence, samples: [view.failed!, view.control!] });
     return { status: 200, body: { ...view, ...report } };

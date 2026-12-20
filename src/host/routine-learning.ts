@@ -7,8 +7,8 @@ import type { RunToken } from "./routine-runs-live.ts";
 
 export function sameRevision(run: RoutineRun, scope: RevisionKey, version: string) {
   return run.agent === scope.agent && run.source?.key === scope.key && !!run.source.triggerLength &&
-    !!run.run && run.run === run.source.runId && run.process?.definition === scope.base &&
-    (!run.source.definition || run.source.definition === scope.base) && (run.process.amendment ?? scope.base) === version;
+    !!run.run && run.run === run.source.runId && (run.process?.definition ?? run.source.definition) === scope.base &&
+    (!run.source.definition || run.source.definition === scope.base) && (run.process?.amendment ?? scope.base) === version;
 }
 
 export function failedRun(run: RoutineRun) {
@@ -39,7 +39,7 @@ export function controlFor(failure: RoutineRun, other: RoutineRun) {
 }
 
 export function repeatNotice(runs: readonly RoutineRun[], scope: RevisionKey, version: string, trigger: string | undefined) {
-  const [last, prior] = runs.filter(r => r.outcome !== "skipped" && r.outcome !== "running");
+  const [last, prior] = runs.filter(r => !["skipped", "running", "unchanged", "observed"].includes(r.outcome));
   if (!last || !prior || !trigger || last.trigger !== trigger || !failedRun(last) ||
       prior.outcome !== last.outcome || prior.code !== last.code || !separate(last, prior)) return "";
   if ([last, prior].some(r => !sameRevision(r, scope, version) || r.retry !== undefined || r.source?.resumedFrom)) return "";
@@ -52,14 +52,14 @@ export function repeatNotice(runs: readonly RoutineRun[], scope: RevisionKey, ve
 export function prepareGuidance(run: RunToken, agent: string, prompt: string, triggerLength: number,
   definition: string | undefined, process: RoutineProcess | undefined, revisions: RoutineRevisions,
   needsSource: boolean, recent: () => RoutineRun[]) {
-  if (process && definition) {
+  if (definition) {
     const scope = { key: run.key, agent, base: definition };
-    const amendment = revisions.history(scope).at(-1);
+    const amendment = process && revisions.history(scope).at(-1);
     if (!run.resumedFrom && run.trigger !== "retry") {
       prompt += repeatNotice(recent(), scope, amendment?.id ?? definition, run.trigger);
     }
     if (amendment) prompt += supplement(amendment.text);
-    process = { ...process, definition, ...(amendment ? { amendment: amendment.id } :
+    if (process) process = { ...process, definition, ...(amendment ? { amendment: amendment.id } :
       revisions.inactive(scope) ? { guidanceInactive: true } : {}) };
   }
   if (needsSource || process || run.trigger === "event") {

@@ -194,7 +194,7 @@ export const CUT_BY_RESTART = "the host restarted while it was running; it was n
  * Folds one routine's ledger lines into runs, newest first. A `started` with no `finished` after
  * it is `running` while this process owns it and `interrupted` once a restart has passed.
  */
-export function runsOf(records: readonly RunRecord[], slug: string, options: { limit?: number; running?: boolean } = {}): RoutineRun[] {
+export function runsOf(records: readonly RunRecord[], slug: string, options: { limit?: number; running?: boolean; review?: boolean } = {}): RoutineRun[] {
   const runs: RoutineRun[] = [];
   const byRun = new Map<string, RoutineRun>();
   const received = new Map<string, number>();
@@ -221,7 +221,7 @@ export function runsOf(records: readonly RunRecord[], slug: string, options: { l
     if (record.event === "finished" && record.retry !== undefined) continue;
     if (record.event === "started") {
       if (open !== undefined) open.outcome = "interrupted";
-      open = { at: record.at, outcome: "running", ...(record.process || record.alertIds ? pick(record, ["trigger", "process", "source", "alertIds"]) : {}),
+      open = { at: record.at, outcome: "running", ...(options.review || record.process || record.alertIds ? pick(record, ["trigger", "process", "source", "alertIds"]) : {}),
         ...pick(record, ["run", "agent", "deliver", "manual", "retry", "conversation", "check", "checkSaid"]) };
       if (record.run) byRun.set(record.run, open);
       if (record.run && record.receivedAt) received.set(record.run, Date.parse(record.receivedAt));

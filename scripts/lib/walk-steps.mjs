@@ -2565,11 +2565,11 @@ export const STEPS = [
     ],
     needs: 0,
   },
-  {
-    name: "routine comparison identifies an unreproduced outcome and changed actions before approval",
+  ...[false, true].map(previewOnly => ({
+    name: "routine comparison identifies an unreproduced outcome and changed actions " + (previewOnly ? "in preview only" : "before approval"),
     act: async c => {
       const { page } = c, actions = [];
-      const row = { slug: "book-return", name: "Book returns", kind: "schedule", mode: "auto", paused: false, observed: [], process: { name: "Catalog" } };
+      const row = { slug: "book-return", name: "Book returns", kind: "schedule", mode: "auto", paused: false, observed: [], lastRun: "2026-01-01T00:00:00Z", process: previewOnly ? undefined : { name: "Catalog" } };
       const actual = { run: "sample", at: "now", result: "blocked", sends: [], tools: [], gaps: [] };
       const before = { result: "done", answer: "Return", human: true, actions: ["ask"] };
       const after = { result: "done", answer: "Wait", human: false, actions: [] };
@@ -2579,7 +2579,7 @@ export const STEPS = [
         ["**/api/schedules/review", r => {
           const action = r.request().postDataJSON().action;
           actions.push(action);
-          const view = { history: [], version: "v", failed: "a", control: "b" };
+          const view = { previewOnly, history: [], version: "v", failed: "a", control: "b" };
           return r.fulfill({ json: action === "inspect" ? view : { ...view, proposal: "Wait", comparisons: [
             { actual, before, after, changes: { baselineMismatch: true, human: true, actions: true } },
           ] } });
@@ -2598,18 +2598,19 @@ export const STEPS = [
         await click("inspect");
         await panel.getByText(c.t("ui.next.review.compare"), { exact: true }).waitFor({ state: "attached" });
         await click("compare");
-        await panel.getByText(c.t("ui.next.review.approve"), { exact: true }).waitFor({ state: "attached" });
+        await panel.getByText(c.t("ui.next.review.proposal"), { exact: true }).waitFor({ state: "attached" });
         if (!await panel.evaluate(el => el.open)) await panel.locator("summary").first().click();
         const text = await panel.innerText();
         c.diffReview = want(["mismatch", "dropHelp", "actionsChanged"].every(k => text.includes(c.t("ui.next.review." + k))) &&
-          actions.join() === "inspect,compare", "review must show differences without approving");
+          text.includes(c.t("ui.next.review.approve")) === !previewOnly &&
+          text.includes(c.t("ui.next.review.previewOnly")) === previewOnly && actions.join() === "inspect,compare", "review must show differences without approving");
       } finally {
         for (const [pattern, serve] of routes) await page.unroute(pattern, serve);
         await c.open();
       }
     },
     expect: async c => c.diffReview, needs: 0,
-  },
+  })),
   {
     name: "routine result and delivery belongs to the selected run even when runs finish close together",
     act: async c => {

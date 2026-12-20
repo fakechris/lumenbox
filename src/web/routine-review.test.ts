@@ -10,9 +10,9 @@ import { routineReview } from "./routine-review.ts";
 
 useTempDirCleanup();
 
-async function fixture(repeated = false) {
+async function fixture(repeated = false, plain = false) {
   const path = join(tempDir("revisions-"), "runs");
-  const files = { "SKILL.md": "---\nprocess: Inventory\n---\nCheck stock", "check.sh": "old" };
+  const files = { "SKILL.md": plain ? "Check stock" : "---\nprocess: Inventory\n---\nCheck stock", "check.sh": "old" };
   const hook = { slug: "watch", boxId: "ops", name: "Watch", path: "/watch", webhook: true, ...processOf(parseSkillFile(files["SKILL.md"])) };
   const entries: unknown[] = [], prompts: string[] = [], model: string[] = [];
   const state = { by: "owner", sends: 0, revoked: 0, fail: false, hold: false };
@@ -337,4 +337,26 @@ test("editing a helper resets learning even if the trigger and instructions look
   f.files["check.sh"] = "changed";
   await f.fire("THIRD");
   assert.doesNotMatch(f.prompts.at(-1)!, /repeat outcome/);
+});
+
+test("a verified routine without a process can learn and simulate, never activate guidance", async () => {
+  const f = await fixture(false, true);
+  await f.fire("SECOND");
+  const scheduler = f.reboot();
+  await f.fire("THIRD");
+  assert.match(f.prompts.at(-1)!, /repeat outcome/);
+  const sends = f.state.sends;
+  const inspect = await f.review("inspect");
+  assert.equal(inspect.status, 200);
+  const result = await f.review("compare", inspect.body);
+  assert.equal(result.status, 200);
+  assert.ok("previewOnly" in result.body && result.body.previewOnly);
+  assert.ok(!("ticket" in result.body));
+  assert.equal((await f.review("approve", result.body)).status, 403);
+  assert.equal((await f.review("rollback", result.body)).status, 403);
+  assert.equal(f.state.revoked, 0);
+  assert.equal(f.state.sends, sends);
+  assert.equal(scheduler.revisions.history(f.scope).length, 0);
+  f.state.by = "someone";
+  assert.equal((await f.review("inspect")).status, 403);
 });

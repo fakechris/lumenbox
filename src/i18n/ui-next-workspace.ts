@@ -84,6 +84,7 @@ export const UI_NEXT_WORKSPACE: Record<string, readonly [zh: string, en: string]
   "ui.next.review.compare": ["生成建议并对照回放","Propose and compare"],
   "ui.next.review.proposal": ["建议的补充指令","Proposed guidance"],
   "ui.next.review.simulation": ["新旧结果均为模型模拟。请核对历史事实和预期成果，回放不证明业务正确。","Both alternatives are simulations. Check them against the recorded facts and intended outcome before approving."],
+  "ui.next.review.previewOnly": ["仅供复盘。这里的建议不会改动任务或影响下次运行。","Review only. Suggestions here cannot change this routine or its next run."],
   "ui.next.review.mismatch": ["原指令没有复现当时的运行结果，无法据此判断改动是否有效。","The current guidance did not reproduce the recorded outcome. This case cannot establish an improvement."],
   "ui.next.review.changedResult": ["预计运行结果有变化","Predicted outcome changed"],
   "ui.next.review.addHelp": ["新指令会请求人工介入","The proposal would ask for human input"],
