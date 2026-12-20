@@ -19,7 +19,7 @@ type Example = z.infer<typeof example>;
 type Groups = z.infer<typeof groups>;
 type Trial = ReturnType<typeof planTrial>;
 type Ask = (prompt: string) => Promise<{ text: string; model: string; tokens: number }>;
-const protocol = "routing-v1";
+const protocol = "routing-v2";
 export const maxOutputTokens = 2048;
 const output = 'Follow the supplied method to route the task. Return only a JSON array of batches [{"to":"destination","items":["id"]}]. Use [] for no batches. Do not perform actions.';
 const propose = 'Propose one short instruction to append to the method to correct the failures while preserving successes. ' +
@@ -61,29 +61,38 @@ export function planTrial(raw: unknown, provider: string) {
   return { data, provider, digest, baseline, maxCalls: dev + 1 + 2 * data.examples.length };
 }
 
-function grade(row: Example, text: string) {
-  if (!row.expected) return "unlabelled";
+type Outcome = { result: string; issues: string[] };
+const unknown = new Set(["unlabelled", "unavailable", "model-changed", "timeout"]);
+
+function grade(row: Example, text: string): Outcome {
+  if (!row.expected) return { result: "unlabelled", issues: [] };
   let actual: Groups;
   try {
     actual = groups.parse(JSON.parse(text));
   } catch {
-    return "invalid-output";
+    return { result: "invalid-output", issues: ["invalid-output"] };
   }
-  if (duplicates(actual)) return "duplicate";
-  const owners = (list: Groups) => new Map(list.flatMap(b => b.items.map(id => [id, b.to] as const)));
-  const want = owners(row.expected), got = owners(actual);
-  for (const [id, to] of got) {
-    if (!want.has(id)) return "unexpected";
-    if (want.get(id) !== to) return "wrong-target";
+  const want = new Map(row.expected.flatMap(b => b.items.map(id => [id, b.to] as const)));
+  const seen = new Set<string>();
+  const issues: string[] = [];
+  for (const { to, items } of actual) {
+    for (const id of items) {
+      if (seen.has(id)) issues.push("duplicate/" + id);
+      if (!want.has(id)) issues.push("unexpected/" + JSON.stringify([id, to]));
+      else if (want.get(id) !== to) issues.push("wrong-target/" + JSON.stringify([id, to]));
+      seen.add(id);
+    }
   }
-  if (got.size < want.size) return "missing";
-  return canonical(actual) === canonical(row.expected) ? "pass" : "grouping";
+  for (const id of want.keys()) if (!seen.has(id)) issues.push("missing/" + id);
+  if (!issues.length && canonical(actual) !== canonical(row.expected)) issues.push("grouping");
+  return { result: issues[0]?.split("/")[0] ?? "pass", issues: issues.sort() };
 }
 
-function compare(before: string, after: string) {
-  if ([before, after].some(x => ["unlabelled", "unavailable", "model-changed"].includes(x))) return "unknown";
-  if (before === "pass") return after === "pass" ? "preserved" : "regressed";
-  return after === "pass" ? "fixed" : "unresolved";
+function compare(before: Outcome, after: Outcome) {
+  if (unknown.has(before.result) || unknown.has(after.result)) return "unknown";
+  if (after.issues.some(issue => !before.issues.includes(issue))) return "regressed";
+  if (before.result === "pass") return "preserved";
+  return after.result === "pass" ? "fixed" : "unresolved";
 }
 
 export async function runTrial(plan: Trial, approved: string, ask: Ask) {
@@ -92,12 +101,14 @@ export async function runTrial(plan: Trial, approved: string, ask: Ask) {
   const skill = data.files["SKILL.md"]!;
   let model = "", tokens = 0, calls = 0;
   const rows: { id: string; split: string; before: string; after: string; change: string }[] = [];
+  const observed = new Map<string, Outcome>();
+  const gaps = new Set<string>();
   const development: { id: string; result: string }[] = [];
   const report = (verdict: string, instruction?: string, candidate?: string) =>
     ({ protocol, provider, model, digest, baseline, candidate, instruction, verdict, development, rows, calls, tokens, maxCalls,
       tasks: data.examples.length,
       regressions: rows.filter(x => x.change === "regressed").map(x => x.id),
-      gaps: rows.filter(x => x.change === "unknown").map(x => x.id),
+      gaps: [...gaps],
     });
   async function query(prompt: string) {
     calls++;
@@ -108,28 +119,31 @@ export async function runTrial(plan: Trial, approved: string, ask: Ask) {
       model ||= reply.model;
       if (model !== reply.model) return { error: "model-changed" } as const;
       return { text: reply.text } as const;
-    } catch {
-      return { error: "unavailable" } as const;
+    } catch (error) {
+      const timedOut = error instanceof Error && ["TimeoutError", "APIConnectionTimeoutError"].includes(error.name);
+      return { error: timedOut ? "timeout" : "unavailable" } as const;
     }
   }
   async function attempt(method: string, row: Example) {
     const answer = await query(output + "\n" + JSON.stringify({ method, task: row.input }));
-    if (answer.error) return answer.error;
+    if (answer.error) return { result: answer.error, issues: [] };
     return grade(row, answer.text);
   }
   const training: { task: string; expected: Groups; result: string }[] = [];
   for (const row of data.examples.filter(x => x.split === "dev")) {
-    const result = await attempt(skill, row);
+    const outcome = await attempt(skill, row);
+    observed.set(row.id, outcome);
+    const result = outcome.result;
+    if (unknown.has(result)) gaps.add(row.id);
     development.push({ id: row.id, result });
-    if (row.expected && result !== "unavailable" && result !== "model-changed") {
+    if (row.expected && !unknown.has(result)) {
       training.push({ task: row.input, result, expected: row.expected });
     }
   }
-  if (!training.some(x => x.result !== "pass")) {
-    return report(training.length === development.length ? "no-failure" : "incomplete");
-  }
+  if (gaps.size) return report("incomplete");
+  if (!training.some(x => x.result !== "pass")) return report("no-failure");
   const suggestion = await query(propose + "\n" + JSON.stringify({ method: skill, training }));
-  if (suggestion.error) return report("incomplete");
+  if (suggestion.error) return { ...report("incomplete"), proposalError: suggestion.error };
   let instruction: string | null;
   try {
     instruction = edit.parse(JSON.parse(suggestion.text)).instruction;
@@ -145,11 +159,16 @@ export async function runTrial(plan: Trial, approved: string, ask: Ask) {
     const first = await attempt(reverse ? revised : skill, row);
     const second = await attempt(reverse ? skill : revised, row);
     const [before, after] = reverse ? [second, first] : [first, second];
-    rows.push({ id: row.id, split: row.split, before, after, change: compare(before, after) });
+    const initial = observed.get(row.id);
+    const unstable = initial && JSON.stringify(initial.issues) !== JSON.stringify(before.issues);
+    const change = compare(before, after);
+    if (unstable || change === "unknown") gaps.add(row.id);
+    rows.push({ id: row.id, split: row.split, before: before.result, after: after.result,
+      change: unstable && change !== "regressed" ? "unstable" : change });
   }
   const has = (value: string) => rows.some(x => x.change === value);
   if (has("regressed")) return report("reject", instruction, candidate);
-  if (has("unknown") || development.length !== training.length) return report("incomplete", instruction, candidate);
+  if (gaps.size) return report("incomplete", instruction, candidate);
   if (has("unresolved") || !has("fixed")) return report("no-gain", instruction, candidate);
   return report("review", instruction, candidate);
 }

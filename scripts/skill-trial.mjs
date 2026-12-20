@@ -23,7 +23,9 @@ async function main(args) {
   }
   const profile = resolveProviderPreset(preset);
   if (!profile?.catalogPreset) throw new Error("Choose a built-in model preset.");
-  const route = [preset, profile.baseUrl ?? "anthropic", profile.model].join("/");
+  const baseUrl = profile.baseUrl ?? (preset === "anthropic" ? "https://api.anthropic.com" : undefined);
+  if (!baseUrl) throw new Error("A fixed provider URL is required.");
+  const route = [preset, baseUrl, profile.model].join("/");
   let data;
   try {
     data = JSON.parse(readFileSync(input, "utf8"));
@@ -39,7 +41,7 @@ async function main(args) {
     return;
   }
   if (approved !== plan.digest) throw new Error("Review a new plan before running.");
-  const client = createClient(profile);
+  const client = createClient({ ...profile, baseUrl });
   const file = await open(report, "wx", 0o600);
   try {
     const result = await runTrial(plan, approved, async prompt => {

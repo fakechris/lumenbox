@@ -69,3 +69,26 @@ test("one improved task cannot compensate for a regression, an interruption or m
     assert.equal(result.rows[1]?.before, failure === "unlabelled" ? "unlabelled" : "pass");
   }
 });
+
+test("a disappearing baseline failure, a lost item on a failed task and a failed development call cannot look like progress", async () => {
+  const extra = { ...examples[0], id: "more", input: "Sort more letters." };
+  const trial = planTrial({ files, examples: [...examples, extra] }, "local/m");
+  for (const mode of ["unstable", "lost", "timeout"]) {
+    let attempts = 0;
+    const result = await runTrial(trial, trial.digest, async prompt => {
+      if (prompt.includes("Propose")) return answer({ instruction: "Combine letters." });
+      if (prompt.includes("Sort 1.")) return answer([group("hidden", "1")]);
+      const changed = prompt.includes("Combine letters.");
+      if (prompt.includes("Sort more")) {
+        attempts++;
+        if (mode === "timeout") throw new DOMException("sensitive text", "TimeoutError");
+        if (mode === "lost" && changed) return answer([group("blue", "A")]);
+        if (!changed && attempts === 2 && mode === "unstable") return answer([group("blue", "A", "B")]);
+      }
+      return answer(changed ? [group("blue", "A", "B")] : [group("blue", "A"), group("blue", "B")]);
+    });
+    assert.equal(result.verdict, mode === "lost" ? "reject" : "incomplete");
+    assert.ok((mode === "lost" ? result.regressions : result.gaps).includes("more"));
+    assert.doesNotMatch(JSON.stringify(result), /sensitive text/);
+  }
+});
