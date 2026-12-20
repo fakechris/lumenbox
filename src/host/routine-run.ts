@@ -9,6 +9,7 @@
  * in, with that chat's history, as before.
  */
 
+import { routineModel } from "./routine-model.ts";
 import { isHelpCode } from "./routine-help.ts";
 import type { TurnOutcome } from "../agents/turn-outcome.ts";
 import { randomUUID } from "node:crypto";
@@ -37,6 +38,7 @@ export type RoutineEnd = { result: RunResult; reason?: string; code?: string; mo
 /** The last lines a chat's conversation holds, oldest first: what the routine judge reads (INV-776). */
 /** Builds the RoutineRunHost facade for Orchestrator. */
 export function buildRoutineHost(host: {
+  providerOf: (agent: string) => import("./provider.ts").ProviderProfile;
   mainReport?: RoutineRunHost["mainReport"];
   registry: RoutineRunHost["registry"];
   bus: RoutineRunHost["bus"];
@@ -58,6 +60,7 @@ export function buildRoutineHost(host: {
 }): RoutineRunHost {
   const log = (line: string) => console.error(`[routine] ${line}`);
   return {
+    modelFor: (key, agent) => routineModel(key, agent, () => host.providerOf(agent)),
     mainReport: host.mainReport, registry: host.registry, bus: host.bus, turns: host.turns, usage: host.usage, generations: host.generations, desktops: host.borrowed, owed: host.owed, log,
     prompt: host.prompt, settleIn: host.settleIn, forks: host.forks, ...(host.chatOf !== undefined ? { chatOf: host.chatOf } : {}), reconcile: host.reconcile,
     delivery: record => ({
@@ -84,6 +87,7 @@ export interface RoutineRunHost {
   settleIn: (agentId: string, conversation: string) => Promise<void>;
   turns?: Parameters<typeof ownRun>[0];
   usage: Parameters<typeof ownRun>[1];
+  modelFor?: (key: string, agent: string) => string | undefined;
   /** Every fork an agent sent, for what a run's forks cost. */
   forks?: (agentId: string) => Parameters<typeof forkedFrom>[0];
   /** A box reconnected under a run makes its result the old incarnation's (INV-1476). */
@@ -146,6 +150,7 @@ async function execute(host: RoutineRunHost, run: RoutineRunInput) {
 
 async function during(host: RoutineRunHost, run: RoutineRunInput, record: AgentRecord, routine: string | undefined, conversation: string) {
   const agentId = record.id;
+  const chatModel = routine !== undefined && run.run && !run.scope ? host.modelFor?.(run.run.key, agentId) : undefined;
   if (routine !== undefined) {
     const { renewed } = openRoutineSession(host.registry, host.bus, agentId, conversation);
     if (renewed !== undefined) host.log?.(`${routine}: its conversation was replaced with an empty one (${renewed}); its checkpoints came along`);
@@ -160,6 +165,7 @@ async function during(host: RoutineRunHost, run: RoutineRunInput, record: AgentR
   const before = host.registry.readTranscript(agentId, conversation).length;
   if (run.current?.() === false) throw new Error("Reminder request no longer active");
   await host.prompt(run.agent, run.prompt, {
+    ...(chatModel ? { chatModel } : {}),
     ...(run.scope ? { childScope: run.scope, orgReader: run.scope.orgReader } : {}),
     ...(run.run?.onAdmitted ? { onAdmitted: run.run.onAdmitted } : {}),
     steerable: false,
@@ -186,7 +192,14 @@ async function during(host: RoutineRunHost, run: RoutineRunInput, record: AgentR
   }
   const unstarted = run.origin !== undefined ? undefined : routineNotStarted(host.bus, agentId, conversation, messageId, record.profile.name);
   const entries = host.registry.readTranscript(agentId, conversation);
-  const ended = (): RoutineEnd => ownRun(host.turns, host.usage, messageId, { agentId, conversations: forkedFrom(host.forks?.(agentId) ?? [], conversation, sinceMs), sinceMs });
+  const ended = (): RoutineEnd => {
+    const models = new Set<string>();
+    const outcome = ownRun(host.turns, host.usage, messageId, {
+      agentId, conversations: forkedFrom(host.forks?.(agentId) ?? [], conversation, sinceMs), sinceMs,
+    }, model => models.add(model));
+    if (run.run && models.size) run.run.models = [...models];
+    return outcome;
+  };
   const stale = (): boolean => stamp !== undefined && host.generations!.stale(stamp, `routine ${run.slug ?? run.identity ?? "ad-hoc"} delivery`);
   return { record, agentId, routine, conversation, messageId, before, entries, unstarted, ended, stale };
 }

@@ -176,6 +176,7 @@ export interface AgentboxConfig {
    */
   skillRoots?: string[];
   /** Up to three provider presets to go on with when the default is out of usage (INV-1578). */
+  routineModels?: Record<string, string>;
   sharedModels?: string[];
   fallbackProviders?: string[];
   /**
@@ -410,6 +411,8 @@ export function loadConfig(onWarn: (message: string) => void = () => {}): Agentb
     ...(readMcpServers(raw.mcpServers, onWarn) !== undefined
       ? { mcpServers: readMcpServers(raw.mcpServers, onWarn) }
       : {}),
+    ...(raw.routineModels && typeof raw.routineModels === "object" && !Array.isArray(raw.routineModels)
+      ? { routineModels: Object.fromEntries(Object.entries(raw.routineModels).filter((row): row is [string, string] => typeof row[1] === "string")) } : {}),
     sharedModels: readStringList(raw.sharedModels, "sharedModels", onWarn),
     ...(readStringList(raw.fallbackProviders, "fallbackProviders", onWarn) !== undefined
       ? { fallbackProviders: readStringList(raw.fallbackProviders, "fallbackProviders", onWarn)!.slice(0, 3) }
@@ -686,11 +689,7 @@ export function egressRelayFromEnv(env: NodeJS.ProcessEnv = process.env): { rela
   return { relay, token };
 }
 
-function readStringList(
-  value: unknown,
-  key: string,
-  warn: (message: string) => void
-): string[] | undefined {
+function readStringList(value: unknown, key: string, warn: (message: string) => void): string[] | undefined {
   if (value === undefined || value === null) return undefined;
   if (!Array.isArray(value)) {
     warn(`config: ${key} must be an array of strings, ignoring it`);
@@ -821,7 +820,7 @@ export function resetConfigEnvForTests(): void {
  * already; the file's own mode says so a second time.
  */
 export function saveConfig(
-  changes: Partial<Record<"provider" | "model" | "baseUrl" | "boxImage" | "boxCpus" | "customModelSlot", string | null>> & Pick<AgentboxConfig, "customModelSlots" | "modelBudgets" | "sharedModels"> & {
+  changes: Partial<Record<"provider" | "model" | "baseUrl" | "boxImage" | "boxCpus" | "customModelSlot", string | null>> & Pick<AgentboxConfig, "customModelSlots" | "modelBudgets" | "sharedModels" | "routineModels"> & {
     env?: Record<string, string | null>;
     channelAllow?: string[] | null;
     /** Up to three fallback provider presets (INV-1578); null or [] clears the list. */
@@ -846,7 +845,7 @@ export function saveConfig(
   if (stored === "unreadable") setAside(path, message => console.error(`config: ${message}`));
   const raw: Record<string, unknown> = typeof stored === "string" ? { ...DEFAULT_CONFIG } : stored;
 
-  for (const key of ["provider", "model", "baseUrl", "wire", "boxImage", "boxCpus", "boxRegion", "boxTimezone", "customModelSlot", "customModelSlots", "modelBudgets"] as const) {
+  for (const key of ["provider", "model", "baseUrl", "wire", "boxImage", "boxCpus", "boxRegion", "boxTimezone", "customModelSlot", "customModelSlots", "modelBudgets", "routineModels"] as const) {
     const value = changes[key];
     if (value === undefined) continue;
     if (value === null) delete raw[key];

@@ -87,6 +87,7 @@ export interface RunRecord {
   /** On a failed `finished`: retry n is coming, so this failure is not counted in the streak yet — not until that retry ends or is closed. */
   retrying?: number;
   /** Tokens billed to that agent between start and finish, on `finished`. */
+  models?: string[];
   tokens?: number;
   /** How long the run took, on `finished`. */
   ms?: number;
@@ -164,6 +165,7 @@ export interface RoutineRun {
   retry?: number;
   retrying?: number;
   ms?: number;
+  models?: string[];
   tokens?: number;
   conversation?: string;
   said?: string;
@@ -228,7 +230,7 @@ export function runsOf(records: readonly RunRecord[], slug: string, options: { l
       const run = open ?? (runs.push({ at: record.at, outcome: "done" }), runs[runs.length - 1]!);
       // A finish that says nothing about its result came from a runner that did not say; it ended, which is done.
       run.outcome = record.result ?? "done";
-      Object.assign(run, pick(record, ["agent", "ms", "tokens", "code", "reason", "retrying", "said", "authority", "effect"]));
+      Object.assign(run, pick(record, ["agent", "ms", "tokens", "models", "code", "reason", "retrying", "said", "authority", "effect"]));
       if (record.retrying !== undefined) waiting = run;
       open = undefined;
     } else if (record.event === "skipped") {

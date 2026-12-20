@@ -1,11 +1,14 @@
 import assert from "node:assert/strict";
 import { rmSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
 import { createServer } from "node:http";
 import { basename, dirname, join } from "node:path";
 import { test } from "node:test";
 import { AgentRegistry } from "../agents/registry.ts";
 import { AttachedBoxProvisioner } from "../box/provisioner.ts";
 import { BOXD_PROTOCOL } from "../protocol/index.ts";
+import { routineModel } from "../host/routine-model.ts";
+import { resolveProviderPreset } from "../host/provider.ts";
 import { startWebServer } from "./server.ts";
 import { sessionCookie, sessionKey } from "./session.ts";
 
@@ -73,6 +76,33 @@ test("new routines stay paused until explicitly turned on, then reach preflight 
       assert.equal(entry?.paused, true);
       const path = [...files.keys()].find(file => file.endsWith(`/${slug}/SKILL.md`))!;
       assert.match(files.get(path)!, /^paused: true$/m);
+      if (triggerType === "schedule") {
+        const state = await (await fetch(base + "/api/schedules", { headers })).json();
+        const row = state.schedules.find((item: { slug: string }) => item.slug === slug);
+        const choice = state.modelChoices[row.runnerId][0];
+        const selection = { slug, runnerId: row.runnerId, boxId: row.boxId ?? state.defaultBox, model: choice.id };
+        const original = files.get(path);
+        assert.equal((await post("/api/schedules/model", { ...selection, boxId: "elsewhere" })).status, 404);
+        assert.equal((await post("/api/schedules/model", { ...selection, model: "unknown" })).status, 409);
+        assert.equal((await post("/api/schedules/model", selection)).status, 200);
+        const profile = () => resolveProviderPreset(JSON.parse(choice.id)[0])!;
+        assert.equal(routineModel(slug, row.runnerId, profile), choice.id);
+        const driver = { cookie: sessionCookie("web:bo", sessionKey("test-ui")).split(";")[0]!, "content-type": "application/json" };
+        const another = await fetch(base + "/api/schedules/model", { method: "POST", headers: driver, body: JSON.stringify({ ...selection, model: "" }) });
+        assert.equal(another.status, 403);
+        const reloaded = execFileSync(process.execPath, ["--experimental-transform-types", "--input-type=module", "-e", [
+          'import { routineModel } from "./src/host/routine-model.ts";',
+          'import { resolveProviderPreset } from "./src/host/provider.ts";',
+          'process.stdout.write(routineModel(process.argv[1], process.argv[2], () => resolveProviderPreset(process.argv[3])));',
+        ].join("\n"), slug, row.runnerId, JSON.parse(choice.id)[0]], { encoding: "utf8" });
+        assert.equal(reloaded, choice.id);
+        assert.equal(routineModel(slug + "@another", row.runnerId, profile), undefined);
+        assert.equal(routineModel(slug, "another", profile), undefined);
+        assert.throws(() => routineModel(slug, row.runnerId, () => resolveProviderPreset("custom")!), /no longer available/);
+        assert.equal((await post("/api/schedules/model", { ...selection, model: "" })).status, 200);
+        assert.equal(routineModel(slug, row.runnerId, profile), undefined);
+        assert.equal(files.get(path), original);
+      }
       if (triggerType === "schedule") assert.match(files.get(path)!, /^timezone: "America\/New_York"$/m);
       else assert.doesNotMatch(files.get(path)!, /^timezone:/m);
 

@@ -135,3 +135,23 @@ test("a clarification cannot become a successful business delivery", async () =>
   assert.equal(end.result, "blocked");
   assert.deepEqual(w.results.list(), []);
 });
+
+test("manual and timed runs use the scheduled choice and record actual turn models (INV-3326)", async () => {
+  for (const trigger of ["window", "manual"] as const) {
+    const w = hostFor(tempDir("routine-choice-"), () => {});
+    const sent: Array<string | undefined> = [];
+    const send = w.host.prompt;
+    w.host.prompt = async (agent, text, options) => { sent.push(options.chatModel); await send(agent, text, options); };
+    w.host.modelFor = (key, agent) => {
+      assert.equal(key, w.run.key);
+      assert.equal(agent, w.mia.id);
+      return "choice";
+    };
+    w.host.turns = { turnsOf: () => ({ ids: new Set(["own"]), ends: [{ how: "done" }] }) };
+    w.host.usage.spentByTurns = (ids, onModel) => { if (ids.has("own")) onModel?.("actual"); return 0; };
+    const run = { ...w.run, trigger };
+    await runRoutine(w.host, { agent: w.mia.id, prompt: "Read the brief", slug: "brief", run });
+    assert.deepEqual(sent, ["choice"]);
+    assert.deepEqual(run.models, ["actual"]);
+  }
+});

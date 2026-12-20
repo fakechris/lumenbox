@@ -83,7 +83,7 @@ function runsPath(routine, limit) { return "/api/schedules/runs?slug=" + encodeU
 function invalidateAuto() { auto.read++; settings.routines = null; autoHooksForget(); }
 function reloadAuto() { invalidateAuto(); render(); }
 function installAutomations(got) {
-  auto.home = got.defaultBox;
+  auto.home = got.defaultBox; auto.modelChoices = got.modelChoices || {};
   auto.places = got.boxes;
   auto.targets = got.routineTargets;
   settings.routines = got.schedules || [];
@@ -386,11 +386,31 @@ function runLine(run, routine) {
   return line;
 }
 
+function routineModelPicker(routine) {
+  var choices = (auto.modelChoices || {})[routine.runnerId] || [];
+  if (routine.selectedModel === undefined || !choices.length && !routine.selectedModel) return null;
+  var rows = [["", t("ui.next.config.default")]];
+  choices.forEach(function (row) { rows.push([row.id, row.model]); });
+  if (routine.selectedModel && !choices.some(function (row) { return row.id === routine.selectedModel; })) {
+    rows.push([routine.selectedModel, t("ui.next.session.unavailable")]);
+  }
+  var picker = selectOf(rows, routine.selectedModel);
+  picker.style.maxWidth = "100%";
+  picker.addEventListener("change", function () {
+    picker.disabled = true;
+    postJson("/api/schedules/model", { slug: routine.slug, boxId: routine.boxId || auto.home, runnerId: routine.runnerId, model: picker.value })
+      .then(function () { toast(t("ui.next.settings.saved2")); reloadAuto(); }, function (error) {
+        picker.value = routine.selectedModel; picker.disabled = false; failed(error);
+      });
+  });
+  return labelled(t("ui.next.auto.modelChoice"), picker);
+}
 function autoRuns(routine) {
   // Read in the order a person asks (INV-3264): what it is and how it stands; what waits on them; its last run; the earlier ones;
   // and, folded after those, the address and permissions that are set once.
   var box = el("div", "runs"), more = autoSettingsFold(routine);
   if (!routine.pastOnly) autoDetailHead(box, routine);
+  var picker = routineModelPicker(routine); if (picker) box.appendChild(picker);
   if (routine.historyUnavailable) box.appendChild(el("p", "warn", t("ui.next.review.unavailable")));
   if (!auto.runs) {
     box.appendChild(el("p", "why", t("ui.next.auto.reading")));

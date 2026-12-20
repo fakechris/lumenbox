@@ -379,10 +379,11 @@ export class UsageLog {
   }
 
   /** The billed tokens of these turns (INV-2153): a routine run's cost, by its turns' ids rather than its agent's clock. */
-  spentByTurns(turnIds: ReadonlySet<string>): number {
+  spentByTurns(turnIds: ReadonlySet<string>, onModel?: (model: string) => void): number {
     let total = 0;
     for (const record of this.since(0, Number.MAX_SAFE_INTEGER)) {
       if (record.turnId === undefined || !turnIds.has(record.turnId)) continue;
+      if (record.kind === "turn") onModel?.(record.model);
       total += record.inputTokens + record.outputTokens + record.cacheReadTokens + record.cacheWriteTokens;
     }
     return total;

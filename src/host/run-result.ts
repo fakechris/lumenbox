@@ -70,12 +70,13 @@ export function describeRunResult(counts: RunCounts): string {
  */
 export function ownRun(
   turns: { turnsOf(messageId: string): { ids: Set<string>; ends: { how: string; category?: string; modelFailure?: string }[] } } | undefined,
-  usage: { spentByTurns(turnIds: ReadonlySet<string>): number; spentInConversations?(agentId: string, conversations: ReadonlySet<string>, sinceMs: number): number },
+  usage: { spentByTurns(turnIds: ReadonlySet<string>, onModel?: (model: string) => void): number; spentInConversations?(agentId: string, conversations: ReadonlySet<string>, sinceMs: number): number },
   messageId: string,
-  forked?: { agentId: string; conversations: ReadonlySet<string>; sinceMs: number }
+  forked?: { agentId: string; conversations: ReadonlySet<string>; sinceMs: number },
+  onModel?: (model: string) => void
 ): { result: RunResult; reason?: string; code?: string; modelFailure?: string; tokens: number } {
   const { ids, ends } = turns?.turnsOf(messageId) ?? { ids: new Set<string>(), ends: [] };
-  const tokens = usage.spentByTurns(ids) + (forked !== undefined && forked.conversations.size > 0 ? usage.spentInConversations?.(forked.agentId, forked.conversations, forked.sinceMs) ?? 0 : 0);
+  const tokens = usage.spentByTurns(ids, onModel) + (forked !== undefined && forked.conversations.size > 0 ? usage.spentInConversations?.(forked.agentId, forked.conversations, forked.sinceMs) ?? 0 : 0);
   // A command on this computer it was refused (INV-2394): not done; the record names the command, the page says why in words.
   const local = takeRoutineRefusal(ids);
   if (local !== undefined) return { result: "partial", code: NEEDS_THIS_COMPUTER, reason: local.slice(0, 300), tokens };

@@ -48,6 +48,7 @@ type Started = { ok: true } | { ok: false; reason: string };
  * told of them — given up when the run ends having started, and by no other run.
  */
 export interface Run extends AuthorityCarrier {
+  models?: string[];
   onAdmitted?: () => void;
   admitted?: true;
   reconcile?: boolean;
