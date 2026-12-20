@@ -299,8 +299,8 @@ export function otlpTracer(baseUrl: string, options?: OtlpTracerOptions): Tracer
                 ? { code: 1 }
                 : {
                     code: 2,
-                    // Bounded: provider errors can carry a whole request echo.
-                    message: (error instanceof Error ? error.message : String(error)).slice(0, 300),
+                    // A provider error can echo the full input, including secrets.
+                    message: "Operation failed",
                   },
           });
           if (queue.length >= flushAt) void flush();
@@ -341,4 +341,22 @@ export function tracerFromEnv(env: NodeJS.ProcessEnv = process.env): Tracer | un
     agentVersion: env.AGENTBOX_TRACE_VERSION?.trim() || undefined,
   };
   return otlpTracer(url, { auth, features, log: line => console.error(`[trace] ${line}`) });
+}
+
+
+// Model attempts include provider switches. Keep them independent of retry budgets.
+export function traceAttempts(executionId: string, continuation: number) {
+  let lastRound = -1, count = 0;
+  return (round: number, profile: { label: string; model: string }) => {
+    if (round !== lastRound) { lastRound = round; count = 0; }
+    return {
+      [GENAI_SEMCONV.attributes.providerName]: genAiProviderName(profile.label),
+      [GENAI_SEMCONV.attributes.legacySystem]: profile.label,
+      [GENAI_SEMCONV.attributes.requestModel]: profile.model,
+      "agentbox.execution_id": executionId,
+      "agentbox.continuation": continuation,
+      "agentbox.round": round,
+      "agentbox.attempt": ++count,
+    };
+  };
 }

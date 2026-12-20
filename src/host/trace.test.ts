@@ -6,7 +6,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { otlpTracer, tracerFromEnv, tracesEndpoint, GENAI_SEMCONV, genAiProviderName } from "./trace.ts";
+import { traceAttempts, otlpTracer, tracerFromEnv, tracesEndpoint, GENAI_SEMCONV, genAiProviderName } from "./trace.ts";
 
 interface Posted {
   url: string;
@@ -80,7 +80,7 @@ test("a span is posted as OTLP JSON with the turn's trace id and encoded attribu
   assert.deepEqual(attrs["agentbox.cached"], { boolValue: true });
 });
 
-test("a span ended with an error is sent, marked failed, its message bounded", async () => {
+test("a span ended with an error is sent, marked failed, without provider response text", async () => {
   const posted: Posted[] = [];
   const tracer = otlpTracer("http://collector:4318", { fetchImpl: capturingFetch(posted) });
 
@@ -89,7 +89,7 @@ test("a span ended with an error is sent, marked failed, its message bounded", a
 
   const [sent] = posted[0]!.body.resourceSpans[0].scopeSpans[0].spans;
   assert.equal(sent.status.code, 2, "STATUS_CODE_ERROR");
-  assert.ok(sent.status.message.length <= 300, `the message is bounded, was ${sent.status.message.length}`);
+  assert.equal(JSON.stringify(sent).includes("xyyyyy"), false);
 });
 
 test("a bad trace-id hint gets a fresh valid one instead of a broken trace", async () => {
@@ -194,4 +194,10 @@ test("tracerFromEnv reads feature flags from environment", () => {
   assert.equal(plain!.features.tools, false, "tools off by default");
   assert.equal(plain!.features.messages, false, "messages off by default");
   assert.equal(plain!.features.agentVersion, undefined, "no version by default");
+});
+
+test("an ordinary retry advances the attempt without consuming the next round's first attempt", () => {
+  const attempt = traceAttempts("exec", 1);
+  const profile = { label: "provider", model: "model" };
+  assert.deepEqual([0, 0, 1].map(round => attempt(round, profile)["agentbox.attempt"]), [1, 2, 1]);
 });
