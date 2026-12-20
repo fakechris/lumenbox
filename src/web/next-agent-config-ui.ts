@@ -43,14 +43,10 @@ function modelFields(agent) {
   var teams = field(t("ui.next.config.teams"), (agent.tags || []).join(", "));
   var providerLabel = el("label", "", t("ui.next.config.provider")), scopeLabel = el("label", "", t("ui.next.config.scope"));
   var option = function (select, value, text, chosen) { var node = el("option", "", text); node.value = value; node.selected = chosen; select.appendChild(node); };
-  var suggestions = el("datalist");
-  suggestions.id = "agent-model-names";
-  model.input.setAttribute("list", suggestions.id);
-  model.label.appendChild(suggestions);
+  var picker = modelPicker(model.label, model.input, "agent-model-names");
   var suggest = function () {
     var chosen = (agentConfig.presets || []).find(function (p) { return p.name === (provider.value || agentConfig.defaultProvider); });
-    suggestions.replaceChildren();
-    (chosen && chosen.models || []).forEach(function (id) { option(suggestions, id, "", false); });
+    picker.fill(chosen);
   };
   var selectedProvider, selectedScope;
   provider.addEventListener("change", function () { selectedProvider = provider.value; suggest(); });
@@ -87,7 +83,7 @@ function modelFields(agent) {
     getJson("/api/scopes").then(function (got) { agentConfig.scopes = got.scopes || []; fill(); }, function () { agentConfig.scopes = []; });
   }
   return {
-    nodes: [providerLabel, model.label, teams.label, scopeLabel],
+    nodes: [providerLabel, picker.row, teams.label, scopeLabel],
     value: function () {
       var body = { provider: provider.value, model: model.input.value.trim(), tags: teams.input.value.split(",").map(function (tag) { return tag.trim(); }).filter(Boolean) };
       if (!scopeLabel.hidden) body.scopeId = scope.value;

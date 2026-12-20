@@ -87,7 +87,7 @@ test("installation and organisation are an admin's; a person's own access is the
     assert.equal(await status("/api/channels", vic), 403, "viewers cannot read invitation secrets");
     assert.equal(await status("/api/config", dana, { provider: "anthropic" }), 403, "provider");
     for (const jar of [dana, vic]) {
-      for (const route of ["/api/config/test", "/api/long-work", "/api/box/up", "/api/boxes/attach", "/api/boxes/update", "/api/boxes/detach"]) {
+      for (const route of ["/api/config/models/minimax", "/api/config/test", "/api/long-work", "/api/box/up", "/api/boxes/attach", "/api/boxes/update", "/api/boxes/detach"]) {
         assert.equal(await status(route, jar, {}), 403, route);
       }
     }

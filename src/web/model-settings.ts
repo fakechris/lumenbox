@@ -1,8 +1,14 @@
-import { directory } from "./model-directory.ts";
+import { chinaModels, directory } from "./model-directory.ts";
 import { knownContextWindow } from "../host/context-window.ts";
 import { policyForModel } from "../host/compaction.ts";
 import { budgetKeys, savedBudgets, validBudget } from "../host/model-budget.ts";
 export { directory };
+
+export async function refreshChinaModels(live: ProviderProfile, config: AgentboxConfig) {
+  const ids = await chinaModels(modelProbeProfile("minimax", live, config));
+  if (ids) return { official: true, refreshed: Date.now(), models: { minimax: ids } };
+  return directory.refresh();
+}
 import { lockedConfigEnv, configCredentialSource, type AgentboxConfig } from "../config.ts";
 import { bindLegacyAgents, agentSlotName, slotOptions, customModelSlots, customSlotName, DEFAULT_CUSTOM_MODEL_SLOT, type CustomModelSlot, MIN_COMPACT_AT_TOKENS } from "../config-custom-models.ts";
 import { OpenAIWireError } from "../host/openai-wire.ts";

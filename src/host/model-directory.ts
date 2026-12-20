@@ -9,6 +9,10 @@ export const sources = {
 type Listing = { id?: unknown; status?: unknown; tool_call?: unknown; release_date?: unknown; modalities?: { output?: unknown } };
 type Directory = Record<string, { id?: unknown; models?: Record<string, Listing> }>;
 
+export function validModelId(id: unknown): id is string {
+  return typeof id === "string" && /^[a-zA-Z0-9][a-zA-Z0-9._:/+-]{0,159}$/.test(id) && !id.includes("..");
+}
+
 /** Suggestions only. Never import prices, limits, addresses or permissions into the running host. */
 export function modelNames(directory: Directory) {
   const picks: Record<string, string[]> = {};
@@ -17,7 +21,7 @@ export function modelNames(directory: Directory) {
     if (row?.id !== source || !row.models) continue;
     const names = Object.entries(row.models).filter(([id, item]) => {
       if (item?.id !== id || item.tool_call !== true || item.status === "deprecated") return false;
-      if (!/^[a-zA-Z0-9][a-zA-Z0-9._:/+-]{0,159}$/.test(id) || id.includes("..")) return false;
+      if (!validModelId(id)) return false;
       if (preset === "opencode-go" && id.endsWith("-free")) return false;
       return Array.isArray(item.modalities?.output) && item.modalities.output.includes("text");
     }).map(([id, item]) => ({ id, date: typeof item.release_date === "string" ? item.release_date : "" }))

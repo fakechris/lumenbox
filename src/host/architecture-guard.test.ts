@@ -547,6 +547,7 @@ const ADMIN_ROUTES: Record<string, AdminRouteRecord> = {
   "POST /api/guests/audit/discard": { acts: ["guest.answer-discard"] },
   "POST /api/guests": { not: "the prefix guest-routes.ts matches on" },
   // Neither authority nor anybody's box
+  "POST /api/config/models/minimax": { not: "reads the preset model directory without changing settings or grants" },
   "POST /api/config/test": { not: "tries a connection with what was typed; saves nothing" },
   "POST /api/provider/rests/retry": { not: "tries a rested provider again now" },
   "POST /api/calibration/label": { not: "labels a judge's sample" },

@@ -102,7 +102,7 @@ import { setupRoute, yoursOf } from "./first-screen-route.ts"; import { agentTar
 import { effectiveProviderFor, describeProvider, providerApiKey, providerNames, resolveProvider, testProvider, type ProviderProfile } from "../host/provider.ts";
 import { modelConfigured } from "../host/model-readiness.ts";
 import { modelReady, modelReadinessRoute } from "./model-readiness.ts";
-import { slotEnv, customSlotSave, customSlotTest, fallbackPresets, modelPresets, modelProbeProfile, modelSettingsEnv, modelTestError, parseWireSetting, sameProviderRuntime, savedModelSettings, searchSettingsEnv, directory as modelDirectory, modelDetails, visibleCustomSlots } from "./model-settings.ts";
+import { refreshChinaModels, slotEnv, customSlotSave, customSlotTest, fallbackPresets, modelPresets, modelProbeProfile, modelSettingsEnv, modelTestError, parseWireSetting, sameProviderRuntime, savedModelSettings, searchSettingsEnv, directory as modelDirectory, modelDetails, visibleCustomSlots } from "./model-settings.ts";
 import { boxSettingsChange } from "./box-settings.ts"; import { exitOnPurpose, noteCleanExit, watchExits } from "./clean-exit.ts"; import { holdHome } from "../host/home-lock.ts";
 import { configuredProviders, SEARCH_PROVIDERS } from "../host/web.ts";
 import type { TurnEvent } from "../host/turn.ts";
@@ -5142,6 +5142,11 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
         // (INV-1268): the orchestrator swaps its default runtime and a turn already running
         // finishes on the pair it started with. The host door, the startup item and the box
         // image still wait for a restart, and the reply says which it was.
+        if (route === "POST /api/config/models/minimax") {
+          if (refusedRole("admin")) return;
+          send(res, 200, await refreshChinaModels(orchestrator.provider, loadConfig()));
+          return;
+        }
         if (route === "GET /api/config") {
           if (callerRole !== "admin") {
             send(res, 200, { presets: modelPresets(orchestrator.provider).map(({ name, label, models }) => ({ name, label, models })) });

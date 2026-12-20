@@ -565,3 +565,20 @@ test("catalog limits follow an exact preset through model changes without changi
     assert.equal(effectiveProviderFor({ model: go.model }, small).maxTokens, 80_000);
   });
 });
+
+test("MiniMax image and effort support follows both the installation and an agent's model selection", () => {
+  for (const model of ["MiniMax-M4", "MiniMax-M4-Highspeed", "DeepSeek-Flash", "MiniMax-M3.1-Flash"]) {
+    withEnv({ ...CLEAN, AGENTBOX_MODEL: model }, () => {
+      const profile = resolveProvider("minimax");
+      assert.equal(profile.contextWindow, 1_000_000);
+      assert.equal(profile.vision, true);
+      assert.deepEqual(effortConfig(profile, "turn"), { output_config: { effort: "medium" } });
+      const older = effectiveProviderFor({ model: "MiniMax-M2" }, profile);
+      assert.equal(older.vision, false);
+      assert.equal(effectiveProviderFor({ model }, older).vision, true);
+    });
+  }
+  withEnv({ ...CLEAN, AGENTBOX_VISION: "0" }, () => {
+    assert.equal(effectiveProviderFor({ model: "MiniMax-M4" }, resolveProvider("minimax")).vision, false);
+  });
+});

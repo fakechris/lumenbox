@@ -60,6 +60,40 @@ function wireNote(preset) {
   return preset.wireSource === "default" ? t("ui.next.model.wireDefault", vars) : "";
 }
 
+/** The native text suggestions match what's typed. A separate select always contains every ID. */
+function modelPicker(label, input, listId) {
+  var list = el("datalist"); list.id = listId;
+  var row = el("div", "model-picker"), menu = el("select"), title = t("ui.next.model.browse");
+  menu.setAttribute("aria-label", title);
+  input.setAttribute("list", list.id);
+  row.appendChild(label); row.appendChild(menu); row.appendChild(list);
+  menu.addEventListener("change", function () {
+    if (!menu.value) return;
+    var id = menu.value; menu.value = "";
+    if (input.value === id) return;
+    input.value = id;
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  return { row: row, fill: function (preset) {
+    list.replaceChildren(); menu.replaceChildren();
+    var prompt = el("option", "", title); prompt.value = ""; prompt.disabled = true; menu.appendChild(prompt);
+    var ids = preset && preset.models || [];
+    menu.hidden = !ids.length;
+    ids.forEach(function (id) {
+      var price = "";
+      if (preset.name === "minimax") {
+        if (["MiniMax-M4", "MiniMax-M3.1-Flash", "DeepSeek-Flash"].includes(id)) price = t("ui.next.model.plan");
+        if (id === "MiniMax-M4-Highspeed") price = t("ui.next.model.metered");
+      }
+      var item = el("option", "", id + (price ? " · " + price : ""));
+      item.value = id; menu.appendChild(item);
+      var match = el("option"); match.value = id; if (price) match.label = price;
+      list.appendChild(match);
+    });
+    menu.value = "";
+  }};
+}
+
 function modelForm() {
   var config = model.config, presets = config.presets || [], saved = config.config || {}, search = (config.search || {}).providers || [];
   var box = el("section", "setting"), admin = settings.me && settings.me.role === "admin", effective = config.effective || {};
@@ -76,7 +110,7 @@ function modelForm() {
   if (chosen === "compatible") chosen = "custom";
   if (overridesProvider === "compatible") overridesProvider = "custom";
   var provider = selectOf(presets.map(function (preset) { return [preset.name, preset.label + " · " + preset.model + " · " + modelKeySource(preset, config.desktop)]; }), chosen);
-  var name = el("input"), address = el("input"), key = el("input"), keyNote = el("p", "why"), summary = el("input"), searchKey = el("input"), list = el("datalist");
+  var name = el("input"), address = el("input"), key = el("input"), keyNote = el("p", "why"), summary = el("input"), searchKey = el("input");
   var userAgent = el("input"); userAgent.id = "set-user-agent"; userAgent.spellcheck = false; userAgent.maxLength = 200;
   userAgent.value = (config.settings || {}).userAgent || ""; userAgent.placeholder = (config.settings || {}).userAgentDefault || "";
   // The protocol the custom provider runs on now, not the live model's: a preset's own protocol says nothing about the custom one (INV-2963).
@@ -91,7 +125,7 @@ function modelForm() {
   var vision = selectOf([["auto", t("ui.next.model.vision.auto")], ["on", t("ui.next.model.vision.on")], ["off", t("ui.next.model.vision.off")]], (config.settings || {}).vision || "auto");
   var searchProvider = selectOf([["", t("ui.next.model.noSearch")]].concat(search.map(function (row) { return [row.name, row.name]; })), searchWas);
   name.value = chosen === overridesProvider ? saved.model || "" : ""; summary.value = (config.settings || {}).summaryModel || "";
-  key.type = "password"; searchKey.type = "password"; key.autocomplete = "off"; searchKey.autocomplete = "off"; list.id = "model-names"; name.setAttribute("list", list.id);
+  key.type = "password"; searchKey.type = "password"; key.autocomplete = "off"; searchKey.autocomplete = "off";
   var relaxed = el("input"); relaxed.type = "checkbox";
   var relaxedLabel = labelled(t("ui.next.model.nonStrictTools"), relaxed);
   [name, address, wire].forEach(function (control) {
@@ -125,22 +159,23 @@ function modelForm() {
     name.value = selected.model || ""; address.value = selected.baseUrl || ""; wire.value = selected.wire || "anthropic"; key.value = "";
   };
   advanced.appendChild(el("p", "why", t("ui.next.model.limitsHint")));
-  var refreshList = el("button", "act", t("ui.next.model.refresh")), hint = el("p", "why", t("ui.next.model.directory"));
+  var refreshList = el("button", "act", t("ui.next.model.refresh")), hint = el("p", "model-directory-note", t("ui.next.model.directory"));
   hint.setAttribute("role", "status");
-  summary.setAttribute("list", list.id);
+  var picker = modelPicker(labelled(t("ui.next.model.name"), name), name, "model-names");
+  var summaryPicker = modelPicker(labelled(t("ui.next.model.summary"), summary), summary, "summary-model-names");
   var presetForName = function () { return presets.find(function (row) { return row.name === provider.value; }) || {}; };
-  var showNames = function () {
-    list.replaceChildren();
-    (presetForName().models || []).forEach(function (value) { var node = el("option"); node.value = value; list.appendChild(node); });
-  };
+  var showNames = function () { picker.fill(presetForName()); summaryPicker.fill(presetForName()); };
   refreshList.addEventListener("click", function () {
+    var target = provider.value;
     refreshList.disabled = true;
-    getJson("/api/config?refreshModels=1").then(function (got) {
+    var request = target === "minimax" ? postJson("/api/config/models/minimax", {}) : getJson("/api/config?refreshModels=1");
+    request.then(function (got) {
       presets.forEach(function (row) { if (got.models[row.name]) row.models = got.models[row.name]; });
       if (typeof agentConfig !== "undefined") agentConfig.presets = null;
       showNames();
-      hint.textContent = t(got.refreshed && got.models[provider.value] ? "ui.next.model.refreshed" : "ui.next.model.noRefresh");
-    }).catch(function () { hint.textContent = t("ui.next.model.noRefresh"); }).finally(function () { refreshList.disabled = false; });
+      if (provider.value !== target) return;
+      hint.textContent = t(got.official ? "ui.next.model.official" : got.refreshed && got.models[target] ? "ui.next.model.refreshed" : "ui.next.model.noRefresh");
+    }).catch(function () { if (provider.value === target) hint.textContent = t("ui.next.model.noRefresh"); }).finally(function () { refreshList.disabled = false; });
   });
   var fillBudget = function () {
     if (provider.value === "custom") return;
@@ -158,7 +193,7 @@ function modelForm() {
     var named = isCustom && slot.value !== "default";
     Object.keys(labels).forEach(function (k) { labels[k].hidden = !named && fields[k].type !== "number"; });
     refreshList.hidden = hint.hidden = isCustom;
-    hint.textContent = t("ui.next.model.directory");
+    hint.textContent = t(provider.value === "minimax" ? "ui.next.model.chinaDirectory" : "ui.next.model.directory");
     removeSlot.hidden = !named || !slot.value || ((saved.provider === "custom" || saved.provider === "compatible") && slot.value === saved.customModelSlot);
     wireWhy.hidden = !isCustom || !slot.value;
     if (isCustom) { preset = selectedSlot(); wireWhy.textContent = wireNote(preset); }
@@ -198,10 +233,10 @@ function modelForm() {
       customModelSlot: slot.value || slotName.value.trim(), createCustomModelSlot: !slot.value,
     };
   };
-  [labelled(t("ui.next.config.provider"), provider), slotLabel, slotNameLabel, slotHint, removeSlot, labelled(t("ui.next.model.name"), name), refreshList, hint, advanced,
+  [labelled(t("ui.next.config.provider"), provider), slotLabel, slotNameLabel, slotHint, removeSlot, picker.row, refreshList, hint, advanced,
     addressLabel, wireLabel, wireWhy, relaxedLabel, labelled(t("ui.next.model.key"), key), keyNote,
-    labelled(t("ui.next.model.vision"), vision), labelled(t("ui.next.model.summary"), summary), labelled(t("ui.next.model.search"), searchProvider),
-    labelled(t("ui.next.model.searchKey"), searchKey), labelled(t("ui.next.model.userAgent"), userAgent), el("p", "why", t("ui.next.model.userAgentNote")), list].forEach(function (node) { box.appendChild(node); });
+    labelled(t("ui.next.model.vision"), vision), summaryPicker.row, labelled(t("ui.next.model.search"), searchProvider),
+    labelled(t("ui.next.model.searchKey"), searchKey), labelled(t("ui.next.model.userAgent"), userAgent), el("p", "why", t("ui.next.model.userAgentNote"))].forEach(function (node) { box.appendChild(node); });
   var acts = el("div", "acts"), save = el("button", "act-primary", t("ui.next.settings.save")), test = el("button", "act", t("ui.next.model.test"));
   var revision = 0;
   var edited = function () { revision++; model.test = ""; note.textContent = ""; };
