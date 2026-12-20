@@ -142,6 +142,13 @@ function sessionCrumb(agent) {
 }
 
 /**
+ * A page read from its own record does not go through the conversation's read (next-chat-sync.ts), so that read's state is
+ * ended here. Left as it was, a conversation that was mid-read when this page opened still counted as being read on the way
+ * back: no read was started and the page stayed empty.
+ */
+function sessionReadsAlone() { if (typeof chatSync !== "undefined" && chatSync.key !== chatTarget()) chatSyncReset(); }
+
+/**
  * Reads one run's own entries in place of the conversation's (loadThread asks first). True when this session is a run and
  * the read is under way; the run's record is asked again whenever the conversation's would be, so a run still going is
  * followed to its end.
@@ -150,6 +157,7 @@ function sessionRead() {
   var about = chat.session, run = about && about.run, routine = about && about.routine;
   if (typeof sessionIsAsked === "function" && sessionIsAsked()) return sessionAskedRead();
   if (!run || !routine) return false;
+  sessionReadsAlone();
   var id = chat.agentId, request = ++chat.request, key = chatTarget();
   chat.loading = id; chat.readFailed = "";
   var query = "slug=" + encodeURIComponent(routine.slug || "") + "&boxId=" + encodeURIComponent(routine.boxId || "") + "&run=" + encodeURIComponent(run.run);
@@ -176,6 +184,7 @@ function sessionRead() {
  * what a conversation's page makes of a teammate's request and is all this conversation holds.
  */
 function sessionAskedRead() {
+  sessionReadsAlone();
   var id = chat.agentId, request = ++chat.request, key = chatTarget();
   chat.loading = id; chat.readFailed = "";
   getJson("/api/transcript?agent=" + encodeURIComponent(id) + "&conversation=" + encodeURIComponent(chat.conversation) + (chat.tail ? "&tail=" + chat.tail : "")).then(function (got) {
