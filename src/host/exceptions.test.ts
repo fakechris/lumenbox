@@ -388,3 +388,17 @@ test("one command groups failures for display but only a matching job can discha
     assert.equal(f.ledger.list().filter(row => !row.resolvedAt).length, 1);
   } finally { f.cleanup(); }
 });
+
+test("a later explanation fills only the matching empty risk request across restart", () => {
+  const { ledger, dir } = fixture();
+  noteRoutineHelp(ledger, "check", "ada", "risk", "owner", ["A", "B"], { runId: "original" });
+  noteRoutineHelp(ledger, "check", "ada", "risk", "owner", ["A"], { runId: "original" }, "Which address is correct?");
+  noteRoutineHelp(ledger, "check", "ada", "risk", "owner", ["B"], { runId: "other" }, "Other request");
+  noteRoutineHelp(ledger, "check", "ada", "risk", "owner", ["C"]);
+  noteRoutineHelp(ledger, "check", "ada", "risk", "owner", ["C"], undefined, "Unknown origin");
+  const reopened = new ExceptionLedger(join(dir, "exceptions.jsonl")).list();
+  assert.equal(reopened.length, 3);
+  assert.equal(reopened.find(row => row.help?.alertId === "C")?.help?.asked, undefined);
+  assert.equal(reopened.find(row => row.help?.alertId === "A")?.help?.asked, "Which address is correct?");
+  assert.equal(reopened.find(row => row.help?.alertId === "B")?.help?.asked, undefined);
+});

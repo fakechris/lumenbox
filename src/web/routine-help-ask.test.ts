@@ -95,3 +95,10 @@ test("a run that did not say what it needs is shown as that, in both languages",
   assert.match(row({}, "en").body.text(), /It did not say what it needs/);
   assert.doesNotMatch(row({ kind: "credential" }).body.text(), /没有说明缺什么/, "a missing credential needs no question");
 });
+
+test("risk requests need a question before notifying an owner", () => {
+  for (const question of [undefined, "   "]) {
+    const result = parseRoutineOutcomeInput({ outcome: "blocked", needsHuman: "risk", question });
+    assert.ok(!result.ok && result.error.includes("question"));
+  }
+});

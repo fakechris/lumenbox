@@ -74,7 +74,7 @@ function dutyControls(item, node, open, body, acts, under) {
     if (!action) {
       var primary = duty.kind === "input" ? "answer" : duty.kind === "risk" ? "ask" : draft.canRepair ? "resume" : "";
       if (draft.report) under.appendChild(el("div", "why", draft.report));
-      var hint = duty.kind === "credential" ? t("ui.next.duty.repair") : duty.kind === "risk" && !duty.question && !draft.report
+      var hint = duty.kind === "credential" ? t("ui.next.duty.repair") : duty.kind === "risk" && !duty.asked && !duty.question && !draft.report
         ? t("ui.next.duty.missing") : t("ui.next.duty.guide." + duty.kind);
       under.appendChild(el("div", "why", hint));
       // Every way out is a button that says what it does (INV-3249): a menu named "Other actions" told nobody what would happen.

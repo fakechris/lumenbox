@@ -354,6 +354,13 @@ export class ExceptionLedger {
           Object.assign(open, { attempt: open.attempt + (line.again === true ? 0 : 1), at: line.at, reason: line.reason, ...(line.task !== undefined ? { task: line.task } : {}) });
           if (open.kind === "job" && open.jobIds && line.jobIds)
             open.jobIds = [...new Set([...open.jobIds, ...line.jobIds])];
+          // A later attempt can supply information missing from an older request. Keep the
+          // original episode, shift, and answers. Never borrow details from another run.
+          if (open.help?.kind === "risk" && !open.help.asked && !open.help.duty?.length && open.help.alertId &&
+              line.help?.asked && open.help.origin?.runId && line.help.origin?.runId === open.help.origin.runId &&
+              line.help.origin?.process === open.help.origin?.process && line.help.origin?.channel === open.help.origin?.channel) {
+            open.help.asked = line.help.asked;
+          }
           if (line.skip !== undefined) Object.assign(open, { attempt: line.skip.count, skip: line.skip });
           if (line.urgent === true) open.urgent = true; else delete open.urgent;
           if (line.work?.alertIds && open.work) open.work.alertIds = [...new Set([...(open.work.alertIds ?? []), ...line.work.alertIds])];

@@ -414,7 +414,7 @@ test("an Outbox approval owns the input wait without suppressing a separate risk
   dispatchRoutineOutcome({ outcome: "blocked", needsHuman: "input" }, "routine/daily", () => marks);
   assert.deepEqual(opened, []);
   assert.deepEqual(routineRunEnd({ result: "done" as const }, marks, undefined), { result: "blocked", code: "outbox_pending", reason: "pending" });
-  dispatchRoutineOutcome({ outcome: "blocked", needsHuman: "risk" }, "routine/daily", () => marks);
+  dispatchRoutineOutcome({ outcome: "blocked", needsHuman: "risk", question: "The destination changed. Is the replacement correct?" }, "routine/daily", () => marks);
   assert.deepEqual(opened, ["risk"]);
 });
 

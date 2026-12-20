@@ -58,7 +58,7 @@ export function routineOutcomeToolDefinition(): Anthropic.Tool {
         },
         alertIds: { type: "array", items: { type: "string" }, description: "Alert IDs covered by this outcome only. For partial work name only those handled, or only those needing help." },
         needsHuman: { type: "string", enum: Object.keys(helpText), description: "Only for blocked. Omit reason. Never ask for credentials in chat." },
-        question: { type: "string", description: "With needsHuman input or risk: one or two sentences saying exactly what you need from the person. Shown to them in this installation only. No secrets." },
+        question: { type: "string", description: "Required for risk. Describe the evidence and the decision only the person can make. For input, state what is missing. Shown to them in this installation only. No secrets." },
         separateInput: { type: "boolean", description: "True only if input is needed in addition to an existing Outbox approval." },
         reason: {
           type: "string",
@@ -90,6 +90,9 @@ export function parseRoutineOutcomeInput(
     if (outcome !== "blocked" || !isHelpKind(input.needsHuman)) return { ok: false, error: "Use blocked with needsHuman credential, risk or input." };
     // What it needs, for the person who will answer: read inside the installation, so it is cut to size and passed through the vault's redaction.
     const asked = input.needsHuman !== "credential" && typeof input.question === "string" ? redactText(input.question.replace(/\s+/g, " ").trim()).slice(0, ASKED_MAX) : "";
+    if (input.needsHuman === "risk" && !asked) {
+      return { ok: false, error: "Provide a question with the risk, evidence and decision needed. If you can recover independently, continue without asking the owner." };
+    }
     return { ok: true, declaration: { outcome, ...scope, needsHuman: input.needsHuman, ...(asked ? { asked } : {}), reason: helpText[input.needsHuman].en } };
   }
   const reason = typeof input.reason === "string" ? input.reason.trim() : "";

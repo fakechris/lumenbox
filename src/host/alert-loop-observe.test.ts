@@ -21,7 +21,7 @@ test("INV-3008: a read-only run can ask for help but cannot execute, write, dele
       ({ lastResult }) => { rejected.push(lastResult); return { call: "write_file", input: { path: SKILL_DIR + "/proof", content: "marker" } }; },
       ({ lastResult }) => { rejected.push(lastResult); return { call: "Fork", input: { task: "write a file" } }; },
       ({ lastResult }) => { rejected.push(lastResult); return { call: "SendRoutineMessage", input: { text: "marker" } }; },
-      ({ lastResult }) => { rejected.push(lastResult); return { call: "ReportRoutineOutcome", input: { outcome: "blocked", needsHuman: "risk" } }; },
+      ({ lastResult }) => { rejected.push(lastResult); return { call: "ReportRoutineOutcome", input: { outcome: "blocked", needsHuman: "risk", question: "The destination changed. Is the replacement correct?" } }; },
       { say: "Blocked." },
     ]);
     await w.windows(1);
