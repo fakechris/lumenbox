@@ -1,6 +1,7 @@
 /** Facts derived from the scheduler journal. A repeated outcome is a reason to
  * investigate, not evidence that a procedure is wrong or permission to retry. */
-import type { RoutineRun } from "./routine-runs.ts";
+import { receiptReview } from "./routine-feedback.ts";
+import type { RoutineRun, RunRecord } from "./routine-runs.ts";
 import { type RevisionKey, type RoutineRevisions, supplement } from "./routine-revisions.ts";
 import { type RoutineProcess, routineSource } from "./routine-process.ts";
 import type { RunToken } from "./routine-runs-live.ts";
@@ -57,12 +58,15 @@ export function repeatNotice(runs: readonly RoutineRun[], scope: RevisionKey, ve
  * historical context, learning hint and owner-approved supplement. */
 export function prepareGuidance(run: RunToken, agent: string, prompt: string, triggerLength: number,
   definition: string | undefined, process: RoutineProcess | undefined, revisions: RoutineRevisions,
-  needsSource: boolean, recent: () => RoutineRun[]) {
+  needsSource: boolean, recent: () => RoutineRun[], records: readonly RunRecord[]) {
   if (definition) {
     const scope = { key: run.key, agent, base: definition };
     const amendment = process && revisions.history(scope).at(-1);
     if (!run.resumedFrom && run.trigger !== "retry") {
       prompt += repeatNotice(recent(), scope, amendment?.id ?? definition, run.trigger);
+    }
+    if (run.trigger === "window" && run.conversation && !run.resumedFrom && !run.alertIds?.length) {
+      run.receiptReview = receiptReview(records, scope, amendment?.id ?? definition, run.conversation);
     }
     if (amendment) prompt += supplement(amendment.text);
     if (process) process = { ...process, definition, ...(amendment ? { amendment: amendment.id } :

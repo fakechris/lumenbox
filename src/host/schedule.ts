@@ -388,7 +388,7 @@ export class Scheduler {
       ...(run.trigger === "event" ? { channel: "match" in skill ? "listener" : "webhook" } : {}),
     }, asked);
     const prepared = prepareGuidance(run, agent, prompt, triggerLength, definition, skill.process, this.revisions,
-      !!this.deps.requestHelp || !!assigned.length, () => this.reviewRuns(run.key, Infinity));
+      !!this.deps.requestHelp || !!assigned.length, () => this.reviewRuns(run.key, Infinity), this.records);
     prompt = prepared.prompt;
     if (!this.record(run.key, "started", { run: run.id, agent, conversation, ...(definition ? { definition } : {}), ...(run.toolScope ? { scope: run.toolScope } : {}), trigger: run.trigger, ...(run.source ? { source: run.source } : {}),
       ...(prepared.process ? { process: prepared.process } : {}),
@@ -441,6 +441,7 @@ export class Scheduler {
         const ids = this.checks.covered(started, assigned, outcome.result, run.declared?.alertIds);
         if (!this.record(run.key, "finished", { boot,
           ...(run.authority ? { authority: run.authority.stamp } : {}),
+          ...(run.declared?.reviewedReceipts && run.declared.outcome === outcome.result ? { reviewedReceipts: run.declared.reviewedReceipts } : {}),
           ...(assigned.length || ids.length ? { outcomeAlerts: ids } : {}),
           run: run.id, ...(retrying !== undefined ? { retrying } : {}),
           agent, ...(run.models?.length ? { models: run.models } : {}),

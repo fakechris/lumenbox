@@ -39,6 +39,8 @@ export interface RoutineReason {
 
 /** One line of the ledger. Append-only, like everything else durable here. */
 export interface RunRecord {
+  /** Acknowledged late observations, independent of delivery and work completion. */
+  reviewedReceipts?: string[];
   listenerReceipt?: string;
   push?: import("./routine-push.ts").PendingPush;
   pushId?: string;
