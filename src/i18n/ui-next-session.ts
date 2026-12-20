@@ -10,4 +10,13 @@ export const UI_NEXT_SESSION: Record<string, readonly [string, string]> = {
   "ui.next.screen.outFrom": ["来自{talk}", "from {talk}"],
   "ui.next.screen.ofSession": ["这个会话的", "This conversation's"],
   "ui.next.screen.allFiles": ["全部文件", "All files"],
+  "ui.next.chat.workedSeconds": ["做了{n}秒", "Worked for {n} s"],
+  "ui.next.chat.workedMinSec": ["做了{m}分{s}秒", "Worked for {m} min {s} s"],
+  "ui.next.chat.stepsWrong": ["{n}步出错", "{n} went wrong"],
+  "ui.next.chat.stepsWrongOne": ["{n}步出错", "{n} went wrong"],
+  "ui.next.chat.looked": ["查看了{n}处", "Looked at {n} things"],
+  "ui.next.chat.lookedOne": ["查看了{n}处", "Looked at {n} thing"],
+  "ui.next.chat.stepAll": ["查看全部（共{n}字）", "Show all of it ({n} characters)"],
+  "ui.next.chat.delivered": ["交付了{name}（{size}）", "Delivered {name} ({size})"],
+  "ui.next.chat.deliveredOpen": ["打开", "Open"],
 };

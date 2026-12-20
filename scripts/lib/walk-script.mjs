@@ -18,6 +18,7 @@ export const WORDS = {
     tell: "帮我按模板建一个 agent", tellAnswer: "叫它 Lumen，模板在 templates/ops.md",
     consentOne: "建一个叫 OpsOne 的成员", consentTwo: "建一个叫 OpsTwo 的成员", refuseWhy: "先别建，等名单定了再说",
     independent: "分析告警，独立核验，交给我验收。",
+    foldWalk: "回忆四件事，再记一条",
     answered: "我在等哪些事？把清单写进一个文件", deliver: "写一份发布说明，先给我看", sendBack: "标题里要写版本号",
     busy: "再生成一次季度报告", queued1: "六月的也对一下发票", queued2: "再看看六月的退款",
     sendNowBusy: "读一下年度报告", sendNowFirst: "先看五月的收据", sendNowSecond: "再核对五月的退款",
@@ -40,6 +41,7 @@ export const WORDS = {
     tell: "Build an agent from my template", tellAnswer: "Call it Lumen; the template is templates/ops.md",
     consentOne: "Create one called OpsOne", consentTwo: "Create one called OpsTwo", refuseWhy: "Not until the roster is settled",
     independent: "Analyze the alerts, independently verify the results and submit the report for my sign-off.",
+    foldWalk: "Recall four things, then note one",
     answered: "What is waiting for me? Put the list in a file", deliver: "Write the release notes and show me first", sendBack: "Put the version in the title",
     busy: "Generate the quarterly report again", queued1: "And June's invoices", queued2: "June's refunds too",
     sendNowBusy: "Read the annual report", sendNowFirst: "Check May's receipts first", sendNowSecond: "Then check May's refunds",
@@ -71,6 +73,7 @@ export const SAYS = {
     aside: "发到财务的那个邮箱。", parkDone: "收到，接着对账。", asideConsent: "它负责运维清单。", asideResult: "一页。",
     tellNote: "请告诉我：新 agent 叫什么名字，模板在哪里\n发生了什么：工作区里没有找到模板。\n为什么是你：名字和模板都在你那里。",
     tellWait: "告诉我名字和模板的位置，我就开始建。", tellDone: "收到：按 templates/ops.md 建 Lumen。",
+    foldDone: "都看过了。",
     answeredDone: "清单在 waiting.md 里：合同盖章和十月发票。", consentWait: "等你在卡片上点一下。", notesV1: "发布说明：修好了登录。", notesV2: "发布说明 0.4.18：修好了登录。", delivered: "发布说明交给你看了。",
     notesDraft: "发布说明初稿", notesRevised: "标题带上了版本号", notesEvidence: "发布说明正文",
     queuedDone: "六月的也看了：数字对得上。", laterNote: "请你做：去法务那里给合同盖章\n为什么是你：章在你那里。", laterWait: "等你盖章。",
@@ -91,6 +94,7 @@ export const SAYS = {
     parkWait: "The invoice needs you.", aside: "To the finance mailbox.", parkDone: "Got it, reconciling now.", asideConsent: "It runs the ops checklist.", asideResult: "One page.",
     tellNote: "Please tell me: what to call the new agent, and where the template is\nWhat happened: There is no template in the workspace.\nWhy you: The name and the template are yours.",
     tellWait: "Tell me the name and where the template is, and I'll start.", tellDone: "Got it: building Lumen from templates/ops.md.",
+    foldDone: "Looked through them.",
     answeredDone: "The list is in waiting.md: the contract stamp and the October invoice.", consentWait: "Waiting for your press on the card.", notesV1: "Release notes: fixed sign-in.", notesV2: "Release notes 0.4.18: fixed sign-in.",
     delivered: "The release notes are with you.", queuedDone: "June checked too: the numbers match.",
     notesDraft: "the first draft", notesRevised: "the version in the title", notesEvidence: "the release notes",
@@ -216,6 +220,11 @@ export function reply(lang, said, turn) {
   if (has(w.busy)) return rounds < 1 ? [call("bash", { command: "python report.py --all" })] : [text(s.queuedDone, { wait: 4000 })];
   if (has(w.queued1) || has(w.queued2)) return [text(s.queuedDone)];
   if (has(w.sendNowFirst) && has(w.sendNowSecond)) return [text(s.ok)];
+  // Four steps in a row that only look, then a note to memory (INV-3303): what a fold says of them, and that a call to
+  // remember is a step, not a line saying it was remembered.
+  if (has(w.foldWalk)) return rounds < 1
+    ? [...[1, 2, 3, 4].map(n => call("Recall", { query: "walk fold " + n }, "look" + n)), call("RememberFact", { fact: "walk fold fact" }, "note")] // four different looks: the same call four times is refused as a repeat
+    : [text(s.foldDone)];
   if (has(w.sendNowBusy)) return rounds < 1 ? [call("read_file", { path: "/work/annual.txt" })] : [text(s.ok)];
   // Words shown via Tell mid-turn, then a wait so the turn stays open while the person speaks below those words (INV-2495).
   if (has(w.midway)) return [text(s.midwayDone)];

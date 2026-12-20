@@ -1124,6 +1124,50 @@ export const STEPS = [
     needs: 1,
   },
   {
+    // INV-3303: the folded line of work says how much work it was and opens on it; a delivered file is a line of its own that
+    // opens that file. Walked where the notes were just delivered twice under one name: each line opens its own version.
+    name: "a fold says how many steps, gathers a run of looking, stays open across a redraw, and keeps a call to remember as a step; the two delivered notes are two lines, each opening its own version",
+    act: async c => {
+      await c.open();
+      await c.send(c.w.foldWalk); await c.idle();
+      const thread = c.page.locator("#view .thread");
+      const fold = thread.locator(":scope > details.fold").filter({ hasText: "walk fold fact" }).last();
+      await fold.waitFor({ state: "attached", timeout: 10000 });
+      c.foldLine = await fold.locator(":scope > summary").innerText();
+      await fold.locator(":scope > summary").click();
+      const group = fold.locator(".fold-group");
+      if (!await group.count()) throw new Error("no run of looking was gathered: " + await c.page.evaluate(() => JSON.stringify((chat.entries || []).filter(entry => entry.kind === "tools").slice(-2).map(entry => (entry.tools || []).map(tool => [tool.name, !!tool.isError, String(tool.result || "").slice(0, 90)])))));
+      c.foldGroup = await group.locator(":scope > summary").innerText();
+      await group.locator(":scope > summary").click();
+      c.foldGroupSteps = await group.locator(":scope > ul > li").count();
+      c.foldNoteAsStep = await fold.locator(":scope > ul > li").filter({ hasText: "walk fold fact" }).count();
+      c.foldNoteAsLine = await thread.locator(".made-row").filter({ hasText: "walk fold fact" }).count();
+      await c.page.evaluate(() => render());
+      c.foldKeptOpen = await fold.evaluate(node => node.open) && await group.evaluate(node => node.open);
+      // The two deliveries of one file, each a line at its time.
+      const made = thread.locator(".made-row[data-delivered]");
+      c.madeLines = await made.count();
+      const shown = c.page.locator("#screen-body .preview");
+      await made.nth(0).click();
+      await until(c.page, async () => (await shown.count()) === 1 && inc(await shown.first().innerText(), c.s.notesV1), 10000, 100); // its content is read after the line is pressed
+      c.madeFirst = await shown.first().innerText();
+      await made.nth(1).click();
+      await until(c.page, async () => (await shown.count()) === 2 && inc((await shown.allInnerTexts()).join(" | "), c.s.notesV2), 10000, 100);
+      c.madeBoth = (await shown.allInnerTexts()).join(" | ");
+      await c.page.locator("#screen-close").click();
+    },
+    expect: async c => [
+      ...want(inc(c.foldLine, c.t("ui.next.chat.steps", { n: 5 })), `the fold's line does not say its five steps: "${c.foldLine}"`),
+      ...want(sq(c.foldGroup) === sq(c.t("ui.next.chat.looked", { n: 4 })) && c.foldGroupSteps === 4, `four steps that only look are not one line that opens on the four: "${c.foldGroup}" / ${c.foldGroupSteps}`),
+      ...want(c.foldNoteAsStep === 1 && c.foldNoteAsLine === 0, `a call to remember is not a step in the fold, or is drawn as a line saying it was remembered: ${c.foldNoteAsStep} / ${c.foldNoteAsLine}`),
+      ...want(c.foldKeptOpen === true, "what was opened in the fold closed when the page redrew"),
+      ...want(c.madeLines === 2, `${c.madeLines} lines for the notes delivered twice, not 2`),
+      ...want(inc(c.madeFirst, c.s.notesV1) && !inc(c.madeFirst, c.s.notesV2), `the first delivery's line did not open the first version: "${c.madeFirst}"`),
+      ...want(inc(c.madeBoth, c.s.notesV1) && inc(c.madeBoth, c.s.notesV2), `the second delivery's line did not open the second version beside the first: "${c.madeBoth}"`),
+    ],
+    needs: 1, // the notes still wait to be looked at
+  },
+  {
     // INV-2742: the process was an open list of up to twelve raw calls ("write_file /home/box/work/notes.md", "Tasks update").
     name: "the work's process is one folded line; opened, it says what was done in words, not the calls",
     act: async c => {
