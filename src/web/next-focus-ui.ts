@@ -191,7 +191,7 @@ function renderDecisionCheckpoints(node, decisions) {
 function renderSideNeeds() {
   var box = $("needs-box"), needs = $("needs"), list = $("needs-list"), meta = $("needs-meta");
   if (!needs) return;
-  var groups = inboxGroups(next.mine), count = groups.length, toRead = (next.unread || []).length; // only what needs the person is counted (docs/121 §3)
+  var groups = inboxGroups(next.mine), count = next.mine.length, toRead = (next.unread || []).length; // only what needs the person is counted (docs/121 §3)
   needs.hidden = count === 0;
   needs.textContent = t("ui.next.side.needs", { n: count });
   var snoozed = taskRows().filter(function (row) { return putOff(row); }).length;

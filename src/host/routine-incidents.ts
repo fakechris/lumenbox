@@ -241,7 +241,7 @@ export class RoutineIncidents {
       } catch { /* Transport or journal unavailable. Preserve the original hold. */ }
     }
     const why = "Delivery is unconfirmed. Check the recipient's receipt before retrying.";
-    run.requestHelp?.("risk", ids);
+    run.requestHelp?.("risk", ids, why);
     run.declared = { outcome: "blocked", needsHuman: "risk", alertIds: ids, reason: why };
     return { delivered: false, why };
   }

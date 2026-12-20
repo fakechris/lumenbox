@@ -4357,6 +4357,11 @@ test("top floating pill opens centered focus decision popover, inline checkpoint
   assert.deepEqual([(sideNeeds as { textContent?: string }).textContent, sideMeta.kids.map(k => k.text)], ["ui.next.side.needs(1)", ["ui.next.side.toRead(1)", "ui.next.side.snoozed(1)", "ui.next.side.resolvedToday(1)"]]);
   sideList.kids[0]!.press!();
   assert.deepEqual(jumped, ["chat:ada", "focus:t1"], "an item that says neither where its message is nor its place opens its agent and card, as before");
+  side.mine = ["x", "y"].map(ref => ({ ref, kind: "exception", agentId: "ada", title: "Review",
+    duty: { kind: "risk", process: "check" }, place: { view: "auto", routine: "check" } }));
+  renderSideNeeds();
+  assert.equal(sideList.kids.length, 1);
+  assert.equal((sideNeeds as { textContent?: string }).textContent, "ui.next.side.needs(2)");
   // A routine that is not running whose way out is no place of its own: pressed in the chat of its agent, it opens its entry of the pill, which says
   // why. It opened the chat a person was already in, and nothing showed (INV-2871).
   side.mine = [{ kind: "exception", ref: "x1", agentId: "ada", stall: { name: "Watch", count: 2, since: "2026-12-03T04:00:00.000Z" } }, { ref: "t1", title: "Approve 0.4.19 release" }];
