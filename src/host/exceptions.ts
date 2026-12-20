@@ -357,7 +357,7 @@ export class ExceptionLedger {
           // A later attempt can supply information missing from an older request. Keep the
           // original episode, shift, and answers. Never borrow details from another run.
           if (open.help?.kind === "risk" && !open.help.asked && !open.help.duty?.length && open.help.alertId &&
-              line.help?.asked && line.help.origin?.runId === open.help.origin?.runId &&
+              line.help?.asked && open.help.origin?.runId && line.help.origin?.runId === open.help.origin.runId &&
               line.help.origin?.process === open.help.origin?.process && line.help.origin?.channel === open.help.origin?.channel) {
             open.help.asked = line.help.asked;
           }
