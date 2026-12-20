@@ -149,6 +149,7 @@ async function during(host: RoutineRunHost, run: RoutineRunInput, record: AgentR
   if (routine !== undefined) {
     const { renewed } = openRoutineSession(host.registry, host.bus, agentId, conversation);
     if (renewed !== undefined) host.log?.(`${routine}: its conversation was replaced with an empty one (${renewed}); its checkpoints came along`);
+    if (run.run) run.run.reportExpected = !!run.deliver;
     host.chatOf?.(conversation, run.deliver === MAIN_CONVERSATION ? undefined : run.deliver);
   }
   // The run is the turns its own message set off (INV-2153): their ends and their tokens, never "this agent since then".

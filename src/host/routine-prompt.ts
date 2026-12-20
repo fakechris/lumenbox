@@ -33,7 +33,8 @@ const offers = (offered: readonly string[] | undefined, tool: string) => offered
 export function routinePromptLines(offered: readonly string[] | undefined): { send: string; quiet: (what: string) => string } {
   return {
     send: (offers(offered, "bash") ? "Use $LUMENBOX_ROUTINE_STATE for logs and cursors outside the skill. Create it as needed. Set network=true for commands requiring network. " : "") +
-      "Follow the approved skill's delivery instructions. Keep its sender and destination. Report unverified delivery as blocked. ",
+      "Follow the approved skill's delivery instructions. Keep its sender and destination. Report unverified delivery as blocked. " +
+      (offers(offered, ROUTINE_OUTCOME_TOOL) ? "Before your final report call ReportRoutineOutcome with the actual outcome and reason, including done for completed work. " : ""),
     quiet: what => offers(offered, "NothingToSay")
       ? `If ${what}, call NothingToSay with the reason.`
       : `If ${what}, call ${ROUTINE_OUTCOME_TOOL} with outcome noop and the reason.`,
