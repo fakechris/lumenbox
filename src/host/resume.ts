@@ -72,6 +72,7 @@ const COMPACT_AT = envNumber("AGENTBOX_TURN_LEDGER_COMPACT_AT", 5_000);
 interface BeginRecord {
   audit?: AuditContext;
   principalId?: string;
+  chatModel?: string;
   causedBy?: string[];
   id: string;
   event: "begin";
@@ -241,11 +242,13 @@ export interface ResumeMarker {
   approval?: InterruptedTurnApproval;
 }
 
+export function resumeSelection({ principalId, chatModel }: Pick<BeginRecord, "principalId" | "chatModel">) {
+  return { ...(principalId !== undefined ? { principalId } : {}), ...(chatModel ? { chatModel } : {}) };
+}
 /** A turn that began and never ended. */
-export interface InterruptedTurn {
+export interface InterruptedTurn extends Pick<BeginRecord, "principalId" | "chatModel"> {
   audit?: AuditContext;
   taskBinding?: TaskBinding;
-  principalId?: string;
   personCanAnswer?: true;
   causedBy?: string[];
   id: string;
@@ -315,12 +318,7 @@ export class TurnLedger {
   }
 
   /** Records that a turn is starting. Returns the handle its end is reported against. */
-  begin(options: {
-    audit?: AuditContext;
-    executionId?: string;
-    boxId?: string;
-    taskBinding?: TaskBinding;
-    principalId?: string;
+  begin(options: Pick<BeginRecord, "principalId" | "chatModel" | "audit" | "executionId" | "boxId" | "taskBinding"> & {
     causedBy?: string[];
     agentId: string;
     about: string;
@@ -353,7 +351,7 @@ export class TurnLedger {
       ...(options.executionId !== undefined ? { executionId: options.executionId } : {}),
       ...(options.boxId !== undefined ? { boxId: options.boxId } : {}),
       ...(options.taskBinding !== undefined ? { taskBinding: options.taskBinding } : {}),
-      ...(options.principalId !== undefined ? { principalId: options.principalId } : {}),
+      ...resumeSelection(options),
       ...(options.causedBy !== undefined ? { causedBy: [...options.causedBy] } : {}),
       agentId: options.agentId,
       at: (options.now ?? new Date()).toISOString(), boot: this.boot,
@@ -544,7 +542,7 @@ export class TurnLedger {
         if (record.resumeOf !== undefined && record.resumeOf !== record.id) open.delete(record.resumeOf);
         open.set(record.id, {
           id: record.id, ...(record.audit ? { audit: record.audit } : {}),
-          ...(record.principalId !== undefined ? { principalId: record.principalId } : {}),
+          ...resumeSelection(record),
           ...(record.causedBy !== undefined ? { causedBy: record.causedBy } : {}),
           agentId: record.agentId,
           at: record.at,

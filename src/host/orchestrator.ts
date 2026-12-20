@@ -67,7 +67,7 @@ import { FileVersions } from "./files.ts";
 import {
   giveUpNote,
   resumeSpent,
-  resumePrompt,
+  resumePrompt, resumeSelection,
   TurnLedger,
   turnLedgerPath,
   StepLedger,
@@ -2089,7 +2089,7 @@ export class Orchestrator {
       if (goal === false) { this.turns?.end(turn.id, "goal no longer active"); abandoned++; continue; }
       this.bus.sendFromUser(agent.id, resumePrompt(turn.about, turn.at), { execution: {kind:"derived",source:"resume",id:turn.id}, ...(goal === undefined ? {} : { goal }),
         synthetic: true, // model-text: resume
-        ...(turn.principalId !== undefined ? { principalId: turn.principalId } : {}),
+        ...resumeSelection(turn),
         resumeOf: resumeMarkerOf(turn),
         // The turn resumes in the conversation it was interrupted in: an answer to a
         // group chat's question must not surface in the team room.
@@ -2137,7 +2137,7 @@ export class Orchestrator {
     if (goal === false) { this.turns?.end(turn.id, "goal no longer active"); return false; }
     this.bus.sendFromUser(turn.agentId, continuationNote(turn.about), { execution: {kind:"derived",source:"resume",id:turn.id}, ...(goal === undefined ? {} : { goal }),
       synthetic: true, // model-text: continuation
-      ...(turn.principalId !== undefined ? { principalId: turn.principalId } : {}),
+      ...resumeSelection(turn),
       ...(turn.conversation !== undefined ? { conversation: turn.conversation } : {}),
       steerable: false,
       resumeOf: { ...resumeMarkerOf(turn), continues: true, ...(approval !== undefined ? { approval } : {}) },

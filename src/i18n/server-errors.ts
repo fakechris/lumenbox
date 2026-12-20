@@ -14,6 +14,7 @@
  */
 
 export const SERVER_ERRORS = {
+  "err.agent-model-admin": ["只有管理员可以修改智能体的默认模型、供应商和备用线路。", "Only an administrator can change the agent’s default model, provider or backups."],
   "err.model-choice-gone": ["会话模型已不可用，请重新选择。", "Choose another conversation model. This selection is no longer available."],
   "err.model-not-configured": ["模型尚未配置。请前往设置 → 模型添加凭据后再发送。", "The model is not configured. Open Settings → Model to add credentials before sending."],
   "err.work-management-refused": ["未执行所选处置，请刷新范围后重试：{reason}", "Selected disposition was not executed; refresh its scope and retry: {reason}"],

@@ -1999,7 +1999,7 @@ ${outcome.text}`;
   deps.turns?.begin({
     id: turnId, executionId, ...(audit ? { audit } : {}), boxId: registry.boxOf(agent.id).id, ...(taskBinding ? { taskBinding } : {}),
     agentId: agent.id,
-    causedBy: inbound.map(message => message.id),
+    causedBy: inbound.map(message => message.id), ...(inbound[0]?.chatModel ? { chatModel: inbound[0].chatModel } : {}),
     ...(deps.caller?.userId !== undefined ? { principalId: deps.caller.userId } : {}),
     ...(personCanAnswer ? { personCanAnswer: true } : {}),
     about: inbound.map(message => message.text).join(" / "),
