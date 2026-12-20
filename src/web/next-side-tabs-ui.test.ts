@@ -61,7 +61,7 @@ function page() {
     el: (tag: string, cls?: string, text?: string) => new Node(tag, cls, text ?? ""), $: (id: keyof typeof tabs) => tabs[id],
     t: (key: string, args?: Record<string, string>) => tr(key, "zh", args), String,
     settings: { routines: SCHEDULES as unknown[] | null }, auto: { read: 0, home: "" }, screen2: {} as Record<string, unknown>, renders: 0,
-    chat: { agentId: "sec", conversation: "main", topicsFor: "sec", conversations: TALKS },
+    chat: { agentId: "sec", conversation: "main", loadedFor: "sec", readFailed: "", topicsFor: "sec", conversations: TALKS },
     autoKey: (row: { slug: string }) => row.slug, runsPath: (row: { slug: string }, limit: number) => `/runs?slug=${row.slug}&limit=${limit}`,
     runWhen: (at: string) => "@" + at.slice(5, 16), runOutcome: (run: { outcome: string }) => "<" + run.outcome + ">",
     clip: (text: string) => text, agoText: (at: string) => "ago:" + at.slice(11, 16), forkStatusLabel: (status: string) => "[" + status + "]",
@@ -184,6 +184,38 @@ test("the work sent out lists every background run, from whichever conversation 
   assert.equal(run<Node>(`dispatchedTab({ id: "sec", name: "Mia" })`).of("row").length, 2, "the rows stay while they are read again");
   await answer({ conversations: [] });
   assert.match(run<Node>(`dispatchedTab({ id: "sec", name: "Mia" })`).text(), /它没有派出去的工作/, "read and empty: now it may be said");
+});
+
+test("what the conversation asked of teammates is listed with the work sent out, counted with it, and opens where the teammate took it up", async () => {
+  const { run, context, tabs, answer } = page();
+  const went: unknown[] = [];
+  Object.assign(context, {
+    delegationsHere: () => [{ asked: { to: "Bob", toId: "bob", reported: false, text: "please check the ledger" }, at: "2026-12-19T11:00:00Z" }],
+    openDelegation: (asked: { toId: string; text: string }) => { went.push([asked.toId, asked.text]); },
+  });
+  run(`dispatchedTab({ id: "sec", name: "Mia" })`);
+  await answer({ conversations: TALKS });
+  const pane = run<Node>(`dispatchedTab({ id: "sec", name: "Mia" })`);
+  const asked = pane.all().filter(node => node.dataset.delegation === "bob");
+  assert.equal(asked.length, 1);
+  assert.match(asked[0]!.text(), /please check the ledger \| 已请 Bob 处理，等它回报 · 来自这个会话/);
+  asked[0]!.clicks[0]!();
+  assert.deepEqual(went, [["bob", "please check the ledger"]]);
+  run(`sideTabCounts({ id: "sec" })`);
+  assert.equal(tabs["screen-tab-out"].textContent, "派出的工作 3", "two background runs and one request");
+  // The conversation not read yet, or not readable: what it asked is unknown, which is not "none" and not a number.
+  for (const [state, said] of [[`chat.loadedFor = ""`, /正在读这个对话派给同事的请求/], [`chat.loadedFor = "sec"; chat.readFailed = "x"`, /没能读到这个对话/]] as const) {
+    run(state);
+    const unread = run<Node>(`dispatchedTab({ id: "sec", name: "Mia" })`).text();
+    assert.match(unread, said);
+    assert.doesNotMatch(unread, /它没有派出去的工作/);
+    run(`sideTabCounts({ id: "sec" })`);
+    assert.equal(tabs["screen-tab-out"].textContent, "派出的工作", "no number while it is not known");
+  }
+  run(`chat.readFailed = ""`);
+  // Another agent's panel does not list what this conversation asked.
+  run(`chat.agentId = "ada"`);
+  assert.equal(run<Node>(`dispatchedTab({ id: "sec", name: "Mia" })`).all().filter(node => node.dataset.delegation !== undefined).length, 0);
 });
 
 test("a run that starts while the list is being read is not lost: the list is read once more when that read lands", async () => {

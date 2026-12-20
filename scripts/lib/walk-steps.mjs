@@ -2705,6 +2705,40 @@ export const STEPS = [
     needs: 0,
   },
   {
+    // INV-3304: a teammate does what it was asked in a conversation of that work's own. The request opens that conversation
+    // in the middle, as a page that is read, with the way back to who asked; and it is listed with the work sent out.
+    name: "a request made of a teammate is listed in Sent out and opens the conversation the teammate did it in: read, not written to, with the way back",
+    act: async c => {
+      await c.open();
+      await c.send(c.w.askMate); await c.idle();
+      if (!await c.page.locator("#screen").isVisible()) await c.page.locator("#screen-toggle").click();
+      await c.page.locator('[data-screen="out"]').click();
+      const asked = c.page.locator("#screen .side-tab [data-delegation]").filter({ hasText: c.s.askMateWords });
+      await asked.first().waitFor({ state: "visible", timeout: 10000 });
+      c.mateListed = await asked.count();
+      await asked.first().click();
+      const thread = c.page.locator("#view .thread"), crumb = c.page.locator("#session-crumb");
+      c.mateOpened = await until(c.page, async () => (await c.page.evaluate(() => chat.conversation)).startsWith("peer-") && inc(await thread.innerText().catch(() => ""), c.s.askMateWords), 15000, 100);
+      c.mateWhose = await c.page.locator("#view-title").innerText();
+      c.mateCrumb = await crumb.innerText().catch(() => "");
+      c.mateWritable = await c.page.locator("#composer").isVisible();
+      c.mateNote = await c.page.locator("#session-note").innerText().catch(() => "");
+      c.mateSeen = c.mateOpened ? "" : "what the page holds: " + await c.page.evaluate(() => JSON.stringify([chat.agentId, chat.conversation, (chat.entries || []).slice(-4).map(entry => [entry.kind, String(entry.text || "").slice(0, 60)])]));
+      if (await crumb.isVisible()) await crumb.locator("button").first().click(); else await c.open();
+      c.mateBack = await until(c.page, () => c.page.evaluate(() => chat.conversation === "main" && chat.loadedFor === chat.agentId && next.agents[chat.agentId]?.name === "Ada"), 20000, 100);
+      c.mateBackSeen = c.mateBack ? "" : await c.page.evaluate(() => JSON.stringify([next.view, next.agents[chat.agentId]?.name, chat.conversation, chat.loadedFor === chat.agentId, chat.loading, chat.readFailed, location.search]));
+      if (await c.page.locator("#screen-close").isVisible()) await c.page.locator("#screen-close").click();
+      await c.idle();
+    },
+    expect: async c => [
+      ...want(c.mateListed === 1, `the request is listed ${c.mateListed} times in Sent out, not once`),
+      ...want(c.mateOpened === true && c.mateWhose === "Ada copy", `the request did not open the conversation the teammate did it in: "${c.mateWhose}" ${c.mateSeen}`),
+      ...want(inc(c.mateCrumb, "Ada") && c.mateWritable === false && c.mateNote !== "", `the teammate's work is not a read page with the way back: "${c.mateCrumb}" / writable ${c.mateWritable} / "${c.mateNote}"`),
+      ...want(c.mateBack === true, `the line over the teammate's work did not go back to the conversation that asked: ${c.mateBackSeen}`),
+    ],
+    needs: 0,
+  },
+  {
     // INV-2646: an agent paused under its routines left a line per skipped window in a ledger and nothing on the page.
     // Last, so no step after it moves in time.
     name: "the agent is paused under a routine that comes due: Needs you says 1, and its row says which routine and that resuming the agent ends it",

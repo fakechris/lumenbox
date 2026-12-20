@@ -61,11 +61,16 @@ function sideDispatched(agent) {
   return out.sort(function (a, b) { return String(b.fork.lastAt || "").localeCompare(String(a.fork.lastAt || "")); });
 }
 
+/** What the conversation on screen asked of teammates, when it is this agent's: a request has no page of its own (next-delegate-ui.ts). */
+function sideAsked(agent) { return chat.agentId === agent.id && typeof delegationsHere === "function" ? delegationsHere() : []; }
+/** Whether the conversation on screen has not been read, so what it asked of teammates is not known: not the same as nothing asked. */
+function sideAskedUnread(agent) { return chat.agentId === agent.id && (chat.loadedFor !== agent.id || !!chat.readFailed); }
+
 /** The numbers on the two tabs: how many rows each lists, once that is known. */
 function sideTabCounts(agent) {
   var routines = $("screen-tab-routines"), out = $("screen-tab-out");
   if (routines) routines.textContent = t("ui.next.screen.routines") + (settings.routines ? " " + sideRoutines(agent).length : "");
-  if (out) out.textContent = t("ui.next.screen.out") + (pageReadHas(sideOutRead(agent)) ? " " + sideDispatched(agent).length : "");
+  if (out) out.textContent = t("ui.next.screen.out") + (pageReadHas(sideOutRead(agent)) && !sideAskedUnread(agent) ? " " + (sideDispatched(agent).length + sideAsked(agent).length) : "");
 }
 
 /** The schedules, read once per visit of the tab and again when something on the page changed them. */
@@ -149,9 +154,22 @@ function routinesTab(agent) {
 }
 
 function dispatchedTab(agent) {
-  var pane = el("div", "side-tab"), read = sideOutRead(agent), rows = sideDispatched(agent), unread = pageReadNote(read);
+  var pane = el("div", "side-tab"), read = sideOutRead(agent), rows = sideDispatched(agent), unread = pageReadNote(read), asked = sideAsked(agent);
   if (unread) { var said = el("div", "note"); said.appendChild(unread); pane.appendChild(said); }
-  else if (!rows.length) pane.appendChild(el("p", "note", t("ui.next.screen.outNone")));
+  else if (sideAskedUnread(agent)) pane.appendChild(el("p", "note", t(chat.readFailed ? "ui.next.screen.outAskedFailed" : "ui.next.screen.outAskedReading")));
+  else if (!rows.length && !asked.length) pane.appendChild(el("p", "note", t("ui.next.screen.outNone")));
+  // What this conversation asked of teammates: to whom, whether they have answered, and the way to where they took it up.
+  asked.forEach(function (one) {
+    var row = el("div", "row"), open = el("button", "open"), state = t(one.asked.reported ? "ui.next.chat.delegateReported" : "ui.next.chat.delegateWaiting", { name: one.asked.to });
+    open.type = "button"; open.dataset.delegation = one.asked.toId || "";
+    open.appendChild(el("div", "title", clip(one.asked.text || t("ui.next.screen.outAsked", { name: one.asked.to }), 80)));
+    open.appendChild(el("div", "why", [state, t("ui.next.screen.outHere")].join(" · ")));
+    open.disabled = !one.asked.toId;
+    open.addEventListener("click", function () { openDelegation(one.asked); });
+    row.appendChild(open);
+    if (one.at) row.appendChild(el("span", "when", agoText(one.at)));
+    pane.appendChild(row);
+  });
   rows.forEach(function (item) {
     var fork = item.fork, row = el("div", "row"), open = el("button", "open");
     open.type = "button";

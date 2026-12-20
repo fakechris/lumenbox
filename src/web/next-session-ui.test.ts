@@ -144,6 +144,25 @@ test("a background run's page: its head stands over its record, known from how i
   assert.equal(run("chat.session.fork.light"), undefined);
 });
 
+test("a teammate's work on a request is a page that is read: every entry as it was done, the way back to who asked, and no box to write in", async () => {
+  const { run, nodes, asked, answer, context } = page();
+  Object.assign(context, { sessionIsAsked: () => String(run("chat.conversation")).startsWith("peer-") });
+  run(`openSession("sec", "peer-abc", { label: "please verify r1.txt", askedBy: { agentId: "ada", conversation: "topic-2", name: "Ada" } })`);
+  assert.equal(run("sessionRead()"), true);
+  assert.deepEqual(asked, ["/api/transcript?agent=sec&conversation=peer-abc"], "read whole: not through the fold a conversation's page makes of a teammate's request");
+  await answer({ entries: [{ kind: "peer", background: true, messages: [{ from: "Ada", text: "please verify r1.txt" }] }, { kind: "text", role: "assistant", background: true, text: "Verified." }] });
+  assert.equal(run("chat.entries.length"), 2);
+  run(`$("composer").hidden = false; sessionCrumb(next.agents.sec)`);
+  assert.equal(nodes["session-crumb"]!.text(), "Ada › please verify r1.txt");
+  assert.equal(nodes.composer!.hidden, true);
+  assert.equal(nodes["session-note"]!.textContent, "ui.next.session.askedNote");
+  nodes["session-crumb"]!.children[0]!.clicks[0]!();
+  assert.deepEqual([run("chat.agentId"), run("chat.conversation")], ["ada", "topic-2"], "back to the conversation that asked, not to this agent's main one");
+  // Opened by its address after a reload: the page no longer knows who asked, and goes back to this agent's main conversation.
+  run(`openChat("sec"); chat.conversation = "peer-abc"; chat.session = null; sessionCrumb(next.agents.sec)`);
+  assert.equal(nodes["session-crumb"]!.children[0]!.textContent, "ui.next.chat.main");
+});
+
 test("what happens now in a conversation is not drawn on an earlier run's page; what the person sends from it moves the page to the conversation, and nothing else does", () => {
   const { run } = page();
   run(`openSession("sec", "routine/stock", { routine: ${ROUTINE}, run: { run: "r1", at: "08:00", outcome: "ok" } })`);

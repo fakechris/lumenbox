@@ -507,7 +507,7 @@ function drawEntries(target, entries, between, conversation) {
       });
       // A colleague asked for a result is a line of its own, not a folded step: whom it waits on, and whether they answered.
       (entry.tools || []).forEach(function (tool) {
-        if (!tool.delegate || tool.isError) return;
+        if (!tool.delegate || tool.isError || tool.delegate.unsent) return;
         flush(); target.appendChild(delegateRow(tool.delegate));
       });
       (entry.tools || []).forEach(function (tool) {
@@ -516,7 +516,7 @@ function drawEntries(target, entries, between, conversation) {
         target.appendChild(feedSurface(tool.surface.surfaceId, tool.surface.title, tool.surface.messages || [], true, conversation, tool.toolUseId));
         drawn[tool.surface.surfaceId] = true;
       });
-      var added = (entry.tools || []).filter(function (tool) { return !tool.question && !((tool.surface || tool.delegate) && !tool.isError); });
+      var added = (entry.tools || []).filter(function (tool) { return !tool.question && !((tool.surface || (tool.delegate && !tool.delegate.unsent)) && !tool.isError); });
       if (added.length && !stepOrigin) stepOrigin = entry.turnId || entry.at || String(index);
       steps = steps.concat(stepsAt(added, entry.at));
       return;
@@ -559,7 +559,7 @@ function delegateRow(asked) {
   if (mate) {
     var open = el("button", "act", t("ui.next.chat.delegateOpen", { name: asked.to }));
     open.type = "button"; open.style.alignSelf = "flex-start";
-    open.addEventListener("click", function () { openChat(asked.toId); });
+    open.addEventListener("click", function () { openDelegation(asked); }); // the teammate's conversation, at this request (next-delegate-ui.ts)
     row.appendChild(open);
   }
   return row;
