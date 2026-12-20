@@ -3,7 +3,7 @@
      family: spec
      status: current
      domain: box-authority
-     updated: 2026-12-18
+     updated: 2026-12-19
 -->
 # Box authority and agent autonomy
 
@@ -117,6 +117,13 @@ person only for a credential it cannot obtain. Turning it on or off is a configu
   grant stays on the host. Keep infrastructure and other principals' credentials separate.
   Audit resolution without logging values. Revocation prevents new use at controlled boundaries.
   Once plaintext enters a root-capable domain, do not promise to recall copies.
+  If a sandbox program receives a raw credential and can reach the network, the host
+  cannot guarantee that the program will not send the credential elsewhere. State this
+  before granting access. The grant alone neither changes the Box network nor requires
+  approval for unrelated later calls. Enforce offline work at launch. A command's text or
+  declared destination cannot prove isolation. Preserve separate action approvals and
+  existing sensitive sources on the turn. See [credential use and later requests](04-design.md)
+  for host commands, browser fills and recovery.
 - **Desktop.** In an exclusive authorized Box, allow the agent to choose its automation tools
   for its own desktop. Preserve human takeover, shared desktop restrictions and separate
   authorization for external effects. A display number inside one root domain cannot isolate

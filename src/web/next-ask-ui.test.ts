@@ -81,6 +81,8 @@ for (const lang of ["en", "zh"] as const) {
     const pick = find(card, node => node.tag === "select");
     assert.equal(pick.value, "sandbox", "preselected from what the agent said it needs it for");
     const means = () => all(card).filter(node => node.cls.includes("ask-means") && !node.hidden).map(node => [node.textContent, node.dataset.warn ?? ""]);
+    assert.match(tr("ui.next.ask.means.sandbox", lang), /联网.*发出去|network access.*send it elsewhere/);
+    assert.match(tr("ui.next.team.secretsNote", lang), /副本|copies/);
     assert.deepEqual(means(), [[tr("ui.next.ask.means.sandbox", lang), ""]], "what the sandbox means: a program there can read it while the command runs");
     pick.value = "host"; pick.on.change!();
     assert.deepEqual(means(), [[tr("ui.next.ask.unusable.host", lang, { name: "Security operations" }), "1"]], "this computer only, and it has nothing there: said before Save");

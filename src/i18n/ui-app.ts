@@ -369,7 +369,7 @@ export const UI_APP: Record<string, readonly [zh: string, en: string]> = {
   "ui.app.on-the-box": ["已写入沙盒", "on the sandbox"],
   "ui.app.once": ["（仅一次）", "once"],
   "ui.app.one-time": ["一次性", "One-time"],
-  "ui.app.only-the-agent-never-sees": ["使用。智能体永远看不到这个值，沙盒也从不保存它。", "only. The agent never sees the value; the sandbox never holds it."],
+  "ui.app.only-the-agent-never-sees": ["使用。获授权的程序能保存密钥原文，联网时也能把它发出去。", "only. Authorized programs can save the secret and, with network access, send it elsewhere."],
   "ui.app.open": ["打开", "open"],
   "ui.app.open-computer": ["打开沙盒", "Open the sandbox"],
   "ui.app.open-desktop-tab": ["— 打开桌面标签页", "— open Desktop tab"],
