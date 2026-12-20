@@ -628,7 +628,7 @@ export class AgentBus {
       this.inbox?.drop(seq, "superseded"); return { how: "superseded" };
     }
     const seq = this.enqueue(agentId, {
-      ...(options?.taskBinding ? { taskBinding: options.taskBinding } : {}),
+      ...(options?.chatModel ? { chatModel: options.chatModel } : {}), ...(options?.taskBinding ? { taskBinding: options.taskBinding } : {}),
       ...(options?.childScope ? { childScope: options.childScope } : {}),
       execution: options?.routineRunId ? {kind:"derived", source:"routine", id: options.routineRunId}
         : work ? {kind:"derived", source:"work", id: work.id}
@@ -995,5 +995,5 @@ export class AgentBus {
     return total;
   }
 }
-type SystemOptions = { taskBinding?: InboundMessage["taskBinding"]; childScope?: InboundMessage["childScope"]; forkReceipt?: string;
+type SystemOptions = { chatModel?: string; taskBinding?: InboundMessage["taskBinding"]; childScope?: InboundMessage["childScope"]; forkReceipt?: string;
   routineRunId?: string; maxTextLength?: number; orgReader?: InboundMessage["orgReader"]; noticeOf?: string };

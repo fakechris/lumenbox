@@ -83,7 +83,7 @@ export type PolicyDecision =
 /** An action waiting for a person. Survives a restart, because the person's answer is worth keeping. */
 export interface PendingApproval {
   principalId?: string;
-  id: string; returnTo?: WorkReturn; grantFingerprint?: string; runLater?: RunLaterFinding; // runLater (INV-1861): the file is run later, and by whom — the card says so
+  id: string; chatModel?: string; returnTo?: WorkReturn; grantFingerprint?: string; runLater?: RunLaterFinding; // runLater (INV-1861): the file is run later, and by whom — the card says so
   /**
    * A hash of the exact action as it was described to the person.
    *
@@ -266,6 +266,7 @@ export class PolicyGate {
   private readonly routineGrants: RoutineGrantLedger | undefined;
   /** Turns that read a secret (INV-1309) or outside content (INV-1366, per `externalTool`, set by the orchestrator). */
   readonly taint = new TurnTaint();
+  modelForTurn?: (agent: string, turn: string) => string | undefined;
   externalTool: ((tool: string) => boolean) | undefined;
   /** An agent's own ask-before settings (INV-1664): the ones its running turn began under (INV-1669, `permissionsInEffect`); assigned like `externalTool`, the registry being built after the gate. */
   agentPermissions: ((agentId: string, turnId: string | undefined) => ToolPermissions | undefined) | undefined;
@@ -640,9 +641,9 @@ export class PolicyGate {
         },
       };
     }
-
+    const chatModel = request.turnId && this.modelForTurn?.(request.agentId, request.turnId);
     const approval: PendingApproval = {
-      id: randomUUID(),
+      id: randomUUID(), ...(chatModel ? { chatModel } : {}),
       fingerprint,
       agentId: request.agentId,
       agentName: request.agentName, ...(request.returnTo ? {returnTo:request.returnTo,grantFingerprint:actionFingerprint} : {}),

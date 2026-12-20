@@ -27,8 +27,8 @@ const reviewed = [
   "host/goal-loop.ts synthetic goal",
   "host/improve.ts synthetic toolScope",
   "host/job-watch-host.ts host:jobs synthetic",
-  "host/orchestrator.ts synthetic resumeOf",
-  "host/orchestrator.ts synthetic resumeOf",
+  "host/orchestrator.ts synthetic resumeOf resumeSelection",
+  "host/orchestrator.ts synthetic resumeOf resumeSelection",
   "host/orchestrator.ts delegate admissionFields",
   "host/urgent-hold.ts host:fork",
 ];

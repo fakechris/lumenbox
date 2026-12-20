@@ -67,7 +67,7 @@ import { FileVersions } from "./files.ts";
 import {
   giveUpNote,
   resumeSpent,
-  resumePrompt,
+  resumePrompt, resumeSelection,
   TurnLedger,
   turnLedgerPath,
   StepLedger,
@@ -950,7 +950,8 @@ export class Orchestrator {
       externalTool: tool => this.readsExternalContent(tool), heldValues: () => this.options.vault?.heldValues() ?? new Map(), orgKnowledge: this.orgKnowledge, conflicts: this.conflicts, // maintenance reads L1/L2 beside L3 and records what disagrees (INV-1732)
       onKept: (agentId, kept, principal) => { const added = this.people.absorb(kept, agentId, { ...(principal !== undefined ? { principal, name: this.personName?.(principal) } : {}) }); if (added.length > 0) console.error(`[memory] ${added.length} line(s) about the person taken from ${agentId}'s kept memories`); }, // INV-1653
     });
-    this.policy.externalTool = tool => this.readsExternalContent(tool); this.policy.agentPermissions = (agentId, turnId) => permissionsInEffect(this.registry, agentId, turnId); // an agent's ask-before settings, as its running turn began under them (INV-1664, INV-1669)
+    this.policy.externalTool = tool => this.readsExternalContent(tool); this.policy.agentPermissions = (a, t) => permissionsInEffect(this.registry, a, t);
+    this.policy.modelForTurn = (a, t) => this.bus.flight.all().find(row => row.agentId === a && row.turnId === t)?.chatModel;
 
     this.extensions =
       options.extensions === null
@@ -2089,7 +2090,7 @@ export class Orchestrator {
       if (goal === false) { this.turns?.end(turn.id, "goal no longer active"); abandoned++; continue; }
       this.bus.sendFromUser(agent.id, resumePrompt(turn.about, turn.at), { execution: {kind:"derived",source:"resume",id:turn.id}, ...(goal === undefined ? {} : { goal }),
         synthetic: true, // model-text: resume
-        ...(turn.principalId !== undefined ? { principalId: turn.principalId } : {}),
+        ...resumeSelection(turn),
         resumeOf: resumeMarkerOf(turn),
         // The turn resumes in the conversation it was interrupted in: an answer to a
         // group chat's question must not surface in the team room.
@@ -2137,7 +2138,7 @@ export class Orchestrator {
     if (goal === false) { this.turns?.end(turn.id, "goal no longer active"); return false; }
     this.bus.sendFromUser(turn.agentId, continuationNote(turn.about), { execution: {kind:"derived",source:"resume",id:turn.id}, ...(goal === undefined ? {} : { goal }),
       synthetic: true, // model-text: continuation
-      ...(turn.principalId !== undefined ? { principalId: turn.principalId } : {}),
+      ...resumeSelection(turn),
       ...(turn.conversation !== undefined ? { conversation: turn.conversation } : {}),
       steerable: false,
       resumeOf: { ...resumeMarkerOf(turn), continues: true, ...(approval !== undefined ? { approval } : {}) },

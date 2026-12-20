@@ -6236,7 +6236,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
           const boxId = templateTarget(body.boxId);
           if (boxId === undefined) return;
           const models = agentModelSettings(body, orchestrator.provider, callerRole === "admin");
-          if (models.refused) { send(res, 400, models.refused); return; }
+          if (models.refused) { send(res, models.status, models.refused); return; }
           const created = registry.create({
             ...models,
             name,
@@ -6327,7 +6327,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
             return;
           }
           const models = agentModelSettings(body, orchestrator.provider, callerRole === "admin", before);
-          if (models.refused) { send(res, 400, models.refused); return; }
+          if (models.refused) { send(res, models.status, models.refused); return; }
           const updated = registry.update(agentId, {
             ...models,
             ...(typeof body.name === "string" && body.name.trim() !== ""

@@ -1,3 +1,5 @@
+import { saveConfig } from "../config.ts";
+import { selectedRuntime } from "./chat-model.ts";
 import { fixturePrompt } from "../testing/admission.ts";
 /**
  * Resumption through the orchestrator, which is where the claim actually has to hold.
@@ -51,7 +53,7 @@ test("an interrupted turn comes back as a turn, carrying what it may not assume"
   try {
     const ada = registry.create({ name: "Ada" });
     // The process that died mid-turn.
-    ledger().begin({ recoveryOwner: { kind: "person" }, id: "t1", agentId: ada.id, about: "deploy the release" });
+    ledger().begin({ recoveryOwner: { kind: "person" }, id: "t1", agentId: ada.id, chatModel: "selected", about: "deploy the release" });
 
     const orch = orchestrator();
     assert.deepEqual(orch.resumeInterrupted(), { resumed: 1, abandoned: 0 });
@@ -64,6 +66,7 @@ test("an interrupted turn comes back as a turn, carrying what it may not assume"
     // of the original request — re-sending the request would be asking for the whole thing again.
     assert.equal(orch.bus.pendingCount(ada.id), 1);
     const queued = orch.bus.drain(ada.id, "main");
+    assert.equal(queued[0]?.chatModel, "selected");
     assert.match(queued[0]?.text ?? "", /\[resumed\]/);
     assert.match(queued[0]?.text ?? "", /deploy the release/);
     assert.match(queued[0]?.text ?? "", /may well have succeeded/);
@@ -74,6 +77,22 @@ test("an interrupted turn comes back as a turn, carrying what it may not assume"
   } finally {
     cleanup();
   }
+});
+
+test("restart after a shared choice is withdrawn never sends the work to the default model", async () => {
+  const f = stepFixture();
+  try {
+    const ada = f.registry.create({ name: "Ada" });
+    const chatModel = 'shared:["openai","example-resume"]';
+    saveConfig({ sharedModels: [chatModel] });
+    f.ledger().begin({ recoveryOwner: { kind: "person" }, id: "t1", agentId: ada.id, chatModel, about: "finish the report" });
+    saveConfig({ sharedModels: [] });
+    const host = await f.restart(() => say("unexpected"));
+    assert.deepEqual(host.resumeInterrupted(), { resumed: 1, abandoned: 0 });
+    await host.settle();
+    assert.equal(f.capture.params.length, 0);
+    assert.match(JSON.stringify(f.events), /no longer shared/);
+  } finally { f.cleanup(); }
 });
 
 test("a turn that keeps killing the process is eventually left alone", () => {
@@ -283,14 +302,28 @@ function countingBox(files: Map<string, string>, ran: string[]): BoxClient {
   }) as unknown as BoxClient;
 }
 
+function sharedTestModel() {
+  const chatModel = 'shared:["openai","example-resume"]';
+  saveConfig({ sharedModels: [chatModel] });
+  return chatModel;
+}
+
+// Only replace the transport. The real selector still has to resolve this model on each turn.
+function withChoice(host: Orchestrator, agentId: string, chatModel: string) {
+  const provider = selectedRuntime(host.provider, chatModel);
+  host["runtimeCache"].set(JSON.stringify(provider), { provider, client: host.runtimeOf(agentId).client });
+}
+
 function stepFixture() {
   const base = fixture();
   const stepsPath = join(base.ledgerPath, "..", "turn-steps.jsonl");
   const files = new Map<string, string>();
   const ran: string[] = [];
+  const events: unknown[] = [];
   const capture: { params: Anthropic.MessageCreateParams[] } = { params: [] };
   return {
     ...base,
+    events,
     files,
     ran,
     capture,
@@ -304,6 +337,7 @@ function stepFixture() {
         inbox: null,
         turns: new TurnLedger(base.ledgerPath),
         steps: new StepLedger(stepsPath),
+        onBusEvent: event => events.push(event),
         client: fakeModel(respond, { capture }),
       });
       assert.equal((await orch.connectBox()).connected, true);
@@ -583,6 +617,7 @@ test("scenario: an approval outstanding at restart parks the turn, even though i
   process.env.AGENTBOX_APPROVAL_TOOLS = "bash";
   try {
     const ada = f.registry.create({ name: "Ada" });
+    const chatModel = sharedTestModel();
     let round = 0;
     const first = await f.restart(() => {
       round += 1;
@@ -590,7 +625,8 @@ test("scenario: an approval outstanding at restart parks the turn, even though i
       // The model request after the refusal: the process dies inside it.
       return new Promise<never>(() => {});
     });
-    void first.prompt(ada.id, "clean the build", undefined, fixturePrompt(undefined, {}));
+    withChoice(first, ada.id, chatModel);
+    void first.prompt(ada.id, "clean the build", undefined, fixturePrompt(undefined, { chatModel }));
     await new Promise(resolve => setTimeout(resolve, 100));
     assert.equal(round, 2, "the process is inside the model request after the approval was asked");
     assert.equal(first.policy.pending().length, 1);
@@ -606,12 +642,15 @@ test("scenario: an approval outstanding at restart parks the turn, even though i
 
     // The restart. The approval is replayed from policy.jsonl and still waiting.
     const second = await f.restart(() => say("cleaned it"));
+    withChoice(second, ada.id, chatModel);
+    assert.equal(second.policy.pending()[0]?.chatModel, chatModel, "replaying the approval preserves its model");
     assert.deepEqual(second.resumeInterrupted(), { resumed: 0, abandoned: 0, parked: 1 });
     assert.equal(second.bus.pendingCount(ada.id), 0, "nothing runs until the person answers");
     assert.equal(f.ledger().interrupted().length, 1, "still an open turn: waiting, not lost");
 
     assert.equal(second.policy.grant(approvalId, "chris"), true);
     await second.settle();
+    assert.deepEqual(f.capture.params.map(request => request.model), ["example-resume", "example-resume", "example-resume"]);
     const entries = entriesOf(f.registry, ada.id);
     assert.ok(entries.some(entry => entry.turnId === turnId && /allowed this bash call[\s\S]*call it again/.test(entry.text ?? "")), "the answer reached the turn");
     assert.ok(entries.some(entry => entry.turnId === turnId && entry.text === "cleaned it"), "and the turn went on, as itself");
@@ -939,7 +978,9 @@ test("an approval whose turn ended by saying it waits survives the sweep, and a 
       if (round === 2) return say("I asked for your approval to clean the build.");
       return round === 3 ? call("c2", "bash", { command: "rm -rf build" }) : say("Cleaned.");
     });
-    void orch.prompt(ada.id, "clean the build", undefined, fixturePrompt(undefined, {}));
+    const chatModel = sharedTestModel();
+    withChoice(orch, ada.id, chatModel);
+    void orch.prompt(ada.id, "clean the build", undefined, fixturePrompt(undefined, { chatModel }));
     await orch.settle();
     assert.equal(orch.policy.pending().length, 1, "the card is still on the screen");
     const approvalId = orch.policy.pending()[0]!.id;
@@ -952,9 +993,10 @@ test("an approval whose turn ended by saying it waits survives the sweep, and a 
     assert.deepEqual(staleApprovals(orch.policy.pending(), Date.now() + APPROVAL_MAX_AGE_MS + 60_000).map(stale => stale.id), [approvalId]);
 
     const deps = { policy: orch.policy, parked: (id: string) => orch.approvalIsParked(id), broadcast: () => {},
-      deliverSystem: (agentId: string, text: string, conversation: string, work?: Parameters<typeof orch.bus.deliverSystem>[3]) => { orch.bus.deliverSystem(agentId, text, conversation, work); } };
+      deliverSystem: (...args: Parameters<typeof orch.bus.deliverSystem>) => { orch.bus.deliverSystem(...args); } };
     assert.equal(answerApproval(deps, { id: approvalId, allow: true, scope: "once", decider: "person" }), true, "the Allow lands");
     await orch.settle();
+    assert.deepEqual(f.capture.params.map(request => request.model), Array(4).fill("example-resume"));
     assert.deepEqual(f.ran, ["bash:rm -rf build"], "the agent heard the answer and ran the call once");
   } finally {
     f.cleanup();

@@ -314,11 +314,11 @@ function agentFallbacks(body: Record<string, unknown>, live: ProviderProfile, pr
 export function agentModelSettings(body: Record<string, unknown>, live: ProviderProfile, admin: boolean, previous?: {provider?:string; model?:string}) {
   if (!admin) {
     if (body.fallbackProviders !== undefined || (typeof body.provider === "string" && body.provider !== (previous?.provider ?? "")) ||
-      (typeof body.model === "string" && body.model !== (previous?.model ?? ""))) return { refused: apiError("model-choice-gone") };
+      (typeof body.model === "string" && body.model !== (previous?.model ?? ""))) return { status: 403, refused: apiError("agent-model-admin") };
     return {};
   }
   const fallback = agentFallbacks(body, live, previous?.provider);
-  if (fallback.refused) return fallback;
+  if (fallback.refused) return { status: 400, refused: fallback.refused };
   return {
     ...fallback,
     ...(typeof body.provider === "string" ? { provider: body.provider } : {}),

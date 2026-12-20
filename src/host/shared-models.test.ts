@@ -36,8 +36,10 @@ test("sharing names an exact pair and revoking it stops new selections and warm 
     assert.deepEqual(fallbackNames([first, second], undefined, selected), [second]);
     const runtime = new FallbackRuntimes(() => {}, () => ({} as never));
     assert.equal(runtime.for([second], selected)[0]?.provider.model, "example-b");
-    assert.ok(agentModelSettings({ provider: "openai" }, active, false).refused);
-    assert.ok(agentModelSettings({ fallbackProviders: ["openai"] }, active, false).refused);
+    assert.equal(agentModelSettings({ provider: "openai" }, active, false).refused?.code, "agent-model-admin");
+    assert.equal(agentModelSettings({ fallbackProviders: ["openai"] }, active, false).status, 403);
+    assert.equal(agentModelSettings({ model: "changed" }, active, false).status, 403);
+    assert.deepEqual(agentModelSettings({ name: "Ada", model: "same" }, active, false, { model: "same" }), {});
     assert.equal((await write([], [second]))?.status, 400);
     assert.equal((await write([]))?.status, 200);
     assert.throws(() => selectedRuntime(active, first), /no longer shared/);
