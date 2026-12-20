@@ -1790,7 +1790,7 @@ export const STEPS = [
       const [retry, retried] = await Promise.all([retryResponse, retryRequest]);
       c.importRetryStatus = retry.status();
       c.importRetryBody = retried.postDataJSON();
-      await c.page.waitForFunction(name => Object.values(next.agents).some(agent => agent.name === name), c.importRenamedName);
+      await c.page.waitForFunction(name => next.agents[chat.agentId]?.name === name && chat.loadedFor === chat.agentId, c.importRenamedName);
       c.importAfter = await c.page.evaluate(({ id, name }) => {
         const source = next.agents[id];
         const imported = Object.values(next.agents).find(agent => agent.name === name);
