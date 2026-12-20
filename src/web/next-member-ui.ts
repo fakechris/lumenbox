@@ -101,8 +101,10 @@ function renderMember() {
   var extra = modelFields(agent), moreBox = el("details", "fold");
   if (member.creating) { save.dataset.creates = "1"; save.disabled = !memberTargetReady(); }
   [name, title, persona].forEach(function (row) { form.appendChild(row.label); });
-  moreBox.appendChild(el("summary", "", t("ui.next.config.modelAndTeams")));
-  extra.nodes.forEach(function (node) { moreBox.appendChild(node); });
+  form.appendChild(el("h2", "group", t("ui.next.config.agentModel")));
+  extra.models.forEach(function (node) { form.appendChild(node); });
+  moreBox.appendChild(el("summary", "", t("ui.next.config.teamScope")));
+  extra.teams.forEach(function (node) { moreBox.appendChild(node); });
   form.appendChild(moreBox);
   var toolsBox = el("details", "fold");
   toolsBox.appendChild(el("summary", "", t("ui.next.member.tools")));

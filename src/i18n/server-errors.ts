@@ -337,6 +337,7 @@ export const SERVER_ERRORS = {
   "err.jev-mode": ["{point}只能是{modes}。", "{point} takes {modes}."],
   "err.prompt-part-decision": ["key 必须是一个提示词片段，decision 必须是 edit、keep 或 default。", "key must name a prompt part and decision must be edit, keep or default."],
   "err.fallback-names": ["names 必须是 provider 预设的列表。", "names must be a list of provider presets."],
+  "err.agent-fallback-order": ["请选择最多三个不同的备用供应商，避开主供应商和已移除的配置。", "Choose up to three distinct backup providers. Exclude the primary provider and removed configurations."],
   "err.fallback-unknown": ["不是 provider 预设：{names}。", "Not a provider preset: {names}."],
   "err.account-not-resting": ["这个账号没有在休息。", "That account is not resting."],
   // ── catalog and templates ────────────────────────────────────────────────────────────────────

@@ -102,7 +102,7 @@ import { setupRoute, yoursOf } from "./first-screen-route.ts"; import { agentTar
 import { effectiveProviderFor, describeProvider, providerApiKey, providerNames, resolveProvider, testProvider, type ProviderProfile } from "../host/provider.ts";
 import { modelConfigured } from "../host/model-readiness.ts";
 import { modelReady, modelReadinessRoute } from "./model-readiness.ts";
-import { refreshChinaModels, slotEnv, customSlotSave, customSlotTest, fallbackPresets, modelPresets, modelProbeProfile, modelSettingsEnv, modelTestError, parseWireSetting, sameProviderRuntime, savedModelSettings, searchSettingsEnv, directory as modelDirectory, modelDetails, visibleCustomSlots } from "./model-settings.ts";
+import { agentModelSettings, refreshChinaModels, slotEnv, customSlotSave, customSlotTest, fallbackPresets, modelPresets, modelProbeProfile, modelSettingsEnv, modelTestError, parseWireSetting, sameProviderRuntime, savedModelSettings, searchSettingsEnv, directory as modelDirectory, modelDetails, visibleCustomSlots } from "./model-settings.ts";
 import { boxSettingsChange } from "./box-settings.ts"; import { exitOnPurpose, noteCleanExit, watchExits } from "./clean-exit.ts"; import { holdHome } from "../host/home-lock.ts";
 import { configuredProviders, SEARCH_PROVIDERS } from "../host/web.ts";
 import type { TurnEvent } from "../host/turn.ts";
@@ -5567,6 +5567,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
                 tags: record.profile.tags ?? [],
                 ...(record.profile.scopeId !== undefined ? { scopeId: record.profile.scopeId } : {}),
                 ...(record.profile.provider !== undefined ? { provider: record.profile.provider } : {}),
+                ...(record.profile.fallbackProviders ? { fallbackProviders: record.profile.fallbackProviders } : {}),
                 ...(record.profile.model !== undefined ? { model: record.profile.model } : {}),
                 // Every agent has its own desktop, so the UI shows whichever one
                 // belongs to the agent you are looking at.
@@ -6238,7 +6239,10 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
           const tags = Array.isArray(body.tags) ? (body.tags as string[]) : undefined;
           const boxId = templateTarget(body.boxId);
           if (boxId === undefined) return;
+          const models = agentModelSettings(body, orchestrator.provider);
+          if (models.refused) { send(res, 400, models.refused); return; }
           const created = registry.create({
+            ...models,
             name,
             description: String(body.description ?? ""),
             boxId,
@@ -6254,8 +6258,6 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
             // front, which is the single-user case and stays as it was.
             ...(caller.userId !== undefined ? { ownerUserId: caller.userId } : {}),
             ...(typeof body.scopeId === "string" && body.scopeId !== "" ? { scopeId: body.scopeId } : {}),
-            ...(typeof body.provider === "string" && body.provider !== "" ? { provider: body.provider } : {}),
-            ...(typeof body.model === "string" && body.model !== "" ? { model: body.model } : {}),
             ...(tags !== undefined ? { tags } : {}),
             visibility: body.visibility === "private" ? "private" : "shared",
           });
@@ -6328,7 +6330,10 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
             send(res, 403, apiError("full-access-owner"));
             return;
           }
+          const models = agentModelSettings(body, orchestrator.provider, before.provider);
+          if (models.refused) { send(res, 400, models.refused); return; }
           const updated = registry.update(agentId, {
+            ...models,
             ...(typeof body.name === "string" && body.name.trim() !== ""
               ? { name: body.name.trim() }
               : {}),
@@ -6339,8 +6344,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
               : {}),
             ...(Array.isArray(body.tags) ? { tags: body.tags as string[] } : {}),
             ...(typeof body.scopeId === "string" ? { scopeId: body.scopeId === "" ? null : body.scopeId } : {}),
-            ...(typeof body.provider === "string" ? { provider: body.provider === "" ? null : body.provider } : {}),
-            ...(typeof body.model === "string" ? { model: body.model === "" ? null : body.model } : {}), ...(Array.isArray(body.fallbackProviders) || body.fallbackProviders === null ? { fallbackProviders: (body.fallbackProviders as unknown[] | null)?.map(String) ?? null } : {}), ...(asks !== undefined ? { toolPermissions: asks } : {}), // INV-1578, INV-1664
+            ...(asks !== undefined ? { toolPermissions: asks } : {}), // INV-1578, INV-1664
           });
           log(`updated agent ${updated.profile.name} (${agentId}) from the UI`); registry.configVersions.saved(agentId, updated.profile, (caller.userId !== undefined ? principals.resolve(caller.userId).name ?? caller.userId : "the operator"), { before }); // a save is a version (INV-1669)
           send(res, 200, { id: agentId, name: updated.profile.name });
