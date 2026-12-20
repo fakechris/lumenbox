@@ -182,9 +182,11 @@ export class Scheduler {
       .map(record => ({ at: record.at, would: record.would ?? "", ...(record.agent !== undefined ? { agent: record.agent } : {}) })); // the page names the agent (INV-2398)
   }
 
-  /** One routine's runs by its key (`keyOf`), newest first (INV-1665): what the expanded row and `agentbox routines runs` list. */
+  /** Like runs(), including report receipts that arrived after a run ended. */
+  reportHistory() { return this.records.filter(row => row.run && (row.event === "finished" && !closesRetry(row) || row.receipt?.action === "deliver_report")); }
   inFlight(key: string) { return this.live.running(key); }
 
+  /** One routine's runs by its key, newest first (INV-1665). */
   runs(key: string, limit = 20): RoutineRun[] {
     return runsOf(this.records, key, { limit, running: this.live.running(key) });
   }

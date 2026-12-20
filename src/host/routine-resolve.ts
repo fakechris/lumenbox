@@ -32,6 +32,16 @@ export type RoutineVerdict = "silent" | "attach_next" | "push_now";
 /** The routine's own preference, from its frontmatter. Absent means `changed`. */
 export type DeliverWhen = "always" | "changed";
 
+/** Channel ids are installation-defined. Actual reachability is checked at dispatch. */
+export function reportTargetProblem(target?: string, paused = false): string | undefined {
+  const value = target?.trim();
+  // Template installation preserves missing destinations on paused routines.
+  // The existing resume gate refuses unresolved placeholders.
+  if (paused && value && value !== "{self}" && /^\{[a-z][a-z0-9_]*\}$/.test(value)) return undefined;
+  if (!value || value === "main" || /^[^:\s]+:[^\s:/][^\s]*$/u.test(value)) return undefined;
+  return "deliver must be main or a channel:chat address. Omit it to keep results on the ledger.";
+}
+
 export interface RoutineResolution {
   verdict: RoutineVerdict;
   /** One sentence, for the ledger and the log. */
@@ -255,7 +265,7 @@ export class RoutineResultLedger {
    * listener answering in a second room, or a result whose send failed, is not suppressed
    * by a delivery that never reached anyone.
    */
-  lastFor(slug: string, options: { key?: string; legacyAgent?: string; saidOnly?: boolean; deliver?: string; deliveredOnly?: boolean } = {}): RoutineResultRecord | undefined {
+  lastFor(slug: string, options: { key?: string; legacyAgent?: string; agentId?: string; saidOnly?: boolean; deliver?: string; deliveredOnly?: boolean } = {}): RoutineResultRecord | undefined {
     const all = this.read();
     for (let i = all.length - 1; i >= 0; i -= 1) {
       const entry = all[i]!;
@@ -264,6 +274,7 @@ export class RoutineResultLedger {
       if (options.key !== undefined && entry.source?.key !== options.key &&
           (entry.source !== undefined || options.key !== slug || options.legacyAgent !== entry.agentId)) continue;
       if (options.deliver !== undefined && entry.deliver !== options.deliver) continue;
+      if (options.agentId !== undefined && entry.agentId !== options.agentId) continue;
       if (options.saidOnly === true && entry.text === "") continue;
       if (options.deliveredOnly === true && !wasDelivered(entry)) continue;
       return entry;
@@ -397,7 +408,7 @@ export async function finishRoutineRun(run: RoutineRun, deps: RoutineDeliveryDep
   // failed, is not "last time" (INV-802).
   const previous = deps.ledger.lastFor(run.slug, {
     ...(run.source ? { key: run.source.key } : {}), ...(run.singleSandbox ? { legacyAgent: run.agentId } : {}),
-    saidOnly: true, deliver: run.deliver, deliveredOnly: true
+    ...(run.deliver === "main" ? { agentId: run.agentId } : {}), saidOnly: true, deliver: run.deliver, deliveredOnly: true
   });
   const base: Omit<RoutineResultRecord, "verdict" | "reason"> = {
     id: randomUUID(),

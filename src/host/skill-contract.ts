@@ -27,7 +27,8 @@ import { createHash } from "node:crypto";
 import { DOCKER_WORK, orgSkillsBeside } from "./box-paths.ts";
 import { credentialIn } from "./secret-scan.ts";
 import { skillSlugOf } from "./skill-provenance.ts";
-import { SKILLS_DIR } from "./skills.ts";
+import { reportTargetProblem } from "./routine-resolve.ts";
+import { parseSkillFile, SKILLS_DIR, SKILL_FILENAME } from "./skills.ts";
 
 export const CONTRACT_FILE = "skill.yaml";
 
@@ -252,6 +253,11 @@ export async function skillWriteRefusal(
     }
   };
   const relPath = (skills === SKILLS_DIR ? absolutePath.replace(/^~\/work\//, `${DOCKER_WORK}/`) : absolutePath).slice(dir.length + 1);
+  if (relPath === SKILL_FILENAME) {
+    const { meta } = parseSkillFile(after);
+    const invalid = reportTargetProblem(meta.deliver, meta.paused?.trim() === "true");
+    if (invalid && (meta.schedule || meta.trigger)) return invalid;
+  }
   const text = await read(`${dir}/${CONTRACT_FILE}`);
   if (text === undefined) return undefined;
   let contract: SkillContract;

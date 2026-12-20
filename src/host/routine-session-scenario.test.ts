@@ -12,6 +12,7 @@ import assert from "node:assert/strict";
 import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
+import { deliverMainReport } from "./routine-main.ts";
 import type { AgentBus } from "../agents/bus.ts";
 import { conversationIdle } from "../agents/conversation-idle.ts";
 import { type AgentRegistry, conversationIdFor } from "../agents/registry.ts";
@@ -35,6 +36,7 @@ async function routineWorld(world: { bus: AgentBus; registry: AgentRegistry; fro
   const { RoutineResultLedger } = await import("./routine-resolve.ts");
   const ledger = new RoutineResultLedger(join(dir, "routine-results.jsonl")), pushed: { chat: string; text: string }[] = [], pending: Promise<unknown>[] = [];
   const host = (registry: AgentRegistry): import("./routine-run.ts").RoutineRunHost => ({
+    mainReport: (id, text) => deliverMainReport(registry, id, text, { mode: "single-machine", owner: undefined, secrets: [], notify: undefined, log: () => {} }),
     registry, bus: world.bus, usage: { spentByTurns: () => 0 },
     prompt: (agent, text, options) => world.registry.withContext(agent, options.conversation ?? "main", async () => {
       world.bus.sendFromUser(agent, text, fixtureAdmission(options));
@@ -318,4 +320,37 @@ test("a scheduled peer inherits only the intersection and cannot launch on an un
   assert.ok(rosters.length && rosters.every(row => row.includes("read_file") && !row.includes("Fork") && !row.includes("write_file")));
   assert.match(reports.join(""), /could not be verified/);
   assert.deepEqual(launched, []);
+});
+
+test("an in-app edition reaches main once without routing the private run to a channel", async () => {
+  const dir = tempDir("routine-main-");
+  const result = await runEpisode({
+    team: [{ name: "Nova" }], says: [],
+    script: ({ messages }) => JSON.stringify(messages.at(-1)).includes("Routine outcome recorded")
+      ? { say: "Seven orders shipped." }
+      : { call: "ReportRoutineOutcome", input: { outcome: "done", summary: "report ready" } },
+    drive: async ({ bus, registry, frontId }) => {
+      const { parseSchedule } = await import("./schedule.ts");
+      const parsed = parseSchedule("@every 1d");
+      assert.ok("schedule" in parsed);
+      const world = await routineWorld({ bus, registry, frontId }, dir, () => [
+        { slug: "shipping", name: "Shipping", path: "/home/box/work/skills/shipping/SKILL.md", schedule: parsed.schedule,
+          deliver: "main", deliverWhen: "always", whenIdle: "run" },
+      ]);
+      const scheduler = world.start();
+      assert.deepEqual(await scheduler.runNow("shipping"), { ok: true });
+      await world.settled();
+      assert.equal(scheduler.runs("shipping")[0]?.outcome, "done");
+      assert.deepEqual(world.pushed, []);
+      const main = registry.readTranscript(frontId) as { text: string }[];
+      assert.deepEqual(main.map(row => row.text), ["Seven orders shipped."]);
+      const { RoutineResultLedger } = await import("./routine-resolve.ts");
+      const ledger = new RoutineResultLedger(join(dir, "routine-results.jsonl"));
+      assert.equal(ledger.lastFor("shipping")?.delivered, true);
+      assert.equal(ledger.lastFor("shipping", { agentId: "another", deliver: "main" }), undefined);
+      assert.equal(world.start().runs("shipping")[0]?.outcome, "done");
+      assert.equal(registry.readTranscript(frontId).length, 1);
+    },
+  });
+  try { assert.deepEqual(result.score.refusals, []); } finally { result.cleanup(); rmSync(dir, { recursive: true, force: true }); }
 });

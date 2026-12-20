@@ -343,6 +343,7 @@ import { liveWorkOf, sweepTaskWakes, TaskWakeMarks } from "../host/task-wakes.ts
 import { quietWiring } from "./quiet-wiring.ts";
 import { startHelpWebhook } from "./help-webhook-wiring.ts";
 import { receiptChecks } from "./routine-receipts.ts";
+import { deliverMainReport, mainReportAgent } from "../host/routine-main.ts";
 import { routineChatDeliveries, routineNotices } from "./routine-notices.ts"; import { answerEvent } from "../host/event-intake.ts";
 import { SessionEpochs } from "./session-epochs.ts";
 import { OpenDesktops } from "./open-desktops.ts";
@@ -813,6 +814,10 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
     routineChat: (conversation, chatKey) => conversations.record(conversation, chatKey),
     chatKeyFor: conversation => conversations.chatKeyFor(conversation),
     ...routineDoors,
+    mainReport: (id, text) => deliverMainReport(registry, id, text, {
+      mode: principals.installation().mode, owner: reach.ownerOf(id)?.id,
+      secrets: vault.heldValues(), notify: broadcast, log,
+    }),
     ownerOfAgent: agentId => reach.ownerOf(agentId)?.id,
     onTurnEvent: event => {
       // An edit_file call goes to the page with its diff attached, computed here once, so
@@ -3867,7 +3872,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
 
         if (route === "GET /api/schedules") {
           send(res, 200, {
-            schedules: scheduleRows(await orchestrator.scheduler.status({ includeListeners: true }), orchestrator.routineResults.list(), { home: registry.box.id, mayReadBox, mayReadAgent }),
+            schedules: scheduleRows(await orchestrator.scheduler.status({ includeListeners: true }), orchestrator.routineResults.list(), { home: registry.box.id, mayReadBox, mayReadAgent }, orchestrator.scheduler.reportHistory()),
             armed: process.env.AGENTBOX_SCHEDULER !== "0",
             // The places (INV-430): the view groups routines by the box they live in.
             boxes: registry.listBoxes().filter(box => mayReadBox(box.id)).map(box => ({ id: box.id, name: box.name })),
@@ -3980,7 +3985,9 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
           const decision = orchestrator.scheduler.runnerDecision({ slug: "", boxId: place.id, runAs }, id => registry.tryGet(id)?.profile.name ?? id);
           if (decision.reason) { send(res, 400, { error: decision.reason }); return; }
 
-          const definition = automationFile(body, name, instruction, runAs);
+          const definition = automationFile(body, name, instruction, runAs, key => key === "main"
+            ? !!decision.agent && !!mainReportAgent(registry, decision.agent, principals.installation().mode, reach.ownerOf(decision.agent)?.id)
+            : !!channels.adapterFor(key)?.sendToChat && channelBox(key.split(":")[0]!) === place.id);
           if (definition.code !== undefined) { send(res, 400, apiError(definition.code)); return; }
           const { fileContent, triggerType } = definition;
           const dirPath = `${skillsDir(place)}/${slug}`;

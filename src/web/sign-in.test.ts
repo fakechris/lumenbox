@@ -252,7 +252,7 @@ test("a DingTalk door signs in the organisation's employee as the identity their
     const outsider = await callback(await begin(), unionId);
     assert.equal(outsider.status, 403, `${unionId}: not a member of the door's organisation`);
     assert.equal(outsider.headers.getSetCookie().length, 0);
-    assert.match(await outsider.text(), /not a member of this channel&#39;s organisation/);
+    assert.match(await outsider.text(), /not on the organisation’s staff list/);
   }
 
   const forged = await fetch(`${base}/auth/ding/callback?state=forged&code=union-ana`, { redirect: "manual" });

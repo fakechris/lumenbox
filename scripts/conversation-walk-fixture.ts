@@ -206,6 +206,10 @@ async function answer(body: { messages: { role: string; content: unknown }[]; to
     break;
   }
   const said = i >= 0 ? textOf(msgs[i]!.content) : "";
+  if (said.includes("WALK-MAIN-EDITION") && Array.isArray(body.tools)) {
+    return rounds === 0 ? [{ type: "tool_use", id: "walk-main-outcome", name: "ReportRoutineOutcome", input: { outcome: "done" } }]
+      : [{ type: "text", text: "Edition 417" }];
+  }
   const failedRoutine = said.includes("WALK-ROUTINE-QUESTION");
   if ((said.includes("WALK-ROUTINE-RESULT") || failedRoutine) && Array.isArray(body.tools)) {
     if (rounds === 0) {

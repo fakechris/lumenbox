@@ -39,17 +39,17 @@ renamed: `door`, `worker`, `expert`, `front` stay in the code and the specs.
      front agent and worker are not user-facing.
 4. **Owner, Admin and account holder are three layers, one word each** (INV-1685, docs/95).
    Each word names one layer, and no layer borrows another's word.
-   - The **Owner** (机主) is the one person of a personal installation: the desktop app on one
+   - The **Owner** (机主) is the one person of a single-machine installation: the desktop app on one
      computer. The app's first start creates them; nobody signs in to become the Owner. A
-     personal installation never adds a second person (docs/95 §2).
+     single-machine installation never adds a second person (docs/95 §2).
    - An **Admin** (管理员) runs an organisation installation: a server, whose first Admin redeems
-     the bootstrap code. A personal installation never becomes an organisation; to work with
+     the bootstrap code. A single-machine installation never becomes an organisation; to work with
      others, its Owner joins or creates one. An installation shows an Owner or Admins, never
      both.
    - An **account holder** (账户持有人) manages a tenant on the control plane (docs/08). The code
      value stays `owner` (`src/control`); only the words a person reads say account holder.
 5. **Installation and machine are two axes** (docs/96). An *installation* is who decides
-   (personal or organisation). A *machine* is where a box runs: this computer, a VM, the
+   (single-machine or organisation). A *machine* is where a box runs: this computer, a VM, the
    organisation's cluster, or an organisation node. A person reads *machine* (机器), never
    *box host* or 宿主. The first run asks a machine's use, with three answers: **personal
    machine** (个人的机器), **personal + organisation** (个人 + 组织), **organisation node**
@@ -61,6 +61,28 @@ renamed: `door`, `worker`, `expert`, `front` stay in the code and the specs.
    *team sandbox* (团队沙盒) is one several people use. The code, the specs and the CLI keep *box*.
    Not computer (电脑), cloud host (云主机), Box, 盒子 or 机器 for a sandbox: 电脑 collides with this
    computer, and 本机 is reserved for the native environment.
+
+7. **Name the subject of each statement.** Use one term for each concept in both
+   languages. Keep internal field names in API references. In particular, do not
+   use *personal* on its own to describe an installation, a sandbox or access.
+   - **Installation mode** (部署模式) comes from `installation.mode`. Use
+     *single-machine installation* (单机部署) or *organisation installation* (组织部署).
+   - **Staff** (成员) are people on the organisation’s roster. Use *staff member*
+     for one person. Admin is a role. A guest and an agent are outside this term.
+     Use *personal* for a person’s own items, such as a personal token.
+   - **Sandbox assignment** (沙盒归属) identifies whose sandbox it is. In an
+     organisation, `personal: true` on a sandbox means the organisation assigned
+     it to a staff member. Use *staff sandbox* (成员沙盒) for the category.
+     Say *your sandbox* (你的沙盒) or *Ada’s sandbox* (Ada 的沙盒).
+   - **Sandbox members** (沙盒成员) are the people who can open its conversations.
+     Check the current membership. Neither the assignment nor an agent's
+     `visibility` field establishes the audience of a report.
+   - **Main conversation** (主对话) identifies the destination on one agent.
+     *Delivered* (已送达) means the report reached that destination. It gives
+     no evidence that the recipient read it.
+
+   Example: “The organisation assigned this sandbox to Ada. Ada is its only
+   member.” / “组织把这个沙盒分配给了 Ada。目前只有 Ada 能以成员身份进入。”
 
 ## Concepts
 
@@ -74,10 +96,10 @@ renamed: `door`, `worker`, `expert`, `front` stay in the code and the specs.
 | **template** / 模板 | AgentTemplate, `.lumenbox-template.json` or a directory with `template.json`; one agent per template | template slug | staged · imported · stamped | New agent → From a template, Import a template file · — · `agentbox template import/share/download` |
 | **channel** / 渠道 | door, Channel record (docs/22, docs/53) | channel id, the prefix of every identity it mints, e.g. `feishu-work:ou_…` | connected · not connected · needs a restart | Settings → Channels · the chat itself · — |
 | **group chat** / 群 | chat, "room" in channel code | platform chat id, e.g. `oc_…` | group rule `addressed` · `all` | Settings → Channels group rule · the group · — |
-| **installation** / 安装 | Installation: the roster's `installation.mode` (docs/22 §1a), its kinds in docs/95 | personal: this computer; organisation: its name and address | personal (个人) · organisation (组织) | the sidebar's first level (INV-1691) · — · `agentbox web --desktop` (personal, the app passes it), `agentbox web` on a server (organisation) |
+| **installation** / 安装 | Installation: the roster's `installation.mode` (docs/22 §1a), its kinds in docs/95 | single-machine: this computer; organisation: its name and address | single-machine (单机部署) · organisation (组织部署) | the sidebar's first level (INV-1691) · — · `agentbox web --desktop` (single-machine, the app passes it), `agentbox web` on a server (organisation) |
 | **machine** / 机器 | box host: where a box runs — `BoxEntry.kind` `docker`, `attached` or `host`, or a pod of a server's `AGENTBOX_BOX_BACKEND=kubernetes` (docs/96 §2) | none in today's code: `GET /api/boxes` gives each box's `kind` and, for a VM or a native environment, its endpoint address; the box name names a box, not a machine; a node's id arrives with INV-1697 | this computer (本机) · a VM · the organisation's cluster · an organisation node | Settings → Sandboxes · — · `agentbox box up`, `box attach`, `host up`, `box connect` |
 | **machine use** / 这台机器的用途 | the first-run choice (docs/96 §3, INV-1696) | one per machine, in this machine's configuration | personal machine (个人的机器) · personal + organisation (个人 + 组织) · organisation node (组织的节点) | the first-run wizard, Settings → This machine (本机) · — · — |
-| **organisation node** / 组织的节点 | a machine the organisation owns, running LumenBox with no personal installation; its boxes are the organisation's (docs/96 §4, INV-1697) | the node credential the organisation issued | online · offline · revoked | the organisation's Settings → Sandboxes · — · the first run's "organisation node" |
+| **organisation node** / 组织的节点 | a machine the organisation owns, running LumenBox with no single-machine installation; its boxes are the organisation's (docs/96 §4, INV-1697) | the node credential the organisation issued | online · offline · revoked | the organisation's Settings → Sandboxes · — · the first run's "organisation node" |
 | **native environment** / 原生环境 | box kind `host`: the box daemon headless on the machine itself (INV-438, `src/boxd/headless.ts`) | box name, e.g. `studio-mac` | running · stopped · unavailable | Settings → Sandboxes; on a personal machine the app runs this computer's, Settings → 本机 (INV-2393) · — · `agentbox host up <name>` |
 | **this computer** / 本机 | the Mac the desktop app runs on, and its native environment the app runs (docs/96 §9); seen from another device it is called by the Mac's own name, never 电脑 | the Mac's system name, e.g. "Chris的MacBook Pro" | online · not online (last online …) · off | Settings → 本机 · — · — |
 | **connected folder** / 连接的文件夹 | a grant in `this-computer.json` (`LocalGrant`, src/host/this-computer.ts): one folder for one agent, chosen in the system folder picker | the folder's name, e.g. 项目A | read-only (只读) · can change (可修改) · offline (不在线) · runs commands without asking (运行命令不再询问) | the chips above the agent's conversation and + beside the message box, Settings → 本机 · the folder's card is answered in a chat, never connected there · — |
