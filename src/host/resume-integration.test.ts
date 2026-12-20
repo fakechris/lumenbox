@@ -302,6 +302,18 @@ function countingBox(files: Map<string, string>, ran: string[]): BoxClient {
   }) as unknown as BoxClient;
 }
 
+function sharedTestModel() {
+  const chatModel = 'shared:["openai","example-resume"]';
+  saveConfig({ sharedModels: [chatModel] });
+  return chatModel;
+}
+
+// Only replace the transport. The real selector still has to resolve this model on each turn.
+function withChoice(host: Orchestrator, agentId: string, chatModel: string) {
+  const provider = selectedRuntime(host.provider, chatModel);
+  host["runtimeCache"].set(JSON.stringify(provider), { provider, client: host.runtimeOf(agentId).client });
+}
+
 function stepFixture() {
   const base = fixture();
   const stepsPath = join(base.ledgerPath, "..", "turn-steps.jsonl");
@@ -605,12 +617,7 @@ test("scenario: an approval outstanding at restart parks the turn, even though i
   process.env.AGENTBOX_APPROVAL_TOOLS = "bash";
   try {
     const ada = f.registry.create({ name: "Ada" });
-    const chatModel = 'shared:["openai","example-resume"]';
-    saveConfig({ sharedModels: [chatModel] });
-    function withChoice(host: Orchestrator) {
-      const provider = selectedRuntime(host.provider, chatModel);
-      host["runtimeCache"].set(JSON.stringify(provider), { provider, client: host.runtimeOf(ada.id).client });
-    }
+    const chatModel = sharedTestModel();
     let round = 0;
     const first = await f.restart(() => {
       round += 1;
@@ -618,7 +625,7 @@ test("scenario: an approval outstanding at restart parks the turn, even though i
       // The model request after the refusal: the process dies inside it.
       return new Promise<never>(() => {});
     });
-    withChoice(first);
+    withChoice(first, ada.id, chatModel);
     void first.prompt(ada.id, "clean the build", undefined, fixturePrompt(undefined, { chatModel }));
     await new Promise(resolve => setTimeout(resolve, 100));
     assert.equal(round, 2, "the process is inside the model request after the approval was asked");
@@ -635,7 +642,8 @@ test("scenario: an approval outstanding at restart parks the turn, even though i
 
     // The restart. The approval is replayed from policy.jsonl and still waiting.
     const second = await f.restart(() => say("cleaned it"));
-    withChoice(second);
+    withChoice(second, ada.id, chatModel);
+    assert.equal(second.policy.pending()[0]?.chatModel, chatModel, "replaying the approval preserves its model");
     assert.deepEqual(second.resumeInterrupted(), { resumed: 0, abandoned: 0, parked: 1 });
     assert.equal(second.bus.pendingCount(ada.id), 0, "nothing runs until the person answers");
     assert.equal(f.ledger().interrupted().length, 1, "still an open turn: waiting, not lost");
@@ -970,7 +978,9 @@ test("an approval whose turn ended by saying it waits survives the sweep, and a 
       if (round === 2) return say("I asked for your approval to clean the build.");
       return round === 3 ? call("c2", "bash", { command: "rm -rf build" }) : say("Cleaned.");
     });
-    void orch.prompt(ada.id, "clean the build", undefined, fixturePrompt(undefined, {}));
+    const chatModel = sharedTestModel();
+    withChoice(orch, ada.id, chatModel);
+    void orch.prompt(ada.id, "clean the build", undefined, fixturePrompt(undefined, { chatModel }));
     await orch.settle();
     assert.equal(orch.policy.pending().length, 1, "the card is still on the screen");
     const approvalId = orch.policy.pending()[0]!.id;
@@ -983,9 +993,10 @@ test("an approval whose turn ended by saying it waits survives the sweep, and a 
     assert.deepEqual(staleApprovals(orch.policy.pending(), Date.now() + APPROVAL_MAX_AGE_MS + 60_000).map(stale => stale.id), [approvalId]);
 
     const deps = { policy: orch.policy, parked: (id: string) => orch.approvalIsParked(id), broadcast: () => {},
-      deliverSystem: (agentId: string, text: string, conversation: string, work?: Parameters<typeof orch.bus.deliverSystem>[3]) => { orch.bus.deliverSystem(agentId, text, conversation, work); } };
+      deliverSystem: (...args: Parameters<typeof orch.bus.deliverSystem>) => { orch.bus.deliverSystem(...args); } };
     assert.equal(answerApproval(deps, { id: approvalId, allow: true, scope: "once", decider: "person" }), true, "the Allow lands");
     await orch.settle();
+    assert.deepEqual(f.capture.params.map(request => request.model), Array(4).fill("example-resume"));
     assert.deepEqual(f.ran, ["bash:rm -rf build"], "the agent heard the answer and ran the call once");
   } finally {
     f.cleanup();

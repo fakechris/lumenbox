@@ -36,7 +36,7 @@ export type PolicyEvent =
   | { at: string; kind: "observed"; slug: string; would: string } // A routine in observe mode was triggered and did not run (INV-1458).
   | { at: string; kind: "resume"; agentId: string; by: string }
   | ({
-      at: string; kind: "approval-requested"; returnTo?: WorkReturn; grantFingerprint?: string; id: string; fingerprint: string; agentId: string; description: string;
+      at: string; kind: "approval-requested"; chatModel?: string; returnTo?: WorkReturn; grantFingerprint?: string; id: string; fingerprint: string; agentId: string; description: string;
       runLater?: RunLaterFinding; onceOnly?: true; harnessResumes?: boolean; tier?: SideEffectTier; principalId?: string;
     } & Card) // the card survives a restart (INV-1651)
   | { at: string; kind: "approval-granted"; id: string; by: string; note?: string } // note: what came of it, for its line (a folder's name, INV-2394)
@@ -106,6 +106,7 @@ export function approvalOfRow(event: Extract<PolicyEvent, { kind: "approval-requ
     fingerprint: event.fingerprint,
     agentId: event.agentId,
     ...(event.principalId !== undefined ? { principalId: event.principalId } : {}),
+    ...(event.chatModel ? { chatModel: event.chatModel } : {}),
     ...(event.returnTo ? { returnTo: event.returnTo, grantFingerprint: event.grantFingerprint } : {}),
     agentName: "",
     description: event.description,
@@ -122,6 +123,7 @@ export function approvalRequested(approval: PendingApproval): Extract<PolicyEven
   const { agentId, id, fingerprint, description, requestedAt, returnTo, grantFingerprint, principalId, runLater, tier, harnessResumes } = approval;
   return {
     at: requestedAt, kind: "approval-requested", agentId, id, fingerprint, description,
+    ...(approval.chatModel ? { chatModel: approval.chatModel } : {}),
     ...(returnTo !== undefined ? { returnTo, grantFingerprint } : {}),
     ...(principalId !== undefined ? { principalId } : {}),
     ...(runLater !== undefined ? { runLater } : {}),
