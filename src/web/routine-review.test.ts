@@ -68,6 +68,7 @@ test("replay is isolated, approval is versioned and rollback preserves incident 
   assert.match(f.model[1]!, /recorded value/);
   assert.ok(f.model.slice(1).every(p => !p.includes("historical shell verdict")));
   const report = result.body as unknown as Awaited<ReturnType<typeof import("../host/routine-replay.ts").compareRoutine>>;
+  assert.deepEqual(report.comparisons.map(c => c.changes.baselineMismatch), [true, false]);
   assert.ok(report.comparisons.every(c =>
     c.actual.tools.some(t => t.name === "bash" && !t.replayed && t.output === "historical shell verdict")));
   assert.equal(f.state.sends, 2);
@@ -309,4 +310,31 @@ test("removing the last route across a restart requires a current owner release,
   scheduler = boot();
   assert.equal((await review("releaseRoutes", ticket)).status, 409);
   assert.equal(revoked, 1);
+});
+
+test("the next run gets a bounded failure signal after restart, never in the replay input", async () => {
+  const f = await fixture();
+  await f.fire("SECOND");
+  assert.doesNotMatch(f.prompts.at(-1)!, /repeat outcome/);
+  f.reboot();
+  f.state.fail = false;
+  await f.fire("THIRD");
+  assert.match(f.prompts.at(-1)!, /repeat outcome.*blocked/);
+  const sends = f.state.sends;
+  assert.equal(f.model.length, 0);
+  const report = await f.review("compare", (await f.review("inspect")).body);
+  assert.equal(report.status, 200);
+  assert.equal(f.model.length, 5);
+  assert.ok(f.model.every(p => !p.includes("repeat outcome")));
+  assert.equal(f.state.sends, sends);
+  await f.fire("FOURTH");
+  assert.doesNotMatch(f.prompts.at(-1)!, /repeat outcome/);
+});
+
+test("editing a helper resets learning even if the trigger and instructions look the same", async () => {
+  const f = await fixture();
+  await f.fire("SECOND");
+  f.files["check.sh"] = "changed";
+  await f.fire("THIRD");
+  assert.doesNotMatch(f.prompts.at(-1)!, /repeat outcome/);
 });

@@ -274,6 +274,11 @@ function routineReviewPanel(box, routine) {
   line(label("simulation"));
   data.comparisons.forEach(function (pair, i) {
     panel.appendChild(el("h3", "", label(i ? "control" : "failure")));
+    var changes = pair.changes || {};
+    if (changes.baselineMismatch) line(label("mismatch"));
+    if (changes.result) line(label("changedResult"));
+    if (changes.human) line(label(pair.after.human ? "addHelp" : "dropHelp"));
+    if (changes.actions) line(label("actionsChanged"));
     evidence(pair.actual);
     ["before", "after"].forEach(function (name) {
       var decision = pair[name];
