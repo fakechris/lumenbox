@@ -13,7 +13,7 @@ and the source disagree. Change the source and run `node scripts/docs-reference.
 
 ## Templates
 
-7 built-in templates (src/host/catalog-data/templates): a whole working agent each — persona, memory, skills, routines, connectors. The ported templates they replaced are in `legacy/`: not on the list, and still imported by path.
+8 built-in templates (src/host/catalog-data/templates): a whole working agent each — persona, memory, skills, routines, connectors. The ported templates they replaced are in `legacy/`: not on the list, and still imported by path.
 
 | slug | name | title | skills | routines | connectors | memories |
 |---|---|---|---|---|---|---|
@@ -22,6 +22,7 @@ and the source disagree. Change the source and run `node scripts/docs-reference.
 | `meeting-follow-up` | Meeting follow-up | Minutes, commitments, follow-ups | 2 | 1 | — | 5 |
 | `mention-watch` | Mention watch | New mentions of your name or brand | 1 | 1 | — | 5 |
 | `nightly-code-audit` | Nightly code audit | One small, safe clean-up each night | 1 | 1 | — | 5 |
+| `operations` | Operations assistant | Work through a queue and follow up on exceptions | 1 | 0 | — | 3 |
 | `personal-affairs` | Personal affairs | Forms, bills and replies, never missed | 2 | 1 | mcp:mail, mcp:calendar | 5 |
 | `researcher` | Researcher | In-depth answers with sources | 2 | 0 | — | 5 |
 
