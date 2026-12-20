@@ -36,6 +36,17 @@ function inlineFileMediaType(mediaType: string): string {
     : mediaType;
 }
 
+/**
+ * A file in a box was written by an agent, and an agent may have been steered by what it read: what the page opens from
+ * there is not the host's own. Served from the host's origin, an HTML or SVG file ran its scripts with the person's
+ * session and could call /api/* (INV-3318). So every file is served sandboxed: an opaque origin, no scripts, no forms.
+ * A PDF is the exception: browsers refuse to show one under a sandbox, and its viewer is not the page's origin.
+ */
+function boxFilePolicy(page: string | undefined, mediaType: string): string | undefined {
+  if (/^application\/pdf\b/i.test(mediaType)) return page;
+  return page ? `${page}; sandbox` : "sandbox";
+}
+
 export async function workFileRoute(route: string, url: URL, res: ServerResponse, deps: {
   box: (id: string | null) => { work: string; client?: Pick<BoxClient, "listDir" | "downloadFile"> } | undefined;
   send: (res: ServerResponse, status: number, body: unknown) => void;
@@ -78,11 +89,13 @@ export async function workFileRoute(route: string, url: URL, res: ServerResponse
       const fallback = filename.replace(/[^\x20-\x7E]|["\\]/g, "_");
       const encoded = encodeURIComponent(filename).replace(/['()*]/g, char => "%" + char.charCodeAt(0).toString(16));
       const asked = url.searchParams.get("download"), attachment = asked === "1" || (boxId !== null && asked !== "0"); // download=0: opened in a tab
+      const page = res.getHeader("content-security-policy"), sandboxed = boxFilePolicy(typeof page === "string" ? page : undefined, file.media_type);
       res.writeHead(200, {
         "content-type": attachment ? file.media_type : inlineFileMediaType(file.media_type),
         "content-length": bytes.length,
         "content-disposition": `${attachment ? "attachment" : "inline"}; filename="${fallback}"; filename*=UTF-8''${encoded}`,
         "cache-control": "no-store",
+        ...(sandboxed !== undefined ? { "content-security-policy": sandboxed } : {}),
       });
       res.end(bytes);
     }

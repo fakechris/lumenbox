@@ -36,6 +36,7 @@ test("Files lists and downloads from the requested box for its members only", as
   const calls: string[] = [];
   const markdownBytes = Buffer.from("Ada’s cloud fixture — ec89.\nUTF-8 text body.\nok", "utf8");
   const binaryBytes = Buffer.from([0x00, 0x01, 0x7f, 0x80, 0xff]);
+  const scriptBytes = Buffer.from("<script>fetch('/api/agents')</script>", "utf8");
   let legacy = false;
   let fileFailure: { status: number; message: string } | undefined;
   const boxd = createHttpServer(async (req, res) => {
@@ -55,8 +56,9 @@ test("Files lists and downloads from the requested box for its members only", as
     if (req.url === "/fs/list") {
       res.end(JSON.stringify({ path: input.path, work_only: legacy ? undefined : input.work_only, entries: [{ name: "alice-47.md", type: "file", size: 10 }] }));
     } else {
-      const bytes = input.path.endsWith(".pdf") ? binaryBytes : markdownBytes;
-      const media_type = input.path.endsWith(".pdf") ? "application/pdf" : "text/markdown";
+      const kind = input.path.slice(input.path.lastIndexOf(".") + 1);
+      const bytes = kind === "pdf" ? binaryBytes : kind === "html" || kind === "svg" ? scriptBytes : markdownBytes;
+      const media_type = { pdf: "application/pdf", html: "text/html; charset=utf-8", svg: "image/svg+xml" }[kind] ?? "text/markdown";
       res.end(JSON.stringify({ path: input.path, media_type, base64: bytes.toString("base64") }));
     }
   });
@@ -107,7 +109,19 @@ test("Files lists and downloads from the requested box for its members only", as
     assert.equal(binary.headers.get("content-type"), "application/pdf");
     assert.match(binary.headers.get("content-disposition") ?? "", /^inline;/);
     assert.deepEqual(Buffer.from(await binary.arrayBuffer()), binaryBytes);
-    assert.deepEqual(calls.splice(2), [`private:/fs/download:${work}/alice-47.md`, `private:/fs/download:${work}/report.pdf`]);
+    // INV-3318: what an agent wrote in its box is opened sandboxed, never as the host's own page: an opaque origin with no
+    // scripts, its bytes untouched. A PDF is shown as it was, since a browser refuses to show one under a sandbox.
+    for (const name of ["page.html", "chart.svg"]) {
+      const page = await get(`/api/file?boxId=alice-box&download=0&path=${encodeURIComponent(`${work}/${name}`)}`, "alice");
+      assert.match(page.headers.get("content-disposition") ?? "", /^inline;/);
+      const policy = page.headers.get("content-security-policy") ?? "";
+      assert.match(policy, /(^|;\s*)sandbox\s*($|;)/, `${name} is opened sandboxed: ${policy}`);
+      assert.doesNotMatch(policy, /allow-same-origin|allow-scripts/);
+      assert.deepEqual(Buffer.from(await page.arrayBuffer()), scriptBytes);
+    }
+    assert.match(opened.headers.get("content-security-policy") ?? "", /sandbox/, "text opens sandboxed too");
+    assert.doesNotMatch(binary.headers.get("content-security-policy") ?? "", /sandbox/, "a PDF is shown as it was");
+    assert.deepEqual(calls.splice(2), [`private:/fs/download:${work}/alice-47.md`, `private:/fs/download:${work}/report.pdf`, `private:/fs/download:${work}/page.html`, `private:/fs/download:${work}/chart.svg`]);
 
     const subfolder = list + "&dir=" + encodeURIComponent(work + "/reports");
     assert.equal((await get(subfolder, "alice")).status, 200);
