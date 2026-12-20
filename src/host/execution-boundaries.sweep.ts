@@ -5,9 +5,10 @@
  * The separate SIGKILL sweeps check the actual process and tool boundaries.
  */
 import assert from "node:assert/strict";
-import { cpSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
+import { observe, shadowPlan } from "../evals/ops-shadow.ts";
 import { Inbox } from "../agents/inbox.ts";
 import { WorkAttention } from "../agents/work-attention.ts";
 import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
@@ -114,6 +115,15 @@ async function episode(root: string, progress: { attempted: boolean; dispatched:
     assert.equal(turns.left({ includeForks: true }).length, 0);
     compact(turns);
   } finally { host.close(); }
+  const dir = join(root, "shadow");
+  mkdirSync(dir);
+  writeFileSync(join(dir, "plan.json"), JSON.stringify({ baseline: "one", candidate: "two", limit: 1, until: 100 }));
+  writeFileSync(join(dir, "1.input.json"), JSON.stringify({ id: "one", input: "check booking", at: 10 }));
+  const plan = shadowPlan(dir, "local", "test");
+  const saved = await observe(plan, plan.digest, async () => ({
+    model: "test", tokens: 1, text: JSON.stringify({ choice: "investigate", reason: "check receipt" }),
+  }), () => 20);
+  assert.equal(saved.rows[0]?.status, "pending");
   return checkOwners;
 }
 
@@ -140,6 +150,18 @@ test("every persistent execution writer has a restart witness", async t => {
     process.env.AGENTBOX_HOME = image;
     const after = await restart(image, false);
     await checkOwners(site, image);
+    if (site.startsWith("evals/ops-shadow.ts:")) {
+      // The approved digest includes the absolute directory. Restore the crash
+      // image to its original test path, keeping the finished pair separately.
+      const dir = join(root, "shadow");
+      renameSync(dir, join(root, "finished-shadow"));
+      cpSync(join(image, "shadow"), dir, { recursive: true });
+      const plan = shadowPlan(dir, "local", "test");
+      let calls = 0;
+      const recovered = await observe(plan, plan.digest, async () => { calls++; throw new Error("unexpected retry"); }, () => 30);
+      assert.equal(calls, 0);
+      assert.deepEqual(recovered.rows, [{ slot: 1, status: "incomplete", stage: "pair" }]);
+    }
     assert.equal(after.legacy, "interrupted", site);
     for (const causes of after.begins) assert.deepEqual(causes, ["human-request"], site);
     assert.equal(after.jobs, 0, site);

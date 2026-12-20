@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 /**
+ * PRESET may include a pinned model, for example minimax:MiniMax-M3.1-Flash.
  * Use a NEW private directory per experiment. A trusted owner supplies scrubbed
  * inputs and later independent findings, never files written by the evaluated agent.
  * node --experimental-transform-types scripts/ops-shadow.mjs DIR PRESET
@@ -12,24 +13,44 @@
  *   Use UTC milliseconds, a local evidence reference, and expected = urgent,
  *   human, investigate or clear. Without an outcome a prediction stays pending.
  * Add --report DIGEST for a local report even after expiry. No provider call.
+ * Compare completed windows locally with --compare DIR PRESET OTHER_DIR OTHER_PRESET.
+ * For a separately captured Codex window use codex-exec:MODEL in comparison only.
  * Owner inputs are trusted attestations, not authenticated receipts. Keep the
  * directory, including claims, across restarts. Never retry incomplete slots.
  */
 import { realpathSync, statSync } from "node:fs";
 import { setTimeout as wait } from "node:timers/promises";
-import { observe, outputLimit, shadowPlan } from "../src/evals/ops-shadow.ts";
-import { createClient, resolveProviderPreset } from "../src/host/provider.ts";
+import { compareShadows, observe, outputLimit, shadowPlan } from "../src/evals/ops-shadow.ts";
+import { evalProvider } from "./lib/eval-provider.mjs";
+import { createClient } from "../src/host/provider.ts";
 
-async function main(args) {
-  const [path, preset, mode, approved] = args;
-  if (args.length !== 2 && !(args.length === 4 && ["--once", "--watch", "--report"].includes(mode))) throw new Error();
+function privateDirectory(path) {
   const dir = realpathSync(path);
   const stat = statSync(dir);
   if (!stat.isDirectory() || (stat.mode & 0o077) || stat.uid !== process.getuid?.()) throw new Error();
-  const profile = resolveProviderPreset(preset);
-  const baseUrl = profile?.baseUrl ?? (preset === "anthropic" ? "https://api.anthropic.com" : undefined);
-  if (!profile?.catalogPreset || !baseUrl) throw new Error();
-  const route = [preset, baseUrl, profile.model].join("/");
+  return dir;
+}
+
+function readWindow(path, preset) {
+  const dir = privateDirectory(path);
+  if (/^codex-exec:[a-zA-Z0-9.-]+$/.test(preset)) {
+    const model = preset.slice("codex-exec:".length);
+    return shadowPlan(dir, `codex-exec/${model}`, model);
+  }
+  const { profile, route } = evalProvider(preset);
+  return shadowPlan(dir, route, profile.model);
+}
+
+async function main(args) {
+  if (args[0] === "--compare" && args.length === 5) {
+    const comparison = await compareShadows(readWindow(args[1], args[2]), readWindow(args[3], args[4]));
+    console.log(JSON.stringify(comparison));
+    return;
+  }
+  const [path, preset, mode, approved] = args;
+  if (args.length !== 2 && !(args.length === 4 && ["--once", "--watch", "--report"].includes(mode))) throw new Error();
+  const dir = privateDirectory(path);
+  const { profile, baseUrl, route } = evalProvider(preset);
   const plan = shadowPlan(dir, route, profile.model);
   const { digest, data: { limit, until } } = plan;
   if (!mode) {

@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 /**
+ * PRESET may include a pinned model, for example minimax:MiniMax-M3.1-Flash.
  * node --experimental-transform-types scripts/skill-trial.mjs INPUT PRESET [--run DIGEST NEW_REPORT]
  * No flag plans locally. --run sends SKILL.md and task inputs to the named model,
  * including expected batches for development only. Use approved, scrubbed data.
@@ -14,18 +15,15 @@
 import { readFileSync } from "node:fs";
 import { open } from "node:fs/promises";
 import { maxOutputTokens, planTrial, runTrial } from "../src/evals/skill-trial.ts";
-import { createClient, resolveProviderPreset } from "../src/host/provider.ts";
+import { evalProvider } from "./lib/eval-provider.mjs";
+import { createClient } from "../src/host/provider.ts";
 
 async function main(args) {
   const [input, preset, flag, approved, report] = args;
   if (args.length !== 2 && !(args.length === 5 && flag === "--run" && report)) {
     throw new Error("Usage: skill-trial.mjs INPUT PRESET [--run DIGEST NEW_REPORT]");
   }
-  const profile = resolveProviderPreset(preset);
-  if (!profile?.catalogPreset) throw new Error("Choose a built-in model preset.");
-  const baseUrl = profile.baseUrl ?? (preset === "anthropic" ? "https://api.anthropic.com" : undefined);
-  if (!baseUrl) throw new Error("A fixed provider URL is required.");
-  const route = [preset, baseUrl, profile.model].join("/");
+  const { profile, baseUrl, route } = evalProvider(preset);
   let data;
   try {
     data = JSON.parse(readFileSync(input, "utf8"));
@@ -48,11 +46,12 @@ async function main(args) {
       const reply = await client.messages.create({
         model: profile.model, max_tokens: maxTokens, messages: [{ role: "user", content: prompt }],
       }, { maxRetries: 0, timeout: 90000 });
+      if (preset.includes(":") && reply.model !== profile.model) throw new Error("Unexpected evaluation model");
       const usage = reply.usage;
       const tokens = usage.input_tokens + usage.output_tokens + (usage.cache_creation_input_tokens ?? 0) + (usage.cache_read_input_tokens ?? 0);
       return { model: reply.model, tokens, text: reply.content.map(p => p.type === "text" ? p.text : "").join("") };
     });
-    await file.writeFile(JSON.stringify(result, null, 2) + "\n");
+    await file.writeFile(`${JSON.stringify(result, null, 2)}\n`);
     console.log(JSON.stringify({ verdict: result.verdict, calls: result.calls, tokens: result.tokens }));
     if (["reject", "incomplete", "invalid-proposal"].includes(result.verdict)) process.exitCode = 1;
   } finally {

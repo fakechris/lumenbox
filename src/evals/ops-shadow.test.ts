@@ -3,7 +3,7 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
-import { observe, shadowPlan } from "./ops-shadow.ts";
+import { compareShadows, observe, shadowPlan } from "./ops-shadow.ts";
 
 useTempDirCleanup();
 const rule = { baseline: "First", candidate: "Second", limit: 2, until: 100 };
@@ -128,4 +128,33 @@ test("when the plan is changed during the first call the second instruction stay
     return reply("clear");
   }));
   assert.equal(calls, 1);
+});
+
+test("compare models only with the same instructions, snapshots and independent outcomes", async () => {
+  async function window(model: string, chosen: string, input = item, candidate = rule.candidate) {
+    const { write, dir } = setup();
+    write("plan", { ...rule, limit: 1, candidate });
+    write("1.input", input);
+    const plan = shadowPlan(dir, `local/${model}`, model);
+    const r = await observe(plan, plan.digest, async () => ({ ...reply(chosen), model }), () => 20);
+    const label = { prediction: r.rows[0]!.prediction, expected: "urgent", evidence: "original review", at: 30 };
+    return { plan, finish: (change = {}) => write("1.outcome", { ...label, ...change }) };
+  }
+  const a = await window("model-a", "urgent");
+  const b = await window("model-b", "clear");
+  a.finish();
+  await assert.rejects(compareShadows(a.plan, b.plan));
+  b.finish({ at: 40 });
+  const result = await compareShadows(a.plan, b.plan);
+  assert.deepEqual(result.differingSlots, [1]);
+  assert.equal(result.left.baselineCorrect, 1);
+  assert.equal(result.right.missedUrgent, 1);
+  for (const change of [{ evidence: "different review" }, { expected: "clear" }]) {
+    b.finish(change);
+    await assert.rejects(compareShadows(a.plan, b.plan));
+  }
+  for (const other of [await window("c", "clear", { ...item, input: "Changed" }), await window("d", "clear", item, "Third")]) {
+    other.finish();
+    await assert.rejects(compareShadows(a.plan, other.plan));
+  }
 });

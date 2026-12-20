@@ -47,6 +47,7 @@ export async function observe(plan: Plan, approved: string, ask?: Ask, now = Dat
   verify();
   const seen = new Set<string>();
   const rows = [];
+  const checkedInputs: string[] = [];
   let tokens = 0;
   const slots = Array.from({ length: data.limit }, (_, i) => i + 1);
   const used = (slot: number) => Number(existsSync(join(dir, `${slot}.claim.json`)));
@@ -101,6 +102,7 @@ export async function observe(plan: Plan, approved: string, ask?: Ask, now = Dat
       stage = "outcome";
       const result = fact.parse(read(path("outcome")));
       if (result.prediction !== prediction || result.at <= saved.at || result.at > now()) throw new Error("Unrelated or early outcome");
+      checkedInputs.push(hash([slot, sample, result.expected, result.evidence]));
       const a = saved.baseline.choice, b = saved.candidate.choice, expected = result.expected;
       const status = a === b ? (b === expected ? "preserved" : "both-wrong") :
         b === expected ? "corrected" : a === expected ? "regressed" : "both-wrong";
@@ -119,9 +121,32 @@ export async function observe(plan: Plan, approved: string, ask?: Ask, now = Dat
   const corrected = checked.filter(r => r.status === "corrected").length;
   const verdict = regressions || checked.some(r => r.missedUrgent || r.missedHuman) ? "risk" :
     checked.length < data.limit ? "incomplete" : corrected ? "review" : "no-improvement";
-  return { digest, verdict, incomplete, corrected, rows, checked: checked.length, remaining: data.limit - checked.length, pairedTokens: tokens,
+  // Predictions and review times are model-specific. Pair only identical inputs,
+  // frozen methods and independent answer keys, regardless of arrival order.
+  const cohort = checked.length === data.limit
+    ? hash([prompt, outputLimit, data.baseline, data.candidate, checkedInputs.sort()]) : undefined;
+  return { digest, route, model, cohort, verdict, incomplete, corrected, rows, checked: checked.length, remaining: data.limit - checked.length, pairedTokens: tokens,
     regressions,
     missedUrgent: checked.filter(r => r.missedUrgent).length,
     missedHuman: checked.filter(r => r.missedHuman).length,
     unnecessaryHuman: checked.filter(r => r.unnecessaryHuman).length };
+}
+
+/** Read both local windows again. No model calls, no ranking on a selected subset. */
+export async function compareShadows(left: Plan, right: Plan) {
+  const one = await observe(left, left.digest);
+  const two = await observe(right, right.digest);
+  if (!one.cohort || one.cohort !== two.cohort) throw new Error("Incomplete or unmatched observation windows");
+  const summarize = (window: typeof one) => ({
+    model: window.model, route: window.route, digest: window.digest, verdict: window.verdict,
+    baselineCorrect: window.rows.filter(r => r.expected === r.baseline).length,
+    candidateCorrect: window.rows.filter(r => r.expected === r.candidate).length,
+    missedUrgent: window.missedUrgent, missedHuman: window.missedHuman, unnecessaryHuman: window.unnecessaryHuman,
+    regressions: window.regressions, pairedTokens: window.pairedTokens,
+  });
+  const differingSlots = one.rows.filter(a => {
+    const b = two.rows.find(row => row.slot === a.slot)!;
+    return a.baseline !== b.baseline || a.candidate !== b.candidate;
+  }).map(row => row.slot);
+  return { cohort: one.cohort, checked: one.checked, left: summarize(one), right: summarize(two), differingSlots };
 }
