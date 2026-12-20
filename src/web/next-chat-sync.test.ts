@@ -199,3 +199,21 @@ test("a read that answers after the person left replays nothing into the hidden 
   await f.snapshot(2, [text("A"), text("B", 1)], 1, false);
   assert.deepEqual(f.words(), ["A", "B"]); assert.equal(f.c.chat.live, null);
 });
+
+test("a conversation left for a run's page while it was being read is read again on the way back", async () => {
+  // Seen in a walk: Ada's conversation was mid-read when a page read from its own record was opened (a run, a teammate's
+  // work on a request); back on Ada's conversation the old read still counted as out, none was started, and the page stayed empty.
+  const f = fixture();
+  f.c.loadThread();
+  assert.equal(f.reads.length, 1, "Ada's conversation is being read");
+  const asked: string[] = [], whole = f.c.getJson;
+  f.c.getJson = (url: string) => { asked.push(url); return url.startsWith("/api/schedules/runs/process") ? Promise.resolve({ entries: [] }) : whole(url); };
+  f.c.pageRead = () => {}; // what the run delivered: not this test's
+  f.c.setChatTarget("ada", "routine/stock", "r1"); f.c.chat.session = { routine: { slug: "stock", boxId: "" }, run: { run: "r1" } }; // openSession, without the page around it
+  f.c.loadThread(); await tick();
+  assert.ok(asked.some(url => url.startsWith("/api/schedules/runs/process")), "the run's own record was read");
+  f.c.setChatTarget("ada", "main"); f.c.loadThread();
+  assert.equal(f.reads.length, 2, "back in the conversation: it is read, not left waiting on the read that was dropped");
+  f.reads.pop()!.resolve({ entries: [text("back")], cursor: "epoch:9", live: null }); await tick();
+  assert.deepEqual([f.c.chat.loadedFor, f.words()], ["ada", ["back"]]);
+});
