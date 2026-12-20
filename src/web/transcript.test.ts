@@ -236,7 +236,7 @@ test("a wake prompt in a transcript becomes a peer entry; it is part of a reques
   assert.deepEqual(display[3], { kind: "text", role: "assistant", text: "Ada says 42.", at: "t" }, "the answer the person was waiting for");
   assert.deepEqual(display.slice(4).map(entry => entry.background), [true, true], "a teammate nobody asked, and what the agent did about it, is not this conversation's");
   const asked = display[1]!.kind === "tools" ? display[1]!.tools[0]!.delegate : undefined;
-  assert.deepEqual(asked, { to: "Ada", toId: "id-Ada", reported: true }, "the ask says whom it waits on, and that the answer came back (INV-2037)");
+  assert.deepEqual(asked, { to: "Ada", toId: "id-Ada", reported: true, text: "figures please" }, "the ask says whom it waits on, that the answer came back (INV-2037), and the words that were sent, by which the teammate's side of it is found (INV-3304)");
   const pending = toDisplayEntries(entries.slice(0, 3), roster)[1]!;
   assert.equal(pending.kind === "tools" && pending.tools[0]!.delegate?.reported, false, "until it does, it is still waiting");
 });
@@ -324,7 +324,7 @@ test("a message to a teammate is recorded by name, not by id", () => {
   const display = toDisplayEntries(entries, [{ id: "id-Bob", name: "Bob" }]);
   assert.deepEqual(display[0], {
     kind: "tools",
-    tools: [{ name: "SendToAgent", phrase: { en: "messaging a teammate", zh: "给队友发消息" }, detail: "Bob: please verify r1.txt", delegate: { to: "Bob", toId: "id-Bob", reported: false } }],
+    tools: [{ name: "SendToAgent", phrase: { en: "messaging a teammate", zh: "给队友发消息" }, detail: "Bob: please verify r1.txt", delegate: { to: "Bob", toId: "id-Bob", reported: false, text: "please verify r1.txt" } }],
      at: "t",
   });
 });

@@ -19,6 +19,7 @@ import { NEXT_CHAT_PATH_LINKIFIER_JS } from "./next-chat-path-linkifier-ui.ts";
 import { NEXT_DIAGNOSTICS_JS } from "./next-diagnostics-ui.ts";
 import { NEXT_SCREEN_JS } from "./next-screen-ui.ts";
 import { NEXT_RUN_CSS, NEXT_RUN_JS } from "./next-run-ui.ts";
+import { NEXT_DELEGATE_JS } from "./next-delegate-ui.ts";
 import { NEXT_FOLD_CSS, NEXT_FOLD_JS } from "./next-fold-ui.ts";
 import { NEXT_SESSION_CSS } from "./next-session-ui.ts";
 import { NEXT_SIDE_TABS_CSS, NEXT_SIDE_TABS_JS } from "./next-side-tabs-ui.ts";
@@ -750,6 +751,7 @@ ${NEXT_SCREEN_JS}
 ${NEXT_READ_JS}
 ${NEXT_RUN_JS}
 ${NEXT_FOLD_JS}
+${NEXT_DELEGATE_JS}
 ${NEXT_SIDE_TABS_JS}
 ${NEXT_FILES_JS}
 ${NEXT_SETTINGS_WORKSPACE_JS}

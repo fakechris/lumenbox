@@ -559,7 +559,7 @@ function delegateRow(asked) {
   if (mate) {
     var open = el("button", "act", t("ui.next.chat.delegateOpen", { name: asked.to }));
     open.type = "button"; open.style.alignSelf = "flex-start";
-    open.addEventListener("click", function () { openChat(asked.toId); });
+    open.addEventListener("click", function () { openDelegation(asked); }); // the teammate's conversation, at this request (next-delegate-ui.ts)
     row.appendChild(open);
   }
   return row;

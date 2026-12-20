@@ -788,6 +788,12 @@ test("two chats to one agent are separate transcripts and separate turns", async
     // And the agent knows what conversations it has.
     const ids = registry.listConversations(ada.id).map(c => c.id).sort();
     assert.deepEqual(ids, ["feishu-2", "main", "telegram-1"]);
+    // A teammate's request is worked in a conversation of its own: left out of the list, and given when it is asked for.
+    const peer = "peer-" + "a".repeat(32);
+    registry.appendTranscript(ada.id, { role: "user", text: "a teammate's request" }, peer);
+    registry.appendTranscript(ada.id, { role: "user", text: "the agent's own work" }, "work-" + "b".repeat(32));
+    assert.deepEqual(registry.listConversations(ada.id).map(c => c.id).sort(), ["feishu-2", "main", "telegram-1"]);
+    assert.deepEqual(registry.listConversations(ada.id, true).map(c => c.id).sort(), ["main", peer]);
   } finally {
     cleanup();
   }

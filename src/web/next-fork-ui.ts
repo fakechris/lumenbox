@@ -245,7 +245,7 @@ function renderConversationForkStrip(thread) {
 /** Quiet, non-blocking background activity bar above the composer when active forks exist. */
 function renderBackgroundForkBar() {
   var bar = $("bg-work-bar");
-  forkOpenWanted();
+  forkOpenWanted(); if (typeof landDelegation === "function") landDelegation(); // after the thread is drawn: what a press elsewhere asked this page to show
   if (!bar) return;
   var active = forksSent().filter(forkActive);
   if (next.view !== "chat" || !chat.agentId || active.length === 0 || chat.live) {

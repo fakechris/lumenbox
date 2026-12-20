@@ -1444,7 +1444,8 @@ export class AgentRegistry {
     return fallback;
   }
 
-  listConversations(agentId: string): { id: string; lastAt?: string }[] {
+  /** `asked`: only the conversations a teammate's request is worked in, which the ordinary list leaves out. */
+  listConversations(agentId: string, asked = false): { id: string; lastAt?: string }[] {
     const conversations: { id: string; lastAt?: string }[] = [];
     const main = this.transcriptPathFor(agentId);
     conversations.push({
@@ -1456,7 +1457,7 @@ export class AgentRegistry {
     try {
       const seen = new Set<string>();
       for (const entry of readdirSync(dir, { withFileTypes: true })) {
-        if (/^(work|audit|peer)-[a-f0-9]{32}\.jsonl/.test(entry.name)) continue;
+        if (asked ? !/^peer-[a-f0-9]{32}\.jsonl/.test(entry.name) : /^(work|audit|peer)-[a-f0-9]{32}\.jsonl/.test(entry.name)) continue;
         const isEpochStore = entry.isDirectory() && entry.name.endsWith(".jsonl.epochs");
         if (isEpochStore) {
           const id = entry.name.slice(0, -".jsonl.epochs".length);

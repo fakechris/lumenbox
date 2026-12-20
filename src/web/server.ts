@@ -5648,7 +5648,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
             send(res, 404, apiError("agent-unknown", { agent: id }));
             return;
           }
-          const sorted = registry.listConversations(id).sort((a, b) => {
+          const sorted = registry.listConversations(id, url.searchParams.get("asked") === "1").sort((a, b) => {
             if (a.id === MAIN_CONVERSATION) return -1;
             if (b.id === MAIN_CONVERSATION) return 1;
             return String(b.lastAt ?? "").localeCompare(String(a.lastAt ?? ""));

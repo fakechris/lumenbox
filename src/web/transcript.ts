@@ -50,7 +50,8 @@ export interface DisplayTool {
   /** The policy gate's verdict on this step and why (INV-1664), joined from its ledger by the call's id. */
   gate?: GateVerdict;
   /** A colleague asked for a result (INV-2037): who, and whether their answer has come back into this conversation. */
-  delegate?: { to: string; toId?: string; reported: boolean };
+  /** `text`: the words that were sent, as the teammate received them, so the page can find that message in the teammate's conversation (INV-3304). */
+  delegate?: { to: string; toId?: string; reported: boolean; text?: string };
 }
 
 /**
@@ -178,14 +179,15 @@ export interface RosterEntry {
 }
 
 /** A colleague asked for a result, named rather than by id; a message sent for information only waits on nobody (INV-2037). */
-function delegateOf(name: string, input: unknown, roster: readonly RosterEntry[]): { delegate?: { to: string; toId?: string; reported: boolean } } {
+function delegateOf(name: string, input: unknown, roster: readonly RosterEntry[]): { delegate?: { to: string; toId?: string; reported: boolean; text?: string } } {
   if (name !== "SendToAgent") return {};
   const args = (input ?? {}) as Record<string, unknown>;
   if (args.expect_result === false) return {};
   const raw = String(args.target_id ?? "").trim();
   if (raw === "") return {};
   const mate = roster.find(entry => entry.id === raw || entry.name.toLowerCase() === raw.toLowerCase());
-  return { delegate: { to: mate?.name ?? raw, ...(mate !== undefined ? { toId: mate.id } : {}), reported: false } };
+  const text = typeof args.message === "string" ? args.message : "";
+  return { delegate: { to: mate?.name ?? raw, ...(mate !== undefined ? { toId: mate.id } : {}), reported: false, ...(text !== "" ? { text } : {}) } };
 }
 
 /** What the live view shows for a tool call: the argument that identifies the call. */

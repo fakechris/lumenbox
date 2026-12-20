@@ -186,6 +186,28 @@ test("the work sent out lists every background run, from whichever conversation 
   assert.match(run<Node>(`dispatchedTab({ id: "sec", name: "Mia" })`).text(), /它没有派出去的工作/, "read and empty: now it may be said");
 });
 
+test("what the conversation asked of teammates is listed with the work sent out, counted with it, and opens where the teammate took it up", async () => {
+  const { run, context, tabs, answer } = page();
+  const went: unknown[] = [];
+  Object.assign(context, {
+    delegationsHere: () => [{ asked: { to: "Bob", toId: "bob", reported: false, text: "please check the ledger" }, at: "2026-12-19T11:00:00Z" }],
+    openDelegation: (asked: { toId: string; text: string }) => { went.push([asked.toId, asked.text]); },
+  });
+  run(`dispatchedTab({ id: "sec", name: "Mia" })`);
+  await answer({ conversations: TALKS });
+  const pane = run<Node>(`dispatchedTab({ id: "sec", name: "Mia" })`);
+  const asked = pane.all().filter(node => node.dataset.delegation === "bob");
+  assert.equal(asked.length, 1);
+  assert.match(asked[0]!.text(), /please check the ledger \| 已请 Bob 处理，等它回报 · 来自这个会话/);
+  asked[0]!.clicks[0]!();
+  assert.deepEqual(went, [["bob", "please check the ledger"]]);
+  run(`sideTabCounts({ id: "sec" })`);
+  assert.equal(tabs["screen-tab-out"].textContent, "派出的工作 3", "two background runs and one request");
+  // Another agent's panel does not list what this conversation asked.
+  run(`chat.agentId = "ada"`);
+  assert.equal(run<Node>(`dispatchedTab({ id: "sec", name: "Mia" })`).all().filter(node => node.dataset.delegation !== undefined).length, 0);
+});
+
 test("a run that starts while the list is being read is not lost: the list is read once more when that read lands", async () => {
   // Review of INV-3301: open the tab (read starts), a run starts (event), the read returns the old empty list: the page said 0 for good.
   const { run, asked, answer } = page();
