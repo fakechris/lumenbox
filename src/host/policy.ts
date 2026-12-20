@@ -467,8 +467,8 @@ export class PolicyGate {
 
   private decideTool(request: Extract<PolicyRequest, { kind: "tool" }>): Outcome {
     this.lastRule = undefined;
-    // The taint rules (INV-1309 egress after a vault read, INV-1366 first use after an outside
-    // read): nothing the operator's lists say lifts them, and the answer is only ever "once".
+    // Recorded sources can require one-time consent for this call (INV-1309, INV-1366).
+    // An allow rule alone cannot supply it. Full access and its exceptions are checked below.
     this.lastTaint = taintOf(request, this.taint, this.egressAllow(request.agentId));
     // What the call does to the world (INV-691). The box's finding outranks the declaration:
     // a click is `self` until the box says this click pays.

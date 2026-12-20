@@ -81,9 +81,9 @@ for (const lang of ["en", "zh"] as const) {
     const pick = find(card, node => node.tag === "select");
     assert.equal(pick.value, "sandbox", "preselected from what the agent said it needs it for");
     const means = () => all(card).filter(node => node.cls.includes("ask-means") && !node.hidden).map(node => [node.textContent, node.dataset.warn ?? ""]);
-    assert.match(tr("ui.next.ask.means.sandbox", lang), /联网.*发出去|network access.*send it elsewhere/);
-    assert.match(tr("ui.next.team.secretsNote", lang), /副本|copies/);
-    assert.deepEqual(means(), [[tr("ui.next.ask.means.sandbox", lang), ""]], "what the sandbox means: a program there can read it while the command runs");
+    assert.deepEqual(means(), [[tr("ui.next.ask.means.sandbox", lang), ""]]);
+    assert.match(means()[0]![0]!, /联网.*发出去.*无法收回已有副本|network access.*send it elsewhere.*cannot recall copies/);
+    assert.match(words(card.more!), /其他智能体.*今后.*无法收回已有副本|other agents.*future use.*cannot recall copies/);
     pick.value = "host"; pick.on.change!();
     assert.deepEqual(means(), [[tr("ui.next.ask.unusable.host", lang, { name: "Security operations" }), "1"]], "this computer only, and it has nothing there: said before Save");
     pick.value = "sandbox"; pick.on.change!();
@@ -345,6 +345,7 @@ test("Settings → Team → Secrets says who may use a secret where, and when it
     labelled: (_label: string, node: unknown) => node, listOf: (text: string) => text.split(","), toast: () => {}, failed: () => {}, render: () => {}, Date,
   });
   const block = secretsBlock!(), shown = texts(block).join(" | ");
+  assert.match(shown, /Revoking access cannot recall copies/);
   assert.match(shown, /Security operations: this computer and its sandbox, principal:chris: this computer only/);
   assert.match(shown, /last used by Security operations, in its sandbox/);
   const all = (node: { kids: unknown[] }): { text: string; press?: () => void; kids: unknown[] }[] => [node as never, ...node.kids.flatMap(kid => all(kid as never))];

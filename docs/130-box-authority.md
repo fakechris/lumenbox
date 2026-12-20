@@ -107,7 +107,9 @@ question above, answered once for that agent; it adds no resource grant. The hos
 it allowed this way with what would have asked. It still holds: an operator's `deny` (an
 organisation that needs a hard boundary writes `deny`, not `ask`), a task a person scoped to L1/L2,
 a user stop, the folders connected for that agent on a host computer, and a folder connection,
-which only the person's picker can make. The agent is told to resolve what it can and to ask a
+which only the person's picker can make. Full access can cover a later WebFetch to an unlisted
+host after a credential resolution. It does not clear the recorded source, override the person's
+always-ask setting or approve RunOnHost. The agent is told to resolve what it can and to ask a
 person only for a credential it cannot obtain. Turning it on or off is a configuration version.
 
 ## Capabilities that must survive a change

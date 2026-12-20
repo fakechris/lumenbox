@@ -4,7 +4,7 @@
      status: current
      covers: secret
      audience: user
-     updated: 2026-11-30
+     updated: 2026-12-20
 -->
 # Giving an agent a key, a token or a setting
 
@@ -17,19 +17,20 @@ When an agent needs something only you have, it puts **one card** in its convers
 thing it needs. Each item is either:
 
 - a **secret** (an API key, a token, a password). It goes into this machine's vault, granted to that
-  agent only. The agent never sees it: it uses the secret by name, and any copy a command prints is
-  shown as `[vault:NAME]`;
+  agent. The agent requests it by name. LumenBox masks recognized values in output,
+  but a program can still disclose a secret.
 - a **setting** (an address, an account name). It is passed to the agent as you wrote it.
 
 For each secret you choose **where it can be used**:
 
-- **Commands on this computer only.** Only the agent's commands on this Mac can use it (when it has
-  any). Its sandbox never holds it.
-- **Also commands in its sandbox.** A command the agent runs in its sandbox can name the secret. The
-  value is in that one command's environment, or its input, while it runs. A program running in the
-  sandbox can read it then. What the program does with it — writing its own configuration file, say —
-  is that program's doing. Agents in the same sandbox share it, so a program another agent runs at that
-  moment could read it too.
+- **Commands on this computer only.** The vault can supply the secret to authorized local
+  commands. This grant excludes sandbox commands.
+- **Also commands in its sandbox.** The command receives the value in its environment or
+  through standard input. Other programs in the same sandbox, including those run by
+  other agents, may also read it.
+
+A program that receives a secret can save a copy and, if it has network access, send it
+elsewhere. Only grant access to programs you trust with the secret.
 
 The card preselects the place the agent said it will use it. When the agent has nothing able to use the
 secret where you chose, the card says so before you save.
@@ -68,7 +69,8 @@ commands on this computer only.
   what you left out.
 - **Settings → Team → Secrets** lists every secret, who may use it and where, and when it was last used.
   It never shows the value. *Also allow …'s sandbox* and *This computer only for …* change where a
-  secret can be used; *Remove* takes it back from everyone.
+  secret can be used. *Remove* stops future retrieval of this entry from the vault. It
+  cannot recall copies already supplied to programs.
 - Every use is recorded in the vault's audit (`vault-audit.jsonl`): the agent, where, the command's
   first words, never the value. Saving, changing and removing are in the administration record.
 
@@ -76,8 +78,8 @@ commands on this computer only.
 
 - Only an Admin answers a card with a secret on it.
 - At most 8 items on one card. A link must be a plain `https` address.
-- A secret allowed for the sandbox is readable by programs there while a command that names it runs.
-  Keep a secret that must not be on this computer *only*.
+- If you need to invalidate copies, revoke or rotate the key with the service that issued it.
+  Changing access in LumenBox alone cannot invalidate those copies.
 - Removing a secret, or changing it, still hides its old value in records for 30 days.
 
 ## Next

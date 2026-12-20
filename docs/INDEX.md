@@ -36,7 +36,7 @@ It takes precedence for this subject even where a historical decision still appl
 | [113-system-overview](113-system-overview.md) | The whole system: who reaches what, what runs where, and where data lives | current | 2026-12-15 |
 | [130-box-authority](130-box-authority.md) | Box authority and agent autonomy | current | 2026-12-19 |
 | [21-dingtalk-wire](21-dingtalk-wire.md) | The DingTalk wire | current | 2026-12-11 |
-| [22-domain-model](22-domain-model.md) | The domain model: people, doors, workers, rooms | current | 2026-12-15 |
+| [22-domain-model](22-domain-model.md) | The domain model: people, doors, workers, rooms | current | 2026-12-20 |
 | [27-testing-and-release](27-testing-and-release.md) | Testing and release stability: ours, against OpenClaw and Hermes | current | 2026-12-14 |
 | [57-agent-consumer-contract](57-agent-consumer-contract.md) | Agent 消费者合同：谁去拉，谁保证，不同架构怎么统一 | current | 2026-09-15 |
 | [92-web-ui](92-web-ui.md) | The web UI's visual rules: type, spacing, components | current | 2026-11-30 |
@@ -64,7 +64,7 @@ It takes precedence for this subject even where a historical decision still appl
 | [manual/reference-skills](manual/reference-skills.md) | Reference: the skills that ship | current | generated |
 | [manual/reference-templates](manual/reference-templates.md) | Reference: the template shelf | current | generated |
 | [manual/reference-tools](manual/reference-tools.md) | Reference: the built-in tools | current | generated |
-| [manual/secrets](manual/secrets.md) | Giving an agent a key, a token or a setting | current | 2026-11-30 |
+| [manual/secrets](manual/secrets.md) | Giving an agent a key, a token or a setting | current | 2026-12-20 |
 | [manual/skills](manual/skills.md) | Skills | current | 2026-12-18 |
 | [manual/supervision](manual/supervision.md) | Supervision | current | 2026-11-06 |
 | [manual/tasks-and-records](manual/tasks-and-records.md) | Tasks and records | current | 2026-11-30 |

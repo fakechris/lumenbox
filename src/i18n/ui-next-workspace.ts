@@ -166,7 +166,7 @@ export const UI_NEXT_WORKSPACE: Record<string, readonly [zh: string, en: string]
   "ui.next.settings.vaultScopeAdmin": ["管理员（组织与个人沙盒）", "Admin (organisation and personal sandboxes)"],
   "ui.next.settings.vaultScopeMember": ["本人个人沙盒", "Your personal sandbox"],
   "ui.next.settings.vaultPlaintext": ["明文保护", "Plaintext protection"],
-  "ui.next.settings.vaultProtected": ["仅受控注入，不对对话暴露", "Controlled injection only, never exposed in chat"],
+  "ui.next.settings.vaultProtected": ["按授权提供密钥，程序可能保存副本", "Programs with access can keep copies of the secret"],
   "ui.next.settings.topologyAdminHint": ["查看组织内成员、个人与团队沙盒及计算机器的映射关系。", "View organisation members, personal and team sandboxes, and host machines."],
   "ui.next.settings.topologyMemberHint": ["协作视图：查看你有权访问的个人与团队沙盒及运行状态（不含他人私有沙盒内容）。", "Collaboration map: view personal and team sandboxes available to you without exposing private sandboxes."],
   "ui.next.settings.agentCount": ["{n}个智能体", "{n} agents"],
