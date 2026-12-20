@@ -1,4 +1,5 @@
 /** A decision replay has a text model and frozen observations. It has no dispatch, Box, chat or queue handle. */
+import { controlFor, failedRun, latestSends } from "./routine-learning.ts";
 import { isHelpCode } from "./routine-help.ts";
 import { randomUUID } from "node:crypto";
 import type { RoutineRun } from "./routine-runs.ts";
@@ -45,17 +46,16 @@ export function sampleOf(run: RoutineRun, entries: readonly unknown[], guidance:
     }
   }
   if (tools.some(t => t.status === "unknown")) gaps.push("unconfirmed-tool");
-  const actions = new Map<string, string>();
-  for (const receipt of run.receipts ?? []) if (receipt.kind === "send") actions.set(receipt.id, receipt.status);
-  if (!actions.size) gaps.push("no-send-receipt");
+  const sends = latestSends(run);
+  if (!sends.length) gaps.push("no-send-receipt");
   if (tools.length > 40) gaps.push("truncated-tools");
   // Shell output can contain the historical verdict or delivery result. Identify exactly what is withheld.
   const visible = tools.slice(0, 40).map(tool => ({ ...tool, replayed: reads.has(tool) }));
   if (visible.some(tool => !tool.replayed && tool.output)) gaps.push("tool-output-withheld");
   const observed = {
-    input: input ? clean(input) : undefined, definition: run.process?.definition, message: source?.messageId,
+    input: input ? clean(input) : undefined, definition: run.process?.definition ?? source?.definition, message: source?.messageId,
     run: run.run, at: run.at, result: run.outcome, code: run.code, reason: clean(run.reason ?? ""), answer: clean(run.said ?? "").slice(0, 1600),
-    requestedHelp: isHelpCode(run.code), sends: [...actions.values()], tools: visible, gaps: [...new Set(gaps)],
+    requestedHelp: isHelpCode(run.code), sends, tools: visible, gaps: [...new Set(gaps)],
   };
   // Never give the replay model the original disposition, answer, send result or target verdict.
   const observations = visible.filter(t => t.replayed);
@@ -89,7 +89,37 @@ export async function compareRoutine(model: Model, definition: string, guidance:
   for (const sample of [failure, control]) {
     const before = await decision(model, file, guidance, sample);
     const after = await decision(model, file, proposal, sample);
-    comparisons.push({ actual: sample.observed, before, after });
+    const changes = {
+      baselineMismatch: before.result !== sample.observed.result,
+      result: before.result !== after.result,
+      human: before.human !== after.human,
+      actions: JSON.stringify([...before.actions].sort()) !== JSON.stringify([...after.actions].sort()),
+    };
+    comparisons.push({ actual: sample.observed, before, after, changes });
   }
   return { ticket: randomUUID(), proposal, comparisons, evidence: digest(JSON.stringify({ definition, guidance, proposal, comparisons, facts: [failure.frozen, control.frozen] })) };
+}
+
+/** Prefer the newest replayable failure with a usable control. Keep an unpaired
+ * failure visible when the archive is incomplete. Read this conversation once. */
+export function replayPair(runs: readonly RoutineRun[], entries: readonly unknown[], guidance: string, clean: (s: string) => string) {
+  const cache = new Map<RoutineRun, Sample>();
+  function read(row: RoutineRun) {
+    const sample = cache.get(row) ?? sampleOf(row, entries, guidance, clean);
+    cache.set(row, sample);
+    return sample;
+  }
+  let fallback: Sample | undefined;
+  for (const row of runs) {
+    if (!failedRun(row)) continue;
+    const failure = read(row);
+    if (!fallback || (!fallback.frozen && failure.frozen)) fallback = failure;
+    if (!failure.frozen) continue;
+    for (const other of runs) {
+      if (!controlFor(row, other)) continue;
+      const control = read(other);
+      if (control.frozen && control.frozen.input !== failure.frozen.input) return { failure, control };
+    }
+  }
+  return { failure: fallback, control: undefined };
 }

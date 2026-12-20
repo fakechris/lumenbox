@@ -9,6 +9,7 @@ export const register = [
   ["agents/pause.ts#module", "writeFileSync", "pause", "owner", "owner", "agent identity", "explicit resume"],
   ["agents/work-attention.ts#WorkAttention", "renameSync renameSync writeFileSync", "attention", "WorkAttention", "request owner", "work generation", "recheck current custody"],
   ["channels/ingress.ts#Ingress", "appendLine appendLine archiveSettled renameSync writeFileSync", "ingress", "Ingress", "channel receiver", "arrival id", "replay outstanding arrivals"],
+  ["evals/ops-shadow.ts#module", "writeFileSync", "shadow observation slot", "evaluation owner", "local observer", "approved plan and frozen input", "read the saved pair or report an incomplete claim without retrying"],
   ["host/claims.ts#Claims", "appendLine renameSync writeFileSync", "claims", "Claims", "lease holder", "expiry", "reclaim expired lease"],
   ["host/delegate-sessions.ts#DelegateSessions", "renameSync writeFileSync", "delegate", "DelegateSessions", "delegate owner", "session capsule", "reload continuation identity"],
   ["host/deliveries.ts#Deliveries", "appendLine appendLine renameSync writeFileSync", "delivery", "Deliveries", "sender", "delivery id", "check open delivery"],

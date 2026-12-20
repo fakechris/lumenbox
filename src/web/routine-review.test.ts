@@ -10,9 +10,9 @@ import { routineReview } from "./routine-review.ts";
 
 useTempDirCleanup();
 
-async function fixture(repeated = false) {
+async function fixture(repeated = false, plain = false) {
   const path = join(tempDir("revisions-"), "runs");
-  const files = { "SKILL.md": "---\nprocess: Inventory\n---\nCheck stock", "check.sh": "old" };
+  const files = { "SKILL.md": plain ? "Check stock" : "---\nprocess: Inventory\n---\nCheck stock", "check.sh": "old" };
   const hook = { slug: "watch", boxId: "ops", name: "Watch", path: "/watch", webhook: true, ...processOf(parseSkillFile(files["SKILL.md"])) };
   const entries: unknown[] = [], prompts: string[] = [], model: string[] = [];
   const state = { by: "owner", sends: 0, revoked: 0, fail: false, hold: false };
@@ -68,6 +68,7 @@ test("replay is isolated, approval is versioned and rollback preserves incident 
   assert.match(f.model[1]!, /recorded value/);
   assert.ok(f.model.slice(1).every(p => !p.includes("historical shell verdict")));
   const report = result.body as unknown as Awaited<ReturnType<typeof import("../host/routine-replay.ts").compareRoutine>>;
+  assert.deepEqual(report.comparisons.map(c => c.changes.baselineMismatch), [true, false]);
   assert.ok(report.comparisons.every(c =>
     c.actual.tools.some(t => t.name === "bash" && !t.replayed && t.output === "historical shell verdict")));
   assert.equal(f.state.sends, 2);
@@ -309,4 +310,53 @@ test("removing the last route across a restart requires a current owner release,
   scheduler = boot();
   assert.equal((await review("releaseRoutes", ticket)).status, 409);
   assert.equal(revoked, 1);
+});
+
+test("the next run gets a bounded failure signal after restart, never in the replay input", async () => {
+  const f = await fixture();
+  await f.fire("SECOND");
+  assert.doesNotMatch(f.prompts.at(-1)!, /repeat outcome/);
+  f.reboot();
+  f.state.fail = false;
+  await f.fire("THIRD");
+  assert.match(f.prompts.at(-1)!, /repeat outcome.*blocked/);
+  const sends = f.state.sends;
+  assert.equal(f.model.length, 0);
+  const report = await f.review("compare", (await f.review("inspect")).body);
+  assert.equal(report.status, 200);
+  assert.equal(f.model.length, 5);
+  assert.ok(f.model.every(p => !p.includes("repeat outcome")));
+  assert.equal(f.state.sends, sends);
+  await f.fire("FOURTH");
+  assert.doesNotMatch(f.prompts.at(-1)!, /repeat outcome/);
+});
+
+test("editing a helper resets learning even if the trigger and instructions look the same", async () => {
+  const f = await fixture();
+  await f.fire("SECOND");
+  f.files["check.sh"] = "changed";
+  await f.fire("THIRD");
+  assert.doesNotMatch(f.prompts.at(-1)!, /repeat outcome/);
+});
+
+test("a verified routine without a process can learn and simulate, never activate guidance", async () => {
+  const f = await fixture(false, true);
+  await f.fire("SECOND");
+  const scheduler = f.reboot();
+  await f.fire("THIRD");
+  assert.match(f.prompts.at(-1)!, /repeat outcome/);
+  const sends = f.state.sends;
+  const inspect = await f.review("inspect");
+  assert.equal(inspect.status, 200);
+  const result = await f.review("compare", inspect.body);
+  assert.equal(result.status, 200);
+  assert.ok("previewOnly" in result.body && result.body.previewOnly);
+  assert.ok(!("ticket" in result.body));
+  assert.equal((await f.review("approve", result.body)).status, 403);
+  assert.equal((await f.review("rollback", result.body)).status, 403);
+  assert.equal(f.state.revoked, 0);
+  assert.equal(f.state.sends, sends);
+  assert.equal(scheduler.revisions.history(f.scope).length, 0);
+  f.state.by = "someone";
+  assert.equal((await f.review("inspect")).status, 403);
 });

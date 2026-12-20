@@ -30,6 +30,7 @@ export const DECLARED_ROUTINE_OUTCOMES: ReadonlySet<DeclaredRoutineOutcome> = ne
 export const ASKED_MAX = 400;
 
 export interface RoutineOutcomeDeclaration {
+  reviewedReceipts?: string[];
   outcome: DeclaredRoutineOutcome;
   needsHuman?: HelpKind;
   /** What the run needs from the person, in its own words (INV-3249). Shown inside the installation only; never sent out. */
@@ -170,6 +171,14 @@ export function dispatchRoutineOutcome(
     // A turn after its run ended (a fork's result that came back late): counted for no run, and the model is told so.
     return { text: `No run of this routine is going now: the outcome ${outcome} counts for no run. Say it plainly in your reply.` };
   }
+  const reviewed = input.reviewedReceipts;
+  if (reviewed !== undefined) {
+    if (!Array.isArray(reviewed) || !reviewed.length || reviewed.length > 4 || !reason ||
+      (outcome !== "done" && outcome !== "noop") || reviewed.some(id => !run.authority?.reviewIds?.includes(id))) {
+      return { text: "Review only the listed receipt IDs, with a reason and done or noop.", isError: true };
+    }
+    parsed.declaration.reviewedReceipts = [...new Set<string>(reviewed)];
+  }
   if (run.alertIds?.length && parsed.declaration.alertIds?.some(id => !run.alertIds!.includes(id))) {
     return { text: "Report only alert IDs assigned to this run.", isError: true };
   }
@@ -246,7 +255,8 @@ export function routineRunEnd<T extends { result: RunResult; reason?: string; co
  */
 export function applyRoutineOutcomeRoster(
   roster: { resident: Anthropic.Tool[]; deferred: Anthropic.Tool[] },
-  routineOutcomeOffered: boolean
+  routineOutcomeOffered: boolean,
+  hasUpdates = false
 ): { resident: Anthropic.Tool[]; deferred: Anthropic.Tool[] } {
   if (!routineOutcomeOffered) {
     return {
@@ -256,8 +266,13 @@ export function applyRoutineOutcomeRoster(
   }
   const hasResident = roster.resident.some(t => t.name === ROUTINE_OUTCOME_TOOL);
   const deferred = roster.deferred.filter(t => t.name !== ROUTINE_OUTCOME_TOOL);
-  if (hasResident) return { resident: roster.resident, deferred };
-  return { resident: [...roster.resident, routineOutcomeToolDefinition()], deferred };
+  const resident = hasResident ? roster.resident : [...roster.resident, routineOutcomeToolDefinition()];
+  if (!hasUpdates) return { resident, deferred };
+  return { resident: resident.map(tool => tool.name !== ROUTINE_OUTCOME_TOOL ? tool : {
+    ...tool, input_schema: { ...tool.input_schema, properties: { ...(tool.input_schema.properties as object),
+      reviewedReceipts: { type: "array", items: { type: "string" }, description: "Listed receipt IDs checked this run. Explain in reason." },
+    } },
+  }), deferred };
 }
 
 /** Only the admitted routine reference identifies a run. A conversation can host other turns. */

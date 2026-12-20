@@ -18,8 +18,8 @@ import { hostDown, missedWindows, type NamedStall, type RoutineStall, RoutineSta
 import { listenerPrompt, routineOffered, routineToolScope, triggerPrompt } from "./routine-prompt.ts";
 import { RoutineIncidents, webhookAlert } from "./routine-incidents.ts";
 import { RoutineRouteBindings } from "./routine-route-bindings.ts";
-import { RoutineRevisions, supplement } from "./routine-revisions.ts";
-import { routineSource } from "./routine-process.ts";
+import { prepareGuidance } from "./routine-learning.ts";
+import { RoutineRevisions } from "./routine-revisions.ts";
 import { reportedLine, routineConversation, runRecord } from "./routine-session.ts";
 export { listenerPrompt, triggerPrompt } from "./routine-prompt.ts";
 import { ranInMain } from "./routine-desktop.ts";
@@ -191,6 +191,11 @@ export class Scheduler {
   /** One routine's runs by its key, newest first (INV-1665). */
   runs(key: string, limit = 20): RoutineRun[] {
     return runsOf(this.records, key, { limit, running: this.live.running(key) });
+  }
+
+  /** Include the original trigger references only for same-owner learning, not the public run list. */
+  reviewRuns(key: string, limit = 100): RoutineRun[] {
+    return runsOf(this.records, key, { limit, running: this.live.running(key), review: true });
   }
 
   /**
@@ -382,17 +387,11 @@ export class Scheduler {
       runId: run.id, ...(skill.process ? { process: skill.process.name } : {}),
       ...(run.trigger === "event" ? { channel: "match" in skill ? "listener" : "webhook" } : {}),
     }, asked);
-    const amendment = skill.process && definition && this.revisions.history({ key: run.key, agent, base: definition }).at(-1);
-    if (amendment) prompt += supplement(amendment.text);
-    if (this.deps.requestHelp || skill.process || assigned.length || run.trigger === "event") run.source = routineSource(run, prompt);
-    if (run.source && run.resumedFrom) run.source.resumedFrom = run.resumedFrom;
-    if (run.source) {
-      run.source.triggerLength = triggerLength;
-      if (definition) run.source.definition = definition;
-    }
+    const prepared = prepareGuidance(run, agent, prompt, triggerLength, definition, skill.process, this.revisions,
+      !!this.deps.requestHelp || !!assigned.length, () => this.reviewRuns(run.key, Infinity), this.records);
+    prompt = prepared.prompt;
     if (!this.record(run.key, "started", { run: run.id, agent, conversation, ...(definition ? { definition } : {}), ...(run.toolScope ? { scope: run.toolScope } : {}), trigger: run.trigger, ...(run.source ? { source: run.source } : {}),
-      ...(skill.process ? { process: { ...skill.process, ...(definition ? { definition } : {}), ...(amendment ? { amendment: amendment.id } :
-        definition && this.revisions.inactive({ key: run.key, agent, base: definition }) ? { guidanceInactive: true } : {}) } } : {}),
+      ...(prepared.process ? { process: prepared.process } : {}),
       ...(assigned.length ? { alertIds: assigned } : {}), ...started, ...this.overlap.admission(started.deferredWindow) })) return declined();
     const boot = this.executions.boot;
     run.execution = { root: run.id, id: run.id, boot };
@@ -442,6 +441,7 @@ export class Scheduler {
         const ids = this.checks.covered(started, assigned, outcome.result, run.declared?.alertIds);
         if (!this.record(run.key, "finished", { boot,
           ...(run.authority ? { authority: run.authority.stamp } : {}),
+          ...(run.declared?.reviewedReceipts && run.declared.outcome === outcome.result ? { reviewedReceipts: run.declared.reviewedReceipts } : {}),
           ...(assigned.length || ids.length ? { outcomeAlerts: ids } : {}),
           run: run.id, ...(retrying !== undefined ? { retrying } : {}),
           agent, ...(run.models?.length ? { models: run.models } : {}),

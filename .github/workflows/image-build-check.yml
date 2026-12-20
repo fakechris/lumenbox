@@ -119,10 +119,10 @@ jobs:
         run: |
           docker run --rm --init --network none -i -u box -e HOME=/home/box \
             --entrypoint xvfb-run "$AGENTBOX_IMAGE_REPO:latest" -a sh <scripts/box-browser-check.sh
-      - name: Check out the stable host client (v0.5.13, the release this one upgrades from)
+      - name: Check out the stable host client (v0.5.14, the release this one upgrades from)
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          ref: 4c16636bbcb9a53e6e6e2c4fe7a509c812877bc3
+          ref: b03b93f15b78effcd32676d8b55afd27f42cd21f
           path: stable-host
           persist-credentials: false
       - name: Exercise stable and current clients, container reuse and rollback

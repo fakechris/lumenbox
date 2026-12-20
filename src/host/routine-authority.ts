@@ -15,7 +15,8 @@ export interface AuthorityCarrier extends ExecutionOwner {
   window?: { cutoff: string; start: number; interval?: number; compactions: number };
   readFacts?: import("./routine-facts.ts").ReadFacts;
   previousAuthority?: PolicyStamp | null | undefined;
-  authority?: { stamp: PolicyStamp; text: string; progressScope?: string };
+  receiptReview?: ReturnType<typeof import("./routine-feedback.ts").receiptReview>;
+  authority?: { reviewIds?: string[]; stamp: PolicyStamp; text: string; progressScope?: string };
 }
 
 interface Services {
@@ -73,6 +74,7 @@ export async function routinePolicy(run: RoutineRunMarks, agentId: string, boxId
   const { version, commit } = buildInfo();
   const stamp = { host: version + "@" + commit, tools, routes: routesKey, generation: digest([tools, routesKey]) };
   const scope = run.routineSlug ? { progressScope: digest([agentId, boxId, run.routineSlug]) } : {};
+  const updates = run.receiptReview?.(stamp) ?? [];
   const previous = run.previousAuthority;
   const changed = previous === null ? ["legacy policy"] :
     (["tools", "routes"] as const).filter(key => previous && previous[key] !== stamp[key]);
@@ -80,6 +82,12 @@ export async function routinePolicy(run: RoutineRunMarks, agentId: string, boxId
     const names = [...new Set(offered.map(t => t.name))].sort();
     const text = [
       routineAuthority(binding.mode),
+      ...(updates.length ? [
+        "Late report receipts (run, id, transport result): " + JSON.stringify(updates),
+        "Check these against the original work and current evidence. Delivery does not establish acceptance. Never resend on this basis. " +
+        "If the new facts change a conclusion, correct the local handover and propose a method change only if warranted. " +
+        "On done or noop include reviewedReceipts with only the IDs you checked. Explain what changed in one short reason without IDs. Leave unresolved checks open.",
+      ] : []),
       "Host " + stamp.host + " | policy generation " + stamp.generation,
       "Offered tools (including deferred): " + names.join(", "),
       ...(scope.progressScope && names.includes("Checkpoint") ? [
@@ -93,9 +101,9 @@ export async function routinePolicy(run: RoutineRunMarks, agentId: string, boxId
       ...(changed.length ? ["Permissions changed since the previous run: " + changed.join(", ") + ". Reconcile stale notes against this snapshot."] : []),
       ...(names.includes("ReportRoutineOutcome") ? ['Read this snapshot with ReportRoutineOutcome({"outcome":"inspect"}) without ending the run.'] : []),
     ].join("\n");
-    return { stamp, text, ...scope };
+    return { stamp, text, ...scope, ...(updates.length ? { reviewIds: updates.map(u => u.id) } : {}) };
   }
-  return { stamp, describe, ...scope, facts: (box?: string) => run.readFacts?.(agentId, box) };
+  return { stamp, describe, hasUpdates: updates.length > 0, ...scope, facts: (box?: string) => run.readFacts?.(agentId, box) };
 }
 
 export function policySource(context: ToolContext) {

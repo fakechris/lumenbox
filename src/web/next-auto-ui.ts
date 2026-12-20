@@ -255,10 +255,11 @@ function routineReviewPanel(box, routine) {
   if (state && state.busy) line(label("waiting"));
   var data = state && state.data;
   if (!data) return;
-  line(label("current") + " " + (data.current || label("none")));
+  if (data.previewOnly) line(label("previewOnly"));
+  else line(label("current") + " " + (data.current || label("none")));
   data.history.forEach(function (row) { line([row.at, row.by, row.id.slice(0, 12), row.restored && label("rollback"), row.text].filter(Boolean).join(" · ")); });
   if (data.inactive) line(label("inactive"));
-  if (data.previous) {
+  if (data.previous && !data.previewOnly) {
     line(label("revoke"));
     button("rollback", { version: data.version, restore: data.previous });
   }
@@ -274,12 +275,18 @@ function routineReviewPanel(box, routine) {
   line(label("simulation"));
   data.comparisons.forEach(function (pair, i) {
     panel.appendChild(el("h3", "", label(i ? "control" : "failure")));
+    var changes = pair.changes || {};
+    if (changes.baselineMismatch) line(label("mismatch"));
+    if (changes.result) line(label("changedResult"));
+    if (changes.human) line(label(pair.after.human ? "addHelp" : "dropHelp"));
+    if (changes.actions) line(label("actionsChanged"));
     evidence(pair.actual);
     ["before", "after"].forEach(function (name) {
       var decision = pair[name];
       line([label(name), decision.result, decision.answer, label("help") + " " + String(decision.human), label("actions") + " " + decision.actions.join(", ")].join(" · "));
     });
   });
+  if (data.previewOnly) return;
   line(label("revoke"));
   line(label("authority"));
   button("approve", { version: data.version, ticket: data.ticket });
@@ -469,7 +476,9 @@ function autoRuns(routine) {
 function autoSettingsFold(routine) {
   var body = el("div"), fold = el("details", "fold"), key = autoKey(routine);
   var hook = routine.pastOnly ? null : autoHookBlock(routine);
-  var routes = routine.hostOutbound && !routine.historyUnavailable && canDriveAgents(), reviewed = !routine.historyUnavailable && routine.process && canDriveAgents();
+  var routes = routine.hostOutbound && !routine.historyUnavailable && canDriveAgents();
+  var hasRuns = routine.lastRun || (auto.runs && auto.runs.runs && auto.runs.runs.length);
+  var reviewed = !routine.historyUnavailable && (routine.process || hasRuns) && canDriveAgents();
   if (!hook && !routes && !reviewed) return null;
   if (hook) body.appendChild(hook);
   if (routes) routineRoutePanel(body, routine);
