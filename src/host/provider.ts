@@ -585,7 +585,7 @@ function selectModel(profile: ProviderProfile, model: string) {
   resetLimits(profile);
   delete profile.nonStrictTools;
   profile.model = model;
-  applyVisionOverride(profile, profile.catalogPreset);
+  if (profile.catalogPreset) applyVisionOverride(profile, profile.catalogPreset);
   applyLimits(profile);
 }
 

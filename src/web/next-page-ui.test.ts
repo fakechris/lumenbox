@@ -5456,15 +5456,17 @@ test("China suggestions refresh without replacing a typed model, and region chan
     const screen = drawFirstScreen({ state: { agents: [], box: {} }, computers: { boxes: [], own: "" },
       setup: {}, me: { role: "admin" }, t: (key: string) => key });
     const presets = ["minimax", "minimax-global"].map(name => ({ name, keySource: "environment", keyPresent: true, models: ["old"] }));
+    const draft = { dataset: { edited: "1" } };
     Object.assign(screen.globals, {
       model: { config: { desktop, presets, config: { provider: "minimax", model: "typed" } } },
-      postJson: async (path: string, body: unknown) => {
+      document: { querySelectorAll: () => [draft] },
+      fetch: async (path: string, options: { body: string }) => {
         assert.equal(path, "/api/config/models/minimax");
-        assert.equal(JSON.stringify(body), "{}");
-        return { refreshed: 1, models: { minimax: ["new"] } };
+        assert.equal(options.body, "{}");
+        return { ok: true, json: async () => ({ refreshed: 1, models: { minimax: ["new"] } }) };
       },
     });
-    const page = pageFunctions(["modelPicker", "modelForm", "modelBody", "selectOf", "labelled", "modelKeySource", "wireNote"], screen.globals);
+    const page = pageFunctions(["postJson", "modelPicker", "modelForm", "modelBody", "selectOf", "labelled", "modelKeySource", "wireNote"], screen.globals);
     const all = (node: PageFake): PageFake[] => [node, ...node.kids.flatMap(all)];
     const nodes = all(page.modelForm!() as PageFake) as (PageFake & { id?: string; value?: string })[];
     const provider = nodes.find(n => n.id === "set-provider")!;
@@ -5477,6 +5479,7 @@ test("China suggestions refresh without replacing a typed model, and region chan
     await new Promise(resolve => setImmediate(resolve));
     assert.deepEqual(presets[0]?.models, ["new"]);
     assert.equal(name.value, "typed");
+    assert.equal(draft.dataset.edited, "1", "lookup did not save the drafts");
     assert.ok(texts(menu).includes("new"));
     assert.ok(!texts(menu).includes("old"));
     const key = nodes.find(n => n.id === "set-key")!;

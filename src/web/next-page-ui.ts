@@ -720,11 +720,12 @@ function getJson(path, signal) {
     });
   });
 }
-function postJson(path, body, signal) {
+function postJson(path, body, signal, options) {
   return fetch(path, { method: "POST", signal: signal, headers: { "content-type": "application/json", "accept-language": "{{@locale}}" }, body: JSON.stringify(body) }).then(function (res) {
     return res.json().catch(function () { return {}; }).then(function (data) {
       // A refusal carries what the server said beside its words: "saved, but not in effect" is still a save.
       if (!res.ok) { var problem = new Error(data && data.error ? data.error : String(res.status)); problem.data = data || {}; problem.status = res.status; throw problem; }
+      if (options && options.keepEdits) return data;
       // What was typed has been sent: the next redraw shows what the server holds (render in next-views-ui.ts).
       document.querySelectorAll("#view [data-edited], #need-focus [data-edited]").forEach(function (node) { delete node.dataset.edited; });
       return data;

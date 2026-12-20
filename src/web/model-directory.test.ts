@@ -123,3 +123,24 @@ test("the China catalog uses only its own saved credential at the preset origin,
   assert.equal(await get(profile, []), undefined);
   assert.equal(await chinaModels(profile, async () => { throw Error("offline"); }, () => token), undefined);
 });
+
+for (const vision of [true, false]) test("named slot keeps vision=" + vision + " on model changes", t => {
+  isolatedConfig(t);
+  const previous = { ...process.env };
+  t.after(() => {
+    for (const key of ["AGENTBOX_VISION", "AGENTBOX_MODEL"]) {
+      if (previous[key] === undefined) delete process.env[key];
+      else process.env[key] = previous[key];
+    }
+  });
+  resetConfigEnvForTests();
+  process.env.AGENTBOX_VISION = vision ? "0" : "1";
+  process.env.AGENTBOX_MODEL = "from-env";
+  const slot = { name: "Example", model: "original", baseUrl: "https://slot.example", vision };
+  saveConfig({ provider: "custom", customModelSlot: slot.name, customModelSlots: [slot] });
+  reapplyConfigEnv(loadConfig());
+  const active = resolveProvider("custom");
+  assert.equal(active.model, "from-env");
+  assert.equal(active.vision, vision);
+  assert.equal(effectiveProviderFor({ provider: "custom:Example", model: "other" }, active).vision, vision);
+});

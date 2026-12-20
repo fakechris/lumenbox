@@ -168,7 +168,7 @@ function modelForm() {
   refreshList.addEventListener("click", function () {
     var target = provider.value;
     refreshList.disabled = true;
-    var request = target === "minimax" ? postJson("/api/config/models/minimax", {}) : getJson("/api/config?refreshModels=1");
+    var request = target === "minimax" ? postJson("/api/config/models/minimax", {}, undefined, { keepEdits: true }) : getJson("/api/config?refreshModels=1");
     request.then(function (got) {
       presets.forEach(function (row) { if (got.models[row.name]) row.models = got.models[row.name]; });
       if (typeof agentConfig !== "undefined") agentConfig.presets = null;
