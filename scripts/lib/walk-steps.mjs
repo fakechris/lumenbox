@@ -191,8 +191,8 @@ export const STEPS = [
         await groups.first().waitFor({ timeout: 5000 });
         c.dutyReview = want(await groups.count() === 2 && await groups.locator("summary:visible").count() === 2, "recurring requests not folded");
         const history = page.locator("#view details.inbox-history");
-        c.dutyReview.push(...want(inc(await page.locator("#needs").innerText(), c.t("ui.next.side.needs", { n: 2 })) &&
-          !await history.locator(".row").isVisible(), "history or repeated requests counted as extra decisions"));
+        c.dutyReview.push(...want(inc(await page.locator("#needs").innerText(), c.t("ui.next.side.needs", { n: 1 + repeat.length })) &&
+          !await history.locator(".row").isVisible(), "the count must include each pending decision and exclude history and receipts"));
         await history.locator("summary").click();
         c.dutyReview.push(...want(await history.locator(".row").isVisible(), "past receipt not reachable"));
         const receipts = page.locator("#view details.inbox-cluster[data-to-read]");
@@ -239,6 +239,9 @@ export const STEPS = [
           page.once("dialog", dialog => dialog.accept());
           await button.click();
           await nextButton.waitFor({ state: "attached", timeout: 5000 });
+          const pendingCount = hidden ? 1 : 1 + repeat.length;
+          c.dutyReview.push(...want(inc(await page.locator("#needs").innerText(), c.t("ui.next.side.needs", { n: pendingCount })),
+            "sidebar count did not follow " + action));
           const change = posts.at(-1);
           c.dutyReview.push(...want(change.action === action && change.items.length === 2 &&
             change.items.every((x,i) => x.id === "input-" + (i+1) && x.snapshot === prefix + (i+1)), "archive lost its reviewed scope or snapshot"));
