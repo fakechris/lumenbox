@@ -852,7 +852,6 @@ export const UI_NEXT: Record<string, readonly [string, string]> = {
   "ui.next.template.to.tenant": ["只给本组织", "To this organisation"],
   "ui.next.template.to.public": ["公开", "To everyone"],
   "ui.next.template.cannotPublish": ["这个安装没有连接发布服务，可以下载后手动分享。", "This installation is not connected to a publishing service; download it and share the file."],
-  "ui.next.config.modelAndTeams": ["模型、团队", "Model and teams"],
   "ui.next.config.provider": ["模型供应商", "Model provider"],
   "ui.next.config.default": ["跟随安装的默认设置", "The installation's default"],
   "ui.next.config.noKey": ["还没有密钥", "no key yet"],

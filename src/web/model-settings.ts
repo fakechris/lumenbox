@@ -1,3 +1,4 @@
+import { fallbackNames, MAX_FALLBACKS } from "../host/provider-fallback.ts";
 import { chinaModels, directory } from "./model-directory.ts";
 import { knownContextWindow } from "../host/context-window.ts";
 import { policyForModel } from "../host/compaction.ts";
@@ -278,5 +279,42 @@ export function modelDetails(live: ProviderProfile, config: AgentboxConfig, effe
       vision: config.env?.AGENTBOX_VISION === "1" ? "on" : config.env?.AGENTBOX_VISION === "0" ? "off" : "auto",
       summaryModel: config.env?.AGENTBOX_SUMMARY_MODEL ?? null, ...userAgentSettings(config.env), // INV-2325
     },
+  };
+}
+
+/** Absence is a partial update. An empty list restores inheritance. Refuse unusable input before any profile write. */
+function agentFallbacks(body: Record<string, unknown>, live: ProviderProfile, previous?: string) {
+  const raw = body.fallbackProviders;
+  if (raw === undefined) return {};
+  if (raw === null || (Array.isArray(raw) && !raw.length)) return { fallbackProviders: [] };
+  if (!Array.isArray(raw) || raw.some(value => typeof value !== "string")) return { refused: apiError("fallback-names") };
+  const names = raw.map(name => name.trim());
+  const provider = typeof body.provider === "string" ? body.provider : previous;
+  const invalid = () => ({ refused: apiError("agent-fallback-order") });
+  if (names.length > MAX_FALLBACKS || names.some(name => !name)) return invalid();
+  const slots = new Set(names.map(name => {
+    const slot = agentSlotName(name);
+    return (slot === undefined ? name : "custom:" + slot).toLowerCase();
+  }));
+  if (slots.size !== names.length) return invalid();
+  try {
+    const primary = provider ? providerForChoice(provider, live) : live;
+    for (const name of names) {
+      if (!providerNames().includes(name) && !name.startsWith("custom:")) return invalid();
+      providerForChoice(name, live);
+    }
+    if (fallbackNames(names, undefined, primary).length !== names.length) return invalid();
+  } catch { return invalid(); }
+  return { fallbackProviders: names };
+}
+
+/** Empty provider and model strings remove the override in the registry. Missing fields stay untouched. */
+export function agentModelSettings(body: Record<string, unknown>, live: ProviderProfile, previous?: string) {
+  const fallback = agentFallbacks(body, live, previous);
+  if (fallback.refused) return fallback;
+  return {
+    ...fallback,
+    ...(typeof body.provider === "string" ? { provider: body.provider } : {}),
+    ...(typeof body.model === "string" ? { model: body.model } : {}),
   };
 }

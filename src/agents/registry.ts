@@ -766,6 +766,7 @@ export class AgentRegistry {
     /** Provider preset and model override; absent means the installation default. */
     provider?: string;
     model?: string;
+    fallbackProviders?: string[];
     /** The template it is being created from, when it is. */
     importedFrom?: { id: string; name: string; createdBy?: string; at: string; version?: number };
     /**
@@ -808,6 +809,7 @@ export class AgentRegistry {
       ...(input.scopeId !== undefined && input.scopeId !== "" ? { scopeId: input.scopeId } : {}),
       ...(input.provider !== undefined && input.provider !== "" ? { provider: input.provider } : {}),
       ...(input.model !== undefined && input.model !== "" ? { model: input.model } : {}),
+      ...(input.fallbackProviders?.length ? { fallbackProviders: [...input.fallbackProviders] } : {}),
       ...(input.importedFrom !== undefined ? { importedFrom: input.importedFrom } : {}),
       createdAt: now,
       updatedAt: now,

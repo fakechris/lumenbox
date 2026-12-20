@@ -70,9 +70,24 @@ test("the routes that make an agent use the page's rule: their own sandbox by de
     };
     const boxOf = (id: unknown) => new AgentRegistry(join(home, "agents")).boxOf(String(id)).id;
 
-    const made = await call("/api/agents", { name: "Newbie" });
+    const made = await call("/api/agents", { name: "Newbie", provider: "openai", model: "primary", fallbackProviders: ["deepseek", "minimax"] });
     assert.equal(made.status, 200);
     assert.equal(boxOf(made.data.id), registry.box.id, "no sandbox named: the person's own");
+    const readAgent = async () => {
+      const rows = (await call("/api/state")).data.agents as Array<{ id: string; fallbackProviders?: string[] }>;
+      return rows.find(row => row.id === made.data.id)!;
+    };
+    const update = (changes: object) => call("/api/agents/update", { id: made.data.id, ...changes });
+    assert.deepEqual((await readAgent()).fallbackProviders, ["deepseek", "minimax"]);
+    assert.equal((await update({ title: "Reviewer" })).status, 200);
+    assert.deepEqual((await readAgent()).fallbackProviders, ["deepseek", "minimax"]);
+    for (const invalid of [["unknown-choice"], ["openai"], ["deepseek", "deepseek"], ["deepseek", "minimax", "glm", "kimi"]]) {
+      assert.equal((await update({ fallbackProviders: invalid })).status, 400);
+    }
+    assert.equal((await update({ fallbackProviders: ["kimi"] })).status, 200);
+    assert.deepEqual(new AgentRegistry(join(home, "agents")).get(String(made.data.id)).profile.fallbackProviders, ["kimi"]);
+    assert.equal((await update({ fallbackProviders: [] })).status, 200);
+    assert.equal((await readAgent()).fallbackProviders, undefined);
     const before = new AgentRegistry(join(home, "agents")).list().length;
     const refused = await call("/api/agents", { name: "Stray", boxId: grok.id });
     assert.deepEqual([refused.status, refused.data.code, refused.data.error], [409, "box-cannot-take-agent", "grok is not running, so no agent can be made in it. Start it first, or make the agent in your sandbox."]);
