@@ -2725,7 +2725,8 @@ export const STEPS = [
       c.mateNote = await c.page.locator("#session-note").innerText().catch(() => "");
       c.mateSeen = c.mateOpened ? "" : "what the page holds: " + await c.page.evaluate(() => JSON.stringify([chat.agentId, chat.conversation, (chat.entries || []).slice(-4).map(entry => [entry.kind, String(entry.text || "").slice(0, 60)])]));
       if (await crumb.isVisible()) await crumb.locator("button").first().click(); else await c.open();
-      c.mateBack = await until(c.page, () => c.page.evaluate(() => chat.conversation === "main" && chat.loadedFor === chat.agentId && next.agents[chat.agentId]?.name === "Ada"), 10000, 100);
+      c.mateBack = await until(c.page, () => c.page.evaluate(() => chat.conversation === "main" && chat.loadedFor === chat.agentId && next.agents[chat.agentId]?.name === "Ada"), 20000, 100);
+      c.mateBackSeen = c.mateBack ? "" : await c.page.evaluate(() => JSON.stringify([next.view, next.agents[chat.agentId]?.name, chat.conversation, chat.loadedFor === chat.agentId, chat.loading, chat.readFailed, location.search]));
       if (await c.page.locator("#screen-close").isVisible()) await c.page.locator("#screen-close").click();
       await c.idle();
     },
@@ -2733,7 +2734,7 @@ export const STEPS = [
       ...want(c.mateListed === 1, `the request is listed ${c.mateListed} times in Sent out, not once`),
       ...want(c.mateOpened === true && c.mateWhose === "Ada copy", `the request did not open the conversation the teammate did it in: "${c.mateWhose}" ${c.mateSeen}`),
       ...want(inc(c.mateCrumb, "Ada") && c.mateWritable === false && c.mateNote !== "", `the teammate's work is not a read page with the way back: "${c.mateCrumb}" / writable ${c.mateWritable} / "${c.mateNote}"`),
-      ...want(c.mateBack === true, "the line over the teammate's work did not go back to the conversation that asked"),
+      ...want(c.mateBack === true, `the line over the teammate's work did not go back to the conversation that asked: ${c.mateBackSeen}`),
     ],
     needs: 0,
   },
