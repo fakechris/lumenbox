@@ -354,3 +354,38 @@ test("an in-app edition reaches main once without routing the private run to a c
   });
   try { assert.deepEqual(result.score.refusals, []); } finally { result.cleanup(); rmSync(dir, { recursive: true, force: true }); }
 });
+
+test("a missing outcome gets one declaration-only round without rewriting the saved report or repeating work", async () => {
+  for (const answer of ["done", "prose", "wrong-tool", "blocked"]) {
+    let calls = 0;
+    const dir = tempDir("routine-close-");
+    const episode = await runEpisode({
+      team: [{ name: "Rae" }], says: [],
+      script: ({ offered }) => {
+        if (++calls === 1) return { say: "Five orders are ready." };
+        assert.deepEqual(offered, ["ReportRoutineOutcome"]);
+        if (answer === "prose") return { say: "Replace the report." };
+        if (answer === "wrong-tool") return { call: "bash", input: { command: "echo should-never-run" } };
+        return { call: "ReportRoutineOutcome", input: { outcome: answer, reason: "Order count checked" } };
+      },
+      drive: async ({ bus, registry, frontId }) => {
+        const { parseSchedule } = await import("./schedule.ts");
+        const parsed = parseSchedule("@daily");
+        assert.ok("schedule" in parsed);
+        const world = await routineWorld({ bus, registry, frontId }, dir, () => [
+          { slug: "orders", name: "Orders", path: "/home/box/work/skills/orders/SKILL.md", schedule: parsed.schedule,
+            deliver: "main", deliverWhen: "always", whenIdle: "run" },
+        ]);
+        const scheduler = world.start();
+        await scheduler.runNow("orders");
+        await world.settled();
+        assert.equal(calls, 2);
+        assert.equal(scheduler.runs("orders")[0]?.outcome, answer === "done" || answer === "blocked" ? answer : "unreported");
+        assert.deepEqual(world.pushed, []);
+        assert.deepEqual((registry.readTranscript(frontId) as { text: string }[]).map(row => row.text),
+          answer === "done" ? ["Five orders are ready."] : []);
+      },
+    });
+    try { assert.deepEqual(episode.score.refusals, []); } finally { episode.cleanup(); rmSync(dir, { recursive: true, force: true }); }
+  }
+});

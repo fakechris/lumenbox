@@ -52,6 +52,7 @@ export interface Run extends AuthorityCarrier {
   admitted?: true;
   reconcile?: boolean;
   routineSlug?: string;
+  reportExpected?: boolean;
   hostOutbound?: boolean;
   toolScope?: readonly string[];
   clarifying?: boolean;
