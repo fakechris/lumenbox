@@ -1845,7 +1845,7 @@ export class Orchestrator {
     // model, and gets its own client for it. Absent, it runs on the installation's.
     const primary = this.runtimeForAgent(agent, inbound[0]?.chatModel);
     const { runtime, fallbacks } = childRuntime(inbound[0]?.childScope, agentBoxId, primary,
-      this.fallbackRuntimes.for(fallbackNames(agent.profile.fallbackProviders, loadConfig(() => {}).fallbackProviders, primary.provider)));
+      this.fallbackRuntimes.for(fallbackNames(agent.profile.fallbackProviders, loadConfig(() => {}).fallbackProviders, primary.provider), primary.provider));
 
     return runTurn(agent, inbound, signal, {
       ...ends,

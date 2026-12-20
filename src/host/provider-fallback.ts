@@ -17,6 +17,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type Anthropic from "@anthropic-ai/sdk";
+import { sharedChoice, sharedRuntime } from "./shared-models.ts";
 import { agentSlotName } from "../config-custom-models.ts";
 import { agentboxHome } from "../config.ts";
 import { accountFor, createClient, providerForChoice, resolveProviderPreset, type ProviderProfile } from "./provider.ts";
@@ -34,6 +35,9 @@ export interface Runtime {
 export function fallbackNames(agentList: readonly string[] | undefined, installationList: readonly string[] | undefined, primary: ProviderProfile): string[] {
   const names = (agentList !== undefined && agentList.length > 0 ? agentList : installationList ?? []).map(name => name.trim()).filter(Boolean);
   return [...new Set(names)].filter(name => {
+    if (name.startsWith("shared:")) {
+      try { return keyOf(sharedRuntime(name, primary)) !== keyOf(primary); } catch { return false; }
+    }
     const slot = agentSlotName(name);
     if (slot === undefined) return resolveProviderPreset(name.toLowerCase())?.label !== primary.label;
     const current = primary.customModelSlot ?? (primary.label === resolveProviderPreset("custom")!.label ? "default" : undefined);
@@ -48,9 +52,17 @@ export class FallbackRuntimes {
 
   clear() { this.cache.clear(); }
 
-  for(names: readonly string[]): Runtime[] {
+  for(names: readonly string[], primary?: ProviderProfile): Runtime[] {
     const runtimes: Runtime[] = [];
     for (const name of names) {
+      // Re-check the administrator's list before every turn, even with a warm client cache.
+      if (sharedChoice(name)) {
+        try {
+          const provider = sharedRuntime(name, primary);
+          runtimes.push({ client: this.build(provider), provider });
+        } catch { this.log("[fallback] A shared model is no longer available."); }
+        continue;
+      }
       if (!this.cache.has(name)) {
         try {
           const preset = name.toLowerCase();

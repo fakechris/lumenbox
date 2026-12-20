@@ -54,13 +54,15 @@ function modelFields(agent) {
   backups.appendChild(el("p", "why", t("ui.next.config.backupHint")));
   var drawOrder = function () {
     var names = order.filter(Boolean);
-    summary.textContent = t("ui.next.model.fallbacks") + " · " + (names.length ? names.join(" → ") : t("ui.next.config.default"));
+    summary.textContent = t("ui.next.model.fallbacks") + " · " + (names.length ? names.map(function (id) {
+      var row = (agentConfig.shared || []).find(function (r) { return r.name === id; }); return row ? row.label : id;
+    }).join(" → ") : t("ui.next.config.default"));
     picks.forEach(function (pick, index) {
       var value = order[index] || "";
       pick.replaceChildren();
       option(pick, "", t("ui.next.model.noFallback"), !value);
       var found = false;
-      (agentConfig.presets || []).forEach(function (row) {
+      (agentConfig.presets || []).concat(agentConfig.shared || []).forEach(function (row) {
         if (row.name !== value && (row.name === (provider.value || agentConfig.defaultProvider) || names.includes(row.name))) return;
         if (row.name === value) found = true;
         option(pick, row.name, row.label + ((row.defaultModel || row.model) ? " · " + (row.defaultModel || row.model) : ""), row.name === value);
@@ -103,6 +105,9 @@ function modelFields(agent) {
   fill();
   if (agentConfig.presets === null) {
     getJson("/api/config").then(function (got) {
+      agentConfig.shared = (got.sharedModels || []).map(function (id) {
+        try { var parts = JSON.parse(id.slice(7)); return { name: id, label: parts.join(" · ") }; } catch (_) { return null; }
+      }).filter(Boolean);
       agentConfig.desktop = got.desktop; agentConfig.defaultProvider = (got.effective || {}).provider;
       agentConfig.presets = (got.presets || []).filter(function (row) { return row.name !== "custom" || !got.customModelSlots; });
       (got.customModelSlots || []).forEach(function (row) {

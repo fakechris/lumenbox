@@ -270,7 +270,7 @@ import { SUPERVISION_SCRIPTS } from "./supervision-scripts.ts";
 import { browserSitesRoute, createSiteSessions } from "./browser-sites-routes.ts"; import { BrowserSitesStore } from "../host/browser-sites-store.ts"; import { feedBrowserSites } from "../box/browser-sites-feed.ts";
 import { providerRests, quotaStatusLine } from "../host/provider-rest.ts";
 import { providerRestRoute, restNotice } from "./provider-rest-routes.ts";
-import { fallbackRoute } from "./provider-fallback-routes.ts";
+import { backupSettings, fallbackRoute } from "./provider-fallback-routes.ts";
 import { automationFile } from "./automation-file.ts";
 import { reviewDeps } from "./routine-review.ts";
 import { scheduleRows, selectedHook, visibleResults } from "./process-view.ts";
@@ -5173,7 +5173,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
               unavailableReason: hostRunner.unavailableReason() ?? null, // from the live runner, what an agent would reach
             },
             // Whether a credential is present is worth showing; the credential is not.
-            presets,
+            sharedModels: config.sharedModels, presets,
             customModelSlots: visibleCustomSlots(config),
             // The search providers in the same shape as the model presets: which key each
             // reads, and whether this installation has one. A capability that degrades
@@ -5348,7 +5348,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
         const rest = await providerRestRoute(route, { refusedAdmin: () => refusedRole("admin"), readJson: () => readJson(req) as Promise<Record<string, unknown>>, rests: providerRests, quotaLine: locale => quotaStatusLine(Date.now(), locale), locale: localeOf(req, url) }); if (rest !== undefined) { if (rest.status !== 0) send(res, rest.status, rest.body); return; } // INV-1577
         const fallbacks = await fallbackRoute(route, { record: adminAct,
           refusedAdmin: () => refusedRole("admin"), readJson: () => readJson(req) as Promise<Record<string, unknown>>,
-          names: () => loadConfig().fallbackProviders ?? [], save: names => { saveConfig({ fallbackProviders: names }); },
+          ...backupSettings,
           presets: () => fallbackPresets(orchestrator.provider, loadConfig()),
           usage: () => orchestrator.usage.since(0, Number.MAX_SAFE_INTEGER),
         }); if (fallbacks !== undefined) { if (fallbacks.status !== 0) send(res, fallbacks.status, fallbacks.body); return; } // INV-1578
@@ -6239,7 +6239,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
           const tags = Array.isArray(body.tags) ? (body.tags as string[]) : undefined;
           const boxId = templateTarget(body.boxId);
           if (boxId === undefined) return;
-          const models = agentModelSettings(body, orchestrator.provider);
+          const models = agentModelSettings(body, orchestrator.provider, callerRole === "admin");
           if (models.refused) { send(res, 400, models.refused); return; }
           const created = registry.create({
             ...models,
@@ -6330,7 +6330,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
             send(res, 403, apiError("full-access-owner"));
             return;
           }
-          const models = agentModelSettings(body, orchestrator.provider, before.provider);
+          const models = agentModelSettings(body, orchestrator.provider, callerRole === "admin", before);
           if (models.refused) { send(res, 400, models.refused); return; }
           const updated = registry.update(agentId, {
             ...models,
@@ -6354,7 +6354,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
         if (route === "POST /api/prompt") { // one path with a phone's message (send-message.ts)
           const body = await readJson(req), agentId = String(body.agent ?? "");
           if (refused(agentId)) return;
-          if (body.chatModel !== undefined && callerRole !== "admin") { send(res, 403, apiError("role-needed", { need: "admin", role: callerRole })); return; }
+          if (body.chatModel !== undefined && callerRole !== "admin" && !loadConfig().sharedModels?.includes(body.chatModel as string)) { send(res, 403, apiError("role-needed", { need: "admin", role: callerRole })); return; }
           const messageId = typeof body.messageId === "string" && /^[a-zA-Z0-9_-]{1,128}$/.test(body.messageId) ? body.messageId : randomUUID();
           const text = promptWithFiles(v1.files.uploads, body, agentId, personOf());
           if (text === "upload-unknown" || text === "attachments-too-many") { send(res, 400, apiError(text)); return; }

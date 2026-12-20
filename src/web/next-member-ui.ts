@@ -101,8 +101,10 @@ function renderMember() {
   var extra = modelFields(agent), moreBox = el("details", "fold");
   if (member.creating) { save.dataset.creates = "1"; save.disabled = !memberTargetReady(); }
   [name, title, persona].forEach(function (row) { form.appendChild(row.label); });
-  form.appendChild(el("h2", "group", t("ui.next.config.agentModel")));
-  extra.models.forEach(function (node) { form.appendChild(node); });
+  if (canOperateInstallation()) {
+    form.appendChild(el("h2", "group", t("ui.next.config.agentModel")));
+    extra.models.forEach(function (node) { form.appendChild(node); });
+  }
   moreBox.appendChild(el("summary", "", t("ui.next.config.teamScope")));
   extra.teams.forEach(function (node) { moreBox.appendChild(node); });
   form.appendChild(moreBox);
@@ -112,6 +114,7 @@ function renderMember() {
   form.appendChild(toolsBox);
   save.addEventListener("click", function () {
     var body = Object.assign({ name: name.input.value.trim(), title: title.input.value.trim(), description: persona.input.value }, tools.value(), extra.value());
+    if (!canOperateInstallation()) { delete body.provider; delete body.model; delete body.fallbackProviders; }
     if (!body.name) { name.input.focus(); return; }
     var sent = member.creating ? postJson("/api/agents", Object.assign({ boxId: member.boxId }, body)) : postJson("/api/agents/update", Object.assign({ id: member.id }, body));
     sent.then(function (got) {

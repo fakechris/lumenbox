@@ -2796,6 +2796,7 @@
   "config/provider": "string, optional",
   "config/quiet": "{ minutes?: number; capMinutes?: number; urgent?: string[] }, optional",
   "config/reviewersPerClaim": "number, optional",
+  "config/sharedModels": "string[], optional",
   "config/skillRoots": "string[], optional",
   "config/startupItem": "boolean, optional",
   "config/teamMemoryReview": "boolean, optional",

@@ -291,6 +291,46 @@ function modelForm() {
 }
 
 /** Up to three providers to turn to when the first runs out, in order; one with no key is said to be left out. */
+function sharedModelEditor(box, data, picks) {
+  var shared = (data.sharedModels || []).slice(), list = el("div"), controls = el("details", "fold");
+  controls.appendChild(el("summary", "", t("ui.next.model.share") + " · " + shared.length));
+  controls.appendChild(el("p", "why", t("ui.next.model.shareHint")));
+  var providers = (data.presets || []).filter(function (row) { return row.name !== "custom" && row.name !== "compatible"; });
+  var source = selectOf(providers.map(function (row) { return [row.name, row.label]; }), "");
+  var input = el("input"), picker = modelPicker(labelled(t("ui.next.config.model"), input), input, "shared-model-names");
+  var add = el("button", "act", t("ui.next.model.shareAdd"));
+  function fill() {
+    var row = providers.find(function (r) { return r.name === source.value; });
+    picker.fill(((model.config || {}).presets || []).find(function (r) { return r.name === source.value; }));
+    input.value = row && row.model || "";
+  }
+  function draw() {
+    list.replaceChildren();
+    controls.firstChild.textContent = t("ui.next.model.share") + " · " + shared.length;
+    picks.forEach(function (pick) {
+      var value = pick.value;
+      Array.from(pick.options).forEach(function (option) { if (option.value.startsWith("shared:")) option.remove(); });
+      shared.forEach(function (row) { var node = el("option", "", row.provider + " · " + row.model); node.value = row.id; pick.appendChild(node); });
+      pick.value = value || "";
+    });
+    shared.forEach(function (row) {
+      var line = el("div", "acts"), remove = el("button", "act", t("ui.next.doors.remove"));
+      line.appendChild(el("span", "", row.provider + " · " + row.model)); line.appendChild(remove);
+      remove.addEventListener("click", function () { shared = shared.filter(function (r) { return r.id !== row.id; }); draw(); });
+      list.appendChild(line);
+    });
+  }
+  add.addEventListener("click", function () {
+    var name = input.value.trim(), id = "shared:" + JSON.stringify([source.value, name]);
+    if (!name || !source.value || shared.some(function (row) { return row.id === id; })) return;
+    shared.push({ id: id, provider: source.value, model: name }); draw();
+  });
+  source.addEventListener("change", fill);
+  controls.appendChild(list); controls.appendChild(labelled(t("ui.next.config.provider"), source)); controls.appendChild(picker.row);
+  controls.appendChild(add); box.appendChild(controls); fill(); draw();
+  return function () { return shared.map(function (row) { return row.id; }); };
+}
+
 function fallbackBlock() {
   if (!model.fallbacks) return null;
   var box = el("section", "setting"), data = model.fallbacks, picks = [], save = el("button", "act", t("ui.next.settings.save"));
@@ -300,14 +340,18 @@ function fallbackBlock() {
     var rows = [["", t("ui.next.model.noFallback")]].concat((data.presets || []).map(function (preset) {
       return [preset.name, preset.label + " · " + preset.model + " · " + modelKeySource(preset, model.config && model.config.desktop)];
     }));
+    (data.sharedModels || []).forEach(function (row) { rows.push([row.id, row.provider + " · " + row.model]); });
     var pick = selectOf(rows, (data.names || [])[index] || "");
     picks.push(pick); box.appendChild(labelled(t("ui.next.model.fallbackN", { n: index + 1 }), pick));
   });
+  var shared = sharedModelEditor(box, data, picks);
   (data.lastDay || []).forEach(function (row) {
     box.appendChild(fact(t("ui.next.model.stoodIn", { provider: row.provider, for: row.standingInFor }), t("ui.next.model.rounds", { n: row.rounds })));
   });
   save.addEventListener("click", function () {
-    postJson("/api/provider/fallbacks", { names: picks.map(function (pick) { return pick.value; }).filter(Boolean) }).then(function (got) { model.fallbacks = got; toast(t("ui.next.settings.saved2")); render(); }, failed);
+    postJson("/api/provider/fallbacks", { sharedModels: shared(), names: picks.map(function (pick) { return pick.value; }).filter(Boolean) }).then(function (got) {
+      agentConfig.presets = null; modelReadiness.agent = ""; model.fallbacks = got; toast(t("ui.next.settings.saved2")); render();
+    }, failed);
   });
   box.appendChild(save);
   return box;
