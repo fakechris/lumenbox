@@ -1,3 +1,4 @@
+import { sharedChoices, sharedChoice } from "../host/shared-models.ts";
 import { fallbackNames, MAX_FALLBACKS } from "../host/provider-fallback.ts";
 import { chinaModels, directory } from "./model-directory.ts";
 import { knownContextWindow } from "../host/context-window.ts";
@@ -186,7 +187,7 @@ export function customSlotSave(body: Record<string, unknown>, config: AgentboxCo
     const slot = config.customModelSlots?.find(s => s.name === body.deleteCustomModelSlot);
     if (!slot || slot.name === DEFAULT_CUSTOM_MODEL_SLOT) return { refused: apiError("custom-slot-unknown") } as const;
     const uses = (name: string) => agentSlotName(name, config)?.toLowerCase() === slot.name.toLowerCase();
-    const referenced = config.fallbackProviders?.some(uses) || agents.some(({ profile }) =>
+    const referenced = sharedChoices(config.sharedModels ?? []).some(row => uses(row.provider)) || config.fallbackProviders?.some(uses) || agents.some(({ profile }) =>
       uses(profile.provider ?? "") || profile.fallbackProviders?.some(uses));
     const selected = config.customModelSlot === slot.name;
     if (referenced || (selected && (config.provider === "custom" || config.provider === "compatible"))) return { refused: apiError("custom-slot-in-use") } as const;
@@ -300,6 +301,7 @@ function agentFallbacks(body: Record<string, unknown>, live: ProviderProfile, pr
   try {
     const primary = provider ? providerForChoice(provider, live) : live;
     for (const name of names) {
+      if (sharedChoice(name)) continue;
       if (!providerNames().includes(name) && !name.startsWith("custom:")) return invalid();
       providerForChoice(name, live);
     }
@@ -309,8 +311,13 @@ function agentFallbacks(body: Record<string, unknown>, live: ProviderProfile, pr
 }
 
 /** Empty provider and model strings remove the override in the registry. Missing fields stay untouched. */
-export function agentModelSettings(body: Record<string, unknown>, live: ProviderProfile, previous?: string) {
-  const fallback = agentFallbacks(body, live, previous);
+export function agentModelSettings(body: Record<string, unknown>, live: ProviderProfile, admin: boolean, previous?: {provider?:string; model?:string}) {
+  if (!admin) {
+    if (body.fallbackProviders !== undefined || (typeof body.provider === "string" && body.provider !== (previous?.provider ?? "")) ||
+      (typeof body.model === "string" && body.model !== (previous?.model ?? ""))) return { refused: apiError("model-choice-gone") };
+    return {};
+  }
+  const fallback = agentFallbacks(body, live, previous?.provider);
   if (fallback.refused) return fallback;
   return {
     ...fallback,

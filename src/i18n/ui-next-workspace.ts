@@ -3,6 +3,9 @@
  * Inspector drawer, and Library System files fold (INV-2776).
  */
 export const UI_NEXT_WORKSPACE: Record<string, readonly [zh: string, en: string]> = {
+  "ui.next.model.share": ["成员可选模型", "Models available to members"],
+  "ui.next.model.shareHint": ["保存后，成员可在会话中选择这些模型，对话上下文会发给所选供应商。移除后，新回合不能再选用它。已在执行的回合不变。", "Members can choose these models in a conversation. Its context goes to the selected provider. Removing a choice applies to new turns. Running turns keep their selection."],
+  "ui.next.model.shareAdd": ["加入列表", "Add to list"],
   "ui.next.session.pick": ["本页后续消息使用的模型，刷新后恢复默认", "Model for new messages on this page. Reload to reset."],
   "ui.next.session.inherit": ["跟随智能体 · {name}", "Agent default · {name}"],
   "ui.next.session.unavailable": ["上次选择已不可用，请重新选择", "Previous model unavailable. Choose again."],

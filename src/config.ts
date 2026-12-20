@@ -176,6 +176,7 @@ export interface AgentboxConfig {
    */
   skillRoots?: string[];
   /** Up to three provider presets to go on with when the default is out of usage (INV-1578). */
+  sharedModels?: string[];
   fallbackProviders?: string[];
   /**
    * Where our agents answer questions people put to them on a work item (INV-553, docs/54).
@@ -409,6 +410,7 @@ export function loadConfig(onWarn: (message: string) => void = () => {}): Agentb
     ...(readMcpServers(raw.mcpServers, onWarn) !== undefined
       ? { mcpServers: readMcpServers(raw.mcpServers, onWarn) }
       : {}),
+    sharedModels: readStringList(raw.sharedModels, "sharedModels", onWarn),
     ...(readStringList(raw.fallbackProviders, "fallbackProviders", onWarn) !== undefined
       ? { fallbackProviders: readStringList(raw.fallbackProviders, "fallbackProviders", onWarn)!.slice(0, 3) }
       : {}),
@@ -819,7 +821,7 @@ export function resetConfigEnvForTests(): void {
  * already; the file's own mode says so a second time.
  */
 export function saveConfig(
-  changes: Partial<Record<"provider" | "model" | "baseUrl" | "boxImage" | "boxCpus" | "customModelSlot", string | null>> & Pick<AgentboxConfig, "customModelSlots" | "modelBudgets"> & {
+  changes: Partial<Record<"provider" | "model" | "baseUrl" | "boxImage" | "boxCpus" | "customModelSlot", string | null>> & Pick<AgentboxConfig, "customModelSlots" | "modelBudgets" | "sharedModels"> & {
     env?: Record<string, string | null>;
     channelAllow?: string[] | null;
     /** Up to three fallback provider presets (INV-1578); null or [] clears the list. */
@@ -850,6 +852,7 @@ export function saveConfig(
     if (value === null) delete raw[key];
     else raw[key] = value;
   }
+  if (changes.sharedModels !== undefined) raw.sharedModels = changes.sharedModels;
   if (changes.fallbackProviders !== undefined) {
     const names = (changes.fallbackProviders ?? []).map(name => name.trim()).filter(Boolean).slice(0, 3);
     if (names.length === 0) delete raw.fallbackProviders;
