@@ -2142,7 +2142,7 @@ ${outcome.text}`;
   let newerLook: string | undefined;
   // A closing round can withhold tools for one request.
   let forceTools: Anthropic.MessageCreateParams["tool_choice"] | undefined;
-  let closingReply = false;
+  let closingReply = false, outcomeOnly = false;
   const deliveredTask = () => deps.tasks?.get(work?.taskId ?? taskBinding?.taskId ?? "");
   if (hadAnswered(deps.resumeOf)) { finish("done"); return; } // INV-2949
   for (let round = 0; round < MAX_ROUNDS; round++) {
@@ -2369,7 +2369,7 @@ ${outcome.text}`;
           : {}),
         ...effortConfig(answering, "turn", deps.effort),
         system,
-        tools, // INV-2080: the recovery keeps the list (cache prefix, preserved thinking) and disables calls by tool_choice.
+        tools: outcomeOnly ? tools.filter(t => t.name === ROUTINE_OUTCOME_TOOL) : tools, // INV-2080: the recovery keeps the list (cache prefix, preserved thinking) and disables calls by tool_choice.
         messages,
         ...(closingReply ? { tool_choice: { type: "none" as const } } : forceTools !== undefined ? { tool_choice: forceTools } : {}),
       },
@@ -2381,7 +2381,7 @@ ${outcome.text}`;
     stream.on("streamEvent", event => { deadline.event(event); outputProduced ||= deadline.produced; });
     stream.on("text", delta => {
       if (delta) { sawProgress(); textAt ??= new Date().toISOString(); }
-      emit({ type: "text", agentId: agent.id, agentName: agent.profile.name, delta, at: textAt });
+      if (!outcomeOnly) emit({ type: "text", agentId: agent.id, agentName: agent.profile.name, delta, at: textAt });
     });
 
       response = await stream.finalMessage();
@@ -2605,6 +2605,14 @@ ${outcome.text}`;
     const spendVerdict = deps.spendLimits?.note(usageRow); deps.usage?.record(usageRow); if (spendVerdict?.kind === "warn") spendWarning = spendVerdict.text; else if (spendVerdict !== undefined && spendVerdict.kind !== "ok") spendHit ??= spendVerdict;
 
     if (!executionCheck.current()) throw new TurnAborted();
+    // A held report is already on the transcript. Only the original run can
+    // declare its outcome, through the ordinary tool checks. Discard all prose.
+    if (outcomeOnly) {
+      const calls = response.content.filter(b => b.type === "tool_use");
+      if (step.pending || calls.length !== 1 || calls[0]?.name !== ROUTINE_OUTCOME_TOOL || response.stop_reason !== "tool_use" ||
+          !routineRun || routineRun.state !== "taken" || deps.routineRunOf?.(conversation, workId) !== routineRun) return;
+      response.content = calls;
+    }
     // A response the context squeezed rather than finished. Discarded, never appended: a tool call cut mid-JSON
     // is not evidence of anything, and an answer cut mid-sentence would be continued as though it were
     // finished. Its cost is already on the books — the usage record above is written before this classification
@@ -2921,6 +2929,13 @@ ${outcome.text}`;
             messages.push({ role: "user", content: note });
             continue;
           }
+        }
+        if (routineOutcomeOffered && routineRun?.reportExpected && routineRun.trigger !== "event" && !routineRun.declared && !routineRun.parked &&
+            !routineRun.clarifying && !confirmationPending && !step.pending && !sendingNow && !spendHit && finalText.trim() &&
+            response.stop_reason === "end_turn" && round + 1 < MAX_ROUNDS && tools.some(t => t.name === ROUTINE_OUTCOME_TOOL)) {
+          outcomeOnly = finishing = true;
+          messages.push({ role: "user", content: "Your report is saved but its outcome is missing. Call ReportRoutineOutcome once with the actual outcome and reason. Do not repeat work, send anything or rewrite the report. If evidence is missing report blocked." });
+          continue;
         }
         relayProseToPeer(answer);
         return;
@@ -3360,6 +3375,7 @@ ${outcome.text}`;
     // Fork findings and job receipts now have a durable reader.
     await commitToolResults(done, deps.pendingWork);
     schemaGuard.throwIfTripped();
+    if (outcomeOnly) return;
     if (cut() === "stopped") {
       // The work this turn delivered was ended under it by somebody's word (a delivery nobody need answer is settled as its
       // turn ends, review-settle.ts): the person is told what was delivered, once, and the turn ends as a turn does.

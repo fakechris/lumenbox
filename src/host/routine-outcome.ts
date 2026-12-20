@@ -118,6 +118,7 @@ export interface RoutineRunMarks extends AuthorityCarrier {
   resumedFrom?: string;
   reconcile?: boolean;
   routineSlug?: string;
+  reportExpected?: boolean;
   hostOutbound?: boolean;
   toolScope?: readonly string[];
   clarifying?: boolean;
