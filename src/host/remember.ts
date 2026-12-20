@@ -289,6 +289,7 @@ export class Rememberer {
    */
   async recordPitfall(input: {
     agentId: string;
+    turnId?: string;
     source: PitfallSource;
     attempt: string;
     detail: string;
@@ -305,6 +306,7 @@ export class Rememberer {
 
   private async writePitfall(input: {
     agentId: string;
+    turnId?: string;
     source: PitfallSource;
     attempt: string;
     detail: string;
@@ -315,7 +317,7 @@ export class Rememberer {
       const reply = await this.ask(
         input.agentId,
         buildPitfallPrompt({ source: input.source, attempt: input.attempt, detail: input.detail }),
-        input.principal
+        input.principal, undefined, input.turnId
       );
       const record = parsePitfall(reply, input.source);
       if (record === undefined || !guard()) return;
@@ -746,7 +748,7 @@ export class Rememberer {
     }
   }
 
-  private async ask(agentId: string, prompt: string, principal?: string, maxTokens = 1024): Promise<string> {
+  private async ask(agentId: string, prompt: string, principal?: string, maxTokens = 1024, turnId?: string): Promise<string> {
     const response = await this.deps.client.messages.create({
       model: this.deps.provider.model,
       // Small: three lines of memory or six sentences of episode. A cap this tight is also a guard
@@ -756,7 +758,7 @@ export class Rememberer {
       messages: [{ role: "user", content: prompt }],
     });
     this.deps.usage?.recordAside({
-      kind: "memory",
+      kind: "memory", turnId,
       agentId,
       agentName: this.deps.registry.tryGet(agentId)?.profile.name ?? agentId,
       provider: this.deps.provider.label,

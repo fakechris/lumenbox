@@ -1952,7 +1952,7 @@ export class Orchestrator {
         if (!inbound.some(message => message.audit) && event.type === "stuck" && event.agentId === agent.id) {
           void this.rememberer
             .recordPitfall({
-              agentId: agent.id,
+              agentId: agent.id, turnId: event.turnId,
               source: "loop",
               attempt: inbound.map(message => message.text).join("\n").slice(0, 2_000),
               detail: event.reason,

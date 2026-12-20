@@ -927,13 +927,14 @@ test("an oversized history is summarised before the request, and the summary per
       }
     );
 
+    const usage = new UsageLog(join(tempDir("summary-cost-"), "usage.jsonl"));
     const events: { type: string }[] = [];
     await runTurn(
       ada,
       [{ id: "m-test", fromId: "user", fromName: "user", text: "carry on", priority: false, receivedAt: "" }],
       new AbortController().signal,
       {
-        client,
+        client, usage, turnId: "summary-owner",
         registry,
         bus,
         box: undefined,
@@ -942,6 +943,9 @@ test("an oversized history is summarised before the request, and the summary per
       }
     );
 
+    assert.deepEqual(usage.since(0, 10).map(row => [row.kind, row.turnId]), [
+      ["summarize", "summary-owner"], ["turn", "summary-owner"],
+    ]);
     assert.equal(summaryCalls.length, 1, "the summariser ran exactly once");
     assert.ok(
       summaryCalls[0]!.tools === undefined,

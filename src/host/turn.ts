@@ -1312,7 +1312,7 @@ async function runContextTurn(agent: AgentRecord, inbound: readonly InboundMessa
       ...(inbound[0]?.childScope?.worker ? { workerModel: profile.customModelSlot } : {}),
       model: profile.model,
       usage,
-      workId,
+      workId, turnId,
       conversation,
       // The same principal the turn's own rows carry: summarising a person's conversation
       // is that person's cost, and billing it to nobody made per-principal totals read low.

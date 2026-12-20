@@ -479,6 +479,7 @@ export class UsageLog {
     provider: string;
     model: string;
     usage: { input_tokens?: number; output_tokens?: number; cache_read_input_tokens?: number | null; cache_creation_input_tokens?: number | null; metering?: UsageMetering };
+    turnId?: string;
     workId?: string;
     conversation?: string;
     /** Who this is on behalf of. Absent when nobody drove it — a wake, a scheduled run. */
@@ -493,6 +494,7 @@ export class UsageLog {
       model: options.model,
       // Not a round of anything: these calls sit outside the loop that counts rounds.
       round: 0,
+      ...(options.turnId !== undefined ? { turnId: options.turnId } : {}),
       ...(options.workId !== undefined ? { workId: options.workId } : {}),
       ...(options.conversation !== undefined ? { conversation: options.conversation } : {}),
       ...(options.principal !== undefined ? { principal: options.principal } : {}),
