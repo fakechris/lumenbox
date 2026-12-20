@@ -5648,7 +5648,14 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
             send(res, 404, apiError("agent-unknown", { agent: id }));
             return;
           }
-          const sorted = registry.listConversations(id, url.searchParams.get("asked") === "1").sort((a, b) => {
+          // Where one teammate's message was taken up, by the id the host queued it under: the host's own record of it.
+          const heardId = url.searchParams.get("heard");
+          if (heardId !== null) {
+            const row = orchestrator.bus.heard?.get(id, heardId);
+            send(res, 200, { conversations: row?.speaker.by === "teammate" ? [{ id: row.conversation }] : [], total: row?.speaker.by === "teammate" ? 1 : 0 });
+            return;
+          }
+          const sorted = registry.listConversations(id).sort((a, b) => {
             if (a.id === MAIN_CONVERSATION) return -1;
             if (b.id === MAIN_CONVERSATION) return 1;
             return String(b.lastAt ?? "").localeCompare(String(a.lastAt ?? ""));

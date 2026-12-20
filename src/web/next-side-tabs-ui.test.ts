@@ -61,7 +61,7 @@ function page() {
     el: (tag: string, cls?: string, text?: string) => new Node(tag, cls, text ?? ""), $: (id: keyof typeof tabs) => tabs[id],
     t: (key: string, args?: Record<string, string>) => tr(key, "zh", args), String,
     settings: { routines: SCHEDULES as unknown[] | null }, auto: { read: 0, home: "" }, screen2: {} as Record<string, unknown>, renders: 0,
-    chat: { agentId: "sec", conversation: "main", topicsFor: "sec", conversations: TALKS },
+    chat: { agentId: "sec", conversation: "main", loadedFor: "sec", readFailed: "", topicsFor: "sec", conversations: TALKS },
     autoKey: (row: { slug: string }) => row.slug, runsPath: (row: { slug: string }, limit: number) => `/runs?slug=${row.slug}&limit=${limit}`,
     runWhen: (at: string) => "@" + at.slice(5, 16), runOutcome: (run: { outcome: string }) => "<" + run.outcome + ">",
     clip: (text: string) => text, agoText: (at: string) => "ago:" + at.slice(11, 16), forkStatusLabel: (status: string) => "[" + status + "]",
@@ -203,6 +203,16 @@ test("what the conversation asked of teammates is listed with the work sent out,
   assert.deepEqual(went, [["bob", "please check the ledger"]]);
   run(`sideTabCounts({ id: "sec" })`);
   assert.equal(tabs["screen-tab-out"].textContent, "派出的工作 3", "two background runs and one request");
+  // The conversation not read yet, or not readable: what it asked is unknown, which is not "none" and not a number.
+  for (const [state, said] of [[`chat.loadedFor = ""`, /正在读这个对话派给同事的请求/], [`chat.loadedFor = "sec"; chat.readFailed = "x"`, /没能读到这个对话/]] as const) {
+    run(state);
+    const unread = run<Node>(`dispatchedTab({ id: "sec", name: "Mia" })`).text();
+    assert.match(unread, said);
+    assert.doesNotMatch(unread, /它没有派出去的工作/);
+    run(`sideTabCounts({ id: "sec" })`);
+    assert.equal(tabs["screen-tab-out"].textContent, "派出的工作", "no number while it is not known");
+  }
+  run(`chat.readFailed = ""`);
   // Another agent's panel does not list what this conversation asked.
   run(`chat.agentId = "ada"`);
   assert.equal(run<Node>(`dispatchedTab({ id: "sec", name: "Mia" })`).all().filter(node => node.dataset.delegation !== undefined).length, 0);

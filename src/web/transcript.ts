@@ -51,7 +51,8 @@ export interface DisplayTool {
   gate?: GateVerdict;
   /** A colleague asked for a result (INV-2037): who, and whether their answer has come back into this conversation. */
   /** `text`: the words that were sent, as the teammate received them, so the page can find that message in the teammate's conversation (INV-3304). */
-  delegate?: { to: string; toId?: string; reported: boolean; text?: string };
+  /** `id`: the message as the host queued it, read off the send's own receipt. `unsent`: the send was refused, so nobody was asked. */
+  delegate?: { to: string; toId?: string; reported: boolean; text?: string; id?: string; unsent?: true };
 }
 
 /**
@@ -177,6 +178,12 @@ export interface RosterEntry {
   id: string;
   name: string;
 }
+
+/** The host's receipt for a message it queued for a teammate (bus.send): the one place the message's id is written on the sender's side. */
+const SENT_RECEIPT = /^Recorded and queued for [^\n]*?, as message ([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\b/;
+
+/** What the same call answers when it queued nothing (bus.send, SendToAgent): said as a result, not raised as an error. */
+const SENT_REFUSAL = /^(Not sent:|Message was empty|An agent can't message itself|No agent found|No teammate called)/;
 
 /** A colleague asked for a result, named rather than by id; a message sent for information only waits on nobody (INV-2037). */
 function delegateOf(name: string, input: unknown, roster: readonly RosterEntry[]): { delegate?: { to: string; toId?: string; reported: boolean; text?: string } } {
@@ -359,6 +366,10 @@ export function toDisplayEntries(
         if (!background) for (const job of resultText(block).match(JOB_ID) ?? []) started.add(job);
         tool.result = resultText(block);
         tool.isError = block.is_error === true;
+        if (tool.delegate !== undefined) {
+          const queued = SENT_RECEIPT.exec(tool.result);
+          if (queued) tool.delegate.id = queued[1]!; else if (tool.isError || SENT_REFUSAL.test(tool.result)) tool.delegate.unsent = true;
+        }
         // What a Tell delivered is a message the person received then, drawn where it happened (INV-1853): the words and files as
         // the host recorded them, or — for a turn the record does not hold — as the call gave them.
         if (tool.name !== "Tell" || tool.isError) continue;
@@ -489,14 +500,16 @@ export function toDisplayEntries(
   }
 
   // A colleague's answer is reported once their message has come back into this conversation after the ask (INV-2037).
-  display.forEach((item, index) => {
-    if (item.kind !== "tools") return;
-    for (const tool of item.tools) {
-      const asked = tool.delegate;
-      if (asked === undefined) continue;
-      asked.reported = display.slice(index + 1).some(later => later.kind === "peer" && later.messages.some(message => message.from === asked.to));
+  // A message back says nothing of which ask it answers, so it is counted for one: the oldest still waiting when it came.
+  // Two asks and one message back is one reported and one waiting, never two reported. A send that was refused waits on nobody.
+  const waiting = new Map<string, NonNullable<DisplayTool["delegate"]>[]>();
+  for (const item of display) {
+    if (item.kind === "tools") {
+      for (const tool of item.tools) if (tool.delegate !== undefined && tool.delegate.unsent !== true) waiting.set(tool.delegate.to, [...(waiting.get(tool.delegate.to) ?? []), tool.delegate]);
+    } else if (item.kind === "peer") {
+      for (const message of item.messages) { const first = waiting.get(message.from)?.shift(); if (first) first.reported = true; }
     }
-  });
+  }
   return withTold(display, entries, saidOf);
 }
 

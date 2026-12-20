@@ -237,6 +237,22 @@ test("a wake prompt in a transcript becomes a peer entry; it is part of a reques
   assert.deepEqual(display.slice(4).map(entry => entry.background), [true, true], "a teammate nobody asked, and what the agent did about it, is not this conversation's");
   const asked = display[1]!.kind === "tools" ? display[1]!.tools[0]!.delegate : undefined;
   assert.deepEqual(asked, { to: "Ada", toId: "id-Ada", reported: true, text: "figures please" }, "the ask says whom it waits on, that the answer came back (INV-2037), and the words that were sent, by which the teammate's side of it is found (INV-3304)");
+  // The send's receipt names the message; a send the host refused asked nobody; and one message back answers one ask (INV-3304).
+  const send = (id: string, content: string) => [
+    { role: "assistant", kind: "blocks", blocks: [{ type: "tool_use", id, name: "SendToAgent", input: { target_id: "id-Ada", message: "ask " + id } }], at: "t" },
+    { role: "user", kind: "results", blocks: [{ type: "tool_result", tool_use_id: id, content }], at: "t" },
+  ];
+  const receipt = (uuid: string) => `Recorded and queued for Ada, as message ${uuid}. That is the whole of what this guarantees.`;
+  const several = toDisplayEntries([
+    ...send("a", receipt("11111111-1111-4111-8111-111111111111")), ...send("b", receipt("22222222-2222-4222-8222-222222222222")),
+    ...send("c", "Not sent: you sent Ada this exact message 1 minute(s) ago and it is queued or delivered."),
+    { role: "user", text: buildWakePrompt([inbound("Ada", "here is one answer")]), at: "t" },
+  ], roster).flatMap(entry => entry.kind === "tools" ? entry.tools.map(tool => tool.delegate) : []);
+  assert.deepEqual(several.map(one => [one?.id, one?.reported, one?.unsent]), [
+    ["11111111-1111-4111-8111-111111111111", true, undefined],
+    ["22222222-2222-4222-8222-222222222222", false, undefined],
+    [undefined, false, true],
+  ], "two asks and one message back: one reported, one still waiting; the refused send waits on nobody");
   const pending = toDisplayEntries(entries.slice(0, 3), roster)[1]!;
   assert.equal(pending.kind === "tools" && pending.tools[0]!.delegate?.reported, false, "until it does, it is still waiting");
 });

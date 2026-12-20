@@ -100,8 +100,12 @@ function sessionCrumb(agent) {
   home.type = "button";
   // A teammate's work on a request goes back to the conversation that asked for it, where the page knows which that was;
   // anything else goes back to this agent's main conversation.
-  if (about.askedBy) home.textContent = about.askedBy.name;
-  home.addEventListener("click", function () { if (about.askedBy) openChat(about.askedBy.agentId, about.askedBy.conversation); else openChat(agent.id); });
+  var asker = about.askedBy;
+  if (asker) home.textContent = (next.agents[asker.agentId] || {}).name || asker.name || t("ui.next.chat.main");
+  home.addEventListener("click", function () {
+    if (!asker) openChat(agent.id);
+    else if (asker.session) openSession(asker.agentId, asker.conversation, asker.session); else openChat(asker.agentId, asker.conversation);
+  });
   crumb.appendChild(home); crumb.appendChild(el("span", "", "›"));
   if (about.run && about.routine) {
     var whole = el("button", "", about.routine.name || about.routine.slug || "");
@@ -174,7 +178,7 @@ function sessionRead() {
 function sessionAskedRead() {
   var id = chat.agentId, request = ++chat.request, key = chatTarget();
   chat.loading = id; chat.readFailed = "";
-  getJson("/api/transcript?agent=" + encodeURIComponent(id) + "&conversation=" + encodeURIComponent(chat.conversation)).then(function (got) {
+  getJson("/api/transcript?agent=" + encodeURIComponent(id) + "&conversation=" + encodeURIComponent(chat.conversation) + (chat.tail ? "&tail=" + chat.tail : "")).then(function (got) {
     if (request !== chat.request || key !== chatTarget()) return;
     chat.entries = Array.isArray(got) ? got : got.entries || []; chat.unread = [];
     chat.loadedFor = id; chat.loading = "";
@@ -211,11 +215,13 @@ function sessionAddress(url) {
   if (sessionIsMain()) return;
   url.searchParams.set("session", chat.conversation);
   if (about.run && about.routine) { url.searchParams.set("routine", about.routine.slug || ""); url.searchParams.set("box", about.routine.boxId || ""); url.searchParams.set("run", about.run.run); }
+  if (about.askedBy) { url.searchParams.set("asker", about.askedBy.agentId); url.searchParams.set("askerTalk", about.askedBy.conversation); }
 }
 function sessionFromAddress() {
   var params = new URLSearchParams(location.search), session = params.get("session"), run = params.get("run");
   if (!session || session === "main") return;
   chat.conversation = session;
-  chat.session = run && params.get("routine") ? { routine: { slug: params.get("routine"), boxId: params.get("box") || "" }, run: { run: run } } : null;
+  chat.session = run && params.get("routine") ? { routine: { slug: params.get("routine"), boxId: params.get("box") || "" }, run: { run: run } }
+    : params.get("asker") ? { askedBy: { agentId: params.get("asker"), conversation: params.get("askerTalk") || "main", name: "" } } : null;
 }
 `;
