@@ -2468,7 +2468,7 @@ export class Orchestrator {
   }
 
   private routineHost(): RoutineRunHost {
-    return buildRoutineHost({
+    return buildRoutineHost({ providerOf: agent => this.runtimeOf(agent).provider,
       registry: this.registry, bus: this.bus, turns: this.turns, usage: this.usage, generations: this.generations, borrowed: this.borrowed, owed: owedWorldOf(this),
       prompt: (agent, text, options) => this.prompt(agent, text, options.childScope?.principalId ? {userId: options.childScope.principalId} : undefined, options),
       settleIn: (agentId, conversation) => this.settleIn(agentId, conversation),

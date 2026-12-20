@@ -2577,11 +2577,17 @@ export const STEPS = [
       const routine = c.page.locator("#view .row button.open").filter({ hasText: name });
       await routine.waitFor({ state: "visible" });
       const runs = () => c.get("/api/schedules/runs?slug=" + encodeURIComponent(slug));
+      const page = await c.get("/api/schedules"), owner = page.schedules.find(row => row.slug === slug);
+      const chosen = page.modelChoices[owner.runnerId][0];
       for (const n of [1, 2]) {
+        await c.api("/api/schedules/model", { slug, boxId: owner.boxId || page.defaultBox, runnerId: owner.runnerId, model: n === 1 ? chosen.id : "" });
         await c.api("/api/schedules/run", { slug });
         if (!await until(c.page, async () => (await runs()).runs?.[0]?.said === `Result from run ${n}`, 10000, 100)) throw new Error(`routine run ${n} did not record its result`);
       }
       const [newer, older] = (await runs()).runs;
+      if (!older.models?.includes(chosen.model) || !newer.models?.includes("walk")) {
+        throw new Error("Expected the selected model and then the inherited one: " + JSON.stringify([older.models, newer.models]));
+      }
       c.routineResultsClose = Date.parse(newer.at) - Date.parse(older.at) < 120000;
       const { schedules } = await c.get("/api/schedules");
       const fresh = schedules.find(row => row.slug === slug);

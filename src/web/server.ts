@@ -273,7 +273,8 @@ import { providerRestRoute, restNotice } from "./provider-rest-routes.ts";
 import { backupSettings, fallbackRoute } from "./provider-fallback-routes.ts";
 import { automationFile } from "./automation-file.ts";
 import { reviewDeps } from "./routine-review.ts";
-import { scheduleRows, selectedHook, visibleResults } from "./process-view.ts";
+import { schedulePage, setRoutineModel } from "./routine-model.ts";
+import { selectedHook, visibleResults } from "./process-view.ts";
 import { routineRunsRoute, runLookup } from "./routine-runs-routes.ts"; import { eventLedgerRoute, ledgerAccess } from "./event-ledger-routes.ts";
 import { clientStartAccess, composerSkills } from "./client-start-access.ts"; import { switchFromPage } from "./routine-switch.ts";
 import { deliverableRoute } from "./deliverable-routes.ts";
@@ -3870,20 +3871,15 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
           return;
         }
 
+        const scheduleAccess = { mayReadBox, mayReadAgent, canDrive: (id: string) => driveRefusal(id) === undefined };
         if (route === "GET /api/schedules") {
-          send(res, 200, {
-            schedules: scheduleRows(await orchestrator.scheduler.status({ includeListeners: true }), orchestrator.routineResults.list(), { home: registry.box.id, mayReadBox, mayReadAgent }, orchestrator.scheduler.reportHistory()),
-            armed: process.env.AGENTBOX_SCHEDULER !== "0",
-            // The places (INV-430): the view groups routines by the box they live in.
-            boxes: registry.listBoxes().filter(box => mayReadBox(box.id)).map(box => ({ id: box.id, name: box.name })),
-            defaultBox: registry.box.id,
-            routineTargets: registry.list().filter(agent => {
-              const box = registry.boxOf(agent.id);
-              return !!orchestrator.boxClientById(box.id) && mayReadAgent(agent.id) && driveRefusal(agent.id) === undefined
-                && orchestrator.scheduler.runnerDecision({ slug: "", boxId: box.id, runAs: agent.id }).agent === agent.id;
-            }).map(agent => ({ id: agent.id, name: agent.profile.name, boxId: registry.boxOf(agent.id).id })),
-            runnerAgents: registry.list().filter(agent => mayReadAgent(agent.id) && orchestrator.scheduler.runnerDecision({ slug: "", boxId: registry.defaultBox().id, runAs: agent.id }).agent !== undefined).map(agent => agent.profile.name),
-          });
+          send(res, 200, { ...await schedulePage(orchestrator, scheduleAccess, callerRole === "admin"), armed: process.env.AGENTBOX_SCHEDULER !== "0" });
+          return;
+        }
+        if (route === "POST /api/schedules/model") {
+          if (refusedRole("admin")) return;
+          const result = await setRoutineModel(orchestrator, scheduleAccess, await readJson(req), adminAct);
+          send(res, result.status, result.body);
           return;
         }
 

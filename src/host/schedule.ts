@@ -444,7 +444,7 @@ export class Scheduler {
           ...(run.authority ? { authority: run.authority.stamp } : {}),
           ...(assigned.length || ids.length ? { outcomeAlerts: ids } : {}),
           run: run.id, ...(retrying !== undefined ? { retrying } : {}),
-          agent,
+          agent, ...(run.models?.length ? { models: run.models } : {}),
           ...(outcome.result === "blocked" && run.declared?.outcome === "blocked" ? { declaredBlocked: true } : {}),
           ...(outcome.result !== undefined ? { result: outcome.result } : {}),
           ...(outcome.code !== undefined ? { code: outcome.code } : {}), ...(outcome.reason !== undefined ? { reason: outcome.reason.slice(0, 300) } : {}),
