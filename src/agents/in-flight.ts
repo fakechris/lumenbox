@@ -36,6 +36,7 @@ export type TurnFor =
   | "host";
 
 export interface InFlightTurn {
+  chatModel?: string;
   agentId: string;
   /** The conversation the turn runs and writes in. */
   conversation: string;

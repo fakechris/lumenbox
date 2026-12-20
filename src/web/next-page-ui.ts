@@ -663,6 +663,7 @@ ${NEXT_ACCOUNT_HTML}
     <div class="plusmenu" id="plus-menu" hidden></div>
     <div class="attachnote" id="attach-note" role="status" hidden></div>
     <div class="attachrow" id="attach-row" role="list" aria-label="{{ui.attach.list}}" hidden></div><input type="file" id="attach-input" multiple hidden>
+    <select id="chat-model" style="max-width:100%;width:auto;font-size:12px;padding:3px 6px" hidden aria-label="{{ui.next.session.pick}}" title="{{ui.next.session.pick}}"></select>
     <form id="composer-form"><button type="button" class="plus" id="composer-plus" aria-label="{{ui.local.plus}}" title="{{ui.local.plus}}" hidden>+</button>
       <textarea id="composer-text" rows="1"></textarea><button class="act-primary" id="composer-send" type="submit">{{ui.next.act.send}}</button></form>
   </div>

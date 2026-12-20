@@ -73,6 +73,10 @@ function messageTime(at, entry) {
   summary.setAttribute("aria-label", relative + ", " + exact);
   summary.appendChild(node);
   detail.appendChild(summary);
+  if (entry && entry.role === "assistant" && entry.answeredBy) {
+    exact += " · " + (entry.fallbackFrom ? t("ui.next.session.switched", { name: entry.answeredBy, from: entry.fallbackFrom }) : entry.answeredBy);
+    detail.dataset.answeredBy = entry.answeredBy;
+  }
   detail.appendChild(el("span", "msg-time-exact", exact));
   return detail;
 }
@@ -850,6 +854,7 @@ async function sendMessage(now) {
   if (files && files.wait) { chatComposer.notices.set(key, files.wait); renderChatSend(); return; }
   // Files were put in this agent's sandbox for this conversation: "@Bob" with them stays here.
   var to = files ? null : addressed(text), agent = to ? to.agent.id : chat.agentId, conversation = to ? "main" : chat.conversation;
+  var pick = !to && typeof modelReadiness !== "undefined" && modelReadiness.picks.get(key);
   var said = quote ? messageQuoteBody(quote, to ? to.text : text) : to ? to.text : text;
   if (!said && !files) return;
   var stillHere = function () { return next.view === "chat" && chatTarget() === key; };
@@ -862,6 +867,7 @@ async function sendMessage(now) {
     try {
       var reply = !to && sendReply(said, files && files.ids), messageId = newMessageId(); // files go with a reply too
       var body = { agent: agent, conversation: conversation, text: said, messageId: messageId };
+      if (pick) body.chatModel = pick;
       if (now && chat.live && said && !to) body.sendNow = true;
       var accepted = await (reply || postJson("/api/prompt", files ? Object.assign(body, { attachments: files.ids }) : body));
       if (!reply) noteSent(agent, conversation, messageId, said, files && files.handed, accepted && accepted.at); // shown at once, not when the turn writes it (INV-2367)

@@ -584,3 +584,26 @@ test("interruptAgents stops a real turn in flight for the named agents only, and
     cleanup();
   }
 });
+
+test("a model change waits for a new turn and cannot steer or batch with a different choice (INV-3324)", async () => {
+  const { registry, cleanup } = tempRegistry();
+  try {
+    const ada = registry.create({ name: "Ada" });
+    const { turns, runner } = gatedRunner();
+    const bus = new TestBus(registry, runner);
+    bus.sendFromUser(ada.id, "first", { ...fixtureAdmission(), chatModel: "one" });
+    const done = bus.wake(ada.id);
+    await until(() => turns.length === 1, "first request");
+    bus.sendFromUser(ada.id, "also", { ...fixtureAdmission(), chatModel: "one" });
+    bus.sendFromUser(ada.id, "second", { ...fixtureAdmission(), chatModel: "two" });
+    bus.sendFromUser(ada.id, "default", fixtureAdmission());
+    assert.deepEqual(bus.takeSteering(ada.id, "main").map(row => row.text), ["also"]);
+    turns[0]!.release();
+    await until(() => turns.length === 2, "different model");
+    turns[1]!.release();
+    await until(() => turns.length === 3, "inherited model");
+    turns[2]!.release();
+    await done;
+    assert.deepEqual(turns.map(turn => turn.texts), [["first"], ["second"], ["default"]]);
+  } finally { cleanup(); }
+});

@@ -8,6 +8,7 @@ import type { Lane } from "./admission-options.ts";
 export type AdmissionKind = "person" | "host" | "peer-request" | "peer-notice";
 
 export interface InboundMessage {
+  chatModel?: string;
   execution?: import("./execution-ref.ts").ExecutionRef;
   admissionKind?: AdmissionKind; // absent on older inbox entries
   orgReader?: import("../host/org-reads.ts").MemberStamp;

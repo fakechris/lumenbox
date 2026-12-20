@@ -3,6 +3,10 @@
  * Inspector drawer, and Library System files fold (INV-2776).
  */
 export const UI_NEXT_WORKSPACE: Record<string, readonly [zh: string, en: string]> = {
+  "ui.next.session.pick": ["本页后续消息使用的模型，刷新后恢复默认", "Model for new messages on this page. Reload to reset."],
+  "ui.next.session.inherit": ["跟随智能体 · {name}", "Agent default · {name}"],
+  "ui.next.session.unavailable": ["上次选择已不可用，请重新选择", "Previous model unavailable. Choose again."],
+  "ui.next.session.switched": ["{from}额度受限，改用{name}", "{from} reached its usage limit. Answered by {name}."],
   "ui.next.inbox.unsent": ["已过期，未发送", "Expired without sending"],
   "ui.next.auto.buffered": ["有{n}个窗口待合并执行一次", "{n} windows waiting for one catch-up run"],
   "ui.next.auto.receiptTime": ["触发至最近一次送达回执{s}秒", "{s}s from trigger to last delivery receipt"],

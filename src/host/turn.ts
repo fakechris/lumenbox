@@ -530,7 +530,7 @@ export type TranscriptEntry =
       turnId?: string;
       executionId?: string;
       attempt?: number;
-      textThrough?: number;
+      textThrough?: number; answeredBy?: string; fallbackFrom?: string;
       /**
        * Written by the host, not said by the model (INV-775): the note a turn leaves when the
        * model produced no text. In the record so a reader sees what happened; excluded from
@@ -2907,7 +2907,7 @@ ${outcome.text}`;
           } satisfies TranscriptEntry, conversation);
         } else registry.appendTranscript(agent.id, {
           role: "assistant",
-          text: answer,
+          text: answer, answeredBy: answering.model, ...(answering !== provider ? { fallbackFrom: provider.model } : {}),
           at: writtenAt,
           turnId, executionId, attempt, textThrough,
         } satisfies TranscriptEntry, conversation);
@@ -2995,7 +2995,7 @@ ${outcome.text}`;
         // Stamped with the turn (INV-1264): the channel reply is selected by turn id, and an
         // unstamped answer was the one entry it skipped — a 15K analysis filed here was never
         // delivered, and the person saw only the closing line.
-        : { role: "assistant", text: roundText, at: writtenAt, turnId, executionId, attempt, textThrough } satisfies TranscriptEntry, conversation);
+        : { role: "assistant", text: roundText, answeredBy: answering.model, ...(answering !== provider ? { fallbackFrom: provider.model } : {}), at: writtenAt, turnId, executionId, attempt, textThrough } satisfies TranscriptEntry, conversation);
     }
 
     // The opening line reaches the person while the tools run (docs/31 layer 1a). Grok Bot needs a SendToUser
