@@ -1417,7 +1417,7 @@ test("saving a model key takes the model step off Getting started without reload
     getJson: (path: string) => Promise.resolve(path === "/api/setup" ? { installationId: "fresh", edition: "personal", key: saved }
       : path.startsWith("/api/boxes") ? { boxes: [{ id: "b1", name: "Default", connected: true }], own: "b1" } : { agents: [{ id: "ada", name: "Ada", boxId: "b1" }], box: {} }),
   });
-  const page = pageFunctions(["modelForm", "modelBody", "selectOf", "labelled", "modelKeySource", "wireNote", "refresh", ...LIST_READS], screen.globals);
+  const page = pageFunctions(["modelPicker", "modelForm", "modelBody", "selectOf", "labelled", "modelKeySource", "wireNote", "refresh", ...LIST_READS], screen.globals);
   const all = (node: PageFake): PageFake[] => [node, ...node.kids.flatMap(all)];
   const form = all(page.modelForm!() as PageFake) as (PageFake & { id?: string; value?: string })[];
   for (const input of form) if (input.value === undefined) input.value = "";
@@ -1449,7 +1449,7 @@ test("a rejected custom configuration stays editable, while a saved but inactive
       return Promise.reject(Object.assign(new Error("Enter a model, key and endpoint."), { data: { saved } }));
     },
   });
-  const page = pageFunctions(["modelForm", "modelBody", "selectOf", "labelled", "modelKeySource", "wireNote"], screen.globals);
+  const page = pageFunctions(["modelPicker", "modelForm", "modelBody", "selectOf", "labelled", "modelKeySource", "wireNote"], screen.globals);
   const all = (node: PageFake): PageFake[] => [node, ...node.kids.flatMap(all)];
   const nodes = all(page.modelForm!() as PageFake) as (PageFake & { id?: string; value?: string; focus: () => void })[];
   for (const node of nodes) node.value ??= "";
@@ -1484,7 +1484,7 @@ test("a named Custom endpoint shows its own compact-at, and saving sends the edi
     loadModel() {}, refresh() {}, toast() {},
     postJson: (_path: string, body: Record<string, unknown>) => { posted.push(body); return Promise.resolve({}); },
   });
-  const page = pageFunctions(["modelForm", "modelBody", "selectOf", "labelled", "modelKeySource", "wireNote"], screen.globals);
+  const page = pageFunctions(["modelPicker", "modelForm", "modelBody", "selectOf", "labelled", "modelKeySource", "wireNote"], screen.globals);
   const all = (node: PageFake): PageFake[] => [node, ...node.kids.flatMap(all)];
   const nodes = all(page.modelForm!() as PageFake) as (PageFake & { id?: string; value?: string; type?: string })[];
   for (const node of nodes) node.value ??= "";
@@ -1504,7 +1504,7 @@ test("the model form shows the custom provider's protocol source under its choic
   const screen = drawFirstScreen({ state: { agents: [], box: {} }, computers: { boxes: [], own: "" }, setup: { installationId: "i", edition: "personal", key: true }, me: { role: "admin", identity: null } });
   const presets = [{ name: "deepseek", label: "DeepSeek", model: "d", keyPresent: true }, { name: "custom", label: "custom", model: "unknown", keyPresent: true, wire: "openai", wireSource: "environment" }];
   Object.assign(screen.globals, { model: { config: { presets, config: { provider: "custom" }, settings: {}, effective: { wire: "anthropic" } } }, panel: {}, loadModel() {}, toast() {}, failed() {} });
-  const page = pageFunctions(["modelForm", "modelBody", "selectOf", "labelled", "modelKeySource", "wireNote", "refresh", ...LIST_READS], screen.globals);
+  const page = pageFunctions(["modelPicker", "modelForm", "modelBody", "selectOf", "labelled", "modelKeySource", "wireNote", "refresh", ...LIST_READS], screen.globals);
   const all = (node: PageFake): PageFake[] => [node, ...node.kids.flatMap(all)];
   const nodes = all(page.modelForm!() as PageFake) as (PageFake & { hidden?: boolean; selected?: boolean; value?: string; textContent?: string })[];
   const why = nodes.find(node => texts(node).includes("ui.next.model.wireEnvironment"));
@@ -5451,29 +5451,37 @@ test("the work panel says who handed the work to whom, and keeps its technical d
   assert.deepEqual([fold.kids[0]!.text, fold.kids[1]!.kids.map(kid => kid.cls)], ["ui.next.panel.technical", ["diag", "gate"]]);
 });
 
-test("public suggestions refresh without replacing a typed model, and region changes clear a draft key", async () => {
+test("China suggestions refresh without replacing a typed model, and region changes clear a draft key", async () => {
   for (const desktop of [true, false]) {
     const screen = drawFirstScreen({ state: { agents: [], box: {} }, computers: { boxes: [], own: "" },
       setup: {}, me: { role: "admin" }, t: (key: string) => key });
     const presets = ["minimax", "minimax-global"].map(name => ({ name, keySource: "environment", keyPresent: true, models: ["old"] }));
+    const draft = { dataset: { edited: "1" } };
     Object.assign(screen.globals, {
       model: { config: { desktop, presets, config: { provider: "minimax", model: "typed" } } },
-      getJson: async (path: string) => {
-        assert.equal(path, "/api/config?refreshModels=1");
-        return { refreshed: 1, models: { minimax: ["new"] } };
+      document: { querySelectorAll: () => [draft] },
+      fetch: async (path: string, options: { body: string }) => {
+        assert.equal(path, "/api/config/models/minimax");
+        assert.equal(options.body, "{}");
+        return { ok: true, json: async () => ({ refreshed: 1, models: { minimax: ["new"] } }) };
       },
     });
-    const page = pageFunctions(["modelForm", "modelBody", "selectOf", "labelled", "modelKeySource", "wireNote"], screen.globals);
+    const page = pageFunctions(["postJson", "modelPicker", "modelForm", "modelBody", "selectOf", "labelled", "modelKeySource", "wireNote"], screen.globals);
     const all = (node: PageFake): PageFake[] => [node, ...node.kids.flatMap(all)];
     const nodes = all(page.modelForm!() as PageFake) as (PageFake & { id?: string; value?: string })[];
     const provider = nodes.find(n => n.id === "set-provider")!;
     assert.ok(String(texts(provider)).includes(desktop ? "ui.next.config.keyLocal" : "ui.next.config.keyEnvironment"));
-    provider.value = "minimax";
+    provider.value = "minimax"; provider.press!(); // The fake select does not adopt its selected option.
     const name = nodes.find(n => n.value === "typed")!;
+    const menu = nodes.find(n => n.cls === "model-picker")!.kids[1]!;
+    assert.ok(texts(menu).includes("old"), "the full menu ignores the current input");
     nodes.findLast(n => texts(n).includes("ui.next.model.refresh"))!.press!();
     await new Promise(resolve => setImmediate(resolve));
     assert.deepEqual(presets[0]?.models, ["new"]);
     assert.equal(name.value, "typed");
+    assert.equal(draft.dataset.edited, "1", "lookup did not save the drafts");
+    assert.ok(texts(menu).includes("new"));
+    assert.ok(!texts(menu).includes("old"));
     const key = nodes.find(n => n.id === "set-key")!;
     key.value = "unsaved";
     provider.value = "minimax-global";

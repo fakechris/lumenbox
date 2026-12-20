@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadConfig, reapplyConfigEnv, resetConfigEnvForTests, saveConfig, type AgentboxConfig } from "../config.ts";
 import { effectiveProviderFor, resolveProvider } from "../host/provider.ts";
-import { modelDirectory } from "./model-directory.ts";
+import { chinaModels, modelDirectory } from "./model-directory.ts";
 import { customSlotSave, modelDetails } from "./model-settings.ts";
 
 test("one explicit public fetch, regional tool models only, no credential, failed refresh keeps prior suggestions", async () => {
@@ -99,4 +99,48 @@ test("default custom endpoint uses its own limits and rejects invalid numeric ed
       assert.ok("refused" in customSlotSave({ ...preset, ...invalid }, { activityLimit: 10 }));
     }
   }
+});
+
+test("the China catalog uses only its own saved credential at the preset origin, with no redirects or shared cache", async () => {
+  const profile = resolveProvider("minimax");
+  const token = "fixture-token";
+  let calls = 0;
+  const get = async (p = profile, data: unknown = [{ type: "model", id: "MiniMax-M4" }], more = false) =>
+    chinaModels(p, async (url, init) => {
+      calls++;
+      assert.equal(url, "https://api.minimaxi.com/anthropic/v1/models?limit=100");
+      assert.equal(init.noRedirects, true);
+      assert.equal(init.headers?.["X-Api-Key"], token);
+      return { url, headers: new Headers(), status: 200, text: () => JSON.stringify({ data, has_more: more }) };
+    }, name => name === "MINIMAX_CODE_CN_API_KEY" ? token : undefined);
+  for (const patch of [{ baseUrl: "https://proxy.example" }, { keyEnv: "RELAY_TOKEN" }, { catalogPreset: "minimax-global" }]) {
+    assert.equal(await get({ ...profile, ...patch }), undefined);
+  }
+  assert.equal(calls, 0);
+  const row = { type: "model", id: "DeepSeek-Flash" };
+  assert.deepEqual(await get(profile, [row, row, { ...row, id: token }, { ...row, id: "<bad>" }]), ["DeepSeek-Flash"]);
+  assert.equal(await get(profile, [row], true), undefined);
+  assert.equal(await get(profile, []), undefined);
+  assert.equal(await chinaModels(profile, async () => { throw Error("offline"); }, () => token), undefined);
+});
+
+for (const vision of [true, false]) test("named slot keeps vision=" + vision + " on model changes", t => {
+  isolatedConfig(t);
+  const previous = { ...process.env };
+  t.after(() => {
+    for (const key of ["AGENTBOX_VISION", "AGENTBOX_MODEL"]) {
+      if (previous[key] === undefined) delete process.env[key];
+      else process.env[key] = previous[key];
+    }
+  });
+  resetConfigEnvForTests();
+  process.env.AGENTBOX_VISION = vision ? "0" : "1";
+  process.env.AGENTBOX_MODEL = "from-env";
+  const slot = { name: "Example", model: "original", baseUrl: "https://slot.example", vision };
+  saveConfig({ provider: "custom", customModelSlot: slot.name, customModelSlots: [slot] });
+  reapplyConfigEnv(loadConfig());
+  const active = resolveProvider("custom");
+  assert.equal(active.model, "from-env");
+  assert.equal(active.vision, vision);
+  assert.equal(effectiveProviderFor({ provider: "custom:Example", model: "other" }, active).vision, vision);
 });

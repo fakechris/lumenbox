@@ -34,7 +34,7 @@ export const SETTINGS_PANES: readonly SettingsPane[] = [
     about: "The model provider, its model and key, the web search key, fallbacks when the plan runs out, the decision model and the built-in prompt parts.",
     aboutZh: "模型 provider、模型和它的 key、联网搜索 key、额度用完时的备用 provider、决策模型，以及内置的提示词。",
     config: ["provider", "model", "baseUrl", "fallbackProviders", "env"],
-    apis: ["/api/config", "/api/config/test", "/api/prompt-parts", "/api/provider/fallbacks", "/api/provider/rests", "/api/jev"],
+    apis: ["/api/config", "/api/config/test", "/api/config/models/minimax", "/api/prompt-parts", "/api/provider/fallbacks", "/api/provider/rests", "/api/jev"],
     mounted: "page",
   },
   {

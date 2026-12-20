@@ -47,6 +47,13 @@ html[data-theme="dark"] {
   align-items: flex-end;
 }
 
+.model-directory-note { color: var(--muted); font-size: 13px; white-space: normal; overflow-wrap: anywhere; }
+.model-picker { display: flex; gap: 6px; align-items: end; width: 100%; max-width: 420px; }
+.model-picker > label { min-width: 0; flex: 1; }
+.model-picker input[list] { width: 100%; min-width: 0; }
+.model-picker input::-webkit-calendar-picker-indicator { display: none !important; }
+.model-picker > select { width: 9em; max-width: 42%; min-width: 0; }
+
 /* Unified select primitive: custom chevron with guaranteed right breathing room. */
 select {
   appearance: none;

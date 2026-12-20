@@ -122,7 +122,7 @@ const ANTHROPIC: ProviderProfile = {
 /**
  * Which MiniMax models can actually see an image.
  *
- * Vision is a property of the model, not the endpoint, and the two models on this
+ * Vision is a property of the model, not the endpoint, and models on this
  * endpoint differ: M3 read a real 1280x800 WebP screenshot back correctly, while
  * M2 accepted the same image and answered "I'm unable to view the image". Both
  * returned 200. Anything not listed here is assumed blind, because that is the
@@ -130,7 +130,8 @@ const ANTHROPIC: ProviderProfile = {
  */
 // M3.1-Flash measured 2026-10-25 (INV-1353): a PNG was read and named ("Red"). WebP it refuses
 // outright with "image: unknown format", which is handled in turn.ts, not here.
-const MINIMAX_VISION_MODELS = new Set(["MiniMax-M3", "MiniMax-M3.1-Flash"]);
+// M4 and DeepSeek-Flash also take images in the Anthropic Messages API. Preserve the spelling sent on the wire.
+const MINIMAX_VISION_MODELS = new Set(["minimax-m3", "minimax-m3.1-flash", "minimax-m4", "minimax-m4-highspeed", "deepseek-flash"]);
 
 const MINIMAX: ProviderProfile = {
   label: "MiniMax",
@@ -498,12 +499,6 @@ export function resolveProvider(name?: string, configuredDefault?: string, defau
   }
   if (process.env.AGENTBOX_BASE_URL) profile.baseUrl = process.env.AGENTBOX_BASE_URL;
 
-  // Capabilities follow the model, not the endpoint: switching model on the same
-  // provider can gain or lose vision, and getting that wrong is the failure that
-  // does not announce itself.
-  if (chosen === "minimax") {
-    profile.vision = MINIMAX_VISION_MODELS.has(profile.model);
-  }
   /**
    * Which variable holds the credential, overridable for any provider and not just `custom`.
    *
@@ -514,7 +509,7 @@ export function resolveProvider(name?: string, configuredDefault?: string, defau
    * thinking off and produced an agent that could not see its own screen.
    */
   if (process.env.AGENTBOX_KEY_ENV) profile.keyEnv = process.env.AGENTBOX_KEY_ENV;
-  withInstallationOverrides(profile);
+  withInstallationOverrides(profile, chosen);
   if (chosen === "custom" || chosen === "compatible") applyDefaultToolMode(profile);
   return profile;
 }
@@ -525,18 +520,21 @@ export function resolveProvider(name?: string, configuredDefault?: string, defau
  * (INV-2084). `AGENTBOX_MODEL` and `AGENTBOX_BASE_URL` are not here: they name the default's model and
  * endpoint, and on another provider they are wrong (INV-2060).
  */
-function withInstallationOverrides(profile: ProviderProfile): ProviderProfile {
+function withInstallationOverrides(profile: ProviderProfile, provider = profile.catalogPreset): ProviderProfile {
   // Keeps the profile's own value when the variable is absent or unreadable, rather than
   // overwriting a working setting with NaN.
   profile.maxTokens = envNumber("AGENTBOX_MAX_TOKENS", profile.uncappedOutput ?? profile.maxTokens);
   delete profile.uncappedOutput;
   applyLimits(profile);
 
-  // An explicit opt-in always wins, so a newly-capable model needs no code change.
+  applyVisionOverride(profile, provider);
+  return profile;
+}
+
+function applyVisionOverride(profile: ProviderProfile, provider?: string) {
+  if (provider === "minimax" || provider === "minimax-global") profile.vision = MINIMAX_VISION_MODELS.has(profile.model.toLowerCase());
   if (process.env.AGENTBOX_VISION === "1") profile.vision = true;
   if (process.env.AGENTBOX_VISION === "0") profile.vision = false;
-
-  return profile;
 }
 
 /**
@@ -587,6 +585,7 @@ function selectModel(profile: ProviderProfile, model: string) {
   resetLimits(profile);
   delete profile.nonStrictTools;
   profile.model = model;
+  if (profile.catalogPreset) applyVisionOverride(profile, profile.catalogPreset);
   applyLimits(profile);
 }
 
