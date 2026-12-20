@@ -89,7 +89,7 @@ export interface RoutineRunHost {
   /** A box reconnected under a run makes its result the old incarnation's (INV-1476). */
   generations?: Pick<BoxGenerations, "stamp" | "stale">;
   /** The chat a routine's conversation reports to, so what its turn tells or asks a person goes there. */
-  chatOf?: (conversation: string, chatKey: string) => void;
+  chatOf?: (conversation: string, chatKey: string | undefined) => void;
   /**
    * The resolve step's doors for one agent; absent, nothing is delivered. The chat door is the host's, and may be
    * missing: `exempt` is what needs a person — an urgent routine's report — which is never held for a digest.
@@ -149,7 +149,7 @@ async function during(host: RoutineRunHost, run: RoutineRunInput, record: AgentR
   if (routine !== undefined) {
     const { renewed } = openRoutineSession(host.registry, host.bus, agentId, conversation);
     if (renewed !== undefined) host.log?.(`${routine}: its conversation was replaced with an empty one (${renewed}); its checkpoints came along`);
-    if (run.deliver !== undefined && run.deliver !== MAIN_CONVERSATION) host.chatOf?.(conversation, run.deliver);
+    host.chatOf?.(conversation, run.deliver === MAIN_CONVERSATION ? undefined : run.deliver);
   }
   // The run is the turns its own message set off (INV-2153): their ends and their tokens, never "this agent since then".
   if (run.run) run.run.source ??= routineSource(run.run, run.prompt);

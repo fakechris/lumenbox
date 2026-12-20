@@ -77,8 +77,12 @@ export function unindexedRoutine(path: string, skills: string, content: string, 
     isError: true, routineReceipt: { slug, registered: false, destination } };
 }
 /** Whether writing `content` over `prior` (undefined: there was no file) makes a routine: one is there after, and none was before. */
+function registrable(content: string) {
+  const { meta } = parseSkillFile(content);
+  return isRoutine(meta) && !reportTargetProblem(meta.deliver, meta.paused?.trim() === "true");
+}
 export const makesRoutine = (prior: string | undefined, content: string): boolean =>
-  isRoutine(parseSkillFile(content).meta) && (prior === undefined || !isRoutine(parseSkillFile(prior).meta));
+  registrable(content) && (prior === undefined || !registrable(prior));
 
 /**
  * The content to keep for a skill file an agent wrote over `prior` (undefined: there was none), and

@@ -113,3 +113,12 @@ test("a routine written under .lumenbox/skills is refused unless the operator in
   assert.notEqual(unindexedRoutine(misplaced, SKILLS, routine, () => ["/home/box/work/.lumenbox/skill"]), undefined, "a root is a directory, not a prefix");
   assert.equal(unindexedRoutine(misplaced, SKILLS, file("scope: global")), undefined, "a plain skill is not a routine");
 });
+
+test("correcting an invalid report target registers a scheduled file exactly once", async () => {
+  const { makesRoutine } = await import("./routine-written.ts");
+  const invalid = "---\nschedule: '@daily'\ndeliver: missing\n---\nWrite a summary.";
+  const valid = invalid.replace("missing", "main");
+  assert.equal(makesRoutine(undefined, invalid), false);
+  assert.equal(makesRoutine(invalid, valid), true);
+  assert.equal(makesRoutine(valid, valid + " More."), false);
+});

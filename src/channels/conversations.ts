@@ -61,6 +61,7 @@ export class ConversationDirectory {
           chatKey?: string;
           incarnation?: number;
         };
+        if (typeof record.conversation === "string" && record.chatKey === null) this.byId.delete(record.conversation);
         if (typeof record.conversation === "string" && typeof record.chatKey === "string") {
           // Last write wins, which is what replay means. Lines from before the stamp
           // existed were written under the grandfathered incarnation, which is 1.
@@ -73,6 +74,15 @@ export class ConversationDirectory {
         // A torn line from a crash mid-append; everything before it already counted.
       }
     }
+  }
+
+  /** A routine can stop reporting to an external chat without changing its conversation id. */
+  forget(conversation: string): void {
+    if (!this.byId.has(conversation)) return;
+    appendLine(this.path, JSON.stringify({ conversation, chatKey: null }));
+    this.byId.delete(conversation);
+    this.lines++;
+    if (this.lines >= COMPACT_AT) this.compact();
   }
 
   /** Called wherever a chatKey and its conversation id are both in hand. Idempotent. */

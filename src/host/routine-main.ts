@@ -7,14 +7,15 @@ import type { HostSink } from "./turn-events.ts";
 
 type MainRegistry = Pick<AgentRegistry, "tryGet" | "boxOf" | "appendTranscript">;
 
-export function mainReportAgent(registry: MainRegistry, agentId: string, mode: InstallationMode, owner: string | undefined) {
+export function mainReportAgent(registry: MainRegistry, agentId: string, mode: InstallationMode, owner: string | undefined, personOf?: (id: string) => string | undefined) {
   const agent = registry.tryGet(agentId);
   if (!agent) return undefined;
   const { members, id } = registry.boxOf(agentId);
   if (agent.profile.boxId && agent.profile.boxId !== id) return undefined;
   if (mode === "single-machine") return agent;
   if (!owner || members === "everyone" || members.length !== 1 || members[0] !== owner) return undefined;
-  return !agent.profile.ownerUserId || agent.profile.ownerUserId === owner ? agent : undefined;
+  const stored = agent.profile.ownerUserId;
+  return !stored || (personOf ? personOf(stored) : stored) === owner ? agent : undefined;
 }
 
 /** Like a goal notice, only the final report belongs in main. A page event is
@@ -22,11 +23,12 @@ export function mainReportAgent(registry: MainRegistry, agentId: string, mode: I
 export function deliverMainReport(registry: MainRegistry, agentId: string, text: string, options: {
   mode: InstallationMode;
   owner: string | undefined;
+  personOf?: (id: string) => string | undefined;
   secrets: Parameters<typeof outboundRedactor>[0];
   notify: HostSink | undefined;
   log: (line: string) => void;
 }): DeliveryOutcome {
-  const agent = mainReportAgent(registry, agentId, options.mode, options.owner);
+  const agent = mainReportAgent(registry, agentId, options.mode, options.owner, options.personOf);
   if (!agent) return { delivered: false, notSent: true, why: "The agent’s owner must be the only member of this sandbox to receive reports in main." };
   const at = new Date().toISOString(), conversation = MAIN_CONVERSATION;
   const body = outboundRedactor([...(options.secrets ?? []), ...hostTokens()])(text);

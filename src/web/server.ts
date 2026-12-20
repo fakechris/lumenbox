@@ -811,11 +811,11 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
     principalName: principalId => principals.list().find(person => person.id === principalId)?.name,
     principalIdentities: principalId => principals.list().find(person => person.id === principalId)?.identities,
     // A scheduled skill that named a chat reports into it; without this a morning brief went to the main conversation, which no chat reads.
-    routineChat: (conversation, chatKey) => conversations.record(conversation, chatKey),
+    routineChat: (conversation, chatKey) => chatKey ? conversations.record(conversation, chatKey) : conversations.forget(conversation),
     chatKeyFor: conversation => conversations.chatKeyFor(conversation),
     ...routineDoors,
     mainReport: (id, text) => deliverMainReport(registry, id, text, {
-      mode: principals.installation().mode, owner: reach.ownerOf(id)?.id,
+      mode: principals.installation().mode, owner: reach.ownerOf(id)?.id, personOf: key => principals.personOf(key)?.id,
       secrets: vault.heldValues(), notify: broadcast, log,
     }),
     ownerOfAgent: agentId => reach.ownerOf(agentId)?.id,
@@ -3986,7 +3986,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
           if (decision.reason) { send(res, 400, { error: decision.reason }); return; }
 
           const definition = automationFile(body, name, instruction, runAs, key => key === "main"
-            ? !!decision.agent && !!mainReportAgent(registry, decision.agent, principals.installation().mode, reach.ownerOf(decision.agent)?.id)
+            ? !!decision.agent && !!mainReportAgent(registry, decision.agent, principals.installation().mode, reach.ownerOf(decision.agent)?.id, key => principals.personOf(key)?.id)
             : !!channels.adapterFor(key)?.sendToChat && channelBox(key.split(":")[0]!) === place.id);
           if (definition.code !== undefined) { send(res, 400, apiError(definition.code)); return; }
           const { fileContent, triggerType } = definition;

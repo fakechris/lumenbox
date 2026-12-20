@@ -284,7 +284,7 @@ export interface OrchestratorOptions {
   deliverRoutineOutbound?: (chatKey: string, text: string, meta: RoutineDelivery) => Promise<DeliveryOutcome>;
   ownerOfAgent?: (agentId: string) => string | undefined;
   chatKeyFor?: (conversation: string) => string | undefined;
-  routineChat?: (conversation: string, chatKey: string) => void;
+  routineChat?: (conversation: string, chatKey: string | undefined) => void;
   pendingQuestions?: (agentId: string, conversation: string) => number;
   /**
    * A principal id as the roster shows it, so an operator rule can be written about a
