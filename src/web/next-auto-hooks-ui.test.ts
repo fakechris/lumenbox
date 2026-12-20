@@ -193,3 +193,19 @@ test("the open automation list follows waiting events until the backlog clears",
   at.poll(); await at.settle();
   assert.ok(!at.view.text().includes(t("ui.next.auto.pendingPushes", { n: 2, age: 30 })));
 });
+
+test("a standalone routine shows its delivery outcome without printing the undelivered draft", async () => {
+  for (const [delivery, expected] of [["unconfirmed", "Delivery unconfirmed"], ["queued", "Queued for delivery"], ["delivered", "Delivered"]] as const) {
+    const at = page("driver", {}, [{ ...ROUTINES[1], lastResult: { delivery, text: "private detail" } }]);
+    at.draw(); await at.settle();
+    assert.ok(at.row("Daily report").text().includes(expected));
+    assert.doesNotMatch(at.view.text(), /private detail/);
+  }
+});
+
+test("a saved report without a destination does not imply delivery", async () => {
+  const at = page("driver", {}, [{ ...ROUTINES[1], lastResult: { result: "done", reportTarget: "history", text: "private detail" } }]);
+  at.draw(); await at.settle();
+  assert.match(at.row("Daily report").text(), /No automatic delivery configured/);
+  assert.doesNotMatch(at.view.text(), /private detail/);
+});

@@ -59,13 +59,15 @@ test("automation saves refuse borrowed identities before writing, for timers and
     writeFileSync(tokenFile, "test-daemon");
     const personal = registry.attachBox(attachedBox({ name: "Personal", workDir: "/personal", members: ["outsider"],
       baseUrl: `http://127.0.0.1:${address.port}`, tokenFile }));
-    const assistant = registry.create({ name: "Assistant", boxId: personal.id });
+    const assistant = registry.create({ name: "Assistant", boxId: personal.id, visibility: "shared", ownerUserId: "outsider" });
     let base = "";
     stop = await startWebServer({ port: 0, host: "127.0.0.1", token: "fixture", onLog: () => {},
       boxProvisioner: new AttachedBoxProvisioner({ baseUrl: `http://127.0.0.1:${address.port}`, token: "daemon" }),
       onReady: url => { base = url; },
     });
     const headers = { authorization: "Bearer fixture", "content-type": "application/json" };
+    const mode = await (await fetch(base + "/api/channels", { headers })).json();
+    assert.equal(mode.installation.mode, "organisation");
     const save = (body: unknown) => fetch(base + "/api/automations", { method: "POST", headers, body: JSON.stringify(body) });
     assert.equal((await save({})).status, 400);
     assert.equal((await save({ name: "Empty", body: "" })).status, 400);
@@ -73,6 +75,16 @@ test("automation saves refuse borrowed identities before writing, for timers and
       const body = { name: `Routine ${triggerType}`, body: "Report status", triggerType, schedule: "0 * * * *", timezone: "UTC" };
       const skillFiles = () => [...files].filter(([path]) => path.endsWith("/SKILL.md"));
       const before = skillFiles();
+      for (const deliver of ["mian", "unknown:orders", ":broken"]) {
+        const refused = await save({ ...body, agent: "Ada", deliver });
+        assert.equal(refused.status, 400);
+        assert.equal((await refused.json()).code, "routine-target-invalid");
+        assert.deepEqual(skillFiles(), before);
+      }
+      const noOwner = await save({ ...body, agent: "Ada", deliver: "main" });
+      assert.equal(noOwner.status, 400);
+      assert.equal((await noOwner.json()).code, "routine-main-unavailable");
+      assert.deepEqual(skillFiles(), before);
       const denied = await save({ ...body, agent: "Quinn" });
       assert.equal(denied.status, 400);
       const said = (await denied.json()) as { error: string };
@@ -104,6 +116,11 @@ test("automation saves refuse borrowed identities before writing, for timers and
     assert.deepEqual(hidden.runnerAgents, [], "the picker must not disclose its default agent's name");
     assert.deepEqual(hidden.routineTargets.map(agent => agent.id), [assistant.id]);
     const memberHeaders = { ...headers, "x-agentbox-user": "web:outsider", "x-agentbox-role": "member" };
+    const main = await fetch(base + "/api/automations", { method: "POST", headers: memberHeaders, body: JSON.stringify({
+      name: "Main report", body: "Report status", triggerType: "schedule", schedule: "0 9 * * 1", agentId: assistant.id, deliver: "main",
+    }) });
+    assert.equal(main.status, 200, await main.text());
+    assert.match(files.get("/personal/skills/main-report/SKILL.md") ?? "", /^deliver: "main"$/m);
     const registered = await fetch(base + "/api/automations", { method: "POST", headers: memberHeaders, body: JSON.stringify({
       name: "Weekly notes", body: "Use the organisation notes skill.", triggerType: "schedule",
       schedule: "0 9 * * 1", timezone: "Asia/Shanghai", agentId: assistant.id,

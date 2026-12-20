@@ -219,3 +219,35 @@ test("a run with no chat still has its commitments written down; a routine that 
     assert.deepEqual(routineConversations(registry, mia.id), ["routine/weekly-retro"], "and is given no conversation of its own");
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
+
+test("an organisation checks sandbox membership at the write even for a shared agent, redacts, and survives refresh failure and restart", async () => {
+  const { deliverMainReport, mainReportAgent } = await import("./routine-main.ts");
+  const root = join(tempDir("main-delivery-"), "agents");
+  const registry = new AgentRegistry(root);
+  const agent = registry.create({ name: "Robin", ownerUserId: "one", visibility: "shared" });
+  const other = registry.create({ name: "Else" });
+  const box = registry.boxOf(agent.id);
+  const events: string[] = [];
+  const send = () => deliverMainReport(registry, agent.id, "Daily report sensitive-example-value", {
+    mode: "organisation", owner: "one", secrets: [["DEMO", "sensitive-example-value"]], log: () => {},
+    notify: event => { events.push(JSON.stringify(event)); throw new Error("page closed"); },
+  });
+  for (const members of [["other"], ["one", "other"], "everyone" as const]) {
+    registry.updateBox(box.id, { members });
+    assert.equal(send().notSent, true);
+  }
+  assert.equal(events.length, 0);
+  assert.deepEqual(registry.readTranscript(agent.id), []);
+  registry.updateBox(box.id, { members: ["one"] });
+  const signedIn = registry.create({ name: "Ari", ownerUserId: "web:ari", boxId: box.id });
+  assert.ok(mainReportAgent(registry, signedIn.id, "organisation", "one", key => key === "web:ari" ? "one" : undefined));
+  assert.equal(mainReportAgent(registry, signedIn.id, "organisation", "one", () => "other"), undefined);
+  assert.equal(mainReportAgent(registry, signedIn.id, "organisation", "one", () => undefined), undefined);
+  assert.equal(send().delivered, true);
+  assert.equal(events.length, 1);
+  const restored = new AgentRegistry(root);
+  assert.equal(restored.readTranscript(agent.id).length, 1);
+  assert.deepEqual(restored.readTranscript(other.id), []);
+  assert.doesNotMatch(JSON.stringify([events, restored.readTranscript(agent.id)]), /sensitive-example-value/);
+  assert.match(events[0]!, /Daily report/);
+});

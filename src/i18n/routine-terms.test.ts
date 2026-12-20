@@ -22,3 +22,18 @@ test("the Chinese page has one name for a routine", () => {
   assert.equal(tr("ui.next.nav.auto", "zh"), "定时任务");
   assert.equal(tr("ui.next.side.auto", "en"), "Automation", "English is unchanged");
 });
+
+test("installation mode, staff assignment and sandbox access have distinct names", () => {
+  assert.match(tr("ui.installation.personal-only", "en"), /single-machine installation/);
+  assert.match(tr("ui.installation.personal-only", "zh"), /单机部署/);
+  assert.match(tr("ui.next.team.edition.organisation", "zh"), /^组织部署/);
+  assert.match(tr("ui.next.team.edition.organisation", "en"), /^Organisation installation/);
+  assert.equal(tr("ui.next.topo.statMembers", "en"), "Staff");
+  assert.equal(tr("ui.next.topo.statMembers", "zh"), "组织成员");
+  for (const key of ["ui.next.topo.filter.personal", "ui.next.devices.sandboxPersonal", "ui.next.apps.scope.sandbox"]) {
+    assert.equal(tr(key, "en"), "Staff sandbox");
+    assert.equal(tr(key, "zh"), "成员沙盒");
+  }
+  assert.equal(tr("ui.merge.store.box-members", "en"), "sandbox members");
+  assert.equal(tr("ui.merge.store.box-members", "zh"), "沙盒成员");
+});

@@ -3,8 +3,7 @@
  *
  * The turn happens in the routine's own conversation (routine-session.ts) — not the agent's main
  * conversation and not the chat it reports to. The chat gets the result: what the run said goes
- * through the resolve step and the chat door as before (routine-resolve.ts), and the chat's own
- * conversation gains nothing from a run.
+ * through the resolve step. Only the resolved report reaches the destination.
  *
  * A member's reminder (`origin`, reminders.ts) is not a routine: it is said in the chat it was set
  * in, with that chat's history, as before.
@@ -38,6 +37,7 @@ export type RoutineEnd = { result: RunResult; reason?: string; code?: string; mo
 /** The last lines a chat's conversation holds, oldest first: what the routine judge reads (INV-776). */
 /** Builds the RoutineRunHost facade for Orchestrator. */
 export function buildRoutineHost(host: {
+  mainReport?: RoutineRunHost["mainReport"];
   registry: RoutineRunHost["registry"];
   bus: RoutineRunHost["bus"];
   turns: RoutineRunHost["turns"];
@@ -58,7 +58,7 @@ export function buildRoutineHost(host: {
 }): RoutineRunHost {
   const log = (line: string) => console.error(`[routine] ${line}`);
   return {
-    registry: host.registry, bus: host.bus, turns: host.turns, usage: host.usage, generations: host.generations, desktops: host.borrowed, owed: host.owed, log,
+    mainReport: host.mainReport, registry: host.registry, bus: host.bus, turns: host.turns, usage: host.usage, generations: host.generations, desktops: host.borrowed, owed: host.owed, log,
     prompt: host.prompt, settleIn: host.settleIn, forks: host.forks, ...(host.chatOf !== undefined ? { chatOf: host.chatOf } : {}), reconcile: host.reconcile,
     delivery: record => ({
       ledger: host.routineResults, recentChat: (chatKey, count) => host.recentChatLines(record.id, conversationIdFor(chatKey), count),
@@ -76,6 +76,7 @@ export function readRecentChatLines(entries: readonly { role?: string; kind?: st
 }
 
 export interface RoutineRunHost {
+  mainReport?: ((agentId: string, text: string) => DeliveryOutcome) | undefined;
   registry: Pick<AgentRegistry, "resolve" | "boxOf" | "readTranscript" | "contextStore" | "readDurableState" | "writeCheckpoints"> & Partial<Pick<AgentRegistry, "listBoxes">>;
   bus: Pick<AgentBus, "workAttention" | "pauseOf" | "dropAdmissionsWhere" | "isActive" | "heard"> & Partial<Pick<AgentBus, "cutOffUntil" | "outcomeOf">>;
   prompt: (agent: string, text: string, options: PromptOptions) => Promise<void>;
@@ -88,7 +89,7 @@ export interface RoutineRunHost {
   /** A box reconnected under a run makes its result the old incarnation's (INV-1476). */
   generations?: Pick<BoxGenerations, "stamp" | "stale">;
   /** The chat a routine's conversation reports to, so what its turn tells or asks a person goes there. */
-  chatOf?: (conversation: string, chatKey: string) => void;
+  chatOf?: (conversation: string, chatKey: string | undefined) => void;
   /**
    * The resolve step's doors for one agent; absent, nothing is delivered. The chat door is the host's, and may be
    * missing: `exempt` is what needs a person — an urgent routine's report — which is never held for a digest.
@@ -148,7 +149,7 @@ async function during(host: RoutineRunHost, run: RoutineRunInput, record: AgentR
   if (routine !== undefined) {
     const { renewed } = openRoutineSession(host.registry, host.bus, agentId, conversation);
     if (renewed !== undefined) host.log?.(`${routine}: its conversation was replaced with an empty one (${renewed}); its checkpoints came along`);
-    if (run.deliver !== undefined) host.chatOf?.(conversation, run.deliver);
+    host.chatOf?.(conversation, run.deliver === MAIN_CONVERSATION ? undefined : run.deliver);
   }
   // The run is the turns its own message set off (INV-2153): their ends and their tokens, never "this agent since then".
   if (run.run) run.run.source ??= routineSource(run.run, run.prompt);
@@ -242,18 +243,24 @@ export async function runRoutine(host: RoutineRunHost, run: RoutineRunInput): Pr
   }
   // Execute is over. What it said is written down and a resolve step decides whether the chat hears it (INV-776).
   const deliver = run.deliver;
+  const local = deliver === MAIN_CONVERSATION;
+  // Never queue main in the external attachment map, which is keyed only by chat address.
+  const { attachNext, ...delivery } = doors;
   const resolved = await finishRoutineRun(
     { ...source, slug, result: end.result, agentId, agentName: record.profile.name, deliver, current: run.current,
       ...(run.run?.source?.key === slug && host.registry.listBoxes?.().length === 1 ? { singleSandbox: true } : {}),
       ...(run.deliverWhen !== undefined ? { deliverWhen: run.deliverWhen } : {}), said, ...(silent ?? {}) },
     {
-      ...doors, ...(reconcile !== undefined ? { reconcile } : {}),
+      ...delivery, ...(!local && attachNext ? { attachNext } : {}), ...(reconcile !== undefined ? { reconcile } : {}),
       // No door configured is not a delivery: the result stays retryable.
       deliverToChat: async (chatKey, text, fromAgentId) => {
-        if (!door) return { delivered: false, why: "no chat door is configured" };
+        const send = async (incident?: string): Promise<DeliveryOutcome> => {
+          if (local && host.mainReport) return host.mainReport(agentId, text);
+          if (!local && door) return door(chatKey, text, fromAgentId, urgent, incident);
+          return { delivered: false, notSent: true, why: "no chat door is configured" };
+        };
         if (run.run) run.run.reconcile = true;
-        const send = (incident?: string) => door(chatKey, text, fromAgentId, urgent, incident);
-        if (run.run?.incident) return run.run.incident.send(chatKey, "deliver_report", text, send);
+        if (run.run?.incident) return run.run.incident.send(local ? `main/${agentId}` : chatKey, "deliver_report", text, send);
         const id = randomUUID();
         run.run?.activity?.({ kind: "attempt", tool: "deliverToChat", id });
         const result = await send();

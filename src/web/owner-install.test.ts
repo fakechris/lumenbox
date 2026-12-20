@@ -67,11 +67,11 @@ test("desktop first start: one Owner, tokens and the watchdog are theirs, and ev
     for (const refused of refusals) {
       assert.equal(refused.status, 409);
       assert.equal(refused.body.needs, "organisation");
-      assert.equal(refused.body.error, "This is your personal installation; it has only you. To work with others, join or create an organisation.");
+      assert.equal(refused.body.error, "Only the Owner can use this single-machine installation. To work with others, join or create an organisation.");
       assert.match(String(refused.body.manual), /docs\/manual\/channels\.md$/);
     }
     const zh = await call("/api/principals", { principals: [...people, ann] }, "zh-CN");
-    assert.equal(zh.body.error, "这是你的个人安装，只有你一个人。要和别人协作，请加入或创建一个组织。");
+    assert.equal(zh.body.error, "这是单机部署，只有机主可以使用。要和别人协作，请加入或创建一个组织。");
     assert.match(String(zh.body.manual), /channels\.zh\.md$/);
     assert.equal((await call("/api/channels/invite", { role: "driver", principalId: OWNER_ID })).status, 200, "a code linking the Owner's own phone is not a second person");
     assert.equal((await call("/api/installation/convert", { confirm: true })).status, 404, "there is no conversion");

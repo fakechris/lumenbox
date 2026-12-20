@@ -7,7 +7,7 @@ export const UI_CLIENT_TOKENS: Record<string, readonly [string, string]> = {
   "ui.next.apitok.personal": ["脚本用的个人令牌", "Personal tokens for your scripts"],
   "ui.next.apitok.personalNote": ["让你自己写的脚本或程序通过 /api/v1 以你的身份读取和操作，最多能做你本人能做的事，并且只做你勾选的范围。令牌只在签发时显示一次；不再需要时请吊销。", "They let a script or program you write use /api/v1 as you: never more than you may do yourself, and only what you tick. A token is shown once, when it is issued; revoke it when it is no longer needed."],
   "ui.next.apitok.service": ["服务令牌", "Service tokens"],
-  "ui.next.apitok.serviceNote": ["给公司的后端系统一个只读入口：以签发它的管理员的身份读取，只能读它的范围里列出的智能体和工作，且只在你仍是管理员时有效。下面也列出每位成员持有的令牌，你可以吊销任何一个。", "A read-only way in for a company's back end: it reads as the Admin who issued it, only the agents and work its view names, and only while that Admin is one. Every token any member holds is listed below too, and you may revoke any of them."],
+  "ui.next.apitok.serviceNote": ["给公司的后端系统一个只读入口：以签发它的管理员的身份读取，只能读它的范围里列出的智能体和工作，且只在你仍是管理员时有效。下面也列出每位成员持有的令牌，你可以吊销任何一个。", "A read-only way in for a company's back end: it reads as the Admin who issued it, only the agents and work its view names, and only while that Admin is one. Every token any staff member holds is listed below too, and you may revoke any of them."],
   "ui.next.apitok.issueService": ["签发服务令牌", "Issue a service token"],
   "ui.next.apitok.name.personal": ["名称", "Name"],
   "ui.next.apitok.name.service": ["集成名称", "Integration name"],

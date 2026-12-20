@@ -37,6 +37,7 @@ import { posix } from "node:path";
 import { DOCKER_WORK } from "./box-paths.ts";
 import { urgencyOf } from "./event-urgency.ts";
 import { NO_END_NOTE } from "./routine-end.ts";
+import { reportTargetProblem } from "./routine-resolve.ts";
 import { skillSlugOf } from "./skill-provenance.ts";
 import { parseSkillFile, SKILL_FILENAME, skillFrom } from "./skills.ts";
 import { rewriteFrontmatter, stampTemplateWrite } from "./template.ts";
@@ -76,8 +77,12 @@ export function unindexedRoutine(path: string, skills: string, content: string, 
     isError: true, routineReceipt: { slug, registered: false, destination } };
 }
 /** Whether writing `content` over `prior` (undefined: there was no file) makes a routine: one is there after, and none was before. */
+function registrable(content: string) {
+  const { meta } = parseSkillFile(content);
+  return isRoutine(meta) && !reportTargetProblem(meta.deliver, meta.paused?.trim() === "true");
+}
 export const makesRoutine = (prior: string | undefined, content: string): boolean =>
-  isRoutine(parseSkillFile(content).meta) && (prior === undefined || !isRoutine(parseSkillFile(prior).meta));
+  registrable(content) && (prior === undefined || !registrable(prior));
 
 /**
  * The content to keep for a skill file an agent wrote over `prior` (undefined: there was none), and
@@ -160,7 +165,10 @@ export async function shellSkillWrites(box: SkillFiles, skills: string, slugs: r
       const now = await read(box, path);
       if (now === undefined || now === before[index]) continue;
       const kept = routineAsWritten(before[index], now);
-      if (makesRoutine(before[index], now)) born?.(slugs[index]!);
+      const { meta } = parseSkillFile(kept.content);
+      const invalid = reportTargetProblem(meta.deliver, meta.paused?.trim() === "true");
+      if (invalid && isRoutine(meta)) notes.push(`Routine not registered: ${path}. ${invalid}`);
+      else if (makesRoutine(before[index], now)) born?.(slugs[index]!);
       const put = kept.content === now ? undefined : await box.writeFile(path, kept.content).then(() => undefined, (error: unknown) => (error instanceof Error ? error.message : String(error)));
       if (put !== undefined) notes.push(`The host could not keep ${path} as a new routine should start (${put}): write \`mode: observe\` into it yourself.`);
       else if (kept.note !== undefined) notes.push(kept.note);

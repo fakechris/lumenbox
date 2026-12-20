@@ -278,12 +278,13 @@ export interface OrchestratorOptions {
    * into another box's room is the cross-box leak Octop closes with an ownership check
    * on the session (`delivery.py:72-75`), and we had nothing.
    */
-  /** Sends a routine's result into a chat and says whether anybody got it (INV-802). */
+  /** The main conversation and external channels have separate delivery paths. */
+  mainReport?: RoutineRunHost["mainReport"];
   deliverToChat?: (chatKey: string, text: string, fromAgentId?: string, exempt?: boolean, incident?: string) => Promise<DeliveryOutcome>; // urgent reports are exempt (INV-1576)
   deliverRoutineOutbound?: (chatKey: string, text: string, meta: RoutineDelivery) => Promise<DeliveryOutcome>;
   ownerOfAgent?: (agentId: string) => string | undefined;
   chatKeyFor?: (conversation: string) => string | undefined;
-  routineChat?: (conversation: string, chatKey: string) => void;
+  routineChat?: (conversation: string, chatKey: string | undefined) => void;
   pendingQuestions?: (agentId: string, conversation: string) => number;
   /**
    * A principal id as the roster shows it, so an operator rule can be written about a
@@ -2474,7 +2475,7 @@ export class Orchestrator {
       forks: agentId => this.pendingWork?.forks?.children(agentId) ?? [], ...(this.options.routineChat !== undefined ? { chatOf: this.options.routineChat } : {}),
       reconcile: (slug, _agent, agentId, _conversation, said) => this.reconcileRoutineCommitments(slug, agentId, said),
       routineResults: this.routineResults, recentChatLines: (id, conv, n) => this.recentChatLines(id, conv, n),
-      deliverToChat: this.options.deliverToChat, routineAttachments: this.routineAttachments, askCheaply: (r, q) => this.askCheaply(r, q, "review"),
+      mainReport: this.options.mainReport, deliverToChat: this.options.deliverToChat, routineAttachments: this.routineAttachments, askCheaply: (r, q) => this.askCheaply(r, q, "review"),
     });
   }
 

@@ -103,3 +103,12 @@ test("an address recorded under a replaced channel stops resolving, loudly", () 
     rmSync(home, { recursive: true, force: true });
   }
 });
+
+test("a routine that leaves a channel has no external address after restart", () => {
+  const path = conversationsPath(tempDir("routine-address-"));
+  const directory = new ConversationDirectory(path);
+  directory.record("routine/brief", "chat:room");
+  directory.forget("routine/brief");
+  assert.equal(directory.chatKeyFor("routine/brief"), undefined);
+  assert.equal(new ConversationDirectory(path).chatKeyFor("routine/brief"), undefined);
+});

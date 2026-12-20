@@ -5,7 +5,7 @@
 export const UI_SIGN_INS: Record<string, readonly [string, string]> = {
   "ui.next.team.signIns.count": ["{n}个登录身份", "Sign-ins ({n})"],
   "ui.next.team.signIns.revoke": ["撤销…", "Revoke…"],
-  "ui.next.team.signIns.revokeAsk": ["移除{name}的登录身份{identity}？对方仍是成员。", "Remove {identity} from {name}? They remain a member."],
+  "ui.next.team.signIns.revokeAsk": ["移除{name}的登录身份{identity}？对方仍是成员。", "Remove {identity} from {name}? They remain a staff member."],
   "ui.next.team.signIns.revokeSure": ["撤销这个登录身份", "Revoke this sign-in"],
   "ui.next.team.signIns.revoked": ["{name}不能再用{identity}登录", "{name} can no longer sign in with {identity}"],
   "ui.next.team.signIns.retired": ["已不能用来登录", "no longer works for signing in"],

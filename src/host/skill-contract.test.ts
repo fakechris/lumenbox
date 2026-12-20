@@ -81,3 +81,12 @@ test("write_file and edit_file consult the box's skill.yaml; no contract means n
   files.set(`${dir}/report/skill.yaml`, "learnable:\n  ??? broken\n");
   assert.match((await skillWriteRefusal(box, `${dir}/report/SKILL.md`, SKILL)) ?? "", /cannot be read/);
 });
+
+test("a routine with a malformed target is refused before replacing the existing file", async () => {
+  const box = { readFile: async () => { throw new Error("no contract"); }, listDir: async () => ({ entries: [] }) };
+  const check = (target: string) => skillWriteRefusal(box, "/work/skills/stats/SKILL.md",
+    "---\ndescription: Statistics\nschedule: @every 1d\ndeliver: " + target + "\n---\nReport.", "/work/skills");
+  assert.match(await check("mian") ?? "", /channel:chat/);
+  assert.equal(await check("main"), undefined);
+  assert.equal(await check("relay:orders"), undefined);
+});

@@ -79,10 +79,10 @@ test("an Admin opens a person's sign-ins, presses Revoke… on one, is asked, an
 
   bob.buttons(t("ui.next.team.signIns.revoke"))[1]!.handlers.get("click")!();
   bob = at.person("Bob");
-  assert.match(bob.text(), /Remove web:bbbbbbbbbbbb from Bob\? They remain a member\./);
+  assert.match(bob.text(), /Remove web:bbbbbbbbbbbb from Bob\? They remain a staff member\./);
   assert.equal(at.posts.length, 0, "Revoke… asks before it sends");
   bob.press(t("ui.next.team.keep"));
-  assert.doesNotMatch(at.person("Bob").text(), /They remain a member/);
+  assert.doesNotMatch(at.person("Bob").text(), /They remain a staff member/);
 
   at.person("Bob").buttons(t("ui.next.team.signIns.revoke"))[1]!.handlers.get("click")!();
   at.person("Bob").press(t("ui.next.team.signIns.revokeSure")); await at.settle();
@@ -116,5 +116,5 @@ test("a revocation the server refuses is shown in its words and nothing is left 
   at.person("Bob").press(t("ui.next.team.signIns.revokeSure")); await at.settle();
   assert.deepEqual(at.failures, ["The last admin must keep at least one usable sign-in."]);
   assert.equal(at.toasts.length, 0);
-  assert.doesNotMatch(at.person("Bob").text(), /They remain a member/);
+  assert.doesNotMatch(at.person("Bob").text(), /They remain a staff member/);
 });

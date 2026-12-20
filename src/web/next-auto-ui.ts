@@ -126,11 +126,17 @@ function autoForm() {
   option(when, "", t("ui.next.auto.time.custom"));
   when.value = draft.when;
   kind.value = auto.trigger;
+  var destination = el("select");
+  option(destination, "", t("ui.next.auto.delivery.ledger"));
+  option(destination, "main", t("ui.next.auto.delivery.main"));
+  destination.value = draft.deliver || "";
+  var destinationLabel = pick(t("ui.next.auto.delivery.target"), destination);
   var whenLabel = pick(t("ui.next.auto.when"), when), show = function () {
+    destinationLabel.hidden = kind.value === "message";
     whenLabel.hidden = kind.value !== "schedule"; custom.label.hidden = kind.value !== "schedule" || when.value !== ""; match.label.hidden = kind.value !== "message";
   };
   var remember = function () {
-    Object.assign(draft, { process: flow.input.value, owners: owners.input.value, role: role.input.value,
+    Object.assign(draft, { deliver: destination.value, process: flow.input.value, owners: owners.input.value, role: role.input.value,
       name: name.input.value, body: what.input.value, agent: who.value, when: when.value, cron: custom.input.value, match: match.input.value });
     auto.trigger = kind.value; show();
   };
@@ -145,6 +151,7 @@ function autoForm() {
       try { body.timezone = Intl.DateTimeFormat().resolvedOptions().timeZone; } catch (error) {}
     }
     if (kind.value === "message") body.match = match.input.value.trim();
+    else if (destination.value) body.deliver = destination.value;
     if (who.value) body[auto.targets ? "agentId" : "agent"] = who.value;
     if (flow.input.value.trim()) Object.assign(body, { process: flow.input.value.trim(), process_owners: owners.input.value, process_role: role.input.value });
     auto.saving = save.disabled = cancel.disabled = true;
@@ -155,7 +162,8 @@ function autoForm() {
     }, function (error) { auto.saving = false; auto.problem = error; if (next.view === "auto") render(); });
   });
   cancel.addEventListener("click", function () { auto.draft = auto.problem = null; render(); });
-  [name.label, what.label, pick(t("ui.next.auto.who"), who), pick(t("ui.next.auto.starts"), kind), whenLabel, custom.label, match.label, flow.label, owners.label, role.label].forEach(function (node) { form.appendChild(node); });
+  [name.label, what.label, pick(t("ui.next.auto.who"), who), pick(t("ui.next.auto.starts"), kind), whenLabel, custom.label, match.label, destinationLabel,
+    flow.label, owners.label, role.label].forEach(function (node) { form.appendChild(node); });
   acts.appendChild(save); acts.appendChild(cancel); form.appendChild(acts);
   if (auto.problem) {
     if (auto.problem.data && auto.problem.data.code === "no-box") form.appendChild(autoComputerNotice(true));
@@ -303,8 +311,9 @@ function runStartedBy(run) {
 function runDeliveryWords(result) {
   if (result.silent) return t("ui.next.auto.sent.silent", { reason: result.silent.reason || "" });
   if (!result.deliver) return t("ui.next.auto.sent.nowhere");
+  if (result.verdict === "silent") return t("ui.next.auto.sent.silent", { reason: result.reason || "" });
   if (result.delivered === true) return t("ui.next.auto.sent.delivered", { to: result.deliver });
-  if (result.delivered === false) return t("ui.next.auto.sent.failed", { to: result.deliver, why: result.deliveryError || "" });
+  if (result.deliveryError) return t("ui.next.auto.sent.failed", { to: result.deliver, why: result.deliveryError || "" });
   return t(result.queued ? "ui.next.auto.sent.queued" : "ui.next.auto.sent.pending", { to: result.deliver });
 }
 
@@ -540,15 +549,23 @@ function renderAuto(view) {
     if (routine.windowTiming && routine.windowTiming.over) body.appendChild(el("div", "why", t("ui.next.auto.windowTiming", routine.windowTiming)));
     if (routine.pendingPushes) body.appendChild(el("div", "why", t("ui.next.auto.pendingPushes", { n: routine.pendingPushes, age: routine.oldestPushMs == null ? "—" : Math.floor(routine.oldestPushMs / 1000) })));
     body.appendChild(el("div", "why", [routine.described || routine.schedule || "", when].filter(Boolean).join(" · ")));
-    if (routine.process) {
-      body.appendChild(el("div", "why", [routine.process.role, routine.agent || t("ui.next.auto.anyone")].filter(Boolean).join(" · ")));
+    if (routine.process) body.appendChild(el("div", "why", [routine.process.role, routine.agent || t("ui.next.auto.anyone")].filter(Boolean).join(" · ")));
+    if (routine.process || routine.lastResult || routine.running || routine.hold) {
       var last = routine.lastResult, phase = routine.running ? t("ui.next.auto.outcome.running") : routine.hold ? routine.hold.reason : "";
       if (phase) body.appendChild(el("div", "why", phase));
       if (last) {
         var outcome = last.result && MSG["ui.next.auto.outcome." + last.result] ? t("ui.next.auto.outcome." + last.result) : last.result;
-        body.appendChild(el("div", "why", [t("ui.next.auto.previous"), outcome, last.text || last.reason].filter(Boolean).join(" · ")));
+        if (last.executionResult && last.delivery && MSG["ui.next.auto.outcome." + last.executionResult])
+          outcome = t("ui.next.auto.execution", { result: t("ui.next.auto.outcome." + last.executionResult) });
+        var target = last.reportTarget ? t("ui.next.auto.report." + last.reportTarget) : "";
+        var delivery = last.delivery ? t("ui.next.auto.delivery." + last.delivery) : "";
+        var detail = routine.process && !delivery ? last.text || last.reason : "";
+        body.appendChild(el("div", "why", [t("ui.next.auto.previous"), outcome, target, delivery, detail].filter(Boolean).join(" · ")));
       }
     }
+    if (routine.outstandingReports) body.appendChild(el("div", "why", t("ui.next.auto.outstandingReports", {
+      count: routine.outstandingReports.count, when: runWhen(routine.outstandingReports.at)
+    })));
     if (routine === created && routine.paused && !routine.hold) body.appendChild(el("div", "why", t("ui.next.auto.createdPaused")));
     open.appendChild(el("span", "who", initial(routine.agent || routine.name)));
     open.appendChild(body);

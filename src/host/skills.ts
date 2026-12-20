@@ -5,7 +5,7 @@ import { posix } from "node:path";
 import { envNumber } from "../config.ts";
 import { namesControlSurface } from "./control-surfaces.ts";
 import { describeSchedule, knownTimezone, parseSchedule, type Schedule } from "./schedule.ts";
-import { parseDeliverWhen } from "./routine-resolve.ts";
+import { parseDeliverWhen, reportTargetProblem } from "./routine-resolve.ts";
 import { ROUTINE_GUIDE, ROUTINE_POINTER, ROUTINE_WHEN, SKILL_AUTHORING } from "./skill-authoring-skill.ts";
 import { setupDueLines } from "./skill-setup-due.ts";
 import { residenceFrom, type Residence } from "./skill-residence.ts";
@@ -88,11 +88,9 @@ export interface Skill {
    */
   timezone?: string;
   /**
-   * The chat a run reports to. A `chatKey` — `feishu:oc_…` — or absent.
+   * The chat a run reports to. `main`, an external chat key such as `feishu:oc_…`, or absent.
    *
-   * Absent, the run happens and no chat hears anything, which is right for a tidy-up and
-   * wrong for a morning brief. Before this, *every* scheduled skill was the silent kind:
-   * the turn ran in the main conversation, which no chat reads.
+   * Without a target the result stays on the ledger.
    */
   deliver?: string;
   /**
@@ -537,6 +535,8 @@ export function skillFrom(
     return { problem: `${slug}: deliver is set but the skill has no schedule, so nothing fires.` };
   }
 
+  const invalid = reportTargetProblem(deliver, parsed.meta.paused?.trim() === "true");
+  if (invalid) return { problem: `${slug}: ${invalid}` };
   const deliverWhen = parseDeliverWhen(parsed.meta.deliver_when);
   if (parsed.meta.deliver_when !== undefined && parsed.meta.deliver_when.trim() !== "" && deliverWhen === undefined) {
     return { problem: `${slug}: deliver_when must be "always" or "changed", not "${parsed.meta.deliver_when.trim()}".` };

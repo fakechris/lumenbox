@@ -3149,4 +3149,38 @@ export const STEPS = [
     ],
     reload: true,
   },
+  {
+    name: "in-app scheduled report appears once in main and survives reload",
+    act: async c => {
+      await c.page.evaluate(() => navigateView("auto"));
+      const page = c.page.locator("#view");
+      await page.getByRole("button", { name: c.t("ui.next.auto.new"), exact: true }).click();
+      const form = page.locator("section.setting").filter({ has: c.page.locator("textarea") });
+      await form.getByLabel(c.t("ui.next.auto.name"), { exact: true }).fill("WALK-MAIN-EDITION");
+      await form.getByLabel(c.t("ui.next.auto.what"), { exact: true }).fill("Review orders.");
+      const destination = form.getByLabel(c.t("ui.next.auto.delivery.target"));
+      c.defaultDelivery = await destination.inputValue();
+      await destination.selectOption("main");
+      const save = c.page.waitForResponse(response => response.url().endsWith("/api/automations") && response.request().method() === "POST");
+      await form.getByRole("button", { name: c.t("ui.next.member.create"), exact: true }).click();
+      const created = await (await save).json();
+      if (!created.slug) throw new Error(JSON.stringify(created));
+      const slug = created.slug;
+      await c.open();
+      await c.api("/api/schedules/resume", { slug });
+      await c.api("/api/schedules/run", { slug });
+      await until(c.page, async () => {
+        c.mainReport = (await c.get("/api/schedules")).schedules.find(item => item.slug === slug)?.lastResult;
+        return c.mainReport?.delivery === "delivered";
+      }, 15000, 150);
+      await c.api("/api/schedules/pause", { slug });
+      await until(c.page, async () => inc((await c.seen()).visible, "Edition 417"), 5000, 100);
+    },
+    expect: async (c, seen) => [
+      ...want(c.defaultDelivery === "", "a new automation must keep the ledger-only default"),
+      ...want(c.mainReport?.delivery === "delivered", "the schedule has no delivery receipt"),
+      ...want((seen.visible.match(/Edition 417/g) || []).length === 1, "the report was lost or duplicated in main"),
+    ],
+    reload: true,
+  },
 ];

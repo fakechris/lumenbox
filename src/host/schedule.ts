@@ -68,6 +68,7 @@ export class Scheduler {
   private readonly ledger: RunLedger;
   /** The ledger as read and written, newest last, so the run list needs no second read of the file (INV-1665). */
   private readonly records: RunRecord[] = [];
+  private readonly reportRecords = new Map<string, RunRecord>();
   /** Routines the host stopped, and the failure streaks that stop them (INV-1665). */
   readonly holds = new RoutineHolds();
   /** Sole current-process owner of active runs, retries and accounted windows (routine-runs-live.ts). */
@@ -132,7 +133,6 @@ export class Scheduler {
   readonly incidents = new RoutineIncidents((origin, receipt) => {
     if (!this.record(origin.key, "receipt", { run: origin.run, agent: origin.agent, alertIds: origin.ids, receipt })) throw new Error("Receipt owner changed");
   });
-
   private readonly overlap = new RoutineOverlap();
   private remember(record: RunRecord): void {
     this.overlap.note(record);
@@ -148,6 +148,8 @@ export class Scheduler {
       // The line that closes a retry which never started is no run and no window: only the run list and the failure count read it.
       if (!closesRetry(record)) { this.stalls.note(record); this.ends.note(record); this.checks.note(record); this.oneTime.note(record); }
     }
+    if (record.run && record.receipt?.action === "deliver_report") this.reportRecords.set(JSON.stringify([record.slug, record.agent, record.run]), record);
+    if (record.run && record.event === "finished" && record.result && !closesRetry(record)) this.reportRecords.set("last:" + record.slug, record);
     this.records.push(record);
     if (this.records.length > 20_000) this.records.splice(0, this.records.length - 10_000);
   }
@@ -182,9 +184,11 @@ export class Scheduler {
       .map(record => ({ at: record.at, would: record.would ?? "", ...(record.agent !== undefined ? { agent: record.agent } : {}) })); // the page names the agent (INV-2398)
   }
 
-  /** One routine's runs by its key (`keyOf`), newest first (INV-1665): what the expanded row and `agentbox routines runs` list. */
+  /** Like runs(), including report receipts that arrived after a run ended. */
+  reportHistory() { return [...this.reportRecords.values()]; }
   inFlight(key: string) { return this.live.running(key); }
 
+  /** One routine's runs by its key, newest first (INV-1665). */
   runs(key: string, limit = 20): RoutineRun[] {
     return runsOf(this.records, key, { limit, running: this.live.running(key) });
   }
@@ -303,7 +307,6 @@ export class Scheduler {
     return this.continuous(this.runnerDecision(skill).agent) ? backedOffUntil(skill.schedule, this.live.lastRun(key), this.holds.streakOf(key), skill.timezone) : undefined;
   }
   private continuous(agent: string | undefined): boolean { return this.deps.idle?.continuous?.(agent) === true; } // an organisation's agent (INV-3001, INV-3003)
-
   private nobodyAround(skill: Scheduled): RoutineReason | undefined {
     const idle = this.deps.idle;
     if (idle === undefined || skill.whenIdle === "run") return undefined;
@@ -494,7 +497,6 @@ export class Scheduler {
 
   /** Rebuilt on restart only from a listener's own durable run admission. */
   private readonly heardIds = new Set<string>();
-
   private readonly pushes = new RoutinePushes(push => this.record(push.key, "queued", { push }));
   private stopped = false;
   private drain(key?: string) {

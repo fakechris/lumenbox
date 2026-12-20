@@ -75,6 +75,18 @@ export class ConversationDirectory {
     }
   }
 
+  /** A routine can stop reporting to an external chat without changing its conversation id. */
+  forget(conversation: string): void {
+    const previous = this.byId.get(conversation);
+    if (!previous) return;
+    // Remove the address from the file even for a reader from before this change.
+    this.byId.delete(conversation);
+    try { this.compact(); } catch (error) {
+      this.byId.set(conversation, previous);
+      throw error;
+    }
+  }
+
   /** Called wherever a chatKey and its conversation id are both in hand. Idempotent. */
   record(conversation: string, chatKey: string): void {
     const incarnation = this.incarnationOf(chatKey);

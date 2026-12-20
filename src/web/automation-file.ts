@@ -1,7 +1,8 @@
+import { reportTargetProblem } from "../host/routine-resolve.ts";
 import { processFields } from "../host/routine-process.ts";
 
-export function automationFile(body: Record<string, unknown>, name: string, instruction: string, runAs?: string):
-  { code: "routine-needs-schedule" | "routine-needs-pattern" | "routine-trigger-invalid"; fileContent?: never; triggerType?: never } |
+export function automationFile(body: Record<string, unknown>, name: string, instruction: string, runAs?: string, canDeliver?: (key: string) => boolean):
+  { code: "routine-needs-schedule" | "routine-needs-pattern" | "routine-trigger-invalid" | "routine-target-invalid" | "routine-main-unavailable"; fileContent?: never; triggerType?: never } |
   { code?: never; triggerType: string; fileContent: string } {
   const triggerType = typeof body.triggerType === "string" ? body.triggerType : "";
   let triggerLines = "";
@@ -23,14 +24,21 @@ export function automationFile(body: Record<string, unknown>, name: string, inst
     return { code: "routine-trigger-invalid" };
   }
 
+  const target = typeof body.deliver === "string" ? body.deliver.trim() : "";
+  if ((body.deliver != null && typeof body.deliver !== "string") || (target && (triggerType === "message" || reportTargetProblem(target)))) {
+    return { code: "routine-target-invalid" };
+  }
+  if (target && canDeliver && !canDeliver(target)) {
+    return { code: target === "main" ? "routine-main-unavailable" : "routine-target-invalid" };
+  }
   const firstLine = (instruction.split("\n")[0] ?? "").trim().slice(0, 200).replace(/"/g, '\\"');
   let frontmatter = `---\nname: "${name.replace(/"/g, '\\"')}"\ndescription: "${firstLine}"\n${triggerLines}\n`;
 
   if (runAs !== undefined) {
     frontmatter += `agent: "${runAs.replace(/"/g, '\\"')}"\n`;
   }
-  if (typeof body.deliver === "string" && body.deliver.trim() !== "") {
-    frontmatter += `deliver: "${body.deliver.trim().replace(/"/g, '\\"')}"\n`;
+  if (target) {
+    frontmatter += `deliver: "${target.replace(/"/g, '\\"')}"\n`;
   }
   if (triggerType === "schedule" && typeof body.timezone === "string" && body.timezone.trim() !== "") {
     frontmatter += `timezone: "${body.timezone.trim().replace(/"/g, '\\"')}"\n`;

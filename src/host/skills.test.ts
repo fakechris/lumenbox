@@ -680,3 +680,20 @@ test("a synchronous root lookup failure leaves the next forced discovery free to
   assert.equal(attempts, 2);
   assert.equal(reads, 1);
 });
+
+test("routine report targets distinguish main, external addresses and malformed bare labels", () => {
+  const parse = (target: string) => skillFrom("shipping", parseSkillFile(
+    "---\ndescription: Daily orders\nschedule: @every 1d\ndeliver: " + target + "\n---\nCheck orders."));
+  for (const target of ["main", "custom-1:chat:thread", '""']) assert.ok("skill" in parse(target), target);
+  for (const target of ["mian", "main:", ":room", "room", "some room:here", "custom:  "]) {
+    const invalid = parse(target);
+    assert.ok("problem" in invalid && invalid.problem.includes("deliver"), target);
+  }
+});
+
+test("template report addresses can wait paused for the person but cannot run as a literal placeholder", () => {
+  const parse = (paused: boolean) => skillFrom("weekly", parseSkillFile(
+    "---\ndescription: Weekly report\nschedule: @every 1d\ndeliver: {weekly_chat}\npaused: " + paused + "\n---\nReport."));
+  assert.ok("skill" in parse(true));
+  assert.ok("problem" in parse(false));
+});
