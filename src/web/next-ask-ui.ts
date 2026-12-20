@@ -25,7 +25,7 @@ export const NEXT_ASK_CSS = `
 .card-ask .ask-fields input { flex: 1 1 200px; min-width: 0; padding-top: 3px; padding-bottom: 3px; }
 .card-ask .ask-fields select { flex: none; max-width: 100%; }
 .card-ask .ask-fields .act { padding: 2px 10px; }
-.card-ask .ask-means { font-size: 12.5px; line-height: 1.35; }
+.card-ask .ask-means { white-space: normal; font-size: 12.5px; line-height: 1.35; }
 .card-ask .ask-means[data-warn] { color: var(--warn); font-weight: 600; }
 .card-ask .ask-status[data-error] { color: var(--warn); font-weight: 600; }
 .card-ask .ask-item[data-skipped] .ask-top, .card-ask .ask-item[data-skipped] input { opacity: .5; }

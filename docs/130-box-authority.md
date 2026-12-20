@@ -3,7 +3,7 @@
      family: spec
      status: current
      domain: box-authority
-     updated: 2026-12-18
+     updated: 2026-12-19
 -->
 # Box authority and agent autonomy
 
@@ -107,7 +107,9 @@ question above, answered once for that agent; it adds no resource grant. The hos
 it allowed this way with what would have asked. It still holds: an operator's `deny` (an
 organisation that needs a hard boundary writes `deny`, not `ask`), a task a person scoped to L1/L2,
 a user stop, the folders connected for that agent on a host computer, and a folder connection,
-which only the person's picker can make. The agent is told to resolve what it can and to ask a
+which only the person's picker can make. Full access can cover a later WebFetch to an unlisted
+host after a credential resolution. It does not clear the recorded source, override the person's
+always-ask setting or approve RunOnHost. The agent is told to resolve what it can and to ask a
 person only for a credential it cannot obtain. Turning it on or off is a configuration version.
 
 ## Capabilities that must survive a change
@@ -117,6 +119,13 @@ person only for a credential it cannot obtain. Turning it on or off is a configu
   grant stays on the host. Keep infrastructure and other principals' credentials separate.
   Audit resolution without logging values. Revocation prevents new use at controlled boundaries.
   Once plaintext enters a root-capable domain, do not promise to recall copies.
+  If a sandbox program receives a raw credential and can reach the network, the host
+  cannot guarantee that the program will not send the credential elsewhere. State this
+  before granting access. The grant alone neither changes the Box network nor requires
+  approval for unrelated later calls. Enforce offline work at launch. A command's text or
+  declared destination cannot prove isolation. Preserve separate action approvals and
+  existing sensitive sources on the turn. See [credential use and later requests](04-design.md)
+  for host commands, browser fills and recovery.
 - **Desktop.** In an exclusive authorized Box, allow the agent to choose its automation tools
   for its own desktop. Preserve human takeover, shared desktop restrictions and separate
   authorization for external effects. A display number inside one root domain cannot isolate

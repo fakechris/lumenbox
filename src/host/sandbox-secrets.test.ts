@@ -8,6 +8,8 @@ import assert from "node:assert/strict";
 import { readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { dispatchTool } from "./tools.ts";
+import { sandboxSecretsFor } from "./sandbox-secrets.ts";
+import { runOnHostTool } from "./host-run-tool.ts";
 import { PolicyGate } from "./policy.ts";
 import { Vault } from "./vault.ts";
 
@@ -162,4 +164,64 @@ test("a standing sandbox grant follows its holder across turns, CLI changes and 
   const revoked = await dispatchTool("bash", input, { ...resumed, turnId: "revoked", vault: new Vault(path, audit) });
   assert.ok(revoked.isError);
   assert.equal(sent.length, 2, "only the two authorized calls reached the box");
+});
+
+test("a sandbox grant and a host resolution have different effects on the same later request (INV-3312)", async t => {
+  const { context, vault, dir, sent, cleanup } = world();
+  t.after(cleanup);
+  const id = "REPORT_KEY", turnId = "report";
+  let alwaysAsk = false;
+  const policy = new PolicyGate({
+    path: join(dir, "policy.jsonl"), egressAllow: () => ["reports.example"],
+    approvalDefaultMode: () => alwaysAsk ? "always_ask" : "important_only",
+  });
+  const c = { ...context("ada"), policy, turnId, boxKind: "docker" as const };
+  const fetchAllowed = (host: string) => policy.check({
+    kind: "tool", agentId: "ada", agentName: "Ada", tool: "WebFetch", input: { url: "https://" + host }, turnId,
+  }).allow;
+  const input = { command: "report fetch", secrets: [id], network: true };
+  vault.setSecret({ id, value: FAKE, grants: [{ holder: "agent:ada" }] });
+  assert.ok((await dispatchTool("bash", input, c)).isError);
+  assert.equal(sent.length, 0);
+  assert.ok(!(await dispatchTool("bash", { command: "report local" }, c)).isError);
+  vault.setSecret({ id, grants: [{ holder: "agent:ada", sandbox: true }] });
+  assert.ok(!(await dispatchTool("bash", input, c)).isError);
+  assert.ok(sent[1]?.env?.[id] === FAKE);
+  assert.equal(fetchAllowed("other.example"), true);
+  assert.equal(policy.pending().length, 0);
+
+  // Exercise the host tool after admission, without running a command on this computer.
+  let received = false;
+  const hostRunner = { enabled: true, run: async (_: string, env: Record<string, string>) => {
+    received = env[id] === FAKE;
+    return { stdout: "", stderr: "", code: 0, timedOut: false, truncatedBytes: 0 };
+  } } as unknown as NonNullable<typeof c.hostRunner>;
+  const result = await runOnHostTool({ ...c, hostRunner }, input, "unavailable", undefined, undefined);
+  assert.ok(!result.isError && received);
+  assert.deepEqual(policy.taint.sourcesOf(turnId), ["vault"]);
+  assert.equal(fetchAllowed("reports.example"), true);
+  assert.equal(fetchAllowed("other.example"), false);
+  assert.equal(policy.pending()[0]?.onceOnly, true);
+  policy.agentPermissions = () => ({ fullAccess: true });
+  assert.equal(fetchAllowed("third.example"), true, "standing consent can cover a later fetch");
+  alwaysAsk = true;
+  assert.equal(fetchAllowed("third.example"), false, "the person's always-ask setting still applies");
+  assert.deepEqual(policy.taint.sourcesOf(turnId), ["vault"]);
+});
+
+test("only a successful shell credential resolution on a host Box adds a vault source (INV-3312)", t => {
+  const { context, vault, dir, cleanup } = world();
+  t.after(cleanup);
+  const id = "REPORT_KEY", turnId = "host-box";
+  const policy = new PolicyGate({ path: join(dir, "policy.jsonl") });
+  const c = { ...context("ada"), policy, turnId, boxKind: "host" as const };
+  const resolve = () => sandboxSecretsFor(c, [id], undefined, "report fetch", false);
+  vault.setSecret({ id, value: FAKE, grants: [] });
+  const refused = resolve();
+  assert.ok(refused && "refused" in refused);
+  assert.deepEqual(policy.taint.sourcesOf(turnId), []);
+  vault.setSecret({ id, grants: [{ holder: "agent:ada", sandbox: true }] });
+  const granted = resolve();
+  assert.ok(granted && "ok" in granted);
+  assert.deepEqual(policy.taint.sourcesOf(turnId), ["vault"]);
 });

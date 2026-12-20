@@ -624,7 +624,7 @@ export const UI_NEXT: Record<string, readonly [string, string]> = {
   "ui.next.team.scopeSecrets": ["可用密钥的名字（逗号分隔）", "Secret ids (separated by commas)"],
   "ui.next.team.scopeHosts": ["可访问的站点（逗号分隔）", "Sites it may reach (separated by commas)"],
   "ui.next.team.secrets": ["借给智能体的密钥", "Secrets lent to agents"],
-  "ui.next.team.secretsNote": ["这里只显示有哪些、谁能用；密钥本身保存后不会再显示。", "Only that one exists and who may use it is shown; a value is never shown after saving."],
+  "ui.next.team.secretsNote": ["这里只显示密钥名称和授权对象。允许沙盒使用后，程序能读取并保存密钥原文，联网时也能把它发出去。撤销授权无法收回副本。", "This page shows names and grants only. Programs in an authorized sandbox can read and save the secret and, with network access, send it elsewhere. Revoking access cannot recall copies."],
   "ui.next.team.heldBy": ["{who}可用", "held by {who}"],
   "ui.next.team.neededBy": ["{who}需要它", "needed by {who}"],
   "ui.next.team.removeNeeded": ["还有智能体需要它，仍然移除", "Still needed; remove anyway"],

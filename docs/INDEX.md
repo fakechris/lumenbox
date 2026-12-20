@@ -25,7 +25,7 @@ It takes precedence for this subject even where a historical decision still appl
 | [01-requirements](01-requirements.md) | Requirements | current | 2026-12-15 |
 | [02-product](02-product.md) | Product | current | 2026-11-06 |
 | [03-architecture](03-architecture.md) | Architecture | superseded by [113-system-overview](113-system-overview.md) — four views of the whole system replace three parts and two topologies; isolation, egress, failure model and the desktop contract are restated in §6 there | 2026-11-29 |
-| [04-design](04-design.md) | Design | current | 2026-12-15 |
+| [04-design](04-design.md) | Design | current | 2026-12-19 |
 | [05-data](05-data.md) | Data | current | 2026-12-07 |
 | [08-control-plane](08-control-plane.md) | Control plane | current | 2026-11-06 |
 | [101-speaking-unprompted](101-speaking-unprompted.md) | Speaking unprompted: what a member says to a person nobody asked it to say | current | 2026-12-04 |
@@ -34,9 +34,9 @@ It takes precedence for this subject even where a historical decision still appl
 | [11-roadmap](11-roadmap.md) | Roadmap and backlog | current | 2026-12-15 |
 | [111-organisation-administration](111-organisation-administration.md) | Administering an organisation: who may do what, what is recorded, and the Admin's console | current | 2026-12-06 |
 | [113-system-overview](113-system-overview.md) | The whole system: who reaches what, what runs where, and where data lives | current | 2026-12-15 |
-| [130-box-authority](130-box-authority.md) | Box authority and agent autonomy | current | 2026-12-18 |
+| [130-box-authority](130-box-authority.md) | Box authority and agent autonomy | current | 2026-12-19 |
 | [21-dingtalk-wire](21-dingtalk-wire.md) | The DingTalk wire | current | 2026-12-11 |
-| [22-domain-model](22-domain-model.md) | The domain model: people, doors, workers, rooms | current | 2026-12-15 |
+| [22-domain-model](22-domain-model.md) | The domain model: people, doors, workers, rooms | current | 2026-12-20 |
 | [27-testing-and-release](27-testing-and-release.md) | Testing and release stability: ours, against OpenClaw and Hermes | current | 2026-12-14 |
 | [57-agent-consumer-contract](57-agent-consumer-contract.md) | Agent 消费者合同：谁去拉，谁保证，不同架构怎么统一 | current | 2026-09-15 |
 | [92-web-ui](92-web-ui.md) | The web UI's visual rules: type, spacing, components | current | 2026-11-30 |
@@ -64,7 +64,7 @@ It takes precedence for this subject even where a historical decision still appl
 | [manual/reference-skills](manual/reference-skills.md) | Reference: the skills that ship | current | generated |
 | [manual/reference-templates](manual/reference-templates.md) | Reference: the template shelf | current | generated |
 | [manual/reference-tools](manual/reference-tools.md) | Reference: the built-in tools | current | generated |
-| [manual/secrets](manual/secrets.md) | Giving an agent a key, a token or a setting | current | 2026-11-30 |
+| [manual/secrets](manual/secrets.md) | Giving an agent a key, a token or a setting | current | 2026-12-20 |
 | [manual/skills](manual/skills.md) | Skills | current | 2026-12-18 |
 | [manual/supervision](manual/supervision.md) | Supervision | current | 2026-11-06 |
 | [manual/tasks-and-records](manual/tasks-and-records.md) | Tasks and records | current | 2026-11-30 |
@@ -113,7 +113,7 @@ It takes precedence for this subject even where a historical decision still appl
 |---|---|---|---|
 | [07-review](07-review.md) | Review against the specification | current | 2026-08-20 |
 | [09-tenancy](09-tenancy.md) | Tenancy: teams, users, and who may drive which agent | superseded by [22-domain-model](22-domain-model.md) — §3 retires per-agent visibility; §0 sets uniformity | 2026-08-19 |
-| [10-security-backlog](10-security-backlog.md) | Security backlog | current | 2026-11-28 |
+| [10-security-backlog](10-security-backlog.md) | Security backlog | current | 2026-12-19 |
 | [102-verification-reports](102-verification-reports.md) | 带录像的验证报告：场景与断言两级、时间轴、结论，在对话里是一张卡 | current | 2026-11-20 |
 | [104-axiomatic-design](104-axiomatic-design.md) | LumenBox 功能需求提取与 MIT 公理设计分析 | current | 2026-11-26 |
 | [107-organisation-sign-in](107-organisation-sign-in.md) | Signing in to an organisation with DingTalk: activation by an Admin, a box on first sign-in | superseded by [109-organisation-onboarding](109-organisation-onboarding.md) — activation now makes the person, their box and their agent at once; the rest is restated there | 2026-11-27 |

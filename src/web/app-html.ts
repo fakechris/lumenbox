@@ -4130,7 +4130,7 @@ function drawItem(item) {
             '<input type="password" placeholder="{{ui.app.paste-the-value}}" autocomplete="off" style="flex:1;height:30px;border-radius:6px;border:1px solid var(--border-strong);background:var(--bg);color:var(--text);padding:0 8px">' +
             '<button class="btn sm accent" data-secret-save="1">{{ui.app.save-securely}}</button>' +
             '<button class="btn sm ghost" data-secret-dismiss="1">{{ui.app.dismiss}}</button></div>' +
-            '<div class="note">{{ui.app.stored-in-this-machines-vault}} ' + esc(item.agentName) + " {{ui.app.only-the-agent-never-sees}}</div>"
+            '<div class="note">{{ui.app.stored-in-this-machines-vault}} ' + esc(item.agentName) + " {{ui.app.credential-copy-warning}}</div>"
           : '<div class="settledline"></div>');
     } else if (item.card === "credentials") { html = window.credentialsCardHtml ? window.credentialsCardHtml(item, pending) : ""; // what a start waits on (INV-1666)
     } else {

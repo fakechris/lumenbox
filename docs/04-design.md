@@ -3,7 +3,7 @@
      family: spec
      status: current
      domain: mechanisms
-     updated: 2026-12-15
+     updated: 2026-12-19
 -->
 # Design
 
@@ -390,19 +390,33 @@ action.
 two commands sharing a 400-character prefix pass under one grant. An action too large to display is
 refused, not truncated: consent to something nobody read is not consent.
 
-**A turn that read a secret is asked before it reaches a host nobody listed (INV-1309).** The
-tools that resolve a vault value (`RunOnHost` with `secrets`, `browser_fill_secret`) mark the turn
-tainted in the gate. From then on, a call that leaves the box for a host outside the box's egress
-allow list asks a person, whatever the mode, the lists or an operator's allow rule say: `WebFetch`
-and `browser_open` by their url; `bash` and `RunOnHost` by the hosts in the command (urls,
-`ssh`/`scp`/`rsync` targets, `curl`/`wget` arguments); a network command whose host the gate
-cannot read, `WebSearch`, `browser_upload`, `Delegate` and any MCP or `reach` tool as an unknown
-destination, which is outside. Loopback is the box's own; package managers are not counted; a
-`connector_request` is the person's own service called as them. An empty allow list names nobody.
-The card says what kind of thing was read and where the call would go, never the secret; the
-approval is once-only, and a "session" or "always" answer is recorded as once. Not yet a taint
-source: a private chat's text or a memory, because nothing marks either today (docs/10 S-1).
-Code: `src/host/egress-taint.ts`.
+**Credential use and later requests (INV-1309, INV-3312).** The vault checks the grant
+when a command requests a credential. A sandbox grant lets the program read the raw value.
+If it has network access, the host cannot guarantee that it will not send the value elsewhere.
+Output masking reduces accidental disclosure. It cannot establish what a program did with a secret.
+
+The following events determine whether the policy gate records a vault source for the turn.
+
+| Event | Effect |
+|---|---|
+| A sandbox command receives an authorized secret through its environment or standard input | Leave the turn's sources unchanged. Later requests, including WebFetch, retain their usual rules. |
+| RunOnHost or local_run resolves an environment or Git credential, or a shell on a host Box resolves a secret | Record a vault source on resolution. |
+| browser_fill_secret resolves a granted secret | Record a vault source before asking the browser to fill it. |
+| The vault refuses the requested credential | The refusal adds no vault source. |
+
+For later calls on a marked turn, WebFetch and browser_open use the URL hostname.
+Loopback is local. An empty allow list names no hosts. Shell commands (bash, RunOnHost,
+local_run) have unknown destinations regardless of their text. Only a host-enforced offline
+bash launch is exempt from this check. WebSearch, browser_upload, Delegate, connector_request,
+PoppyRequest, MCP services and other operations classified as reach have unknown destinations.
+See `outboundOf` in `src/host/egress-taint.ts` for the exact classification.
+
+Unlisted and unknown destinations normally require one-time approval. Full access can supply
+advance consent for a later fetch. It cannot override the person's always-ask setting or
+approve RunOnHost. A vault source records a resolution, not proof of a transfer. The check
+applies to subsequent calls, not the process receiving the credential. Recovery uses the
+recorded sources of the interrupted execution. A missing sensitivity checkpoint is treated
+as unknown. Private chats and memories alone do not set the vault source.
 
 ## 16. Resuming an interrupted turn
 

@@ -1680,6 +1680,17 @@ export const STEPS = [
       c.askGeneration = await card.getAttribute("data-held");
       c.askCard = await card.innerText();
       c.scope = await card.locator("select").inputValue();
+      const viewport = c.page.viewportSize();
+      try {
+        await c.page.setViewportSize({ width: 320, height: viewport.height });
+        const warning = card.locator(".ask-means").filter({ hasText: c.t("ui.next.ask.means.sandbox") });
+        c.grantWarningFits = await warning.evaluate(node => {
+          const rect = node.getBoundingClientRect();
+          return rect.left >= 0 && rect.right <= innerWidth && node.clientWidth > 0 &&
+            node.scrollWidth <= node.clientWidth + 1 && node.scrollHeight <= node.clientHeight + 1 &&
+            rect.height > parseFloat(getComputedStyle(node).lineHeight);
+        });
+      } finally { await c.page.setViewportSize(viewport); }
       const fields = card.locator(".ask-items input");
       await fields.nth(0).fill(SETUP.url); await fields.nth(1).fill(SETUP.key);
       await card.locator("button", { hasText: c.t("ui.next.ask.save") }).click();
@@ -1700,6 +1711,7 @@ export const STEPS = [
     expect: async (c, seen) => [
       ...want(inc(c.askCard, "ACME_BASE_URL") && inc(c.askCard, "ACME_COPILOT_API_KEY"), `one card does not ask for both: ${JSON.stringify(c.askCard)}`),
       ...want(c.scope === "sandbox", `the card does not preselect the sandbox the agent said it needs it for: ${c.scope}`),
+      ...want(c.grantWarningFits, "the sandbox warning is clipped at 320 px"),
       ...want(inc(c.askCard, c.t("ui.next.ask.means.sandbox")), `the card does not say what the sandbox means: ${JSON.stringify(c.askCard)}`),
       ...want(inc(c.reasked, "ACME_BASE_URL") && c.reaskEditable && c.reaskBlank && c.reaskGeneration !== c.askGeneration, "the same-name request was not a blank, editable new generation"),
       ...want(inc(seen.visible, c.s.setupDone), `the sandbox command did not get the key, or its output showed it ("${c.s.setupDone}" not in the thread)`),
