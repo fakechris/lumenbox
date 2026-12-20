@@ -1,3 +1,0 @@
-section: The work panel
-inv: INV-3301
-The panel beside a conversation has the same four tabs for every agent: Desktop, Files, Timed tasks and Sent out. Timed tasks lists the agent's own, each with a switch to turn it on or off; open one to see every time it ran, and open a run to read it in the middle of the page. Sent out lists every piece of background work the agent sent out, with the conversation that sent it; it used to say how many there were and show only the newest. What a conversation changed and delivered, which was the Review tab, is now the first part of Files; the sandbox's files are the second. The Overview tab is gone.
