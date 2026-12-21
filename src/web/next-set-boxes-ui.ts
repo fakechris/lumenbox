@@ -157,7 +157,7 @@ function attachBlock() {
     if (machine.membersLabel) text.appendChild(boxMembers(machine));
     if (!machine.personal && settings.me && settings.me.role === "admin") {
       var open = el("button", "act", t("ui.next.boxset.everyone"));
-      open.addEventListener("click", function () { postJson("/api/boxes/update", { name: machine.name, members: "everyone" }).then(loadBoxSet, failed); });
+      open.addEventListener("click", function () { postJson("/api/boxes/update", { boxId: machine.id, members: "everyone" }).then(loadBoxSet, failed); });
       if (machine.members && machine.members !== "everyone") acts.appendChild(open);
     }
     if (machine.connected && settings.me && settings.me.role === "admin") { // a new token without re-attaching (docs/106 §5 R7)
@@ -175,7 +175,7 @@ function attachBlock() {
       detach.disabled = (machine.agents || 0) > 0; detach.title = detach.disabled ? t("ui.next.boxset.detachBusy") : "";
       detach.addEventListener("click", function () {
         var sure = el("button", "act-danger", t("ui.next.boxset.detachSure"));
-        sure.addEventListener("click", function () { postJson("/api/boxes/detach", { name: machine.name }).then(function () { loadBoxSet(); readAgain(["boxes", "state"]); }, failed); });
+        sure.addEventListener("click", function () { postJson("/api/boxes/detach", { boxId: machine.id }).then(function () { loadBoxSet(); readAgain(["boxes", "state"]); }, failed); });
         detach.replaceWith(sure);
       });
       acts.appendChild(detach);

@@ -220,6 +220,7 @@ ${renderSettingsTabs()}
       <details style="margin-top:2px">
         <summary class="fieldnote" style="cursor:pointer;margin:0">{{ui.settings.add-by-id-manually}}</summary>
         <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:6px">
+          <select id="setperson"><option value="">{{ui.app.new-staff}}</option></select>
           <input id="setpname" placeholder="{{ui.settings.name}}" spellcheck="false" style="flex:1;min-width:90px;font-family:var(--font-sans)">
           <input id="setpid" placeholder="{{ui.settings.telegram-123456-or-involute-actor}}" spellcheck="false" style="flex:1.4;min-width:120px">
           <select id="setprole" style="height:38px;border-radius:var(--radius-input);border:1px solid var(--border-strong);background:var(--bg);color:var(--text);padding:0 8px">

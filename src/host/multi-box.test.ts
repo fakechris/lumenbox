@@ -217,6 +217,7 @@ test("two boxes: files, skills, desktops and memory follow the agent's box; a sc
     };
     try {
       const down = await orchestrator.checkAttachedBoxes();
+      assert.equal(down[0]?.boxId, grok.id);
       assert.deepEqual(down.map(change => [change.name, change.connected]), [["grok", false]]);
       assert.equal(orchestrator.boxClient(vera.id), undefined, "its agents have no box while it is down");
       assert.deepEqual(await orchestrator.checkAttachedBoxes(), [], "still down: nothing new to say");
@@ -226,6 +227,7 @@ test("two boxes: files, skills, desktops and memory follow the agent's box; a sc
     }
     grokHealthy = true;
     const back = await orchestrator.checkAttachedBoxes();
+    assert.equal(back[0]?.boxId, grok.id);
     assert.deepEqual(back.map(change => [change.name, change.connected]), [["grok", true]]);
     assert.equal(orchestrator.boxClient(vera.id) !== undefined, true);
   } finally {

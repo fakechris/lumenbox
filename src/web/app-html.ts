@@ -1,3 +1,4 @@
+import { STAFF_LINK_JS } from "./staff-link-ui.ts";
 import { MENTION_LEGACY } from "./mention-ui.ts";
 import { WORK_GOVERNANCE_JS, WORK_GOVERNANCE_STYLE } from "./work-governance-ui.ts";
 import { WORK_READING_JS, WORK_READING_STYLE } from "./work-reading-ui.ts";
@@ -2105,6 +2106,11 @@ function hasOtherSignIn(person, usableOnly) {
 }
 
 function renderPeople() {
+  var target = $("setperson");
+  target.innerHTML = '<option value="">{{ui.app.new-staff}}</option>';
+  (window.rosterPeople || []).forEach(function (p) { target.add(new Option(p.name + " · " + p.id, p.id)); });
+  target.onchange = function () { $("setpname").hidden = $("setprole").hidden = !!target.value; };
+  target.onchange();
   if (!people.length) {
     $("setpeople").innerHTML = '<div class="fieldnote" style="margin:0">{{ui.app.nobody-yet-add-a-person}}</div>';
     return;
@@ -2157,17 +2163,7 @@ function savePeople() {
     .catch(function (error) { $("setpeoplestatus").textContent = error.message; renderChannels(); }); // a refused save (the last admin, INV-2082) redraws the roster the server kept
 }
 
-$("setpadd").onclick = function () {
-  var name = $("setpname").value.trim();
-  var identity = $("setpid").value.trim();
-  if (!name || !identity) { $("setpeoplestatus").textContent = "{{ui.app.a-person-needs-a-name}}"; return; }
-  // Same name = same person; reuse their id so several identities group together.
-  var existing = people.filter(function (p) { return p.name === name; })[0];
-  people.push({ id: existing ? existing.id : identity, name: name, role: $("setprole").value, identity: identity });
-  $("setpname").value = ""; $("setpid").value = "";
-  renderPeople();
-  savePeople();
-};
+${STAFF_LINK_JS}
 
 document.getElementById("setpeople").addEventListener("click", function (event) {
   var idx = event.target.getAttribute && event.target.getAttribute("data-remove");
@@ -2244,8 +2240,8 @@ function renderBoxes() {
           '<span class="dot" style="width:8px;height:8px;background:' + (b.connected ? "var(--ok, #3fb950)" : "var(--warn)") + '"></span>' +
           '<b>' + esc(b.name) + "</b>" + (own ? ' <span class="dim">{{ui.app.own}}</span>' : "") +
           '<span class="dim" style="flex:1">' + where + " {{ui.app.displays-from}}" + esc(b.displayFloor) + " · " + esc(b.agents) + " agent" + (b.agents === 1 ? "" : "{{ui.plural.s}}") + (b.connected ? "" : " {{ui.app.not-connected-2}}") + "</span>" +
-          (!b.personal && myRole === "admin" ? '<button class="btn sm ghost" data-members-box="' + esc(b.name) + '" title="' + esc(b.membersLabel || "") + '">{{ui.app.members}}</button>' : "") +
-          (b.personal || own ? "" : '<button class="btn sm ghost" data-detach-box="' + esc(b.name) + '"' + (b.agents > 0 ? ' disabled title="delete its agents first"' : "") + ">{{ui.app.detach}}</button>") +
+          (!b.personal && myRole === "admin" ? '<button class="btn sm ghost" data-box-id="' + esc(b.id) + '" data-members-box="' + esc(b.name) + '" title="' + esc(b.membersLabel || "") + '">{{ui.app.members}}</button>' : "") +
+          (b.personal || own ? "" : '<button class="btn sm ghost" data-box-id="' + esc(b.id) + '" data-detach-box="' + esc(b.name) + '"' + (b.agents > 0 ? ' disabled title="delete its agents first"' : "") + ">{{ui.app.detach}}</button>") +
           "</div>" +
           // Who the box is for, in the words the members set produces (docs/22 §5, INV-538).
           // Not free text: a label somebody types is a label that stops being true.
@@ -2267,23 +2263,24 @@ document.addEventListener("click", function (event) {
     .then(function (data) {
       var people = data.principals || [];
       var current = (button.getAttribute("title") || "");
-      return askInline(button, "{{ui.app.who-is}} " + name + " {{ui.app.for-type-names-separated-by}} " + people.map(function (p) { return p.name; }).join(", ") + "{{ui.app.now}} " + current, "").then(function (typed) {
+      return askInline(button, "{{ui.app.who-is}} " + name + " {{ui.app.for-type-names-separated-by}} " + people.map(function (p) { return p.name + " (" + p.id + ")"; }).join(", ") + "{{ui.app.now}} " + current, "").then(function (typed) {
         if (typed === null) return;
         var wanted = typed.trim();
         var members;
-        if (wanted === "" || wanted.toLowerCase() === "everyone") members = "everyone";
+        if (!wanted) return;
+        if (wanted === "everyone") members = "everyone";
         else {
           members = [];
           var missing = [];
           wanted.split(/[,，]/).forEach(function (piece) {
-            var want = piece.trim().toLowerCase();
+            var want = piece.trim();
             if (!want) return;
-            var found = people.filter(function (p) { return (p.name || "").toLowerCase() === want; })[0];
+            var found = people.find(function (p) { return p.id === want; });
             if (found) members.push(found.id); else missing.push(piece.trim());
           });
           if (missing.length) { $("setboxesstatus").textContent = "{{ui.app.nobody-on-the-roster-is}} " + missing.join(", ") + "."; return; }
         }
-        return fetch("/api/boxes/update", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ name: name, members: members }) })
+        return fetch("/api/boxes/update", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ boxId: button.getAttribute("data-box-id"), members: members }) })
           .then(function (r) { return r.json().then(function (d) { if (!r.ok) throw new Error(d.error || "{{ui.app.could-not-change-the-members}}"); return d; }); })
           .then(function () { $("setboxesstatus").textContent = name + " {{ui.app.updated}}"; return renderBoxes(); });
       });
@@ -2316,7 +2313,7 @@ $("setboxes").addEventListener("click", function (e) {
   var name = e.target && e.target.getAttribute && e.target.getAttribute("data-detach-box");
   if (!name) return;
   e.target.disabled = true;
-  fetch("/api/boxes/detach", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ name: name }) })
+  fetch("/api/boxes/detach", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ boxId: e.target.getAttribute("data-box-id") }) })
     .then(function (r) { return r.json().then(function (d) { if (!r.ok) throw new Error(d.error || "{{ui.app.detach-failed}}"); return d; }); })
     .then(function () { $("setboxesstatus").textContent = "{{ui.app.detached}} " + name + "."; return renderBoxes().then(refresh); })
     .catch(function (err) { $("setboxesstatus").textContent = String(err.message || err); e.target.disabled = false; });

@@ -34,6 +34,10 @@ test("admin allocation limits are atomic, enforced by the box update route, and 
       }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
       return { status: response.status, data: await response.json() as Record<string, unknown> };
     };
+    for (const route of ["/api/boxes/update", "/api/boxes/detach"]) {
+      assert.equal((await request(route, { boxId: "removed", name: "one", members: [] })).status, 404);
+    }
+    assert.equal((await request("/api/boxes/update", { boxId: "one", name: "two", members: "everyone" })).status, 200);
     assert.equal((await request("/api/quotas", {}, "member")).status, 403);
     assert.equal((await request("/api/quotas", undefined, "viewer")).status, 403);
     assert.equal((await request("/api/quotas", { personalBoxQuota: 1 })).status, 200);

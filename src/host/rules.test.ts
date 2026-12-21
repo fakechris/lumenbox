@@ -242,3 +242,12 @@ test("operator allowances cover complete literal commands, compound restrictions
     assert.ok(parseRuleFile("bad", file("effect: allow\ntool: bash\ncommand: " + invalid)).problem);
   }
 });
+
+test("an absent agent ID cannot grant a rule to an agent wearing the ID as a label", () => {
+  const dir = tempDir("rule-id-");
+  const deleted = "12345678-1234-1234-1234-123456789abc";
+  writeFileSync(join(dir, "named.md"), file("effect: allow\nagent: " + deleted));
+  const store = new RuleStore(dir, undefined, undefined, () => ({ agents: [{ id: "other", name: deleted }], principals: [] }));
+  assert.equal(store.ignored().length, 1);
+  assert.equal(store.decide("bash", {}, { agentId: "other", agentName: deleted }), undefined);
+});

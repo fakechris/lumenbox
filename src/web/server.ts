@@ -2411,7 +2411,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
     // that rebooted) is dialled again every tick and announced only on the change.
     void orchestrator.checkAttachedBoxes().then(transitions => {
       for (const change of transitions) {
-        const boxId = registry.boxByName(change.name)?.id ?? "";
+        const boxId = change.boxId;
         if (!change.identityOnly) log(change.connected ? `box ${change.name} is back: ${change.detail}` : `box ${change.name} stopped answering: ${change.detail}`);
         // The computer's own state says it is unreachable (INV-2826). A chat error row every transition is the alarm this is not.
         if (boxId) broadcast({ type: "box_status", boxId });
@@ -5806,11 +5806,11 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
         if (route === "POST /api/boxes/update") {
           if (refused()) return;
           const body = await readJson(req);
-          const name = String(body.name ?? "").trim();
+          const name = String(body.boxId ?? body.name ?? "").trim();
           const baseUrl = typeof body.baseUrl === "string" ? body.baseUrl.trim() : "";
           let tokenFile = typeof body.tokenFile === "string" ? body.tokenFile.trim() : "";
           try {
-            const existing = registry.boxByName(name);
+            const existing = body.boxId === undefined ? registry.boxByName(name) : registry.boxById(String(body.boxId));
             if (existing && mayReadBox(existing.id) && personalBoxes.manages(existing.id)) { send(res, 409, apiError("personal-box-managed")); return; }
             if (refusedRole("admin")) return;
             if (existing === undefined) {
@@ -5830,24 +5830,24 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
               const allocationError = personalAllocationRefusal(personalBoxes.quotaEntries(), existing, members, loadConfig(), Array.isArray(members) && members[0] ? directoryQuotaContext(members[0]) : undefined);
               if (allocationError !== undefined) { send(res, 409, { error: allocationError }); return; }
             }
-            if (adminActRefused({ act: "box.update", box: existing.id, boxName: name, ...(members !== undefined ? { after: members === "everyone" ? "everyone" : members.join(", ") } : {}) })) return;
+            if (adminActRefused({ act: "box.update", box: existing.id, boxName: existing.name, ...(members !== undefined ? { after: members === "everyone" ? "everyone" : members.join(", ") } : {}) })) return;
             if (tokenFile === "" && typeof body.token === "string" && body.token.trim() !== "") {
               const dir = join(agentboxHome(), "boxes");
               mkdirSync(dir, { recursive: true, mode: 0o700 });
-              tokenFile = join(dir, `${name}.token`);
+              tokenFile = join(dir, `${existing.id}.token`);
               writeFileSync(tokenFile, `${body.token.trim()}\n`, { mode: 0o600 });
             }
             if (baseUrl !== "") boxPins().forget(baseUrl); // moved on purpose: the box at the new address is pinned afresh (box-tls.ts)
-            const result = await orchestrator.updateBox(name, {
+            const result = await orchestrator.updateBox(existing.id, {
               ...(baseUrl !== "" ? { endpoint: { baseUrl, tokenFile: tokenFile !== "" ? tokenFile : (existing.endpoint?.tokenFile ?? "") } } : {}),
               ...(Number.isInteger(Number(body.displayFloor)) && Number(body.displayFloor) >= 1 ? { displayFloor: Number(body.displayFloor) } : {}),
               ...(members !== undefined ? { members } : {}),
             });
             if (members !== undefined) {
               openDesktops.recheck(); // who may stay on its open desktops changed too (INV-2071)
-              log(`box ${name} is now for ${members === "everyone" ? "everyone" : members.map(id => principals.list().find(person => person.id === id)?.name ?? id).join(", ")}`);
+              log(`box ${existing.name} is now for ${members === "everyone" ? "everyone" : members.map(id => principals.list().find(person => person.id === id)?.name ?? id).join(", ")}`);
             }
-            log(`box ${name} moved to ${result.box.endpoint?.baseUrl ?? "(no endpoint)"}: ${result.detail}`);
+            log(`box ${existing.name} moved to ${result.box.endpoint?.baseUrl ?? "(no endpoint)"}: ${result.detail}`);
             send(res, 200, result);
           } catch (error) {
             send(res, 409, { error: error instanceof Error ? error.message : String(error) });
@@ -5859,12 +5859,13 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
           if (refused()) return;
           const body = await readJson(req);
           try {
-            const target = registry.boxByName(String(body.name ?? "")) ?? registry.boxById(String(body.name ?? ""));
+            const target = body.boxId === undefined ? registry.boxByName(String(body.name ?? "")) : registry.boxById(String(body.boxId));
             if (target && mayReadBox(target.id) && personalBoxes.manages(target.id)) { send(res, 409, apiError("personal-box-remove")); return; }
             if (refusedRole("admin")) return;
-            if (target && personalBoxes.manages(target.id)) { send(res, 409, apiError("personal-box-remove")); return; }
-            if (adminActRefused({ act: "box.detach", ...(target ? { box: target.id } : {}), boxName: String(body.name ?? "") })) return;
-            const entry = orchestrator.detachBox(String(body.name ?? "")); openDesktops.recheck();
+            if (!target) { send(res, 404, apiError("box-named-unknown", { name: String(body.boxId ?? body.name ?? "") })); return; }
+            if (personalBoxes.manages(target.id)) { send(res, 409, apiError("personal-box-remove")); return; }
+            if (adminActRefused({ act: "box.detach", box: target.id, boxName: target.name })) return;
+            const entry = orchestrator.detachBox(target.id); openDesktops.recheck();
             log(`detached box ${entry.name} (${entry.id})`);
             send(res, 200, { ok: true, box: entry });
           } catch (error) {
