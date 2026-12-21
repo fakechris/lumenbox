@@ -36,6 +36,7 @@ export type TurnFor =
   | "host";
 
 export interface InFlightTurn {
+  solo?: boolean; // Own turn, without changing the meaning of a typed reply.
   chatModel?: string;
   agentId: string;
   /** The conversation the turn runs and writes in. */

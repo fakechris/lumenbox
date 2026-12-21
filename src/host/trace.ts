@@ -283,7 +283,11 @@ export function otlpTracer(baseUrl: string, options?: OtlpTracerOptions): Tracer
           });
         },
         end(extra, error) {
-          const merged = { ...(attributes ?? {}), ...(extra ?? {}) };
+          // Only a numeric provider status may accompany the bounded error category.
+          const status = error && typeof error === "object" && "status" in error ? error.status : undefined;
+          const merged = { ...(attributes ?? {}), ...(extra ?? {}),
+            ...(typeof status === "number" && Number.isInteger(status) && status >= 100 && status <= 599
+              ? { "http.response.status_code": status } : {}) };
           queue.push({
             traceId,
             spanId,
@@ -343,6 +347,21 @@ export function tracerFromEnv(env: NodeJS.ProcessEnv = process.env): Tracer | un
   return otlpTracer(url, { auth, features, log: line => console.error(`[trace] ${line}`) });
 }
 
+
+// The ledger keeps separate price classes. OTLP input is the inclusive total.
+// A provider with an unknown split may still report a usable total.
+export function traceUsage(usage: { input_tokens?: number; output_tokens?: number;
+  cache_read_input_tokens?: number | null; cache_creation_input_tokens?: number | null },
+  metering?: import("./usage.ts").UsageMetering): Record<string, number> {
+  const fields: Record<string, number> = {};
+  if (metering === "missing" || metering === "invalid") return fields;
+  const read = usage.cache_read_input_tokens, write = usage.cache_creation_input_tokens;
+  if (usage.input_tokens != null) fields[GENAI_SEMCONV.attributes.usageInputTokens] = usage.input_tokens + (read ?? 0) + (write ?? 0);
+  if (usage.output_tokens != null) fields[GENAI_SEMCONV.attributes.usageOutputTokens] = usage.output_tokens;
+  if (read != null) fields["agentbox.usage.cache_read_tokens"] = read;
+  if (write != null) fields["agentbox.usage.cache_write_tokens"] = write;
+  return fields;
+}
 
 // Model attempts include provider switches. Keep them independent of retry budgets.
 export function traceAttempts(executionId: string, continuation: number) {

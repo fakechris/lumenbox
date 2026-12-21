@@ -18,7 +18,7 @@ function renderStopSend() {
   var button = $("composer-send"), input = $("composer-text"), stop = stopShown(), pressed = stop && chatStopping(), agent = next.agents[chat.agentId];
   var isMac = /Mac/i.test((typeof navigator !== "undefined" && navigator.platform) || "");
   if (agent && input) {
-    input.placeholder = chat.live
+    input.placeholder = chat.live && !chatComposer.capture
       ? t("ui.next.chat.placeholderBusy", { name: agent.name, shortcut: isMac ? "⌘↵" : "Ctrl+Enter" })
       : t("ui.next.chat.placeholder", { name: agent.name });
   }
@@ -26,7 +26,7 @@ function renderStopSend() {
   button.replaceChildren();
   if (stop && !pressed) button.appendChild(el("span", "square"));
   button.appendChild(document.createTextNode(t(!stop ? "ui.next.act.send" : pressed ? "ui.next.chat.stopping" : "ui.next.chat.stop")));
-  button.title = stop ? t("ui.next.chat.stopHint", { name: agent ? agent.name : "" }) : chat.live && (input.value.trim() || chatComposer.quotes.has(chatComposer.key)) && !watchOnly()
+  button.title = stop ? t("ui.next.chat.stopHint", { name: agent ? agent.name : "" }) : chat.live && !chatComposer.capture && (input.value.trim() || chatComposer.quotes.has(chatComposer.key)) && !watchOnly()
     ? t("ui.next.chat.sendNowHint", { shortcut: isMac ? "⌘+Enter" : "Ctrl+Enter" }) : "";
   if (pressed) button.disabled = true;
 }

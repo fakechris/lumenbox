@@ -8,6 +8,7 @@ import type { Lane } from "./admission-options.ts";
 export type AdmissionKind = "person" | "host" | "peer-request" | "peer-notice";
 
 export interface InboundMessage {
+  solo?: boolean; // Own turn, without changing the meaning of a typed reply.
   chatModel?: string;
   execution?: import("./execution-ref.ts").ExecutionRef;
   admissionKind?: AdmissionKind; // absent on older inbox entries
@@ -131,4 +132,10 @@ export interface InboundMessage {
   requestOf?:string;
   childScope?: import("../host/child-scope.ts").ChildScope;
   taskBinding?: TaskBinding;
+}
+
+// Individual requests cannot join a batch or steer another turn, in either direction.
+export function canShareTurn(message: InboundMessage, other?: Pick<InboundMessage, "principalId" | "chatModel" | "solo">) {
+  if (message.solo || other?.solo) return false;
+  return message.principalId === other?.principalId && message.chatModel === other?.chatModel;
 }

@@ -20,3 +20,21 @@ test("task diagnostics use the step's conversation and ignore a response after c
   assert.equal(panel.firstChild, undefined);
   assert.equal(panel.hidden, true);
 });
+
+test("auxiliary calls show their purpose without a fake round or a missing recording warning", () => {
+  const draw = vm.runInNewContext(MODEL_CALLS_JS + ";drawModelCall", {
+    t: (key: string) => key,
+    el: (tag: string, _name: string, value: string) => ({
+      tag, value, children: [] as unknown[], appendChild(child: unknown) { this.children.push(child); },
+    }),
+  });
+  const row = { at: 1, model: "model", provider: "fixture", result: { status: "failed", failure: "transient" } };
+  const summary = JSON.stringify(draw({ ...row, purpose: "summarize" }));
+  assert.match(summary, /purpose.summarize/);
+  assert.match(summary, /transient/);
+  const timeout = draw({ ...row, purpose: "brief", result: { status: "timeout" } });
+  assert.match(JSON.stringify(timeout), /calls.timeout/);
+  assert.doesNotMatch(summary, /noContent|ordinal/);
+  assert.match(JSON.stringify(draw({ ...row, captureReason: "expired" })), /calls.expired/);
+  assert.match(JSON.stringify(draw(row)), /calls.noContent/);
+});

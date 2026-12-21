@@ -607,3 +607,26 @@ test("a model change waits for a new turn and cannot steer or batch with a diffe
     assert.deepEqual(turns.map(turn => turn.texts), [["first"], ["second"], ["default"]]);
   } finally { cleanup(); }
 });
+
+test("a solo message neither joins nor absorbs ordinary messages from the same person", async () => {
+  const { registry, cleanup } = tempRegistry();
+  try {
+    const ada = registry.create({ name: "Ada" });
+    const { turns, runner } = gatedRunner();
+    const bus = new TestBus(registry, runner);
+    bus.sendFromUser(ada.id, "first", fixtureAdmission());
+    const done = bus.wake(ada.id);
+    await until(() => turns.length === 1, "first request");
+    bus.sendFromUser(ada.id, "solo", { ...fixtureAdmission(), solo: true });
+    assert.deepEqual(bus.takeSteering(ada.id, "main"), []);
+    bus.sendFromUser(ada.id, "later", fixtureAdmission());
+    turns[0]!.release();
+    await until(() => turns.length === 2, "separate request");
+    assert.deepEqual(bus.takeSteering(ada.id, "main"), []);
+    turns[1]!.release();
+    await until(() => turns.length === 3, "ordinary request");
+    turns[2]!.release();
+    await done;
+    assert.deepEqual(turns.map(turn => turn.texts), [["first"], ["solo"], ["later"]]);
+  } finally { cleanup(); }
+});

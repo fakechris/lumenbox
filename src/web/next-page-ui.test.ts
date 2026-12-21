@@ -982,6 +982,7 @@ test("only my queued message has Send now; it immediately waits on the current s
   assert.equal(theirs?.kids[0]?.kids.length, 0);
   const press = mine?.kids[0]?.kids[0];
   assert.equal(press?.text, "ui.next.chat.sendAllNow");
+  assert.equal(press?.title, "ui.next.chat.interruptCapture");
   const read = run("chatReadBegin()"); Object.assign(f.context, { pendingRead: read });
   press!.press!();
   assert.deepEqual(JSON.parse(JSON.stringify(f.posts[0]!.body)), { agent: "ada", conversation: "main", messageId: "m1" });

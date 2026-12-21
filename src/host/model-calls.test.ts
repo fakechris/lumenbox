@@ -60,3 +60,16 @@ test("interleaved children match their issuing work and turn across restart; rec
   assert.equal(at("first").children?.length, 0);
   assert.ok(!JSON.stringify(at("T")).includes("wrong"));
 });
+
+test("a dropped start or end affects only its own turn and conversation", () => {
+  const log = new ModelCalls(join(tempDir("model-gaps-"), "calls"));
+  log.start({ ...scope, model: "x".repeat(9000) }).end({ status: "completed" });
+  log.start({ ...scope, turnId: "other" }).end({ status: "completed" });
+  assert.equal(log.read("A", "chat", "T").partial, true);
+  assert.equal(log.read("A", "other", "T").partial, false);
+  assert.equal(log.read("B", "chat", "T").partial, false);
+  assert.equal(log.read("A", "chat", "other").partial, false);
+  log.start({ ...scope, turnId: "end" }).end({ status: "failed", failure: "x".repeat(9000) });
+  assert.equal(log.read("A", "chat", "end").partial, true);
+  assert.equal(log.read("A", "chat", "other").partial, false);
+});

@@ -57,6 +57,7 @@ export interface SendMessage {
   /** A press on a card the agent drew (show-ui.ts): `{ surface, name }`. */
   surfaceAction?: unknown;
   workRelation?: unknown;
+  capture?: boolean;
   sendNow?: boolean;
   questionId?: string;
 }
@@ -64,6 +65,7 @@ export interface SendMessage {
 export function consolePrompt(body: Record<string, unknown>) {
   return {
     chatModel: body.chatModel, conversation: typeof body.conversation === "string" ? body.conversation : undefined,
+    ...(body.capture === true ? { capture: true } : {}),
     surfaceAction: body.surfaceAction, workRelation: body.workRelation, sendNow: body.sendNow === true,
     ...(typeof body.questionId === "string" ? { questionId: body.questionId } : {}),
   };
@@ -140,8 +142,9 @@ export async function sendMessage(deps: SendMessageDeps, input: SendMessage): Pr
       resolve({ admitted: true, messageId: input.messageId, conversation, ...(at !== undefined ? { at } : {}) });
     };
     void deps.turn(agentId, text, input.userId !== undefined ? { userId: input.userId } : {}, { execution: personRoot(input.userId), conversation, messageId: input.messageId, ...work,
+      ...(input.capture ? { solo: true } : {}),
       ...(typeof input.chatModel === "string" ? { chatModel: input.chatModel } : {}),
-      ...(input.orgReader ? { orgReader: input.orgReader } : {}), onAdmitted, sendNow: input.sendNow === true })
+      ...(input.orgReader ? { orgReader: input.orgReader } : {}), onAdmitted, sendNow: !input.capture && input.sendNow === true })
       .then(async refusal => {
         if (refusal !== undefined) {
           // Only a continuation the work's state refuses is a client's 409; any other reason nothing ran is a failure to queue.

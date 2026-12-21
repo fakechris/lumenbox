@@ -104,6 +104,10 @@ function heardAt(raw: unknown): { at?: string } {
   return at ? { at } : {};
 }
 
+function messageSource(conversation?: string) {
+  return /^(feishu|dingtalk|telegram)/.exec(conversation ?? "")?.[1] as "feishu" | "dingtalk" | "telegram" | undefined;
+}
+
 function stamp(raw: unknown): { answeredBy?: string; fallbackFrom?: string; at?: string; messageAt?: string; turnId?: string; executionId?: string; textThrough?: number; causedBy?: string[] } {
   const entry = raw as { answeredBy?: unknown; fallbackFrom?: unknown; at?: unknown; messageAt?: unknown; turnId?: unknown; executionId?: unknown; textThrough?: unknown; causedBy?: unknown };
   return { ...(typeof entry.answeredBy === "string" ? { answeredBy: entry.answeredBy } : {}),
@@ -259,7 +263,9 @@ export function toDisplayEntries(
   heardOf: (messageId: string) => HeardRow | undefined = () => undefined,
   /** What the host recorded the agent saying in a turn (heard-record.ts): where it has rows, they decide what is a bubble. */
   saidOf: (turnId: string) => readonly SaidRow[] = () => [],
-  questionIdOf: (turnId: string, toolUseId: string) => string | { id: string; closed: true } | undefined = () => undefined
+  questionIdOf: (turnId: string, toolUseId: string) => string | { id: string; closed: true } | undefined = () => undefined,
+  // v1 message IDs and sync cursors use display row positions. Keep one row per batch there.
+  layout: "bubbles" | "v1" = "bubbles"
 ): DisplayEntry[] {
   const saidHere = (turnId: unknown, kind: SaidRow["kind"], text: string): boolean | undefined => {
     const rows = typeof turnId === "string" ? saidOf(turnId) : [];
@@ -425,10 +431,25 @@ export function toDisplayEntries(
       continue;
     }
     const spans = admittedText(raw as HistoryEntry);
-    if (spans && spans.context) {
+    if (spans && (spans.context || (layout === "bubbles" && spans.messages.length > 1))) {
       owedOpening = true; background = false; asked.clear();
-      push({ kind: "text", role: "user", text: spans.person, ...stamp(raw) });
-      push({ kind: "trigger", label: "Additional context", provenance: "host", text: spans.context, ...stamp(raw) });
+      if (layout === "v1") {
+        push({ kind: "text", role: "user", text: spans.person, ...stamp(raw) });
+      } else {
+        // Ranges follow admission order. Never shift a later receipt onto an earlier message if the ledger has gaps.
+        const { causedBy: ids = [], ...metadata } = stamp(raw);
+        const people = heard.filter(row => row.speaker.by === "person");
+        const matched = people.length === spans.messages.length;
+        const direct = ids.length === spans.messages.length;
+        for (const [index, message] of spans.messages.entries()) {
+          const receipt = direct ? heard.find(row => row.id === ids[index]) : matched ? people[index] : undefined;
+          const id = receipt?.id ?? (direct ? ids[index] : undefined);
+          const source = messageSource(receipt?.conversation);
+          push({ kind: "text", role: "user", text: message, ...metadata, ...(id ? { causedBy: [id] } : {}),
+            ...(receipt ? { messageAt: receipt.at } : {}), ...(source ? { source } : {}) });
+        }
+      }
+      if (spans.context) push({ kind: "trigger", label: "Additional context", provenance: "host", text: spans.context, ...stamp(raw) });
       continue;
     }
     if (heard.length > 0) {
@@ -437,7 +458,7 @@ export function toDisplayEntries(
       owedOpening = false;
       if (by("person")) {
         owedOpening = true; background = false; asked.clear();
-        const door = /^(feishu|dingtalk|telegram)/.exec(heard[0]!.conversation)?.[1] as "feishu" | "dingtalk" | "telegram" | undefined;
+        const door = messageSource(heard[0]!.conversation);
         const receivedAt = heard.find(row => row.speaker.by === "person")?.at;
         push({ kind: "text", role: "user", text, ...(door !== undefined ? { source: door } : {}), ...stamp(raw), ...(receivedAt !== undefined ? { messageAt: receivedAt } : {}) });
       } else if (by("teammate")) {

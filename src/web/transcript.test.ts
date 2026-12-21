@@ -39,6 +39,37 @@ test("mixed batches render only admitted text as a person request", () => {
   assert.equal(shown[0]?.kind === "text" && shown[0].text, "actual request");
 });
 
+test("batched requests keep each admission, including repeated text and paragraph breaks", () => {
+  const text = "First paragraph.\n\nSecond paragraph.";
+  const message = { admissionKind: "person", fromId: "user", text };
+  const entry = { ...turnOpener([message, message] as never), role: "user", fromPerson: true, causedBy: ["a", "b"], at: "turn" };
+  const shown = toDisplayEntries([entry], [], undefined, true, id => id === "a" ? undefined :
+    { id, at: "second", conversation: "dingtalk-group", speaker: { by: "person" }, asked: true });
+  assert.deepEqual(shown.map(row => row.kind === "text" && [row.text, row.causedBy, row.at, row.messageAt, row.source]), [
+    [text, ["a"], "turn", undefined, undefined], [text, ["b"], "turn", "second", "dingtalk"],
+  ]);
+  const api = toDisplayEntries([entry, { role: "assistant", text: "reply" }], [], undefined, false, undefined, undefined, undefined, "v1");
+  assert.deepEqual(api.map(row => row.kind === "text" && row.text), [entry.text, "reply"]);
+  for (const personRanges of [undefined, [[0, 99999]]]) {
+    const legacy = toDisplayEntries([{ ...entry, personRanges }], []);
+    assert.equal(legacy.length, 1);
+    assert.equal(legacy[0]?.kind === "text" && legacy[0].text, entry.text);
+  }
+});
+
+test("batched people keep their own receipts around system context", () => {
+  const entry = { ...turnOpener([
+    { admissionKind: "person", fromId: "user", text: "one" },
+    { admissionKind: "host", fromId: "user", text: "note" },
+    { admissionKind: "person", fromId: "user", text: "two" },
+  ] as never), role: "user", fromPerson: true, causedBy: ["a", "h", "b"], at: "turn" };
+  const shown = toDisplayEntries([entry], [], undefined, true, id => ({
+    id, at: id, conversation: "main", speaker: id === "h" ? { by: "host", origin: "system" } : { by: "person" }, asked: true,
+  }));
+  assert.deepEqual(shown.map(row => row.kind === "text" ? [row.text, row.causedBy, row.messageAt] : row.kind),
+    [["one", ["a"], "a"], ["two", ["b"], "b"], "trigger"]);
+});
+
 test("message ages distinguish repeated replies from tool narration", () => {
   const receivedAt = "2026-12-03T10:00:00.000Z";
   const userAt = "2026-12-03T10:02:00.000Z", saidAt = "2026-12-03T10:03:00.000Z";

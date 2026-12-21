@@ -6,7 +6,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { traceAttempts, otlpTracer, tracerFromEnv, tracesEndpoint, GENAI_SEMCONV, genAiProviderName } from "./trace.ts";
+import { traceUsage, traceAttempts, otlpTracer, tracerFromEnv, tracesEndpoint, GENAI_SEMCONV, genAiProviderName } from "./trace.ts";
 
 interface Posted {
   url: string;
@@ -84,12 +84,17 @@ test("a span ended with an error is sent, marked failed, without provider respon
   const posted: Posted[] = [];
   const tracer = otlpTracer("http://collector:4318", { fetchImpl: capturingFetch(posted) });
 
-  tracer.start("llm.round").end({}, new Error(`x${"y".repeat(1_000)}`));
+  tracer.start("chat agentbox").end({ "error.type": "capacity" }, Object.assign(new Error(`x${"y".repeat(1_000)}`), { status: 429 }));
+  tracer.start("chat agentbox").end({}, { status: "sensitive-value" });
   await tracer.flush();
 
   const [sent] = posted[0]!.body.resourceSpans[0].scopeSpans[0].spans;
   assert.equal(sent.status.code, 2, "STATUS_CODE_ERROR");
-  assert.equal(JSON.stringify(sent).includes("xyyyyy"), false);
+  assert.equal(sent.status.message, "Operation failed");
+  const attrs = Object.fromEntries(sent.attributes.map((a: {key: string; value: unknown}) => [a.key, a.value]));
+  assert.deepEqual(attrs["http.response.status_code"], { intValue: "429" });
+  assert.deepEqual(attrs["error.type"], { stringValue: "capacity" });
+  assert.doesNotMatch(JSON.stringify(posted), /xyyyyy|sensitive-value/);
 });
 
 test("a bad trace-id hint gets a fresh valid one instead of a broken trace", async () => {
@@ -200,4 +205,14 @@ test("an ordinary retry advances the attempt without consuming the next round's 
   const attempt = traceAttempts("exec", 1);
   const profile = { label: "provider", model: "model" };
   assert.deepEqual([0, 0, 1].map(round => attempt(round, profile)["agentbox.attempt"]), [1, 2, 1]);
+});
+
+test("OTLP cache details are subsets of the total, unknown counts stay absent", () => {
+  assert.deepEqual(traceUsage({ input_tokens: 3, cache_read_input_tokens: 5, cache_creation_input_tokens: 7, output_tokens: 0 }), {
+    "gen_ai.usage.input_tokens": 15, "gen_ai.usage.output_tokens": 0,
+    "agentbox.usage.cache_read_tokens": 5, "agentbox.usage.cache_write_tokens": 7,
+  });
+  assert.deepEqual(traceUsage({ input_tokens: 9, output_tokens: 1 }, "cache_unknown"),
+    { "gen_ai.usage.input_tokens": 9, "gen_ai.usage.output_tokens": 1 });
+  for (const state of ["missing", "invalid"] as const) assert.deepEqual(traceUsage({ input_tokens: 0, output_tokens: 0 }, state), {});
 });

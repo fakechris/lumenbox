@@ -1,3 +1,5 @@
+import type Anthropic from "@anthropic-ai/sdk";
+import { classifyFailure } from "./transient.ts";
 import { relations, type Access, type ResultRead, type CallLinks } from "./model-links.ts";
 import type { ModelContext } from "./model-context.ts";
 import { ModelCaptures } from "./model-capture.ts";
@@ -14,9 +16,13 @@ type Identity = {
   agentId: string; turnId: string; executionId: string; conversation: string; workId: string;
   continuation: number; round: number; attempt: number; provider: string; model: string;
 };
-type Start = Identity & { id: string; at: number };
+type Purpose = "summarize" | "brief" | "select" | "review" | "pitfall";
+type Scope = Pick<Identity, "agentId" | "conversation"> & { turnId?: string; workId?: string; executionId?: string };
+export type Aside = Scope & { calls?: ModelCalls };
+type Auxiliary = Scope & { turnId: string; purpose: Purpose; model: string; provider: string };
+type Start = (Identity & { purpose?: never } | Auxiliary & Partial<Identity>) & { id: string; at: number };
 type Metrics = {
-  status: "completed" | "failed" | "cancelled";
+  status: "completed" | "failed" | "cancelled" | "timeout";
   failure?: string; responseModel?: string; stop?: string | null;
   firstTextMs?: number; durationMs: number;
   input?: number; output?: number; cacheRead?: number; cacheWrite?: number;
@@ -27,36 +33,40 @@ type Row = Start | End | { id: string; read: ResultRead };
 // An observation never admits or resumes work. A missing end is unknown, including after a crash.
 export class ModelCalls {
   readonly captures = new ModelCaptures();
-  private incomplete = false;
+  // A failed write has a known owner even when it was the first row of the call.
+  private readonly gaps = new Set<string>();
   constructor(private readonly path: string, private readonly limit = 2 * 1024 * 1024) {}
 
-  private write(row: Row): void {
+  private write(row: Row, owner: Start): void {
     try {
       const line = JSON.stringify(row);
-      if (Buffer.byteLength(line) > 8192) { this.incomplete = true; return; }
+      if (Buffer.byteLength(line) > 8192) throw new RangeError("oversize index row");
       mkdirSync(dirname(this.path), { recursive: true });
       if ((statSync(this.path, { throwIfNoEntry: false })?.size ?? 0) >= this.limit) {
         renameSync(this.path, this.path + ".previous");
       }
       appendLine(this.path, line);
-    } catch { this.incomplete = true; }
+    } catch {
+      this.gaps.add(JSON.stringify([owner.agentId, owner.conversation, owner.turnId]));
+      if (this.gaps.size > 1024) this.gaps.delete(this.gaps.values().next().value!);
+    }
   }
 
-  start(identity: Identity) {
+  start(identity: Identity | Auxiliary) {
     const start = { ...identity, id: randomUUID(), at: Date.now() };
-    this.write(start);
+    this.write(start, start);
     let closed = false;
-    return { id: start.id, read: (read: ResultRead) => this.write({ id: start.id, read }), end: (result: Omit<Metrics, "durationMs">, textAt?: string) => {
+    return { id: start.id, read: (read: ResultRead) => this.write({ id: start.id, read }, start), end: (result: Omit<Metrics, "durationMs">, textAt?: string) => {
       if (closed) return;
       closed = true;
       this.write({ id: start.id, result: { ...result, durationMs: Math.max(0, Date.now() - start.at),
-        ...(textAt ? { firstTextMs: Math.max(0, Date.parse(textAt) - start.at) } : {}) } });
+        ...(textAt ? { firstTextMs: Math.max(0, Date.parse(textAt) - start.at) } : {}) } }, start);
     } };
   }
 
   read(agentId: string, conversation: string, turnId: string, reader?: { principal?: string }, access?: Access) {
     const rows = new Map<string, Start & { result?: Metrics; reads?: ResultRead[] }>();
-    let partial = this.incomplete;
+    let partial = this.gaps.has(JSON.stringify([agentId, conversation, turnId]));
     for (const path of [this.path + ".previous", this.path]) {
       try {
         for (const row of readRecords<Row>(path, () => { partial = true; })) {
@@ -77,9 +87,34 @@ export class ModelCalls {
     const related = access && relations(selected, rows.values(), access);
     const calls = selected.map(({ links, reads, ...row }) => ({
       ...row, reads: related?.visible(reads), included: related?.visible(links?.included),
-      ...(reader ? { capture: this.captures.read(row.id, reader.principal) } : {}),
+      ...(reader ? { capture: this.captures.read(row.id, reader.principal), captureReason: this.captures.reason(row.id, reader.principal) } : {}),
     }));
     return { calls, partial, children: related?.children, truncated: related?.truncated };
+  }
+}
+
+// The caller supplies the turn identity. Never guess from an active agent or the clock.
+export async function observeAside(scope: Aside | undefined, purpose: Purpose,
+  profile: { model: string; label: string }, run: () => Promise<Anthropic.Message>, signal?: AbortSignal) {
+  if (!scope?.calls || !scope.turnId) return run();
+  const { calls, turnId, agentId, conversation, executionId, workId } = scope;
+  const call = calls.start({ agentId, conversation, turnId, executionId, workId, purpose, provider: profile.label, model: profile.model });
+  try {
+    const response = await run();
+    const u = response.usage;
+    call.end({ status: "completed", responseModel: response.model, stop: response.stop_reason,
+      input: u?.input_tokens, output: u?.output_tokens, cacheRead: u?.cache_read_input_tokens ?? undefined,
+      cacheWrite: u?.cache_creation_input_tokens ?? undefined });
+    return response;
+  } catch (error) {
+    // The SDK can wrap both deadline and caller aborts in the same exception.
+    // The combined signal retains the first reason even if both have fired.
+    const abort = error instanceof Error && (error.name === "AbortError" || error.name === "APIUserAbortError" || error.name === "TimeoutError");
+    if (signal?.aborted && (error === signal.reason || abort)) {
+      call.end({ status: signal.reason?.name === "TimeoutError" ? "timeout" : "cancelled" });
+    } else if (!signal && error instanceof Error && error.name === "AbortError") call.end({ status: "cancelled" });
+    else call.end({ status: "failed", failure: classifyFailure(error) });
+    throw error;
   }
 }
 

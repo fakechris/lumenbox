@@ -25,15 +25,18 @@ export const NEXT_FOCUS_CSS = `${NEXT_LAND_CSS}
 .need-scrim[hidden] { display: none; }
 .need-focus { position: fixed; top: 68px; left: 50%; transform: translateX(-50%); z-index: 45; width: min(560px, calc(100vw - 32px)); }
 .need-focus { max-height: calc(100vh - 168px); display: flex; flex-direction: column; overflow: hidden; }
-.need-focus { background: var(--surface); border: 1px solid var(--border-strong); border-radius: 16px; box-shadow: 0 20px 56px rgba(0,0,0,.22); }
+.need-focus { background: var(--surface); border: 1px solid var(--border-strong); border-radius: 16px; box-shadow: 0 16px 56px rgba(0,0,0,.15); }
 .need-focus[hidden] { display: none; }
 .need-focus-head { display: flex; align-items: center; gap: 8px; padding: 12px 16px; border-bottom: 1px solid var(--border); font-size: 13px; color: var(--muted); }
 .need-focus-head .focus-title { font-weight: 600; color: var(--text); }
 .need-focus-head .focus-nav { margin-left: auto; display: flex; align-items: center; gap: 4px; }
 .need-focus-head button { width: 26px; height: 26px; border-radius: 7px; display: grid; place-items: center; color: var(--soft); }
 .need-focus-head button:hover { background: var(--rail); color: var(--text); }
-.need-focus-body { padding: 14px 16px; overflow: auto; display: flex; flex-direction: column; gap: 10px; }
+.need-focus-body { padding: 20px; overflow: auto; display: flex; flex-direction: column; gap: 10px; }
 .need-focus-body .card-need, .need-focus-body .card-plain, .need-focus-body .card-stuck { max-width: none; align-self: stretch; background: transparent; border: 0; padding: 0; }
+.need-focus-body .elsewhere { color: var(--blue); text-decoration: none; overflow-wrap: anywhere; }
+.need-focus-body .elsewhere:hover { text-decoration: underline; }
+.need-focus-body .acts { margin-top: 6px; gap: 8px; }
 .need-focus-body .more { display: flex; flex-direction: column; gap: 8px; }
 .bubble-status { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; margin-bottom: 6px; }
 .bubble-status::before { content: ""; width: 7px; height: 7px; border-radius: 50%; flex: none; }
