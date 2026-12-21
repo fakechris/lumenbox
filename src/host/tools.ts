@@ -1124,9 +1124,10 @@ export function buildTools(
       {
         name: "ShowUI",
         description:
-          "Show the person a card you compose — a comparison table, a few options with a " +
-          "line of explanation each, a short form, a progress list — when prose would make " +
-          "them squint. It renders in the app and, as far as it can, in their chat.\n\n" +
+          "Show the person a card you compose when prose would make them squint. Use one when you are " +
+          "comparing three or more options side by side, showing a table of five or more rows, reporting " +
+          "progress through several steps, or asking the person to pick or approve something with a press. " +
+          "Otherwise answer in text. It renders in the app and, as far as it can, in their chat.\n\n" +
           "`components` is an A2UI v0.9 component list; one has id \"root\"; `children` is a plain JSON array of ids. " +
           "Every property but the content has a good default: leave the rest out. Available: Text (`text`, simple Markdown; " +
           "`variant` h1–h5, caption), Row, Column, List, Card (one `child`), Divider, Button (`child` is the id of a Text; `action` is " +
