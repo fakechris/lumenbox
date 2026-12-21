@@ -84,6 +84,9 @@ function openReviewPane(refLabel) {
 function renderEntityPills(node, text) {
   var refs = extractEntityRefs(text);
   if (!refs.length) return;
+  var mine = reviewTasks(next.agents[chat.agentId]);
+  refs = refs.filter(function (ref) { return matchReviewTask(mine, ref.label); });
+  if (!refs.length) return;
   var strip = el("div", "entity-strip");
   refs.forEach(function (ref) {
     var pill = el("button", "entity-pill", (ref.kind === "pr" ? "⎇ " : "◎ ") + ref.label);
