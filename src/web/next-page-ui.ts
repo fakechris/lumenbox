@@ -193,6 +193,10 @@ h2.group:first-child { margin-top: 0; }
 .context-bar span { background:#aa6337; }
 .context-bar span:nth-child(2) { background:#5a8e9c; }
 .context-bar span:nth-child(3) { background:#87837d; }
+.msg-time[open]:has(.call-card) { opacity: 1; }
+.call-records .call-card { font-size: 13px; line-height: 1.5; }
+.call-records .why { display: block; white-space: normal; overflow-wrap: anywhere; }
+.call-card pre.raw { color: var(--text); background: var(--bg); }
 .call-card { padding: 8px 0; border-bottom: 1px solid currentColor; }
 .call-card summary { cursor: pointer; font-weight: 600; }
 .msg-time-exact { display: block; margin-top: 2px; }
