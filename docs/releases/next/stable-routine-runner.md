@@ -1,3 +1,3 @@
 section: Fixed
 
-Adding an agent no longer changes an established routine default. Missed scheduled runs now show when the assigned agent was unavailable.
+Adding or renaming an agent no longer redirects established routine defaults. Missed runs show when their agent was unavailable. Agent changes are logged, and task access, desktop selection and skill authorship respect sandbox boundaries.

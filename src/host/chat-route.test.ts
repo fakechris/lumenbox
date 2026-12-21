@@ -222,14 +222,21 @@ test("a person chooses their home agent only among agents they may reach", async
   } finally { org.cleanup(); }
 });
 
-test("a single-machine installation with no default agent is answered by its first agent, as before", async () => {
+test("a single-machine default stays reachable and stable across roster changes", async () => {
   const org = organisation({ installation: { mode: "single-machine", ownerId: "local:owner" } });
   try {
     org.principals.save([{ id: "local:owner", name: "Owner", role: "admin", identities: ["feishu:ou_owner"] }]);
     for (const id of ["ana-box", "bob-box"]) org.registry.updateBox(id, { members: "everyone" });
     await org.write("feishu", "owner", "hello");
-    assert.equal(org.last()?.agent, org.registry.list()[0]!.id);
+    const original = org.last()!.agent;
+    assert.ok(original);
+    org.make("Alpha", "ana-box");
+    org.registry.update(original, { name: "Zulu" });
+    assert.notEqual(org.registry.list()[0]!.id, original);
     await org.write("feishu", "owner", "hello", "group");
-    assert.equal(org.last()?.agent, org.registry.list()[0]!.id);
+    assert.equal(org.last()?.agent, original);
+    assert.equal(org.route.coordinatorFor("local:owner")?.id, original);
+    await org.write("feishu", "owner", "again");
+    assert.equal(org.last()?.agent, original);
   } finally { org.cleanup(); }
 });

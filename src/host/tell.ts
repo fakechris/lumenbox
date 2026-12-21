@@ -1,3 +1,4 @@
+import { namedTarget } from "../identity-target.ts";
 /**
  * Tell (INV-1853): a member says one thing to the person in the middle of a turn and keeps working.
  *
@@ -362,7 +363,7 @@ async function attachments(context: ToolContext, named: readonly string[], conve
       file = { name: entry.split("/").pop()!, path: entry };
     } else {
       const board = context.tasks, task = board?.get(context.taskBinding?.taskId ?? "");
-      const item = task?.deliverables?.find(delivered => delivered.id === entry || delivered.name === entry);
+      const item = namedTarget(task?.deliverables ?? [], entry);
       const kept = item === undefined || task === undefined || board?.path == null ? undefined : readSnapshot(board.path, task.id, item);
       if (item === undefined || task === undefined || kept === undefined) return `${entry} is neither a path under ${work}/ nor a deliverable of the task this turn is on`;
       file = { name: item.name, deliverable: { task: task.id, id: item.id } };

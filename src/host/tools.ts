@@ -1,3 +1,4 @@
+import { agentTargetByName } from "../identity-target.ts";
 import { embeddedHostEnabled } from "../config.ts"; import { connectorTool, readCaller } from "./connector-tools.ts";
 import { beginComparison } from "./artifact-check.ts";
 import { offlineRefusal, taskCommand } from "./offline-task.ts";
@@ -2267,13 +2268,9 @@ function requireBox(context: ToolContext): BoxClient {
 function teammateNamed(context: ToolContext, raw: string): AgentRecord | undefined {
   const trimmed = raw.trim();
   if (trimmed === "") return undefined;
-  const lower = trimmed.replace(/^@/, "").toLowerCase();
+  const key = trimmed.replace(/^@/, "");
   const mates = teammatesFor(context);
-  return (
-    mates.find(record => record.id === trimmed) ??
-    mates.find(record => record.profile.name.toLowerCase() === lower) ??
-    context.registry.tryGet(trimmed)
-  );
+  return context.registry.tryGet?.(key) ?? agentTargetByName(mates, key);
 }
 
 function teammatesFor(context: ToolContext): AgentRecord[] {

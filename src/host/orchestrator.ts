@@ -1,3 +1,4 @@
+import { agentTargetByName, earliestAgent } from "../identity-target.ts";
 import { readPause, writePause } from "../agents/pause.ts";
 import { PermissionsPrefsStore } from "./permissions-store.ts";
 import { CustomConnectorStore, customConnectorsToMcpConfigs } from "./custom-connectors.ts";
@@ -671,7 +672,7 @@ export class Orchestrator {
    */
   readonly credentials = new CredentialChecks({
     agent: idOrName => {
-      const record = this.registry.tryGet(idOrName) ?? this.registry.list().find(entry => entry.profile.name === idOrName);
+      const record = this.registry.tryGet(idOrName) ?? agentTargetByName(this.registry.list(), idOrName);
       if (record === undefined) return undefined;
       const box = this.registry.boxOf(record.id);
       return { id: record.id, name: record.profile.name, boxId: box.id, ...(record.profile.tools !== undefined ? { tools: record.profile.tools } : {}), bundles: this.bundles.refsFor(box) };
@@ -2320,7 +2321,7 @@ export class Orchestrator {
 
   async reviewAnswer(input: AnswerReviewInput): Promise<AnswerVerdict> {
     let agent: AgentRecord | undefined;
-    try { agent = input.agentName === "" ? this.registry.list()[0] : this.registry.resolve(input.agentName); }
+    try { agent = input.agentId ? this.registry.tryGet(input.agentId) : input.agentName === "" ? undefined : this.registry.resolve(input.agentName); }
     catch { agent = undefined; }
     if (agent === undefined) return { category: "UNKNOWN", confidence: 0, reason: "agent unavailable" };
     return new AnswerReviewer({
@@ -2633,7 +2634,7 @@ export class Orchestrator {
   }
 
   ensureDefaultAgent(): AgentRecord | undefined {
-    return this.options.starterTeam === false ? undefined : this.registry.list()[0] ?? seedStarterTeam(this.registry, true)[0];
+    return this.options.starterTeam === false ? undefined : earliestAgent(this.registry.list()) ?? seedStarterTeam(this.registry, true)[0];
   }
 }
 /** The starter team, made in an empty registry where the installation starts with one (INV-2310); what was made. */

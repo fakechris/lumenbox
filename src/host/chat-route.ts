@@ -1,3 +1,4 @@
+import { earliestAgent } from "../identity-target.ts";
 /**
  * Who a chat message reaches (INV-2221, docs/109 §4).
  *
@@ -14,8 +15,7 @@
  *     it always was (the turn's own membership check refuses there, by name).
  *  4. In a direct message: the one agent they may reach, when there is exactly one — it is the only
  *     one they could mean (docs/22 §2: "the box's only agent, an error when ambiguous").
- *  5. On a single-machine installation only: its first agent, as before — one person, every agent
- *     theirs, and doors there were set up with no default. The registry this is given leaves out
+ *  5. On a single-machine installation only: prefer the earliest accessible resident. The registry this is given leaves out
  *     the agents of a box that cannot run here (INV-2310), so none of them is ever the answer.
  *  6. Nobody. A direct message is told so, with what to do; a room is told once, then left alone.
  *
@@ -153,7 +153,7 @@ export class ChatRoute {
     if (byDoor !== undefined && (!direct || mayEnterBox(registry.boxOf(byDoor.id), person.id))) return { agent: byDoor };
     const reach = direct ? this.reachable(person.id).filter(entry => entry.agent.profile.hidden !== true) : [];
     if (reach.length === 1) return { agent: reach[0]!.agent };
-    const first = principals.installation().mode === "single-machine" ? registry.list()[0] ?? this.deps.firstAgent() : undefined;
+    const first = principals.installation().mode === "single-machine" ? this.available(person.id) : undefined;
     if (first !== undefined) return { agent: first };
     if (direct) return { none: () => tr("agent.noneHere", locale) + (reach.length > 0 ? tr("agent.reachHint", locale, { roster: this.rosterOf(reach, locale) }) : "") };
     return { none: () => {
@@ -167,16 +167,22 @@ export class ChatRoute {
 
   /**
    * Who a call from this person that names no agent reaches when it came through no door (the MCP
-   * side door's "the coordinator", INV-2310): on a single-machine installation its first agent, as
-   * always; elsewhere their home agent, else the first in a box of their own, else the first in a
+   * side door's "the coordinator", INV-2310): their home agent, else the earliest resident
+   * in a box of their own, else the earliest resident in a
    * box they may enter; with no agent at all, the first one made (none where there is no starter
    * team); else nobody, and the caller says so. Never one in a box that cannot run.
    */
   coordinatorFor(principalId: string): AgentRecord | undefined {
+    return this.homeOf(principalId) ?? this.available(principalId);
+  }
+
+  private available(principalId: string): AgentRecord | undefined {
     const { registry } = this.deps;
-    if (this.deps.principals.installation().mode === "single-machine") return registry.list()[0] ?? this.deps.firstAgent();
-    const mayUse = registry.list().filter(agent => agent.profile.hidden !== true && mayEnterBox(registry.boxOf(agent.id), principalId));
-    return this.homeOf(principalId) ?? mayUse.find(agent => soleMember(registry.boxOf(agent.id)) === principalId) ?? mayUse[0] ?? (registry.list().length === 0 ? this.deps.firstAgent() : undefined);
+    const rows = registry.list();
+    const initial = rows.length ? undefined : this.deps.firstAgent();
+    const allowed = (initial ? [initial] : rows).filter(agent => !agent.profile.hidden && mayEnterBox(registry.boxOf(agent.id), principalId));
+    const own = allowed.filter(agent => soleMember(registry.boxOf(agent.id)) === principalId);
+    return earliestAgent(own) ?? earliestAgent(allowed);
   }
 
   /** The agent a direct message from this person reaches now, when they have one they may still enter. What the page marks. */

@@ -1,3 +1,4 @@
+import { namedTarget } from "../identity-target.ts";
 /**
  * File-based agent registry.
  *
@@ -406,7 +407,7 @@ export class AgentRegistry {
   }
 
   boxByName(name: string): BoxEntry | undefined {
-    return this.boxes.find(entry => entry.name === name || entry.id === name);
+    return namedTarget(this.boxes, name);
   }
 
   /** The box an agent lives in. A profile from before boxes were plural is the own box's. */

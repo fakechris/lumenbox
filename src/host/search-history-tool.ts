@@ -1,3 +1,4 @@
+import { agentTargetByName } from "../identity-target.ts";
 /**
  * `SearchHistory`: every recorded conversation of a member and its teammates, searched at once
  * (INV-1751). The index is transcript-index.ts; this is the tool's reading of it.
@@ -63,8 +64,7 @@ export function searchHistoryTool(context: Pick<ToolContext, "agent" | "registry
 
   let agents: string[] | undefined;
   if (word("agent") !== "") {
-    const named = word("agent").replace(/^@/, "").toLowerCase();
-    const found = [self, ...mates].find(record => record.id === word("agent") || record.profile.name.toLowerCase() === named);
+    const found = agentTargetByName([self, ...mates], word("agent").replace(/^@/, ""));
     if (found === undefined) return refused(`no agent "${word("agent")}" whose conversations you can read: you can search your own and your teammates'`);
     agents = [found.id];
   }

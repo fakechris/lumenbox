@@ -1,3 +1,4 @@
+import { namedTarget } from "../identity-target.ts";
 /**
  * Connection codes and runner credentials (INV-434): how a machine somewhere else
  * becomes one of this installation's boxes without anyone pasting a daemon token
@@ -244,7 +245,7 @@ export class ConnectCodeStore {
 
   /** Revokes a node and every box on it; answers the boxes' ids, so the caller can cut each one off. */
   revokeNode(nodeId: string, by: string): string[] | undefined {
-    const node = this.nodes.find(entry => entry.id === nodeId || entry.name === nodeId);
+    const node = namedTarget(this.nodes, nodeId);
     if (node === undefined) return undefined;
     const at = this.now().toISOString();
     node.revoked ??= { at, by };

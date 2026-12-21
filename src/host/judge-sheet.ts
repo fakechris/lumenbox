@@ -1,3 +1,4 @@
+import { agentTargetByName } from "../identity-target.ts";
 /**
  * The labelling sheet of Settings → Supervision → calibration (INV-1773): the latest verdicts, put
  * to a person as the judge's own yes-or-no question about what it read, without the judge's answer
@@ -84,7 +85,7 @@ function reviewedCall(registry: AgentRegistry, agentId: string, verdict: Product
 
 /** The text of one verdict as the page may show it, or undefined. */
 function partsOf(home: string, registry: AgentRegistry, verdict: ProductVerdict, mayRead: (agentId: string) => boolean): { agent: string; parts: SheetPart[] } | undefined {
-  const agent = registry.list().find(one => one.profile.name === verdict.agent || one.id === verdict.agent);
+  const agent = agentTargetByName(registry.list(), verdict.agent);
   if (agent === undefined || !mayRead(agent.id)) return undefined;
   if (verdict.locate.ledger === "answer-review") {
     if (verdict.locate.messageId === undefined) return undefined;

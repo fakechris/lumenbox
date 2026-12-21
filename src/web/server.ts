@@ -1,3 +1,4 @@
+import { namedTarget } from "../identity-target.ts";
 import { personRoot } from "../agents/principal-root.ts";
 import { ConversationLive } from "./conversation-live.ts";
 import { WorkGovernance, resourceKey } from "../host/work-governance.ts";
@@ -1476,7 +1477,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
         const scopes = orchestrator.scopes;
         if (scopes === undefined) return "Scopes are not available on this installation.";
         const all = scopes.list();
-        const target = all.find(scope => scope.name === name || scope.id === name);
+        const target = namedTarget(all, name);
         if (target === undefined) {
           const names = all.map(scope => scope.name).join(", ");
           return `No scope named "${name}". ${names !== "" ? `Existing: ${names}.` : "Create one under Settings → Scopes first."}`;
@@ -2882,6 +2883,8 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
   const stopExecutionFeed = orchestrator.turns?.onExecution((record, revision) => { const id = record.taskBinding?.taskId; const task = id ? orchestrator.tasks?.get(id) : undefined; if (task) { changeFeed.recordExecution(task, revision); broadcast({ type: "task_execution", taskId: task.id, revision }); } });
   const sideDoorTools = () => mcpServerTools({
     progressAccess: progressAccessForPrincipal,
+    mayReadAgent: (id,p) => mayEnterBox(registry.boxOf(id),p),
+    mayRunDefaultBox: p => mayEnterBox(registry.defaultBox(),p) && mandateWorld().mayDrive(p),
     registry, orchestrator, principals, workDir: workRootOf(registry.defaultBox()), log, coordinator: principalId => chatRoute.coordinatorFor(principalId), redact: text => outboundRedactor(vault.heldValues())(text), mayDrive: (agentId, principalId) => mayEnterBox(registry.boxOf(agentId), principalId) && mandateWorld().mayDrive(principalId), mayReadTask: (task, principalId) => (task.assigneeId !== undefined && registry.has(task.assigneeId) ? mayEnterBox(registry.boxOf(task.assigneeId), principalId) : task.requester === principalId), // INV-1668: a deliverable's bytes to whoever may see the task, as the web route has it
     stageWorld: sideDoorStage, changeFeed, listen: listener => { channelTurnListeners.add(listener); return () => channelTurnListeners.delete(listener); },
     notifyTask: (task, text) => { const chatKey = task.conversation === undefined ? undefined : conversations.chatKeyFor(task.conversation); if (chatKey !== undefined) void channels.pushToChat(chatKey, text, { kind: "notice", about: `supervisor flag on ${task.id}` }).catch((error: unknown) => log(`supervisor flag ${task.id}: notice not sent (${error instanceof Error ? error.message : String(error)})`));
@@ -5776,7 +5779,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
         if (route === "POST /api/boxes/revoke") {
           if (refusedRole("admin")) return;
           const body = await readJson(req);
-          const entry = registry.listBoxes().find(candidate => candidate.id === body.box || candidate.name === body.box);
+          const entry = namedTarget(registry.listBoxes(), body.box);
           if (entry === undefined || entry.id === registry.box.id) {
             send(res, 404, apiError("box-unregistered", { box: String(body.box ?? "") }));
             return;
@@ -5944,7 +5947,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
         if (route === "POST /api/bundles/attach") {
           if (refusedRole("admin")) return;
           const body = await readJson(req);
-          const box = typeof body.box === "string" ? registry.listBoxes().find(entry => entry.id === body.box || entry.name === body.box) : undefined;
+          const box = typeof body.box === "string" ? namedTarget(registry.listBoxes(), body.box) : undefined;
           if (box === undefined) {
             send(res, 404, apiError("box-missing", { box: String(body.box ?? "") }));
             return;

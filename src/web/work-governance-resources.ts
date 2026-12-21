@@ -310,7 +310,7 @@ export function governanceResources(deps: Dependencies): GovernanceAdapter {
             condition: "matchingMessage",
             next: undefined,
             paused: row.paused ?? false,
-            agent: row.runAs,
+            runnerId: host.scheduler.runnerDecision(row).agent,
           })),
         ]) {
           const key = routineResource(item);
@@ -319,9 +319,7 @@ export function governanceResources(deps: Dependencies): GovernanceAdapter {
             existing.conditions = [...new Set([...(existing.conditions ?? []), item.condition])];
             continue;
           }
-          const agentId = item.agent
-            ? (host.registry.tryGet(item.agent)?.id ?? host.registry.list().find(agent => agent.profile.name === item.agent)?.id)
-            : undefined;
+          const agentId = item.runnerId;
           add(
             {
               key,
@@ -340,7 +338,7 @@ export function governanceResources(deps: Dependencies): GovernanceAdapter {
               unknown: ["existingExecutionsRemain", "futureCountUnbounded"],
               target: { slug: item.slug, boxId: item.boxId ?? "" },
             },
-            [key, item.agent, item.condition],
+            [key, agentId, item.condition],
           );
         }
       } catch {
