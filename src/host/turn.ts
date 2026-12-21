@@ -41,7 +41,7 @@ import type { AgentRecord, AgentRegistry } from "../agents/registry.ts";
 import type { AgentBus, InboundMessage } from "../agents/bus.ts"; import { speakersOf } from "./question-expiry.ts";
 import type { BoxClient } from "../box/client.ts";
 import type { Tracer } from "./trace.ts";
-import { GENAI_SEMCONV, genAiProviderName, truncateForEvent } from "./trace.ts";
+import { GENAI_SEMCONV, traceAttempts, truncateForEvent } from "./trace.ts";
 import type { DisplayLease } from "../box/display-lease.ts";
 import { STOPPED_REASON, type PolicyGate } from "./policy.ts";
 import type { Claims } from "./claims.ts";
@@ -1312,7 +1312,7 @@ async function runContextTurn(agent: AgentRecord, inbound: readonly InboundMessa
       ...(inbound[0]?.childScope?.worker ? { workerModel: profile.customModelSlot } : {}),
       model: profile.model,
       usage,
-      workId,
+      workId, turnId,
       conversation,
       // The same principal the turn's own rows carry: summarising a person's conversation
       // is that person's cost, and billing it to nobody made per-principal totals read low.
@@ -2125,6 +2125,7 @@ ${outcome.text}`;
   let shed = 0;
   // Successful rounds reset consecutive failures; cumulative retries remain bounded as well.
   let attempts = 0;
+  const traceAttempt = traceAttempts(executionId, continuation);
   // The incompressible-floor warning fires once per turn, not once per round.
   let floorWarned = false;
   // Set once a Stop hook has sent the model back, so it can do so at most once per turn.
@@ -2322,10 +2323,7 @@ ${outcome.text}`;
     const span = deps.tracer?.start(
       "chat agentbox",
       {
-        // semconv 1.37.0 names (INV-815); the deprecated `gen_ai.system` rides along until 0.5.0.
-        [GENAI_SEMCONV.attributes.providerName]: genAiProviderName(provider.label),
-        [GENAI_SEMCONV.attributes.legacySystem]: provider.label,
-        [GENAI_SEMCONV.attributes.requestModel]: provider.model,
+        ...traceAttempt(round, answering),
         // agento11y required: operation, conversation and agent identity.
         // turnId (not the long-lived thread `conversation`) maps to what agento11y shows
         // as one conversation: a single user request → agent response cycle with its
@@ -2339,8 +2337,6 @@ ${outcome.text}`;
         "agentbox.work_id": workId,
         "agentbox.turn_id": turnId,
         "agentbox.conversation": conversation,
-        "agentbox.round": round,
-        "agentbox.attempt": attempts + 1,
         // Which prompt, in parts, and which parts differ from the previous turn (INV-782):
         // `changed` is a comma list, empty when nothing moved, absent on a first turn.
         "agentbox.prompt.stable_hash": promptFingerprint.stable,
@@ -2393,7 +2389,7 @@ ${outcome.text}`;
       const error = deadline.failure ?? rawError;
       // The span ends failed however the round recovers — retried, shed, or given up on:
       // a retried failure is still a failed call, and that is what the trace should show.
-      span?.end(deadline.failure ? { "agentbox.stalled": true } : {}, error);
+      span?.end({ "error.type": classifyFailure(error), ...(deadline.failure ? { "agentbox.stalled": true } : {}) }, error);
       if (classifyFailure(error) === "transient" || outputProduced) {
         const held = reserveFailedModelSpend(answering, { agentId: agent.id, agentName: agent.profile.name, workId, turnId, conversation, round }, deps.spendLimits, deps.usage, recoveries);
         if (held.verdict?.kind === "warn") spendWarning = held.verdict.text;

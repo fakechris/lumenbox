@@ -556,3 +556,18 @@ test("a deferred built-in that reads outside, called through UseMcpTool, still m
   const own = [{ kind: "blocks", blocks: [{ type: "tool_use", id: "t2", name: "UseMcpTool", input: { tool: "PackTemplate", input: {} } }] }] as unknown as HistoryEntry[];
   assert.ok(!touchesExternalContent(own, readsExternalContent));
 });
+
+test("pitfall extraction bills the observed turn only when explicitly identified", async () => {
+  const owners: Array<string | undefined> = [];
+  const memory = new Rememberer({
+    registry: { tryGet: () => ({ profile: { name: "Ada" } }), contextWriteGuard: () => () => true } as never,
+    client: { messages: { create: async () => ({ content: [], usage: { input_tokens: 10 } }) } } as never,
+    provider: { label: "stub", model: "stub", maxTokens: 1024 } as never,
+    usage: { recordAside: (row: { turnId?: string }) => owners.push(row.turnId) } as never,
+    log: () => {},
+  });
+  for (const turnId of ["turn-1", undefined]) {
+    await memory.recordPitfall({ agentId: "ada", source: "loop", attempt: "test", detail: "no change", turnId });
+  }
+  assert.deepEqual(owners, ["turn-1", undefined]);
+});

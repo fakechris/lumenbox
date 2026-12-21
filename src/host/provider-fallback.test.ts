@@ -14,6 +14,7 @@ import { FallbackRuntimes, fallbackNames, nextFallback, switchLine, type Runtime
 import { resolveProvider, resolveProviderPreset, type ProviderProfile } from "./provider.ts";
 
 import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+import { otlpTracer } from "./trace.ts";
 import { TestBus } from "../agents/testing/bus.ts";
 
 useTempDirCleanup();
@@ -54,9 +55,19 @@ test("scenario: the plan runs out mid-work; the round finishes on the fallback, 
     const rows: { provider: string; model: string; outputTokens: number }[] = [];
     const usage = { record: (row: { provider: string; model: string; outputTokens: number }) => rows.push(row), notePromptCache: () => undefined, noteAnomaly: () => {} } as never;
     const events: TurnEvent[] = [];
-    const deps = { client: primaryClient, provider: primary, fallbacks, registry, bus, box: undefined, resolution: undefined, usage, onEvent: (event: TurnEvent) => events.push(event) };
+    const traces: Record<string, string>[] = [];
+    const tracer = otlpTracer("http://collector:4318", { fetchImpl: async (_, init) => {
+      for (const span of JSON.parse(String(init?.body)).resourceSpans[0].scopeSpans[0].spans) {
+        traces.push(Object.fromEntries(span.attributes.map(({ key, value }: { key: string; value: object }) => [key, Object.values(value)[0]])));
+      }
+      return new Response("");
+    } });
+    const deps = { tracer, client: primaryClient, provider: primary, fallbacks, registry, bus, box: undefined, resolution: undefined, usage, onEvent: (event: TurnEvent) => events.push(event) };
 
     await runTurn(ada, ask("summarise today"), new AbortController().signal, deps as never);
+    await tracer.flush();
+    assert.deepEqual(traces.map(t => [t["gen_ai.request.model"], t["gen_ai.provider.name"], t["agentbox.attempt"]]),
+      [[primary.model, "minimax", "1"], [backup.model, "backup", "2"]]);
     assert.equal(primaryCalls, 1, "MiniMax was asked once and not retried");
     assert.equal(backupCalls, 1, "the same round went to the backup");
     assert.match(JSON.stringify(registry.readTranscript(ada.id)), /Done on the backup/);
