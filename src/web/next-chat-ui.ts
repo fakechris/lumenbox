@@ -378,6 +378,7 @@ function unreadBubbles(thread, agent) {
       var mark = el("div", "unread-mark", agentRunning(agent) ? t("ui.next.chat.notReadYetBusy", { name: agent.name }) : t("ui.next.chat.notReadYet"));
       if (entry.canSendNow && !watchOnly()) {
         var send = el("button", "send-now", t(action));
+        send.title = t("ui.next.chat.interruptCapture");
         send.type = "button"; send.disabled = !chat.live || chatStopping() || chat.live.interrupting;
         send.addEventListener("click", function () { sendQueuedNow(entry.causedBy[0]); });
         mark.appendChild(send);

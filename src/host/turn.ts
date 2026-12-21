@@ -45,7 +45,7 @@ import { resultTracker } from "./model-links.ts";
 import { contextObserver } from "./model-context.ts";
 import { startModelCall, observeAside, type Aside } from "./model-calls.ts";
 import type { Tracer } from "./trace.ts";
-import { GENAI_SEMCONV, traceAttempts, truncateForEvent } from "./trace.ts";
+import { GENAI_SEMCONV, traceUsage, traceAttempts, truncateForEvent } from "./trace.ts";
 import type { DisplayLease } from "../box/display-lease.ts";
 import { STOPPED_REASON, type PolicyGate } from "./policy.ts";
 import type { Claims } from "./claims.ts";
@@ -2536,11 +2536,8 @@ ${outcome.text}`;
       }
     }
     span?.end({
-      [GENAI_SEMCONV.attributes.usageInputTokens]: usage.inputTokens,
-      [GENAI_SEMCONV.attributes.usageOutputTokens]: usage.outputTokens,
+      ...traceUsage(response.usage, metering),
       [GENAI_SEMCONV.attributes.responseModel]: response.model,
-      "agentbox.usage.cache_read_tokens": usage.cacheReadTokens,
-      "agentbox.usage.cache_write_tokens": usage.cacheWriteTokens,
       ...(cacheShare !== undefined ? { "agentbox.usage.cache_read_share": cacheShare } : {}),
     });
     pressure.observe(answering, response.usage);

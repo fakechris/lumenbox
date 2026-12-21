@@ -22,7 +22,7 @@ export type Aside = Scope & { calls?: ModelCalls };
 type Auxiliary = Scope & { turnId: string; purpose: Purpose; model: string; provider: string };
 type Start = (Identity & { purpose?: never } | Auxiliary & Partial<Identity>) & { id: string; at: number };
 type Metrics = {
-  status: "completed" | "failed" | "cancelled";
+  status: "completed" | "failed" | "cancelled" | "timeout";
   failure?: string; responseModel?: string; stop?: string | null;
   firstTextMs?: number; durationMs: number;
   input?: number; output?: number; cacheRead?: number; cacheWrite?: number;
@@ -95,7 +95,7 @@ export class ModelCalls {
 
 // The caller supplies the turn identity. Never guess from an active agent or the clock.
 export async function observeAside(scope: Aside | undefined, purpose: Purpose,
-  profile: { model: string; label: string }, run: () => Promise<Anthropic.Message>) {
+  profile: { model: string; label: string }, run: () => Promise<Anthropic.Message>, signal?: AbortSignal) {
   if (!scope?.calls || !scope.turnId) return run();
   const { calls, turnId, agentId, conversation, executionId, workId } = scope;
   const call = calls.start({ agentId, conversation, turnId, executionId, workId, purpose, provider: profile.label, model: profile.model });
@@ -107,7 +107,13 @@ export async function observeAside(scope: Aside | undefined, purpose: Purpose,
       cacheWrite: u?.cache_creation_input_tokens ?? undefined });
     return response;
   } catch (error) {
-    call.end({ status: error instanceof Error && error.name === "AbortError" ? "cancelled" : "failed", failure: classifyFailure(error) });
+    // The SDK can wrap both deadline and caller aborts in the same exception.
+    // The combined signal retains the first reason even if both have fired.
+    const abort = error instanceof Error && (error.name === "AbortError" || error.name === "APIUserAbortError" || error.name === "TimeoutError");
+    if (signal?.aborted && (error === signal.reason || abort)) {
+      call.end({ status: signal.reason?.name === "TimeoutError" ? "timeout" : "cancelled" });
+    } else if (!signal && error instanceof Error && error.name === "AbortError") call.end({ status: "cancelled" });
+    else call.end({ status: "failed", failure: classifyFailure(error) });
     throw error;
   }
 }
