@@ -20,6 +20,7 @@
  * is a note on the same delivery, never a second message.
  */
 
+import { tr } from "../i18n/messages.ts";
 import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { sha256 } from "./fetched.ts";
@@ -72,6 +73,7 @@ export interface RoutineResultRecord {
   at: string;
   agentId: string;
   agentName?: string;
+  ownerStatus?: true;
   /** Absent when the routine has no external chat delivery target (INV-2958). */
   deliver?: string;
   text: string;
@@ -276,7 +278,7 @@ export class RoutineResultLedger {
       if (options.deliver !== undefined && entry.deliver !== options.deliver) continue;
       if (options.agentId !== undefined && entry.agentId !== options.agentId) continue;
       if (options.saidOnly === true && entry.text === "") continue;
-      if (options.deliveredOnly === true && !wasDelivered(entry)) continue;
+      if (options.deliveredOnly === true && (entry.ownerStatus || !wasDelivered(entry))) continue;
       return entry;
     }
     return undefined;
@@ -346,6 +348,8 @@ export interface RoutineRun {
   agentName?: string;
   deliver: string;
   deliverWhen?: DeliverWhen;
+  /** A scheduled owner status, generated here without any turn text. */
+  ownerStatus?: import("../i18n/locale.ts").Locale;
   /** What the turn said, as `replySince` reads it. */
   said: string;
   silent?: { reason: string };
@@ -403,7 +407,11 @@ export const RECENT_CHAT_LINES = 12;
  */
 export async function finishRoutineRun(run: RoutineRun, deps: RoutineDeliveryDeps): Promise<RoutineDelivery> {
   const at = (run.at ?? new Date()).toISOString();
-  const text = run.said.trim();
+  const status = run.ownerStatus !== undefined && run.deliver === "main" && run.deliverWhen === "always" && !!run.source;
+  const text = status ? tr("routine.ownerStatus", run.ownerStatus, {
+    routine: run.slug.replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 80),
+    why: tr("routine.ownerStatus." + (run.result ?? "unreported"), run.ownerStatus),
+  }) : run.said.trim();
   // What this destination last heard from this routine: another room, or a send that
   // failed, is not "last time" (INV-802).
   const previous = deps.ledger.lastFor(run.slug, {
@@ -412,6 +420,7 @@ export async function finishRoutineRun(run: RoutineRun, deps: RoutineDeliveryDep
   });
   const base: Omit<RoutineResultRecord, "verdict" | "reason"> = {
     id: randomUUID(),
+    ...(status ? { ownerStatus: true as const } : {}),
     ...(run.source ? { source: run.source } : {}),
     slug: run.slug,
     at,
@@ -425,13 +434,13 @@ export async function finishRoutineRun(run: RoutineRun, deps: RoutineDeliveryDep
   };
   deps.ledger.record({ ...base, verdict: "pending", reason: "written before resolve" });
   // Business delivery separation (INV-2960): failed, blocked, or partial runs never pollute customer/business deliver chats.
-  if (run.result !== undefined && run.result !== "done") {
+  if (!status && run.result !== undefined && run.result !== "done") {
     const suppressed: RoutineResolution = { verdict: "silent", reason: `business delivery suppressed: routine run ended ${run.result}` };
     deps.log?.(`${run.slug}: ${suppressed.verdict} — ${suppressed.reason}`);
     deps.ledger.record({ ...base, ...suppressed, delivered: false });
     return suppressed;
   }
-  const resolution = await resolveRoutineResult(
+  const resolution: RoutineResolution = status ? { verdict: "push_now", reason: "owner status only, no routine content" } : await resolveRoutineResult(
     {
       slug: run.slug,
       text,
@@ -448,7 +457,7 @@ export async function finishRoutineRun(run: RoutineRun, deps: RoutineDeliveryDep
     deps.ledger.record({ ...base, ...resolution });
     return resolution;
   }
-  const gapsNote = deps.reconcile === undefined ? undefined : await deps.reconcile(run);
+  const gapsNote = status || deps.reconcile === undefined ? undefined : await deps.reconcile(run);
   const delivered = gapsNote === undefined ? text : `${text}\n\n${gapsNote}`;
   const resolved = { ...base, ...resolution, ...(gapsNote !== undefined ? { gapsNote } : {}) };
   // Written with the verdict before the send — as not delivered, so a door that hangs

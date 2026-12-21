@@ -811,7 +811,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
     // Names for rules written about a person (INV-156): the roster is the one place that knows a principal's name, and an operator should not have to paste a uuid.
     principalName: principalId => principals.list().find(person => person.id === principalId)?.name,
     principalIdentities: principalId => principals.list().find(person => person.id === principalId)?.identities,
-    // A scheduled skill that named a chat reports into it; without this a morning brief went to the main conversation, which no chat reads.
+    reportLocale: id => localeOfPerson(reach.ownerOf(id)?.id ?? ""),
     routineChat: (conversation, chatKey) => chatKey ? conversations.record(conversation, chatKey) : conversations.forget(conversation),
     chatKeyFor: conversation => conversations.chatKeyFor(conversation),
     ...routineDoors,
