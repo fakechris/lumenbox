@@ -163,7 +163,7 @@ import { type OrgSkillRoot, SkillCache } from "./skills.ts";
 import { parseSchedule, type Schedule, type Scheduled, Scheduler } from "./schedule.ts"; import { lastPersonMessage } from "./routine-idle.ts"; import { goalLimitAlerts } from "./continuous-work.ts";
 import { bindHeartbeat } from "./routine-runner.ts";
 import { heartbeatItems, heartbeatSlug, readStanding, standingBoxDir } from "./standing.ts";
-import { observeAside, type Aside } from "./model-calls.ts";
+import { observeAside, type Aside } from "./model-calls.ts"; import { CommentLedger, commentsPath } from "./comments.ts";
 import { UsageLog } from "./usage.ts"; import type { SpendLimits } from "./spend-limits.ts"; import { PersonRecords } from "./person.ts"; import { ORG_KNOWLEDGE_FILE, OrgKnowledge } from "./org-knowledge.ts"; import { MEMORY_CONFLICTS_FILE, MemoryConflicts } from "./memory-conflicts.ts"; import { boxRegistrationModeAt } from "./installation.ts"; import { Principals, principalsPath } from "./principals.ts";
 import { AcpDelegates } from "./acp-delegate.ts";
 import { worktreeState } from "./worktree-state.ts";
@@ -378,7 +378,7 @@ export class Orchestrator {
   /** The host's one record of each person (INV-1653); every turn reads it, the judge's kept preferences feed it, Settings → Mine edits it. The name reader is wired by the server, which knows the principals. */
   readonly people = new PersonRecords(join(agentboxHome(), "people.jsonl")); personName?: (principalId: string) => string | undefined;
   /** The organisation's knowledge, L1 (INV-1726): replayed now, read by member turns, never written on a personal installation. The server replaces `mode` with the desktop-aware reading. */
-  readonly orgKnowledge = new OrgKnowledge(join(agentboxHome(), ORG_KNOWLEDGE_FILE), { mode: () => boxRegistrationModeAt(principalsPath(), false), boxes: () => this.registry }); readonly conflicts = new MemoryConflicts(join(agentboxHome(), MEMORY_CONFLICTS_FILE)); readonly outboxDrafts = new OutboxDrafts(join(agentboxHome(), OUTBOX_FILE)); // pairs that disagree across layers (INV-1732); what waits for the person before it goes out (INV-1739)
+  readonly orgKnowledge = new OrgKnowledge(join(agentboxHome(), ORG_KNOWLEDGE_FILE), { mode: () => boxRegistrationModeAt(principalsPath(), false), boxes: () => this.registry }); readonly conflicts = new MemoryConflicts(join(agentboxHome(), MEMORY_CONFLICTS_FILE)); readonly outboxDrafts = new OutboxDrafts(join(agentboxHome(), OUTBOX_FILE)); readonly comments = new CommentLedger(commentsPath()); // pairs that disagree across layers (INV-1732); what waits for the person before it goes out (INV-1739)
   renderPerson(principalId: string | undefined): string | undefined { return this.people.render(principalId ?? this.people.operator, principalId === undefined ? "the operator" : (this.personName?.(principalId) ?? "the person")); }
   readonly generations = new BoxGenerations(line => console.error(`[box] ${line}`)); // which incarnation of each box a slow callback belongs to (INV-1476); a new one when a different boxd answers (INV-2838)
   readonly agentFacts = new AgentFacts(new ConversationState(join(agentboxHome(), "conversation-state.jsonl")), { working: id => this.bus.anyTurnOf(id), now: id => memberNow(this.registry, this.bus, id) }); // the four facts a sidebar row is drawn from (INV-1625); what waits is the person's own list, read per request (INV-2350)
@@ -1934,7 +1934,7 @@ export class Orchestrator {
       // The same cheap profile the summariser and the note-taker use: choosing memories is the least interesting work here.
       selectMemory: prompt => this.askCheaply(agent, prompt, "select", undefined, aside),
 
-      resultChecks: this.resultChecks, skillProvenance: this.skillProvenance, jobWatch: this.jobWatch, verifications: this.verifications, syncStanding: agentId => this.memoryMirror.sync(agentId), person: principalId => this.renderPerson(principalId), orgKnowledge: this.orgKnowledge, conflicts: this.conflicts, outbox: this.outboxDrafts, ...(this.spendLimits !== undefined ? { spendLimits: this.spendLimits } : {}),
+      resultChecks: this.resultChecks, skillProvenance: this.skillProvenance, jobWatch: this.jobWatch, verifications: this.verifications, syncStanding: agentId => this.memoryMirror.sync(agentId), person: principalId => this.renderPerson(principalId), orgKnowledge: this.orgKnowledge, conflicts: this.conflicts, outbox: this.outboxDrafts, comments: this.comments, ...(this.spendLimits !== undefined ? { spendLimits: this.spendLimits } : {}),
       ...(this.templateSetups.has(agent.id) ? { templateSetup: this.templateSetups.get(agent.id)! } : {}),
       templates: this.templates, hooks: this.hooks,
       routineOutbound: routineOutboundForHost(this, this.options),

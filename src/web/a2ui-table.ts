@@ -76,7 +76,7 @@ export class LumenboxTableElement extends A2uiLitElement<typeof TableApi> {
           ${columns.map(column => html`<th class=${column.align === "end" || column.kind === "number" ? "lb-end" : ""} @click=${() => sortOn(column.key)} style=${sortable ? "cursor:pointer" : ""}>${column.label}${this.sortBy === column.key ? (this.sortDesc ? " ↓" : " ↑") : ""}</th>`)}
         </tr></thead>
         <tbody>
-          ${sorted.map(row => html`<tr class=${selected.has(keyOf(row)) ? "lb-picked" : ""}>
+          ${sorted.map(row => html`<tr class=${selected.has(keyOf(row)) ? "lb-picked" : ""} data-row-key=${keyOf(row)}>
             ${props.selectable ? html`<td class="lb-sel"><input type="checkbox" .checked=${selected.has(keyOf(row))} @change=${() => toggle(row)}></td>` : nothing}
             ${columns.map(column => html`<td class=${column.align === "end" || column.kind === "number" ? "lb-end" : ""}>${cellOf(column.kind, row[column.key])}</td>`)}
           </tr>`)}

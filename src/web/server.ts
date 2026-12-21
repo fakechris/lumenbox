@@ -318,8 +318,7 @@ import {
 } from "../channels/strings.ts";
 import { CardLedger } from "../channels/card-ledger.ts";
 import { type DocReader, docReaderForChat, FeishuDocReader } from "../channels/feishu-docs.ts";
-import { costOfTasks, spendByDay, summariseSpend, type Rates } from "../host/spend.ts";
-import type { UsageRecord } from "../host/usage.ts";
+import type { Rates } from "../host/spend.ts"; import { spendResponse } from "./spend-route.ts";
 import { TOOL_BUDGET_WARNING } from "../host/mcp.ts";
 import { isMcpEntry } from "../host/scopes.ts";
 import {
@@ -328,7 +327,7 @@ import {
 } from "./mcp-server.ts";
 import { McpTokenStore } from "./mcp-tokens.ts";
 import { mountClientApi } from "./client-api/mount.ts";
-import { consolePrompt, promptAdmission, type SendMessageDeps, sendMessage } from "./send-message.ts";
+import { consolePrompt, promptAdmission, type SendMessageDeps, sendMessage } from "./send-message.ts"; import { commentDeliveryFor, commentRoute, INSTALLATION } from "./comment-routes.ts";
 import { recordSent } from "./client-api/chat-access.ts";
 import { keptUsage, removeAgent } from "../host/kept-files.ts"; import { keepToConfiguredLimit, limitBytesOf, limitState, withKeptState } from "../host/kept-limit.ts";
 import { reachOf, readerOf } from "./reach.ts";
@@ -2897,9 +2896,12 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
   bindForkBroadcast(orchestrator.pendingWork, conversationLive, orchestrator.bus, broadcast, forkUsageRecords);
   orchestrator.tasks?.onWorkChange(task=>broadcast({type:"task_changed",taskId:task.id,revision:task.updatedAt}));
   const stopExecutionFeed = orchestrator.turns?.onExecution((record, revision) => { const id = record.taskBinding?.taskId; const task = id ? orchestrator.tasks?.get(id) : undefined; if (task) { changeFeed.recordExecution(task, revision); broadcast({ type: "task_execution", taskId: task.id, revision }); } });
+  const principalReach = { // a principal's reach outside a request: the side door, and comments that waited (INV-3346)
+    mayDrive: (agentId: string, principalId: string) => mayEnterBox(registry.boxOf(agentId), principalId) && mandateWorld().mayDrive(principalId),
+    mayReadTask: (task: Task, principalId: string) => (task.assigneeId !== undefined && registry.has(task.assigneeId) ? mayEnterBox(registry.boxOf(task.assigneeId), principalId) : task.requester === principalId) };
   const sideDoorTools = () => mcpServerTools({
     progressAccess: progressAccessForPrincipal,
-    registry, orchestrator, principals, workDir: workRootOf(registry.defaultBox()), log, coordinator: principalId => chatRoute.coordinatorFor(principalId), redact: text => outboundRedactor(vault.heldValues())(text), mayDrive: (agentId, principalId) => mayEnterBox(registry.boxOf(agentId), principalId) && mandateWorld().mayDrive(principalId), mayReadTask: (task, principalId) => (task.assigneeId !== undefined && registry.has(task.assigneeId) ? mayEnterBox(registry.boxOf(task.assigneeId), principalId) : task.requester === principalId), // INV-1668: a deliverable's bytes to whoever may see the task, as the web route has it
+    registry, orchestrator, principals, workDir: workRootOf(registry.defaultBox()), log, coordinator: principalId => chatRoute.coordinatorFor(principalId), redact: text => outboundRedactor(vault.heldValues())(text), ...principalReach, // INV-1668: a deliverable's bytes to whoever may see the task, as the web route has it
     stageWorld: sideDoorStage, changeFeed, listen: listener => { channelTurnListeners.add(listener); return () => channelTurnListeners.delete(listener); },
     notifyTask: (task, text) => { const chatKey = task.conversation === undefined ? undefined : conversations.chatKeyFor(task.conversation); if (chatKey !== undefined) void channels.pushToChat(chatKey, text, { kind: "notice", about: `supervisor flag on ${task.id}` }).catch((error: unknown) => log(`supervisor flag ${task.id}: notice not sent (${error instanceof Error ? error.message : String(error)})`));
       else if (task.assigneeId !== undefined) void reach.tellOwner(task.assigneeId, text, { about: `supervisor flag on ${task.id}`, exempt: true }); }, // INV-1509; with no chat, the agent's own person (INV-2221)
@@ -2946,6 +2948,10 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
     ...questionSendCallbacks(questions, principals, () => soleAdmin(principals.list()),
       event => broadcast({ type: "prompt", ...withHandedFiles(event) })),
     failed: (agentId, message) => broadcast({ type: "error", agentId, message }) };
+  const commentDelivery = commentDeliveryFor({ comments: orchestrator.comments, tasks: orchestrator.tasks, surfaces, agentName: id => registry.tryGet(id)?.profile.name, reach: principalReach,
+    personName: id => principals.personOf(id)?.name, operatorName: orchestrator.people.operator, sendDeps, log, publicUrl: () => configuredPublicUrl() }); // anchored comments (INV-3346); the page reads a thread again whoever changed it
+  orchestrator.comments.onChange(({ id, target }) => broadcast(target.kind === "deliverable" ? { type: "comments_changed", id, taskId: target.taskId }
+    : { type: "comments_changed", id, agentId: target.agentId, conversation: target.conversation }));
   const { routineSwitch, start: startAccess } = clientStartAccess(orchestrator, registry); // the routine switch, the shelf and the skills: one with /api/v1 (INV-2264)
   const installationId = installationIdentity({ home: agentboxHome(), mode: () => principals.installation().mode, ownBoxId: registry.box.id, publicUrl: () => configuredPublicUrl() }); // INV-2751
   const v1 = mountClientApi({ tokens: mcpTokens, start: startAccess, principals, homeOf: id => chatRoute.homeOf(id), version: build.version, buildCommit: build.commit, signIns: () => signIns, attemptFrom, home: agentboxHome(), log, // /api/v1
@@ -2979,6 +2985,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
 
   let phoneRelay: ReturnType<typeof phoneRelayFor>;
   const configuredPublicUrl = (): string | undefined => process.env.AGENTBOX_PUBLIC_URL ?? loadConfig().env?.AGENTBOX_PUBLIC_URL;
+  void commentDelivery.sweep(); // comments that waited for somebody to be assigned while the host was down (INV-3346)
   // Admission by an Admin's activation, and "left" after a directory sync (INV-2202, docs/107): activation-routes.ts.
   const admissionDeps = { activations: new Activations(), directories, principals, credentials: directoryCredentials, fetch: options.directoryFetch ?? fetch,
     signOut: (id: string) => { epochs.bump(id); }, revokeTokens: (ids: readonly string[], signInOnly?: boolean) => { mcpTokens.revokeFor(ids, signInOnly); v1.endAccess(ids, signInOnly === true, "directory"); }, log,
@@ -3326,13 +3333,6 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
         }
       };
 
-      /** The local calendar day a record belongs to — the same one `spendByDay` keys on. */
-      const dayOfRecord = (record: UsageRecord): string => {
-        const at = new Date(record.at);
-        const pad = (value: number) => String(value).padStart(2, "0");
-        return `${at.getFullYear()}-${pad(at.getMonth() + 1)}-${pad(at.getDate())}`;
-      };
-
       const refusedRole = (need: Role, role = callerRole): boolean => {
         // One vocabulary (INV-537): the gateway's words were translated in `callerOf`, so
         // what arrives here is already `viewer | driver | admin` — or nothing, which is the
@@ -3625,62 +3625,10 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
           return;
         }
 
-        if (route === "GET /api/spend") {
+        if (route === "GET /api/spend") { // spend-route.ts
           if (refusedRole("admin")) return;
-          const records = orchestrator.usage.since(0, Number.MAX_SAFE_INTEGER);
-          const rates = configuredRates();
-          const day = url.searchParams.get("day") ?? undefined;
-          const work = url.searchParams.get("work") ?? undefined;
-          const taskId = url.searchParams.get("task") ?? undefined;
-
-          // Drill-down: one task, through the turns its own board history recorded.
-          if (taskId !== undefined) {
-            const task = orchestrator.tasks?.get(taskId);
-            if (task === undefined) {
-              send(res, 404, apiError("task-unknown", { task: taskId }));
-              return;
-            }
-            const runs = [...new Set(task.history.map(change => change.run).filter(run => run !== undefined))];
-            send(res, 200, {
-              report: summariseSpend(records, { turnIds: runs, rates, compacted: orchestrator.usage.compacted() }),
-              task: { id: task.id, title: task.title, status: task.status, history: task.history },
-            });
-            return;
-          }
-
-          if (work !== undefined) {
-            send(res, 200, {
-              report: summariseSpend(records, { workId: work, rates, compacted: orchestrator.usage.compacted() }),
-            });
-            return;
-          }
-
-          const inDay = day === undefined ? records : records.filter(record => dayOfRecord(record) === day);
-          const costed = costOfTasks(
-            (orchestrator.tasks?.list() ?? []).map(task => ({
-              id: task.id,
-              title: task.title,
-              status: task.status,
-              runs: [...new Set(task.history.map(change => change.run).filter(run => run !== undefined))],
-            })),
-            inDay,
-            rates
-          );
-          send(res, 200, {
-            days: spendByDay(records, rates),
-            day: day ?? null,
-            report: summariseSpend(records, {
-              ...(day !== undefined ? { day } : {}),
-              rates,
-              compacted: orchestrator.usage.compacted(),
-            }),
-            // Costed against the same window the report covers, so the rows and the total
-            // are answers to one question rather than two.
-            tasks: costed.filter(cost => !cost.unknown || day === undefined),
-            // How many were dropped, and why. Filtering them away silently makes a day with
-            // nothing costable read as a day with no tasks, which is a different claim.
-            tasksHidden: day === undefined ? 0 : costed.filter(cost => cost.unknown).length,
-          });
+          const got = spendResponse(url, orchestrator.usage, orchestrator.tasks, configuredRates());
+          send(res, got.status, got.body);
           return;
         }
 
@@ -4096,6 +4044,9 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
           return;
         }
 
+        if (await commentRoute(route, url, req, res, { comments: orchestrator.comments, delivery: commentDelivery, by: caller.userId ?? INSTALLATION, viewer: callerRole === "viewer",
+          world: { tasks: orchestrator.tasks, surfaces, nameOf: by => commentDelivery.nameOf(by), mayReadTask: task => mayReadTask(task), mayDrive: agentId => driveRefusal(agentId) === undefined },
+          readJson: () => readJson(req), send })) return;
         const delivered = await taskDeliveryRoute(route, { board: orchestrator.tasks, refused: () => refused(), readJson: () => readJson(req), mayRead: mayReadTask, by: caller.userId ?? "web", view: taskView }); if (delivered) { if (delivered.status) send(res, delivered.status, delivered.body); return; }
         const checkResponse = await resultCheckRoute(route, url, { checks: orchestrator.resultChecks, tasks: orchestrator.tasks, refused: write => refusedRole(write ? "admin" : "viewer"), mayRead: mayReadTask, readJson: () => readJson(req), by: caller.userId ?? "web" }); if (checkResponse) { if (checkResponse.status) send(res, checkResponse.status, checkResponse.body); return; }
         const recoveredReply = await deliveryRecoveryRoute(route, url, { recovery: replyRecovery, refused,

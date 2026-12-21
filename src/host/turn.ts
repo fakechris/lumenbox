@@ -385,7 +385,7 @@ export interface TurnDeps {
    */
   autoReview?: { mode(): ReviewMode; review(input: ReviewInput): Promise<Verdict> };
   /** Records which agent wrote into a skill. Absent means no record is kept. */
-  skillProvenance?: ToolContext["skillProvenance"]; jobWatch?: ToolContext["jobWatch"]; verifications?: ToolContext["verifications"]; outbox?: ToolContext["outbox"];
+  skillProvenance?: ToolContext["skillProvenance"]; jobWatch?: ToolContext["jobWatch"]; verifications?: ToolContext["verifications"]; outbox?: ToolContext["outbox"]; comments?: ToolContext["comments"];
   routineOutbound?: ToolContext["routineOutbound"];
   /**
    * Pushes the agent's standing files to its box before the turn reads them (INV-777), so the

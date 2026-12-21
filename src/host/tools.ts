@@ -19,9 +19,9 @@ import { inputValueHash, parseSensitiveInput, SENSITIVE_INPUT_TTL_MS } from "../
 import { approvalOf, computerWithVision, visionActionSchema, visionExpectSchema } from "./computer-vision.ts";
 import { deliveryLine, deliveryOf } from "../cua/delivery.ts";
 import { formatExec } from "./exec-format.ts";
-import { type TellContext, tellTool, withTellTool } from "./tell.ts"; import { reminderTool, withReminderTool } from "./reminders.ts"; import { searchHistoryTool, withSearchHistoryTool } from "./search-history-tool.ts";
+import type { TellContext } from "./tell.ts";
 import { ensureService, needsServiceValidation } from "./box-service.ts";
-import { foregroundOnEnd, onEndSchema, parseOnEnd } from "./job-end.ts"; import { VERIFY_TOOL, verifyTool, withVerifyTool } from "./verification-report.ts"; import { currentTaskOf, parseLevel, type Level } from "./autonomy-level.ts"; import { splitWhy, WHY_FIELD } from "./consent-case.ts"; import { describeDiscovery, DISCOVERY_FIELDS, parseDiscovery } from "./discovery.ts"; import type { JobWatch } from "./job-watch.ts"; import { deliverFileTool, withDeliverFileTool } from "./deliver-file-tool.ts"; import { promoteTool, withPromoteTool } from "./promote-tool.ts";
+import { foregroundOnEnd, onEndSchema, parseOnEnd } from "./job-end.ts"; import { currentTaskOf, parseLevel, type Level } from "./autonomy-level.ts"; import { splitWhy, WHY_FIELD } from "./consent-case.ts"; import { describeDiscovery, DISCOVERY_FIELDS, parseDiscovery } from "./discovery.ts"; import type { JobWatch } from "./job-watch.ts"; import { SIDE_TOOLS, withSideTools } from "./side-tools.ts"; import type { CommentsContext } from "./comments-tool.ts";
 /**
  * Tool definitions and dispatch.
  *
@@ -100,7 +100,7 @@ import { delegateRoute, routinePeerScope, routedScope, workerFields, runtimeId }
 import type { ModelRelay } from "./model-relay.ts";
 import { type OAuthGate, type OAuthProvider, oauthProvider, scrubToken, tokenHeaders } from "./oauth.ts";
 import { dingtalkWrite, feishuWrite } from "./office-write-tools.ts"; import { officeConnector } from "./office-write.ts";
-import { prepareDesktop, withOperationTool } from "./operation-tool.ts"; import { ORG_CORRECTION_TOOL, runOrgCorrectionTool, withOrgCorrectionTool } from "./org-correction-tool.ts"; import { OUTBOX_TOOL, runOutboxTool, withOutboxTool } from "./outbox-tool.ts"; import type { OutboxDrafts } from "./outbox-drafts.ts";
+import { prepareDesktop, withOperationTool } from "./operation-tool.ts"; import type { OutboxDrafts } from "./outbox-drafts.ts";
 import { type Orchestrations, parsePlan } from "./orchestrate.ts";
 import type { PendingWork } from "./pending-work.ts";
 import { awaitForkConsent } from "./fork-consent.ts";
@@ -145,7 +145,7 @@ function foregroundWindowMs(): number {
   return Number.isFinite(raw) && raw >= 1_000 ? Math.min(raw, 600_000) : 10_000;
 }
 
-export interface ToolContext extends TellContext {
+export interface ToolContext extends TellContext, CommentsContext {
   executionCheck?: ExecutionCheck;
   forkCauses?: import("./fork-events.ts").ForkEvent["causes"];
   delegation?: import("./work-brief.ts").ReadDelegation;
@@ -479,7 +479,7 @@ export const FORK_WITHHELD_TOOLS: ReadonlySet<string> = new Set([
   "SendToAgent",
   "CreateAgent",
   "UpdateAgent",
-  "Tasks", "DeliverFile",
+  "Tasks", "DeliverFile", "Comments",
   "HandBack",
   "ClaimWork",
   "RememberFact", "Promote", "CorrectOrgKnowledge", "Outbox", // a fork works; what goes to the person is its parent's to draft (INV-1739)
@@ -612,7 +612,7 @@ export const MAX_FORKS = 12;
  */
 export const BOOKKEEPING_TOOLS: ReadonlySet<string> = new Set([
   "TaskProgress",
-  "Tasks", "DeliverFile",
+  "Tasks", "DeliverFile", "Comments",
   "HandBack",
   "RememberFact",
   "SetTodos",
@@ -1769,7 +1769,7 @@ evidence: {
         required: ["action"],
       },
     }
-  ); withTellTool(tools); withReminderTool(tools); withSearchHistoryTool(tools); withDeliverFileTool(tools); withVerifyTool(tools); withPromoteTool(tools); withOrgCorrectionTool(tools); withOutboxTool(tools); // a task's deliverables (INV-1663); proposing an organisation item (INV-1729); correcting it (INV-1730); a draft for the person to approve (INV-1739)
+  ); withSideTools(tools);
 
   withHostTools(tools, hasHostRunner); // the door out of the box, or this computer's folders (INV-2394)
 
@@ -2464,6 +2464,7 @@ export async function dispatchTool(
 async function invokeTool(name: string, input: Record<string, unknown>, context: ToolContext,
   gated: Exclude<Awaited<ReturnType<typeof routineShellGate>>, { refused: string }>, run?: () => Promise<ToolOutcome>): Promise<ToolOutcome> {
   context.orchestrations?.beforeAction(context.conversation ?? MAIN_CONVERSATION, executionTarget(name, input), input);
+  const side = SIDE_TOOLS[name]; if (side) return side(context, input);
   switch (name) {
     case "RunOperation": return run ? run() : { text: "Missing operation.", isError: true };
     case "TaskProgress": return runTaskProgressTool(input, context);
@@ -3530,8 +3531,6 @@ async function invokeTool(name: string, input: Record<string, unknown>, context:
       }
     }
 
-    case "Tell": return tellTool(context, input); case "Reminder": return reminderTool(context, input); case "SearchHistory": return searchHistoryTool(context, input); // a note for later (INV-1878); search (INV-1751)
-    case "DeliverFile": return deliverFileTool(context, input); case VERIFY_TOOL: return verifyTool(context, input); case "Promote": return promoteTool(context, input); case ORG_CORRECTION_TOOL: return runOrgCorrectionTool(context, input); case OUTBOX_TOOL: return runOutboxTool(context, input); // INV-1663; INV-1378; INV-1730; INV-1739
     case "browser_verify_write":
       return { text: writePaths.verify(writePathKey(context.agent.id, context.conversation), String(input.mark ?? ""), (["done", "not_done", "unknown"] as const).find(v => v === input.verdict) ?? "unknown", String(input.evidence ?? "").slice(0, 300)) };
     case "browser_open":

@@ -27,16 +27,34 @@ function deliverablePreview(taskId, file) {
   var address = deliverableAddress(taskId, file.id), kind = PREVIEW_KIND[String(file.name || "").split(".").pop().toLowerCase()];
   var box = el("div", "preview"), save = el("a", "", t("ui.next.need.download"));
   save.href = address; save.setAttribute("download", file.name || "");
+  // A text or a picture takes comments where they point (INV-3346, next-comments-ui.ts); a recording does not, yet.
+  var state = kind === "text" || kind === "image" ? commentState({ kind: "deliverable", taskId: taskId, deliveryId: file.id, name: file.name }) : null;
+  var toggle = el("button", "act", t("ui.next.comments.toggle")), hint = el("div", "why", t(kind === "image" ? "ui.next.comments.hintImage" : "ui.next.comments.hintText"));
+  hint.hidden = true; toggle.classList.add("comment-toggle");
+  if (state) { state.on = false; state.toggled = null; state.marks = null; } // a preview drawn again starts reading, not commenting
   if (kind === "text") {
     fetch(address + "&inline=1").then(function (got) { return got.text(); }).then(function (text) {
-      box.insertBefore(/\\.md$/i.test(file.name) ? rich(text.slice(0, 20000), "report") : el("pre", "", text.slice(0, 20000)), save);
+      var shown = /\\.md$/i.test(file.name) ? rich(text.slice(0, 20000), "report") : el("pre", "", text.slice(0, 20000)), lines = null;
+      box.insertBefore(shown, save);
+      state.toggled = function () {
+        if (!lines) lines = commentableText(state, text.slice(0, 20000), /\\.csv$/i.test(file.name));
+        (state.on ? shown : lines).replaceWith(state.on ? lines : shown);
+      };
     }, failed);
   } else if (kind) {
     var media = document.createElement(kind === "image" ? "img" : "video");
     media.src = address + "&inline=1"; media.alt = file.name; if (kind === "video") media.controls = true;
-    box.appendChild(media);
+    box.appendChild(kind === "image" ? commentablePicture(state, media) : media);
   } else box.appendChild(el("p", "why", t("ui.next.delivered.noPreview")));
   box.appendChild(save);
+  if (!state) return box;
+  toggle.addEventListener("click", function () {
+    state.on = !state.on;
+    toggle.textContent = t(state.on ? "ui.next.comments.stop" : "ui.next.comments.toggle"); hint.hidden = !state.on;
+    if (state.toggled) state.toggled();
+  });
+  box.appendChild(toggle); box.appendChild(hint); box.appendChild(state.box);
+  loadComments(state);
   return box;
 }
 

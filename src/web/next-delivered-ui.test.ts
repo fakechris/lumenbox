@@ -11,7 +11,7 @@ interface Node {
   tag: string; cls: string; text: string; kids: Node[]; attrs: Record<string, string>; dataset: Record<string, string>;
   href?: string; src?: string; textContent?: string; parent?: Node; press?: () => void;
   appendChild(kid: Node): Node; insertBefore(kid: Node, before: Node): Node; remove(): void; setAttribute(name: string, value: string): void;
-  getAttribute(name: string): string | null; addEventListener(name: string, run: () => void): void;
+  getAttribute(name: string): string | null; addEventListener(name: string, run: () => void): void; classList: { add(name: string): void };
 }
 const el = (tag: string, cls = "", text?: unknown): Node => {
   const node: Node = {
@@ -21,6 +21,7 @@ const el = (tag: string, cls = "", text?: unknown): Node => {
     remove() { if (node.parent) node.parent.kids = node.parent.kids.filter(kid => kid !== node); },
     setAttribute(name, value) { node.attrs[name] = value; }, getAttribute(name) { return node.attrs[name] ?? null; },
     addEventListener(_name, run) { node.press = run; },
+    classList: { add: name => { node.cls += " " + name; } },
   };
   return node;
 };
@@ -38,6 +39,8 @@ function page(rows: unknown[] = []) {
     PREVIEW_KIND: { md: "text", png: "image" }, bytes: (size: number) => `${size} B`, rich: (text: string, cls: string) => el("div", cls, text),
     failed: (error: unknown) => { throw error; }, agentName: (id: string) => id, agoText: () => "now", reportBlock: () => el("div"), REPORT_ORDER: [],
     document: { createElement: (tag: string) => el(tag) }, openPanel: (id: string) => opened.push(id),
+    // Comments on a preview are next-comments-ui.test.ts's: here they are a box that is drawn and nothing more.
+    commentState: () => ({ box: el("div", "comments"), threads: [] }), loadComments: () => {}, commentableText: () => el("div"), commentablePicture: (_state: unknown, img: Node) => img,
     fetch: (address: string) => { fetched.push(address); return Promise.resolve({ text: () => Promise.resolve("# Release notes 0.4.18") }); },
   };
   return { drawn: pageFunctions(DRAWN, globals), globals, fetched, opened };

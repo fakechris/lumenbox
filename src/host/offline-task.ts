@@ -4,7 +4,7 @@ import type { ToolContext, ToolOutcome } from "./tools.ts";
 
 // An offline assignment uses only the work volume and the conversation that commissioned it.
 // A child Fork inherits its task binding. Do not let Tasks switch to another assignment.
-const local = new Set(["read_file", "write_file", "edit_file", "list_dir", "DeliverFile", "AskUser", "Fork", "FindMcpTool", "Jobs", "Tell", "SetTodos", "SetPlan"]);
+const local = new Set(["read_file", "write_file", "edit_file", "list_dir", "DeliverFile", "Comments", "AskUser", "Fork", "FindMcpTool", "Jobs", "Tell", "SetTodos", "SetPlan"]);
 
 export function offlineRefusal(name: string, input: Record<string, unknown>, context: Pick<ToolContext, "tasks" | "taskBinding" | "boxKind">): ToolOutcome | undefined {
   const task = context.taskBinding && context.tasks?.get(context.taskBinding.taskId);
