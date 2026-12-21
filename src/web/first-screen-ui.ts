@@ -43,13 +43,13 @@ function sandboxTitle(box) { return box.yours ? t("ui.first.yours") : box.name; 
 function sandboxHeading(box) {
   var line = el("div", "sandbox-line"), head = el("button", "sandbox-head");
   head.setAttribute("aria-pressed", String(box.id === chat.box));
-  var act = box.state === "ready" || box.state === "preparing" ? undefined : sandboxActOf(box);
   head.title = sandboxTitle(box);
-  head.appendChild(el("span", "", head.title + (act ? "" : " ·")));
+  head.appendChild(el("span", "", head.title + " ·"));
   var state = el("span", "sandbox-state", t("ui.first.state." + box.state)); state.dataset.state = box.state;
   head.appendChild(state);
   head.addEventListener("click", function () { if (box.id && box.id !== chat.box) { chat.box = box.id; setChatTarget(""); render(); } });
   line.appendChild(head);
+  var act = box.state === "ready" || box.state === "preparing" ? undefined : sandboxActOf(box);
   if (act) {
     var press = el("button", "act", t(act.words, act.vars));
     press.disabled = !!boxes.starting;
