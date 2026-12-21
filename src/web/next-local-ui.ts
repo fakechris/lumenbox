@@ -60,7 +60,7 @@ export const NEXT_LOCAL_CSS = `
 .lpop .note { font-size: 12.5px; color: var(--muted); white-space: normal; } .lpop .offnote { font-size: 12.5px; color: var(--warn); }
 .lpop .confirm { border: 1px solid var(--border); border-radius: 10px; padding: 10px; display: grid; gap: 8px; font-size: 13px; background: var(--rail); }
 .lpop .free-on { color: var(--warn); font-size: 12.5px; }
-#composer-form .plus { flex: none; width: 44px; height: 44px; border-radius: 12px; border: 1px solid var(--border-strong); background: var(--surface); font-size: 20px; line-height: 1; cursor: pointer; color: var(--text); }
+#composer-plus { flex: none; width: 36px; height: 36px; border-radius: 50%; border: 0; background: transparent; font-size: 24px; line-height: 1; cursor: pointer; color: var(--soft); }
 .plusmenu {
   position: absolute;
   bottom: calc(100% - 8px);

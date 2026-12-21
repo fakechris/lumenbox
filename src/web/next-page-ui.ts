@@ -230,9 +230,61 @@ h2.group:first-child { margin-top: 0; }
 .livebar .live-text { -webkit-background-clip: text; background-clip: text; color: transparent; animation: live-shimmer 2.4s ease-in-out infinite; }
 @media (prefers-reduced-motion: reduce) { .livebar .live-text { animation: none; background: none; color: var(--soft); } }
 .composer { flex: none; padding: 10px 24px 16px; }
-.composer form { max-width: 780px; margin: 0 auto; display: flex; gap: 8px; align-items: flex-end; }
-.composer textarea { flex: 1; min-height: 44px; max-height: 180px; resize: none; padding: 10px 14px; line-height: 1.45; box-sizing: border-box; field-sizing: content; border-radius: 12px; border: 1px solid var(--border-strong); background: var(--surface); font: inherit; }
-#composer-send { height: 44px; padding: 0 16px; border-radius: 12px; display: inline-flex; align-items: center; justify-content: center; white-space: nowrap; }
+.composer form {
+  max-width: 780px; margin: 0 auto; padding: 4px 9px 9px; border-radius: 21px;
+  background: var(--surface); border: 1px solid var(--border);
+  box-shadow: 0 2px 4px rgb(31 26 23 / 5%), 0 0 0 4px color-mix(in srgb, var(--text) 3%, transparent);
+}
+.composer form:focus-within {
+  border-color: color-mix(in srgb, var(--text) 24%, var(--surface));
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--text) 5%, transparent);
+}
+#composer-text {
+  display: block; width: 100%; min-height: 58px; max-height: min(180px, 30dvh); field-sizing: content; resize: none;
+  padding: 10px 9px; border: 0; background: transparent; color: var(--text); font: inherit; font-size: 16px; line-height: 1.5;
+}
+#composer-text:focus-visible { outline: none; }
+#composer-text::placeholder { color: var(--muted); opacity: 1; }
+.composer-tools { display: flex; gap: 6px; align-items: center; }
+#chat-model {
+  flex: 0 1 auto; min-width: 0; width: auto; max-width: 100%; text-overflow: ellipsis; cursor: pointer;
+  height: 36px; padding-left: 11px; border: none; border-radius: 18px; color: var(--soft); background-color: transparent;
+}
+#chat-model:hover, #composer-plus:hover, #chat-model:focus-visible { background-color: var(--bg); color: var(--text); }
+#composer-plus:focus-visible { outline: 2px solid var(--accent); }
+@supports (appearance: base-select) {
+  #chat-model, #chat-model::picker(select) { appearance: base-select; }
+  #chat-model { align-items: center; field-sizing: content; white-space: nowrap; overflow: hidden; }
+  #chat-model::picker-icon { display: none; }
+  #chat-model > button { min-width: 0; overflow: hidden; padding: 0; border: none; background: transparent; color: inherit; font: inherit; }
+  #chat-model selectedcontent { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #chat-model::picker(select) {
+    padding: 5px; margin-block: 6px; border-radius: 15px; border: 1px solid var(--border);
+    min-width: min(230px, 85vw); max-width: min(380px, 90vw); max-height: min(320px, 55dvh);
+    background: var(--surface); color: var(--text); box-shadow: 0 6px 24px rgb(0 0 0 / 12%);
+  }
+  #chat-model option { padding: 9px 12px; border-radius: 10px; font-size: 14px; overflow-wrap: anywhere; white-space: normal; }
+  #chat-model option:is(:hover, :focus-visible) { background: var(--rail); color: var(--text); }
+  #chat-model option::checkmark { order: 1; margin-left: auto; color: var(--muted); }
+}
+#composer-send {
+  margin-left: auto; height: 36px; min-height: 36px; padding: 0 13px; border-radius: 20px; border: none;
+  display: inline-flex; align-items: center; justify-content: center; white-space: nowrap; box-shadow: none;
+}
+#composer-send:not(.stop) { width: 36px; padding: 0; font-size: 0; background: var(--text); color: var(--surface); }
+#composer-form:has(#composer-text:placeholder-shown) #composer-send:not(.stop) { background: var(--muted); }
+#composer-send:not(.stop)::before {
+  content: ""; width: 20px; height: 20px; background: currentColor;
+  clip-path: polygon(12% 44%, 50% 6%, 88% 44%, 81% 51%, 55% 25%, 55% 94%, 45% 94%, 45% 25%, 19% 51%);
+}
+@media (pointer: coarse) {
+  #composer-plus, #composer-send:not(.stop), #composer-send.stop, #chat-model { min-height: var(--ctrl-lg); min-width: var(--ctrl-lg); }
+}
+@media (forced-colors: active) {
+  #composer-send:not(.stop) { width: auto; padding: 0 12px; font-size: 14px; }
+  #composer-send:not(.stop)::before { display: none; }
+  #composer-text:focus-visible { outline: 2px solid Highlight; }
+}
 .composer-quote {
   position: relative; width: fit-content; max-width: min(728px, calc(100% - 52px)); box-sizing: border-box; margin: 0 auto 8px max(0px, calc((100% - 780px) / 2 + 52px)); padding: 3px 4px 3px 12px;
   display: flex; align-items: center; gap: 6px; border: 1.5px solid var(--accent); border-radius: 999px; background: var(--bg); color: var(--accent);
@@ -674,9 +726,14 @@ ${NEXT_ACCOUNT_HTML}
     <div class="plusmenu" id="plus-menu" hidden></div>
     <div class="attachnote" id="attach-note" role="status" hidden></div>
     <div class="attachrow" id="attach-row" role="list" aria-label="{{ui.attach.list}}" hidden></div><input type="file" id="attach-input" multiple hidden>
-    <select id="chat-model" style="max-width:100%;width:auto;font-size:12px;padding:3px 6px" hidden aria-label="{{ui.next.session.pick}}" title="{{ui.next.session.pick}}"></select>
-    <form id="composer-form"><button type="button" class="plus" id="composer-plus" aria-label="{{ui.local.plus}}" title="{{ui.local.plus}}" hidden>+</button>
-      <textarea id="composer-text" rows="1"></textarea><button class="act-primary" id="composer-send" type="submit">{{ui.next.act.send}}</button></form>
+    <form id="composer-form">
+      <textarea id="composer-text" rows="1"></textarea>
+      <div class="composer-tools">
+        <button type="button" class="plus" id="composer-plus" aria-label="{{ui.local.plus}}" title="{{ui.local.plus}}" hidden>+</button>
+        <select id="chat-model" hidden aria-label="{{ui.next.session.pick}}" title="{{ui.next.session.pick}}"></select>
+        <button class="act-primary" id="composer-send" type="submit">{{ui.next.act.send}}</button>
+      </div>
+    </form>
   </div>
 </main>
 <aside class="screen" id="screen" aria-label="{{ui.next.screen.label}}" hidden>

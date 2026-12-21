@@ -27,6 +27,12 @@ function drawChatModel() {
   if (pick.hidden) return;
   var add = function (value, text) { var node = el("option", "", text); node.value = value; pick.appendChild(node); };
   pick.replaceChildren();
+  if (typeof HTMLSelectedContentElement !== "undefined") {
+    var label = el("button", "");
+    label.type = "button";
+    label.appendChild(el("selectedcontent", ""));
+    pick.appendChild(label);
+  }
   add("", t("ui.next.session.inherit", { name: got && got.model || "…" }));
   choices.forEach(function (row) { add(row.id, row.model); });
   if (saved && !choices.some(function (row) { return row.id === saved; })) add(saved, t("ui.next.session.unavailable"));

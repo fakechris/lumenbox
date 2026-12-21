@@ -183,25 +183,6 @@ header.bar select,
   justify-content: center;
 }
 
-/* Large tier (--ctrl-lg = 44px): chat composer row parity. */
-.composer textarea {
-  min-height: var(--ctrl-lg);
-  border-radius: var(--radius-lg);
-  line-height: 1.45;
-  field-sizing: content;
-}
-.composer .plus {
-  width: var(--ctrl-lg);
-  height: var(--ctrl-lg);
-  border-radius: var(--radius-lg);
-}
-#composer-send {
-  height: var(--ctrl-lg);
-  min-height: var(--ctrl-lg);
-  padding: 0 16px;
-  border-radius: var(--radius-lg);
-}
-
 /* Shared keyboard focus ring for form controls and action buttons. */
 select:focus-visible,
 input:not([type="checkbox"]):not([type="radio"]):focus-visible,

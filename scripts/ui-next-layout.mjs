@@ -62,6 +62,20 @@ try {
     const view = await box("#view"), composer = await box("#composer-text");
     inside(composer, { x: 0, width }, "the composer");
     assert.ok(composer.y + composer.height <= 900 + 1, `${where}: the composer is below the fold`);
+    // A long model name must not move the toolbar outside the writing surface or cover the draft.
+    await page.evaluate(() => {
+      window.layoutDirectory = modelReadiness.directory;
+      modelReadiness.directory = { model: "Long model name ".repeat(12), choices: [{ id: "short", model: "Short" }] };
+      drawChatModel();
+    });
+    const form = await box("#composer-form"), model = await box("#chat-model"), send = await box("#composer-send"), plus = await box("#composer-plus");
+    for (const control of [plus, model, send]) {
+      inside(control, form, "composer control");
+      assert.ok(control.y >= composer.y + composer.height - 1 && control.y + control.height <= form.y + form.height + 1, where + ": toolbar overlaps draft or leaves form");
+    }
+    assert.ok(plus.x + plus.width <= model.x && model.x + model.width <= send.x, where + ": composer controls overlap");
+    assert.ok(await page.locator("#chat-model").evaluate(el => el.scrollHeight <= el.clientHeight + 1), where + ": model label wraps outside control");
+    await page.evaluate(() => { modelReadiness.directory = window.layoutDirectory; delete window.layoutDirectory; drawChatModel(); });
     await page.locator("#need-pill .need-pill").click();
     await page.waitForSelector("#need-focus [data-result]");
     const focusBox = await box("#need-focus");
