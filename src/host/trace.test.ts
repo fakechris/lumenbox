@@ -6,7 +6,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { traceAttempts, otlpTracer, tracerFromEnv, tracesEndpoint, GENAI_SEMCONV, genAiProviderName } from "./trace.ts";
+import { traceUsage, traceAttempts, otlpTracer, tracerFromEnv, tracesEndpoint, GENAI_SEMCONV, genAiProviderName } from "./trace.ts";
 
 interface Posted {
   url: string;
@@ -205,4 +205,14 @@ test("an ordinary retry advances the attempt without consuming the next round's 
   const attempt = traceAttempts("exec", 1);
   const profile = { label: "provider", model: "model" };
   assert.deepEqual([0, 0, 1].map(round => attempt(round, profile)["agentbox.attempt"]), [1, 2, 1]);
+});
+
+test("OTLP cache details are subsets of the total, unknown counts stay absent", () => {
+  assert.deepEqual(traceUsage({ input_tokens: 3, cache_read_input_tokens: 5, cache_creation_input_tokens: 7, output_tokens: 0 }), {
+    "gen_ai.usage.input_tokens": 15, "gen_ai.usage.output_tokens": 0,
+    "agentbox.usage.cache_read_tokens": 5, "agentbox.usage.cache_write_tokens": 7,
+  });
+  assert.deepEqual(traceUsage({ input_tokens: 9, output_tokens: 1 }, "cache_unknown"),
+    { "gen_ai.usage.input_tokens": 9, "gen_ai.usage.output_tokens": 1 });
+  for (const state of ["missing", "invalid"] as const) assert.deepEqual(traceUsage({ input_tokens: 0, output_tokens: 0 }, state), {});
 });

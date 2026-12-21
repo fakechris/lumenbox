@@ -12,6 +12,8 @@ import type { MemoryJudge } from "./memory-judge.ts";
 import type { HistoryEntry } from "./compaction.ts";
 import { exchangesOf, NOT_THE_PERSON, payerOf, Rememberer, readsExternalContent, summariseExchange, touchesExternalContent } from "./remember.ts";
 
+import { ModelCalls } from "./model-calls.ts";
+import { join as joinPath } from "node:path";
 import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
 
 useTempDirCleanup();
@@ -558,16 +560,19 @@ test("a deferred built-in that reads outside, called through UseMcpTool, still m
 });
 
 test("pitfall extraction bills the observed turn only when explicitly identified", async () => {
+  const calls = new ModelCalls(joinPath(tempDir("pitfall-test-"), "calls"));
   const owners: Array<string | undefined> = [];
   const memory = new Rememberer({
     registry: { tryGet: () => ({ profile: { name: "Ada" } }), contextWriteGuard: () => () => true } as never,
     client: { messages: { create: async () => ({ content: [], usage: { input_tokens: 10 } }) } } as never,
     provider: { label: "stub", model: "stub", maxTokens: 1024 } as never,
-    usage: { recordAside: (row: { turnId?: string }) => owners.push(row.turnId) } as never,
+    usage: { calls, recordAside: (row: { turnId?: string }) => owners.push(row.turnId) } as never,
     log: () => {},
   });
   for (const turnId of ["turn-1", undefined]) {
-    await memory.recordPitfall({ agentId: "ada", source: "loop", attempt: "test", detail: "no change", turnId });
+    await memory.recordPitfall({ agentId: "ada", source: "loop", attempt: "test", detail: "no change", turnId, conversation: "topic" });
   }
   assert.deepEqual(owners, ["turn-1", undefined]);
+  assert.deepEqual(calls.read("ada", "topic", "turn-1").calls.map(r => [r.purpose, r.result?.status]), [["pitfall", "completed"]]);
+  assert.equal(calls.read("ada", "main", "turn-1").calls.length, 0);
 });

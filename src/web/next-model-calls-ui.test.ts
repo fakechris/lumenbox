@@ -32,6 +32,8 @@ test("auxiliary calls show their purpose without a fake round or a missing recor
   const summary = JSON.stringify(draw({ ...row, purpose: "summarize" }));
   assert.match(summary, /purpose.summarize/);
   assert.match(summary, /transient/);
+  const timeout = draw({ ...row, purpose: "brief", result: { status: "timeout" } });
+  assert.match(JSON.stringify(timeout), /calls.timeout/);
   assert.doesNotMatch(summary, /noContent|ordinal/);
   assert.match(JSON.stringify(draw({ ...row, captureReason: "expired" })), /calls.expired/);
   assert.match(JSON.stringify(draw(row)), /calls.noContent/);

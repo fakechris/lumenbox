@@ -402,6 +402,12 @@ It resets on the next round. It is independent of the retry budget. Failed spans
 `error.type` and a numeric HTTP status when available. The status message is always
 `Operation failed` because a provider error can echo the prompt or credentials.
 
+For each main-loop attempt, `gen_ai.usage.input_tokens` includes uncached input, cache reads
+and cache writes. The two `agentbox.usage.cache_*` token counts are breakdowns. Do not add
+them to that total or sum the same request across host and provider spans. Missing cache
+counts are omitted. The usage ledger keeps separate pricing classes and remains the source
+for costs because trace delivery is best effort.
+
 Off by default, configured three ways, first one wins:
 
 1. `PUT /api/admin/settings` with `{ "traceUrl": "http://opik:8080/api/v1/private/otel" }` —
@@ -428,7 +434,9 @@ Auxiliary calls have no recorded bodies or main-loop round number. Maintenance s
 turns and other calls without a reliable conversation and turn are not assigned by proximity.
 
 Use + to opt into capture for one ordinary message. It queues separately without interrupting
-the current turn. Capture is off by default. The host retains up to 32 calls across all users
+the current turn. Sending another message immediately can interrupt a capture in progress.
+For a work brief, a request deadline appears as a timeout and an explicit stop as cancellation.
+Capture is off by default. The host retains up to 32 calls across all users
 in memory until ten minutes after admission, including queue time. Restart discards captures.
 In organisations only the original requesting owner with current access can inspect the fields.
 The host checks access again on read. Selected fields include model, output limit, system and

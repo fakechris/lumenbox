@@ -318,7 +318,7 @@ export class Rememberer {
       const reply = await this.ask(
         input.agentId,
         buildPitfallPrompt({ source: input.source, attempt: input.attempt, detail: input.detail }),
-        input.principal, undefined, input.turnId, input.conversation
+        input.principal, undefined, { purpose: "pitfall", turnId: input.turnId, conversation: input.conversation }
       );
       const record = parsePitfall(reply, input.source);
       if (record === undefined || !guard()) return;
@@ -749,16 +749,21 @@ export class Rememberer {
     }
   }
 
-  private async ask(agentId: string, prompt: string, principal?: string, maxTokens = 1024, turnId?: string, conversation?: string): Promise<string> {
-    const scope = conversation ? { calls: this.deps.usage?.calls, agentId, conversation, turnId } : undefined;
-    const response = await observeAside(scope, "pitfall", this.deps.provider, () => this.deps.client.messages.create({
+  private async ask(
+    agentId: string, prompt: string, principal?: string, maxTokens = 1024,
+    origin?: { purpose: "pitfall"; turnId?: string; conversation?: string }): Promise<string> {
+    const { turnId, conversation } = origin ?? {};
+    const request = () => this.deps.client.messages.create({
       model: this.deps.provider.model,
       // Small: three lines of memory or six sentences of episode. A cap this tight is also a guard
       // against an extractor that decides to narrate. Maintenance asks for twice that: a JSON
       // list of ten proposals with their text does not fit in one thousand tokens.
       max_tokens: Math.min(maxTokens, this.deps.provider.maxTokens), ...effortConfig(this.deps.provider, "memory"),
       messages: [{ role: "user", content: prompt }],
-    }));
+    });
+    const response = origin && conversation
+      ? await observeAside({ calls: this.deps.usage?.calls, agentId, conversation, turnId }, origin.purpose, this.deps.provider, request)
+      : await request();
     this.deps.usage?.recordAside({
       kind: "memory", turnId, conversation,
       agentId,

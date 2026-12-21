@@ -151,10 +151,11 @@ export function workReviewer(host: Pick<import("./orchestrator.ts").Orchestrator
     if (!gate.allow) return;
     const { client, provider } = host.runtimeOf(agent.id);
     try {
+      const requestSignal = AbortSignal.any([signal, AbortSignal.timeout(30000)]);
       const response = await observeAside(meter.scope, "brief", provider, () => client.messages.create({
         model: provider.model, max_tokens: Math.min(768, provider.maxTokens),
         ...effortConfig(provider, "review"), system, messages: [{ role: "user", content: prompt }],
-      }, { signal: AbortSignal.any([signal, AbortSignal.timeout(30000)]) }));
+      }, { signal: requestSignal }), requestSignal);
       meter("brief", provider, response.usage);
       if (response.stop_reason !== "end_turn") return;
       return response.content.flatMap(block => block.type === "text" ? [block.text] : []).join("\n");

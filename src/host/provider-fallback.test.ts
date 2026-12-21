@@ -49,7 +49,11 @@ test("scenario: the plan runs out mid-work; the round finishes on the fallback, 
     let exhausted = true, primaryCalls = 0, backupCalls = 0;
     const capture = { params: [] as Anthropic.MessageCreateParams[] };
     const primaryClient = gateClient(fakeModel(() => { primaryCalls++; if (exhausted) throw TOKEN_PLAN_2056; return reply("Back on MiniMax."); }, { capture }), "minimax-acct", primary.label, rests);
-    const fallbacks: Runtime[] = [{ client: fakeModel(() => { backupCalls++; return reply("Done on the backup."); }, { capture }), provider: backup }];
+    const fallbacks: Runtime[] = [{ client: fakeModel(() => { backupCalls++;
+      const answer = reply("Done on the backup.");
+      answer.usage.cache_read_input_tokens = 11;
+      answer.usage.cache_creation_input_tokens = 5;
+      return answer; }, { capture }), provider: backup }];
     const registry = new AgentRegistry(join(root, "agents"));
     const ada = registry.create({ name: "Ada" });
     const bus = new TestBus(registry, async () => {});
@@ -73,6 +77,9 @@ test("scenario: the plan runs out mid-work; the round finishes on the fallback, 
     const local = calls.read(ada.id, traces[0]!["agentbox.conversation"]!, traces[0]!["agentbox.turn_id"]!).calls;
     assert.deepEqual(local.map(row => [row.model, row.result?.status, row.id]),
       [[primary.model, "failed", traces[0]!["agentbox.call_id"]], [backup.model, "completed", traces[1]!["agentbox.call_id"]]]);
+    assert.equal(traces[1]!["gen_ai.usage.input_tokens"], "19");
+    assert.equal(local[1]?.result?.input, 3);
+    assert.deepEqual(rows[0], { ...rows[0], inputTokens: 3, cacheReadTokens: 11, cacheWriteTokens: 5 }, "the ledger still prices each token class separately");
     assert.equal(primaryCalls, 1, "MiniMax was asked once and not retried");
     assert.equal(backupCalls, 1, "the same round went to the backup");
     assert.match(JSON.stringify(registry.readTranscript(ada.id)), /Done on the backup/);
