@@ -7,6 +7,7 @@
 
 import { type HostSecrets, resolveHostSecrets } from "./host-secrets.ts";
 import type { ToolContext, ToolOutcome } from "./tools.ts";
+import { vaultPrincipal } from "./turn-principal.ts";
 
 /** What a run produced, whichever runner ran it. */
 export interface HostRun {
@@ -27,8 +28,7 @@ export interface HostRun {
  */
 export function hostSecretsFor(context: ToolContext, asked: unknown, command: string, box: { id: string; name: string } | undefined): HostSecrets {
   const secrets = resolveHostSecrets(context.vault, Array.isArray(asked) ? (asked as unknown[]) : [], command, {
-    agentId: context.agent.id, agentName: context.agent.profile.name,
-    ...(context.caller?.userId !== undefined ? { principalId: context.caller.userId } : {}),
+    agentId: context.agent.id, agentName: context.agent.profile.name, ...vaultPrincipal(context.caller),
     scopeGrants: secretId => context.bundles?.grantsSecret(box, secretId) === true,
   });
   if (secrets.inEnvironment.length + secrets.toGit.length > 0) context.policy?.taint.mark(context.turnId ?? "", "vault");

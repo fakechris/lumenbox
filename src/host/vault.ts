@@ -159,10 +159,16 @@ export function vaultAuditPath(): string {
   return process.env.AGENTBOX_VAULT_AUDIT ?? join(agentboxHome(), "vault-audit.jsonl");
 }
 
+/**
+ * Who asks: the agent, and the person it runs for by roster id (`principalId`). `identity` is the sign-in they came by
+ * when it differs (INV-3375): a grant or a member's own key saved under it before INV-2819 is still theirs.
+ */
+export interface VaultCaller { agentId: string; principalId?: string; identity?: string }
+
 /** Whether a grant covers this caller right now. Exported for the coverage check before a run (credential-coverage.ts), which must agree with `resolve`. */
 export function grantCovers(
   grant: Grant,
-  caller: { agentId: string; principalId?: string },
+  caller: VaultCaller,
   now: number,
   where: SecretUse = "host"
 ): boolean {
@@ -180,11 +186,16 @@ export function grantCovers(
   if (caller.principalId !== undefined && grant.holder === `principal:${caller.principalId}`) {
     return true;
   }
+  // A grant saved under the sign-in before INV-2819 is still its owner's (INV-3375).
+  if (caller.identity !== undefined && grant.holder === `principal:${caller.identity}`) return true;
   // A `box:<id>` holder is matched by nobody here (INV-2808): it marks the sandbox a connector's key
   // belongs to, and that connector reads it. A personal installation's own-box grants were moved to `*`
   // once at start (vault-box-grants.ts); an organisation's stay as they are.
   return false;
 }
+
+/** A member's own key is read only by that member, under the roster id or the sign-in it was saved under. */
+const ownKey = (id: string, caller: VaultCaller) => matchesMember(id, caller.principalId) || (caller.identity !== undefined && matchesMember(id, caller.identity));
 
 export class Vault {
   private secrets: Secret[] = [];
@@ -290,18 +301,20 @@ export class Vault {
     return meta === undefined ? undefined : { ...meta, ...(meta.scopes !== undefined ? { scopes: [...meta.scopes] } : {}) };
   }
 
-  commandId(name: string, principal?: string): string {
-    return commandId(this.secrets, name, principal);
+  /** The stored address of a name for this person; `identity` finds a member's own key saved under their sign-in (INV-3375). */
+  commandId(name: string, principal?: string, identity?: string): string {
+    const found = commandId(this.secrets, name, principal);
+    return found === name && identity !== undefined ? commandId(this.secrets, name, identity) : found;
   }
 
   /**
    * Whether a live grant covers this caller, without resolving and without an audit
    * line — for deciding what to offer, not for handing anything out.
    */
-  covers(id: string, caller: { agentId: string; principalId?: string; scopeGrants?: boolean }, now: Date = new Date(), where: SecretUse = "host"): boolean {
+  covers(id: string, caller: VaultCaller & { scopeGrants?: boolean }, now: Date = new Date(), where: SecretUse = "host"): boolean {
     const secret = this.secrets.find(s => s.id === id);
     // A box's bundle or scope grants a secret to commands on this computer, never to a sandbox: that is the person's choice per secret.
-    return secret !== undefined && matchesMember(id, caller.principalId) &&
+    return secret !== undefined && ownKey(id, caller) &&
       ((where === "host" && !internalName(id) && caller.scopeGrants === true) || secret.grants.some(grant => grantCovers(grant, caller, now.getTime(), where)));
   }
 
@@ -316,12 +329,12 @@ export class Vault {
   }
 
   /** Usable login username for a website credential when a live grant covers the caller (INV-2792). */
-  usernameOf(id: string, caller: { agentId: string; principalId?: string; scopeGrants?: boolean }, now: Date = new Date(), where: SecretUse = "host"): string | undefined {
+  usernameOf(id: string, caller: VaultCaller & { scopeGrants?: boolean }, now: Date = new Date(), where: SecretUse = "host"): string | undefined {
     const secret = this.secrets.find(s => s.id === id);
     if (!secret?.username) return undefined;
     const allowed = (where === "host" && !internalName(id) && caller.scopeGrants === true)
       || secret.grants.some(grant => grantCovers(grant, caller, now.getTime(), where));
-    return allowed && matchesMember(id, caller.principalId) ? secret.username : undefined;
+    return allowed && ownKey(id, caller) ? secret.username : undefined;
   }
 
   /**
@@ -407,6 +420,7 @@ export class Vault {
       agentId: string;
       agentName?: string;
       principalId?: string;
+      identity?: string;
       /** True when the caller's scope grants this secret — decided by the ScopeStore. */
       scopeGrants?: boolean;
       /** Where it is used (INV-2496); a sandbox command needs a grant the person opened to the sandbox. */

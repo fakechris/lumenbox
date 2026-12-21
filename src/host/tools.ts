@@ -539,7 +539,7 @@ export function isForkConversation(conversation: string | undefined): boolean {
 }
 
 import { sandboxSecretsFor, sandboxSecretsNote, type SandboxConfigurationNeed } from "./sandbox-secrets.ts";
-import { askSecretTool } from "./ask-secret-tool.ts";
+import { askSecretTool } from "./ask-secret-tool.ts"; import { vaultPrincipal } from "./turn-principal.ts";
 export { FORK_PROMPT_LINE, HANDOFF_PREFIX, readHandoff, type Handoff } from "./fork-handoff.ts";
 
 const FORK_CONFIGURATION_NOTICES = new Map<string, string[]>();
@@ -2344,8 +2344,7 @@ async function connectorAuth(context: ToolContext, connector: string): Promise<{
   if (provider === undefined || context.oauth === undefined) return { refused: outcomeLine("refused", `${connector} is not a connected service here`) };
   const token = await context.oauth.bearerFor(`oauth:${connector}`, {
     agentId: context.agent.id,
-    agentName: context.agent.profile.name,
-    ...(context.caller?.userId !== undefined ? { principalId: context.caller.userId } : {}),
+    agentName: context.agent.profile.name, ...vaultPrincipal(context.caller),
     scopeGrants: context.bundles?.grantsSecret(boxOfAgent(context), `oauth:${connector}`) === true,
   });
   if (token === undefined) {
@@ -3482,8 +3481,7 @@ async function invokeTool(name: string, input: Record<string, unknown>, context:
       // not into the transcript, not through keystrokes.
       const value = context.vault.resolve(secretId, {
         agentId: context.agent.id,
-        agentName: context.agent.profile.name,
-        ...(context.caller?.userId !== undefined ? { principalId: context.caller.userId } : {}),
+        agentName: context.agent.profile.name, ...vaultPrincipal(context.caller),
         // The box's bundles grant it (INV-420/INV-539); an agent's own scope is not a
         // subject of authority any more. See the RunOnHost path for the whole reason.
         scopeGrants: context.bundles?.grantsSecret(boxOfAgent(context), secretId) === true,

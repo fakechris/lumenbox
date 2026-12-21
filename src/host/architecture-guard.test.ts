@@ -852,3 +852,54 @@ test("a web route never takes the sign-in identity for a roster id: it compares 
     "the sign-in identity used as a roster id: use personOf() / principals.resolve(identity).id, or yoursOf for boxes");
   assert.deepEqual(allowed.filter(snippet => !hits.some(hit => hit.line.includes(snippet))), [], "an allowed use that is gone: remove it from the list");
 });
+
+test("a turn reads its person's things by roster id: the Vault gets vaultPrincipal(caller), never the sign-in (INV-3375)", () => {
+  // `caller.userId` in a turn is the sign-in (`web:ada`); a `principal:` grant, a member's own key and permission prefs are
+  // kept under the roster's id, which the turn resolves when it starts (turn-principal.ts). Handing the sign-in to the Vault
+  // made a web-signed-in member's own key not theirs in their own turn.
+  const login = String.raw`(?<![\w.?])(?:context|deps|options)\.caller\??\.userId\b`;
+  const patterns = [
+    new RegExp(String.raw`\b(?:principalId|principal|ownerUserId|ownerPrincipalId|personId|owner)\s*:\s*${login}`),
+    new RegExp(String.raw`principal:\$\{${login}`),
+    new RegExp(String.raw`\b(?:commandId|covers|resolve|bearerFor|usernameOf)\??\.?\(.*${login}`),
+  ];
+  const offends = (line: string) => patterns.some(pattern => pattern.test(line));
+  for (const old of ["...(context.caller?.userId !== undefined ? { principalId: context.caller.userId } : {}),", "principalId: deps.caller?.userId,",
+    "{ ownerUserId: options.caller.userId }", "vault.commandId(name, context.caller?.userId)"]) assert.equal(offends(old), true, old);
+  for (const fine of ["...vaultPrincipal(context.caller),", "turnCaller(principalId, inbound[0]?.orgReader, this.options.personOf)", "const principal = context.caller?.userId;"])
+    assert.equal(offends(fine), false, fine);
+  // Where the sign-in is meant, or not yet moved, with how many and why. A count that no longer matches fails either way.
+  const sameCard = "a card or wait is answered where the person signed in; the web resolves its owner (waitOwner)";
+  const policy = "not yet moved: a policy request, its consent and its approval are keyed by the sign-in (rules bound to a roster id, per-person spend)";
+  const allowed: { path: string; snippet: string; count: number; why: string }[] = [
+    { path: "host/tools.ts", snippet: "{ principalId: context.caller.userId }", count: 3, why: sameCard }, // ShowUI, HandOverDesktop, AskUser
+    { path: "host/ask-secret-tool.ts", snippet: "{ principalId: context.caller.userId }", count: 1, why: sameCard },
+    { path: "host/verification-report.ts", snippet: "{ principalId: context.caller.userId }", count: 1, why: sameCard },
+    { path: "host/child-scope.ts", snippet: "{ principalId: context.caller.userId }", count: 1, why: "a child's admission carries the sign-in; its turn resolves it (turnCaller)" },
+    { path: "host/derived-execution.ts", snippet: "{ principalId: context.caller.userId }", count: 1, why: "a child's admission carries the sign-in; its turn resolves it (turnCaller)" },
+    { path: "host/tools.ts", snippet: "taskId:context.taskBinding?.taskId, principalId: context.caller?.userId,", count: 1, why: "an orchestration's children are admitted as the sign-in and resolve it" },
+    { path: "host/run-later-gate.ts", snippet: "{ principalId: context.caller.userId }", count: 1, why: policy },
+    { path: "host/outbox-tool.ts", snippet: "{ principalId: context.caller.userId }", count: 1, why: policy },
+    { path: "host/poppy-tools.ts", snippet: "principalId: context.caller?.userId,", count: 1, why: policy },
+    { path: "host/org-correction-tool.ts", snippet: "principalId: context.caller?.userId", count: 2, why: policy },
+    { path: "host/tools.ts", snippet: "principal: context.caller?.userId ?? \"\"", count: 1, why: policy },
+    { path: "host/tools.ts", snippet: "principalId: context.caller?.userId,", count: 1, why: policy },
+    { path: "host/turn.ts", snippet: "{ principalId: deps.caller.userId }", count: 2, why: "not yet moved: the model-call spend check (policy) and the turn's record" },
+    { path: "host/turn.ts", snippet: "{ principal: deps.caller.userId }", count: 2, why: "not yet moved: usage rows are billed to the sign-in" },
+    { path: "host/turn.ts", snippet: "workId, principalId: deps.caller?.userId,", count: 1, why: "not yet moved: a tool's effects are applied for the sign-in" },
+    { path: "host/site-learnings.ts", snippet: "{ principalId: context.caller.userId }", count: 1, why: "not yet moved: memory admission (mayEnterBox) is read by the sign-in" },
+  ];
+  const hits = sources().filter(file => file.path.startsWith("host/") || file.path.startsWith("agents/"))
+    .flatMap(file => file.text.split("\n").filter(offends).map(line => ({ path: file.path, line: line.trim() })));
+  const allowedHit = (hit: { path: string; line: string }) => allowed.find(entry => entry.path === hit.path && hit.line.includes(entry.snippet));
+  assert.deepEqual(hits.filter(hit => !allowedHit(hit)).map(hit => `${hit.path}: ${hit.line.slice(0, 160)}`), [],
+    "the sign-in handed on as the turn's person: use vaultPrincipal(caller) / personOf(caller) (turn-principal.ts)");
+  // Each entry counts the lines it alone explains (the more specific snippet wins).
+  const counted = new Map<(typeof allowed)[number], number>();
+  for (const hit of hits) {
+    const entry = allowed.filter(e => e.path === hit.path && hit.line.includes(e.snippet)).sort((a, b) => b.snippet.length - a.snippet.length)[0];
+    if (entry) counted.set(entry, (counted.get(entry) ?? 0) + 1);
+  }
+  assert.deepEqual(allowed.filter(entry => counted.get(entry) !== entry.count).map(entry => `${entry.path}: ${entry.snippet} (${counted.get(entry) ?? 0}, listed ${entry.count})`), [],
+    "an allowed use that changed: update its count, or remove it when it is gone");
+});

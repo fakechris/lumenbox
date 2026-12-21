@@ -8,7 +8,9 @@ import { peopleAnswerFor } from "../host/task-actors.ts";
 import { blockerProblem } from "../host/task-deps.ts";
 import { signOffView, type ChecksRecord } from "../host/review-settle.ts";
 
-export async function taskDeliveryRoute(route: string, deps: { board?: TaskStore; refused: () => boolean; readJson: () => Promise<Record<string, unknown>>; mayRead: (task: Task) => boolean; by: string; view: (task: Task) => unknown }) {
+export async function taskDeliveryRoute(route: string, deps: {
+  board?: TaskStore; refused: () => boolean; readJson: () => Promise<Record<string, unknown>>; mayRead: (task: Task) => boolean; by: (task: Task) => string; view: (task: Task) => unknown;
+}) {
   if (route !== "POST /api/tasks/delivery") return undefined;
   if (deps.refused()) return { status: 0, body: {} };
   if (!deps.board) return { status: 503, body: apiError("task-board-missing") };
@@ -17,7 +19,7 @@ export async function taskDeliveryRoute(route: string, deps: { board?: TaskStore
   if (input.expectedVersion !== undefined && typeof input.expectedVersion !== "string" || input.generation !== undefined && !Number.isInteger(input.generation) || input.epoch !== undefined && !Number.isInteger(input.epoch)) return { status: 400, body: apiError("task-delivery-version") };
   const task = deps.board.get(String(input.id ?? ""));
   if (!task || !deps.mayRead(task)) return { status: 404, body: apiError("task-none") };
-  const result = deps.board.deliveryCommand(task.id, input.action, deps.by, {
+  const result = deps.board.deliveryCommand(task.id, input.action, deps.by(task), { // as the task names them (INV-3375)
     ...(typeof input.note === "string" ? { note: input.note } : {}),
     ...(Array.isArray(input.evidence) ? { evidence: input.evidence.filter((e): e is string => typeof e === "string") } : {}),
     ...(typeof input.expectedVersion === "string" ? { expectedVersion: input.expectedVersion } : {}),
