@@ -13,6 +13,7 @@
 
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { BASIC_COMPONENTS, BASIC_FUNCTIONS, Catalog, MessageProcessor, STRICT_VALIDATION } from "@a2ui/web_core/v0_9";
 import { LUMENBOX_COMPONENTS } from "./show-ui-components.ts";
 import { SHOW_UI_FUNCTIONS } from "./show-ui-functions.ts";
@@ -92,10 +93,11 @@ export function compileSurface(input: ShowUiInput, existing: SurfaceRecord | und
     if (existing === undefined) return { ok: false, reason: `There is no card "${surfaceId}" to close.` };
     return { ok: true, send: [{ version: "v0.9", deleteSurface: { surfaceId } }], full: [] };
   }
-  // A data-only call (INV-1280): the card stays, the numbers move. `data` replaces the whole
-  // model; `patch` edits paths. Either is proved by replaying the surface with it appended.
+  // A data-only call (INV-1280): the card stays, the numbers move. `data` is the whole model as
+  // the agent now means it; `patch` edits paths. Either is proved by replaying the surface with it appended.
+  const before = existing === undefined ? undefined : agentData(existing);
   if (input.components === undefined && existing !== undefined && (input.data !== undefined || input.patch !== undefined)) {
-    const edits = dataMessages(surfaceId, input);
+    const edits = dataMessages(surfaceId, input, before);
     if (!edits.ok) return edits;
     const full = [...existing.messages, ...edits.send];
     const reason = proveSurface(full);
@@ -140,13 +142,18 @@ export function compileSurface(input: ShowUiInput, existing: SurfaceRecord | und
   if (!components.some(component => component.id === SHOW_UI_ROOT)) {
     return { ok: false, reason: `One component must have id "${SHOW_UI_ROOT}"; it is the one the card shows.` };
   }
-  const edits = dataMessages(surfaceId, input);
-  if (!edits.ok) return edits;
+  // A redraw is stored as a card built from nothing; what goes to a page already showing it only
+  // moves what the agent changed, so the person's own entries on the card stay (INV-3340).
+  const whole = dataMessages(surfaceId, input, undefined);
+  if (!whole.ok) return whole;
   const update: A2uiMessage = { version: "v0.9", updateComponents: { surfaceId, components } };
-  const full: A2uiMessage[] = [{ version: "v0.9", createSurface: { surfaceId, catalogId: SHOW_UI_CATALOG_ID } }, update, ...edits.send];
+  const full: A2uiMessage[] = [{ version: "v0.9", createSurface: { surfaceId, catalogId: SHOW_UI_CATALOG_ID } }, update, ...whole.send];
   const reason = proveSurface(full);
   if (reason !== undefined) return { ok: false, reason };
-  return { ok: true, send: existing === undefined ? full : full.slice(1), full };
+  if (existing === undefined) return { ok: true, send: full, full };
+  const moved = dataMessages(surfaceId, input, before);
+  if (!moved.ok) return moved;
+  return { ok: true, send: [update, ...moved.send], full };
 }
 
 /**
@@ -235,15 +242,23 @@ function unwrapItems(value: unknown): unknown {
  */
 export { SHOW_UI_FUNCTIONS };
 
-/** The data-model messages one call carries: `data` as the whole model, `patch` as paths. */
-function dataMessages(surfaceId: string, input: ShowUiInput): { ok: true; send: A2uiMessage[] } | { ok: false; reason: string } {
+/**
+ * The data-model messages one call carries: `data` as the whole model, `patch` as paths.
+ *
+ * With nothing drawn yet (`before` undefined) `data` is set at the root. On a card already
+ * showing, the root is not touched: setting it replaces the model, and with it what the person
+ * typed, ticked or dragged on the card that the agent never changed (INV-3340). Only the paths
+ * where `data` differs from the agent's last data are sent; a key it dropped is removed.
+ */
+function dataMessages(surfaceId: string, input: ShowUiInput, before: Record<string, unknown> | undefined): { ok: true; send: A2uiMessage[] } | { ok: false; reason: string } {
   const send: A2uiMessage[] = [];
   // The data model gets the same reading as component properties: a provider that wraps
   // every nested array as {"item": [...]} (INV-1285) otherwise leaves a Table with no rows.
   if (input.data !== undefined) {
     const data = unwrapItems(input.data);
-    if (data === null || typeof data !== "object" || Array.isArray(data)) return { ok: false, reason: "`data` is an object; components bind to it with {\"path\": \"/key\"}." };
-    send.push({ version: "v0.9", updateDataModel: { surfaceId, path: "/", value: data } });
+    if (!isRecord(data)) return { ok: false, reason: "`data` is an object; components bind to it with {\"path\": \"/key\"}." };
+    if (before === undefined) send.push({ version: "v0.9", updateDataModel: { surfaceId, path: "/", value: data } });
+    else for (const edit of dataEdits(before, data, "")) send.push({ version: "v0.9", updateDataModel: { surfaceId, ...edit } });
   }
   if (input.patch !== undefined) {
     if (!Array.isArray(input.patch)) return { ok: false, reason: "`patch` is an array of {path, value}, paths like \"/steps/1/status\"." };
@@ -254,6 +269,38 @@ function dataMessages(surfaceId: string, input: ShowUiInput): { ok: true; send: 
     }
   }
   return { ok: true, send };
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+/**
+ * Where `after` differs from `before`, as data-model edits: objects are walked key by key, any
+ * other value (an array, a number, a string) is replaced whole when it changed. No `value` removes
+ * the key (A2UI v0.9 keeps a null). A key that is empty cannot be addressed by a path and is skipped.
+ */
+function dataEdits(before: unknown, after: unknown, path: string): { path: string; value?: unknown }[] {
+  if (!isRecord(before) || !isRecord(after)) return isDeepStrictEqual(before, after) ? [] : [{ path, value: after }];
+  const edits: { path: string; value?: unknown }[] = [];
+  const at = (key: string) => `${path}/${key.replace(/~/g, "~0").replace(/\//g, "~1")}`;
+  for (const key of Object.keys(before)) if (key !== "" && !(key in after)) edits.push({ path: at(key) });
+  for (const key of Object.keys(after)) if (key !== "") edits.push(...dataEdits(before[key], after[key], at(key)));
+  return edits;
+}
+
+/** The data model the agent's own messages leave on a surface: what the page shows before anybody touches it. */
+function agentData(existing: SurfaceRecord): Record<string, unknown> {
+  const processor = new MessageProcessor([showUiCatalog()], undefined, { validationConfig: STRICT_VALIDATION });
+  try {
+    processor.processMessages(existing.messages as never);
+    const data = processor.getSurface(existing.surfaceId)?.dataModel.get("/") as unknown;
+    return isRecord(data) ? structuredClone(data) : {};
+  } catch {
+    return {};
+  } finally {
+    processor.dispose();
+  }
 }
 
 /** The name of a client-side function call anywhere in a component's actions, if one is there. */

@@ -9,6 +9,7 @@
 import { html, nothing, css, type TemplateResult } from "lit";
 import { A2uiLitElement } from "@a2ui/web_core/universal";
 import { TableApi } from "../host/show-ui-components.ts";
+import { tableColumns, type TableColumn } from "../host/show-ui-catalog.ts";
 import { badge, linkTarget } from "./a2ui-bits.ts";
 
 type Row = Record<string, unknown>;
@@ -28,7 +29,7 @@ export class LumenboxTableElement extends A2uiLitElement<typeof TableApi> {
 
   override render(): TemplateResult | typeof nothing {
     const props = this.controller?.props as unknown as {
-      columns: { key: string; label: string; align?: "start" | "end"; kind?: "text" | "badge" | "number" | "link" }[];
+      columns?: TableColumn[];
       rows: unknown;
       rowKey?: string;
       selectable?: boolean;
@@ -38,7 +39,7 @@ export class LumenboxTableElement extends A2uiLitElement<typeof TableApi> {
       caption?: string;
     } | undefined;
     if (!props) return nothing;
-    const columns = props.columns ?? [];
+    const columns = tableColumns(props.columns, props.rows);
     const keyField = props.rowKey ?? columns[0]?.key ?? "id";
     const rows: Row[] = Array.isArray(props.rows) ? (props.rows as unknown[]).filter((row): row is Row => row !== null && typeof row === "object") : [];
     const sortable = props.sortable !== false;

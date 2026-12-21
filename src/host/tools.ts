@@ -1126,39 +1126,34 @@ export function buildTools(
           "Show the person a card you compose — a comparison table, a few options with a " +
           "line of explanation each, a short form, a progress list — when prose would make " +
           "them squint. It renders in the app and, as far as it can, in their chat.\n\n" +
-          "`components` is an A2UI v0.9 component list. Available: Text (variant h1–h5, body, " +
-          "caption; simple Markdown), Row, Column, List, Card (layout; `children` is a list of " +
-          "ids, Card has one `child`), Divider, Button (`child` is the id of a Text; `action` is " +
-          "`{\"event\": {\"name\": \"...\", \"context\": {...}}}`), TextField (`label`, `value` " +
-          "bound as {\"path\": \"/field\"}), CheckBox, ChoicePicker (`options` of {label, value}, " +
-          "`variant` mutuallyExclusive or multipleSelection), and lumenbox's own Table (`columns` of {key, label}, " +
-          "`rows` inline or bound {\"path\": \"/rows\"}, `selectable` with the chosen keys in `value` bound " +
-          "{\"path\": \"/picked\"}, `caption`), Progress (`title`, `steps` [{label, status todo|doing|done|failed}] or " +
-          "`value` 0–100, `label`; update it in place by calling again with the same `surface` and new `data`), " +
-          "Markdown (`text`), Code (`text`, `language`, `variant` code|diff, `title`), Approve (`title`, `detail`, and a `context` that rides on both presses, e.g. " +
-          "`\"context\": {\"rows\": {\"path\": \"/picked\"}}`; presses come back as `approve`/`reject` with it), Chart (`kind` bar|line, `points` [{label, value}], `unit`), " +
-          `FilePreview (\`path\` under ${DOCKER_WORK}, \`lines\`), Badge (\`text\`, \`tone\` ok|warn|danger|info|neutral), ` +
+          "`components` is an A2UI v0.9 component list; one has id \"root\"; `children` is a plain JSON array of ids. " +
+          "Every property but the content has a good default: leave the rest out. Available: Text (`text`, simple Markdown; " +
+          "`variant` h1–h5, caption), Row, Column, List, Card (one `child`), Divider, Button (`child` is the id of a Text; `action` is " +
+          "`{\"event\": {\"name\": \"...\", \"context\": {...}}}`), TextField (`label`, `value` bound as {\"path\": \"/field\"}), CheckBox, " +
+          "ChoicePicker (`options` of {label, value}, `variant` mutuallyExclusive or multipleSelection), Tabs, Modal, Slider, DateTimeInput, Icon, " +
+          "and lumenbox's own Table (`rows` inline or bound {\"path\": \"/rows\"}; `columns` of {key, label, kind text|badge|number|link} " +
+          "only to order or name them, else the rows' fields; `selectable` with the chosen keys in `value` bound {\"path\": \"/picked\"}; " +
+          "`caption`), Progress (`steps` [{label, status todo|doing|done|failed}] or `value` 0–100, `title`, `label`), Markdown (`text`), " +
+          "Code (`text`, `language`, `variant` code|diff, `title`), Approve (`title`, `detail`, and a `context` that rides on both presses, e.g. " +
+          "`\"context\": {\"rows\": {\"path\": \"/picked\"}}`; presses come back as `approve`/`reject` with it), Chart (`points` [{label, value}], " +
+          `\`kind\` bar|line, \`unit\`), FilePreview (\`path\` under ${DOCKER_WORK}), Badge (\`text\`, \`tone\` ok|warn|danger|info|neutral), ` +
           "KeyValue (`items` [{key, value, tone?}]), Stat (`label`, `value`, `unit`, `delta`, `tone`; several in a Row), " +
-          "Callout (`tone`, `title`, `text` Markdown), Link (`text`, `to`: a box file path, a task id like t12, or an http(s) URL). " +
-          "A Table column may say `kind`: badge (status words colour themselves), number, link.\n\n" +
-          "Do not repeat `title` as a heading inside the card. A board card, as one example: a Row of three Stat; a Table with columns [{key:\"task\",label:\"卡\",kind:\"link\"}, " +
-          "{key:\"owner\",label:\"负责人\"}, {key:\"status\",label:\"状态\",kind:\"badge\"}, {key:\"need\",label:\"等你\"}] and rows bound " +
-          "{\"path\": \"/rows\"}; a Callout for the one thing that must not be missed; an Approve. One component must have id " +
-          "\"root\". Nothing else is in the catalog; a component outside it is refused with " +
-          "the reason. `children` is a plain JSON array of ids. A complete card:\n" +
+          "Callout (`tone`, `title`, `text` Markdown), Link (`to`: a box file path, a task id like t12, or an http(s) URL; `text`). " +
+          "Anything else is refused with the reason.\n\n" +
+          "Do not repeat `title` as a heading inside the card. A board card: a Row of three Stat, a Table with a badge status column, " +
+          "a Callout for the one thing that must not be missed, an Approve. A complete card:\n" +
           "[{\"id\":\"root\",\"component\":\"Column\",\"children\":[\"t\",\"go\"]}," +
           "{\"id\":\"t\",\"component\":\"Text\",\"text\":\"Ready?\"}," +
           "{\"id\":\"go\",\"component\":\"Button\",\"child\":\"gol\",\"action\":{\"event\":{\"name\":\"go\"}}}," +
           "{\"id\":\"gol\",\"component\":\"Text\",\"text\":\"Go\"}]\n\n" +
-          "When they press a button, you get a message like `[Action \"pick\" on card s1: " +
-          "{\"choice\": \"a\"}]` — the event name and context you wrote. To get a field's value " +
-          "back, bind it in the context: `\"context\": {\"name\": {\"path\": \"/name\"}}`. " +
-          "Your turn does not end: say what the card is for in a line and continue, or stop if " +
-          "you are waiting on it. Call again with the same `surface` and new `components` to redraw; with only `data` or " +
-          "`patch` to move what it shows (a Progress between tool calls, a Table's rows); `close: true` removes it. " +
-          "Layout also has Tabs, Modal, Slider, DateTimeInput, Icon; functions like formatNumber/formatDate/and/or/not " +
-          "may be called in properties as {\"call\": \"formatNumber\", \"args\": {...}}. Use AskUser for a plain question; use this when the " +
-          "shape of the information is the point.",
+          "A press comes back as a message like `[Action \"pick\" on card s1: {\"choice\": \"a\"}]` — your event name and context; " +
+          "to get a field's value back, bind it in the context: `\"context\": {\"name\": {\"path\": \"/name\"}}`. " +
+          "Your turn does not end: say what the card is for in a line and continue, or stop if you are waiting on it. " +
+          "The same `surface` again: new `components` redraw it; only `data` or `patch` moves what it shows (a Progress between " +
+          "tool calls) and keeps what the person entered; `close: true` removes it. A property may be computed on the page from the card's " +
+          "data, with no round trip to you: {\"call\": \"formatString\", \"args\": {\"value\": \"${multiply(a: ${/n}, b: 40)} g\"}}; also " +
+          "formatNumber, formatDate, pluralize, and/or/not, add, subtract, divide, equals, greater_than, less_than. Use AskUser for a " +
+          "plain question; use this when the shape of the information is the point.",
         input_schema: {
           type: "object",
           properties: {

@@ -15,11 +15,15 @@ import {
   parseActionText,
   SHOW_UI_CATALOG_ID,
   SHOW_UI_COMPONENTS,
+  SHOW_UI_FUNCTIONS,
   showUIRequiresPerson,
   showUiCatalog,
   SurfaceLedger,
+  type A2uiMessage,
   type SurfaceRecord,
 } from "./show-ui.ts";
+import { DataContext, MessageProcessor, STRICT_VALIDATION } from "@a2ui/web_core/v0_9";
+import { tableColumns } from "./show-ui-catalog.ts";
 import { dispatchTool, PERSON_FACING_TOOLS, FORK_WITHHELD_TOOLS } from "./tools.ts";
 
 import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
@@ -176,6 +180,15 @@ test("a Table is in the catalog with its rows and selection bound to the data mo
   assert.ok(!bad.ok && /Table.*columns/.test(bad.reason), bad.ok ? "" : bad.reason);
   const invented = compileSurface({ surface: "files", components: [{ id: "root", component: "Table", columns: [{ key: "a", label: "A" }], rows: [], striped: true }] }, undefined);
   assert.ok(!invented.ok && /striped/.test(invented.reason), invented.ok ? "" : invented.reason);
+  // Columns are optional (INV-3342): the rows' fields in first-seen order, a field that is a number wherever present is a number column.
+  const bare = compileSurface({ surface: "bare", components: [{ id: "root", component: "Table", rows: { path: "/rows" } }], data: { rows: [] } }, undefined);
+  assert.ok(bare.ok, bare.ok ? "" : bare.reason);
+  assert.deepEqual(tableColumns(undefined, [{ name: "a", size: 1 }, { size: null, name: "b", owner: "Mia" }, "junk"]), [
+    { key: "name", label: "name" }, { key: "size", label: "size", kind: "number" }, { key: "owner", label: "owner" },
+  ]);
+  assert.deepEqual(tableColumns([{ key: "x", label: "X" }], [{ y: 1 }]), [{ key: "x", label: "X" }], "named columns are the agent's");
+  const link = compileSurface({ surface: "l", components: [{ id: "root", component: "Link", to: "https://example.com/a" }] }, undefined);
+  assert.ok(link.ok, link.ok ? "" : link.reason);
 });
 
 test("Progress, Markdown, Code and Approve are in the catalog; an Approve without actions gets approve/reject events (INV-1280)", () => {
@@ -222,6 +235,64 @@ test("a data-only or patch call moves an existing card without resending compone
   assert.ok(tabs.ok, tabs.ok ? "" : tabs.reason);
   const image = compileSurface({ surface: "i", components: [{ id: "root", component: "Image", url: "https://x/y.png" }] }, undefined);
   assert.ok(!image.ok && /not in the catalog/.test(image.reason));
+});
+
+test("moving a card's data keeps what the person entered where the agent changed nothing; what it changed or dropped is the agent's (INV-3340)", () => {
+  const components = [
+    { id: "root", component: "Column", children: ["name", "steps"] },
+    { id: "name", component: "TextField", label: "Name", value: { path: "/name" } },
+    { id: "steps", component: "Progress", steps: { path: "/steps" } },
+  ];
+  const first = compileSurface({ surface: "form", components, data: { name: "", note: "x", steps: [{ label: "build", status: "doing" }] } }, undefined);
+  assert.ok(first.ok, first.ok ? "" : first.reason);
+  const existing: SurfaceRecord = { agentId: "a", agentName: "Ada", conversation: "main", surfaceId: "form", messages: first.full, at: "t" };
+  const next = { name: "", steps: [{ label: "build", status: "done" }] };
+  // The page: the agent's card, then the person types, then the agent's update arrives.
+  const page = (send: readonly A2uiMessage[]) => {
+    const processor = new MessageProcessor([showUiCatalog()], undefined, { validationConfig: STRICT_VALIDATION });
+    processor.processMessages(first.full as never);
+    processor.getSurface("form")!.dataModel.set("/name", "Mia");
+    processor.processMessages(send as never);
+    return processor.getSurface("form")!.dataModel.get("/") as Record<string, unknown>;
+  };
+  for (const call of [{ surface: "form", data: next }, { surface: "form", components, data: next }]) {
+    const moved = compileSurface(call, existing);
+    assert.ok(moved.ok, moved.ok ? "" : moved.reason);
+    assert.ok(moved.send.every(message => !("updateDataModel" in message) || message.updateDataModel.path !== "/"), "the root is never replaced on a card already showing");
+    const shown = page(moved.send);
+    assert.equal(shown.name, "Mia", "the agent sent the same empty name: the person's entry stays");
+    assert.deepEqual(shown.steps, next.steps, "what the agent changed is the agent's");
+    assert.ok(!("note" in shown), "a key the agent dropped is gone");
+    // Rebuilt from nothing (a reload, another page), the card is the agent's latest data.
+    const fresh = new MessageProcessor([showUiCatalog()], undefined, { validationConfig: STRICT_VALIDATION });
+    fresh.processMessages(moved.full as never);
+    assert.deepEqual(fresh.getSurface("form")!.dataModel.get("/"), next);
+  }
+  // When the agent does change a path the person edited, the agent's value wins: it said so.
+  const reset = compileSurface({ surface: "form", data: { ...next, name: "Bo" } }, existing);
+  assert.ok(reset.ok && page(reset.send).name === "Bo");
+});
+
+test("a card computes on the page from its own data: a bound number drives arithmetic with no round trip; other functions stay refused (INV-3341)", () => {
+  const text = { call: "formatString", args: { value: "${/n} bagels: ${multiply(a: ${/n}, b: 40)} g flour" } };
+  const drawn = compileSurface({ surface: "bake", components: [
+    { id: "root", component: "Column", children: ["n", "out"] },
+    { id: "n", component: "Slider", label: "Bagels", min: 1, max: 12, value: { path: "/n" } },
+    { id: "out", component: "Text", text },
+  ], data: { n: 3 } }, undefined);
+  assert.ok(drawn.ok, drawn.ok ? "" : drawn.reason);
+  const processor = new MessageProcessor([showUiCatalog()], undefined, { validationConfig: STRICT_VALIDATION });
+  processor.processMessages(drawn.full as never);
+  const surface = processor.getSurface("bake")!;
+  const read = (value: unknown) => new DataContext(surface, "/").resolveDynamicValue(value);
+  assert.equal(read(text), "3 bagels: 120 g flour");
+  surface.dataModel.set("/n", 7); // the person drags the slider
+  assert.equal(read(text), "7 bagels: 280 g flour");
+  assert.equal(read({ call: "greater_than", args: { a: { path: "/n" }, b: 6 } }), true, "a comparison can drive a visibility or a tone");
+  // Every name on the list is a function the catalog really has: a misspelt one would be admitted by the host and fail on the page.
+  assert.deepEqual([...showUiCatalog().functions.keys()].sort(), [...SHOW_UI_FUNCTIONS].sort());
+  const outside = compileSurface({ surface: "x", components: [{ id: "root", component: "Text", text: { call: "fetchJson", args: {} } }] }, undefined);
+  assert.ok(!outside.ok && /fetchJson/.test(outside.reason) && /multiply/.test(outside.reason), outside.ok ? "" : outside.reason);
 });
 
 test("Chart and FilePreview are in the catalog; a FilePreview path outside the work directory is refused with the bound (INV-1280, INV-1736)", () => {

@@ -79,6 +79,12 @@ test("a Table reads as a heading line and the first rows, then how many more are
   assert.equal(card.lines[8], "f7.txt | 70");
   assert.equal(card.lines[9], "… 2 more rows in the app");
   assert.equal(card.lines[10], "bytes");
+  // No columns named (INV-3342): the rows' own fields, in the order they first appear, the same reading as the page.
+  const bare = surfaceCard({
+    surfaceId: "bare", agentName: "Ada",
+    messages: [{ version: "v0.9", updateComponents: { surfaceId: "bare", components: [{ id: "root", component: "Table", rows: [{ name: "a.txt" }, { name: "b.txt", size: 2 }] }] } }],
+  });
+  assert.deepEqual(bare.lines, ["**name** | **size**", "a.txt | ", "b.txt | 2"]);
 });
 
 test("an Approve is two presses in a chat, Progress is a checklist, Code is fenced (INV-1280)", () => {

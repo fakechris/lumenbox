@@ -2,7 +2,7 @@
      title: ShowUI：agent 用 A2UI 组装卡片，网页渲染，飞书/钉钉降级
      family: decision
      status: current
-     updated: 2026-10-19
+     updated: 2026-12-21
 -->
 # 79. ShowUI：agent 用 A2UI 组装卡片，网页渲染，飞书/钉钉降级
 
@@ -165,3 +165,23 @@ lumenbox 自己的网页，不然意义不大。于是在同一套 A2UI 上，�
 `<script>`；diff 上色；Approve → `[Action "approve" on card d: {"env":"prod"}]`；Tabs + Slider +
 `formatString` 绑定值 + 路径 patch；Chart 柱/线与 patch 后重算；FilePreview 链接指向 `/api/file`。
 真实 app 的 Table + Approve 一次实测在合并、装新版后做（验收第 5 条）。
+
+## 12. 人填的值不被冲掉、页面上的计算、默认值（INV-3340..3342，2026-12-21）
+
+对照"模型写 UI 代码、在隔离运行时里执行"的做法后，决定不迁移：模型写的代码我们不执行，卡片仍然是数据，
+仍要降级到飞书。借用三点：
+
+- **更新不冲掉人填的值**（INV-3340）。卡片已在显示时，`data` 不再写根路径：web_core 在根路径上整体替换
+  数据模型，人填的输入框、拖过的滑块会一起消失。宿主改为与 agent 上一次的数据逐路径比较，只发变了的路径，
+  agent 去掉的键发不带 `value` 的更新（v0.9 里那就是删除；null 会被保留）。agent 没动过的路径上，人的值留着；
+  agent 动了的路径，以 agent 为准。宿主存的重建列表仍从空白建出 agent 的最新数据。
+- **页面上的计算**（INV-3341）。函数清单加上 web_core 0.9 自带的算术与比较：`add`、`subtract`、`multiply`、
+  `divide`、`equals`、`not_equals`、`greater_than`、`less_than`。滑块绑定 `/n`，文字写
+  `${multiply(a: ${/n}, b: 40)}`，人拖滑块，数字当场变，不用等 agent 一轮。它们在 web_core 里标为旧版，版本锁着；
+  升级去掉了，`show-ui.test.ts` 会失败，那时在我们自己的目录里定义。飞书不计算，只显示 agent 给的值。
+- **默认值够用**（INV-3342）。`Table` 的 `columns` 可省：按行里出现的字段取列，字段名做表头，处处是数字的列右对齐；
+  页面与飞书用同一个 `tableColumns`（`show-ui-catalog.ts`）。`Link` 的 `text` 可省：文件显示文件名，其它显示目标。
+  工具描述随之缩短，告诉模型"内容以外的属性都有默认值，不写"。
+
+仍然不做：模型写的 JS 在页面里执行、回复正文里混写的流式格式、自由 HTML。HTML 产物的出口是 box 里的文件，
+页面以沙箱方式打开（`/api/file`，CSP `sandbox`）；MCP 工具自带的界面见 [80](80-mcp-apps-host.md)。

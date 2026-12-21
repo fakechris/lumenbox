@@ -115,6 +115,7 @@ export class LumenboxLinkElement extends A2uiLitElement<typeof LinkApi> {
       return html`<a class="lb-link lb-link-report" href=${target.href} target="_blank" rel="noopener" @click=${open}>
         <video class="lb-report-still" style=${still} muted preload="metadata" src=${`${target.href}/video#t=0.5`}></video><span>${props.text ?? props.to}</span></a>`;
     }
-    return html`<a class=${`lb-link lb-link-${target.kind}`} href=${target.href} target=${external ? "_blank" : "_self"} rel=${external ? "noopener" : ""} title=${props.to}>${props.text ?? props.to}${external && target.host ? html` <span class="lb-link-host">${target.host}</span>` : nothing}</a>`;
+    const label = props.text ?? (target.kind === "file" ? props.to.split("/").pop() : props.to); // no text given: a file's name, else the target (INV-3342)
+    return html`<a class=${`lb-link lb-link-${target.kind}`} href=${target.href} target=${external ? "_blank" : "_self"} rel=${external ? "noopener" : ""} title=${props.to}>${label}${external && target.host ? html` <span class="lb-link-host">${target.host}</span>` : nothing}</a>`;
   }
 }
