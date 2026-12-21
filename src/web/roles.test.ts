@@ -323,6 +323,12 @@ test("approvals, grants, tokens and the restart answer to the boxes a person may
       assert.equal((await call(who, "/api/tasks/commit", { id: task.id })).status, 404);
     }
     assert.equal((await call("ada", "/api/tasks/update", { id: task.id, title: "Ada's updated task" })).status, 200);
+    // Signed in as web:ada, she is the roster's "ada": her request is recorded so, and she may drop it (INV-2819, INV-2971).
+    assert.equal((made.data.task as { requester?: string }).requester, "ada", "the requester is the roster id, not the sign-in");
+    const own = (await call("ada", "/api/tasks", { title: "Ada's errand", assigneeId: one })).data.task as { id: string };
+    const dropped = await call("ada", "/api/tasks/update", { id: own.id, status: "dropped" });
+    assert.equal(dropped.status, 200, JSON.stringify(dropped.data));
+    assert.equal((dropped.data.task as { status: string }).status, "dropped");
     const theirs = all.standing.find(grant => grant.agentId === two)!, ours = all.standing.find(grant => grant.agentId === one)!;
 
     assert.equal((await call("ada", "/api/policy/revoke", { fingerprint: theirs.fingerprint })).status, 403, "a driver does not revoke another box's grant");

@@ -41,8 +41,8 @@ export interface OrgConnectorRouteContext {
   role: "admin" | "driver" | "viewer" | "none";
   /** The roster's id of who asks (`principals.resolve`), not the sign-in identity. */
   personId?: string;
-  /** The sign-in identity, for a personal key saved under it before INV-2810. */
-  principalId?: string;
+  /** The sign-in identity, for a personal key saved under it before INV-2810; never a roster id. */
+  identity?: string;
   visibleBoxIds: readonly string[];
   body(): Promise<Record<string, unknown>>;
   send(status: number, body: unknown): void;
@@ -81,14 +81,14 @@ function carriesCredential(name: string, url: string | undefined, command: strin
   return sanitizeArgsSecrets([...(command ? command.split(/\s+/) : []), ...args], name).extracted.length > 0;
 }
 
-function bindingOf(record: OrgConnectorRecord, ctx: Pick<OrgConnectorRouteContext, "personId" | "principalId">) {
-  const keys = [ctx.personId, ctx.principalId].filter((k): k is string => k !== undefined);
+function bindingOf(record: OrgConnectorRecord, ctx: Pick<OrgConnectorRouteContext, "personId" | "identity">) {
+  const keys = [ctx.personId, ctx.identity].filter((k): k is string => k !== undefined);
   if (keys.length === 0) keys.push("default");
   for (const key of keys) if (record.memberBindings[key]) return { key, binding: record.memberBindings[key]! };
   return undefined;
 }
 
-function viewOf(record: OrgConnectorRecord, deps: OrgConnectorRouteDeps, ctx: Pick<OrgConnectorRouteContext, "personId" | "principalId" | "role">) {
+function viewOf(record: OrgConnectorRecord, deps: OrgConnectorRouteDeps, ctx: Pick<OrgConnectorRouteContext, "personId" | "identity" | "role">) {
   const mine = bindingOf(record, ctx);
   return {
     id: record.id,
@@ -276,7 +276,7 @@ export async function orgConnectorRoute(deps: OrgConnectorRouteDeps, ctx: OrgCon
       if (ctx.refusedAdmin()) return true;
       const owner = ctx.personId, record = deps.store.byId(String(body.id));
       const denied = () => { ctx.send(409, apiError("org-read-delegation")); return true; };
-      if (!owner || !ctx.principalId || !record?.readRevision || body.revision !== record.readRevision) return denied();
+      if (!owner || !ctx.identity || !record?.readRevision || body.revision !== record.readRevision) return denied();
       let grant: OrgConnectorRecord["routineGrant"];
       if (body.routine !== null) {
         const slug = typeof body.routine === "string" ? body.routine.trim() : "";

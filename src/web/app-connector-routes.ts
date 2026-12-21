@@ -101,8 +101,9 @@ export interface AppConnectorRouteContext {
   route: string;
   locale: string;
   role: "admin" | "driver" | "viewer" | "none";
-  principalId?: string;
-  /** The roster's id of who asks (`principals.resolve`); organisation connections key a person by it (INV-2810). */
+  /** The sign-in identity, for a record saved under it before INV-2819; never a roster id. */
+  identity?: string;
+  /** The roster's id of who asks (`principals.resolve`); connections and the catalog key a person by it (INV-2810, INV-2819). */
   personId?: string;
   principalName?: string;
   isOrganisation: boolean;
@@ -117,11 +118,15 @@ export interface AppConnectorRouteContext {
   log?(line: string): void;
 }
 
+/** Whether a stored owner is the caller: their roster id, or the sign-in identity a record was saved under before INV-2819. */
+const isCaller = (ctx: Pick<AppConnectorRouteContext, "personId" | "identity">, owner: string | undefined): boolean =>
+  owner !== undefined && (owner === ctx.personId || owner === ctx.identity);
+
 function canMutateConnector(ctx: AppConnectorRouteContext, item: CustomConnectorRecord): boolean {
   if (ctx.role === "admin") return true;
   if (ctx.role !== "driver") return false;
   if (item.scope !== "sandbox") return false;
-  if (item.ownerPrincipalId && ctx.principalId && item.ownerPrincipalId === ctx.principalId) return true;
+  if (isCaller(ctx, item.ownerPrincipalId)) return true;
   if (item.boxId && ctx.personalBoxId && item.boxId === ctx.personalBoxId) return true;
   return false;
 }
@@ -136,7 +141,7 @@ function callerOwnsVaultSecret(vault: AppConnectorVault, secretId: string, ctx: 
   const ownAgents = new Set(ctx.ownAgentIds ?? []);
   return found.grants.every(g => {
     if (g.holder === "*") return false;
-    if (ctx.principalId && g.holder === `principal:${ctx.principalId}`) return true;
+    if (g.holder.startsWith("principal:") && isCaller(ctx, g.holder.slice("principal:".length))) return true;
     if (ctx.personalBoxId && g.holder === `box:${ctx.personalBoxId}`) return true;
     if (g.holder.startsWith("agent:") && ownAgents.has(g.holder.slice(6))) return true;
     return false;
@@ -323,7 +328,7 @@ export async function appConnectorRoute(deps: AppConnectorRouteDeps, ctx: AppCon
     return orgSharedCatalogRoute(
       { store: deps.orgCatalog },
       {
-        route: ctx.route, role: ctx.role, principalId: ctx.principalId, principalName: ctx.principalName,
+        route: ctx.route, role: ctx.role, principalId: ctx.personId, principalName: ctx.principalName,
         personalBoxId: ctx.personalBoxId, body: ctx.body, send: ctx.send,
         refusedAdmin: () => ctx.refusedAdmin?.() ?? false,
         adminActRefused: a => ctx.adminActRefused?.(a) ?? false,
@@ -341,7 +346,7 @@ export async function appConnectorRoute(deps: AppConnectorRouteDeps, ctx: AppCon
         },
       },
       {
-        route: ctx.route, role: ctx.role, personId: ctx.personId, principalId: ctx.principalId,
+        route: ctx.route, role: ctx.role, personId: ctx.personId, identity: ctx.identity,
         visibleBoxIds: ctx.visibleBoxIds, body: ctx.body, send: ctx.send,
         refusedAdmin: () => ctx.refusedAdmin?.() ?? false,
         adminActRefused: a => ctx.adminActRefused?.(a) ?? false,
@@ -371,7 +376,7 @@ export async function appConnectorRoute(deps: AppConnectorRouteDeps, ctx: AppCon
     const runtimeAll = deps.mcpStatuses();
     // A record's server is the one of its own box and name (INV-2806): a same-named server elsewhere is not its status.
     const runtimeByKey = new Map(runtimeAll.map(srv => [`${srv.box ?? ""}\u0000${srv.name}`, srv]));
-    const visible = deps.store.listVisible({ admin, principalId: ctx.principalId, visibleBoxIds: ctx.visibleBoxIds }).map(raw => {
+    const visible = deps.store.listVisible({ admin, principalId: ctx.personId, identity: ctx.identity, visibleBoxIds: ctx.visibleBoxIds }).map(raw => {
       const item = !admin && raw.scope === "installation"
         ? (() => { const { command: _c, args: _a, env: _e, secretRefs: _r, ...rest } = raw; return { ...rest, secretIds: [] }; })()
         : raw;
@@ -523,7 +528,7 @@ export async function appConnectorRoute(deps: AppConnectorRouteDeps, ctx: AppCon
         source: parsed.source,
         scope,
         boxId,
-        ownerPrincipalId: ctx.principalId,
+        ownerPrincipalId: ctx.personId,
         transport: entry.transport,
         url: entry.url,
         authMode: entry.authMode,
@@ -583,7 +588,7 @@ export async function appConnectorRoute(deps: AppConnectorRouteDeps, ctx: AppCon
         description: typeof body.description === "string" ? body.description : undefined,
         agentId: typeof body.agentId === "string" ? body.agentId : undefined,
         boxId: targetBox,
-        ownerPrincipalId: ctx.principalId,
+        ownerPrincipalId: ctx.personId,
         ownsSecret: false,
       })
       : deps.store.upsert({
@@ -594,7 +599,7 @@ export async function appConnectorRoute(deps: AppConnectorRouteDeps, ctx: AppCon
         scope,
         boxId: targetBox,
         agentId: typeof body.agentId === "string" ? body.agentId : undefined,
-        ownerPrincipalId: ctx.principalId,
+        ownerPrincipalId: ctx.personId,
         secretIds: [],
         ownedSecretIds: [],
         discoveredTools: [],

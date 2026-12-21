@@ -71,7 +71,7 @@ test("GET /api/chat-channels/summary exposes non-secret channel status to driver
       route: "GET /api/chat-channels/summary",
       locale: "zh",
       role,
-      principalId: role === "driver" ? "alice" : "admin",
+      personId: role === "driver" ? "alice" : "admin",
       isOrganisation: true,
       visibleBoxIds: ["box-1"],
       body: async () => ({}),

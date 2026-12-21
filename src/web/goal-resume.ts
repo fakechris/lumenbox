@@ -8,11 +8,19 @@
 import type { ResumeProblem } from "../host/goal-loop.ts";
 
 /**
- * Who a resume is asked as: the requester itself when the session's own sign-in is the requester, else the roster's
- * person for the session; the operator's page, which names nobody, asks as "web".
+ * Who a person acts on a task as (INV-2971): its requester or reviewer as the task names them, when the task names this
+ * session's own sign-in or this person's roster id; else the roster's person for the session. A task that names another
+ * sign-in of the same person is not this session's to act on: the page tells it to switch accounts (INV-2870). The
+ * operator's page, which names nobody, acts as "web".
  */
+export function taskActor(task: { requester: string; reviewerId?: string } | undefined, by: string | undefined, person: string | undefined): string {
+  if (by === undefined) return "web";
+  return [task?.requester, task?.reviewerId].find(id => id !== undefined && (id === by || id === person)) ?? person ?? "web";
+}
+
+/** Who a resume is asked as: the requester itself when the session's own sign-in is the requester, else the roster's person. */
 export function resumeRequester(task: { requester: string }, by: string | undefined, person: string | undefined): string {
-  return by !== undefined && task.requester === by ? by : person ?? "web";
+  return taskActor({ requester: task.requester }, by, person);
 }
 
 /** Whether this reader can pick the task's paused goal up now: they may drive its agent, and the loop would not refuse them for a reason it can know without changing anything. */

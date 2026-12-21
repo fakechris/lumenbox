@@ -46,7 +46,7 @@ function harness(legacy?: Partial<OrgConnectorRecord>[] | string, vaultText?: st
         route,
         role,
         personId: role === "driver" ? "p-alice" : "p-admin",
-        principalId: role === "driver" ? "feishu:ou_alice" : "web:admin",
+        identity: role === "driver" ? "feishu:ou_alice" : "web:admin",
         visibleBoxIds: role === "driver" ? ["box-alice"] : ["box-main", "box-alice", "box-bob"],
         body: async () => bodyObj,
         send: (status, body) => { reply = { status, body: body as Record<string, any> }; },
