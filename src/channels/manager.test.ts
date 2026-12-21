@@ -3266,3 +3266,27 @@ test("offline channel delivery quarantines the outbox and never attaches a named
   assert.deepEqual(reads, []);
   assert.deepEqual(adapter.images, []);
 });
+
+test("a contact may only message the bound agent and cannot use member commands", async () => {
+  const adapter = testAdapter(), seen: string[] = [];
+  const manager = new ChannelManager({
+    mayDrive: () => false, log() {},
+    contactTarget: (door, id) => door === "telegram" && id === "telegram:c" ? { id: "a", name: "Ada" } : undefined,
+    route: () => assert.fail("no member routing"),
+    ask: async (...args) => {
+      assert.equal(args[0], "a");
+      assert.equal(args[9]?.contact, true);
+      seen.push(args[1]); return "ok";
+    },
+    board: { open: () => assert.fail("no work in the owner's name"), started() {}, closed: () => "done" },
+  });
+  manager.register(adapter, true, "test");
+  await started(manager);
+  try {
+    for (const text of ["hello", "@Other hello", "/accept t1"]) {
+      await adapter.inject({ identity: "telegram:c", privateChat: true, senderLabel: "Sender", text });
+      await manager.idle();
+    }
+    assert.deepEqual(seen, ["hello", "/accept t1"]);
+  } finally { manager.stop(); }
+});

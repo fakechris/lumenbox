@@ -94,8 +94,12 @@ export const UI_FIRST_SCREEN: Record<string, readonly [string, string]> = {
   // Settings → Team → People: which edition this installation is, and why (INV-2423).
   "ui.next.team.edition.single-machine": ["单机部署。只有机主可以使用本机上的桌面应用。", "Single-machine installation. Only the Owner can use the desktop app on this computer."],
   "ui.next.team.edition.organisation": ["组织部署。安装记录已确认部署模式。", "Organisation installation. The installation record confirms this mode."],
-  "ui.next.team.edition.upgraded": ["单机部署。升级时检测到桌面应用、唯一一位管理员，且没有组织专用记录。", "Single-machine installation. The upgrade found the desktop app, one Admin and no organisation-specific records."],
+  "ui.next.team.edition.upgraded": ["个人版。升级时保留了所有者，未绑定的渠道账号不属于成员。", "Personal installation. The upgrade kept the owner. Unlinked channel accounts are not members."],
   "ui.next.team.edition.server": ["组织部署。LumenBox 以服务器模式运行。", "Organisation installation. LumenBox runs as a server."],
-  "ui.next.team.edition.people": ["组织部署。未记录部署模式，且用户列表不符合单机部署仅有一位管理员的条件。", "Organisation installation. No mode was recorded. A single-machine installation requires a roster with only one Admin and no other users. This roster differs."],
-  "ui.next.team.edition.trace": ["组织部署。未记录部署模式，但检测到只有组织才会创建的文件{file}。", "Organisation installation. No mode was recorded. Only an organisation creates the file {file} found here."],
+  "ui.next.team.edition.people": ["旧安装需要确认所有者。确认前沿用组织权限。", "This older installation needs an ownership decision. Organization permissions still apply."],
+  "ui.next.doors.contact": ["允许向此渠道的默认智能体发消息", "Allow messages to this channel’s default agent"],
+  "ui.next.doors.contacts": ["渠道联系人", "Channel contacts"],
+  "ui.next.doors.contactHint": ["联系人没有成员权限。允许发消息后，只能联系该渠道的默认智能体。绑定本人账号请使用连接码。", "Contacts have no member role. Permission covers only this channel’s default agent. Use a linking code for your own account."],
+  "ui.next.doors.revokeContact": ["撤回发消息权限", "Revoke messaging"],
+  "ui.next.doors.unlinked": ["未授权", "Not authorized"],
 };

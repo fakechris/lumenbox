@@ -108,25 +108,17 @@ second person and never converts.
   closes bootstrap; the code file is deleted after it. Two concurrent starts create one Owner.
   A server deployment never passes `--desktop`, so it keeps the bootstrap code that produces its
   first Admin (docs/36 §2).
-- **A desktop roster from before editions (INV-2423).** A desktop installation older than
-  INV-1685 whose roster held one person had no field and read as an organisation: its own
-  sandbox was headed by the box's name and it was offered a second sandbox. `editionEvidence`
-  (`src/host/installation.ts`) is the one rule for a roster with no field. It is personal only
-  when all of these hold, none of which a page can set: the process is the desktop app
-  (`--desktop`), the roster holds exactly one person, that person is an admin, and the home holds
-  nothing only an organisation writes (`organisationTrace`: `activations.jsonl`,
-  `directory.json`, the guest desk's two ledgers, an invite for a new person, an organisation
-  node in `connect.json`, a member's sandbox in `personal-boxes/`; a file that cannot be read
-  counts). Then the start (`openRoster` → `settleEdition`), under the roster lock, writes
-  `installation: { mode: "single-machine", ownerId: <that person's id>, upgraded: { at } }` once
-  and says so in one `upgrade:` line; the person keeps their id, so their tokens and records still
-  name them. Anything else stays an organisation, unchanged: a server always; on the desktop,
-  several people (the merge below asks), one who is not an admin, or a trace — and the start says
-  why in one `edition:` line. Settings → Team → People says in one line which edition this is and
-  why. Nothing on this path writes `organisation`, rewrites a field, or widens what anyone may do:
-  a personal installation admits fewer people, never more. Every build since INV-1685 reads the
-  field, so this is not a home format change; a build before INV-1685 ignores it and reads an
-  organisation, as it did.
+- **Desktop ownership and channel contacts (INV-3246).** An explicit installation mode wins.
+  A new desktop creates one Owner. A server defaults to organisation. On an older desktop
+  with no recorded mode, the unique Admin keeps their id. Other channel-only entries are
+  retained separately without membership, sign-in, aliases or automatic consent. The startup
+  write records the personal edition and the contacts together. No task, ledger or token is
+  reassigned. Ambiguous ownership and additional authenticated accounts require a decision.
+  The number of contacts and files left by integrations do not select the edition.
+- A channel grant names the connection, incarnation and sender. It permits plain messages
+  to that connection’s configured default in its shared box. It does not enter member
+  command handling, accept approvals or authorize another agent. A current member link
+  takes precedence and consumes the grant. Removing the link does not restore the grant.
 - **The unsigned operator is the Owner.** With nobody signed in, the desktop acts as the one
   admin (`soleAdmin`, INV-1681), which on a single-machine installation is the Owner
   (`local:owner`): MCP tokens and the watchdog's token are issued to them with no person named.

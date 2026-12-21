@@ -281,7 +281,7 @@ import { BootstrapAdmins } from "../host/bootstrap.ts";
 import { ADMINISTRATION_LEDGER, adminActor, administrationLedger, auditLedgerAt, auditStatus, recorded, type AdminAct } from "../host/admin-ledger.ts";
 import { configChangeNames, quotaActs, scopeActs, unrecorded, unrecordedMint } from "./admin-act.ts";
 import { boxRules, upgradeChecks } from "./personal-box-routes.ts";
-import { boxRegistrationModeAt, openRoster, PERSONAL_ONLY_KEY, PersonalInstallationOnly, roleLabel } from "../host/installation.ts";
+import { boxRegistrationModeAt, openRoster, PersonalInstallationOnly, roleLabel } from "../host/installation.ts";
 import { redeemInvite } from "../host/invite-redeem.ts";
 import { installationRoute, mergeRoute, routeErrorReply } from "./installation-routes.ts";
 import { installationIdentity } from "./installation-identity.ts";
@@ -906,24 +906,13 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
     when: () => principals.installation().mode === "organisation" ? personalBoxAt(loadConfig(), kubernetes || options.personalBoxDriver !== undefined) : "never" });
 
   {
-    const legacy = loadConfig().channelAllow ?? [];
-    const unclaimed = legacy.filter(identity => !principals.isKnown(identity));
-    if (unclaimed.length > 0 && principals.installation().mode === "single-machine") log(`channel allow list: ${unclaimed.length} id(s) kept in config, not imported — ${tr(PERSONAL_ONLY_KEY, "en")}`); // INV-1689
-    else if (unclaimed.length > 0) {
-      principals.save([
-        ...principals.list(),
-        ...unclaimed.map(identity => ({
-          id: identity,
-          name: identity,
-          role: "driver" as const,
-          identities: [identity],
-        })),
-      ]);
-      saveConfig({ channelAllow: null });
-      log(`migrated ${unclaimed.length} channel grant(s) to driver principals`);
-    }
-    // After the migration, so legacy grants count as people: the Owner only on an empty roster, then the server's bootstrap code (INV-1685).
     openRoster({ desktop: options.desktop === true, path: principalsPath(), codePath: bootstrap.codePath, bootstrap, reload: () => principals.reload(), log });
+    const legacy = loadConfig().channelAllow ?? [];
+    if (legacy.length) {
+      principals.importChannelAllow(legacy);
+      saveConfig({ channelAllow: null });
+      log("channel allow list: imported as channel contacts only");
+    }
     try { adoptOperatorNotes(mergePaths(), log); } catch (error) { log(`upgrade: the signed-out operator's notes were not moved to the Owner (${error instanceof Error ? error.message : String(error)}); tried again at the next start (INV-1705)`); } orchestrator.people.useOperator(operatorKey(principals.installation())); // on a personal installation the signed-out operator is the Owner
     // Once, at start, and recorded: a personal installation's own-box secret grants move to everyone; an organisation's never do (INV-2808).
     try {
@@ -1352,6 +1341,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
     },
     cards,
     incarnationOf,
+    contactTarget: (door, identity) => chatRoute.contactTarget(door, identity),
     defaultAgentFor: adapterName => channelRecords.find(record => record.id === adapterName)?.defaultAgent,
     // Who a message reaches, by who wrote it (INV-2221, src/host/chat-route.ts); a direct chat seen here is where that person is written to afterwards.
     route: (adapterName, message, name) => { if (message.privateChat) reach.noteDirect(message.identity, message.chatKey ?? (adapterName === "telegram" ? message.identity : undefined)); return chatRoute.route(adapterName, message, name); },
@@ -1563,10 +1553,11 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
     log: line => log(line),
     ask: async (agentName, text, identity, chatKey, onProgress, threadKey, taskId, onInterim, onText, origin) => {
       // The agent the door was given for this person, asked again here (INV-2221): among the agents they may reach, never a name over the whole installation, never the first agent.
+      if (origin?.contact && chatRoute.contactTarget(identity.split(":")[0]!, identity)?.id !== agentName) return tr("agent.noneHere", localeOfPerson(identity));
       const agent = chatRoute.asked(agentName, identity);
       if (typeof agent === "string") return agent;
       // Only human senders are return addresses for approvals.
-      if (!origin?.peer) channels.remember(agent.id, identity.split(":")[0] ?? "", identity, threadKey ?? chatKey, {
+      if (!origin?.peer && !origin?.contact) channels.remember(agent.id, identity.split(":")[0] ?? "", identity, threadKey ?? chatKey, {
         conversation: conversationIdFor(threadKey ?? chatKey), principalId: principals.resolve(identity).id,
       });
       // The conversation follows the thread. Rights and billing stay with the sender.
@@ -1632,7 +1623,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
       if (taskId !== undefined) {
         void orchestrator.retitleTask(agent.id, taskId, text).catch(() => {});
       }
-      const prompt = origin?.peer ? { messageId: asked.messageId, synthetic: true, origin: "host:tailmsg" } : promptAdmission(broadcast, agent.id, asked.messageId, text, principal, conversation);
+      const prompt = origin?.peer || origin?.contact ? { messageId: asked.messageId, synthetic: true, origin: origin.contact ? "host:contact" : "host:tailmsg" } : promptAdmission(broadcast, agent.id, asked.messageId, text, principal, conversation);
       // The card's one-line answer to "what is it doing": each tool call as it starts,
       // for this agent in this conversation only. Coarse on purpose — a card is not a
       // transcript, and the transcript is where the real record already lives. The
@@ -1694,7 +1685,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
         // was taken by that turn at its next round boundary, the queued `runExclusive`
         // drained nothing (races R6a), and the card that said "排队中" flipped to done
         // showing somebody else's answer. Even explicit channel additions use this path.
-        const refused = await orchestrator.submit(agent.id, text, { userId: principal }, { execution: origin?.peer ? {kind:"root",source:"integration",subject:principal} : personRoot(principal),
+        const refused = await orchestrator.submit(agent.id, text, { userId: principal }, { execution: origin?.peer || origin?.contact ? {kind:"root",source:"integration",subject:principal} : personRoot(principal),
           conversation,
           ...(taskId !== undefined ? { taskBinding: { taskId, role: "executor" as const } } : {}),
           steerable: false,
@@ -4427,7 +4418,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
             principals: principals.list().map(person => ({
               ...person, usableSignIns: usableSignIns(person), retiredSignIns: person.identities.filter(identity => retiredSignIn(person, identity)),
             })), installation: principals.installation(),
-            knocks: [...knocks.values()],
+            contacts: principals.channelContacts(), knocks: [...knocks.values()],
             invites: invites.list().map(({ code, role, principalId, expiresAt }) => ({ code, role, principalId, expiresAt })),
           });
           return;
@@ -4645,10 +4636,20 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
         // One click on a knock. The person is told on the channel they knocked from,
         // because "approved silently" reads as "still ignored" from their side.
         if (route === "POST /api/channels/approve") {
-          if (refusedRole("admin")) return; principals.requireOrganisation(); // a knock lets a new person in (INV-1689)
+          if (refusedRole("admin")) return;
           const body = await readJson(req);
           const identity = String(body.identity ?? "");
           const knock = knocks.get(identity);
+          if (body.role === "contact" || body.role === "revoke-contact") {
+            const grant = body.role === "contact", row = principals.channelContacts().find(item => item.identity === identity);
+            const source = grant ? knock : row;
+            if (!source || body.incarnation !== source.incarnation || source.incarnation !== incarnationOf(identity) || principals.isKnown(identity)) { send(res, 409, apiError("agent-named-unknown", {agent: identity})); return; }
+            if (adminActRefused({ act: "channel.save", subject: identity, after: body.role })) return;
+            const ok = principals.setContact(identity, knock?.senderLabel ?? row?.name ?? identity, grant, source.incarnation);
+            if (ok) knocks.delete(identity);
+            send(res, ok ? 200 : 409, { ok }); return;
+          }
+          principals.requireOrganisation();
           // Through a door whose directory covers them it is an activation: the person, their box and their agent as any activation makes them (INV-2221, INV-2220).
           const role0 = activationRole(body.role ?? "driver"), door0 = identity.split(":")[0] ?? "";
           const activated = role0 === undefined ? undefined : orgAdmission.approveRequest(identity, role0, caller.userId ?? "operator", knock !== undefined);

@@ -39,9 +39,9 @@ import type { Principals } from "./principals.ts";
 
 export interface ChatRouteDeps {
   registry: Pick<AgentRegistry, "list" | "tryGet" | "boxOf" | "resolve">;
-  principals: Pick<Principals, "resolve" | "installation" | "byId" | "setHomeAgent">;
+  principals: Pick<Principals, "resolve" | "installation" | "byId" | "setHomeAgent"> & Partial<Pick<Principals, "allowsContact">>;
   /** The door a message came through: its default agent as it was written (an id or a name), and its vendor, for the language. */
-  door(adapterName: string): { defaultAgent?: string; type?: string } | undefined;
+  door(adapterName: string): { boxId?: string; defaultAgent?: string; type?: string } | undefined;
   /** This person's own box is queued or starting (INV-2220): their agent is made when it has come up. */
   preparing(principalId: string): boolean;
   /** A single-machine installation with no agent at all makes its first one, as it always has; undefined where none is made (INV-2310). */
@@ -132,6 +132,16 @@ export class ChatRoute {
     if (shared.length === 1) return shared[0];
     this.deps.log(`chat route: ${adapterName}'s default agent "${written}" names ${matches.length === 0 ? "no agent" : `${matches.length} agents`}; nobody answers as the default`);
     return undefined;
+  }
+
+  /** An unlinked sender is scoped to one configured door and its own default agent. */
+  contactTarget(door: string, identity: string) {
+    if (!this.deps.principals.allowsContact?.(door, identity)) return;
+    const agent = this.doorDefault(door);
+    if (!agent || agent.profile.hidden) return;
+    const box = this.deps.registry.boxOf(agent.id);
+    if (box.id !== this.deps.door(door)?.boxId || box.members !== "everyone") return;
+    return carried(agent);
   }
 
   /** The agent a guest's message is for: the door's default when it names nobody, else the name as the installation knows it — only an agent set to answer guests does. */
