@@ -132,7 +132,7 @@ test("INV-2040/2041/2049: Kubernetes uses cluster status, never the shared Docke
       return { ...node, dataset: {}, value, addEventListener() {} };
     },
   });
-  assert.match(subtitles[computers.data.boxes.findIndex((row: { id: string }) => row.id === personal.data.boxId)] ?? "", /^kubernetes · /);
+  assert.match(subtitles[computers.data.boxes.findIndex((row: { id: string }) => row.id === personal.data.boxId)] ?? "", /^ui\.next\.boxset\.kind\.kubernetes · /);
   assert.ok(subtitles.every(value => !/docker|Kubernetes backend/i.test(value)));
   assert.ok(!buttons.includes("ui.next.box.start"));
   const otherComputers = await request("/api/boxes", "web:bob");

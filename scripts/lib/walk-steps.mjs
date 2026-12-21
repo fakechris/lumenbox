@@ -107,7 +107,7 @@ export const STEPS = [
       c.viewerNeedsBadge = await c.page.locator("#needs, #agents .chip-need").evaluateAll(nodes => nodes.some(node => node.getClientRects().length > 0));
       c.viewerFailurePin = await pinCopy(unsentReply.failedWork);
       c.viewerQuestionPin = await pinCopy(unsentReply.question.title);
-      await c.page.locator("#needs-meta .side-to-read").click();
+      await c.page.locator("#to-read").click();
       const viewerQuestion = c.page.locator("#view .row[data-to-read]").filter({ hasText: "Approve the draft?" }).first();
       await viewerQuestion.waitFor({ state: "visible" });
       c.viewerQuestionControls = await viewerQuestion.locator("button:not(.open), input, textarea").count();
@@ -280,7 +280,7 @@ export const STEPS = [
     name: "expired routine approval is an unread receipt and marking it read cannot send it",
     when: c => !!c.meta.expiredRoutine,
     act: async c => {
-      await c.page.locator("#needs-meta .side-to-read").click({ timeout: 8000 });
+      await c.page.locator("#to-read").click({ timeout: 8000 });
       const row = c.page.locator("#view .row[data-to-read]", { hasText: "dingtalk:walk-brief" });
       c.missedText = await row.innerText({ timeout: 8000 });
       c.missedActions = await row.locator(".acts button").count();
@@ -315,7 +315,7 @@ export const STEPS = [
       c.toReadBefore = unread.length;
       c.toReadOwn = ownToRead(c).filter(ref => unread.some(item => item.ref === ref)).length;
       await c.open();
-      const toRead = c.page.locator("#needs-meta .side-to-read");
+      const toRead = c.page.locator("#to-read");
       c.closeSaid = await toRead.waitFor({ state: "visible", timeout: 10000 }).then(() => toRead.innerText(), () => "");
       c.toReadAfter = ((await c.get("/api/attention")).unread ?? []).length;
       if (c.closeSaid) await toRead.click();
@@ -352,7 +352,7 @@ export const STEPS = [
       try {
         await linked.setExtraHTTPHeaders({ "x-agentbox-user": c.meta.linkedSignIn });
         await linked.goto(url);
-        await linked.locator("#needs-meta .side-to-read").click({ timeout: 10000 });
+        await linked.locator("#to-read").click({ timeout: 10000 });
         const row = linked.locator("#view .row[data-to-read]", { hasText: task.title });
         await row.waitFor({ timeout: 5000 });
         c.linkedRow = !(await hasControls(row)) && await row.getByText(hint, { exact: true }).isVisible();
@@ -368,7 +368,7 @@ export const STEPS = [
         })).status, task.id);
         const local = await operator.newPage();
         await local.goto(url);
-        await local.locator("#needs-meta .side-to-read").click({ timeout: 10000 });
+        await local.locator("#to-read").click({ timeout: 10000 });
         const operatorRow = local.locator("#view .row[data-to-read]", { hasText: task.title });
         await operatorRow.waitFor({ timeout: 5000 });
         c.operatorCanMarkDone = await operatorRow.getByRole("button", { name: c.t("ui.next.act.markDone"), exact: true }).isVisible();
@@ -391,7 +391,7 @@ export const STEPS = [
     when: c => c.meta.nudged?.length === 2,
     act: async c => {
       const [done, later] = c.meta.nudged;
-      await c.page.locator("#needs-meta .side-to-read").click();
+      await c.page.locator("#to-read").click();
       const row = task => c.page.locator("#view .row[data-to-read]", { hasText: task.title });
       const doneRow = row(done), laterRow = row(later);
       await doneRow.getByRole("button", { name: c.t("ui.next.act.markDone"), exact: true }).click({ timeout: 5000 });

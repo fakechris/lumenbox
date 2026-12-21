@@ -274,7 +274,7 @@ import { answerGuest, guestMessageOf } from "../host/guest-turn.ts";
 import { guestAnswerReview } from "../host/answer-review.ts";
 import { guestRoute } from "./guest-routes.ts";
 import { boxRegisterRoute } from "./box-register-routes.ts"; import { serverThisComputer } from "./this-computer-routes.ts"; import { xwatchdogEventsRoute } from "./xwatchdog-route.ts";
-import { nodeMembersRefusal, nodeOfBox, nodeRoute } from "./node-routes.ts";
+import { nodeMembersRefusal, registeredBoxInfo, nodeRoute } from "./node-routes.ts";
 import { dependencyView, notReady, parseBlockers } from "../host/task-deps.ts";
 import { DiskWatch, type Statfs } from "../host/disk-watch.ts";
 import { BootstrapAdmins } from "../host/bootstrap.ts";
@@ -5686,21 +5686,16 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
         const nodes = await nodeRoute(route, { recordMint, recordToken, readJson: () => readJson(req), refusedAdmin: () => refusedRole("admin"), person: () => (caller.userId === undefined ? undefined : principals.resolve(caller.userId).id), installationMode: () => principals.installation().mode, connectCodes, box: id => registry.boxById(id), connected: id => orchestrator.boxStatus().some(box => box.id === id && box.connected), revokeBox: id => { connectCodes.revoke(id, caller.userId ?? "operator"); orchestrator.revokeBox(id); }, log }); if (nodes !== undefined) { if (nodes.status !== 0) send(res, nodes.status, nodes.body); return; } // an organisation's nodes (INV-1697)
         if (route === "GET /api/boxes") {
           await orchestrator.probeBoxes(1500);
-          // Only the boxes this person is in (INV-538). A box somebody is not a member of
-          // is not theirs to see the name of: a list that shows it and refuses to open it
-          // tells them it exists, which is the one thing a members set is for.
-          // Registered boxes carry their lifecycle state and version (INV-434).
-          const labels = personalBoxes.names(), yours = yoursOf(registry.listBoxes(), me, principals.installation().mode, registry.box.id);
+          // Apply membership before including any box metadata (INV-538).
+          const labels = personalBoxes.names(), entries = registry.listBoxes(), own = registry.box.id;
+          const yours = yoursOf(entries, me, principals.installation().mode, own);
           const boxes = orchestrator.boxStatus().filter(box => mayReadBox(box.id)).map(status => {
-            const label = labels.get(status.id);
-            const backendBox = { ...withBoxBackend(status), ...(yours.has(status.id) ? { yours: true } : {}) }; // the person's own: "your sandbox" (INV-2311)
-            const box = label === undefined ? backendBox : { ...backendBox, name: label, personal: true };
-            const entry = registry.listBoxes().find(candidate => candidate.id === box.id);
-            const membership = entry === undefined ? {} : membershipOf(entry, principals.list(), localeOf(req, url));
-            const registration = connectCodes.registrationOf(box.id);
-            return registration === undefined
-              ? { ...box, ...membership, ...(kubernetes && personalBoxes.manages(box.id) ? { kind: "kubernetes" } : {}) }
-              : { ...box, ...membership, ...nodeOfBox(connectCodes, box.id), state: connectCodes.stateOf(box.id, box.connected), ...(registration.version !== undefined ? { version: registration.version } : {}), lastSeenAt: registration.lastSeenAt };
+            const id = status.id, label = labels.get(id), entry = entries.find(candidate => candidate.id === id);
+            const info = registeredBoxInfo(connectCodes, id, status.connected) ??
+              (kubernetes && personalBoxes.manages(id) ? { kind: "kubernetes" } : !kubernetes && id === own ? boxUpdate.versionInfo() : {});
+            return { ...withBoxBackend(status), ...info, ...(yours.has(id) ? { yours: true } : {}),
+              ...(label === undefined ? {} : { name: label, personal: true }),
+              ...(entry ? membershipOf(entry, principals.list(), localeOf(req, url)) : {}) };
           });
           send(res, 200, { boxes, own: registry.box.id, backend: backend.backend, ...(kubernetes ? { namespace: backend.namespace ?? DEFAULT_NAMESPACE } : {}) });
           return;

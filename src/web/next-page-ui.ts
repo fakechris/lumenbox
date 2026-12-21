@@ -120,7 +120,7 @@ a { color: inherit; }
 .brand .logo { width: 26px; height: 26px; border-radius: 7px; background: var(--text); color: var(--bg); display: grid; place-items: center; font-weight: 700; font-size: 13px; }
 .brand-home { display: flex; align-items: center; gap: 10px; min-width: 0; flex: 1; color: inherit; text-decoration: none; }
 a.brand-home:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 8px; }
-.needs { display: flex; align-items: center; justify-content: space-between; padding: 8px 10px; border-radius: 10px; background: var(--warn-soft); color: var(--warn); font-size: 13px; font-weight: 500; }
+.needs { display: flex; gap: 4px; flex-wrap: wrap; align-items: center; justify-content: space-between; padding: 8px 10px; border-radius: 10px; background: var(--warn-soft); color: var(--warn); font-size: 13px; font-weight: 500; }
 .agents { flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column; gap: 2px; }
 .agent { display: flex; align-items: center; gap: 10px; padding: 8px; border-radius: 10px; text-align: left; width: 100%; }
 .agent:hover { background: rgba(31,26,23,.04); }
@@ -381,7 +381,7 @@ header.bar { position: relative; }
 .picker { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; box-shadow: 0 -8px 24px rgba(0, 0, 0, 0.1); max-height: 280px; overflow: auto; }
 .picker button { display: flex; flex-direction: column; gap: 2px; text-align: left; padding: 7px 10px; border-radius: 6px; font-size: 13px; }
 .picker button.on, .picker button:hover { background: var(--bg); }
-.picker > .why { padding: 8px 10px; } .box-members { color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
+.picker > .why { padding: 8px 10px; } button.box-members { max-width: 100%; text-align: left; } .box-members { color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
 .desk { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; border-top: 1px solid var(--border); }
 .desk .acts { flex-wrap: wrap; } .desk p { margin: 0; white-space: normal; overflow-wrap: anywhere; }
 .desk input { flex: 1; min-width: 120px; padding: 5px 10px; border-radius: 8px; border: 1px solid var(--border-strong); background: var(--bg); font: inherit; font-size: 13px; }
@@ -716,7 +716,7 @@ ${NEXT_SET_SKILLS_CSS}${NEXT_SET_ORG_CONNECTORS_CSS}${NEXT_SET_TOPOLOGY_CSS}${NE
     <button type="button" class="side-toggle" id="side-toggle" aria-expanded="true" aria-label="{{ui.next.side.collapse}}" title="{{ui.next.side.collapse}}">«</button></div>
   <div id="box-members" hidden></div>
   <div class="side-needs-box" id="needs-box" hidden>
-    <button class="needs" id="needs" data-nav="inbox" hidden></button>
+    <button class="needs" id="inbox-link" data-nav="inbox" hidden><span id="needs" hidden></span><span id="to-read" hidden></span></button>
     <div class="side-needs-list" id="needs-list" hidden></div>
     <div class="side-needs-meta" id="needs-meta" hidden></div>
   </div>

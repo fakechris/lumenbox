@@ -38,6 +38,7 @@ function fact(label, value) {
  * service's error body is kept for the row's detail and its first words stand for it.
  */
 function exceptionWhy(entry) {
+  if (entry.subject?.startsWith("Recovery interrupted · ")) return { words: t("ui.next.boxset.recovery") };
   if (entry.outcome === "unreported") return { words: t("ui.next.system.why.unreported") };
   // The start of a JSON body, spelled without the character so this function's own braces stay paired for whoever reads it out.
   var reason = String(entry.reason || ""), at = reason.indexOf(String.fromCharCode(123) + '"');
@@ -52,7 +53,7 @@ function exceptionRow(entry) {
   var said = entry.skip ? { words: "" } : exceptionWhy(entry);
   var why = entry.skip ? stallWay(entry.skip, agentName(entry.agent)) : said.words + (entry.attempt > 1 ? " ×" + entry.attempt : "");
   // The routine's name; which sandbox it is in is the row's hover, not slug@box in its title (INV-3241).
-  var subject = String(entry.subject || ""), named = el("div", "title", entry.skip ? stallTitle(entry.skip) : subject.split("@")[0]);
+  var subject = String(entry.subject || ""), named = el("div", "title", entry.skip ? stallTitle(entry.skip) : subject.startsWith("Recovery interrupted · ") ? t("ui.next.boxset.interrupted") : subject.split("@")[0]);
   if (!entry.skip && subject.indexOf("@") > 0) named.title = subject;
   body.appendChild(named);
   var handed = !entry.handedAt ? "" : entry.handedBy === "host" || !entry.handedBy ? t("ui.next.system.handedHost") : t("ui.next.system.handed", { name: entry.handedBy });
@@ -103,7 +104,7 @@ function renderSystem(view) {
   var state = system.state, health = el("section", "setting"), usage = state.usageToday || {};
   health.appendChild(el("h2", "group", t("ui.next.system.health")));
   health.appendChild(fact(t("ui.next.system.model"), String(state.provider || "")));
-  boxes.list.forEach(function (box) { health.appendChild(fact(box.name, t(box.connected ? "ui.next.box.on" : "ui.next.box.off"))); });
+  boxes.list.forEach(function (box) { health.appendChild(fact(box.name, sandboxVersion(box) + " · " + t(box.connected ? "ui.next.box.on" : "ui.next.box.off"))); });
   health.appendChild(fact(t("ui.next.system.today"), t("ui.next.diag.tokens", { input: usage.inputTokens || 0, output: usage.outputTokens || 0, cache: usage.cacheReadTokens || 0 })));
   if (state.build) health.appendChild(fact(t("ui.next.system.version"), [state.build.version, state.build.commit].filter(Boolean).join(" · ")));
   view.appendChild(health);

@@ -23,16 +23,16 @@ the sidebar, where the footer shows the sandbox and each agent's row shows what 
 
 ### In the app
 
-- **Start the sandbox:** Settings → Sandboxes → *Start the sandbox*. The first start pulls the image, which
+- **Start the sandbox:** Sidebar → Sandboxes → *Start*. The first start pulls the image, which
   is hundreds of megabytes.
-- **Update the sandbox:** Settings → Sandboxes shows an available image update at the top. Choose
+- **Update the sandbox:** Open *Sandboxes* in the sidebar to see the image version and available updates. Choose
   *Apply update* to wait for the agents to finish their work before updating.
-- **Personal Kubernetes sandboxes** can be updated by their owner or an organisation admin. In Settings → Sandboxes,
+- **Personal Kubernetes sandboxes** can be updated by their owner or an organisation admin. In *Sandboxes*,
   choose *Update sandbox* on the relevant sandbox and compare the current image with the organisation image.
   If an agent or background job is active, retry when it finishes. Confirming briefly disconnects the desktop.
   Files, settings and agents stay in place. If verification fails, the server tries to restore the previous image.
   If the sandbox remains unavailable, choose *Restore or retry*.
-- **Add a sandbox:** press `+ box` in the sandbox bar at the top, or Settings → Sandboxes → *Attach* to
+- **Add a sandbox:** choose Sidebar → Sandboxes → *Attach another sandbox* to
   drive a sandbox on another machine.
 - **Watch an agent:** pick the agent, then open the *Desktop* tab on the right.
 - **Take over:** press *Take over* on the Desktop tab to use the mouse and keyboard yourself.
@@ -76,7 +76,7 @@ in the app; *Apply update* only appears when a new image is available.
 
 - The sidebar footer: `sandbox online` or `sandbox unavailable`, and how many sandboxes are up.
 - The sandbox bar: one tab per sandbox, with a green dot when it is connected.
-- Settings → Sandboxes: every machine, and the last error of an attached sandbox.
+- Open *Sandboxes* for connection status. Admins can also see app and sandbox versions under *System*.
 
 ## Limits
 

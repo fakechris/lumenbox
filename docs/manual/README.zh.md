@@ -34,7 +34,7 @@
 
 | 概念 | 在 app 里 | 在聊天里 | 命令行 | 状态词 | 页面 |
 |---|---|---|---|---|---|
-| 沙盒 | 设置 → 沙盒；沙盒栏里的 `+ box` | `桌面`, `屏幕` | `agentbox box up`, `box list`, `box status`, `box attach` | 沙盒在线 · 沙盒不可用 | [沙盒](box.zh.md) |
+| 沙盒 | 侧栏 → 沙盒 | `桌面`, `屏幕` | `agentbox box up`, `box list`, `box status`, `box attach` | 沙盒在线 · 沙盒不可用 | [沙盒](box.zh.md) |
 | 智能体 | 侧栏 `+`；配置；设置 → 团队 → 智能体 | `@name`, `团队` | `agentbox agents`, `agentbox agent new` | 运行中 · 等你处理 · 已暂停 | [智能体](agent.zh.md) |
 | 团队 | 配置 → 团队；侧栏里的 `teams` | `团队` | — | 在或不在某个智能体上 | [智能体](agent.zh.md) |
 | 团队模板 | 新建智能体 → 从模板新建 | — | — | 可选 · 已新建 | [模板](templates.zh.md) |
