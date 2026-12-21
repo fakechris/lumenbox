@@ -21,7 +21,8 @@ import { agentboxHome, envNumber } from "../config.ts";
 import { appendLine, type LedgerKind } from "./jsonl.ts";
 import { DOCKER_WORK } from "./box-paths.ts";
 
-import { type A2uiMessage, actionText, SHOW_UI_CATALOG_ID, SHOW_UI_COMPONENTS, SHOW_UI_PROTOCOL, SHOW_UI_ROOT } from "./show-ui-catalog.ts";
+import { type A2uiMessage, actionText, normalizeComponent, SHOW_UI_CATALOG_ID, SHOW_UI_COMPONENTS, SHOW_UI_PROTOCOL, SHOW_UI_ROOT, surfaceDrawOf, unwrapItems, wholeDataMessages } from "./show-ui-catalog.ts";
+export { normalizeComponent };
 
 export { type A2uiMessage, actionText, SHOW_UI_CATALOG_ID, SHOW_UI_COMPONENTS, SHOW_UI_PROTOCOL, SHOW_UI_ROOT };
 
@@ -156,36 +157,6 @@ export function compileSurface(input: ShowUiInput, existing: SurfaceRecord | und
   return { ok: true, send: [update, ...moved.send], full };
 }
 
-/**
- * What a model actually sends, read as what it meant. Two shapes seen on the first live run
- * (2026-10-19, MiniMax through its Anthropic-compatible endpoint): every array nested inside
- * the untyped component object arrived as `{"item": [...]}` — the provider's encoding, not
- * the model's choice, and the model could not fix it however it rewrote the call — and the
- * first attempt named the kind `type` rather than `component`. A schema does not bind a
- * model; the reader takes what was meant. No catalog property is called `item`, so the
- * unwrap cannot eat a real value.
- */
-export function normalizeComponent(component: Record<string, unknown>): Record<string, unknown> {
-  const unwrapped = unwrapItems(component) as Record<string, unknown>;
-  // An Approve is always the same pair of presses (INV-1280); the agent names them only when
-  // it wants a context on them.
-  if ((unwrapped.component ?? unwrapped.type) === "FilePreview" && typeof unwrapped.path === "string") unwrapped.path = unwrapped.path.trim();
-  if ((unwrapped.component ?? unwrapped.type) === "Approve") {
-    // `context` at the top of an Approve is what a model writes first (seen live, 2026-10-19:
-    // refused twice, then the agent dropped the context and the press came back empty). It is
-    // the context of both presses.
-    const shared = unwrapped.context !== null && typeof unwrapped.context === "object" && !Array.isArray(unwrapped.context) ? (unwrapped.context as Record<string, unknown>) : undefined;
-    delete unwrapped.context;
-    if (unwrapped.onApprove === undefined) unwrapped.onApprove = { event: { name: "approve", ...(shared !== undefined ? { context: shared } : {}) } };
-    if (unwrapped.onReject === undefined) unwrapped.onReject = { event: { name: "reject", ...(shared !== undefined ? { context: shared } : {}) } };
-  }
-  if (typeof unwrapped.component !== "string" && typeof unwrapped.type === "string") {
-    const { type, ...rest } = unwrapped;
-    return { ...rest, component: type };
-  }
-  return unwrapped;
-}
-
 const DISPLAY_ONLY_COMPONENTS = new Set([
   "Text", "Row", "Column", "List", "Card", "Divider", "Icon", "Table", "Tabs", "Modal",
   "Progress", "TaskProgress", "Markdown", "Code", "Chart", "FilePreview", "Badge", "KeyValue", "Stat", "Callout", "Link",
@@ -211,30 +182,6 @@ export function showUIRequiresPerson(input: Record<string, unknown>): boolean {
   });
 }
 
-/** The boolean properties across the catalog; a provider that sends them as strings is read as meant. */
-const BOOLEAN_KEYS = new Set(["selectable", "sortable", "filterable", "enableDate", "enableTime", "close", "sendDataModel"]);
-
-function unwrapItems(value: unknown): unknown {
-  if (value === null || typeof value !== "object") return value;
-  if (Array.isArray(value)) return value.map(unwrapItems);
-  const record = value as Record<string, unknown>;
-  const keys = Object.keys(record);
-  if (keys.length === 1 && keys[0] === "item") {
-    // Seen 2026-10-19: a list of four columns arrived as {item: [A, {item: [B, {item: [C, {item: D}]}]}]},
-    // a chain; unwrapping each link leaves nested arrays, and the list is their flattening. No
-    // catalog property is an array of arrays, so flattening cannot eat a real shape.
-    const inner = unwrapItems(record.item);
-    return Array.isArray(inner) ? inner.flat(Infinity) : [inner];
-  }
-  const out: Record<string, unknown> = {};
-  for (const key of keys) {
-    const value = unwrapItems(record[key]);
-    // "true"/"false" where the schema says boolean (also seen live): read as what was meant.
-    out[key] = BOOLEAN_KEYS.has(key) && (value === "true" || value === "false") ? value === "true" : value;
-  }
-  return out;
-}
-
 /**
  * The basic-catalog functions a card may call on the page: formatting, checks and logic, which
  * run as expressions in the renderer. `openUrl` is left out — a card does not open links by
@@ -251,22 +198,16 @@ export { SHOW_UI_FUNCTIONS };
  * where `data` differs from the agent's last data are sent; a key it dropped is removed.
  */
 function dataMessages(surfaceId: string, input: ShowUiInput, before: Record<string, unknown> | undefined): { ok: true; send: A2uiMessage[] } | { ok: false; reason: string } {
-  const send: A2uiMessage[] = [];
   // The data model gets the same reading as component properties: a provider that wraps
   // every nested array as {"item": [...]} (INV-1285) otherwise leaves a Table with no rows.
-  if (input.data !== undefined) {
-    const data = unwrapItems(input.data);
-    if (!isRecord(data)) return { ok: false, reason: "`data` is an object; components bind to it with {\"path\": \"/key\"}." };
-    if (before === undefined) send.push({ version: "v0.9", updateDataModel: { surfaceId, path: "/", value: data } });
-    else for (const edit of dataEdits(before, data, "")) send.push({ version: "v0.9", updateDataModel: { surfaceId, ...edit } });
-  }
-  if (input.patch !== undefined) {
-    if (!Array.isArray(input.patch)) return { ok: false, reason: "`patch` is an array of {path, value}, paths like \"/steps/1/status\"." };
-    for (const raw of input.patch as unknown[]) {
-      const edit = (raw ?? {}) as { path?: unknown; value?: unknown };
-      if (typeof edit.path !== "string" || !edit.path.startsWith("/")) return { ok: false, reason: "Every patch has a `path` starting with \"/\" and a `value`." };
-      send.push({ version: "v0.9", updateDataModel: { surfaceId, path: edit.path, value: unwrapItems(edit.value) } });
-    }
+  const whole = wholeDataMessages(surfaceId, input);
+  if (!whole.ok || before === undefined) return whole;
+  const send: A2uiMessage[] = [];
+  for (const [index, message] of whole.send.entries()) {
+    // The first message is `data` at the root when the call has data; a patch is sent as written.
+    const edit = index === 0 && input.data !== undefined && "updateDataModel" in message ? message.updateDataModel : undefined;
+    if (edit !== undefined) for (const change of dataEdits(before, edit.value, "")) send.push({ version: "v0.9", updateDataModel: { surfaceId, ...change } });
+    else send.push(message);
   }
   return { ok: true, send };
 }

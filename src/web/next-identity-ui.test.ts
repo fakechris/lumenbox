@@ -46,7 +46,11 @@ function surfaces() {
   const globals: Record<string, unknown> = {
     chat: { agentId: "ada", conversation: "main" }, cards: { surfaces: {}, vendor: "ready", waiting: [] }, el, t: (key: string) => key,
     document: { createElement: () => ({}) },
-    window: { A2UI: { catalog: {}, validation: {}, MessageProcessor: function () { current = []; processed.push(current); return { processMessages(list: { id: string }[]) { current.push(list[0]!.id); }, onSurfaceDeleted() {}, getSurface: () => ({}) }; } } },
+    window: { A2UI: { catalog: {}, validation: {}, MessageProcessor: function () { current = []; processed.push(current); return { processMessages(list: { id: string }[]) {
+      current.push(list[0]!.id);
+      if (list[0]!.id.startsWith("bad")) throw new Error(`Validation failed for ${list[0]!.id}`); // what the page's strict processor does
+    }, onSurfaceDeleted() {}, getSurface: () => ({}) }; } } },
+    console: { warn() {} },
   };
   globals.vendorReady = (run: () => void) => run();
   globals.cardComments = () => ({}); globals.setTimeout = () => 0; // comments on a card: next-comments-ui.test.ts
@@ -54,7 +58,7 @@ function surfaces() {
   const m = (id: string) => ({ id });
   /** What the card has processed since it was last built, and how many times it was built. */
   const shown = () => ({ now: processed.at(-1) ?? [], built: processed.length });
-  return { page, m, shown };
+  return { page, m, shown, globals };
 }
 
 test("a card drawn twice under one id shows its second draw after a reload, whatever the lengths (04-F19)", () => {
@@ -90,4 +94,22 @@ test("each call is taken once from either source: a live part delivered twice, a
   assert.deepEqual(s.shown().now, ["a", "b"]);
   s.page.feedSurface!("plan", "Plan", [s.m("c+")], false, "main", "call-3");
   assert.deepEqual(s.shown().now, ["a", "b", "c+"], "a later call adds its part to it");
+});
+
+test("a record that does not draw does not replace the card the person is looking at (INV-3357)", () => {
+  const s = surfaces();
+  s.page.feedSurface!("plan", "Plan", [s.m("a")], false, "main", "call-1");            // live: drawn
+  const item = s.page.surfaceItem!("plan", "Plan", "main") as { surface: unknown; messages: { id: string }[]; done: { textContent: string } };
+  const drawn = item.surface;
+  assert.ok(drawn);
+  s.page.feedSurface!("plan", "Plan", [s.m("bad-record")], true, "main", "call-1");     // the record of the same call, which the page refuses
+  assert.equal(item.surface, drawn, "the card drawn live stays");
+  assert.equal(item.messages.map(message => message.id).join(","), "a");
+  assert.equal(item.done.textContent, "", "no error put in its place");
+  const built = s.shown().built;
+  s.page.feedSurface!("plan", "Plan", [s.m("bad-record")], true, "main", "call-1");     // read again: not tried again
+  assert.equal(s.shown().built, built);
+  s.page.feedSurface!("plan", "Plan", [s.m("b")], true, "main", "call-2");              // a later call that draws replaces it as before
+  assert.deepEqual(s.shown().now, ["b"]);
+  assert.notEqual(item.surface, drawn);
 });

@@ -615,7 +615,7 @@ test("what a person said on a card is their message where the agent heard it, qu
   assert.equal(toDisplayEntries([{ role: "user", host: true, text: unsaid, at }], [])[0]!.kind, "trigger", "sent back without a word: nothing of theirs to show");
 });
 
-test("a ShowUI call replays as the card's messages; a refused one carries the error so the page draws nothing (docs/79)", () => {
+test("a ShowUI call replays as the card's messages; a refused one is left out (docs/79, INV-3357)", () => {
   const components = [{ id: "root", component: "Text", text: "hi" }];
   const entries = [
     {
@@ -644,7 +644,7 @@ test("a ShowUI call replays as the card's messages; a refused one carries the er
   assert.equal(tools[0]?.surface?.surfaceId, "plan");
   assert.equal(tools[0]?.surface?.title, "Plan");
   assert.deepEqual(tools[0]?.surface?.messages.map(message => Object.keys(message as object)[1]), ["createSurface", "updateComponents", "updateDataModel"]);
-  assert.equal(tools[1]?.surface?.surfaceId, "bad", "the replay does not validate; the error flag is what stops the draw");
+  assert.equal(tools[1]?.surface, undefined, "a card the host refused was never shown, so the replay draws nothing (INV-3357)");
   assert.equal(tools[1]?.isError, true);
   assert.equal(tools[2]?.surface?.close, true);
   assert.deepEqual(tools[2]?.surface?.messages, [{ version: "v0.9", deleteSurface: { surfaceId: "plan" } }]);
