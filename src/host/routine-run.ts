@@ -280,6 +280,13 @@ export async function runRoutine(host: RoutineRunHost, run: RoutineRunInput): Pr
           if (!local && door) return door(chatKey, text, fromAgentId, urgent, incident);
           return { delivered: false, notSent: true, why: "no chat door is configured" };
         };
+        // A host status is a private transcript append. It has its own result receipt and
+        // must neither reserve a business send nor suppress the scheduler's normal retries.
+        if (missing) {
+          if (!local || run.run?.state !== "taken" || run.run.resources?.active === false || stale())
+            return { delivered: false, notSent: true, why: "Inactive owner report window" };
+          return send();
+        }
         if (run.run) run.run.reconcile = true;
         if (run.run?.incident) return run.run.incident.send(local ? `main/${agentId}` : chatKey, "deliver_report", text, send);
         const id = randomUUID();

@@ -190,12 +190,15 @@ test("runRoutine marks undeclared turns as unreported, honors structured outcome
       });
       host.mainReport = (_, text) => { notices.push(text); return { delivered: true }; };
       return runRoutine(host, { agent: mia.id, prompt: "[scheduled] run", slug: "brief", deliver, deliverWhen,
-        run: Object.assign(fresh() as object, { trigger: "window" }) as never });
+        run: Object.assign(fresh() as object, { trigger: "window",
+          ...(how !== "done" ? { incident: { send: () => assert.fail("status reserved a report") } } : {}),
+        }) as never });
     };
     assert.equal((await runWindow("main", "always", "help")).code, "help_input");
     assert.equal((await runWindow("main", "always", "unreported")).result, "unreported");
     assert.equal((await runWindow("main", "always", "failed")).result, "failed");
     assert.equal((await runWindow("main", "always", "empty")).result, "done");
+    assert.equal(live.reconcile, undefined, "the status must not disable retries");
     assert.equal(results.lastFor("brief")?.ownerStatus, true);
     assert.equal(results.lastFor("brief")?.delivered, true);
     assert.equal(results.lastFor("brief", { deliveredOnly: true }), undefined);

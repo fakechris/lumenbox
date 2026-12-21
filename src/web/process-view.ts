@@ -53,7 +53,7 @@ export function scheduleRows<T extends { slug: string; boxId?: string | undefine
     if (!entry.source || !visibleResult(entry, access)) continue;
     const { key, runId } = entry.source;
     if (!latest.has(key)) latest.set(key, entry);
-    if (!entry.deliver || entry.verdict === "silent") continue;
+    if (entry.ownerStatus || !entry.deliver || entry.verdict === "silent") continue;
     const status = reportDelivery(entry, receipts.get(identity(key, entry.agentId, runId)));
     if (!status || status === "delivered") continue;
     const pending = attempts.get(key);
@@ -73,6 +73,10 @@ export function scheduleRows<T extends { slug: string; boxId?: string | undefine
       return { ...row, lastResult: { at: end.at, run: end.run, result: end.result } };
     }
     if (!last) return row;
+    if (last.ownerStatus) return { ...row, lastResult: {
+      at: last.at, run: last.source?.runId, result: same ? end.result : last.result,
+      text: last.text, ownerStatus: last.delivered ? "saved" : "unconfirmed",
+    } };
     const delivery = reportDelivery(last, last.source && receipts.get(identity(key, last.agentId, last.source.runId)));
     const execution = same ? end.result : last.result;
     const result = execution && execution !== "done" ? execution :
