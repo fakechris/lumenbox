@@ -128,7 +128,8 @@ function tcFoldersBlock(view, shell) {
   go.disabled = !thisComputer.agent;
   pick.addEventListener("change", function () { thisComputer.agent = pick.value; go.disabled = !pick.value; });
   go.addEventListener("click", function () {
-    var who = (next.agents[thisComputer.agent] || {}).name || thisComputer.agent;
+    if (!thisComputer.agent || !next.agents[thisComputer.agent]) return;
+    var who = next.agents[thisComputer.agent].name || thisComputer.agent;
     go.disabled = true;
     shell.connect(thisComputer.agent, { message: t("ui.tc.pickerMessage", { agent: who }), button: t("ui.tc.pickerButton") }).then(function (got) {
       if (got && got.cancelled) { go.disabled = false; return; }
