@@ -293,7 +293,7 @@ type RequestDeps = Pick<ThisComputerDeps, "header" | "readJson" | "by" | "record
 export function serverThisComputer(input: {
   home: string;
   shellToken: string | undefined;
-  registry: { list(): { id: string; profile: { name: string } }[]; boxByName(name: string): BoxEntry | undefined };
+  registry: { box: { id: string }; boxOf(id: string): { id: string }; list(): { id: string; profile: { name: string } }[]; boxByName(name: string): BoxEntry | undefined };
   orchestrator: {
     attachBox(entry: BoxEntry): Promise<{ connected: boolean; detail: string }>;
     updateBox(name: string, changes: { endpoint: { baseUrl: string; tokenFile: string } }): Promise<{ connected: boolean; detail: string }>;
@@ -318,7 +318,11 @@ export function serverThisComputer(input: {
     connected: name => input.orchestrator.boxStatus().some(box => box.name === name && box.connected),
   };
   if (input.hostExec !== undefined) {
-    const moved = presence.store.migrateHostExec(input.hostExec, input.registry.list()[0]?.id, isDirectory);
+    // A legacy folder has no agent ID. A sorted roster is not evidence of its intended recipient.
+    const agents = input.registry.list();
+    const sole = agents.length === 1 ? agents[0] : undefined;
+    const local = sole && input.registry.boxOf(sole.id).id === input.registry.box.id ? sole.id : undefined;
+    const moved = presence.store.migrateHostExec(input.hostExec, local, isDirectory);
     if (moved !== undefined) input.log(`this computer: hostExec's working directory ${moved.path} is now a folder ${moved.agentId} may change (Settings → 本机)`);
   }
   const policy = input.orchestrator.policy;

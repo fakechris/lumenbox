@@ -95,6 +95,7 @@ export function mcpServerTools(deps: McpToolsDeps): McpServerTool[] {
         const brief = String(input.brief ?? "").trim();
         if (brief === "") throw new Error("A task needs a brief.");
         const agent = agentNamed(registry, input.agent, () => coordinatorOf(deps, principalId));
+        if (deps.mayDrive && !deps.mayDrive(agent.id, principalId)) throw new Error("You may not assign work to this agent.");
         const task = orchestrator.tasks?.create({
           title: brief.split("\n", 1)[0] ?? brief,
           description: brief,
@@ -212,13 +213,15 @@ export function mcpServerTools(deps: McpToolsDeps): McpServerTool[] {
         "something visual, or before driving it yourself.",
       inputSchema: {
         type: "object",
-        properties: { agent: { type: "string", description: "Whose desktop. Defaults to the first." } },
+        properties: { agent: { type: "string", description: "Whose desktop. Specify the agent if more than one is available." } },
       },
       readOnly: true,
-      run: async input => {
-        const agent =
-          typeof input.agent === "string" ? registry.resolve(input.agent) : registry.list()[0];
-        if (agent === undefined) throw new Error("No agents on this installation.");
+      run: async (input, principalId) => {
+        const visible = registry.list().filter(agent => deps.mayDrive?.(agent.id, principalId) === true);
+        const name = typeof input.agent === "string" ? input.agent.trim() : "";
+        const named = name ? visible.filter(agent => agent.profile.name.toLowerCase() === name.toLowerCase()) : visible;
+        const agent = visible.find(agent => agent.id === name) ?? (named.length === 1 ? named[0] : undefined);
+        if (!agent) throw new Error("Specify one accessible agent by ID to select a desktop.");
         const client = orchestrator.boxClient(agent.id);
         if (client === undefined) throw new Error("No box is running for that agent.");
         const shot = await client.computer([{ action: "screenshot" }], {
