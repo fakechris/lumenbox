@@ -102,6 +102,53 @@ export function resolveProviderSettings(
   };
 }
 
+let appliedSettings: Pick<AgentboxConfig, "modelDefaults" | "providerSettings"> | undefined;
+
+export function applyProviderSettings(config?: AgentboxConfig): void {
+  if (!config || (!config.provider && !config.modelDefaults && !config.providerSettings)) {
+    appliedSettings = undefined;
+    return;
+  }
+  const providerSettings = snapshotLegacyProviderSettings(config);
+  appliedSettings = {
+    ...(config.modelDefaults ? { modelDefaults: config.modelDefaults } : {}),
+    ...(Object.keys(providerSettings).length > 0 ? { providerSettings } : {}),
+  };
+}
+
+export function hasAppliedProviderSettings(): boolean {
+  return appliedSettings !== undefined;
+}
+
+export function appliedProviderSettings(provider: string | undefined, customSlot?: string): ResolvedProviderSettings | undefined {
+  if (!appliedSettings || !provider) return undefined;
+  return resolveProviderSettings(appliedSettings, providerSettingsKey(provider, customSlot));
+}
+
+export function resolveEffectiveVision(
+  baseVision: boolean,
+  provider: string | undefined,
+  customSlot: string | undefined,
+  envValue: string | undefined,
+  envSource: "saved" | "environment" | null
+): boolean {
+  const saved = provider && appliedSettings && envSource !== "environment" ? appliedProviderSettings(provider, customSlot) : undefined;
+  if (saved) return saved.vision === "on" ? true : saved.vision === "off" ? false : baseVision;
+  return envValue === "1" ? true : envValue === "0" ? false : baseVision;
+}
+
+export function resolveEffectiveProfileEnv(
+  field: "userAgent" | "summaryModel",
+  provider: string | undefined,
+  customSlot: string | undefined,
+  envValue: string | undefined,
+  envSource: "saved" | "environment" | null
+): string | undefined {
+  const key = provider ?? (customSlot ? "custom" : undefined);
+  if (envSource === "environment" || !key || !appliedSettings) return envValue;
+  return appliedProviderSettings(key, customSlot)?.[field] ?? undefined;
+}
+
 export function sparseProviderEntry(
   candidate: { model?: string | null; vision?: VisionSetting; summaryModel?: string | null; userAgent?: string | null },
   defaults: ResolvedModelDefaults,

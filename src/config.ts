@@ -13,7 +13,7 @@ import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { migrateRegionalGlobalKeys } from "./config-migrations.ts";
-import { savedModelDefaults, savedProviderSettings, type ModelDefaultSettings, type ProviderSavedSettings } from "./config-provider-settings.ts";
+import { applyProviderSettings, savedModelDefaults, savedProviderSettings, type ModelDefaultSettings, type ProviderSavedSettings } from "./config-provider-settings.ts";
 import { savedBudgets, type ModelBudget } from "./host/model-budget.ts";
 import { pinLegacyCustom, applyCustomModelSlots, customSlotCredential, customSlotName, savedCustomSlots, type CustomModelSlot } from "./config-custom-models.ts";
 import { readInvolute } from "./config-involute.ts";
@@ -63,6 +63,8 @@ export interface AgentboxConfig {
   modelBudgets?: ModelBudget[];
   modelDefaults?: ModelDefaultSettings;
   providerSettings?: Record<string, ProviderSavedSettings>;
+  /** Completed one-time config migrations (INV-3358), so removed keys are never re-migrated. */
+  migrations?: string[];
   /** Maximum single-member boxes per person; absent means no limit. */
   personalBoxQuota?: number;
   /** Overrides keyed by canonical principal id. */
@@ -391,6 +393,7 @@ export function loadConfig(onWarn: (message: string) => void = () => {}): Agentb
     ...(Array.isArray(raw.modelBudgets) ? { modelBudgets: savedBudgets(raw.modelBudgets) } : {}),
     ...(savedModelDefaults(raw.modelDefaults) ? { modelDefaults: savedModelDefaults(raw.modelDefaults) } : {}),
     ...(savedProviderSettings(raw.providerSettings) ? { providerSettings: savedProviderSettings(raw.providerSettings) } : {}),
+    ...(readStringList(raw.migrations, "migrations", onWarn) !== undefined ? { migrations: readStringList(raw.migrations, "migrations", onWarn) } : {}),
     ...(customModelSlot && customModelSlots ? { customModelSlot, customModelSlots } : customModelSlots ? { customModelSlots } : {}),
     ...(readString(raw.boxImage, "boxImage", onWarn) !== undefined ? { boxImage: readString(raw.boxImage, "boxImage", onWarn) } : {}),
     ...(validCpus(readString(raw.boxCpus, "boxCpus", onWarn)) !== undefined ? { boxCpus: validCpus(readString(raw.boxCpus, "boxCpus", onWarn))! } : {}),
@@ -730,10 +733,11 @@ function readEnvMap(
  * Node starts is decided, so these only affect our own lookups. Migrations go first (INV-2079).
  */
 export function applyConfigEnv(config: AgentboxConfig, log: (line: string) => void = () => {}): void {
-  pinLegacyCustom(config, configPath); applyCustomModelSlots(config);
-  const migrated = migrateRegionalGlobalKeys(config, process.env, key => appliedFromConfig.has(key), env => saveConfig({ env }), log);
+  pinLegacyCustom(config, configPath); applyCustomModelSlots(config); applyProviderSettings(config);
+  const migrated = migrateRegionalGlobalKeys(config, process.env, key => appliedFromConfig.has(key), patch => saveConfig(patch), log, key => aliasedFromMigration.add(key));
   for (const [key, value] of configEnvEntries(migrated)) {
-    if (process.env[key] === undefined) {
+    if (process.env[key] === undefined || aliasedFromMigration.has(key)) {
+      aliasedFromMigration.delete(key);
       process.env[key] = value;
       appliedFromConfig.add(key);
     }
@@ -751,6 +755,8 @@ function configEnvEntries(config: AgentboxConfig): [string, string][] {
 
 /** Which keys the config file put in process.env, as opposed to the shell (INV-1268). */
 const appliedFromConfig = new Set<string>();
+/** In-process compatibility aliases populated by migrations (INV-3358); explicit saved keys override them. */
+const aliasedFromMigration = new Set<string>();
 
 export function configCredentialSource(key: string): "saved" | "environment" | null {
   if (customSlotCredential(key)) return "saved";
@@ -765,7 +771,7 @@ export function configCredentialSource(key: string): "saved" | "environment" | n
  * removed when the file no longer names it. Nothing else in process.env is touched.
  */
 export function reapplyConfigEnv(config: AgentboxConfig): { locked: string[] } {
-  pinLegacyCustom(config, configPath); applyCustomModelSlots(config);
+  pinLegacyCustom(config, configPath); applyCustomModelSlots(config); applyProviderSettings(config);
   const next = new Map(configEnvEntries(config));
   const locked: string[] = [];
   for (const key of [...appliedFromConfig]) {
@@ -775,11 +781,12 @@ export function reapplyConfigEnv(config: AgentboxConfig): { locked: string[] } {
     }
   }
   for (const [key, value] of next) {
-    const shellOwned = process.env[key] !== undefined && !appliedFromConfig.has(key);
+    const shellOwned = process.env[key] !== undefined && !appliedFromConfig.has(key) && !aliasedFromMigration.has(key);
     if (shellOwned) {
       if (process.env[key] !== value) locked.push(key);
       continue;
     }
+    aliasedFromMigration.delete(key);
     process.env[key] = value;
     appliedFromConfig.add(key);
   }
@@ -789,14 +796,13 @@ export function reapplyConfigEnv(config: AgentboxConfig): { locked: string[] } {
 /** The keys a config file names that the shell has set to something else: what a settings page must call locked. */
 export function lockedConfigEnv(config: AgentboxConfig): string[] {
   return configEnvEntries(config)
-    .filter(([key, value]) => process.env[key] !== undefined && !appliedFromConfig.has(key) && process.env[key] !== value)
+    .filter(([key, value]) => process.env[key] !== undefined && !appliedFromConfig.has(key) && !aliasedFromMigration.has(key) && process.env[key] !== value)
     .map(([key]) => key);
 }
 
 /** Test seam: forget which keys came from config, so one test's apply does not leak into the next. */
 export function resetConfigEnvForTests(): void {
-  applyCustomModelSlots();
-  appliedFromConfig.clear();
+  applyCustomModelSlots(); applyProviderSettings(); appliedFromConfig.clear(); aliasedFromMigration.clear();
 }
 
 /**
@@ -814,6 +820,7 @@ export function saveConfig(
   changes: Partial<Record<"provider" | "model" | "baseUrl" | "boxImage" | "boxCpus" | "customModelSlot", string | null>> & Pick<AgentboxConfig, "customModelSlots" | "modelBudgets" | "sharedModels" | "routineModels"> & {
     modelDefaults?: ModelDefaultSettings | null;
     providerSettings?: Record<string, ProviderSavedSettings> | null;
+    migrations?: string[] | null;
     env?: Record<string, string | null>;
     channelAllow?: string[] | null;
     /** Up to three fallback provider presets (INV-1578); null or [] clears the list. */
@@ -838,7 +845,8 @@ export function saveConfig(
   if (stored === "unreadable") setAside(path, message => console.error(`config: ${message}`));
   const raw: Record<string, unknown> = typeof stored === "string" ? { ...DEFAULT_CONFIG } : stored;
 
-  for (const key of ["provider", "model", "baseUrl", "wire", "boxImage", "boxCpus", "boxRegion", "boxTimezone", "customModelSlot", "customModelSlots", "modelBudgets", "modelDefaults", "providerSettings", "routineModels"] as const) {
+  const keys = ["provider", "model", "baseUrl", "wire", "boxImage", "boxCpus", "boxRegion", "boxTimezone", "customModelSlot", "customModelSlots", "modelBudgets", "modelDefaults", "providerSettings", "migrations", "routineModels"] as const;
+  for (const key of keys) {
     const value = changes[key];
     if (value === undefined) continue;
     if (value === null) delete raw[key];

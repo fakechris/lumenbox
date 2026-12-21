@@ -13,7 +13,8 @@ import { readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { join } from "node:path";
 import { applyConfigEnv, loadConfig, reapplyConfigEnv, resetConfigEnvForTests } from "../config.ts";
-import { effectiveProviderFor, providerApiKey, createClient, keylessStart, resolveProvider } from "../host/provider.ts";
+import { clientUserAgent, effectiveProviderFor, providerApiKey, createClient, keylessStart, resolveProvider, resolveSummaryProvider } from "../host/provider.ts";
+import { FallbackRuntimes } from "../host/provider-fallback.ts";
 import { startWebServer } from "./server.ts";
 
 import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
@@ -153,7 +154,8 @@ test("a saved model is in force without a restart; a file that cannot be applied
     assert.equal(global.keyPresent, false);
     assert.notEqual(presets.find(p => p.name === "custom")!.model, "gpt-4.1");
     const fallbacks = await (await fetch(`${BASE}/api/provider/fallbacks`, { headers })).json();
-    assert.equal(fallbacks.presets.find((p: { name: string }) => p.name === "anthropic").model, "claude-opus-5");
+    assert.equal(fallbacks.presets.find((p: { name: string }) => p.name === "anthropic").model, "model-file", "Anthropic keeps its own remembered model, not OpenAI's");
+    assert.equal(fallbacks.presets.find((p: { name: string }) => p.name === "deepseek").model, "deepseek-chat", "an untouched provider keeps its preset default");
     assert.equal(fallbacks.presets.find((p: { name: string }) => p.name === "minimax-global").hasKey, false);
   } finally {
     stop?.();
@@ -533,13 +535,37 @@ test("per-provider settings remember overrides sparsely, inherit global defaults
     assert.equal(process.env.AGENTBOX_VISION, undefined);
     assert.equal((await get()).providerSettings.anthropic?.vision, "off");
 
-    // 6. Regional keys for glm vs glm-global stay completely separate.
+    // 6. Regional keys for glm vs glm-global stay completely separate, and saving an explicit global key overrides a shell China alias live.
     assert.equal((await post({ provider: "glm", key: "cn-zhipu-key" })).status, 200);
     assert.equal((await post({ provider: "glm-global", key: "global-zhipu-key" })).status, 200);
-    const disk = JSON.parse(readFileSync(join(home, "config.json"), "utf8")) as { env?: Record<string, string> };
+    const disk = JSON.parse(readFileSync(join(home, "config.json"), "utf8")) as { env?: Record<string, string>; migrations?: string[] };
     assert.equal(disk.env?.ZHIPU_API_KEY, "cn-zhipu-key");
     assert.equal(disk.env?.ZHIPU_GLOBAL_API_KEY, "global-zhipu-key");
+    assert.ok(disk.migrations?.includes("regional-key:glm-global"));
+
+    // 7. Runtime consistency: default A, agent override B, untouched agent C, and fallback B each honor their own overrides or global defaults.
+    process.env.DEEPSEEK_API_KEY = "fixture-ds";
+    process.env.MOONSHOT_API_KEY = "fixture-kimi";
+    assert.equal((await post({ modelDefaults: { vision: "on", summaryModel: "global-sum", userAgent: "global-ua/1" } })).status, 200);
+    assert.equal((await post({ provider: "deepseek", model: "deepseek-reasoner", vision: "off", summaryModel: "ds-sum", userAgent: "ua-ds/1" })).status, 200);
+    assert.equal((await post({ provider: "openai", model: "gpt-5.4", vision: "on", summaryModel: "openai-sum", userAgent: "ua-openai/1" })).status, 200);
+    const activeA = resolveProvider(undefined, loadConfig().provider);
+    const agentB = effectiveProviderFor({ provider: "deepseek" }, activeA);
+    const agentC = effectiveProviderFor({ provider: "kimi" }, activeA);
+    assert.equal(agentB.model, "deepseek-reasoner");
+    assert.equal(agentB.vision, false, "agent B keeps its own vision=off rather than inheriting active A's vision=on");
+    assert.equal(clientUserAgent(agentB), "ua-ds/1", "agent B uses its own User-Agent");
+    assert.equal(resolveSummaryProvider(agentB).model, "ds-sum", "agent B uses its own summaryModel");
+    assert.equal(agentC.vision, true, "untouched agent C inherits global default vision=on");
+    assert.equal(clientUserAgent(agentC), "global-ua/1", "untouched agent C inherits global default User-Agent, not A's");
+    assert.equal(resolveSummaryProvider(agentC).model, "global-sum", "untouched agent C inherits global default summaryModel");
+    const fbRuntime = new FallbackRuntimes(() => {}, () => ({} as never)).for(["deepseek"], activeA)[0]!;
+    assert.equal(fbRuntime.provider.model, "deepseek-reasoner");
+    assert.equal(fbRuntime.provider.vision, false);
+    assert.equal(clientUserAgent(fbRuntime.provider), "ua-ds/1");
   } finally {
+    delete process.env.DEEPSEEK_API_KEY;
+    delete process.env.MOONSHOT_API_KEY;
     stop?.();
     for (const [k, v] of saved) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
     resetConfigEnvForTests();

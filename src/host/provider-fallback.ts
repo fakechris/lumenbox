@@ -66,7 +66,10 @@ export class FallbackRuntimes {
       if (!this.cache.has(name)) {
         try {
           const preset = name.toLowerCase();
-          const provider = agentSlotName(name) !== undefined ? providerForChoice(name, resolveProviderPreset("custom")!) : resolveProviderPreset(preset);
+          const fallbackActive = primary ?? { ...resolveProviderPreset("anthropic")!, label: "" };
+          const provider = agentSlotName(name) !== undefined
+            ? providerForChoice(name, resolveProviderPreset("custom")!)
+            : providerForChoice(preset, fallbackActive);
           if (!provider) throw new Error(`Unknown provider "${name}".`);
           this.cache.set(name, { client: this.build(provider), provider });
         } catch (error) {

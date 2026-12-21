@@ -36,7 +36,10 @@ function numberField(labelText, value, min, max) {
 function settingsPane(key) { return Object.hasOwn(NATIVE_PANES, key) ? key : ""; }
 function openSettingsPane(key) {
   if (!canDriveAgents() || (key && settingsPanes().indexOf(key) < 0)) return;
-  if (key === "model" && typeof model !== "undefined") { model.draft = null; model.defaultsDraft = null; model.fallbackDraft = null; if (model.config !== null) loadModel({ resetDraft: true }); }
+  if (key === "model" && typeof model !== "undefined") {
+    model.draft = null; model.draftDirty = false; model.defaultsDraft = null; model.defaultsDirty = false; model.fallbackDraft = null; model.fallbackDirty = false;
+    if (model.config !== null) loadModel({ force: true, resetAll: true });
+  }
   if (key === "boxes" && boxSet.config !== null) loadBoxSet();
   if (key === "machine") thisComputer.view = null; // read afresh: the switch and the list change from the app
   navigateView("settings", key);
@@ -90,7 +93,7 @@ function renderSettings(view) {
     permission.setAttribute("role", "status");
     stage.appendChild(permission);
   }
-  if (active !== "model" && typeof model !== "undefined") { model.draft = null; model.defaultsDraft = null; model.fallbackDraft = null; }
+  if (active !== "model" && typeof model !== "undefined") { model.draft = null; model.draftDirty = false; model.defaultsDraft = null; model.defaultsDirty = false; model.fallbackDraft = null; model.fallbackDirty = false; }
   if (admin && !settings.pane) renderLongWork(stage);
   renderSettingsPaneContent(stage, active, admin);
   shell.appendChild(nav);

@@ -5534,7 +5534,14 @@ test("model form keeps selected provider, full model menu and custom slot state 
   };
   let renderCount = 0;
   let lastForm: PageFake | null = null;
+  const baseEl = screen.globals.el as (tag: string, cls?: string, text?: string) => PageFake;
   Object.assign(screen.globals, {
+    el: (tag: string, cls?: string, text?: string) => {
+      const node = baseEl(tag, cls, text) as PageFake & { options?: PageFake[]; remove?: () => void };
+      if (tag === "select") Object.defineProperty(node, "options", { get: () => node.kids });
+      node.remove = () => {};
+      return node;
+    },
     model: modelState,
     next: { view: "settings" },
     loadModel() {}, refresh() {}, toast() {}, failed(e: unknown) { throw e; },
@@ -5615,4 +5622,158 @@ test("model form keeps selected provider, full model menu and custom slot state 
   assert.equal(posted[0]?.model, "model-b");
   assert.equal(posted[0]?.baseUrl, "https://b.example");
   assert.equal(posted[0]?.wire, "anthropic");
+});
+
+test("model pane deduplicates initial load, isolates per-form drafts, keeps edits across post-save switch, and survives config replacement during refresh (INV-3358)", async () => {
+  const defer = <T,>() => {
+    let resolve!: (v: T) => void;
+    let reject!: (e: unknown) => void;
+    const promise = new Promise<T>((res, rej) => { resolve = res; reject = rej; });
+    return { promise, resolve, reject };
+  };
+  const baseConfig = () => ({
+    presets: [
+      { name: "openai", label: "OpenAI", model: "gpt-5.1", defaultModel: "gpt-5.1", keyPresent: true, keySource: "saved", models: ["gpt-5.1", "gpt-5.4"] },
+      { name: "anthropic", label: "Anthropic", model: "claude-opus-5", defaultModel: "claude-opus-5", keyPresent: true, keySource: "saved", models: ["claude-opus-5", "claude-sonnet-4-6"] },
+    ],
+    config: { provider: "openai", model: "gpt-5.4" },
+    settings: { vision: "auto", summaryModel: null, userAgent: null, userAgentDefault: "LumenBox/0.5.16" },
+    modelDefaults: { vision: "auto", summaryModel: null, userAgent: null },
+    providerSettings: { openai: { model: "gpt-5.4" } },
+  });
+
+  // 1. Auxiliary endpoints resolving before /api/config never trigger repeated loadModel() calls or discard /api/config.
+  const screen = drawFirstScreen({ state: { agents: [], box: {} }, computers: { boxes: [], own: "" },
+    setup: {}, me: { role: "admin" }, t: (key: string) => key });
+  const calls: string[] = [];
+  const mainCfg = defer<ReturnType<typeof baseConfig>>();
+  const auxQueues: Record<string, ReturnType<typeof defer<unknown>>[]> = {};
+  const modelState: Record<string, unknown> = {
+    config: null, error: "", fallbacks: null, rests: null, note: "", test: "", testNote: null,
+    parts: null, jev: null, loadSeq: 0, loading: false,
+    draft: null, draftRev: 0, draftDirty: false,
+    defaultsDraft: null, defaultsRev: 0, defaultsDirty: false,
+    fallbackDraft: null, fallbackRev: 0, fallbackDirty: false,
+    refreshing: false, refreshHint: null, refreshedModels: {},
+  };
+  let renderedView: PageFake | null = null;
+  let configResolvers: ReturnType<typeof defer<ReturnType<typeof baseConfig>>>[] = [mainCfg];
+  let refreshDeferred: ReturnType<typeof defer<unknown>> | null = null;
+  let nextPost: ((path: string, body: Record<string, unknown>) => Promise<unknown>) | null = null;
+  const baseEl = screen.globals.el as (tag: string, cls?: string, text?: string) => PageFake;
+  Object.assign(screen.globals, {
+    el: (tag: string, cls?: string, text?: string) => {
+      const node = baseEl(tag, cls, text) as PageFake & { options?: PageFake[]; remove?: () => void };
+      if (tag === "select") Object.defineProperty(node, "options", { get: () => node.kids });
+      node.remove = () => {};
+      return node;
+    },
+    model: modelState,
+    next: { view: "settings" },
+    refreshModelReadiness() {}, refresh() {}, toast() {}, failed() {},
+    fact: () => fakeEl("div"),
+    getJson: (path: string) => {
+      calls.push(path);
+      if (path === "/api/config?refreshModels=1") {
+        refreshDeferred = defer<unknown>();
+        return refreshDeferred.promise;
+      }
+      if (path === "/api/config") {
+        const d = configResolvers.shift() ?? defer<ReturnType<typeof baseConfig>>();
+        return d.promise;
+      }
+      const d = defer<unknown>();
+      (auxQueues[path] ??= []).push(d);
+      return d.promise;
+    },
+    postJson: (path: string, body: Record<string, unknown>) => nextPost ? nextPost(path, body) : Promise.resolve({}),
+    render: () => {
+      const v = fakeEl("div");
+      page.renderModelPane!(v);
+      renderedView = v;
+    },
+  });
+  const page = pageFunctions([
+    "loadModel", "renderModelPane", "modelPicker", "modelForm", "modelDefaultsBlock",
+    "sharedModelEditor", "fallbackBlock", "restsBlock", "rulesBlock", "judgeBlock",
+    "modelBody", "selectOf", "labelled", "modelKeySource", "wireNote",
+  ], screen.globals);
+  const all = (node: PageFake): PageFake[] => [node, ...node.kids.flatMap(all)];
+
+  // Initial render triggers exactly one loadModel() (5 requests).
+  (screen.globals.render as () => void)();
+  assert.equal(calls.filter(c => c === "/api/config").length, 1);
+  assert.equal(calls.length, 5);
+  // Resolve all 4 auxiliary requests early + trigger extra renders while main config is still null.
+  for (const p of ["/api/provider/fallbacks", "/api/provider/rests", "/api/prompt-parts", "/api/jev"]) {
+    auxQueues[p]!.shift()!.resolve(p === "/api/provider/fallbacks" ? { presets: baseConfig().presets, names: [], sharedModels: [] } : {});
+  }
+  await new Promise(resolve => setImmediate(resolve));
+  (screen.globals.render as () => void)();
+  (screen.globals.render as () => void)();
+  assert.equal(calls.filter(c => c === "/api/config").length, 1, "auxiliary responses and redraws never re-trigger loadModel()");
+  assert.equal(calls.length, 5);
+  // Main config resolves and populates the form cleanly.
+  mainCfg.resolve(baseConfig());
+  await new Promise(resolve => setImmediate(resolve));
+  assert.ok(modelState.config !== null);
+  assert.equal(modelState.loading, false);
+
+  // 2. Save Provider A, immediately switch to Provider B and edit B before A's reload lands: B's draft survives.
+  const reloadAfterA = defer<ReturnType<typeof baseConfig>>();
+  configResolvers.push(reloadAfterA);
+  nextPost = () => Promise.resolve({ note: "Saved" });
+  const getFormNodes = () => all(renderedView!) as (PageFake & { id?: string; value?: string })[];
+  let nodes = getFormNodes();
+  nodes.find(n => n.id === "set-save")!.press!();
+  await new Promise(resolve => setImmediate(resolve));
+  // User immediately switches to Anthropic and types a new model while reloadAfterA is still in flight.
+  const provSel = nodes.find(n => n.id === "set-provider")!;
+  provSel.value = "anthropic";
+  provSel.press!();
+  const mainInput = nodes.filter(n => n.cls === "model-picker")[0]!.kids[0]!.kids[0]! as PageFake & { value: string };
+  mainInput.value = "claude-draft-b";
+  mainInput.press!();
+  // Now A's reload arrives from the server.
+  reloadAfterA.resolve(baseConfig());
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal((modelState.draft as { provider: string; model: string }).provider, "anthropic", "switching to B during A's reload is not wiped");
+  assert.equal((modelState.draft as { model: string }).model, "claude-draft-b");
+
+  // 3. Saving Global Defaults does not wipe unsaved edits in modelForm or fallbackBlock, and handles saved:true 400.
+  modelState.fallbackDraft = { names: ["anthropic", "", ""], shared: [], shareSource: "openai", shareModel: "gpt-5.4" };
+  modelState.fallbackDirty = true;
+  const reloadAfterDefaults = defer<ReturnType<typeof baseConfig>>();
+  configResolvers.push(reloadAfterDefaults);
+  nextPost = (_path, body) => {
+    assert.ok("modelDefaults" in body);
+    return Promise.reject(Object.assign(new Error("Saved, not applied"), { data: { saved: true } }));
+  };
+  nodes = getFormNodes();
+  const defaultsSection = renderedView!.kids[1]!;
+  const defaultsSave = all(defaultsSection).findLast(n => texts(n).includes("ui.next.settings.save"))!;
+  defaultsSave.press!();
+  await new Promise(resolve => setImmediate(resolve));
+  reloadAfterDefaults.resolve({ ...baseConfig(), modelDefaults: { vision: "on", summaryModel: null, userAgent: null } });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal((modelState.draft as { model: string }).model, "claude-draft-b", "saving global defaults keeps modelForm draft intact");
+  assert.equal((modelState.fallbackDraft as { names: string[] }).names[0], "anthropic", "saving global defaults keeps fallbackBlock draft intact");
+  assert.equal(modelState.defaultsDirty, false, "global defaults draft resets after saved:true reload");
+  assert.equal((modelState.defaultsDraft as { vision: string }).vision, "on", "global defaults re-initializes from newly reloaded server state");
+
+  // 4. Refresh models while model.config is replaced mid-flight still updates the new model.config and live menu.
+  nodes = getFormNodes();
+  const refreshBtn = nodes.findLast(n => texts(n).includes("ui.next.model.refresh"))!;
+  refreshBtn.press!();
+  // Mid-flight: loadModel replaces model.config with a fresh object holding old models.
+  const midReload = defer<ReturnType<typeof baseConfig>>();
+  configResolvers.push(midReload);
+  page.loadModel!({ force: true });
+  midReload.resolve(baseConfig());
+  await new Promise(resolve => setImmediate(resolve));
+  // Now the earlier refreshModels request resolves.
+  refreshDeferred!.resolve({ refreshed: 1, models: { anthropic: ["claude-opus-5", "claude-brand-new"] } });
+  await new Promise(resolve => setImmediate(resolve));
+  const liveMenu = getFormNodes().filter(n => n.cls === "model-picker")[0]!.kids[1]!;
+  assert.ok(texts(liveMenu).includes("claude-brand-new"), "refresh result lands on the replaced model.config and live All models menu");
 });

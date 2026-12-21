@@ -2789,6 +2789,7 @@
   "config/longWork": "{ continuations?: number; activeHours?: number }, optional",
   "config/mcpServers": "Record< string, { command?: string; args?: string[]; env?: Record<string, string>; url?: string; headers?: Record<string, string>; host?: boolean; pollutesMemory?: boolean; sandbox?: \"on\" | \"off\"; allowWrite?: string[]; } >, optional",
   "config/memberTemplate": "string, optional",
+  "config/migrations": "string[], optional",
   "config/model": "string, optional",
   "config/modelBudgets": "ModelBudget[], optional",
   "config/modelDefaults": "ModelDefaultSettings, optional",

@@ -18,6 +18,7 @@
  */
 
 import { configCredentialSource, envNumber } from "../config.ts";
+import { appliedProviderSettings, resolveEffectiveProfileEnv, resolveEffectiveVision } from "../config-provider-settings.ts";
 import { agentSlotName, agentSlot, appliedBudget, appliedCustomSlot, customSlotCredential, customSlotKeyRef, type CustomModelSlot } from "../config-custom-models.ts";
 import { snapshot } from "./model-limits.ts";
 import Anthropic from "@anthropic-ai/sdk";
@@ -537,8 +538,7 @@ function withInstallationOverrides(profile: ProviderProfile, provider = profile.
 
 function applyVisionOverride(profile: ProviderProfile, provider?: string) {
   if (provider === "minimax" || provider === "minimax-global") profile.vision = MINIMAX_VISION_MODELS.has(profile.model.toLowerCase());
-  if (process.env.AGENTBOX_VISION === "1") profile.vision = true;
-  if (process.env.AGENTBOX_VISION === "0") profile.vision = false;
+  profile.vision = resolveEffectiveVision(profile.vision, provider, profile.customModelSlot, process.env.AGENTBOX_VISION, configCredentialSource("AGENTBOX_VISION"));
 }
 
 /**
@@ -612,8 +612,11 @@ export function providerForChoice(name: string, active: ProviderProfile): Provid
   }
   const preset = resolveProviderPreset(name.toLowerCase());
   if (!preset) return resolveProvider(name);
+  if (preset.label === active.label) return active;
+  const savedModel = appliedProviderSettings(preset.catalogPreset)?.model;
+  if (savedModel) selectModel(preset, savedModel);
   // Not AGENTBOX_KEY_ENV: it names the default's (often a relay's) credential, which must never reach another provider's endpoint.
-  return preset.label === active.label ? active : withInstallationOverrides(preset);
+  return withInstallationOverrides(preset);
 }
 
 export class MissingCredentialError extends Error {
@@ -685,9 +688,9 @@ export function userAgentProblem(value: string): "too-long" | "not-ascii" | unde
   return undefined;
 }
 
-/** The User-Agent in force now: the saved one when it is usable, else LumenBox's own. Read per request, so a save needs no restart. */
-export function clientUserAgent(): string {
-  const saved = process.env.AGENTBOX_USER_AGENT?.trim() ?? "";
+/** The User-Agent in force now: shell env wins, then the profile's saved override or global default, else LumenBox's own. */
+export function clientUserAgent(profile?: ProviderProfile): string {
+  const saved = resolveEffectiveProfileEnv("userAgent", profile?.catalogPreset, profile?.customModelSlot, process.env.AGENTBOX_USER_AGENT, configCredentialSource("AGENTBOX_USER_AGENT"))?.trim() ?? "";
   return saved !== "" && userAgentProblem(saved) === undefined ? saved : defaultUserAgent();
 }
 
@@ -706,7 +709,7 @@ function withRequestHeaders(client: Anthropic, profile: ProviderProfile, authori
     const bound = (original as (...args: unknown[]) => unknown).bind(messages);
     messages[method] = (params: unknown, options?: { headers?: Record<string, string> } & Record<string, unknown>, ...rest: unknown[]) => {
       authorize?.();
-      const headers: Record<string, string> = { "User-Agent": clientUserAgent() };
+      const headers: Record<string, string> = { "User-Agent": clientUserAgent(profile) };
       if (profile.sessionHeader !== undefined) headers[profile.sessionHeader] = modelSessionId(process.env.AGENTBOX_HOME ?? "");
       return bound(params, { ...options, headers: { ...headers, ...options?.headers } }, ...rest);
     };
@@ -930,10 +933,8 @@ export function resolveSummaryProvider(agentProfile: ProviderProfile): ProviderP
   }
 
   const profile: ProviderProfile = { ...agentProfile };
-  if (process.env.AGENTBOX_SUMMARY_MODEL) {
-    selectModel(profile, process.env.AGENTBOX_SUMMARY_MODEL);
-    return profile;
-  }
+  const summaryModel = resolveEffectiveProfileEnv("summaryModel", agentProfile.catalogPreset, agentProfile.customModelSlot, process.env.AGENTBOX_SUMMARY_MODEL, configCredentialSource("AGENTBOX_SUMMARY_MODEL"));
+  if (summaryModel) { selectModel(profile, summaryModel); return profile; }
 
   const cheaper = CHEAPER_MODEL_FOR[agentProfile.label.toLowerCase()];
   if (cheaper !== undefined) {
