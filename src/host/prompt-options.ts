@@ -1,6 +1,7 @@
 import type { Lane } from "../agents/bus.ts";
 
 export interface PromptOptions {
+  solo?: boolean; // Own turn, without changing the meaning of a typed reply.
   chatModel?: string;
   childScope?: import("./child-scope.ts").ChildScope;
   execution: import("../agents/execution-ref.ts").Admission["execution"];
@@ -27,6 +28,7 @@ export interface PromptOptions {
 export function admissionFields(options: PromptOptions, userId?: string): import("../agents/execution-ref.ts").Admission {
   return {
     execution: options.execution,
+    ...(options.solo ? { solo: true } : {}),
     ...(options.chatModel ? { chatModel: options.chatModel } : {}),
     ...(options.childScope ? { childScope: options.childScope } : {}),
     ...(options.taskBinding !== undefined ? { taskBinding: options.taskBinding } : {}),

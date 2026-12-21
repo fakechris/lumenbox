@@ -211,7 +211,7 @@ const MODEL_CALLS: Record<string, string> = {
   "turn.ts:runRounds": "the turn loop's own usage.record, ~180 lines below the stream",
   "turn.ts:summarise": "meter('summarize'), which runTurn binds to usage.recordAside",
   "remember.ts:ask": "usage.recordAside('memory')",
-  "orchestrator.ts:askCheaply": "usage.recordAside('select')",
+  "orchestrator.ts:askCheaply": "billQuestion records selection or review usage",
   "orchestrator.ts:askBounded": "usage.recordAside(request.kind): steward or handoff (INV-1190)",
   "orchestrator.ts:draftText": "usage.recordAside('review'), with explicit caller and agent",
   "provider.ts:testProvider": "unmetered on purpose: an operator's connectivity probe, 16 tokens, no owner",

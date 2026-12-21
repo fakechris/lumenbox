@@ -65,6 +65,8 @@ export function captureReply(view: View | undefined, blocks: unknown) {
 
 export class ModelCaptures {
   private readonly pending = new Map<string, number>();
+  // Reasons are bounded, volatile and visible only to the same principal.
+  private readonly requested = new Map<string, { reader: string; until: number }>();
   private readonly slots = new Map<string, Slot>();
   constructor(private readonly now = Date.now) {}
 
@@ -80,8 +82,10 @@ export class ModelCaptures {
     const key = JSON.stringify([agent, conversation, first.principalId, first.id]);
     const until = this.pending.get(key);
     this.pending.delete(key);
-    if (!until || this.now() >= until || inbound.length !== 1 || first.fromId !== "user") return;
+    if (!until || inbound.length !== 1 || first.fromId !== "user") return;
     return (id: string) => {
+      this.requested.set(id, { reader: first.principalId ?? "", until });
+      if (this.requested.size > 256) this.requested.delete(this.requested.keys().next().value!);
       if (this.now() >= until) return;
       const view: View = {};
       if (this.slots.size >= maxCalls) this.slots.delete(this.slots.keys().next().value!);
@@ -89,6 +93,14 @@ export class ModelCaptures {
       setTimeout(() => this.slots.delete(id), Math.max(1, until - this.now())).unref();
       return view;
     };
+  }
+
+  reason(id: string, principal?: string) {
+    const item = this.requested.get(id);
+    if (!item || item.reader !== (principal ?? "")) return;
+    if (item.until <= this.now()) return "expired";
+    if (!this.slots.has(id)) return "evicted";
+    return;
   }
 
   read(id: string, principal?: string) {

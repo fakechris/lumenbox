@@ -53,3 +53,19 @@ test("capture selects text without mutating the call, leaking private blocks or 
     assert.doesNotMatch(JSON.stringify(log.read("a", "main", "t", { principal: "other" })), /context-only-sentinel/);
   } finally { setRedactionSource(undefined); }
 });
+
+test("only the requester sees queue expiry and capacity eviction, without retaining content", () => {
+  let now = 1;
+  const store = new ModelCaptures(() => now);
+  store.arm("a", "main", "p", "m");
+  now += 600_000;
+  assert.equal(store.take("a", "main", [msg])!("late"), undefined);
+  assert.equal(store.reason("late", "p"), "expired");
+  assert.equal(store.reason("late", "someone"), undefined);
+  store.arm("a", "main", "p", "m");
+  const take = store.take("a", "main", [msg])!;
+  for (let i = 0; i < 33; i++) take(String(i));
+  assert.equal(store.reason("0", "p"), "evicted");
+  assert.equal(store.reason("0", "someone"), undefined);
+  assert.equal(store.reason("1", "p"), undefined);
+});

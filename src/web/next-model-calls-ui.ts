@@ -55,10 +55,11 @@ function modelChildren(got) {
 function drawModelCall(row) {
   var result = row.result || {}, card = el("details", "call-card");
   var metric = function (value, unit) { return typeof value === "number" ? String(value) + (unit || "") : "—"; };
-  var title = el("summary", "", row.provider + " · " + row.model + " · " + t("ui.next.calls." + (result.status || "unknown")));
+  var purpose = row.purpose ? t("ui.next.calls.purpose." + row.purpose) + " · " : "";
+  var title = el("summary", "", purpose + row.provider + " · " + row.model + " · " + t("ui.next.calls." + (result.status || "unknown")));
   card.appendChild(title);
   card.appendChild(el("div", "why", new Date(row.at).toLocaleString() + " · " +
-    t("ui.next.calls.ordinal", {round:row.round + 1, attempt:row.attempt}) + " · " + metric(result.durationMs," ms")));
+    (row.purpose ? "" : t("ui.next.calls.ordinal", {round:row.round + 1, attempt:row.attempt}) + " · ") + metric(result.durationMs," ms")));
   card.appendChild(el("div", "why", t("ui.next.calls.metrics", {
     input:metric(result.input), output:metric(result.output), read:metric(result.cacheRead), write:metric(result.cacheWrite),
     first:metric(result.firstTextMs," ms")
@@ -72,7 +73,8 @@ function drawModelCall(row) {
     });
   });
   var view = row.capture;
-  if (!view) card.appendChild(el("div", "why", t("ui.next.calls.noContent")));
+  if (row.purpose) return card;
+  if (!view) card.appendChild(el("div", "why", t("ui.next.calls." + (row.captureReason || "noContent"))));
   else {
     card.appendChild(el("div", "why", t("ui.next.calls.filtered")));
     if (view.failed) card.appendChild(el("div", "why", t("ui.next.calls.partial")));

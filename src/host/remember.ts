@@ -21,6 +21,7 @@
  * future turn and crowds out what matters. The sentinel is explicit and the parser honours it.
  */
 
+import { observeAside } from "./model-calls.ts";
 import { officeConnector } from "./office-write.ts";
 import { isRoutineConversation } from "../agents/routine-identity.ts";
 import type Anthropic from "@anthropic-ai/sdk";
@@ -289,7 +290,7 @@ export class Rememberer {
    */
   async recordPitfall(input: {
     agentId: string;
-    turnId?: string;
+    turnId?: string; conversation?: string;
     source: PitfallSource;
     attempt: string;
     detail: string;
@@ -306,7 +307,7 @@ export class Rememberer {
 
   private async writePitfall(input: {
     agentId: string;
-    turnId?: string;
+    turnId?: string; conversation?: string;
     source: PitfallSource;
     attempt: string;
     detail: string;
@@ -317,7 +318,7 @@ export class Rememberer {
       const reply = await this.ask(
         input.agentId,
         buildPitfallPrompt({ source: input.source, attempt: input.attempt, detail: input.detail }),
-        input.principal, undefined, input.turnId
+        input.principal, undefined, input.turnId, input.conversation
       );
       const record = parsePitfall(reply, input.source);
       if (record === undefined || !guard()) return;
@@ -748,17 +749,18 @@ export class Rememberer {
     }
   }
 
-  private async ask(agentId: string, prompt: string, principal?: string, maxTokens = 1024, turnId?: string): Promise<string> {
-    const response = await this.deps.client.messages.create({
+  private async ask(agentId: string, prompt: string, principal?: string, maxTokens = 1024, turnId?: string, conversation?: string): Promise<string> {
+    const scope = conversation ? { calls: this.deps.usage?.calls, agentId, conversation, turnId } : undefined;
+    const response = await observeAside(scope, "pitfall", this.deps.provider, () => this.deps.client.messages.create({
       model: this.deps.provider.model,
       // Small: three lines of memory or six sentences of episode. A cap this tight is also a guard
       // against an extractor that decides to narrate. Maintenance asks for twice that: a JSON
       // list of ten proposals with their text does not fit in one thousand tokens.
       max_tokens: Math.min(maxTokens, this.deps.provider.maxTokens), ...effortConfig(this.deps.provider, "memory"),
       messages: [{ role: "user", content: prompt }],
-    });
+    }));
     this.deps.usage?.recordAside({
-      kind: "memory", turnId,
+      kind: "memory", turnId, conversation,
       agentId,
       agentName: this.deps.registry.tryGet(agentId)?.profile.name ?? agentId,
       provider: this.deps.provider.label,

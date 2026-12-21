@@ -877,8 +877,8 @@ async function sendMessage(now) {
       var body = { agent: agent, conversation: conversation, text: said, messageId: messageId };
       if (pick) body.chatModel = pick;
       if (chatComposer.capture && !reply && !to) body.capture = true;
-      chatComposer.capture = false;
-      if (now && chat.live && said && !to) body.sendNow = true;
+      if (body.capture) chatComposer.capture = false;
+      if (now && chat.live && said && !to && !body.capture) body.sendNow = true;
       var accepted = await (reply || postJson("/api/prompt", files ? Object.assign(body, { attachments: files.ids }) : body));
       if (!reply) noteSent(agent, conversation, messageId, said, files && files.handed, accepted && accepted.at); // shown at once, not when the turn writes it (INV-2367)
       if (files) attachSent(files.ids);

@@ -946,7 +946,9 @@ test("an oversized history is summarised before the request, and the summary per
     assert.deepEqual(usage.since(0, 10).map(row => [row.kind, row.turnId]), [
       ["summarize", "summary-owner"], ["turn", "summary-owner"],
     ]);
-    const context = usage.calls.read(ada.id, "main", "summary-owner").calls[0]?.context;
+    const indexed = usage.calls.read(ada.id, "main", "summary-owner").calls;
+    assert.deepEqual(indexed.map(r => [r.purpose, r.result?.status]), [["summarize", "completed"], [undefined, "completed"]]);
+    const context = indexed[1]?.context;
     assert.equal(context?.reductions[0]?.outcome, "summary");
     assert.ok(context!.reductions[0]!.tokensBefore! > context!.reductions[0]!.tokensAfter!);
     assert.equal(summaryCalls.length, 1, "the summariser ran exactly once");
@@ -1030,7 +1032,10 @@ test("a turn still runs when the summariser fails", async () => {
       }
     );
 
-    const context = usage.calls.read(ada.id, "main", "trim-owner").calls[0]?.context;
+    const indexed = usage.calls.read(ada.id, "main", "trim-owner").calls;
+    assert.ok(indexed.some(r => r.purpose === "summarize" && r.result?.status === "failed" && r.result.failure));
+    assert.doesNotMatch(JSON.stringify(indexed), /overloaded/);
+    const context = indexed.find(r => !r.purpose)?.context;
     assert.equal(context?.reductions[0]?.outcome, "trim");
     assert.doesNotMatch(JSON.stringify(context), /overloaded/);
     // The turn ran. A failure to summarise must not become a failure to work.

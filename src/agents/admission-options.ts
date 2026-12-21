@@ -6,6 +6,7 @@ import type { WorkStamp } from "./work-attention.ts";
 export type Lane = "user" | "agent" | "background";
 
 export interface SendFromUserOptions {
+  solo?: boolean; // Own turn, without changing the meaning of a typed reply.
   chatModel?: string;
   execution?: import("./execution-ref.ts").ExecutionRef;
   orgReader?: import("../host/org-reads.ts").MemberStamp;

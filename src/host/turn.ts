@@ -43,7 +43,7 @@ import type { BoxClient } from "../box/client.ts";
 import { captureStream, captureReply } from "./model-capture.ts";
 import { resultTracker } from "./model-links.ts";
 import { contextObserver } from "./model-context.ts";
-import { startModelCall } from "./model-calls.ts";
+import { startModelCall, observeAside, type Aside } from "./model-calls.ts";
 import type { Tracer } from "./trace.ts";
 import { GENAI_SEMCONV, traceAttempts, truncateForEvent } from "./trace.ts";
 import type { DisplayLease } from "../box/display-lease.ts";
@@ -733,11 +733,11 @@ const MCP_GATEWAY_TOOLS: ReadonlySet<string> = new Set(["FindMcpTool", "UseMcpTo
  * to — and threading four more parameters through the compaction path to tell them would be
  * four chances to pass the wrong one.
  */
-export type Meter = (
+export type Meter = ((
   kind: UsageKind,
   profile: ProviderProfile,
   usage: Anthropic.Message["usage"]
-) => void;
+) => void) & { scope?: Aside };
 
 /** Produces one summary of the given entries, or undefined when the model would not cooperate. */
 async function summarise(
@@ -751,14 +751,14 @@ async function summarise(
   const bounded = summaryInputFor(entries, summaryProvider); const none = nothingToFold(bounded, entries, covers); if (none) return none;
   const ask = async (extra?: string): Promise<string> => { // within the summary model's budget (INV-1570)
     log(JSON.stringify({ phase: "summary-request", model: summaryProvider.model, covers }));
-    const response = await client.messages.create({
+    const response = await observeAside(meter?.scope, "summarize", summaryProvider, () => client.messages.create({
       model: summaryProvider.model,
       // Enough for a dense summary and no more; a summary that runs to pages defeats the purpose.
       max_tokens: Math.min(4096, summaryProvider.maxTokens), ...effortConfig(summaryProvider, "summarize"),
       messages: [
         { role: "user", content: buildSummaryPrompt(bounded.entries) + (extra ?? "") },
       ],
-    });
+    }));
     meter?.("summarize", summaryProvider, response.usage);
     return responseText(response, "\n").trim();
   };
@@ -1327,14 +1327,17 @@ async function runContextTurn(agent: AgentRecord, inbound: readonly InboundMessa
       ...(deps.caller?.userId !== undefined ? { principal: deps.caller.userId } : {}),
     });
   };
-  const reviewWork: ReviewWork | undefined = deps.reviewWork && ((system, prompt) => deps.reviewWork!(system, prompt, (kind, profile, usage) => {
+  meter.scope = { calls: deps.usage?.calls, agentId: agent.id, turnId, executionId, conversation, workId };
+  const billReview: Meter = (kind, profile, usage) => {
     const verdict = deps.spendLimits?.note({ agentId: agent.id, agentName: agent.profile.name, turnId, model: profile.model,
       inputTokens: usage.input_tokens, outputTokens: usage.output_tokens, cacheReadTokens: usage.cache_read_input_tokens ?? 0,
       cacheWriteTokens: usage.cache_creation_input_tokens ?? 0, metering: cacheMetering(usage) });
     if (verdict?.kind === "warn") spendWarning = verdict.text;
     else if (verdict && verdict.kind !== "ok") spendHit ??= verdict;
     meter(kind, profile, usage);
-  }));
+  };
+  billReview.scope = meter.scope;
+  const reviewWork: ReviewWork | undefined = deps.reviewWork && ((system, prompt) => deps.reviewWork!(system, prompt, billReview));
   // What this turn read and kept, gathered as it goes.
   //
   // Read off the stored results rather than plumbed out of the tools, because both kinds of
