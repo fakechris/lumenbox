@@ -3224,17 +3224,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
           ? { ...gatewayCaller, userId: webIdentity }
           : gatewayCaller;
 
-      /**
-       * Refuses a mutating request the caller may not make, and says which role would allow it.
-       *
-       * Returns true when it has already answered, so a handler reads as one line rather than an
-       * `if` nest. Every route that changes something calls this — a check per handler is how one
-       * handler ends up missing it.
-       */
-      // Whether a gateway stood in front of this request and said who and what the
-      // person is. Behind the control plane every request carries both headers; the
-      // tenant's roster lives there, and this pod's own roster is empty — consulting it
-      // turned a tenant's owner into a viewer on their first click (2026-09-08, k8s).
+      // A trusted gateway supplies both identity and role. Its tenant roster can be absent locally.
       const assertedByGateway =
         gatewayCaller.userId !== undefined && gatewayCaller.role !== undefined;
       const currentCallerRole = (): Role => caller.userId === undefined ? "admin" : assertedByGateway ? gatewayCaller.role! : principals.roleOf(caller.userId);

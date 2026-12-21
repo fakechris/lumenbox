@@ -1,11 +1,6 @@
 import { NEXT_DUTY_JS } from "./next-duty-ui.ts";
 /**
- * The two views that cut across agents (INV-1825): everything that needs the person, and all work.
- * Secondary by design — the main line is the conversation (next-chat-ui.ts) — but one click away.
- *
- * Default level only (docs/99 §6): a state and a reason per row. Anything richer is the panel's.
- * The inbox is `/api/attention`'s `mine` — only what needs the person (docs/121 §3) — and, under it, its
- * `unread`: what is only to read, each with its default; the work list is `/api/tasks/list?records=user`.
+ * Cross-agent inbox and work views (INV-1825). The inbox uses /api/attention, the work list /api/tasks/list?records=user.
  */
 export const NEXT_VIEWS_JS = `
 ${NEXT_DUTY_JS}
