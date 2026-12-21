@@ -7,20 +7,61 @@
 import type { AgentboxConfig } from "./config.ts";
 
 export const MINIMAX_CN_KEY = "MINIMAX_CODE_CN_API_KEY";
-const MINIMAX_GLOBAL_KEY = "MINIMAX_CODE_GLOBAL_API_KEY";
+
+export interface RegionalKeySplit {
+  provider: string;
+  label: string;
+  cnKey: string;
+  globalKey: string;
+}
 
 /**
- * Before #793 "MiniMax (global)" read the China preset's `MINIMAX_CODE_CN_API_KEY`, so that is
- * where every global key was saved; the preset now reads `MINIMAX_CODE_GLOBAL_API_KEY` (INV-2079).
- * When the global preset is in use — as the default or a fallback — and only the old name is set,
- * a saved key is copied to the new name in the file, once; the old name stays, since the China
- * preset may use it. A key exported in the shell is aliased for this process only and never
- * written to disk. A global key, when set anywhere, always wins. The log line names the variables
- * and never the value.
- *
- * `cnFromConfig` says the China key in `env` came from this config rather than the shell, which
- * is what makes the saved value the one in effect.
+ * China vs global presets whose keys were historically saved under one shared variable name.
+ * Splitting them prevents saving a key for one region from overwriting the other (INV-2079, INV-3358).
  */
+export const REGIONAL_KEY_SPLITS: readonly RegionalKeySplit[] = [
+  { provider: "minimax-global", label: "MiniMax (global)", cnKey: MINIMAX_CN_KEY, globalKey: "MINIMAX_CODE_GLOBAL_API_KEY" },
+  { provider: "glm-global", label: "GLM (global · Z.ai)", cnKey: "ZHIPU_API_KEY", globalKey: "ZHIPU_GLOBAL_API_KEY" },
+  { provider: "kimi-global", label: "Kimi (global)", cnKey: "MOONSHOT_API_KEY", globalKey: "MOONSHOT_GLOBAL_API_KEY" },
+  { provider: "siliconflow-global", label: "SiliconFlow (global)", cnKey: "SILICONFLOW_API_KEY", globalKey: "SILICONFLOW_GLOBAL_API_KEY" },
+];
+
+/**
+ * When a regional global preset is in use — as the default or a fallback — and only the old China
+ * variable is set, a saved key is copied to the new global name in the file, once; the old name
+ * stays, since the China preset may use it. A key exported in the shell is aliased for this
+ * process only and never written to disk. A global key, when set anywhere, always wins.
+ */
+export function migrateRegionalGlobalKeys(
+  config: AgentboxConfig,
+  env: NodeJS.ProcessEnv,
+  isFromConfig: (key: string) => boolean,
+  save: (changes: Record<string, string>) => void,
+  log: (line: string) => void
+): AgentboxConfig {
+  const inUse = [env.AGENTBOX_PROVIDER ?? config.provider, ...(config.fallbackProviders ?? [])]
+    .filter((name): name is string => typeof name === "string")
+    .map(name => name.toLowerCase());
+  let next = config;
+  for (const { provider, label, cnKey, globalKey } of REGIONAL_KEY_SPLITS) {
+    if (!inUse.includes(provider)) continue;
+    if (env[globalKey] || next.env?.[globalKey]) continue;
+    const saved = env[cnKey] === undefined || isFromConfig(cnKey) ? next.env?.[cnKey] : undefined;
+    if (saved) {
+      save({ [globalKey]: saved });
+      log(`config: ${label} now reads ${globalKey}; copied the saved ${cnKey} to it`);
+      next = { ...next, env: { ...next.env, [globalKey]: saved } };
+      continue;
+    }
+    if (env[cnKey]) {
+      env[globalKey] = env[cnKey];
+      log(`${label} now reads ${globalKey}; using ${cnKey} from the environment until it is set`);
+    }
+  }
+  return next;
+}
+
+/** Back-compat wrapper kept for existing callers/tests (INV-2079). */
 export function migrateMinimaxGlobalKey(
   config: AgentboxConfig,
   env: NodeJS.ProcessEnv,
@@ -28,18 +69,5 @@ export function migrateMinimaxGlobalKey(
   save: (changes: Record<string, string>) => void,
   log: (line: string) => void
 ): AgentboxConfig {
-  const inUse = [env.AGENTBOX_PROVIDER ?? config.provider, ...(config.fallbackProviders ?? [])];
-  if (!inUse.some(name => name?.toLowerCase() === "minimax-global")) return config;
-  if (env[MINIMAX_GLOBAL_KEY] || config.env?.[MINIMAX_GLOBAL_KEY]) return config;
-  const saved = env[MINIMAX_CN_KEY] === undefined || cnFromConfig ? config.env?.[MINIMAX_CN_KEY] : undefined;
-  if (saved) {
-    save({ [MINIMAX_GLOBAL_KEY]: saved });
-    log(`config: MiniMax (global) now reads ${MINIMAX_GLOBAL_KEY}; copied the saved ${MINIMAX_CN_KEY} to it`);
-    return { ...config, env: { ...config.env, [MINIMAX_GLOBAL_KEY]: saved } };
-  }
-  if (env[MINIMAX_CN_KEY]) {
-    env[MINIMAX_GLOBAL_KEY] = env[MINIMAX_CN_KEY];
-    log(`MiniMax (global) now reads ${MINIMAX_GLOBAL_KEY}; using ${MINIMAX_CN_KEY} from the environment until it is set`);
-  }
-  return config;
+  return migrateRegionalGlobalKeys(config, env, key => key === MINIMAX_CN_KEY && cnFromConfig, save, log);
 }

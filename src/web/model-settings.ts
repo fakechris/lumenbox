@@ -12,6 +12,11 @@ export async function refreshChinaModels(live: ProviderProfile, config: Agentbox
   return directory.refresh();
 }
 import { lockedConfigEnv, configCredentialSource, type AgentboxConfig } from "../config.ts";
+import {
+  effectiveModelDefaults, isVisionSetting, providerSettingsKey, resolveProviderSettings,
+  snapshotLegacyProviderSettings, sparseProviderEntry, visionToEnv,
+  type ModelDefaultSettings, type ProviderSavedSettings,
+} from "../config-provider-settings.ts";
 import { bindLegacyAgents, agentSlotName, slotOptions, customModelSlots, customSlotName, DEFAULT_CUSTOM_MODEL_SLOT, type CustomModelSlot, MIN_COMPACT_AT_TOKENS } from "../config-custom-models.ts";
 import { OpenAIWireError } from "../host/openai-wire.ts";
 import { WireProbeError } from "../host/wire-probe.ts";
@@ -261,6 +266,8 @@ export function modelDetails(live: ProviderProfile, config: AgentboxConfig, effe
   const policy = policyForModel(live);
   return {
     desktop, modelBudgets: config.modelBudgets ?? [],
+    modelDefaults: effectiveModelDefaults(config),
+    providerSettings: config.providerSettings ?? {},
     // What is in force right now, and which of the file's variables the shell overrides
     // (INV-1268): a saved model that the page cannot make effective says so.
     effective: {
@@ -323,5 +330,168 @@ export function agentModelSettings(body: Record<string, unknown>, live: Provider
     ...fallback,
     ...(typeof body.provider === "string" ? { provider: body.provider } : {}),
     ...(typeof body.model === "string" ? { model: body.model } : {}),
+  };
+}
+
+export interface ProviderSettingsSaveResult {
+  modelDefaults?: ModelDefaultSettings | null;
+  providerSettings?: Record<string, ProviderSavedSettings> | null;
+  activeModel?: string | null;
+  env: Record<string, string | null>;
+}
+
+function parseDefaultsPatch(
+  raw: unknown,
+  current: ModelDefaultSettings | undefined
+): { value: ModelDefaultSettings | null } | { refused: ApiError } {
+  if (raw === null) return { value: null };
+  if (typeof raw !== "object" || Array.isArray(raw)) return { refused: apiError("model-defaults-invalid") };
+  const body = raw as Record<string, unknown>;
+  const next: ModelDefaultSettings = { ...(current ?? {}) };
+  if (body.vision !== undefined) {
+    if (!isVisionSetting(body.vision)) return { refused: apiError("model-defaults-invalid") };
+    if (body.vision === "auto") delete next.vision;
+    else next.vision = body.vision;
+  }
+  if (body.summaryModel !== undefined) {
+    const val = typeof body.summaryModel === "string" ? body.summaryModel.trim() : "";
+    if (val) next.summaryModel = val;
+    else delete next.summaryModel;
+  }
+  if (body.userAgent !== undefined) {
+    const val = typeof body.userAgent === "string" ? body.userAgent.trim() : "";
+    if (val) {
+      const problem = userAgentProblem(val);
+      if (problem !== undefined) return { refused: apiError(`user-agent-${problem}`) };
+      next.userAgent = val;
+    } else {
+      delete next.userAgent;
+    }
+  }
+  return { value: Object.keys(next).length > 0 ? next : null };
+}
+
+/**
+ * Computes sparse `modelDefaults` and `providerSettings` updates plus the active top-level `model`
+ * and `env` variables (`AGENTBOX_VISION`, `AGENTBOX_SUMMARY_MODEL`, `AGENTBOX_USER_AGENT`) for a
+ * `POST /api/config` request. Non-model saves return an empty patch; unchanged env keys stay omitted.
+ */
+export function providerSettingsSave(
+  body: Record<string, unknown>,
+  before: AgentboxConfig,
+  opts: { customSlot?: string; legacyKey: boolean; deletedCustomSlot?: string }
+): ProviderSettingsSaveResult | { refused: ApiError } {
+  const env: Record<string, string | null> = {};
+  const setEnvIfChanged = (key: string, nextVal: string | null, explicit: boolean) => {
+    const prevVal = before.env?.[key] ?? null;
+    if (explicit || nextVal !== prevVal) env[key] = nextVal;
+  };
+  let nextDefaults = before.modelDefaults;
+  let defaultsChanged = false;
+  if (body.modelDefaults !== undefined) {
+    const parsed = parseDefaultsPatch(body.modelDefaults, before.modelDefaults);
+    if ("refused" in parsed) return parsed;
+    nextDefaults = parsed.value ?? undefined;
+    defaultsChanged = true;
+  }
+
+  const hasProviderFields =
+    body.provider !== undefined || body.model !== undefined || body.vision !== undefined ||
+    body.summaryModel !== undefined || body.userAgent !== undefined || opts.customSlot !== undefined;
+
+  if (opts.deletedCustomSlot) {
+    const map = { ...(before.providerSettings ?? {}) };
+    const delKey = providerSettingsKey("custom", opts.deletedCustomSlot);
+    if (delKey && Object.hasOwn(map, delKey)) {
+      delete map[delKey];
+      return { providerSettings: Object.keys(map).length > 0 ? map : null, env };
+    }
+    return { env };
+  }
+
+  if (!hasProviderFields && !defaultsChanged) return { env };
+
+  let userAgentPatch: string | null | undefined;
+  if (body.userAgent !== undefined) {
+    const val = typeof body.userAgent === "string" && body.userAgent.trim() !== "" ? body.userAgent.trim() : null;
+    if (val !== null) {
+      const problem = userAgentProblem(val);
+      if (problem !== undefined) return { refused: apiError(`user-agent-${problem}`) };
+    }
+    userAgentPatch = val;
+  }
+
+  const defaults = effectiveModelDefaults({ modelDefaults: nextDefaults });
+  const map = snapshotLegacyProviderSettings(before);
+  const prevKey = providerSettingsKey(before.provider, before.customModelSlot);
+  const rawProvider = typeof body.provider === "string" ? body.provider.toLowerCase() : body.provider === null ? null : before.provider?.toLowerCase() ?? null;
+  const isCustom = rawProvider === "custom" || rawProvider === "compatible";
+  const targetSlot = isCustom ? (opts.customSlot ?? before.customModelSlot ?? "default") : undefined;
+  const targetKey = providerSettingsKey(rawProvider, targetSlot);
+  const isNamedCustom = isCustom && !opts.legacyKey;
+  const switching = targetKey !== prevKey;
+
+  let activeModel: string | null | undefined;
+  if (targetKey && hasProviderFields) {
+    const existing = map[targetKey] ?? {};
+    const mergedModel = isCustom
+      ? undefined
+      : body.model !== undefined
+        ? (typeof body.model === "string" && body.model.trim() !== "" ? body.model.trim() : null)
+        : existing.model;
+    const mergedVision = isNamedCustom
+      ? undefined
+      : isVisionSetting(body.vision)
+        ? body.vision
+        : existing.vision ?? defaults.vision;
+    const mergedSummary =
+      body.summaryModel !== undefined
+        ? (typeof body.summaryModel === "string" ? body.summaryModel.trim() : "")
+        : existing.summaryModel !== undefined
+          ? existing.summaryModel
+          : (defaults.summaryModel ?? "");
+    const mergedUa =
+      userAgentPatch !== undefined
+        ? (userAgentPatch ?? "")
+        : existing.userAgent !== undefined
+          ? existing.userAgent
+          : (defaults.userAgent ?? "");
+
+    const nextEntry = sparseProviderEntry(
+      { model: mergedModel, vision: mergedVision, summaryModel: mergedSummary, userAgent: mergedUa },
+      defaults,
+      { skipModel: isCustom, skipVision: isNamedCustom }
+    );
+    if (nextEntry) map[targetKey] = nextEntry;
+    else delete map[targetKey];
+
+    const resolved = resolveProviderSettings({ modelDefaults: nextDefaults, providerSettings: map }, targetKey);
+    if (!isCustom && (body.model !== undefined || switching)) activeModel = resolved.model;
+    if (!isNamedCustom && (body.vision !== undefined || switching || defaultsChanged)) {
+      setEnvIfChanged("AGENTBOX_VISION", visionToEnv(resolved.vision), body.vision !== undefined);
+    }
+    if (body.summaryModel !== undefined || switching || defaultsChanged) {
+      setEnvIfChanged("AGENTBOX_SUMMARY_MODEL", resolved.summaryModel, body.summaryModel !== undefined);
+    }
+    if (userAgentPatch !== undefined || switching || defaultsChanged) {
+      setEnvIfChanged("AGENTBOX_USER_AGENT", resolved.userAgent, userAgentPatch !== undefined);
+    }
+  } else if (hasProviderFields) {
+    if (isVisionSetting(body.vision)) env.AGENTBOX_VISION = visionToEnv(body.vision);
+    if (body.summaryModel !== undefined) env.AGENTBOX_SUMMARY_MODEL = typeof body.summaryModel === "string" && body.summaryModel.trim() !== "" ? body.summaryModel.trim() : null;
+    if (userAgentPatch !== undefined) env.AGENTBOX_USER_AGENT = userAgentPatch;
+  } else if (defaultsChanged) {
+    const activeNamedCustom = prevKey?.startsWith("custom:") && prevKey !== "custom:default";
+    const resolved = resolveProviderSettings({ modelDefaults: nextDefaults, providerSettings: map }, prevKey);
+    if (!activeNamedCustom) setEnvIfChanged("AGENTBOX_VISION", visionToEnv(resolved.vision), false);
+    setEnvIfChanged("AGENTBOX_SUMMARY_MODEL", resolved.summaryModel, false);
+    setEnvIfChanged("AGENTBOX_USER_AGENT", resolved.userAgent, false);
+  }
+
+  return {
+    ...(defaultsChanged ? { modelDefaults: nextDefaults ?? null } : {}),
+    providerSettings: Object.keys(map).length > 0 ? map : null,
+    ...(activeModel !== undefined ? { activeModel } : {}),
+    env,
   };
 }

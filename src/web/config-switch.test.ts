@@ -463,3 +463,86 @@ test("named Custom slots preserve the legacy default and use independent endpoin
     resetConfigEnvForTests();
   }
 });
+
+test("per-provider settings remember overrides sparsely, inherit global defaults, and isolate regional keys (INV-3358)", async () => {
+  const home = tempDir("agentbox-provider-settings-");
+  const keys = [
+    "AGENTBOX_HOME", "AGENTBOX_PROVIDER", "AGENTBOX_MODEL", "AGENTBOX_VISION",
+    "AGENTBOX_SUMMARY_MODEL", "AGENTBOX_USER_AGENT", "OPENAI_API_KEY", "ANTHROPIC_API_KEY",
+    "ZHIPU_API_KEY", "ZHIPU_GLOBAL_API_KEY",
+  ] as const;
+  const saved = keys.map(k => [k, process.env[k]] as const);
+  for (const k of keys) delete process.env[k];
+  process.env.AGENTBOX_HOME = home;
+  process.env.ANTHROPIC_API_KEY = "fixture-anthropic";
+  process.env.OPENAI_API_KEY = "fixture-openai";
+  resetConfigEnvForTests();
+  let stop: (() => void) | undefined;
+  let base = "";
+  try {
+    stop = await startWebServer({
+      port: 0, host: "127.0.0.1", token: "tok", useBox: false,
+      provider: resolveProvider("anthropic"), onLog: () => {}, onReady: url => { base = url; },
+    });
+    const headers = { "content-type": "application/json", authorization: "Bearer tok" };
+    const post = async (body: unknown) => {
+      const r = await fetch(`${base}/api/config`, { method: "POST", headers, body: JSON.stringify(body) });
+      return { status: r.status, body: (await r.json()) as Record<string, unknown> };
+    };
+    const get = async () => (await (await fetch(`${base}/api/config`, { headers })).json()) as {
+      effective: { provider: string; model: string; vision: boolean; summaryModel: string | null };
+      modelDefaults: { vision: string; summaryModel: string | null; userAgent: string | null };
+      providerSettings: Record<string, { model?: string; vision?: string; summaryModel?: string; userAgent?: string }>;
+      presets: { name: string; keyPresent: boolean; keySource: string | null }[];
+    };
+
+    // 1. Set shared global defaults.
+    assert.equal((await post({ modelDefaults: { vision: "on", summaryModel: "global-sum", userAgent: "global-ua/1" } })).status, 200);
+    assert.deepEqual((await get()).modelDefaults, { vision: "on", summaryModel: "global-sum", userAgent: "global-ua/1" });
+
+    // 2. Save Provider A (openai): override model & summaryModel, leave vision & userAgent at global defaults.
+    assert.equal((await post({ provider: "openai", model: "gpt-5.4", vision: "on", summaryModel: "openai-sum" })).status, 200);
+    const afterA = await get();
+    assert.deepEqual(afterA.providerSettings.openai, { model: "gpt-5.4", summaryModel: "openai-sum" }, "inherited fields are not duplicated per provider");
+    assert.equal(afterA.effective.model, "gpt-5.4");
+    assert.equal(afterA.effective.vision, true);
+    assert.equal(afterA.effective.summaryModel, "openai-sum");
+    assert.equal(process.env.AGENTBOX_USER_AGENT, "global-ua/1");
+
+    // 3. Save Provider B (anthropic): override model, vision=off, and explicitly clear summaryModel.
+    assert.equal((await post({ provider: "anthropic", model: "claude-sonnet-4-6", vision: "off", summaryModel: null })).status, 200);
+    const afterB = await get();
+    assert.deepEqual(afterB.providerSettings.openai, { model: "gpt-5.4", summaryModel: "openai-sum" }, "saving B preserves A");
+    assert.deepEqual(afterB.providerSettings.anthropic, { model: "claude-sonnet-4-6", vision: "off", summaryModel: "" });
+    assert.equal(afterB.effective.model, "claude-sonnet-4-6");
+    assert.equal(afterB.effective.vision, false);
+    assert.equal(afterB.effective.summaryModel, null);
+
+    // 4. Switch back to Provider A without resending fields: A's saved overrides + global defaults are restored.
+    assert.equal((await post({ provider: "openai" })).status, 200);
+    const backToA = await get();
+    assert.equal(backToA.effective.provider, "openai");
+    assert.equal(backToA.effective.model, "gpt-5.4");
+    assert.equal(backToA.effective.vision, true);
+    assert.equal(backToA.effective.summaryModel, "openai-sum");
+    assert.equal(process.env.AGENTBOX_USER_AGENT, "global-ua/1");
+
+    // 5. Updating global defaults immediately updates inherited fields on active A without touching B's override.
+    assert.equal((await post({ modelDefaults: { vision: "auto", userAgent: "global-ua/2" } })).status, 200);
+    assert.equal(process.env.AGENTBOX_USER_AGENT, "global-ua/2");
+    assert.equal(process.env.AGENTBOX_VISION, undefined);
+    assert.equal((await get()).providerSettings.anthropic?.vision, "off");
+
+    // 6. Regional keys for glm vs glm-global stay completely separate.
+    assert.equal((await post({ provider: "glm", key: "cn-zhipu-key" })).status, 200);
+    assert.equal((await post({ provider: "glm-global", key: "global-zhipu-key" })).status, 200);
+    const disk = JSON.parse(readFileSync(join(home, "config.json"), "utf8")) as { env?: Record<string, string> };
+    assert.equal(disk.env?.ZHIPU_API_KEY, "cn-zhipu-key");
+    assert.equal(disk.env?.ZHIPU_GLOBAL_API_KEY, "global-zhipu-key");
+  } finally {
+    stop?.();
+    for (const [k, v] of saved) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
+    resetConfigEnvForTests();
+    rmSync(home, { recursive: true, force: true });
+  }
+});

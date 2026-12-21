@@ -432,3 +432,47 @@ test("turn calls can be unbounded with an independent warning or explicitly capp
     assert.deepEqual(loadConfig(line => assert.fail(line)).turnBudget, turnBudget);
   }
 });
+
+test("GLM, Kimi and SiliconFlow global presets use independent keys and migrate once from China keys (INV-3358)", () => {
+  const cases = [
+    ["glm", "glm-global", "ZHIPU_API_KEY", "ZHIPU_GLOBAL_API_KEY"],
+    ["kimi", "kimi-global", "MOONSHOT_API_KEY", "MOONSHOT_GLOBAL_API_KEY"],
+    ["siliconflow", "siliconflow-global", "SILICONFLOW_API_KEY", "SILICONFLOW_GLOBAL_API_KEY"],
+  ] as const;
+  const allEnv = [...cases.flatMap(([, , cn, gl]) => [cn, gl]), "AGENTBOX_PROVIDER"];
+  const previous = allEnv.map(name => process.env[name]);
+  const reset = () => { for (const name of allEnv) delete process.env[name]; resetConfigEnvForTests(); };
+  try {
+    for (const [cnProv, glProv, cnKey, glKey] of cases) {
+      reset();
+      assert.equal(resolveProvider(cnProv).keyEnv, cnKey);
+      assert.equal(resolveProvider(glProv).keyEnv, glKey);
+
+      withHome(JSON.stringify({ provider: glProv, env: { [cnKey]: "saved-cn" } }));
+      const lines: string[] = [];
+      applyConfigEnv(loadConfig(), line => lines.push(line));
+      assert.equal(process.env[glKey], "saved-cn", `${glProv} inherits migrated key once`);
+      assert.equal(loadConfig().env?.[glKey], "saved-cn");
+      assert.equal(loadConfig().env?.[cnKey], "saved-cn", "China key stays intact");
+      assert.equal(lines.length, 1);
+      assert.doesNotMatch(lines[0]!, /saved-cn/);
+
+      // Shell env aliases in-process without persisting to disk.
+      reset();
+      withHome(JSON.stringify({ provider: glProv }));
+      process.env[cnKey] = "shell-cn";
+      applyConfigEnv(loadConfig(), () => {});
+      assert.equal(process.env[glKey], "shell-cn");
+      assert.equal(loadConfig().env, undefined);
+
+      // Explicit global key always wins; China preset does not copy into global.
+      reset();
+      withHome(JSON.stringify({ provider: cnProv, env: { [cnKey]: "only-cn" } }));
+      applyConfigEnv(loadConfig(), () => {});
+      assert.equal(process.env[glKey], undefined);
+    }
+  } finally {
+    reset();
+    allEnv.forEach((name, idx) => { if (previous[idx] !== undefined) process.env[name] = previous[idx]; });
+  }
+});
