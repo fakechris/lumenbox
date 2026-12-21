@@ -189,6 +189,10 @@ h2.group:first-child { margin-top: 0; }
 .msg-time > summary { cursor: pointer; font-weight: inherit; }
 .msg-time > summary:focus-visible { outline: 2px solid currentColor; outline-offset: 3px; border-radius: 3px; }
 .call-records { max-width: min(34rem, 72vw); text-align: left; overflow-wrap: anywhere; white-space: normal; }
+.context-bar { display:flex; height:6px; margin:6px 0; overflow:hidden; border-radius:4px; }
+.context-bar span { background:#aa6337; }
+.context-bar span:nth-child(2) { background:#5a8e9c; }
+.context-bar span:nth-child(3) { background:#87837d; }
 .call-card { padding: 8px 0; border-bottom: 1px solid currentColor; }
 .call-card summary { cursor: pointer; font-weight: 600; }
 .msg-time-exact { display: block; margin-top: 2px; }

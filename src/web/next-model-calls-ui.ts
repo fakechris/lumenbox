@@ -2,6 +2,35 @@ export const MODEL_CALLS_JS = `
 function callsUrl(agentId, conversation, turnId) {
   return "/api/transcript?" + new URLSearchParams({agent:agentId, conversation:conversation, calls:turnId});
 }
+function drawCallContext(ctx) {
+  var box = el("details", "call-context"), size = ctx.estimates;
+  box.appendChild(el("summary", "", t("ui.next.calls.context")));
+  box.appendChild(el("div", "why", t("ui.next.calls.estimate", {
+    instructions:size.instructions, tools:size.tools, history:size.history, trigger:ctx.trigger
+  })));
+  var total = size.instructions + size.tools + size.history;
+  if (total) {
+    var bar = el("div", "context-bar");
+    [size.instructions, size.tools, size.history].forEach(function (n) {
+      var segment = el("span"); segment.style.width = (100 * n / total) + "%"; bar.appendChild(segment);
+    });
+    box.appendChild(bar);
+  }
+  ["personal", "shared"].forEach(function (key) {
+    var part = ctx[key];
+    box.appendChild(el("div", "why", t("ui.next.calls." + key) + " · " +
+      t("ui.next.calls.memory", {body:part.body, index:part.index, excluded:part.excluded ?? "—"})));
+  });
+  if (ctx.change) {
+    var changed = ["system","tools","model"].filter(function (k) { return ctx.change[k]; }).map(function (k) { return t("ui.next.calls." + k); });
+    box.appendChild(el("div", "why", t("ui.next.calls.delta", {delta:ctx.change.messageDelta, parts:changed.join(" · ") || "—"})));
+  }
+  ctx.reductions.forEach(function (r) {
+    box.appendChild(el("div", "why", t("ui.next.calls." + r.outcome, {count:r.covers}) +
+      (r.outcome !== "notSaved" && r.tokensBefore != null && r.tokensAfter != null ? " · ≈ " + r.tokensBefore + " → " + r.tokensAfter : "")));
+  });
+  return box;
+}
 function drawModelCall(row) {
   var result = row.result || {}, card = el("details", "call-card");
   var metric = function (value, unit) { return typeof value === "number" ? String(value) + (unit || "") : "—"; };
@@ -15,6 +44,7 @@ function drawModelCall(row) {
   })));
   card.appendChild(el("div", "why", [result.responseModel, result.stop, result.failure].filter(Boolean).join(" · ")));
   card.appendChild(el("code", "why", row.id));
+  if (row.context) card.appendChild(drawCallContext(row.context));
   var view = row.capture;
   if (!view) card.appendChild(el("div", "why", t("ui.next.calls.noContent")));
   else {

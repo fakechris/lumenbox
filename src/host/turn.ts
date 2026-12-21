@@ -41,6 +41,7 @@ import type { AgentRecord, AgentRegistry } from "../agents/registry.ts";
 import type { AgentBus, InboundMessage } from "../agents/bus.ts"; import { speakersOf } from "./question-expiry.ts";
 import type { BoxClient } from "../box/client.ts";
 import { captureStream, captureReply } from "./model-capture.ts";
+import { contextObserver } from "./model-context.ts";
 import { startModelCall } from "./model-calls.ts";
 import type { Tracer } from "./trace.ts";
 import { GENAI_SEMCONV, traceAttempts, truncateForEvent } from "./trace.ts";
@@ -839,6 +840,7 @@ export async function compactHistory(options: {
   provider: ProviderProfile;
   log: (line: string) => void;
   onCompacted: (event: CompactedEvent) => void;
+  observed?: ReturnType<typeof contextObserver>;
   /** The entries a summary is replacing, before it does. */
   onSummarised?: (entries: readonly TranscriptEntry[]) => void;
   conversation: string;
@@ -1072,9 +1074,11 @@ export async function compactHistory(options: {
   try {
     registry.appendTranscript(agent.id, entry, conversation);
   } catch (error) {
+    options.observed?.reduced(event, false);
     log(`could not record the compaction (${error instanceof Error ? error.message : String(error)}); sending uncompacted and trying again next turn`);
     return history;
   }
+  options.observed?.reduced(event, true);
   onCompacted(event);
   log(JSON.stringify({ phase: "adopt", covers: entry.covers, summarised }));
   return [...history, entry as TranscriptEntry];
@@ -1859,6 +1863,7 @@ ${outcome.text}`;
   if (!audit && deps.hooks?.has("PreCompact")) {
     await deps.hooks.run("PreCompact", { session_id: turnId, agent_name: agent.profile.name, trigger: "auto" });
   }
+  const observed = deps.usage?.calls && contextObserver(memoryRecall, sharedMemoryRecall);
   const onCompacted = (event: CompactedEvent) => {
     if (routineContext) {
       if (openingRun.window) openingRun.window.compactions++;
@@ -1869,7 +1874,7 @@ ${outcome.text}`;
   if (!audit) history = await compactHistory({
     history, readKept, agent, registry, client, provider,
     log: line => console.error(`[compaction] ${turnId} ${line}`),
-    onCompacted,
+    onCompacted, observed,
     ...(deps.onSummarised !== undefined
       ? { onSummarised: (entries: readonly TranscriptEntry[]) => deps.onSummarised?.(agent.id, conversation, entries) }
       : {}),
@@ -2103,7 +2108,7 @@ ${outcome.text}`;
     history = await compactHistory({
       history: readHistory(), readKept, agent, registry, client, provider: answering,
       log: line => console.error(`[compaction] ${turnId} ${line}`),
-      onCompacted, conversation: historyConversation, meter,
+      onCompacted, observed, conversation: historyConversation, meter,
       ...(deps.onSummarised === undefined ? {} : { onSummarised: entries => deps.onSummarised?.(agent.id, conversation, entries) }),
     });
     const fresh = messages.splice(0);
@@ -2293,6 +2298,7 @@ ${outcome.text}`;
     if (shouldPruneImages(estimated, answering)) {
       const pruned = pruneOldImages(messages, KEEP_IMAGES);
       if (pruned.dropped > 0) {
+        observed?.images(pruned.dropped);
         pressure.reset("image-relief");
         messages.length = 0;
         messages.push(...pruned.messages);
@@ -2323,8 +2329,10 @@ ${outcome.text}`;
       const permit = task && audit.planId ? deps.resultChecks?.reserve(task, audit.planId, agent.id, answering) : undefined;
       if (!permit?.allowed) { emit({ type: "text", agentId: agent.id, agentName: agent.profile.name, delta: permit?.reason ?? "This result check has no spending authority." }); return; }
     }
+    const offered = outcomeOnly ? tools.filter(t => t.name === ROUTINE_OUTCOME_TOOL) : tools;
+    const context = observed?.snapshot(system, offered, messages.length, requestEstimate, answering.model, trigger);
     const { call, span } = startModelCall(deps.usage?.calls, deps.tracer, traceAttempt(round, answering),
-      { agentId: agent.id, turnId, conversation, workId }, agent.profile.name, promptFingerprint, promptChanged);
+      { agentId: agent.id, turnId, conversation, workId, context }, agent.profile.name, promptFingerprint, promptChanged);
     const recording = call && capture?.(call.id);
     roundStartedAt = new Date().toISOString();
     const stepSignal = audit?.planId ? AbortSignal.any([signal, step.stepSignal]) : step.stepSignal;
@@ -2345,7 +2353,7 @@ ${outcome.text}`;
           : {}),
         ...effortConfig(answering, "turn", deps.effort),
         system,
-        tools: outcomeOnly ? tools.filter(t => t.name === ROUTINE_OUTCOME_TOOL) : tools, // INV-2080: the recovery keeps the list (cache prefix, preserved thinking) and disables calls by tool_choice.
+        tools: offered, // INV-2080: the recovery keeps the list (cache prefix, preserved thinking) and disables calls by tool_choice.
         messages,
         ...(closingReply ? { tool_choice: { type: "none" as const } } : forceTools !== undefined ? { tool_choice: forceTools } : {}),
       },
