@@ -2,7 +2,7 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { budgetReport, budgetWarning, replayNote, turnLimits, TurnBudget } from "./turn-budget.ts";
+import { configuredBudget, budgetReport, budgetWarning, replayNote, turnLimits, TurnBudget } from "./turn-budget.ts";
 
 test("calls are counted to the ceiling: ok, one warning at 80%, then hit — and hit does not consume", () => {
   const budget = new TurnBudget({ calls: 10, repeats: 3 });
@@ -91,6 +91,7 @@ test("the warning threshold never caps advancing turns", () => {
 });
 
 test("administrator stop mode has a limit even with an unbounded installation", () => {
+  assert.deepEqual(configuredBudget({ turnCallWarning: 25 }), { calls: 0, repeats: 3, warnAfter: 25 });
   assert.equal(turnLimits().calls, 0);
   assert.equal(turnLimits(undefined, true).calls, 60);
   for (const stops of [true, false]) assert.equal(turnLimits({ calls: 20, repeats: 3 }, stops).calls, 20);

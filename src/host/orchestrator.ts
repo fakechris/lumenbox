@@ -92,7 +92,7 @@ import { HookRunner } from "./hooks.ts";
 import { appendLine } from "./jsonl.ts";
 import { redactDeep } from "./secret-redaction.ts";
 import { NetworkEventLog } from "../egress/events.ts";
-import { DEFAULT_TURN_BUDGET } from "./turn-budget.ts";
+import { configuredBudget } from "./turn-budget.ts";
 import { agentboxHome } from "../config.ts";
 import { join } from "node:path";
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
@@ -1851,7 +1851,6 @@ export class Orchestrator {
     const { runtime, fallbacks } = childRuntime(inbound[0]?.childScope, agentBoxId, primary,
       this.fallbackRuntimes.for(fallbackNames(agent.profile.fallbackProviders, loadConfig(() => {}).fallbackProviders, primary.provider), primary.provider));
 
-    const { turnBudget, turnCallWarning = DEFAULT_TURN_BUDGET.warnAfter } = loadConfig();
     return runTurn(agent, inbound, signal, {
       ...ends,
       reviewWork: workReviewer(this, agent, this.callerFor(agent.id)?.userId, signal),
@@ -1904,7 +1903,7 @@ export class Orchestrator {
       turns: this.turns,
       ...(this.steps !== undefined ? { steps: this.steps } : {}),
       ...(this.networkEvents !== undefined ? { networkEvents: this.networkEvents } : {}),
-      turnBudget: { ...DEFAULT_TURN_BUDGET, ...turnBudget, warnAfter: turnCallWarning },
+      turnBudget: configuredBudget(loadConfig()),
       ...(this.pendingWork !== undefined ? { pendingWork: this.pendingWork } : {}),
       ...(this.effects !== undefined ? { effects: this.effects } : {}),
       ...(this.orchestrations !== undefined ? { orchestrations: this.orchestrations } : {}),

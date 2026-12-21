@@ -15,6 +15,10 @@ export interface TurnBudgetConfig {
 
 export const DEFAULT_TURN_BUDGET = { calls: 0, warnAfter: 60, repeats: 3 };
 
+export function configuredBudget(config: { turnBudget?: Partial<TurnBudgetConfig>; turnCallWarning?: number }): TurnBudgetConfig {
+  return { ...DEFAULT_TURN_BUDGET, ...config.turnBudget, warnAfter: config.turnCallWarning ?? DEFAULT_TURN_BUDGET.warnAfter };
+}
+
 /** Preserve an administrator's explicit stop policy independently of spending alerts. */
 export function turnLimits(configured: TurnBudgetConfig = DEFAULT_TURN_BUDGET, stops = false): TurnBudgetConfig {
   return stops && configured.calls === 0 ? { ...configured, calls: 60 } : configured;
