@@ -16,6 +16,12 @@ function raw(value) {
 function stepDetail(detail) {
   var cell = el("td");
   cell.colSpan = 4;
+  if (detail.turnId && detail.agentId && detail.conversation) {
+    var calls = el("button", "act", t("ui.next.calls.open")), panel = el("div", "call-records");
+    calls.type = "button"; panel.hidden = true;
+    calls.onclick = function () { showModelCalls(calls, detail, detail.agentId); };
+    cell.appendChild(calls); cell.appendChild(panel);
+  }
   if (detail.sourceExpired) cell.appendChild(el("div", "why", t("ui.next.diag.expired")));
   cell.appendChild(el("div", "why", t("ui.next.diag.input") + (detail.inputTruncated ? " " + t("ui.next.diag.truncated") : "")));
   cell.appendChild(raw(detail.input));

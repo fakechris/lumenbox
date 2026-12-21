@@ -14,6 +14,7 @@ import { FallbackRuntimes, fallbackNames, nextFallback, switchLine, type Runtime
 import { resolveProvider, resolveProviderPreset, type ProviderProfile } from "./provider.ts";
 
 import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+import { ModelCalls } from "./model-calls.ts";
 import { otlpTracer } from "./trace.ts";
 import { TestBus } from "../agents/testing/bus.ts";
 
@@ -53,7 +54,8 @@ test("scenario: the plan runs out mid-work; the round finishes on the fallback, 
     const ada = registry.create({ name: "Ada" });
     const bus = new TestBus(registry, async () => {});
     const rows: { provider: string; model: string; outputTokens: number }[] = [];
-    const usage = { record: (row: { provider: string; model: string; outputTokens: number }) => rows.push(row), notePromptCache: () => undefined, noteAnomaly: () => {} } as never;
+    const calls = new ModelCalls(join(root, "calls"));
+    const usage = { calls, record: (row: { provider: string; model: string; outputTokens: number }) => rows.push(row), notePromptCache: () => undefined, noteAnomaly: () => {} } as never;
     const events: TurnEvent[] = [];
     const traces: Record<string, string>[] = [];
     const tracer = otlpTracer("http://collector:4318", { fetchImpl: async (_, init) => {
@@ -68,6 +70,9 @@ test("scenario: the plan runs out mid-work; the round finishes on the fallback, 
     await tracer.flush();
     assert.deepEqual(traces.map(t => [t["gen_ai.request.model"], t["gen_ai.provider.name"], t["agentbox.attempt"]]),
       [[primary.model, "minimax", "1"], [backup.model, "backup", "2"]]);
+    const local = calls.read(ada.id, traces[0]!["agentbox.conversation"]!, traces[0]!["agentbox.turn_id"]!).calls;
+    assert.deepEqual(local.map(row => [row.model, row.result?.status, row.id]),
+      [[primary.model, "failed", traces[0]!["agentbox.call_id"]], [backup.model, "completed", traces[1]!["agentbox.call_id"]]]);
     assert.equal(primaryCalls, 1, "MiniMax was asked once and not retried");
     assert.equal(backupCalls, 1, "the same round went to the backup");
     assert.match(JSON.stringify(registry.readTranscript(ada.id)), /Done on the backup/);

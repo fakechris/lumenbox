@@ -3,6 +3,17 @@
  * Inspector drawer, and Library System files fold (INV-2776).
  */
 export const UI_NEXT_WORKSPACE: Record<string, readonly [zh: string, en: string]> = {
+  "ui.next.calls.open": ["本回合模型调用", "Model calls in this turn"],
+  "ui.next.calls.loading": ["正在读取调用记录…", "Loading model calls…"],
+  "ui.next.calls.error": ["读取失败，请收起后重试", "Could not load. Close and reopen to retry."],
+  "ui.next.calls.none": ["没有留存的调用记录", "No retained calls"],
+  "ui.next.calls.partial": ["部分调用记录不可用", "Some records are unavailable"],
+  "ui.next.calls.completed": ["已返回", "Returned"],
+  "ui.next.calls.failed": ["失败", "Failed"],
+  "ui.next.calls.cancelled": ["已取消", "Cancelled"],
+  "ui.next.calls.unknown": ["未记录结束", "End not recorded"],
+  "ui.next.calls.ordinal": ["第{round}轮 · 第{attempt}次尝试", "Round {round} · attempt {attempt}"],
+  "ui.next.calls.metrics": ["首段文字{first} · 输入{input} · 输出{output} · 缓存读取{read} · 写入{write}（— 表示未记录）", "First text {first} · Input {input} · Output {output} · Cache read {read} · Write {write} (— means unavailable)"],
   "ui.next.auto.modelChoice": ["运行模型（默认跟随智能体）", "Run model (inherits from the agent by default)"],
   "ui.next.model.share": ["成员可选模型", "Models available to members"],
   "ui.next.model.shareHint": ["保存后，成员可在会话中选择这些模型，对话上下文会发给所选供应商。移除后，新回合不能再选用它。已在执行的回合不变。", "Members can choose these models in a conversation. Its context goes to the selected provider. Removing a choice applies to new turns. Running turns keep their selection."],
