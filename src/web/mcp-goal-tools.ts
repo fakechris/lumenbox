@@ -54,6 +54,8 @@ export function agentNamed<A extends { id: string; profile: { name: string } }>(
   const direct = all.find(agent => agent.id === name.trim());
   const selected = direct ? roster.find(a => a.id === direct.id) : agentTargetByName(roster, name);
   if (selected) return selected;
+  const matches = roster.filter(a => a.profile.name.toLowerCase() === name.trim().toLowerCase());
+  if (matches.length > 1) throw new Error(`No agent named uniquely by ${name.trim()}. Use one of these IDs: ${matches.map(a => a.id).join(", ")}.`);
   throw new Error(`No agent named ${name.trim()} on this team. The team: ${roster.map(agent => agent.profile.name).join(", ") || "nobody yet"}. Omit agent for the coordinator.`);
 }
 

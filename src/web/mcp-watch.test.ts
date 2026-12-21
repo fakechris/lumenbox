@@ -149,11 +149,13 @@ test("a caller that hangs up mid-wait lets go of its listener, through the real 
 
 test("status, watch and agent lists honor the same sandbox limits even with explicit IDs and scope all", async () => {
   const { board, feed } = wired();
+  const notifications: string[] = [];
   const agents = ["left", "right"].map(id => ({ id, profile: { name: id, description: id } }));
   const tools = mcpServerTools({
     registry: { list: () => agents, tryGet: (id: string) => agents.find(a => a.id === id) } as never,
     orchestrator: { tasks: board } as never, changeFeed: feed,
     principals: { resolve: id => ({ name: id }) }, workDir: "/work", log: () => {}, listen: () => () => {},
+    notifyTask: task => { notifications.push(task.id); },
     mayReadTask: task => task.assigneeId === "left", mayReadAgent: id => id === "left", mayRunDefaultBox: () => false,
   });
   const call = (tool: string, args: Record<string, unknown>) => tools.find(t => t.name === tool)!.run(args, "person");
@@ -170,6 +172,12 @@ test("status, watch and agent lists honor the same sandbox limits even with expl
       assert.ok(!result.includes(denied.id), result);
     }
   }
+  const raise = (task_id: string) => call("raise_attention", { task_id, note: "review" });
+  for (const id of [denied.id, "missing"]) await assert.rejects(raise(id), { message: "No task " + id + "." });
+  assert.equal(board.get(denied.id)?.flag, undefined);
+  assert.deepEqual(notifications, []);
+  assert.match(await raise(allowed.id), /Flagged/);
+  assert.deepEqual(notifications, [allowed.id]);
   assert.doesNotMatch(await call("list_agents", {}), /right/);
   await assert.rejects(call("run_on_box", { command: "pwd" }), /default box/);
 });
