@@ -391,11 +391,16 @@ Two things that run found:
 ## 8a. Tracing
 
 Usage metering answers "what did it cost"; it cannot answer "what did this turn actually do". For
-that the turn engine emits one OTLP span per LLM call (`llm.round`: model, round, attempt, latency,
+that the turn engine emits one OTLP span per main-loop attempt (`chat agentbox`: model, round, attempt, latency,
 token usage, error), all of a turn's rounds sharing one trace id, POSTed as OTLP/HTTP JSON to any
 collector that speaks it (an opik deployment is the intended one). The exporter is hand-rolled in
 `src/host/trace.ts` — the protocol is one POST — and fire-and-forget: a dead collector costs the
 turn nothing, which is the same discipline as the webhook notifier.
+
+The one-based `agentbox.attempt` counts requests within a round, including a provider switch.
+It resets on the next round. It is independent of the retry budget. Failed spans report
+`error.type` and a numeric HTTP status when available. The status message is always
+`Operation failed` because a provider error can echo the prompt or credentials.
 
 Off by default, configured three ways, first one wins:
 
@@ -407,6 +412,30 @@ Off by default, configured three ways, first one wins:
 
 With none of them there is no tracer object at all, and the turn loop's `deps.tracer?.` is the
 entire cost of the feature.
+
+### Local model call inspector
+
+The local index is independent of export. It keeps identifiers, model names, timings,
+token counts and context diagnostics without message bodies. It rotates at 2 MiB and keeps
+one previous file. Deleting a conversation does not erase individual index rows. A failed
+write marks only its turn in a bounded in-memory list. An unreadable file can affect any query.
+
+Open a reply timestamp to inspect main-loop attempts and explicitly linked summary,
+memory selection, pitfall extraction, automatic review and work brief calls. A request that
+failed before reporting tokens still has an attempt. An unfinished entry has unknown outcome.
+First text measures the first visible text fragment. Tool-only output has no such measurement.
+Auxiliary calls have no recorded bodies or main-loop round number. Maintenance spanning several
+turns and other calls without a reliable conversation and turn are not assigned by proximity.
+
+Use + to opt into capture for one ordinary message. It queues separately without interrupting
+the current turn. Capture is off by default. The host retains up to 32 calls across all users
+in memory until ten minutes after admission, including queue time. Restart discards captures.
+In organisations only the original requesting owner with current access can inspect the fields.
+The host checks access again on read. Selected fields include model, output limit, system and
+message text, tool names and visible response text. Each projection is redacted and limited to
+32,768 UTF-16 code units. Headers, endpoint configuration, attachments, reasoning blocks,
+tool arguments and tool results are omitted. Free text can still contain private data.
+Local capture does not enable export or reconstruct older messages.
 
 ## 9. Failure model
 

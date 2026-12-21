@@ -49,7 +49,7 @@ import { GoalLoop, goalWakeGate, notifyGoal, runGoalTurn, type GoalTurnReport } 
 import { GoalGate } from "./goal-gate.ts";
 import { isRecoveryCommand } from "./task-recovery.ts";
 import { isRetryCommand } from "./retry-recovery.ts";
-import { AnswerReviewer, answerReviewMode, sampledForReview, type AnswerReviewInput, type AnswerVerdict } from "./answer-review.ts"; import { judgeBooks } from "./judge-calibration.ts"; import { chargeGuest } from "./guest-turn.ts";
+import { AnswerReviewer, answerReviewMode, sampledForReview, type AnswerReviewInput, type AnswerVerdict } from "./answer-review.ts"; import { judgeBooks } from "./judge-calibration.ts"; import { billQuestion } from "./bill-question.ts";
 import type Anthropic from "@anthropic-ai/sdk";
 import { AgentBus, type BusEvent, type InboundMessage, type Lane } from "../agents/bus.ts";
 import { Inbox, inboxPath } from "../agents/inbox.ts";
@@ -163,6 +163,7 @@ import { type OrgSkillRoot, SkillCache } from "./skills.ts";
 import { parseSchedule, type Schedule, type Scheduled, Scheduler } from "./schedule.ts"; import { lastPersonMessage } from "./routine-idle.ts"; import { goalLimitAlerts } from "./continuous-work.ts";
 import { bindHeartbeat } from "./routine-runner.ts";
 import { heartbeatItems, heartbeatSlug, readStanding, standingBoxDir } from "./standing.ts";
+import { observeAside, type Aside } from "./model-calls.ts";
 import { UsageLog } from "./usage.ts"; import type { SpendLimits } from "./spend-limits.ts"; import { PersonRecords } from "./person.ts"; import { ORG_KNOWLEDGE_FILE, OrgKnowledge } from "./org-knowledge.ts"; import { MEMORY_CONFLICTS_FILE, MemoryConflicts } from "./memory-conflicts.ts"; import { boxRegistrationModeAt } from "./installation.ts"; import { Principals, principalsPath } from "./principals.ts";
 import { AcpDelegates } from "./acp-delegate.ts";
 import { worktreeState } from "./worktree-state.ts";
@@ -1833,6 +1834,8 @@ export class Orchestrator {
     ends: Pick<TurnDeps, "onReady" | "onGoalTurn" | "onEnd" | "turnId" | "executionId">
   ): Promise<void> {
     const resumeOf = inbound[0]?.resumeOf;
+    const aside = { calls: this.usage.calls, agentId: agent.id, conversation, executionId: ends.executionId,
+      turnId: resumeOf?.continues ? resumeOf.id : ends.turnId };
 
     // Reserve identity without starting X/VNC. The first actual GUI operation starts it. A routine's run may have borrowed one (INV-2684).
     const { displayIndex, lent } = turnDesktop(this.display, agent.id, conversation, desktopIndexOn(this.registry.boxOf(agent.id), () => this.registry.displayIndexFor(agent.id)));
@@ -1929,7 +1932,7 @@ export class Orchestrator {
       boxWorkDir: this.boxEntryOf(agent.id).workDir,
       boxEngines: this.boxEngines.get(this.boxEntryOf(agent.id).id),
       // The same cheap profile the summariser and the note-taker use: choosing memories is the least interesting work here.
-      selectMemory: prompt => this.askCheaply(agent, prompt),
+      selectMemory: prompt => this.askCheaply(agent, prompt, "select", undefined, aside),
 
       resultChecks: this.resultChecks, skillProvenance: this.skillProvenance, jobWatch: this.jobWatch, verifications: this.verifications, syncStanding: agentId => this.memoryMirror.sync(agentId), person: principalId => this.renderPerson(principalId), orgKnowledge: this.orgKnowledge, conflicts: this.conflicts, outbox: this.outboxDrafts, ...(this.spendLimits !== undefined ? { spendLimits: this.spendLimits } : {}),
       ...(this.templateSetups.has(agent.id) ? { templateSetup: this.templateSetups.get(agent.id)! } : {}),
@@ -1938,7 +1941,7 @@ export class Orchestrator {
       // Same cheap profile. Shadow by default: the verdicts land in auto-review.jsonl and the web
       // log, and a week of them is what decides whether the classifier earns a veto.
       autoReview: new AutoReviewer({
-        ask: prompt => this.askCheaply(agent, prompt, "review"), model: () => summaryRuntimeFor(this.provider, this.client).profile.model, handsBack: (judge, question) => judgeBooks(agentboxHome()).handsBack(judge, question), // INV-1773
+        ask: prompt => this.askCheaply(agent, prompt, "review", undefined, aside), model: () => summaryRuntimeFor(this.provider, this.client).profile.model, handsBack: (judge, question) => judgeBooks(agentboxHome()).handsBack(judge, question), // INV-1773
         log: line => console.error(`[auto-review] ${line}`),
         record: entry => appendLine(join(agentboxHome(), "auto-review.jsonl"), JSON.stringify(redactDeep(entry))),
       }),
@@ -1952,7 +1955,7 @@ export class Orchestrator {
         if (!inbound.some(message => message.audit) && event.type === "stuck" && event.agentId === agent.id) {
           void this.rememberer
             .recordPitfall({
-              agentId: agent.id, turnId: event.turnId,
+              agentId: agent.id, turnId: event.turnId, conversation,
               source: "loop",
               attempt: inbound.map(message => message.text).join("\n").slice(0, 2_000),
               detail: event.reason,
@@ -2215,25 +2218,19 @@ export class Orchestrator {
   private async askCheaply(
     agent: AgentRecord,
     prompt: string,
-    kind: "select" | "review" = "select", guest?: { turnId: string; door: string; conversation: string } // a guest answer's review (INV-1721): paid as that guest turn, never by the member whose turn may be running
+    kind: "select" | "review" = "select", guest?: { turnId: string; door: string; conversation: string }, aside?: Aside // a guest answer's review (INV-1721): paid as that guest turn, never by the member whose turn may be running
   ): Promise<string | undefined> {
     try {
       const { client, profile } = summaryRuntimeFor(this.provider, this.client);
-      const response = await client.messages.create({
+      const response = await observeAside(aside, kind, profile, () => client.messages.create({
         model: profile.model,
         max_tokens: Math.min(512, profile.maxTokens), ...effortConfig(profile, kind),
         messages: [{ role: "user", content: prompt }],
-      });
-      const charged = guest === undefined ? undefined : chargeGuest({ usage: this.usage, ...(this.spendLimits !== undefined ? { spend: this.spendLimits } : {}) }, { agentId: agent.id, agentName: agent.profile.name, ...guest, provider: profile.label, model: profile.model, round: 0, reason: "answer review", usage: response.usage });
-      if (charged?.kind === "hit_day") void charged.enforce().catch(() => {});
-      if (guest === undefined) this.usage.recordAside({
+      }));
+      billQuestion({ usage: this.usage, spend: this.spendLimits }, {
         kind, agentId: agent.id, agentName: agent.profile.name, provider: profile.label, model: profile.model, usage: response.usage,
-        // The execution context survives the provider await; another conversation
-        // cannot change who pays for this selection.
-        ...(this.callerFor(agent.id)?.userId !== undefined
-          ? { principal: this.callerFor(agent.id)!.userId! }
-          : {}),
-      });
+        turnId: aside?.turnId, conversation: aside?.conversation, principal: guest ? undefined : this.callerFor(agent.id)?.userId,
+      }, guest);
       return response.content
         .filter((block): block is Anthropic.TextBlock => block.type === "text")
         .map(block => block.text)

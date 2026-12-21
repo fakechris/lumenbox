@@ -95,10 +95,14 @@ for (const personal of [false, true]) test("model readiness and one-message capt
     const calls = async (conversation: string) => {
       const turns = toDisplayEntries(registry.readTranscript(agent.id, conversation), [])
         .flatMap(entry => entry.kind === "text" && entry.role === "assistant" ? [entry.turnId!] : []);
-      return Promise.all(turns.map(async turn => {
+      return Promise.all(turns.map(async (turn, index) => {
         const response = await fetch(base + "/api/transcript?" + new URLSearchParams({ agent: agent.id, conversation, calls: turn }), { headers });
         assert.equal(response.headers.get("Cache-Control"), "no-store");
-        return (await response.json()).calls[0];
+        const attempts = (await response.json()).calls;
+        const brief = attempts.find((row: { purpose?: string }) => row.purpose === "brief");
+        if (personal && conversation === "main" && index === 0) assert.equal(brief?.result.status, "completed");
+        assert.equal(brief?.capture, undefined);
+        return attempts.find((row: { purpose?: string }) => !row.purpose);
       }));
     };
     const [recorded, ordinary] = await calls("main");

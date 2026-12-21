@@ -34,7 +34,7 @@ export interface Access {
 }
 
 interface Attempt {
-  agentId: string; conversation: string; turnId: string; workId: string; id: string;
+  agentId: string; conversation: string; turnId: string; workId?: string; id: string;
   at: number; result?: { durationMs: number }; links?: CallLinks; reads?: ResultRead[];
 }
 
@@ -58,7 +58,7 @@ export function relations(selected: Attempt[], all: Iterable<Attempt>, access: A
   if (parent) for (const row of all) {
     const binding = row.links?.parent;
     const direct = binding && binding.turnId === parent.turnId && binding.conversation === parent.conversation &&
-      selected.some(p => p.workId === binding.workId) && binding.forkId && binding.forkId === row.links?.fork;
+      selected.some(p => p.workId && p.workId === binding.workId) && binding.forkId && binding.forkId === row.links?.fork;
     const received = row.links?.fork && receipts.has(row.links.fork);
     const sameAgent = row.agentId === parent.agentId;
     if (!(sameAgent && (direct || received)) && (!row.links?.task || (!tasks.size && !retrieved.has(row.links.task)))) continue;

@@ -95,3 +95,16 @@ test("question-answer checks honor principal aliases and reject expired or cross
   assert.equal(questionAnswerOf([question], people, { agentId: "ada", conversation: "main", questionId: "q1", userId: "web:other" }, 5), "question-not-for-you");
   assert.equal(questionAnswerOf([question], people, { agentId: "ada", conversation: "main", questionId: "q1", userId: "web:chris" }, 10_000), "question-not-waiting");
 });
+
+test("recording queues an independent typed message without interrupting ongoing work", async () => {
+  const { deps } = fixture(undefined);
+  const queued: unknown[] = [];
+  deps.turn = async (_agent, _text, _caller, options) => {
+    queued.push([options.solo, options.steerable, options.sendNow]);
+    options.onAdmitted?.();
+  };
+  for (const capture of [true, false]) {
+    await sendMessage(deps, { agentId: "a", messageId: String(capture), text: "hello", capture, sendNow: true });
+  }
+  assert.deepEqual(queued, [[true, undefined, false], [undefined, undefined, true]]);
+});

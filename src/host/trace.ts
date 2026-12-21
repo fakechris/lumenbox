@@ -283,7 +283,11 @@ export function otlpTracer(baseUrl: string, options?: OtlpTracerOptions): Tracer
           });
         },
         end(extra, error) {
-          const merged = { ...(attributes ?? {}), ...(extra ?? {}) };
+          // Only a numeric provider status may accompany the bounded error category.
+          const status = error && typeof error === "object" && "status" in error ? error.status : undefined;
+          const merged = { ...(attributes ?? {}), ...(extra ?? {}),
+            ...(typeof status === "number" && Number.isInteger(status) && status >= 100 && status <= 599
+              ? { "http.response.status_code": status } : {}) };
           queue.push({
             traceId,
             spanId,

@@ -84,12 +84,17 @@ test("a span ended with an error is sent, marked failed, without provider respon
   const posted: Posted[] = [];
   const tracer = otlpTracer("http://collector:4318", { fetchImpl: capturingFetch(posted) });
 
-  tracer.start("llm.round").end({}, new Error(`x${"y".repeat(1_000)}`));
+  tracer.start("chat agentbox").end({ "error.type": "capacity" }, Object.assign(new Error(`x${"y".repeat(1_000)}`), { status: 429 }));
+  tracer.start("chat agentbox").end({}, { status: "sensitive-value" });
   await tracer.flush();
 
   const [sent] = posted[0]!.body.resourceSpans[0].scopeSpans[0].spans;
   assert.equal(sent.status.code, 2, "STATUS_CODE_ERROR");
-  assert.equal(JSON.stringify(sent).includes("xyyyyy"), false);
+  assert.equal(sent.status.message, "Operation failed");
+  const attrs = Object.fromEntries(sent.attributes.map((a: {key: string; value: unknown}) => [a.key, a.value]));
+  assert.deepEqual(attrs["http.response.status_code"], { intValue: "429" });
+  assert.deepEqual(attrs["error.type"], { stringValue: "capacity" });
+  assert.doesNotMatch(JSON.stringify(posted), /xyyyyy|sensitive-value/);
 });
 
 test("a bad trace-id hint gets a fresh valid one instead of a broken trace", async () => {
