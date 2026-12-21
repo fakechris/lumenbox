@@ -367,7 +367,7 @@ export const UI_NEXT_WORKSPACE: Record<string, readonly [zh: string, en: string]
   "ui.next.devices.layer1Desc": ["每个沙盒都是独立的运行环境，智能体在沙盒内执行代码与浏览器任务，不会影响你的本机。", "Each sandbox is an isolated runtime where agents run code and browser tasks without touching this computer."],
   "ui.next.boxset.personal": ["个人沙盒", "Personal sandbox"],
   "ui.next.boxset.kind.docker": ["本机容器", "Local container"],
-  "ui.next.boxset.kind.attached": ["已连接的电脑", "Connected computer"],
+  "ui.next.boxset.kind.attached": ["外接沙盒", "Attached sandbox"],
   "ui.next.boxset.kind.kubernetes": ["集群容器", "Cluster container"],
   "ui.next.boxset.hostOff": ["本机命令执行已关闭，管理员可以在设置中开启。", "Host execution is turned off. An operator enables it in Settings."],
   "ui.next.boxset.recovery": ["重启后无法核实执行记录，未重复执行。请先检查之前的结果，再发起新请求。", "The execution record could not be verified after restart. Nothing was replayed. Check any previous results before starting a new request."],

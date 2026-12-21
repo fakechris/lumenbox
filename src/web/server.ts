@@ -281,7 +281,7 @@ import { BootstrapAdmins } from "../host/bootstrap.ts";
 import { ADMINISTRATION_LEDGER, adminActor, administrationLedger, auditLedgerAt, auditStatus, recorded, type AdminAct } from "../host/admin-ledger.ts";
 import { configChangeNames, quotaActs, scopeActs, unrecorded, unrecordedMint } from "./admin-act.ts";
 import { boxRules, upgradeChecks } from "./personal-box-routes.ts";
-import { boxRegistrationModeAt, openRoster, PersonalInstallationOnly, roleLabel } from "../host/installation.ts";
+import { openRoster, PersonalInstallationOnly, roleLabel } from "../host/installation.ts";
 import { redeemInvite } from "../host/invite-redeem.ts";
 import { installationRoute, mergeRoute, routeErrorReply } from "./installation-routes.ts";
 import { installationIdentity } from "./installation-identity.ts";
@@ -908,14 +908,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
     when: () => principals.installation().mode === "organisation" ? personalBoxAt(loadConfig(), kubernetes || options.personalBoxDriver !== undefined) : "never" });
 
   {
-    const hasOtherLogin = options.desktop && principals.list().some(p => p.role !== "admin" && usableSignIns(p).length > 0);
-    openRoster({ hasOtherLogin, desktop: options.desktop === true, path: principalsPath(), codePath: bootstrap.codePath, bootstrap, reload: () => principals.reload(), log });
-    const legacy = loadConfig().channelAllow ?? [];
-    if (legacy.length) {
-      principals.importChannelAllow(legacy);
-      saveConfig({ channelAllow: null });
-      log("channel allow list: imported as channel contacts only");
-    }
+    openRoster({ desktop: options.desktop === true, path: principalsPath(), codePath: bootstrap.codePath, bootstrap, reload: () => principals.reload(), log });
     try { adoptOperatorNotes(mergePaths(), log); } catch (error) { log(`upgrade: the signed-out operator's notes were not moved to the Owner (${error instanceof Error ? error.message : String(error)}); tried again at the next start (INV-1705)`); } orchestrator.people.useOperator(operatorKey(principals.installation())); // on a personal installation the signed-out operator is the Owner
     // Once, at start, and recorded: a personal installation's own-box secret grants move to everyone; an organisation's never do (INV-2808).
     try {
@@ -1174,7 +1167,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
   const doorLocale = (door: string) => resolveLocale({ channelType: channelRecords.find(record => record.id === door)?.type });
   const agentGone = (id: string, by = "host") => agentRemoved({ policy: orchestrator.policy, questions, secrets: pendingSecrets, handovers: pendingHandovers }, id, by); // what waits on a person ends with its agent (INV-2849)
   const approvalAnswers: ApprovalAnswerDeps = { policy: orchestrator.policy, parked: id => orchestrator.approvalIsParked(id), deliverSystem: (...args) => { orchestrator.bus.deliverSystem(...args); } };
-  const organisationOps = () => boxRegistrationModeAt(principalsPath(), options.desktop === true) === "organisation";
+  const organisationOps = () => principals.installation().mode === "organisation";
   const organisation = () => principals.installation().mode === "organisation";
   const waitWorld = { organisation, personId: (id: string) => principals.personOf(id)?.id ?? (principals.list().length === 0 && (trustsGatewayIdentity() || gatewayIdentityKey() !== undefined) ? id : undefined),
     workPrincipal: (id: string) => orchestrator.bus.workAttention?.byId(id)?.principal, taskPrincipal: (id: string) => { const task = orchestrator.tasks?.get(id); return task && waitsOn(task, agent => registry.has(agent)); } };
@@ -2334,10 +2327,10 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
   probeKeeper = new ProbeKeeper({ nameOf: id => registry.tryGet(id)?.profile.name ?? id, log, notify: text => { broadcast({ type: "error", boxId: registry.box.id, message: text }); for (const { adapter, identity } of adminRecipients(principals.list())) void channels.push(adapter, identity, text); } }); // INV-1553
   providerRests.on(event => { const text = restNotice(event); log(text); broadcast({ type: "error", boxId: registry.box.id, message: text }); for (const { adapter, identity } of adminRecipients(principals.list())) void channels.push(adapter, identity, text); }); // once when a plan runs out, once when it is back (INV-1577)
   const agentPauses = new AgentPauses({ dirFor: id => registry.dirFor(id), wake: id => { void orchestrator.bus.wake(id); }, interrupt: (ids, why) => orchestrator.bus.interruptAgents(ids, why), box: id => orchestrator.boxFor(id), log, tell: async (id, text) => { void orchestrator.prompt(id, text, undefined, {
-              execution: {kind:"root",source:"operator",subject:id}, lane: "user", synthetic: true, steerable: false }).catch(error => log(`resume: ${error instanceof Error ? error.message : String(error)}`)); }, receipt: (subject, decision, because) => orchestrator.receipts.write({ at: new Date().toISOString(), by: "host", subject, decision, because }) }); const tellAdmins = (text: string) => { broadcast({ type: "error", boxId: registry.box.id, message: text }); for (const { adapter, identity } of adminRecipients(principals.list())) void channels.push(adapter, identity, text); }; const spendLimits = new SpendLimits({ ...help.spendPath(tellAdmins), alertsOnly: organisationOps, ledger: () => todaysRows(orchestrator.usage.since(0, Number.MAX_SAFE_INTEGER), new Date()), rates: () => configuredRates(), pause: (id, why) => agentPauses.pause(id, "LumenBox (spend limit)", why), resume: (id, by) => agentPauses.resume(id, by), isPaused: id => agentPauses.pauseOf(id) !== undefined, nameOf: id => registry.tryGet(id)?.profile.name ?? id, log, notify: tellAdmins }, join(agentboxHome(), "spend-limits.jsonl")); orchestrator.spendLimits = spendLimits; const spendSweep = setInterval(() => { void spendLimits.sweep().catch(error => log(`spend limits: ${error instanceof Error ? error.message : String(error)}`)); }, 60_000); spendSweep.unref(); // INV-1554 // model-text: pause-resume // INV-1615 orchestrator.personName = id => (principals.byId(id) ?? principals.resolve(id)).name; orchestrator.orgKnowledge.mode = () => boxRegistrationModeAt(principalsPath(), options.desktop === true); // the desktop app with no installation field is personal: it never writes L1 (INV-1726)
+              execution: {kind:"root",source:"operator",subject:id}, lane: "user", synthetic: true, steerable: false }).catch(error => log(`resume: ${error instanceof Error ? error.message : String(error)}`)); }, receipt: (subject, decision, because) => orchestrator.receipts.write({ at: new Date().toISOString(), by: "host", subject, decision, because }) }); const tellAdmins = (text: string) => { broadcast({ type: "error", boxId: registry.box.id, message: text }); for (const { adapter, identity } of adminRecipients(principals.list())) void channels.push(adapter, identity, text); }; const spendLimits = new SpendLimits({ ...help.spendPath(tellAdmins), alertsOnly: organisationOps, ledger: () => todaysRows(orchestrator.usage.since(0, Number.MAX_SAFE_INTEGER), new Date()), rates: () => configuredRates(), pause: (id, why) => agentPauses.pause(id, "LumenBox (spend limit)", why), resume: (id, by) => agentPauses.resume(id, by), isPaused: id => agentPauses.pauseOf(id) !== undefined, nameOf: id => registry.tryGet(id)?.profile.name ?? id, log, notify: tellAdmins }, join(agentboxHome(), "spend-limits.jsonl")); orchestrator.spendLimits = spendLimits; const spendSweep = setInterval(() => { void spendLimits.sweep().catch(error => log(`spend limits: ${error instanceof Error ? error.message : String(error)}`)); }, 60_000); spendSweep.unref(); // INV-1554 // model-text: pause-resume // INV-1615 orchestrator.personName = id => (principals.byId(id) ?? principals.resolve(id)).name; orchestrator.orgKnowledge.mode = () => principals.installation().mode;
   orchestrator.orgKnowledge.isAdmin = id => id === undefined || principals.roleOf(id) === "admin"; orchestrator.orgKnowledge.notify = (owner, notice) => { const text = tr("org.unverified-notice", resolveLocale({}), { ...notice, by: principals.byId(notice.by)?.name ?? notice.by }); log(`organisation knowledge: told ${owner} that ${notice.id} was marked unverified`); for (const identity of principals.byId(owner)?.identities ?? []) { const adapter = identity.split(":")[0] ?? ""; if (adapter !== "" && adapter !== "web") void channels.push(adapter, identity, text); } }; // the roster says who is an Admin; an owner is told on their own channels (INV-1730) // the row's "waiting on you" readers (INV-1625); the person's name for the record (INV-1653)
   // The organisation's skill library, placed in every box (INV-2222, docs/109 §6); nothing on a personal installation.
-  const orgSkills = startOrgSkills({ home: agentboxHome(), host: orchestrator, mode: () => boxRegistrationModeAt(principalsPath(), options.desktop === true), held: () => vault.heldValues(), log,
+  const orgSkills = startOrgSkills({ home: agentboxHome(), host: orchestrator, mode: () => principals.installation().mode, held: () => vault.heldValues(), log,
     nameOf: id => principals.byId(id)?.name ?? id, box: id => registry.boxById(id), resolve: id => principals.resolve(id).id, isAdmin: id => principals.roleOf(id) === "admin", mayEnter: mayEnterBox });
   startHandOverClear(orchestrator, personalBoxes, { record: adminRecord, checked: orgSkills.check, answers: orgSkills.answers, sites: siteSessions.store, log });
   if (!kubernetes) void boxUpdate.check();
@@ -3132,7 +3125,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
         return;
       }
       // A machine registering its boxd (INV-434, INV-1697): before the UI's token gate, checked by its own code, runner or node credential.
-      const registering = await boxRegisterRoute(route, { readJson: () => readJson(req), connectCodes, registry, orchestrator: { attachBox: entry => orchestrator.attachBox(entry), reconnectBox: entry => orchestrator.reconnectBox(entry), isConnected: id => orchestrator.boxStatus().some(box => box.id === id && box.connected), bundles: orchestrator.bundles }, installationMode: () => boxRegistrationModeAt(principalsPath(), options.desktop === true), home: agentboxHome, log }); // desktop + no installation field: the personal installation not yet merged, which takes codes
+      const registering = await boxRegisterRoute(route, { readJson: () => readJson(req), connectCodes, registry, orchestrator: { attachBox: entry => orchestrator.attachBox(entry), reconnectBox: entry => orchestrator.reconnectBox(entry), isConnected: id => orchestrator.boxStatus().some(box => box.id === id && box.connected), bundles: orchestrator.bundles }, installationMode: () => principals.installation().mode, home: agentboxHome, log });
       if (registering !== undefined) { send(res, registering.status, registering.body); return; }
       const routeMatch = ROUTE_PATH.exec(url.pathname);
       if (routeMatch !== null) {
@@ -5710,7 +5703,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
         // shows expiry and who, never a code. Revocation cuts a registered box off.
         if (route === "POST /api/boxes/connect-codes") {
           if (refusedRole("admin")) return; const fresh = freshSignIn(); if (!fresh.ok) { send(res, 403, fresh.error); return; } // a stale session mints no credential (INV-2214)
-          if (boxRegistrationModeAt(principalsPath(), options.desktop === true) === "organisation") { send(res, 409, apiError("box-code-organisation")); return; } // an organisation's boxes come from its nodes and its Admins (INV-1697)
+          if (principals.installation().mode === "organisation") { send(res, 409, apiError("box-code-organisation")); return; } // an organisation's boxes come from its nodes and its Admins (INV-1697)
           const body = await readJson(req);
           const codeExpires = new Date(Date.now() + CONNECT_CODE_TTL_MS).toISOString(); // its line first (INV-2313)
           const codeBy = caller.userId ?? "operator";
@@ -5753,7 +5746,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
         }
 
         if (route === "POST /api/boxes/attach") {
-          if (refused() || (boxRegistrationModeAt(principalsPath(), options.desktop === true) === "organisation" && refusedRole("admin"))) return; // on an organisation, an Admin's act (docs/96 §8 Q3)
+          if (refused() || (principals.installation().mode === "organisation" && refusedRole("admin"))) return; // on an organisation, an Admin's act (docs/96 §8 Q3)
           const body = await readJson(req);
           const name = String(body.name ?? "").trim();
           const baseUrl = String(body.baseUrl ?? "").trim();

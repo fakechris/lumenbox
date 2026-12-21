@@ -82,9 +82,8 @@ test("desktop first start: one Owner, tokens and the watchdog are theirs, and ev
     writeFileSync(join(home, "config.json"), JSON.stringify({ channelAllow: ["feishu:bob"] }));
     stop(); stop = await startWebServer({ port: 0, host: "127.0.0.1", token: "t0k", useBox: false, desktop: true, onLog: line => logs.push(line), onReady: url => { base = url; } });
     assert.equal(((await call("/api/channels")).body.principals as unknown[]).length, 1);
-    assert.deepEqual((await call("/api/channels")).body.contacts, [
-      { identity: "feishu:bob", name: "feishu:bob", incarnation: 1, allowed: true },
-    ]);
+    assert.deepEqual((await call("/api/channels")).body.contacts, []);
+    assert.deepEqual(JSON.parse(readFileSync(join(home, "config.json"), "utf8")).channelAllow, ["feishu:bob"]);
   } finally {
     stop?.();
     if (previous === undefined) delete process.env.AGENTBOX_HOME;

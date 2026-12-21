@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { BootstrapAdmins } from "./bootstrap.ts";
 import { editionEvidence, ensureOwner, holdsSeveralPeople, openRoster, OWNER_ID, PersonalInstallationOnly } from "./installation.ts";
@@ -123,63 +123,21 @@ test("several real people on a desktop only when the roster says organisation ou
   assert.equal(holdsSeveralPeople(undefined, true), false, "no roster");
 });
 
-test("a desktop roster from before editions with one Admin and no organisation trace is recorded personal, once; an organisation never is (INV-2423)", () => {
-  const { home, path, codePath } = fixture();
-  const start = (desktop: boolean) => {
-    const logs: string[] = [];
-    openRoster({ desktop, path, codePath, bootstrap: { ensure: () => false }, reload: () => logs.push("reload"), log: line => logs.push(line) });
-    return logs;
-  };
-  const chris = { id: "chris", name: "Chris", role: "admin" as const, identities: ["web:chris"] };
-  try {
-    writeFileSync(path, JSON.stringify({ principals: [chris] }));
-    const first = start(true);
-    const written = JSON.parse(readFileSync(path, "utf8"));
-    assert.equal(written.installation.mode, "single-machine");
-    assert.equal(written.installation.ownerId, "chris", "the one Admin is the Owner under the id they had: their tokens and records keep naming them");
-    assert.deepEqual(written.principals, [chris], "nobody else is touched");
-    assert.ok(first.includes("reload") && first.some(line => line.startsWith("upgrade:") && line.includes("recorded as personal")));
-    assert.deepEqual(editionEvidence(written, true, home), { mode: "single-machine", why: "upgraded" }, "Settings → Team says it was decided at the upgrade");
-    assert.equal(new Principals(path).installation().upgraded?.at, written.installation.upgraded.at, "the record survives a read");
-    assert.deepEqual(start(true), [], "once: a later start writes and says nothing");
-    assert.throws(() => new Principals(path).save([chris, { id: "feishu:ann", name: "Ann", role: "driver", identities: ["feishu:ann"] }]), PersonalInstallationOnly);
-
-    // Every way an organisation could be read as personal by this path, and is not: the roster stays byte for byte as it was.
-    const same = (roster: unknown, desktop: boolean, why: string, files: Record<string, string> = {}) => {
-      const dir = fixture();
+test("opening an existing roster never infers ownership or rewrites identities", () => {
+  const admin = { id: "a", name: "A", role: "admin", identities: ["chat:a"] };
+  for (const desktop of [true, false]) {
+    for (const installation of [undefined, { mode: "organisation" }, { mode: "single-machine", ownerId: admin.id }]) {
+      const { home, path, codePath } = fixture();
       try {
+        const roster = { principals: [admin], installation };
         const text = JSON.stringify(roster);
-        writeFileSync(dir.path, text);
-        for (const [name, content] of Object.entries(files)) { mkdirSync(join(dir.home, name, ".."), { recursive: true }); writeFileSync(join(dir.home, name), content); }
-        const logs: string[] = [];
-        openRoster({ desktop, path: dir.path, codePath: dir.codePath, bootstrap: { ensure: () => false }, reload: () => logs.push("reload"), log: line => logs.push(line) });
-        assert.equal(readFileSync(dir.path, "utf8"), text, `${why}: unchanged`);
-        assert.equal(new Principals(dir.path).installation().mode, "organisation", `${why}: still an organisation`);
-        assert.ok(!logs.includes("reload"), why);
-        return { evidence: editionEvidence(roster, desktop, dir.home), logs };
-      } finally { rmSync(dir.home, { recursive: true, force: true }); }
-    };
-    assert.equal(same({ principals: [chris] }, false, "a server").evidence.why, "server");
-    for (const installation of [{ mode: "organisation" }, { mode: "organisation", declined: { at: 1, by: "Chris" } }, { mode: "organisation", ownerId: OWNER_ID, conversion: { at: 1, by: "Chris", ownerId: OWNER_ID } }, { mode: "single-machine" }]) {
-      assert.equal(same({ installation, principals: [chris] }, true, `the field ${JSON.stringify(installation)}`).evidence.why, "recorded");
+        writeFileSync(path, text);
+        openRoster({ desktop, path, codePath, bootstrap: { ensure: () => false }, reload: () => assert.fail("unexpected reload"), log: () => {} });
+        assert.equal(readFileSync(path, "utf8"), text);
+        const mode = installation?.mode ?? "organisation";
+        assert.equal(new Principals(path).installation().mode, mode);
+        assert.deepEqual(editionEvidence(roster, desktop), { mode, why: installation ? "recorded" : desktop ? "people" : "server" });
+      } finally { rmSync(home, { recursive: true, force: true }); }
     }
-    const several = same({ principals: [chris, { id: "feishu:ann", name: "Ann", role: "admin", identities: ["feishu:ann"] }] }, true, "two admins");
-    assert.equal(several.evidence.why, "people");
-    assert.ok(several.logs.some(line => line.startsWith("edition:") && line.includes("stays an organisation")), "the ambiguous start says so");
-    assert.equal(same({ principals: [{ ...chris, role: "driver" as const }] }, true, "one person who is not an Admin").evidence.why, "people");
-    const traces: Record<string, string> = {
-      "activations.jsonl": "{}\n", "directory.json": "[]", "guests.jsonl": "{}\n", "guest-turns.jsonl": "{}\n", "invites.json": JSON.stringify({ invites: [{ role: "driver" }] }),
-      "connect.json": JSON.stringify({ nodes: [{ id: "n1" }] }), "personal-boxes/p1.token": "x",
-    };
-    for (const [name, content] of Object.entries(traces)) {
-      mkdirSync(join(home, name, ".."), { recursive: true });
-      writeFileSync(join(home, name), content);
-    }
-    writeFileSync(path, JSON.stringify({ principals: [chris, { ...chris, id: "second", identities: ["chat:b"], role: "driver" }] }));
-    const deps = { desktop: true, path, codePath, bootstrap: { ensure: () => false }, reload: () => {}, log: () => {} };
-    openRoster({ ...deps, hasOtherLogin: true });
-    assert.equal(new Principals(path).installation().mode, "organisation");
-    openRoster(deps);
-    assert.equal(new Principals(path).installation().mode, "single-machine", "unrelated files cannot select the edition");
-  } finally { rmSync(home, { recursive: true, force: true }); }
+  }
 });
