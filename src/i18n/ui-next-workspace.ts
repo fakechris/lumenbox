@@ -3,10 +3,20 @@
  * Inspector drawer, and Library System files fold (INV-2776).
  */
 export const UI_NEXT_WORKSPACE: Record<string, readonly [zh: string, en: string]> = {
+  "ui.next.msg.busyDraft": ["请先处理输入框里的草稿、引用、附件或回复，再编辑这条消息。", "Finish your draft, quote, attachment or reply before editing this message."],
+  "ui.next.msg.editHint": ["已复制原文。修改后点发送，会新增一条消息，原消息保留。", "Text copied. Edit and send as a new message. The original stays in the conversation."],
+  "ui.next.calls.details": ["调用详情", "Call details"],
+  "ui.next.calls.record": ["录制", "Capture"],
+  "ui.next.calls.armed": ["取消录制", "Cancel capture"],
+  "ui.next.calls.signIn": ["组织内录制需要登录智能体归属人的账号。本机管理员身份不能代替本人登录。", "Sign in as the agent’s owner to capture in an organization. Local admin access alone does not identify you."],
+  "ui.next.calls.owner": ["录制仅限本人。组织内须为沙箱唯一成员，或唯一将它设为主智能体的成员。管理员也适用。", "Only the sandbox’s sole member or, otherwise, the only member with this home agent can capture. This applies to admins too."],
+  "ui.next.calls.permissionPending": ["尚未确认录制权限，请稍后再试。", "Capture permission is not yet available. Try again shortly."],
+  "ui.next.calls.noText": ["未收到文字片段", "no text delta observed"],
+  "ui.next.calls.unreported": ["未上报", "not reported"],
   "ui.next.calls.once": ["录制下一条消息的模型调用", "Capture calls for the next message"],
   "ui.next.calls.cancel": ["取消录制", "Cancel capture"],
   "ui.next.calls.scope": ["只录一次普通对话。提示词和消息可能包含隐私，仅在主机内存保留最多 10 分钟。", "One ordinary turn. Prompts and messages may contain private text. Kept in host memory for up to 10 minutes."],
-  "ui.next.calls.enabled": ["下条普通消息将单独排队，仅录制主对话循环，10 分钟内有效。录制中立即发送其他消息会中断录制。点＋取消。", "The next ordinary message runs separately. Capture covers the main loop for 10 minutes. Sending another message immediately interrupts capture. Use + to cancel."],
+  "ui.next.calls.enabled": ["下条普通消息将单独排队，仅录制主对话循环，10 分钟内有效。录制中立即发送其他消息会中断录制。提示词和消息可能含隐私。", "The next ordinary message runs separately. Capture covers the main loop for 10 minutes. Sending another message immediately interrupts capture. Prompts and messages may contain private data."],
   "ui.next.calls.expired": ["录制已过期（从消息入队起 10 分钟，含排队时间）", "Capture expired 10 minutes after admission, including queue time"],
   "ui.next.calls.evicted": ["录制内容已被较新的调用替换", "Newer calls have displaced this capture"],
   "ui.next.calls.purpose.summarize": ["上下文摘要", "Context summary"],

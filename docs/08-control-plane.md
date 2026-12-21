@@ -428,19 +428,21 @@ token counts and context diagnostics without message bodies. It rotates at 2 MiB
 one previous file. Deleting a conversation does not erase individual index rows. A failed
 write marks only its turn in a bounded in-memory list. An unreadable file can affect any query.
 
-Open a reply timestamp to inspect main-loop attempts and explicitly linked summary,
+Choose Call details on a message with a turn ID or open the reply timestamp to inspect main-loop attempts and explicitly linked summary,
 memory selection, pitfall extraction, automatic review and work brief calls. A request that
 failed before reporting tokens still has an attempt. An unfinished entry has unknown outcome.
 First text measures the first visible text fragment. Tool-only output has no such measurement.
 Auxiliary calls have no recorded bodies or main-loop round number. Maintenance spanning several
 turns and other calls without a reliable conversation and turn are not assigned by proximity.
 
-Use + to opt into capture for one ordinary message. It queues separately without interrupting
+Use Capture beside the model picker or the + menu to opt into capture for one ordinary message. It queues separately without interrupting
 the current turn. Sending another message immediately can interrupt a capture in progress.
 For a work brief, a request deadline appears as a timeout and an explicit stop as cancellation.
 Capture is off by default. The host retains up to 32 calls across all users
 in memory until ten minutes after admission, including queue time. Restart discards captures.
 In organisations only the original requesting owner with current access can inspect the fields.
+An admin can record their own agent. Ownership follows the sole member of the sandbox or,
+otherwise, the unique eligible member whose home agent this is. Admin access alone does not grant capture.
 The host checks access again on read. Selected fields include model, output limit, system and
 message text, tool names and visible response text. Each projection is redacted and limited to
 32,768 UTF-16 code units. Headers, endpoint configuration, attachments, reasoning blocks,

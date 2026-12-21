@@ -57,3 +57,25 @@ test("unconfigured send keeps the draft and shows the Model settings entry point
   context.getJson = async () => { throw new Error("offline"); };
   assert.equal(await vm.runInContext("refreshModelReadiness()", context), true, "a failed check is not a missing credential");
 });
+
+test("capture explains missing identity and ownership, and cannot reuse another agent's permission", () => {
+  const button = { hidden: true, title: "", setAttribute() {}, onclick() {} };
+  const notices: string[] = [];
+  const context = vm.createContext({
+    chat: { agentId: "first" }, chatComposer: { capture: false }, settings: { me: { identity: null } },
+    $: () => button, t: (key: string) => key, toast: (message: string) => notices.push(message), renderChatSend() {},
+  });
+  vm.runInContext(NEXT_COMPOSER_JS + ';modelReadiness.agent = "first"; modelReadiness.directory = { capture: false }; drawCapture()', context);
+  assert.equal(button.hidden, false);
+  button.onclick();
+  vm.runInContext('settings.me.identity = "user"; drawCapture()', context);
+  button.onclick();
+  assert.deepEqual(notices, ["ui.next.calls.signIn", "ui.next.calls.owner"]);
+  vm.runInContext('modelReadiness.directory.capture = true; drawCapture(); chat.agentId = "second"; drawCapture()', context);
+  button.onclick();
+  assert.equal(button.title, "ui.next.calls.permissionPending");
+  assert.equal(context.chatComposer.capture, false);
+  vm.runInContext('chat.agentId = "first"; drawCapture()', context);
+  button.onclick();
+  assert.equal(context.chatComposer.capture, true);
+});

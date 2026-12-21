@@ -291,20 +291,25 @@ html[data-theme="dark"] .msg-me { background: #2b2c32; }
 }
 #chat-model:hover, #composer-plus:hover, #chat-model:focus-visible { background-color: var(--bg); color: var(--text); }
 #composer-plus:focus-visible { outline: 2px solid var(--accent); }
+#composer-capture { flex: none; border: 0; border-radius: 18px; background: transparent; color: var(--soft); font-size: 13px; padding: 0 8px; min-height: 36px; }
+#composer-capture::before { content: ""; display: inline-block; width: 8px; height: 8px; border-radius: 50%; border: 1.5px solid currentColor; margin-right: 5px; }
+#composer-capture:is(:hover,:focus-visible,[aria-pressed="true"]) { color: var(--accent); background: var(--bg); }
+#composer-capture[aria-pressed="true"]::before { background: currentColor; }
+#composer-capture[aria-disabled="true"] { color: var(--muted); cursor: help; }
 @supports (appearance: base-select) {
-  #chat-model, #chat-model::picker(select) { appearance: base-select; }
+  #chat-model, #chat-model::picker(select), #task-control, #task-control::picker(select) { appearance: base-select; }
   #chat-model { align-items: center; field-sizing: content; white-space: nowrap; overflow: hidden; }
   #chat-model::picker-icon { display: none; }
   #chat-model > button { min-width: 0; overflow: hidden; padding: 0; border: none; background: transparent; color: inherit; font: inherit; }
   #chat-model selectedcontent { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  #chat-model::picker(select) {
+  #chat-model::picker(select), #task-control::picker(select) {
     padding: 5px; margin-block: 6px; border-radius: 15px; border: 1px solid var(--border);
     min-width: min(230px, 85vw); max-width: min(380px, 90vw); max-height: min(320px, 55dvh);
     background: var(--surface); color: var(--text); box-shadow: 0 6px 24px rgb(0 0 0 / 12%);
   }
-  #chat-model option { padding: 9px 12px; border-radius: 10px; font-size: 14px; overflow-wrap: anywhere; white-space: normal; }
-  #chat-model option:is(:hover, :focus-visible) { background: var(--rail); color: var(--text); }
-  #chat-model option::checkmark { order: 1; margin-left: auto; color: var(--muted); }
+  #chat-model option, #task-control option { padding: 9px 12px; border-radius: 10px; font-size: 14px; overflow-wrap: anywhere; white-space: normal; }
+  #chat-model option:is(:hover, :focus-visible), #task-control option:is(:hover, :focus-visible) { background: var(--rail); color: var(--text); }
+  #chat-model option::checkmark, #task-control option::checkmark { order: 1; margin-left: auto; color: var(--muted); }
 }
 #composer-send {
   margin-left: auto; height: 36px; min-height: 36px; padding: 0 13px; border-radius: 20px; border: none;
@@ -779,6 +784,7 @@ ${NEXT_ACCOUNT_HTML}
       <div class="composer-tools">
         <button type="button" class="plus" id="composer-plus" aria-label="{{ui.local.plus}}" title="{{ui.local.plus}}" hidden>+</button>
         <select id="chat-model" hidden aria-label="{{ui.next.session.pick}}" title="{{ui.next.session.pick}}"></select>
+        <button id="composer-capture" type="button" hidden></button>
         <button class="act-primary" id="composer-send" type="submit">{{ui.next.act.send}}</button>
       </div>
     </form>

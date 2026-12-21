@@ -15,9 +15,10 @@ import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
 
 useTempDirCleanup();
 
-for (const personal of [false, true]) test("model readiness and one-message capture on " + (personal ? "a personal installation" : "an unowned organisation agent"), async () => {
+for (const mode of ["personal", "unowned", "admin-owned"]) test("model readiness and one-message capture: " + mode, async () => {
+  const personal = mode === "personal", owned = mode === "admin-owned", allowed = personal || owned;
   const home = tempDir("model-readiness-");
-  const vars = ["HOME", "AGENTBOX_HOME", "ANTHROPIC_CONFIG_DIR", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_PROFILE",
+  const vars = ["AGENTBOX_TRUST_GATEWAY_IDENTITY", "HOME", "AGENTBOX_HOME", "ANTHROPIC_CONFIG_DIR", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_PROFILE",
     "ANTHROPIC_ORGANIZATION_ID", "ANTHROPIC_FEDERATION_RULE_ID", "AGENTBOX_MODEL", "AGENTBOX_BASE_URL"];
   const saved = new Map(vars.map(key => [key, process.env[key]]));
   for (const key of vars) delete process.env[key];
@@ -45,9 +46,18 @@ for (const personal of [false, true]) test("model readiness and one-message capt
       installation: { mode: "single-machine", ownerId: "local:owner" },
     }));
     const registry = new AgentRegistry(join(home, "agents")), agent = registry.create({ name: "Ada" });
+    if (owned) {
+      process.env.AGENTBOX_TRUST_GATEWAY_IDENTITY = "1";
+      writeFileSync(join(home, "principals.json"), JSON.stringify({
+        installation: { mode: "organisation" },
+        principals: [{ id: "person-a", identities: ["ding:owner"], name: "Owner", role: "admin", homeAgentId: agent.id },
+          { id: "person-b", identities: ["ding:other"], name: "Other", role: "admin" }],
+      }));
+    }
     stop = await startWebServer({ port: 0, host: "127.0.0.1", token: "fixture", useBox: false,
       provider: resolveProvider("anthropic"), onLog: () => {}, onReady: url => { base = url; } });
-    const headers = { authorization: "Bearer fixture", "content-type": "application/json", "accept-language": "en" };
+    const headers = { authorization: "Bearer fixture", "content-type": "application/json", "accept-language": "en",
+      ...(owned ? { "x-agentbox-user": "ding:owner", "x-agentbox-role": "owner" } : {}) };
     const post = (path: string, body: unknown) => fetch(base + path, { method: "POST", headers, body: JSON.stringify(body) });
     const ready = async () => (await (await fetch(base + "/api/model-readiness?agent=" + agent.id, { headers })).json()).configured;
     assert.equal(await ready(), false);
@@ -66,8 +76,11 @@ for (const personal of [false, true]) test("model readiness and one-message capt
       baseUrl: `http://127.0.0.1:${address.port}` });
     assert.equal(configured.status, 200);
     assert.equal(await ready(), true);
-    if (!personal) assert.equal((await post("/api/prompt", { agent: agent.id, text: "Hello", capture: true })).status, 403);
-    assert.equal((await post("/api/prompt", { agent: agent.id, text: "Hello", messageId: "configured", capture: personal })).status, 202);
+    const endpoint = base + "/api/model-readiness?agent=" + agent.id;
+    assert.equal((await (await fetch(endpoint, { headers })).json()).capture, allowed);
+    if (owned) assert.equal((await (await fetch(endpoint, { headers: { ...headers, "x-agentbox-user": "ding:other" } })).json()).capture, false);
+    if (!allowed) assert.equal((await post("/api/prompt", { agent: agent.id, text: "Hello", capture: true })).status, 403);
+    assert.equal((await post("/api/prompt", { agent: agent.id, text: "Hello", messageId: "configured", capture: allowed })).status, 202);
     const deadline = Date.now() + 5000;
     while (!registry.readTranscript(agent.id).some(entry =>
       typeof entry === "object" && entry !== null && "text" in entry && entry.text === "Hello from Ada.")) {
@@ -106,7 +119,7 @@ for (const personal of [false, true]) test("model readiness and one-message capt
       }));
     };
     const [recorded, ordinary] = await calls("main");
-    if (personal) {
+    if (allowed) {
       assert.equal(recorded.capture?.response.text, "Hello from Ada.");
       assert.ok(recorded.capture.assembled && recorded.capture.wire);
     } else assert.equal(recorded.capture, undefined);

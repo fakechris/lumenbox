@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import vm from "node:vm";
 import { NEXT_CHAT_JS } from "./next-chat-ui.ts";
+import { NEXT_COMPOSER_JS } from "./next-composer-ui.ts";
 import { NEXT_STOP_JS } from "./next-stop-ui.ts";
 
 class FakeNode {
@@ -33,6 +34,7 @@ class FakeNode {
   appendChild(child: FakeNode) { this.children.push(child); }
   replaceChildren() { this.children.length = 0; this.textContent = ""; }
   setAttribute(name: string, value: string) { this.attributes[name] = value; }
+  dispatchEvent(event: Event) { this.listeners.get(event.type)?.(event); }
   focus() { this.focused = true; }
   click() { this.listeners.get("click")?.({ preventDefault() {} }); }
 }
@@ -194,4 +196,27 @@ test("a sent reply is read back as the words it quotes and the person's own", as
   assert.deepEqual(parts("> only a quote"), { quote: "only a quote", rest: "" });
   assert.equal(parts("plain words\n> not at the start"), undefined);
   assert.equal(parts(">not a quote mark followed by a space"), undefined);
+});
+
+test("edit and resend keeps a draft and posts the changed copy only on submit", async () => {
+  const { context, nodes, posts } = quotePage();
+  const input = nodes["composer-text"]!;
+  const entry = { role: "user", text: "Original" };
+  const buttons = vm.runInContext("messageTools", context)(entry).children as FakeNode[];
+  const edit = buttons.find(button => button.textContent === "ui.next.msg.again")!;
+  context.editMessageCopy = vm.runInNewContext(NEXT_COMPOSER_JS + ";editMessageCopy", {
+    ...context, settings: {}, Event, toast() {},
+  });
+  input.value = "Other draft";
+  edit.click();
+  assert.equal(input.value, "Other draft");
+  input.value = "";
+  edit.click();
+  assert.equal(input.value, "Original");
+  assert.equal(input.focused, true);
+  assert.equal(posts.length, 0);
+  input.value = "Revised";
+  await vm.runInContext("sendMessage()", context);
+  assert.equal(posts[0]!.body.text, "Revised");
+  assert.equal(entry.text, "Original");
 });
