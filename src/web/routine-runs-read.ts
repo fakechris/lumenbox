@@ -42,8 +42,8 @@ export function runLookup(registry: {
   const agentOf = (nameOrId: string, boxId?: string) => {
     const direct = registry.tryGet(nameOrId);
     const roster = boxId && registry.agentsIn ? registry.agentsIn(boxId) : undefined;
-    if (direct && roster && !roster.some(a => a.id === direct.id)) return undefined;
-    const agent = direct ?? agentTargetByName(roster ?? registry.list(), nameOrId);
+    // Legacy records can name a resident of another box. Keep its ID for the caller's read check.
+    const agent = direct ?? (roster && agentTargetByName(roster, nameOrId)) ?? agentTargetByName(registry.list(), nameOrId);
     return agent === undefined ? undefined : { id: agent.id, name: agent.profile.name };
   };
   // One run's own entries (routine-run-process.ts): every stretch of the routine's conversation, drawn as a thread is.

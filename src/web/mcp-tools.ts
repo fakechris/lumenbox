@@ -1,3 +1,4 @@
+import { agentTargetByName } from "../identity-target.ts";
 import type { ProgressSourceAccess } from "../host/task-progress.ts";
 /**
  * The person's side door, as tools (docs/14, INV-1358): what an outside MCP client — another
@@ -216,10 +217,10 @@ export function mcpServerTools(deps: McpToolsDeps): McpServerTool[] {
       },
       readOnly: true,
       run: async (input, principalId) => {
-        const visible = registry.list().filter(agent => deps.mayDrive?.(agent.id, principalId) === true);
+        const all = registry.list(), visible = all.filter(agent => deps.mayDrive?.(agent.id, principalId) === true);
         const name = typeof input.agent === "string" ? input.agent.trim() : "";
-        const named = name ? visible.filter(agent => agent.profile.name.toLowerCase() === name.toLowerCase()) : visible;
-        const agent = visible.find(agent => agent.id === name) ?? (named.length === 1 ? named[0] : undefined);
+        const agent = all.some(a => a.id === name) ? visible.find(a => a.id === name)
+          : name ? agentTargetByName(visible, name) : visible.length === 1 ? visible[0] : undefined;
         if (!agent) throw new Error("Specify one accessible agent by ID to select a desktop.");
         const client = orchestrator.boxClient(agent.id);
         if (client === undefined) throw new Error("No box is running for that agent.");

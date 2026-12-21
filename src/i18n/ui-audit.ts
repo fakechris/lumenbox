@@ -128,6 +128,6 @@ export const UI_AUDIT: Record<string, readonly [string, string]> = {
   "ui.next.audit.phase.requested": ["收到请求", "Requested"],
   "ui.next.audit.phase.completed": ["已完成", "Completed"],
   "ui.next.audit.shared": ["本机入口，未识别个人", "Local access, individual unknown"],
-  "ui.next.audit.request": ["请求 {id}", "Request {id}"],
+  "ui.next.audit.request": ["请求{id}", "Request {id}"],
   "ui.next.audit.items": ["{n}项", "{n} items"],
 };

@@ -1,4 +1,4 @@
-import { earliestAgent } from "../identity-target.ts";
+import { agentTargetByName, earliestAgent } from "../identity-target.ts";
 /**
  * Goals through the side door (INV-1507, docs/90 §3.2): a principal outside starts and steers its
  * own goals, and the decisions that belong to a person stay with the person.
@@ -47,13 +47,14 @@ export function coordinatorOf(deps: Pick<McpGoalDeps, "registry" | "orchestrator
  * The agent a door call names: blank is "not named" (a model fills optional fields with ""), and a
  * name that is not on the team is refused with the team, so the caller does not have to guess (INV-1518).
  */
-export function agentNamed<A extends { profile: { name: string } }>(registry: { resolve(name: string): A; list(): A[] }, name: unknown, fallback: () => A, visible: (agent: A) => boolean = () => true): A {
+export function agentNamed<A extends { id: string; profile: { name: string } }>(registry: { resolve(name: string): A; list(): A[] }, name: unknown, fallback: () => A, visible: (agent: A) => boolean = () => true): A {
   if (typeof name !== "string" || name.trim() === "") return fallback();
-  try {
-    return registry.resolve(name.trim());
-  } catch {
-    throw new Error(`No agent named ${name.trim()} on this team. The team: ${registry.list().filter(visible).map(agent => agent.profile.name).join(", ") || "nobody yet"}. Omit agent for the coordinator.`);
-  }
+  const all = registry.list();
+  const roster = all.filter(visible);
+  const direct = all.find(agent => agent.id === name.trim());
+  const selected = direct ? roster.find(a => a.id === direct.id) : agentTargetByName(roster, name);
+  if (selected) return selected;
+  throw new Error(`No agent named ${name.trim()} on this team. The team: ${roster.map(agent => agent.profile.name).join(", ") || "nobody yet"}. Omit agent for the coordinator.`);
 }
 
 /** One conversation per goal, named from who asked and the call's key, in the alphabet a goal conversation allows. */

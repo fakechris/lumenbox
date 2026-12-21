@@ -121,6 +121,7 @@ test("the actual MCP task adapter hands budget and loop stops back incomplete wi
 
 test("desktop choice only considers accessible agents and never follows roster order", async () => {
   const agents = ["alpha", "beta", "gamma"].map(id => ({ id, profile: { name: id } }));
+  agents[1]!.profile.name = "alpha"; // a visible label cannot shadow a denied ID
   const touched: string[] = [];
   const tools = mcpServerTools({
     registry: { list: () => agents, resolve: (id: string) => agents.find(a => a.id === id) } as never,
