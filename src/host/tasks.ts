@@ -274,9 +274,13 @@ export class TaskStore {
     this.saveTask(task);
     if (tell) this.told.tell(task);
   }
-  /** A turn that failed leaves its task blocked for that reason, which the next turn's end may close (`turnFinished`). */
+  /**
+   * A turn that failed leaves its task blocked for that reason, which the next turn's end may close (`turnFinished`). A card
+   * already blocked keeps its own reason: the failure is a note, and a question the member asked is not closed by a later turn (INV-2815).
+   */
   turnFailed(id: string, note: string | undefined, now: Date = new Date()): void {
-    this.update(id, { status: "blocked", blockedFor: "channel-failure", note: `failed: ${note ?? "unknown"}` }, "channel", undefined, now);
+    const blocked = this.tasks.get(id)?.status === "blocked";
+    this.update(id, { ...(blocked ? {} : { status: "blocked" as const, blockedFor: "channel-failure" as const }), note: `failed: ${note ?? "unknown"}` }, "channel", undefined, now);
   }
   onWorkChange(listener: (task: Task) => void): void { this.told.work.on(listener); }
   onChange(listener: (task: Task) => void): () => void { return this.told.changed.on(listener); }

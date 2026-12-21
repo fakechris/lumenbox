@@ -204,3 +204,30 @@ test("a person's word reaches the member on work whose history is full, every ti
   board.update(task.id, { snoozeUntil: null }, "chris", undefined, minute(50));
   assert.equal(told.length, 24, "a later change that is not a word says nothing again");
 });
+
+// INV-2815: "keep open" with words is the person answering. The line was written as the host's bookkeeping, so the words
+// produced no receipt and never reached the member; a bare press and an agent objecting stay bookkeeping.
+test("words written with keep open answer the waiting request and reach the member; a bare keep open does not", () => {
+  const board = new TaskStore(null), told: string[] = [], isAgent = (id: string) => id === "mia" || id === "ada";
+  board.agents = { has: isAgent }; // as the host wires the board
+  watchPersonWord(board, isAgent, (_task, text) => told.push(text));
+  const start = Date.now(), hour = (n: number) => new Date(start + n * 3_600_000); // a close proposal waits a day after the ask
+  const ask = (title: string, reviewerId?: string) => {
+    const task = board.create({ title, requester: "chris", assigneeId: "mia", ...(reviewerId !== undefined ? { reviewerId } : {}) })!;
+    board.update(task.id, { status: "blocked", note: "Please tell me: which account should I sign in with?" }, "mia", undefined, hour(25));
+    assert.ok("task" in board.proposeClose(task.id, "mia", "nobody answered", hour(26)));
+    return task.id;
+  };
+  const worded = ask("Sign in");
+  assert.ok("task" in board.opposeClose(worded, "chris", "use the staging account", hour(27)));
+  assert.equal(board.get(worded)!.history.at(-1)!.origin, "person");
+  assert.deepEqual([receiptOf(board.get(worded)!, isAgent)?.what, receiptOf(board.get(worded)!, isAgent)?.text], ["answered", "objected to closing: use the staging account"]);
+  assert.equal(told.length, 1);
+  assert.match(told[0]!, /use the staging account/);
+  const bare = ask("Sign in again");
+  board.opposeClose(bare, "chris", undefined, hour(27));
+  const checked = ask("Sign in for a check", "ada");
+  board.opposeClose(checked, "ada", "keep it, I am still checking", hour(27));
+  assert.deepEqual([bare, checked].map(id => [receiptOf(board.get(id)!, isAgent), board.get(id)!.history.at(-1)!.origin]), [[undefined, "system"], [undefined, "agent"]]);
+  assert.equal(told.length, 1, "a press with no words, and an agent's objection, are not the person's word");
+});
