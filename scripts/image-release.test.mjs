@@ -210,6 +210,39 @@ test("publishing creates a multi-platform builder when absent, or reuses a suita
   assert.throws(() => publishImage(() => { throw new Error("engine offline"); }, {}), /engine offline/);
 });
 
+test("a new release builder takes the Docker daemon's proxy, and an old one without it is named", () => {
+  const target = { image: "repo:1", context: "context", buildArgs: [] };
+  const docker = ({ info, inspection }) => {
+    const calls = [];
+    const said = [];
+    publishImage(args => {
+      calls.push(args);
+      if (args[0] === "info") return info;
+      if (args[1] === "inspect") { if (inspection === undefined) throw new Error("no builder"); return inspection; }
+      return "";
+    }, target, line => said.push(line));
+    return { create: calls.find(args => args[1] === "create"), said: said.join("\n") };
+  };
+  const proxied = '["http://ada:secret@proxy.example:3128","http://ada:secret@proxy.example:3128","localhost,.internal"]\n';
+  const { create, said } = docker({ info: proxied });
+  assert.deepEqual(create, ["buildx", "create", "--name", "lumenbox-release", "--driver", "docker-container",
+    "--driver-opt", "env.http_proxy=http://ada:secret@proxy.example:3128",
+    "--driver-opt", "env.https_proxy=http://ada:secret@proxy.example:3128",
+    "--driver-opt", "env.no_proxy=localhost,.internal"]);
+  assert.match(said, /proxy\.example:3128/);
+  assert.doesNotMatch(said, /secret|ada:/, "the proxy's account never reaches the output");
+
+  for (const info of ['["","",""]', "", "not json"]) {
+    assert.deepEqual(docker({ info }).create, ["buildx", "create", "--name", "lumenbox-release", "--driver", "docker-container"], "no daemon proxy, the same builder as before");
+  }
+
+  const plain = "Name: lumenbox-release\nDriver: docker-container\nNodes:\nDriver Options: image=\"moby/buildkit\"\n";
+  assert.match(docker({ info: proxied, inspection: plain }).said, /docker buildx rm lumenbox-release/);
+  const withProxy = plain.replace('image=', 'env.https_proxy="http://proxy.example:3128" image=');
+  assert.equal(docker({ info: proxied, inspection: withProxy }).said, "");
+  assert.equal(docker({ info: '["","",""]', inspection: plain }).said, "");
+});
+
 test("large incremental downloads warn without blocking promotion", () => {
   const id = c => `sha256:${c.repeat(64)}`;
   const base = { digest: id("a"), size: 1500000000 };

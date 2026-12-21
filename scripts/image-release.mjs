@@ -143,13 +143,45 @@ export function publicationTarget(args, repo, version) {
   return { image, latest: image === `${repo}:${version}` ? `${repo}:latest` : undefined };
 }
 
-export function publishImage(run, { image, latest, context, buildArgs }) {
+/** A proxy address with any account and password replaced, for printing. */
+export function redactProxy(address) {
+  return address.replace(/^([a-z][a-z0-9+.-]*:\/\/)[^/@]*@/i, "$1***@");
+}
+
+/**
+ * The Docker daemon's own proxy, as `docker info` reports it (INV-2014). A docker-container
+ * builder runs BuildKit in a container of its own, which does not inherit it: on a machine that
+ * reaches Docker Hub only through that proxy, `docker pull` works and every buildx build fails at
+ * the base image. Unreadable or unset is no proxy.
+ */
+export function daemonProxy(run) {
+  let raw;
+  try { raw = run(["info", "--format", "[{{json .HTTPProxy}},{{json .HTTPSProxy}},{{json .NoProxy}}]"]); }
+  catch { return {}; }
+  let values;
+  try { values = JSON.parse(String(raw)); }
+  catch { return {}; }
+  if (!Array.isArray(values)) return {};
+  const [http, https, no] = values.map(value => typeof value === "string" ? value.trim() : "");
+  return Object.fromEntries(Object.entries({ http_proxy: http, https_proxy: https, no_proxy: no }).filter(([, value]) => value));
+}
+
+export function publishImage(run, { image, latest, context, buildArgs }, say = console.log) {
   const builder = "lumenbox-release";
+  const proxy = daemonProxy(run);
+  const proxied = proxy.http_proxy !== undefined || proxy.https_proxy !== undefined;
   let inspection;
   try { inspection = run(["buildx", "inspect", builder]); }
-  catch { run(["buildx", "create", "--name", builder, "--driver", "docker-container"]); }
+  catch {
+    const driverOpts = Object.entries(proxy).flatMap(([name, value]) => ["--driver-opt", `env.${name}=${value}`]);
+    run(["buildx", "create", "--name", builder, "--driver", "docker-container", ...driverOpts]);
+    if (proxied) say(`Builder ${builder} created with the Docker daemon's proxy (${[proxy.https_proxy, proxy.http_proxy].filter(Boolean).map(redactProxy).join(", ")}).`);
+  }
   if (inspection !== undefined && !/^Driver:\s+docker-container\s*$/m.test(inspection)) {
     throw new Error(`Builder ${builder} must use the docker-container driver; select a different name or remove the conflicting builder.`);
+  }
+  if (inspection !== undefined && proxied && !/env\.https?_proxy=/i.test(inspection)) {
+    say(`Builder ${builder} has no proxy, but the Docker daemon uses one: if the build cannot reach the registry, run \`docker buildx rm ${builder}\` and push again to recreate it with the daemon's proxy.`);
   }
   const tags = latest && latest !== image ? [image, latest] : [image];
   run(["buildx", "build", "--builder", builder, "--platform", RELEASE_PLATFORMS.join(","), "--push", ...buildArgs, ...tags.flatMap(tag => ["-t", tag]), context]);
