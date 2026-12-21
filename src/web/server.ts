@@ -2931,11 +2931,11 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
     }, scoped: organisation };
   const consentLines = consentsIn(orchestrator.policy.path, principals); // what was allowed or refused, a line where it was (INV-2385)
   /** What the page draws of a conversation (transcript.ts): `GET /api/transcript` and `/api/v1` read the same. */
-  const displayOf = (id: string, conversation: string) => {
+  const displayOf = (id: string, conversation: string, layout: "bubbles" | "v1" = "bubbles") => {
     const transcript = registry.readTranscript(id, conversation);
     return withKeptState(toDisplayEntries(transcript, registry.list().map(record => ({ id: record.id, name: record.profile.name })),
       callId => orchestrator.policy.verdicts.get(callId), conversations.chatKeyFor(conversation) !== undefined, messageId => orchestrator.bus.heard?.get(id, messageId), turn => orchestrator.bus.heard?.saidIn(id, turn) ?? [],
-      questionIdForCall(transcript, questions, id, conversation)), orchestrator.tasks?.path, id, conversation);
+      questionIdForCall(transcript, questions, id, conversation), layout), orchestrator.tasks?.path, id, conversation);
   };
   keepToConfiguredLimit(orchestrator.tasks?.path, log); // the kept files' limit: at start, then after each Tell that kept a file (kept-limit.ts)
   const sendDeps: SendMessageDeps = { has: id => registry.has(id), modelReady: (id, pick) => modelReady(registry, orchestrator.provider, id, pick), log, // a person's message (send-message.ts)
@@ -2965,7 +2965,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
         recordUnowned: (row, action, actor) => recordUnownedReply(act => adminRecord({ ...act, ...actor }), row, action) === undefined,
       },
     },
-    chat: { send: input => sendMessage(sendDeps, input), stop: (id, by) => orchestrator.stopAgent(id, by), active: orchestrator.bus.isActive.bind(orchestrator.bus), currentTurn: orchestrator.bus.currentTurn.bind(orchestrator.bus), display: displayOf, // chat
+    chat: { send: input => sendMessage(sendDeps, input), stop: (id, by) => orchestrator.stopAgent(id, by), active: orchestrator.bus.isActive.bind(orchestrator.bus), currentTurn: orchestrator.bus.currentTurn.bind(orchestrator.bus), display: (id, conversation) => displayOf(id, conversation, "v1"), // chat
       sendNow: (id, conversation, messageId, principalId) => orchestrator.stopAgent(id, "user", {
         conversation, messageId, principalId, principalOf: identity => principals.personOf(identity)?.id ?? identity,
       }),

@@ -1233,15 +1233,12 @@ export const STEPS = [
         await c.idle(); c.failTranscriptReads = false;
         await until(c.page, async () => (await c.seen()).unread === 0, 30000); await c.idle();
       } finally { c.failTranscriptReads = false; c.page.off("request", notePrompt); await c.page.unroute("**/api/transcript**", failTranscript); }
-      // Known defect (reported with INV-2388): the two messages are recorded as one entry once taken in, and drawn as one
-      // bubble. Seen, it is said as known and the walk goes on with the bubble as the page has it; fixed, this passes plainly.
-      const joined = `${c.w.queued1} ${c.w.queued2}`;
-      c.merged = (await c.seen()).bubbles.some(bubble => bubble.text === joined);
-      if (c.merged) c.said.splice(c.said.indexOf(c.w.queued1), 2, joined);
     },
     expect: async (c, seen) => [...want(seen.unread === 0, `${seen.unread} mark(s) left`), ...want(inc(seen.visible, c.s.queuedDone), `no "${c.s.queuedDone}"`),
+      ...want(seen.bubbles.filter(b => b.text === c.w.queued1 || b.text === c.w.queued2).map(b => b.text).join("\n") === [c.w.queued1, c.w.queued2].join("\n"),
+        "queued messages must remain two separate bubbles in order, each shown once"),
       ...want(c.failedTranscriptReads > 0, "the synthetic transcript read failure was not exercised"), ...want(c.recoveryPromptPosts === 0, `${c.recoveryPromptPosts} prompt(s) were resubmitted during transcript recovery`)],
-    known: c => (c.merged ? "the two messages became one bubble once taken in (one transcript entry \"A\\n\\nB\")" : undefined),
+    reload: "after both queued messages were taken in as separate bubbles",
     needs: 0,
   },
   {

@@ -41,7 +41,7 @@ export function redactEntry(entry: unknown): unknown {
 }
 
 /** Separate the admitted spans before any display formatting can move offsets. */
-export function admittedText(entry: HistoryEntry): { person: string; context: string } | undefined {
+export function admittedText(entry: HistoryEntry): { person: string; messages: string[]; context: string } | undefined {
   if ("kind" in entry || entry.role !== "user" || entry.fromPerson !== true || entry.host || !validRanges(entry.text, entry.personRanges)) return undefined;
   const words: string[] = [], context: string[] = [];
   let prior = 0;
@@ -51,5 +51,5 @@ export function admittedText(entry: HistoryEntry): { person: string; context: st
     prior = end;
   }
   context.push(entry.text.slice(prior).trim());
-  return words.length ? { person: words.join("\n\n"), context: context.filter(Boolean).join("\n\n") } : undefined;
+  return words.length ? { messages: words, person: words.join("\n\n"), context: context.filter(Boolean).join("\n\n") } : undefined;
 }
