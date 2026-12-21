@@ -67,3 +67,13 @@ test("an update that fails after the container was replaced still points the ser
     assert.equal(reconnects, ending === "current" || ending === "waiting" ? 0 : 1, `an update that ended "${ending}"`);
   }
 });
+
+test("visible sandboxes expose version and update availability without private image references or logs", () => {
+  const updater = service(0);
+  assert.deepEqual(updater.versionInfo(), {});
+  const state = { runningVersion: "1.2.3", expectedRef: "example.invalid/image", available: true, compatibility: "upgrade-box" };
+  Object.assign(updater, { state, progress: ["internal detail"] });
+  assert.deepEqual(updater.versionInfo(), { version: "1.2.3", updateAvailable: true });
+  state.compatibility = "upgrade-app";
+  assert.deepEqual(updater.versionInfo(), { version: "1.2.3" });
+});

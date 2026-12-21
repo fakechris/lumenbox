@@ -45,6 +45,9 @@ test("host execution availability uses wrapping guidance instead of a truncated 
   vm.runInContext(NEXT_SET_BOXES_JS, context);
   const form = vm.runInContext("boxSet.config = { hostExec: { unavailableReason: reason } }; hostBlock()", context) as Node;
   assert.equal(form.querySelector(".guidance")?.textContent, reason);
+  context.t = (key: string) => tr(key, "zh");
+  const chinese = vm.runInContext("hostBlock()", context) as Node;
+  assert.match(chinese.querySelector(".guidance")!.textContent, /本机命令执行已关闭/);
   assert.equal(form.querySelector(".why"), undefined);
 });
 

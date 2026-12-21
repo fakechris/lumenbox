@@ -239,7 +239,7 @@ function citedState(view: OrgItemView, recalled: boolean, staleness: Staleness |
 
 export class OrgKnowledge {
   private readonly log: OrgKnowledgeItem[] = [];
-  /** Replaced by the server, which knows whether this is the desktop app (`boxRegistrationModeAt`). */
+  /** The server reads the installation mode from the open roster. */
   mode: () => InstallationMode;
   /** Set by the server, which holds the task board, the documents and the Involute credential (INV-1731). */
   evidence: Pick<EvidenceWatch, "changeOf"> | undefined;

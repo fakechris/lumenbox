@@ -48,13 +48,14 @@ try {
     const inside = (inner, outer, what) => assert.ok(inner.x >= outer.x - 1 && inner.x + inner.width <= outer.x + outer.width + 1, `${where}: ${what} leaves its column`);
     await page.goto(`${meta.base}/?ui=next&lang=${lang}`);
     await page.waitForSelector(".agent"); await fits("the landing");
-    const membership = page.locator("#box-members details");
-    await membership.locator("summary").click();
-    const description = membership.locator("div");
-    await description.waitFor();
-    assert.match(await description.textContent(), lang === "en" ? /^Team sandbox: .* or the web page\.$/ : /^团队沙盒：.*访问它。$/);
-    assert.equal(await description.evaluate(node => node.scrollWidth <= node.clientWidth + 1), true, `${where}: the team sandbox description is clipped`);
-    await membership.locator("summary").click();
+    const membership = page.locator("#box-members button");
+    await membership.waitFor();
+    assert.ok((await membership.innerText()).includes(lang === "en" ? "Team sandbox" : "团队沙盒"));
+    await membership.click();
+    await page.locator("#view details.box-members").first().waitFor();
+    await fits("the sandbox list");
+    await page.goto(`${meta.base}/?ui=next&lang=${lang}`);
+    await page.waitForSelector(".agent");
     await page.locator(".agent").first().click();
     // Waiting work collapses to a single-line floating pill at the top; clicking it opens the centered focus dialog (INV-2546).
     await page.waitForSelector("#need-pill .need-pill"); await fits("the conversation");
@@ -209,7 +210,11 @@ try {
     await page.unroute("**/api/personal-boxes/panel", panel);
     await page.unroute("**/api/personal-boxes/upgrade", update);
     await page.getByRole("button", { name: lang === "en" ? "Open sandbox settings" : "打开沙盒设置", exact: true }).click();
-    await checkMembershipRedraw("Settings → Boxes");
+    const backToBoxes = page.locator('[data-devices-layer="sandboxes"]');
+    await backToBoxes.waitFor();
+    assert.equal(await page.locator("#view details.box-members").count(), 0);
+    await backToBoxes.click();
+    await checkMembershipRedraw("Boxes from settings");
     // The way to the other language and the other page: on screen, side by side.
     if (width < 1000) { await page.goto(`${meta.base}/?ui=next&lang=${lang}`); await page.waitForSelector(".agent"); }
     const foot = [await box("#theme"), await box("#lang"), await box("#classic")];

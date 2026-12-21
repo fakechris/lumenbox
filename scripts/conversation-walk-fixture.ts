@@ -35,7 +35,11 @@ const { resolveProviderPreset } = await from("src/host/provider.ts");
 let personalRosterFile = "";
 
 const linkedSignIn = "web:chris-linked";
-new Principals().save([{ id: "chris", name: "Chris", role: "admin", identities: ["web:chris", linkedSignIn] }]);
+mkdirSync(dirname(principalsPath()), { recursive: true });
+writeFileSync(principalsPath(), JSON.stringify({
+  installation: { mode: "single-machine", ownerId: "chris" },
+  principals: [{ id: "chris", name: "Chris", role: "admin", identities: ["web:chris", linkedSignIn] }],
+}), { mode: 0o600 });
 const registry = new AgentRegistry(join(agentboxHome(), "agents"));
 const ada = registry.create({ name: "Ada" });
 const { OutboxDrafts, OUTBOX_FILE } = await from("src/host/outbox-drafts.ts");

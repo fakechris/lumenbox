@@ -11,6 +11,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { CustomConnectorStore } from "../host/custom-connectors.ts";
 import { appConnectorRoute, summarizeChatChannels } from "./app-connector-routes.ts";
+import { NEXT_BOXES_JS } from "./next-boxes-ui.ts";
+import { runInNewContext } from "node:vm";
 import { NEXT_SET_DEVICES_JS } from "./next-set-devices-ui.ts";
 import { NEXT_SET_CHAT_CHANNELS_JS } from "./next-set-chat-channels-ui.ts";
 import { UI_NEXT_WORKSPACE } from "../i18n/ui-next-workspace.ts";
@@ -103,7 +105,17 @@ test("GET /api/chat-channels/summary exposes non-secret channel status to driver
 test("INV-2797 UI truthfulness: no fake localStorage browser-bridge policy, real sandbox state, no nonexistent channels", () => {
   assert.equal(NEXT_SET_DEVICES_JS.includes("lumenbox.browserBridgePolicy"), false, "must not persist fake browser-bridge policy to localStorage");
   assert.equal(NEXT_SET_DEVICES_JS.includes("browserPolicySaved"), false, "must not toast saved for an unimplemented browser-bridge policy");
-  assert.equal(NEXT_SET_DEVICES_JS.includes('item.connected === false'), true, "sandbox card must inspect real connected status");
+  for (const shared of [true, false]) {
+    const box = { id: "one", name: "Desk", members: "everyone", shared, connected: shared, version: "1.2.3" };
+    const link = runInNewContext(NEXT_BOXES_JS + "\nboxes.list = [row]; boxNotice(); sandboxVersion(row);", {
+      row: box, chat: { box: "one" }, $: () => ({ replaceChildren(node: { text: string }) {
+        assert.equal(node.text, "Desk · " + (shared ? "ui.next.devices.sandboxTeam · ui.next.box.on" : "ui.next.boxset.personal · ui.next.box.off"));
+      } }),
+      el: (_tag: string, _cls: string, text: string) => ({ text, addEventListener() {} }),
+      t: (key: string, args?: { image: string }) => args?.image ?? key,
+    });
+    assert.equal(link, box.version);
+  }
   assert.equal(NEXT_SET_CHAT_CHANNELS_JS.includes('"wecom"'), false, "must not list unimplemented WeCom channel card");
   assert.equal(NEXT_SET_CHAT_CHANNELS_JS.includes('"wechat"'), false, "must not list unimplemented WeChat channel card");
   assert.equal(NEXT_SET_CHAT_CHANNELS_JS.includes("defaultAgentUnset"), true, "default agent picker must show unset option when none is configured");

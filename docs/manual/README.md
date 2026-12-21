@@ -42,7 +42,7 @@ chat. A dash means there is no entry there yet.
 
 | Concept | In the app | In a chat | Command line | State words | Page |
 |---|---|---|---|---|---|
-| sandbox | Settings → Sandboxes; `+ box` in the sandbox bar | `桌面`, `屏幕` | `agentbox box up`, `box list`, `box status`, `box attach` | sandbox online · sandbox unavailable | [sandbox](box.md) |
+| sandbox | Sidebar → Sandboxes | `桌面`, `屏幕` | `agentbox box up`, `box list`, `box status`, `box attach` | sandbox online · sandbox unavailable | [sandbox](box.md) |
 | agent | sidebar `+`; Configure; Settings → Team → Agents | `@name`, `团队` | `agentbox agents`, `agentbox agent new` | Running · Waiting for you · paused | [agent](agent.md) |
 | team | Configure → Teams; `teams` in the sidebar | `团队` | — | on or off an agent | [agent](agent.md) |
 | team template | New agent → From a template | — | — | on offer · made | [templates](templates.md) |

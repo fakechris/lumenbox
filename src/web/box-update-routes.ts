@@ -69,6 +69,13 @@ export class BoxUpdateService {
     return needsBoxUpgrade(this.state) && !this.running ? this.state : undefined;
   }
 
+  /** Only the version and availability may accompany a visible sandbox. No logs, image refs or settings. */
+  versionInfo() {
+    const state = this.state;
+    return { ...(state?.runningVersion ? { version: state.runningVersion } : {}),
+      ...(state?.available && state.compatibility !== "upgrade-app" && !this.running ? { updateAvailable: true } : {}) };
+  }
+
   view(): Record<string, unknown> {
     return { state: this.state ?? null, checkedAt: this.checkedAt ?? null, running: this.running, progress: [...this.progress], last: this.last ?? null, backupByDefault: BACKUP_BY_DEFAULT };
   }

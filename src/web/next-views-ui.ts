@@ -72,6 +72,7 @@ function titleVars(parts) {
   return vars;
 }
 function itemTitle(item) {
+  if (item.kind === "exception" && item.title === "The execution record could not be verified after restart. Nothing was replayed. Check any previous results before starting a new request.") return t("ui.next.boxset.recovery");
   if (item.receiptCheck) return t("ui.next.inbox.verify", { name: item.receiptCheck.routine, n: item.receiptCheck.count });
   if (item.duty) return t("ui.next.duty." + item.duty.kind) + " · " + (item.with || item.place?.routine || item.duty.process);
   if (item.expired) return t(item.resolution.help === "unconfirmed" ? "ui.next.resolve.unconfirmed" : "ui.next.resolve.missed", { name: item.resolution.subject, target: item.expired.target });
@@ -303,7 +304,7 @@ function inboxRow(item, readOnly) {
   if (item.kind === "question" && item.answer && item.answer.questionId) node.dataset.questionId = item.answer.questionId;
   if (item.choice || item.resolution || item.duty) node.dataset.direct = "1";
   if (node.dataset) node.dataset.item = (item.kind || "") + ":" + (item.ref || ""); // the same words as inboxRowKey (next-land-ui.ts), which finds this row
-  var headline = el("div", "title", itemTitle(item)), explanation = readOnly && item.kind !== "reauthorize" ? item.detail : owedText(item);
+  var headline = el("div", "title", itemTitle(item)), explanation = readOnly && item.kind !== "reauthorize" && item.resolution?.kind !== "notice" ? item.detail : owedText(item);
   if (item.choice || item.resolution) headline.style.whiteSpace = "normal";
   body.appendChild(headline);
   if ((item.choice || item.resolution && item.resolution.kind === "task") && explanation && !readOnly) {
@@ -748,16 +749,15 @@ function installAttention(got) {
   if (clock.timer !== undefined) { clearTimeout(clock.timer); delete clock.timer; }
   if (got.retireInMs > 0) clock.timer = setTimeout(function () { sliceSoon("attention"); }, Math.min(got.retireInMs + 1000, 2147483000));
 }
-/**
- * The work is held by id (page-store.ts): this read of the whole list is installed unless a later one is held, and what
- * an event named since the position it was true at is then read by id (taskRowsSoon).
- */
+// Reconcile the list with newer events by id (page-store.ts).
 function installTasks(got) {
   var how = storeInstallTasks(store, got);
   if (how === "again") sliceSoon("tasks");
   if (how === "installed") { comeBackWhenDue(); taskRowsSoon(); }
 }
-function installBoxes(got) { boxes.list = got[0].boxes || []; boxes.own = got[0].own || ""; settings.setup = got[1]; boxes.personal = got[2]; if (next.view === "auto") invalidateAuto(); }
+function installBoxes(got) { boxes.list = got[0].boxes || []; boxes.own = got[0].own || ""; settings.setup = got[1];
+  boxes.personal = settings.setup?.edition === "organisation" ? got[2] : {};
+  if (next.view === "auto") invalidateAuto(); }
 
 /** Reads one list and installs the answer, unless a newer one for it is already held. */
 function sliceRead(name) {
@@ -850,7 +850,7 @@ function selectView(view, pane) {
   if (view !== "chat" && typeof need !== "undefined") need.focusOpen = false;
   if (view === "chat") enterChat(); else next.view = view;
   settings.pane = view === "settings" ? settingsPane(pane) : "";
-  if (view === "files" && boxById(workFiles.box)) readWorkFiles(workFiles.box, workFiles.dir);
+  if (view === "files" && !workFiles.loading && boxById(workFiles.box)) readWorkFiles(workFiles.box, workFiles.dir);
 }
 function navigateView(view, pane, href) {
   if (view === "settings" && typeof next !== "undefined" && next.view !== "settings") settings.returnView = next.view || "chat";
@@ -860,6 +860,7 @@ function navigateView(view, pane, href) {
 }
 
 function renderOpenedView() {
+  if (next.view === "boxes" && typeof boxSet !== "undefined") boxSet.request = null;
   render();
   if (next.view === "boxes") refresh();
 }

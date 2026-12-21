@@ -1,6 +1,6 @@
 /**
  * Unified "Sandboxes, Browser & Devices" layered workspace (INV-2779).
- * Layer 1: Cloud & isolated sandboxes (personal + accessible team sandboxes, status, agents, quick actions).
+ * Sandbox management lives on the linked page.
  * Layer 2: My devices (This computer online status & folder chips, Browser bridge policy, Paired phones).
  * Strictly follows docs/112 vocabulary ("沙盒 / sandbox" vs "本机 / this computer").
  */
@@ -36,64 +36,6 @@ function loadDevicesPhones() {
     devicesUi.loadingPhones = false;
     if (next.view === "settings" && settings.pane === "boxes") render();
   });
-}
-
-function sandboxStateDotClass(state) {
-  if (state === "ready" || state === "connected" || state === "running") return "dev-dot-ok";
-  if (state === "starting" || state === "updating") return "dev-dot-warn";
-  return "";
-}
-
-function renderSandboxLayerCard(item) {
-  var card = el("div", "dev-card");
-  card.dataset.sandboxCard = item.id || "";
-  var head = el("div", "dev-card-head");
-  var title = el("div", "dev-card-title");
-  var realState = item.state || (item.connected === false ? "stopped" : "ready");
-  var dot = el("span", "dev-dot");
-  var dotState = sandboxStateDotClass(realState);
-  if (dotState) dot.classList.add(dotState);
-  title.appendChild(dot);
-  title.appendChild(el("span", "", typeof sandboxTitle === "function" ? sandboxTitle(item) : (item.name || item.id)));
-  head.appendChild(title);
-  var isTeam = item.members === "everyone" || (Array.isArray(item.members) && item.members.length > 1);
-  head.appendChild(el("span", "chip", t(isTeam ? "ui.next.devices.sandboxTeam" : "ui.next.devices.sandboxPersonal")));
-  card.appendChild(head);
-
-  var agents = Object.keys((typeof next !== "undefined" && next.agents) || {})
-    .map(function (id) { return next.agents[id]; })
-    .filter(function (a) { return a && a.boxId === item.id; });
-  var meta = el("div", "dev-meta");
-  var stateText = item.connected === false && !item.state ? t("ui.next.devices.offline") : t("ui.first.state." + realState);
-  meta.appendChild(el("span", "", stateText));
-  meta.appendChild(el("span", "", tCount("ui.next.settings.agentCount", agents.length)));
-  if (item.kind) meta.appendChild(el("span", "chip", String(item.kind)));
-  card.appendChild(meta);
-
-  if (agents.length) {
-    var names = el("div", "dev-chips");
-    agents.slice(0, 4).forEach(function (a) { names.appendChild(el("span", "chip", a.name || a.id)); });
-    card.appendChild(names);
-  }
-
-  var acts = el("div", "acts");
-  var mine = typeof boxes !== "undefined" && boxes.personal?.mine;
-  var personal = mine && mine.canCreate && mine.boxes.find(function (box) { return box.id === item.id; });
-  if (personal && personal.status === "ready" && personal.updateImage) acts.appendChild(personalUpdateButton(personal));
-  if (typeof openScreen === "function") agents.forEach(function (agent) {
-    var label = t("ui.next.devices.openDesktop");
-    var screenBtn = el("button", "act", agents.length === 1 ? label : label + " · " + (agent.name || agent.id));
-    screenBtn.addEventListener("click", function () { openScreen(agent.id); });
-    acts.appendChild(screenBtn);
-  });
-  var filesBtn = el("button", "act", t("ui.next.devices.browseFiles"));
-  filesBtn.addEventListener("click", function () {
-    if (typeof files !== "undefined") files.boxId = item.id;
-    navigateView("files");
-  });
-  acts.appendChild(filesBtn);
-  card.appendChild(acts);
-  return card;
 }
 
 function renderThisComputerCard() {
@@ -192,27 +134,10 @@ function renderDevicesLayeredWorkspace(view) {
   var known = typeof boxesKnown === "function" ? boxesKnown() : [];
   var sandboxes = typeof mySandboxes === "function" ? mySandboxes(known) : known;
 
-  // Layer 1: Cloud & isolated sandboxes
-  var layer1 = el("section", "setting");
-  layer1.dataset.devicesLayer = "sandboxes";
-  var head1 = el("div", "dev-head");
-  var copy1 = el("div");
-  copy1.appendChild(el("h2", "group", t("ui.next.devices.layer1Title")));
-  copy1.appendChild(el("p", "why", t("ui.next.devices.layer1Desc")));
-  head1.appendChild(copy1);
-  var newBtn = el("button", "act-primary", t("ui.next.devices.newSandbox"));
-  newBtn.addEventListener("click", function () { navigateView("boxes"); });
-  head1.appendChild(newBtn);
-  layer1.appendChild(head1);
-
-  if (sandboxes.length) {
-    var grid1 = el("div", "dev-grid");
-    sandboxes.forEach(function (item) { grid1.appendChild(renderSandboxLayerCard(item)); });
-    layer1.appendChild(grid1);
-  } else {
-    layer1.appendChild(el("p", "why", t("ui.next.files.noBoxes")));
-  }
-  view.appendChild(layer1);
+  var link = el("button", "act", t("ui.next.side.boxes2"));
+  link.dataset.devicesLayer = "sandboxes";
+  link.addEventListener("click", function () { navigateView("boxes"); });
+  view.appendChild(link);
 
   // Layer 2: My devices (This computer, Browser bridge, Paired phones)
   var layer2 = el("section", "setting");
