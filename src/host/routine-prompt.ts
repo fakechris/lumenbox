@@ -33,7 +33,7 @@ const offers = (offered: readonly string[] | undefined, tool: string) => offered
 export function routinePromptLines(offered: readonly string[] | undefined): { send: string; quiet: (what: string) => string } {
   return {
     send: (offers(offered, "bash") ? "Use $LUMENBOX_ROUTINE_STATE for logs and cursors outside the skill. Create it as needed. Set network=true for commands requiring network. " : "") +
-      "Follow the approved skill's delivery instructions. Keep its sender and destination. Report unverified delivery as blocked. " +
+      "Follow the approved skill's delivery instructions. Keep its sender and destination. Report unverified delivery owed by this run as blocked. " +
       (offers(offered, ROUTINE_OUTCOME_TOOL) ? "Before your final report call ReportRoutineOutcome with the actual outcome and reason, including done for completed work. " : ""),
     quiet: what => offers(offered, "NothingToSay")
       ? `If ${what}, call NothingToSay with the reason.`
@@ -71,7 +71,11 @@ export function triggerPrompt(
     "",
     `You are running the **${skillName}** skill, scheduled ${described}. Read \`${path}\` and follow it.`,
     "",
-    deliver === undefined
+    deliver === "main" && deliverWhen === "always"
+      ? "The host saves your final report in the owner's main conversation. Write it once, without interim narration. " +
+        "Distinguish an unresolved delivery from another run from a delivery due now. Include earlier gaps and what you verified in your report. " +
+        "An earlier gap alone does not block this report. Keep any unconfirmed delivery owed by this run blocked."
+      : deliver === undefined
       ? `If it produces a file, write it under ${work} and say the path. ` +
         "If it cannot run, say why in one line rather than retrying: this will come round again."
       : "Your final message is what the chat receives, so make it the thing itself — the brief, the summary, the numbers — not a report that a brief was written. " +
