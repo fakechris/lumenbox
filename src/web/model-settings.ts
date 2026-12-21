@@ -12,6 +12,7 @@ export async function refreshChinaModels(live: ProviderProfile, config: Agentbox
   return directory.refresh();
 }
 import { lockedConfigEnv, configCredentialSource, type AgentboxConfig } from "../config.ts";
+import { completedRegionalMigrations } from "../config-migrations.ts";
 import {
   effectiveModelDefaults, isVisionSetting, providerSettingsKey, resolveProviderSettings,
   snapshotLegacyProviderSettings, sparseProviderEntry, visionToEnv,
@@ -493,5 +494,46 @@ export function providerSettingsSave(
     providerSettings: Object.keys(map).length > 0 ? map : null,
     ...(activeModel !== undefined ? { activeModel } : {}),
     env,
+  };
+}
+
+/** Validates and assembles the model-side save payload for POST /api/config. */
+export function prepareModelConfigSave(
+  body: Record<string, unknown>,
+  before: AgentboxConfig,
+  active: ProviderProfile,
+  agents: readonly { profile: { provider?: string; fallbackProviders?: readonly string[] } }[]
+): { envChange: Record<string, string | null>; patch: Record<string, unknown> } | { refused: ApiError } {
+  const field = (value: unknown): string | null | undefined =>
+    value === null ? null : typeof value === "string" && value.trim() !== "" ? value.trim() : undefined;
+  const wireChange = parseWireSetting(body.wire);
+  if ("refused" in wireChange) return wireChange;
+  const search = searchSettingsEnv(body);
+  if ("refused" in search) return search;
+  const slot = customSlotSave(body, before, agents);
+  if ("refused" in slot && slot.refused !== undefined) return { refused: slot.refused };
+  const prov = providerSettingsSave(body, before, {
+    customSlot: slot.changes.customModelSlot ?? undefined,
+    legacyKey: slot.legacyKey,
+    deletedCustomSlot: typeof body.deleteCustomModelSlot === "string" ? body.deleteCustomModelSlot : undefined,
+  });
+  if ("refused" in prov) return prov;
+  const envChange = { ...prov.env, ...search.env };
+  const providerValue = body.provider;
+  slotEnv(envChange, slot.legacyKey, field(body.key), typeof providerValue === "string" ? providerValue.toLowerCase() : before.provider, active);
+  const migrations = completedRegionalMigrations(envChange, before.migrations);
+  return {
+    envChange,
+    patch: {
+      provider: providerValue === null ? null : field(providerValue)?.toLowerCase(),
+      model: prov.activeModel !== undefined ? prov.activeModel : (body.model === null ? null : field(body.model)),
+      baseUrl: body.baseUrl === null ? null : field(body.baseUrl),
+      ...(wireChange.wire !== undefined ? { wire: wireChange.wire } : {}),
+      ...slot.changes,
+      ...(prov.modelDefaults !== undefined ? { modelDefaults: prov.modelDefaults } : {}),
+      ...(prov.providerSettings !== undefined ? { providerSettings: prov.providerSettings } : {}),
+      ...(migrations !== undefined ? { migrations } : {}),
+      ...(Object.keys(envChange).length > 0 ? { env: envChange } : {}),
+    },
   };
 }

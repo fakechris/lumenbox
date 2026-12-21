@@ -26,35 +26,56 @@ export const REGIONAL_KEY_SPLITS: readonly RegionalKeySplit[] = [
   { provider: "siliconflow-global", label: "SiliconFlow (global)", cnKey: "SILICONFLOW_API_KEY", globalKey: "SILICONFLOW_GLOBAL_API_KEY" },
 ];
 
+export function regionalMigrationId(provider: string): string {
+  return `regional-key:${provider.toLowerCase()}`;
+}
+
+/** Returns migration IDs completed when an admin explicitly saves any split global key. */
+export function completedRegionalMigrations(
+  envChange: Record<string, string | null>,
+  existing: readonly string[] | undefined
+): string[] | undefined {
+  const added = REGIONAL_KEY_SPLITS
+    .filter(({ globalKey }) => typeof envChange[globalKey] === "string" && envChange[globalKey] !== "")
+    .map(({ provider }) => regionalMigrationId(provider))
+    .filter(id => !(existing ?? []).includes(id));
+  return added.length > 0 ? [...(existing ?? []), ...added] : undefined;
+}
+
 /**
  * When a regional global preset is in use — as the default or a fallback — and only the old China
- * variable is set, a saved key is copied to the new global name in the file, once; the old name
- * stays, since the China preset may use it. A key exported in the shell is aliased for this
- * process only and never written to disk. A global key, when set anywhere, always wins.
+ * variable is set, a saved key is copied to the new global name in the file, once (recorded in
+ * `config.migrations` so deleting the global key later never re-copies the China key). A key
+ * exported in the shell is aliased in-process only and tracked via `markAliased` so an explicit
+ * saved global key can replace it without being treated as a shell-locked override.
  */
 export function migrateRegionalGlobalKeys(
   config: AgentboxConfig,
   env: NodeJS.ProcessEnv,
   isFromConfig: (key: string) => boolean,
-  save: (changes: Record<string, string>) => void,
-  log: (line: string) => void
+  save: (changes: { env: Record<string, string>; migrations: string[] }) => void,
+  log: (line: string) => void,
+  markAliased?: (key: string) => void
 ): AgentboxConfig {
   const inUse = [env.AGENTBOX_PROVIDER ?? config.provider, ...(config.fallbackProviders ?? [])]
     .filter((name): name is string => typeof name === "string")
     .map(name => name.toLowerCase());
   let next = config;
   for (const { provider, label, cnKey, globalKey } of REGIONAL_KEY_SPLITS) {
-    if (!inUse.includes(provider)) continue;
+    const id = regionalMigrationId(provider);
+    if (!inUse.includes(provider) || next.migrations?.includes(id)) continue;
     if (env[globalKey] || next.env?.[globalKey]) continue;
     const saved = env[cnKey] === undefined || isFromConfig(cnKey) ? next.env?.[cnKey] : undefined;
     if (saved) {
-      save({ [globalKey]: saved });
+      const migrations = [...new Set([...(next.migrations ?? []), id])];
+      save({ env: { [globalKey]: saved }, migrations });
       log(`config: ${label} now reads ${globalKey}; copied the saved ${cnKey} to it`);
-      next = { ...next, env: { ...next.env, [globalKey]: saved } };
+      next = { ...next, migrations, env: { ...next.env, [globalKey]: saved } };
       continue;
     }
     if (env[cnKey]) {
       env[globalKey] = env[cnKey];
+      markAliased?.(globalKey);
       log(`${label} now reads ${globalKey}; using ${cnKey} from the environment until it is set`);
     }
   }
@@ -69,5 +90,5 @@ export function migrateMinimaxGlobalKey(
   save: (changes: Record<string, string>) => void,
   log: (line: string) => void
 ): AgentboxConfig {
-  return migrateRegionalGlobalKeys(config, env, key => key === MINIMAX_CN_KEY && cnFromConfig, save, log);
+  return migrateRegionalGlobalKeys(config, env, key => key === MINIMAX_CN_KEY && cnFromConfig, ({ env: patch }) => save(patch), log);
 }

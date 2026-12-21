@@ -7,25 +7,56 @@
 export const NEXT_SET_MODEL_JS = `
 var model = {
   config: null, error: "", fallbacks: null, rests: null, note: "", test: "", testNote: null,
-  parts: null, jev: null, loadSeq: 0, draft: null, defaultsDraft: null, fallbackDraft: null, refreshing: false, refreshHint: null,
+  parts: null, jev: null, loadSeq: 0, loading: false,
+  draft: null, draftRev: 0, draftDirty: false,
+  defaultsDraft: null, defaultsRev: 0, defaultsDirty: false,
+  fallbackDraft: null, fallbackRev: 0, fallbackDirty: false,
+  refreshing: false, refreshHint: null, refreshedModels: {},
 };
 
 function loadModel(options) {
+  var opts = options || {}, force = !!(opts.force || opts.resetAll || opts.resetDraft || opts.resetMainAt !== undefined || opts.resetDefaultsAt !== undefined);
+  if (!force && model.loading) return;
   refreshModelReadiness();
-  var seq = (model.loadSeq = (model.loadSeq || 0) + 1), reset = !!(options && options.resetDraft);
+  var seq = (model.loadSeq = (model.loadSeq || 0) + 1);
+  model.loading = true;
+  var resetAll = !!(opts.resetAll || opts.resetDraft);
   getJson("/api/config").then(function (got) {
     if (seq !== model.loadSeq) return;
+    if (model.refreshedModels && got && Array.isArray(got.presets)) {
+      got.presets.forEach(function (row) { if (model.refreshedModels[row.name]) row.models = model.refreshedModels[row.name]; });
+    }
     model.config = got; model.error = "";
-    if (reset) { model.draft = null; model.defaultsDraft = null; model.fallbackDraft = null; model.refreshHint = null; }
+    if (resetAll || !model.draftDirty || (opts.resetMainAt !== undefined && (model.draftRev || 0) === opts.resetMainAt)) {
+      model.draft = null; model.draftDirty = false;
+      if (resetAll) model.refreshHint = null;
+    }
+    if (resetAll || !model.defaultsDirty || (opts.resetDefaultsAt !== undefined && (model.defaultsRev || 0) === opts.resetDefaultsAt)) {
+      model.defaultsDraft = null; model.defaultsDirty = false;
+    }
+    if (resetAll || !model.fallbackDirty) {
+      model.fallbackDraft = null; model.fallbackDirty = false;
+    }
   }, function (error) {
     if (seq !== model.loadSeq) return;
     model.error = error.message; model.config = model.config || {};
-  }).then(function () { if (seq === model.loadSeq && next.view === "settings") render(); });
-  // An admin's to read: for anybody else these simply are not shown.
-  getJson("/api/provider/fallbacks").then(function (got) { if (seq === model.loadSeq) { model.fallbacks = got; if (next.view === "settings") render(); } }, function () { if (seq === model.loadSeq) model.fallbacks = null; });
-  getJson("/api/provider/rests").then(function (got) { if (seq === model.loadSeq) { model.rests = got; if (next.view === "settings") render(); } }, function () { if (seq === model.loadSeq) model.rests = null; });
-  getJson("/api/prompt-parts").then(function (got) { if (seq === model.loadSeq) { model.parts = got.parts || []; if (next.view === "settings") render(); } }, function () { if (seq === model.loadSeq) model.parts = null; });
-  getJson("/api/jev").then(function (got) { if (seq === model.loadSeq) { model.jev = got; if (next.view === "settings") render(); } }, function () { if (seq === model.loadSeq) model.jev = null; });
+  }).then(function () {
+    if (seq !== model.loadSeq) return;
+    model.loading = false;
+    if (next.view === "settings") render();
+  });
+  // An admin's to read: for anybody else these simply are not shown. Only redraw once the main config has landed.
+  var readAux = function (path, take, empty) {
+    getJson(path).then(function (got) {
+      if (seq !== model.loadSeq) return;
+      take(got);
+      if (next.view === "settings" && model.config !== null) render();
+    }, function () { if (seq === model.loadSeq) empty(); });
+  };
+  readAux("/api/provider/fallbacks", function (got) { model.fallbacks = got; }, function () { model.fallbacks = null; });
+  readAux("/api/provider/rests", function (got) { model.rests = got; }, function () { model.rests = null; });
+  readAux("/api/prompt-parts", function (got) { model.parts = got.parts || []; }, function () { model.parts = null; });
+  readAux("/api/jev", function (got) { model.jev = got; }, function () { model.jev = null; });
 }
 
 /** What a save sends for the model settings. An empty model or address clears it; a key is sent only when one was typed. */
@@ -208,7 +239,8 @@ function modelForm() {
   });
   removeSlot.addEventListener("click", function () {
     if (!slot.value || slot.value === "default" || !window.confirm(t("ui.next.model.confirmDelete", { name: slot.value }))) return;
-    postJson("/api/config", { deleteCustomModelSlot: slot.value }).then(function () { if (typeof agentConfig !== "undefined") agentConfig.presets = null; loadModel({ resetDraft: true }); }, failed);
+    var delRev = model.draftRev || 0;
+    postJson("/api/config", { deleteCustomModelSlot: slot.value }).then(function () { if (typeof agentConfig !== "undefined") agentConfig.presets = null; loadModel({ force: true, resetMainAt: delRev }); }, failed);
   });
   advanced.appendChild(el("p", "why", t("ui.next.model.limitsHint")));
   var refreshList = el("button", "act", t("ui.next.model.refresh")), hint = el("p", "model-directory-note", t("ui.next.model.directory"));
@@ -261,16 +293,21 @@ function modelForm() {
       if (model.draft) model.draft.options[k] = v;
     });
   };
-  name.addEventListener("input", function () { fillBudget(); syncDraft(); });
+  name.addEventListener("input", function () { fillBudget(); model.draftRev = (model.draftRev || 0) + 1; model.draftDirty = true; syncDraft(); });
 
   refreshList.addEventListener("click", function () {
     var target = currentProvider();
     model.refreshing = true; refreshList.disabled = true;
     var request = target === "minimax" ? postJson("/api/config/models/minimax", {}, undefined, { keepEdits: true }) : getJson("/api/config?refreshModels=1");
     request.then(function (got) {
-      presets.forEach(function (row) { if (got.models[row.name]) row.models = got.models[row.name]; });
+      var incoming = (got && got.models) || {};
+      model.refreshedModels = model.refreshedModels || {};
+      Object.keys(incoming).forEach(function (k) { if (incoming[k]) model.refreshedModels[k] = incoming[k]; });
+      var applyModels = function (list) { (list || []).forEach(function (row) { if (incoming[row.name]) row.models = incoming[row.name]; }); };
+      applyModels(presets);
+      if (model.config && model.config.presets && model.config.presets !== presets) applyModels(model.config.presets);
       if (typeof agentConfig !== "undefined") agentConfig.presets = null;
-      var text = t(got.official ? "ui.next.model.official" : got.refreshed && got.models[target] ? "ui.next.model.refreshed" : "ui.next.model.noRefresh");
+      var text = t(got.official ? "ui.next.model.official" : got.refreshed && incoming[target] ? "ui.next.model.refreshed" : "ui.next.model.noRefresh");
       model.refreshHint = { provider: target, text: text };
       showNames();
       if (currentProvider() === target) hint.textContent = text;
@@ -311,11 +348,13 @@ function modelForm() {
     var target = provider.value;
     var nextSlot = target === "custom" ? (slot.value || defaultSlotName) : defaultSlotName;
     model.draft = draftFor(target, nextSlot, model.draft);
+    model.draftRev = (model.draftRev || 0) + 1; model.draftDirty = true;
     applyDraft(model.draft);
     follow();
   });
   slot.addEventListener("change", function () {
     model.draft = draftFor("custom", slot.value, model.draft);
+    model.draftRev = (model.draftRev || 0) + 1; model.draftDirty = true;
     applyDraft(model.draft);
     follow(); note.textContent = ""; model.test = "";
     if (!slot.value) slotName.focus();
@@ -350,22 +389,26 @@ function modelForm() {
   var revision = 0;
   var edited = function (event) {
     revision++; model.test = ""; note.textContent = "";
-    if (!event || (event.target !== provider && event.target !== slot)) syncDraft();
+    if (!event || (event.target !== provider && event.target !== slot)) {
+      model.draftRev = (model.draftRev || 0) + 1; model.draftDirty = true;
+      syncDraft();
+    }
   };
   box.addEventListener("input", edited);
   box.addEventListener("change", edited);
   save.addEventListener("click", function () {
     if (Object.values(fields).some(function (field) { return field.type === "number" && field.reportValidity && !field.reportValidity(); })) { advanced.open = true; return; }
     revision++; syncDraft();
+    var savedRev = model.draftRev || 0;
     var prov = currentProvider();
     if (prov === "custom" && !slot.value && !slotName.value.trim()) { toast(t("ui.next.model.customSlotNameRequired")); slotName.focus(); return; }
     if (searchKey.value.trim() && !searchProvider.value) { toast(t("ui.next.model.searchNeedsProvider")); searchProvider.focus(); return; }
     save.disabled = true;
     // Getting started reads /api/setup, which only refresh() reads again: without it the list kept asking for a model (INV-2323).
     postJson("/api/config", modelBody(form(), overridesProvider)).then(function (got) {
-      model.note = got.note || t("ui.next.settings.saved2"); model.test = ""; if (typeof agentConfig !== "undefined") agentConfig.presets = null; loadModel({ resetDraft: true }); refresh(); }, function (error) {
+      model.note = got.note || t("ui.next.settings.saved2"); model.test = ""; if (typeof agentConfig !== "undefined") agentConfig.presets = null; loadModel({ force: true, resetMainAt: savedRev }); refresh(); }, function (error) {
       save.disabled = false;
-      if (error.data && error.data.saved === true) { failed(error); loadModel({ resetDraft: true }); refresh(); return; }
+      if (error.data && error.data.saved === true) { failed(error); loadModel({ force: true, resetMainAt: savedRev }); refresh(); return; }
       note.textContent = t("ui.next.failed", { error: error.message });
     });
   });
@@ -417,13 +460,18 @@ function modelDefaultsBlock() {
   var summary = el("input"), ua = el("input"), save = el("button", "act", t("ui.next.settings.save"));
   summary.value = draft.summaryModel; ua.value = draft.userAgent; ua.spellcheck = false; ua.maxLength = 200;
   ua.placeholder = (config.settings || {}).userAgentDefault || "";
-  var sync = function () { model.defaultsDraft = { vision: vision.value, summaryModel: summary.value, userAgent: ua.value }; };
+  var sync = function () { model.defaultsRev = (model.defaultsRev || 0) + 1; model.defaultsDirty = true; model.defaultsDraft = { vision: vision.value, summaryModel: summary.value, userAgent: ua.value }; };
   [vision, summary, ua].forEach(function (c) { c.addEventListener("input", sync); c.addEventListener("change", sync); });
   save.addEventListener("click", function () {
-    save.disabled = true; sync();
+    save.disabled = true;
+    model.defaultsDraft = { vision: vision.value, summaryModel: summary.value, userAgent: ua.value };
+    var savedRev = model.defaultsRev || 0;
     postJson("/api/config", { modelDefaults: { vision: vision.value, summaryModel: summary.value.trim() || null, userAgent: ua.value.trim() || null } }).then(function () {
-      toast(t("ui.next.settings.saved2")); loadModel({ resetDraft: true }); refresh();
-    }, function (error) { save.disabled = false; failed(error); });
+      toast(t("ui.next.settings.saved2")); loadModel({ force: true, resetDefaultsAt: savedRev }); refresh();
+    }, function (error) {
+      save.disabled = false; failed(error);
+      if (error.data && error.data.saved === true) { loadModel({ force: true, resetDefaultsAt: savedRev }); refresh(); }
+    });
   });
   body.appendChild(labelled(t("ui.next.model.vision"), vision));
   body.appendChild(labelled(t("ui.next.model.summary"), summary));
@@ -463,7 +511,7 @@ function sharedModelEditor(box, data, picks, fbDraft) {
       line.appendChild(el("span", "", row.provider + " · " + row.model)); line.appendChild(remove);
       remove.addEventListener("click", function () {
         shared = shared.filter(function (r) { return r.id !== row.id; });
-        fbDraft.shared = shared; draw();
+        fbDraft.shared = shared; model.fallbackRev = (model.fallbackRev || 0) + 1; model.fallbackDirty = true; draw();
       });
       list.appendChild(line);
     });
@@ -471,10 +519,10 @@ function sharedModelEditor(box, data, picks, fbDraft) {
   add.addEventListener("click", function () {
     var name = input.value.trim(), id = "shared:" + JSON.stringify([source.value, name]);
     if (!name || !source.value || shared.some(function (row) { return row.id === id; })) return;
-    shared.push({ id: id, provider: source.value, model: name }); fbDraft.shared = shared; draw();
+    shared.push({ id: id, provider: source.value, model: name }); fbDraft.shared = shared; model.fallbackRev = (model.fallbackRev || 0) + 1; model.fallbackDirty = true; draw();
   });
-  source.addEventListener("change", function () { fill(false); });
-  input.addEventListener("input", function () { fbDraft.shareModel = input.value; });
+  source.addEventListener("change", function () { model.fallbackRev = (model.fallbackRev || 0) + 1; model.fallbackDirty = true; fill(false); });
+  input.addEventListener("input", function () { model.fallbackRev = (model.fallbackRev || 0) + 1; model.fallbackDirty = true; fbDraft.shareModel = input.value; });
   controls.appendChild(list); controls.appendChild(labelled(t("ui.next.config.provider"), source)); controls.appendChild(picker.row);
   controls.appendChild(add); box.appendChild(controls); fill(true); draw();
   return function () { return shared.map(function (row) { return row.id; }); };
@@ -496,7 +544,7 @@ function fallbackBlock() {
     }));
     fbDraft.shared.forEach(function (row) { rows.push([row.id, row.provider + " · " + row.model]); });
     var pick = selectOf(rows, fbDraft.names[index] || "");
-    pick.addEventListener("change", function () { fbDraft.names[index] = pick.value; });
+    pick.addEventListener("change", function () { fbDraft.names[index] = pick.value; model.fallbackRev = (model.fallbackRev || 0) + 1; model.fallbackDirty = true; });
     picks.push(pick); box.appendChild(labelled(t("ui.next.model.fallbackN", { n: index + 1 }), pick));
   });
   var shared = sharedModelEditor(box, data, picks, fbDraft);
@@ -504,8 +552,11 @@ function fallbackBlock() {
     box.appendChild(fact(t("ui.next.model.stoodIn", { provider: row.provider, for: row.standingInFor }), t("ui.next.model.rounds", { n: row.rounds })));
   });
   save.addEventListener("click", function () {
+    var savedRev = model.fallbackRev || 0;
     postJson("/api/provider/fallbacks", { sharedModels: shared(), names: picks.map(function (pick) { return pick.value; }).filter(Boolean) }).then(function (got) {
-      agentConfig.presets = null; modelReadiness.agent = ""; model.fallbacks = got; model.fallbackDraft = null; toast(t("ui.next.settings.saved2")); render();
+      agentConfig.presets = null; modelReadiness.agent = ""; model.fallbacks = got;
+      if ((model.fallbackRev || 0) === savedRev) { model.fallbackDraft = null; model.fallbackDirty = false; }
+      toast(t("ui.next.settings.saved2")); render();
     }, failed);
   });
   box.appendChild(save);
@@ -586,7 +637,7 @@ function judgeBlock() {
 }
 
 function renderModelPane(view) {
-  if (model.config === null) { view.appendChild(el("p", "empty", t("ui.next.auto.reading"))); loadModel(); return; }
+  if (model.config === null) { view.appendChild(el("p", "empty", t("ui.next.auto.reading"))); if (!model.loading) loadModel(); return; }
   if (model.error) { view.appendChild(el("p", "why", model.error)); return; }
   [restsBlock(), modelForm(), modelDefaultsBlock(), fallbackBlock(), rulesBlock(), judgeBlock()].forEach(function (block) { if (block) view.appendChild(block); });
 }

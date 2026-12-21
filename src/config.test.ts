@@ -457,13 +457,35 @@ test("GLM, Kimi and SiliconFlow global presets use independent keys and migrate 
       assert.equal(lines.length, 1);
       assert.doesNotMatch(lines[0]!, /saved-cn/);
 
-      // Shell env aliases in-process without persisting to disk.
+      // One-time migration completion marker: deleting the global key and restarting does NOT re-copy the China key.
+      saveConfig({ env: { [glKey]: null } });
+      assert.equal(loadConfig().env?.[glKey], undefined);
+      reset();
+      const afterDelete: string[] = [];
+      applyConfigEnv(loadConfig(), line => afterDelete.push(line));
+      assert.equal(process.env[glKey], undefined, `${glProv} must not re-copy ${cnKey} after explicit removal`);
+      assert.equal(loadConfig().env?.[glKey], undefined);
+      assert.equal(afterDelete.length, 0);
+
+      // Shell env aliases in-process without persisting to disk, and an explicit saved global key hot-overrides the alias.
       reset();
       withHome(JSON.stringify({ provider: glProv }));
       process.env[cnKey] = "shell-cn";
       applyConfigEnv(loadConfig(), () => {});
       assert.equal(process.env[glKey], "shell-cn");
       assert.equal(loadConfig().env, undefined);
+      saveConfig({ env: { [glKey]: "saved-global" } });
+      const { locked } = reapplyConfigEnv(loadConfig());
+      assert.deepEqual(locked, [], "temporary migration alias must not lock an explicit saved global key");
+      assert.equal(process.env[glKey], "saved-global", "hot-saved global key replaces compatibility alias immediately");
+
+      // A real user-exported global shell variable still wins and is reported as locked.
+      reset();
+      process.env[glKey] = "real-shell-global";
+      withHome(JSON.stringify({ provider: glProv, env: { [glKey]: "saved-global" } }));
+      applyConfigEnv(loadConfig(), () => {});
+      assert.equal(process.env[glKey], "real-shell-global");
+      assert.deepEqual(reapplyConfigEnv(loadConfig()).locked, [glKey]);
 
       // Explicit global key always wins; China preset does not copy into global.
       reset();
