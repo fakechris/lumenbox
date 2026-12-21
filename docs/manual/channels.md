@@ -31,6 +31,10 @@ Channels.
   credentials in place connects at once, without a restart.
 - **Choose who answers:** each channel row has a default agent, the one that answers a message
   that names nobody, and a group rule: *groups: only when addressed* or *groups: answer all*.
+- **Allow messages only:** In Settings → Channels, expand channel management and allow a
+  contact to message this connection’s default agent. This requires a default agent in the
+  connection’s shared sandbox. Revoke messaging there at any time. Contacts cannot sign in
+  or answer approvals. To link your own account, use a code for your existing member.
 - **Let people in:** Settings → Team → *New invite code*. A code works once, for 15 minutes.
   People who wrote before they were let in wait under Settings → Channels → *Waiting to be let
   in*; one click lets them in.

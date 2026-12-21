@@ -163,7 +163,7 @@ test("a desktop roster from before editions with one Admin and no organisation t
     for (const installation of [{ mode: "organisation" }, { mode: "organisation", declined: { at: 1, by: "Chris" } }, { mode: "organisation", ownerId: OWNER_ID, conversion: { at: 1, by: "Chris", ownerId: OWNER_ID } }, { mode: "single-machine" }]) {
       assert.equal(same({ installation, principals: [chris] }, true, `the field ${JSON.stringify(installation)}`).evidence.why, "recorded");
     }
-    const several = same({ principals: [chris, { id: "feishu:ann", name: "Ann", role: "driver", identities: ["feishu:ann"] }] }, true, "two people");
+    const several = same({ principals: [chris, { id: "feishu:ann", name: "Ann", role: "admin", identities: ["feishu:ann"] }] }, true, "two admins");
     assert.equal(several.evidence.why, "people");
     assert.ok(several.logs.some(line => line.startsWith("edition:") && line.includes("stays an organisation")), "the ambiguous start says so");
     assert.equal(same({ principals: [{ ...chris, role: "driver" as const }] }, true, "one person who is not an Admin").evidence.why, "people");
@@ -172,11 +172,14 @@ test("a desktop roster from before editions with one Admin and no organisation t
       "connect.json": JSON.stringify({ nodes: [{ id: "n1" }] }), "personal-boxes/p1.token": "x",
     };
     for (const [name, content] of Object.entries(traces)) {
-      const { evidence } = same({ principals: [chris] }, true, `beside ${name}`, { [name]: content });
-      assert.equal(evidence.why, "trace", name);
+      mkdirSync(join(home, name, ".."), { recursive: true });
+      writeFileSync(join(home, name), content);
     }
-    assert.equal(same({ principals: [chris] }, true, "an unreadable invites file", { "invites.json": "{" }).evidence.trace, "invites.json", "what cannot be read counts as a trace");
-    writeFileSync(join(home, "invites.json"), JSON.stringify({ invites: [{ role: "admin", principalId: "chris" }] }));
-    assert.deepEqual(editionEvidence({ principals: [chris] }, true, home), { mode: "single-machine", why: "upgraded" }, "a code for the Owner's own new device is no trace");
+    writeFileSync(path, JSON.stringify({ principals: [chris, { ...chris, id: "second", identities: ["chat:b"], role: "driver" }] }));
+    const deps = { desktop: true, path, codePath, bootstrap: { ensure: () => false }, reload: () => {}, log: () => {} };
+    openRoster({ ...deps, hasOtherLogin: true });
+    assert.equal(new Principals(path).installation().mode, "organisation");
+    openRoster(deps);
+    assert.equal(new Principals(path).installation().mode, "single-machine", "unrelated files cannot select the edition");
   } finally { rmSync(home, { recursive: true, force: true }); }
 });

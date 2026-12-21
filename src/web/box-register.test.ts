@@ -109,7 +109,11 @@ test("desktop with no installation field takes a connection code; a server with 
         const { code } = (await minted.json()) as { code: string };
         const registered = await fetch(`${base}/api/boxes/register`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ code, baseUrl: "http://127.0.0.1:1/", token: "daemon-token-0123456789" }) });
         assert.equal(registered.status, 200, "and the VM joins by it");
-        assert.equal(JSON.parse(readFileSync(join(home, "principals.json"), "utf8")).installation, undefined, "nothing decided the merge for the person");
+        const roster = JSON.parse(readFileSync(join(home, "principals.json"), "utf8"));
+        assert.equal(roster.installation.mode, "single-machine");
+        assert.equal(roster.principals.length, 1);
+        assert.equal(roster.contacts.length, 5);
+        assert.equal(roster.principals[0].identities.length, 1);
       } else {
         assert.equal(minted.status, 409);
         assert.equal(((await minted.json()) as { code: string }).code, "box-code-organisation");

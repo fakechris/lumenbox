@@ -1745,6 +1745,7 @@ test("files first, instruction next: the next message in the conversation picks 
   const adapter = cardAdapter();
   const asked: string[] = [];
   const manager = new ChannelManager({
+    contactTarget: (_, id) => id === "feishu:guest" ? { id: "desk", name: "Desk" } : undefined,
     mayDrive: () => true,
     ask: async (_a, text) => {
       asked.push(text);
@@ -1761,6 +1762,9 @@ test("files first, instruction next: the next message in the conversation picks 
   await adapter.inject({ ...room, messageId: "om_f2", text: "", files: [{ name: "b.xlsx", base64: "eA==" }] });
   await manager.idle();
   assert.deepEqual(asked, [], "drops alone still run nothing");
+  await adapter.inject({ ...room, identity: "feishu:guest", messageId: "guest-request", text: "hello" });
+  await manager.idle();
+  assert.deepEqual(asked.splice(0), ["hello"]);
 
   await adapter.inject({ ...room, messageId: "om_t", text: "汇总这两份" });
   await manager.idle();
@@ -3265,4 +3269,28 @@ test("offline channel delivery quarantines the outbox and never attaches a named
   assert.deepEqual(held, ["feishu:oc_room"]);
   assert.deepEqual(reads, []);
   assert.deepEqual(adapter.images, []);
+});
+
+test("a contact may only message the bound agent and cannot use member commands", async () => {
+  const adapter = testAdapter(), seen: string[] = [];
+  const manager = new ChannelManager({
+    mayDrive: () => false, log() {},
+    contactTarget: (door, id) => door === "telegram" && id === "telegram:c" ? { id: "a", name: "Ada" } : undefined,
+    route: () => assert.fail("no member routing"),
+    ask: async (...args) => {
+      assert.equal(args[0], "a");
+      assert.equal(args[9]?.contact, true);
+      seen.push(args[1]); return "ok";
+    },
+    board: { open: () => assert.fail("no work in the owner's name"), started() {}, closed: () => "done" },
+  });
+  manager.register(adapter, true, "test");
+  await started(manager);
+  try {
+    for (const text of ["hello", "@Other hello", "/accept t1"]) {
+      await adapter.inject({ identity: "telegram:c", privateChat: true, senderLabel: "Sender", text });
+      await manager.idle();
+    }
+    assert.deepEqual(seen, ["hello", "/accept t1"]);
+  } finally { manager.stop(); }
 });
