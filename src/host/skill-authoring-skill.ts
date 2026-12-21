@@ -85,9 +85,12 @@ const ROUTINE_CHECK_GUIDE = [
   "if [ \"$now\" -gt \"$seen\" ]; then echo \"run: $((now - seen)) new orders\"; else echo skip; fi",
   "```",
   "",
-  "The check only says whether to wake you: do the work in the turn, with your tools. It is not relied on",
-  "until a person has pressed Try the check on the automations page and seen it say run and say skip — until",
-  "then its windows do not run — so tell them it is there to try. A webhook, a message or Run now never waits on it.",
+  "Until a person has tried it, it is not run and every window starts its turn as before: it saves nothing yet.",
+  "It is relied on once a person presses Try the check (试运行检查) on the automations page and sees it say run and",
+  "say skip, so in the same turn you add it, tell them it is there to press. The first try runs it on an empty",
+  "directory and it must say run there: keep what it has seen in the directory it is given (`$1`), never beside the",
+  "script, and do not seed quietly on an empty one. The check only says whether to wake you: do the work in the turn,",
+  "with your tools. A webhook, a message or Run now never waits on it.",
 ].join("\n");
 
 /** What the index says instead of the guide where the skill that carries it is listed. */

@@ -105,9 +105,12 @@ test("a routine whose check finds nothing new starts no turn: every idle window 
         const list = () => scheduler.runs("order-watch", 100_000).reverse();
         const count = (outcome: string) => list().filter(run => run.outcome === outcome).length;
 
-        // Not relied on until it has been tried: the window does not run, and the script is not run against the routine's own directory.
+        // Not relied on until it has been tried (INV-2874): the window runs as it did before the check, the script is not run
+        // against the routine's own directory, and the turn is told the check is waiting to be tried.
         await windows(1);
-        assert.deepEqual([openings.length, shell.calls.length, list().map(run => run.code)], [0, 0, ["check_untried"]]);
+        assert.deepEqual([openings.length, shell.calls.length, list().map(run => run.outcome)], [1, 0, ["done"]]);
+        assert.match(openings[0]!, /\[host\] This routine's check \(`check\.sh`\) is not relied on yet \(it has not been tried\), so it was not run and this window ran as it did before\./);
+        openings.splice(0);
         const tried = await scheduler.checks.try("order-watch");
         assert.ok(tried.ok);
         assert.deepEqual(tried.tried, [{ verdict: "changed", said: "1 new order, the latest 4415" }, { verdict: "unchanged" }], "tried: with nothing seen it says run, and again straight after it says skip");
@@ -126,7 +129,7 @@ test("a routine whose check finds nothing new starts no turn: every idle window 
         await windows(idle - restartAt);
         assert.equal(openings.length, 1, `${idle} windows with nothing new made no model call at all`);
         assert.equal(count("unchanged"), idle, "and each is one line on the run list saying so");
-        assert.deepEqual([count("skipped"), count("failed"), scheduler.stalls.of("order-watch"), scheduler.holds.streakOf("order-watch")], [1, 0, undefined, 0], "none of them a skip, a stall or a failure: the one skip is the untried window");
+        assert.deepEqual([count("skipped"), count("failed"), scheduler.stalls.of("order-watch"), scheduler.holds.streakOf("order-watch")], [0, 0, undefined, 0], "none of them a skip, a stall or a failure");
         assert.ok((await scheduler.status())[0]?.check?.ready, "after the restart the check is still relied on, and the script still knows what it saw");
 
         // Two orders arrive between windows: one run, told what is new.
@@ -147,8 +150,8 @@ test("a routine whose check finds nothing new starts no turn: every idle window 
         assert.equal(list().at(-1)?.outcome, "unchanged", "mended, it is asked again and believed");
 
         const status = (await scheduler.status())[0]!;
-        assert.deepEqual([status.runsCounted, status.ended], [3, undefined], `its max_runs of 6 counts the 3 runs that happened, not the ${idle + 4} windows that found nothing`);
-        assert.ok(openings.every(opening => opening.includes("[scheduled]")), "every model call was one of those three turns");
+        assert.deepEqual([status.runsCounted, status.ended], [4, undefined], `its max_runs of 6 counts the 4 runs that happened (the untried window's among them), not the ${idle + 4} windows that found nothing`);
+        assert.ok(openings.every(opening => opening.includes("[scheduled]")), "every model call since the trial was one of those three turns");
         assert.equal(registry.readTranscript(frontId).length, 0, "and none of it touched the main conversation");
       },
     });

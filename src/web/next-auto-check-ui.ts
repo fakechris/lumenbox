@@ -2,8 +2,8 @@
  * A routine's own check on the Automation tab (routine-check.ts, INV-2653): the script its file names, whether the
  * host relies on it yet, and the one thing a person does about it — try it.
  *
- * A check is relied on once it has been seen to say `run` and to say `skip`; until then the routine's windows do not
- * run, and this block is where a person finds out why and ends it. Try the check (`POST /api/schedules/check`) runs
+ * A check is relied on once it has been seen to say `run` and to say `skip`; until then it is not run and the routine's
+ * windows start their turns as before (INV-2874), and this block is where a person finds out and tries it. Try the check (`POST /api/schedules/check`) runs
  * the script twice in the routine's box against an empty directory of its own — with nothing seen, and again straight
  * after — and shows both answers as the script gave them. Anyone who may drive agents may try; the server refuses a viewer.
  */
@@ -31,6 +31,7 @@ function autoCheckBlock(routine) {
       said.setAttribute("data-check-answer", answer.verdict);
       body.appendChild(said);
     });
+    if (autoCheck.tried[0] && autoCheck.tried[0].verdict === "unchanged") body.appendChild(el("span", "why", t("ui.next.auto.check.freshSkip")));
   }
   line.appendChild(body);
   if (canDriveAgents()) {

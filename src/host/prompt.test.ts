@@ -823,6 +823,13 @@ test("the skills index is framed as a step before acting, and the turn reminder 
   for (const key of ["schedule", "timezone", "agent", "deliver", "deliver_when", "mode", "until", "max_runs", "for", "paused", "trigger", "match", "chat", "authored_by", "because", "on_boot", "daemon", "restart"]) {
     assert.match(SKILL_AUTHORING.content, new RegExp(`\\b${key}:`), `the skill says how to write \`${key}:\``);
   }
+  // INV-2876: an agent read "until then its windows do not run" backwards and told the person the opposite. The consequence
+  // now leads, says what does happen, and asks for the button to be named in the turn that adds the check.
+  const checkGuide = SKILL_AUTHORING.content.slice(SKILL_AUTHORING.content.indexOf("give it a check"));
+  assert.match(checkGuide, /Until a person has tried it, it is not run and every window starts its turn as before/);
+  assert.ok(checkGuide.indexOf("every window starts its turn as before") < checkGuide.indexOf("The check only says whether to wake you"), "the consequence before the mechanism");
+  assert.match(checkGuide, /in the same turn you add it, tell them it is there to press/);
+  assert.match(checkGuide, /must say run there: keep what it has seen in the directory it is given/, "INV-2875: the empty first try must say run");
   const runGuide = SKILL_AUTHORING.content.split("### Define one run")[1]?.split("\n## ")[0] ?? "";
   for (const topic of ["Scope and overlap", "Failure and recovery", "Safe retries"]) {
     assert.ok(runGuide.includes(topic), topic);

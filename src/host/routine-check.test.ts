@@ -12,7 +12,7 @@ import { test } from "node:test";
 import { declaresDesktop } from "./desktop-tools.ts";
 import { routineStateDir, workDir } from "./box-paths.ts";
 import { PolicyGate } from "./policy.ts";
-import { boxCheck, CHECK_FAILING, CHECK_UNTRIED, checkCommand, type CheckVerdict, readVerdict, type RunCheck } from "./routine-check.ts";
+import { boxCheck, CHECK_FAILING, checkCommand, FRESH_SKIP, type CheckVerdict, readVerdict, type RunCheck } from "./routine-check.ts";
 import type { Hooked, Scheduled } from "./routine-kinds.ts";
 import { parseSchedule, Scheduler } from "./schedule.ts";
 import { parseSkillFile, skillFrom } from "./skills.ts";
@@ -182,14 +182,15 @@ const TRIED: CheckVerdict[] = [{ verdict: "changed", said: "1 new" }, { verdict:
 test("a check is relied on only once a person has tried it and seen it answer both ways; the trial never touches the routine's own state", async () => {
   const w = world({ answers: [{ verdict: "unchanged" }, { verdict: "unchanged" }, ...TRIED, { verdict: "unchanged" }] });
   await w.window();
-  assert.deepEqual([w.prompts.length, w.asked.length], [0, 0], "untried: no turn, and the script is not run against the routine's own directory either");
-  assert.deepEqual(w.scheduler.runs("orders", 1).map(run => [run.outcome, run.code]), [["skipped", CHECK_UNTRIED]]);
-  assert.deepEqual(w.stalled, [CHECK_UNTRIED], "and it is a stall a person is told of, with the way out");
+  assert.deepEqual([w.prompts.length, w.asked.length], [1, 0], "untried: the window runs as it did before the check (INV-2874), and the script is not run");
+  assert.match(w.prompts[0]!, /check \(`check\.sh`\) is not relied on yet \(it has not been tried\), so it was not run[\s\S]*试运行检查/, "the turn is told why, and the button to name");
+  assert.deepEqual([w.scheduler.runs("orders", 1)[0]?.outcome, w.stalled], ["done", []], "no skip, and no stall: adding a check never stops a routine");
 
   const stateless = await w.scheduler.checks.try("orders");
   assert.ok(stateless.ok && !stateless.check.ready && stateless.check.triedUnchanged !== undefined, "a script that said skip twice has not been seen to say run");
+  assert.equal(stateless.ok && stateless.why, FRESH_SKIP, "and the trial says why and what to change (INV-2875)");
   await w.window();
-  assert.match(w.scheduler.runs("orders", 1)[0]?.reason ?? "", /has not been seen to say run/);
+  assert.match(w.prompts.at(-1)!, /not relied on yet \(it has not been seen to say run\)/);
 
   const tried = await w.scheduler.checks.try("orders");
   assert.ok(tried.ok && tried.check.ready);
@@ -197,8 +198,8 @@ test("a check is relied on only once a person has tried it and seen it answer bo
   assert.deepEqual(w.asked, ["fresh", "again", "fresh", "again"], "each trial is two runs against the scratch directory: emptied, then as the first left it");
   await w.window();
   assert.equal(w.asked.at(-1), undefined, "now the window asks the real check");
-  assert.deepEqual([w.scheduler.runs("orders", 1)[0]?.outcome, w.prompts.length], ["unchanged", 0]);
-  assert.deepEqual(w.stalled.at(-1), `${CHECK_UNTRIED}:started`, "and the stall is over");
+  assert.deepEqual([w.scheduler.runs("orders", 1)[0]?.outcome, w.prompts.length], ["unchanged", 2]);
+  assert.ok(tried.ok && tried.why === undefined, "a trial that said run with nothing seen needs no explaining");
   assert.deepEqual(await w.scheduler.checks.try("nope"), { ok: false, reason: 'No scheduled skill "nope".' });
 
   // The page's door to the same trial: a driver's call, like Run now. A viewer is refused before the box is asked anything.

@@ -27,7 +27,7 @@ class Node {
 
 const t = (key: string, args?: Record<string, unknown>) => tr(key, "en", args as Record<string, string>);
 
-function page(role: "driver" | "viewer", hostOutbound = false, binding?: string) {
+function page(role: "driver" | "viewer", hostOutbound = false, binding?: string, quietSeed = false) {
   const posts: { path: string; body: unknown }[] = [];
   // The server's state: untried until the one trial, which a cursor-keeping script answers run, then skip.
   let check: Record<string, unknown> = { path: "check.sh", ready: false, failures: 0 };
@@ -44,6 +44,10 @@ function page(role: "driver" | "viewer", hostOutbound = false, binding?: string)
       posts.push({ path, body: JSON.parse(JSON.stringify(body)) });
       if (path === "/api/schedules/review") return Promise.resolve({ agent: "ada", contentHash: "version1",
         binding, routes: binding ? [] : [{ action: "send_alert", channel: "team", target: "room" }] });
+      if (quietSeed) {
+        check = { path: "check.sh", ready: false, failures: 0, triedUnchanged: "2026-12-07T09:00:01Z" };
+        return Promise.resolve({ ok: true, tried: [{ verdict: "unchanged" }, { verdict: "unchanged" }], check });
+      }
       check = { path: "check.sh", ready: true, failures: 0, triedChanged: "2026-12-07T09:00:00Z", triedUnchanged: "2026-12-07T09:00:01Z" };
       return Promise.resolve({ ok: true, tried: [{ verdict: "changed", said: "1 new order" }, { verdict: "unchanged" }], check });
     },
@@ -60,7 +64,8 @@ test("an open routine with a check says it is not relied on yet; Try the check s
   const at = page("driver");
   await at.open();
   assert.match(at.text(), /Check: check\.sh\./);
-  assert.match(at.text(), /Not relied on yet: it has not been tried\. Its timed windows do not run until/, "why its windows are not running is on the routine itself");
+  assert.match(at.text(), /Not relied on yet: it has not been tried\. Until then it is not run and every timed window starts its turn as before/,
+    "where the check stands is on the routine itself, and that the routine still runs (INV-2874)");
   assert.match(at.text(), /Nothing new/, "a window that found nothing is its own word in the history, not Skipped");
   assert.match(at.text(), /Done · check failed, ran anyway: it exited 6/, "and a run started although the check failed says so on its row");
   assert.equal(at.tryButton().length, 1);
@@ -70,6 +75,16 @@ test("an open routine with a check says it is not relied on yet; Try the check s
   assert.match(at.text(), /With nothing seen: run · 1 new order/);
   assert.match(at.text(), /Again straight after: skip/);
   assert.match(at.text(), /Relied on: it has been tried and seen to say run and to say skip\./);
+});
+
+test("a trial whose run with nothing seen said skip says why it can never be relied on and what to change (INV-2875)", async () => {
+  const at = page("driver", false, undefined, true);
+  await at.open();
+  at.tryButton()[0]!.handlers.get("click")!();
+  await at.settle();
+  assert.match(at.text(), /With nothing seen: skip/);
+  assert.match(at.text(), /it can never be seen to say run\. Keep what it has seen in the directory it is given/);
+  assert.match(at.text(), /Not relied on yet: it has not been seen to say run/);
 });
 
 test("a viewer reads where a routine's check stands and is not offered the trial", async () => {
