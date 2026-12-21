@@ -232,13 +232,15 @@ test("classic connector setup shows the OAuth callback on its own line", async (
 
 test("classic Automations blocks a new draft when the computer is offline", () => {
   const source = APP_HTML.slice(APP_HTML.indexOf("var autoCreateOpen"), APP_HTML.indexOf("// Track selected trigger and cron"));
-  const nodes = new Map<string, { style: { display: string }; textContent: string; addEventListener: () => void }>();
+  type Node = { style: { display: string }; textContent: string; innerHTML: string; click?: (e: object) => void; addEventListener: (type: string, fn: (e: object) => void) => void };
+  const nodes = new Map<string, Node>();
   const get = (id: string) => {
-    if (!nodes.has(id)) nodes.set(id, { style: { display: "" }, textContent: "", addEventListener() {} });
+    if (!nodes.has(id)) nodes.set(id, { style: { display: "" }, textContent: "", innerHTML: "", addEventListener(type, fn) { if (type === "click") this.click = fn; } });
     return nodes.get(id)!;
   };
   const boxState = { connected: false };
-  const render = runInNewContext(source + "; renderAutoComputer", { boxState, $: get, document: { getElementById: get } });
+  const context = { boxState, $: get, document: { getElementById: get } };
+  const render = runInNewContext(source + "; renderAutoComputer", context);
   render();
   assert.equal(get("autonew").style.display, "none");
   assert.equal(get("autocomputer").style.display, "");
@@ -247,6 +249,13 @@ test("classic Automations blocks a new draft when the computer is offline", () =
   render();
   assert.equal(get("autonew").style.display, "");
   assert.equal(get("autocomputer").style.display, "none");
+  // A save refused for want of a computer, then the form closed with its link and opened again (INV-2140).
+  const toggle = () => get("autonew").click!({ preventDefault() {} });
+  toggle();
+  runInNewContext("autoComputerLost = true; renderAutoComputer()", context);
+  assert.equal(get("autocomputer").style.display, "", "the failed save says the computer was lost");
+  toggle(); toggle();
+  assert.equal(get("autocomputer").style.display, "none", "reopened, the form does not carry the last attempt's banner");
 });
 
 /** Every `id="…"` the document defines. */

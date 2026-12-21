@@ -17,7 +17,8 @@ test("unconfigured send keeps the draft and shows the Model settings entry point
   const context = vm.createContext({ window: {}, Promise, encodeURIComponent, navigator: { onLine: true }, document: { createTextNode: (text: string) => ({ text }) },
     next: { view: "chat", agents: { rex: { id: "rex", name: "Rex" } } },
     $: (id: string) => { if (!nodes.has(id)) nodes.set(id, node()); return nodes.get(id); },
-    el: (_tag: string, _cls: string, text: string) => ({ ...node(), text }), t: (key: string) => key,
+    el: (_tag: string, _cls: string, text: string) => ({ ...node(), text }),
+    t: (key: string, vars?: { name?: string }) => vars?.name ? `${key}:${vars.name}` : key,
     getJson: async (path: string) => { checked.push(path); return { configured: configured && !path.endsWith("=rex") }; },
     postJson: async () => { posts++; },
     need: {}, sendReply: () => false, render: () => {},
@@ -34,21 +35,33 @@ test("unconfigured send keeps the draft and shows the Model settings entry point
   await vm.runInContext("refreshModelReadiness()", context);
   assert.deepEqual(notice.children.map((child: { text: string }) => child.text), ["ui.first.model.member"]);
   configured = true;
+  await vm.runInContext("refreshModelReadiness()", context);
+  assert.equal(notice.hidden, true, "Ada has a model now");
   nodes.get("composer-text").value = "@Rex Hello Rex";
   await vm.runInContext("sendMessage()", context);
   assert.equal(checked.at(-1), "/api/model-readiness?agent=rex");
   assert.equal(posts, 0); assert.equal(nodes.get("composer-text").value, "@Rex Hello Rex");
-  assert.deepEqual(notice.children.map((child: { text: string }) => child.text), ["ui.first.model.member"]);
+  // Rex's answer names Rex and is not recorded as Ada's (INV-2140).
+  assert.deepEqual(notice.children.map((child: { text: string }) => child.text), ["ui.first.model.memberFor:Rex"]);
+  assert.equal(vm.runInContext("modelReadiness.agent + ':' + modelReadiness.configured", context), "ada:true");
   admin = true; opened = "";
   await vm.runInContext("sendMessage()", context);
   assert.equal(posts, 0); assert.equal(nodes.get("composer-text").value, "@Rex Hello Rex");
-  assert.deepEqual(notice.children.map((child: { text: string }) => child.text), ["ui.first.model.none", "ui.first.model.choose"]);
+  assert.deepEqual(notice.children.map((child: { text: string }) => child.text), ["ui.first.model.noneFor:Rex", "ui.first.model.choose"]);
   notice.children[1].click(); assert.equal(opened, "model");
+  // Taking "@Rex " out of the draft takes Rex's sentence with it: Ada's composer says nothing about a model.
+  nodes.get("composer-text").value = "Hello Ada";
+  vm.runInContext("forgetMentionReadiness()", context);
+  assert.equal(notice.hidden, true, "no stale notice under Ada once the draft no longer goes to Rex");
+  assert.equal(checked.at(-1), "/api/model-readiness?agent=rex", "renderModelNotice did not loop into another check");
+  configured = false;
+  await vm.runInContext("refreshModelReadiness()", context);
   // While Getting started shows its model step, the sentence is there only (INV-2311): the footer is empty.
   vm.runInContext("settings.listShowsModel = true; renderModelNotice()", context);
   assert.equal(notice.hidden, true);
   vm.runInContext("settings.listShowsModel = false; renderModelNotice()", context);
   assert.equal(notice.hidden, false);
+  configured = true;
   nodes.get("composer-text").value = "Hello Ada";
   await vm.runInContext("sendMessage()", context);
   assert.equal(posts, 1); assert.equal(nodes.get("composer-text").value, ""); assert.equal(notice.hidden, true);

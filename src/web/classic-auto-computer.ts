@@ -19,6 +19,8 @@ document.getElementById("autonew").addEventListener("click", function (e) {
   if (!boxState.connected && !autoCreateOpen) return;
   autoCreateOpen = !autoCreateOpen;
   $("autocreate").style.display = autoCreateOpen ? "" : "none";
+  // A failed save's outcome belongs to that attempt: closed here, it is not shown when the form opens again (INV-2140).
+  if (!autoCreateOpen) { autoComputerLost = false; $("autoerror").style.display = "none"; }
   if (autoCreateOpen) {
     $("autoagent").innerHTML = '<option value="">{{ui.app.first-agent}}</option>';
   }
