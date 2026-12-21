@@ -167,7 +167,7 @@ import { scheduleLogPath, parseSchedule, type Schedule, type Scheduled, Schedule
 import { bindHeartbeat } from "./routine-runner.ts";
 import { heartbeatItems, heartbeatSlug, readStanding, standingBoxDir } from "./standing.ts";
 import { observeAside, type Aside } from "./model-calls.ts"; import { CommentLedger, commentsPath } from "./comments.ts";
-import { UsageLog } from "./usage.ts"; import type { SpendLimits } from "./spend-limits.ts"; import { PersonRecords } from "./person.ts"; import { ORG_KNOWLEDGE_FILE, OrgKnowledge } from "./org-knowledge.ts"; import { MEMORY_CONFLICTS_FILE, MemoryConflicts } from "./memory-conflicts.ts"; import { boxRegistrationModeAt } from "./installation.ts"; import { Principals, principalsPath } from "./principals.ts";
+import { UsageLog } from "./usage.ts"; import type { SpendLimits } from "./spend-limits.ts"; import { PersonRecords } from "./person.ts"; import { ORG_KNOWLEDGE_FILE, OrgKnowledge } from "./org-knowledge.ts"; import { MEMORY_CONFLICTS_FILE, MemoryConflicts } from "./memory-conflicts.ts"; import { installationModeAt } from "./installation.ts"; import { Principals, principalsPath } from "./principals.ts";
 import { AcpDelegates } from "./acp-delegate.ts";
 import { worktreeState } from "./worktree-state.ts";
 import { CredentialChecks } from "./credential-waits.ts";
@@ -381,7 +381,7 @@ export class Orchestrator {
   /** The host's one record of each person (INV-1653); every turn reads it, the judge's kept preferences feed it, Settings → Mine edits it. The name reader is wired by the server, which knows the principals. */
   readonly people = new PersonRecords(join(agentboxHome(), "people.jsonl")); personName?: (principalId: string) => string | undefined;
   /** The organisation's knowledge, L1 (INV-1726): replayed now, read by member turns, never written on a personal installation. The server replaces `mode` with the desktop-aware reading. */
-  readonly orgKnowledge = new OrgKnowledge(join(agentboxHome(), ORG_KNOWLEDGE_FILE), { mode: () => boxRegistrationModeAt(principalsPath(), false), boxes: () => this.registry }); readonly conflicts = new MemoryConflicts(join(agentboxHome(), MEMORY_CONFLICTS_FILE)); readonly outboxDrafts = new OutboxDrafts(join(agentboxHome(), OUTBOX_FILE)); readonly comments = new CommentLedger(commentsPath()); // pairs that disagree across layers (INV-1732); what waits for the person before it goes out (INV-1739)
+  readonly orgKnowledge = new OrgKnowledge(join(agentboxHome(), ORG_KNOWLEDGE_FILE), { mode: () => installationModeAt(principalsPath()), boxes: () => this.registry }); readonly conflicts = new MemoryConflicts(join(agentboxHome(), MEMORY_CONFLICTS_FILE)); readonly outboxDrafts = new OutboxDrafts(join(agentboxHome(), OUTBOX_FILE)); readonly comments = new CommentLedger(commentsPath()); // pairs that disagree across layers (INV-1732); what waits for the person before it goes out (INV-1739)
   renderPerson(principalId: string | undefined): string | undefined { return this.people.render(principalId ?? this.people.operator, principalId === undefined ? "the operator" : (this.personName?.(principalId) ?? "the person")); }
   readonly generations = new BoxGenerations(line => console.error(`[box] ${line}`));
   readonly agentFacts = new AgentFacts(new ConversationState(join(agentboxHome(), "conversation-state.jsonl")), { working: id => this.bus.anyTurnOf(id), now: id => memberNow(this.registry, this.bus, id) });

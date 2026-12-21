@@ -718,8 +718,7 @@ export function refusal(identity: string): string {
   return (
     `Not authorised. This LumenBox only answers people on its allow list.\n` +
     `Your id is: ${identity}\n` +
-    `The owner can add it under Settings → Channels, or to channelAllow in ` +
-    `~/.agentbox/config.json, and this message is the whole reason the id is shown.`
+    `The owner can review your request under Settings → Channels.`
   );
 }
 

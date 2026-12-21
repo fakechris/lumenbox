@@ -184,7 +184,7 @@ const PERSONAL = "A personal installation has no organisation skills (docs/95 §
 
 export class OrgSkills {
   private readonly log: OrgSkillAct[] = [];
-  /** Replaced by the server, which knows whether this is the desktop app (`boxRegistrationModeAt`). */
+  /** The server reads the installation mode from the open roster. */
   mode: () => InstallationMode;
   /** Replaced by the server, which holds the vault. */
   held: () => ReadonlyMap<string, string>;

@@ -113,18 +113,16 @@ async function assertNoRefusal(request: Request, identity: string | undefined, s
 
 const INTERNAL = /Kubernetes|backend|\bpod\b|\bnode\b|\bBox\b|container|\bimage\b/;
 
-// INV-2423: the same screen for a desktop whose roster was written before editions (no `installation` field, one Admin):
-// its first start records it as personal, so the heading is "Your sandbox", not the box's name, and nothing offers to create one.
-for (const roster of ["recorded", "before editions"] as const) test(`INV-2311: the desktop Owner (${roster}) — Your sandbox heading over the starter team; model, start it, talk to Ada, a channel; no button refuses`, async (t) => {
+for (const ownerId of ["local:owner", "chat:owner"]) test(`INV-2311: the desktop Owner (${ownerId}) sees their sandbox and can use each setup action`, async (t) => {
   const dir = home(t, {});
-  const people = roster === "recorded" ? [{ id: "local:owner", name: "Owner", role: "admin", identities: [] }] : [{ id: "chris", name: "Chris", role: "admin", identities: ["web:chris"] }];
-  writeFileSync(join(dir, "principals.json"), JSON.stringify({ principals: people, ...(roster === "recorded" ? { installation: { mode: "single-machine", ownerId: "local:owner" } } : {}) }));
+  const people = [{ id: ownerId, name: "Owner", role: "admin", identities: ownerId === "local:owner" ? [] : [ownerId] }];
+  writeFileSync(join(dir, "principals.json"), JSON.stringify({ principals: people, installation: { mode: "single-machine", ownerId } }));
   seedStarterTeam(new AgentRegistry(join(dir, "agents")), startsWithStarterTeam(boxBackendFromEnvironment()));
   const dial = async () => { throw new Error("no Docker in the suite"); };
   const request = await boot(t, { boxProvisioner: { kind: "docker", boxName: "agentbox-box", label: "Docker", connect: dial, endpoint: dial }, desktop: true });
   const screen = await firstScreenOf(request, undefined);
   assert.equal(screen.setup.edition, "personal");
-  if (roster === "before editions") assert.deepEqual(JSON.parse(readFileSync(join(dir, "principals.json"), "utf8")).installation.ownerId, "chris", "written back once: Chris is the Owner");
+  assert.equal(JSON.parse(readFileSync(join(dir, "principals.json"), "utf8")).installation.ownerId, ownerId);
   assert.equal(screen.headings.length, 1, "one sandbox, one heading — the desktop's is the Owner's own");
   assert.match(screen.headings[0]!, /^Your sandbox · (Stopped|Failed)$/);
   assert.equal(screen.headingActs.length, 1, "the heading line carries the one button; nothing sits alone under it");

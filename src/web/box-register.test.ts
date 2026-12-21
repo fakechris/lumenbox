@@ -88,10 +88,7 @@ test("connect code → register → listed with a state; replay 409; reconnect i
   }
 });
 
-// Chris's desktop before the INV-1698 merge: six identities, no `installation` field. On the desktop
-// it is the personal installation not yet merged and keeps joining its VMs by a code; a server with
-// the same roster is an organisation and takes none (INV-1697, docs/96 §8 Q3).
-test("desktop with no installation field takes a connection code; a server with the same roster refuses it", async () => {
+test("an unclassified roster cannot take personal connection codes on desktop or server", async () => {
   for (const desktop of [true, false]) {
     const home = tempDir("inv1697-six-");
     const previous = process.env.AGENTBOX_HOME;
@@ -103,22 +100,10 @@ test("desktop with no installation field takes a connection code; a server with 
       stop = await startWebServer({ port: 0, host: "127.0.0.1", token: "t0k", useBox: false, desktop, onLog: () => {}, onReady: url => { base = url; } });
       const minted = await fetch(`${base}/api/boxes/connect-codes`, { method: "POST", headers: { "content-type": "application/json", authorization: "Bearer t0k" }, body: JSON.stringify({ name: "grok" }) });
       const ways = (await (await fetch(`${base}/api/boxes/register`)).json()) as { installation: string };
-      if (desktop) {
-        assert.equal(minted.status, 200, "the desktop mints a code");
-        assert.equal(ways.installation, "single-machine", "and box connect is told it is personal");
-        const { code } = (await minted.json()) as { code: string };
-        const registered = await fetch(`${base}/api/boxes/register`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ code, baseUrl: "http://127.0.0.1:1/", token: "daemon-token-0123456789" }) });
-        assert.equal(registered.status, 200, "and the VM joins by it");
-        const roster = JSON.parse(readFileSync(join(home, "principals.json"), "utf8"));
-        assert.equal(roster.installation.mode, "single-machine");
-        assert.equal(roster.principals.length, 1);
-        assert.equal(roster.contacts.length, 5);
-        assert.equal(roster.principals[0].identities.length, 1);
-      } else {
-        assert.equal(minted.status, 409);
-        assert.equal(((await minted.json()) as { code: string }).code, "box-code-organisation");
-        assert.equal(ways.installation, "organisation");
-      }
+      assert.equal(minted.status, 409);
+      assert.equal(((await minted.json()) as { code: string }).code, "box-code-organisation");
+      assert.equal(ways.installation, "organisation");
+      assert.equal(JSON.parse(readFileSync(join(home, "principals.json"), "utf8")).principals.length, 6);
     } finally {
       stop?.();
       process.env.AGENTBOX_HOME = previous;
