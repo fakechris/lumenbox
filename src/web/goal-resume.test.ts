@@ -26,11 +26,11 @@ test("the page is told a goal can be picked up by the rule the press is held to:
 });
 
 // A member signed in on the web drops, updates and objects to their own task as the task names them (INV-2971).
-test("a person acts on a task under the name the task gives them, whichever sign-in they use", () => {
-  const personOf = (id: string) => ({ "web:ana@example.test": "p-ana", "feishu:ou_ana": "p-ana", "p-ana": "p-ana" } as Record<string, string>)[id];
-  assert.equal(taskActor({ requester: "p-ana" }, "web:ana@example.test", "p-ana", personOf), "p-ana", "asked by the roster id");
-  assert.equal(taskActor({ requester: "feishu:ou_ana" }, "web:ana@example.test", "p-ana", personOf), "feishu:ou_ana", "asked from another door of hers");
-  assert.equal(taskActor({ requester: "p-bo", reviewerId: "feishu:ou_ana" }, "web:ana@example.test", "p-ana", personOf), "feishu:ou_ana", "her as its reviewer");
-  assert.equal(taskActor({ requester: "p-bo" }, "web:ana@example.test", "p-ana", personOf), "p-ana", "somebody else's: her roster id, which the board refuses");
-  assert.equal(taskActor({ requester: "p-ana" }, undefined, undefined, personOf), "web", "the operator's own page names nobody");
+test("a person acts on a task under the name the task gives them: their sign-in or their roster id", () => {
+  const web = "web:ana@example.test";
+  assert.equal(taskActor({ requester: "p-ana" }, web, "p-ana"), "p-ana", "asked by the roster id: any sign-in of hers acts as it");
+  assert.equal(taskActor({ requester: web }, web, "p-ana"), web, "asked from this very sign-in");
+  assert.equal(taskActor({ requester: "p-bo", reviewerId: "p-ana" }, web, "p-ana"), "p-ana", "her as its reviewer");
+  assert.equal(taskActor({ requester: "feishu:ou_ana" }, web, "p-ana"), "p-ana", "asked from another sign-in: that one's to act on (INV-2870)");
+  assert.equal(taskActor({ requester: "p-ana" }, undefined, undefined), "web", "the operator's own page names nobody");
 });

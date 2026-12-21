@@ -3242,7 +3242,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
       const adminMintRefused = (record: TokenRecord): boolean => { const refusal = unrecordedMint(() => recordMint(record)); if (refusal) send(res, refusal.status, refusal.body); return refusal !== undefined; };
 
       const personOf = () => (caller.userId === undefined ? undefined : principals.resolve(caller.userId).id); // the roster's id of who asks (INV-2492)
-      const taskBy = (task?: Task) => taskActor(task, caller.userId, personOf(), key => principals.personOf(key)?.id); // as the task names them (INV-2971)
+      const taskBy = (task?: Task) => taskActor(task, caller.userId, personOf()); // as the task names them (INV-2971)
       /** Why this caller may not drive agents, or not this agent; undefined when they may. */
       const driveRefusal = (agentId?: string): string | undefined => {
         // Resolve web sessions against the roster. A gateway asserts its own role.
