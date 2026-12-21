@@ -103,7 +103,7 @@ import { setupRoute, yoursOf } from "./first-screen-route.ts"; import { agentTar
 import { effectiveProviderFor, describeProvider, providerApiKey, providerNames, resolveProvider, testProvider, type ProviderProfile } from "../host/provider.ts";
 import { modelConfigured } from "../host/model-readiness.ts";
 import { modelReady, modelReadinessRoute } from "./model-readiness.ts";
-import { agentModelSettings, refreshChinaModels, slotEnv, customSlotSave, customSlotTest, fallbackPresets, modelPresets, modelProbeProfile, modelSettingsEnv, modelTestError, parseWireSetting, sameProviderRuntime, savedModelSettings, searchSettingsEnv, directory as modelDirectory, modelDetails, visibleCustomSlots } from "./model-settings.ts";
+import { agentModelSettings, refreshChinaModels, slotEnv, customSlotSave, customSlotTest, fallbackPresets, modelPresets, modelProbeProfile, modelTestError, parseWireSetting, providerSettingsSave, sameProviderRuntime, savedModelSettings, searchSettingsEnv, directory as modelDirectory, modelDetails, visibleCustomSlots } from "./model-settings.ts";
 import { boxSettingsChange } from "./box-settings.ts"; import { exitOnPurpose, noteCleanExit, watchExits } from "./clean-exit.ts"; import { holdHome } from "../host/home-lock.ts";
 import { configuredProviders, SEARCH_PROVIDERS } from "../host/web.ts";
 import type { TurnEvent } from "../host/turn.ts";
@@ -5189,20 +5189,24 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
           }
           const wireChange = parseWireSetting(body.wire);
           if ("refused" in wireChange) { send(res, 400, wireChange.refused); return; }
-          const settingsEnv = modelSettingsEnv(body);
-          if ("refused" in settingsEnv) { send(res, 400, settingsEnv.refused); return; }
           const search = searchSettingsEnv(body);
           if ("refused" in search) { send(res, 400, search.refused); return; }
-          const envChange = { ...settingsEnv.env, ...search.env };
           const before = loadConfig(), slot = customSlotSave(body, before, registry.list());
           if ("refused" in slot) { send(res, 400, slot.refused); return; }
+          const provSettings = providerSettingsSave(body, before, {
+            customSlot: slot.changes.customModelSlot ?? undefined,
+            legacyKey: slot.legacyKey,
+            deletedCustomSlot: typeof body.deleteCustomModelSlot === "string" ? body.deleteCustomModelSlot : undefined,
+          });
+          if ("refused" in provSettings) { send(res, 400, provSettings.refused); return; }
+          const envChange = { ...provSettings.env, ...search.env };
           slotEnv(envChange, slot.legacyKey, key, typeof providerValue === "string" ? providerValue.toLowerCase() : before.provider, orchestrator.provider);
           const box = boxSettingsChange(body, before);
           if ("refused" in box) { send(res, 400, box.refused); return; }
           if (adminActRefused({ act: "model.settings", subject: configChangeNames(body, envChange) })) return; // what changed, by name: never a key
           const path = saveConfig({
             provider: providerValue === null ? null : field(providerValue)?.toLowerCase(),
-            model: body.model === null ? null : field(body.model),
+            model: provSettings.activeModel !== undefined ? provSettings.activeModel : (body.model === null ? null : field(body.model)),
             baseUrl: body.baseUrl === null ? null : field(body.baseUrl),
             ...(wireChange.wire !== undefined ? { wire: wireChange.wire } : {}),
             ...(boxImageChange !== undefined ? { boxImage: boxImageChange } : {}),
@@ -5210,6 +5214,8 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
             ...(startupItemChange !== undefined ? { startupItem: startupItemChange } : {}),
             ...box.changes,
             ...slot.changes,
+            ...(provSettings.modelDefaults !== undefined ? { modelDefaults: provSettings.modelDefaults } : {}),
+            ...(provSettings.providerSettings !== undefined ? { providerSettings: provSettings.providerSettings } : {}),
             ...(Object.keys(envChange).length > 0 ? { env: envChange } : {}),
           });
           log(`config saved to ${path}`);

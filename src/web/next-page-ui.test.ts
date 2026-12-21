@@ -5505,3 +5505,114 @@ test("China suggestions refresh without replacing a typed model, and region chan
     assert.equal(key.value, "");
   }
 });
+
+test("model form keeps selected provider, full model menu and custom slot state across redraws and switches (INV-3358)", async () => {
+  const screen = drawFirstScreen({ state: { agents: [], box: {} }, computers: { boxes: [], own: "" },
+    setup: {}, me: { role: "admin" }, t: (key: string) => key });
+  const presets = [
+    { name: "openai", label: "OpenAI", model: "gpt-5.1", defaultModel: "gpt-5.1", keyPresent: true, keySource: "saved", models: ["gpt-5.1", "gpt-5.4"] },
+    { name: "anthropic", label: "Anthropic", model: "claude-opus-5", defaultModel: "claude-opus-5", keyPresent: true, keySource: "saved", models: ["claude-opus-5", "claude-sonnet-4-6"] },
+    { name: "custom", label: "custom", model: "unknown", keyPresent: true, keySource: "saved", models: [] },
+  ];
+  const posted: Record<string, unknown>[] = [];
+  const modelState: Record<string, unknown> = {
+    config: {
+      presets,
+      config: { provider: "openai", model: "gpt-5.4", customModelSlot: "slotA" },
+      settings: { vision: "on", summaryModel: "gpt-5-mini", userAgent: "ua-a", userAgentDefault: "LumenBox/0.5.16" },
+      modelDefaults: { vision: "auto", summaryModel: "global-sum", userAgent: "global-ua" },
+      providerSettings: {
+        openai: { model: "gpt-5.4", vision: "on", summaryModel: "gpt-5-mini", userAgent: "ua-a" },
+        anthropic: { model: "claude-sonnet-4-6" },
+      },
+      customModelSlots: [
+        { name: "default", model: "def-m", baseUrl: "https://def.example", wire: "anthropic" },
+        { name: "slotA", model: "model-a", baseUrl: "https://a.example", wire: "openai", vision: true, contextWindow: 100000 },
+        { name: "slotB", model: "model-b", baseUrl: "https://b.example", wire: "anthropic", vision: false, contextWindow: 200000 },
+      ],
+    },
+  };
+  let renderCount = 0;
+  let lastForm: PageFake | null = null;
+  Object.assign(screen.globals, {
+    model: modelState,
+    next: { view: "settings" },
+    loadModel() {}, refresh() {}, toast() {}, failed(e: unknown) { throw e; },
+    getJson: (path: string) => {
+      assert.equal(path, "/api/config?refreshModels=1");
+      return Promise.resolve({ refreshed: 1, models: { anthropic: ["claude-opus-5", "claude-sonnet-4-6", "claude-fresh"] } });
+    },
+    postJson: (_path: string, body: Record<string, unknown>) => { posted.push(body); return Promise.resolve({}); },
+    render: () => { renderCount++; lastForm = page.modelForm!() as PageFake; },
+  });
+  const page = pageFunctions(["modelPicker", "modelForm", "modelBody", "selectOf", "labelled", "modelKeySource", "wireNote", "eachField", "editName", "foldKey", "keepEdits", "restoreEdits"], screen.globals);
+  const all = (node: PageFake): PageFake[] => [node, ...node.kids.flatMap(all)];
+  const findControls = (root: PageFake) => {
+    const nodes = all(root) as (PageFake & { id?: string; value?: string; type?: string })[];
+    const provider = nodes.find(n => n.id === "set-provider")!;
+    const slot = nodes.find(n => n.id === "set-custom-slot")!;
+    const pickers = nodes.filter(n => n.cls === "model-picker");
+    const nameInput = pickers[0]!.kids[0]!.kids[0]! as PageFake & { value: string };
+    const modelMenu = pickers[0]!.kids[1]!;
+    const summaryInput = pickers[1]!.kids[0]!.kids[0]! as PageFake & { value: string };
+    const uaInput = nodes.find(n => n.id === "set-user-agent") as PageFake & { value: string };
+    const refreshBtn = nodes.findLast(n => texts(n).includes("ui.next.model.refresh"))!;
+    const saveBtn = nodes.find(n => n.id === "set-save")!;
+    return { nodes, provider, slot, nameInput, modelMenu, summaryInput, uaInput, refreshBtn, saveBtn };
+  };
+
+  // 1. Initial render loads saved OpenAI overrides.
+  let root = page.modelForm!() as PageFake;
+  let c = findControls(root);
+  assert.equal(c.nameInput.value, "gpt-5.4");
+  assert.equal(c.summaryInput.value, "gpt-5-mini");
+  assert.equal(c.uaInput.value, "ua-a");
+  assert.ok(texts(c.modelMenu).includes("gpt-5.4"));
+
+  // 2. Switch to Anthropic: inherits global defaults for summary/ua and loads Anthropic's model + menu.
+  c.provider.value = "anthropic";
+  c.provider.press!();
+  assert.equal(c.nameInput.value, "claude-sonnet-4-6");
+  assert.equal(c.summaryInput.value, "global-sum", "switching clears A's summary and inherits global default");
+  assert.equal(c.uaInput.value, "global-ua", "switching clears A's User-Agent and inherits global default");
+  assert.ok(texts(c.modelMenu).includes("claude-sonnet-4-6"));
+  assert.ok(!texts(c.modelMenu).includes("gpt-5.4"));
+
+  // 3. Mid-edit background render() destroys and rebuilds DOM: must NOT revert menu or fields back to OpenAI!
+  root = page.modelForm!() as PageFake;
+  c = findControls(root);
+  assert.equal(c.provider.value, "anthropic");
+  assert.equal(c.nameInput.value, "claude-sonnet-4-6");
+  assert.equal(c.summaryInput.value, "global-sum");
+  assert.ok(texts(c.modelMenu).includes("claude-sonnet-4-6"), "All models menu stays on Anthropic after redraw");
+  assert.ok(!texts(c.modelMenu).includes("gpt-5.4"));
+
+  // 4. Refresh models while on Anthropic updates live rendered form even across redraws.
+  c.refreshBtn.press!();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.ok(renderCount >= 1);
+  c = findControls(lastForm!);
+  assert.ok(texts(c.modelMenu).includes("claude-fresh"), "refreshed model reaches live All models menu");
+
+  // 5. Switch back to OpenAI: A's remembered fields come back intact.
+  c.provider.value = "openai";
+  c.provider.press!();
+  assert.equal(c.nameInput.value, "gpt-5.4");
+  assert.equal(c.summaryInput.value, "gpt-5-mini");
+  assert.equal(c.uaInput.value, "ua-a");
+
+  // 6. Custom slot switch A -> B + background redraw + Save must save slot B's own fields, never slot A's.
+  c.provider.value = "custom"; c.slot.value = "slotA"; c.provider.press!();
+  c.slot.value = "slotB"; c.slot.press!();
+  root = page.modelForm!() as PageFake;
+  c = findControls(root);
+  assert.equal(c.slot.value, "slotB");
+  assert.equal(c.nameInput.value, "model-b");
+  c.saveBtn.press!();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(posted[0]?.provider, "custom");
+  assert.equal(posted[0]?.customModelSlot, "slotB");
+  assert.equal(posted[0]?.model, "model-b");
+  assert.equal(posted[0]?.baseUrl, "https://b.example");
+  assert.equal(posted[0]?.wire, "anthropic");
+});

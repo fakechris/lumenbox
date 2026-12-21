@@ -606,6 +606,7 @@ function editName(node) {
 function eachField(view, visit) {
   var seen = {};
   view.querySelectorAll("input, textarea, select").forEach(function (node) {
+    for (var at = node; at; at = at.parentNode) if (at.dataset && at.dataset.ownState) return;
     if (node.dataset && node.dataset.editKey) { visit(node, "key:" + node.dataset.editKey); return; }
     var name = editName(node);
     seen[name] = (seen[name] || 0) + 1;

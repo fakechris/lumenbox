@@ -12,7 +12,8 @@
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
-import { MINIMAX_CN_KEY, migrateMinimaxGlobalKey } from "./config-migrations.ts";
+import { migrateRegionalGlobalKeys } from "./config-migrations.ts";
+import { savedModelDefaults, savedProviderSettings, type ModelDefaultSettings, type ProviderSavedSettings } from "./config-provider-settings.ts";
 import { savedBudgets, type ModelBudget } from "./host/model-budget.ts";
 import { pinLegacyCustom, applyCustomModelSlots, customSlotCredential, customSlotName, savedCustomSlots, type CustomModelSlot } from "./config-custom-models.ts";
 import { readInvolute } from "./config-involute.ts";
@@ -60,6 +61,8 @@ export interface AgentboxConfig {
   customModelSlot?: string;
   customModelSlots?: CustomModelSlot[];
   modelBudgets?: ModelBudget[];
+  modelDefaults?: ModelDefaultSettings;
+  providerSettings?: Record<string, ProviderSavedSettings>;
   /** Maximum single-member boxes per person; absent means no limit. */
   personalBoxQuota?: number;
   /** Overrides keyed by canonical principal id. */
@@ -382,32 +385,22 @@ export function loadConfig(onWarn: (message: string) => void = () => {}): Agentb
     ...(raw.effort === "lean" || raw.effort === "standard" || raw.effort === "open" ? { effort: raw.effort } : {}),
     ...(readHour(raw.upgradeHour, onWarn) !== undefined ? { upgradeHour: readHour(raw.upgradeHour, onWarn) } : {}),
     ...(readString(raw.provider, "provider", onWarn) !== undefined ? { provider: readString(raw.provider, "provider", onWarn) } : {}),
-    ...(readString(raw.model, "model", onWarn) !== undefined
-      ? { model: readString(raw.model, "model", onWarn) }
-      : {}),
+    ...(readString(raw.model, "model", onWarn) !== undefined ? { model: readString(raw.model, "model", onWarn) } : {}),
     ...(readString(raw.baseUrl, "baseUrl", onWarn) !== undefined ? { baseUrl: readString(raw.baseUrl, "baseUrl", onWarn) } : {}),
     ...(wireRaw === "anthropic" || wireRaw === "openai" ? { wire: wireRaw as "anthropic" | "openai" } : {}),
     ...(Array.isArray(raw.modelBudgets) ? { modelBudgets: savedBudgets(raw.modelBudgets) } : {}),
+    ...(savedModelDefaults(raw.modelDefaults) ? { modelDefaults: savedModelDefaults(raw.modelDefaults) } : {}),
+    ...(savedProviderSettings(raw.providerSettings) ? { providerSettings: savedProviderSettings(raw.providerSettings) } : {}),
     ...(customModelSlot && customModelSlots ? { customModelSlot, customModelSlots } : customModelSlots ? { customModelSlots } : {}),
-    ...(readString(raw.boxImage, "boxImage", onWarn) !== undefined
-      ? { boxImage: readString(raw.boxImage, "boxImage", onWarn) }
-      : {}),
+    ...(readString(raw.boxImage, "boxImage", onWarn) !== undefined ? { boxImage: readString(raw.boxImage, "boxImage", onWarn) } : {}),
     ...(validCpus(readString(raw.boxCpus, "boxCpus", onWarn)) !== undefined ? { boxCpus: validCpus(readString(raw.boxCpus, "boxCpus", onWarn))! } : {}),
     ...(readEnvMap(raw.env, onWarn) !== undefined ? { env: readEnvMap(raw.env, onWarn) } : {}),
-    ...(readStringList(raw.channelAllow, "channelAllow", onWarn) !== undefined
-      ? { channelAllow: readStringList(raw.channelAllow, "channelAllow", onWarn) }
-      : {}),
-    ...(readHostExec(raw.hostExec, onWarn) !== undefined
-      ? { hostExec: readHostExec(raw.hostExec, onWarn) }
-      : {}),
+    ...(readStringList(raw.channelAllow, "channelAllow", onWarn) !== undefined ? { channelAllow: readStringList(raw.channelAllow, "channelAllow", onWarn) } : {}),
+    ...(readHostExec(raw.hostExec, onWarn) !== undefined ? { hostExec: readHostExec(raw.hostExec, onWarn) } : {}),
     ...(boxes !== undefined ? { boxes } : {}),
-    ...(readDigests(raw.digests, onWarn) !== undefined
-      ? { digests: readDigests(raw.digests, onWarn) }
-      : {}),
+    ...(readDigests(raw.digests, onWarn) !== undefined ? { digests: readDigests(raw.digests, onWarn) } : {}),
     ...(connectorVersions !== undefined ? { connectorVersions } : {}),
-    ...(readMcpServers(raw.mcpServers, onWarn) !== undefined
-      ? { mcpServers: readMcpServers(raw.mcpServers, onWarn) }
-      : {}),
+    ...(readMcpServers(raw.mcpServers, onWarn) !== undefined ? { mcpServers: readMcpServers(raw.mcpServers, onWarn) } : {}),
     ...(raw.routineModels && typeof raw.routineModels === "object" && !Array.isArray(raw.routineModels)
       ? { routineModels: Object.fromEntries(Object.entries(raw.routineModels).filter((row): row is [string, string] => typeof row[1] === "string")) } : {}),
     sharedModels: readStringList(raw.sharedModels, "sharedModels", onWarn),
@@ -738,7 +731,7 @@ function readEnvMap(
  */
 export function applyConfigEnv(config: AgentboxConfig, log: (line: string) => void = () => {}): void {
   pinLegacyCustom(config, configPath); applyCustomModelSlots(config);
-  const migrated = migrateMinimaxGlobalKey(config, process.env, appliedFromConfig.has(MINIMAX_CN_KEY), env => saveConfig({ env }), log);
+  const migrated = migrateRegionalGlobalKeys(config, process.env, key => appliedFromConfig.has(key), env => saveConfig({ env }), log);
   for (const [key, value] of configEnvEntries(migrated)) {
     if (process.env[key] === undefined) {
       process.env[key] = value;
@@ -819,6 +812,8 @@ export function resetConfigEnvForTests(): void {
  */
 export function saveConfig(
   changes: Partial<Record<"provider" | "model" | "baseUrl" | "boxImage" | "boxCpus" | "customModelSlot", string | null>> & Pick<AgentboxConfig, "customModelSlots" | "modelBudgets" | "sharedModels" | "routineModels"> & {
+    modelDefaults?: ModelDefaultSettings | null;
+    providerSettings?: Record<string, ProviderSavedSettings> | null;
     env?: Record<string, string | null>;
     channelAllow?: string[] | null;
     /** Up to three fallback provider presets (INV-1578); null or [] clears the list. */
@@ -843,7 +838,7 @@ export function saveConfig(
   if (stored === "unreadable") setAside(path, message => console.error(`config: ${message}`));
   const raw: Record<string, unknown> = typeof stored === "string" ? { ...DEFAULT_CONFIG } : stored;
 
-  for (const key of ["provider", "model", "baseUrl", "wire", "boxImage", "boxCpus", "boxRegion", "boxTimezone", "customModelSlot", "customModelSlots", "modelBudgets", "routineModels"] as const) {
+  for (const key of ["provider", "model", "baseUrl", "wire", "boxImage", "boxCpus", "boxRegion", "boxTimezone", "customModelSlot", "customModelSlots", "modelBudgets", "modelDefaults", "providerSettings", "routineModels"] as const) {
     const value = changes[key];
     if (value === undefined) continue;
     if (value === null) delete raw[key];

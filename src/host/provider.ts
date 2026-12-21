@@ -233,12 +233,14 @@ const GLM_GLOBAL: ProviderProfile = {
   ...GLM,
   label: "GLM (global · Z.ai)",
   baseUrl: "https://api.z.ai/api/anthropic",
+  keyEnv: "ZHIPU_GLOBAL_API_KEY",
 };
 
 const KIMI_GLOBAL: ProviderProfile = {
   ...KIMI,
   label: "Kimi (global)",
   baseUrl: "https://api.moonshot.ai/anthropic",
+  keyEnv: "MOONSHOT_GLOBAL_API_KEY",
 };
 
 /**
@@ -294,6 +296,7 @@ const SILICONFLOW_GLOBAL: ProviderProfile = {
   ...SILICONFLOW,
   label: "SiliconFlow (global)",
   baseUrl: "https://api.siliconflow.com/v1",
+  keyEnv: "SILICONFLOW_GLOBAL_API_KEY",
 };
 
 /**
