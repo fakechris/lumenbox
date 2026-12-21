@@ -8,8 +8,8 @@ var boxMore = { quotas: null, directories: null, nodes: null, resources: null, s
 
 function loadBoxMore() {
   var also = function (path, keep) { getJson(path).then(function (got) { keep(got); if (next.view === "settings") render(); }, function () {}); };
-  also("/api/quotas", function (got) { boxMore.quotas = got; });
-  also("/api/directories", function (got) { boxMore.directories = got.directories || []; });
+  if (isOrganisation()) also("/api/quotas", function (got) { boxMore.quotas = got; });
+  if (isOrganisation()) also("/api/directories", function (got) { boxMore.directories = got.directories || []; });
   also("/api/nodes", function (got) { boxMore.nodes = got.nodes || []; });
   if (settings.me && settings.me.role === "admin") also("/api/browser-sites", function (got) { boxMore.sites = got; });
 }
@@ -77,7 +77,7 @@ function quotaBlock() {
   box.appendChild(labelled(t("ui.next.boxset.quotaAll"), everyone));
   (boxMore.directories || []).forEach(function (directory) {
     var line = el("div", "fact"), sync = el("button", "act", t("ui.next.boxset.sync"));
-    line.appendChild(el("span", "", directory.channelId + " · " + directory.status + " · " + t("ui.next.boxset.directory", { people: directory.people || 0, departments: directory.departments || 0 })));
+    line.appendChild(el("span", "", directory.channelId + " · " + t("ui.next.boxset.sync." + directory.status) + " · " + t("ui.next.boxset.directory", { people: directory.people || 0, departments: directory.departments || 0 })));
     sync.addEventListener("click", function () { sync.disabled = true; postJson("/api/directories/sync", { channelId: directory.channelId }).then(loadBoxMore, function (error) { sync.disabled = false; failed(error); }); });
     line.appendChild(sync); box.appendChild(line);
   });

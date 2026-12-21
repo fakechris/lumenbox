@@ -3242,7 +3242,7 @@ test("the box update's backup is unticked unless the server says otherwise, and 
     const imageBlock = pageFunction("imageBlock", {
       el, t: (key: string) => key, fact: (a: string, b: string) => el("div", "", a + b), imageWord: () => "available", boxSet,
       document: { createTextNode: (text: string) => el("#text", "", text) }, String, Date,
-      postJson: (path: string, body: unknown) => { posted.push([path, body]); return Promise.resolve({}); }, loadBoxSet: () => {}, failed: () => {}, render: () => {},
+      postJson: (path: string, body: unknown) => { posted.push([path, body]); return Promise.resolve({}); }, loadBoxImage: () => {}, failed: () => {}, render: () => {},
     });
     return all(imageBlock() as Fake);
   };
@@ -3306,7 +3306,7 @@ test("a sandbox update's log shows every line kept, follows the newest, and stay
     boxSet.image = image;
     const block = pageFunction("imageBlock", {
       el, t: (key: string) => key, fact: () => el("div"), imageWord: () => "pull", boxSet, document: { createTextNode: () => el("#text") }, String, Date,
-      requestAnimationFrame: (run: () => void) => { frames.push(run); }, postJson: () => Promise.resolve({}), loadBoxSet: () => {}, failed: () => {}, render: () => {},
+      requestAnimationFrame: (run: () => void) => { frames.push(run); }, postJson: () => Promise.resolve({}), loadBoxImage: () => {}, failed: () => {}, render: () => {},
     })() as Log;
     const log = block.kids.find(node => node.tag === "pre");
     for (const run of frames.splice(0)) run(); // the log is on the page
@@ -4346,10 +4346,11 @@ test("top floating pill opens centered focus decision popover, inline checkpoint
   };
   // Where an item is, and which entry of its agent's pill stands for it (INV-2871): what the sidebar opens when it has no message and no place.
   const itemRow = pageFunction("itemRow", { next: side, isTask: pageFunction("isTask", {}) }), itemEntryId = pageFunction("itemEntryId", {});
+  const toRead = { textContent: "", hidden: true }, inboxLink = { hidden: true };
   const sideWorld = {
     inboxGroups: pageFunction("inboxGroups", {}),
     el: fakeEl, t, putOff: (row: { snoozeUntil?: string }) => !!row.snoozeUntil, owedText: () => "", itemTitle: titleOf("en", () => "Routine Watch is not running"),
-    $: (id: string) => ({ "needs-box": sideBox, needs: sideNeeds, "needs-list": sideList, "needs-meta": sideMeta }[id] ?? null),
+    $: (id: string) => ({ "inbox-link": inboxLink, "to-read": toRead, "needs-box": sideBox, needs: sideNeeds, "needs-list": sideList, "needs-meta": sideMeta }[id] ?? null),
     next: side, chat: { agentId: "ada", conversation: "main" },
     itemAgent: pageFunction("itemAgent", { next: side, itemRow }), itemConversation: pageFunction("itemConversation", { itemRow }), entryFor: pageFunction("entryFor", { itemEntryId }),
     dockEntries: () => [{ id: "t1", row: side.rows[0] }, { id: "need:exception:x1", item: side.mine[1] }],
@@ -4361,7 +4362,8 @@ test("top floating pill opens centered focus decision popover, inline checkpoint
   const renderSideNeeds = pageFunction("renderSideNeeds", sideWorld) as () => void;
   renderSideNeeds();
   assert.deepEqual([sideBox.hidden, sideList.kids.length, sideList.kids[0]!.kids[0]!.text], [false, 1, "Approve 0.4.19 release"]);
-  assert.deepEqual([(sideNeeds as { textContent?: string }).textContent, sideMeta.kids.map(k => k.text)], ["ui.next.side.needs(1)", ["ui.next.side.toRead(1)", "ui.next.side.snoozed(1)", "ui.next.side.resolvedToday(1)"]]);
+  assert.deepEqual([(sideNeeds as { textContent?: string }).textContent, sideMeta.kids.map(k => k.text)], ["ui.next.side.needs(1)", ["ui.next.side.snoozed(1)", "ui.next.side.resolvedToday(1)"]]);
+  assert.deepEqual([inboxLink.hidden, toRead.hidden, toRead.textContent], [false, false, "ui.next.side.toRead(1)"]);
   sideList.kids[0]!.press!();
   assert.deepEqual(jumped, ["chat:ada", "focus:t1"], "an item that says neither where its message is nor its place opens its agent and card, as before");
   side.mine = ["x", "y"].map(ref => ({ ref, kind: "exception", agentId: "ada", title: "Review",
@@ -4397,7 +4399,7 @@ test("top floating pill opens centered focus decision popover, inline checkpoint
   // The same jump as the inbox and the pill (INV-2739): its message when it has one, else the place that resolves it.
   const sideNext = { mine: [{ ref: "t1", title: "a", at: { agentId: "ada", conversation: "main", turn: "x" } }, { ref: "r", title: "b", place: { view: "auto" } }], rows: [] };
   (pageFunction("renderSideNeeds", { inboxGroups: pageFunction("inboxGroups", {}), el: fakeEl, t, putOff: () => false, owedText: () => "", itemTitle: titleOf(), next: sideNext, goToItem,
-    $: (id: string) => ({ "needs-box": sideBox, needs: sideNeeds, "needs-list": sideList, "needs-meta": sideMeta }[id] ?? null) }) as () => void)();
+    $: (id: string) => ({ "inbox-link": inboxLink, "to-read": toRead, "needs-box": sideBox, needs: sideNeeds, "needs-list": sideList, "needs-meta": sideMeta }[id] ?? null) }) as () => void)();
   jumped.length = 0;
   for (const kid of sideList.kids) kid.press!();
   assert.deepEqual(jumped, ["land:t1", "place:auto"]);
@@ -5778,4 +5780,43 @@ test("model pane deduplicates initial load, isolates per-form drafts, keeps edit
   await new Promise(resolve => setImmediate(resolve));
   const liveMenu = getFormNodes().filter(n => n.cls === "model-picker")[0]!.kids[1]!;
   assert.ok(texts(liveMenu).includes("claude-brand-new"), "refresh result lands on the replaced model.config and live All models menu");
+});
+
+test("personal mode discards organisation inventory and groups account controls without organisation governance", () => {
+  for (const edition of ["personal", "organisation"]) {
+    const organisation = edition === "organisation";
+    const boxes = { personal: { inventory: {} } };
+    pageFunction("installBoxes", { boxes, settings: {}, next: { view: "boxes" } })([
+      { boxes: [] }, { edition }, { inventory: { boxes: [] } },
+    ]);
+    assert.equal(Boolean(boxes.personal.inventory), organisation);
+    const ctx = vm.createContext({ isOrganisation: () => organisation });
+    vm.runInContext(NEXT_SETTINGS_WORKSPACE_JS, ctx);
+    const groups = vm.runInContext('settingsGroupsFor(["vault", "team", "audit"])', ctx) as { key: string; panes: string[] }[];
+    assert.equal(groups.some(group => group.key === "org"), organisation);
+    assert.equal(groups.flatMap(group => group.panes).join(","), "vault,team,audit");
+  }
+});
+
+test("a recovery notification is translated, arbitrary titles are left alone", () => {
+  const title = "The execution record could not be verified after restart. Nothing was replayed. Check any previous results before starting a new request.";
+  assert.match(titleOf("zh")({ kind: "exception", title }), /重启后无法核实/);
+  assert.equal(titleOf("en")({ kind: "exception", title }), title);
+  assert.equal(titleOf("zh")({ kind: "task", title }), title);
+});
+
+test("Browse files opens the selected sandbox root once, even after viewing another sandbox", () => {
+  const workFiles = { box: "first", dir: "nested", loading: false };
+  const calls: unknown[] = [];
+  const readWorkFiles = (box: string, dir: string) => {
+    calls.push([box, dir]);
+    Object.assign(workFiles, { box, dir, loading: true });
+  };
+  const next = { view: "boxes", agents: {} };
+  const navigateView = pageFunction("selectView", { next, settings: {}, workFiles, readWorkFiles, boxById: () => true });
+  const acts = fakeEl("div");
+  pageFunction("boxShortcuts", { next, el: fakeEl, t: String, navigateView, readWorkFiles })({ id: "second" }, acts);
+  acts.kids[0]!.press!();
+  assert.equal(next.view, "files");
+  assert.deepEqual(calls, [["second", ""]]);
 });

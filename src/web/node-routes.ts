@@ -121,6 +121,14 @@ export function nodeOfBox(connectCodes: ConnectCodeStore, boxId: string): { node
   return node === undefined ? {} : { node: { id: node.id, name: node.name } };
 }
 
+/** Include the version reported by this registration only, never the installation image. */
+export function registeredBoxInfo(codes: ConnectCodeStore, id: string, connected: boolean) {
+  const registration = codes.registrationOf(id);
+  if (!registration) return undefined;
+  return { ...nodeOfBox(codes, id), state: codes.stateOf(id, connected), lastSeenAt: registration.lastSeenAt,
+    ...(registration.version !== undefined ? { version: registration.version } : {}) };
+}
+
 /**
  * Whether members may be set on this box now: a node's native environment opens to anybody only
  * while its health says commands run under the OS sandbox. Answers the refusal, or undefined.

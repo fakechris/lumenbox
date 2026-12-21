@@ -51,7 +51,11 @@ function settingsGroupsFor(panes) {
       placed.add(pane);
       return true;
     });
-    if (items.length) groups.push({ key: group.key, panes: items });
+    if (group.key === "org" && typeof isOrganisation === "function" && !isOrganisation()) {
+      var security = groups.find(function (row) { return row.key === "security"; });
+      if (security) security.panes.push.apply(security.panes, items);
+      else if (items.length) groups.push({ key: "security", panes: items });
+    } else if (items.length) groups.push({ key: group.key, panes: items });
   });
   var rest = (panes || []).filter(function (pane) { return !placed.has(pane); });
   if (rest.length) groups.push({ key: "general", panes: rest });
@@ -93,19 +97,11 @@ function renderMemberDoorsSummary(view) {
 }
 
 function renderMemberBoxesSummary(view) {
-  var known = typeof boxesKnown === "function" ? boxesKnown() : [];
-  var sandboxes = typeof mySandboxes === "function" ? mySandboxes(known) : known;
-  var rows = sandboxes.map(function (item) {
-    return {
-      label: typeof sandboxTitle === "function" ? sandboxTitle(item) : (item.name || item.id),
-      value: t("ui.first.state." + (item.state || "ready")),
-    };
-  });
   memberCapabilityCard(
     view,
     t("ui.pane.boxes"),
     t("ui.next.settings.memberBoxesHint"),
-    rows.length ? rows : [{ label: t("ui.next.files.box"), value: t("ui.next.files.noBoxes") }],
+    [],
     { label: t("ui.next.side.boxes2"), run: function () { navigateView("boxes"); } }
   );
 }

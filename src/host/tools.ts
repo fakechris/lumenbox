@@ -2270,18 +2270,12 @@ function teammateNamed(context: ToolContext, raw: string): AgentRecord | undefin
   if (trimmed === "") return undefined;
   const key = trimmed.replace(/^@/, "");
   const mates = teammatesFor(context);
-  return context.registry.tryGet?.(key) ?? agentTargetByName(mates, key);
+  return agentTargetByName(mates, key);
 }
 
 function teammatesFor(context: ToolContext): AgentRecord[] {
-  if (typeof (context.registry as { teammatesOf?: unknown }).teammatesOf === "function") {
-    try {
-      return context.registry.teammatesOf(context.agent.id);
-    } catch {
-      // fall through
-    }
-  }
-  return context.registry.list().filter(r => r.id !== context.agent.id && r.profile.hidden !== true);
+  try { return context.registry.teammatesOf(context.agent.id); }
+  catch { return []; }
 }
 
 /** One line for a tool call, for the record: the tool and the thing it touched. */
@@ -4268,7 +4262,7 @@ async function invokeTool(name: string, input: Record<string, unknown>, context:
           isError: true,
         };
       }
-      if (!context.registry.has(agentId)) {
+      if (agentId !== context.agent.id && !teammatesFor(context).some(agent => agent.id === agentId)) {
         return { text: `No agent found with id ${agentId}.`, isError: true };
       }
       const updated = context.registry.update(agentId, changes);
@@ -4461,8 +4455,12 @@ async function invokeTool(name: string, input: Record<string, unknown>, context:
       const action = String(input.action ?? "");
       const nameOf = (id: string) => context.registry.tryGet(id)?.profile.name ?? id;
       const cited = (task: Task) => { const policy = context.resultChecks?.snapshot(task).policy; const line = context.verifications !== undefined ? citationFor(task, context.verifications, policy?.mode === "model" ? policy.reviewers : policy?.mode === "files" ? 1 : context.reviewersPerClaim ?? DEFAULT_REVIEWERS_PER_CLAIM, nameOf) : undefined; return line === undefined ? "" : `\n  · ${line}`; }; // the record stands in for a re-check (INV-1614)
-      const resolveAssignee = (raw: string): string | undefined => teammateNamed(context, raw)?.id ??
-        (raw.replace(/^@/, "").toLowerCase() === context.agent.profile.name.toLowerCase() ? context.agent.id : undefined);
+      const resolveAssignee = (raw: string) => {
+        const key = raw.replace(/^@/, "");
+        if (key === context.agent.id) return key;
+        const team = teammatesFor(context);
+        return agentTargetByName(team, key)?.id ?? agentTargetByName([context.agent, ...team], key)?.id;
+      };
       if (action === "list") {
         const wanted = String(input.list_status ?? "");
         const all = isTaskStatus(wanted)
@@ -4769,7 +4767,7 @@ async function invokeTool(name: string, input: Record<string, unknown>, context:
           }))
           .filter(entry => entry.slug !== "");
       const self = context.agent.profile;
-      const teammates = context.registry.list().map(agent => agent.profile.name).filter(name => name !== self.name);
+      const teammates = teammatesFor(context).map(agent => agent.profile.name);
       // The bundles this box carries travel as names and needs (INV-421): what the
       // recipe was made with, for the receiver to resolve against its own grants.
       const ownBox = boxOfAgent(context);

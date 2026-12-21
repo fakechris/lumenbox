@@ -63,26 +63,73 @@ function ownCannotStart() { return !!(boxes.state && boxes.state.backend === "ku
  * Who else is in the sandbox being looked at, beside the agents. Why a sandbox is not ready, and its one button, is
  * under its heading (sandboxWhy, first-screen-ui.ts).
  */
+function sandboxScope(box) {
+  return t(box.shared ? "ui.next.devices.sandboxTeam" : "ui.next.boxset.personal");
+}
+
+function sandboxVersion(box) {
+  var managed = (boxes.personal.mine?.boxes || []).concat(boxes.personal.inventory?.boxes || []).find(function (row) { return row.id === box.id; });
+  return t("ui.personal.image", { image: managed?.image || box.version || t("ui.personal.unknown") });
+}
+
 function boxNotice() {
   var box = boxById(chat.box), members = $("box-members");
-  // "Team sandbox" only when more than one person can enter it (the server says shared, membership.ts, INV-2420): an
-  // installation whose one person is its owner says nothing, whichever edition its roster reads as (docs/112 §1).
-  if (box && box.shared && box.members === "everyone" && box.membersLabel) {
-    if (members.dataset.label !== box.membersLabel) { members.replaceChildren(boxMembers(box)); members.dataset.label = box.membersLabel; }
-  } else { members.replaceChildren(); delete members.dataset.label; }
-  members.hidden = !members.firstChild;
+  members.hidden = !box;
+  if (!box) { members.replaceChildren(); return; }
+  var label = [box.name, sandboxScope(box), t(box.connected ? "ui.next.box.on" : "ui.next.box.off")].join(" · ");
+  if (members.firstChild && members.firstChild.textContent === label) return;
+  var link = el("button", "box-members", label);
+  link.addEventListener("click", function () { navigateView("boxes"); });
+  members.replaceChildren(link);
+}
+
+function boxShortcuts(item, acts) {
+  var agents = Object.keys((typeof next !== "undefined" && next.agents) || {})
+    .map(function (id) { return next.agents[id]; })
+    .filter(function (a) { return a && a.boxId === item.id; });
+  if (typeof openScreen === "function") agents.forEach(function (agent) {
+    var label = t("ui.next.devices.openDesktop");
+    var screenBtn = el("button", "act", agents.length === 1 ? label : label + " · " + (agent.name || agent.id));
+    screenBtn.addEventListener("click", function () { openScreen(agent.id); });
+    acts.appendChild(screenBtn);
+  });
+  var filesBtn = el("button", "act", t("ui.next.devices.browseFiles"));
+  filesBtn.addEventListener("click", function () {
+    readWorkFiles(item.id, "");
+    navigateView("files");
+  });
+  acts.appendChild(filesBtn);
+}
+
+function boxManagement(machine, acts) {
+  if (!machine.personal && isOrganisation()) {
+    var open = el("button", "act", t("ui.next.boxset.everyone"));
+    open.addEventListener("click", function () { postJson("/api/boxes/update", { boxId: machine.id, members: "everyone" }).then(refresh, failed); });
+    if (machine.members && machine.members !== "everyone") acts.appendChild(open);
+  }
+  if (machine.connected) { // a new token without re-attaching (docs/106 §5 R7)
+    var rotate = el("button", "act", t("ui.next.boxset.rotate"));
+    rotate.title = t("ui.next.boxset.rotateNote");
+    rotate.addEventListener("click", function () {
+      var sure = el("button", "act", t("ui.next.boxset.rotateSure"));
+      sure.addEventListener("click", function () { sure.disabled = true; postJson("/api/boxes/rotate-token", { box: machine.id }).then(function (answer) { toast(answer.note || t("ui.next.boxset.rotate")); refresh(); }, failed); });
+      rotate.replaceWith(sure);
+    });
+    acts.appendChild(rotate);
+  }
 }
 
 function boxMembers(box) {
-  if (box.members !== "everyone") return el("div", "why", box.membersLabel);
+  if (!box.shared || box.members !== "everyone") return el("div", "why", box.membersLabel);
   var details = el("details", "box-members");
   details.dataset.boxId = box.id;
-  details.appendChild(el("summary", "", t("ui.access.shared")));
+  details.appendChild(el("summary", "", sandboxScope(box)));
   details.appendChild(el("div", "", box.membersLabel));
   return details;
 }
 
 function renderBoxes(view) {
+  if (canOperateInstallation() && boxes.own && !ownCannotStart() && !boxSet.request) loadBoxManagement();
   renderPersonalComputers(view);
   var managed = (boxes.personal.mine || {}).boxes || [];
   var inventory = boxes.personal.inventory;
@@ -92,8 +139,9 @@ function renderBoxes(view) {
     if (managed.some(function (item) { return item.id === box.id; })) return;
     var row = el("div", "row"), body = el("div", "body");
     body.appendChild(el("div", "title", box.name));
-    body.appendChild(el("div", "why", [box.kind, t("ui.next.box.agents", { n: box.agents || 0 }), box.version || ""].filter(Boolean).join(" · ")));
-    if (box.membersLabel && (box.shared || box.members !== "everyone")) body.appendChild(boxMembers(box)); // nothing said of sharing a sandbox nobody else enters
+    var kind = ["docker", "attached", "kubernetes"].includes(box.kind) ? t("ui.next.boxset.kind." + box.kind) : "";
+    body.appendChild(el("div", "why", [kind, sandboxScope(box), t("ui.next.box.agents", { n: box.agents || 0 }), sandboxVersion(box)].filter(Boolean).join(" · ")));
+    if (box.shared && box.membersLabel) body.appendChild(boxMembers(box)); // nothing said of sharing a sandbox nobody else enters
     row.appendChild(el("span", "who", initial(box.name)));
     row.appendChild(body);
     row.appendChild(el("span", box.connected ? "chip-run" : "chip", t(box.connected ? "ui.next.box.on" : "ui.next.box.off")));
@@ -118,16 +166,24 @@ function renderBoxes(view) {
       });
       row.appendChild(remove);
     }
+    var acts = el("div", "acts");
+    if (box.updateAvailable && !(admin && box.id === boxes.own && boxSet.image)) body.appendChild(el("div", "why", t("ui.next.boxset.available")));
+    if (typeof navigateView === "function") boxShortcuts(box, acts);
+    if (admin && (!ownCannotStart() || (box.id !== boxes.own && box.kind !== "kubernetes"))) boxManagement(box, acts);
+    body.appendChild(acts);
+    if (admin && box.id === boxes.own && !ownCannotStart()) {
+      var image = imageBlock();
+      if (image) body.appendChild(image);
+      body.appendChild(limitsAndResetBlock());
+    }
     list.appendChild(row);
   });
   view.appendChild(list);
   if (!admin) return;
-  var more = el("section", "setting"), link = el("button", "act", t("ui.next.box.addOpen"));
+  view.appendChild(attachBlock());
+  var link = el("button", "act", t("ui.next.box.addOpen"));
   link.addEventListener("click", function () { openSettingsPane("boxes"); });
-  more.appendChild(el("h2", "group", t("ui.next.box.add")));
-  more.appendChild(el("p", "", t("ui.next.box.addNote")));
-  more.appendChild(link);
-  view.appendChild(more);
+  view.appendChild(link);
 }
 
 function runComputer(path, body, created) {
@@ -183,9 +239,11 @@ function computerRow(box, mine, people, locked) {
   acts.style.gridColumn = "1 / -1";
   acts.style.flexWrap = "wrap";
   var metadata = [t("ui.personal.created", { date: new Date(box.createdAt).toLocaleString() }), t("ui.personal.image", { image: box.image || t("ui.personal.unknown") })];
+  metadata.unshift(sandboxScope(boxById(box.id) || box));
   if (!mine) metadata.unshift(t(box.orphaned ? "ui.personal.formerOwner" : "ui.personal.owner", { name: box.ownerName }));
   body.appendChild(computerText("div", "title", box.name));
   body.appendChild(computerText("div", "why", metadata.join(" · ")));
+  if (typeof navigateView === "function" && boxById(box.id)) boxShortcuts(box, acts);
   if (box.podStatus) body.appendChild(computerText("div", "why", box.podStatus));
   if (box.error || box.status === "unreachable") {
     var reach = box.error || box.connectionError;

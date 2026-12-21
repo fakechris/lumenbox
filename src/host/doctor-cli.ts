@@ -19,7 +19,7 @@ import { keptUsage } from "./kept-files.ts";
 import { limitBytesOf, limitState } from "./kept-limit.ts";
 import { tasksPath } from "./tasks.ts";
 import { join } from "node:path";
-import { boxRegistrationModeAt } from "./installation.ts";
+import { installationModeAt } from "./installation.ts";
 import { adminCeiling, operatingReport, stoppingAgents } from "./operating-report.ts";
 import { withCeiling } from "./policy-limits.ts";
 import { defaultLimits } from "./policy.ts";
@@ -67,9 +67,8 @@ export function cmdDoctor(out: (line: string) => void): number {
   const kept = keptFilesReport(tasksPath(), limitBytesOf(loadConfig(line => out(line))));
   for (const line of kept.lines) out(line);
   for (const line of backupsReport(agentboxHome(), backupRoot(), KEEP_FORMAT_BACKUPS)) out(line);
-  const organisation = boxRegistrationModeAt(principalsPath(), false) === "organisation";
+  const organisation = installationModeAt(principalsPath()) === "organisation";
   const ledger = join(agentboxHome(), "spend-limits.jsonl");
   for (const line of operatingReport(organisation, withCeiling(defaultLimits(), adminCeiling(ledger)), stoppingAgents(ledger))) out(line);
-  if (organisation && boxRegistrationModeAt(principalsPath(), true) !== "organisation") out("  (the roster names no installation mode: this holds for `agentbox web`; the desktop app runs it as a personal install)");
   return kept.attention ? 1 : 0;
 }

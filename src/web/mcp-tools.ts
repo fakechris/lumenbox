@@ -243,7 +243,7 @@ export function mcpServerTools(deps: McpToolsDeps): McpServerTool[] {
       const task = orchestrator.tasks?.get(id);
       return !!task && deps.mayReadTask(task, principal);
     })] : []),
-    ...(orchestrator.tasks !== undefined ? [raiseAttentionTool(orchestrator.tasks, principals, deps.notifyTask)] : []),
+    ...(orchestrator.tasks !== undefined ? [raiseAttentionTool(orchestrator.tasks, deps)] : []),
     ...(orchestrator.tasks !== undefined ? [fetchDeliverableTool(orchestrator.tasks, deps.mayReadTask ?? ((task, principalId) => owns(task.requester, principalId)))] : []),
   ];
 }
@@ -278,7 +278,7 @@ function watchTool(feed: ChangeFeed, owns: (requester: string | undefined, princ
 }
 
 /** `raise_attention` (INV-1509, docs/91): a supervisor's one way to speak — a flag a person sees, never a move of the work. */
-function raiseAttentionTool(board: TaskStore, principals: McpToolsDeps["principals"], notify?: (task: Task, text: string) => void): McpServerTool {
+function raiseAttentionTool(board: TaskStore, { principals, notifyTask: notify, mayReadTask }: McpToolsDeps): McpServerTool {
   return {
     name: "raise_attention",
     description:
@@ -294,6 +294,8 @@ function raiseAttentionTool(board: TaskStore, principals: McpToolsDeps["principa
       const id = String(input.task_id ?? "");
       const note = String(input.note ?? "").trim();
       if (note === "") throw new Error("A flag needs a note: what should a person look at, and why.");
+      const target = board.get(id);
+      if (!target || mayReadTask?.(target, principalId) === false) throw new Error(`No task ${id}.`);
       const outcome = board.flag(id, principalId, note, new Date());
       if (outcome === "missing") throw new Error(`No task ${id}.`);
       if (outcome === "ended") throw new Error(`Task ${id} has ended; there is nothing for a person to look at.`);

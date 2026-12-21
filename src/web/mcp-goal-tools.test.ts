@@ -114,7 +114,8 @@ test("a blank agent is not named, and an unknown one is refused with the team (I
   const twin = { id: "a3", profile: { name: "Ops" } };
   const group = { ...registry, list: () => [twin, ada, ops] };
   assert.equal(agentNamed(group, "Ops", () => ada, a => a !== twin), ops);
-  assert.throws(() => agentNamed(group, "Ops", () => ada), /No agent named/);
+  assert.throws(() => agentNamed(group, "Ops", () => ada), (e: Error) => e.message.includes(twin.id) && e.message.includes(ops.id));
+  assert.equal(agentNamed(group, twin.id, () => ada), twin);
   assert.throws(() => agentNamed(group, "a3", () => ada, a => a !== twin), /No agent named/);
   assert.throws(() => agentNamed(registry, "coordinator", () => ada), /No agent named coordinator on this team\. The team: Ada, Ops\. Omit agent for the coordinator\./);
 });

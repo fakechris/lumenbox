@@ -60,7 +60,7 @@ export async function mergeRoute(route: string, deps: {
   if (route === "GET /api/installation/merge") {
     const paths = deps.paths();
     const roster: unknown = existsSync(paths.roster) ? JSON.parse(readFileSync(paths.roster, "utf8")) : undefined;
-    return { status: 200, body: { ...mergePreview(paths, { desktop: deps.desktop, doorType: deps.doorType }), severalPeople: holdsSeveralPeople(roster, deps.desktop), edition: editionEvidence(roster, deps.desktop, paths.home) } };
+    return { status: 200, body: { ...mergePreview(paths, { desktop: deps.desktop, doorType: deps.doorType }), severalPeople: holdsSeveralPeople(roster, deps.desktop), edition: editionEvidence(roster, deps.desktop) } };
   }
   const body = await deps.readJson();
   const declining = body.decline === true;

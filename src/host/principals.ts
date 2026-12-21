@@ -330,22 +330,6 @@ export class Principals {
       && row.incarnation === this.incarnationOf(identity);
   }
 
-  /** Read the old allow list once. Never replace an explicit decision or reissue an old grant on a replacement channel. */
-  importChannelAllow(identities: string[]): void {
-    if (!identities.length) return;
-    withRosterLock(this.path, () => {
-      const file: PrincipalsFile = existsSync(this.path) ? JSON.parse(readFileSync(this.path, "utf8")) : { principals: [] };
-      const held = new Set(file.principals.flatMap(person => person.identities?.map(link => asLink(link)?.identity) ?? []));
-      for (const row of file.contacts ?? []) held.add(row.identity);
-      for (const id of new Set(identities)) {
-        if (held.has(id)) continue;
-        const row = channelContact(id, 1, id, this.incarnationOf(id) === 1);
-        if (row) { file.contacts ??= []; file.contacts.push(row); }
-      }
-      this.persist(file);
-    });
-  }
-
   /** A confirmed link spends the contact grant. Removing the link later cannot revive it. */
   setContact(identity: string, name: string, allowed: boolean, incarnation = this.incarnationOf(identity)): boolean {
     const row = channelContact(identity, incarnation, name, allowed);

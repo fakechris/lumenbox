@@ -452,3 +452,47 @@ test("SendToAgent and Tasks resolve a name among teammates before anyone else", 
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test("agent tools resolve IDs only within the live visible team and never wake a refused target", async () => {
+  const root = tempDir("team-boundary-");
+  const registry = new AgentRegistry(join(root, "agents"));
+  const remote = registry.attachBox(attachedBox({ name: "second", baseUrl: "http://localhost:1", tokenFile: join(root, "unused"), displayFloor: 10 }));
+  const actor = registry.create({ name: "Editor" }), local = registry.create({ name: "Reader" });
+  const outside = registry.create({ name: "Remote", boxId: remote.id }), hidden = registry.create({name: "Hidden", hidden: true});
+  const { dispatchTool } = await import("./tools.ts");
+  const { TaskStore } = await import("./tasks.ts");
+  const tasks = new TaskStore(join(root, "board.jsonl"));
+  const woken: string[] = [];
+  const bus = new TestBus(registry, async agent => { woken.push(agent.id); });
+  const ctx = { agent: actor, registry, tasks, bus } as unknown as Parameters<typeof dispatchTool>[2];
+  const card = tasks.create({ title: "Existing", requester: actor.id })!;
+  const actions = [
+    (id: string) => dispatchTool("ReadHistory", { agent: id, search: "topic" }, ctx),
+    (id: string) => dispatchTool("Tasks", { action: "create", title: "Review", assignee: id }, ctx),
+    (id: string) => dispatchTool("Tasks", { action: "create", title: "Review", reviewer: id }, ctx),
+    (id: string) => dispatchTool("Tasks", { action: "update", id: card.id, assignee: id }, ctx),
+    (id: string) => dispatchTool("UpdateAgent", { agent_id: id, title: "Revised" }, ctx),
+    (id: string) => dispatchTool("SendToAgent", { target_id: id, message: "topic" }, ctx),
+  ];
+  for (const call of actions) {
+    const absent = await call("absent");
+    assert.ok(absent.isError);
+    for (const id of [outside.id, hidden.id]) {
+      const result = await call(id);
+      assert.ok(result.isError, "expected a refusal");
+      assert.equal(result.text.replaceAll(id, "absent"), absent.text);
+    }
+  }
+  await bus.idle();
+  assert.equal(woken.length, 0);
+  assert.equal(tasks.list().length, 1);
+  assert.equal(tasks.get(card.id)?.assigneeId, undefined);
+  assert.notEqual(registry.get(outside.id).profile.title, "Revised");
+  for (const call of actions) {
+    const result = await call(local.id);
+    assert.ok(!result.isError, result.text);
+  }
+  await bus.idle();
+  assert.ok(woken.includes(local.id));
+  assert.equal(registry.get(local.id).profile.title, "Revised");
+});

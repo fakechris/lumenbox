@@ -109,12 +109,9 @@ second person and never converts.
   A server deployment never passes `--desktop`, so it keeps the bootstrap code that produces its
   first Admin (docs/36 §2).
 - **Desktop ownership and channel contacts (INV-3246).** An explicit installation mode wins.
-  A new desktop creates one Owner. A server defaults to organisation. On an older desktop
-  with no recorded mode, the unique Admin keeps their id. Other channel-only entries are
-  retained separately without membership, sign-in, aliases or automatic consent. The startup
-  write records the personal edition and the contacts together. No task, ledger or token is
-  reassigned. Ambiguous ownership and additional authenticated accounts require a decision.
-  The number of contacts and files left by integrations do not select the edition.
+  A new desktop creates one Owner. A server defaults to organisation. An existing roster
+  without an explicit edition retains organisation rules. Startup never reclassifies people,
+  imports old allow lists or grants access based on channel history.
 - A channel grant names the connection, incarnation and sender. It permits plain messages
   to that connection’s configured default in its shared box. It does not enter member
   command handling, accept approvals or authorize another agent. A current member link

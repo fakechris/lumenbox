@@ -7,22 +7,39 @@
 export const NEXT_SET_BOXES_JS = `
 var boxSet = { config: null, image: null, limits: null, list: null, error: "", note: "", timer: 0, confirming: "" };
 
-function loadBoxSet() {
+function loadBoxImage() {
   clearTimeout(boxSet.timer);
+  var request = boxSet.request = getJson("/api/box/image");
+  request.then(function (image) {
+    if (request !== boxSet.request) return;
+    boxSet.image = image;
+    if (next.view === "boxes") {
+      render();
+      if (image.running) boxSet.timer = setTimeout(loadBoxImage, 3000);
+      else if (boxSet.updating) { boxSet.updating = false; refresh(); }
+    }
+  }, function (error) {
+    if (request !== boxSet.request) return;
+    boxSet.image = null;
+    if (next.view === "boxes") failed(error);
+  });
+}
+function loadBoxManagement() {
+  loadBoxImage();
+  getJson("/api/box/limits").then(function (got) {
+    boxSet.limits = got;
+    if (next.view === "boxes") render();
+  }, failed);
+}
+
+function loadBoxSet() {
   getJson("/api/config").then(function (got) { boxSet.config = got; boxSet.error = ""; }, function (error) { boxSet.config = {}; boxSet.error = error.message; })
     .then(function () { if (next.view === "settings") render(); });
   var also = function (path, keep) { getJson(path).then(function (got) { keep(got); if (next.view === "settings") render(); }, function () {}); };
   also("/api/boxes?lang={{@locale}}", function (got) {
     boxSet.list = got;
     if (got.backend === "kubernetes") {
-      also("/api/personal-boxes", function (personal) { boxSet.personal = personal; });
       also("/api/boxes/stranded", function (stranded) { boxSet.stranded = stranded.agents; });
-    } else {
-      also("/api/box/limits", function (limits) { boxSet.limits = limits; });
-      also("/api/box/image", function (image) {
-        boxSet.image = image;
-        if (image.running && next.view === "settings" && settings.pane === "boxes") boxSet.timer = setTimeout(loadBoxSet, 3000);
-      });
     }
   });
   loadBoxMore();
@@ -64,8 +81,12 @@ function imageBlock() {
   keep.appendChild(backup); keep.appendChild(document.createTextNode(" " + t("ui.next.boxset.backup")));
   keep.appendChild(el("span", "why", " " + t("ui.next.boxset.backupWhy")));
   var check = el("button", "act", t("ui.next.boxset.check")), later = el("button", "act-primary", t("ui.next.boxset.whenIdle")), now = el("button", "act", t("ui.next.boxset.now"));
-  var start = function (body) { postJson("/api/box/image/update", body).then(function () { boxSet.confirming = ""; boxSet.backup = undefined; loadBoxSet(); }, function (error) { failed(error); loadBoxSet(); }); };
-  check.addEventListener("click", function () { check.disabled = true; postJson("/api/box/image/check", {}).then(function (got) { boxSet.image = got; render(); }, function (error) { check.disabled = false; failed(error); }); });
+  var start = function (body) {
+    postJson("/api/box/image/update", body).then(function () {
+      boxSet.confirming = ""; boxSet.backup = undefined; boxSet.updating = true; loadBoxImage();
+    }, function (error) { failed(error); loadBoxImage(); });
+  };
+  check.addEventListener("click", function () { check.disabled = true; postJson("/api/box/image/check", {}).then(function (got) { boxSet.image = got; refresh(); }, function (error) { check.disabled = false; failed(error); }); });
   later.addEventListener("click", function () { start({ whenIdle: true, backup: backup.checked }); });
   now.addEventListener("click", function () {
     // Interrupting running work is said, and asked for twice.
@@ -102,7 +123,7 @@ function limitsAndResetBlock() {
   typed.autocomplete = "off"; typed.spellcheck = false;
   reset.addEventListener("click", function () {
     if (!typed.value.trim()) { typed.focus(); return; }
-    postJson("/api/box/reset", { confirm: typed.value.trim() }).then(function () { toast(t("ui.next.boxset.resetStarted")); loadBoxSet(); }, failed);
+    postJson("/api/box/reset", { confirm: typed.value.trim() }).then(function () { toast(t("ui.next.boxset.resetStarted")); loadBoxManagement(); }, failed);
   });
   body.appendChild(labelled(t("ui.next.boxset.resetLabel", { name: name }), typed));
   body.appendChild(reset); fold.appendChild(body); box.appendChild(fold);
@@ -124,7 +145,7 @@ function hostBlock() {
   startup.type = "checkbox"; startup.checked = !!saved.startupItem; startupLabel.appendChild(startup); startupLabel.appendChild(document.createTextNode(" " + t("ui.next.boxset.startup")));
   image.value = saved.boxImage || ""; image.placeholder = t("ui.next.boxset.imageDefault");
   box.appendChild(onLabel); box.appendChild(labelled(t("ui.next.boxset.hostDirLabel"), cwd));
-  if (host.unavailableReason) box.appendChild(el("p", "guidance", host.unavailableReason));
+  if (host.unavailableReason) box.appendChild(el("p", "guidance", host.unavailableReason === "Host execution is turned off. An operator enables it in Settings." ? t("ui.next.boxset.hostOff") : host.unavailableReason));
   box.appendChild(startupLabel); box.appendChild(labelled(t("ui.next.boxset.imageOverride"), image));
   if (boxSet.note) box.appendChild(el("p", "why", boxSet.note));
   save.addEventListener("click", function () {
@@ -147,41 +168,8 @@ function hostBlock() {
 
 /** Another computer attached to this installation, and who may use each one. */
 function attachBlock() {
-  if (!boxSet.list) return null;
-  var box = el("section", "setting"), list = boxSet.list.boxes || [], own = boxSet.list.own;
+  var box = el("section", "setting");
   box.appendChild(el("h2", "group", t("ui.next.boxset.attached")));
-  list.filter(function (machine) { return boxSet.list.backend !== "kubernetes" || (machine.id !== own && machine.kind !== "kubernetes"); }).forEach(function (machine) {
-    var line = el("div", "fact"), text = el("div", ""), acts = el("span", "acts");
-    text.appendChild(el("b", "", machine.name));
-    text.appendChild(el("div", "why", [machine.kind, t(machine.connected ? "ui.next.box.on" : "ui.next.box.off"), t("ui.next.boxset.agents", { n: machine.agents || 0 })].filter(Boolean).join(" · ")));
-    if (machine.membersLabel) text.appendChild(boxMembers(machine));
-    if (!machine.personal && settings.me && settings.me.role === "admin") {
-      var open = el("button", "act", t("ui.next.boxset.everyone"));
-      open.addEventListener("click", function () { postJson("/api/boxes/update", { boxId: machine.id, members: "everyone" }).then(loadBoxSet, failed); });
-      if (machine.members && machine.members !== "everyone") acts.appendChild(open);
-    }
-    if (machine.connected && settings.me && settings.me.role === "admin") { // a new token without re-attaching (docs/106 §5 R7)
-      var rotate = el("button", "act", t("ui.next.boxset.rotate"));
-      rotate.title = t("ui.next.boxset.rotateNote");
-      rotate.addEventListener("click", function () {
-        var sure = el("button", "act", t("ui.next.boxset.rotateSure"));
-        sure.addEventListener("click", function () { sure.disabled = true; postJson("/api/boxes/rotate-token", { box: machine.id }).then(function (answer) { toast(answer.note || t("ui.next.boxset.rotate")); loadBoxSet(); }, failed); });
-        rotate.replaceWith(sure);
-      });
-      acts.appendChild(rotate);
-    }
-    if (!machine.personal && machine.id !== own) {
-      var detach = el("button", "act", t("ui.next.boxset.detach"));
-      detach.disabled = (machine.agents || 0) > 0; detach.title = detach.disabled ? t("ui.next.boxset.detachBusy") : "";
-      detach.addEventListener("click", function () {
-        var sure = el("button", "act-danger", t("ui.next.boxset.detachSure"));
-        sure.addEventListener("click", function () { postJson("/api/boxes/detach", { boxId: machine.id }).then(function () { loadBoxSet(); readAgain(["boxes", "state"]); }, failed); });
-        detach.replaceWith(sure);
-      });
-      acts.appendChild(detach);
-    }
-    line.appendChild(text); line.appendChild(acts); box.appendChild(line);
-  });
   var fold = el("details", "fold"), body = el("div", "fold-body"), name = el("input"), url = el("input"), token = el("input"), go = el("button", "act", t("ui.next.boxset.attach"));
   fold.appendChild(el("summary", "", t("ui.next.boxset.attachTitle")));
   token.type = "password"; token.autocomplete = "off"; url.placeholder = t("ui.next.boxset.urlPlaceholder");
@@ -190,7 +178,7 @@ function attachBlock() {
     if (missing) { missing.focus(); return; }
     go.disabled = true;
     postJson("/api/boxes/attach", { name: name.value.trim(), baseUrl: url.value.trim(), token: token.value.trim(), displayFloor: 1 }).then(function () {
-      token.value = ""; toast(t("ui.next.boxset.attachedOk")); loadBoxSet(); readAgain(["boxes", "state"]);
+      token.value = ""; toast(t("ui.next.boxset.attachedOk")); readAgain(["boxes", "state"]);
     }, function (error) { token.value = ""; go.disabled = false; failed(error); });
   });
   [el("p", "why", t("ui.next.boxset.attachNote")), labelled(t("ui.next.member.name"), name), labelled(t("ui.next.boxset.url"), url), labelled(t("ui.next.boxset.token"), token), go].forEach(function (node) { body.appendChild(node); });
@@ -199,25 +187,9 @@ function attachBlock() {
 }
 
 function clusterBlock() {
-  var section = el("section", "setting"), personal = (typeof boxes !== "undefined" && boxes.personal?.inventory) || boxSet.personal;
+  var section = el("section", "setting");
   section.appendChild(fact(t("ui.next.boxset.backend"), "Kubernetes"));
   section.appendChild(fact(t("ui.next.boxset.namespace"), boxSet.list.namespace));
-  section.appendChild(el("h2", "group", t("ui.next.boxset.personalPods")));
-  if (typeof boxes !== "undefined" && boxes.computerBusy) section.appendChild(el("p", "why", t("ui.personal.working")));
-  if (personal && !personal.boxes.length) section.appendChild(el("p", "why", t("ui.next.boxset.noPersonalPods")));
-  if (personal) personal.boxes.forEach(function (box) {
-    var name = [box.name, box.ownerName].filter(Boolean).join(" · ");
-    section.appendChild(fact(name, [box.podStatus, box.status === "unreachable" ? t("ui.next.box.off") : t("ui.personal.state." + box.status)].filter(Boolean).join(" · ")));
-    if (box.image) section.appendChild(computerText("div", "why", t("ui.personal.image", { image: box.image })));
-    if (box.status === "ready" && box.updateImage && !box.orphaned) {
-      section.appendChild(computerText("div", "why", t("ui.personal.target", { image: box.updateImage })));
-      section.appendChild(personalUpdateButton(box));
-    }
-    if (box.error || box.status === "unreachable") section.appendChild(el("p", "why", box.error || podUnreachable(box.connectionError)));
-    if (["failed", "unreachable", "interrupted"].includes(box.status)) {
-      section.appendChild(personalBoxRetry(box.id, loadBoxSet));
-    }
-  });
   return section;
 }
 
@@ -281,8 +253,8 @@ function renderBoxesPane(view) {
   }
   if (boxSet.error) view.appendChild(el("p", "why", boxSet.error));
   var backend = boxSet.list && boxSet.list.backend;
-  var blocks = (backend === "kubernetes" ? [strandedBlock(), clusterBlock()] : backend ? [regionBlock(), imageBlock(), limitsAndResetBlock(), hostBlock()] : [])
-    .concat([attachBlock(), quotaBlock(), browserSitesBlock(), nodesBlock(), diagnosticsBlock()]).filter(function (block) { return !!block; });
+  var blocks = (backend === "kubernetes" ? [strandedBlock(), clusterBlock()] : backend ? [regionBlock(), hostBlock()] : [])
+    .concat([isOrganisation() ? quotaBlock() : null, browserSitesBlock(), nodesBlock(), diagnosticsBlock()]).filter(function (block) { return !!block; });
   if (blocks.length) {
     var adv = el("details", "fold");
     adv.open = true;

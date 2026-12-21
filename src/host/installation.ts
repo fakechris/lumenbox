@@ -19,11 +19,10 @@
  * - An installation converted before INV-1689 (`installation.conversion` present) is an
  *   organisation and stays one; `openRoster` says so in one `upgrade:` line.
  */
-import { desktopRoster } from "./channel-contacts.ts";
 import { randomUUID } from "node:crypto";
 import { chmodSync, existsSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { userInfo } from "node:os";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { tr } from "../i18n/messages.ts";
 import { withRosterLock } from "./roster-lock.ts";
 
@@ -40,7 +39,7 @@ export interface Installation {
   merged?: { at: number; from: string[] };
   /** The person answered "these are not all me" to the merge preview (INV-1706, self-merge.ts): an organisation said out loud, with when and who said it. */
   declined?: { at: number; by: string };
-  /** A roster from before editions, recorded as personal by the desktop app's first start after the upgrade (INV-2423, `settleEdition`): when. */
+  /** A roster from before editions, recorded as personal by the desktop app's first start after the upgrade (INV-2423): when. */
   upgraded?: { at: number };
 }
 
@@ -107,7 +106,7 @@ export function defaultOwnerName(): string {
 
 export type OwnerOutcome = "server" | "not-empty" | "closed" | "created" | "created-on-upgrade";
 
-interface RosterFile { contacts?: unknown[]; principals?: unknown[]; bootstrap?: { hash?: unknown; disabled?: unknown; redeemedAt?: unknown }; installation?: unknown }
+interface RosterFile { principals?: unknown[]; bootstrap?: { hash?: unknown; disabled?: unknown; redeemedAt?: unknown }; installation?: unknown }
 
 function readRoster(path: string): RosterFile {
   if (!existsSync(path)) return { principals: [] };
@@ -166,8 +165,8 @@ export type EditionWhy =
 
 export interface Edition { mode: InstallationMode; why: EditionWhy }
 
-/** Missing edition is a desktop default, never inferred from organisation files. */
-export function editionEvidence(file: unknown, desktop: boolean, _home: string): Edition {
+/** Report the settled edition. An unresolved roster keeps the same mode as installationOf. */
+export function editionEvidence(file: unknown, desktop: boolean): Edition {
   const raw = (file as { installation?: unknown } | null | undefined)?.installation;
   if (raw !== null && raw !== undefined && typeof raw === "object") {
     const installation = installationOf(file);
@@ -177,38 +176,13 @@ export function editionEvidence(file: unknown, desktop: boolean, _home: string):
   return { mode: "organisation", why: "people" };
 }
 
-export function settleEdition(path: string, desktop: boolean, now: number = Date.now(), hasOtherLogin = false): Edition & { written: boolean } {
-  const home = dirname(path);
-  if (!desktop) return { ...editionEvidence(existsSync(path) ? JSON.parse(readFileSync(path, "utf8")) : undefined, false, home), written: false };
-  return withRosterLock(path, () => {
-    const roster = readRoster(path);
-    const edition = editionEvidence(roster, true, home);
-    const candidate = !hasOtherLogin && roster.installation === undefined && desktopRoster(roster.principals ?? []);
-    if (!candidate) return { ...edition, written: false };
-    const { owner, contacts } = candidate;
-    writeRoster(path, { ...roster, principals: [owner], ...(contacts.length ? { contacts: [...roster.contacts ?? [], ...contacts] } : {}),
-      installation: { mode: "single-machine", ownerId: owner.id, upgraded: { at: now } } });
-    return { mode: "single-machine", why: "upgraded", written: true };
-  });
-}
-
-/** The log line a start says about the edition, when there is something to say. */
-function editionLine(edition: Edition & { written: boolean }): string | undefined {
-  if (edition.written) return "upgrade: desktop recorded as personal. Channel contacts were not linked to the Owner.";
-  if (edition.why === "people") return "edition: this desktop needs an ownership decision and stays an organisation until then.";
-  return undefined;
-}
-
-/**
- * The roster's first-start step, in order: the Owner when this is the desktop app's first start
- * (or its first start after an upgrade), then the edition of a roster from before editions
- * (`settleEdition`), then the bootstrap code a server keeps for its first Admin — which, once the
- * Owner exists, finds a non-empty roster and arms nothing.
- */
-export function openRoster(deps: { hasOtherLogin?: boolean; desktop: boolean; path: string; codePath: string; bootstrap: { ensure: () => boolean }; reload: () => void; log: (line: string) => void }): void {
+/** Only initialise an empty desktop. Existing identities are never classified or rewritten here. */
+export function openRoster(deps: { desktop: boolean; path: string; codePath: string; bootstrap: { ensure: () => boolean }; reload: () => void; log: (line: string) => void }): void {
   try {
     const outcome = ensureOwner(deps.path, deps.codePath, { desktop: deps.desktop });
-    if (existsSync(deps.path) && installationOf(JSON.parse(readFileSync(deps.path, "utf8"))).conversion !== undefined) {
+    const roster = existsSync(deps.path) ? readRoster(deps.path) : undefined;
+    if (roster && editionEvidence(roster, deps.desktop).why === "people") deps.log("edition: this desktop needs an ownership decision and stays an organisation until then.");
+    if (installationOf(roster).conversion !== undefined) {
       deps.log("upgrade: this installation was converted from one Owner to an organisation before INV-1689; it stays an organisation, unchanged, and a personal installation is no longer converted.");
     }
     if (outcome === "created" || outcome === "created-on-upgrade") {
@@ -217,10 +191,6 @@ export function openRoster(deps: { hasOtherLogin?: boolean; desktop: boolean; pa
         ? "Owner created for this computer (desktop app, first start, INV-1685); first-admin bootstrap closed."
         : "upgrade: this desktop installation had nobody on its roster, so its Owner was created and the first-admin bootstrap code it had armed was closed (INV-1685).");
     }
-    const edition = settleEdition(deps.path, deps.desktop, Date.now(), deps.hasOtherLogin);
-    if (edition.written) deps.reload();
-    const line = editionLine(edition);
-    if (line !== undefined) deps.log(line);
     if (deps.bootstrap.ensure()) deps.log(`First-admin bootstrap is available at /bootstrap; read the one-use code from ${deps.codePath} on the server (expires in 24h).`);
   } catch { deps.log("First-admin bootstrap disabled: repair the local roster/bootstrap state."); }
 }
@@ -236,23 +206,9 @@ export function holdsInstallation(home: string): boolean {
   return ["principals.json", "config.json"].some(name => existsSync(join(home, name)));
 }
 
-/**
- * Which installation decides how a box may join (INV-1697, docs/96 §8 Q3): a connection code is a
- * personal installation's way in, and an organisation takes boxes only from its nodes and its
- * Admins. On the desktop app a roster with no `installation` field is the personal installation
- * not yet merged (INV-1698's offer, INV-1706's `holdsSeveralPeople`): it keeps taking codes, as the
- * Owner's own VM joins by one. An explicit organisation — a declined merge, a conversion before
- * INV-1689 — stays an organisation, and so does a server with no field.
- */
-export function boxRegistrationMode(file: unknown, desktop: boolean): InstallationMode {
-  const raw = (file as { installation?: unknown } | null | undefined)?.installation;
-  if (desktop && (raw === null || raw === undefined || typeof raw !== "object")) return "single-machine";
-  return installationOf(file).mode;
-}
-
-/** `boxRegistrationMode` of the roster at `path`, read now (a missing or unreadable roster has no field). */
-export function boxRegistrationModeAt(path: string, desktop: boolean): InstallationMode {
+/** For CLI callers without an open roster. The desktop records its choice at startup. */
+export function installationModeAt(path: string): InstallationMode {
   let file: unknown;
   try { file = JSON.parse(readFileSync(path, "utf8")); } catch { file = undefined; }
-  return boxRegistrationMode(file, desktop);
+  return installationOf(file).mode;
 }
