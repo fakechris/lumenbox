@@ -38,3 +38,17 @@ test("auxiliary calls show their purpose without a fake round or a missing recor
   assert.match(JSON.stringify(draw({ ...row, captureReason: "expired" })), /calls.expired/);
   assert.match(JSON.stringify(draw(row)), /calls.noContent/);
 });
+
+test("tool stops can include text, and a measured zero is distinct from an absent metric", () => {
+  const draw = vm.runInNewContext(`${MODEL_CALLS_JS};drawModelCall`, {
+    t: (key: string, data: unknown) => key === "ui.next.calls.metrics" ? data : key,
+    el: (_tag: string, _name: string, value: unknown) => ({
+      value, children: [] as unknown[], appendChild(child: unknown) { this.children.push(child); },
+    }),
+  });
+  const render = (metrics: object) => JSON.stringify(draw({ at: 1, result: { status: "completed", stop: "tool_use", ...metrics } }));
+  assert.match(render({}), /calls.noText/);
+  assert.match(render({}), /calls.unreported/);
+  assert.match(render({ firstTextMs: 0, cacheWrite: 0 }), /"write":"0","first":"0 ms"/);
+  assert.match(render({ firstTextMs: 125 }), /"first":"125 ms"/);
+});

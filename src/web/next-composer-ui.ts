@@ -18,6 +18,40 @@ function refreshModelReadiness(agent) {
   }, function () { return true; });
 }
 
+function editMessageCopy(text) {
+  var key = chatTarget(), input = $("composer-text");
+  if (watchOnly() || key !== chatComposer.key) return;
+  if (input.value || attachCount() || chatComposer.quotes.has(key) || need.replying || chatComposer.pending.has(key)) {
+    toast(t("ui.next.msg.busyDraft")); return;
+  }
+  setChatDraft(key, text);
+  input.dispatchEvent(new Event("input", { bubbles: true }));
+  input.focus();
+  toast(t("ui.next.msg.editHint"));
+}
+
+function drawCapture() {
+  var button = $("composer-capture");
+  if (!button) return;
+  var directory = modelReadiness.agent === chat.agentId && modelReadiness.directory;
+  var enabled = !!directory && directory.capture === true;
+  button.hidden = watchOnly();
+  button.textContent = t(chatComposer.capture ? "ui.next.calls.armed" : "ui.next.calls.record");
+  button.setAttribute("aria-pressed", String(!!chatComposer.capture));
+  button.setAttribute("aria-disabled", String(!enabled && !chatComposer.capture));
+  button.title = chatComposer.capture ? t("ui.next.calls.cancel") : enabled ? t("ui.next.calls.once") + " · " + t("ui.next.calls.scope")
+    : !directory ? t("ui.next.calls.permissionPending")
+    : t(settings.me?.identity === null ? "ui.next.calls.signIn" : "ui.next.calls.owner");
+  button.onclick = function () {
+    if (watchOnly()) return;
+    if (!chatComposer.capture && (!enabled || directory !== modelReadiness.directory || modelReadiness.agent !== chat.agentId)) {
+      toast(button.title); return;
+    }
+    chatComposer.capture = !chatComposer.capture;
+    renderChatSend();
+  };
+}
+
 function drawChatModel() {
   var got = modelReadiness.directory, pick = $("chat-model");
   if (!pick) return;
@@ -50,7 +84,7 @@ function renderModelNotice() {
     $("composer").prepend(notice);
   }
   if (modelReadiness.agent !== chat.agentId) { modelReadiness.directory = null; refreshModelReadiness(); }
-  if (typeof chatTarget === "function") drawChatModel();
+  if (typeof chatTarget === "function") { drawChatModel(); drawCapture(); }
   // One place for the sentence (INV-2311): while Getting started shows its model step, the footer says nothing; the words are the list's.
   notice.replaceChildren(); notice.hidden = modelReadiness.configured !== false || !!settings.listShowsModel;
   if (notice.hidden) return;

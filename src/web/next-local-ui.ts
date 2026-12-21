@@ -254,8 +254,7 @@ function renderPlusMenu(agent) {
     label.appendChild(el("span", "sub", t("ui.next.calls.scope")));
     capture.type = "button"; capture.dataset.plusAction = "capture"; capture.appendChild(label);
     capture.addEventListener("click", function () {
-      chatComposer.capture = !chatComposer.capture;
-      localUi.plus = false; renderPlusMenu(agent); renderChatSend();
+      localUi.plus = false; renderPlusMenu(agent); $("composer-capture").click();
     });
     menu.appendChild(capture);
   }

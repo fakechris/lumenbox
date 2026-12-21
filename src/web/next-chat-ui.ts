@@ -80,7 +80,7 @@ function messageTime(at, entry) {
     detail.dataset.answeredBy = entry.answeredBy;
   }
   detail.appendChild(el("span", "msg-time-exact", exact));
-  if (entry && entry.role === "assistant" && entry.turnId) {
+  if (entry && entry.turnId) {
     var calls = el("button", "quiet", t("ui.next.calls.open")), records = el("div", "call-records");
     calls.type = "button"; records.hidden = true;
     calls.onclick = function () { showModelCalls(calls, entry); };
@@ -210,14 +210,15 @@ function recallPlace() {
 }
 
 /** What a person does with something that was said: shown on hover, never by default. */
-function messageTools(entry) {
+function messageTools(entry, time) {
   var bar = el("div", "msg-tools");
   function tool(label, run) { var button = el("button", "", label); button.addEventListener("click", run); bar.appendChild(button); }
   tool(t("ui.next.msg.copy"), function () { navigator.clipboard.writeText(entry.text).then(function () { toast(t("ui.next.msg.copied")); }, failed); });
   tool(t("ui.next.msg.quote"), function () {
     selectMessageQuote(entry); $("composer-text").focus();
   });
-  if (entry.role === "user") tool(t("ui.next.msg.again"), function () { $("composer-text").value = entry.text; $("composer-text").focus(); });
+  if (entry.turnId && time) tool(t("ui.next.calls.details"), function () { toggleReplyCalls(time); });
+  if (entry.role === "user" && entry.text && !watchOnly()) tool(t("ui.next.msg.again"), function () { editMessageCopy(entry.text); });
   return bar;
 }
 
@@ -343,7 +344,7 @@ function bubble(entry, bare) {
   }
   var at = messageTime(entry.messageAt !== undefined ? entry.messageAt : entry.at, entry);
   if (at) node.appendChild(at);
-  if (!bare) node.appendChild(messageTools(entry));
+  if (!bare) node.appendChild(messageTools(entry, at));
   if (entry.lost) node.appendChild(el("div", "why", t("ui.next.chat.notDelivered", { name: (next.agents[chat.agentId] || {}).name || "" })));
   // A reply that did not reach its chat says so on itself (INV-2849): the server marks the entry by the reply's own id (next-views-ui.ts).
   if (entry.undelivered && typeof undeliveredMark === "function") { node.dataset.undelivered = entry.undelivered.id; node.appendChild(undeliveredMark(entry.undelivered)); }
@@ -853,7 +854,7 @@ function renderChatSend() {
   status.textContent = pending ? t("ui.next.chat.sending") : chatComposer.notices.get(key) || (chatComposer.capture ? t("ui.next.calls.enabled") : "");
   status.hidden = !status.textContent;
   $("composer-send").disabled = watchOnly() || pending;
-  renderAttach(); renderStopSend();
+  renderAttach(); renderStopSend(); if (typeof drawCapture === "function") drawCapture();
 }
 
 async function sendMessage(now) {

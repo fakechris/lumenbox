@@ -941,7 +941,7 @@ export const UI_NEXT: Record<string, readonly [string, string]> = {
   "ui.next.chat.source.routine": ["定时任务", "Routine"],
   "ui.next.msg.copy": ["复制", "Copy"],
   "ui.next.msg.agent": ["智能体", "Agent"],
-  "ui.next.msg.again": ["再发一次", "Send again"],
+  "ui.next.msg.again": ["编辑后重发", "Edit and resend"],
   "ui.next.msg.copied": ["已复制", "Copied"],
   "ui.next.screen.upload": ["上传文件", "Upload a file"],
   "ui.next.screen.uploaded": ["已上传{name}", "Uploaded {name}"],

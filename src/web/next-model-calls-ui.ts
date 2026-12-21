@@ -61,8 +61,8 @@ function drawModelCall(row) {
   card.appendChild(el("div", "why", new Date(row.at).toLocaleString() + " · " +
     (row.purpose ? "" : t("ui.next.calls.ordinal", {round:row.round + 1, attempt:row.attempt}) + " · ") + metric(result.durationMs," ms")));
   card.appendChild(el("div", "why", t("ui.next.calls.metrics", {
-    input:metric(result.input), output:metric(result.output), read:metric(result.cacheRead), write:metric(result.cacheWrite),
-    first:metric(result.firstTextMs," ms")
+    input:metric(result.input), output:metric(result.output), read:metric(result.cacheRead), write:result.status === "completed" && result.cacheWrite == null ? t("ui.next.calls.unreported") : metric(result.cacheWrite),
+    first:!row.purpose && result.status === "completed" && result.firstTextMs == null ? t("ui.next.calls.noText") : metric(result.firstTextMs," ms")
   })));
   card.appendChild(el("div", "why", [result.responseModel, result.stop, result.failure].filter(Boolean).join(" · ")));
   card.appendChild(el("code", "why", row.id));
@@ -89,6 +89,13 @@ function drawModelCall(row) {
   }
   return card;
 }
+function toggleReplyCalls(time) {
+  var button = time.querySelector("button");
+  if (!button) return;
+  if (time.open || button.nextElementSibling.hidden) button.click();
+  time.open = !button.nextElementSibling.hidden;
+}
+
 function showModelCalls(button, entry, agentId) {
   var panel = button.nextElementSibling;
   if (!panel.hidden) { panel.hidden = true; panel.replaceChildren(); return; }
