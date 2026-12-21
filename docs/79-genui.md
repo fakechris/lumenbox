@@ -98,8 +98,14 @@ A2UI 的 `action` 载荷是 `{name, surfaceId, sourceComponentId, timestamp, con
 
 `~/.agentbox/surfaces.jsonl`（`SurfaceLedger`）：每行一个 surface 的**最新全量**消息串
 （agentId、conversation、surfaceId、messages、at），`deleteSurface` 写一行 `closed`。
-网页回放时，`transcript.ts` 从 `ShowUI` 的 `tool_use` 块里重建消息（与实时流同一段代码），
+网页回放时，`transcript.ts` 从 `ShowUI` 的 `tool_use` 块里重建消息，
 不读 ledger；ledger 是给飞书 adapter 在重启后重画、以及 attention 面板用的。
+
+重建与实时用同一套构建（INV-3357，2026-12-21）：`surfaceDrawOf`（`show-ui-catalog.ts`）对每个组件做
+`normalizeComponent`、对数据做同样的 `unwrapItems`，`compileSurface` 存下的整卡就是它的结果，有对照测试。
+在此之前，重放跳过了规范化：宿主接受过的卡片（Approve 顶层的 `context`、供应商把数组包成 `{"item": [...]}`）
+实时画对，页面重读对话后变成校验错误。宿主拒绝过的调用，重放时不画。页面从记录重建失败时保留已经画好的那一版，
+不用错误替换它。
 
 ## 7. 事件
 

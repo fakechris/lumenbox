@@ -224,10 +224,19 @@ function mountSurface(item) {
     item.processor = new window.A2UI.MessageProcessor([window.A2UI.catalog], function (action) { pressSurface(item, action); }, { validationConfig: window.A2UI.validation });
     item.processor.onSurfaceDeleted(function () { item.closed = true; item.body.textContent = ""; });
   }
+  var broke = null;
   while (item.applied < item.messages.length) {
-    try { item.processor.processMessages([item.messages[item.applied]]); } catch (error) { item.done.textContent = error.message; }
+    try { item.processor.processMessages([item.messages[item.applied]]); } catch (error) { broke = broke || error; }
     item.applied++;
   }
+  // A redraw that does not hold is not allowed to replace a card that did (INV-3357): the person keeps what they saw.
+  var kept = item.kept;
+  item.kept = null;
+  if (broke && kept) {
+    console.warn("card " + item.id + " kept as drawn: its record does not draw (" + broke.message + ")");
+    item.refused = JSON.stringify(item.messages);
+    item.processor = kept.processor; item.surface = kept.surface; item.messages = kept.messages; item.applied = kept.applied;
+  } else if (broke) item.done.textContent = broke.message;
   if (!item.surface) {
     var surface = item.processor.getSurface(item.id);
     if (!surface) return;
@@ -274,8 +283,12 @@ function feedSurface(id, title, messages, whole, conversation, callId) {
 function surfaceSync(item) {
   var base = item.base, after = base ? item.live.map(function (row) { return row.call; }).indexOf(base.call) + 1 : 0, want = base ? base.messages.slice() : [];
   item.live.slice(after).forEach(function (row) { if (!item.recorded[row.call]) want = want.concat(row.messages); });
+  if (item.refused === JSON.stringify(want)) return; // tried, and it does not draw: the card stays as it is
   if (JSON.stringify(want.slice(0, item.messages.length)) !== JSON.stringify(item.messages)) {
-    item.processor = null; item.surface = null; item.closed = false; item.applied = 0; item.body.textContent = t("ui.next.card.drawing");
+    // What is showing is kept until the rebuild holds (mountSurface).
+    if (item.surface && !item.closed) item.kept = { processor: item.processor, surface: item.surface, messages: item.messages, applied: item.applied };
+    item.processor = null; item.surface = null; item.closed = false; item.applied = 0;
+    if (!item.kept) item.body.textContent = t("ui.next.card.drawing");
   }
   item.messages = want;
 }

@@ -374,6 +374,8 @@ export function toDisplayEntries(
         if (!background) for (const job of resultText(block).match(JOB_ID) ?? []) started.add(job);
         tool.result = resultText(block);
         tool.isError = block.is_error === true;
+        // A card the host refused was never shown: the replay draws only what the person saw (INV-3357).
+        if (tool.isError) delete tool.surface;
         if (tool.delegate !== undefined) {
           const queued = SENT_RECEIPT.exec(tool.result);
           if (queued) tool.delegate.id = queued[1]!; else if (tool.isError || SENT_REFUSAL.test(tool.result)) tool.delegate.unsent = true;

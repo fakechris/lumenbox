@@ -23,7 +23,7 @@ import {
   type SurfaceRecord,
 } from "./show-ui.ts";
 import { DataContext, MessageProcessor, STRICT_VALIDATION } from "@a2ui/web_core/v0_9";
-import { tableColumns } from "./show-ui-catalog.ts";
+import { surfaceDrawOf, tableColumns } from "./show-ui-catalog.ts";
 import { dispatchTool, PERSON_FACING_TOOLS, FORK_WITHHELD_TOOLS } from "./tools.ts";
 
 import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
@@ -373,4 +373,25 @@ test("a chained {item: [A, {item: [B, …]}]} list flattens to the list, and \"t
   assert.deepEqual((table.columns as { key: string }[]).map(column => column.key), ["task", "owner", "status", "need"]);
   assert.equal(table.selectable, true);
   assert.equal(table.sortable, false);
+});
+
+test("a card is the same whether it is drawn live or replayed from the record, whatever the host had to read into it (INV-3357)", () => {
+  const cases: Record<string, unknown>[] = [
+    // What the tool's own description teaches: a context on the Approve, for both presses.
+    { surface: "a", components: [{ id: "root", component: "Column", children: ["ap"] }, { id: "ap", component: "Approve", title: "Go?", context: { plan: { path: "/plan" } } }], data: { plan: "A" } },
+    // A provider that wraps every nested array, in the components and in the data.
+    { surface: "b", components: [{ id: "root", component: "Column", children: { item: ["t", "rows"] } }, { id: "t", component: "Text", text: "Rows" },
+      { id: "rows", component: "Table", rows: { path: "/rows" }, selectable: "true" }], data: { rows: { item: [{ name: "a" }, { name: "b" }] } } },
+    // `type` for `component`, a path with spaces round it, and a patch after the data.
+    { surface: "c", components: [{ id: "root", type: "Column", children: ["f"] }, { id: "f", component: "FilePreview", path: " /home/box/work/a.md " }],
+      data: { n: 1 }, patch: [{ path: "/n", value: 2 }] },
+  ];
+  for (const input of cases) {
+    const live = compileSurface(input as never, undefined);
+    assert.ok(live.ok, JSON.stringify(live));
+    assert.deepEqual(surfaceDrawOf(input)!.messages, live.full, `replay of ${String(input.surface)} draws what the host stored`);
+    // And what is stored draws on the page's own strict processor, which is what turned the replay into an error.
+    const page = new MessageProcessor([showUiCatalog()], undefined, { validationConfig: STRICT_VALIDATION });
+    assert.doesNotThrow(() => page.processMessages(surfaceDrawOf(input)!.messages as never));
+  }
 });
