@@ -101,6 +101,13 @@ test("an Approve is two presses in a chat, Progress is a checklist, Code is fenc
   assert.deepEqual(card.lines.slice(3, 7), ["**f.ts**", "```", "x", "```"]);
   assert.equal(card.lines[7], "**Ship it?**");
   assert.deepEqual(card.buttons, [{ label: "Allow", name: "approve" }, { label: "Reject", name: "reject", context: { why: "no" } }]);
+  // A card in Chinese gets Chinese buttons where the agent named none; words it named are kept (INV-3360).
+  const zh = surfaceCard({ surfaceId: "z", agentName: "Ada", messages: [{ version: "v0.9", updateComponents: { surfaceId: "z", components: [
+    { id: "root", component: "Column", children: ["a", "b"] },
+    { id: "a", component: "Approve", title: "发布吗？" },
+    { id: "b", component: "Approve", title: "回滚吗？", approveLabel: "回滚", rejectLabel: "先不" },
+  ] } }] });
+  assert.deepEqual(zh.buttons.map(button => button.label), ["允许", "拒绝", "回滚", "先不"]);
   assert.equal(buttonText(card, card.buttons[0]!), '[Action "approve" on card d]');
 });
 
