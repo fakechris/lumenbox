@@ -13,11 +13,7 @@ import type { Grant, SecretView, Vault } from "../host/vault.ts";
 import type { CustomConnectorRecord } from "../host/custom-connectors.ts";
 import type { SiteSessionRecord } from "../protocol/browser-session.ts";
 import type { BrowserRequest, BrowserResponse } from "../protocol/index.ts";
-import {
-  maskAccountIdentifier,
-  type ApprovalDefaultMode,
-  type PermissionsPrefsStore,
-} from "../host/permissions-store.ts";
+import type { PolicyGate } from "../host/policy.ts";
 import type { Orchestrator } from "../host/orchestrator.ts";
 import { apiKeyId, commandName, internalName } from "../host/vault-names.ts";
 import { isOrgSecretId } from "../host/org-connectors.ts";
@@ -41,7 +37,8 @@ export interface RoutinePermissionSummary {
 export interface SecurityCenterDeps {
   vault: Vault;
   neededBy(): Record<string, string[]>;
-  prefs: PermissionsPrefsStore;
+  /** A person's "ask me before every step", kept by the policy gate (INV-2820). */
+  askModes: Pick<PolicyGate, "askMode" | "setAskMode">;
   connectors(opts: { admin: boolean; principalId?: string; visibleBoxIds: readonly string[] }): CustomConnectorRecord[];
   browserSites(): string[];
   browserSessions(): SiteSessionRecord[];
@@ -73,7 +70,7 @@ export interface SecurityCenterContext {
 export function securityCenterDeps(input: {
   vault: Vault;
   neededBy(): Record<string, string[]>;
-  orchestrator: Pick<Orchestrator, "permissionsPrefs" | "customConnectors" | "policy" | "scheduler">;
+  orchestrator: Pick<Orchestrator, "customConnectors" | "policy" | "scheduler">;
   browserSites(): string[];
   sessions: Pick<BrowserSessionsDeps, "store" | "dispatch">;
 }): SecurityCenterDeps {
@@ -81,7 +78,7 @@ export function securityCenterDeps(input: {
   return {
     vault: input.vault,
     neededBy: input.neededBy,
-    prefs: orchestrator.permissionsPrefs,
+    askModes: orchestrator.policy,
     connectors: opts => orchestrator.customConnectors.listVisible(opts),
     browserSites: input.browserSites,
     browserSessions: () => sessions.store.list(),
@@ -391,7 +388,7 @@ export async function securityCenterRoute(deps: SecurityCenterDeps, ctx: Securit
   }
 
   if (ctx.route === "GET /api/permissions") {
-    const pref = deps.prefs.get(ctx.principalId);
+    const pref = deps.askModes.askMode(ctx.principalId);
     const connectors = deps.connectors({ admin, principalId: ctx.principalId, visibleBoxIds: ctx.visibleBoxIds })
       .map(item => ({
         id: item.id,
@@ -447,7 +444,8 @@ export async function securityCenterRoute(deps: SecurityCenterDeps, ctx: Securit
     }
     const subject = ctx.principalId ?? "default";
     if (ctx.adminActRefused({ act: "permissions.default", subject, to: mode })) return true;
-    const saved = deps.prefs.setMode(ctx.principalId, mode as ApprovalDefaultMode);
+    const saved = deps.askModes.setAskMode(ctx.principalId, mode, ctx.principalId ?? "operator");
+    if (saved === undefined) { ctx.send(500, apiError("security-mode-unrecorded")); return true; }
     ctx.log(`permissions: default mode set to ${saved.defaultMode} (${subject})`);
     ctx.send(200, { ok: true, ...saved });
     return true;
@@ -458,7 +456,8 @@ export async function securityCenterRoute(deps: SecurityCenterDeps, ctx: Securit
     const grants = deps.standingGrants().filter(grant => (admin ? ctx.seesAgent(grant.agentId) : ownAgentSet.has(grant.agentId)));
     const subject = admin ? "all" : (ctx.principalId ?? "default");
     if (ctx.adminActRefused({ act: "permissions.reset", subject })) return true;
-    const saved = deps.prefs.reset(ctx.principalId);
+    const saved = deps.askModes.setAskMode(ctx.principalId, "important_only", ctx.principalId ?? "operator");
+    if (saved === undefined) { ctx.send(500, apiError("security-mode-unrecorded")); return true; }
     const by = ctx.principalId ?? "operator";
     let revokedCount = 0;
     for (const grant of grants) {
@@ -519,4 +518,22 @@ export async function revokeStoredBrowserSession(
     return false;
   }
   return removeFromStore(record.boxId, record.display, record.domain);
+}
+
+export function maskAccountIdentifier(raw: string): string {
+  const value = raw.trim();
+  if (!value) return "";
+  const at = value.indexOf("@");
+  if (at > 0 && at < value.length - 1) {
+    const user = value.slice(0, at);
+    const domain = value.slice(at + 1);
+    const dot = domain.lastIndexOf(".");
+    const maskedUser = `${user[0]}***`;
+    if (dot > 0 && dot < domain.length - 1) {
+      return `${maskedUser}@${domain[0]}***${domain.slice(dot)}`;
+    }
+    return `${maskedUser}@${domain[0]}***`;
+  }
+  if (value.length <= 2) return `${value[0]}***`;
+  return `${value.slice(0, 2)}***${value.slice(-1)}`;
 }

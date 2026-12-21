@@ -40,13 +40,13 @@ import { dirname, join } from "node:path";
 import { agentboxHome } from "../config.ts";
 import { decidingRule, type Rule, type RuleReader } from "./rules.ts";
 import { agentRulesFor, FULL_ACCESS_BY, FULL_ACCESS_RULE, hasFullAccess, type ToolPermissions } from "./tool-permissions.ts";
-import { askReasons, type GateVerdict, GateVerdicts, verdictOf } from "./gate-verdict.ts"; import { evaluateSpendBudget, type PolicyLimits, withCeiling } from "./policy-limits.ts"; import type { SpendLimits } from "./spend-limits.ts";
+import { askReasons, EVERY_STEP_ASKS, type GateVerdict, GateVerdicts, verdictOf } from "./gate-verdict.ts"; import { evaluateSpendBudget, listedForApproval, type PolicyLimits, withCeiling } from "./policy-limits.ts"; import type { SpendLimits } from "./spend-limits.ts";
 import { sideEffectOf, tierAsks, tierGateMode, type SideEffectTier, type TierGateMode } from "./side-effects.ts"; import { handsBack, levelAllows } from "./autonomy-level.ts";
 import { describeTaint, noteAllowedCall, type Taint, taintOf, TurnTaint } from "./egress-taint.ts";
 import { approvalReason, type Card, cardOf, describeRequest, fingerprintOf, tooLargeToApprove } from "./policy-describe.ts";import { consentPhrases, type Phrase } from "./activity-phrase.ts";
 import { exactLocalMatch, localRunOf, describeLocalRule, type LocalAsk, type LocalRule, localRuleCovers, localRuleFingerprint, localRuleOf } from "./local-consent.ts";
 import { isHostCommand, RUN_ON_HOST } from "./local-tool-names.ts";
-import { OnceGrants } from "./once-grants.ts";
+import { OnceGrants } from "./once-grants.ts"; import { type AskModeChoice, type ApprovalDefaultMode, AskModes, foldPrefsFile, NOBODY_NAMED } from "./ask-every-step.ts";
 import { type RoutineGrantLedger, type RoutineGrantVerdict, type RoutineOutboundCheck, verifyRoutineOutbound } from "./routine-grants.ts";
 import { type ApprovalEnding, ApprovalSettlements, type ApprovalWait, endedRow, type Unallowed } from "./approval-ending.ts";
 
@@ -111,7 +111,7 @@ export interface PendingApproval {
    * doors then skip their generic "go ahead now" note, which would tell the agent to retry a
    * call that is not waiting to be retried.
    */
-  harnessResumes?: boolean;
+  harnessResumes?: boolean; everyStep?: true; // everyStep (INV-2820): asked because the person chose "ask me before every step"
   /** Only "once" may be granted (INV-1309): a tainted turn's outbound call is never a standing grant. */
   onceOnly?: true; why?: string; taskLevel?: 1 | 2 | 3 | 4 | 5; tier?: SideEffectTier; // why: the agent's one-line case for the step, as its claim (INV-1651); taskLevel: the task it serves (INV-1650) — the card's background
 }
@@ -232,8 +232,8 @@ export interface PolicyGateOptions {
   spendLines?: () => Pick<SpendLimits, "alertsOnly" | "rollingAlert" | "ceiling"> | undefined;
   /** The hosts an agent's box may reach (its bundles' egressHosts), for the taint rule (INV-1309). Absent: none. */
   egressAllow?: (agentId: string) => readonly string[];
-  /** Per-principal default approval mode (`important_only` | `always_ask`, INV-2791). */
-  approvalDefaultMode?: (principalId?: string) => "important_only" | "always_ask";
+  /** Whose "ask me before every step" a call is under (ask-every-step.ts): absent, the principal named on the call. */
+  askingPerson?: (principalId: string | undefined, agentId: string | undefined) => string | undefined;
   /** Host-side hash-bound routine outbound grant ledger (INV-2961). */
   routineGrants?: RoutineGrantLedger;
   now?: () => Date;
@@ -262,7 +262,7 @@ export class PolicyGate {
   /** What a reusable grant belongs to: the box (INV-539). */
   private readonly subjectOf: (agentId: string) => string;
   private readonly egressAllow: (agentId: string) => readonly string[];
-  private readonly approvalDefaultMode: (principalId?: string) => "important_only" | "always_ask";
+  private readonly askingPerson: NonNullable<PolicyGateOptions["askingPerson"]>; private readonly askModes = new AskModes();
   private readonly routineGrants: RoutineGrantLedger | undefined;
   /** Turns that read a secret (INV-1309) or outside content (INV-1366, per `externalTool`, set by the orchestrator). */
   readonly taint = new TurnTaint();
@@ -322,9 +322,9 @@ export class PolicyGate {
     // which; the agent's own id when nobody wired it, which is what a unit test is.
     this.subjectOf = options.boxOf ?? ((agentId: string) => agentId);
     this.egressAllow = options.egressAllow ?? (() => []);
-    this.approvalDefaultMode = options.approvalDefaultMode ?? (() => "important_only");
+    this.askingPerson = options.askingPerson ?? (principalId => principalId);
     this.routineGrants = options.routineGrants;
-    this.replay();
+    this.replay(); foldPrefsFile(join(dirname(this.path), "permissions-prefs.json"), this.askModes, event => this.append(event), this.log);
   }
 
   // ── the question ────────────────────────────────────────────────────────────────────
@@ -437,6 +437,13 @@ export class PolicyGate {
   notifyMandateStale(taskId: string, by: string, reasons: readonly string[]): void { this.append({ at: this.now().toISOString(), kind: "mandate-stale", taskId, by, reasons: [...reasons] }); }
   /** What the operator's configuration requires, for the Configure dialog's greyed chips (INV-1664). */
   floorContext(): { rules: readonly Rule[]; approvalTools: readonly string[]; tierGate: TierGateMode | undefined } { return { rules: this.rules?.list() ?? [], approvalTools: this.limits.approvalRequiredTools, tierGate: this.limits.tierGate ?? "shadow" }; }
+  /** A person's "ask me before every step" (ask-every-step.ts), read and changed here, the one place it is kept; a change that cannot be recorded is not made. */
+  askMode(principalId: string | undefined, agentId?: string): AskModeChoice { return this.askModes.get(this.askingPerson(principalId, agentId) ?? NOBODY_NAMED); }
+  setAskMode(principalId: string | undefined, mode: ApprovalDefaultMode, by: string): AskModeChoice | undefined {
+    const event = { at: this.now().toISOString(), kind: "ask-mode" as const, principal: this.askingPerson(principalId, undefined) ?? NOBODY_NAMED, mode, by };
+    if (!this.append(event)) return undefined;
+    this.askModes.note(event); return this.askMode(principalId);
+  }
   rulesHash(): string | undefined { return this.rules?.currentHash() || undefined; } // The rule set as loaded now, for a mandate to be granted and checked under.
   notifyReplyRefused(purpose: string, chatKey: string, reason: string): void { this.append({ at: this.now().toISOString(), kind: "reply-refused", purpose, chatKey, reason }); }
   notifyObserved(slug: string, would: string): void { this.append({ at: this.now().toISOString(), kind: "observed", slug, would }); }
@@ -525,13 +532,15 @@ export class PolicyGate {
     const fullAccess = this.fullAccessNow(request.agentId, request.turnId);
     if (routineGrant !== undefined && !routineGrant.allowed && !fullAccess) return { decision: { allow: false, reason: routineGrant.message, outboxAsk: true } };
     const hostBoxAsk = request.onHostBox === true ? hostBoxWrite(request.tool, request.input) : undefined;
-    const defaultAlwaysAsk = this.approvalDefaultMode(request.principalId) === "always_ask" && !handsBack(request.tool, request.input, undefined);
+    // Every step but handing back: talking to the person, and moving the task this turn serves (dispatch says which, `handsBack`).
+    const defaultAlwaysAsk = this.askMode(request.principalId, request.agentId).defaultMode === "always_ask" && !request.handsBack && !request.routineCheck && !handsBack(request.tool, request.input, undefined);
     const configuredAsk = this.needsApproval(request) || (gate === "enforce" && tierWouldAsk) || defaultAlwaysAsk || byLevel === "ask" || hostBoxAsk !== undefined || later !== undefined;
     const mustAsk = (request.gateway !== undefined && this.limits.approvalRequiredTools.includes("UseMcpTool")) || isHostCommand(request.tool) || request.local !== undefined || request.irreversible !== undefined || this.lastTaint !== undefined || request.reviewAsks !== undefined;
     // A person's own "always ask me" is theirs to lift: an operator's allow rule loosens the installation's lists, not it.
     const asks = rule?.effect === "ask" || mustAsk || defaultAlwaysAsk || (configuredAsk && rule?.effect !== "allow");
     this.lastAsks = askReasons({ ...(rule !== undefined ? { rule } : {}), hostCommand: isHostCommand(request.tool), ...(request.irreversible !== undefined ? { irreversible: request.irreversible } : {}), tainted: this.lastTaint !== undefined, ...(request.reviewAsks !== undefined ? { reviewAsks: request.reviewAsks } : {}),
       approvalList: this.needsApproval({ ...request, irreversible: undefined }) && !isHostCommand(request.tool), ...(gate === "enforce" && tierWouldAsk ? { tierEnforced: tier } : {}), ...(byLevel === "ask" && request.taskLevel !== undefined ? { levelAsks: request.taskLevel } : {}), ...(hostBoxAsk !== undefined ? { hostBoxWrite: hostBoxAsk } : {}), ...(later !== undefined ? { runLater: later.path } : {}) });
+    if (defaultAlwaysAsk) this.lastAsks.unshift(EVERY_STEP_ASKS);
     // What full access never lifts: the asking person's own "always ask me" (an agent's room to act is not their consent),
     // and a command on the host itself, whose approval is its own (docs/130). A command in a folder the person connected
     // (local_run) runs under that folder's own grant, as it did.
@@ -653,7 +662,7 @@ export class PolicyGate {
       requestedAt: this.now().toISOString(), tier, ...cardOf({ why: request.why, taskLevel: request.taskLevel, phrase: consentPhrases(request.tool, request.input), local: request.local }),
       // A write on this computer is answered once (INV-2394), like a tainted turn's call.
       ...(this.lastTaint !== undefined || request.desktopBatch || (request.local !== undefined && request.local.kind !== "run") ? { onceOnly: true as const } : {}),
-      ...(request.harnessResumes === true ? { harnessResumes: true } : {}),
+      ...(request.harnessResumes === true ? { harnessResumes: true } : {}), ...(defaultAlwaysAsk && this.lastAsks.length === 1 ? { everyStep: true as const } : {}),
     };
     this.awaiting.set(fingerprint, approval);
     this.log(`waiting for a person to approve: ${description}`);
@@ -702,7 +711,7 @@ export class PolicyGate {
     // Not for work whose task stops before acting on the world (L1, L2): that scope is never lifted, here as for a tool call.
     const scoped = input.taskLevel !== undefined && levelAllows(input.taskLevel, "reach") === "deny";
     // Not when the asking person chose to be asked every time; connecting a folder is the person's picker's alone.
-    const keptAsk = input.local?.kind === "folder" || this.approvalDefaultMode(input.principalId) === "always_ask";
+    const keptAsk = input.local?.kind === "folder" || this.askMode(input.principalId, input.agentId).defaultMode === "always_ask";
     // Read as a tool call in the same turn reads it: off now is off, and on is taken from the next turn.
     if (!keptAsk && !scoped && this.fullAccessNow(input.agentId, input.turnId)) {
       this.log(`allowed on full access: ${input.description}`);
@@ -719,19 +728,7 @@ export class PolicyGate {
     return approval;
   }
 
-  private needsApproval(request: Extract<PolicyRequest, { kind: "tool" }>): boolean {
-    // Host execution always asks, by construction rather than by configuration: it is
-    // the one tool that runs outside the box, and an operator turning it off is done
-    // by not enabling it at all, not by trusting an empty approval list.
-    if (isHostCommand(request.tool)) return true;
-    // The box saw a payment, a publish, a delete, an authorisation. Not configurable off:
-    // the operator's lists say which tools always ask; this says this call must.
-    if (request.irreversible !== undefined) return true;
-    if (this.limits.approvalRequiredTools.includes(request.tool)) return true;
-    const command = typeof request.input.command === "string" ? request.input.command : "";
-    if (command === "") return false;
-    return this.limits.approvalRequiredCommands.some(needle => command.includes(needle));
-  }
+  private needsApproval = (request: Extract<PolicyRequest, { kind: "tool" }>): boolean => listedForApproval(this.limits, request);
 
   // ── what a person does ──────────────────────────────────────────────────────────────
 
@@ -972,6 +969,7 @@ export class PolicyGate {
         case "approval-revoked":
           this.always.delete(event.fingerprint);
           break;
+        case "ask-mode": this.askModes.note(event); break;
         case "approval-denied":
         case "approval-expired": case "approval-withdrawn": case "approval-used": {
           if (event.kind !== "approval-used") this.verdicts.settle(event.id, event.kind === "approval-denied" ? "refused" : event.kind === "approval-expired" ? "expired" : "withdrawn");
@@ -992,7 +990,7 @@ export class PolicyGate {
           `${this.stopped.size} agent(s) stopped`
       );
     }
-    if (lines.length > COMPACT_AT) compactPolicyLog(this.path, lines, this.standingGrants(), this.log);
+    if (lines.length > COMPACT_AT) compactPolicyLog(this.path, lines, this.standingGrants(), this.log, this.askModes.restated());
   }
 }
 

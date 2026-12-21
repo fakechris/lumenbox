@@ -100,6 +100,8 @@ function approvalCard(approval, agent) {
   // The action in one sentence is what is decided, so it stays visible (INV-2422); the exact text sits behind details.
   if (approval.runLater) box.appendChild(kept(el("b", "", t("ui.consent.runLater", { path: approval.runLater.path, who: t("ui.consent.runLaterBy." + approval.runLater.by) }))));
   else box.appendChild(kept(el("b", "", consentWords(approval))));
+  // Why it is asked at all, when it is the reader's own choice to be asked at every step (INV-2820): seen, not behind details.
+  if (approval.everyStep) box.appendChild(kept(el("div", "why", t("ui.next.card.everyStep", { name: agent.name }))));
   var more = cardMore(box);
   if (approval.why) more.appendChild(el("div", "why", t("ui.next.card.says", { name: agent.name, why: approval.why })));
   // The exact text is what is consented to, and what "always" covers: there on demand, as a message's details are.

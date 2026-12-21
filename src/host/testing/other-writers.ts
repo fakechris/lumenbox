@@ -69,9 +69,9 @@ export const otherWriters = new Map<string, string>([
   // Administrative identity, consent policy, spend settings and standing grants. Distinct from request custody.
   ["host/activations.ts", "appendLineDurably"],
   ["host/admin-ledger.ts", "appendLineDurably:2 writeSync:2"],
+  ["host/ask-every-step.ts", "renameSync"],
   ["host/guests.ts", "appendLine:3"],
   ["host/mcp-capabilities.ts", "appendLine"],
-  ["host/permissions-store.ts", "renameSync writeFileSync"],
   ["host/policy-compact.ts", "archiveSettled renameSync writeFileSync"],
   ["host/policy.ts", "appendLine appendLineDurably"],
   ["host/poppy/identity.ts", "writeFileSync"],

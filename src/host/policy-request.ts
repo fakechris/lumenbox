@@ -76,6 +76,10 @@ export type PolicyRequest =
       };
       /** Set by dispatch for fork consent bubbling (INV-2603): the harness resumes the child in place. */
       harnessResumes?: boolean;
+      /** The call hands the turn's own task back (autonomy-level.ts `handsBack`, with the task this turn serves): set by dispatch, never by the model. */
+      handsBack?: true;
+      /** The host's own check before a routine's timed window (routine-check.ts): no agent step, so a person's "ask me before every step" is not asked. */
+      routineCheck?: true;
       /** The caller's wait on an approval that was allowed (approval-ending.ts): never set by the model. */
       waited?: ApprovalWait;
     };

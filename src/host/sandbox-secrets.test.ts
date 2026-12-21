@@ -170,10 +170,8 @@ test("a sandbox grant and a host resolution have different effects on the same l
   const { context, vault, dir, sent, cleanup } = world();
   t.after(cleanup);
   const id = "REPORT_KEY", turnId = "report";
-  let alwaysAsk = false;
   const policy = new PolicyGate({
     path: join(dir, "policy.jsonl"), egressAllow: () => ["reports.example"],
-    approvalDefaultMode: () => alwaysAsk ? "always_ask" : "important_only",
   });
   const c = { ...context("ada"), policy, turnId, boxKind: "docker" as const };
   const fetchAllowed = (host: string) => policy.check({
@@ -204,7 +202,7 @@ test("a sandbox grant and a host resolution have different effects on the same l
   assert.equal(policy.pending()[0]?.onceOnly, true);
   policy.agentPermissions = () => ({ fullAccess: true });
   assert.equal(fetchAllowed("third.example"), true, "standing consent can cover a later fetch");
-  alwaysAsk = true;
+  policy.setAskMode(undefined, "always_ask", "test");
   assert.equal(fetchAllowed("third.example"), false, "the person's always-ask setting still applies");
   assert.deepEqual(policy.taint.sourcesOf(turnId), ["vault"]);
 });

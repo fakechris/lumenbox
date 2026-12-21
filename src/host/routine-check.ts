@@ -147,7 +147,7 @@ export function boxCheck(host: CheckBoxHost, outbound?: () => import("./routine-
       const cursor = trial === undefined ? state : "/tmp/routine-check-" + posix.basename(state);
       const command = checkCommand(skill.path, skill.check, cursor, trial === "fresh", trial !== undefined);
       if (command === undefined) return { verdict: "failed", said: "its skill's folder cannot be named on a shell line" };
-      const gated = await routineShellGate({ kind: "tool", agentId: record.id, agentName: record.profile.name, tool: "bash", input: { command } }, {
+      const gated = await routineShellGate({ kind: "tool", agentId: record.id, agentName: record.profile.name, tool: "bash", input: { command }, routineCheck: true }, {
         agent: record, policy: host.policy, routineOutbound: outbound?.(), check: skill,
         boxKind: place.kind, boxWorkDir: place.workDir, conversation: routineConversation(skill.slug),
       });

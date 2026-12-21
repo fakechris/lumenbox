@@ -9,6 +9,7 @@ import { envNumber } from "../config.ts";
 import { archiveSettled } from "./jsonl.ts";
 import type { StandingGrant } from "./policy.ts";
 import { standingGrantEvent } from "./policy-events.ts";
+import type { AskModeEvent } from "./ask-every-step.ts";
 
 export const COMPACT_AT = envNumber("AGENTBOX_POLICY_COMPACT_AT", 20_000);
 const KEEP_ON_COMPACT = envNumber("AGENTBOX_POLICY_KEEP", 5_000);
@@ -17,20 +18,21 @@ const KEEP_ON_COMPACT = envNumber("AGENTBOX_POLICY_KEEP", 5_000);
 function isRestatement(line: string): boolean {
   try {
     const event = JSON.parse(line) as { kind?: unknown; by?: unknown };
-    return event.kind === "approval-granted-always" && event.by === "compaction";
+    return (event.kind === "approval-granted-always" || event.kind === "ask-mode") && event.by === "compaction";
   } catch {
     return false;
   }
 }
 
 /** Rewrites the log with what still matters, so it does not grow without bound. */
-export function compactPolicyLog(path: string, lines: readonly string[], grants: readonly StandingGrant[], log: (line: string) => void): void {
+export function compactPolicyLog(path: string, lines: readonly string[], grants: readonly StandingGrant[], log: (line: string) => void, choices: readonly AskModeEvent[] = []): void {
   try {
     // Standing grants are re-stated ahead of the tail: a grant given months ago is
     // still in force, and a compaction that keeps only recent events must not
     // silently turn "always" back into "ask me every time". A rule about this computer
     // (INV-2394) is re-stated with its rule.
-    const standing = grants.map(grant => JSON.stringify(standingGrantEvent(grant, "compaction")));
+    // So is each person's "ask me before every step" (INV-2820).
+    const standing = [...choices.map(choice => JSON.stringify(choice)), ...grants.map(grant => JSON.stringify(standingGrantEvent(grant, "compaction")))];
     const kept = [...standing, ...lines.slice(-KEEP_ON_COMPACT)];
     // What leaves the live file goes to the archive first: moved, never lost. Except the
     // grants an earlier compaction re-stated: each is a copy of a line already archived or

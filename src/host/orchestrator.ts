@@ -1,6 +1,6 @@
 import { agentTargetByName, earliestAgent } from "../identity-target.ts";
 import { readPause, writePause } from "../agents/pause.ts";
-import { PermissionsPrefsStore } from "./permissions-store.ts";
+import { askingPersonIn } from "./ask-every-step.ts";
 import { CustomConnectorStore, customConnectorsToMcpConfigs } from "./custom-connectors.ts";
 import { GovernanceLedger, resourceKey, routineResource } from "./work-governance.ts";
 import { ResultChecks } from "./result-check-policy.ts";
@@ -418,12 +418,11 @@ export class Orchestrator {
    */
   readonly usage = new UsageLog(); spendLimits?: SpendLimits; // each agent's spend lines, set by the web server (INV-1615)
 
-  readonly permissionsPrefs = new PermissionsPrefsStore(agentboxHome());
   readonly routineGrants = new RoutineGrantLedger({ path: join(agentboxHome(), "routine-grants.jsonl"), log: line => console.error(`[routine-grants] ${line}`) });
   /** One gate per process, with the append-only usage log as its spend source. */
   readonly policy = new PolicyGate({
     routineGrants: this.routineGrants,
-    approvalDefaultMode: principalId => this.permissionsPrefs.get(principalId).defaultMode,
+    askingPerson: askingPersonIn(agentId => this.registry.boxOf(agentId).members), // INV-2820
     boxOf: agentId => {
       try {
         return this.registry.boxOf(agentId).id;
