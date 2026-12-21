@@ -15,6 +15,7 @@ export const UI_NEXT_UNREAD: Record<string, readonly [string, string]> = {
   "ui.next.chat.readMore": ["展开全文", "Read more"],
   "ui.next.chat.readLess": ["收起", "Show less"],
   "ui.next.card.allowMore": ["更多允许范围", "More allow options"],
+  "ui.next.card.everyStep": ["因为你选择了每一步都先问你，{name}在这一步等你确认。", "Asked because you chose to be asked at every step: {name} waits for you here."],
   "ui.next.act.retry": ["重试", "Retry"],
   // A reply that did not reach its chat (INV-2849): its row under "Needs you" and in its conversation.
   "ui.next.reply.fate.unknown": ["这条回复没有确认送达聊天：对方可能收到了，也可能没有。{when}", "This reply was not confirmed delivered to the chat: it may or may not have arrived. {when}"],

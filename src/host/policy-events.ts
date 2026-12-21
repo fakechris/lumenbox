@@ -10,6 +10,7 @@ import type { PendingApproval } from "./policy.ts";
 import { type Card, cardOf } from "./policy-describe.ts";
 import type { RunLaterFinding } from "./run-later-paths.ts";
 import type { SideEffectTier } from "./side-effects.ts";
+import type { AskModeEvent } from "./ask-every-step.ts";
 
 /** One line of the policy log. Append-only, replayed to derive current state. */
 export type PolicyEvent =
@@ -58,7 +59,8 @@ export type PolicyEvent =
   | { at: string; kind: "approval-revoked"; fingerprint: string; by: string }
   | { at: string; kind: "approval-denied" | "approval-expired"; id: string; by: string; reason?: string } // expired: nobody answered in the time it could wait (INV-1622)
   | { at: string; kind: "approval-withdrawn"; id: string; by: string; why: Withdrawal; reason?: string } // taken back with what it was for: a stopped turn, a cancelled work, a removed agent (INV-2849)
-  | { at: string; kind: "approval-used"; id: string; rule?: string }; // rule: which standing rule about this computer allowed it (INV-2394)
+  | { at: string; kind: "approval-used"; id: string; rule?: string } // rule: which standing rule about this computer allowed it (INV-2394)
+  | AskModeEvent; // a person's "ask me before every step" (INV-2820)
 
 /** A grant that outlives the moment: same agent, same exact action, until revoked. */
 export interface StandingGrant {

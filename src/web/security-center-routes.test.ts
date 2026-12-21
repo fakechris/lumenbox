@@ -10,9 +10,9 @@ import { resolveHostSecrets } from "../host/host-secrets.ts";
 import { sandboxSecretsFor } from "../host/sandbox-secrets.ts";
 import { Vault } from "../host/vault.ts";
 import { migratePersonalBoxGrants } from "../host/vault-box-grants.ts";
-import { maskAccountIdentifier, PermissionsPrefsStore } from "../host/permissions-store.ts";
+import { PolicyGate } from "../host/policy.ts";
 import { BrowserSessionStore } from "../host/browser-session-store.ts";
-import { revokeStoredBrowserSession, securityCenterRoute, type SecurityCenterContext, type SecurityCenterDeps } from "./security-center-routes.ts";
+import { maskAccountIdentifier, revokeStoredBrowserSession, securityCenterRoute, type SecurityCenterContext, type SecurityCenterDeps } from "./security-center-routes.ts";
 import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
 
 useTempDirCleanup();
@@ -27,7 +27,7 @@ test("maskAccountIdentifier masks email and username identifiers without leaking
 test("securityCenterRoute enforces member isolation, hides plaintext, and supports permissions ledger + reset (INV-2778)", async () => {
   const dir = tempDir("inv2778-");
   const vault = new Vault(join(dir, "vault.json"), join(dir, "vault-audit.jsonl"));
-  const prefs = new PermissionsPrefsStore(dir);
+  const askModes = new PolicyGate({ path: join(dir, "policy.jsonl") });
   const sessions = new BrowserSessionStore(dir);
   const standing = [
     { fingerprint: "fp-alice", agentId: "agent-alice", description: "git status" },
@@ -63,7 +63,7 @@ test("securityCenterRoute enforces member isolation, hides plaintext, and suppor
   const deps: SecurityCenterDeps = {
     vault,
     neededBy: () => ({}),
-    prefs,
+    askModes,
     connectors: () => [],
     browserSites: () => ["intranet.example.com"],
     browserSessions: () => sessions.list(),
@@ -173,6 +173,7 @@ test("securityCenterRoute enforces member isolation, hides plaintext, and suppor
   const setMode = await call("POST /api/permissions/default", "driver", { defaultMode: "always_ask" });
   assert.equal(setMode.status, 200);
   assert.equal(setMode.body.defaultMode, "always_ask");
+  assert.equal(askModes.askMode("alice").defaultMode, "always_ask", "the page writes the gate's own record (INV-2820)");
 
   // 7. Clear sandbox browser cookies clears only alice's box, not bob's
   const clearRes = await call("POST /api/permissions/clear-browser", "driver");
@@ -198,7 +199,7 @@ test("securityCenterRoute enforces member isolation, hides plaintext, and suppor
 test("INV-2792: personal install usability & box: migration, per-owner site isolation, admin non-overwrite, usable username, and untrimmed value", async () => {
   const dir = tempDir("inv2792-");
   const vault = new Vault(join(dir, "vault.json"), join(dir, "vault-audit.jsonl"));
-    const prefs = new PermissionsPrefsStore(dir);
+    const askModes = new PolicyGate({ path: join(dir, "policy.jsonl") });
     const call = async (route: string, role: "admin" | "driver", body: Record<string, unknown>, opts: { principalId?: string; personalBoxId?: string; isOrganisation?: boolean } = {}) => {
       let status = 0;
       let payload: any = null;
@@ -206,7 +207,7 @@ test("INV-2792: personal install usability & box: migration, per-owner site isol
         {
           vault,
           neededBy: () => ({}),
-          prefs,
+          askModes,
           connectors: () => [],
           browserSites: () => [],
           browserSessions: () => [],
@@ -325,7 +326,7 @@ test("INV-2808: on an organisation the signed-out operator's page read and start
   vault.setSecret({ id: "ALICE_KEY", value: "alice-value", grants: [{ holder: "box:box-alice" }] });
   const before = vault.list().map(s => ({ id: s.id, grants: s.grants }));
   const deps: SecurityCenterDeps = {
-    vault, neededBy: () => ({}), prefs: new PermissionsPrefsStore(dir), connectors: () => [], browserSites: () => [], browserSessions: () => [],
+    vault, neededBy: () => ({}), askModes: new PolicyGate({ path: join(dir, "policy.jsonl") }), connectors: () => [], browserSites: () => [], browserSessions: () => [],
     revokeBrowserSession: async () => true, standingGrants: () => [], revokeStanding: () => false, routines: () => [],
   };
   let lastReply: any = null;
@@ -359,7 +360,7 @@ test("INV-2808: on an organisation the signed-out operator's page read and start
 test("INV-2793: offline clear returns 503 & keeps records, members cannot touch shared sandboxes/agents, ledger records each box and actor", async () => {
   const dir = tempDir("inv2793-");
   const vault = new Vault(join(dir, "vault.json"), join(dir, "vault-audit.jsonl"));
-  const prefs = new PermissionsPrefsStore(dir);
+  const askModes = new PolicyGate({ path: join(dir, "policy.jsonl") });
   const sessions = new BrowserSessionStore(dir);
   sessions.upsert({ boxId: "box-alice", display: 1, domain: "mail.example.com", origin: "https://mail.example.com", cookieCount: 3, storageKeys: 0, source: "chrome", importedAt: "2026-12-06T00:00:00Z" });
   sessions.upsert({ boxId: "box-team", display: 1, domain: "admin.example.com", origin: "https://admin.example.com", cookieCount: 9, storageKeys: 0, source: "chrome", importedAt: "2026-12-06T00:00:00Z" });
@@ -391,7 +392,7 @@ test("INV-2793: offline clear returns 503 & keeps records, members cannot touch 
       {
         vault,
         neededBy: () => ({}),
-        prefs,
+        askModes,
         connectors: () => [],
         browserSites: () => ["mail.example.com", "admin.example.com"],
         browserSessions: () => sessions.list(),

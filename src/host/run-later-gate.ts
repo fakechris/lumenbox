@@ -39,7 +39,8 @@ export function toolGateRequest(name: string, input: Record<string, unknown>, co
   // Nor does a note or a report kept in the work folder, away from the agent's own skills, routines and memory (INV-2407).
   const own = { work: workDir(box), apart: [skillsDir(box), orgSkillsDir(box), memoryDir(box), standingRoot(box), templatesDir(box)], runsLater: (path: string) => runLaterPath(path) !== undefined };
   const report = !external && keepsOwnWork(name, asked, own, task?.id);
-  const level = (!external && handsBack(name, asked, task?.id)) || report ? undefined : task?.level;
+  const handing = !external && handsBack(name, asked, task?.id);
+  const level = handing || report ? undefined : task?.level;
   const inFork = isForkConversation(context.conversation);
   const fork = inFork && context.conversation !== undefined
     ? context.pendingWork?.forks?.byChildConversation(context.agent.id, context.conversation)
@@ -63,6 +64,7 @@ export function toolGateRequest(name: string, input: Record<string, unknown>, co
     ...(context.callerName !== undefined ? { principalName: context.callerName } : {}),
     ...(report && name !== "DeliverFile" && (task?.level === 1 || task?.level === 2) ? { reportPath: String(asked.path) } : {}),
     ...(level !== undefined ? { taskLevel: level, defaultTaskLevel: task?.levelBy === "rule" } : {}),
+    ...(handing ? { handsBack: true as const } : {}), // handing its own task back is not a step a person asked to approve (INV-2820)
     ...(context.boxKind === "host" ? { onHostBox: true as const } : {}), // a write on the person's own machine asks (INV-1700)
     ...(context.turnId !== undefined ? { turnId: context.turnId } : {}),
     ...(context.toolUseId !== undefined ? { callId: context.toolUseId } : {}), // the step the verdict is drawn on (INV-1664)

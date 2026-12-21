@@ -224,8 +224,8 @@ test("full access leaves a person's own 'always ask me' in force, for calls and 
     const gate = new PolicyGate({
       path: join(dir, "policy.jsonl"), rules: new RuleStore(join(dir, "rules")),
       limits: { budgetWindowHours: 24, wakesPerWindow: 30, wakeWindowMinutes: 10, approvalRequiredTools: ["write_file"], approvalRequiredCommands: [], tierGate: "off" },
-      approvalDefaultMode: principal => (principal === "p-careful" ? "always_ask" : "important_only"),
     });
+    gate.setAskMode("p-careful", "always_ask", "p-careful");
     gate.agentPermissions = () => ({ fullAccess: true });
     const run = (principalId: string, callId: string) => gate.check({ kind: "tool", agentId: "a-1", agentName: "Nova", tool: "write_file", input: { path: "/x" }, callId, principalId } as never);
     assert.equal(run("p-default", "c1").allow, true, "a person with the default: full access acts");
@@ -235,8 +235,8 @@ test("full access leaves a person's own 'always ask me' in force, for calls and 
     const ruled = new PolicyGate({
       path: join(dir, "policy-ruled.jsonl"), rules: new RuleStore(join(dir, "rules")),
       limits: { budgetWindowHours: 24, wakesPerWindow: 30, wakeWindowMinutes: 10, approvalRequiredTools: ["write_file"], approvalRequiredCommands: [], tierGate: "off" },
-      approvalDefaultMode: principal => (principal === "p-careful" ? "always_ask" : "important_only"),
     });
+    ruled.setAskMode("p-careful", "always_ask", "p-careful");
     for (const full of [true, false]) {
       ruled.agentPermissions = () => (full ? { fullAccess: true } : {});
       const call = (principalId: string, callId: string) => ruled.check({ kind: "tool", agentId: "a-1", agentName: "Nova", tool: "write_file", input: { path: "/x" }, callId: `${callId}-${full}`, principalId } as never).allow;

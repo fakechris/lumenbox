@@ -5,6 +5,7 @@
  */
 
 import type { TierGateMode } from "./side-effects.ts";
+import { isHostCommand } from "./local-tool-names.ts";
 
 export interface PolicyLimits {
   /**
@@ -138,4 +139,19 @@ export function evaluateSpendBudget(
       `which is at or over its ${budget} budget. No further model calls will be made until the ` +
       `window rolls over or the budget is raised. Stop here and say so.`,
   };
+}
+
+/** Whether the installation's configuration says this call asks: its lists, and the two that are not configurable off. */
+export function listedForApproval(limits: Pick<PolicyLimits, "approvalRequiredTools" | "approvalRequiredCommands">, request: { tool: string; input: Record<string, unknown>; irreversible?: string | undefined }): boolean {
+  // Host execution always asks, by construction rather than by configuration: it is
+  // the one tool that runs outside the box, and an operator turning it off is done
+  // by not enabling it at all, not by trusting an empty approval list.
+  if (isHostCommand(request.tool)) return true;
+  // The box saw a payment, a publish, a delete, an authorisation. Not configurable off:
+  // the operator's lists say which tools always ask; this says this call must.
+  if (request.irreversible !== undefined) return true;
+  if (limits.approvalRequiredTools.includes(request.tool)) return true;
+  const command = typeof request.input.command === "string" ? request.input.command : "";
+  if (command === "") return false;
+  return limits.approvalRequiredCommands.some(needle => command.includes(needle));
 }

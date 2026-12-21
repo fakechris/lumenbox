@@ -482,6 +482,7 @@ export const SERVER_ERRORS = {
   "err.security-personal-needs-person": ["组织部署中未登录的运维令牌没有个人范围：请登录后保存个人凭据，或选择组织范围。", "The signed-out operator of an organisation has no personal scope: sign in to save a personal credential, or choose the organisation scope."],
   "err.security-secret-not-found": ["未找到该凭据。", "Credential not found."],
   "err.security-mode-invalid": ["默认询问策略只能是 important_only 或 always_ask。", "Default approval mode must be important_only or always_ask."],
+  "err.security-mode-unrecorded": ["这项选择未能写入审批记录，所以没有生效。请稍后再试。", "The choice could not be written to the approval record, so it has not changed. Try again shortly."],
   "err.security-sandbox-offline": ["目标沙盒当前离线，未能清除浏览器 Cookie；记录已保留，请在沙盒恢复在线后重试。", "Target sandbox is offline, so browser cookies could not be cleared. Records were kept; retry once the sandbox is online."],
   // ── skills health & toggle (INV-2780) ────────────────────────────────────────────────────────
   "err.skills-denied": ["你没有权限查看或调整技能状态。", "Permission denied."],

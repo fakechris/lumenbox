@@ -37,6 +37,9 @@ export function ruleWords(rule: Rule): string {
   return rule.source === "agent" ? `the agent's setting (${rule.name})` : `operator rule ${rule.id}`;
 }
 
+/** Why a call asked when the person chose to be asked before every step (INV-2820): no rule or full access lifts it. */
+export const EVERY_STEP_ASKS = "the person chose to be asked before every step";
+
 /** Everything that made a call ask, strongest first; empty when nothing did. */
 export function askReasons(facts: {
   rule?: Rule;
