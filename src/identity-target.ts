@@ -8,12 +8,15 @@ export function namedTarget<T extends { id: string; name?: string }>(rows: reado
   return matches.length === 1 ? matches[0] : undefined;
 }
 
+/** Deleted and inaccessible agent IDs must never be interpreted as new display names. */
+export const isAgentId = (key: string) => /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(key);
+
 type Agent = { id: string; profile: { name: string } };
 export function agentTargetByName<T extends Agent>(rows: readonly T[], value: unknown): T | undefined {
   if (typeof value !== "string" || !value.trim()) return;
   const key = value.trim();
   const direct = rows.find(row => row.id === key);
-  if (direct) return direct;
+  if (direct || isAgentId(key)) return direct;
   const matches = rows.filter(row => row.profile.name.toLowerCase() === key.toLowerCase());
   return matches.length === 1 ? matches[0] : undefined;
 }

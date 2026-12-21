@@ -178,3 +178,17 @@ test("legacy rules survive edits, stay closed and migrate only with verified IDs
     assert.equal(roomDecision(active.autoJoin, "team", "team:B"), "refuse");
   } finally { cleanup(); }
 });
+
+test("a legacy default migrates once, including an unresolved label that is later reused", () => {
+  const { path } = tempPath(), id = "12345678-1234-1234-1234-123456789abc";
+  upsertChannelRecord(path, { id: "feishu", type: "feishu", defaultAgent: "Editor" }, "box");
+  upsertChannelRecord(path, { id: "dingtalk", type: "dingtalk", defaultAgent: "Lost" }, "box");
+  ensureChannelRecords(path, "box", name => name === "Editor" ? id : undefined);
+  const rows = ensureChannelRecords(path, "box", () => assert.fail("must not rebind after reuse"));
+  assert.equal(rows.find(row => row.id === "feishu")?.defaultAgent, id);
+  const missing = rows.find(row => row.id === "dingtalk")!;
+  assert.equal(missing.defaultAgent, undefined);
+  assert.equal(missing.unresolvedDefault, "Lost");
+  const fixed = upsertChannelRecord(path, { id: "dingtalk", type: "dingtalk", defaultAgent: id }, "box");
+  assert.equal(fixed.find(row => row.id === "dingtalk")?.unresolvedDefault, undefined);
+});

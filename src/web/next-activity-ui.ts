@@ -84,9 +84,14 @@ function activityBlock() {
   }));
   box.appendChild(systemFold(t("ui.next.audit.title"), "audit", function (body) {
     var places = boxes.list || [];
-    if (!activity.box && places[0]) activity.box = chat.box || places[0].id;
+    if (!places.some(function (place) { return place.id === activity.box; })) {
+      var selected = places.find(function (place) { return place.id === chat.box; }) || places.find(function (place) { return place.id === boxes.own; });
+      activity.box = selected?.id || (places.length === 1 ? places[0].id : "");
+      activity.audit = []; activity.next = 0; activity.epoch = "";
+    }
     if (places.length > 1) {
       var pick = el("select");
+      if (!activity.box) { var empty = el("option", "", t("ui.next.files.box")); empty.disabled = empty.selected = true; pick.appendChild(empty); }
       places.forEach(function (place) { var node = el("option", "", place.name); node.value = place.id; node.selected = place.id === activity.box; pick.appendChild(node); });
       pick.addEventListener("change", function () { activity.box = pick.value; activity.audit = []; activity.next = 0; activity.epoch = ""; readAudit(); });
       body.appendChild(pick);

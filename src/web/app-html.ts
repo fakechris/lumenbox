@@ -1,3 +1,4 @@
+import { MENTION_LEGACY } from "./mention-ui.ts";
 import { WORK_GOVERNANCE_JS, WORK_GOVERNANCE_STYLE } from "./work-governance-ui.ts";
 import { WORK_READING_JS, WORK_READING_STYLE } from "./work-reading-ui.ts";
 import { WORK_ATTENTION_HTML, WORK_ATTENTION_STYLE, WORK_ATTENTION_JS } from "./work-attention-ui.ts";
@@ -1922,9 +1923,10 @@ function renderChannels() {
       var agents = data.agents || [];
       var agentOptions = function (selected) {
         return '<option value=""' + (selected ? "" : " selected") + ">{{ui.app.installation-default-2}}</option>" +
+          (selected && !agents.some(function (a) { return a.id === selected; }) ? '<option selected disabled>{{ui.app.agent-choose}}</option>' : "") +
           agents.map(function (agent) {
-            return '<option value="' + esc(agent.name) + '"' +
-              (agent.name === selected ? " selected" : "") + ">" + esc(agent.name) + "</option>";
+            return '<option value="' + esc(agent.id) + '"' +
+              (agent.id === selected ? " selected" : "") + ">" + esc(agent.name) + "</option>";
           }).join("");
       };
       $("setchannels").innerHTML = (data.records || []).map(function (rec) {
@@ -1938,7 +1940,7 @@ function renderChannels() {
           '<span class="dim mono" style="font-size:11px">' + esc(rec.id) + "</span>" +
           '<select data-chagent="' + esc(rec.id) + '" data-chtype="' + esc(rec.type) + '"' +
             ' style="height:26px;font-size:12px;border-radius:6px;border:1px solid var(--border-strong);background:var(--bg);color:var(--text)">' +
-            agentOptions(rec.defaultAgent) + "</select>" +
+            agentOptions(rec.defaultAgent || rec.unresolvedDefault) + "</select>" +
           '<select data-chgroup="' + esc(rec.id) + '" data-chtype="' + esc(rec.type) + '" title="What a group message that names nobody does"' +
             ' style="height:26px;font-size:12px;border-radius:6px;border:1px solid var(--border-strong);background:var(--bg);color:var(--text)">' +
             '<option value="all"' + (rec.groupMessages === "addressed" ? "" : " selected") + '>{{ui.app.groups-answer-all}}</option>' +
@@ -2905,8 +2907,8 @@ function selectBox(boxId) {
   renderAgents();
   var selected = agentById(current);
   if (!selected || selected.boxId !== currentBox) {
-    var first = agents.filter(function (a) { return a.boxId === currentBox; })[0];
-    if (first) select(first.id);
+    var local = agents.filter(function (a) { return a.boxId === currentBox; });
+    if (local.length === 1) select(local[0].id);
   }
   if (typeof loadTasks === "function") loadTasks();
 }
@@ -4655,7 +4657,8 @@ function refresh() {
       var wantAgent = new URLSearchParams(location.search).get("agent");
       var wantConv = new URLSearchParams(location.search).get("conversation");
       var known = wantAgent && agents.some(function (a) { return a.id === wantAgent; });
-      return select(known ? wantAgent : agents[0].id, known && wantConv ? wantConv : undefined);
+      if (known) return select(wantAgent, wantConv || undefined);
+      if (!wantAgent && agentById(state.defaultChatAgentId)) return select(state.defaultChatAgentId);
     }
     renderAgents();
     // A newly created agent gets its display assigned server-side; keep the pane
@@ -5897,14 +5900,7 @@ function chooseMention(name) {
   input.focus();
 }
 /** "@Name …" at the start of a message is addressed to Name: it goes to that agent's chat. */
-function addressedTo(text) {
-  var m = /^@(\S+)\s*/.exec(text);
-  if (!m) return null;
-  var name = m[1].toLowerCase();
-  var hit = null;
-  for (var i = 0; i < agents.length; i++) if (agents[i].name.toLowerCase() === name) hit = agents[i];
-  return hit ? { agent: hit, rest: text.slice(m[0].length) } : null;
-}
+${MENTION_LEGACY}
 
 function chooseSkill(name) {
   $("slashmenu").style.display = "none";
@@ -6191,6 +6187,7 @@ $("form").onsubmit = function (event) {
   // Bob and sends the rest there. A mention in the middle of a sentence stays as text —
   // the agent reads names and messages a teammate itself.
   var target = current, conversation = currentConversation, addressed = addressedTo(text);
+  if (addressed && addressed.ambiguous) { feed("{{ui.app.agent-choose}}", ""); return; }
   if (addressed && addressed.agent.id !== current && addressed.rest.trim()) {
     target = addressed.agent.id; conversation = "main"; text = addressed.rest.trim();
     select(target);

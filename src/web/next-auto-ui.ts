@@ -110,16 +110,17 @@ function autoForm() {
   var pick = function (labelText, select) { var label = el("label", "", labelText); label.appendChild(select); return label; };
   var option = function (select, value, text) { var node = el("option", "", text); node.value = value; select.appendChild(node); };
   var anyone = !auto.targets || (boxes.state?.connected && auto.places?.some(function (box) { return box.id === auto.home; }));
-  if (anyone) option(who, "", t("ui.next.auto.anyone"));
+  var stale = draft.agent && auto.targets && !auto.targets.some(function (agent) { return agent.id === draft.agent; });
+  option(who, "", t(anyone && !stale ? "ui.next.auto.anyone" : "ui.next.auto.choose"));
   if (auto.targets) auto.targets.forEach(function (agent) {
     var place = (auto.places || []).find(function (box) { return box.id === agent.boxId; });
     option(who, agent.id, place ? agent.name + " · " + place.name : agent.name);
   });
   else (settings.runnerAgents || []).forEach(function (name) { option(who, name, name); });
-  who.value = draft.agent;
-  if (!who.value && !anyone && auto.targets?.length) {
+  who.value = stale ? "" : draft.agent;
+  if (!draft.agent && !anyone && auto.targets?.length) {
     var personal = auto.targets.find(function (agent) { return agent.id === settings.me?.homeAgentId; });
-    who.value = (personal || auto.targets[0]).id;
+    who.value = personal?.id || (auto.targets.length === 1 ? auto.targets[0].id : "");
   }
   ["schedule", "webhook", "message"].forEach(function (value) { option(kind, value, t("ui.next.auto.kind." + value)); });
   AUTO_TIMES.forEach(function (pair) { option(when, pair[1], t("ui.next.auto.time." + pair[0])); });
@@ -145,6 +146,7 @@ function autoForm() {
   var save = el("button", "act-primary", t("ui.next.member.create")), cancel = el("button", "act", t("ui.next.auto.cancel")), acts = el("div", "acts");
   save.disabled = cancel.disabled = auto.saving;
   save.addEventListener("click", function () {
+    if (!who.value && (!anyone || stale)) { toast(t("ui.next.auto.choose")); return; }
     var body = { name: name.input.value.trim(), body: what.input.value.trim(), triggerType: kind.value };
     if (kind.value === "schedule") {
       body.schedule = when.value || custom.input.value.trim();

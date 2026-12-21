@@ -48,3 +48,15 @@ test("empty, foreign and corrupted bindings do not borrow the installation's age
   writeFileSync(path, "{");
   assert.equal(routineDefault(registry, box.id), undefined);
 });
+
+test("first lookup after an upgrade is independent of display order, including before any run", () => {
+  const root = tempDir("routine-cold-");
+  const registry = new AgentRegistry(root);
+  const original = registry.create({ name: "Zulu" });
+  const next = registry.create({ name: "Alpha" });
+  assert.equal(registry.list()[0]?.id, next.id);
+  const cold = new AgentRegistry(root);
+  assert.equal(routineDefault(cold), original.id);
+  cold.update(next.id, { name: "Beta" });
+  assert.equal(routineDefault(new AgentRegistry(root)), original.id);
+});

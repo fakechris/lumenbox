@@ -1,3 +1,4 @@
+import { earliestAgent, isAgentId } from "../identity-target.ts";
 import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -17,8 +18,8 @@ function binding(registry: AgentRegistry, box: string) {
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
   }
-  // Preserve the legacy choice exactly once, scoped to the sandbox. Never borrow from another sandbox.
-  const first = registry.agentsIn(box)[0];
+  // Bootstrap once from immutable residency metadata, never the display order.
+  const first = earliestAgent(registry.agentsIn(box).filter(agent => !agent.profile.hidden));
   if (!first) return;
   const value = { box, agent: first.id, name: first.profile.name };
   mkdirSync(registry.root, { recursive: true, mode: 0o700 });
@@ -29,7 +30,7 @@ function binding(registry: AgentRegistry, box: string) {
 export function routineDefault(registry: AgentRegistry, box = registry.box.id): string | undefined {
   try {
     const saved = binding(registry, box);
-    if (saved && registry.has(saved.agent) && registry.boxOf(saved.agent).id === box) return saved.agent;
+    if (saved && registry.tryGet(saved.agent) && registry.boxOf(saved.agent).id === box) return saved.agent;
   } catch (error) {
     console.error("[schedule] cannot confirm default for box", box, (error as NodeJS.ErrnoException).code ?? "invalid binding");
   }
@@ -39,6 +40,7 @@ export function routineDefault(registry: AgentRegistry, box = registry.box.id): 
 export function resolveRoutineAgent(registry: AgentRegistry, name: string, box = registry.box.id): string | undefined {
   const agents = registry.agentsIn(box);
   if (agents.some(a => a.id === name)) return name;
+  if (isAgentId(name.trim())) return undefined;
   const needle = name.trim().toLowerCase();
   const matches = agents.filter(a => a.profile.name.toLowerCase() === needle);
   // Keep the original default's name attached to the original ID, even after a rename.

@@ -1,12 +1,6 @@
 /**
  * Settings that belong in a file rather than in an environment variable.
  *
- * Everything else here is configured per run: which provider, which model, where the
- * box is. Those suit environment variables, because they change between invocations.
- * A few settings are not like that — someone decides once how much activity the UI
- * should keep and expects it to stay decided — and re-exporting a variable in every
- * shell to hold a preference is the wrong shape for it.
- *
  * ~/.agentbox/config.json, next to the token and the agent directories.
  *
  * Read defensively on purpose. This file is meant to be edited by hand, so a stray
@@ -192,6 +186,7 @@ export interface AgentboxConfig {
    * purpose for the first version: mapping their actors onto this installation's
    * principals, and then to a role and a box, is docs/54 §3.6 and its own change.
    */
+  involuteEvidenceAgentId?: string;
   involute?: {
     url: string;
     agents: { agentId: string; handle: string; secretId: string; successor?: string }[];
@@ -429,6 +424,7 @@ export function loadConfig(onWarn: (message: string) => void = () => {}): Agentb
     ...(["activation", "first-use", "never"].includes(raw.personalBoxAt as string) ? { personalBoxAt: raw.personalBoxAt as NonNullable<AgentboxConfig["personalBoxAt"]> } : {}),
     ...(readString(raw.memberTemplate, "memberTemplate", onWarn) !== undefined ? { memberTemplate: readString(raw.memberTemplate, "memberTemplate", onWarn) } : {}),
     ...(typeof raw.reviewersPerClaim === "number" && raw.reviewersPerClaim >= 1 ? { reviewersPerClaim: Math.floor(raw.reviewersPerClaim) } : {}),
+    ...(raw.involuteEvidenceAgentId === undefined ? {} : { involuteEvidenceAgentId: typeof raw.involuteEvidenceAgentId === "string" ? raw.involuteEvidenceAgentId.trim() : "" }),
     ...(readInvolute(raw.involute, onWarn) !== undefined ? { involute: readInvolute(raw.involute, onWarn) } : {}),
     ...(isBoxRegion(boxRegion) ? { boxRegion } : {}),
     ...(isBoxTimezone(boxTimezone) ? { boxTimezone: boxTimezone.trim() } : {}),

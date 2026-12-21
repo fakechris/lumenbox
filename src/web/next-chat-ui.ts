@@ -1,3 +1,4 @@
+import { MENTION_NEXT } from "./mention-ui.ts";
 import { requestControlNames } from "../host/request-controls.ts";
 import { MODEL_CALLS_JS } from "./next-model-calls-ui.ts";
 import { CHAT_SYNC_JS } from "./next-chat-sync.ts";
@@ -149,12 +150,16 @@ function agentRow(agent) {
 function renderSide() {
   var known = boxesKnown(), sandboxes = mySandboxes(known), list = $("agents");
   var chosen = function (id) { return sandboxes.some(function (box) { return box.id === id; }) || known.some(function (box) { return box.id === id; }); };
-  if (!chat.box || !chosen(chat.box)) chat.box = sandboxes[0] ? sandboxes[0].id : known[0] ? known[0].id : "";
+  var preferred = next.agents[chat.agentId] || next.agents[settings.me?.homeAgentId] || next.agents[chat.defaultId];
+  if (!chat.box || !chosen(chat.box)) chat.box = preferred?.boxId || (sandboxes.length === 1 ? sandboxes[0].id : "");
   var everyone = agentsHere(), here = inTeam(everyone, teams.chosen);
   renderTeams(everyone);
   // The agent being talked to stays the one talked to when the list is narrowed to another team.
   // Before the agents are read there is nobody to compare with: a link that names an agent keeps naming it until then.
-  if (Object.keys(next.agents).length && !everyone.some(function (agent) { return agent.id === chat.agentId; })) setChatTarget(here[0] ? here[0].id : "");
+  if (!chat.agentId && !chat.missingAgent) {
+    var start = here.find(function (row) { return row.id === preferred?.id; }) || (everyone.length === 1 && here.length === 1 && here[0]);
+    if (start) setChatTarget(start.id);
+  }
   list.replaceChildren();
   var all = rowOrder(Object.keys(next.agents).map(function (id) { return next.agents[id]; }), "recent");
   sandboxes.forEach(function (box) {
@@ -804,14 +809,7 @@ function doingNow(agent) {
 }
 
 /** "@Bob …" typed to Ada is said to Bob: the agent whose name leads the message, when it is another one. */
-function addressed(text) {
-  var match = /^@(\\S+)\\s+/.exec(text);
-  if (!match) return null;
-  var other = Object.keys(next.agents).map(function (id) { return next.agents[id]; }).filter(function (agent) {
-    return agent.name.toLowerCase() === match[1].toLowerCase() && agent.id !== chat.agentId;
-  })[0];
-  return other ? { agent: other, text: text.slice(match[0].length) } : null;
-}
+${MENTION_NEXT}
 
 function chatTarget() { return JSON.stringify([chat.agentId, chat.conversation].concat(sessionRunId() || [])); }
 
@@ -863,7 +861,9 @@ async function sendMessage(now) {
   // Files go with the message once each is up; until then, or while one failed, the message waits and says why (INV-2492).
   if (files && files.wait) { chatComposer.notices.set(key, files.wait); renderChatSend(); return; }
   // Files were put in this agent's sandbox for this conversation: "@Bob" with them stays here.
-  var to = files ? null : addressed(text), agent = to ? to.agent.id : chat.agentId, conversation = to ? "main" : chat.conversation;
+  var to = files ? null : addressed(text);
+  if (to?.ambiguous) { chatComposer.notices.set(key, t("ui.next.agent.choose")); renderChatSend(); return; }
+  var agent = to ? to.agent.id : chat.agentId, conversation = to ? "main" : chat.conversation;
   var pick = !to && typeof modelReadiness !== "undefined" && modelReadiness.picks.get(key);
   var said = quote ? messageQuoteBody(quote, to ? to.text : text) : to ? to.text : text;
   if (!said && !files) return;

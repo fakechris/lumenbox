@@ -79,7 +79,11 @@ function channelsBlock(channels) {
     var status = t(state.connection === "connected" ? "ui.next.doors.on" : state.connection === "reconnecting" ? "ui.next.chatChannels.reconnecting" : record.credentialsSet ? "ui.next.doors.off" : "ui.next.doors.noCredentials");
     var detail = record.credentialsSet ? state.detail : t(record.type === "telegram" ? "ui.channels.telegram-setup" : "ui.channels.add-credentials");
     text.appendChild(el("b", "", record.name || record.id)); text.appendChild(el("div", "why", record.type + " · " + status + (detail ? " · " + detail : "")));
-    var who = selectOf([["", t("ui.next.config.default")]].concat((data.agents || []).map(function (agent) { return [agent.id, agent.name]; })), record.defaultAgent || "");
+    var options = [["", t("ui.next.config.default")]].concat((data.agents || []).map(function (agent) { return [agent.id, agent.name]; }));
+    var missing = record.unresolvedDefault || (record.defaultAgent && !options.some(function (pair) { return pair[0] === record.defaultAgent; }));
+    if (missing) options.push(["?", t("ui.next.auto.choose")]);
+    var who = selectOf(options, missing ? "?" : record.defaultAgent || "");
+    if (missing) who.lastChild.disabled = true;
     var groups = selectOf([["addressed", t("ui.next.doors.addressed")], ["all", t("ui.next.doors.all")]], record.groupMessages || "addressed");
     who.setAttribute("aria-label", t("ui.next.doors.answers")); groups.setAttribute("aria-label", t("ui.next.doors.groups"));
     who.addEventListener("change", function () { change(record, { defaultAgent: who.value }); });
