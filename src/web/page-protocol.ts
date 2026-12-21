@@ -78,6 +78,8 @@ export type PageEvent =
   | { type: "task_execution"; taskId: string; revision: string }
   | ForkUpdateEvent
   | { type: "task_changed"; taskId: string; revision: string }
+  /** A comment thread on a delivered file or a card changed (INV-3346): the page reads it again, through its own access. */
+  | { type: "comments_changed"; id: string; taskId?: string; agentId?: string; conversation?: string }
   | { type: "task_aging"; taskId: string; title: string; kind: "nudge" | "archived" | "closed"; text: string }
   /** A reaction set or cleared on one message of one thread (INV-111), so every open page shows it. */
   | { type: "reaction"; agentId: string; conversation: string; index: number; emoji: string | null; by: string }
@@ -137,7 +139,7 @@ export const PAGE_EVENT_IDS = {
   wait_settled: { ids: ["agentId", "id"] },
   reply_mark: { ids: ["agentId", "conversation", "id"] },
   surface: { ids: ["agentId", "conversation", "surfaceId"] },
-  task_execution: { ids: ["taskId"] }, task_changed: { ids: ["taskId"] }, task_aging: { ids: ["taskId"] },
+  task_execution: { ids: ["taskId"] }, task_changed: { ids: ["taskId"] }, comments_changed: { ids: ["id"], oneOf: ["taskId", "agentId"] }, task_aging: { ids: ["taskId"] },
   fork_update: { ids: ["agentId", "conversation"] },
   reaction: { ids: ["agentId", "conversation"] },
   box_setup: { ids: [] }, activation_progress: { ids: [] },

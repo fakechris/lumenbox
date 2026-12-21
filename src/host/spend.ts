@@ -137,7 +137,7 @@ function group<K extends string>(
 }
 
 /** The local calendar day a record belongs to, which is the day a person means. */
-function dayOf(record: UsageRecord): string {
+export function dayOf(record: UsageRecord): string {
   const at = new Date(record.at);
   const pad = (value: number) => String(value).padStart(2, "0");
   return `${at.getFullYear()}-${pad(at.getMonth() + 1)}-${pad(at.getDate())}`;

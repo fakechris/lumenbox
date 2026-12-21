@@ -49,6 +49,7 @@ function surfaces() {
     window: { A2UI: { catalog: {}, validation: {}, MessageProcessor: function () { current = []; processed.push(current); return { processMessages(list: { id: string }[]) { current.push(list[0]!.id); }, onSurfaceDeleted() {}, getSurface: () => ({}) }; } } },
   };
   globals.vendorReady = (run: () => void) => run();
+  globals.cardComments = () => ({}); globals.setTimeout = () => 0; // comments on a card: next-comments-ui.test.ts
   const page = pageFunctions(["surfaceItem", "surfaceSync", "feedSurface", "mountSurface"], globals);
   const m = (id: string) => ({ id });
   /** What the card has processed since it was last built, and how many times it was built. */

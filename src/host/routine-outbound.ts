@@ -174,10 +174,10 @@ export async function computeRoutineContentHash(box: RoutineFiles, skill: { path
  * on ordinary person-to-agent turns), mirroring `applyRoutineOutcomeRoster` (INV-2958).
  */
 /** Shared non-isolated host tool deps spread into each ToolContext in turn.ts. */
-export function hostExtrasForTurn<T extends { orgKnowledge?: unknown; outbox?: unknown; routineOutbound?: unknown; routineRunOf?: (conversation: string, workId?: string) => { id: string } | undefined }>(
+export function hostExtrasForTurn<T extends { orgKnowledge?: unknown; outbox?: unknown; comments?: unknown; routineOutbound?: unknown; routineRunOf?: (conversation: string, workId?: string) => { id: string } | undefined }>(
   deps: T,
   isolated: boolean, workId?: string, parent?: ToolContext["routineParent"]
-): Pick<T, "orgKnowledge" | "outbox" | "routineOutbound" | "routineRunOf"> & { routineOriginOf?: T["routineRunOf"]; routineParent?: ToolContext["routineParent"] } {
+): Pick<T, "orgKnowledge" | "outbox" | "comments" | "routineOutbound" | "routineRunOf"> & { routineOriginOf?: T["routineRunOf"]; routineParent?: ToolContext["routineParent"] } {
   // The live routine Run, so the outcome and Outbox tools record on it as they are called (INV-2973).
   const run = !workId || deps.routineRunOf === undefined ? {} : { routineRunOf: ((conversation: string) => {
     const active = deps.routineRunOf?.(conversation, workId);
@@ -196,6 +196,7 @@ export function hostExtrasForTurn<T extends { orgKnowledge?: unknown; outbox?: u
     }) as T["routineRunOf"] } : {}),
     ...(deps.orgKnowledge !== undefined ? { orgKnowledge: deps.orgKnowledge } : {}),
     ...(deps.outbox !== undefined ? { outbox: deps.outbox } : {}),
+    ...(deps.comments !== undefined ? { comments: deps.comments } : {}), // a comment on the work is answered by the agent itself, not a fork (INV-3346)
     ...(deps.routineOutbound !== undefined ? { routineOutbound: deps.routineOutbound } : {}),
   };
 }

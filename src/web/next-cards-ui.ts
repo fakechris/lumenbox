@@ -235,6 +235,9 @@ function mountSurface(item) {
     item.surface.surface = surface;
     item.body.replaceChildren(item.surface);
   }
+  // Comments on the card's parts (INV-3346): marked again once the redraw has landed, by component id and row key.
+  var notes = cardComments(item, chat.agentId);
+  setTimeout(function () { if (notes.marks) notes.marks(); }, 60);
 }
 
 /** The card for a surface id, made once and kept: redrawing the thread moves the same node, it does not rebuild the card. */
@@ -281,7 +284,8 @@ function cardsEvent(event) {
   var kind = event.type;
   // What was put in front of the person is read (pageEvent, by the store's marks); what ended left by its id. An approval of
   // this conversation's agent that ended left a line in its thread (INV-2385).
-  if (kind === "approval_settled" && event.agentId === chat.agentId && next.view === "chat") loadThread();
+  if (kind === "comments_changed") commentsChanged(event);
+  else if (kind === "approval_settled" && event.agentId === chat.agentId && next.view === "chat") loadThread();
   else if (kind === "credentials_needed") { cards.credentials[event.key] = event; if (next.view === "chat") render(); }
   else if (kind === "credentials_covered") {
     // The task starts by itself: the store took its item out of "Needs you" (page-store.ts); the card goes in the same draw (INV-2880).
