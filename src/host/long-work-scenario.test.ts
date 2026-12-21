@@ -76,7 +76,7 @@ interface Faults { resets?: number[]; lostAck?: number }
 /** What the box client says when a request was sent and its answer never came (client.ts): the words the agent acts on. */
 const LOST_CONTACT = "/fs/write lost contact with the box: socket hang up. The outcome is unknown — check its effect or reconcile by operation ID before retrying.";
 
-async function run(faults: Faults) {
+async function run(faults: Faults, ceiling?: number) {
   const dir = tempDir("long-work-");
   const tasks = new TaskStore(join(dir, "tasks.jsonl"));
   const writes = new Map<string, number>();
@@ -109,6 +109,7 @@ async function run(faults: Faults) {
     return script({ offered, messages });
   };
   const result = await runEpisode({
+    turnBudget: ceiling === undefined ? undefined : { calls: ceiling, repeats: 3 },
     team: [{ name: "Nova", tools: ["read_file", "write_file"] }], says: [], tasks, goalLoop: loop(), maxRounds: 1500, files: world(),
     wrote: path => {
       writes.set(path, (writes.get(path) ?? 0) + 1);
@@ -140,8 +141,17 @@ function passes(outcome: Awaited<ReturnType<typeof run>>): void {
   assert.ok(!outcome.said.some(text => /tell me to continue|让我继续/.test(text)), "nobody was asked to say continue");
 }
 
-test("a plain request over seventy objects is carried to a checked finish across turn budgets", { timeout: 60_000 }, async () => {
+test("a long request finishes without converting to a pursuit solely for call count", { timeout: 60_000 }, async () => {
   const outcome = await run({});
+  try {
+    passes(outcome);
+    assert.ok(outcome.calls > 180);
+    assert.equal(outcome.task.pursuit, undefined);
+  } finally { outcome.cleanup(); }
+});
+
+test("a plain request over seventy objects is carried to a checked finish across turn budgets", { timeout: 60_000 }, async () => {
+  const outcome = await run({}, 60);
   try {
     passes(outcome);
     assert.ok(outcome.calls > 180, `several budgets' worth of model calls (${outcome.calls})`);
