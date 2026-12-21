@@ -850,7 +850,7 @@ function selectView(view, pane) {
   if (view !== "chat" && typeof need !== "undefined") need.focusOpen = false;
   if (view === "chat") enterChat(); else next.view = view;
   settings.pane = view === "settings" ? settingsPane(pane) : "";
-  if (view === "files" && boxById(workFiles.box)) readWorkFiles(workFiles.box, workFiles.dir);
+  if (view === "files" && !workFiles.loading && boxById(workFiles.box)) readWorkFiles(workFiles.box, workFiles.dir);
 }
 function navigateView(view, pane, href) {
   if (view === "settings" && typeof next !== "undefined" && next.view !== "settings") settings.returnView = next.view || "chat";

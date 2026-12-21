@@ -95,7 +95,7 @@ function boxShortcuts(item, acts) {
   });
   var filesBtn = el("button", "act", t("ui.next.devices.browseFiles"));
   filesBtn.addEventListener("click", function () {
-    if (typeof files !== "undefined") files.boxId = item.id;
+    readWorkFiles(item.id, "");
     navigateView("files");
   });
   acts.appendChild(filesBtn);

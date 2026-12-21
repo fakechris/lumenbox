@@ -5640,3 +5640,19 @@ test("a recovery notification is translated, arbitrary titles are left alone", (
   assert.equal(titleOf("en")({ kind: "exception", title }), title);
   assert.equal(titleOf("zh")({ kind: "task", title }), title);
 });
+
+test("Browse files opens the selected sandbox root once, even after viewing another sandbox", () => {
+  const workFiles = { box: "first", dir: "nested", loading: false };
+  const calls: unknown[] = [];
+  const readWorkFiles = (box: string, dir: string) => {
+    calls.push([box, dir]);
+    Object.assign(workFiles, { box, dir, loading: true });
+  };
+  const next = { view: "boxes", agents: {} };
+  const navigateView = pageFunction("selectView", { next, settings: {}, workFiles, readWorkFiles, boxById: () => true });
+  const acts = fakeEl("div");
+  pageFunction("boxShortcuts", { next, el: fakeEl, t: String, navigateView, readWorkFiles })({ id: "second" }, acts);
+  acts.kids[0]!.press!();
+  assert.equal(next.view, "files");
+  assert.deepEqual(calls, [["second", ""]]);
+});

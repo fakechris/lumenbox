@@ -376,6 +376,7 @@ export const UI_NEXT_WORKSPACE: Record<string, readonly [zh: string, en: string]
   "ui.next.boxset.sync.changed": ["配置已变更", "Configuration changed"],
   "ui.next.boxset.sync.failed": ["同步失败", "Sync failed"],
   "ui.next.boxset.sync.stale": ["需要重新同步", "Sync needed"],
+  "ui.next.boxset.sync.credentials-missing": ["缺少凭据", "Credentials missing"],
   "ui.next.boxset.sync.ready": ["已同步", "Synced"],
   "ui.next.devices.newSandbox": ["+ 新建沙盒", "+ New sandbox"],
   "ui.next.devices.sandboxPersonal": ["成员沙盒", "Staff sandbox"],
