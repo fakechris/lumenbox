@@ -511,7 +511,7 @@ export function prepareModelConfigSave(
   const search = searchSettingsEnv(body);
   if ("refused" in search) return search;
   const slot = customSlotSave(body, before, agents);
-  if ("refused" in slot) return slot;
+  if ("refused" in slot && slot.refused !== undefined) return { refused: slot.refused };
   const prov = providerSettingsSave(body, before, {
     customSlot: slot.changes.customModelSlot ?? undefined,
     legacyKey: slot.legacyKey,

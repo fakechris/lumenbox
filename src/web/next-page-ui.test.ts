@@ -5671,7 +5671,7 @@ test("model pane deduplicates initial load, isolates per-form drafts, keeps edit
     model: modelState,
     next: { view: "settings" },
     refreshModelReadiness() {}, refresh() {}, toast() {}, failed() {},
-    fact: () => fakeEl("div"),
+    fact: () => baseEl("div"),
     getJson: (path: string) => {
       calls.push(path);
       if (path === "/api/config?refreshModels=1") {
@@ -5688,7 +5688,7 @@ test("model pane deduplicates initial load, isolates per-form drafts, keeps edit
     },
     postJson: (path: string, body: Record<string, unknown>) => nextPost ? nextPost(path, body) : Promise.resolve({}),
     render: () => {
-      const v = fakeEl("div");
+      const v = baseEl("div");
       page.renderModelPane!(v);
       renderedView = v;
     },
