@@ -140,6 +140,27 @@ function channelsBlock(channels) {
   return box;
 }
 
+function contactsBlock() {
+  var rows = (doors.data.contacts || []).filter(function (row) { return !row.identity.startsWith("web:"); });
+  if (!rows.length) return null;
+  var box = el("section", "setting");
+  box.appendChild(el("h2", "group", t("ui.next.doors.contacts")));
+  box.appendChild(el("p", "why", t("ui.next.doors.contactHint")));
+  rows.forEach(function (row) {
+    var line = el("div", "fact");
+    line.appendChild(el("span", "", row.name + " · " + row.identity.split(":")[0]));
+    if (row.allowed) {
+      var revoke = el("button", "act", t("ui.next.doors.revokeContact"));
+      revoke.onclick = function () {
+        postJson("/api/channels/approve", { identity: row.identity, incarnation: row.incarnation, role: "revoke-contact" }).then(loadDoors, failed);
+      };
+      line.appendChild(revoke);
+    } else line.appendChild(el("span", "why", t("ui.next.doors.unlinked")));
+    box.appendChild(line);
+  });
+  return box;
+}
+
 function knocksBlock() {
   var knocks = doors.data.knocks || [];
   if (!knocks.length) return null;
@@ -148,9 +169,11 @@ function knocksBlock() {
   knocks.forEach(function (knock) {
     var line = el("div", "fact"), acts = el("span", "acts");
     line.appendChild(el("span", "", (knock.senderLabel || knock.identity) + " · " + knock.channel + " · " + new Date(knock.at).toLocaleString()));
-    [["driver", t("ui.next.doors.asDriver")], ["viewer", t("ui.next.doors.asViewer")]].forEach(function (pair) {
+    var grants = [["contact", t("ui.next.doors.contact")]];
+    if (doors.data.installation?.mode === "organisation") grants.push(["driver", t("ui.next.doors.asDriver")], ["viewer", t("ui.next.doors.asViewer")]);
+    grants.forEach(function (pair) {
       var let2 = el("button", "act", pair[1]);
-      let2.addEventListener("click", function () { postJson("/api/channels/approve", { identity: knock.identity, role: pair[0] }).then(loadDoors, function (error) { failed(error); loadDoors(); }); });
+      let2.addEventListener("click", function () { postJson("/api/channels/approve", { identity: knock.identity, incarnation: knock.incarnation, role: pair[0] }).then(loadDoors, function (error) { failed(error); loadDoors(); }); });
       acts.appendChild(let2);
     });
     var away = el("button", "act", t("ui.next.card.dismiss"));
@@ -229,7 +252,7 @@ function renderDoorsPane(view) {
   adv.addEventListener("toggle", function () { doors.adminOpen = adv.open; });
   adv.appendChild(el("summary", "", t("ui.next.chatChannels.adminManage")));
   var body = el("div", "fold-body");
-  [knocksBlock(), joinRequestsBlock(true), channelsBlock(chatChanUi.summary?.channels)].forEach(function (block) { if (block) body.appendChild(block); });
+  [knocksBlock(), contactsBlock(), joinRequestsBlock(true), channelsBlock(chatChanUi.summary?.channels)].forEach(function (block) { if (block) body.appendChild(block); });
   adv.appendChild(body);
   view.appendChild(adv);
 }

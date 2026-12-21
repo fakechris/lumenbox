@@ -185,3 +185,24 @@ test("a broken file is an empty roster, not a broken server", () => {
     cleanup();
   }
 });
+
+test("contacts do not survive a changed connection or regain a revoked grant on reimport", () => {
+  const { path, cleanup } = tempFile();
+  let incarnation = 1;
+  try {
+    const roster = new Principals(path, { incarnationOf: () => incarnation });
+    roster.importChannelAllow(["door:a", "door:b", "web:old", "door:a"]);
+    assert.equal(roster.channelContacts().length, 2);
+    assert.deepEqual(roster.list(), []);
+    assert.ok(roster.allowsContact("door", "door:a"));
+    assert.equal(roster.isKnown("door:a"), false);
+    assert.equal(roster.setContact("door:a", "A", false), true);
+    roster.importChannelAllow(["door:a"]);
+    assert.equal(roster.allowsContact("door", "door:a"), false);
+    incarnation++;
+    assert.equal(roster.allowsContact("door", "door:b"), false);
+    assert.equal(roster.setContact("door:b", "B", true, 1), false);
+    roster.reload();
+    assert.deepEqual(roster.channelContacts(), []);
+  } finally { cleanup(); }
+});

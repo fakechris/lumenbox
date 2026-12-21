@@ -1,3 +1,5 @@
+import { firstLine } from "./task-title.ts";
+import { contactRoute, type ContactTarget } from "./contact.ts";
 /**
  * Chat channels: the agents, reachable from a phone.
  *
@@ -379,6 +381,7 @@ export interface ChannelManagerDeps extends ReplyOutcomeDeps {
    * a stranger knocks; a driver or admin is let through. Permission is a
    * property of the person, which is why this takes an identity and not a chat.
    */
+  contactTarget?: (door: string, identity: string) => ContactTarget | undefined;
   mayDrive: (identity: string) => boolean;
   known?: (identity: string) => boolean; // on the roster at any role: one who may not drive is a viewer, told so, never knocked (INV-2226)
   /**
@@ -508,7 +511,7 @@ export interface ChannelManagerDeps extends ReplyOutcomeDeps {
     /** The reply as it is being written — everything so far, each time it grows. */
     onText?: (soFar: string) => void,
     /** The message's own id, when this ask is one message becoming a turn (INV-613). */
-    origin?: { messageId: string; questionId?: string; addressed?: false; interaction?: true; peer?: true }
+    origin?: { messageId: string; questionId?: string; addressed?: false; interaction?: true; peer?: true; contact?: true }
   ) => Promise<AskReply>;
   /**
    * How many requests are ahead of a new one for this agent and chat. Zero means it
@@ -1288,7 +1291,8 @@ export class ChannelManager {
       return this.deps.bind(code, message.identity, message.senderLabel);
     }
 
-    if (message.admittedByDoor !== true && !this.deps.mayDrive(message.identity)) {
+    const contact = message.admittedByDoor ? undefined : this.deps.contactTarget?.(adapter.name, message.identity);
+    if (!contact && message.admittedByDoor !== true && !this.deps.mayDrive(message.identity)) {
       if (message.messageId !== undefined) this.deps.ingress?.decided(message.messageId, "refused", message.identity);
       this.deps.log(`channel ${adapter.name}: refused ${message.identity} (${message.senderLabel})`);
       if (this.deps.known?.(message.identity) === true) return viewerOnly(); // a viewer is not a stranger: no knock, no guest turn (INV-2226)
@@ -1329,7 +1333,7 @@ export class ChannelManager {
       text: message.text,
       ...(message.files !== undefined && message.files.length > 0 ? { files: message.files.map(file => ({ name: file.name, bytes: Buffer.byteLength(file.base64, "base64") })) } : {}),
     });
-    if (!isContextCommand(parseAddress(message.text).text) && !isRecoveryCommand(parseAddress(message.text).text) && !isRetryCommand(parseAddress(message.text).text) && !isGoalCommand(parseAddress(message.text).text)) this.deps.listeners?.({
+    if (!contact && !isContextCommand(parseAddress(message.text).text) && !isRecoveryCommand(parseAddress(message.text).text) && !isRetryCommand(parseAddress(message.text).text) && !isGoalCommand(parseAddress(message.text).text)) this.deps.listeners?.({
       text: message.text,
       chatKey: message.chatKey ?? message.identity,
       ...(message.threadKey !== undefined ? { threadKey: message.threadKey } : {}),
@@ -1338,7 +1342,7 @@ export class ChannelManager {
     });
 
     // Whom it is for, decided once, here, from who wrote it and where (INV-2221): below this nothing resolves a name again.
-    const to = this.deps.route?.(adapter.name, message, parseAddress(message.text).agentName) ?? { fallback: named(this.deps.defaultAgentFor?.(adapter.name)) };
+    const to = contact ? contactRoute(contact, message) : this.deps.route?.(adapter.name, message, parseAddress(message.text).agentName) ?? { fallback: named(this.deps.defaultAgentFor?.(adapter.name)) };
     for (const agent of [to.agent, to.fallback]) if (agent !== undefined) this.agentNames.set(agent.id, agent.name);
     // A group message that names nobody, on a door that only answers when addressed:
     // heard, not run. After the listeners (a routine may still be watching the room)
@@ -1360,11 +1364,11 @@ export class ChannelManager {
     message.to = { ...(to.agent !== undefined ? { agent: to.agent.id } : {}), ...(to.fallback !== undefined ? { fallback: to.fallback.id } : {}) };
     // A peer may deliver a letter to an agent. It cannot enter the human
     // command table, answer a wait, or open work in the person's name.
-    if (message.admittedByDoor) {
+    if (message.admittedByDoor || contact) {
       const { agentName, text } = addressOf(message);
       const addressed = agentName ?? to.fallback?.id;
       if (addressed === undefined && this.deps.route !== undefined) return to.none?.();
-      this.track(this.runTask(adapter, message, addressed, text, undefined, { skipTask: true })
+      this.track(this.runTask(adapter, message, addressed, text, undefined, { skipTask: true, contact: !!contact })
         .catch(error => this.requestFailed(adapter, message, error)), message.threadKey ?? message.chatKey ?? message.identity);
       return undefined;
     }
@@ -1948,7 +1952,7 @@ export class ChannelManager {
     agentName: string | undefined,
     text: string,
     droppedFiles?: readonly string[],
-    options?: { questionId?: string; existingTaskId?: string; cardTitle?: string; recoveryOperationId?: string; skipTask?: boolean; onSucceeded?: () => void }
+    options?: { questionId?: string; existingTaskId?: string; cardTitle?: string; recoveryOperationId?: string; skipTask?: boolean; contact?: boolean; onSucceeded?: () => void }
   ): Promise<NotStarted | void> {
     agentName ??= message.to?.fallback; // named nobody: whoever answers this person here (INV-2221)
     if (message.interaction && !message.questionId && !options?.skipTask) { const taskId = this.deps.interactionTask?.({ ...message, text: parseAddress(message.text).text }, agentName); if (!taskId || options?.existingTaskId && options.existingTaskId !== taskId) throw new Error("This card's original work is unavailable; the press did not create a new task."); options = { ...options, existingTaskId: taskId }; }
@@ -1960,7 +1964,7 @@ export class ChannelManager {
     // wordlessly in this conversation just before. In the prompt and nowhere else — the
     // card and the board carry the person's own words, not a path listing.
     const handedFiles = [
-      ...(await dropsFor(this.takeDrops(runningKey) ?? [], agentName, { key: runningKey, identity: message.identity }, this.deps)), // where this turn's agent finds them (INV-2303)
+      ...(await dropsFor(options?.contact ? [] : this.takeDrops(runningKey) ?? [], agentName, { key: runningKey, identity: message.identity }, this.deps)),
       ...(droppedFiles ?? []),
     ];
     const prompt = handedFilesNote(text, handedFiles);
@@ -2169,7 +2173,7 @@ export class ChannelManager {
         onText,
         message.id !== undefined
           ? {
-              messageId: message.id, ...(message.admittedByDoor ? { peer: true as const } : message.interaction ? { interaction: true as const } : {}),
+              messageId: message.id, ...(options?.contact ? { contact: true as const } : message.admittedByDoor ? { peer: true as const } : message.interaction ? { interaction: true as const } : {}),
               ...(options?.questionId !== undefined ? { questionId: options.questionId } : {}),
               // A room message that named nobody, on a door that runs every message: the turn
               // is a person's, but nobody is waiting on this agent, so it may stay silent (INV-775).
@@ -2267,28 +2271,6 @@ export class ChannelManager {
       else this.runningWork.set(runningKey, remaining);
     }
   }
-}
-
-/**
- * A card's title, from the message it came from.
- *
- * The first line alone is not enough. People write a short heading and put the substance
- * underneath — "最近 24小时" over a figure, "Update" over a paragraph — and two such
- * messages produce two identically-named rows on a board nobody can then read. So a short
- * opening line borrows from the next one until there is enough to tell it apart.
- */
-function firstLine(text: string): string {
-  const lines = text
-    .split("\n")
-    .map(line => line.trim())
-    .filter(line => line !== "");
-  let title = lines[0] ?? "";
-  // Short enough that it cannot stand alone. "weekly report" can; "最近 24小时" over a
-  // figure cannot, and two of those make two identical rows on a board.
-  for (let index = 1; index < lines.length && title.length < 12; index++) {
-    title = `${title} · ${lines[index]}`;
-  }
-  return title.length > 80 ? `${title.slice(0, 79)}…` : title;
 }
 
 /** The plain-text acknowledgement, for adapters without cards. */

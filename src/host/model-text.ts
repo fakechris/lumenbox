@@ -215,7 +215,7 @@ function statementAround(lines: readonly string[], index: number): string {
 }
 
 /** The host parts that queue prompts to an agent (INV-1571). Each is shown as `[from the host (host:<part>)]`. */
-export const HOST_ORIGINS: ReadonlySet<string> = new Set(["audit", "commitments", "fork", "jobs", "orchestrate", "pause", "questions", "reminder", "retry", "superseded-result", "tailmsg"]);
+export const HOST_ORIGINS: ReadonlySet<string> = new Set(["audit", "commitments", "contact", "fork", "jobs", "orchestrate", "pause", "questions", "reminder", "retry", "superseded-result", "tailmsg"]);
 
 /** `<host_notification source="…">` wrappers the host writes into turns. */
 export const NOTIFICATION_SOURCES: ReadonlySet<string> = new Set(["box", "goal", "pause", "urgent-event"]);

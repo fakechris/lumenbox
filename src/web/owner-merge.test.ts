@@ -18,6 +18,45 @@ import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
 
 useTempDirCleanup();
 
+// The legacy explicit merge and decline are still available when a second login needs a decision.
+function seedWithSecondSignIn(home: string) {
+  writeSixIdentities(home, { ledgers: false, boxes: false });
+  const path = join(home, "principals.json"), roster = JSON.parse(readFileSync(path, "utf8"));
+  roster.principals.at(-1).identities[0].browserExpiresAt = Date.now() + 60_000;
+  writeFileSync(path, JSON.stringify(roster));
+}
+
+test("desktop contacts never become the Owner or take over another identity's work", async () => {
+  const home = tempDir("contact-upgrade-"), previous = process.env.AGENTBOX_HOME;
+  process.env.AGENTBOX_HOME = home;
+  let stop: (() => void) | undefined, base = "";
+  try {
+    writeSixIdentities(home, { ledgers: false, boxes: false });
+    const path = join(home, "principals.json");
+    const tokens = readFileSync(join(home, "mcp-tokens.json"), "utf8");
+    for (let boot = 0; boot < 2; boot++) {
+      stop = await startWebServer({ port: 0, host: "127.0.0.1", token: "fixture", useBox: false, desktop: true,
+        onLog: () => {}, onReady: url => { base = url; } });
+      const get = async (url: string) => (await fetch(base + url, { headers: { authorization: "Bearer fixture" } })).json();
+      const result = await get("/api/channels");
+      assert.equal(result.installation.mode, "single-machine");
+      assert.equal(result.installation.ownerId, SIX.admin);
+      assert.deepEqual(result.principals.map((p: { identities: string[] }) => p.identities), [[SIX.admin]]);
+      assert.equal(result.contacts.length, 5);
+      assert.equal(result.contacts.some((c: {allowed: boolean}) => c.allowed), false);
+      assert.equal((await get("/api/me")).label, "owner");
+      assert.equal((await get("/api/installation/merge")).offered, false);
+      assert.equal(JSON.parse(readFileSync(path, "utf8")).principals.length, 1);
+      assert.equal(readFileSync(join(home, "mcp-tokens.json"), "utf8"), tokens);
+      stop(); stop = undefined;
+    }
+  } finally {
+    stop?.();
+    if (previous === undefined) delete process.env.AGENTBOX_HOME;
+    else process.env.AGENTBOX_HOME = previous;
+  }
+});
+
 test("six identities of one person: previewed, confirmed, merged at the restart into one Owner who links the next door with their own code", async () => {
   const home = tempDir("owner-merge-");
   const previous = process.env.AGENTBOX_HOME;
@@ -31,7 +70,7 @@ test("six identities of one person: previewed, confirmed, merged at the restart 
     return { status: response.status, body: (await response.json().catch(() => ({}))) as Record<string, unknown> };
   };
   try {
-    writeSixIdentities(home, { ledgers: false, boxes: false });
+    seedWithSecondSignIn(home);
     await start(); // the registry writes its box list; the default box is then given members, as an installation with people has
     const boxesPath = join(home, "agents", "boxes.json");
     const boxes = JSON.parse(readFileSync(boxesPath, "utf8")) as { members: unknown }[];
@@ -103,7 +142,7 @@ test("\"these are not all me\" keeps six people as an organisation, unchanged, a
     return { status: response.status, body: (await response.json().catch(() => ({}))) as Record<string, unknown> };
   };
   try {
-    writeSixIdentities(home, { ledgers: false, boxes: false });
+    seedWithSecondSignIn(home);
     stop = await startWebServer({ port: 0, host: "127.0.0.1", token: "t0k", useBox: false, desktop: true, onLog: line => logs.push(line), onReady: url => { base = url; } });
     const preview = await call("/api/installation/merge");
     assert.deepEqual([preview.body.offered, preview.body.severalPeople], [true, false], "no answer yet: the merge is offered, no notice");

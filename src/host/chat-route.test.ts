@@ -257,3 +257,27 @@ test("a room stays with the pinned ID through rename and stops on deletion even 
     assert.equal(turns.length, 1);
   } finally { org.cleanup(); }
 });
+
+test("a channel grant belongs to this connection and yields to a confirmed identity link", () => {
+  const org = organisation({ defaultAgent: "Desk" });
+  const { principals, route, door, desk } = org;
+  try {
+    Object.assign(door, { boxId: "shared" });
+    const id = "feishu:sample";
+    assert.ok(principals.setContact(id, "Sample", true));
+    principals.reload();
+    assert.equal(principals.personOf(id), undefined);
+    assert.equal(principals.roleOf(id), "viewer");
+    assert.equal(route.contactTarget("feishu", id)?.id, desk.id);
+    assert.equal(route.contactTarget("dingtalk", id), undefined);
+    door.defaultAgent = org.anas.id;
+    assert.equal(route.contactTarget("feishu", id), undefined);
+    door.defaultAgent = desk.id;
+    const before = principals.list();
+    principals.save(before.map(p => p.id === "ana" ? { ...p, identities: [...p.identities, id] } : p));
+    assert.equal(principals.resolve(id).id, "ana");
+    assert.equal(route.contactTarget("feishu", id), undefined);
+    principals.save(before);
+    assert.equal(route.contactTarget("feishu", id), undefined);
+  } finally { org.cleanup(); }
+});

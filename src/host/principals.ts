@@ -1,3 +1,4 @@
+import { channelContact, type ChannelContact } from "./channel-contacts.ts";
 /**
  * The people. A Principal is a person the system can name, place in a role, and
  * attribute work to — the human half of "who did this", which until now was a bare
@@ -116,6 +117,7 @@ interface StoredPrincipal {
 }
 
 interface PrincipalsFile {
+  contacts?: ChannelContact[];
   bootstrap?: Record<string, unknown>;
   /** Owner or Admin (INV-1685): written by installation.ts, carried unchanged by every save here. */
   installation?: unknown;
@@ -152,6 +154,7 @@ export function principalsPath(): string {
  */
 export class Principals {
   private stored: StoredPrincipal[] = [];
+  private readonly contacts = new Map<string, ChannelContact>();
   private mode: Installation = { mode: "organisation" };
   private byIdentity = new Map<string, Principal>();
   /** anchor → the principals holding it. Several means a conflict, which never auto-merges. */
@@ -185,6 +188,7 @@ export class Principals {
 
   reload(): void {
     this.stored = [];
+    this.contacts.clear();
     this.byIdentity.clear();
     this.byAnchor.clear();
     this.byAlias.clear();
@@ -193,6 +197,11 @@ export class Principals {
     try {
       const parsed = JSON.parse(readFileSync(this.path, "utf8")) as PrincipalsFile;
       this.mode = installationOf(parsed);
+      for (const contact of parsed.contacts ?? []) {
+        if (contact && typeof contact.identity === "string" && contact.incarnation === this.incarnationOf(contact.identity)) {
+          this.contacts.set(contact.identity, contact);
+        }
+      }
       const claimed = new Set<string>();
       for (const raw of parsed.principals ?? []) {
         if (typeof raw?.id !== "string" || typeof raw?.name !== "string") continue;
@@ -310,6 +319,46 @@ export class Principals {
     return this.byId(id) ?? (this.isKnown(id) ? this.resolve(id) : undefined);
   }
 
+  /** A channel grant never participates in identity, browser or role resolution. */
+  channelContacts(): ChannelContact[] {
+    return [...this.contacts.values()].filter(row => !this.isKnown(row.identity) && row.incarnation === this.incarnationOf(row.identity));
+  }
+
+  allowsContact(door: string, identity: string): boolean {
+    const row = this.contacts.get(identity);
+    return row?.allowed === true && identity.startsWith(door + ":") && door !== "web" && !this.isKnown(identity)
+      && row.incarnation === this.incarnationOf(identity);
+  }
+
+  /** Read the old allow list once. Never replace an explicit decision or reissue an old grant on a replacement channel. */
+  importChannelAllow(identities: string[]): void {
+    if (!identities.length) return;
+    withRosterLock(this.path, () => {
+      const file: PrincipalsFile = existsSync(this.path) ? JSON.parse(readFileSync(this.path, "utf8")) : { principals: [] };
+      const held = new Set(file.principals.flatMap(person => person.identities?.map(link => asLink(link)?.identity) ?? []));
+      for (const row of file.contacts ?? []) held.add(row.identity);
+      for (const id of new Set(identities)) {
+        if (held.has(id)) continue;
+        const row = channelContact(id, 1, id, this.incarnationOf(id) === 1);
+        if (row) { file.contacts ??= []; file.contacts.push(row); }
+      }
+      this.persist(file);
+    });
+  }
+
+  /** A confirmed link spends the contact grant. Removing the link later cannot revive it. */
+  setContact(identity: string, name: string, allowed: boolean, incarnation = this.incarnationOf(identity)): boolean {
+    const row = channelContact(identity, incarnation, name, allowed);
+    if (!row || this.isKnown(identity) || incarnation !== this.incarnationOf(identity)) return false;
+    return withRosterLock(this.path, () => {
+      const file = existsSync(this.path) ? JSON.parse(readFileSync(this.path, "utf8")) as PrincipalsFile : { principals: [] };
+      if (file.principals.some(person => person.identities?.some(link => asLink(link)?.identity === identity))) return false;
+      file.contacts = [...(file.contacts ?? []).filter(item => item.identity !== identity), row];
+      this.persist(file);
+      return true;
+    });
+  }
+
   /** True when this identity is a configured person, not the fallback viewer. */
   isKnown(identity: string): boolean {
     return this.byIdentity.has(identity);
@@ -347,7 +396,7 @@ export class Principals {
     const homeOf = new Map(this.stored.map(principal => [principal.id, principal.homeAgentId]));
     for (const principal of this.stored) {
       for (const link of principal.links) {
-        previous.set(`${principal.id} ${link.identity}`, link.incarnation);
+        previous.set(`${principal.id}\0${link.identity}`, link.incarnation);
       }
     }
     const claimed = new Set<string>();
@@ -373,15 +422,15 @@ export class Principals {
             identity,
             browserExpiresAt: browserExpiries.get(identity),
             incarnation:
-              previous.get(`${principal.id} ${identity}`) ?? this.incarnationOf(identity),
+              previous.get(`${principal.id}\0${identity}`) ?? this.incarnationOf(identity),
           })),
       }));
-    mkdirSync(dirname(this.path), { recursive: true });
-    const temp = `${this.path}.${process.pid}.tmp`;
     // Read under the lock, so the mode this save is checked against is the file's, not this process's cache.
     guardRoster(installationOf(previousFile), cleaned);
     const bootstrap = previousFile?.bootstrap ?? (previousFile?.principals?.length ? { disabled: true } : undefined);
+    const contacts = (previousFile?.contacts ?? []).filter(row => !claimed.has(row.identity));
     const file: PrincipalsFile = {
+      ...(contacts.length ? { contacts } : {}),
       ...(previousFile?.installation !== undefined ? { installation: previousFile.installation } : {}),
       ...(cleaned.length ? { bootstrap: { disabled: true, ...(bootstrap?.redeemedAt !== undefined ? { redeemedAt: bootstrap.redeemedAt, redeemedBy: bootstrap.redeemedBy } : {}) } } : bootstrap ? { bootstrap } : {}),
       principals: cleaned.map(principal => ({
@@ -394,6 +443,13 @@ export class Principals {
         ...(principal.homeAgentId !== undefined ? { homeAgentId: principal.homeAgentId } : {}),
       })),
     };
+    this.persist(file);
+    });
+  }
+
+  private persist(file: PrincipalsFile): void {
+    mkdirSync(dirname(this.path), { recursive: true });
+    const temp = `${this.path}.${process.pid}.tmp`;
     writeFileSync(temp, `${JSON.stringify(file, null, 2)}\n`, {
       encoding: "utf8",
       mode: 0o600,
@@ -401,7 +457,6 @@ export class Principals {
     renameSync(temp, this.path);
     chmodSync(this.path, 0o600);
     this.reload();
-    });
   }
 
   /** Sets or clears (undefined) a roster person's home agent. False when nobody has that id. Who may do what is unchanged, so nothing is rechecked. */
