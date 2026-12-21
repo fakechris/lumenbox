@@ -8,7 +8,19 @@
  * the person, and changed by id when an event says one ended — every ending sends one (approval-broadcast.ts,
  * wait-events.ts), so nothing polls for them.
  */
+import { showUiCss } from "./show-ui-css.ts";
+
 export const NEXT_CARDS_CSS = `
+/* A card the agent drew (docs/79): the elements' own look, in this page's words for the colours they name. */
+.card-ui { --text-soft: var(--muted); --surface-2: var(--bg); --radius-md: 8px; --danger: var(--bad); --danger-soft: var(--bad-soft); --accent-strong: var(--accent); }
+${showUiCss(".card-ui", ".card-ui")}
+.card-ui .btn { display: inline-flex; align-items: center; padding: 5px 14px; border-radius: 8px; border: 1px solid var(--border-strong); background: var(--surface); }
+.card-ui .btn { color: var(--text); font-size: 13px; font-weight: 500; text-decoration: none; cursor: pointer; }
+.card-ui .btn.sm { padding: 3px 10px; font-size: 12px; } .card-ui .lb-approve-row .btn.sm { padding: 5px 14px; font-size: 13px; }
+.card-ui .btn:hover:not(:disabled) { background: var(--rail); } .card-ui .btn.ghost { color: var(--muted); }
+.card-ui .btn.accent { background: var(--accent); border-color: var(--accent); color: #fff; } .card-ui .btn.accent:hover:not(:disabled) { filter: brightness(.92); }
+.card-ui .btn:disabled { opacity: .45; cursor: default; } .card-ui .btn.chosen:disabled { opacity: 1; }
+.card-ui .dim { color: var(--muted); font-size: 12px; }
 .card-inline-approval { max-width: 82%; width: 100%; background: var(--surface); border: 1px solid var(--blue); border-left: 3px solid var(--blue); }
 .card-inline-approval .more { display: flex; flex-direction: column; gap: 6px; }
 .card-inline-approval .acts { align-items: center; }
@@ -253,7 +265,7 @@ function mountSurface(item) {
 function surfaceItem(id, title, conversation) {
   var where = conversation || chat.conversation, key = chat.agentId + "/" + where + "/" + id, item = cards.surfaces[key];
   if (!item) {
-    item = cards.surfaces[key] = { id: id, conversation: where, messages: [], applied: 0, base: null, live: [], recorded: {}, node: el("div", "card-plain"), body: el("div", "", t("ui.next.card.drawing")), done: el("div", "why") };
+    item = cards.surfaces[key] = { id: id, conversation: where, messages: [], applied: 0, base: null, live: [], recorded: {}, node: el("div", "card-plain"), body: el("div", "card-ui", t("ui.next.card.drawing")), done: el("div", "why") };
     item.head = el("div", "card-head", title || "");
     item.node.appendChild(item.head); item.node.appendChild(item.body); item.node.appendChild(item.done);
   } else if (title) item.head.textContent = title;
