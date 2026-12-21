@@ -160,6 +160,7 @@ import type { HistoryEntry } from "./compaction.ts";
 import { memoryRef } from "./memory.ts";
 import type { PitfallSource } from "./pitfalls.ts";
 import { type OrgSkillRoot, SkillCache } from "./skills.ts";
+import { routineDefault, resolveRoutineAgent } from "./routine-default.ts";
 import { parseSchedule, type Schedule, type Scheduled, Scheduler } from "./schedule.ts"; import { lastPersonMessage } from "./routine-idle.ts"; import { goalLimitAlerts } from "./continuous-work.ts";
 import { bindHeartbeat } from "./routine-runner.ts";
 import { heartbeatItems, heartbeatSlug, readStanding, standingBoxDir } from "./standing.ts";
@@ -707,23 +708,14 @@ export class Orchestrator {
     priorCommitments: slug => priorCommitmentsPrompt(this.commitments.lastFor(slug), this.tasks?.list() ?? []),
     run: (agent, prompt, deliver, slug, toolScope, deliverWhen, identity, origin, urgency, run) => runRoutine(this.routineHost(), { agent, prompt, deliver, slug, toolScope, deliverWhen, identity, origin, urgency, run }),
     runAndSay: (agent, prompt, toolScope, slug, run) => runRoutineAndSay(this.routineHost(), { agent, prompt, toolScope, slug, run }),
-    // A skill runs on the box its file is in, as that box's first agent; the installation's first agent only when the box has none.
-    defaultAgent: boxId =>
-      (boxId !== undefined ? this.registry.agentsIn(boxId)[0]?.id : undefined) ?? this.registry.list()[0]?.id,
+    defaultAgent: boxId => routineDefault(this.registry, boxId),
     writerOf: (slug, boxId) => {
       const writer = this.skillProvenance.writerOf(slug);
       if (!writer || !this.registry.tryGet(writer.agentId)) return;
       if (boxId && this.registry.boxOf(writer.agentId).id !== boxId) return;
       return writer;
     },
-    // So the scheduler can tell "agent: Ada" from "agent: <somebody else>" — the gate it applies to a name that came out of a writable file.
-    resolveAgent: name => {
-      try {
-        return this.registry.resolve(name).id;
-      } catch {
-        return undefined;
-      }
-    },
+    resolveAgent: (name, box) => resolveRoutineAgent(this.registry, name, box),
     log: line => console.error(`[schedule] ${line}`),
   });
 

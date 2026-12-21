@@ -1,0 +1,50 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { rmSync, writeFileSync } from "node:fs";
+import { AgentRegistry } from "../agents/registry.ts";
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+import { routineDefault, routineDefaultPath, resolveRoutineAgent } from "./routine-default.ts";
+import { Scheduler } from "./schedule.ts";
+
+useTempDirCleanup();
+
+test("real roster: an earlier name, a rename and restart cannot redirect existing routines", () => {
+  const root = tempDir("routine-roster-");
+  const registry = new AgentRegistry(root);
+  const boxId = registry.box.id;
+  const owner = registry.create({ name: "Publisher" });
+  const scheduled = { slug: "digest", boxId, runAs: "Publisher" };
+  function runner(r: AgentRegistry) {
+    return new Scheduler({ path: null, due: async () => [], run: async () => {},
+      defaultAgent: box => routineDefault(r, box), resolveAgent: (name, box) => resolveRoutineAgent(r, name, box) });
+  }
+  const scheduler = runner(registry);
+  assert.equal(scheduler.runnerDecision(scheduled).agent, owner.id);
+  const newer = registry.create({ name: "Alpha" });
+  assert.equal(registry.agentsIn(boxId)[0]?.id, newer.id);
+  assert.equal(scheduler.runnerDecision(scheduled).agent, owner.id);
+  registry.update(owner.id, { name: "Writer" });
+  const restarted = runner(new AgentRegistry(root));
+  assert.equal(restarted.runnerDecision(scheduled).agent, owner.id);
+  assert.equal(restarted.runnerDecision({ slug: "plain", boxId }).agent, owner.id);
+  assert.equal(restarted.runnerDecision({ ...scheduled, runAs: "Alpha" }).agent, undefined);
+  registry.create({ name: "Publisher" });
+  assert.equal(restarted.runnerDecision(scheduled).agent, undefined, "a reused name is not a transfer");
+  rmSync(owner.dir, { recursive: true });
+  assert.equal(routineDefault(new AgentRegistry(root), boxId), undefined, "deletion never elects a successor");
+});
+
+test("empty, foreign and corrupted bindings do not borrow the installation's agent", () => {
+  const registry = new AgentRegistry(tempDir("routine-scope-"));
+  const first = registry.create({ name: "Reader" });
+  const box = registry.attachBox({ id: "other", name: "other", kind: "attached", members: "everyone", displayFloor: 1, workDir: "/work", createdAt: "2026-01-01" });
+  assert.equal(routineDefault(registry, box.id), undefined);
+  const local = registry.create({ name: "Reader", boxId: box.id });
+  assert.equal(resolveRoutineAgent(registry, "Reader", box.id), local.id);
+  assert.equal(resolveRoutineAgent(registry, first.id, box.id), undefined);
+  const path = routineDefaultPath(registry.root, box.id);
+  writeFileSync(path, JSON.stringify({ box: box.id, name: "Reader", agent: first.id }));
+  assert.equal(routineDefault(registry, box.id), undefined);
+  writeFileSync(path, "{");
+  assert.equal(routineDefault(registry, box.id), undefined);
+});

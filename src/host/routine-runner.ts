@@ -10,14 +10,14 @@ export function bindHeartbeat<T extends object>(descriptor: T, agentId: string, 
 
 export interface RunnerDeps {
   defaultAgent: (boxId?: string) => string | undefined;
-  resolveAgent?: (nameOrId: string) => string | undefined;
+  resolveAgent?: (nameOrId: string, boxId?: string) => string | undefined;
   writerOf?: (slug: string, boxId?: string) => { agentId: string; agentName: string } | undefined;
 }
 
 export function decideRunner(deps: RunnerDeps, skill: { slug: string; runAs?: string; boxId?: string }, display: (id: string) => string): { agent?: string; reason?: string; seen?: string } {
   const fallback = deps.defaultAgent(skill.boxId);
   if (skill.runAs === undefined) return fallback === undefined ? { reason: "No default agent is available to run this automation." } : { agent: fallback };
-  const named = deps.resolveAgent?.(skill.runAs);
+  const named = deps.resolveAgent?.(skill.runAs, skill.boxId);
   if (named !== undefined && named === fallback) return { agent: named };
   if (named === undefined && skill.runAs === fallback) return { agent: fallback };
   // An agent may schedule its own skill to run as itself: the host saw it write the file, so the
