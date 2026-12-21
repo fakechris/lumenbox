@@ -1,3 +1,4 @@
+import { agentTargetByName, namedTarget } from "../identity-target.ts";
 /**
  * Candidate evaluation cases from what really happened (INV-820): `agentbox eval candidates`.
  *
@@ -134,13 +135,13 @@ export function collectCandidates(options: CandidateOptions): CandidateRun {
   const { registry, home } = options;
   const from = Date.parse(options.from), to = Date.parse(options.to);
   if (Number.isNaN(from) || Number.isNaN(to) || from > to) throw new Error(`the range ${options.from} .. ${options.to} is not two instants in order`);
-  const box = options.box === undefined ? undefined : registry.listBoxes().find(entry => entry.id === options.box || entry.name === options.box);
+  const box = options.box === undefined ? undefined : namedTarget(registry.listBoxes(), options.box);
   if (options.box !== undefined && box === undefined) {
     throw new Error(`no box ${options.box}; known: ${registry.listBoxes().map(entry => `${entry.name} (${entry.id})`).join(", ") || "none"}`);
   }
   const agents = box === undefined ? registry.list() : registry.agentsIn(box.id);
   // The review writes the agent by name; an older line may carry the id.
-  const agentOf = (named: unknown) => agents.find(agent => agent.profile.name === named || agent.id === named);
+  const agentOf = (named: unknown) => agentTargetByName(agents, named);
   const evidence = options.evidence ?? ingressEvidence(home);
   const held = options.held ?? new Map<string, string>();
 
@@ -168,7 +169,7 @@ export function collectCandidates(options: CandidateOptions): CandidateRun {
     if (typeof record.messageId !== "string" || typeof record.category !== "string") continue;
     // Whose it is comes first: with a box named, a record of another box's agent — or of an agent that no longer
     // exists, which is no box's — is not this run's to count.
-    const agent = agentOf(record.agent);
+    const agent = record.agentId ? agents.find(one => one.id === record.agentId) : agentOf(record.agent);
     if (agent === undefined && box !== undefined) continue;
     const at = typeof record.at === "string" ? Date.parse(record.at) : Number.NaN;
     if (Number.isNaN(at)) { run.skipped.undated += 1; continue; }
@@ -177,7 +178,7 @@ export function collectCandidates(options: CandidateOptions): CandidateRun {
     if (record.unavailable === true) { run.skipped.unavailable += 1; continue; }
     if (record.category === "PASS") { run.skipped.pass += 1; continue; }
     if (record.category === "UNKNOWN") { run.skipped.undecided += 1; continue; }
-    const key = `${String(record.agent)}\n${record.messageId}`;
+    const key = `${String(record.agentId ?? record.agent)}\n${record.messageId}`;
     if (seen.has(key)) { run.skipped.duplicate += 1; continue; }
     seen.add(key);
     const gone = (why: string): void => {
@@ -237,7 +238,7 @@ export function collectCandidates(options: CandidateOptions): CandidateRun {
  * transcripts and the door's ledger already keep; the review's own line stays hashes.
  */
 export function judgedExchange(home: string, registry: AgentRegistry, agentName: string, messageId: string, evidence: IngressEvidence = ingressEvidence(home)): { request: string; reply: string; agentId: string } | undefined {
-  const agent = registry.list().find(one => one.profile.name === agentName || one.id === agentName);
+  const agent = agentTargetByName(registry.list(), agentName);
   if (agent === undefined) return undefined;
   const located = turnsByMessage(registry, agent.id).get(messageId);
   if (located === undefined) return undefined;

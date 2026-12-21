@@ -1,3 +1,4 @@
+import { agentTargetByName } from "../identity-target.ts";
 /**
  * `agentbox events` (INV-2695): the event ledger as the System page's Events view lists it — each event's source, words,
  * urgency, where an answer goes and every step of how it was handled — read by the same function (`eventsFor`,
@@ -32,7 +33,7 @@ export function cmdEvents(args: readonly string[], out: (line: string) => void, 
     return 1;
   }
   const registry = new AgentRegistry(join(home, "agents"));
-  const named = given["--agent"], agent = named === undefined ? undefined : (registry.tryGet(named) ?? registry.list().find(entry => entry.profile.name === named));
+  const named = given["--agent"], agent = named === undefined ? undefined : agentTargetByName(registry.list(), named);
   if (named !== undefined && agent === undefined) {
     err(`No agent "${named}".`);
     return 1;

@@ -51,6 +51,10 @@ export function skillsWrittenBy(command: string, dir: string = SKILLS_DIR): stri
 
 export class SkillProvenance {
   private readonly writers = new Map<string, Writer>();
+  private readonly scoped = new Map<string, Writer>();
+  private readonly legacy = new Map<string, Writer>();
+  /** Resolved by the host from the authenticated writer, never from a path in the skill. */
+  boxOf?: (agentId: string) => string | undefined;
   /** Told the skill a write made a routine of, where there was none before (routine-written.ts). Set by whoever owns the scheduler, which counts its runs from there. */
   routineBorn: ((slug: string, agentId: string) => void) | undefined;
   pausedSchedule: ((slug: string, agentId: string) => Promise<boolean>) | undefined;
@@ -63,15 +67,23 @@ export class SkillProvenance {
     for (const line of readFileSync(path, "utf8").split("\n")) {
       if (line.trim() === "") continue;
       try {
-        const record = JSON.parse(line) as Partial<Writer> & { slug?: string };
+        const record = JSON.parse(line) as Partial<Writer> & { slug?: string; boxId?: string };
         if (typeof record.slug === "string" && typeof record.agentId === "string") {
-          if (record.tool === "bash") { this.writers.delete(record.slug); continue; }
+          const key = typeof record.boxId === "string" ? JSON.stringify([record.boxId, record.slug]) : undefined;
+          if (record.tool === "bash") {
+            this.writers.delete(record.slug);
+            if (key) this.scoped.delete(key);
+            else this.legacy.delete(record.slug);
+            continue;
+          }
           this.writers.set(record.slug, {
             agentId: record.agentId,
             agentName: record.agentName ?? record.agentId,
             tool: record.tool ?? "?",
             at: record.at ?? "",
           });
+          if (key) this.scoped.set(key, this.writers.get(record.slug)!);
+          else this.legacy.set(record.slug, this.writers.get(record.slug)!);
         }
       } catch {
         // A torn line costs that record, not the file.
@@ -93,8 +105,13 @@ export class SkillProvenance {
   }
 
   /** The last agent seen writing this skill, or undefined when no tool-path write was ever seen. */
-  writerOf(slug: string): Writer | undefined {
-    return this.writers.get(slug);
+  writerOf(slug: string, boxId?: string): Writer | undefined {
+    if (boxId === undefined) return this.writers.get(slug);
+    const scoped = this.scoped.get(JSON.stringify([boxId, slug]));
+    if (scoped) return scoped;
+    // Old ledgers only recorded the latest writer. Do not infer an earlier grant.
+    const legacy = this.legacy.get(slug);
+    return legacy && this.boxOf?.(legacy.agentId) === boxId ? legacy : undefined;
   }
 
   private record(slug: string, input: { agentId: string; agentName: string; tool: string }): void {
@@ -105,6 +122,9 @@ export class SkillProvenance {
       at: new Date().toISOString(),
     };
     this.writers.set(slug, writer);
-    if (this.path !== null) appendLine(this.path, JSON.stringify({ slug, ...writer }));
+    const boxId = this.boxOf?.(writer.agentId);
+    if (boxId) this.scoped.set(JSON.stringify([boxId, slug]), writer);
+    else this.legacy.set(slug, writer);
+    if (this.path !== null) appendLine(this.path, JSON.stringify({ slug, boxId, ...writer }));
   }
 }

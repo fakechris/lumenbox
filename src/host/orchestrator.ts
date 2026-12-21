@@ -1,3 +1,4 @@
+import { agentTargetByName, earliestAgent } from "../identity-target.ts";
 import { readPause, writePause } from "../agents/pause.ts";
 import { PermissionsPrefsStore } from "./permissions-store.ts";
 import { CustomConnectorStore, customConnectorsToMcpConfigs } from "./custom-connectors.ts";
@@ -160,6 +161,7 @@ import type { HistoryEntry } from "./compaction.ts";
 import { memoryRef } from "./memory.ts";
 import type { PitfallSource } from "./pitfalls.ts";
 import { type OrgSkillRoot, SkillCache } from "./skills.ts";
+import { routineDefault, resolveRoutineAgent } from "./routine-default.ts";
 import { parseSchedule, type Schedule, type Scheduled, Scheduler } from "./schedule.ts"; import { lastPersonMessage } from "./routine-idle.ts"; import { goalLimitAlerts } from "./continuous-work.ts";
 import { bindHeartbeat } from "./routine-runner.ts";
 import { heartbeatItems, heartbeatSlug, readStanding, standingBoxDir } from "./standing.ts";
@@ -670,7 +672,7 @@ export class Orchestrator {
    */
   readonly credentials = new CredentialChecks({
     agent: idOrName => {
-      const record = this.registry.tryGet(idOrName) ?? this.registry.list().find(entry => entry.profile.name === idOrName);
+      const record = this.registry.tryGet(idOrName) ?? agentTargetByName(this.registry.list(), idOrName);
       if (record === undefined) return undefined;
       const box = this.registry.boxOf(record.id);
       return { id: record.id, name: record.profile.name, boxId: box.id, ...(record.profile.tools !== undefined ? { tools: record.profile.tools } : {}), bundles: this.bundles.refsFor(box) };
@@ -707,23 +709,14 @@ export class Orchestrator {
     priorCommitments: slug => priorCommitmentsPrompt(this.commitments.lastFor(slug), this.tasks?.list() ?? []),
     run: (agent, prompt, deliver, slug, toolScope, deliverWhen, identity, origin, urgency, run) => runRoutine(this.routineHost(), { agent, prompt, deliver, slug, toolScope, deliverWhen, identity, origin, urgency, run }),
     runAndSay: (agent, prompt, toolScope, slug, run) => runRoutineAndSay(this.routineHost(), { agent, prompt, toolScope, slug, run }),
-    // A skill runs on the box its file is in, as that box's first agent; the installation's first agent only when the box has none.
-    defaultAgent: boxId =>
-      (boxId !== undefined ? this.registry.agentsIn(boxId)[0]?.id : undefined) ?? this.registry.list()[0]?.id,
+    defaultAgent: boxId => routineDefault(this.registry, boxId),
     writerOf: (slug, boxId) => {
-      const writer = this.skillProvenance.writerOf(slug);
+      const writer = this.skillProvenance.writerOf(slug, boxId ?? this.registry.box.id);
       if (!writer || !this.registry.tryGet(writer.agentId)) return;
       if (boxId && this.registry.boxOf(writer.agentId).id !== boxId) return;
       return writer;
     },
-    // So the scheduler can tell "agent: Ada" from "agent: <somebody else>" — the gate it applies to a name that came out of a writable file.
-    resolveAgent: name => {
-      try {
-        return this.registry.resolve(name).id;
-      } catch {
-        return undefined;
-      }
-    },
+    resolveAgent: (name, box) => resolveRoutineAgent(this.registry, name, box),
     log: line => console.error(`[schedule] ${line}`),
   });
 
@@ -897,6 +890,7 @@ export class Orchestrator {
         : (options.skillProvenance ??
           new SkillProvenance(join(agentboxHome(), "skill-provenance.jsonl")));
     // A routine's count of runs starts where it was made (INV-2689), in the box of the agent that wrote it (INV-2784).
+    this.skillProvenance.boxOf = id => this.registry.has(id) ? this.registry.boxOf(id).id : undefined;
     this.skillProvenance.routineBorn = (slug, agent) => this.scheduler.created(slug, this.registry.tryGet(agent) === undefined ? undefined : this.registry.boxOf(agent).id);
     this.skillProvenance.indexedRoots = () => this.skillRoots();
     this.skillProvenance.pausedSchedule = async (slug, agent) => {
@@ -2327,7 +2321,7 @@ export class Orchestrator {
 
   async reviewAnswer(input: AnswerReviewInput): Promise<AnswerVerdict> {
     let agent: AgentRecord | undefined;
-    try { agent = input.agentName === "" ? this.registry.list()[0] : this.registry.resolve(input.agentName); }
+    try { agent = input.agentId ? this.registry.tryGet(input.agentId) : input.agentName === "" ? undefined : this.registry.resolve(input.agentName); }
     catch { agent = undefined; }
     if (agent === undefined) return { category: "UNKNOWN", confidence: 0, reason: "agent unavailable" };
     return new AnswerReviewer({
@@ -2640,7 +2634,7 @@ export class Orchestrator {
   }
 
   ensureDefaultAgent(): AgentRecord | undefined {
-    return this.options.starterTeam === false ? undefined : this.registry.list()[0] ?? seedStarterTeam(this.registry, true)[0];
+    return this.options.starterTeam === false ? undefined : earliestAgent(this.registry.list()) ?? seedStarterTeam(this.registry, true)[0];
   }
 }
 /** The starter team, made in an empty registry where the installation starts with one (INV-2310); what was made. */

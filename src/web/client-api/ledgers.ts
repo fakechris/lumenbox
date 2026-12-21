@@ -122,8 +122,9 @@ type RoutineEntry = Awaited<ReturnType<Scheduler["status"]>>[number];
  * runs and the switch.
  */
 function routineSeen(call: Call, ledgers: LedgerAccess, entry: RoutineEntry): { seen: boolean; agent?: { id: string; name: string } } {
-  const agent = entry.agent !== undefined ? runLookup(ledgers.registry).agentOf(entry.agent) : undefined;
-  const seen = call.deps.world.reachOf(call.caller!.person).box(entry.boxId ?? ledgers.registry.box.id) && (agent === undefined || sightOf(call).agent(agent.id));
+  const runner = entry.runnerId ?? entry.agent;
+  const agent = runner !== undefined ? runLookup(ledgers.registry).agentOf(runner, entry.boxId ?? ledgers.registry.box.id) : undefined;
+  const seen = call.deps.world.reachOf(call.caller!.person).box(entry.boxId ?? ledgers.registry.box.id) && (runner === undefined || (agent !== undefined && sightOf(call).agent(agent.id)));
   return { seen, ...(agent !== undefined ? { agent } : {}) };
 }
 

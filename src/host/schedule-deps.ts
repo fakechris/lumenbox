@@ -79,10 +79,10 @@ export interface SchedulerDeps {
   /** The work directory of an agent's box, which a run's prompt names (INV-1737); the image's when not given. */
   workDirOf?: (agent: string) => string;
   /** Who a schedule wakes when it names nobody. */
-  /** The agent a skill runs as when its file names none: the box's first, or the installation's. */
+  /** The agent a skill runs as when its file names none: the stable default of this sandbox. */
   defaultAgent: (boxId?: string) => string | undefined;
   /** Resolves a name to an agent id, so `agent:` can be compared against the default. */
-  resolveAgent?: (nameOrId: string) => string | undefined;
+  resolveAgent?: (nameOrId: string, boxId?: string) => string | undefined;
   /**
    * Who the host saw write this skill, when it saw anyone (skill-provenance.ts). What lets a skill
    * run as the agent that wrote it, and nobody else.

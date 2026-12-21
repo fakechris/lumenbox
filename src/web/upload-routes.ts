@@ -37,6 +37,7 @@ function spoolOf(home: string, log: (line: string) => void): UploadSpool {
 }
 
 export interface UploadRouteDeps {
+  audit: (agentId?: string, fileId?: string, complete?: boolean) => boolean;
   send: (res: ServerResponse, status: number, body: unknown) => void;
   readJson: () => Promise<Record<string, unknown>>;
   /** The page's check that the caller may drive (and, given an agent, enter its sandbox); it has answered when true. */
@@ -70,6 +71,7 @@ export async function uploadRoute(route: string, req: IncomingMessage, url: URL,
     const type = String(req.headers["content-type"] ?? "").split(";")[0]!.trim().toLowerCase() || "application/octet-stream";
     let record: Awaited<ReturnType<typeof acceptUpload>>;
     try {
+      if (deps.audit(agentId)) return true;
       record = await acceptUpload(deps.files, {
         agentId, conversation, conversationId: conversationIdOf(agentId, conversation), personId: deps.personId, name: url.searchParams.get("name") ?? "", type, spooled,
       });
@@ -77,6 +79,7 @@ export async function uploadRoute(route: string, req: IncomingMessage, url: URL,
       spooled.release(); // in the sandbox now, or not going there: either way the host's copy goes
     }
     if ("refused" in record) { send(res, STATUS[record.refused], apiError(record.refused)); return true; }
+    deps.audit(agentId, record.id, true);
     send(res, 200, { id: record.id, name: record.name, path: record.path, mimeType: record.mimeType, kind: record.kind, sizeBytes: record.sizeBytes });
     return true;
   }
@@ -89,7 +92,10 @@ export async function uploadRoute(route: string, req: IncomingMessage, url: URL,
     if (!withinWork(path, work)) { send(res, 403, apiError("upload-outside-work", { dir: work })); return true; }
     if (!client) { send(res, 503, apiError("box-not-running")); return true; }
     try {
-      send(res, 200, await client.uploadFile(path, String(body.base64 ?? "")));
+      if (deps.audit()) return true;
+      const uploaded = await client.uploadFile(path, String(body.base64 ?? ""));
+      deps.audit(undefined, undefined, true);
+      send(res, 200, uploaded);
     } catch (error) {
       send(res, 400, { error: error instanceof Error ? error.message : String(error) });
     }

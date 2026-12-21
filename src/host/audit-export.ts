@@ -1,3 +1,4 @@
+import { namedTarget } from "../identity-target.ts";
 /**
  * The audit export (INV-433, docs/50 J4): one box, one time range, every ledger that
  * touches it, packed as files a compliance reader can keep and a parser can read back.
@@ -152,7 +153,7 @@ function within(at: unknown, from: number, to: number): boolean | undefined {
 
 export function exportAudit(options: ExportOptions): ExportManifest {
   const registry = options.registry;
-  const box = registry.listBoxes().find(entry => entry.id === options.box || entry.name === options.box);
+  const box = namedTarget(registry.listBoxes(), options.box);
   if (box === undefined) {
     throw new Error(`no box ${options.box}; known: ${registry.listBoxes().map(entry => `${entry.name} (${entry.id})`).join(", ") || "none"}`);
   }

@@ -164,7 +164,6 @@ export class Scheduler {
     return this.ledger.key(routine);
   }
 
-  /** The same for a routine the host has read, remembered so lines written under the key name its slug and box. */
   private key(routine: { slug: string; boxId?: string | undefined }): string { return this.ledger.keep(routine); }
 
   /**
@@ -622,8 +621,11 @@ export class Scheduler {
 
       if (this.live.running(key)) { if (due) overlapped(skill); continue; }
 
-      const agent = this.runnerFor(skill);
-      if (agent === undefined) { this.log(`${skill.name}: no agent to run it`); continue; }
+      const decision = this.runnerDecision(skill), agent = this.runnerFor(skill, decision);
+      if (agent === undefined) {
+        if (due) { this.skip(skill, { code: "runner_unavailable", text: "no agent to run it: " + decision.reason }); this.stalled(skill, undefined); }
+        continue;
+      }
       if (skill.mode === "observe") { this.observe(skill, agent, `run as ${agent} (${describeSchedule(skill.schedule)})${skill.deliver !== undefined ? `, report to ${skill.deliver}` : ""}`); continue; }
       const away = this.nobodyAround(skill);
       if (away !== undefined) {
@@ -747,7 +749,6 @@ export class Scheduler {
     ];
   }
 
-  /** Bind the runner by host provenance (docs/13). */
   runnerDecision(skill: { slug: string; runAs?: string; boxId?: string }, display: (id: string) => string = id => id): { agent?: string; reason?: string; seen?: string } {
     return decideRunner(this.deps, skill, display);
   }
@@ -760,8 +761,7 @@ export class Scheduler {
     return trigger + skippedNote(this.stalls.of(this.key(skill))) + check + desktop + this.past(skill, run, prior !== undefined ? `\n\n${prior}` : "");
   }
 
-  private runnerFor(skill: { slug: string; name: string; runAs?: string; boxId?: string }): string | undefined {
-    const decision = this.runnerDecision(skill);
+  private runnerFor(skill: { slug: string; name: string; runAs?: string; boxId?: string }, decision = this.runnerDecision(skill)): string | undefined {
     if (decision.reason) this.log(`${skill.name}: refuses to run as "${skill.runAs}" — ${decision.seen ? `${decision.seen}; ` : ""}${decision.reason}`);
     return decision.agent;
   }

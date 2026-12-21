@@ -122,11 +122,14 @@ function tcFoldersBlock(view, shell) {
   if (!shell) return box;
   var agents = Object.keys(next.agents).map(function (id) { return [id, next.agents[id].name || id]; });
   if (!agents.length) { box.appendChild(el("p", "tc-note", t("ui.tc.noAgents"))); return box; }
-  if (!thisComputer.agent || !next.agents[thisComputer.agent]) thisComputer.agent = agents[0][0];
+  if (!thisComputer.agent || !next.agents[thisComputer.agent]) thisComputer.agent = agents.length === 1 ? agents[0][0] : "";
+  if (!thisComputer.agent) agents.unshift(["", "—"]);
   var line = el("div", "tc-connect"), pick = selectOf(agents, thisComputer.agent), go = el("button", "act", t("ui.tc.connect"));
-  pick.addEventListener("change", function () { thisComputer.agent = pick.value; });
+  go.disabled = !thisComputer.agent;
+  pick.addEventListener("change", function () { thisComputer.agent = pick.value; go.disabled = !pick.value; });
   go.addEventListener("click", function () {
-    var who = (next.agents[thisComputer.agent] || {}).name || thisComputer.agent;
+    if (!thisComputer.agent || !next.agents[thisComputer.agent]) return;
+    var who = next.agents[thisComputer.agent].name || thisComputer.agent;
     go.disabled = true;
     shell.connect(thisComputer.agent, { message: t("ui.tc.pickerMessage", { agent: who }), button: t("ui.tc.pickerButton") }).then(function (got) {
       if (got && got.cancelled) { go.disabled = false; return; }

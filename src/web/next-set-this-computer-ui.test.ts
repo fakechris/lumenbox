@@ -93,6 +93,14 @@ test("at the Mac: the switch, every folder with its agent and mode, and the chan
   assert.deepEqual(at.calls.at(-1), ["disconnect", "g3"]);
   assert.match(at.view().text(), /Disconnected "assets"\. The folder and its files are still on your Mac\./);
 
+  const pick = at.view().all().find(node => node.tag === "select")!;
+  assert.equal(pick.value, "");
+  assert.equal(at.view().buttons(t("ui.tc.connect"))[0]!.disabled, true);
+  at.view().press(t("ui.tc.connect"));
+  assert.equal(at.calls.some(call => call[0] === "connect"), false);
+  pick.value = "ada";
+  pick.handlers.get("change")!();
+  assert.equal(at.view().buttons(t("ui.tc.connect"))[0]!.disabled, false);
   at.view().press(t("ui.tc.connect"));
   await at.settle();
   assert.deepEqual(JSON.parse(JSON.stringify(at.calls.at(-1))), ["connect", "ada", { message: "Choose a folder Ada may read", button: "Connect" }], "an agent and the picker's words; the path is the picker's");

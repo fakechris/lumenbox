@@ -1,3 +1,4 @@
+import { namedTarget } from "../identity-target.ts";
 import { personRoot } from "../agents/principal-root.ts";
 import { ConversationLive } from "./conversation-live.ts";
 import { WorkGovernance, resourceKey } from "../host/work-governance.ts";
@@ -155,23 +156,6 @@ import { PreferenceStore } from "./preferences.ts";
  */
 const workRootOf = (box: BoxPlace): string => process.env.AGENTBOX_WORK_DIR ?? workDir(box);
 /**
- * The tool list from a request body: an array of known names, `null` for "all",
- * `undefined` for "not provided", or an Error naming what was wrong.
- */
-function readToolList(value: unknown): readonly string[] | null | undefined | Error {
-  if (value === undefined) return undefined;
-  if (value === null) return null;
-  if (!Array.isArray(value) || value.some(item => typeof item !== "string")) {
-    return new Error("tools must be an array of tool names");
-  }
-  const unknown = (value as string[]).filter(name => !ALL_TOOLS.includes(name) && !isMcpEntry(name));
-  if (unknown.length > 0) {
-    return new Error(`Unknown tools: ${unknown.join(", ")}. Known: ${ALL_TOOLS.join(", ")}.`);
-  }
-  return value as string[];
-}
-
-/**
  * The exit code that means "start me again with the new config".
  *
  * 75 is EX_TEMPFAIL — a temporary condition, try again — which is exactly what a
@@ -320,7 +304,7 @@ import { CardLedger } from "../channels/card-ledger.ts";
 import { type DocReader, docReaderForChat, FeishuDocReader } from "../channels/feishu-docs.ts";
 import type { Rates } from "../host/spend.ts"; import { spendResponse } from "./spend-route.ts";
 import { TOOL_BUDGET_WARNING } from "../host/mcp.ts";
-import { isMcpEntry } from "../host/scopes.ts";
+import { agentAudit, readToolList } from "./agent-audit.ts";
 import {
   handleMcpRequest,
   type McpServerTool,
@@ -1492,7 +1476,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
         const scopes = orchestrator.scopes;
         if (scopes === undefined) return "Scopes are not available on this installation.";
         const all = scopes.list();
-        const target = all.find(scope => scope.name === name || scope.id === name);
+        const target = namedTarget(all, name);
         if (target === undefined) {
           const names = all.map(scope => scope.name).join(", ");
           return `No scope named "${name}". ${names !== "" ? `Existing: ${names}.` : "Create one under Settings → Scopes first."}`;
@@ -2901,6 +2885,8 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
     mayReadTask: (task: Task, principalId: string) => (task.assigneeId !== undefined && registry.has(task.assigneeId) ? mayEnterBox(registry.boxOf(task.assigneeId), principalId) : task.requester === principalId) };
   const sideDoorTools = () => mcpServerTools({
     progressAccess: progressAccessForPrincipal,
+    mayReadAgent: (id,p) => mayEnterBox(registry.boxOf(id),p),
+    mayRunDefaultBox: p => mayEnterBox(registry.defaultBox(),p) && mandateWorld().mayDrive(p),
     registry, orchestrator, principals, workDir: workRootOf(registry.defaultBox()), log, coordinator: principalId => chatRoute.coordinatorFor(principalId), redact: text => outboundRedactor(vault.heldValues())(text), ...principalReach, // INV-1668: a deliverable's bytes to whoever may see the task, as the web route has it
     stageWorld: sideDoorStage, changeFeed, listen: listener => { channelTurnListeners.add(listener); return () => channelTurnListeners.delete(listener); },
     notifyTask: (task, text) => { const chatKey = task.conversation === undefined ? undefined : conversations.chatKeyFor(task.conversation); if (chatKey !== undefined) void channels.pushToChat(chatKey, text, { kind: "notice", about: `supervisor flag on ${task.id}` }).catch((error: unknown) => log(`supervisor flag ${task.id}: notice not sent (${error instanceof Error ? error.message : String(error)})`));
@@ -3269,6 +3255,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
         ...(gatewayCaller.userId !== undefined ? { door: "gateway" } : webIdentity !== undefined ? { door: doorOfIdentity(webIdentity) } : {}) }));
       /** Writes the acts first; true, with `503 admin-ledger-failed` answered, when they could not be written (docs/111 §7). */
       const adminActRefused = (...acts: AdminAct[]): boolean => { const refusal = unrecorded(adminAct, ...acts); if (refusal) send(res, refusal.status, refusal.body); return refusal !== undefined; };
+      const audit = agentAudit(adminAct, adminActRefused, caller.userId === undefined && webIdentity === undefined, req.socket, registry, log);
       const adminMintRefused = (record: TokenRecord): boolean => { const refusal = unrecordedMint(() => recordMint(record)); if (refusal) send(res, refusal.status, refusal.body); return refusal !== undefined; };
 
       const personOf = () => (caller.userId === undefined ? undefined : principals.resolve(caller.userId).id); // the roster's id of who asks (INV-2492)
@@ -4774,7 +4761,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
             : { work: workDir(entry), client: orchestrator.boxClientById(entry.id) };
         } })) return;
 
-        if (await uploadRoute(route, req, url, res, { send, readJson: () => readJson(req), refused, has: id => registry.has(id), files: v1.files, home: agentboxHome(), log, // the composer's files (INV-2492)
+        if (await uploadRoute(route, req, url, res, { audit: audit.upload, send, readJson: () => readJson(req), refused, has: id => registry.has(id), files: v1.files, home: agentboxHome(), log, // the composer's files (INV-2492)
           personId: personOf(), ownWork: () => ({ work: workRootOf(registry.defaultBox()), client: orchestrator.boxClient() }) })) return;
 
         if (route === "GET /api/catalog") { send(res, 200, catalogPayload(localeOf(req, url))); return; }
@@ -5743,7 +5730,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
         if (route === "POST /api/boxes/revoke") {
           if (refusedRole("admin")) return;
           const body = await readJson(req);
-          const entry = registry.listBoxes().find(candidate => candidate.id === body.box || candidate.name === body.box);
+          const entry = namedTarget(registry.listBoxes(), body.box);
           if (entry === undefined || entry.id === registry.box.id) {
             send(res, 404, apiError("box-unregistered", { box: String(body.box ?? "") }));
             return;
@@ -5911,7 +5898,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
         if (route === "POST /api/bundles/attach") {
           if (refusedRole("admin")) return;
           const body = await readJson(req);
-          const box = typeof body.box === "string" ? registry.listBoxes().find(entry => entry.id === body.box || entry.name === body.box) : undefined;
+          const box = typeof body.box === "string" ? namedTarget(registry.listBoxes(), body.box) : undefined;
           if (box === undefined) {
             send(res, 404, apiError("box-missing", { box: String(body.box ?? "") }));
             return;
@@ -6189,7 +6176,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
             send(res, 400, apiError("agent-needs-name"));
             return;
           }
-          const tools = readToolList(body.tools); const asks = readToolPermissions(body); // ask-before settings (INV-1664)
+          const tools = readToolList(body.tools, ALL_TOOLS); const asks = readToolPermissions(body); // ask-before settings (INV-1664)
           if (tools instanceof Error || asks instanceof Error) {
             send(res, 400, { error: (tools instanceof Error ? tools : (asks as Error)).message });
             return;
@@ -6218,7 +6205,8 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
             ...(typeof body.scopeId === "string" && body.scopeId !== "" ? { scopeId: body.scopeId } : {}),
             ...(tags !== undefined ? { tags } : {}),
             visibility: body.visibility === "private" ? "private" : "shared",
-          });
+          }, audit.creating);
+          audit.created(created.id, boxId);
           log(
             `created agent ${created.profile.name} (${created.id})` +
               (caller.userId === undefined ? "" : ` for ${caller.userId}`)
@@ -6232,12 +6220,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
           return;
         }
 
-        // Deleting an agent, with the records decision made explicit: archive the
-        // directory (transcript, memory, plan — readable, restorable by moving it
-        // back) or delete it outright. Refused mid-turn, because tearing the state
-        // out from under a running turn manufactures exactly the interrupted-turn
-        // recovery case for no reason; and refused for the last agent, because an
-        // empty roster is a page with nothing to click.
+        // Refuse removal during an active turn or when there would be no agents left.
         if (route === "POST /api/agents/delete") {
           const body = await readJson(req);
           const agentId = String(body.id ?? "");
@@ -6258,12 +6241,15 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
           }
           const archive = body.records !== "delete";
           const name = registry.get(agentId).profile.name;
+          const removal = { act: archive ? "agent.archive" : "agent.delete", agentId, box: registry.boxOf(agentId).id };
+          if (audit.change(removal)) return;
           const result = removeAgent(registry, orchestrator.tasks?.path, agentId, { archive }); agentGone(agentId, deciderOf(caller)); // deleted with its records: its conversations' sent copies too (kept-files.ts, INV-2769)
           log(
             archive
               ? `deleted agent ${name}; records archived to ${result.archivedTo}`
               : `deleted agent ${name} and its records`
           );
+          audit.change(removal, true);
           send(res, 200, { deleted: agentId, ...(result.archivedTo ? { archivedTo: result.archivedTo } : {}) });
           return;
         }
@@ -6279,7 +6265,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
             send(res, 404, apiError("agent-unknown", { agent: agentId }));
             return;
           }
-          const tools = readToolList(body.tools); const asks = readToolPermissions(body); const before = registry.get(agentId).profile; // ask-before settings (INV-1664); the profile before the save, version 1 when it has no history (INV-1669)
+          const tools = readToolList(body.tools, ALL_TOOLS); const asks = readToolPermissions(body); const before = registry.get(agentId).profile; // ask-before settings (INV-1664); the profile before the save, version 1 when it has no history (INV-1669)
           if (tools instanceof Error || asks instanceof Error) {
             send(res, 400, { error: (tools instanceof Error ? tools : (asks as Error)).message });
             return;
@@ -6290,6 +6276,8 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
           }
           const models = agentModelSettings(body, orchestrator.provider, callerRole === "admin", before);
           if (models.refused) { send(res, models.status, models.refused); return; }
+          const change = audit.update(agentId, body);
+          if (audit.change(change)) return;
           const updated = registry.update(agentId, {
             ...models,
             ...(typeof body.name === "string" && body.name.trim() !== ""
@@ -6305,6 +6293,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
             ...(asks !== undefined ? { toolPermissions: asks } : {}), // INV-1578, INV-1664
           });
           log(`updated agent ${updated.profile.name} (${agentId}) from the UI`); registry.configVersions.saved(agentId, updated.profile, (caller.userId !== undefined ? principals.resolve(caller.userId).name ?? caller.userId : "the operator"), { before }); // a save is a version (INV-1669)
+          audit.change(change, true);
           send(res, 200, { id: agentId, name: updated.profile.name });
           return;
         }

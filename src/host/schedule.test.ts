@@ -611,6 +611,9 @@ test("a scheduled skill may not borrow another agent's permissions", async () =>
   clock = new Date(clock.getTime() + 120_000);
   await scheduler.tick();
   assert.deepEqual(runs, [], "the run is refused rather than handed to the named agent");
+  assert.equal(scheduler.runs("borrowed")[0]?.code, "runner_unavailable");
+  await scheduler.tick();
+  assert.equal(scheduler.runs("borrowed").length, 1, "one refusal per due window");
   assert.ok(
     lines.some(line => /refuses to run as "Gold"/.test(line)),
     `the refusal is said out loud: ${lines.join(" | ")}`

@@ -118,3 +118,23 @@ test("the actual MCP task adapter hands budget and loop stops back incomplete wi
     assert.equal(task.delivery?.action, "handoff"); assert.equal(checks, 0);
   }
 });
+
+test("desktop choice only considers accessible agents and never follows roster order", async () => {
+  const agents = ["alpha", "beta", "gamma"].map(id => ({ id, profile: { name: id } }));
+  agents[1]!.profile.name = "alpha"; // a visible label cannot shadow a denied ID
+  const touched: string[] = [];
+  const tools = mcpServerTools({
+    registry: { list: () => agents, resolve: (id: string) => agents.find(a => a.id === id) } as never,
+    orchestrator: { boxClient: (id: string) => { touched.push(id); return undefined; } } as never,
+    principals: { resolve: id => ({ name: id }) }, workDir: "/work", log: () => {}, listen: () => () => {},
+    mayDrive: (agent, person) => person === "both" ? agent !== "alpha" : agent === "gamma",
+  });
+  const shot = tools.find(tool => tool.name === "box_screenshot")!;
+  await assert.rejects(async () => shot.run({}, "both"), /Specify one accessible/);
+  await assert.rejects(async () => shot.run({ agent: "alpha" }, "both"), /Specify one accessible/);
+  await assert.rejects(async () => tools.find(tool => tool.name === "assign_task")!.run({ brief: "Write a note", agent: "alpha" }, "both"), /may not assign/);
+  assert.deepEqual(touched, []);
+  await assert.rejects(async () => shot.run({}, "one"), /No box is running/);
+  await assert.rejects(async () => shot.run({ agent: "beta" }, "both"), /No box is running/);
+  assert.deepEqual(touched, ["gamma", "beta"]);
+});

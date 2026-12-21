@@ -80,11 +80,12 @@ function renderSandboxLayerCard(item) {
   var mine = typeof boxes !== "undefined" && boxes.personal?.mine;
   var personal = mine && mine.canCreate && mine.boxes.find(function (box) { return box.id === item.id; });
   if (personal && personal.status === "ready" && personal.updateImage) acts.appendChild(personalUpdateButton(personal));
-  if (agents.length && typeof openScreen === "function") {
-    var screenBtn = el("button", "act", t("ui.next.devices.openDesktop"));
-    screenBtn.addEventListener("click", function () { openScreen(agents[0].id); });
+  if (typeof openScreen === "function") agents.forEach(function (agent) {
+    var label = t("ui.next.devices.openDesktop");
+    var screenBtn = el("button", "act", agents.length === 1 ? label : label + " · " + (agent.name || agent.id));
+    screenBtn.addEventListener("click", function () { openScreen(agent.id); });
     acts.appendChild(screenBtn);
-  }
+  });
   var filesBtn = el("button", "act", t("ui.next.devices.browseFiles"));
   filesBtn.addEventListener("click", function () {
     if (typeof files !== "undefined") files.boxId = item.id;

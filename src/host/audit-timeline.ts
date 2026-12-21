@@ -30,6 +30,11 @@ export interface AuditRow {
   personName?: string;
   /** What else it was done to, by name: an agent, a secret, a door, a skill. Never a value. */
   subject?: string;
+  phase?: "requested" | "completed";
+  requestId?: string;
+  connectionId?: string;
+  agentId?: string;
+  fileId?: string;
   box?: string;
   boxName?: string;
   /** The person whose sandbox it was, when it was a personal sandbox: an agent's act is its person's to look up. */
@@ -91,7 +96,9 @@ const itemsOf = (value: unknown): AdminItem[] | undefined => {
 /** The ledgers the timeline reads, and how each line becomes a row. Undefined: not an act worth a line. */
 const LEDGERS: Record<string, (line: Line, approvals: Map<string, string>) => Omit<AuditRow, "key" | "at" | "ledger"> | undefined> = {
   [ADMINISTRATION_LEDGER]: line => ({
-    act: text(line.act) ?? "administration", by: text(line.by), person: text(line.person), subject: text(line.subject),
+    act: text(line.act) ?? "administration", by: text(line.by), person: text(line.person), subject: text(line.subject) ?? text(line.agentId),
+    ...(line.phase === "requested" || line.phase === "completed" ? { phase: line.phase, requestId: text(line.requestId),
+      agentId: text(line.agentId), fileId: text(line.fileId), connectionId: text(line.connectionId) } : {}),
     box: text(line.box), boxName: text(line.boxName), before: text(line.before), after: text(line.after),
     address: text(line.address), door: text(line.door), note: text(line.reason), recordedLate: text(line.recordedLate), items: itemsOf(line.items),
     ...(line.act === "personal-box.transfer" || line.act === "personal-box.sign-ins-cleared" ? { person: text(line.to), before: text(line.from) } : {}),

@@ -75,12 +75,15 @@ function auditRowLine(row) {
   // The person it was done to, unless that is who did it (a sign-in, a desktop one opened oneself).
   var whom = [row.person && row.person !== row.by ? row.personName || row.person : "", row.subject, row.boxName,
     row.items ? t("ui.next.audit.items", { n: row.items.length }) : ""].filter(Boolean).join(" · ");
-  var more = [row.note, row.seconds !== undefined ? t("ui.next.audit.seconds", { n: row.seconds }) : "", row.input === true ? t("ui.next.audit.input") : row.input === false ? t("ui.next.audit.noInput") : "",
+  var more = [row.phase ? t("ui.next.audit.phase." + row.phase) : "", row.note,
+    row.seconds !== undefined ? t("ui.next.audit.seconds", { n: row.seconds }) : "", row.input === true ? t("ui.next.audit.input") : row.input === false ? t("ui.next.audit.noInput") : "",
     row.recordedLate ? t("ui.next.audit.late", { at: new Date(row.recordedLate).toLocaleString() }) : ""].filter(Boolean).join(", ");
   var said = who + " · " + auditActWords(row.act) + (whom ? " · " + whom : "") + (row.before || row.after ? " (" + (row.before || "—") + " → " + (row.after || "—") + ")" : "") + (more ? " — " + more : "");
   body.appendChild(el("div", "title", said));
   (row.items || []).forEach(function (thing) { body.appendChild(el("div", "why", auditItemLine(thing))); });
-  body.appendChild(el("div", "why", [new Date(row.at).toLocaleString(), row.address, row.door, row.ownerName ? t("ui.next.audit.sandboxOf", { name: row.ownerName }) : "", row.ledger].filter(Boolean).join(" · ")));
+  body.appendChild(el("div", "why", [new Date(row.at).toLocaleString(), row.address,
+    row.door === "local-owner" ? t("ui.next.audit.shared") : row.door, row.requestId ? t("ui.next.audit.request", { id: row.requestId.slice(0, 8) }) : "",
+    row.ownerName ? t("ui.next.audit.sandboxOf", { name: row.ownerName }) : "", row.ledger].filter(Boolean).join(" · ")));
   item.appendChild(body);
   return item;
 }

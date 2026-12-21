@@ -1,3 +1,4 @@
+import { agentTargetByName } from "../identity-target.ts";
 /**
  * A routine's runs as a caller reads them (INV-1665, INV-2711): the one reading the page's `GET /api/schedules/runs`
  * (routine-runs-routes.ts) answers with and `GET /api/v1/routines/{id}/runs` (client-api/ledgers.ts) is built from.
@@ -24,7 +25,7 @@ export function distinctRoutines<T>(rows: readonly T[], key: (row: T) => string)
 /** How a run's record is read for a caller: the agent it names, whether the caller may read that agent, and where a chat's runs landed. */
 export interface RunLook {
   /** The agent a run's record names, as an id and a name the page can link to. */
-  agentOf: (nameOrId: string) => { id: string; name: string } | undefined;
+  agentOf: (nameOrId: string, boxId?: string) => { id: string; name: string } | undefined;
   mayReadAgent: (agentId: string) => boolean;
   /** Whether the caller may enter a box; undefined is the installation's own. A routine in a box they may not enter has no runs to them. */
   mayReadBox: (boxId: string | undefined) => boolean;
@@ -34,11 +35,15 @@ export interface RunLook {
 
 /** The registry's half of `RunLook`: an agent by id or by name, and a chat's conversation. */
 export function runLookup(registry: {
+  agentsIn?(id: string): readonly { id: string; profile: { name: string } }[];
   tryGet(id: string): { id: string; profile: { name: string } } | undefined; list(): readonly { id: string; profile: { name: string } }[];
   readContextTranscriptsByEpoch?(agentId: string, conversation: string, budget: TranscriptReadBudget): TranscriptEpochs;
 }) {
-  const agentOf = (nameOrId: string) => {
-    const agent = registry.tryGet(nameOrId) ?? registry.list().find(entry => entry.profile.name === nameOrId);
+  const agentOf = (nameOrId: string, boxId?: string) => {
+    const direct = registry.tryGet(nameOrId);
+    const roster = boxId && registry.agentsIn ? registry.agentsIn(boxId) : undefined;
+    // Legacy records can name a resident of another box. Keep its ID for the caller's read check.
+    const agent = direct ?? (roster && agentTargetByName(roster, nameOrId)) ?? agentTargetByName(registry.list(), nameOrId);
     return agent === undefined ? undefined : { id: agent.id, name: agent.profile.name };
   };
   // One run's own entries (routine-run-process.ts): every stretch of the routine's conversation, drawn as a thread is.
@@ -66,9 +71,10 @@ export async function routineRunsFor(scheduler: Scheduler, slug: string, limit: 
   // A timer and a webhook on one routine share a single run history.
   const of = distinctRoutines(matches, entry => scheduler.keyOf(entry));
   const key = scheduler.keyOf(of.length === 1 ? of[0]! : { slug, boxId });
-  if (!look.mayReadBox(boxId ?? (of.length === 1 ? of[0]!.boxId : undefined))) return undefined;
+  const scope = boxId ?? (of.length === 1 ? of[0]!.boxId : undefined);
+  if (!look.mayReadBox(scope)) return undefined;
   const runs: ReadRun[] = scheduler.runs(key, limit).flatMap(run => {
-    const agent = run.agent === undefined ? undefined : look.agentOf(run.agent);
+    const agent = run.agent === undefined ? undefined : look.agentOf(run.agent, scope);
     if (agent !== undefined && !look.mayReadAgent(agent.id)) return [];
     if (agent === undefined) return [run];
     const where = run.conversation !== undefined ? { conversation: run.conversation, own: true } : { conversation: run.deliver !== undefined ? look.conversationOf(run.deliver) : "main" };
@@ -76,7 +82,7 @@ export async function routineRunsFor(scheduler: Scheduler, slug: string, limit: 
   });
   const upcoming = listed.find(entry => scheduler.keyOf(entry) === key)?.upcoming ?? [];
   const hold: RoutineHold | null = scheduler.holds.holdOf(key) ?? null;
-  const open = scheduler.stalls.of(key), agent = open?.agent === undefined ? undefined : look.agentOf(open.agent);
+  const open = scheduler.stalls.of(key), agent = open?.agent === undefined ? undefined : look.agentOf(open.agent, scope);
   let stall: ReadStall | null = null;
   if (open !== undefined && stallListed(open) && (agent === undefined || look.mayReadAgent(agent.id))) {
     const { count, since, at, code, reason, card, by } = open, held = hold !== null ? { held: true as const } : {};

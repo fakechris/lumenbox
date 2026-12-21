@@ -1,3 +1,4 @@
+import { namedTarget } from "../identity-target.ts";
 /**
  * `POST /api/boxes/rotate-token` — an Admin changes a box's token from the page or the CLI
  * (docs/106 §5 R7, INV-2204). The box keeps running, its agents keep working, and nothing is
@@ -40,7 +41,7 @@ export async function boxTokenRoute(route: string, deps: BoxTokenRouteDeps): Pro
   if (deps.refusedAdmin()) return { status: 0, body: undefined };
   const body = await deps.readJson();
   const wanted = String(body.box ?? "").trim();
-  const entry = deps.boxes().find(candidate => candidate.id === wanted || candidate.name === wanted);
+  const entry = namedTarget(deps.boxes(), wanted);
   if (entry === undefined) return { status: 404, body: apiError("box-named-unknown", { name: wanted || "(nothing)" }) };
   const own = entry.id === deps.ownBoxId;
   const ownBox = deps.provisioner.kind === "docker" && typeof deps.provisioner.tokenFile === "function" ? deps.provisioner : undefined;

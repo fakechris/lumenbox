@@ -146,3 +146,30 @@ test("a caller that hangs up mid-wait lets go of its listener, through the real 
     await new Promise<void>(resolve => server.close(() => resolve()));
   }
 });
+
+test("status, watch and agent lists honor the same sandbox limits even with explicit IDs and scope all", async () => {
+  const { board, feed } = wired();
+  const agents = ["left", "right"].map(id => ({ id, profile: { name: id, description: id } }));
+  const tools = mcpServerTools({
+    registry: { list: () => agents, tryGet: (id: string) => agents.find(a => a.id === id) } as never,
+    orchestrator: { tasks: board } as never, changeFeed: feed,
+    principals: { resolve: id => ({ name: id }) }, workDir: "/work", log: () => {}, listen: () => () => {},
+    mayReadTask: task => task.assigneeId === "left", mayReadAgent: id => id === "left", mayRunDefaultBox: () => false,
+  });
+  const call = (tool: string, args: Record<string, unknown>) => tools.find(t => t.name === tool)!.run(args, "person");
+  const since = feed.since(undefined, () => true).cursor;
+  const denied = board.create({ title: "Hidden", requester: "person", assigneeId: "right" })!;
+  const allowed = board.create({ title: "Visible", requester: "person", assigneeId: "left" })!;
+  board.update(denied.id, { status: "doing" }, "right");
+  board.update(allowed.id, { status: "doing" }, "left");
+  assert.equal(await call("task_status", { task_id: denied.id }), "No task " + denied.id + ".");
+  for (const scope of ["mine", "all"]) {
+    for (const tool of ["task_status", "watch"]) {
+      const result = await call(tool, { scope, since, wait_seconds: 0 });
+      assert.ok(result.includes(allowed.id), result);
+      assert.ok(!result.includes(denied.id), result);
+    }
+  }
+  assert.doesNotMatch(await call("list_agents", {}), /right/);
+  await assert.rejects(call("run_on_box", { command: "pwd" }), /default box/);
+});

@@ -2203,7 +2203,7 @@ export class ChannelManager {
         options?.skipTask !== true && options?.recoveryOperationId === undefined && review.sampled(message.id);
       if (reviewable) {
         const input = {
-          source: "member" as const, agentName: this.label(agentName ?? this.deps.defaultAgentFor?.(adapter.name) ?? ""),
+          source: "member" as const, ...(agentName && this.agentNames.has(agentName) ? { agentId: agentName } : {}), agentName: this.label(agentName ?? this.deps.defaultAgentFor?.(adapter.name) ?? ""),
           messageId: message.id!,
           conversation: runningKey,
           request: message.text,

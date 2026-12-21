@@ -15,7 +15,7 @@ import { DEFAULT_HOSTS } from "../host/local-egress.ts";
 import { PolicyGate } from "../host/policy.ts";
 import { ThisComputer } from "../host/this-computer.ts";
 import { answerFolderRequest } from "./approval-answer.ts";
-import { shellTokenFrom, thisComputerRoute, ThisComputerPresence, type ThisComputerDeps } from "./this-computer-routes.ts";
+import { serverThisComputer, shellTokenFrom, thisComputerRoute, ThisComputerPresence, type ThisComputerDeps } from "./this-computer-routes.ts";
 
 import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
 
@@ -177,4 +177,25 @@ test("the shell token comes on fd 3 when the app says so, read once and then gon
   assert.equal(env.AGENTBOX_SHELL_FD, undefined, "the flag leaves the environment, so nothing started later looks for it");
   assert.equal(shellTokenFrom(env, () => SHELL), undefined, "a second read finds nothing");
   assert.equal(shellTokenFrom({}, () => SHELL), undefined, "not started by the app");
+});
+
+test("legacy folder migration never picks the first of several agents or a remote agent", () => {
+  const root = realpathSync(tempDir("folder-recipient-"));
+  const cwd = join(root, "work");
+  mkdirSync(cwd);
+  const targets = (ids: string[]) => serverThisComputer({
+    home: join(root, ids.join("-")), shellToken: undefined, hostExec: { enabled: true, cwd }, log: () => {},
+    registry: {
+      list: () => ids.map(id => ({ id, profile: { name: id } })),
+      box: { id: "local" }, boxOf: id => ({ id: id === "away" ? "another" : "local" }),
+      boxByName: () => undefined,
+    },
+    orchestrator: {
+      boxStatus: () => [], attachBox: async () => ({ connected: false, detail: "" }),
+      updateBox: async () => ({ connected: false, detail: "" }),
+    },
+  }).presence.store.read().grants.map(grant => grant.agentId);
+  assert.deepEqual(targets(["alpha", "writer"]), []);
+  assert.deepEqual(targets(["away"]), []);
+  assert.deepEqual(targets(["writer"]), ["writer"]);
 });

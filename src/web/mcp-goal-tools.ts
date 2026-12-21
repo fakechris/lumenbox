@@ -1,3 +1,4 @@
+import { agentTargetByName, earliestAgent } from "../identity-target.ts";
 /**
  * Goals through the side door (INV-1507, docs/90 §3.2): a principal outside starts and steers its
  * own goals, and the decisions that belong to a person stay with the person.
@@ -37,7 +38,7 @@ export interface McpGoalDeps {
 
 /** The agent a call that names none reaches, or the refusal that nobody is available to this person here (INV-2310, docs/109 §4). */
 export function coordinatorOf(deps: Pick<McpGoalDeps, "registry" | "orchestrator" | "coordinator">, principalId: string): AgentRecord {
-  const agent = deps.coordinator !== undefined ? deps.coordinator(principalId) : deps.registry.list()[0] ?? deps.orchestrator.ensureDefaultAgent();
+  const agent = deps.coordinator !== undefined ? deps.coordinator(principalId) : earliestAgent(deps.registry.list()) ?? deps.orchestrator.ensureDefaultAgent();
   if (agent === undefined) throw new Error("No agent is available to you here yet: your own agent is made with your box. Nothing was created.");
   return agent;
 }
@@ -46,13 +47,14 @@ export function coordinatorOf(deps: Pick<McpGoalDeps, "registry" | "orchestrator
  * The agent a door call names: blank is "not named" (a model fills optional fields with ""), and a
  * name that is not on the team is refused with the team, so the caller does not have to guess (INV-1518).
  */
-export function agentNamed<A extends { profile: { name: string } }>(registry: { resolve(name: string): A; list(): A[] }, name: unknown, fallback: () => A): A {
+export function agentNamed<A extends { id: string; profile: { name: string } }>(registry: { resolve(name: string): A; list(): A[] }, name: unknown, fallback: () => A, visible: (agent: A) => boolean = () => true): A {
   if (typeof name !== "string" || name.trim() === "") return fallback();
-  try {
-    return registry.resolve(name.trim());
-  } catch {
-    throw new Error(`No agent named ${name.trim()} on this team. The team: ${registry.list().map(agent => agent.profile.name).join(", ") || "nobody yet"}. Omit agent for the coordinator.`);
-  }
+  const all = registry.list();
+  const roster = all.filter(visible);
+  const direct = all.find(agent => agent.id === name.trim());
+  const selected = direct ? roster.find(a => a.id === direct.id) : agentTargetByName(roster, name);
+  if (selected) return selected;
+  throw new Error(`No agent named ${name.trim()} on this team. The team: ${roster.map(agent => agent.profile.name).join(", ") || "nobody yet"}. Omit agent for the coordinator.`);
 }
 
 /** One conversation per goal, named from who asked and the call's key, in the alphabet a goal conversation allows. */
@@ -99,7 +101,7 @@ export function mcpGoalTools(deps: McpGoalDeps): McpServerTool[] {
         const budget = typeof input.budget === "number" && Number.isFinite(input.budget) && input.budget > 0 ? Math.round(input.budget) : undefined;
         const text = `/goal ${objective}${budget !== undefined ? ` --budget ${budget}` : ""}`;
         if (parseGoalCommand(text).kind !== "create") throw new Error("That objective reads as a /goal subcommand, not a goal. Say what done looks like.");
-        const agent = agentNamed(registry, input.agent, () => coordinatorOf(deps, principalId));
+        const agent = agentNamed(registry, input.agent, () => coordinatorOf(deps, principalId), a => deps.mayDrive(a.id, principalId));
         const asked = askedAs(board, [principalId, ...(deps.aliasesOf?.(principalId) ?? [])], key);
         const conversation = goalConversation(asked, key);
         const operationId = goalOperation(asked, key);

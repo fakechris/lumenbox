@@ -1,3 +1,4 @@
+import { agentTargetByName } from "../identity-target.ts";
 import type { ProgressSourceAccess } from "../host/task-progress.ts";
 /**
  * The person's side door, as tools (docs/14, INV-1358): what an outside MCP client — another
@@ -30,6 +31,8 @@ export interface McpToolsDeps {
   /** What the stage table reads beside a task (INV-1506); absent, a record carries no stage. */
   stageWorld?: (task: Task) => StageWorld;
   /** Whether a principal may drive an agent's box; given, the goal tools are on the door (INV-1507). */
+  mayReadAgent?: (agentId: string, principalId: string) => boolean;
+  mayRunDefaultBox?: (principalId: string) => boolean;
   mayDrive?: (agentId: string, principalId: string) => boolean;
   /** The board's changes as a feed; given, `watch` is on the door (INV-1508). */
   changeFeed?: ChangeFeed;
@@ -55,17 +58,14 @@ export function mcpServerTools(deps: McpToolsDeps): McpServerTool[] {
     if (board === undefined) return { text: "This installation has no task board.", structured: { tasks: [] } };
     const id = typeof input.task_id === "string" ? input.task_id : "";
     if (id === "") {
-      // scope all (INV-1509): every live task, for a supervisor that watches the whole board; reading any task was always allowed.
-      const mine = board.list().filter(task => (input.scope === "all" || owns(task.requester, principalId)) && isLive(task.status));
+      const mine = board.list().filter(task => deps.mayReadTask?.(task, principalId) !== false && (input.scope === "all" || owns(task.requester, principalId)) && isLive(task.status));
       return {
         text: mine.length === 0 ? "Nothing of yours is still open." : mine.map(task => `${describeOutcome(outcomeOf(task))}\n${describeTask(task, nameOf, board)}`).join("\n"),
         structured: { tasks: mine.map(task => recordOf(task, principalId)) },
       };
     }
     const task = board.get(id);
-    if (task === undefined) return { text: `No task ${id}.`, structured: { tasks: [] } };
-    // Anyone with a token may read any task: the board is the team's shared record,
-    // and hiding a colleague's row from a colleague's agent would be theatre.
+    if (task === undefined || deps.mayReadTask?.(task, principalId) === false) return { text: `No task ${id}.`, structured: { tasks: [] } };
     const history = task.history
       .map(change => `  ${change.at} ${nameOf(change.by)} ${change.status ?? ""} ${change.reply === true ? "replied: " : ""}${change.note ?? ""}`.trimEnd())
       .join("\n");
@@ -94,7 +94,8 @@ export function mcpServerTools(deps: McpToolsDeps): McpServerTool[] {
       run: async (input, principalId) => {
         const brief = String(input.brief ?? "").trim();
         if (brief === "") throw new Error("A task needs a brief.");
-        const agent = agentNamed(registry, input.agent, () => coordinatorOf(deps, principalId));
+        const agent = agentNamed(registry, input.agent, () => coordinatorOf(deps, principalId), a => deps.mayReadAgent?.(a.id, principalId) !== false);
+        if (deps.mayDrive && !deps.mayDrive(agent.id, principalId)) throw new Error("You may not assign work to this agent.");
         const task = orchestrator.tasks?.create({
           title: brief.split("\n", 1)[0] ?? brief,
           description: brief,
@@ -152,9 +153,8 @@ export function mcpServerTools(deps: McpToolsDeps): McpServerTool[] {
       description: "Who is on this installation's team, and what each is for.",
       inputSchema: { type: "object", properties: {} },
       readOnly: true,
-      run: async () =>
-        registry
-          .list()
+      run: async (_, principalId) =>
+        registry.list().filter(a => deps.mayReadAgent?.(a.id, principalId) !== false)
           .map(agent => `${agent.profile.name}${agent.profile.title ? ` (${agent.profile.title})` : ""} — ${agent.profile.description.slice(0, 160)}`)
           .join("\n") || "No agents yet.",
     },
@@ -174,6 +174,7 @@ export function mcpServerTools(deps: McpToolsDeps): McpServerTool[] {
       },
       readOnly: false,
       run: async (input, principalId) => {
+        if (deps.mayRunDefaultBox?.(principalId) === false) throw new Error("You may not run commands in the default box.");
         const client = orchestrator.boxClient();
         if (client === undefined) throw new Error("No box is running on this installation.");
         const command = String(input.command ?? "").trim();
@@ -212,13 +213,15 @@ export function mcpServerTools(deps: McpToolsDeps): McpServerTool[] {
         "something visual, or before driving it yourself.",
       inputSchema: {
         type: "object",
-        properties: { agent: { type: "string", description: "Whose desktop. Defaults to the first." } },
+        properties: { agent: { type: "string", description: "Whose desktop. Specify the agent if more than one is available." } },
       },
       readOnly: true,
-      run: async input => {
-        const agent =
-          typeof input.agent === "string" ? registry.resolve(input.agent) : registry.list()[0];
-        if (agent === undefined) throw new Error("No agents on this installation.");
+      run: async (input, principalId) => {
+        const all = registry.list(), visible = all.filter(agent => deps.mayDrive?.(agent.id, principalId) === true);
+        const name = typeof input.agent === "string" ? input.agent.trim() : "";
+        const agent = all.some(a => a.id === name) ? visible.find(a => a.id === name)
+          : name ? agentTargetByName(visible, name) : visible.length === 1 ? visible[0] : undefined;
+        if (!agent) throw new Error("Specify one accessible agent by ID to select a desktop.");
         const client = orchestrator.boxClient(agent.id);
         if (client === undefined) throw new Error("No box is running for that agent.");
         const shot = await client.computer([{ action: "screenshot" }], {
@@ -235,19 +238,23 @@ export function mcpServerTools(deps: McpToolsDeps): McpServerTool[] {
     },
     ...(deps.mayDrive !== undefined ? mcpGoalTools({ registry, orchestrator, coordinator: deps.coordinator,
       mayDrive: deps.mayDrive, nameOf: id => principals.resolve(id).name, aliasesOf: id => principals.byId?.(id)?.aliases ?? [], owns, log }) : []),
-    ...(deps.changeFeed !== undefined ? [watchTool(deps.changeFeed, owns)] : []),
+    ...(deps.changeFeed !== undefined ? [watchTool(deps.changeFeed, owns, (id, principal) => {
+      if (!deps.mayReadTask) return true;
+      const task = orchestrator.tasks?.get(id);
+      return !!task && deps.mayReadTask(task, principal);
+    })] : []),
     ...(orchestrator.tasks !== undefined ? [raiseAttentionTool(orchestrator.tasks, principals, deps.notifyTask)] : []),
     ...(orchestrator.tasks !== undefined ? [fetchDeliverableTool(orchestrator.tasks, deps.mayReadTask ?? ((task, principalId) => owns(task.requester, principalId)))] : []),
   ];
 }
 
 /** `watch` (INV-1508): what moved since the cursor, or the next move, within the caller's wait. */
-function watchTool(feed: ChangeFeed, owns: (requester: string | undefined, principalId: string) => boolean): McpServerTool {
+function watchTool(feed: ChangeFeed, owns: (requester: string | undefined, principalId: string) => boolean, readable: (id: string, principal: string) => boolean): McpServerTool {
   const runWatch = async (input: Record<string, unknown>, principalId: string, signal?: AbortSignal) => {
     const since = typeof input.since === "string" ? input.since : undefined;
     const seconds = typeof input.wait_seconds === "number" && Number.isFinite(input.wait_seconds) ? Math.max(0, Math.min(WAIT_MAX_SECONDS, input.wait_seconds)) : 25;
     const all = input.scope === "all";
-    const result = await feed.wait(since, event => all || owns(event.requester, principalId), seconds * 1000, signal);
+    const result = await feed.wait(since, event => (all || owns(event.requester, principalId)) && readable(event.taskId, principalId), seconds * 1000, signal);
     return { text: describeWatch(result), structured: { ...result } as Record<string, unknown> };
   };
   return {

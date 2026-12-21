@@ -1,3 +1,4 @@
+import { agentTargetByName } from "../identity-target.ts";
 /**
  * Learning material (INV-1377): what an evaluation run leaves for a teaching turn to learn from.
  *
@@ -158,8 +159,9 @@ export async function cmdSkillsImprove(argv: string[], out: (line: string) => vo
   const registry = new AgentRegistry();
   const agents = registry.agentsIn(registry.box.id);
   const wanted = value("--agent");
-  const agent = wanted === undefined ? agents[0] : agents.find(record => record.profile.name.toLowerCase() === wanted.toLowerCase());
+  const agent = wanted === undefined ? (agents.length === 1 ? agents[0] : undefined) : agentTargetByName(agents, wanted);
   if (agent === undefined) {
+    if (agents.length > 1) { out("Choose one agent with --agent <id>: " + agents.map(a => a.profile.name + " (" + a.id + ")").join(", ")); return 1; }
     out("No agent to credit the draft to.");
     return 1;
   }

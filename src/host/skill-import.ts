@@ -1,3 +1,4 @@
+import { agentTargetByName } from "../identity-target.ts";
 /**
  * Importing SKILL.md folders from elsewhere (INV-1367): other agent hosts' `skills/` folders and
  * recording tools' exports are all one shape, a directory with a SKILL.md (name / description / allowed-tools frontmatter) and files beside it.
@@ -189,8 +190,9 @@ export async function cmdSkillsImport(argv: string[], out: (line: string) => voi
   const boxId = registry.box.id;
   const wanted = argv.includes("--agent") ? argv[argv.indexOf("--agent") + 1] : undefined;
   const agents = registry.agentsIn(boxId);
-  const agent = wanted === undefined ? agents[0] : agents.find(record => record.profile.name.toLowerCase() === wanted.toLowerCase());
+  const agent = wanted === undefined ? (agents.length === 1 ? agents[0] : undefined) : agentTargetByName(agents, wanted);
   if (agent === undefined) {
+    if (agents.length > 1) { out("Choose one agent with --agent <id>: " + agents.map(a => a.profile.name + " (" + a.id + ")").join(", ")); return 1; }
     out(wanted === undefined ? "This installation has no agent to credit the drafts to." : `No agent called ${wanted}. Have: ${agents.map(a => a.profile.name).join(", ")}`);
     return 1;
   }

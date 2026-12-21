@@ -25,6 +25,7 @@ export interface AnswerVerdict {
 
 interface AnswerReviewBase {
   agentName: string;
+  agentId?: string;
   messageId: string;
   conversation: string;
   request: string;
@@ -47,9 +48,9 @@ export type AnswerReviewInput = AnswerReviewBase & (
 );
 
 /** A guest answer as the review takes it: the one place a guest turn's fields become a review's. */
-export function guestAnswerReview(input: { agentName: string; turnId: string; door: string; chatKey: string; question: string; answer: string; knowledge: string }): AnswerReviewInput {
+export function guestAnswerReview(input: { agentId?: string; agentName: string; turnId: string; door: string; chatKey: string; question: string; answer: string; knowledge: string }): AnswerReviewInput {
   return {
-    source: "guest", agentName: input.agentName, messageId: input.turnId, conversation: `guest:${input.chatKey}`, request: input.question, answer: input.answer,
+    source: "guest", ...(input.agentId ? { agentId: input.agentId } : {}), agentName: input.agentName, messageId: input.turnId, conversation: `guest:${input.chatKey}`, request: input.question, answer: input.answer,
     guest: { knowledge: input.knowledge, turnId: input.turnId, door: input.door },
   };
 }
@@ -57,6 +58,7 @@ export function guestAnswerReview(input: { agentName: string; turnId: string; do
 export interface AnswerReviewRecord extends AnswerVerdict, JudgeProvenance {
   at: string;
   agent: string;
+  agentId?: string;
   messageId: string;
   conversation: string;
   mode: AnswerReviewMode;
@@ -268,7 +270,7 @@ export class AnswerReviewer {
     const hash = (text: string) => createHash("sha256").update(text).digest("hex");
     this.deps.record?.({
       at: (this.deps.now?.() ?? new Date()).toISOString(),
-      agent: input.agentName,
+      agent: input.agentName, ...(input.agentId ? { agentId: input.agentId } : {}),
       messageId: input.messageId,
       conversation: input.conversation,
       mode: this.mode(),

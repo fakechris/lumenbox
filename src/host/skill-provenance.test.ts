@@ -48,3 +48,34 @@ test("legacy shell guesses never establish writer authority on upgrade", () => {
   appendFileSync(path, JSON.stringify({ agentId: "ada", slug: "old", tool: "bash" }) + "\n");
   assert.equal(new SkillProvenance(path).writerOf("old"), undefined);
 });
+
+test("two sandboxes writing a skill of the same name keep independent writers across restart", () => {
+  const path = join(tempDir("writers-"), "provenance.jsonl");
+  const load = () => {
+    const book = new SkillProvenance(path);
+    book.boxOf = id => id === "a" ? "east" : "west";
+    return book;
+  };
+  const book = load();
+  for (const id of ["a", "b"]) book.noteWrite({ path: "/home/box/work/skills/digest/SKILL.md", agentId: id, agentName: id, tool: "write_file" });
+  for (const ledger of [book, load()]) {
+    assert.equal(ledger.writerOf("digest", "east")?.agentId, "a");
+    assert.equal(ledger.writerOf("digest", "west")?.agentId, "b");
+    assert.equal(ledger.writerOf("digest", "elsewhere"), undefined);
+  }
+});
+
+test("a new scoped writer does not erase the last independently verified legacy writer in another sandbox", () => {
+  const path = join(tempDir("writers-"), "provenance.jsonl");
+  const legacy = new SkillProvenance(path);
+  const write = (book: SkillProvenance, id: string) => book.noteWrite({ path: "/home/box/work/skills/brief/SKILL.md", agentId: id, agentName: id, tool: "write_file" });
+  write(legacy, "a");
+  const load = () => {
+    const book = new SkillProvenance(path);
+    book.boxOf = id => id === "a" ? "east" : "west";
+    return book;
+  };
+  write(load(), "b");
+  assert.equal(load().writerOf("brief", "east")?.agentId, "a");
+  assert.equal(load().writerOf("brief", "west")?.agentId, "b");
+});

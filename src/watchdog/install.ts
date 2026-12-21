@@ -1,3 +1,4 @@
+import { namedTarget } from "../identity-target.ts";
 /**
  * The watchdog as a resident service (INV-1517, docs/91): installed once, started at login,
  * restarted when it exits, removed with its token.
@@ -94,7 +95,7 @@ export function principalFor(deps: Pick<InstallDeps, "home">, named?: string): s
   const file = join(deps.home, "principals.json");
   const people = existsSync(file) ? ((JSON.parse(readFileSync(file, "utf8")) as { principals?: { id: string; name: string; role: string }[] }).principals ?? []) : [];
   if (named !== undefined) {
-    const match = people.find(person => person.id === named || person.name === named);
+    const match = namedTarget(people, named);
     if (match === undefined) throw new Error(`No person ${named} on this installation.`);
     return match.id;
   }

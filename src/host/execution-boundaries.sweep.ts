@@ -9,6 +9,8 @@ import { cpSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node
 import { join } from "node:path";
 import { test } from "node:test";
 import { observe, shadowPlan } from "../evals/ops-shadow.ts";
+import { AgentRegistry } from "../agents/registry.ts";
+import { routineDefault } from "./routine-default.ts";
 import { Inbox } from "../agents/inbox.ts";
 import { WorkAttention } from "../agents/work-attention.ts";
 import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
@@ -45,6 +47,7 @@ function compact(target: unknown) { (target as { compact(): void }).compact(); }
 async function episode(root: string, progress: { attempted: boolean; dispatched: boolean }) {
   const now = new Date().toISOString();
   const agentId = JSON.parse(readFileSync(join(root, "schedules.jsonl"), "utf8")).agent;
+  assert.equal(routineDefault(new AgentRegistry(join(root, "agents"))), agentId);
   const journal = join(root, "schedules.jsonl");
   const schedule = new RunLedger(journal, () => undefined, () => {});
   schedule.append("audit", "observed", now, {});
@@ -148,6 +151,11 @@ test("every persistent execution writer has a restart witness", async t => {
   assert.ok([...cuts.values()].some(c => c.dispatched && c.attempted));
   for (const [site, { image, dispatched, attempted }] of cuts) {
     process.env.AGENTBOX_HOME = image;
+    if (site.startsWith("host/routine-default.ts:")) {
+      const registry = new AgentRegistry(join(image, "agents"));
+      const expected = JSON.parse(readFileSync(join(image, "schedules.jsonl"), "utf8")).agent;
+      assert.equal(routineDefault(registry), expected);
+    }
     const after = await restart(image, false);
     await checkOwners(site, image);
     if (site.startsWith("evals/ops-shadow.ts:")) {

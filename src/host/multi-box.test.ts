@@ -96,7 +96,7 @@ test("two boxes: files, skills, desktops and memory follow the agent's box; a sc
     const ownFiles = new Map<string, string>([["/home/box/work/skills/own-only/SKILL.md", "---\nname: Own only\ndescription: on the own box\n---\nbody\n"]]);
     const grokFiles = new Map<string, string>([
       ["/home/box/work/skills/grok-only/SKILL.md", "---\nname: Grok only\ndescription: on the grok box\n---\nbody\n"],
-      ["/home/box/work/skills/digest/SKILL.md", "---\nname: Digest\ndescription: d\nschedule: \"@every 1m\"\n---\nbody\n"],
+      ["/home/box/work/skills/digest/SKILL.md", "---\nname: Digest\ndescription: d\nagent: Vera\nschedule: \"@every 1m\"\n---\nbody\n"],
     ]);
     const ownDisplays: number[] = [];
     const grokDisplays: number[] = [];
@@ -188,6 +188,18 @@ test("two boxes: files, skills, desktops and memory follow the agent's box; a sc
     assert.ok(fired.ok, JSON.stringify(fired));
     await orchestrator.settle();
     assert.deepEqual(runs, ["Vera"], "the routine on grok ran as grok's agent, not as Ada");
+
+    const key = orchestrator.scheduler.keyOf({ slug: "digest", boxId: grok.id });
+    const until = Date.now() + 15000;
+    while (orchestrator.scheduler.inFlight(key) && Date.now() < until) await new Promise(resolve => setTimeout(resolve, 25));
+    assert.ok(!orchestrator.scheduler.inFlight(key), "the first run closed");
+    const newcomer = registry.create({ name: "Alpha", boxId: grok.id });
+    assert.equal(registry.agentsIn(grok.id)[0]?.id, newcomer.id, "the display order really changed");
+    const next = await orchestrator.scheduler.runNow("digest");
+    assert.ok(next.ok, JSON.stringify(next));
+    await orchestrator.settle();
+    assert.deepEqual(runs, ["Vera", "Vera"], "both dispatches reach the original runner");
+    assert.equal((await orchestrator.scheduler.status()).find(entry => entry.slug === "digest")?.runnerId, vera.id);
 
     // Detaching with a resident is refused; the box stays reachable.
     assert.throws(() => orchestrator.detachBox("grok"), /live in grok/);
