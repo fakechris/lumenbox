@@ -427,7 +427,7 @@ export const SCHEMAS = {
     action: known("One of the item's `actions` this operation takes: `answer`, `approve`, `edit`, `reject`, `save`, `dismiss`.", INBOX_ACTIONS),
     text: text("For `answer`: the words, or one of the question's `options`.", { maxLength: 20_000 }),
     body: text("For `edit`: the words to send instead.", { maxLength: 20_000 }),
-    reason: text("For `reject`: what the agent is told, kept whole.", { maxLength: REJECT_REASON_MAX }),
+    reason: text("For `reject`: what the agent is told.", { maxLength: REJECT_REASON_MAX }),
     value: text("For `save`: the secret. It goes to the vault and nowhere else — not a transcript, not a log, not a retry's memory.", { maxLength: 20_000 }),
     stepUp: ref("StepUpProof"),
   }, ["action"]),
