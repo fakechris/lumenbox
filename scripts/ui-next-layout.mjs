@@ -76,6 +76,13 @@ try {
     assert.ok(plus.x + plus.width <= model.x && model.x + model.width <= send.x, where + ": composer controls overlap");
     assert.ok(await page.locator("#chat-model").evaluate(el => el.scrollHeight <= el.clientHeight + 1), where + ": model label wraps outside control");
     await page.evaluate(() => { modelReadiness.directory = window.layoutDirectory; delete window.layoutDirectory; drawChatModel(); });
+    const reply = page.locator(".thread .msg:has(> .msg-tools)").first();
+    await reply.waitFor();
+    await page.mouse.move(0, 0);
+    const resting = await reply.boundingBox();
+    await reply.hover();
+    assert.equal((await reply.boundingBox()).height, resting.height, where + ": showing copy and quote moved the conversation");
+    assert.ok(await reply.locator(".msg-tools").isVisible(), where + ": reply tools unreachable");
     await page.locator("#need-pill .need-pill").click();
     await page.waitForSelector("#need-focus [data-result]");
     const focusBox = await box("#need-focus");
@@ -136,6 +143,19 @@ try {
     if (width < 1000) await page.locator("#back").click();
     for (const nav of ["work", "boxes", "settings"]) {
       await page.locator(`[data-nav="${nav}"]`).click(); await page.waitForTimeout(350); await fits(`the ${nav} view`);
+      if (nav === "work" && width < 1000) {
+        for (const narrow of [390, 320]) {
+          await page.setViewportSize({ width: narrow, height: 740 });
+          await fits("work toolbar at " + narrow);
+          const controls = await page.locator("#work-tools .seg:visible").evaluateAll(nodes => nodes.map(node => {
+            const range = document.createRange();
+            range.selectNodeContents(node);
+            return range.getClientRects().length;
+          }));
+          assert.ok(controls.length >= 2 && controls.every(lines => lines === 1), where + ": work controls broke across lines at " + narrow);
+        }
+        await page.setViewportSize({ width, height: 900 });
+      }
       if (width < 1000) await page.locator("#back").click();
     }
     if (width < 1000) {
