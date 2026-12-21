@@ -125,13 +125,14 @@ export function buildSelfSigned(args, env, run = execFileSync, ensure = ensureLo
   // local one joins that list for the build and the list is put back as it was afterwards.
   const before = String(run("security", ["list-keychains", "-d", "user"], { encoding: "utf8" }) ?? "")
     .split("\n").map(line => line.trim().replace(/^"|"$/g, "")).filter(line => line !== "");
+  const others = before.filter(each => each !== keychain);
   const { CSC_LINK, CSC_KEY_PASSWORD, CSC_NAME, ...builderEnv } = env;
   try {
-    run("security", ["list-keychains", "-d", "user", "-s", keychain, ...before], { stdio: "inherit" });
+    run("security", ["list-keychains", "-d", "user", "-s", keychain, ...others], { stdio: "inherit" });
     run("electron-builder", [
       ...args,
       "-c.mac.identity=-",
-      "-c.sign=electron/mac-local-sign.mjs",
+      "-c.mac.sign=electron/mac-local-sign.mjs",
       "-c.mac.notarize=false",
       "-c.mac.hardenedRuntime=false",
     ], {

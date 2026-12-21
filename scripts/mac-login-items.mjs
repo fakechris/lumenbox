@@ -34,15 +34,21 @@ export function loginItemRows(app) {
 /** Removes the extra rows, keeping the first; returns how many were there and how many went. */
 export function cleanLoginItems(app) {
   const before = loginItemRows(app).length;
-  while (loginItemRows(app).length > 1) {
-    appleScript(`tell application "System Events" to delete login item "${app}"`);
+  const escaped = app.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
+  let current = before;
+  while (current > 1) {
+    appleScript(`tell application "System Events" to delete login item "${escaped}"`);
+    const next = loginItemRows(app).length;
+    if (next >= current) break;
+    current = next;
   }
-  return { before, after: loginItemRows(app).length };
+  return { before, after: current };
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
   const args = process.argv.slice(2);
-  const app = args.includes("--app") ? args[args.indexOf("--app") + 1] : DEFAULT_APP;
+  const appIndex = args.indexOf("--app");
+  const app = appIndex >= 0 && args[appIndex + 1] ? args[appIndex + 1] : DEFAULT_APP;
   if (!args.includes("--clean")) {
     const rows = loginItemRows(app);
     console.log(`${rows.length} Login Items row(s) for ${app}:`);

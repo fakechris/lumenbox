@@ -34,7 +34,7 @@ test("a local build is signed by the sign hook, with the certificate's own keych
   assert.deepEqual(calls[2][1], [
     "--mac",
     "-c.mac.identity=-",
-    "-c.sign=electron/mac-local-sign.mjs",
+    "-c.mac.sign=electron/mac-local-sign.mjs",
     "-c.mac.notarize=false",
     "-c.mac.hardenedRuntime=false",
   ]);
