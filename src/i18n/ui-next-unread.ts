@@ -10,7 +10,7 @@ export const UI_NEXT_UNREAD: Record<string, readonly [string, string]> = {
   "ui.next.chat.sendNow": ["立即发送", "Send now"],
   "ui.next.chat.sendAllNow": ["立即发送全部", "Send all now"],
   "ui.next.chat.sendNowHint": ["立即发送（{shortcut}），可能中断正在进行的录制", "Send now ({shortcut}) may interrupt an active capture"],
-  "ui.next.chat.placeholderBusy": ["输入下一项按 Enter 排队，或按{shortcut}立即插队引导{name}…", "Press Enter to queue next, or {shortcut} to guide {name} now…"],
+  "ui.next.chat.placeholderBusy": ["Enter 排队，{shortcut}立即发送给{name}（可能中断录制）", "Enter queues. {shortcut} sends to {name} now and may interrupt capture."],
   "ui.next.chat.scheduledInstructions": ["定时任务说明", "Scheduled task instructions"],
   "ui.next.chat.readMore": ["展开全文", "Read more"],
   "ui.next.chat.readLess": ["收起", "Show less"],

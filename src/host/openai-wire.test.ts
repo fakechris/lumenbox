@@ -385,3 +385,17 @@ test("an opted-in Chat route sends strict false on every tool, scoped to its mod
   assert.equal(parseRoutineOutcomeInput({ outcome: "done", needsHuman: "input" }).ok, false);
   assert.equal(parseRoutineOutcomeInput({ outcome: "blocked", needsHuman: "input" }).ok, true);
 });
+
+test("non-streaming requests propagate cancellation to fetch", async t => {
+  const controller = new AbortController();
+  const stopped = new Error("request stopped");
+  t.mock.method(globalThis, "fetch", async (_url: string, init: RequestInit) => {
+    assert.equal(init.signal, controller.signal);
+    controller.abort(stopped);
+    init.signal!.throwIfAborted();
+    throw new Error("no cancellation");
+  });
+  const client = new OpenAIWireClient({ baseURL: "https://compatible.example/v1" });
+  await assert.rejects(client.messages.create({ model: "example", max_tokens: 32, messages: [{ role: "user", content: "hi" }] },
+    { signal: controller.signal }), (error: unknown) => error === stopped);
+});

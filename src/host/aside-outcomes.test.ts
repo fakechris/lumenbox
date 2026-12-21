@@ -33,8 +33,11 @@ test("work brief observes the actual abort source even when the SDK wraps the re
   deadline.abort(new DOMException("elapsed", "TimeoutError"));
   await assert.rejects(observeAside(scope, "brief", provider, run, deadline.signal));
   await assert.rejects(observeAside(scope, "brief", provider, run, new AbortController().signal));
+  const late = Object.assign(new Error("upstream"), { status: 500 });
+  await assert.rejects(observeAside(scope, "brief", provider, () => Promise.reject(late), deadline.signal));
+  assert.equal(calls.read("a", "main", "t").calls.at(-1)?.result?.failure, "transient");
   assert.deepEqual(calls.read("a", "main", "t").calls.map(row => [row.purpose, row.result?.status]),
-    [["brief", "cancelled"], ["brief", "timeout"], ["brief", "failed"]]);
+    [["brief", "cancelled"], ["brief", "timeout"], ["brief", "failed"], ["brief", "failed"]]);
 });
 
 test("selection and automatic review are each indexed and billed on the initiating turn", async t => {

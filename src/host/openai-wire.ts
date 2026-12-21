@@ -479,7 +479,7 @@ export class OpenAIWireError extends Error {
 export class OpenAIWireClient {
   readonly messages: {
     // `headers` are the caller's own (provider.ts adds the User-Agent and a session id, INV-2325); the content type and key stay ours.
-    create: (params: CreateParams, options?: { headers?: Record<string, string> }) => Promise<Anthropic.Message>;
+    create: (params: CreateParams, options?: { signal?: AbortSignal; headers?: Record<string, string> }) => Promise<Anthropic.Message>;
     stream: (params: CreateParams, options?: { signal?: AbortSignal; headers?: Record<string, string> }) => OpenAIWireStream;
   };
 
@@ -499,6 +499,7 @@ export class OpenAIWireClient {
             "content-type": "application/json",
             ...(key ? { authorization: `Bearer ${key}` } : {}),
           },
+          signal: createOptions?.signal,
           body: JSON.stringify(request(params)),
         });
         if (!response.ok) {

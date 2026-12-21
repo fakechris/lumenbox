@@ -405,7 +405,9 @@ It resets on the next round. It is independent of the retry budget. Failed spans
 For each main-loop attempt, `gen_ai.usage.input_tokens` includes uncached input, cache reads
 and cache writes. The two `agentbox.usage.cache_*` token counts are breakdowns. Do not add
 them to that total or sum the same request across host and provider spans. Missing cache
-counts are omitted. The usage ledger keeps separate pricing classes and remains the source
+counts are omitted. If a provider reports uncached input and omits a cache count, the
+exported sum covers only the known components and can understate the total. A provider
+that reports an inclusive count without a breakdown keeps that total. The usage ledger keeps separate pricing classes and remains the source
 for costs because trace delivery is best effort.
 
 Off by default, configured three ways, first one wins:

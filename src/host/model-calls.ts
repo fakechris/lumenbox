@@ -109,8 +109,10 @@ export async function observeAside(scope: Aside | undefined, purpose: Purpose,
   } catch (error) {
     // The SDK can wrap both deadline and caller aborts in the same exception.
     // The combined signal retains the first reason even if both have fired.
-    if (signal?.aborted) call.end({ status: signal.reason?.name === "TimeoutError" ? "timeout" : "cancelled" });
-    else if (!signal && error instanceof Error && error.name === "AbortError") call.end({ status: "cancelled" });
+    const abort = error instanceof Error && (error.name === "AbortError" || error.name === "APIUserAbortError" || error.name === "TimeoutError");
+    if (signal?.aborted && (error === signal.reason || abort)) {
+      call.end({ status: signal.reason?.name === "TimeoutError" ? "timeout" : "cancelled" });
+    } else if (!signal && error instanceof Error && error.name === "AbortError") call.end({ status: "cancelled" });
     else call.end({ status: "failed", failure: classifyFailure(error) });
     throw error;
   }
