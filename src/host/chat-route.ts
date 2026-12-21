@@ -11,8 +11,7 @@ import { earliestAgent, isAgentId } from "../identity-target.ts";
  *  2. In a direct message: nobody yet, when their own box is queued or starting — they are told their
  *     assistant is being prepared. Before the door's default, because what somebody writes to the
  *     bot alone is meant for their own agent, and a shared box's agent is not that.
- *  3. The door's default agent. In a direct message only when they may enter its box; in a room as
- *     it always was (the turn's own membership check refuses there, by name).
+ *  3. The door's default agent, only when the sender may enter its box in either kind of chat.
  *  4. In a direct message: the one agent they may reach, when there is exactly one — it is the only
  *     one they could mean (docs/22 §2: "the box's only agent, an error when ambiguous").
  *  5. On a single-machine installation only: prefer the earliest accessible resident. The registry this is given leaves out
@@ -77,12 +76,12 @@ function soleMember(box: Pick<BoxEntry, "members">): string | undefined {
 }
 
 /** One-time compatibility for channel records written before ID routing. */
-export function channelTarget(registry: ChatRouteDeps["registry"], value: string): AgentRecord | undefined {
+export function channelTarget(registry: ChatRouteDeps["registry"], value: string, boxId?: string): AgentRecord | undefined {
   const key = value.trim(), direct = registry.tryGet(key);
-  if (direct || isAgentId(key)) return direct;
-  const matches = registry.list().filter(agent => agent.profile.name.toLowerCase() === key.toLowerCase());
-  const tier = matches.length > 1 ? matches.filter(agent => soleMember(registry.boxOf(agent.id)) === undefined) : matches;
-  return tier.length === 1 ? tier[0] : undefined;
+  const eligible = (agent: AgentRecord) => !agent.profile.hidden && (!boxId || registry.boxOf(agent.id).id === boxId);
+  if (direct || isAgentId(key)) return direct && eligible(direct) ? direct : undefined;
+  const matches = registry.list().filter(agent => eligible(agent) && agent.profile.name.toLowerCase() === key.toLowerCase());
+  return matches.length === 1 ? matches[0] : undefined;
 }
 
 const carried = (agent: AgentRecord): ChatAgent => ({ id: agent.id, name: agent.profile.name });
@@ -127,14 +126,11 @@ export class ChatRoute {
     return names.length > 0 ? names.join("、") : tr("agent.none", locale);
   }
 
-  /**
-   * The door's default agent. Written as an id or a name; a name several agents carry means the
-   * one that is not in somebody's own box, since a default lives in a shared one (docs/109 §4).
-   */
+  /** Legacy names must identify one resident of the configured box. */
   doorDefault(adapterName: string): AgentRecord | undefined {
     const { registry } = this.deps, written = this.deps.door(adapterName)?.defaultAgent;
     if (written === undefined || written === "") return undefined;
-    const target = channelTarget(registry, written);
+    const target = channelTarget(registry, written, this.deps.door(adapterName)?.boxId);
     if (!target) this.deps.log(`chat route: ${adapterName}'s configured agent is unavailable`);
     return target;
   }
@@ -165,9 +161,9 @@ export class ChatRoute {
       if (this.deps.preparing(person.id)) return { none: () => tr("agent.preparing", locale) };
     }
     const byDoor = this.doorDefault(adapterName);
-    if (byDoor !== undefined && (!direct || mayEnterBox(registry.boxOf(byDoor.id), person.id))) return { agent: byDoor };
+    if (byDoor !== undefined && mayEnterBox(registry.boxOf(byDoor.id), person.id)) return { agent: byDoor };
     const door = this.deps.door(adapterName);
-    if (door?.unresolvedDefault || (door?.defaultAgent && !byDoor)) return { none: () => tr("agent.noneHere", locale) };
+    if (door?.unresolvedDefault || door?.defaultAgent) return { none: () => tr("agent.noneHere", locale) };
     const reach = direct ? this.reachable(person.id).filter(entry => entry.agent.profile.hidden !== true) : [];
     if (reach.length === 1) return { agent: reach[0]!.agent };
     const first = principals.installation().mode === "single-machine" ? this.available(person.id) : undefined;

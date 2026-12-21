@@ -1,3 +1,5 @@
+import { randomUUID } from "node:crypto";
+import { publishBinding, readBinding, routineDefaultPath } from "../host/routine-default.ts";
 import { loadConfig, saveConfig } from "../config.ts";
 import type { Orchestrator } from "../host/orchestrator.ts";
 import { bindingKey } from "../host/routine-model.ts";
@@ -55,4 +57,22 @@ export async function setRoutineModel(host: Orchestrator, access: Access, body: 
   if (model) routineModels[key] = model; else delete routineModels[key];
   saveConfig({ routineModels });
   return { status: 200, body: { ok: true } };
+}
+
+/** Admin role is checked at the door. Recheck the selected resident in this request's scope. */
+export function setDefaultRunner({ registry }: Pick<Orchestrator, "registry">, access: Access, body: Record<string, unknown>, record: WriteAdminAct) {
+  const { boxId, agentId } = body;
+  const agent = typeof agentId === "string" ? registry.tryGet(agentId) : undefined;
+  if (!agent || agent.profile.hidden || typeof boxId !== "string" || !registry.boxById(boxId) ||
+      (agent.profile.boxId ?? registry.box.id) !== boxId || !access.mayReadBox(boxId) || !access.mayReadAgent(agent.id) || !access.canDrive(agent.id))
+    return { status: 403, body: apiError("box-not-yours") };
+  const path = routineDefaultPath(registry.root, boxId);
+  let before: string;
+  try { before = readBinding(path, boxId)?.agent ?? "unbound"; } catch { before = "unreadable"; }
+  const event = { act: "routine.default", box: boxId, agentId: agent.id, requestId: randomUUID(), before, after: agent.id };
+  const refused = unrecorded(record, { ...event, phase: "requested" });
+  if (refused) return refused;
+  publishBinding(path, { box: boxId, agent: agent.id, name: agent.profile.name, source: "admin", at: new Date().toISOString() }, true);
+  const failed = unrecorded(record, { ...event, phase: "completed" });
+  return failed ? { status: failed.status, body: { error: "Runner saved, completion audit unavailable", saved: true } } : { status: 200, body: { ok: true, agentId, boxId } };
 }

@@ -1,4 +1,5 @@
 /** Display provenance is host-owned and never inferred from a task's title. */
+import { isAgentId } from "../identity-target.ts";
 import type { AgentRegistry } from "../agents/registry.ts";
 import type { Task } from "./tasks.ts";
 export interface TaskOrigin { kind: "user" | "internal"; workId?: string; parentId?: string; /** Made in a turn somebody asked for (INV-1844): set by the host, so a later wake for it keeps that standing. */ asked?: true }
@@ -33,4 +34,16 @@ export function answeredInChat(task: Pick<Task, "status" | "workRoot" | "pursuit
     && task.pursuit === undefined
     && task.delivery === undefined
     && !task.deliverables?.length;
+}
+
+/** The assignee gives a card its scope. Unassigned internal work stays with its requester.
+ * Legacy human requests without an agent belong to the installation's own board. */
+export function teamBoard(registry: AgentRegistry, actor: string) {
+  const team = new Set([actor, ...registry.teammatesOf(actor).map(agent => agent.id)]);
+  const home = registry.boxOf(actor).id === registry.box.id;
+  return (task: Task) => {
+    if (task.assigneeId) return team.has(task.assigneeId);
+    if (team.has(task.requester)) return true;
+    return home && !isAgentId(task.requester) && !registry.tryGet(task.requester);
+  };
 }

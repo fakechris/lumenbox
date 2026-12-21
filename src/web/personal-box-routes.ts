@@ -206,7 +206,7 @@ export async function personalBoxRoute(route: string, deps: Deps): Promise<void>
       } else if (body.action === "keep" || body.action === "delete") {
         if (body.action === "delete") confirmIds(body.agentIds, agentInfo(box.id).agentIds, changedAgents);
         if (!act(body.action)) return;
-        const result = await boxes.remove(box.owner, box.id, body.action === "delete", { deleteAgents: body.deleteAgents === true });
+        const result = await boxes.remove(box.owner, box.id, body.action === "delete", { by, deleteAgents: body.deleteAgents === true });
         if (result.error) throw new Error(result.error);
       } else { send(400, error("cleanup-needs-choice")); return; }
       send(200, { ok: true });
@@ -256,7 +256,7 @@ export async function personalBoxRoute(route: string, deps: Deps): Promise<void>
       })
       : action === "retry" ? await boxes.retry(person.id, body.id as string, stillAuthorized)
         : await boxes.remove(person.id, body.id as string, body.deleteData as boolean,
-          typeof body.deleteAgents === "boolean" ? { deleteAgents: body.deleteAgents } : undefined);
+          typeof body.deleteAgents === "boolean" ? { by: person.id, deleteAgents: body.deleteAgents } : undefined);
     if (result.status === "ready") await deps.reconnect(result.id);
     const view = current(person, await listed(person.id));
     if (action === "create" && body.name === undefined) {
@@ -334,7 +334,7 @@ export function planBoxDispositions(
     if (deleteData) confirmIds(choice.agentIds, ids.flatMap(id => residents(id).map(agent => agent.id)), changedAgents);
     checkResidents(ids, deleteData);
     apply = async id => {
-      const result = await boxes.remove(owner.id, id, deleteData, { ownerName: owner.name, deleteAgents: deleteData });
+      const result = await boxes.remove(owner.id, id, deleteData, { by, ownerName: owner.name, deleteAgents: deleteData });
       if (result.error) throw new Error(result.error);
     };
   }

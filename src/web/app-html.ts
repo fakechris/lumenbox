@@ -5879,18 +5879,22 @@ function renderMention() {
   if (!found.length) { menu.innerHTML = '<div class="dim" style="padding:8px 11px">{{ui.app.no-agent-in-this-box}}</div>'; return true; }
   if (mentionIndex >= found.length) mentionIndex = 0;
   menu.innerHTML = found.map(function (a, index) {
-    return '<div class="row' + (index === mentionIndex ? " on" : "") + '" data-mention="' + esc(a.name) + '">' +
+    return '<div class="row' + (index === mentionIndex ? " on" : "") + '" data-mention="' + esc(a.id) + '">' +
       '<span class="peerdot" style="display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:6px;background:' + colorOfName(a.name) + '"></span>' +
       "<b>" + esc(a.name) + "</b>" + (a.id === current ? ' <span class="dim">{{ui.app.this-chat}}</span>' : "") +
-      '<div class="dim" style="font-size:11px">' + esc(a.title || a.description || "") + "</div></div>";
+      '<div class="dim" style="font-size:11px">' + esc(a.title || a.description || "") + " · " + esc(a.id) + "</div></div>";
   }).join("");
   return true;
 }
-function chooseMention(name) {
+function chooseMention(id) {
+  var selected = agents.find(function (row) { return row.id === id; });
+  if (!selected) return;
   var input = $("input");
   var before = input.value.slice(0, input.selectionStart);
   var after = input.value.slice(input.selectionStart);
-  var replaced = before.replace(/(^|\s)@[^\s@]*$/, "$1@" + name + " ");
+  var replaced = before.replace(/(^|\s)@[^\s@]*$/, function (_, space) {
+    return space + "@" + (/^\s*@[^\s@]*$/.test(before) ? id : selected.name) + " ";
+  });
   input.value = replaced + after;
   input.selectionStart = input.selectionEnd = replaced.length;
   $("slashmenu").style.display = "none";
@@ -6246,7 +6250,7 @@ $("input").onkeydown = function (event) {
       if (event.isComposing || event.keyCode === 229 || composing) return;
       if (Date.now() - compositionEndedAt < 50) return;
       event.preventDefault();
-      chooseMention(names[mentionIndex].name);
+      chooseMention(names[mentionIndex].id);
       return;
     }
   }

@@ -49,11 +49,11 @@ export async function routineRunsRoute(
     if (!read) return { status: 404, body: apiError("routine-unknown", { slug }) };
     const by = deps.by?.();
     const waiting = by ? scheduler.incidents.waiting(scheduler.keyOf({ slug, boxId: boxId ?? read.boxId })).filter(row => {
-      const agent = deps.agentOf(row.agent)?.id;
+      const agent = deps.agentOf(row.agent, boxId ?? read.boxId)?.id;
       return agent && mayConfirm(agent, by);
-    }).map(row => deps.owner?.(deps.agentOf(row.agent)!.id) ? row : { ...row, operational: true }) : [];
+    }).map(row => deps.owner?.(deps.agentOf(row.agent, boxId ?? read.boxId)!.id) ? row : { ...row, operational: true }) : [];
     const isolation = by && deps.operator?.() ? scheduler.isolationPending(scheduler.keyOf({ slug, boxId: boxId ?? read.boxId })) : undefined;
-    const agent = isolation?.agent && deps.agentOf(isolation.agent)?.id;
+    const agent = isolation?.agent && deps.agentOf(isolation.agent, boxId ?? read.boxId)?.id;
     if (agent && isolation && deps.mayReadAgent(agent)) Object.assign(read, { isolationRun: isolation.run });
     return { status: 200, body: waiting.length ? { ...read, waiting } : read };
   }
@@ -82,12 +82,12 @@ export async function routineRunsRoute(
     if (!by || !deps.mayReadBox(boxId)) return { status: 403, body: apiError("box-not-yours") };
     const key = scheduler.keyOf({ slug: String(body.slug ?? ""), boxId });
     if (body.verifiedStopped === true) {
-      const pending = scheduler.isolationPending(key), agent = pending?.agent && deps.agentOf(pending.agent)?.id;
+      const pending = scheduler.isolationPending(key), agent = pending?.agent && deps.agentOf(pending.agent, boxId)?.id;
       if (!deps.operator?.() || !agent || !deps.mayReadAgent(agent)) return { status: 403, body: apiError("box-not-yours") };
       return scheduler.attestIsolation(key, String(body.run), by) ? { status: 200, body: { ok: true } } : { status: 409, body: apiError("routine-receipt-unavailable") };
     }
     const confirmed = typeof body.delivered === "boolean" && scheduler.incidents.confirm(key, String(body.run), String(body.id), body.delivered, by, agent => {
-      const id = deps.agentOf(agent)?.id;
+      const id = deps.agentOf(agent, boxId)?.id;
       return !!id && mayConfirm(id, by);
     });
     return confirmed ? { status: 200, body: { ok: true } } : { status: 409, body: apiError("routine-receipt-unavailable") };
@@ -99,7 +99,7 @@ export async function routineRunsRoute(
     // The script runs as the routine's agent and its answer comes back: only for a caller who may read that agent.
     if (!entry) return { status: 409, body: apiError("routine-unknown", { slug }) };
     const runner = scheduler.runnerDecision({ slug, ...(entry.agent !== undefined ? { runAs: entry.agent } : {}), ...(entry.boxId !== undefined ? { boxId: entry.boxId } : {}) }).agent;
-    if (!deps.mayReadBox(entry.boxId) || (runner !== undefined && !deps.mayReadAgent(deps.agentOf(runner)?.id ?? runner))) return { status: 403, body: apiError("routine-check-forbidden") };
+    if (!deps.mayReadBox(entry.boxId) || (runner !== undefined && !deps.mayReadAgent(deps.agentOf(runner, entry.boxId)?.id ?? runner))) return { status: 403, body: apiError("routine-check-forbidden") };
     const tried = await scheduler.checks.try(slug, boxId ?? entry.boxId);
     return tried.ok ? { status: 200, body: tried } : { status: 409, body: { error: tried.reason } };
   }
@@ -111,7 +111,7 @@ export async function routineRunsRoute(
     if (typeof body.since !== "string" || typeof body.count !== "number") return { status: 400, body: apiError("routine-window-required") };
     {
       const runner = scheduler.runnerDecision({ slug, ...(entry.agent !== undefined ? { runAs: entry.agent } : {}), ...(entry.boxId !== undefined ? { boxId: entry.boxId } : {}) }).agent;
-      if (!deps.mayReadBox(entry.boxId) || (runner !== undefined && !deps.mayReadAgent(deps.agentOf(runner)?.id ?? runner))) {
+      if (!deps.mayReadBox(entry.boxId) || (runner !== undefined && !deps.mayReadAgent(deps.agentOf(runner, entry.boxId)?.id ?? runner))) {
         return { status: 403, body: apiError("box-not-yours") };
       }
     }

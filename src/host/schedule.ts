@@ -1,8 +1,6 @@
 /**
  * A routine runs under its current owner, budget, scope and policy. Triggers
  * never imply human consent. One run holds the routine at a time.
- * Overlapping listener messages and webhook bodies wait for a fresh admission.
- * Timer windows are tracked separately (routine-stall.ts).
  */
 import { describeSchedule, nextFire, type Schedule } from "./schedule-time.ts";
 import { RoutineOnce } from "./routine-once.ts";
@@ -390,6 +388,7 @@ export class Scheduler {
       !!this.deps.requestHelp || !!assigned.length, () => this.reviewRuns(run.key, Infinity), this.records);
     prompt = prepared.prompt;
     if (!this.record(run.key, "started", { run: run.id, agent, conversation, ...(definition ? { definition } : {}), ...(run.toolScope ? { scope: run.toolScope } : {}), trigger: run.trigger, ...(run.source ? { source: run.source } : {}),
+      runnerSelection: skill.runAs === undefined ? "default" : "explicit",
       ...(prepared.process ? { process: prepared.process } : {}),
       ...(assigned.length ? { alertIds: assigned } : {}), ...started, ...this.overlap.admission(started.deferredWindow) })) return declined();
     const boot = this.executions.boot;

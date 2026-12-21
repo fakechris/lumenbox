@@ -35,15 +35,16 @@ export interface RunLook {
 
 /** The registry's half of `RunLook`: an agent by id or by name, and a chat's conversation. */
 export function runLookup(registry: {
+  box?: { id: string };
   agentsIn?(id: string): readonly { id: string; profile: { name: string } }[];
   tryGet(id: string): { id: string; profile: { name: string } } | undefined; list(): readonly { id: string; profile: { name: string } }[];
   readContextTranscriptsByEpoch?(agentId: string, conversation: string, budget: TranscriptReadBudget): TranscriptEpochs;
 }) {
   const agentOf = (nameOrId: string, boxId?: string) => {
     const direct = registry.tryGet(nameOrId);
-    const roster = boxId && registry.agentsIn ? registry.agentsIn(boxId) : undefined;
-    // Legacy records can name a resident of another box. Keep its ID for the caller's read check.
-    const agent = direct ?? (roster && agentTargetByName(roster, nameOrId)) ?? agentTargetByName(registry.list(), nameOrId);
+    const scope = boxId ?? registry.box?.id;
+    const roster = scope ? registry.agentsIn?.(scope) ?? [] : [];
+    const agent = direct ?? agentTargetByName(roster, nameOrId);
     return agent === undefined ? undefined : { id: agent.id, name: agent.profile.name };
   };
   // One run's own entries (routine-run-process.ts): every stretch of the routine's conversation, drawn as a thread is.

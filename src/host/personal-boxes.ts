@@ -27,6 +27,7 @@ export interface PersonalBoxRecord {
   worker?: number;
   deleteData?: boolean;
   deleteAgents?: boolean;
+  deletionBy?: string;
   error?: string;
   /** Why the box is in its state, in the platform's word (ImagePullBackOff, Unschedulable) — INV-712's state_reason. */
   stateReason?: string;
@@ -97,7 +98,7 @@ interface Options {
   attach(entry: BoxEntry): void;
   detach(id: string): void;
   residents(id: string): number;
-  removeResidents?(id: string): void;
+  removeResidents?(id: string, by: string): void;
   checkResidents?(id: string, deleting: boolean): void;
   driver: PersonalBoxDriver;
 }
@@ -529,7 +530,7 @@ export class PersonalBoxes {
       .catch(() => {});
     return operation;
   }
-  async remove(owner: string, id: string, deleteData: boolean, disposition?: { ownerName?: string; deleteAgents?: boolean }): Promise<PersonalBoxRecord> {
+  async remove(owner: string, id: string, deleteData: boolean, disposition?: { by?: string; ownerName?: string; deleteAgents?: boolean }): Promise<PersonalBoxRecord> {
     const row = this.transaction((db) => {
       const record = this.own(db, owner, id);
       if (record.retained && !disposition) throw new Error("Personal box not found");
@@ -547,6 +548,7 @@ export class PersonalBoxes {
       }
       record.status = "deleting";
       record.deleteData = deleteData;
+      if (disposition?.deleteAgents && !record.deletionBy) record.deletionBy = disposition.by ?? owner;
       record.deleteAgents = disposition?.deleteAgents === true || record.deleteAgents === true;
       record.worker = process.pid;
       this.save(db, record);
@@ -654,7 +656,7 @@ export class PersonalBoxes {
       try {
         if (row.deleteAgents && row.deleteData) {
           this.options.checkResidents?.(row.id, true);
-          this.options.removeResidents?.(row.id);
+          this.options.removeResidents?.(row.id, row.deletionBy ?? "host");
         }
         if (row.deleteData && this.options.residents(row.id)) throw new Error("Remove agents from this box first");
         if (!this.options.residents(row.id)) this.detach(row);

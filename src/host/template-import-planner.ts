@@ -23,6 +23,7 @@ export interface TemplateImportOptions extends TemplateImportPlanningOptions {
   connected?: readonly string[];
   bundleResolutions?: readonly BundleResolution[];
   learningsDir?: string;
+  creatorAgentId?: string;
   creatorTools?: readonly string[];
   tags?: readonly string[];
   log?: (line: string) => void;

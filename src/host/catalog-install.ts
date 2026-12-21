@@ -10,6 +10,7 @@
 
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { createByAgent } from "./agent-mutation.ts";
 import type { AgentRecord, AgentRegistry } from "../agents/registry.ts";
 import { type CatalogExpert, crewNamed, crewTeam, expertNamed, intersectTools, memberTemplatePath, profilesFor } from "./catalog.ts";
 import { type BotTemplate, catalogTemplate } from "./template.ts";
@@ -98,7 +99,7 @@ export async function createFromCatalog(input: CatalogCreation): Promise<{ text:
       skipped.push(name);
       continue;
     }
-    const record = registry.create({
+    const record = createByAgent(registry, creator.id, {
       name,
       description: row.description,
       title: row.title,
