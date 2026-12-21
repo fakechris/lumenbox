@@ -165,8 +165,9 @@ signs out the whole organization. `deploy/kubernetes/organisation.yaml` mounts a
 keep that Secret stable across rollouts. Replacing the UI token invalidates existing browser sessions.
 
 **`config.json`** for what is decided once: currently `activityLimit`, and `turnBudget`
-(`{ "calls": 60, "repeats": 3 }`, INV-1354: model calls one turn may make before handing the
-work back, and how often the identical tool call runs before it is replayed).
+(`{ "calls": 0, "repeats": 3 }`) and `turnCallWarning` (60). By default, call 61 alerts administrators
+once for that turn and work continues. Zero removes the call ceiling. A positive `calls` value
+(5–400) limits each turn even in continuous mode. An agent explicitly set to `operating: "stops"` retains a 60-call limit when the installation has no cap. A goal can resume in another turn under its own limits. `repeats` limits identical tool calls independently.
 
 ## 5. Operating it
 

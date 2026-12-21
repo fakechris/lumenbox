@@ -178,7 +178,7 @@ import type { McpManager } from "./mcp.ts";
 import { TOOL_BUDGET_WARNING } from "./mcp.ts";
 import { imageRefusalOf } from "./image-refusal.ts";
 import { classifyOverflow, isTruncatedByContext, rejectedInput, shedForRetry } from "./turn-overflow.ts";
-import { deliveryReceipt, turnLimitReport, budgetWarning, replayNote, TurnBudget, type TurnBudgetConfig } from "./turn-budget.ts";
+import { deliveryReceipt, turnLimitReport, budgetWarning, replayNote, turnLimits, TurnBudget, type TurnBudgetConfig } from "./turn-budget.ts";
 import { LAST_DELIVERY_CALL, responseText } from "./turn-delivery.ts";
 import { writePathKey, writePaths } from "./write-path.ts";
 import { outboundRedactor, redactEvent, redactResult } from "./redact-outbound.ts";
@@ -193,12 +193,8 @@ export { classifyOverflow, isTruncatedByContext, rejectedInput, truncateOldestRe
 /**
  * Round cap.
  *
- * This is a runaway guard, not a task budget. It has to be generous: one round is
- * one model turn, and a real GUI task spends a round per click, so a browser
- * workflow can legitimately run well past a hundred. Set it near the plausible
- * ceiling of honest work and treat reaching it as a fault rather than a finish —
- * a silent stop looks exactly like a completed turn, which is the worst way to
- * fail.
+ * A checkpoint for progress and loop detection. Progressing unbounded turns
+ * can continue with fresh context through the normal wake policy.
  */
 const MAX_ROUNDS = envNumber("AGENTBOX_MAX_ROUNDS", 400);
 
@@ -1295,7 +1291,7 @@ async function runContextTurn(agent: AgentRecord, inbound: readonly InboundMessa
   let progressContext = openProgressContext(deps.tasks, taskBinding, { agentId: agent.id, conversation, turnId, executionId, boxId: registry.boxOf(agent.id).id, workId, access: progressAccess, resuming: !!deps.resumeOf });
   // Built once, here: the only place that knows all four things an aside is attributed to.
   let recoveries: ModelRetries;
-  let asideCost = 0; const continuousRun = new ContinuousRun(deps.spendLimits, agent.id, agent.profile.name);
+  let asideCost = 0;
   const recoveryBudget = () => {
     if (recoveries === undefined) {
       recoveries = new ModelRetries(registry.root, workId);
@@ -1961,7 +1957,9 @@ ${outcome.text}`;
   // One entry per completed round, for the loop and progress judgements. Held out here rather than
   // inside runRounds so a continuation can reset it: a fresh budget deserves a fresh judgement.
   const rounds: RoundRecord[] = [];
-  const budget = new TurnBudget(sideTurnBudget(inbound, deps.turnBudget));
+  const limits = turnLimits(deps.turnBudget, deps.spendLimits?.operatingOf?.(agent.id) === "stops");
+  const budget = new TurnBudget(sideTurnBudget(inbound, limits));
+  const continuousRun = new ContinuousRun(deps.spendLimits, agent.id, agent.profile.name, budget.limits.calls === 0);
   const schemaGuard = new ToolSchemaGuard();
   let budgetWarningDue = false;
   // Whether the person has already been handed the model's opening line this turn (docs/31
@@ -2168,7 +2166,7 @@ ${outcome.text}`;
     // outcome, said in the conversation and as an event — not thrown, not a 401st call.
     const pursuitBudget = goal === undefined ? undefined : deps.tasks?.get(goal.taskId)?.pursuit;
     const goalCap = !goal?.finishOnly && pursuitBudget?.limits.budget !== undefined && Math.max(recoveries.hasCostLedger ? recoveries.knownCost : pursuitBudget.spent.cost + weightedCost(turnUsage, provider.tokenWeights ?? DEFAULT_TOKEN_WEIGHTS) + asideCost, pursuitBudget.spent.cost) + recoveries.heldCost >= pursuitBudget.limits.budget && !goalBudgetOnlyAlerts(deps.spendLimits, agent.id, goal!.taskId, pursuitBudget.limits.budget);
-    const spend = budget.call(goal === undefined && deps.spendLimits?.alertsOnly?.(agent.id) === true); // INV-3002
+    const spend = budget.call();
     if (spend === "warn") budgetWarningDue = true;
     if (spend === "hit" || spendHit !== undefined || goalCap) {
       const continued = goal !== undefined || (spendHit === undefined && work !== undefined && deps.continueAcrossBudget?.({
@@ -2185,6 +2183,8 @@ ${outcome.text}`;
       if (spendHit?.kind === "hit_day") await spendHit.enforce();
       return;
     }
+
+    budget.notice(agent, turnId, chinese, deps.spendLimits);
 
     // Steering arrives at the round boundary instead of waiting for the whole turn to end,
     // with all the work so far intact — the alternative was minutes of latency or an interrupt that threw the

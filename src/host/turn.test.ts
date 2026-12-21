@@ -4219,6 +4219,31 @@ test("an identical read remains a current observation past the repeats budget", 
   }
 });
 
+test("default turn warns once and completes normally past sixty calls", async () => {
+  const { SpendLimits } = await import("./spend-limits.ts");
+  const { registry, cleanup } = fixture();
+  try {
+    const ada = registry.create({ name: "Ada" });
+    const bus = new TestBus(registry, async () => {});
+    const { box } = stubBox();
+    const capture: Capture = { params: [] };
+    const alerts: string[] = [], events: string[] = [];
+    const spendLimits = new SpendLimits({
+      ledger: () => [], rates: () => ({}), nameOf: id => id, notify: text => alerts.push(text), log: () => {},
+      isPaused: () => false, pause: async () => assert.fail("unexpected pause"), resume: async () => {},
+    });
+    const client = fakeModel(({ index }) => index >= 62 ? message([textBlock("all done")], "end_turn")
+      : message([toolUseBlock("bash", { command: `echo ${index}` }, `toolu_${index}`)], "tool_use"), { capture });
+    await runTurn(ada, [{ id: "long", fromId: "user", fromName: "user", text: "check the files", priority: false, receivedAt: "" }],
+      new AbortController().signal, { client, registry, bus, box, spendLimits, resolution: undefined, displayIndex: 1, onEvent: e => events.push(e.type) });
+    assert.equal(capture.params.length, 63);
+    assert.equal(alerts.length, 1);
+    assert.match(alerts[0]!, /Ada.*61/);
+    assert.ok(!events.includes("turn_budget_hit"));
+    assert.match(replyForMessage(registry.readTranscript(ada.id), "long"), /all done/);
+  } finally { cleanup(); }
+});
+
 test("at the call budget the turn hands the work back as a reply and an event; at 80% the model is warned once", async () => {
   const { registry, cleanup } = fixture();
   try {
@@ -4561,7 +4586,7 @@ test("a model that leaves out one required field, in one batch or across rounds,
   }
 });
 
-test("organisation routines and their forks finish work past the call threshold", async () => {
+for (const calls of [0, 1]) test("organisation routines and forks honor the configured call ceiling of " + calls, async () => {
   const { PendingWork } = await import("./pending-work.ts");
   const { ForkEvents } = await import("./fork-events.ts");
   const { SpendLimits } = await import("./spend-limits.ts");
@@ -4585,8 +4610,8 @@ test("organisation routines and their forks finish work past the call threshold"
       ], capture);
       await runTurn(ada, [{ id: "m-watch", fromId: "user", fromName: "user", text: "check status",
         priority: false, receivedAt: "", lane: "background", synthetic: true }], new AbortController().signal,
-      { client, registry, bus, box, conversation, pendingWork, spendLimits, resolution: undefined, turnBudget: { calls: 1, repeats: 3 } });
-      assert.equal(capture.params.length, 2, conversation);
+      { client, registry, bus, box, conversation, pendingWork, spendLimits, resolution: undefined, turnBudget: { calls, repeats: 3 } });
+      assert.equal(capture.params.length, calls || 2, conversation);
     }
   } finally {
     cleanup();
@@ -4611,7 +4636,7 @@ test("a continuous agent's own request goes past the call count and past three f
       return index >= 2_100 ? message([textBlock("all done")], "end_turn") : message([toolUseBlock("bash", { command: `echo ${index}` }, `toolu_${index}`)], "tool_use");
     }, { capture });
     await runTurn(ada, [{ id: "m-long", fromId: "user", fromName: "user", text: "do the long job", priority: false, receivedAt: "" }], new AbortController().signal,
-      { client, registry, bus, box, spendLimits, resolution: undefined, turnBudget: { calls: 60, repeats: 3 }, displayIndex: 1 });
+      { client, registry, bus, box, spendLimits, resolution: undefined, displayIndex: 1 });
     assert.equal(capture.params.length, 2_101, "past 60 calls and past 1,600 rounds, to the end");
     const text = JSON.stringify(registry.readTranscript(ada.id));
     assert.match(text, /Requesting continuation 4[.]/);

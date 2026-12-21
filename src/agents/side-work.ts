@@ -38,7 +38,7 @@ export const SIDE_CALLS = 12;
 /** A side turn's budget: capped unless the host stamped the errand as part of somebody's work. */
 export function sideTurnBudget<T extends { calls: number }>(inbound: readonly InboundMessage[], configured: T | undefined): T | undefined {
   const capped = configured !== undefined && inbound.some(message => message.side === true) && inbound.every(message => message.work === undefined);
-  return capped ? { ...configured, calls: Math.min(configured.calls, SIDE_CALLS) } : configured;
+  return capped ? { ...configured, calls: Math.min(configured.calls || SIDE_CALLS, SIDE_CALLS) } : configured;
 }
 
 /** What a side turn is told: whose work comes first, and what this turn is for. */

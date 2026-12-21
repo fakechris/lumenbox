@@ -2,7 +2,7 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { budgetReport, budgetWarning, replayNote, TurnBudget } from "./turn-budget.ts";
+import { budgetReport, budgetWarning, replayNote, turnLimits, TurnBudget } from "./turn-budget.ts";
 
 test("calls are counted to the ceiling: ok, one warning at 80%, then hit — and hit does not consume", () => {
   const budget = new TurnBudget({ calls: 10, repeats: 3 });
@@ -63,8 +63,8 @@ test("the same call after something else acted runs again; two calls taking turn
 });
 
 test("continuous routine calls count past the ordinary threshold and keep repeat detection", () => {
-  const budget = new TurnBudget({ calls: 1, repeats: 1 });
-  for (let i = 0; i < 5; i++) assert.equal(budget.call(true), "ok");
+  const budget = new TurnBudget({ calls: 0, repeats: 1 });
+  for (let i = 0; i < 5; i++) assert.equal(budget.call(), "ok");
   assert.equal(budget.callsUsed, 5);
   budget.ran("Bash", {}, "done", true);
   assert.ok(budget.replayFor("Bash", {}));
@@ -77,4 +77,21 @@ test("changing successful external responses keep polling within the absolute li
     budget.ran("inspect", {}, String(i), false, true);
   }
   assert.equal(budget.replayFor("inspect", {}), "7");
+});
+
+test("the warning threshold never caps advancing turns", () => {
+  const budget = new TurnBudget({ calls: 0, warnAfter: 5, repeats: 3 });
+  const notices: string[] = [];
+  for (let i = 1; i <= 2000; i++) {
+    assert.equal(budget.call(), "ok");
+    budget.notice({ id: "a", profile: { name: "Ada" } }, "turn", true, { alertOnce: scope => { notices.push(scope); return true; } });
+    assert.equal(notices.length, i > 5 ? 1 : 0);
+  }
+  assert.equal(budget.callsUsed, 2000);
+});
+
+test("administrator stop mode has a limit even with an unbounded installation", () => {
+  assert.equal(turnLimits().calls, 0);
+  assert.equal(turnLimits(undefined, true).calls, 60);
+  for (const stops of [true, false]) assert.equal(turnLimits({ calls: 20, repeats: 3 }, stops).calls, 20);
 });

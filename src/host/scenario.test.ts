@@ -1479,12 +1479,13 @@ test("four separated connection failures recover between productive tool rounds 
   } finally { episode.cleanup(); }
 });
 
-test("a productive goal crosses four default turn budgets without a person continuing it", { timeout: 15_000 }, async () => {
+for (const capped of [false, true]) test("a productive goal writes 245 artifacts " + (capped ? "across four configured slices" : "without a call ceiling"), { timeout: 15_000 }, async () => {
   const dir = tempDir("goal-budget-slices-");
   const tasks = new TaskStore(join(dir, "tasks.jsonl"));
   const told: string[] = [];
   let writes = 0;
   const result = await runEpisode({
+    turnBudget: capped ? { calls: 60, repeats: 3 } : undefined,
     team: [{ name: "Nova", tools: ["write_file"] }], says: [], tasks,
     goalLoop: episodeLoop(told, undefined, { manifest: true }), maxRounds: 400,
     script: ({ offered }) => {
@@ -1500,7 +1501,9 @@ test("a productive goal crosses four default turn budgets without a person conti
       try {
         await settled(() => written() === 245 || tasks.get(task.id)?.pursuit?.status === "paused", 10_000);
         assert.equal(written(), 245, "budget slices must continue rather than pause as execution errors");
-        assert.ok(tasks.get(task.id)!.pursuit!.spent.continuations >= 5);
+        const turns = tasks.get(task.id)!.pursuit!.spent.continuations;
+        if (capped) assert.ok(turns >= 5);
+        else assert.equal(turns, 1, "the initial goal turn delivers every file without a forced handoff");
         assert.equal(tasks.get(task.id)!.pursuit!.spent.errorStreak ?? 0, 0);
         assert.equal(told.some(text => /连续几次续跑都失败/.test(text)), false);
       } finally {

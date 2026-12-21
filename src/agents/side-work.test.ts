@@ -138,6 +138,7 @@ test("work that is about to move by itself has nothing started beside it; an err
   assert.equal(isSideWork(focus, "mia", { ...errand, admissionKind: "host", fromId: "system" }), false, "the host's own notices wait for the person's conversation");
   assert.equal(isSideWork(focus, "mia", { ...errand, admissionKind: "peer-notice", informational: true }), false);
   assert.equal(isSideWork(focus, "mia", { ...errand, admissionKind: undefined }), false, "legacy peer messages have no side admission");
+  assert.equal(sideTurnBudget([{ ...errand, side: true }], { calls: 0, repeats: 3 })!.calls, SIDE_CALLS);
   assert.equal(sideTurnBudget([{ ...errand, side: true }], { calls: 60, repeats: 3 })!.calls, SIDE_CALLS);
   assert.equal(sideTurnBudget([{ ...errand, side: true, work: stamp }], { calls: 60, repeats: 3 })!.calls, 60, "stamped work for somebody is real work");
   assert.equal(sideTurnBudget([errand], { calls: 60, repeats: 3 })!.calls, 60);

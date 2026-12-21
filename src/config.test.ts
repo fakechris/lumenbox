@@ -423,3 +423,12 @@ test("re-applying a saved config follows the file for what the file set, and lea
     resetConfigEnvForTests();
   }
 });
+
+test("turn calls can be unbounded with an independent warning or explicitly capped", () => {
+  for (const calls of [0, 10, 60]) {
+    const turnBudget = { calls, repeats: 3 };
+    withHome(JSON.stringify({ turnBudget, turnCallWarning: 15 }));
+    assert.equal(loadConfig().turnCallWarning, 15);
+    assert.deepEqual(loadConfig(line => assert.fail(line)).turnBudget, turnBudget);
+  }
+});
