@@ -266,6 +266,32 @@ test("a pod launched from another configuration is reported as drifted, never re
   }
 });
 
+test("a pod still terminating at recovery is waited out and re-created, not reported as drifted (INV-2895)", async () => {
+  const fake = fakeKubeApi();
+  const { home, open, cleanup } = fixture(fake, "fakechris/lumenbox:0.3.28");
+  try {
+    const record = await open().create("alice", "r1");
+    // `delete pod --wait=false` just before the server restarted: still Ready, but on its way out.
+    const pod = fake.pods.get(record.name)!;
+    fake.pods.set(record.name, { ...pod, metadata: { ...pod.metadata, deletionTimestamp: new Date().toISOString() } });
+    const lines: string[] = [];
+    const upgraded = fixture(fake, "fakechris/lumenbox:0.3.29", line => lines.push(line));
+    const going = await upgraded.kube.locate(record.name);
+    assert.deepEqual([going?.running, going?.terminating, going?.digest], [false, true, undefined], "however Ready it looks, a deleted pod is not running");
+    await new PersonalBoxes({ home, entries: () => [], quota: () => undefined, authorize: () => true, attach: () => {}, detach: () => {}, residents: () => 0, driver: upgraded.driver })
+      .recover(line => lines.push(line));
+    upgraded.cleanup();
+    assert.ok(lines.some(line => line.includes(record.name) && line.includes("terminating, waiting")), lines.join("\n"));
+    assert.ok(!lines.some(line => line.includes("drifted")), "a pod going away is not drift");
+    assert.ok(lines.some(line => line.includes(`${record.name}: restarted`)));
+    const now = fake.pods.get(record.name)!;
+    assert.equal(now.metadata.deletionTimestamp, undefined);
+    assert.equal((now.spec.containers as { image: string }[])[0]!.image, "fakechris/lumenbox:0.3.29", "re-created on this server's image, without a second restart");
+  } finally {
+    cleanup();
+  }
+});
+
 test("the launch digest names the secret, not its value: a rotated token is not drift, a new image is", () => {
   const { kube, driver, home, cleanup } = fixture();
   try {
