@@ -2690,44 +2690,59 @@ export const STEPS = [
     // search and export used to go through all of the agent's conversations, and its other topics were marked as read.
     name: "a run's page is what search, export, its link and the read marks act on: that run, and nothing else of the agent's",
     act: async c => {
-      const name = "WALK-ROUTINE-RESULT", viewed = [], reads = [];
+      const name = "WALK-ROUTINE-RESULT";
       await c.open();
-      const note = request => {
-        const url = new URL(request.url());
-        if (url.pathname === "/api/agents/viewed") viewed.push(request.postDataJSON()?.conversation ?? "main");
-        if (url.pathname === "/api/schedules/runs/process") reads.push(url.searchParams.get("run"));
-      };
       if (!await c.page.locator("#screen").isVisible()) await c.page.locator("#screen-toggle").click();
       await c.page.locator('[data-screen="routines"]').click();
       await c.page.locator("#screen .side-tab .row").filter({ hasText: name }).locator(".open").click();
-      // The routine list is still beside main. Its initial transcript can finish while the list opens.
-      // Observe the transition into the run, including the click itself, after main has actually loaded.
-      const run = c.page.locator("#screen .side-tab .kid .open").first();
-      await run.waitFor({ state: "visible" });
-      await c.page.waitForFunction(() => chat.conversation === "main" && chat.loadedFor === chat.agentId && !chat.loading);
-      c.page.on("request", note);
-      await run.click();
-      const thread = c.page.locator("#view .thread");
-      if (!await until(c.page, async () => inc(await thread.innerText().catch(() => ""), "Result from run 2"), 5000, 100)) throw new Error("the run did not open in the middle");
-      c.scopeConversation = await c.page.evaluate(() => chat.conversation);
-      const found = async words => {
-        await c.page.locator("#thread-more").click(); await c.page.locator("#thread-find").click();
-        await c.page.locator("#find-text").fill(words);
-        await c.page.waitForTimeout(200);
-        const said = await thread.innerText().catch(() => "");
-        await c.page.locator("#find-close").click();
-        return said;
-      };
-      c.scopeFindsOwn = await found("Result from run 2");
-      c.scopeFindsOther = await found("Result from run 1");
-      await c.page.locator("#thread-more").click();
-      const [download] = await Promise.all([c.page.waitForEvent("download"), c.page.locator("#thread-export").click()]);
-      c.scopeExport = readFileSync(await download.path(), "utf8");
-      c.scopeLink = await c.page.evaluate(() => sessionLink());
-      await c.page.waitForTimeout(500);
-      c.page.off("request", note);
-      c.scopeReadRun = reads.includes(new URL(c.scopeLink, c.page.url()).searchParams.get("run"));
-      c.scopeViewedElsewhere = viewed.filter(where => where !== c.scopeConversation);
+      // A real refresh of main can land during Playwright's actionability wait. Observe in the
+      // browser from the capturing click, before the run handler, not when the driver starts waiting.
+      const selector = "#screen .side-tab .kid .open";
+      await c.page.evaluate(selector => {
+        const original = window.fetch, viewed = [], reads = [];
+        const start = event => {
+          if (!event.target.closest(selector)) return;
+          document.removeEventListener("click", start, true);
+          window.fetch = function (input, init) {
+            const url = new URL(input instanceof Request ? input.url : input, location.href);
+            if (url.pathname === "/api/agents/viewed") viewed.push(JSON.parse(init.body).conversation ?? "main");
+            if (url.pathname === "/api/schedules/runs/process") reads.push(url.searchParams.get("run"));
+            return original.apply(this, arguments);
+          };
+        };
+        document.addEventListener("click", start, true);
+        window.finishRunObservation = () => {
+          document.removeEventListener("click", start, true);
+          window.fetch = original;
+          delete window.finishRunObservation;
+          return { viewed, reads };
+        };
+      }, selector);
+      try {
+        await c.page.locator(selector).first().click();
+        const thread = c.page.locator("#view .thread");
+        if (!await until(c.page, async () => inc(await thread.innerText().catch(() => ""), "Result from run 2"), 5000, 100)) throw new Error("the run did not open in the middle");
+        c.scopeConversation = await c.page.evaluate(() => chat.conversation);
+        const found = async words => {
+          await c.page.locator("#thread-more").click(); await c.page.locator("#thread-find").click();
+          await c.page.locator("#find-text").fill(words);
+          await c.page.waitForTimeout(200);
+          const said = await thread.innerText().catch(() => "");
+          await c.page.locator("#find-close").click();
+          return said;
+        };
+        c.scopeFindsOwn = await found("Result from run 2");
+        c.scopeFindsOther = await found("Result from run 1");
+        await c.page.locator("#thread-more").click();
+        const [download] = await Promise.all([c.page.waitForEvent("download"), c.page.locator("#thread-export").click()]);
+        c.scopeExport = readFileSync(await download.path(), "utf8");
+        c.scopeLink = await c.page.evaluate(() => sessionLink());
+        await c.page.waitForTimeout(500);
+      } finally {
+        const { viewed, reads } = await c.page.evaluate(() => window.finishRunObservation());
+        c.scopeReadRun = reads.includes(new URL(c.scopeLink, c.page.url()).searchParams.get("run"));
+        c.scopeViewedElsewhere = viewed.filter(where => where !== c.scopeConversation);
+      }
       await c.page.locator("#session-crumb button").first().click(); await until(c.page, () => c.page.evaluate(() => chat.conversation === "main" && chat.loadedFor === chat.agentId), 10000, 100);
       await c.page.locator("#screen-close").click();
     },
