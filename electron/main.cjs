@@ -41,6 +41,7 @@ const { attachPersonalAuth, desktopAuth } = require("./ui-auth.cjs");
 const { restrictClipboard } = require("./clipboard-permissions.cjs");
 const { dockSignals, shellWordsReader } = require("./dock-signals.cjs");
 const { syncLoginItem } = require("./login-item.cjs");
+const { bundleIdentity, bundleRoot, loginItemIdentityNotice } = require("./code-identity.cjs");
 const { windowOpenAction } = require("./external-links.cjs");
 const { systemKeychain } = require("./keychain.cjs");
 const { connectionStore } = require("./organisations.cjs");
@@ -101,6 +102,13 @@ function applyStartupItemSettings() {
   try {
     const result = syncLoginItem(app, configFilePath());
     if (result === "on" || result === "off") log(`startup item turned ${result}`);
+    // A registration that just happened under an ad-hoc signature is the moment another Login
+    // Items row appears; say so where the person reads the shell log.
+    if (result === "on" && process.platform === "darwin") {
+      const bundle = bundleRoot(process.execPath);
+      const notice = bundle === "" ? undefined : loginItemIdentityNotice(bundleIdentity(bundle));
+      if (notice) log(notice);
+    }
   } catch (err) {
     log(`could not apply startup item: ${err.message}`);
   }

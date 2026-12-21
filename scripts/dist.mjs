@@ -39,6 +39,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { macArtifacts } from "./notarization.mjs";
+import { ensureLocalCertificate } from "./mac-local-signing.mjs";
 import { macSigningPolicy, signatureProblems, signingIdentity, signingRefusal } from "./signature.mjs";
 
 /**
@@ -82,7 +83,11 @@ export function signingFailure(env, distDir, version, read = signatureProblems) 
   if (artifacts.length === 0) return `[dist] NOT SIGNED AS A RELEASE: no LumenBox ${version} app or dmg in ${distDir} to read the signature of.`;
   const found = read(artifacts, distDir, policy);
   if (found.problems.length === 0) return undefined;
-  const expected = policy.mode === "adhoc" ? "AN AD-HOC SIGNATURE" : `THE DEVELOPER ID of team ${policy.team}`;
+  const expected = policy.mode === "adhoc"
+    ? "AN AD-HOC SIGNATURE"
+    : policy.mode === "self-signed"
+      ? `THE LOCAL CERTIFICATE "${policy.localIdentity}"`
+      : `THE DEVELOPER ID of team ${policy.team}`;
   return `[dist] NOT SIGNED WITH ${expected}: ${signingRefusal(found)} ` +
     "This build is not a release. Fix the signing and rebuild, or set DIST_SKIP_SIGNING_CHECK=1 for a build that will never be published.";
 }
@@ -105,6 +110,36 @@ export function buildAdhoc(args, env, run = execFileSync) {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  }
+}
+
+/**
+ * A local build signed with the machine's own certificate, so the app's code identity is the
+ * same in every build and macOS keeps one Login Items row for it. electron-builder's identity
+ * lookup knows only Apple's certificate names, so the identity it is given is the ad-hoc one
+ * and the sign hook (electron/mac-local-sign.mjs) applies the local certificate instead.
+ */
+export function buildSelfSigned(args, env, run = execFileSync, ensure = ensureLocalCertificate) {
+  const { keychain } = ensure({ env });
+  // codesign finds a signing identity by name among the keychains the user searches, so the
+  // local one joins that list for the build and the list is put back as it was afterwards.
+  const before = String(run("security", ["list-keychains", "-d", "user"], { encoding: "utf8" }) ?? "")
+    .split("\n").map(line => line.trim().replace(/^"|"$/g, "")).filter(line => line !== "");
+  const { CSC_LINK, CSC_KEY_PASSWORD, CSC_NAME, ...builderEnv } = env;
+  try {
+    run("security", ["list-keychains", "-d", "user", "-s", keychain, ...before], { stdio: "inherit" });
+    run("electron-builder", [
+      ...args,
+      "-c.mac.identity=-",
+      "-c.sign=electron/mac-local-sign.mjs",
+      "-c.mac.notarize=false",
+      "-c.mac.hardenedRuntime=false",
+    ], {
+      stdio: "inherit",
+      env: { ...builderEnv, CSC_IDENTITY_AUTO_DISCOVERY: "false", CSC_KEYCHAIN: keychain },
+    });
+  } finally {
+    run("security", ["list-keychains", "-d", "user", "-s", ...before], { stdio: "inherit" });
   }
 }
 
@@ -146,16 +181,18 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   const mac = args.includes("--mac");
   const policy = mac ? macSigningPolicy(process.env) : undefined;
   const adhoc = policy?.mode === "adhoc";
-  const credentials = adhoc ? undefined : notaryCredentials(process.env);
+  const selfSigned = policy?.mode === "self-signed";
+  const credentials = adhoc || selfSigned ? undefined : notaryCredentials(process.env);
   const skipSigning = process.env.LUMENBOX_MAC_SIGNING === undefined && process.env.DIST_SKIP_SIGNING_CHECK === "1";
   if (mac && skipSigning) console.warn(UNCHECKED_SIGNATURE);
-  if (mac && !adhoc && credentials === undefined) console.warn(UNNOTARIZED);
+  if (mac && !adhoc && !selfSigned && credentials === undefined) console.warn(UNNOTARIZED);
   if (commit !== "") args.push(`-c.extraMetadata.buildCommit=${commit}`);
   // The list of what the app carries goes in it, made from the tree being packed (docs/106 §5 R10).
   const listed = writeThirdPartyLicenses(fileURLToPath(new URL("..", import.meta.url)));
   console.log(`[dist] ${listed.count} third-party components listed in dist/third-party-licenses.txt`);
   execFileSync("npm", ["run", "build:boxd"], { stdio: "inherit" });
   if (adhoc) buildAdhoc(args, process.env);
+  else if (selfSigned) buildSelfSigned(args, process.env);
   else execFileSync("electron-builder", args, { stdio: "inherit" });
 
   if (mac) {
@@ -171,6 +208,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
       process.exit(1);
     }
     if (adhoc) console.warn("[dist] NOT NOTARIZED: ad-hoc signatures cannot be notarized.");
+    else if (selfSigned) console.warn(`[dist] NOT NOTARIZED: a self-signed build cannot be notarized. It runs on this machine, and nobody else's.`);
     else if (credentials === undefined) console.warn(UNNOTARIZED);
     else notarizeDmgs(distDir, manifest.version, credentials);
     if (skipSigning) console.warn(UNCHECKED_SIGNATURE);

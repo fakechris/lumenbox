@@ -41,6 +41,7 @@
     "app": "electron .",
     "dist:app": "node scripts/dist.mjs --dir",
     "dist:mac": "node scripts/dist.mjs --mac",
+    "mac:login-items": "node scripts/mac-login-items.mjs",
     "dist:win": "node scripts/dist.mjs --win",
     "dist:linux": "node scripts/dist.mjs --linux",
     "release:check": "npm run check && npm run build && node scripts/release-check.mjs && node --experimental-transform-types scripts/scorecard.mjs --checked",

@@ -803,6 +803,16 @@ wrong:
   its signing identity, so it is never deduplicated. Electron's `path` option does not
   help — it is Windows-only. An absent `startupItem` means "not managed here", so off is
   saved as `false`; deleting it would leave the login item on forever.
+- **A row per update is the signature's doing, not the app's.** macOS records a login item
+  against the code identity of the app that registered it, and an ad-hoc signature has only
+  the cdhash of that exact build: each build is a different app to the system, so each one
+  that registered itself left a row with the same name and the same path — ten of them on one
+  Mac, each removed on its own, because they are separate records. A certificate has one
+  identity in every build, so the system updates one record. A local build therefore signs
+  with the machine's own certificate (`LUMENBOX_MAC_SIGNING=self-signed`, docs/27), and the
+  shell says so in its log when it registers under an identity that changes with every build.
+  Rows left by earlier ad-hoc builds are removed in one go with `npm run mac:login-items --
+  --clean`, which keeps one row for the app.
 - **Prompt caching.** Prompt sections are assembled in a fixed order with one cache
   breakpoint at the end of the system prompt, which covers the tool definitions too.
   Volatile content — the time, the inbound message — lives in the message turns,

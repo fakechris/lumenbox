@@ -2,7 +2,7 @@
 
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -43,11 +43,29 @@ test("an explicit own-team signature must match the configured team, never the i
   const env = { LUMENBOX_MAC_SIGNING: "developer-id" };
   assert.throws(() => macSigningPolicy(env), /Set MAC_SIGNING_TEAM_ID/);
   assert.throws(() => macSigningPolicy({ ...env, MAC_SIGNING_TEAM_ID: "A69VRB2X6U" }), /internal builds only/);
-  assert.throws(() => macSigningPolicy({ ...env, LUMENBOX_MAC_SIGNING: "" }), /must be adhoc or developer-id/);
+  assert.throws(() => macSigningPolicy({ ...env, LUMENBOX_MAC_SIGNING: "" }), /must be adhoc, self-signed or developer-id/);
   const policy = macSigningPolicy({ ...env, MAC_SIGNING_TEAM_ID: "Q7ZX4KJ2PL" });
   assert.equal(signatureVerdict(verified, otherTeam, policy).ok, true);
   assert.match(signatureVerdict(verified, developerId, policy).problems[0], /not Q7ZX4KJ2PL/);
   assert.equal(signatureVerdict(verified, adhoc, policy).ok, false);
+});
+
+test("a local build is signed with the machine's own certificate, and an ad-hoc one is refused", () => {
+  const policy = macSigningPolicy({ LUMENBOX_MAC_SIGNING: "self-signed" });
+  assert.deepEqual(policy, { mode: "self-signed", localIdentity: "LumenBox Local Code Signing" });
+  const local = {
+    code: 0,
+    output:
+      "Executable=/x/LumenBox.app/Contents/MacOS/LumenBox\nIdentifier=io.lumenbox.app\n" +
+      "Authority=LumenBox Local Code Signing\nTeamIdentifier=not set\nSealed Resources version=2 rules=13 files=7768\n",
+  };
+  assert.equal(signatureVerdict(verified, local, policy).ok, true);
+  const adHoc = signatureVerdict(verified, adhoc, policy);
+  assert.equal(adHoc.ok, false);
+  assert.match(adHoc.problems[0], /ad-hoc signed/);
+  const other = signatureVerdict(verified, developerId, policy);
+  assert.equal(other.ok, false);
+  assert.match(other.problems[0], /not the local certificate/);
 });
 
 test("ad-hoc mode requires a verifying signature with no certificate authority", () => {
@@ -103,6 +121,18 @@ test("ad-hoc, missing resources and the wrong team are each refused, saying what
 
 /** A fake codesign/hdiutil: each app path answers as `answers[path]`; hdiutil attach puts a LumenBox.app in the mount point. */
 function fakeTools(answers, calls = []) {
+  // The path a caller asks about is the one it was given; macOS answers with the resolved one
+  // (/var is a link to /private/var), so a fake keyed by the given path has to answer both.
+  const answer = path => {
+    if (answers[path]) return answers[path];
+    try {
+      const resolved = realpathSync(path);
+      if (answers[resolved]) return answers[resolved];
+    } catch {
+      // The path does not exist; the caller's own answer stands or does not.
+    }
+    return undefined;
+  };
   return (command, args) => {
     calls.push([command, ...args]);
     if (command === "unzip") {
@@ -113,6 +143,7 @@ function fakeTools(answers, calls = []) {
       mkdirSync(join(app, "Contents"), { recursive: true });
       writeFileSync(join(app, "Contents", "Info.plist"), "");
       answers[app] = answers[zip];
+      answers[realpathSync(app)] = answers[zip];
       return { code: 0, output: "" };
     }
     if (command === "hdiutil" && args[0] === "attach") {
@@ -122,7 +153,7 @@ function fakeTools(answers, calls = []) {
       return { code: 0, output: "" };
     }
     if (command === "hdiutil") return { code: 0, output: "" };
-    const [verify, describe] = answers[args.at(-1)];
+    const [verify, describe] = answer(args.at(-1)) ?? [];
     return args[0] === "--verify" ? verify : describe;
   };
 }
