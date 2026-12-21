@@ -19,6 +19,26 @@ export const SHOW_UI_LUMENBOX_COMPONENTS: readonly string[] = ["Table", "Progres
 /** Every component a card may use. */
 export const SHOW_UI_COMPONENTS: readonly string[] = [...SHOW_UI_BASIC_COMPONENTS, ...SHOW_UI_LUMENBOX_COMPONENTS];
 
+/** A Table column as drawn: the agent's, or one read off the rows. */
+export interface TableColumn { key: string; label: string; align?: "start" | "end"; kind?: "text" | "badge" | "number" | "link" }
+
+/**
+ * A Table's columns. Named by the agent when it cares about order and headings; otherwise every
+ * field the rows carry, in the order they first appear, headed by its own name, and a field that
+ * is a number in every row that has it is a number column (INV-3342). One reading for the page
+ * and for a chat's text, so the two never show different columns.
+ */
+export function tableColumns(columns: unknown, rows: unknown): TableColumn[] {
+  if (Array.isArray(columns) && columns.length > 0) return columns as TableColumn[];
+  const list = Array.isArray(rows) ? rows.filter((row): row is Record<string, unknown> => row !== null && typeof row === "object" && !Array.isArray(row)) : [];
+  const keys: string[] = [];
+  for (const row of list) for (const key of Object.keys(row)) if (!keys.includes(key)) keys.push(key);
+  return keys.map(key => {
+    const values = list.map(row => row[key]).filter(value => value !== undefined && value !== null && value !== "");
+    return values.length > 0 && values.every(value => typeof value === "number") ? { key, label: key, kind: "number" as const } : { key, label: key };
+  });
+}
+
 /** The component the surface renders first; A2UI's convention, made a rule here. */
 export const SHOW_UI_ROOT = "root";
 
@@ -26,7 +46,7 @@ export const SHOW_UI_ROOT = "root";
 export type A2uiMessage =
   | { version: "v0.9"; createSurface: { surfaceId: string; catalogId: string } }
   | { version: "v0.9"; updateComponents: { surfaceId: string; components: Record<string, unknown>[] } }
-  | { version: "v0.9"; updateDataModel: { surfaceId: string; path: string; value: unknown } }
+  | { version: "v0.9"; updateDataModel: { surfaceId: string; path: string; value?: unknown } }
   | { version: "v0.9"; deleteSurface: { surfaceId: string } };
 
 /** What a ShowUI call draws, as the page draws it on replay; nothing here validates. */

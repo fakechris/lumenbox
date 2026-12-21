@@ -8,7 +8,7 @@
  * option becomes a press that speaks the same action line the page would send.
  */
 
-import { type A2uiMessage, actionText } from "../host/show-ui-catalog.ts";
+import { type A2uiMessage, actionText, tableColumns } from "../host/show-ui-catalog.ts";
 
 export interface SurfaceButton {
   label: string;
@@ -125,9 +125,9 @@ export function surfaceCard(input: { surfaceId: string; agentName: string; title
       }
       case "Table": {
         // A chat gets the heading and the first rows as words; sorting and selection are the page's.
-        const columns = (Array.isArray(component.columns) ? component.columns : []) as { key: string; label: string }[];
         const rows = resolve(component.rows, data);
         const list = Array.isArray(rows) ? (rows as Record<string, unknown>[]) : [];
+        const columns = tableColumns(component.columns, list);
         if (columns.length > 0) lines.push(columns.map(column => `**${column.label}**`).join(" | "));
         for (const row of list.slice(0, 8)) lines.push(columns.map(column => text(row?.[column.key], data)).join(" | "));
         if (list.length > 8) lines.push(`… ${list.length - 8} more rows in the app`);
@@ -212,7 +212,9 @@ export function surfaceCard(input: { surfaceId: string; agentName: string; title
         break;
       }
       case "Link": {
-        lines.push(`${text(component.text, data)} → ${String(component.to ?? "")}`);
+        const to = String(component.to ?? "");
+        const label = text(component.text, data);
+        lines.push(label === "" ? to : `${label} → ${to}`);
         break;
       }
       case "Slider":

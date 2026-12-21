@@ -21,14 +21,14 @@ export const TableApi = {
   schema: z
     .object({
       weight: z.number().optional(),
-      /** Column order and headings; `key` names the field in each row object. */
+      /** Column order and headings; `key` names the field in each row object. Left out: the rows' own fields (tableColumns). */
       columns: z.array(z.object({
         key: z.string().min(1),
         label: z.string(),
         align: z.enum(["start", "end"]).optional(),
         /** How a cell is drawn: text, a status Badge (tone from the value), a right-aligned number, or a Link. */
         kind: z.enum(["text", "badge", "number", "link"]).optional(),
-      }).strict()).min(1),
+      }).strict()).min(1).optional(),
       /** The rows: an array of objects, inline or bound with {"path": "/rows"}. */
       rows: DynamicValueSchema,
       /** Which row field identifies a row; defaults to the first column's key. */
@@ -216,7 +216,8 @@ export const LinkApi = {
   schema: z
     .object({
       weight: z.number().optional(),
-      text: DynamicStringSchema,
+      /** Left out: a file's name, or the target itself. */
+      text: DynamicStringSchema.optional(),
       to: z.string().min(1),
     })
     .strict(),
