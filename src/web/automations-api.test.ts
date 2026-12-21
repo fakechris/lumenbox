@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createServer } from "node:http";
-import { rmSync, writeFileSync } from "node:fs";
+import { routineDefaultPath, routineDefault } from "../host/routine-default.ts";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { AgentRegistry } from "../agents/registry.ts";
 import { attachedBox } from "../box/boxes.ts";
@@ -149,6 +150,20 @@ test("automation saves refuse borrowed identities before writing, for timers and
     assert.equal((await lost.json()).code, "no-box", "the computer disappeared before the host's connection status caught up");
     connected = true;
     assert.equal((await save(interrupted)).status, 200, "the unchanged request can be retried after recovery");
+    const bind = (agentId: string, asDriver = false) => fetch(base + "/api/schedules/default-runner", {
+      method: "POST", headers: { ...headers, ...(asDriver ? { "x-agentbox-user": "web:outsider", "x-agentbox-role": "driver" } : {}) },
+      body: JSON.stringify({ boxId: registry.box.id, agentId }),
+    });
+    const replacement = registry.resolve("Quinn").id;
+    writeFileSync(routineDefaultPath(registry.root, registry.box.id), "{");
+    assert.equal((await bind(replacement, true)).status, 403);
+    assert.equal((await bind(assistant.id)).status, 403);
+    assert.equal(routineDefault(registry), undefined);
+    assert.equal((await bind(replacement)).status, 200);
+    assert.equal(routineDefault(new AgentRegistry()), replacement);
+    const changes = readFileSync(join(home, "administration.jsonl"), "utf8").trim().split("\n").map(line => JSON.parse(line)).filter(row => row.act === "routine.default");
+    assert.deepEqual(changes.map(row => row.phase), ["requested", "completed"]);
+    assert.ok(changes.every(row => row.by === "operator" && row.after === replacement && row.box === registry.box.id));
   } finally {
     stop?.(); await new Promise<void>(resolve => daemon.close(() => resolve()));
     if (previous === undefined) delete process.env.AGENTBOX_HOME; else process.env.AGENTBOX_HOME = previous;

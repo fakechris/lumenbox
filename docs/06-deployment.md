@@ -795,3 +795,20 @@ rates at all, which is the one to reach for when the rate table is not kept up t
 ### Organisation evidence checks
 
 For multiple Involute agents, set the top-level `involuteEvidenceAgentId` in the host config to one configured agent ID and restart the host. With a single entry the host can use that entry without this setting. A missing or ambiguous selection pauses Involute evidence checks. Restore the selected agent's integration access and secret grant or explicitly select another configured ID. Other evidence sources continue independently.
+
+### Recover a routine's default runner
+
+Each box has one host-owned default agent ID. A first lookup preserves an existing binding.
+On upgrade without a binding, the host checks local run and result records for the most recent
+eligible runner in that box. Older records omit the selection mode. The host uses the current
+routine definitions to exclude explicit assignments and excludes runs by the skill writer.
+If there is no eligible history, the earliest created visible resident becomes the default.
+Review the host log for the selected ID and source. A missing bound agent or a damaged binding
+stops default runs in that box until an administrator repairs it.
+
+An administrator with access to the box and permission to drive the new resident can send
+an authenticated POST to `/api/schedules/default-runner` with JSON fields `boxId` and `agentId`.
+Use stable IDs. The response confirms both IDs. Check the requested and completed
+`routine.default` entries in `administration.jsonl` and the selected agent on the next run.
+A response with `saved: true` means the binding changed but the audit completion failed.
+Repair the audit store before making further changes. The endpoint does not replay missed runs.

@@ -94,6 +94,7 @@ import { appendLine } from "./jsonl.ts";
 import { redactDeep } from "./secret-redaction.ts";
 import { NetworkEventLog } from "../egress/events.ts";
 import { configuredBudget } from "./turn-budget.ts";
+import { createByAgent } from "./agent-mutation.ts";
 import { agentboxHome } from "../config.ts";
 import { join } from "node:path";
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
@@ -162,7 +163,7 @@ import { memoryRef } from "./memory.ts";
 import type { PitfallSource } from "./pitfalls.ts";
 import { type OrgSkillRoot, SkillCache } from "./skills.ts";
 import { routineDefault, resolveRoutineAgent } from "./routine-default.ts";
-import { parseSchedule, type Schedule, type Scheduled, Scheduler } from "./schedule.ts"; import { lastPersonMessage } from "./routine-idle.ts"; import { goalLimitAlerts } from "./continuous-work.ts";
+import { scheduleLogPath, parseSchedule, type Schedule, type Scheduled, Scheduler } from "./schedule.ts"; import { lastPersonMessage } from "./routine-idle.ts"; import { goalLimitAlerts } from "./continuous-work.ts";
 import { bindHeartbeat } from "./routine-runner.ts";
 import { heartbeatItems, heartbeatSlug, readStanding, standingBoxDir } from "./standing.ts";
 import { observeAside, type Aside } from "./model-calls.ts"; import { CommentLedger, commentsPath } from "./comments.ts";
@@ -382,8 +383,8 @@ export class Orchestrator {
   /** The organisation's knowledge, L1 (INV-1726): replayed now, read by member turns, never written on a personal installation. The server replaces `mode` with the desktop-aware reading. */
   readonly orgKnowledge = new OrgKnowledge(join(agentboxHome(), ORG_KNOWLEDGE_FILE), { mode: () => installationModeAt(principalsPath()), boxes: () => this.registry }); readonly conflicts = new MemoryConflicts(join(agentboxHome(), MEMORY_CONFLICTS_FILE)); readonly outboxDrafts = new OutboxDrafts(join(agentboxHome(), OUTBOX_FILE)); readonly comments = new CommentLedger(commentsPath()); // pairs that disagree across layers (INV-1732); what waits for the person before it goes out (INV-1739)
   renderPerson(principalId: string | undefined): string | undefined { return this.people.render(principalId ?? this.people.operator, principalId === undefined ? "the operator" : (this.personName?.(principalId) ?? "the person")); }
-  readonly generations = new BoxGenerations(line => console.error(`[box] ${line}`)); // which incarnation of each box a slow callback belongs to (INV-1476); a new one when a different boxd answers (INV-2838)
-  readonly agentFacts = new AgentFacts(new ConversationState(join(agentboxHome(), "conversation-state.jsonl")), { working: id => this.bus.anyTurnOf(id), now: id => memberNow(this.registry, this.bus, id) }); // the four facts a sidebar row is drawn from (INV-1625); what waits is the person's own list, read per request (INV-2350)
+  readonly generations = new BoxGenerations(line => console.error(`[box] ${line}`));
+  readonly agentFacts = new AgentFacts(new ConversationState(join(agentboxHome(), "conversation-state.jsonl")), { working: id => this.bus.anyTurnOf(id), now: id => memberNow(this.registry, this.bus, id) });
   readonly exceptions = new ExceptionLedger(join(agentboxHome(), "exceptions.jsonl"), { taskOf: (agentId, conversation) => this.bus.workAttention?.get(agentId,conversation)?.taskId }); readonly jobWatch = createJobWatch(this, this.boxClient.bind(this),
     () => this.closed);
   /**
@@ -478,11 +479,8 @@ export class Orchestrator {
   /** Bundles attached to boxes (INV-420). */
   readonly bundles: BundleStore;
   readonly teachDrafts = new TeachDrafts(join(agentboxHome(), "skills-drafts"), new SkillHistory(join(agentboxHome(), "skill-history")), boxId => skillsDir(this.registry.boxById(boxId)));
-  /** What routines committed to and whether anything holds it (INV-528). */
   readonly commitments = new CommitmentLedger(join(agentboxHome(), "commitments.jsonl"));
-  /** Every routine run's result, delivered or not (INV-776). */
   readonly routineResults = new RoutineResultLedger(join(agentboxHome(), "routine-results.jsonl"));
-  /** Results waiting to ride along with the next reply in their chat (`attach_next`, INV-776). */
   readonly routineAttachments = new PendingAttachments();
   /**
    * What was decided, written when it was decided (INV-551).
@@ -709,7 +707,9 @@ export class Orchestrator {
     priorCommitments: slug => priorCommitmentsPrompt(this.commitments.lastFor(slug), this.tasks?.list() ?? []),
     run: (agent, prompt, deliver, slug, toolScope, deliverWhen, identity, origin, urgency, run) => runRoutine(this.routineHost(), { agent, prompt, deliver, slug, toolScope, deliverWhen, identity, origin, urgency, run }),
     runAndSay: (agent, prompt, toolScope, slug, run) => runRoutineAndSay(this.routineHost(), { agent, prompt, toolScope, slug, run }),
-    defaultAgent: boxId => routineDefault(this.registry, boxId),
+    defaultAgent: (box = this.registry.box.id) => routineDefault(this.registry, box, {
+      path: scheduleLogPath(), skills: this.skillsFor(box).current(), results: this.routineResults, writer: slug => this.skillProvenance.writerOf(slug, box)?.agentId,
+    }),
     writerOf: (slug, boxId) => {
       const writer = this.skillProvenance.writerOf(slug, boxId ?? this.registry.box.id);
       if (!writer || !this.registry.tryGet(writer.agentId)) return;
@@ -1630,14 +1630,13 @@ export class Orchestrator {
     const { template, options, id, name, targetBoxId } = plan;
     const wanted = toolsOf(template);
     const tools = wanted === undefined ? options.creatorTools : intersectTools(wanted, options.creatorTools);
-    return this.registry.create({
+    const profile: Parameters<AgentRegistry["create"]>[0] = {
       name,
       description: template.profile.description,
       ...(template.profile.title !== undefined ? { title: template.profile.title } : {}),
       ...(template.profile.avatarColor !== undefined ? { avatarColor: template.profile.avatarColor } : {}),
       ...(tools !== undefined ? { tools: [...tools] } : {}),
       ...(options.caller?.userId !== undefined ? { ownerUserId: options.caller.userId } : {}),
-      boxId: targetBoxId,
       ...(options.tags !== undefined && options.tags.length > 0 ? { tags: options.tags } : {}),
       visibility: "shared",
       importedFrom: {
@@ -1647,7 +1646,8 @@ export class Orchestrator {
         ...(template.meta?.version !== undefined ? { version: template.meta.version } : {}),
         at: new Date().toISOString(),
       },
-    });
+    };
+    return options.creatorAgentId ? createByAgent(this.registry, options.creatorAgentId, profile) : this.registry.create({ ...profile, boxId: targetBoxId });
   }
 
   private commitTemplateImport(plan: TemplateImportPlan<TemplateImportOptions>, agent: AgentRecord): TemplateImportResult {
@@ -1903,7 +1903,7 @@ export class Orchestrator {
           ...made,
           boxId: agentBoxId,
           caller: this.callerFor(agent.id),
-          creatorTools: agent.profile.tools,
+          creatorAgentId: agent.id, creatorTools: agent.profile.tools,
           connected: ["browser", ...this.mcp.statuses().map(server => `mcp:${server.name}`)],
         },
       }))),

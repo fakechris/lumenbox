@@ -3516,7 +3516,10 @@ test("a relayed reply is not relayed back, and a turn that already messaged the 
   }
 });
 
-test("assigning a task tells the assignee, and creating an agent greets it", async () => {
+test("assigning a task tells the assignee, and creating an agent greets it", async t => {
+  const previousHome = process.env.AGENTBOX_HOME;
+  process.env.AGENTBOX_HOME = tempDir("audit-home-");
+  t.after(() => { if (previousHome === undefined) delete process.env.AGENTBOX_HOME; else process.env.AGENTBOX_HOME = previousHome; });
   const { registry, cleanup } = fixture();
   try {
     const boss = registry.create({ name: "Boss" });

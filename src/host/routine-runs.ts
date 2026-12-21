@@ -73,6 +73,8 @@ export interface RunRecord {
   would?: string;
   /** On `started` and `finished`: the run's own id (routine-runs-live.ts, INV-2850), so the two lines of one run name each other. Absent on older lines. */
   run?: string;
+  /** How the host selected the runner on this start. Older rows omit it. */
+  runnerSelection?: "default" | "explicit";
   /** Which agent ran it. On `started` and `finished`. */
   agent?: string;
   /** Where the run reports, on `started`: the chat a person opens to see what it said. */

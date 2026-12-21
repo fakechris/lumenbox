@@ -494,6 +494,8 @@ const ADMIN_ROUTES: Record<string, AdminRouteRecord> = {
   // Models, quotas and spend
   "POST /api/config": { acts: ["model.settings"] },
   "POST /api/jev": { acts: ["model.decision-settings"] },
+  "POST /api/agents/config-versions/restore": { acts: ["agent.update"] },
+  "POST /api/schedules/default-runner": { acts: ["routine.default"], via: "web/routine-model.ts" },
   "POST /api/schedules/model": { acts: ["model.routine"], via: "web/routine-model.ts" },
   "POST /api/provider/fallbacks": { acts: ["model.fallbacks"] },
   "POST /api/supervision/key": { acts: ["supervision.key"] },

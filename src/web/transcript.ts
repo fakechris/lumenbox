@@ -1,4 +1,3 @@
-import { isAgentId } from "../identity-target.ts";
 import { admittedText } from "../host/admitted-text.ts";
 import { withTold } from "./said-in-thread.ts";
 /**
@@ -199,9 +198,7 @@ function delegateOf(name: string, input: unknown, roster: readonly RosterEntry[]
   if (args.expect_result === false) return {};
   const raw = String(args.target_id ?? "").trim();
   if (raw === "") return {};
-  const direct = roster.find(entry => entry.id === raw);
-  const labels = direct || isAgentId(raw) ? [] : roster.filter(entry => entry.name.toLowerCase() === raw.toLowerCase());
-  const mate = direct ?? (labels.length === 1 ? labels[0] : undefined);
+  const mate = roster.find(entry => entry.id === raw);
   const text = typeof args.message === "string" ? args.message : "";
   return { delegate: { to: mate?.name ?? raw, ...(mate !== undefined ? { toId: mate.id } : {}), reported: false, ...(text !== "" ? { text } : {}) } };
 }
@@ -268,7 +265,8 @@ export function toDisplayEntries(
   saidOf: (turnId: string) => readonly SaidRow[] = () => [],
   questionIdOf: (turnId: string, toolUseId: string) => string | { id: string; closed: true } | undefined = () => undefined,
   // v1 message IDs and sync cursors use display row positions. Keep one row per batch there.
-  layout: "bubbles" | "v1" = "bubbles"
+  layout: "bubbles" | "v1" = "bubbles",
+  received?: (id: string, message: string) => boolean,
 ): DisplayEntry[] {
   const saidHere = (turnId: unknown, kind: SaidRow["kind"], text: string): boolean | undefined => {
     const rows = typeof turnId === "string" ? saidOf(turnId) : [];
@@ -381,7 +379,13 @@ export function toDisplayEntries(
         if (tool.isError) delete tool.surface;
         if (tool.delegate !== undefined) {
           const queued = SENT_RECEIPT.exec(tool.result);
-          if (queued) tool.delegate.id = queued[1]!; else if (tool.isError || SENT_REFUSAL.test(tool.result)) tool.delegate.unsent = true;
+          if (queued) {
+            tool.delegate.id = queued[1]!;
+            if (!tool.delegate.toId && received) {
+              const hits = roster.filter(row => received(row.id, queued[1]!));
+              if (hits.length === 1) Object.assign(tool.delegate, { toId: hits[0]!.id, to: hits[0]!.name });
+            }
+          } else if (tool.isError || SENT_REFUSAL.test(tool.result)) tool.delegate.unsent = true;
         }
         // What a Tell delivered is a message the person received then, drawn where it happened (INV-1853): the words and files as
         // the host recorded them, or — for a turn the record does not hold — as the call gave them.

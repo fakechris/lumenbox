@@ -427,6 +427,9 @@ test("Computers inventories personal Kubernetes boxes and member removal keeps, 
     assert.equal((await call(collection, undefined, "bob")).status, 200);
     const dee = registry.create({ name: "Dee", boxId: dana });
     assert.equal((await call(collection + "/remove", { id: bobSecond, deleteData: true, deleteAgents: true, agentIds: [ben.id] }, "bob")).status, 200);
+    const deleted = readFileSync(join(home, "administration.jsonl"), "utf8").trim().split("\n").map(line => JSON.parse(line))
+      .filter(e => e.agentId === ben.id && e.act === "agent.delete");
+    assert.deepEqual(deleted.map(e => [e.by, e.box, e.phase]), ["requested", "completed"].map(phase => ["bob", bobSecond, phase]));
     const renamed = (await call(collection + "/rename", { id: alice, name: "Desk" }, "alice")).data.boxes[0];
     assert.equal(renamed.name, "Desk");
     assert.equal(renamed.podStatus, "Running", "pod lookup uses the Kubernetes name after rename");

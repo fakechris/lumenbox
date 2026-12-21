@@ -16,7 +16,10 @@ export interface RunnerDeps {
 
 export function decideRunner(deps: RunnerDeps, skill: { slug: string; runAs?: string; boxId?: string }, display: (id: string) => string): { agent?: string; reason?: string; seen?: string } {
   const fallback = deps.defaultAgent(skill.boxId);
-  if (skill.runAs === undefined) return fallback === undefined ? { reason: "No default agent is available to run this automation." } : { agent: fallback };
+  const repair = "An administrator can repair a missing or invalid binding with POST /api/schedules/default-runner using boxId and agentId.";
+  if (skill.runAs === undefined) return fallback === undefined
+    ? { reason: "No default agent is available. " + repair }
+    : { agent: fallback };
   const named = deps.resolveAgent?.(skill.runAs, skill.boxId);
   if (named !== undefined && named === fallback) return { agent: named };
   if (named === undefined && skill.runAs === fallback) return { agent: fallback };
@@ -30,5 +33,5 @@ export function decideRunner(deps: RunnerDeps, skill: { slug: string; runAs?: st
       : `the host saw ${writer.agentName} write it`;
   const options = [...new Set([fallback === undefined ? undefined : display(fallback), writer?.agentName].filter(value => value !== undefined))];
   return { seen, reason: `${skill.runAs} can't run this automation: a routine runs as this installation's default agent or as the agent that wrote it, ` +
-    `because naming another agent would borrow its permissions. ${options.length ? `Choose ${options.join(" or ")}.` : "No allowed agent is available."}` };
+    `because naming another agent would borrow its permissions. ${options.length ? `Choose ${options.join(" or ")}.` : "No allowed agent is available."}` + (fallback ? "" : " " + repair) };
 }

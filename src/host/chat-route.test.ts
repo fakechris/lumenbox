@@ -191,7 +191,11 @@ test("@Name is looked for among the agents the speaker may reach: their own box 
     // A third Assistant, in the shared box, which is what the door's default means by that name.
     const shared = make("Assistant", "shared");
     await write("feishu", "cat", "hello");
-    assert.equal(org.last()?.agent, shared.id, "a default written as a name three agents carry is the one in a shared box");
+    assert.equal(org.last(), undefined);
+    assert.ok(org.logged.some(line => line.includes("unavailable")));
+    Object.assign(org.door, { boxId: "shared", defaultAgent: shared.id });
+    await write("feishu", "cat", "hello");
+    assert.equal(org.last()?.agent, shared.id);
     await write("feishu", "ana", "@assistant hello");
     assert.equal(org.last()?.agent, anas.id, "her own before the shared one");
     await write("feishu", "cat", "@Assistant hello");
@@ -279,5 +283,34 @@ test("a channel grant belongs to this connection and yields to a confirmed ident
     assert.equal(route.contactTarget("feishu", id), undefined);
     principals.save(before);
     assert.equal(route.contactTarget("feishu", id), undefined);
+  } finally { org.cleanup(); }
+});
+
+test("a group default stays in its door box and requires membership", () => {
+  const org = organisation();
+  try {
+    Object.assign(org.door, { boxId: "shared", defaultAgent: org.anas.id });
+    assert.equal(org.route.doorDefault("feishu"), undefined);
+    Object.assign(org.door, { boxId: "ana-box" });
+    assert.ok("none" in org.route.unnamed("feishu", { identity: "feishu:ou_cat", privateChat: false }));
+    assert.ok("agent" in org.route.unnamed("feishu", { identity: "feishu:ou_ana", privateChat: false }));
+  } finally { org.cleanup(); }
+});
+
+test("migration resolves labels only inside the door box and keeps ambiguity unresolved on restart", async () => {
+  const { ensureChannelRecords, upsertChannelRecord } = await import("../channels/identity.ts");
+  const { channelTarget } = await import("./chat-route.ts");
+  const org = organisation();
+  try {
+    const path = join(org.registry.root, "test-doors.json");
+    org.make("Desk", "shared");
+    upsertChannelRecord(path, { id: "feishu", type: "feishu", defaultAgent: "Desk" }, "shared");
+    const pin = (key: string, box: string) => channelTarget(org.registry, key, box)?.id;
+    const row = ensureChannelRecords(path, "ana-box", pin).find(r => r.id === "feishu");
+    assert.equal(row?.unresolvedDefault, "Desk");
+    assert.equal(row?.defaultAgent, undefined);
+    assert.equal(pin("Assistant", "ana-box"), org.anas.id);
+    assert.equal(pin("Assistant", "shared"), undefined);
+    assert.equal(ensureChannelRecords(path, "shared", pin).find(r => r.id === "feishu")?.unresolvedDefault, "Desk");
   } finally { org.cleanup(); }
 });

@@ -217,7 +217,7 @@ test("the Tasks tool declares the file a result is read with, and its dispatch r
   assert.ok((tasksTool.input_schema.properties.action as { enum: string[] }).enum.includes("result"));
   const { tasks, boxes, as, delegate } = world();
   const piece = await delegate();
-  const read = await dispatchTool("Tasks", { action: "result", id: piece.id, deliverable: "d1" }, { ...as(ADA), agent: { id: ADA, profile: { name: "Ada" } } } as unknown as ToolContext);
+  const read = await dispatchTool("Tasks", { action: "result", id: piece.id, deliverable: "d1" }, { ...as(ADA), registry: { box: { id: "team" }, boxOf: () => ({ id: "team" }), teammatesOf: () => [{ id: BOB }] }, agent: { id: ADA, profile: { name: "Ada" } } } as unknown as ToolContext);
   assert.ok(!read.isError, read.text);
   assert.equal(boxes.get(ADA)!.get(`${DOCKER_WORK}/${RECEIVED_DIR}/${piece.id}/d1/totals.csv`)?.toString(), "q,total\nQ3,1204\n");
   assert.ok(tasks.get(piece.id));
@@ -259,7 +259,7 @@ for (const closing of ["closing", undefined]) test(`submit, then its holder mark
   const { tasks, as } = world();
   const piece = tasks.create({ title: "Check", requester: ADA, assigneeId: BOB, conversation: "main" })!;
   tasks.update(piece.id, { status: "doing" }, BOB);
-  const bob = { ...as(BOB), agent: { id: BOB, profile: { name: "Bob" } }, registry: { tryGet: () => undefined, boxOf: () => ({ id: "box" }), list: () => [] } } as unknown as ToolContext;
+  const bob = { ...as(BOB), agent: { id: BOB, profile: { name: "Bob" } }, registry: { box: { id: "box" }, teammatesOf: () => [{ id: ADA }], tryGet: () => undefined, boxOf: () => ({ id: "box" }), list: () => [] } } as unknown as ToolContext;
   assert.ok(!(await dispatchTool("Tasks", { action: "submit", id: piece.id, note: "correct", evidence: ["source"] }, bob)).isError);
   const version = tasks.get(piece.id)!.delivery!.version;
   await dispatchTool("Tasks", { action: "update", id: piece.id, status: "done", ...(closing ? { note: closing } : {}) }, bob);

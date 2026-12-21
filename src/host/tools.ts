@@ -43,6 +43,7 @@ import { MAIN_CONVERSATION, normaliseTags } from "../agents/registry.ts";
 import { type BoxClient, BoxError } from "../box/client.ts";
 import type { DisplayLease } from "../box/display-lease.ts";
 import { DESKTOP_TOOLS } from "./desktop-tools.ts";
+import { createByAgent, updateByAgent } from "./agent-mutation.ts";
 import { agentboxHome } from "../config.ts";
 import { encodeCall } from "../egress/call.ts";
 import { afterTimeout, idempotencyOfHttp } from "../protocol/idempotency.ts";
@@ -118,7 +119,7 @@ import { skillSlugOf } from "./skill-provenance.ts"; import { pausedRoutineRecei
 import { SKILL_FILENAME } from "./skills.ts";
 import { capRefusal, standingFileOf, writeStandingFromAgent } from "./standing.ts";
 import { clampContract, CLOSE_PROPOSAL_MS, describeTask, isLive, isTaskStatus, TASK_NUDGES_BEFORE_ARCHIVE, TASK_STATUSES, type Task, type TaskStore } from "./tasks.ts"; import { BlockerError, notReady, parseBlockers } from "./task-deps.ts"; import { waitingNeedsReview } from "./task-wakes.ts"; import { citationFor, DEFAULT_REVIEWERS_PER_CLAIM, type VerificationLedger } from "./review-dispatch.ts";
-import { taskVisibilityNote } from "./task-audience.ts";
+import { teamBoard, taskVisibilityNote } from "./task-audience.ts";
 import {
   type BotTemplate,
   describeTemplate,
@@ -4191,9 +4192,7 @@ async function invokeTool(name: string, input: Record<string, unknown>, context:
     }
 
     case "CreateAgent": {
-      // A teammate is created into the creator's box (docs/39 §1). Without this an agent on
-      // the attached VM created three "OVP Ops" into the Docker box, could not see them in
-      // its own roster, and concluded the host had failed (2026-09-08).
+      // Create alongside the caller (docs/39 §1).
       const from = String(input.from ?? "").trim();
       const held = context.agent.profile.tools;
       const askedTags = Array.isArray(input.tags) ? normaliseTags(input.tags) : [];
@@ -4212,7 +4211,7 @@ async function invokeTool(name: string, input: Record<string, unknown>, context:
           isError: true,
         };
       }
-      const created = context.registry.create({
+      const created = createByAgent(context.registry, context.agent.id, {
         name,
         description,
         title: input.title ? String(input.title) : undefined,
@@ -4265,7 +4264,7 @@ async function invokeTool(name: string, input: Record<string, unknown>, context:
       if (agentId !== context.agent.id && !teammatesFor(context).some(agent => agent.id === agentId)) {
         return { text: `No agent found with id ${agentId}.`, isError: true };
       }
-      const updated = context.registry.update(agentId, changes);
+      const updated = updateByAgent(context.registry, context.agent.id, agentId, changes);
       // Told to the agent itself, as a message it reads next turn: a persona that changed
       // under a running agent otherwise shows up only as its own behaviour changing.
       if (agentId !== context.agent.id) {
@@ -4453,6 +4452,13 @@ async function invokeTool(name: string, input: Record<string, unknown>, context:
         return { text: "There is no task board on this installation.", isError: true };
       }
       const action = String(input.action ?? "");
+      const visible = teamBoard(context.registry, context.agent.id);
+      const absent = { text: "No such task on the board.", isError: true };
+      const refs = [...(parseBlockers(input.blocked_by) ?? []), String(input.parent ?? "").trim().toLowerCase(), String(input.id ?? "")];
+      for (const ref of refs) {
+        const task = ref && board.get(ref);
+        if (task && !visible(task)) return absent;
+      }
       const nameOf = (id: string) => context.registry.tryGet(id)?.profile.name ?? id;
       const cited = (task: Task) => { const policy = context.resultChecks?.snapshot(task).policy; const line = context.verifications !== undefined ? citationFor(task, context.verifications, policy?.mode === "model" ? policy.reviewers : policy?.mode === "files" ? 1 : context.reviewersPerClaim ?? DEFAULT_REVIEWERS_PER_CLAIM, nameOf) : undefined; return line === undefined ? "" : `\n  · ${line}`; }; // the record stands in for a re-check (INV-1614)
       const resolveAssignee = (raw: string) => {
@@ -4463,9 +4469,9 @@ async function invokeTool(name: string, input: Record<string, unknown>, context:
       };
       if (action === "list") {
         const wanted = String(input.list_status ?? "");
-        const all = isTaskStatus(wanted)
+        const all = (isTaskStatus(wanted)
           ? board.list({ status: wanted })
-          : board.list().filter(task => isLive(task.status));
+          : board.list().filter(task => isLive(task.status))).filter(visible);
         if (all.length === 0) return { text: "The board is empty for that view." };
         return { text: all.map(task => describeTask(task, nameOf, board) + cited(task)).join("\n") };
       }
@@ -4483,7 +4489,7 @@ async function invokeTool(name: string, input: Record<string, unknown>, context:
 
       if (action === "create") {
         const contract = clampContract(input as Record<string, unknown>);
-        const discovery = parseDiscovery(input); const propose = input.propose === true || discovery !== undefined || context.unrequested === true; const already = discovery !== undefined ? board.byFingerprint(discovery.fingerprint) : undefined; if (already !== undefined) return { text: `Not proposed again: ${already.id} (${already.status}${already.proposedBy !== undefined ? ", awaiting a person's commit" : ""}) already carries this finding from ${discovery!.source}.${already.status === "dropped" ? " It was dismissed; do not raise it again unless the evidence changed." : ""}`, isError: true };
+        const discovery = parseDiscovery(input); const propose = input.propose === true || discovery !== undefined || context.unrequested === true; const already = discovery !== undefined ? board.byFingerprint(discovery.fingerprint) : undefined; if (already && !visible(already)) return absent; if (already !== undefined) return { text: `Not proposed again: ${already.id} (${already.status}${already.proposedBy !== undefined ? ", awaiting a person's commit" : ""}) already carries this finding from ${discovery!.source}.${already.status === "dropped" ? " It was dismissed; do not raise it again unless the evidence changed." : ""}`, isError: true };
         const assigneeRaw = String(input.assignee ?? "").trim();
         const reviewerRaw = String(input.reviewer ?? "").trim();
         const assigneeId = assigneeRaw === "" ? undefined : resolveAssignee(assigneeRaw);
@@ -4500,6 +4506,7 @@ async function invokeTool(name: string, input: Record<string, unknown>, context:
         if (goalArea !== "" && input.temporary === true) return { text: "A goal is not a probe. Create it without temporary.", isError: true };
         if (goalArea !== "") {
           const existing = board.openGoalIn(goalArea);
+          if (existing && !visible(existing)) return absent;
           if (existing !== undefined) {
             return {
               text: `There is already an open ${existing.goal?.area ?? goalArea} goal: ${describeTask(existing, nameOf, board)}. Follow that one up — ask how it is going, note progress with update, set the next due — instead of setting it up again.`,
@@ -4509,6 +4516,7 @@ async function invokeTool(name: string, input: Record<string, unknown>, context:
         }
         const blockedBy = parseBlockers(input.blocked_by); const parentRaw = typeof input.parent === "string" ? input.parent.trim().toLowerCase() : "";
         const parent = parentRaw === "none" || propose || goalArea !== "" ? undefined : parentRaw !== "" ? board.get(parentRaw) : currentTaskOf(context); // a piece of the task in hand is what that task waits on (INV-1740)
+        if (parent && !visible(parent)) return absent;
         if (parentRaw !== "" && parentRaw !== "none" && parent === undefined) return { text: `No task ${parentRaw} on the board to be part of.`, isError: true };
         const scope = Math.min(currentTaskOf(context)?.level ?? 4, parent?.level ?? 5) as Level;
         if ((parseLevel(input.level) ?? scope) > scope) return { isError: true, outcome: "refused", text: "A child cannot widen its parent’s scope." };

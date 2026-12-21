@@ -10,7 +10,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { observe, shadowPlan } from "../evals/ops-shadow.ts";
 import { AgentRegistry } from "../agents/registry.ts";
-import { routineDefault } from "./routine-default.ts";
+import { routineDefault, routineDefaultPath, publishBinding } from "./routine-default.ts";
 import { Inbox } from "../agents/inbox.ts";
 import { WorkAttention } from "../agents/work-attention.ts";
 import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
@@ -47,7 +47,11 @@ function compact(target: unknown) { (target as { compact(): void }).compact(); }
 async function episode(root: string, progress: { attempted: boolean; dispatched: boolean }) {
   const now = new Date().toISOString();
   const agentId = JSON.parse(readFileSync(join(root, "schedules.jsonl"), "utf8")).agent;
-  assert.equal(routineDefault(new AgentRegistry(join(root, "agents"))), agentId);
+  const residents = new AgentRegistry(join(root, "agents"));
+  assert.equal(routineDefault(residents), agentId);
+  publishBinding(routineDefaultPath(residents.root, residents.box.id), {
+    box: residents.box.id, agent: agentId, name: residents.get(agentId).profile.name, source: "admin",
+  }, true);
   const journal = join(root, "schedules.jsonl");
   const schedule = new RunLedger(journal, () => undefined, () => {});
   schedule.append("audit", "observed", now, {});

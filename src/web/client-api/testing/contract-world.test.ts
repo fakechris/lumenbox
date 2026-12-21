@@ -177,7 +177,7 @@ export async function server(t: TestContext, options: { door?: boolean; urgent?:
   const skill = (slug: string, meta: string, body: string) => sandbox.files.set(`${skillsDir(registry.defaultBox())}/${slug}/SKILL.md`, `---\n${meta}\n---\n\n${body}\n`);
   skill("digest", "name: Digest\ndescription: Use when the week's subscribers are counted.\nschedule: 0 9 * * 1\nagent: Writer", "Count the week's new subscribers.");
   skill("unfilled", "name: Unfilled\ndescription: Use when the list is posted.\nschedule: 0 8 1 1 *\nagent: Writer\npaused: true", "Post the issue to {channel}.");
-  skill("pat-digest", "name: Pat's digest\ndescription: Use when Pat's week is summed up.\nschedule: 0 7 * * 5\nagent: PatBot", "Sum up Pat's week.");
+  skill("pat-digest", "name: Pat's digest\ndescription: Use when Pat's week is summed up.\nschedule: 0 7 * * 5\nagent: " + patBot.id, "Sum up Pat's week.");
   // One token whose time is over, minted before the server reads the store.
   const expired = new McpTokenStore(join(home, "mcp-tokens.json")).mintClient({ kind: "personal", principalId: "dee", label: "old", scopes: SCOPE_NAMES, expiresAt: new Date(Date.now() - 60_000), by: "test" }).token;
   // And a device signed in 31 days ago and never used since: its refresh token's time is over.

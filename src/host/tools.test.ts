@@ -430,7 +430,7 @@ test("review authority follows the task and its submission across turns", async 
     const contextFor = (used: string[]) =>
       ({
         agent: { id: "bob", profile: { name: "Bob" } },
-        registry: { tryGet: () => undefined, list: () => [] } as never,
+        registry: { box: { id: "home" }, boxOf: () => ({ id: "home" }), teammatesOf: () => [{ id: "ada" }, { id: "other" }], tryGet: () => undefined, list: () => [] } as never,
         bus: {} as never,
         tasks,
         callsThisTurn: used,
@@ -483,7 +483,7 @@ test("a skill that names the host's ledgers is not written, and a reviewer's acc
     tasks.deliveryCommand("t1", "submit", "ada");
     const reviewer = {
       agent: { id: "bob", profile: { name: "Bob" } },
-      registry: { tryGet: () => undefined, list: () => [] } as never,
+      registry: { box: { id: "home" }, boxOf: () => ({ id: "home" }), teammatesOf: () => [{ id: "ada" }, { id: "other" }], tryGet: () => undefined, list: () => [] } as never,
       bus: {} as never,
       tasks,
       callsThisTurn: ["read_file src/app.ts", "bash npm test", "Tasks update"],
@@ -1067,7 +1067,7 @@ test("an assignee reads current task details through Tasks without searching hos
   const task = tasks.create({ title: "Inspect the retained browser", description: "Use connection incarnation one.", requester: "web", assigneeId: "ops" })!;
   const context = {
     agent: { id: "ops", profile: { name: "Ops" } },
-    registry: { tryGet: () => undefined },
+    registry: { box: { id: "home" }, boxOf: () => ({ id: "home" }), teammatesOf: () => [{ id: "ada" }, { id: "other" }], tryGet: () => undefined },
     tasks,
   } as unknown as Parameters<typeof dispatchTool>[2];
   const listed = await dispatchTool("Tasks", { action: "list" }, context);
@@ -1089,7 +1089,7 @@ test("an assignee reads current task details through Tasks without searching hos
   assert.match(steal.text, /stays theirs/);
   assert.equal(tasks.get(theirs.id)!.assigneeId, "other");
   const reassign = await dispatchTool("Tasks", { action: "update", id: theirs.id, assignee: "ops" }, {
-    ...context, registry: { tryGet: () => undefined, list: () => [{ id: "ops", profile: { name: "Ops" } }] },
+    ...context, registry: { box: { id: "home" }, boxOf: () => ({ id: "home" }), teammatesOf: () => [{ id: "ada" }, { id: "other" }], tryGet: () => undefined, list: () => [{ id: "ops", profile: { name: "Ops" } }] },
   } as unknown as Parameters<typeof dispatchTool>[2]);
   assert.ok(reassign.isError, "update cannot bypass the take restriction");
   assert.equal(tasks.get(theirs.id)?.assigneeId, "other");
@@ -1100,7 +1100,7 @@ test("an assignee reads current task details through Tasks without searching hos
   // A card nobody holds is taken, and the tool says so only then. A reviewer is not changed by update, and says so.
   const free = tasks.create({ title: "Anyone's", requester: "web" })!;
   const took = await dispatchTool("Tasks", { action: "take", id: free.id }, {
-    ...context, registry: { tryGet: () => undefined, boxOf: () => ({ id: "box" }), list: () => [] },
+    ...context, registry: { box: { id: "home" }, boxOf: () => ({ id: "home" }), teammatesOf: () => [{ id: "ada" }, { id: "other" }], tryGet: () => undefined, list: () => [] },
   } as unknown as Parameters<typeof dispatchTool>[2]);
   assert.ok(!took.isError && /^You are on it/.test(took.text), took.text);
   assert.equal(tasks.get(free.id)!.assigneeId, tasks.get(task.id)!.assigneeId);
@@ -1117,7 +1117,7 @@ test("Tasks refuses a probe mark on a goal (INV-2827)", async () => {
   const tasks = new TaskStore(null);
   const context = {
     agent: { id: "ada", profile: { name: "Ada" } },
-    registry: { tryGet: () => undefined, list: () => [] },
+    registry: { box: { id: "home" }, boxOf: () => ({ id: "home" }), teammatesOf: () => [{ id: "ada" }, { id: "other" }], tryGet: () => undefined, list: () => [] },
     tasks,
     bus: {},
   } as unknown as Parameters<typeof dispatchTool>[2];

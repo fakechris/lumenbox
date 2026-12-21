@@ -220,8 +220,11 @@ test("a turn with no template import says a team template cannot be installed fr
   }
 });
 
-test("a built-in agent and a team of built-in agents are still made from their personas", async () => {
+test("a built-in agent and a team of built-in agents are still made from their personas", async t => {
   const root = tempDir("agentbox-create-team-");
+  const previous = process.env.AGENTBOX_HOME;
+  process.env.AGENTBOX_HOME = root;
+  t.after(() => { if (previous === undefined) delete process.env.AGENTBOX_HOME; else process.env.AGENTBOX_HOME = previous; });
   try {
     const registry = new AgentRegistry(join(root, "agents"));
     const creator = registry.create({ name: "Builder", description: "builds the team", tools: ["bash", "CreateAgent"], tags: ["home"] });

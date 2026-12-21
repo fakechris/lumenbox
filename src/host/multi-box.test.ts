@@ -8,7 +8,7 @@ import { fixturePrompt } from "../testing/admission.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
-import { rmSync, writeFileSync } from "node:fs";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type Anthropic from "@anthropic-ai/sdk";
 import { AgentRegistry } from "../agents/registry.ts";
@@ -453,8 +453,11 @@ test("SendToAgent and Tasks resolve a name among teammates before anyone else", 
   }
 });
 
-test("agent tools resolve IDs only within the live visible team and never wake a refused target", async () => {
+test("agent tools resolve IDs only within the live visible team and never wake a refused target", async t => {
   const root = tempDir("team-boundary-");
+  const previous = process.env.AGENTBOX_HOME;
+  process.env.AGENTBOX_HOME = root;
+  t.after(() => { if (previous === undefined) delete process.env.AGENTBOX_HOME; else process.env.AGENTBOX_HOME = previous; });
   const registry = new AgentRegistry(join(root, "agents"));
   const remote = registry.attachBox(attachedBox({ name: "second", baseUrl: "http://localhost:1", tokenFile: join(root, "unused"), displayFloor: 10 }));
   const actor = registry.create({ name: "Editor" }), local = registry.create({ name: "Reader" });
@@ -495,4 +498,48 @@ test("agent tools resolve IDs only within the live visible team and never wake a
   await bus.idle();
   assert.ok(woken.includes(local.id));
   assert.equal(registry.get(local.id).profile.title, "Revised");
+});
+
+test("team creation and updates record both IDs without profile contents", async t => {
+  const root = tempDir("agent-audit-"), previous = process.env.AGENTBOX_HOME;
+  process.env.AGENTBOX_HOME = root;
+  t.after(() => { if (previous === undefined) delete process.env.AGENTBOX_HOME; else process.env.AGENTBOX_HOME = previous; });
+  const registry = new AgentRegistry(join(root, "agents")), agent = registry.create({ name: "Editor" });
+  const { dispatchTool } = await import("./tools.ts");
+  const bus = new TestBus(registry, async () => {});
+  const ctx = { agent, registry, bus } as unknown as Parameters<typeof dispatchTool>[2];
+  const result = await dispatchTool("CreateAgent", { name: "Reader", description: "private content" }, ctx);
+  assert.ok(!result.isError, result.text);
+  const target = registry.teammatesOf(agent.id)[0]!;
+  await dispatchTool("UpdateAgent", { agent_id: target.id, title: "private title" }, ctx);
+  await bus.idle();
+  const bytes = readFileSync(join(root, "administration.jsonl"), "utf8");
+  assert.doesNotMatch(bytes, /private/);
+  const events = bytes.trim().split("\n").map(line => JSON.parse(line));
+  assert.deepEqual(events.map(e => [e.act, e.phase, e.by, e.agentId, e.box]),
+    ["agent.create", "agent.update"].flatMap(act => ["requested", "completed"].map(phase => [act, phase, agent.id, target.id, registry.box.id])));
+  assert.equal(events[0].requestId, events[1].requestId);
+});
+
+test("Tasks hides another box's cards and cannot take, edit or link them by ID", async () => {
+  const root = tempDir("task-team-");
+  const registry = new AgentRegistry(join(root, "agents"));
+  const remote = registry.attachBox(attachedBox({ name: "second", baseUrl: "http://localhost:1", tokenFile: join(root, "unused"), displayFloor: 10 }));
+  const agent = registry.create({ name: "Editor" }), other = registry.create({ name: "Other", boxId: remote.id });
+  const { dispatchTool } = await import("./tools.ts");
+  const { TaskStore } = await import("./tasks.ts");
+  const tasks = new TaskStore(join(root, "board.jsonl"));
+  const card = tasks.create({ title: "Restricted", requester: other.id })!;
+  const local = tasks.create({ title: "Local", requester: agent.id })!;
+  const ctx = { agent, registry, tasks, bus: new TestBus(registry, async () => {}) } as unknown as Parameters<typeof dispatchTool>[2];
+  const call = (input: Record<string, unknown>) => dispatchTool("Tasks", input, ctx);
+  const result = await call({ action: "list" });
+  assert.match(result.text, /Local/);
+  assert.doesNotMatch(result.text, /Restricted/);
+  for (const input of [
+    { action: "take", id: card.id }, { action: "update", id: card.id, assignee: agent.id },
+    { action: "create", title: "Child", parent: card.id }, { action: "update", id: local.id, blocked_by: [card.id] },
+  ]) assert.ok((await call(input)).isError);
+  assert.equal(tasks.list().length, 2);
+  assert.equal(tasks.get(card.id)?.assigneeId, undefined);
 });

@@ -79,7 +79,12 @@ function channelsBlock(channels) {
     var status = t(state.connection === "connected" ? "ui.next.doors.on" : state.connection === "reconnecting" ? "ui.next.chatChannels.reconnecting" : record.credentialsSet ? "ui.next.doors.off" : "ui.next.doors.noCredentials");
     var detail = record.credentialsSet ? state.detail : t(record.type === "telegram" ? "ui.channels.telegram-setup" : "ui.channels.add-credentials");
     text.appendChild(el("b", "", record.name || record.id)); text.appendChild(el("div", "why", record.type + " · " + status + (detail ? " · " + detail : "")));
-    var options = [["", t("ui.next.config.default")]].concat((data.agents || []).map(function (agent) { return [agent.id, agent.name]; }));
+    var options = [["", t("ui.next.config.default")]].concat((data.agents || []).filter(function (agent) {
+      return !record.boxId || agent.boxId === record.boxId;
+    }).map(function (agent, _, rows) {
+      var duplicate = rows.some(function (other) { return other.id !== agent.id && other.name === agent.name; });
+      return [agent.id, duplicate ? agent.name + " · " + agent.id : agent.name];
+    }));
     var missing = record.unresolvedDefault || (record.defaultAgent && !options.some(function (pair) { return pair[0] === record.defaultAgent; }));
     if (missing) options.push(["?", t("ui.next.auto.choose")]);
     var who = selectOf(options, missing ? "?" : record.defaultAgent || "");

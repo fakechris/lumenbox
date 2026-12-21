@@ -124,7 +124,7 @@ interface ChannelsFile {
  * contact and re-adding any that went missing from a hand edit. Idempotent; the
  * file is rewritten only when something was added.
  */
-export function ensureChannelRecords(path: string, boxId: string, pin?: (value: string) => string | undefined): ChannelRecord[] {
+export function ensureChannelRecords(path: string, boxId: string, pin?: (value: string, box: string) => string | undefined): ChannelRecord[] {
   let existing: ChannelRecord[] = [];
   if (existsSync(path)) {
     let parsed: unknown;
@@ -161,7 +161,7 @@ export function ensureChannelRecords(path: string, boxId: string, pin?: (value: 
   if (pin) for (const record of existing) {
     const value = record.defaultAgent;
     if (!value || isAgentId(value)) continue;
-    const id = pin(value);
+    const id = pin(value, record.boxId ?? boxId);
     if (id === value) continue;
     if (!id) record.unresolvedDefault = value;
     record.defaultAgent = id;

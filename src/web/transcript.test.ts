@@ -790,5 +790,18 @@ test("delegation links prefer exact IDs and never open a namesake for an ambiguo
   }
   assert.equal(link(id), id);
   assert.equal(link("pat"), undefined);
+  assert.equal(link("Pat", [{ id: "new", name: "Pat" }, { id, name: "Renamed" }]), undefined);
   assert.equal(link(id, roster.slice(0, 1)), undefined);
+});
+
+test("a queued delegation to a reused label follows its receipt", () => {
+  const message = "11111111-1111-4111-8111-111111111111";
+  const [row] = toDisplayEntries([
+    { role: "assistant", kind: "blocks", blocks: [{ type: "tool_use", id: "x", name: "SendToAgent", input: { target_id: "Pat" } }], at: "t" },
+    { role: "user", kind: "results", blocks: [{ type: "tool_result", tool_use_id: "x", content: "Recorded and queued for Pat, as message " + message }], at: "t" },
+  ], [{ id: "new", name: "Pat" }, { id: "old", name: "Renamed" }], undefined, false, undefined, undefined, undefined, "bubbles",
+  (agent, id) => agent === "old" && id === message);
+  assert.ok(row?.kind === "tools");
+  assert.equal(row.tools[0]?.delegate?.toId, "old");
+  assert.equal(row.tools[0]?.delegate?.to, "Renamed");
 });

@@ -110,9 +110,10 @@ test("the History routes list each version with what it changed, compare two, an
   try {
     const before = registry.get(agent.id).profile;
     registry.configVersions.saved(agent.id, registry.update(agent.id, { toolPermissions: { groups: { code: "ask" } } }).profile, "Chris", { before });
+    const events: import("../host/admin-ledger.ts").AdminAct[] = [];
     const lines: string[] = [];
     const call = (route: string, query: string, body: Record<string, unknown> = {}, refused = false) =>
-      configVersionRoute(route, new URL(`http://x/?${query}`), { registry, refused: () => refused, readJson: async () => body, by: () => "Ada", log: line => lines.push(line) });
+      configVersionRoute(route, new URL(`http://x/?${query}`), { registry, record: e => events.push(e), refused: () => refused, readJson: async () => body, by: () => "Ada", log: line => lines.push(line) });
 
     const listed = await call("GET /api/agents/config-versions", `agent=${agent.id}&conversation=main`) as { status: number; body: { current: number; versions: { n: number; changes: { field: string }[] }[]; switches: unknown[] } };
     assert.equal(listed.status, 200);
@@ -124,6 +125,7 @@ test("the History routes list each version with what it changed, compare two, an
     assert.deepEqual(diff.body.changes, [{ field: "code tools", before: "ask me", after: "default" }]);
 
     const restored = await call("POST /api/agents/config-versions/restore", "", { agent: agent.id, version: 1 }) as { status: number; body: { version: number } };
+    assert.deepEqual(events.map(e => [e.agentId, e.operation, e.phase]), ["requested", "completed"].map(phase => [agent.id, "restore:1", phase]));
     assert.equal(restored.body.version, 3);
     assert.equal(registry.get(agent.id).profile.toolPermissions, undefined);
     assert.equal(registry.configVersions.get(agent.id, 3)?.by, "Ada");
@@ -156,7 +158,7 @@ test("full access is a version like any setting, and only its owner or an admini
 
     // Going back to version 1 would take it away: refused for a driver, done for the owner.
     const restore = (may: boolean) => configVersionRoute("POST /api/agents/config-versions/restore", new URL("http://x/"), {
-      registry, refused: () => false, mayChangeFullAccess: () => may, readJson: async () => ({ agent: agent.id, version: 1 }), by: () => "Ada", log: () => {} });
+      registry, record: () => {}, refused: () => false, mayChangeFullAccess: () => may, readJson: async () => ({ agent: agent.id, version: 1 }), by: () => "Ada", log: () => {} });
     assert.equal((await restore(false))?.status, 403);
     assert.equal(registry.get(agent.id).profile.toolPermissions?.fullAccess, true, "nothing changed");
     assert.equal((await restore(true))?.status, 200);

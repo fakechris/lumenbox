@@ -727,7 +727,10 @@ test("every tool is accounted for in the coordinator's set", () => {
   assert.ok(toolAllowed(coordinator, "anyservice__anytool"), "the coordinator's list withholds connected MCP services");
 });
 
-test("a restricted agent cannot create an unrestricted one", async () => {
+test("a restricted agent cannot create an unrestricted one", async t => {
+  const previousHome = process.env.AGENTBOX_HOME;
+  process.env.AGENTBOX_HOME = tempDir("audit-home-");
+  t.after(() => { if (previousHome === undefined) delete process.env.AGENTBOX_HOME; else process.env.AGENTBOX_HOME = previousHome; });
   // Otherwise the restriction is not a restriction, only a longer path: an agent that may not write
   // creates one that may, and asks it to write.
   const { registry, cleanup } = tempRegistry();

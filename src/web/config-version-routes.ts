@@ -11,6 +11,8 @@
  * agent update route asks.
  */
 
+import { beginAgentChange } from "../host/agent-mutation.ts";
+import type { WriteAdminAct } from "../host/admin-ledger.ts";
 import { changesFor, configDiff, type ConfigVersion, switchesInConversation } from "../agents/config-versions.ts";
 import type { AgentRegistry } from "../agents/registry.ts";
 import { apiError } from "./api-error.ts";
@@ -20,7 +22,7 @@ export async function configVersionRoute(
   route: string,
   url: URL,
   deps: {
-    registry: AgentRegistry;
+    registry: AgentRegistry; record: WriteAdminAct;
     refused: (agentId: string) => boolean;
     /** Whether this caller may turn the agent's full access on or off (its owner or an administrator). */
     mayChangeFullAccess?: (agentId: string) => boolean;
@@ -65,7 +67,9 @@ export async function configVersionRoute(
   const before = record.profile;
   // Going back to a version is a save like any other: it may not give or take full access for someone who could not.
   if (fullAccessChangeRefused(before.toolPermissions, target.config.toolPermissions ?? null, () => deps.mayChangeFullAccess?.(agentId) !== false)) return { status: 403, body: apiError("full-access-owner") };
+  const complete = beginAgentChange(deps.record, { act: "agent.update", operation: "restore:" + target.n, agentId, box: deps.registry.boxOf(agentId).id });
   const after = deps.registry.update(agentId, changesFor(target.config)).profile;
+  complete();
   const made = store.saved(agentId, after, deps.by(), { before, restoredFrom: target.n });
   deps.log(`agent ${after.name} (${agentId}) went back to configuration version ${target.n} as version ${made.n}`);
   return { status: 200, body: { version: made.n, restoredFrom: target.n } };

@@ -1,9 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { readdirSync, rmSync, writeFileSync } from "node:fs";
 import { AgentRegistry } from "../agents/registry.ts";
 import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
-import { routineDefault, routineDefaultPath, resolveRoutineAgent } from "./routine-default.ts";
+import { publishBinding, routineDefault, routineDefaultPath, resolveRoutineAgent, type RunnerHistory } from "./routine-default.ts";
 import { Scheduler } from "./schedule.ts";
 
 useTempDirCleanup();
@@ -49,7 +50,7 @@ test("empty, foreign and corrupted bindings do not borrow the installation's age
   assert.equal(routineDefault(registry, box.id), undefined);
 });
 
-test("first lookup after an upgrade is independent of display order, including before any run", () => {
+test("first lookup without history is independent of display order, including before any run", () => {
   const root = tempDir("routine-cold-");
   const registry = new AgentRegistry(root);
   const original = registry.create({ name: "Zulu" });
@@ -59,4 +60,38 @@ test("first lookup after an upgrade is independent of display order, including b
   assert.equal(routineDefault(cold), original.id);
   cold.update(next.id, { name: "Beta" });
   assert.equal(routineDefault(new AgentRegistry(root)), original.id);
+});
+
+test("an upgrade keeps the previous default, ignoring explicit, foreign, and writer runs", () => {
+  const registry = new AgentRegistry(tempDir("upgrade-"));
+  const older = registry.create({name:"Zulu"}), previous = registry.create({name:"Alpha"});
+  const path = join(registry.root, "ledger");
+  const rows = [
+    { slug: "digest", agent: previous.id },
+    { slug: "named", agent: older.id },
+    { slug: "digest", agent: older.id, box: "another" },
+    { slug: "written", agent: older.id },
+    { slug: "digest", agent: older.id, runnerSelection: "explicit" },
+  ];
+  writeFileSync(path, rows.map((row, i) => JSON.stringify({ ...row, at: new Date(i).toISOString(), event: "started" })).join("\n"));
+  const history: RunnerHistory = { path, results:{list:()=>[]}, writer: slug => slug === "written" ? older.id : undefined,
+    skills: {read:true, problems:[], skills: ["digest","named","written"].map(slug => ({ slug, webhook:true, runAs: slug === "named" ? older.id : undefined })) as RunnerHistory["skills"]["skills"] } };
+  assert.equal(routineDefault(registry, registry.box.id, history), previous.id);
+  assert.equal(routineDefault(new AgentRegistry(registry.root)), previous.id);
+  rmSync(routineDefaultPath(registry.root, registry.box.id));
+  rmSync(previous.dir, { recursive:true });
+  assert.equal(routineDefault(registry, registry.box.id, history), undefined);
+  const scheduler = new Scheduler({ path:null, due:async()=>[], run:async()=>{}, defaultAgent: () => routineDefault(registry, registry.box.id, history) });
+  assert.match(scheduler.runnerDecision({ slug:"digest" }).reason!, /POST .*default-runner/);
+});
+
+test("first publication never replaces the concurrent winner, and torn staging files do not prevent recovery", () => {
+  const registry = new AgentRegistry(tempDir("publish-"));
+  const first = registry.create({name:"First"}), other = registry.create({name:"Other"});
+  const box = registry.box.id, path = routineDefaultPath(registry.root, box);
+  writeFileSync(path + ".partial.tmp", "{");
+  assert.equal(routineDefault(registry), first.id);
+  assert.equal(publishBinding(path, { box, agent: other.id, name: "Other" }, false).agent, first.id);
+  assert.equal(routineDefault(registry), first.id);
+  assert.equal(readdirSync(registry.root).filter(name => name.endsWith(".tmp")).length, 1);
 });
