@@ -1,4 +1,5 @@
 import { requestControlNames } from "../host/request-controls.ts";
+import { MODEL_CALLS_JS } from "./next-model-calls-ui.ts";
 import { CHAT_SYNC_JS } from "./next-chat-sync.ts";
 import { NEXT_CHAT_LIVE_JS } from "./next-chat-live-ui.ts";
 import { NEXT_STORE_JS } from "./next-store-ui.ts";
@@ -11,6 +12,7 @@ import { NEXT_STORE_JS } from "./next-store-ui.ts";
  * between agents are one folded line each, opened on demand; the host's own notes are not shown.
  */
 export const NEXT_CHAT_JS = `
+${MODEL_CALLS_JS}
 ${NEXT_STORE_JS}
 ${CHAT_SYNC_JS}
 ${NEXT_CHAT_LIVE_JS}
@@ -78,6 +80,12 @@ function messageTime(at, entry) {
     detail.dataset.answeredBy = entry.answeredBy;
   }
   detail.appendChild(el("span", "msg-time-exact", exact));
+  if (entry && entry.role === "assistant" && entry.turnId) {
+    var calls = el("button", "quiet", t("ui.next.calls.open")), records = el("div", "call-records");
+    calls.type = "button"; records.hidden = true;
+    calls.onclick = function () { showModelCalls(calls, entry); };
+    detail.appendChild(calls); detail.appendChild(records);
+  }
   return detail;
 }
 

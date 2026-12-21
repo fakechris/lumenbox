@@ -22,6 +22,7 @@
 
 import { envNumber } from "../config.ts";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { ModelCalls } from "./model-calls.ts";
 import { appendLine, type LedgerKind } from "./jsonl.ts";
 import { dirname, join } from "node:path";
 import { agentboxHome } from "../config.ts";
@@ -221,6 +222,7 @@ const KEEP_ON_COMPACT = envNumber("AGENTBOX_USAGE_KEEP", 5_000);
 const RETAIN_MS = envNumber("AGENTBOX_USAGE_RETAIN_HOURS", 48) * 3_600_000;
 
 export class UsageLog {
+  readonly calls: ModelCalls;
   private nextSeq = 1;
   private lines = 0;
   /**
@@ -245,6 +247,7 @@ export class UsageLog {
     private readonly path: string = usageLogPath(),
     private readonly onWarn: (message: string) => void = () => {}
   ) {
+    this.calls = new ModelCalls(path + ".calls.jsonl");
     this.load();
   }
 

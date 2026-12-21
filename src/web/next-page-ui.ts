@@ -188,6 +188,9 @@ h2.group:first-child { margin-top: 0; }
 .msg-time { display: block; margin-top: 5px; font-size: 11px; line-height: 1.3; opacity: .68; text-align: right; white-space: nowrap; }
 .msg-time > summary { cursor: pointer; font-weight: inherit; }
 .msg-time > summary:focus-visible { outline: 2px solid currentColor; outline-offset: 3px; border-radius: 3px; }
+.call-records { max-width: min(34rem, 72vw); text-align: left; overflow-wrap: anywhere; white-space: normal; }
+.call-card { padding: 8px 0; border-bottom: 1px solid currentColor; }
+.call-card summary { cursor: pointer; font-weight: 600; }
 .msg-time-exact { display: block; margin-top: 2px; }
 .msg-me.unread { position: relative; opacity: .6; margin-bottom: 18px; } /* room for its mark: two in a row never touch (INV-2398) */
 .msg-me.msg-folded .msg-body { max-height: 11.5em; overflow: hidden; -webkit-mask-image: linear-gradient(180deg, #000 62%, transparent); mask-image: linear-gradient(180deg, #000 62%, transparent); }

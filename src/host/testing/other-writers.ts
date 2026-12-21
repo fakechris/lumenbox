@@ -151,6 +151,7 @@ export const otherWriters = new Map<string, string>([
   ["host/receipts.ts", "appendLine"],
   ["host/review-dispatch.ts", "appendLine"],
   ["host/show-ui.ts", "appendLine renameSync writeFileSync"],
+  ["host/model-calls.ts", "appendLine renameSync"],
   ["host/usage.ts", "appendLine renameSync writeFileSync"],
   // Web authentication, API request cache, preferences, uploads and UI event projections.
   ["web/activity.ts", "appendFileSync renameSync writeFileSync"],

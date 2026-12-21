@@ -5599,8 +5599,12 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
             send(res, 404, apiError("agent-unknown", { agent: id }));
             return;
           }
-          // Which thread — the team room by default, or one outside chat.
           const conversation = url.searchParams.get("conversation") ?? MAIN_CONVERSATION;
+          const turn = url.searchParams.get("calls");
+          if (turn) {
+            send(res, 200, orchestrator.usage.calls.read(id, conversation, turn));
+            return;
+          }
           const shown = replyViews.marked(displayOf(id, conversation), id, conversation, caller.userId, callerRole), owner = callerRole === "viewer" ? undefined : { id: caller.userId };
           const forks = url.searchParams.get("sync") === "1"
             ? forksOnPage(orchestrator.pendingWork, conversationLive, orchestrator.bus, id, conversation, forkUsageRecords)

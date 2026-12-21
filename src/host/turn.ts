@@ -40,6 +40,7 @@ import type Anthropic from "@anthropic-ai/sdk";
 import type { AgentRecord, AgentRegistry } from "../agents/registry.ts";
 import type { AgentBus, InboundMessage } from "../agents/bus.ts"; import { speakersOf } from "./question-expiry.ts";
 import type { BoxClient } from "../box/client.ts";
+import { startModelCall } from "./model-calls.ts";
 import type { Tracer } from "./trace.ts";
 import { GENAI_SEMCONV, traceAttempts, truncateForEvent } from "./trace.ts";
 import type { DisplayLease } from "../box/display-lease.ts";
@@ -2320,32 +2321,8 @@ ${outcome.text}`;
       const permit = task && audit.planId ? deps.resultChecks?.reserve(task, audit.planId, agent.id, answering) : undefined;
       if (!permit?.allowed) { emit({ type: "text", agentId: agent.id, agentName: agent.profile.name, delta: permit?.reason ?? "This result check has no spending authority." }); return; }
     }
-    const span = deps.tracer?.start(
-      "chat agentbox",
-      {
-        ...traceAttempt(round, answering),
-        // agento11y required: operation, conversation and agent identity.
-        // turnId (not the long-lived thread `conversation`) maps to what agento11y shows
-        // as one conversation: a single user request → agent response cycle with its
-        // LLM rounds and tool calls. The persistent thread stays on agentbox.conversation.
-        "gen_ai.operation.name": "chat",
-        "gen_ai.conversation.id": turnId,
-        "gen_ai.agent.name": agent.profile.name,
-        ...(deps.tracer?.features.agentVersion ? { "gen_ai.agent.version": deps.tracer.features.agentVersion } : {}),
-        "agentbox.agent_id": agent.id,
-        "agentbox.agent_name": agent.profile.name,
-        "agentbox.work_id": workId,
-        "agentbox.turn_id": turnId,
-        "agentbox.conversation": conversation,
-        // Which prompt, in parts, and which parts differ from the previous turn (INV-782):
-        // `changed` is a comma list, empty when nothing moved, absent on a first turn.
-        "agentbox.prompt.stable_hash": promptFingerprint.stable,
-        "agentbox.prompt.volatile_hash": promptFingerprint.volatile,
-        "agentbox.prompt.tools_hash": promptFingerprint.tools,
-        ...(promptChanged !== undefined ? { "agentbox.prompt.changed": promptChanged.join(",") } : {}),
-      },
-      { traceId: turnId }
-    );
+    const { call, span } = startModelCall(deps.usage?.calls, deps.tracer, traceAttempt(round, answering),
+      { agentId: agent.id, turnId, conversation, workId }, agent.profile.name, promptFingerprint, promptChanged);
     roundStartedAt = new Date().toISOString();
     const stepSignal = audit?.planId ? AbortSignal.any([signal, step.stepSignal]) : step.stepSignal;
     const modelSignal = AbortSignal.any([signal, stepSignal]);
@@ -2382,6 +2359,9 @@ ${outcome.text}`;
 
       response = await stream.finalMessage();
       deadline.release();
+      call?.end({ status: "completed", responseModel: response.model, stop: response.stop_reason,
+        input: response.usage.input_tokens, output: response.usage.output_tokens,
+        cacheRead: response.usage.cache_read_input_tokens ?? undefined, cacheWrite: response.usage.cache_creation_input_tokens ?? undefined }, textAt);
     } catch (rawError) {
       deadline.release();
       // A first-token stall arrives as an abort, because that is how the request was ended. Named
@@ -2389,6 +2369,7 @@ ${outcome.text}`;
       const error = deadline.failure ?? rawError;
       // The span ends failed however the round recovers — retried, shed, or given up on:
       // a retried failure is still a failed call, and that is what the trace should show.
+      call?.end({ status: modelSignal.aborted ? "cancelled" : "failed", failure: classifyFailure(error) }, textAt);
       span?.end({ "error.type": classifyFailure(error), ...(deadline.failure ? { "agentbox.stalled": true } : {}) }, error);
       if (classifyFailure(error) === "transient" || outputProduced) {
         const held = reserveFailedModelSpend(answering, { agentId: agent.id, agentName: agent.profile.name, workId, turnId, conversation, round }, deps.spendLimits, deps.usage, recoveries);
