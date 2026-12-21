@@ -375,6 +375,8 @@ export interface EpisodeOptions {
   tasks?: TaskStore; resultChecks?: import("./result-check-policy.ts").ResultChecks;
   /** Where an Outbox draft waits for the person (INV-1739). */
   outbox?: OutboxDrafts;
+  /** Comments on the agents' work (INV-3346): the Comments tool reads and answers them here. */
+  comments?: import("./comments.ts").CommentLedger;
   /** A routine's declared sends and the gate on them (routine-outbound.ts, INV-2972): absent, a routine declares none. */
   routineOutbound?: import("./tools.ts").ToolContext["routineOutbound"];
   /** Where a Tell goes (INV-1853): the real teller over a page and a chat door's double. Absent: nobody is reachable. */
@@ -594,6 +596,7 @@ export async function runEpisode(options: EpisodeOptions): Promise<EpisodeResult
       ...(options.mcp !== undefined ? { mcp: options.mcp } : {}),
       ...(options.tasks !== undefined ? { tasks: options.tasks } : {}), ...(options.resultChecks ? { resultChecks: options.resultChecks } : {}),
       ...(options.outbox !== undefined ? { outbox: options.outbox } : {}), ...(options.tell !== undefined ? { tell: options.tell } : {}),
+      ...(options.comments !== undefined ? { comments: options.comments } : {}),
       ...(options.routineOutbound !== undefined ? { routineOutbound: options.routineOutbound } : {}),
       ...(options.pendingWork !== undefined ? { pendingWork: options.pendingWork } : {}),
       ...(acpDelegates !== undefined ? { acpDelegates } : {}),

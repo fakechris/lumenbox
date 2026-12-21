@@ -11,6 +11,7 @@ export const register = [
   ["channels/ingress.ts#Ingress", "appendLine appendLine archiveSettled renameSync writeFileSync", "ingress", "Ingress", "channel receiver", "arrival id", "replay outstanding arrivals"],
   ["evals/ops-shadow.ts#module", "writeFileSync", "shadow observation slot", "evaluation owner", "local observer", "approved plan and frozen input", "read the saved pair or report an incomplete claim without retrying"],
   ["host/claims.ts#Claims", "appendLine renameSync writeFileSync", "claims", "Claims", "lease holder", "expiry", "reclaim expired lease"],
+  ["host/comments.ts#CommentLedger", "appendLine", "comments", "CommentLedger", "sender", "thread and task owner", "send queued threads once the task has an owner"],
   ["host/delegate-sessions.ts#DelegateSessions", "renameSync writeFileSync", "delegate", "DelegateSessions", "delegate owner", "session capsule", "reload continuation identity"],
   ["host/deliveries.ts#Deliveries", "appendLine appendLine renameSync writeFileSync", "delivery", "Deliveries", "sender", "delivery id", "check open delivery"],
   ["host/delivery-recovery.ts#DeliveryRecovery", "appendLineDurably", "disposition", "DeliveryRecovery", "delivery reviewer", "delivery evidence", "reconcile before resending"],

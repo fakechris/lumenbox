@@ -58,6 +58,10 @@ export interface SendMessage {
   surfaceAction?: unknown;
   workRelation?: unknown;
   capture?: boolean;
+  /** What the outside chat is told instead of the whole text (comments, INV-3346: a count and where to read them). */
+  chatLine?: string;
+  /** Host-chosen only, never read from a request: the live task this message continues (comments, INV-3346). */
+  taskBinding?: { taskId: string; role: "executor" };
   sendNow?: boolean;
   questionId?: string;
 }
@@ -127,12 +131,13 @@ export async function sendMessage(deps: SendMessageDeps, input: SendMessage): Pr
   const before = deps.transcriptLength(agentId, conversation);
   const work = surfaceWork !== undefined
     ? { ...(surfaceWork.work ? { work: surfaceWork.work, workRelation: "continue" as const } : {}), taskBinding: surfaceWork.taskBinding, steerable: false }
+    : input.taskBinding !== undefined ? { taskBinding: input.taskBinding, steerable: false }
     : input.workRelation === "new" || input.workRelation === "continue" ? { workRelation: input.workRelation as "new" | "continue" } : {};
   return new Promise<SendResult>(resolve => {
     let admitted = false;
     const onAdmitted = (at?: string) => {
       admitted = true;
-      if (chatKey !== undefined) deps.pushToChat(chatKey, `〔控制台〕${text}`, "console");
+      if (chatKey !== undefined) deps.pushToChat(chatKey, input.chatLine ?? `〔控制台〕${text}`, "console");
       deps.admitted({
         agentId, messageId: input.messageId, text, conversation,
         ...(input.userId !== undefined ? { userId: input.userId } : {}),

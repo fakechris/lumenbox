@@ -142,7 +142,9 @@ export interface PageStore {
   reads: Record<string, { asked: number; held: number; timer?: unknown; loading?: boolean; again?: boolean }>;
   ui: {
     answerPress: { drawing: string; redraw: boolean } | null;
-    conversationAsked: number; deliveredPreviews: { panel: Record<string, unknown>; review: Record<string, unknown> }; skillLoad: { agent: string; skills: unknown[] } | null;
+    conversationAsked: number; deliveredPreviews: { panel: Record<string, unknown>; review: Record<string, unknown> };
+    skillLoad: { agent: string; skills: unknown[] } | null;
+    comments: Record<string, unknown>; // anchored comments by what they are on (next-comments-ui.ts)
     /**
      * The small forms a person opened inside a row or a panel, by what they are about (`outbox:<id>`, `stopWork:<taskId>`, …), with
      * what they need to be drawn again: a redraw rebuilds them open instead of closing them (04-F5). What was typed in them is kept
@@ -164,7 +166,7 @@ export interface StoreChange {
 function storeNew(): PageStore {
   return {
     epoch: "", seq: 0, past: {}, stops: {}, presses: 0, expired: {}, reads: {},
-    ui: { answerPress: null, conversationAsked: 0, deliveredPreviews: { panel: {}, review: {} }, skillLoad: null, forms: {} },
+    ui: { answerPress: null, conversationAsked: 0, deliveredPreviews: { panel: {}, review: {} }, comments: {}, skillLoad: null, forms: {} },
     flight: { rev: 0, cursor: null, turns: {}, ended: {}, stalled: {}, started: {}, log: [], lost: -1 },
     tasks: { rev: 0, cursor: null, rows: {}, at: {}, order: [], dirty: {}, lost: -1, list: null },
     lists: { attention: storeListNew(), state: storeListNew(), cards: storeListNew() },

@@ -507,6 +507,14 @@ export const SERVER_ERRORS = {
   "err.org-catalog-not-cleaned": ["这一项的凭据没能清理（{why}），所以不能发布。请移除它，或让作者重新提交。", "This item's credentials could not be cleaned ({why}), so it cannot be published. Remove it, or have its author submit it again."],
   "err.org-catalog-review-invalid": ["审核动作必须是 approve_shared 或 reject。组织必装已不再提供：它承诺的自动安装从未实现。", "Review action must be approve_shared or reject. Org required is no longer offered: the installation it promised was never performed."],
   "err.org-catalog-not-found": ["未找到指定的共享库条目。", "Shared catalog item not found."],
+  "err.comment-unknown": ["没有这条评论，或者它所在的文件或卡片你看不到。", "No such comment, or you cannot see the file or card it is on."],
+  "err.comment-anchor": ["评论指的位置不对：{reason}", "The comment does not point at a valid place: {reason}"],
+  "err.comment-text": ["评论内容不对：{reason}", "The comment's text is not valid: {reason}"],
+  "err.comments-mixed": ["一次只能发送同一个文件或同一张卡片上的评论。", "Send the comments on one file or one card at a time."],
+  "err.comment-resolved": ["已解决的评论不再发送。先重新打开它。", "A resolved comment is not sent. Reopen it first."],
+  "err.comment-agent-gone": ["画这张卡片的智能体已经不在了，评论无法送达。", "The agent that drew this card no longer exists, so the comment cannot reach it."],
+  "err.comment-sending": ["这些评论正在发送。", "These comments are being sent."],
+  "err.comment-send-failed": ["评论没能送到智能体，已保存，可以再发一次。", "The comments did not reach the agent; they are kept and can be sent again."],
 } as const satisfies Record<string, readonly [zh: string, en: string]>;
 
 /** A refusal's stable name: the key without `err.`. */

@@ -49,7 +49,7 @@ const HAND_IN = new Set(["update", "submit", "request_check", "handoff", "propos
  */
 export function handsBack(tool: string, input: Record<string, unknown>, taskId: string | undefined): boolean {
   if (tool === "Tell") return !Array.isArray(input.files) || input.files.length === 0;
-  if (tool === "ReportRoutineOutcome" || tool === "ShowUI" || tool === "AskUser") return true;
+  if (tool === "ReportRoutineOutcome" || tool === "ShowUI" || tool === "AskUser" || tool === "Comments") return true;
   if (tool !== "Tasks") return false;
   const action = String(input.action ?? "");
   if (action === "read" || action === "list") return true;

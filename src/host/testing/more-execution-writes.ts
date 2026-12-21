@@ -13,6 +13,7 @@ import { readHandoff } from "../fork-handoff.ts";
 import { ModelRetries } from "../model-retries.ts";
 import { Orchestrations } from "../orchestrate.ts";
 import { OutboxDrafts } from "../outbox-drafts.ts";
+import { CommentLedger } from "../comments.ts";
 import { PendingWork } from "../pending-work.ts";
 import { PersonWaits } from "../person-waits.ts";
 import { PushBudget } from "../push-budget.ts";
@@ -37,6 +38,7 @@ const owners = (root: string) => {
     follow: new FollowUpBudget(path("follow.jsonl")),
     heard: new HeardRecord(path("heard")),
     drafts: new OutboxDrafts(path("drafts.jsonl")),
+    comments: new CommentLedger(path("comments.jsonl")),
     resolutions: new RoutineResultLedger(path("results.jsonl")),
     ingress: new Ingress(path("ingress.jsonl")),
   };
@@ -72,6 +74,8 @@ export async function exerciseOwners(root: string) {
   state.heard.note(actor.agentId, actor.conversation, [{ id: "said", admissionKind: "person", fromId: "user", fromName: "user", text: "now", receivedAt: at, priority: false }], () => false);
   state.heard.said(actor.agentId, actor.conversation, "turn", "reply", "reply");
   state.drafts.record({ ...actor, id: "draft", approvalId: "one", target: "room", body: "draft", kind: "message", why: "review" });
+  const comment = state.comments.open({ kind: "deliverable", taskId: "t1", deliveryId: "d1", name: "a.md" }, { kind: "lines", from: 1, to: 1, quote: "" }, "person", "fix");
+  state.comments.markQueued([comment.id], "person", "no-assignee");
   state.resolutions.record({ ...actor, id: "result", slug: "report", at, text: "", sha256: "empty", verdict: "pending", reason: "pending" });
   state.ingress.arrived({ id: "received", channel: "local", identity: "person", chatKey: "room", kind: "text", chars: 1, at });
   state.ingress.decided("received", "admitted");
@@ -104,6 +108,7 @@ export async function exerciseOwners(root: string) {
       case "host/follow-up-budget.ts": assert.equal(next.follow.remaining("room"), state.follow.remaining("room")); break;
       case "agents/heard-record.ts": assert.equal(next.heard.get(actor.agentId, "said")?.speaker.by, "person"); break;
       case "host/outbox-drafts.ts": assert.equal(next.drafts.get("draft")?.status, "waiting"); break;
+      case "host/comments.ts": assert.equal(next.comments.get(comment.id)?.entries[0]?.text, "fix"); break; // queued after it: the restart sweep sends it
       case "host/routine-resolve.ts": assert.equal(next.resolutions.lastFor("report")?.verdict, "pending"); break;
       case "channels/ingress.ts":
         assert.equal(next.ingress.list({archived:true})[0]?.id, "received");

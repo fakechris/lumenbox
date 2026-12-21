@@ -116,6 +116,8 @@ const DECLARED: Record<string, SideEffect & { mixed?: boolean; readActions?: rea
   AskSecret: { tier: "self" },
   HandOverDesktop: { tier: "self" },
   ShowUI: { tier: "self" },
+  // Answers and resolves a comment on the agent's own work, where the person left it (INV-3346).
+  Comments: { tier: "self" },
   // One thing said to the person this turn is for, where they already are (INV-1853): no evidence that anything was sent anywhere else.
   Tell: { tier: "self" }, Reminder: { tier: "self" }, // a note to itself for later (INV-1878): what its turn then sends is gated as that turn's
   // Staged only; nothing is shared until the person publishes it from the card.
