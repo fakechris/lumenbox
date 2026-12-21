@@ -1233,15 +1233,12 @@ export const STEPS = [
         await c.idle(); c.failTranscriptReads = false;
         await until(c.page, async () => (await c.seen()).unread === 0, 30000); await c.idle();
       } finally { c.failTranscriptReads = false; c.page.off("request", notePrompt); await c.page.unroute("**/api/transcript**", failTranscript); }
-      // Known defect (reported with INV-2388): the two messages are recorded as one entry once taken in, and drawn as one
-      // bubble. Seen, it is said as known and the walk goes on with the bubble as the page has it; fixed, this passes plainly.
-      const joined = `${c.w.queued1} ${c.w.queued2}`;
-      c.merged = (await c.seen()).bubbles.some(bubble => bubble.text === joined);
-      if (c.merged) c.said.splice(c.said.indexOf(c.w.queued1), 2, joined);
     },
     expect: async (c, seen) => [...want(seen.unread === 0, `${seen.unread} mark(s) left`), ...want(inc(seen.visible, c.s.queuedDone), `no "${c.s.queuedDone}"`),
+      ...want(seen.bubbles.filter(b => b.text === c.w.queued1 || b.text === c.w.queued2).map(b => b.text).join("\n") === [c.w.queued1, c.w.queued2].join("\n"),
+        "queued messages must remain two separate bubbles in order, each shown once"),
       ...want(c.failedTranscriptReads > 0, "the synthetic transcript read failure was not exercised"), ...want(c.recoveryPromptPosts === 0, `${c.recoveryPromptPosts} prompt(s) were resubmitted during transcript recovery`)],
-    known: c => (c.merged ? "the two messages became one bubble once taken in (one transcript entry \"A\\n\\nB\")" : undefined),
+    reload: "after both queued messages were taken in as separate bubbles",
     needs: 0,
   },
   {
@@ -2693,14 +2690,23 @@ export const STEPS = [
     // search and export used to go through all of the agent's conversations, and its other topics were marked as read.
     name: "a run's page is what search, export, its link and the read marks act on: that run, and nothing else of the agent's",
     act: async c => {
-      const name = "WALK-ROUTINE-RESULT", viewed = [];
+      const name = "WALK-ROUTINE-RESULT", viewed = [], reads = [];
       await c.open();
-      const note = request => { if (new URL(request.url()).pathname === "/api/agents/viewed") viewed.push(request.postDataJSON()?.conversation ?? "main"); };
-      c.page.on("request", note);
+      const note = request => {
+        const url = new URL(request.url());
+        if (url.pathname === "/api/agents/viewed") viewed.push(request.postDataJSON()?.conversation ?? "main");
+        if (url.pathname === "/api/schedules/runs/process") reads.push(url.searchParams.get("run"));
+      };
       if (!await c.page.locator("#screen").isVisible()) await c.page.locator("#screen-toggle").click();
       await c.page.locator('[data-screen="routines"]').click();
       await c.page.locator("#screen .side-tab .row").filter({ hasText: name }).locator(".open").click();
-      await c.page.locator("#screen .side-tab .kid .open").first().click();
+      // The routine list is still beside main. Its initial transcript can finish while the list opens.
+      // Observe the transition into the run, including the click itself, after main has actually loaded.
+      const run = c.page.locator("#screen .side-tab .kid .open").first();
+      await run.waitFor({ state: "visible" });
+      await c.page.waitForFunction(() => chat.conversation === "main" && chat.loadedFor === chat.agentId && !chat.loading);
+      c.page.on("request", note);
+      await run.click();
       const thread = c.page.locator("#view .thread");
       if (!await until(c.page, async () => inc(await thread.innerText().catch(() => ""), "Result from run 2"), 5000, 100)) throw new Error("the run did not open in the middle");
       c.scopeConversation = await c.page.evaluate(() => chat.conversation);
@@ -2720,6 +2726,7 @@ export const STEPS = [
       c.scopeLink = await c.page.evaluate(() => sessionLink());
       await c.page.waitForTimeout(500);
       c.page.off("request", note);
+      c.scopeReadRun = reads.includes(new URL(c.scopeLink, c.page.url()).searchParams.get("run"));
       c.scopeViewedElsewhere = viewed.filter(where => where !== c.scopeConversation);
       await c.page.locator("#session-crumb button").first().click(); await until(c.page, () => c.page.evaluate(() => chat.conversation === "main" && chat.loadedFor === chat.agentId), 10000, 100);
       await c.page.locator("#screen-close").click();
@@ -2729,6 +2736,7 @@ export const STEPS = [
       ...want(!inc(c.scopeFindsOther, "Result from run 1"), `search on a run's page found another run's words: ${c.scopeFindsOther}`),
       ...want(inc(c.scopeExport, "Result from run 2") && !inc(c.scopeExport, "Result from run 1"), `the export of a run's page is not that run alone: ${c.scopeExport.slice(0, 600)}`),
       ...want(/[?&]session=/.test(c.scopeLink) && /[?&]run=/.test(c.scopeLink), `the link of a run's page does not name the run: ${c.scopeLink}`),
+      ...want(c.scopeReadRun, "the selected run was not read from its own record"),
       ...want(c.scopeViewedElsewhere.length === 0, `opening a run marked other conversations as read: ${JSON.stringify(c.scopeViewedElsewhere)}`),
     ],
     needs: 0,

@@ -5,21 +5,31 @@
  * Cmd/Ctrl+, to open and Esc to return to the previous conversation.
  */
 export const NEXT_SETTINGS_WORKSPACE_CSS = `
-.settings-shell { display: grid; grid-template-columns: 236px minmax(0, 1fr); gap: 20px; max-width: 1120px; align-items: start; }
-.settings-nav { position: sticky; top: 0; background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 12px 10px; display: flex; flex-direction: column; gap: 10px; }
+.settings-shell { display: grid; grid-template-columns: 212px minmax(0, 1fr); gap: 20px; max-width: 1120px; align-items: start; }
+.settings-nav { position: sticky; top: 0; max-height: calc(100dvh - 128px); overflow: auto; padding-right: 10px; border-right: 1px solid var(--border); display: flex; flex-direction: column; gap: 10px; }
 .settings-group { display: flex; flex-direction: column; gap: 2px; }
 .settings-group-title { font-size: 11.5px; font-weight: 600; color: var(--muted); letter-spacing: .04em; padding: 4px 10px 2px; }
 .settings-item { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; text-align: left; padding: 8px 10px; border-radius: 9px; font-size: 13.5px; color: var(--soft); }
-.settings-item:hover { background: var(--bg); color: var(--text); }
+.settings-item:hover { background: var(--rail); color: var(--text); }
 .settings-item[aria-current="page"] { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
 .settings-stage { min-width: 0; display: flex; flex-direction: column; gap: 12px; }
 .settings-stage-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding-bottom: 10px; border-bottom: 1px solid var(--border); }
 .settings-stage-head h2 { margin: 0; font-size: 18px; font-weight: 600; }
 .settings-stage-head p { margin: 4px 0 0; color: var(--muted); font-size: 13px; }
 .settings-stage .setting { max-width: none; }
+.settings-stage > .setting { border: none; border-bottom: 1px solid var(--border); border-radius: 0; background: none; padding: 8px 0 20px; margin: 0; }
+.settings-stage > .setting > .group { font-size: 15px; color: var(--text); letter-spacing: 0; }
+.settings-stage > .setting > .list > button.row { margin: 0; padding: 11px 8px; border: 0; border-radius: 8px; background: transparent; }
+.settings-stage > .setting > .list > button.row::after { content: "›"; color: var(--muted); font-size: 18px; }
+.settings-stage > .setting > .list > button.row:hover { background: var(--rail); }
 @media (max-width: 860px) {
-  .settings-shell { grid-template-columns: 1fr; gap: 12px; }
-  .settings-nav { position: static; }
+  .settings-shell { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+  .settings-nav { position: static; padding: 0 0 8px; max-height: none; overflow: visible; border: 0; border-bottom: 1px solid var(--border); gap: 4px; }
+  .settings-group { flex-flow: row wrap; }
+  .settings-group-title { width: 100%; }
+  .settings-item { width: auto; padding: 6px 10px; }
+  .settings-stage-head { flex-wrap: wrap; }
+  .settings-stage > .setting > .list > button.row { flex-wrap: nowrap; }
 }
 `;
 

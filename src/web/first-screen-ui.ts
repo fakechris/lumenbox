@@ -13,7 +13,10 @@ export const FIRST_SCREEN_CSS = `
 .sandbox-line .act { padding: 3px 10px; font-size: 12px; margin-right: 30px; }
 .sandbox-head { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; padding: 4px 8px; border-radius: 8px; text-align: left; font-size: 12px; font-weight: 600; color: var(--muted); letter-spacing: .04em; }
 .sandbox-head[aria-pressed="true"] { color: var(--text); }
-.sandbox-state { font-weight: 500; }
+.sandbox-head > span:first-child { min-width: 0; text-overflow: ellipsis; white-space: nowrap; overflow: hidden; }
+.sandbox-state { font-weight: 500; flex: none; letter-spacing: 0; }
+.sandbox-line:has(.act) .sandbox-head { flex-direction: column; align-items: flex-start; gap: 1px; }
+.sandbox-line:has(.act) .sandbox-head > span:first-child { max-width: 100%; }
 .sandbox-state[data-state="failed"] { color: var(--bad); } .sandbox-state[data-state="preparing"] { color: var(--blue); }
 .sandbox-why { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; margin: 0 8px 6px; padding: 8px 10px; border-radius: 10px; background: var(--bad-soft); color: var(--bad); font-size: 13px; }
 .sandbox-why[data-state="stopped"], .sandbox-why[data-state="preparing"] { background: var(--rail); color: var(--soft); }
@@ -40,7 +43,8 @@ function sandboxTitle(box) { return box.yours ? t("ui.first.yours") : box.name; 
 function sandboxHeading(box) {
   var line = el("div", "sandbox-line"), head = el("button", "sandbox-head");
   head.setAttribute("aria-pressed", String(box.id === chat.box));
-  head.appendChild(el("span", "", sandboxTitle(box) + " ·"));
+  head.title = sandboxTitle(box);
+  head.appendChild(el("span", "", head.title + " ·"));
   var state = el("span", "sandbox-state", t("ui.first.state." + box.state)); state.dataset.state = box.state;
   head.appendChild(state);
   head.addEventListener("click", function () { if (box.id && box.id !== chat.box) { chat.box = box.id; setChatTarget(""); render(); } });
