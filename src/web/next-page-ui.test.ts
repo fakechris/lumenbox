@@ -4441,10 +4441,19 @@ test("in-conversation entity pills, structured Review / Diff pane, and local hos
   // 2. Entity pills click opens the Review pane with that ref.
   const openedRefs: string[] = [];
   const renderEntityPills = pageFunction("renderEntityPills", {
+    next: { agents: { a: { id: "a" } } }, chat: { agentId: "a" },
+    reviewTasks: pageFunction("reviewTasks", {
+      taskRows: () => [{ assigneeId: "a", title: "lumenbox#1000 and INV-2547" },
+        { assigneeId: "b", title: "EXT-123" }, { assigneeId: "a", title: "EXT-456", other: true }],
+      sessionHolds: (row: { other?: boolean }) => !row.other,
+    }),
+    matchReviewTask: pageFunction("matchReviewTask", { extractEntityRefs }),
     el: makeEl, extractEntityRefs, openReviewPane: (ref: string) => openedRefs.push(ref),
   }) as (node: Fake, text: string) => void;
   const msg = makeEl("div", "msg");
-  renderEntityPills(msg, "See lumenbox#1000 and INV-2547");
+  renderEntityPills(msg, "EXT-123 EXT-456 EXT-789");
+  assert.equal(msg.kids.length, 0);
+  renderEntityPills(msg, "See lumenbox#1000 and INV-2547 or EXT-789");
   assert.equal(msg.kids[0]!.cls, "entity-strip");
   assert.equal(msg.kids[0]!.kids.length, 2);
   msg.kids[0]!.kids[0]!.press!();

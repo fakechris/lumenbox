@@ -133,3 +133,14 @@ test("a person's question in a routine thread gets no run-only tools", async () 
     else process.env.AGENTBOX_HOME = previousHome;
   }
 });
+
+test("a report owed to the owner separates earlier gaps from current delivery obligations", () => {
+  const main = triggerPrompt("Inventory", "/inventory", "daily", "main", undefined, "always");
+  assert.match(main, /earlier gap alone does not block/);
+  assert.match(main, /unconfirmed delivery owed by this run blocked/);
+  for (const destination of [undefined, "group"]) {
+    const other = triggerPrompt("Inventory", "/inventory", "daily", destination, undefined, "always");
+    assert.doesNotMatch(other, /earlier gap alone/);
+    assert.match(other, /unverified delivery owed by this run as blocked/);
+  }
+});

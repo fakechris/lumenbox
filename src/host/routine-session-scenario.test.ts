@@ -389,3 +389,36 @@ test("a missing outcome gets one declaration-only round without rewriting the sa
     try { assert.deepEqual(episode.score.refusals, []); } finally { episode.cleanup(); rmSync(dir, { recursive: true, force: true }); }
   }
 });
+
+test("a blocked scheduled report gives its owner one status across restart and keeps the draft private", async () => {
+  const dir = tempDir("routine-owner-status-");
+  const result = await runEpisode({
+    team: [{ name: "Nova" }], says: [],
+    script: ({ messages }) => JSON.stringify(messages.at(-1)).includes("Routine outcome recorded")
+      ? { say: "private diagnostic" }
+      : { call: "ReportRoutineOutcome", input: { outcome: "blocked", needsHuman: "credential" } },
+    drive: async ({ bus, registry, frontId }) => {
+      const { parseSchedule } = await import("./schedule.ts");
+      const parsed = parseSchedule("@every 1h");
+      assert.ok("schedule" in parsed);
+      const world = await routineWorld({ bus, registry, frontId }, dir, () => [{
+        slug: "inventory", name: "Inventory", path: "/home/box/work/skills/inventory/SKILL.md", schedule: parsed.schedule,
+        deliver: "main", deliverWhen: "always", whenIdle: "run",
+      }]);
+      const scheduler = world.start();
+      await scheduler.tick();
+      await world.settled();
+      assert.equal(scheduler.runs("inventory")[0]?.outcome, "blocked");
+      assert.deepEqual(world.help, ["inventory/" + frontId + "/credential"]);
+      await world.start().tick();
+      await world.settled();
+      assert.deepEqual(world.pushed, []);
+      const main = registry.readTranscript(frontId) as { text: string }[];
+      assert.equal(main.length, 1);
+      assert.match(main[0]!.text, /inventory/);
+      assert.doesNotMatch(main[0]!.text, /diagnostic/);
+    },
+  });
+  result.cleanup();
+  rmSync(dir, { recursive: true, force: true });
+});

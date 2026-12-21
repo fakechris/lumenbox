@@ -215,6 +215,8 @@ export const UI_NEXT_WORKSPACE: Record<string, readonly [zh: string, en: string]
   "ui.next.auto.delivery.queued": ["等待投递", "Queued for delivery"],
   "ui.next.auto.delivery.delivered": ["已送达", "Delivered"],
   "ui.next.auto.report.history": ["报告已存入运行记录，未设置自动投递", "Report saved in run history. No automatic delivery configured."],
+  "ui.next.auto.notice.saved": ["仅状态通知已写入主对话", "Only a status notice was saved in the main conversation"],
+  "ui.next.auto.notice.unconfirmed": ["主对话状态通知未确认", "Main conversation status notice unconfirmed"],
   "ui.next.auto.report.main": ["报告目标为智能体主对话", "Report destination is the agent’s main conversation"],
   "ui.next.auto.report.channel": ["报告目标为外部会话", "Report destination is an external chat"],
   "ui.next.auto.delivery.ledger": ["仅保留运行记录", "Keep in run history"],

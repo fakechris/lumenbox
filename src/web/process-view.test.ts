@@ -146,6 +146,12 @@ test("the latest terminal outcome wins over a successful draft without mixing ru
     assert.ok(last);
     return last;
   };
+  for (const delivered of [true, false]) {
+    const [row] = scheduleRows([{ slug: "dispatch" }], [{ ...base, ownerStatus: true, delivered }], access);
+    assert.deepEqual(row, { slug: "dispatch", lastResult: {
+      at: base.at, run: "r1", result: "done", text: base.text, ownerStatus: delivered ? "saved" : "unconfirmed",
+    } });
+  }
   const failure = project({ deliveryError: "sensitive transport detail" }, "r1");
   assert.equal(failure.result, "blocked");
   assert.equal(failure.delivery, "unconfirmed");

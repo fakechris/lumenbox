@@ -316,6 +316,7 @@ function runStartedBy(run) {
 
 /** How a result's delivery stands, in words: sent, failed, waiting, withheld, or kept here and sent nowhere. */
 function runDeliveryWords(result) {
+  if (result.ownerStatus) return t(result.delivered ? "ui.next.auto.notice.saved" : "ui.next.auto.notice.unconfirmed");
   if (result.silent) return t("ui.next.auto.sent.silent", { reason: result.silent.reason || "" });
   if (!result.deliver) return t("ui.next.auto.sent.nowhere");
   if (result.verdict === "silent") return t("ui.next.auto.sent.silent", { reason: result.reason || "" });
@@ -586,9 +587,9 @@ function renderAuto(view) {
         var outcome = last.result && MSG["ui.next.auto.outcome." + last.result] ? t("ui.next.auto.outcome." + last.result) : last.result;
         if (last.executionResult && last.delivery && MSG["ui.next.auto.outcome." + last.executionResult])
           outcome = t("ui.next.auto.execution", { result: t("ui.next.auto.outcome." + last.executionResult) });
-        var target = last.reportTarget ? t("ui.next.auto.report." + last.reportTarget) : "";
+        var target = last.ownerStatus ? t("ui.next.auto.notice." + last.ownerStatus) : last.reportTarget ? t("ui.next.auto.report." + last.reportTarget) : "";
         var delivery = last.delivery ? t("ui.next.auto.delivery." + last.delivery) : "";
-        var detail = routine.process && !delivery ? last.text || last.reason : "";
+        var detail = (last.ownerStatus || routine.process) && !delivery ? last.text || last.reason : "";
         body.appendChild(el("div", "why", [t("ui.next.auto.previous"), outcome, target, delivery, detail].filter(Boolean).join(" · ")));
       }
     }

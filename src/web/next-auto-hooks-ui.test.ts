@@ -209,3 +209,14 @@ test("a saved report without a destination does not imply delivery", async () =>
   assert.match(at.row("Daily report").text(), /No automatic delivery configured/);
   assert.doesNotMatch(at.view.text(), /private detail/);
 });
+
+test("a private status is distinct from a delivered report", async () => {
+  for (const ownerStatus of ["saved", "unconfirmed"]) {
+    const at = page("driver", {}, [{ ...ROUTINES[1], lastResult: { ownerStatus, result: "done", text: "No full report" } }]);
+    at.draw(); await at.settle();
+    const text = at.row("Daily report").text();
+    assert.match(text, /No full report/);
+    assert.match(text, ownerStatus === "saved" ? /Only a status notice/ : /status notice unconfirmed/);
+    assert.doesNotMatch(text, /Delivered/);
+  }
+});

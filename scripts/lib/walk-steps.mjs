@@ -1858,7 +1858,7 @@ export const STEPS = [
       const externalReference = "https://example.test/reference";
       await c.page.evaluate(({ path, missingPath, deletedFolderPath, externalReference }) => {
         const tick = String.fromCharCode(96);
-        const message = "Report: [Generated brief](" + path + ")\n\nPath: " + path + "\nInline: " + tick + path + tick + "\nMissing: [Missing artifact](" + missingPath + ")\nDeleted folder: [Deleted-folder artifact](" + deletedFolderPath + ")\nExternal: [Public reference](" + externalReference + ")";
+        const message = "Report: [Generated brief](" + path + ")\n\nPath: " + path + "\nInline: " + tick + path + tick + "\nMissing: [Missing artifact](" + missingPath + ")\nDeleted folder: [Deleted-folder artifact](" + deletedFolderPath + ")\nExternal: [EXT-71832](" + externalReference + ")";
         chat.entries = chat.entries.concat([{ kind: "text", role: "assistant", text: message }]);
         render();
       }, { path: c.workspacePath, missingPath: c.missingPath, deletedFolderPath: c.deletedFolderPath, externalReference });
@@ -1867,6 +1867,7 @@ export const STEPS = [
       c.artifactHref = await artifactLink.getAttribute("href");
       c.artifactPath = await artifactLink.getAttribute("aria-label");
       const externalLink = c.page.locator('a[href="https://example.test/reference"]');
+      c.emptyReviewButtons = await c.page.locator(".entity-pill").filter({ hasText: "EXT-71832" }).count();
       c.externalHref = await externalLink.getAttribute("href");
       c.externalClass = await externalLink.getAttribute("class");
       c.pathLinkTexts = (await c.page.locator(".workspace-file-path").allTextContents()).filter(path => path === c.workspacePath);
@@ -2190,6 +2191,7 @@ export const STEPS = [
       ...want(c.openedWorkspacePath === c.workspacePath, `the Files navigation contract received ${JSON.stringify(c.openedWorkspacePath)} instead of ${JSON.stringify(c.workspacePath)}`),
       ...want(c.previewBox === c.workspaceBox && c.previewHeading === "Synthetic workspace report", "the current Box did not load its real file preview"),
       ...want(c.artifactHref === "#" && c.artifactPath === c.workspacePath, "the generated Markdown href was not intercepted for its exact Box path"),
+      ...want(c.emptyReviewButtons === 0, "an external reference with no matching local task offered an empty review pane"),
       ...want(c.externalHref === "https://example.test/reference" && !String(c.externalClass ?? "").includes("workspace-file-path"), "an external Markdown link was changed into a sandbox-file link"),
       ...want(c.seededNames.includes("report.md") && c.seededNames.includes("access-denied-47.txt") && c.commaFileNames.every(name => c.seededNames.includes(name)), "synthetic Files were not present in the current Box"),
       ...want(c.rawPreview === "# Synthetic workspace report\n\nFictional acceptance content.", "the raw view did not preserve the uploaded file"),

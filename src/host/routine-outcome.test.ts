@@ -178,6 +178,41 @@ test("runRoutine marks undeclared turns as unreported, honors structured outcome
     assert.equal(done.result, "done");
     assert.equal(results.lastFor("alerts-check")?.result, "done");
     assert.deepEqual(delivered, []);
+
+    // Only a scheduled always-to-main run may replace a missing report with a host status.
+    const notices: string[] = [];
+    const runWindow = (deliver: string, deliverWhen: "always" | "changed", how: "unreported" | "help" | "done" | "empty" | "failed") => {
+      const host = makeHost((agent, conv) => {
+        if (how === "help") live.declared = { outcome: "blocked", needsHuman: "input" };
+        if (how === "failed") live.declared = { outcome: "failed", reason: "private failure" };
+        if (how === "done" || how === "empty") live.declared = { outcome: "done" };
+        if (how !== "empty") registry.appendTranscript(agent, { role: "assistant", text: how === "done" ? "report" : "private draft", at: new Date().toISOString() }, conv);
+      });
+      host.mainReport = (_, text) => { notices.push(text); return { delivered: true }; };
+      return runRoutine(host, { agent: mia.id, prompt: "[scheduled] run", slug: "brief", deliver, deliverWhen,
+        run: Object.assign(fresh() as object, { trigger: "window",
+          ...(how !== "done" ? { incident: { send: () => assert.fail("status reserved a report") } } : {}),
+        }) as never });
+    };
+    assert.equal((await runWindow("main", "always", "help")).code, "help_input");
+    assert.equal((await runWindow("main", "always", "unreported")).result, "unreported");
+    assert.equal((await runWindow("main", "always", "failed")).result, "failed");
+    assert.equal((await runWindow("main", "always", "empty")).result, "done");
+    assert.equal(live.reconcile, undefined, "the status must not disable retries");
+    assert.equal(results.lastFor("brief")?.ownerStatus, true);
+    assert.equal(results.lastFor("brief")?.delivered, true);
+    assert.equal(results.lastFor("brief", { deliveredOnly: true }), undefined);
+    await runWindow("main", "changed", "help");
+    await runWindow("group", "always", "failed");
+    assert.deepEqual(delivered, []);
+    assert.equal(notices.length, 4);
+    for (const notice of notices) {
+      assert.match(notice, /brief/);
+      assert.doesNotMatch(notice, /private/);
+    }
+    await runWindow("main", "always", "done");
+    assert.equal(notices[4], "report");
+    assert.equal(results.lastFor("brief", { deliveredOnly: true })?.text, "report");
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

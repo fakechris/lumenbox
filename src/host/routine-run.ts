@@ -40,6 +40,7 @@ export type RoutineEnd = { result: RunResult; reason?: string; code?: string; mo
 export function buildRoutineHost(host: {
   providerOf: (agent: string) => import("./provider.ts").ProviderProfile;
   mainReport?: RoutineRunHost["mainReport"];
+  reportLocale?: RoutineRunHost["reportLocale"];
   registry: RoutineRunHost["registry"];
   bus: RoutineRunHost["bus"];
   turns: RoutineRunHost["turns"];
@@ -61,6 +62,7 @@ export function buildRoutineHost(host: {
   const log = (line: string) => console.error(`[routine] ${line}`);
   return {
     modelFor: (key, agent) => routineModel(key, agent, () => host.providerOf(agent)),
+    reportLocale: host.reportLocale,
     mainReport: host.mainReport, registry: host.registry, bus: host.bus, turns: host.turns, usage: host.usage, generations: host.generations, desktops: host.borrowed, owed: host.owed, log,
     prompt: host.prompt, settleIn: host.settleIn, forks: host.forks, ...(host.chatOf !== undefined ? { chatOf: host.chatOf } : {}), reconcile: host.reconcile,
     delivery: record => ({
@@ -79,6 +81,7 @@ export function readRecentChatLines(entries: readonly { role?: string; kind?: st
 }
 
 export interface RoutineRunHost {
+  reportLocale?: ((agentId: string) => import("../i18n/locale.ts").Locale) | undefined;
   mainReport?: ((agentId: string, text: string) => DeliveryOutcome) | undefined;
   registry: Pick<AgentRegistry, "resolve" | "boxOf" | "readTranscript" | "contextStore" | "readDurableState" | "writeCheckpoints"> & Partial<Pick<AgentRegistry, "listBoxes">>;
   bus: Pick<AgentBus, "workAttention" | "pauseOf" | "dropAdmissionsWhere" | "isActive" | "heard"> & Partial<Pick<AgentBus, "cutOffUntil" | "outcomeOf">>;
@@ -220,8 +223,11 @@ export async function runRoutine(host: RoutineRunHost, run: RoutineRunInput): Pr
   const said = replyAfter(entries, before).trim(), silent = silenceAfter(entries, before);
   // What the run declared and what the host held were recorded on the Run as the tools were called (INV-2973).
   const resolvedEnd = routine !== undefined ? routineRunEnd(ended(), run.run, silent?.silent) : ended();
-  if (isHelpCode(resolvedEnd.code)) return resolvedEnd;
-  const reported = routine !== undefined ? reportedLine(said, silent?.silent) : undefined;
+  const missing = run.run?.trigger === "window" && run.run.state === "taken" && !run.run.clarifying &&
+    run.origin === undefined && run.slug !== undefined && run.deliver === MAIN_CONVERSATION && run.deliverWhen === "always" &&
+    (resolvedEnd.result !== "done" || said === "" || silent?.silent !== undefined);
+  if (isHelpCode(resolvedEnd.code) && !missing) return resolvedEnd;
+  const reported = !missing && routine !== undefined ? reportedLine(said, silent?.silent) : undefined;
   if (run.run?.clarifying) return {
     ...resolvedEnd, ...(reported ? { said: reported } : {}),
     ...(resolvedEnd.result === "done" || resolvedEnd.result === "noop"
@@ -232,7 +238,7 @@ export async function runRoutine(host: RoutineRunHost, run: RoutineRunInput): Pr
   // The box was reconnected under the run (INV-1476): its result is the old incarnation's and is not delivered.
   if (stale()) return end;
   const slug = run.slug ?? run.identity ?? "ad-hoc";
-  const reconcile = run.slug === undefined || host.reconcile === undefined ? undefined : async () => host.reconcile!(run.slug!, run.agent, agentId, conversation, said);
+  const reconcile = missing || run.slug === undefined || host.reconcile === undefined ? undefined : async () => host.reconcile!(run.slug!, run.agent, agentId, conversation, said);
   if (host.delivery === undefined) {
     // No ledger doors configured, but what it committed to is still written down and opens its next run (INV-528, INV-2641).
     if (run.deliver === undefined) await reconcile?.();
@@ -263,7 +269,8 @@ export async function runRoutine(host: RoutineRunHost, run: RoutineRunInput): Pr
   const resolved = await finishRoutineRun(
     { ...source, slug, result: end.result, agentId, agentName: record.profile.name, deliver, current: run.current,
       ...(run.run?.source?.key === slug && host.registry.listBoxes?.().length === 1 ? { singleSandbox: true } : {}),
-      ...(run.deliverWhen !== undefined ? { deliverWhen: run.deliverWhen } : {}), said, ...(silent ?? {}) },
+      ...(run.deliverWhen !== undefined ? { deliverWhen: run.deliverWhen } : {}),
+      ...(missing ? { ownerStatus: host.reportLocale?.(agentId) ?? "zh", said: "" } : { said, ...(silent ?? {}) }) },
     {
       ...delivery, ...(!local && attachNext ? { attachNext } : {}), ...(reconcile !== undefined ? { reconcile } : {}),
       // No door configured is not a delivery: the result stays retryable.
@@ -273,6 +280,13 @@ export async function runRoutine(host: RoutineRunHost, run: RoutineRunInput): Pr
           if (!local && door) return door(chatKey, text, fromAgentId, urgent, incident);
           return { delivered: false, notSent: true, why: "no chat door is configured" };
         };
+        // A host status is a private transcript append. It has its own result receipt and
+        // must neither reserve a business send nor suppress the scheduler's normal retries.
+        if (missing) {
+          if (!local || run.run?.state !== "taken" || run.run.resources?.active === false || stale())
+            return { delivered: false, notSent: true, why: "Inactive owner report window" };
+          return send();
+        }
         if (run.run) run.run.reconcile = true;
         if (run.run?.incident) return run.run.incident.send(local ? `main/${agentId}` : chatKey, "deliver_report", text, send);
         const id = randomUUID();
@@ -284,6 +298,8 @@ export async function runRoutine(host: RoutineRunHost, run: RoutineRunInput): Pr
     }
   );
   // The result ledger retains execution success. The schedule owes delivery, not another execution.
+  // A receipt for the host status cannot resolve an existing help request or change the work outcome.
+  if (missing) return end;
   if (resolved.deliveryError !== undefined) return { ...end, result: "blocked", code: "delivery_unconfirmed", reason: resolved.deliveryError };
   if (resolved.queued) return { ...end, result: "partial", code: "delivery_queued", reason: "Queued for delivery" };
   return "delivered" in resolved && resolved.delivered !== undefined ? { ...end, found: resolved.delivered } : end;

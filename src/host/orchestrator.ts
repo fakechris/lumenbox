@@ -278,7 +278,7 @@ export interface OrchestratorOptions {
    * into another box's room is the cross-box leak Octop closes with an ownership check
    * on the session (`delivery.py:72-75`), and we had nothing.
    */
-  /** The main conversation and external channels have separate delivery paths. */
+  reportLocale?: RoutineRunHost["reportLocale"];
   mainReport?: RoutineRunHost["mainReport"];
   deliverToChat?: (chatKey: string, text: string, fromAgentId?: string, exempt?: boolean, incident?: string) => Promise<DeliveryOutcome>; // urgent reports are exempt (INV-1576)
   deliverRoutineOutbound?: (chatKey: string, text: string, meta: RoutineDelivery) => Promise<DeliveryOutcome>;
@@ -2469,7 +2469,7 @@ export class Orchestrator {
   }
 
   private routineHost(): RoutineRunHost {
-    return buildRoutineHost({ providerOf: agent => this.runtimeOf(agent).provider,
+    return buildRoutineHost({ reportLocale: this.options.reportLocale, providerOf: agent => this.runtimeOf(agent).provider,
       registry: this.registry, bus: this.bus, turns: this.turns, usage: this.usage, generations: this.generations, borrowed: this.borrowed, owed: owedWorldOf(this),
       prompt: (agent, text, options) => this.prompt(agent, text, options.childScope?.principalId ? {userId: options.childScope.principalId} : undefined, options),
       settleIn: (agentId, conversation) => this.settleIn(agentId, conversation),
