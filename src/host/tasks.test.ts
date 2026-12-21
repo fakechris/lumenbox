@@ -553,6 +553,8 @@ test("turnFinished clears a stale channel failure-blocked status on subsequent s
   const agentBlocked = store.create({ title: "Need auth", requester: "chris", assigneeId: "mia" })!;
   store.update(agentBlocked.id, { status: "blocked", note: "请你做：在钉钉里确认授权" }, "mia");
   assert.equal(store.turnFinished(agentBlocked.id)!.task.status, "blocked", "an agent-chosen blocked state survives turnFinished");
+  store.turnFailed(agentBlocked.id, "Request timed out."); // INV-2815: a failure on a card already blocked does not take over its reason
+  assert.equal(store.turnFinished(agentBlocked.id)!.task.status, "blocked", "and survives a failed turn followed by a successful one");
 
   store.setPursuit(agentBlocked.id, p => ({ ...p, status: "complete" }), "answered after 0 continuation(s)", undefined, undefined, {
     workId: "w-1", objective: agentBlocked.title, status: "active", completion: "answer", checklist: [],

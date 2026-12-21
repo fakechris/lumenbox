@@ -566,13 +566,16 @@ function proposeClose(task: Task, reason: string, by: string, now: Date): Transi
   return { task: next };
 }
 
-function opposeClose(task: Task, note: string | undefined, by: string, now: Date): Transition {
+function opposeClose(task: Task, note: string | undefined, by: string, now: Date, world: TransitionWorld): Transition {
   if (task.closeProposal === undefined) return refuse("no-proposal", `${task.id} has no close proposal to object to.`);
   if (by !== task.requester && !HARNESS_ACTORS.has(by) && by !== task.reviewerId) {
     return refuse("owner-objects", `Only ${task.requester}${task.reviewerId !== undefined ? ` or ${task.reviewerId}` : ""} can object to closing ${task.id}.`);
   }
-  const at = now.toISOString();
-  const line: NewTaskChange = { at, by, origin: "system", note: `objected to closing${note !== undefined && note.trim() !== "" ? `: ${note.trim().slice(0, 300)}` : ""}` };
+  const at = now.toISOString(), said = note?.trim().slice(0, 300) ?? "";
+  // Words written with the objection are whoever wrote them speaking (INV-2815): a person's answer the request that waits on
+  // them, and reach the member. A bare press is the host recording a decision.
+  const origin = said === "" ? "system" : resolveOrigin(by, task.assigneeId, world.agents?.has(by) === true);
+  const line: NewTaskChange = { at, by, origin, note: `objected to closing${said !== "" ? `: ${said}` : ""}` };
   const next: Task = { ...task, updatedAt: at, history: withChange(task.history, line, HISTORY_LIMIT) };
   delete next.closeProposal;
   return { task: next };
@@ -653,7 +656,7 @@ function through(task: Task, move: TaskMove, by: string, now: Date, world: Trans
     case "withdraw": return withdraw(task, move.reason, by, now);
     case "nudge": return nudge(task, move.reason, now);
     case "propose-close": return proposeClose(task, move.reason, by, now);
-    case "oppose-close": return opposeClose(task, move.note, by, now);
+    case "oppose-close": return opposeClose(task, move.note, by, now, world);
     case "close-lapsed": return closeLapsed(task, now, world);
   }
 }
