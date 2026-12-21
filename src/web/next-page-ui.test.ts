@@ -5683,7 +5683,9 @@ test("model pane deduplicates initial load, isolates per-form drafts, keeps edit
         return d.promise;
       }
       const d = defer<unknown>();
-      (auxQueues[path] ??= []).push(d);
+      const queue = auxQueues[path] ?? [];
+      queue.push(d);
+      auxQueues[path] = queue;
       return d.promise;
     },
     postJson: (path: string, body: Record<string, unknown>) => nextPost ? nextPost(path, body) : Promise.resolve({}),
