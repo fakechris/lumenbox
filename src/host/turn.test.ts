@@ -946,6 +946,9 @@ test("an oversized history is summarised before the request, and the summary per
     assert.deepEqual(usage.since(0, 10).map(row => [row.kind, row.turnId]), [
       ["summarize", "summary-owner"], ["turn", "summary-owner"],
     ]);
+    const context = usage.calls.read(ada.id, "main", "summary-owner").calls[0]?.context;
+    assert.equal(context?.reductions[0]?.outcome, "summary");
+    assert.ok(context!.reductions[0]!.tokensBefore! > context!.reductions[0]!.tokensAfter!);
     assert.equal(summaryCalls.length, 1, "the summariser ran exactly once");
     assert.ok(
       summaryCalls[0]!.tools === undefined,
@@ -1011,13 +1014,14 @@ test("a turn still runs when the summariser fails", async () => {
       throw new Error("overloaded");
     });
 
+    const usage = new UsageLog(join(tempDir("trim-call-"), "usage.jsonl"));
     const events: { type: string }[] = [];
     await runTurn(
       ada,
       [{ id: "m-test", fromId: "user", fromName: "user", text: "carry on", priority: false, receivedAt: "" }],
       new AbortController().signal,
       {
-        client,
+        client, usage, turnId: "trim-owner",
         registry,
         bus,
         box: undefined,
@@ -1026,6 +1030,9 @@ test("a turn still runs when the summariser fails", async () => {
       }
     );
 
+    const context = usage.calls.read(ada.id, "main", "trim-owner").calls[0]?.context;
+    assert.equal(context?.reductions[0]?.outcome, "trim");
+    assert.doesNotMatch(JSON.stringify(context), /overloaded/);
     // The turn ran. A failure to summarise must not become a failure to work.
     assert.equal(capture.params.length, 1, "the turn was still sent");
 

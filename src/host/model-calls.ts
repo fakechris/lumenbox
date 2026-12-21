@@ -1,3 +1,4 @@
+import type { ModelContext } from "./model-context.ts";
 import { ModelCaptures } from "./model-capture.ts";
 import { randomUUID } from "node:crypto";
 import { mkdirSync, renameSync, statSync } from "node:fs";
@@ -8,6 +9,7 @@ import type { traceAttempts, Tracer } from "./trace.ts";
 export const LEDGER_KIND: LedgerKind = "feed";
 type Attempt = ReturnType<ReturnType<typeof traceAttempts>>;
 type Identity = {
+  context?: ModelContext;
   agentId: string; turnId: string; executionId: string; conversation: string; workId: string;
   continuation: number; round: number; attempt: number; provider: string; model: string;
 };
@@ -72,7 +74,7 @@ export class ModelCalls {
 }
 
 export function startModelCall(store: ModelCalls | undefined, tracer: Tracer | undefined, attr: Attempt,
-  scope: Pick<Identity, "agentId" | "workId" | "conversation" | "turnId">, agentName: string,
+  scope: Pick<Identity, "agentId" | "workId" | "conversation" | "turnId" | "context">, agentName: string,
   fingerprint: { stable: string; volatile: string; tools: string }, changed?: readonly string[]) {
   const call = store?.start({ ...scope, executionId: attr["agentbox.execution_id"], continuation: attr["agentbox.continuation"],
     round: attr["agentbox.round"], attempt: attr["agentbox.attempt"], provider: attr["gen_ai.system"], model: attr["gen_ai.request.model"] });
