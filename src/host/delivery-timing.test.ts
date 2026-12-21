@@ -7,6 +7,7 @@
  * once: the records agree when everything is quiet (the episode itself throws when they do not), the person hears
  * exactly one closing reply or none after a stop, and nothing is dispatched after a stop or a card let go.
  */
+import { UsageLog } from "./usage.ts";
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -179,10 +180,11 @@ test("a check a person authorized is not passed over by a turn that ends without
 // is after the turn that delivered it is over, so what they read is that turn's last word on it and not a half-made result.
 for (const meanwhile of ["nothing", "the same result said again from the web door", "new evidence from the web door"] as const) test(`a delegated piece ends with its turn and wakes whoever waits on it, with no person in between: ${meanwhile}`, async () => {
   const tasks = new TaskStore(join(tempDir("delivery-delegated-"), "tasks.jsonl"));
+  const usage = new UsageLog(join(tempDir("delegated-usage-"), "usage.jsonl"));
   const order: string[] = [], registryIds = { bob: "" };
   let bobCalls = 0, woken = "", seenAtWake = "", readBack = "";
   const episode = await runEpisode({
-    team: [{ name: "Ada" }, { name: "Bob" }], says: [], tasks,
+    team: [{ name: "Ada" }, { name: "Bob" }], says: [], tasks, usage,
     onBusEvent: found => { if (found.type === "turn_ended") order.push(`ended:${found.agentId}`); },
     script: ({ agent, opened, messages }) => {
       if (agent === "Ada") {
@@ -229,5 +231,19 @@ for (const meanwhile of ["nothing", "the same result said again from the web doo
     assert.doesNotMatch(woken, /totals corrected|First cut/, "the wake carries no result");
     assert.match(readBack, /Final: totals corrected\./);
     assert.doesNotMatch(readBack, /First cut/);
+    const ada = episode.registry.resolve("Ada").id;
+    const turn = usage.since(0, 100).find(row => row.agentId === ada && row.kind === "turn")!;
+    const inspect = (allowed: boolean) => usage.calls.read(ada, turn.conversation ?? "main", turn.turnId!, undefined,
+      { task: id => tasks.get(id), agent: id => allowed || id === ada });
+    const shown = inspect(true);
+    assert.equal(shown.calls[0]?.reads?.[0]?.task, "t2");
+    assert.equal(shown.calls[0]?.included?.length, 0);
+    assert.equal(shown.calls[1]?.included?.[0]?.task, "t2");
+    assert.ok(shown.children?.some(row => row.agentId === bob && row.retrieved));
+    assert.doesNotMatch(JSON.stringify(shown), /totals corrected|First cut/);
+    const denied = inspect(false);
+    assert.deepEqual(denied.children, []);
+    assert.deepEqual(denied.calls[0]?.reads, []);
+    assert.deepEqual(denied.calls[1]?.included, []);
   } finally { episode.cleanup(); }
 });

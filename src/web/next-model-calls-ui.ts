@@ -31,6 +31,27 @@ function drawCallContext(ctx) {
   });
   return box;
 }
+function modelChildren(got) {
+  var rows = got.children || [], box = el("details", "call-card");
+  box.appendChild(el("summary", "", t("ui.next.calls.children", {count:rows.length})));
+  if (!rows.length) { box.appendChild(el("div", "why", t("ui.next.calls.noLinks"))); return box; }
+  var start = Math.min.apply(null, rows.map(function (r) { return r.at; }));
+  var end = Math.max.apply(null, rows.map(function (r) { return r.at + (r.durationMs || 0); }));
+  var scale = 100 / Math.max(1, end - start);
+  rows.forEach(function (r) {
+    var line = el("div", "why", [r.agentId, r.task, r.fork, r.turnId].filter(Boolean).join(" · "));
+    line.appendChild(el("div", "", new Date(r.at).toLocaleString() + " · " +
+      (r.durationMs == null ? t("ui.next.calls.unknown") : r.durationMs + " ms")));
+    var track = el("div", "context-bar"), mark = el("span");
+    mark.style.marginLeft = ((r.at - start) * scale) + "%";
+    mark.style.width = ((r.durationMs || 0) * scale) + "%"; mark.style.minWidth = "2px";
+    track.appendChild(mark); line.appendChild(track); box.appendChild(line);
+    var facts = ["direct","delegated","submitted","received","retrieved"].filter(function (k) { return r[k]; });
+    box.appendChild(el("div", "why", facts.map(function (k) { return t("ui.next.calls." + k); }).join(" · ")));
+  });
+  if (got.truncated) box.appendChild(el("div", "why", t("ui.next.diag.truncated")));
+  return box;
+}
 function drawModelCall(row) {
   var result = row.result || {}, card = el("details", "call-card");
   var metric = function (value, unit) { return typeof value === "number" ? String(value) + (unit || "") : "—"; };
@@ -45,6 +66,11 @@ function drawModelCall(row) {
   card.appendChild(el("div", "why", [result.responseModel, result.stop, result.failure].filter(Boolean).join(" · ")));
   card.appendChild(el("code", "why", row.id));
   if (row.context) card.appendChild(drawCallContext(row.context));
+  ["reads","included"].forEach(function (key) {
+    (row[key] || []).forEach(function (item) {
+      card.appendChild(el("div", "why", [t("ui.next.calls." + key), item.task, item.file || item.version].filter(Boolean).join(" · ")));
+    });
+  });
   var view = row.capture;
   if (!view) card.appendChild(el("div", "why", t("ui.next.calls.noContent")));
   else {
@@ -72,6 +98,7 @@ function showModelCalls(button, entry, agentId) {
     panel.replaceChildren();
     if (got.partial) panel.appendChild(el("div", "why", t("ui.next.calls.partial")));
     else if (!got.calls.length) panel.appendChild(el("div", "why", t("ui.next.calls.none")));
+    if (got.calls.length) panel.appendChild(modelChildren(got));
     got.calls.forEach(function (row) { panel.appendChild(drawModelCall(row)); });
   }, function () {
     if (panel.firstChild === pending) pending.textContent = t("ui.next.calls.error");

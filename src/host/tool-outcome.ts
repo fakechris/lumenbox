@@ -19,6 +19,7 @@ export function decorateToolOutcome(outcome: ToolOutcome, id: string, network: P
 }
 
 export interface ToolOutcome {
+  resultRead?: import("./model-links.ts").ResultRead;
   pendingJob?: import("../protocol/index.ts").JobStartedResult;
   snapshotId?: string; url?: string; sent?: boolean; navigated?: boolean; // browser batch step evidence
   /** Explicit disposition on the last successful whole-plan write. */

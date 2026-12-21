@@ -69,7 +69,11 @@ export function taskResult(task: Task | undefined, reader: string): { text: stri
  */
 export async function taskResultTool(board: TaskStore, input: Record<string, unknown>, context: Pick<ToolContext, "agent" | "box" | "boxKind" | "boxWorkDir">): Promise<ToolOutcome> {
   const found = board.get(String(input.id ?? "")), wanted = typeof input.deliverable === "string" ? input.deliverable.trim() : "";
-  if (wanted === "") return taskResult(found, context.agent.id);
+  if (wanted === "") {
+    const answer = taskResult(found, context.agent.id);
+    const delivery = found && !answer.isError && (found.status === "done" || found.status === "review") && deliveredWith(found);
+    return delivery && found ? { ...answer, resultRead: { task: found.id, version: delivery.version } } : answer;
+  }
   const may = standing(found, context.agent.id);
   if (!("task" in may)) return { ...may, isError: true };
   const task = may.task;
@@ -81,5 +85,5 @@ export async function taskResultTool(board: TaskStore, input: Record<string, unk
   const dir = `${workDir({ kind: context.boxKind, workDir: context.boxWorkDir })}/${RECEIVED_DIR}/${task.id}/${item.id}`, path = `${dir}/${item.name}`;
   await context.box.exec(`mkdir -p '${dir.replace(/'/g, `'\\''`)}'`, { actor: "host:task-result" });
   await context.box.uploadFile(path, bytes.toString("base64"));
-  return { text: `${item.id} ${item.name} from ${task.id} (${item.size} bytes, as delivered) is at ${path}.` };
+  return { resultRead: { task: task.id, file: item.id }, text: `${item.id} ${item.name} from ${task.id} (${item.size} bytes, as delivered) is at ${path}.` };
 }

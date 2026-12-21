@@ -1,3 +1,4 @@
+import { relations, type Access, type ResultRead, type CallLinks } from "./model-links.ts";
 import type { ModelContext } from "./model-context.ts";
 import { ModelCaptures } from "./model-capture.ts";
 import { randomUUID } from "node:crypto";
@@ -9,7 +10,7 @@ import type { traceAttempts, Tracer } from "./trace.ts";
 export const LEDGER_KIND: LedgerKind = "feed";
 type Attempt = ReturnType<ReturnType<typeof traceAttempts>>;
 type Identity = {
-  context?: ModelContext;
+  context?: ModelContext; links?: CallLinks;
   agentId: string; turnId: string; executionId: string; conversation: string; workId: string;
   continuation: number; round: number; attempt: number; provider: string; model: string;
 };
@@ -21,7 +22,7 @@ type Metrics = {
   input?: number; output?: number; cacheRead?: number; cacheWrite?: number;
 };
 type End = { id: string; result: Metrics };
-type Row = Start | End;
+type Row = Start | End | { id: string; read: ResultRead };
 
 // An observation never admits or resumes work. A missing end is unknown, including after a crash.
 export class ModelCalls {
@@ -45,7 +46,7 @@ export class ModelCalls {
     const start = { ...identity, id: randomUUID(), at: Date.now() };
     this.write(start);
     let closed = false;
-    return { id: start.id, end: (result: Omit<Metrics, "durationMs">, textAt?: string) => {
+    return { id: start.id, read: (read: ResultRead) => this.write({ id: start.id, read }), end: (result: Omit<Metrics, "durationMs">, textAt?: string) => {
       if (closed) return;
       closed = true;
       this.write({ id: start.id, result: { ...result, durationMs: Math.max(0, Date.now() - start.at),
@@ -53,28 +54,37 @@ export class ModelCalls {
     } };
   }
 
-  read(agentId: string, conversation: string, turnId: string, reader?: { principal?: string }) {
-    const rows = new Map<string, Start & { result?: Metrics }>();
+  read(agentId: string, conversation: string, turnId: string, reader?: { principal?: string }, access?: Access) {
+    const rows = new Map<string, Start & { result?: Metrics; reads?: ResultRead[] }>();
     let partial = this.incomplete;
     for (const path of [this.path + ".previous", this.path]) {
       try {
         for (const row of readRecords<Row>(path, () => { partial = true; })) {
           if (!row || typeof row !== "object") { partial = true; continue; }
-          if ("result" in row) {
+          if ("read" in row) {
+            const start = rows.get(row.id);
+            if (start) { start.reads ??= []; start.reads.push(row.read); }
+          } else if ("result" in row) {
             const start = rows.get(row.id);
             if (start) start.result = row.result;
-          } else if (row.agentId === agentId && row.conversation === conversation && row.turnId === turnId) {
+          } else {
             rows.set(row.id, row);
           }
         }
       } catch { partial = true; }
     }
-    return { calls: [...rows.values()].map(row => reader ? { ...row, capture: this.captures.read(row.id, reader.principal) } : row), partial };
+    const selected = [...rows.values()].filter(row => row.agentId === agentId && row.conversation === conversation && row.turnId === turnId);
+    const related = access && relations(selected, rows.values(), access);
+    const calls = selected.map(({ links, reads, ...row }) => ({
+      ...row, reads: related?.visible(reads), included: related?.visible(links?.included),
+      ...(reader ? { capture: this.captures.read(row.id, reader.principal) } : {}),
+    }));
+    return { calls, partial, children: related?.children, truncated: related?.truncated };
   }
 }
 
 export function startModelCall(store: ModelCalls | undefined, tracer: Tracer | undefined, attr: Attempt,
-  scope: Pick<Identity, "agentId" | "workId" | "conversation" | "turnId" | "context">, agentName: string,
+  scope: Pick<Identity, "agentId" | "workId" | "conversation" | "turnId" | "context" | "links">, agentName: string,
   fingerprint: { stable: string; volatile: string; tools: string }, changed?: readonly string[]) {
   const call = store?.start({ ...scope, executionId: attr["agentbox.execution_id"], continuation: attr["agentbox.continuation"],
     round: attr["agentbox.round"], attempt: attr["agentbox.attempt"], provider: attr["gen_ai.system"], model: attr["gen_ai.request.model"] });
