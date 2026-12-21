@@ -294,6 +294,12 @@ test("a file goes into the conversation's inbox in the agent's sandbox, checked 
   const given = await pageUp(box.writer.id, "../.plan\u200B\u202Es.txt", "steps");
   const file = await given.json() as { id: string; name: string; path: string; mimeType: string; sizeBytes: number };
   assert.equal(given.status, 200, JSON.stringify(file));
+  const audit = readFileSync(join(box.home, "administration.jsonl"), "utf8").trim().split("\n").map(line => JSON.parse(line));
+  const receipt = audit.find(entry => entry.act === "file.upload" && entry.fileId === file.id);
+  assert.equal(receipt?.agentId, box.writer.id);
+  assert.equal(receipt.by, "dee");
+  assert.deepEqual(audit.filter(entry => entry.requestId === receipt.requestId).map(entry => entry.phase), ["requested", "completed"]);
+  assert.doesNotMatch(JSON.stringify(receipt), /plans.txt|steps/);
   assert.deepEqual([file.name, file.mimeType, file.sizeBytes], ["_.plans.txt", "text/plain", 5], "no path, no hidden name, no invisible characters; never another folder");
   assert.ok(file.path.endsWith("/chats/main/inbox/_.plans.txt") && box.parts.get(file.path)?.size === 5, file.path);
   assert.equal((await pageUp(box.patBot.id, "a.txt", "hi")).status, 403, "never into another member's sandbox");

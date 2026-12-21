@@ -678,10 +678,7 @@ export class AgentRegistry {
       ids = readdirSync(this.root, { withFileTypes: true })
         .filter(entry => entry.isDirectory())
         .map(entry => entry.name)
-        // Not everything under the root is an agent. The shared-memory directory lives here so a
-        // custom root keeps all of an installation's state together, and it is excluded by name
-        // rather than left to `tryGet` returning undefined — that worked, but only by accident, and
-        // an accident is not a rule the next directory added here would follow.
+        // Shared memory also lives under custom roots. Never treat it as an agent.
         .filter(name => name !== SHARED_MEMORY_DIRNAME);
     } catch {
       return [];
@@ -779,7 +776,7 @@ export class AgentRegistry {
      * never changed: a worker's authority is its box's, and `update` has no such field.
      */
     boxId?: string;
-  }): AgentRecord {
+  }, beforeCreate?: (id: string, box: string) => void): AgentRecord {
     if (input.beside !== undefined && input.boxId === undefined) {
       input = { ...input, boxId: this.boxOf(input.beside).id };
     }
@@ -815,6 +812,7 @@ export class AgentRegistry {
       updatedAt: now,
     };
 
+    beforeCreate?.(id, box.id);
     this.writeProfile(id, profile);
     return { id, profile, dir: this.dirFor(id) };
   }

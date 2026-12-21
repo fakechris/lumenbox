@@ -42,6 +42,11 @@ export interface AdminActor {
 export interface AdminAct extends Partial<AdminActor> {
   /** What was done, as `<area>.<verb>`: `personal-box.transfer`, `people.role`. */
   act: string;
+  agentId?: string;
+  requestId?: string;
+  connectionId?: string;
+  phase?: "requested" | "completed";
+  fileId?: string;
   box?: string;
   boxName?: string;
   /** The roster id the act was done to, when it is about one person. */
