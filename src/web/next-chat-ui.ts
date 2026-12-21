@@ -838,7 +838,7 @@ function setChatDraft(key, value) {
 function syncChatComposer(key) {
   if (chatComposer.key !== key) {
     var previous = chatComposer.key, value = chatDraft(previous), draft = chatDraft(key);
-    chatComposer.key = key; chatComposer.drafts.delete(key);
+    chatComposer.capture = false; chatComposer.key = key; chatComposer.drafts.delete(key);
     if (previous) setChatDraft(previous, value);
     setChatDraft(key, draft);
     $("composer-menu").hidden = true;
@@ -849,7 +849,7 @@ function syncChatComposer(key) {
 
 function renderChatSend() {
   var key = chatComposer.key, pending = chatComposer.pending.has(key), status = $("composer-send-status");
-  status.textContent = pending ? t("ui.next.chat.sending") : chatComposer.notices.get(key) || "";
+  status.textContent = pending ? t("ui.next.chat.sending") : chatComposer.notices.get(key) || (chatComposer.capture ? t("ui.next.calls.enabled") : "");
   status.hidden = !status.textContent;
   $("composer-send").disabled = watchOnly() || pending;
   renderAttach(); renderStopSend();
@@ -876,6 +876,8 @@ async function sendMessage(now) {
       var reply = !to && sendReply(said, files && files.ids), messageId = newMessageId(); // files go with a reply too
       var body = { agent: agent, conversation: conversation, text: said, messageId: messageId };
       if (pick) body.chatModel = pick;
+      if (chatComposer.capture && !reply && !to) body.capture = true;
+      chatComposer.capture = false;
       if (now && chat.live && said && !to) body.sendNow = true;
       var accepted = await (reply || postJson("/api/prompt", files ? Object.assign(body, { attachments: files.ids }) : body));
       if (!reply) noteSent(agent, conversation, messageId, said, files && files.handed, accepted && accepted.at); // shown at once, not when the turn writes it (INV-2367)

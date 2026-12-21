@@ -27,6 +27,7 @@ import { buildInfo } from "./build-info.ts";
 import { modelSessionId } from "./model-session.ts";
 import { accountOf, gateClient } from "./provider-rest.ts";
 import { startRemainsPolling } from "./quota-window.ts";
+import { inspectParameters, modelFetch } from "./model-capture.ts";
 import { currentRedactor } from "./secret-redaction.ts";
 import type { UsageKind } from "./usage.ts";
 
@@ -724,7 +725,11 @@ export function withRedaction(client: Anthropic): Anthropic {
     const original = messages[method];
     if (typeof original !== "function") continue;
     const bound = (original as (...args: unknown[]) => unknown).bind(messages);
-    messages[method] = (params: unknown, ...rest: unknown[]) => bound(redactParams(params), ...rest);
+    messages[method] = (params: unknown, ...rest: unknown[]) => {
+      const clean = redactParams(params);
+      inspectParameters(clean);
+      return bound(clean, ...rest);
+    };
   }
   return client;
 }
@@ -765,6 +770,7 @@ function wireClientFor(
   const defaultHeaders = { "anthropic-version": ANTHROPIC_API_VERSION };
   if (profile.auth === "bearer") {
     return new Anthropic({
+      fetch: modelFetch,
       baseURL: profile.baseUrl,
       authToken: key,
       apiKey: null,
@@ -775,6 +781,7 @@ function wireClientFor(
   }
 
   return new Anthropic({
+    fetch: modelFetch,
     baseURL: profile.baseUrl,
     ...(key ? { apiKey: key } : {}),
     ...options,

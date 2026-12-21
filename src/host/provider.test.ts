@@ -582,3 +582,18 @@ test("MiniMax image and effort support follows both the installation and an agen
     assert.equal(effectiveProviderFor({ model: "MiniMax-M4" }, resolveProvider("minimax")).vision, false);
   });
 });
+
+test("capture observes the real transport on both wires without altering the payload or collecting authorization", async () => {
+  const { captureStream, ModelCaptures } = await import("./model-capture.ts");
+  for (const wire of ["anthropic", "openai"] as const) {
+    const store = new ModelCaptures();
+    store.arm("a", "main", undefined, "m");
+    const view = store.take("a", "main", [{ id: "m", fromId: "user" }])!("c")!;
+    const plain = await probe(wire, "tool");
+    const recorded = await captureStream(view, () => probe(wire, "tool"));
+    assert.deepEqual(recorded.requests, plain.requests);
+    assert.equal(view.status, 200);
+    assert.ok(view.assembled?.text && view.wire?.text);
+    assert.doesNotMatch(JSON.stringify(view), /k-probe|authorization/i);
+  }
+});
