@@ -3,6 +3,16 @@
  * Inspector drawer, and Library System files fold (INV-2776).
  */
 export const UI_NEXT_WORKSPACE: Record<string, readonly [zh: string, en: string]> = {
+  "ui.next.calls.once": ["录制下一条消息的模型调用", "Capture calls for the next message"],
+  "ui.next.calls.cancel": ["取消录制", "Cancel capture"],
+  "ui.next.calls.scope": ["只录一次普通对话。提示词和消息可能包含隐私，仅在主机内存保留最多 10 分钟。", "One ordinary turn. Prompts and messages may contain private text. Kept in host memory for up to 10 minutes."],
+  "ui.next.calls.enabled": ["下条普通消息将录制模型调用，点＋可取消", "Capture armed for the next ordinary message. Use + to cancel."],
+  "ui.next.calls.noContent": ["正文未录制、已过期或不可访问", "Content not recorded, expired or inaccessible"],
+  "ui.next.calls.filtered": ["仅显示筛选后的字段。省略附件、推理和工具输入输出。", "Selected fields only. Attachments, reasoning and tool inputs and outputs are omitted."],
+  "ui.next.calls.assembled": ["组装参数", "Assembled parameters"],
+  "ui.next.calls.wire": ["交给网络层的字段", "Fields passed to the transport"],
+  "ui.next.calls.response": ["可见回复", "Visible reply"],
+  "ui.next.calls.unknownPart": ["没有捕获这一部分", "This part was not captured"],
   "ui.next.calls.open": ["本回合模型调用", "Model calls in this turn"],
   "ui.next.calls.loading": ["正在读取调用记录…", "Loading model calls…"],
   "ui.next.calls.error": ["读取失败，请收起后重试", "Could not load. Close and reopen to retry."],

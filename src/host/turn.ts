@@ -40,6 +40,7 @@ import type Anthropic from "@anthropic-ai/sdk";
 import type { AgentRecord, AgentRegistry } from "../agents/registry.ts";
 import type { AgentBus, InboundMessage } from "../agents/bus.ts"; import { speakersOf } from "./question-expiry.ts";
 import type { BoxClient } from "../box/client.ts";
+import { captureStream, captureReply } from "./model-capture.ts";
 import { startModelCall } from "./model-calls.ts";
 import type { Tracer } from "./trace.ts";
 import { GENAI_SEMCONV, traceAttempts, truncateForEvent } from "./trace.ts";
@@ -1256,6 +1257,7 @@ async function runContextTurn(agent: AgentRecord, inbound: readonly InboundMessa
   // Or, for a turn continued in place (INV-774), the id it already has: the resumed
   // rounds belong to the turn that began them, not to a second attempt beside it.
   const continuing = deps.resumeOf?.continues === true;
+  const capture = deps.usage?.calls?.captures.take(agent.id, conversation, inbound);
   const turnId = continuing ? deps.resumeOf!.id : deps.turnId ?? randomUUID();
   deps.policy?.taint?.track(turnId, deps.steps, deps.resumeOf?.id);
   let textAt: string | undefined;
@@ -2323,6 +2325,7 @@ ${outcome.text}`;
     }
     const { call, span } = startModelCall(deps.usage?.calls, deps.tracer, traceAttempt(round, answering),
       { agentId: agent.id, turnId, conversation, workId }, agent.profile.name, promptFingerprint, promptChanged);
+    const recording = call && capture?.(call.id);
     roundStartedAt = new Date().toISOString();
     const stepSignal = audit?.planId ? AbortSignal.any([signal, step.stepSignal]) : step.stepSignal;
     const modelSignal = AbortSignal.any([signal, stepSignal]);
@@ -2330,7 +2333,7 @@ ${outcome.text}`;
     let response: Anthropic.Message;
     textAt = undefined;
     try {
-    const stream = client.messages.stream(
+    const stream = captureStream(recording, () => client.messages.stream(
       {
         model: answering.model,
         max_tokens: answering.maxTokens,
@@ -2347,7 +2350,7 @@ ${outcome.text}`;
         ...(closingReply ? { tool_choice: { type: "none" as const } } : forceTools !== undefined ? { tool_choice: forceTools } : {}),
       },
       { signal: attemptControl.signal }
-    );
+    ));
     forceTools = undefined;
 
     const sawProgress = () => { outputProduced = true; deadline.progress(); };
@@ -2359,6 +2362,7 @@ ${outcome.text}`;
 
       response = await stream.finalMessage();
       deadline.release();
+      captureReply(recording, response.content);
       call?.end({ status: "completed", responseModel: response.model, stop: response.stop_reason,
         input: response.usage.input_tokens, output: response.usage.output_tokens,
         cacheRead: response.usage.cache_read_input_tokens ?? undefined, cacheWrite: response.usage.cache_creation_input_tokens ?? undefined }, textAt);

@@ -15,6 +15,20 @@ function drawModelCall(row) {
   })));
   card.appendChild(el("div", "why", [result.responseModel, result.stop, result.failure].filter(Boolean).join(" · ")));
   card.appendChild(el("code", "why", row.id));
+  var view = row.capture;
+  if (!view) card.appendChild(el("div", "why", t("ui.next.calls.noContent")));
+  else {
+    card.appendChild(el("div", "why", t("ui.next.calls.filtered")));
+    if (view.failed) card.appendChild(el("div", "why", t("ui.next.calls.partial")));
+    ["assembled", "wire", "response"].forEach(function (key) {
+      var part = view[key], section = el("details", "");
+      var status = key === "wire" && view.status ? " · HTTP " + view.status : "";
+      section.appendChild(el("summary", "", t("ui.next.calls." + key) + status));
+      if (part?.truncated) section.appendChild(el("div", "why", t("ui.next.diag.truncated")));
+      section.appendChild(el("pre", "raw", part ? part.text : t("ui.next.calls.unknownPart")));
+      card.appendChild(section);
+    });
+  }
   return card;
 }
 function showModelCalls(button, entry, agentId) {

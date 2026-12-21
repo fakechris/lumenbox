@@ -22,6 +22,7 @@
  *     off and never receive any.
  */
 
+import { modelFetch } from "./model-capture.ts";
 import type Anthropic from "@anthropic-ai/sdk";
 import type { UsageMetering } from "./usage.ts";
 
@@ -344,7 +345,7 @@ class OpenAIWireStream {
       stream: true,
       stream_options: { include_usage: true },
     };
-    const response = await fetch(`${baseUrl.replace(/\/$/, "")}/chat/completions`, {
+    const response = await modelFetch(`${baseUrl.replace(/\/$/, "")}/chat/completions`, {
       method: "POST",
       headers: {
         ...headers,

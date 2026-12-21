@@ -3353,6 +3353,8 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
       });
       const mayReadBox = readable.box, mayReadAgent = readable.agent;
       const mayWrite = (id: string) => roleAtLeast(currentCallerRole(), "driver") && mayReadBox(id);
+      const mayInspect = (id: string) => callerRole !== "viewer" && mayReadAgent(id) &&
+        (!organisation() || (!!caller.userId && !!personOf() && reach.ownerOf(id)?.id === personOf()));
       const seesAgent = (id: string): boolean => callerRole === "admin" || mayReadAgent(id); // installation policy and revocation
       const waitViewer = () => ({ principalId: personOf() ?? "", role: callerRole, all: caller.userId === undefined, sees: readable });
       const seesWait = (wait: MemberWait) => mayReadWait(waitStanding(wait, waitViewer()));
@@ -5602,7 +5604,8 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
           const conversation = url.searchParams.get("conversation") ?? MAIN_CONVERSATION;
           const turn = url.searchParams.get("calls");
           if (turn) {
-            send(res, 200, orchestrator.usage.calls.read(id, conversation, turn));
+            res.setHeader("Cache-Control", "no-store");
+            send(res, 200, orchestrator.usage.calls.read(id, conversation, turn, mayInspect(id) ? { principal: caller.userId } : undefined));
             return;
           }
           const shown = replyViews.marked(displayOf(id, conversation), id, conversation, caller.userId, callerRole), owner = callerRole === "viewer" ? undefined : { id: caller.userId };
@@ -6350,7 +6353,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
           send(res, 200, { id: agentId, name: updated.profile.name });
           return;
         }
-        if (await modelReadinessRoute(route, url, registry, orchestrator.provider, refused, body => send(res, 200, body), callerRole === "admin")) return;
+        if (await modelReadinessRoute(route, url, registry, orchestrator.provider, refused, body => send(res, 200, { ...body, capture: mayInspect(url.searchParams.get("agent")!) }), callerRole === "admin")) return;
         if (route === "POST /api/prompt") { // one path with a phone's message (send-message.ts)
           const body = await readJson(req), agentId = String(body.agent ?? "");
           if (refused(agentId)) return;
@@ -6358,7 +6361,11 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
           const messageId = typeof body.messageId === "string" && /^[a-zA-Z0-9_-]{1,128}$/.test(body.messageId) ? body.messageId : randomUUID();
           const text = promptWithFiles(v1.files.uploads, body, agentId, personOf());
           if (text === "upload-unknown" || text === "attachments-too-many") { send(res, 400, apiError(text)); return; }
-          const sent = await sendMessage(sendDeps, { agentId, text, ...consolePrompt(body), messageId,
+          if (body.capture === true && !mayInspect(agentId)) { send(res, 403, apiError("box-not-yours")); return; }
+          const sent = await sendMessage(body.capture === true ? { ...sendDeps, admitted(event) {
+            orchestrator.usage.calls.captures.arm(agentId, event.conversation, caller.userId, messageId);
+            sendDeps.admitted(event);
+          } } : sendDeps, { agentId, text, ...consolePrompt(body), messageId,
             ...(caller.userId !== undefined ? { userId: caller.userId, orgReader: { member: personOf()!, gateway: gatewayRoster } } : {}) });
           if ("refused" in sent) send(res, sent.status, apiError(sent.refused, sent.vars));
           else if ("failed" in sent) send(res, 500, { error: sent.failed });

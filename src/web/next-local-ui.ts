@@ -249,6 +249,16 @@ function renderPlusMenu(agent) {
     localUi.plus = false; renderPlusMenu(agent); input.dispatchEvent(new Event("input", { bubbles: true })); input.focus();
   });
   menu.appendChild(controls);
+  if (typeof modelReadiness !== "undefined" && modelReadiness.directory?.capture && modelReadiness.agent === agent.id) {
+    var capture = el("button", ""), label = el("span", "", t(chatComposer.capture ? "ui.next.calls.cancel" : "ui.next.calls.once"));
+    label.appendChild(el("span", "sub", t("ui.next.calls.scope")));
+    capture.type = "button"; capture.dataset.plusAction = "capture"; capture.appendChild(label);
+    capture.addEventListener("click", function () {
+      chatComposer.capture = !chatComposer.capture;
+      localUi.plus = false; renderPlusMenu(agent); renderChatSend();
+    });
+    menu.appendChild(capture);
+  }
   if (typeof canDriveAgents === "function" && canDriveAgents()) {
     var connectApp = el("button", ""), appCopy = el("span", "", t("ui.next.plus.connectApps"));
     connectApp.type = "button"; connectApp.dataset.plusAction = "apps";

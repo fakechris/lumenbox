@@ -1,3 +1,4 @@
+import { ModelCaptures } from "./model-capture.ts";
 import { randomUUID } from "node:crypto";
 import { mkdirSync, renameSync, statSync } from "node:fs";
 import { dirname } from "node:path";
@@ -22,6 +23,7 @@ type Row = Start | End;
 
 // An observation never admits or resumes work. A missing end is unknown, including after a crash.
 export class ModelCalls {
+  readonly captures = new ModelCaptures();
   private incomplete = false;
   constructor(private readonly path: string, private readonly limit = 2 * 1024 * 1024) {}
 
@@ -49,7 +51,7 @@ export class ModelCalls {
     } };
   }
 
-  read(agentId: string, conversation: string, turnId: string) {
+  read(agentId: string, conversation: string, turnId: string, reader?: { principal?: string }) {
     const rows = new Map<string, Start & { result?: Metrics }>();
     let partial = this.incomplete;
     for (const path of [this.path + ".previous", this.path]) {
@@ -65,7 +67,7 @@ export class ModelCalls {
         }
       } catch { partial = true; }
     }
-    return { calls: [...rows.values()], partial };
+    return { calls: [...rows.values()].map(row => reader ? { ...row, capture: this.captures.read(row.id, reader.principal) } : row), partial };
   }
 }
 

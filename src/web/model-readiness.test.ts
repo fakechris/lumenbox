@@ -2,7 +2,7 @@ import { neutralBrief } from "../host/testing/brief.ts";
 import { toDisplayEntries } from "./transcript.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync, existsSync, rmSync } from "node:fs";
+import { writeFileSync, readFileSync, existsSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { createServer } from "node:http";
 import { AgentRegistry } from "../agents/registry.ts";
@@ -15,7 +15,7 @@ import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
 
 useTempDirCleanup();
 
-test("missing model auth refuses before admission; configuring a model allows a real send and reply", async () => {
+for (const personal of [false, true]) test("model readiness and one-message capture on " + (personal ? "a personal installation" : "an unowned organisation agent"), async () => {
   const home = tempDir("model-readiness-");
   const vars = ["HOME", "AGENTBOX_HOME", "ANTHROPIC_CONFIG_DIR", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_PROFILE",
     "ANTHROPIC_ORGANIZATION_ID", "ANTHROPIC_FEDERATION_RULE_ID", "AGENTBOX_MODEL", "AGENTBOX_BASE_URL"];
@@ -40,6 +40,10 @@ test("missing model auth refuses before admission; configuring a model allows a 
     res.end(`data: ${JSON.stringify({ id: "fixture", model: "fixture", choices: [{ delta: { content }, finish_reason: "stop" }] })}\n\ndata: [DONE]\n\n`);
   });
   try {
+    if (personal) writeFileSync(join(home, "principals.json"), JSON.stringify({
+      principals: [{ id: "local:owner", name: "Owner", role: "admin", identities: [] }],
+      installation: { mode: "single-machine", ownerId: "local:owner" },
+    }));
     const registry = new AgentRegistry(join(home, "agents")), agent = registry.create({ name: "Ada" });
     stop = await startWebServer({ port: 0, host: "127.0.0.1", token: "fixture", useBox: false,
       provider: resolveProvider("anthropic"), onLog: () => {}, onReady: url => { base = url; } });
@@ -62,7 +66,8 @@ test("missing model auth refuses before admission; configuring a model allows a 
       baseUrl: `http://127.0.0.1:${address.port}` });
     assert.equal(configured.status, 200);
     assert.equal(await ready(), true);
-    assert.equal((await post("/api/prompt", { agent: agent.id, text: "Hello", messageId: "configured" })).status, 202);
+    if (!personal) assert.equal((await post("/api/prompt", { agent: agent.id, text: "Hello", capture: true })).status, 403);
+    assert.equal((await post("/api/prompt", { agent: agent.id, text: "Hello", messageId: "configured", capture: personal })).status, 202);
     const deadline = Date.now() + 5000;
     while (!registry.readTranscript(agent.id).some(entry =>
       typeof entry === "object" && entry !== null && "text" in entry && entry.text === "Hello from Ada.")) {
@@ -87,6 +92,23 @@ test("missing model auth refuses before admission; configuring a model allows a 
     assert.deepEqual(answers("topic"), [pick.model]);
     assert.deepEqual(answers("main"), ["fixture", "fixture"]);
     assert.ok(requests.includes(pick.model));
+    const calls = async (conversation: string) => {
+      const turns = toDisplayEntries(registry.readTranscript(agent.id, conversation), [])
+        .flatMap(entry => entry.kind === "text" && entry.role === "assistant" ? [entry.turnId!] : []);
+      return Promise.all(turns.map(async turn => {
+        const response = await fetch(base + "/api/transcript?" + new URLSearchParams({ agent: agent.id, conversation, calls: turn }), { headers });
+        assert.equal(response.headers.get("Cache-Control"), "no-store");
+        return (await response.json()).calls[0];
+      }));
+    };
+    const [recorded, ordinary] = await calls("main");
+    if (personal) {
+      assert.equal(recorded.capture?.response.text, "Hello from Ada.");
+      assert.ok(recorded.capture.assembled && recorded.capture.wire);
+    } else assert.equal(recorded.capture, undefined);
+    assert.doesNotMatch(JSON.stringify(recorded), /fixture-not-real/);
+    assert.equal(ordinary.capture, undefined);
+    assert.equal((await calls("topic"))[0].capture, undefined);
   } finally {
     stop?.(); model.closeAllConnections(); model.close();
     for (const [key, value] of saved) { if (value === undefined) delete process.env[key]; else process.env[key] = value; }
