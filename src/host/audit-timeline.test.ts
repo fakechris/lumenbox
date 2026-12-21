@@ -92,3 +92,16 @@ test("who opened Ann's desktop, who made her a driver and which agent read the p
     ]);
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
+
+test("the timeline distinguishes an upload request from its receipt and keeps the target ID", async () => {
+  const root = tempDir("audit-upload-");
+  const event = { act: "file.upload", agentId: "a-ann", by: "operator", requestId: "request-7", connectionId: "connection-2", door: "local-owner" };
+  writeFileSync(join(root, "administration.jsonl"), line({ ...event, at: "2026-09-08T10:00:00Z", phase: "requested" })
+    + line({ ...event, at: "2026-09-08T10:00:01Z", phase: "completed", fileId: "file-8", body: PRIVATE }));
+  const { rows } = await auditTimeline(root, {}, NAMES);
+  assert.deepEqual(rows.map(r => r.phase), ["completed", "requested"]);
+  assert.equal(rows[0]?.subject, "Ann's agent");
+  assert.equal(rows[0]?.fileId, "file-8");
+  assert.ok(rows.every(row => row.agentId === "a-ann" && row.requestId === "request-7"));
+  assert.ok(!JSON.stringify(rows).includes(PRIVATE));
+});
