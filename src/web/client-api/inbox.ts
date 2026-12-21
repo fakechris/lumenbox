@@ -19,7 +19,7 @@ import { mayActOn } from "../reply-owner.ts";
 import type { InboxReplyAccess } from "./inbox-replies.ts";
 import { replyItemId } from "./change-ledger.ts";
 import { REPLY_ACTIONS } from "./schema-push.ts";
-import type { Draft } from "../../host/outbox-drafts.ts";
+import { type Draft, REJECT_REASON_MAX } from "../../host/outbox-drafts.ts";
 import type { PendingApproval } from "../../host/policy.ts";
 import type { Task } from "../../host/tasks.ts";
 import type { OutboxAnswer } from "../outbox-answer.ts";
@@ -326,6 +326,7 @@ export async function answerInboxItem(call: Call) {
   const draftId = item.hidden.draftId!;
   if (body.action === "reject") {
     const answered = decisions.answerDraft(draftId, { decision: "reject", reason: (body.reason ?? "").trim() }, person.name, deciderOf(call));
+    if (!answered.ok && answered.why === "long-reason") return refuse("inbox-answer-invalid", { why: `a reason is at most ${REJECT_REASON_MAX} characters` });
     if (!answered.ok) return answered.why === "no-reason" ? refuse("inbox-answer-invalid", { why: "a rejection has a reason" }) : refuse("api-not-found");
     return { id, outcome: "rejected", at: now() };
   }

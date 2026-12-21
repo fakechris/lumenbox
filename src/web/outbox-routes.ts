@@ -5,7 +5,7 @@
  * agent — the same path a click on the chat card takes.
  */
 
-import type { Draft, OutboxDrafts } from "../host/outbox-drafts.ts";
+import { type Draft, type OutboxDrafts, REJECT_REASON_MAX } from "../host/outbox-drafts.ts";
 import type { PolicyGate } from "../host/policy.ts";
 import type { RoutineOutboundBridge } from "../host/routine-outbound.ts";
 import { isSignedInPerson, type RoutineGrantLedger } from "../host/routine-grants.ts";
@@ -50,6 +50,7 @@ export async function outboxRoute(
   if (grant && !deps.mayAnswer(draft)) return { status: 403, body: apiError("outbox-decision") };
   const decided = answerDraft({ ...deps, ...(verifiedRoutine ? { verifiedRoutine } : {}) }, draft.id, answer, deps.by(), decider);
   if (!decided.ok) {
+    if (decided.why === "long-reason") return { status: 400, body: apiError("outbox-long-reason", { max: REJECT_REASON_MAX }) };
     const code = decided.why === "empty-body" ? "outbox-empty-body"
       : decided.why === "no-reason" ? "outbox-no-reason"
         : decided.why === "settled" ? "outbox-settled"

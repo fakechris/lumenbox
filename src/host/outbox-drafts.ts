@@ -122,10 +122,18 @@ export interface OutboxWorld {
   log?: (line: string) => void;
 }
 
+/**
+ * The longest reason a rejection may carry, in characters as JSON Schema counts them (code points):
+ * the one limit the client API declares, the page enforces and the draft keeps whole (INV-3248).
+ */
+export const REJECT_REASON_MAX = 1000;
+
 export type Decision =
   | { decision: "approve" }
   | { decision: "edit"; body: string }
   | { decision: "reject"; reason: string };
+
+export type DecideRefusal = "unknown" | "settled" | "empty-body" | "no-reason" | "long-reason";
 
 export function missedRoutineSend(draft: Draft): boolean {
   return !!draft.routine && !draft.seenAt && ((draft.status === "expired" && !draft.delivery) ||
@@ -204,18 +212,19 @@ export class OutboxDrafts {
   /**
    * A person's answer from the Outbox, written before the consent record is settled so the
    * reason and the edited words are on file when the agent is told. Refused for a draft that is
-   * not waiting, an edit with no words, and a rejection with no reason.
+   * not waiting, an edit with no words, and a rejection with no reason or one over REJECT_REASON_MAX.
    */
-  decide(id: string, answer: Decision, by: string): { ok: true; draft: Draft } | { ok: false; why: "unknown" | "settled" | "empty-body" | "no-reason" } {
+  decide(id: string, answer: Decision, by: string): { ok: true; draft: Draft } | { ok: false; why: DecideRefusal } {
     const draft = this.get(id);
     if (draft === undefined) return { ok: false, why: "unknown" };
     if (draft.status !== "waiting") return { ok: false, why: "settled" };
     if (answer.decision === "edit" && answer.body.trim() === "") return { ok: false, why: "empty-body" };
     if (answer.decision === "reject" && answer.reason.trim() === "") return { ok: false, why: "no-reason" };
+    if (answer.decision === "reject" && [...answer.reason.trim()].length > REJECT_REASON_MAX) return { ok: false, why: "long-reason" };
     this.append({
       event: "decided", id, by, at: this.now().toISOString(),
       decision: answer.decision === "reject" ? "rejected" : "approved",
-      ...(answer.decision === "reject" ? { reason: answer.reason.trim().slice(0, 300) } : {}),
+      ...(answer.decision === "reject" ? { reason: answer.reason.trim() } : {}),
       ...(answer.decision === "edit" && answer.body !== draft.body ? { body: draft.routine ? answer.body : answer.body.slice(0, 8000) } : {}),
     });
     return { ok: true, draft: this.get(id)! };

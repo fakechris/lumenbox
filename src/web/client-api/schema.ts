@@ -33,6 +33,7 @@ import { AGENT_PAUSE_FIELDS, ALLOW_OPERATION, INBOX_FILTERS, INTERVENE_SCHEMAS, 
 import { TASK_STAGES } from "../../host/task-stage.ts";
 import { WAIT_ENDINGS, WAIT_REASONS } from "../../host/work-reading.ts";
 import { RECEIPT_KINDS } from "../../host/person-word.ts";
+import { REJECT_REASON_MAX } from "../../host/outbox-drafts.ts";
 
 export { CREDENTIAL_KINDS, DEVICE_SCOPES, SCOPES, SCOPE_NAMES, SERVICE_SCOPES } from "./schema-types.ts";
 export type { ClientTokenKind, CredentialKind, Param, Schema, Scope } from "./schema-types.ts";
@@ -426,7 +427,7 @@ export const SCHEMAS = {
     action: known("One of the item's `actions` this operation takes: `answer`, `approve`, `edit`, `reject`, `save`, `dismiss`.", INBOX_ACTIONS),
     text: text("For `answer`: the words, or one of the question's `options`.", { maxLength: 20_000 }),
     body: text("For `edit`: the words to send instead.", { maxLength: 20_000 }),
-    reason: text("For `reject`: what the agent is told.", { maxLength: 1000 }),
+    reason: text("For `reject`: what the agent is told, kept whole.", { maxLength: REJECT_REASON_MAX }),
     value: text("For `save`: the secret. It goes to the vault and nowhere else — not a transcript, not a log, not a retry's memory.", { maxLength: 20_000 }),
     stepUp: ref("StepUpProof"),
   }, ["action"]),
