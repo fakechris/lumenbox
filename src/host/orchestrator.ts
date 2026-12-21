@@ -710,7 +710,7 @@ export class Orchestrator {
     runAndSay: (agent, prompt, toolScope, slug, run) => runRoutineAndSay(this.routineHost(), { agent, prompt, toolScope, slug, run }),
     defaultAgent: boxId => routineDefault(this.registry, boxId),
     writerOf: (slug, boxId) => {
-      const writer = this.skillProvenance.writerOf(slug);
+      const writer = this.skillProvenance.writerOf(slug, boxId ?? this.registry.box.id);
       if (!writer || !this.registry.tryGet(writer.agentId)) return;
       if (boxId && this.registry.boxOf(writer.agentId).id !== boxId) return;
       return writer;
@@ -889,6 +889,7 @@ export class Orchestrator {
         : (options.skillProvenance ??
           new SkillProvenance(join(agentboxHome(), "skill-provenance.jsonl")));
     // A routine's count of runs starts where it was made (INV-2689), in the box of the agent that wrote it (INV-2784).
+    this.skillProvenance.boxOf = id => this.registry.has(id) ? this.registry.boxOf(id).id : undefined;
     this.skillProvenance.routineBorn = (slug, agent) => this.scheduler.created(slug, this.registry.tryGet(agent) === undefined ? undefined : this.registry.boxOf(agent).id);
     this.skillProvenance.indexedRoots = () => this.skillRoots();
     this.skillProvenance.pausedSchedule = async (slug, agent) => {
