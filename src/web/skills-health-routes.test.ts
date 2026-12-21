@@ -5,8 +5,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Skill } from "../host/skills.ts";
-import { computeSkillHealth, skillsBoxOf, skillsHealthRoute, type SkillsHealthDeps } from "./skills-health-routes.ts";
-import { useTempDirCleanup } from "../testing/temp-dir.ts";
+import { CustomConnectorStore } from "../host/custom-connectors.ts";
+import { buildServerSkillsDeps, computeSkillHealth, skillsBoxOf, skillsHealthRoute, type SkillsHealthDeps } from "./skills-health-routes.ts";
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
 
 useTempDirCleanup();
 
@@ -97,7 +98,6 @@ test("skillsHealthRoute serves driver/admin, refuses viewer, and refuses a pause
     const handled = await skillsHealthRoute(deps, {
       route,
       role,
-      principalId: role === "driver" ? "alice" : "admin-1",
       boxId: "box-alice",
       body: async () => bodyObj,
       send: (status, body) => { reply = { status, body: body as Record<string, any> }; },
@@ -137,4 +137,18 @@ test("the skills page shows the member's own box by the roster, and the default 
   assert.equal(skillsBoxOf([] as unknown as Parameters<typeof skillsBoxOf>[0], "web:alice@x.com", "organisation", "default", "default"), undefined, "no box of theirs and the default unreadable: nothing");
   assert.equal(skillsBoxOf([shared] as unknown as Parameters<typeof skillsBoxOf>[0], "dave", "organisation", "default", "default"), "default", "the default box where it is readable");
   assert.equal(skillsBoxOf([] as unknown as Parameters<typeof skillsBoxOf>[0], undefined, "single-machine", "home", "home"), "home", "one-person edition: the installation's box");
+});
+
+// A member signed in on the web is known to their connectors by the roster id, and by the sign-in a connector was saved under before (INV-2819).
+test("the skills page counts a member's own connectors by the roster id, not the login id", () => {
+  const store = new CustomConnectorStore(tempDir("skills-owner-"));
+  const own = (name: string, owner: string) => store.upsert({ name, kind: "custom", source: "chat", scope: "sandbox", boxId: "box-elsewhere", ownerPrincipalId: owner,
+    secretIds: [], ownedSecretIds: [], discoveredTools: [], enabled: true, backgroundSync: false, status: "connected" });
+  own("mine", "u-alice"); own("mine-before", "web:alice@example.test"); own("bobs", "u-bob");
+  const connected = (scope: { principalId?: string; identity?: string }) => buildServerSkillsDeps(
+    { skills: { refresh: async () => ({ skills: [], problems: [] }) }, skillsFor: () => ({ refresh: async () => ({ skills: [], problems: [] }) }) },
+    { connected: () => [] }, store, { list: () => [] }, { setup: { forBox: () => [] }, mayConsent: () => false },
+    { admin: false, visibleBoxIds: [], byId: "u-alice", ...scope }).connectedConnectors();
+  assert.deepEqual(connected({ principalId: "u-alice", identity: "web:alice@example.test" }), ["mine", "mine-before"]);
+  assert.deepEqual(connected({ principalId: "web:alice@example.test" }), ["mine-before"], "the login id alone misses what is recorded by the roster id");
 });

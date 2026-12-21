@@ -9,7 +9,8 @@ import {
   isItemActiveForMember,
   sanitizeSharedSubmission,
 } from "../host/org-shared-catalog.ts";
-import { orgSharedCatalogRoute } from "./org-shared-catalog-routes.ts";
+import { CustomConnectorStore } from "../host/custom-connectors.ts";
+import { appConnectorRoute } from "./app-connector-routes.ts";
 
 const tempDirs: string[] = [];
 function makeHome(): string {
@@ -36,12 +37,16 @@ async function callRoute(
   let status = 0;
   let resp: Record<string, unknown> = {};
   const acts: { act: string; subject: string; to?: string }[] = [];
-  const handled = await orgSharedCatalogRoute(
-    { store },
+  // Through the route the server calls, as a member signed in on the web: the login id is not the roster id (INV-2819).
+  const handled = await appConnectorRoute(
+    { store: new CustomConnectorStore(makeHome()), vault: {}, oauthProviders: () => [], oauthConnected: () => [], mcpStatuses: () => [], orgCatalog: store },
     {
       route: opts.route,
+      locale: "en",
       role: opts.role,
-      principalId: opts.principalId,
+      isOrganisation: true,
+      visibleBoxIds: [],
+      ...(opts.principalId !== undefined ? { personId: opts.principalId, identity: `web:${opts.principalId}@example.test` } : {}),
       principalName: opts.principalName,
       personalBoxId: opts.personalBoxId,
       body: async () => opts.body ?? {},

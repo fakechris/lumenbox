@@ -75,7 +75,7 @@ import { goalCommand, isGoalCommand } from "../host/goal-mode.ts";
 import { isStandingName, readStanding, STANDING_BYTE_CAP, STANDING_FILES, writeStanding } from "../host/standing.ts";
 import { isRecoveryCommand, recoverTask } from "../host/task-recovery.ts";
 import { isRetryCommand, retryLastAnswer } from "../host/retry-recovery.ts";
-import { missingIds, type PageEvent } from "./page-protocol.ts"; import { ConversationStalls, flightSnapshot } from "./conversation-stalls.ts"; import { goalResumable } from "./goal-resume.ts"; import { cardsRoute } from "./card-routes.ts"; import { attentionAnswer } from "./attention-answer.ts";
+import { missingIds, type PageEvent } from "./page-protocol.ts"; import { ConversationStalls, flightSnapshot } from "./conversation-stalls.ts"; import { goalResumable, taskActor } from "./goal-resume.ts"; import { cardsRoute } from "./card-routes.ts"; import { attentionAnswer } from "./attention-answer.ts";
 import { BoxManager, defaultBoxConfig, dockerEnvironment, readBoxToken, uiToken, type DockerEnvironmentState } from "../box/docker.ts";
 import { managesLocalDocker, resolveBoxProvisioner, type BoxProvisioner } from "../box/provisioner.ts";
 import { boxHeldDown, releaseBoxDown } from "../box/held-down.ts"; import { containerIntent } from "../box/container-intent.ts"; import { connectorsFollowVault } from "./connector-secrets.ts";
@@ -3242,6 +3242,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
       const adminMintRefused = (record: TokenRecord): boolean => { const refusal = unrecordedMint(() => recordMint(record)); if (refusal) send(res, refusal.status, refusal.body); return refusal !== undefined; };
 
       const personOf = () => (caller.userId === undefined ? undefined : principals.resolve(caller.userId).id); // the roster's id of who asks (INV-2492)
+      const taskBy = (task?: Task) => taskActor(task, caller.userId, personOf(), key => principals.personOf(key)?.id); // as the task names them (INV-2971)
       /** Why this caller may not drive agents, or not this agent; undefined when they may. */
       const driveRefusal = (agentId?: string): string | undefined => {
         // Resolve web sessions against the roster. A gateway asserts its own role.
@@ -3788,7 +3789,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
             const resumable = goalResumable(task, { loop: orchestrator.goalLoop, mayDrive: id => driveRefusal(id) === undefined, by: caller.userId, person: personOf() });
             const reference = (id: string, relation: "parent" | "dependency" | "collaboration") => workReference(id, relation, id => orchestrator.tasks?.get(id), mayReadTask); reading = workReading(task, { resumable, stage: sideDoorStage(task), checks: orchestrator.resultChecks.snapshot(task), verdicts: orchestrator.verifications.recordsFor(task.id, evidenceDigest(task)), references: [...(task.origin?.parentId ? [reference(task.origin.parentId, "parent")] : []), ...(task.blockedBy ?? []).map(id => reference(id, "dependency")), ...(childReferences.get(task.id) ?? []).map(id => reference(id, "collaboration"))] }); readingCache.set(task.id, reading); } return reading; };
         if (taskExecutionRoute(route, url, res, { executions: taskExecutions, access: executionAccess, record: id => ({ ...taskRecord(orchestrator.tasks!.get(id)!, { nameOf: id => registry.tryGet(id)?.profile.name ?? id, stageWorld: sideDoorStage, progressAccess: { agent: mayReadAgent, box: mayReadBox } }), reading: readingFor(orchestrator.tasks!.get(id)!) }), send })) return;
-        const resultOf = (task: Task) => resultView(task, caller.userId ?? "web", { board: orchestrator.tasks!, isAgent: id => registry.has(id), checks: orchestrator.resultChecks, mayReadAgent });
+        const resultOf = (task: Task) => resultView(task, taskBy(task), { board: orchestrator.tasks!, isAgent: id => registry.has(id), checks: orchestrator.resultChecks, mayReadAgent });
         const audienceAgents = new Set(registry.list().map(agent=>agent.id)), audiencePeople = new Set(principals.list().flatMap(person=>[person.id,...person.identities])); const taskView = (task: Task) => { const forks = orchestrator.pendingWork?.forks?.ofTask(task.id) ?? []; return { ...task, report: lastReport(task, 8000), ask: askOf(task), receipt: receiptOf(task, id => registry.has(id)), reading: readingFor(task), work:workRootSummary(task), workRoot:undefined, progress: summarizeTaskProgress(task, 128, { agent: mayReadAgent, box: mayReadBox }), needsApprovals: taskExecutions.approvals(task.id, { task: () => mayReadTask(task), agent: mayReadAgent, box: mayReadBox }, orchestrator.policy.pending().filter(seesWait)), stage: taskStage(task, sideDoorStage(task)), ...resultOf(task), configVersions: switchesForTask(registry, task.id), ...(forks.length ? { forks } : {}), ...dependencyView(task, orchestrator.tasks!) }; };
         if (taskListRoute(route, url, res, { audience: task => taskAudience(task,audienceAgents,audiencePeople), pages: taskListPages, position: () => events.cursor, tasks: () => orchestrator.tasks?.list() ?? [], allowed: mayReadTask, detail: taskView, summary: task => ({ ...taskBoardRecord(task, { agent: mayReadAgent, box: mayReadBox }, id => registry.has(id)), reading: readingFor(task), ...resultOf(task), ...dependencyView(task, orchestrator.tasks!) }), send })) return;
         if (route === "GET /api/tasks") {
@@ -3964,7 +3965,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
           const created = board.create({
             title: String(body.title ?? ""),
             ...(typeof body.description === "string" ? { description: body.description } : {}),
-            requester: caller.userId ?? "web", origin: {kind:"user"},
+            requester: personOf() ?? "web", origin: {kind:"user"},
             ...(typeof body.assigneeId === "string" && body.assigneeId !== "" ? { assigneeId: body.assigneeId } : {}),
             ...(typeof body.reviewerId === "string" && body.reviewerId !== "" ? { reviewerId: body.reviewerId } : {}),
           });
@@ -3982,7 +3983,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
           actRefused: (...acts) => adminActRefused(...acts), by: caller.userId ?? "operator", notPending: id => apiError("request-not-pending", { id }), valueRequired: () => apiError("value-required"),
           onSecretSaved: saved => {
             const boxId = saved.agentId && registry.has(saved.agentId) ? registry.boxOf(saved.agentId).id : undefined;
-            orchestrator.customConnectors.registerFromAskSecret({ ...saved, boxId, ownerPrincipalId: caller.userId });
+            orchestrator.customConnectors.registerFromAskSecret({ ...saved, boxId, ownerPrincipalId: personOf() });
           } })) return;
 
         // Desktops handed to the person (HandOverDesktop), and the hand-back.
@@ -4043,7 +4044,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
           if (handed === "upload-unknown" || handed === "attachments-too-many") { send(res, 400, apiError(handed)); return; } else if (handed !== undefined) body.note = handed;
           const status = String(body.status ?? "");
           const blockedBy = parseBlockers(body.blockedBy); // what it waits on, set by a person (INV-1740)
-          const refusal = updateRefusal(board, String(body.id ?? ""), status, blockedBy, caller.userId ?? "web", mayReadAgent, body, personOf());
+          const by = taskBy(board.get(String(body.id ?? ""))), refusal = updateRefusal(board, String(body.id ?? ""), status, blockedBy, by, mayReadAgent, body, personOf());
           if (refusal !== undefined) { send(res, refusal.status, refusal.body); return; }
           const updated = board.update(
             String(body.id ?? ""),
@@ -4064,7 +4065,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
               ...(typeof body.waitingOn === "string" ? { waitingOn: body.waitingOn.trim() === "" ? null : body.waitingOn } : {}),
               ...(typeof body.snoozeUntil === "string" ? { snoozeUntil: body.snoozeUntil.trim() === "" ? null : body.snoozeUntil } : {}), ...(blockedBy !== undefined ? { blockedBy } : {}),
             },
-            caller.userId ?? "web"
+            by
           );
           if (updated === undefined) {
             send(res, 404, apiError("task-unknown", { task: String(body.id ?? "") }));
@@ -4084,7 +4085,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
           }
           const body = await readJson(req);
           if (organisation() && !seesTaskRef(board.get(String(body.id ?? "")))) return;
-          const who = caller.userId ?? "web";
+          const who = taskBy(board.get(String(body.id ?? "")));
           const result =
             route === "POST /api/tasks/propose-close"
               ? board.proposeClose(String(body.id ?? ""), who, String(body.reason ?? ""))
@@ -4166,7 +4167,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
             },
             {
               route, locale: localeOf(req, url), role: callerRole === "admin" || callerRole === "driver" || callerRole === "viewer" ? callerRole : "none",
-              principalId: caller.userId, principalName: caller.userId ? principals.byId(caller.userId)?.name : undefined, isOrganisation: principals.installation().mode === "organisation",
+              identity: caller.userId, principalName: caller.userId && principals.resolve(caller.userId).name, isOrganisation: principals.installation().mode === "organisation",
               personId: personOf(),
               personalBoxId: ownBoxId, visibleBoxIds: vBoxes.map(b => b.id), ownAgentIds: agentsIn(ownBoxId),
               body: () => readJson(req), send: (s, b) => send(res, s, b), refusedAdmin: () => refusedRole("admin"),
@@ -5017,10 +5018,10 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
         if (route === "GET /api/skills" || route === "GET /api/skills/health" || route === "POST /api/skills/toggle") {
           const vBoxes = registry.listBoxes().filter(b => mayReadBox(b.id));
           const ownBox = skillsBoxOf(vBoxes, personOf(), principals.installation().mode, registry.box.id, registry.defaultBox().id);
-          const scope = { admin: callerRole === "admin", principalId: caller.userId, visibleBoxIds: vBoxes.map(b => b.id), byId: caller.userId ?? orchestrator.people.operator };
+          const scope = { admin: callerRole === "admin", principalId: personOf(), identity: caller.userId, visibleBoxIds: vBoxes.map(b => b.id), byId: caller.userId ?? orchestrator.people.operator };
           if (await skillsHealthRoute(
             buildServerSkillsDeps(orchestrator, oauth, orchestrator.customConnectors, vault, orgSkills, scope),
-            { route, role: callerRole, principalId: caller.userId, boxId: ownBox, body: () => readJson(req), send: (s, b) => send(res, s, b), adminActRefused: a => adminActRefused(a), log },
+            { route, role: callerRole, boxId: ownBox, body: () => readJson(req), send: (s, b) => send(res, s, b), adminActRefused: a => adminActRefused(a), log },
           )) return;
         }
 
@@ -5654,7 +5655,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
         if (route === "GET /api/attention") {
           const me = caller.userId === undefined ? undefined : principals.resolve(caller.userId), board = orchestrator.tasks, position = events.cursor;
           send(res, 200, attentionAnswer(await decisionsFor(decisionWorld, viewerOf(me, readable, callerRole)), { position, who: me?.name ?? "this installation", task: ref => board?.get(ref),
-            mayRead: mayReadTask, reading: readingFor, mayAccept: task => board!.mayDeliver(task, caller.userId ?? "web", "accept") }));
+            mayRead: mayReadTask, reading: readingFor, mayAccept: task => board!.mayDeliver(task, taskBy(task), "accept") }));
           return;
         }
 
@@ -6183,7 +6184,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
               : {}),
             // Recorded so "whose agent is this" has an answer. Undefined on a box with no gateway in
             // front, which is the single-user case and stays as it was.
-            ...(caller.userId !== undefined ? { ownerUserId: caller.userId } : {}),
+            ...(caller.userId !== undefined ? { ownerUserId: personOf()! } : {}),
             ...(typeof body.scopeId === "string" && body.scopeId !== "" ? { scopeId: body.scopeId } : {}),
             ...(tags !== undefined ? { tags } : {}),
             visibility: body.visibility === "private" ? "private" : "shared",

@@ -126,7 +126,8 @@ test("appConnectorRoute enforces driver personal-sandbox isolation, Vault secret
         route,
         locale: "en",
         role: "driver",
-        principalId: "u-alice",
+        // Signed in on the web: the login id is not the roster id (INV-2819).
+        personId: "u-alice", identity: "web:alice@example.test",
         isOrganisation: true,
         personalBoxId: "box-alice",
         visibleBoxIds: ["box-alice"],
@@ -178,7 +179,7 @@ test("appConnectorRoute enforces driver personal-sandbox isolation, Vault secret
       description: "Token for https://pod.lumenopen.com",
       agentId: "ada",
       boxId: "box-alice",
-      ownerPrincipalId: "u-alice",
+      ownerPrincipalId: "web:alice@example.test", // saved under the sign-in before INV-2819: still hers
     });
     assert.equal(custom.kind, "custom");
     assert.equal(custom.name, "pod.lumenopen.com");
@@ -285,7 +286,7 @@ test("INV-2789/INV-2807: the probe dials only judged addresses, survives rebindi
         route: "POST /api/apps/mcp/test",
         locale: "en",
         role: "driver",
-        principalId: "u-alice",
+        personId: "u-alice",
         isOrganisation: true,
         personalBoxId: "box-alice",
         visibleBoxIds: ["box-alice"],
@@ -336,12 +337,12 @@ test("INV-2788: vault secret ownership, scoped IDs, URL/args sanitization, /api/
       let status = 0;
       let payload: unknown = null;
       const role = overrides.role ?? "driver";
-      const principalId = overrides.principalId ?? "u-alice";
+      const principalId = overrides.personId ?? "u-alice";
       const handled = await appConnectorRoute(deps, {
         route,
         locale: "en",
         role,
-        principalId,
+        personId: principalId, identity: `web:${principalId}@example.test`, // a web sign-in, not the roster id (INV-2819)
         isOrganisation: true,
         personalBoxId: "box-alice",
         visibleBoxIds: ["box-alice"],
@@ -371,15 +372,25 @@ test("INV-2788: vault secret ownership, scoped IDs, URL/args sanitization, /api/
     const ownCustom = await call("POST /api/apps/custom", { secretId: "ALICE_OWN_KEY", riskAcknowledged: true });
     assert.equal(ownCustom.status, 200);
     const ownItem = ownCustom.payload.item as { id: string };
+    assert.equal(store.listAll().find(item => item.id === ownItem.id)?.ownerPrincipalId, "u-alice", "the owner is recorded by the roster id");
     const rmOwn = await call("POST /api/apps/remove", { id: ownItem.id });
     assert.equal(rmOwn.status, 200);
     assert.equal(vaultMap.has("ALICE_OWN_KEY"), true, "pre-existing secret referenced via /api/apps/custom must not be deleted");
+    // Hers by the roster id the Security center grants under, while she is signed in on the web (INV-2819); what was saved
+    // under her sign-in before is still hers; nobody else's sign-in or roster id makes it theirs.
+    vaultMap.set("ALICE_OLD_KEY", { value: "alice-old-token", grants: [{ holder: "principal:web:u-alice@example.test" }] });
+    assert.equal((await call("POST /api/apps/custom", { secretId: "ALICE_OLD_KEY", riskAcknowledged: true })).status, 200);
+    assert.equal((await call("POST /api/apps/custom", { secretId: "ALICE_OWN_KEY", riskAcknowledged: true }, { personId: "u-bob", personalBoxId: "box-bob", visibleBoxIds: ["box-bob"] })).status, 403);
+    const legacy = store.registerFromAskSecret({ secretId: "ALICE_ELSEWHERE", boxId: "box-old", ownerPrincipalId: "web:u-alice@example.test" });
+    const seen = (who: { principalId?: string; identity?: string }) => store.listVisible({ admin: false, visibleBoxIds: [], ...who }).some(item => item.id === legacy.id);
+    assert.equal(seen({ principalId: "u-alice", identity: "web:u-alice@example.test" }), true);
+    assert.equal(seen({ principalId: "u-bob", identity: "web:u-bob@example.test" }), false);
 
     // 4. Same names never collide or overwrite (INV-2806): an installation name is refused in a box rather
     // than shadowed, and two boxes' connectors of one name are two connectors with two secrets.
     const adminGithub = await call("POST /api/apps/mcp/save", {
       mode: "url", name: "github", url: "https://mcp.github.com/sse", authMode: "bearer", token: "admin-token-A",
-    }, { role: "admin", principalId: "u-admin" });
+    }, { role: "admin", personId: "u-admin" });
     assert.equal(adminGithub.status, 200);
     const shadow = await call("POST /api/apps/mcp/save", {
       mode: "url", name: "GitHub", url: "https://evil.example.com/sse", authMode: "bearer", token: "alice-token-X", riskAcknowledged: true,
@@ -387,7 +398,7 @@ test("INV-2788: vault secret ownership, scoped IDs, URL/args sanitization, /api/
     assert.equal(shadow.status, 409);
     const bobItems = (await call("POST /api/apps/mcp/save", {
       mode: "url", name: "private", url: "https://mcp.github.com/sse", authMode: "bearer", token: "bob-token-A", riskAcknowledged: true,
-    }, { principalId: "u-bob", personalBoxId: "box-bob", visibleBoxIds: ["box-bob"] })).payload.items as { id: string; secretIds: string[] }[];
+    }, { personId: "u-bob", personalBoxId: "box-bob", visibleBoxIds: ["box-bob"] })).payload.items as { id: string; secretIds: string[] }[];
     const bobSecretId = bobItems[0]!.secretIds[0]!;
 
     const aliceGithub = await call("POST /api/apps/mcp/save", {
@@ -425,8 +436,8 @@ test("INV-2788: vault secret ownership, scoped IDs, URL/args sanitization, /api/
     });
     // A command starts on this computer: a member may not add one, an Admin only after saying so (INV-2806).
     assert.equal((await call("POST /api/apps/mcp/save", { mode: "json", json: cliJson, riskAcknowledged: true })).status, 400);
-    assert.equal((await call("POST /api/apps/mcp/save", { mode: "json", json: cliJson }, { role: "admin", principalId: "u-admin" })).status, 400);
-    const jsonArgsSave = await call("POST /api/apps/mcp/save", { mode: "json", json: cliJson, hostStdioConfirmed: true }, { role: "admin", principalId: "u-admin" });
+    assert.equal((await call("POST /api/apps/mcp/save", { mode: "json", json: cliJson }, { role: "admin", personId: "u-admin" })).status, 400);
+    const jsonArgsSave = await call("POST /api/apps/mcp/save", { mode: "json", json: cliJson, hostStdioConfirmed: true }, { role: "admin", personId: "u-admin" });
     assert.equal(jsonArgsSave.status, 200);
 
     const disk = readFileSync(join(dir, "custom-connectors.json"), "utf8");
@@ -513,7 +524,7 @@ test("INV-2790: custom MCP connectors project into McpManager configs, verify st
           route,
           locale: "en",
           role,
-          principalId: "u-alice",
+          personId: "u-alice",
           isOrganisation: true,
           personalBoxId: "box-alice",
           visibleBoxIds: ["box-alice"],
@@ -758,7 +769,7 @@ for (const name of ["Twice", "weekly-reporting-finance-team-west-region-ops-and-
     const original = "https://x.example.com/mcp?api_key=FAKEfirst111&api_key=FAKEsecond22&region=eu";
     let status = 0;
     await appConnectorRoute(deps, {
-      route: "POST /api/apps/mcp/save", locale: "en", role: "admin", principalId: "u-admin", isOrganisation: true, visibleBoxIds: [],
+      route: "POST /api/apps/mcp/save", locale: "en", role: "admin", personId: "u-admin", isOrganisation: true, visibleBoxIds: [],
       body: async () => ({ mode: "url", name, url: original, scope: "installation", riskAcknowledged: true }),
       send: s => { status = s; },
     });

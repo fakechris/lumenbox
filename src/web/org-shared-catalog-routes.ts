@@ -28,6 +28,7 @@ export interface OrgSharedCatalogDeps {
 export interface OrgSharedCatalogContext {
   route: string;
   role: "admin" | "driver" | "viewer" | "none";
+  /** The roster's id of who asks: what an author and a member's opt-in are kept under, never the sign-in identity (INV-2819). */
   principalId?: string;
   principalName?: string;
   personalBoxId?: string;

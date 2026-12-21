@@ -814,3 +814,41 @@ test("a file kept as one whole snapshot is replaced through writeSnapshot, never
   const offenders = stores.filter(store => direct.test(withoutComments(files.get(store) ?? "")));
   assert.deepEqual(offenders, [], "replace the file with writeSnapshot (src/snapshot-file.ts)");
 });
+
+test("a web route never takes the sign-in identity for a roster id: it compares and records a person by personOf/yoursOf (INV-2819)", () => {
+  // `caller.userId` is how the request signed in (`web:…`, a door's identity); boxes, grants, owners and the catalog keep the
+  // roster's id (`principals.resolve(identity).id`, the request's `personOf()`). One person is many sign-ins and one roster id,
+  // so comparing or storing the sign-in where a roster id belongs picks the wrong box, hides a member's own things and writes
+  // a ledger nobody can match (the skills page, topology, connections, the catalog, the permission reset).
+  const login = String.raw`(?<![\w.?])caller\.userId\b`;
+  const patterns = [
+    new RegExp(String.raw`[!=]==\s*\(?${login}`), // x === caller.userId
+    new RegExp(String.raw`${login}\s*[!=]==(?!\s*undefined\b)`), // caller.userId === x; "is anyone signed in" is fine
+    new RegExp(String.raw`\b(?:principalId|ownerPrincipalId|personId|principal|member|owner|ownerUserId)\s*:\s*${login}(?!\s*[!=]==)`),
+    new RegExp(String.raw`principal:\$\{${login}`), // a vault grant holder is `principal:<roster id>`
+    new RegExp(String.raw`\bbyId\(${login}`), // byId takes a roster id; a sign-in is resolved
+    /members\[0\]\s*[!=]==\s*[\w.?]*userId\b/,
+  ];
+  const offends = (line: string) => patterns.some(pattern => pattern.test(line));
+  // The old writings fail; asking whether anyone is signed in, resolving, and a turn's own caller do not.
+  for (const old of ["box.members[0] === caller.userId", "principalId: caller.userId,", "ownerPrincipalId: caller.userId }", "g.holder === `principal:${caller.userId}`",
+    "principals.byId(caller.userId)?.name", "item.ownerPrincipalId === caller.userId"]) assert.equal(offends(old), true, old);
+  for (const fine of ["caller.userId === undefined ? a : b", "principals.resolve(caller.userId).id", "principalId: personOf(),", "{ principalId: context.caller.userId }",
+    "principalId: caller.userId === undefined ? null : principal?.id"]) assert.equal(offends(fine), false, fine);
+  // Where the sign-in itself is meant, each with why. An entry that no longer matches anything is removed.
+  const allowed = [
+    // An MCP token is held by the sign-in that minted it, and judged by it (McpTokenStore.personFor).
+    "entry.principalId === caller.userId || isAdmin", "callerRole === \"admin\" || entry.principalId === caller.userId", "mine: entry.principalId === (caller.userId ??",
+    // A queued message carries the sign-in it came from; the bus compares those (send-now).
+    "messageId: String(body.messageId ?? \"\"), principalId: caller.userId,",
+    // A model-call capture is armed and read by one sign-in.
+    "mayInspect(id) ? { principal: caller.userId }",
+    // A template shared to the control plane is owned by the gateway's own user id, which has no roster here.
+    "{ ownerUserId: caller.userId, ownerName: caller.userId }",
+  ];
+  const hits = sources().filter(file => file.path.startsWith("web/"))
+    .flatMap(file => file.text.split("\n").filter(offends).map(line => ({ path: file.path, line: line.trim() })));
+  assert.deepEqual(hits.filter(hit => !allowed.some(snippet => hit.line.includes(snippet))).map(hit => `${hit.path}: ${hit.line.slice(0, 160)}`), [],
+    "the sign-in identity used as a roster id: use personOf() / principals.resolve(identity).id, or yoursOf for boxes");
+  assert.deepEqual(allowed.filter(snippet => !hits.some(hit => hit.line.includes(snippet))), [], "an allowed use that is gone: remove it from the list");
+});
