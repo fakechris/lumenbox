@@ -16,6 +16,7 @@
 
 import { outboundRedactor } from "./redact-outbound.ts";
 import type { ToolContext } from "./tools.ts";
+import { vaultPrincipal } from "./turn-principal.ts";
 
 export interface SandboxSecrets {
   /** For the box: the values by name, for this one command. */
@@ -74,13 +75,13 @@ export function sandboxSecretsFor(
   const caller = {
     agentId: context.agent.id,
     agentName: context.agent.profile.name,
-    ...(context.caller?.userId !== undefined ? { principalId: context.caller.userId } : {}),
+    ...vaultPrincipal(context.caller), // the roster's id, and the sign-in a key may still be saved under (INV-3375)
   };
   const env: Record<string, string> = {};
   const hostOnly: string[] = [];
   const missing: string[] = [];
   for (const name of names) {
-    const address = vault.commandId?.(name, caller.principalId) ?? name;
+    const address = vault.commandId?.(name, caller.principalId, caller.identity) ?? name;
     const value = vault.resolve(address, { ...caller, where: "sandbox", command });
     if (value !== undefined) { env[name] = value; continue; }
     // Granted, but for commands on this computer only: the person's choice, said as such.

@@ -63,14 +63,14 @@ test("stale evidence does not publish a result or overwrite concurrent work", ()
 
 test("Web and model adapters enforce the same refusal and explicit submission while reviewer inspection is preserved", async () => {
   const f = fixture(); try {
-    const common = { board: f.board, refused: () => false, mayRead: () => true, by: "worker", view: (t: unknown) => t };
+    const common = { board: f.board, refused: () => false, mayRead: () => true, by: () => "worker", view: (t: unknown) => t };
     const refused = await taskDeliveryRoute("POST /api/tasks/delivery", { ...common, readJson: async () => ({ id: f.task.id, action: "accept" }) });
     assert.equal(refused!.status, 409); assert.equal(f.board.get(f.task.id)!.status, "open");
     const submitted = deliveryTool(f.board, { id: f.task.id, action: "submit", evidence: ["files verified"] }, { agent: { id: "worker" } });
     assert.notEqual(submitted.isError, true); assert.equal(f.board.get(f.task.id)!.status, "review");
     const bareAcceptance = deliveryTool(f.board, { id: f.task.id, action: "accept", expected_version: "stale" }, { agent: { id: "reviewer" }, callsThisTurn: ["read_file unrelated"] });
     assert.equal(bareAcceptance.isError, true); assert.equal(f.board.get(f.task.id)!.status, "review");
-    const accepted = await taskDeliveryRoute("POST /api/tasks/delivery", { ...common, by: "person", readJson: async () => ({ id: f.task.id, action: "accept" }) });
+    const accepted = await taskDeliveryRoute("POST /api/tasks/delivery", { ...common, by: () => "person", readJson: async () => ({ id: f.task.id, action: "accept" }) });
     assert.equal(accepted!.status, 200); assert.equal(f.board.get(f.task.id)!.status, "done");
     const hidden = await taskDeliveryRoute("POST /api/tasks/delivery", { ...common, mayRead: () => false, readJson: async () => ({ id: f.task.id, action: "accept" }) });
     assert.equal(hidden!.status, 404);

@@ -796,8 +796,8 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
     },
     tell: teller,
     // Names for rules written about a person (INV-156): the roster is the one place that knows a principal's name, and an operator should not have to paste a uuid.
-    principalName: principalId => principals.list().find(person => person.id === principalId)?.name,
-    principalIdentities: principalId => principals.list().find(person => person.id === principalId)?.identities,
+    principalName: id => principals.personOf(id)?.name, principalIdentities: id => principals.personOf(id)?.identities,
+    personOf: id => principals.personOf(id)?.id, // a turn's person by roster id: their grants, prefs, names (INV-3375)
     reportLocale: id => localeOfPerson(reach.ownerOf(id)?.id ?? ""),
     routineChat: (conversation, chatKey) => chatKey ? conversations.record(conversation, chatKey) : conversations.forget(conversation),
     chatKeyFor: conversation => conversations.chatKeyFor(conversation),
@@ -4012,7 +4012,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
           }
           const body = await readJson(req);
           if (organisation() && !seesTaskRef(board.get(String(body.id ?? "")))) return;
-          const committed = board.commit(String(body.id ?? ""), caller.userId ?? "web");
+          const committed = board.commit(String(body.id ?? ""), taskBy(board.get(String(body.id ?? ""))));
           if (committed === undefined) {
             send(res, 404, apiError("task-unknown", { task: String(body.id ?? "") }));
             return;
@@ -4024,11 +4024,11 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
         if (await commentRoute(route, url, req, res, { comments: orchestrator.comments, delivery: commentDelivery, by: caller.userId ?? INSTALLATION, viewer: callerRole === "viewer",
           world: { tasks: orchestrator.tasks, surfaces, nameOf: by => commentDelivery.nameOf(by), mayReadTask: task => mayReadTask(task), mayDrive: agentId => driveRefusal(agentId) === undefined },
           readJson: () => readJson(req), send })) return;
-        const delivered = await taskDeliveryRoute(route, { board: orchestrator.tasks, refused: () => refused(), readJson: () => readJson(req), mayRead: mayReadTask, by: caller.userId ?? "web", view: taskView }); if (delivered) { if (delivered.status) send(res, delivered.status, delivered.body); return; }
+        const delivered = await taskDeliveryRoute(route, { board: orchestrator.tasks, refused: () => refused(), readJson: () => readJson(req), mayRead: mayReadTask, by: taskBy, view: taskView }); if (delivered) { if (delivered.status) send(res, delivered.status, delivered.body); return; }
         const checkResponse = await resultCheckRoute(route, url, { checks: orchestrator.resultChecks, tasks: orchestrator.tasks, refused: write => refusedRole(write ? "admin" : "viewer"), mayRead: mayReadTask, readJson: () => readJson(req), by: caller.userId ?? "web" }); if (checkResponse) { if (checkResponse.status) send(res, checkResponse.status, checkResponse.body); return; }
         const recoveredReply = await deliveryRecoveryRoute(route, url, { recovery: replyRecovery, refused,
           standing: id => replyViews.standing(id, caller.userId, callerRole), readJson: () => readJson(req),
-          mayRead: organisation() ? undefined : row => mayReadAgent(row.agentId) && mayReadTaskRef(row.taskId), by: caller.userId ?? "web", record: adminAct });
+          mayRead: organisation() ? undefined : row => mayReadAgent(row.agentId) && mayReadTaskRef(row.taskId), by: personOf() ?? "web", record: adminAct });
         if (recoveredReply) { if (recoveredReply.status) send(res, recoveredReply.status, recoveredReply.body); return; }
         if (route === "POST /api/tasks/update") {
           if (refused()) return;

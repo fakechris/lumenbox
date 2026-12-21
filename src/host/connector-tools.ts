@@ -3,12 +3,13 @@ import type { AgentRegistry } from "../agents/registry.ts";
 import type { BundleStore } from "./bundles.ts";
 import type { OAuthGate } from "./oauth.ts";
 import type { Vault } from "./vault.ts";
+import { vaultPrincipal } from "./turn-principal.ts";
 
 /** The OAuth connections this agent may call: provider ids, by grant, without an audit line. */
 export function readCaller(context: Pick<import("./tools.ts").ToolContext, "agent" | "caller" | "registry" | "routineRunOf" | "conversation" | "workId">) {
   let boxId: string | undefined;
   try { boxId = context.registry.boxOf(context.agent.id).id; } catch { /* No box means no access. */ }
-  return { agentId: context.agent.id, boxId, principalId: context.caller?.userId, orgReader: context.caller?.orgReader,
+  return { agentId: context.agent.id, boxId, ...vaultPrincipal(context.caller), orgReader: context.caller?.orgReader,
     routine: () => {
       const run = context.conversation && context.workId ? context.routineRunOf?.(context.conversation) : undefined;
       return run?.state === "taken" && run.source?.runId === context.workId ? run.source : undefined;
@@ -26,10 +27,7 @@ export function connectorsFor(deps: { oauth?: OAuthGate; vault?: Vault; bundles?
   } catch {
     box = undefined;
   }
-  const caller = {
-    agentId: agent.id,
-    ...(deps.caller?.userId !== undefined ? { principalId: deps.caller.userId } : {}),
-  };
+  const caller = { agentId: agent.id, ...vaultPrincipal(deps.caller) }; // whose grants count (INV-3375)
   const personal = deps.oauth
     .connected()
     .filter(connection => deps.vault!.covers(connection.id, { ...caller, scopeGrants: deps.bundles?.grantsSecret(box, connection.id) === true }))

@@ -24,7 +24,7 @@ import { admitProgressMessage } from "./progress-admission.ts";
  */
 
 import { admissionFields } from "./prompt-options.ts";
-import type { OrgCaller } from "./org-reads.ts";
+import type { OrgCaller } from "./org-reads.ts"; import { callerNames, turnCaller } from "./turn-principal.ts";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { bindingsOf, CommitmentLedger, describeGaps, parseCommitments, priorCommitmentsPrompt, reconcileCommitments } from "./commitments.ts";
 import { PendingAttachments, RoutineResultLedger, routineResolveMode, type DeliveryOutcome } from "./routine-resolve.ts";
@@ -297,6 +297,8 @@ export interface OrchestratorOptions {
   principalName?: (principalId: string) => string | undefined;
   /** Every door identity a principal speaks from (INV-754): how a Feishu write can add the person who asked. */
   principalIdentities?: (principalId: string) => readonly string[] | undefined;
+  /** The roster's id for a sign-in or a roster id (INV-3375); absent, a turn's person is its sign-in. */
+  personOf?: (id: string) => string | undefined;
 }
 
 /** A newer version of an already-imported template arrived without `update` (INV-411). */
@@ -1635,7 +1637,7 @@ export class Orchestrator {
       ...(template.profile.title !== undefined ? { title: template.profile.title } : {}),
       ...(template.profile.avatarColor !== undefined ? { avatarColor: template.profile.avatarColor } : {}),
       ...(tools !== undefined ? { tools: [...tools] } : {}),
-      ...(options.caller?.userId !== undefined ? { ownerUserId: options.caller.userId } : {}),
+      ...(options.caller?.userId !== undefined ? { ownerUserId: this.options.personOf?.(options.caller.userId) ?? options.caller.userId } : {}), // the roster's id (INV-3375)
       ...(options.tags !== undefined && options.tags.length > 0 ? { tags: options.tags } : {}),
       visibility: "shared",
       importedFrom: {
@@ -1809,7 +1811,7 @@ export class Orchestrator {
     const principalId = inbound[0]?.principalId; await this.turnOpening(agent.id, inbound).catch(() => undefined);
     return this.executionCaller.run({
       agentId: agent.id,
-      ...(principalId !== undefined ? { caller: { userId: principalId, orgReader: inbound[0]?.orgReader } } : {}),
+      ...(principalId !== undefined ? { caller: turnCaller(principalId, inbound[0]?.orgReader, this.options.personOf) } : {}),
     }, () => runGoalTurn(this.goalLoop, this.goalGate, agent.id, conversation, inbound, onGoalTurn => runForOutcome(signal,
       onEnd => this.executeContextTurn(agent, inbound, signal, conversation, { onReady: acknowledge, onGoalTurn, onEnd, turnId, executionId }),
       error => noteTurnEnd(this.exceptions, agent.id, conversation, inbound, error))));
@@ -1853,12 +1855,7 @@ export class Orchestrator {
       policy: this.policy,
       caller: this.callerFor(agent.id),
       // The name as the roster shows it, so a rule can say "principal: Chris" rather than a uuid (INV-156).
-      ...(this.options.principalName !== undefined && this.callerFor(agent.id)?.userId !== undefined
-        ? { callerName: this.options.principalName(this.callerFor(agent.id)!.userId!) }
-        : {}),
-      ...(this.options.principalIdentities !== undefined && this.callerFor(agent.id)?.userId !== undefined
-        ? { callerIdentities: this.options.principalIdentities(this.callerFor(agent.id)!.userId!) ?? [] }
-        : {}),
+      ...callerNames(this.callerFor(agent.id), this.options),
       skills,
       client: runtime.client, fallbacks,
       registry: this.registry,

@@ -14,6 +14,7 @@ import { randomBytes } from "node:crypto";
 import { offersLocal } from "./local-reach.ts";
 import type { SecretUse } from "./vault.ts";
 import type { ToolContext, ToolOutcome } from "./tools.ts";
+import { vaultPrincipal } from "./turn-principal.ts";
 
 /** One thing asked for, as the card and the answer read it. */
 export interface SecretAsk {
@@ -101,7 +102,7 @@ export async function askSecretTool(context: ToolContext, input: Record<string, 
   // What this agent has that can use a secret: a command on the person's computer, a command in its sandbox.
   const host = context.hostRunner?.enabled === true || offersLocal(context.local, context.agent.id).length > 0;
   const sandbox = context.box !== undefined;
-  const caller = { agentId: context.agent.id, ...(context.caller?.userId !== undefined ? { principalId: context.caller.userId } : {}) };
+  const caller = { agentId: context.agent.id, ...vaultPrincipal(context.caller) }; // whose saved keys count (INV-3375)
   const notes: string[] = [];
   const asks: SecretAsk[] = [];
   for (const ask of parsed) {
@@ -112,7 +113,7 @@ export async function askSecretTool(context: ToolContext, input: Record<string, 
     if (use === "sandbox" && !sandbox) { use = "host"; notes.push(`${ask.id}: you have no sandbox, so the card offers it to commands on their computer.`); }
     const boxOfAgent = (() => { try { const box = context.registry.boxOf(context.agent.id); return { id: box.id, name: box.name }; } catch { return undefined; } })();
     const scopeGrants = use === "host" && context.bundles?.grantsSecret(boxOfAgent, ask.id) === true;
-    const address = context.vault?.commandId?.(ask.id, caller.principalId) ?? ask.id;
+    const address = context.vault?.commandId?.(ask.id, caller.principalId, caller.identity) ?? ask.id;
     if (context.vault?.covers(address, { ...caller, scopeGrants }, new Date(), use) === true) {
       notes.push(`${ask.id}: already saved for you ${use === "sandbox" ? "in your sandbox" : "on their computer"}; not asked again. Name it in \`secrets\`.`);
       continue;
