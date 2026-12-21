@@ -1637,7 +1637,6 @@ export class Orchestrator {
       ...(template.profile.avatarColor !== undefined ? { avatarColor: template.profile.avatarColor } : {}),
       ...(tools !== undefined ? { tools: [...tools] } : {}),
       ...(options.caller?.userId !== undefined ? { ownerUserId: options.caller.userId } : {}),
-      boxId: targetBoxId,
       ...(options.tags !== undefined && options.tags.length > 0 ? { tags: options.tags } : {}),
       visibility: "shared",
       importedFrom: {
@@ -1648,7 +1647,7 @@ export class Orchestrator {
         at: new Date().toISOString(),
       },
     };
-    return options.creatorAgentId ? createByAgent(this.registry, options.creatorAgentId, profile) : this.registry.create(profile);
+    return options.creatorAgentId ? createByAgent(this.registry, options.creatorAgentId, profile) : this.registry.create({ ...profile, boxId: targetBoxId });
   }
 
   private commitTemplateImport(plan: TemplateImportPlan<TemplateImportOptions>, agent: AgentRecord): TemplateImportResult {

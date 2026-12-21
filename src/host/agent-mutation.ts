@@ -14,7 +14,7 @@ export function beginAgentChange(write: WriteAdminAct, event: AdminAct) {
 
 export function createByAgent(registry: AgentRegistry, by: string, input: Parameters<AgentRegistry["create"]>[0]) {
   let complete: (() => void) | undefined;
-  const result = registry.create(input, (agentId, box) => {
+  const result = registry.create({ ...input, beside: by }, (agentId, box) => {
     complete = beginAgentChange(administrationLedger(agentboxHome()), { by, door: "agent", agentId, box, act: "agent.create" });
   });
   complete?.();

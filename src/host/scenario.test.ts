@@ -2160,7 +2160,10 @@ test("legacy research narration is not replayed as a pinned tool exemplar", asyn
 // What the harness must hold: a created agent is on the roster the instant the call returns, and
 // the call says so, so there is nothing to poll for.
 
-test("creating a team: every agent is live at once, in the creator's box, and told who made it", async () => {
+test("creating a team: every agent is live at once, in the creator's box, and told who made it", async t => {
+  const previousHome = process.env.AGENTBOX_HOME;
+  process.env.AGENTBOX_HOME = tempDir("audit-home-");
+  t.after(() => { if (previousHome === undefined) delete process.env.AGENTBOX_HOME; else process.env.AGENTBOX_HOME = previousHome; });
   const script: Script = ({ agent, round }) => {
     if (agent === "Boss" && round === 0) {
       return { call: "SendToAgent", input: { target_id: "Maker", message: "build the five: scout, brief, draft, factcheck, analytics" } };
@@ -2570,7 +2573,10 @@ test("what a webhook delivers is data, and the routine is told so", async () => 
 // the person cannot see the team they just made. So a crew is born tagged, and an agent an agent
 // makes inherits its maker's teams.
 
-test("a crew is born as a team, and a teammate inherits its maker's", async () => {
+test("a crew is born as a team, and a teammate inherits its maker's", async t => {
+  const previousHome = process.env.AGENTBOX_HOME;
+  process.env.AGENTBOX_HOME = tempDir("audit-home-");
+  t.after(() => { if (previousHome === undefined) delete process.env.AGENTBOX_HOME; else process.env.AGENTBOX_HOME = previousHome; });
   const script: Script = ({ agent, round }) => {
     if (agent === "Boss" && round === 0) {
       return { call: "CreateAgent", input: { name: "scout", description: "ONLY job: gather. Anti-jobs: writing. Voice: plain. Wake: when routed to.", tags: ["Content Team"] } };
