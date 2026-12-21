@@ -1,35 +1,28 @@
-/**
- * The turn's own budget (INV-1354): how many times one turn may ask the model, and how many
- * times it may make the identical tool call, before the work goes back to the person.
- *
- * INV-1277 bounds hops between agents. Nothing bounded an agent by itself: the INV-1340 eval
- * saw one episode make 362 model calls and spend 49M tokens reading, listing and fetching, and
- * stop only at the orchestrator's idle timeout. `detectLoop` (progress.ts) catches one call
- * repeated in consecutive rounds; it does not catch varied busywork, and it cannot stop a
- * call it has already seen three times from running a fourth. This does both, cheaply:
- *
- *   - **calls**: a ceiling on model calls per turn. At 80% the next tool result carries one line
- *     saying so; at the ceiling the turn ends with a report to the person — what was done, what
- *     stopped it — as an outcome, not a failure.
- *   - **repeats**: the same tool with the same arguments (progress.ts's signature) past this
- *     many times is not run again; the last result comes back with a line saying it is a replay.
- *
- * Both are operator settings (`turnBudget` in config.json). Defaults 60 and 3: the eval's
- * honest episodes finished in 3–40 calls, the runaways in 100–362.
- */
-
+/** By default the operator hears about long turns and work continues. A positive
+ * call cap keeps the hand-back behavior. Repeat detection is independent of both. */
 import { isDeepStrictEqual } from "node:util";
 import type Anthropic from "@anthropic-ai/sdk";
 import { signatureOf } from "./progress.ts";
 
 export interface TurnBudgetConfig {
-  /** Model calls one turn may make. */
+  /** Zero means no turn call ceiling. */
   calls: number;
+  /** Notify once when this many calls have been exceeded. */
+  warnAfter?: number;
   /** Times the identical tool call may run; the next one is a replay. */
   repeats: number;
 }
 
-export const DEFAULT_TURN_BUDGET: TurnBudgetConfig = { calls: 60, repeats: 3 };
+export const DEFAULT_TURN_BUDGET = { calls: 0, warnAfter: 60, repeats: 3 };
+
+export function configuredBudget(config: { turnBudget?: Partial<TurnBudgetConfig>; turnCallWarning?: number }): TurnBudgetConfig {
+  return { ...DEFAULT_TURN_BUDGET, ...config.turnBudget, warnAfter: config.turnCallWarning ?? DEFAULT_TURN_BUDGET.warnAfter };
+}
+
+/** Preserve an administrator's explicit stop policy independently of spending alerts. */
+export function turnLimits(configured: TurnBudgetConfig = DEFAULT_TURN_BUDGET, stops = false): TurnBudgetConfig {
+  return stops && configured.calls === 0 ? { ...configured, calls: 60 } : configured;
+}
 
 /** The fraction of `calls` at which the model is warned, once. */
 const WARN_AT = 0.8;
@@ -45,8 +38,8 @@ export class TurnBudget {
   constructor(readonly limits: TurnBudgetConfig = DEFAULT_TURN_BUDGET) {}
 
   /** One more model call. `hit` means this call must not be made; `warn` means say so once. */
-  call(continuous = false): "ok" | "warn" | "hit" {
-    if (continuous) { this.used++; return "ok"; }
+  call(): "ok" | "warn" | "hit" {
+    if (this.limits.calls === 0) { this.used++; return "ok"; }
     if (this.used >= this.limits.calls) return "hit";
     this.used += 1;
     if (!this.warned && this.used >= Math.ceil(this.limits.calls * WARN_AT)) {
@@ -54,6 +47,17 @@ export class TurnBudget {
       return "warn";
     }
     return "ok";
+  }
+
+  /** Keep the notice out of the model's input and the task completion path. */
+  notice(agent: { id: string; profile: { name: string } }, turnId: string, chinese: boolean,
+    lines?: Pick<import("./spend-limits.ts").SpendLimits, "alertOnce">): void {
+    if (this.used !== (this.limits.warnAfter ?? DEFAULT_TURN_BUDGET.warnAfter) + 1) return;
+    const ref = agent.profile.name + " (" + turnId.slice(0, 8) + ")";
+    const text = chinese
+      ? ref + " 本轮已调用模型 " + this.used + " 次，任务仍在运行。如需停止，可在对话中点停止。"
+      : ref + " has made " + this.used + " model calls this turn. Work continues. You can stop it in the conversation.";
+    if (!lines?.alertOnce?.("turn calls " + agent.id + " " + turnId, 24, text, agent.id)) console.warn("[turn] " + text);
   }
 
   get callsUsed(): number {

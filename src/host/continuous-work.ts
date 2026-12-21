@@ -2,7 +2,7 @@
  * SpendLimits.budgetMode governs Goal spend. SpendLimits.alertsOnly is the legacy
  * switch for continuous operation, including round counts and continuation time.
  *
- * The same holds for how long work runs (INV-3002): the call budget, the count of fresh turns past the
+ * The same holds for how long work runs (INV-3002): by default the count of fresh turns past the
  * round limit and a Goal's count of continuations and active time are not stops for a continuous
  * agent. Whether work goes on is decided by progress, as progress.ts measures it:
  *
@@ -55,7 +55,7 @@ export class ContinuousRun {
   private readonly recent: string[] = [];
   private readonly seen = new Map<string, number>();
   private cursor = 0;
-  constructor(private readonly lines: Lines | undefined, private readonly agentId: string, private readonly name: string) {}
+  constructor(private readonly lines: Lines | undefined, private readonly agentId: string, private readonly name: string, private readonly unlimited = false) {}
 
   /**
    * Whether a turn's last round withholds its tools, so the model says where it is (INV-410). Not for a continuous agent's own
@@ -63,7 +63,7 @@ export class ContinuousRun {
    * obeyed "no tools" there would end the turn with a partial reply instead, and a routine's run with no outcome.
    */
   lastRoundForDelivery(inGoal: boolean): boolean {
-    return inGoal || !runsContinuously(this.lines, this.agentId);
+    return inGoal || (!this.unlimited && !runsContinuously(this.lines, this.agentId));
   }
 
   /** Whether this fresh turn brought anything the run had not had; remembers what it did. */
@@ -92,14 +92,14 @@ export class ContinuousRun {
    * of 0 and why, when three fresh turns in a row brought nothing new.
    */
   atRoundLimit(progressing: boolean, rounds: readonly RoundRecord[], next: number, maxRounds: number): { cap: number; note: string; stuck?: true } | undefined {
-    if (!progressing || !runsContinuously(this.lines, this.agentId)) return undefined;
+    if (!progressing || (!this.unlimited && !runsContinuously(this.lines, this.agentId))) return undefined;
     this.flat = this.broughtSomethingNew(rounds) ? 0 : this.flat + 1;
     if (this.flat >= FLAT_SLICES) {
       const note = `Stopping: ${FLAT_SLICES} fresh turns in a row of ${maxRounds} rounds each made only calls already made, saw no new execution status `
         + "and left the plan and todo list unchanged. Say what is left and what is in the way.";
       return { cap: 0, note, stuck: true };
     }
-    if (next > MAX_CONTINUATIONS) {
+    if (!this.unlimited && next > MAX_CONTINUATIONS) {
       this.lines?.alertOnce(`long run ${this.agentId}`, LONG_RUN_ALERT_HOURS, `${this.name} has been working on one piece of work for more than ${MAX_CONTINUATIONS * maxRounds} rounds `
         + "under this organisation's continuous work setting. You can stop it from the agent's page.", this.agentId);
     }

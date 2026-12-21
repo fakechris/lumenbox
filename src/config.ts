@@ -48,6 +48,7 @@ export interface AgentboxConfig {
    * person, and how many times the identical tool call may run before it is replayed instead.
    */
   turnBudget?: { calls?: number; repeats?: number };
+  turnCallWarning?: number;
   /** How far the host carries one request past a turn's budget unattended (INV-1823); read and bounded by long-request.ts. */
   longWork?: { continuations?: number; activeHours?: number };
   /** How much goes into one request before the host stops carrying it: one rough choice (long-request.ts). */
@@ -305,7 +306,7 @@ function readTurnBudget(value: unknown, warn: (message: string) => void): Agentb
   }
   const raw = value as Record<string, unknown>;
   const out: NonNullable<AgentboxConfig["turnBudget"]> = {};
-  if (raw.calls !== undefined) out.calls = readInteger(raw.calls, 60, { min: 5, max: 400 }, "turnBudget.calls", warn);
+  if (raw.calls !== undefined) out.calls = raw.calls === 0 ? 0 : readInteger(raw.calls, 60, { min: 5, max: 400 }, "turnBudget.calls", warn);
   if (raw.repeats !== undefined) out.repeats = readInteger(raw.repeats, 3, { min: 1, max: 50 }, "turnBudget.repeats", warn);
   return Object.keys(out).length > 0 ? out : undefined;
 }
@@ -380,6 +381,7 @@ export function loadConfig(onWarn: (message: string) => void = () => {}): Agentb
     ...(raw.tellGapMinutes !== undefined ? { tellGapMinutes: readInteger(raw.tellGapMinutes, 2, { min: 0, max: 720 }, "tellGapMinutes", onWarn) } : {}),
     ...(raw.keptFilesLimitMB !== undefined ? { keptFilesLimitMB: readInteger(raw.keptFilesLimitMB, KEPT_FILES_LIMIT_MB, { min: 1, max: 16_777_216 }, "keptFilesLimitMB", onWarn) } : {}),
     ...(typeof raw.quiet === "object" && raw.quiet !== null && !Array.isArray(raw.quiet) ? { quiet: raw.quiet as NonNullable<AgentboxConfig["quiet"]> } : {}),
+    ...(raw.turnCallWarning !== undefined ? { turnCallWarning: readInteger(raw.turnCallWarning, 60, { min: 1, max: 100000 }, "turnCallWarning", onWarn) } : {}),
     ...(readTurnBudget(raw.turnBudget, onWarn) !== undefined ? { turnBudget: readTurnBudget(raw.turnBudget, onWarn) } : {}),
     ...(typeof raw.longWork === "object" && raw.longWork !== null && !Array.isArray(raw.longWork) ? { longWork: raw.longWork as NonNullable<AgentboxConfig["longWork"]> } : {}),
     ...(raw.effort === "lean" || raw.effort === "standard" || raw.effort === "open" ? { effort: raw.effort } : {}),

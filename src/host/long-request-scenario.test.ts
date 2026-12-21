@@ -55,6 +55,7 @@ test("a plain request that needs 245 tool calls finishes without /goal and witho
   const told: string[] = [];
   let writes = 0;
   const result = await runEpisode({
+    turnBudget: { calls: 60, repeats: 3 },
     team: [{ name: "Nova", tools: ["write_file"] }], says: [], tasks, goalLoop: loop(told), maxRounds: 400,
     script: ({ offered }) => {
       // The summariser and the handoff writer ask the same model, without tools: answer them in kind.
@@ -92,6 +93,7 @@ test("a continuation whose turn cannot open is tried again by itself, and the re
   const told: string[] = [];
   let writes = 0, refused = 0;
   const result = await runEpisode({
+    turnBudget: { calls: 60, repeats: 3 },
     team: [{ name: "Nova", tools: ["write_file"] }], says: [], tasks, goalLoop: loop(told), maxRounds: 400,
     // The first continuation is let in and then fails before its turn proper begins, as when the box cannot be reached for its skills.
     turnOpening: async (_agentId, inbound) => {
@@ -130,6 +132,7 @@ test("a request that stops making progress is not continued for ever, and its ce
   const told: string[] = [];
   let writes = 0;
   const result = await runEpisode({
+    turnBudget: { calls: 60, repeats: 3 },
     team: [{ name: "Nova", tools: ["write_file"] }], says: [], tasks, goalLoop: loop(told), maxRounds: 400,
     longWork: { continuations: 2 },
     script: ({ offered, messages }) => {
@@ -186,6 +189,7 @@ test("a submission on the last model call is reported as delivered, not unfinish
   const tasks = new TaskStore(join(tempDir("last-call-"), "tasks.jsonl"));
   let calls = 0;
   const result = await runEpisode({
+    turnBudget: { calls: 60, repeats: 3 },
     team: [{ name: "Nova", tools: ["write_file", "Tasks"] }], says: [], tasks, goalLoop: loop([]), maxRounds: 140,
     script: ({ offered }) => {
       if (!offered.includes("write_file")) return { say: "Finish the report." };

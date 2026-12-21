@@ -2803,6 +2803,7 @@
   "config/teamMemoryReview": "boolean, optional",
   "config/tellGapMinutes": "number, optional",
   "config/turnBudget": "{ calls?: number; repeats?: number }, optional",
+  "config/turnCallWarning": "number, optional",
   "config/upgradeHour": "number, optional",
   "config/wire": "\"anthropic\" | \"openai\", optional",
   "contract/examples/errors/access-removed.json": "084a8851cd1ed044ae99d2a051c3bf3828ece21962f532a255aef047a64341c4",
