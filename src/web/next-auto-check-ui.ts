@@ -31,7 +31,7 @@ function autoCheckBlock(routine) {
       said.setAttribute("data-check-answer", answer.verdict);
       body.appendChild(said);
     });
-    if (autoCheck.tried[0] && autoCheck.tried[0].verdict === "unchanged") body.appendChild(el("span", "why", t("ui.next.auto.check.freshSkip")));
+    if (!check.ready && autoCheck.tried[0] && autoCheck.tried[0].verdict === "unchanged") body.appendChild(el("span", "why", t("ui.next.auto.check.freshSkip")));
   }
   line.appendChild(body);
   if (canDriveAgents()) {

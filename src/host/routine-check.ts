@@ -62,7 +62,7 @@ export const CHECK_SAID_CHARS = 300;
 /** A window skipped because its check had not been tried both ways: no longer done (INV-2874), kept for the stall an older ledger still holds. */
 export const CHECK_UNTRIED = "check_untried";
 /** Why a trial whose first run, with nothing seen, said skip cannot make the check relied on. */
-export const FRESH_SKIP = "With nothing seen (an empty directory) it said skip, so it cannot be seen to say run. Keep what it has seen in the " +
+export const FRESH_SKIP = "With nothing seen (an empty directory) it said skip; it should say run there. Keep what it has seen in the " +
   "directory it is given as its first argument, and answer run when that directory is empty.";
 /** The pause for a check that failed as many times in a row as pause a routine. */
 export const CHECK_FAILING = "check_failing";
@@ -407,7 +407,7 @@ export class RoutineChecks {
       if (answer.verdict === "failed") break;
     }
     // With nothing seen it must say run (INV-2875): a script that seeds quietly, or keeps its state outside the directory it is given, never will.
-    const why = tried[0]?.verdict === "unchanged" ? FRESH_SKIP : undefined;
-    return { ok: true, tried, check: this.status(skill).check!, ...(why !== undefined ? { why } : {}) };
+    const check = this.status(skill).check!, why = tried[0]?.verdict === "unchanged" && !check.ready ? FRESH_SKIP : undefined;
+    return { ok: true, tried, check, ...(why !== undefined ? { why } : {}) };
   }
 }

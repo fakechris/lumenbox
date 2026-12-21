@@ -63,7 +63,7 @@ function page(role: "driver" | "viewer", hostOutbound = false, binding?: string,
 test("an open routine with a check says it is not relied on yet; Try the check shows both answers and then that it is relied on", async () => {
   const at = page("driver");
   await at.open();
-  assert.match(at.text(), /Check: check\.sh\./);
+  assert.match(at.text(), /Check: check\.sh\. Once relied on, it runs/);
   assert.match(at.text(), /Not relied on yet: it has not been tried\. Until then it is not run and every timed window starts its turn as before/,
     "where the check stands is on the routine itself, and that the routine still runs (INV-2874)");
   assert.match(at.text(), /Nothing new/, "a window that found nothing is its own word in the history, not Skipped");
@@ -83,7 +83,7 @@ test("a trial whose run with nothing seen said skip says why it can never be rel
   at.tryButton()[0]!.handlers.get("click")!();
   await at.settle();
   assert.match(at.text(), /With nothing seen: skip/);
-  assert.match(at.text(), /it can never be seen to say run\. Keep what it has seen in the directory it is given/);
+  assert.match(at.text(), /it said skip; it should say run there\. Keep what it has seen in the directory it is given/);
   assert.match(at.text(), /Not relied on yet: it has not been seen to say run/);
 });
 
