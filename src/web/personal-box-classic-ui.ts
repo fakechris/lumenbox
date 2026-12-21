@@ -30,6 +30,10 @@ function loadPersonalBoxes() {
     renderPersonalBoxes(d);
   }).catch(function () { $("personalstatus").textContent = '{{ui.app.could-not-load-personal-boxes}}'; });
 }
+// Another tab (an admin's Computers view) may delete or create a computer while this one waits: read the
+// list and the allowance again whenever the page comes back, as the rebuilt Computers view does on open (INV-2072).
+document.addEventListener("visibilitychange", function () { if (document.visibilityState === "visible") loadPersonalBoxes(); });
+window.addEventListener("focus", function () { loadPersonalBoxes(); });
 function personalAction(action, body) {
   var destination = $("shelfbox").value;
   $("personalstatus").textContent = '{{ui.app.working}}';
