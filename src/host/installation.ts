@@ -174,22 +174,21 @@ export function editionEvidence(file: unknown, desktop: boolean, _home: string):
     return { mode: installation.mode, why: installation.upgraded !== undefined ? "upgraded" : "recorded" };
   }
   if (!desktop) return { mode: "organisation", why: "server" };
-  const people = (file as { principals?: unknown } | null | undefined)?.principals;
-  if (!Array.isArray(people) || !desktopRoster(people)) return { mode: "organisation", why: "people" };
-  return { mode: "single-machine", why: "upgraded" };
+  return { mode: "organisation", why: "people" };
 }
 
-export function settleEdition(path: string, desktop: boolean, now: number = Date.now()): Edition & { written: boolean } {
+export function settleEdition(path: string, desktop: boolean, now: number = Date.now(), hasOtherLogin = false): Edition & { written: boolean } {
   const home = dirname(path);
   if (!desktop) return { ...editionEvidence(existsSync(path) ? JSON.parse(readFileSync(path, "utf8")) : undefined, false, home), written: false };
   return withRosterLock(path, () => {
     const roster = readRoster(path);
     const edition = editionEvidence(roster, true, home);
-    if (roster.installation !== undefined || edition.mode !== "single-machine") return { ...edition, written: false };
-    const { owner, contacts } = desktopRoster(roster.principals!)!;
+    const candidate = !hasOtherLogin && roster.installation === undefined && desktopRoster(roster.principals ?? []);
+    if (!candidate) return { ...edition, written: false };
+    const { owner, contacts } = candidate;
     writeRoster(path, { ...roster, principals: [owner], ...(contacts.length ? { contacts: [...roster.contacts ?? [], ...contacts] } : {}),
       installation: { mode: "single-machine", ownerId: owner.id, upgraded: { at: now } } });
-    return { ...edition, written: true };
+    return { mode: "single-machine", why: "upgraded", written: true };
   });
 }
 
@@ -206,7 +205,7 @@ function editionLine(edition: Edition & { written: boolean }): string | undefine
  * (`settleEdition`), then the bootstrap code a server keeps for its first Admin — which, once the
  * Owner exists, finds a non-empty roster and arms nothing.
  */
-export function openRoster(deps: { desktop: boolean; path: string; codePath: string; bootstrap: { ensure: () => boolean }; reload: () => void; log: (line: string) => void }): void {
+export function openRoster(deps: { hasOtherLogin?: boolean; desktop: boolean; path: string; codePath: string; bootstrap: { ensure: () => boolean }; reload: () => void; log: (line: string) => void }): void {
   try {
     const outcome = ensureOwner(deps.path, deps.codePath, { desktop: deps.desktop });
     if (existsSync(deps.path) && installationOf(JSON.parse(readFileSync(deps.path, "utf8"))).conversion !== undefined) {
@@ -218,7 +217,7 @@ export function openRoster(deps: { desktop: boolean; path: string; codePath: str
         ? "Owner created for this computer (desktop app, first start, INV-1685); first-admin bootstrap closed."
         : "upgrade: this desktop installation had nobody on its roster, so its Owner was created and the first-admin bootstrap code it had armed was closed (INV-1685).");
     }
-    const edition = settleEdition(deps.path, deps.desktop);
+    const edition = settleEdition(deps.path, deps.desktop, Date.now(), deps.hasOtherLogin);
     if (edition.written) deps.reload();
     const line = editionLine(edition);
     if (line !== undefined) deps.log(line);

@@ -1964,7 +1964,7 @@ export class ChannelManager {
     // wordlessly in this conversation just before. In the prompt and nowhere else — the
     // card and the board carry the person's own words, not a path listing.
     const handedFiles = [
-      ...(await dropsFor(this.takeDrops(runningKey) ?? [], agentName, { key: runningKey, identity: message.identity }, this.deps)), // where this turn's agent finds them (INV-2303)
+      ...(await dropsFor(options?.contact ? [] : this.takeDrops(runningKey) ?? [], agentName, { key: runningKey, identity: message.identity }, this.deps)),
       ...(droppedFiles ?? []),
     ];
     const prompt = handedFilesNote(text, handedFiles);

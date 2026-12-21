@@ -175,6 +175,11 @@ test("a desktop roster from before editions with one Admin and no organisation t
       mkdirSync(join(home, name, ".."), { recursive: true });
       writeFileSync(join(home, name), content);
     }
-    assert.equal(editionEvidence({ principals: [chris] }, true, home).mode, "single-machine", "unrelated files cannot select the edition");
+    writeFileSync(path, JSON.stringify({ principals: [chris, { ...chris, id: "second", identities: ["chat:b"], role: "driver" }] }));
+    const deps = { desktop: true, path, codePath, bootstrap: { ensure: () => false }, reload: () => {}, log: () => {} };
+    openRoster({ ...deps, hasOtherLogin: true });
+    assert.equal(new Principals(path).installation().mode, "organisation");
+    openRoster(deps);
+    assert.equal(new Principals(path).installation().mode, "single-machine", "unrelated files cannot select the edition");
   } finally { rmSync(home, { recursive: true, force: true }); }
 });

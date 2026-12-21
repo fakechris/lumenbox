@@ -1745,6 +1745,7 @@ test("files first, instruction next: the next message in the conversation picks 
   const adapter = cardAdapter();
   const asked: string[] = [];
   const manager = new ChannelManager({
+    contactTarget: (_, id) => id === "feishu:guest" ? { id: "desk", name: "Desk" } : undefined,
     mayDrive: () => true,
     ask: async (_a, text) => {
       asked.push(text);
@@ -1761,6 +1762,9 @@ test("files first, instruction next: the next message in the conversation picks 
   await adapter.inject({ ...room, messageId: "om_f2", text: "", files: [{ name: "b.xlsx", base64: "eA==" }] });
   await manager.idle();
   assert.deepEqual(asked, [], "drops alone still run nothing");
+  await adapter.inject({ ...room, identity: "feishu:guest", messageId: "guest-request", text: "hello" });
+  await manager.idle();
+  assert.deepEqual(asked.splice(0), ["hello"]);
 
   await adapter.inject({ ...room, messageId: "om_t", text: "汇总这两份" });
   await manager.idle();

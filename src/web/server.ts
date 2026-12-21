@@ -843,6 +843,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
     const door = doorOfIdentity(identity);
     return !channelRecords.some(record => record.id === door) || !principals.hasCurrentIdentity(person.id, identity);
   };
+  const configuredPublicUrl = (): string | undefined => process.env.AGENTBOX_PUBLIC_URL ?? loadConfig().env?.AGENTBOX_PUBLIC_URL;
   const usableSignIns = (person: Principal) => {
     const doors = webSignInDoors(channelRecords, channelCredentialsSet, configuredPublicUrl());
     const now = Date.now();
@@ -906,7 +907,8 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
     when: () => principals.installation().mode === "organisation" ? personalBoxAt(loadConfig(), kubernetes || options.personalBoxDriver !== undefined) : "never" });
 
   {
-    openRoster({ desktop: options.desktop === true, path: principalsPath(), codePath: bootstrap.codePath, bootstrap, reload: () => principals.reload(), log });
+    const hasOtherLogin = options.desktop && principals.list().some(p => p.role !== "admin" && usableSignIns(p).length > 0);
+    openRoster({ hasOtherLogin, desktop: options.desktop === true, path: principalsPath(), codePath: bootstrap.codePath, bootstrap, reload: () => principals.reload(), log });
     const legacy = loadConfig().channelAllow ?? [];
     if (legacy.length) {
       principals.importChannelAllow(legacy);
@@ -916,7 +918,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
     try { adoptOperatorNotes(mergePaths(), log); } catch (error) { log(`upgrade: the signed-out operator's notes were not moved to the Owner (${error instanceof Error ? error.message : String(error)}); tried again at the next start (INV-1705)`); } orchestrator.people.useOperator(operatorKey(principals.installation())); // on a personal installation the signed-out operator is the Owner
     // Once, at start, and recorded: a personal installation's own-box secret grants move to everyone; an organisation's never do (INV-2808).
     try {
-      migratePersonalBoxGrants(vault, { personal: principals.installation().mode === "single-machine", installationBoxId: registry.box.id,
+      migratePersonalBoxGrants(vault, { personal: principals.installation().mode === "single-machine" && !principals.installation().upgraded, installationBoxId: registry.box.id,
         connectorSecretIds: connectorSecretIds(orchestrator.customConnectors, orgStores.orgConnectors), log });
     } catch (error) { log(`vault: the personal grant migration did not finish (${error instanceof Error ? error.message : String(error)}); tried again at the next start`); }
   }
@@ -1577,7 +1579,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
           });
         }
       }
-      const principal = principals.resolve(identity).id, theirBox = registry.boxOf(agent.id); // entered: `asked` above is the membership check (INV-538)
+      const principal = origin?.contact ? JSON.stringify(["contact", incarnationOf(identity), identity]) : principals.resolve(identity).id, theirBox = registry.boxOf(agent.id); // entered: `asked` above is the membership check (INV-538)
       // Only an explicitly bound answer can settle a question. New requests do not.
       // A question asked with no chat went to the agent's own person (INV-2221); the door already checked that this reply is theirs to it.
       if (origin?.questionId !== undefined && questions.noteReply(agent.id, identity, origin.questionId, conversation).length === 0) questions.noteReply(agent.id, identity, origin.questionId, "main");
@@ -1623,14 +1625,8 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
       if (taskId !== undefined) {
         void orchestrator.retitleTask(agent.id, taskId, text).catch(() => {});
       }
-      const prompt = origin?.peer || origin?.contact ? { messageId: asked.messageId, synthetic: true, origin: origin.contact ? "host:contact" : "host:tailmsg" } : promptAdmission(broadcast, agent.id, asked.messageId, text, principal, conversation);
-      // The card's one-line answer to "what is it doing": each tool call as it starts,
-      // for this agent in this conversation only. Coarse on purpose — a card is not a
-      // transcript, and the transcript is where the real record already lives. The
-      // bare tool name rides along for the manager's own judgements.
-      // A turn that gave up is not a turn that finished: the chat should see the red
-      // card and the board the blocked row, so the loop report is raised as the
-      // failure it is for anyone waiting on this work.
+      const prompt = origin?.contact ? { messageId: asked.messageId, synthetic: true, origin: "host:contact" }
+        : origin?.peer ? { messageId: asked.messageId, synthetic: true, origin: "host:tailmsg" } : promptAdmission(broadcast, agent.id, asked.messageId, text, principal, conversation);
       let stuck: string | undefined;
       // The card's language follows the door: a Feishu room reads Chinese, as its status
       // strings already do.
@@ -2961,7 +2957,6 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
   tellClients = v1.live;
 
   let phoneRelay: ReturnType<typeof phoneRelayFor>;
-  const configuredPublicUrl = (): string | undefined => process.env.AGENTBOX_PUBLIC_URL ?? loadConfig().env?.AGENTBOX_PUBLIC_URL;
   void commentDelivery.sweep(); // comments that waited for somebody to be assigned while the host was down (INV-3346)
   // Admission by an Admin's activation, and "left" after a directory sync (INV-2202, docs/107): activation-routes.ts.
   const admissionDeps = { activations: new Activations(), directories, principals, credentials: directoryCredentials, fetch: options.directoryFetch ?? fetch,
@@ -4643,10 +4638,11 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
           if (body.role === "contact" || body.role === "revoke-contact") {
             const grant = body.role === "contact", row = principals.channelContacts().find(item => item.identity === identity);
             const source = grant ? knock : row;
-            if (!source || body.incarnation !== source.incarnation || source.incarnation !== incarnationOf(identity) || principals.isKnown(identity)) { send(res, 409, apiError("agent-named-unknown", {agent: identity})); return; }
+            if (!source || body.incarnation !== source.incarnation || source.incarnation !== incarnationOf(identity) || principals.isKnown(identity)) { send(res, 409, apiError("knock-unknown")); return; }
             if (adminActRefused({ act: "channel.save", subject: identity, after: body.role })) return;
             const ok = principals.setContact(identity, knock?.senderLabel ?? row?.name ?? identity, grant, source.incarnation);
             if (ok) knocks.delete(identity);
+            if (ok && grant && knock) void channels.push(knock.channel, identity, tr("access.contact", doorLocale(knock.channel)));
             send(res, ok ? 200 : 409, { ok }); return;
           }
           principals.requireOrganisation();
