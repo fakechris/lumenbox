@@ -2784,6 +2784,7 @@
   "config/fallbackProviders": "string[], optional",
   "config/hostExec": "{ enabled?: boolean; cwd?: string; timeoutMs?: number; maxOutputBytes?: number; sandbox?: \"on\" | \"off\"; allowWrite?: string[]; }, optional",
   "config/involute": "{ url: string; agents: { agentId: string; handle: string; secretId: string; successor?: string }[]; askers?: string[]; pollSeconds?: number; capacity?: number; }, optional",
+  "config/involuteEvidenceAgentId": "string, optional",
   "config/keptFilesLimitMB": "number, optional",
   "config/longWork": "{ continuations?: number; activeHours?: number }, optional",
   "config/mcpServers": "Record< string, { command?: string; args?: string[]; env?: Record<string, string>; url?: string; headers?: Record<string, string>; host?: boolean; pollutesMemory?: boolean; sandbox?: \"on\" | \"off\"; allowWrite?: string[]; } >, optional",

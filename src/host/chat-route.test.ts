@@ -241,6 +241,23 @@ test("a single-machine default stays reachable and stable across roster changes"
   } finally { org.cleanup(); }
 });
 
+test("a room stays with the pinned ID through rename and stops on deletion even when a name is reused", async () => {
+  const org = organisation();
+  try {
+    const { registry, desk, door, write, turns } = org;
+    door.defaultAgent = desk.id;
+    registry.update(desk.id, { name: "Renamed" });
+    org.make("Desk", "shared");
+    await write("feishu", "ana", "first request", "group");
+    assert.equal(org.last()?.agent, desk.id);
+    rmSync(desk.dir, { recursive: true });
+    org.make(desk.id, "shared");
+    assert.throws(() => registry.resolve(desk.id));
+    await write("dingtalk", "ana", "another request", "group");
+    assert.equal(turns.length, 1);
+  } finally { org.cleanup(); }
+});
+
 test("a channel grant belongs to this connection and yields to a confirmed identity link", () => {
   const org = organisation({ defaultAgent: "Desk" });
   const { principals, route, door, desk } = org;

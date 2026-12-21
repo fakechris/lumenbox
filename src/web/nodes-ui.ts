@@ -46,7 +46,7 @@ export const NODES_JS = `(function () {
           row.appendChild(el("span", { class: "dim" }, closed ? "{{ui.nodes.native-closed}}" : "{{ui.nodes.native-open}}"));
           if (closed) {
             var open = el("button", { class: "btn sm ghost", type: "button", "data-node-open": b.name }, "{{ui.nodes.open-to-members}}");
-            open.onclick = function () { call("POST", "/api/boxes/update", { name: b.name, members: "everyone" }).then(function () { note.textContent = "{{ui.nodes.opened}}"; refresh(); }).catch(function (e) { note.textContent = e.message; }); };
+            open.onclick = function () { call("POST", "/api/boxes/update", { boxId: b.id, members: "everyone" }).then(function () { note.textContent = "{{ui.nodes.opened}}"; refresh(); }).catch(function (e) { note.textContent = e.message; }); };
             row.appendChild(open);
           }
         }

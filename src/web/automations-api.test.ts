@@ -54,7 +54,7 @@ test("automation saves refuse borrowed identities before writing, for timers and
     const registry = new AgentRegistry();
     new Principals().save([{ id: "outsider", name: "Outsider", role: "driver", identities: ["web:outsider"] }]);
     registry.updateBox(registry.defaultBox().id, { members: [] });
-    registry.create({ name: "Ada" }); registry.create({ name: "Quinn" });
+    const ada = registry.create({ name: "Ada" }); registry.create({ name: "Quinn" });
     const tokenFile = join(home, "personal.token");
     writeFileSync(tokenFile, "test-daemon");
     const personal = registry.attachBox(attachedBox({ name: "Personal", workDir: "/personal", members: ["outsider"],
@@ -95,6 +95,9 @@ test("automation saves refuse borrowed identities before writing, for timers and
       assert.equal((await save({ ...body, agent: "Ada" })).status, 200);
       assert.equal((await save({ ...body, agent: "Ada" })).status, 409, "creation cannot overwrite an existing skill");
       assert.equal((await save({ ...body, name: `Default ${triggerType}` })).status, 200);
+      const added = skillFiles().filter(([path]) => !before.some(([old]) => path === old));
+      assert.equal(added.length, 2);
+      for (const [, file] of added) assert.ok(file.includes('agent: "' + ada.id + '"'), "both explicit and default saves pin the runner ID");
       const listed = await (await fetch(base + "/api/schedules", { headers })).json() as {
         schedules: { slug: string; kind: string; timezone?: string }[];
       };

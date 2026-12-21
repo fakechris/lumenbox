@@ -1,4 +1,4 @@
-import { earliestAgent } from "../identity-target.ts";
+import { earliestAgent, isAgentId } from "../identity-target.ts";
 /**
  * Who a chat message reaches (INV-2221, docs/109 §4).
  *
@@ -41,7 +41,7 @@ export interface ChatRouteDeps {
   registry: Pick<AgentRegistry, "list" | "tryGet" | "boxOf" | "resolve">;
   principals: Pick<Principals, "resolve" | "installation" | "byId" | "setHomeAgent"> & Partial<Pick<Principals, "allowsContact">>;
   /** The door a message came through: its default agent as it was written (an id or a name), and its vendor, for the language. */
-  door(adapterName: string): { boxId?: string; defaultAgent?: string; type?: string } | undefined;
+  door(adapterName: string): { boxId?: string; defaultAgent?: string; unresolvedDefault?: string; type?: string } | undefined;
   /** This person's own box is queued or starting (INV-2220): their agent is made when it has come up. */
   preparing(principalId: string): boolean;
   /** A single-machine installation with no agent at all makes its first one, as it always has; undefined where none is made (INV-2310). */
@@ -76,6 +76,15 @@ function soleMember(box: Pick<BoxEntry, "members">): string | undefined {
   return Array.isArray(box.members) && box.members.length === 1 ? box.members[0] : undefined;
 }
 
+/** One-time compatibility for channel records written before ID routing. */
+export function channelTarget(registry: ChatRouteDeps["registry"], value: string): AgentRecord | undefined {
+  const key = value.trim(), direct = registry.tryGet(key);
+  if (direct || isAgentId(key)) return direct;
+  const matches = registry.list().filter(agent => agent.profile.name.toLowerCase() === key.toLowerCase());
+  const tier = matches.length > 1 ? matches.filter(agent => soleMember(registry.boxOf(agent.id)) === undefined) : matches;
+  return tier.length === 1 ? tier[0] : undefined;
+}
+
 const carried = (agent: AgentRecord): ChatAgent => ({ id: agent.id, name: agent.profile.name });
 
 export class ChatRoute {
@@ -102,7 +111,7 @@ export class ChatRoute {
     const reach = this.reachable(principalId), needle = name.trim().toLowerCase();
     const byId = reach.find(entry => entry.agent.id === name);
     if (byId !== undefined) return { agent: byId.agent };
-    const matches = reach.filter(entry => entry.agent.profile.name.toLowerCase() === needle);
+    const matches = isAgentId(name) ? [] : reach.filter(entry => entry.agent.profile.name.toLowerCase() === needle);
     const own = matches.filter(entry => entry.own), tier = own.length > 0 ? own : matches;
     if (tier.length === 1) return { agent: tier[0]!.agent };
     if (tier.length > 1) {
@@ -125,13 +134,9 @@ export class ChatRoute {
   doorDefault(adapterName: string): AgentRecord | undefined {
     const { registry } = this.deps, written = this.deps.door(adapterName)?.defaultAgent;
     if (written === undefined || written === "") return undefined;
-    const direct = registry.tryGet(written);
-    if (direct !== undefined) return direct;
-    const matches = registry.list().filter(agent => agent.profile.name.toLowerCase() === written.trim().toLowerCase());
-    const shared = matches.length > 1 ? matches.filter(agent => soleMember(registry.boxOf(agent.id)) === undefined) : matches;
-    if (shared.length === 1) return shared[0];
-    this.deps.log(`chat route: ${adapterName}'s default agent "${written}" names ${matches.length === 0 ? "no agent" : `${matches.length} agents`}; nobody answers as the default`);
-    return undefined;
+    const target = channelTarget(registry, written);
+    if (!target) this.deps.log(`chat route: ${adapterName}'s configured agent is unavailable`);
+    return target;
   }
 
   /** An unlinked sender is scoped to one configured door and its own default agent. */
@@ -161,6 +166,8 @@ export class ChatRoute {
     }
     const byDoor = this.doorDefault(adapterName);
     if (byDoor !== undefined && (!direct || mayEnterBox(registry.boxOf(byDoor.id), person.id))) return { agent: byDoor };
+    const door = this.deps.door(adapterName);
+    if (door?.unresolvedDefault || (door?.defaultAgent && !byDoor)) return { none: () => tr("agent.noneHere", locale) };
     const reach = direct ? this.reachable(person.id).filter(entry => entry.agent.profile.hidden !== true) : [];
     if (reach.length === 1) return { agent: reach[0]!.agent };
     const first = principals.installation().mode === "single-machine" ? this.available(person.id) : undefined;

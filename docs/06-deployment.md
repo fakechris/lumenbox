@@ -791,3 +791,7 @@ A money ceiling needs a rate for every model used. When one is missing the spend
 than a total, so the relay **refuses and names the model**: a limit that cannot be measured is not a
 limit, and an unpriced model would otherwise walk straight through it. A token ceiling needs no
 rates at all, which is the one to reach for when the rate table is not kept up to date.
+
+### Organisation evidence checks
+
+For multiple Involute agents, set the top-level `involuteEvidenceAgentId` in the host config to one configured agent ID and restart the host. With a single entry the host can use that entry without this setting. A missing or ambiguous selection pauses Involute evidence checks. Restore the selected agent's integration access and secret grant or explicitly select another configured ID. Other evidence sources continue independently.

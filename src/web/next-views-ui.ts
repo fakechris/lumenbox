@@ -737,7 +737,8 @@ function installState(got) {
   member.allTools = got.allTools || [];
   // An agent named in the address, or remembered, decides which computer is shown; one this person can no
   // longer see is not where they are (INV-2064).
-  if (chat.agentId && !next.agents[chat.agentId]) setChatTarget("");
+  chat.defaultId = got.defaultChatAgentId;
+  if (chat.agentId && !next.agents[chat.agentId]) { setChatTarget(""); chat.missingAgent = true; }
   if (chat.agentId && next.agents[chat.agentId]) chat.box = next.agents[chat.agentId].boxId || chat.box;
   // One that cannot be brought up to date is read again (page-store.ts).
   if (got.flight && storeInstallFlight(store, got.flight) === "again") sliceSoon("state");

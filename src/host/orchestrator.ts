@@ -1231,13 +1231,9 @@ export class Orchestrator {
   /** Attached boxes seen answering at the last check, for edge-triggered logging. */
   private readonly attachedHealthy = new Set<string>();
 
-  /**
-   * One pass over the attached boxes: a connected one is asked for its health and dropped
-   * when it stops answering; a dropped one is dialled again. Returns only the transitions,
-   * so the caller can announce them once rather than every tick.
-   */
-  async checkAttachedBoxes(): Promise<{ name: string; connected: boolean; detail: string; identityOnly?: boolean }[]> {
-    const transitions: { name: string; connected: boolean; detail: string; identityOnly?: boolean }[] = [];
+  /** Check connected boxes, retry dropped ones and report transitions by immutable box ID. */
+  async checkAttachedBoxes(): Promise<{ boxId: string; name: string; connected: boolean; detail: string; identityOnly?: boolean }[]> {
+    const transitions: { boxId: string; name: string; connected: boolean; detail: string; identityOnly?: boolean }[] = [];
     for (const entry of this.registry.listBoxes()) {
       if (entry.id === this.registry.box.id) continue;
       const client = this.boxClients.get(entry.id);
@@ -1255,13 +1251,13 @@ export class Orchestrator {
           const detail = error instanceof Error ? error.message : String(error);
           // Shown while the dial below is still going. The dial writes the log; this does not count as logged.
           this.boxConnectionErrors.set(entry.id, detail);
-          if (this.attachedHealthy.delete(entry.id)) transitions.push({ name: entry.name, connected: false, detail });
+          if (this.attachedHealthy.delete(entry.id)) transitions.push({ boxId: entry.id, name: entry.name, connected: false, detail });
         }
       }
       const previousIdentity = this.boxIdentityObservations.get(entry.id);
       const attempt = await this.connectAttached(entry);
-      if (attempt.connected) transitions.push({ name: entry.name, connected: true, detail: attempt.detail });
-      else if (!sameBoxIdentity(previousIdentity, this.boxIdentityObservations.get(entry.id))) transitions.push({ name: entry.name, connected: false, detail: attempt.detail, identityOnly: true });
+      if (attempt.connected) transitions.push({ boxId: entry.id, name: entry.name, connected: true, detail: attempt.detail });
+      else if (!sameBoxIdentity(previousIdentity, this.boxIdentityObservations.get(entry.id))) transitions.push({ boxId: entry.id, name: entry.name, connected: false, detail: attempt.detail, identityOnly: true });
     }
     return transitions;
   }

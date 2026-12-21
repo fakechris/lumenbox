@@ -113,7 +113,7 @@ function renderBoxes(view) {
       var remove = el("button", "act", t("ui.next.box.remove"));
       remove.addEventListener("click", function () {
         var confirm = el("button", "act-danger", t("ui.next.box.removeConfirm"));
-        confirm.addEventListener("click", function () { postJson("/api/boxes/detach", { name: box.id }).then(function () { refresh(); }, failed); });
+        confirm.addEventListener("click", function () { postJson("/api/boxes/detach", { boxId: box.id }).then(function () { refresh(); }, failed); });
         remove.replaceWith(confirm);
       });
       row.appendChild(remove);

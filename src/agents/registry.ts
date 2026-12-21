@@ -1,4 +1,4 @@
-import { namedTarget } from "../identity-target.ts";
+import { namedTarget, isAgentId } from "../identity-target.ts";
 /**
  * File-based agent registry.
  *
@@ -8,9 +8,7 @@ import { namedTarget } from "../identity-target.ts";
  *   <root>/<agentId>/conversation.jsonl transcript
  *   <root>/<agentId>/memory.md         long-term notes the agent maintains
  *
- * Keeping this on disk rather than in a database is a real feature, not laziness:
- * the agent can read and edit its teammates' profiles with the same shell tools it
- * uses for everything else, and so can a human with an editor.
+ * Profiles stay readable by people and agents.
  */
 
 import { checkpointsFor, mergeCheckpoints } from "./checkpoints.ts";
@@ -307,6 +305,7 @@ function refuseCredentialInMemory(records: readonly MemoryRecord[]): void {
 }
 
 export class AgentRegistry {
+  private validKey(key: string): boolean { return typeof key === "string" && !!key && key !== "." && key !== ".." && !/[\\/\0]/.test(key); }
   private readonly contextScope = new AsyncLocalStorage<{ agentId: string; conversation: string; epoch: number; mode: ContextMode }>();
 
   /** Capture once per turn/background producer; reads and writes stay in that version. */
@@ -651,7 +650,7 @@ export class AgentRegistry {
   }
 
   has(agentId: string): boolean {
-    return existsSync(this.profilePathFor(agentId));
+    return this.validKey(agentId) && existsSync(this.profilePathFor(agentId));
   }
 
   get(agentId: string): AgentRecord {
@@ -661,6 +660,7 @@ export class AgentRegistry {
   }
 
   tryGet(agentId: string): AgentRecord | undefined {
+    if (!this.validKey(agentId)) return undefined;
     const path = this.profilePathFor(agentId);
     if (!existsSync(path)) return undefined;
     try {
@@ -693,8 +693,9 @@ export class AgentRegistry {
 
   /** Resolves an id, or a unique case-insensitive name match. */
   resolve(idOrName: string): AgentRecord {
-    const direct = this.tryGet(idOrName);
+    const direct = this.tryGet(idOrName.trim());
     if (direct) return direct;
+    if (isAgentId(idOrName.trim())) throw new AgentNotFoundError(idOrName);
 
     const needle = idOrName.trim().toLowerCase();
     const matches = this.list().filter(

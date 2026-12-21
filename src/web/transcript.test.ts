@@ -777,3 +777,18 @@ test("assistant replies with markdown checklists carry parsed decisions for inli
     { title: "Replace 0.4.19 dmg", addressed: false },
   ]);
 });
+
+test("delegation links prefer exact IDs and never open a namesake for an ambiguous or deleted target", () => {
+  const id = "12345678-1234-1234-1234-123456789abc";
+  const roster = [{ id: "other", name: id }, { id, name: "Pat" }, { id: "another", name: "PAT" }];
+  function link(target_id: string, entries = roster) {
+    const [row] = toDisplayEntries([{ role: "assistant", kind: "blocks", at: "t", blocks: [
+      { type: "tool_use", id: "tool", name: "SendToAgent", input: { target_id, message: "review" } },
+    ] }], entries);
+    assert.ok(row?.kind === "tools");
+    return row.tools[0]?.delegate?.toId;
+  }
+  assert.equal(link(id), id);
+  assert.equal(link("pat"), undefined);
+  assert.equal(link(id, roster.slice(0, 1)), undefined);
+});

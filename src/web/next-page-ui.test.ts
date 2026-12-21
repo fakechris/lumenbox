@@ -1920,11 +1920,17 @@ test("a new agent goes in the person's own sandbox whatever agent is open; the p
 
 test("\"@Bob …\" typed to Ada is said to Bob; a name mid-sentence, an unknown name and the agent's own are not", () => {
   const agents = { a: { id: "a", name: "Ada" }, b: { id: "b", name: "Bob" } };
-  const addressed = pageFunction("addressed", { next: { agents }, chat: { agentId: "a" } });
+  const addressed = pageFunction("addressed", { next: { agents }, chat: { agentId: "a" } }) as
+    (text: string) => { ambiguous?: boolean; agent?: { id: string } } | null;
   assert.deepEqual(JSON.parse(JSON.stringify(addressed("@bob  check the build"))), { agent: agents.b, text: "check the build" });
   assert.equal(addressed("ask @Bob about it"), null);
   assert.equal(addressed("@Nobody hello"), null);
   assert.equal(addressed("@Ada hello"), null, "already talking to Ada");
+  Object.assign(agents, { c: { id: "c", name: "BOB" }, d: { id: "d", name: "Ada" } });
+  assert.ok(addressed("@Bob check")?.ambiguous);
+  assert.ok(addressed("@Ada check")?.ambiguous);
+  assert.equal(addressed("@c check")?.agent?.id, "c");
+  assert.ok(addressed("@00000000-0000-0000-0000-000000000000 check")?.ambiguous);
 });
 
 test("a press on an agent's card is the line the server parses it from", async () => {

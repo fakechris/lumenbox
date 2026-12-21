@@ -1,3 +1,4 @@
+import { isAgentId } from "../identity-target.ts";
 import { admittedText } from "../host/admitted-text.ts";
 import { withTold } from "./said-in-thread.ts";
 /**
@@ -198,7 +199,9 @@ function delegateOf(name: string, input: unknown, roster: readonly RosterEntry[]
   if (args.expect_result === false) return {};
   const raw = String(args.target_id ?? "").trim();
   if (raw === "") return {};
-  const mate = roster.find(entry => entry.id === raw || entry.name.toLowerCase() === raw.toLowerCase());
+  const direct = roster.find(entry => entry.id === raw);
+  const labels = direct || isAgentId(raw) ? [] : roster.filter(entry => entry.name.toLowerCase() === raw.toLowerCase());
+  const mate = direct ?? (labels.length === 1 ? labels[0] : undefined);
   const text = typeof args.message === "string" ? args.message : "";
   return { delegate: { to: mate?.name ?? raw, ...(mate !== undefined ? { toId: mate.id } : {}), reported: false, ...(text !== "" ? { text } : {}) } };
 }

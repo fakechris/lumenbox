@@ -1,4 +1,4 @@
-import { namedTarget } from "../identity-target.ts";
+import { earliestAgent, namedTarget } from "../identity-target.ts";
 import { personRoot } from "../agents/principal-root.ts";
 import { ConversationLive } from "./conversation-live.ts";
 import { WorkGovernance, resourceKey } from "../host/work-governance.ts";
@@ -371,7 +371,8 @@ import { mayAnswerInChat, mayReadWait, memberWaitsOf, operationalWaits, waitForE
 import { isOrgSecretId } from "../host/org-connectors.ts";
 import { waitsOn } from "../host/task-meaning.ts";
 import { type AttentionItem, nudgeListed, urgencyOf } from "../host/attention.ts"; import { listedFor } from "./listed-items.ts";
-import { docsReaderAt, involuteStateReader, PACKAGE_DOCS_DIR, watchOrgEvidence } from "../host/org-knowledge-staleness.ts";
+import { organisationReader } from "../host/organisation-reader.ts";
+import { docsReaderAt, PACKAGE_DOCS_DIR, watchOrgEvidence } from "../host/org-knowledge-staleness.ts";
 import { parseLevel } from "../host/autonomy-level.ts";
 import { followApprovalOwners, sweepApprovals } from "../host/approval-owners.ts";
 import { approvedCallNotice } from "../host/approval-notice.ts";
@@ -390,7 +391,7 @@ import { QuestionWatch, spokeSince, type WatchedQuestion } from "../host/questio
 import { compileSurface, parseActionText, SurfaceLedger, surfaceLedgerPath, type A2uiMessage } from "../host/show-ui.ts";
 import { appendLine } from "../host/jsonl.ts";
 import { chatFilesRoot, firstRunCue } from "../host/prompt.ts";
-import { ChatRoute } from "../host/chat-route.ts";
+import { ChatRoute, channelTarget } from "../host/chat-route.ts";
 import { chatBoxFor, chatFiles } from "./chat-files.ts";
 import { PersonReach } from "../host/reach-person.ts";
 import { attachedBox, tokenOf } from "../box/boxes.ts";
@@ -471,7 +472,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
   };
   const channelRecordsPath = join(agentboxHome(), CHANNEL_RECORDS_FILENAME);
   const preferences = new PreferenceStore(join(agentboxHome(), "preferences.json"));
-  const channelRecords = ensureChannelRecords(channelRecordsPath, registry.box.id);
+  const channelRecords = ensureChannelRecords(channelRecordsPath, registry.box.id, key => channelTarget(registry, key)?.id);
   const channelIncarnations = new Map(channelRecords.map(record => [record.id, record.incarnation]));
   /** Web token subjects and unknown prefixes are incarnation 1 forever. */
   const incarnationOf = (identity: string): number =>
@@ -2160,7 +2161,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
    * this machine has no inbound port on most networks, and the ledger over there is the
    * same one either way.
    */
-  const externalEnabled = (id: string) => !orchestrator.governance.revoked(resourceKey("external", id)); const involuteConfig = loadConfig().involute;
+  const externalEnabled = (id: string) => !orchestrator.governance.revoked(resourceKey("external", id)); const integration = loadConfig(), involuteConfig = integration.involute;
   /** Questions to our agents that nobody answered, for the attention page (INV-556 A4). */
   const involuteUnanswered: { work: string; agent: string; detail: string }[] = [];
   const involuteConsumer =
@@ -2170,10 +2171,11 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
           agents: () =>
             involuteConfig.agents.flatMap(entry => {
               const agent = registry.tryGet(entry.agentId);
+              if (!agent || !externalEnabled(agent.id)) return [];
               // The credential is resolved per poll, not held: a revoked secret stops
               // working on the next pass rather than at the next restart.
-              const token = vault.resolve(entry.secretId, { agentId: entry.agentId, agentName: agent?.profile.name ?? entry.handle, scopeGrants: true });
-              if (agent === undefined || token === undefined || !externalEnabled(entry.agentId)) return [];
+              const token = vault.resolve(entry.secretId, { agentId: entry.agentId, agentName: agent.profile.name, scopeGrants: true });
+              if (token === undefined) return [];
               return [
                 {
                   agentId: agent.id,
@@ -2256,7 +2258,8 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
         }, (involuteConfig?.pollSeconds ?? 60) * 1000);
   involuteTimer?.unref();
   // The organisation's knowledge goes stale when its evidence does (INV-1731): tasks and documents read as asked, cited Involute items read by id with the first Involute agent's credential — evidence, never a search an agent holds.
-  watchOrgEvidence(orchestrator.orgKnowledge, { task: id => orchestrator.tasks?.get(id), doc: docsReaderAt(PACKAGE_DOCS_DIR, log), ...(involuteConfig?.agents[0] !== undefined ? { inv: involuteStateReader((tool, args) => { const entry = involuteConfig.agents[0]!; const token = vault.resolve(entry.secretId, { agentId: entry.agentId, agentName: registry.tryGet(entry.agentId)?.profile.name ?? entry.handle, scopeGrants: true }); if (token === undefined) return Promise.reject(new Error("the Involute credential is not in the vault")); return involuteCall(involuteConfig.url, token, tool, args); }) } : {}) }, log);
+  watchOrgEvidence(orchestrator.orgKnowledge, { task: id => orchestrator.tasks?.get(id), doc: docsReaderAt(PACKAGE_DOCS_DIR, log),
+    inv: organisationReader(integration, registry, vault, externalEnabled, involuteCall, log) }, log);
   if (involuteConsumer !== undefined) log(`involute: answering for ${involuteConfig?.agents.map(a => `@${a.handle}`).join(", ")} every ${involuteConfig?.pollSeconds ?? 60}s`);
 
   const livenessTimer = setInterval(() => {
@@ -2395,7 +2398,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
     // that rebooted) is dialled again every tick and announced only on the change.
     void orchestrator.checkAttachedBoxes().then(transitions => {
       for (const change of transitions) {
-        const boxId = registry.boxByName(change.name)?.id ?? "";
+        const boxId = change.boxId;
         if (!change.identityOnly) log(change.connected ? `box ${change.name} is back: ${change.detail}` : `box ${change.name} stopped answering: ${change.detail}`);
         // The computer's own state says it is unreachable (INV-2826). A chat error row every transition is the alarm this is not.
         if (boxId) broadcast({ type: "box_status", boxId });
@@ -3247,12 +3250,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
       const personOf = () => (caller.userId === undefined ? undefined : principals.resolve(caller.userId).id); // the roster's id of who asks (INV-2492)
       /** Why this caller may not drive agents, or not this agent; undefined when they may. */
       const driveRefusal = (agentId?: string): string | undefined => {
-        // Whoever the session says this is, their authority is the roster's answer —
-        // unless a gateway asserted it, in which case the gateway's word is the roster.
-        // Identity that arrived through a web session has no header, so authority has
-        // to travel with it from here, or a viewer who signed in is a viewer in name only.
-        // One vocabulary now (INV-537): the role on the caller is already the roster's
-        // kind of word, so this is a lookup rather than a translation.
+        // Resolve web sessions against the roster. A gateway asserts its own role.
         const known: Caller =
           !assertedByGateway && caller.userId !== undefined
             ? { ...caller, role: principals.roleOf(caller.userId) }
@@ -3325,6 +3323,14 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
         boxIdOf: id => { let boxId = agentBoxes.get(id); if (!boxId && registry.has(id)) { boxId = registry.boxOf(id).id; agentBoxes.set(id, boxId); } return boxId; },
       });
       const mayReadBox = readable.box, mayReadAgent = readable.agent;
+      function taskTargetsAllowed(body: Record<string, unknown>) {
+        for (const id of [body.assigneeId, body.reviewerId]) {
+          if (id === undefined || id === "") continue;
+          if (typeof id !== "string" || !registry.tryGet(id) || !mayReadAgent(id)) { send(res, 403, apiError("box-not-yours")); return false; }
+          if (refused(id)) return false;
+        }
+        return true;
+      }
       const mayWrite = (id: string) => roleAtLeast(currentCallerRole(), "driver") && mayReadBox(id);
       const mayInspect = (id: string) => callerRole !== "viewer" && mayReadAgent(id) &&
         (!organisation() || (!!caller.userId && !!personOf() && reach.ownerOf(id)?.id === personOf()));
@@ -3906,7 +3912,9 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
           const decision = orchestrator.scheduler.runnerDecision({ slug: "", boxId: place.id, runAs }, id => registry.tryGet(id)?.profile.name ?? id);
           if (decision.reason) { send(res, 400, { error: decision.reason }); return; }
 
-          const definition = automationFile(body, name, instruction, runAs, key => key === "main"
+          if (!decision.agent || !mayReadAgent(decision.agent)) { send(res, 403, apiError("box-not-yours")); return; }
+          if (refused(decision.agent)) return;
+          const definition = automationFile(body, name, instruction, decision.agent, key => key === "main"
             ? !!decision.agent && !!mainReportAgent(registry, decision.agent, principals.installation().mode, reach.ownerOf(decision.agent)?.id, key => principals.personOf(key)?.id)
             : !!channels.adapterFor(key)?.sendToChat && channelBox(key.split(":")[0]!) === place.id);
           if (definition.code !== undefined) { send(res, 400, apiError(definition.code)); return; }
@@ -3958,6 +3966,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
             return;
           }
           const body = await readJson(req);
+          if (!taskTargetsAllowed(body)) return;
           const created = board.create({
             title: String(body.title ?? ""),
             ...(typeof body.description === "string" ? { description: body.description } : {}),
@@ -4035,6 +4044,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
           }
           const body = await readJson(req);
           if (organisation() && !seesTaskRef(board.get(String(body.id ?? "")))) return;
+          if (!taskTargetsAllowed(body)) return;
           const handed = body.attachments === undefined ? undefined : promptWithFiles(v1.files.uploads, { ...body, text: body.note }, board.get(String(body.id ?? ""))?.assigneeId ?? "", personOf()); // a reply with files (INV-2492)
           if (handed === "upload-unknown" || handed === "attachments-too-many") { send(res, 400, apiError(handed)); return; } else if (handed !== undefined) body.note = handed;
           const status = String(body.status ?? "");
@@ -4400,7 +4410,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
               id: record.id,
               type: record.type,
               name: record.name,
-              defaultAgent: record.defaultAgent,
+              defaultAgent: record.defaultAgent, unresolvedDefault: record.unresolvedDefault,
               groupMessages: record.groupMessages ?? "all",
               grandfathered: record.id === record.type,
               credentialsSet: channelCredentialsSet(record),
@@ -4457,11 +4467,13 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
             send(res, 400, apiError("channel-type-unknown", { type }));
             return;
           }
-          const defaultAgent =
+          let defaultAgent =
             body.defaultAgent === undefined ? undefined : String(body.defaultAgent);
           if (defaultAgent !== undefined && defaultAgent !== "") {
             try {
-              registry.resolve(defaultAgent);
+              const agent = registry.resolve(defaultAgent);
+              if (!mayReadAgent(agent.id) || agent.profile.hidden) throw Error();
+              defaultAgent = agent.id;
             } catch {
               send(res, 400, apiError("agent-named-unknown", { agent: defaultAgent }));
               return;
@@ -5443,6 +5455,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
         }
 
         if (route === "GET /api/state") {
+          const visible = registry.list().filter(record => mayReadBox(registry.boxOf(record.id).id));
           // Since local midnight, because "what did today cost" is the question a
           // person glancing at the top bar is asking.
           const midnight = new Date();
@@ -5485,7 +5498,8 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
             // Every box this installation drives, own first (docs/30). An agent's row names its
             // box and its desktop path is on that box.
             boxes: orchestrator.boxStatus().filter(box => mayReadBox(box.id)).map(withBoxBackend),
-            agents: registry.list().filter(record => mayReadBox(registry.boxOf(record.id).id)).map(record => {
+            defaultChatAgentId: visible.find(row => row.id === me?.homeAgentId && !row.profile.hidden)?.id ?? earliestAgent(visible.filter(row => !row.profile.hidden))?.id,
+            agents: visible.map(record => {
               const index = registry.displayIndexFor(record.id);
               const boxEntry = registry.boxOf(record.id);
               const own = boxEntry.id === registry.box.id;
@@ -5789,11 +5803,11 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
         if (route === "POST /api/boxes/update") {
           if (refused()) return;
           const body = await readJson(req);
-          const name = String(body.name ?? "").trim();
+          const name = String(body.boxId ?? body.name ?? "").trim();
           const baseUrl = typeof body.baseUrl === "string" ? body.baseUrl.trim() : "";
           let tokenFile = typeof body.tokenFile === "string" ? body.tokenFile.trim() : "";
           try {
-            const existing = registry.boxByName(name);
+            const existing = body.boxId === undefined ? registry.boxByName(name) : registry.boxById(String(body.boxId));
             if (existing && mayReadBox(existing.id) && personalBoxes.manages(existing.id)) { send(res, 409, apiError("personal-box-managed")); return; }
             if (refusedRole("admin")) return;
             if (existing === undefined) {
@@ -5813,24 +5827,24 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
               const allocationError = personalAllocationRefusal(personalBoxes.quotaEntries(), existing, members, loadConfig(), Array.isArray(members) && members[0] ? directoryQuotaContext(members[0]) : undefined);
               if (allocationError !== undefined) { send(res, 409, { error: allocationError }); return; }
             }
-            if (adminActRefused({ act: "box.update", box: existing.id, boxName: name, ...(members !== undefined ? { after: members === "everyone" ? "everyone" : members.join(", ") } : {}) })) return;
+            if (adminActRefused({ act: "box.update", box: existing.id, boxName: existing.name, ...(members !== undefined ? { after: members === "everyone" ? "everyone" : members.join(", ") } : {}) })) return;
             if (tokenFile === "" && typeof body.token === "string" && body.token.trim() !== "") {
               const dir = join(agentboxHome(), "boxes");
               mkdirSync(dir, { recursive: true, mode: 0o700 });
-              tokenFile = join(dir, `${name}.token`);
+              tokenFile = join(dir, `${existing.id}.token`);
               writeFileSync(tokenFile, `${body.token.trim()}\n`, { mode: 0o600 });
             }
             if (baseUrl !== "") boxPins().forget(baseUrl); // moved on purpose: the box at the new address is pinned afresh (box-tls.ts)
-            const result = await orchestrator.updateBox(name, {
+            const result = await orchestrator.updateBox(existing.id, {
               ...(baseUrl !== "" ? { endpoint: { baseUrl, tokenFile: tokenFile !== "" ? tokenFile : (existing.endpoint?.tokenFile ?? "") } } : {}),
               ...(Number.isInteger(Number(body.displayFloor)) && Number(body.displayFloor) >= 1 ? { displayFloor: Number(body.displayFloor) } : {}),
               ...(members !== undefined ? { members } : {}),
             });
             if (members !== undefined) {
               openDesktops.recheck(); // who may stay on its open desktops changed too (INV-2071)
-              log(`box ${name} is now for ${members === "everyone" ? "everyone" : members.map(id => principals.list().find(person => person.id === id)?.name ?? id).join(", ")}`);
+              log(`box ${existing.name} is now for ${members === "everyone" ? "everyone" : members.map(id => principals.list().find(person => person.id === id)?.name ?? id).join(", ")}`);
             }
-            log(`box ${name} moved to ${result.box.endpoint?.baseUrl ?? "(no endpoint)"}: ${result.detail}`);
+            log(`box ${existing.name} moved to ${result.box.endpoint?.baseUrl ?? "(no endpoint)"}: ${result.detail}`);
             send(res, 200, result);
           } catch (error) {
             send(res, 409, { error: error instanceof Error ? error.message : String(error) });
@@ -5842,12 +5856,13 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
           if (refused()) return;
           const body = await readJson(req);
           try {
-            const target = registry.boxByName(String(body.name ?? "")) ?? registry.boxById(String(body.name ?? ""));
+            const target = body.boxId === undefined ? registry.boxByName(String(body.name ?? "")) : registry.boxById(String(body.boxId));
             if (target && mayReadBox(target.id) && personalBoxes.manages(target.id)) { send(res, 409, apiError("personal-box-remove")); return; }
             if (refusedRole("admin")) return;
-            if (target && personalBoxes.manages(target.id)) { send(res, 409, apiError("personal-box-remove")); return; }
-            if (adminActRefused({ act: "box.detach", ...(target ? { box: target.id } : {}), boxName: String(body.name ?? "") })) return;
-            const entry = orchestrator.detachBox(String(body.name ?? "")); openDesktops.recheck();
+            if (!target) { send(res, 404, apiError("box-named-unknown", { name: String(body.boxId ?? body.name ?? "") })); return; }
+            if (personalBoxes.manages(target.id)) { send(res, 409, apiError("personal-box-remove")); return; }
+            if (adminActRefused({ act: "box.detach", box: target.id, boxName: target.name })) return;
+            const entry = orchestrator.detachBox(target.id); openDesktops.recheck();
             log(`detached box ${entry.name} (${entry.id})`);
             send(res, 200, { ok: true, box: entry });
           } catch (error) {

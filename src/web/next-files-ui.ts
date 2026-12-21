@@ -56,10 +56,16 @@ function workFileType(entry) {
 function renderFiles(view) {
   var available = boxes.list, active = boxById(workFiles.box);
   if (!active) {
-    active = boxById(chat.box) || available[0];
+    active = boxById(chat.box) || boxById(boxes.own) || (available.length === 1 && available[0]);
     if (!active) {
       if (workFiles.box) { workFiles.request++; workFiles.box = ""; workFiles.entries = []; }
-      view.appendChild(el("p", "empty", t("ui.next.files.noBoxes"))); return;
+      if (!available.length) view.appendChild(el("p", "empty", t("ui.next.files.noBoxes")));
+      available.forEach(function (box) {
+        var button = el("button", "act", box.name);
+        button.addEventListener("click", function () { readWorkFiles(box.id, ""); render(); });
+        view.appendChild(button);
+      });
+      return;
     }
     readWorkFiles(active.id, "");
   }

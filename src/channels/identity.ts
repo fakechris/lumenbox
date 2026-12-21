@@ -19,6 +19,7 @@
  * file does not preempt; the grandfathered rows keep reading their env pairs.
  */
 
+import { isAgentId } from "../identity-target.ts";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 
@@ -59,6 +60,8 @@ export interface ChannelRecord {
    * `@Name` still reaches any agent in the box.
    */
   defaultAgent?: string;
+  /** Legacy target that could not be resolved at migration. Only an explicit edit clears it. */
+  unresolvedDefault?: string;
   /**
    * R37: when this door's agent shares its screen in a meeting, may it approve a
    * participant's remote-control request? Off by default — control of the screen
@@ -121,7 +124,7 @@ interface ChannelsFile {
  * contact and re-adding any that went missing from a hand edit. Idempotent; the
  * file is rewritten only when something was added.
  */
-export function ensureChannelRecords(path: string, boxId: string): ChannelRecord[] {
+export function ensureChannelRecords(path: string, boxId: string, pin?: (value: string) => string | undefined): ChannelRecord[] {
   let existing: ChannelRecord[] = [];
   if (existsSync(path)) {
     let parsed: unknown;
@@ -155,6 +158,15 @@ export function ensureChannelRecords(path: string, boxId: string): ChannelRecord
     added = true;
   }
 
+  if (pin) for (const record of existing) {
+    const value = record.defaultAgent;
+    if (!value || isAgentId(value)) continue;
+    const id = pin(value);
+    if (id === value) continue;
+    if (!id) record.unresolvedDefault = value;
+    record.defaultAgent = id;
+    added = true;
+  }
   if (added || !existsSync(path)) {
     mkdirSync(dirname(path), { recursive: true });
     const temp = `${path}.${process.pid}.${Date.now()}.tmp`;
@@ -215,6 +227,7 @@ export function upsertChannelRecord(
         : {
             ...record,
             name: input.name?.trim() ? input.name.trim() : record.name,
+            ...(input.defaultAgent !== undefined ? { unresolvedDefault: undefined } : {}),
             ...(input.defaultAgent === null || input.defaultAgent === ""
               ? { defaultAgent: undefined }
               : input.defaultAgent !== undefined

@@ -1,4 +1,5 @@
 /** Resolve legacy operator names once. Never consult a caller's mutable display name to allow an action. */
+import { isAgentId } from "../identity-target.ts";
 import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -21,7 +22,7 @@ function bind(dir: string, rule: string, kind: "agents" | "principals", value: s
   }
   const subjects = directory()[kind];
   const exact = subjects.some(s => s.id === value);
-  const matches = subjects.filter(s => s.name.toLowerCase() === value.toLowerCase());
+  const matches = kind === "agents" && isAgentId(value) ? [] : subjects.filter(s => s.name.toLowerCase() === value.toLowerCase());
   // Persist ambiguity as well: removing one namesake must not silently authorize the other.
   const id = exact ? value : matches.length === 1 ? matches[0]!.id : null;
   writeFileSync(path, JSON.stringify({id}), {flag: "wx", mode: 0o600});
