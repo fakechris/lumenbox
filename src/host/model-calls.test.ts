@@ -35,3 +35,28 @@ test("a bounded feed rotates, survives a torn tail and never requires a writable
   broken.start(scope).end({ status: "completed" });
   assert.equal(broken.read("A", "chat", "T").partial, true);
 });
+
+test("interleaved children match their issuing work and turn across restart; receiving is a separate fact", () => {
+  const path = join(tempDir("parallel-calls-"), "index");
+  const log = new ModelCalls(path);
+  const parent = log.start(scope);
+  const child = (fork: string, workId: string, turnId: string) =>
+    log.start({ ...scope, turnId: fork, conversation: "child/" + fork, links: {
+      fork, parent: { conversation: scope.conversation, workId, turnId, forkId: fork },
+    } });
+  const one = child("first", "W", "T");
+  child("wrong-work", "else", "T");
+  const two = child("second", "W", "T");
+  child("wrong-turn", "W", "old");
+  two.end({ status: "completed" });
+  parent.end({ status: "completed" });
+  one.end({ status: "completed" });
+  log.start({ ...scope, turnId: "later", links: { receipts: ["second"] } });
+  const restarted = new ModelCalls(path);
+  const access = { agent: (id: string) => id === "A", task: () => undefined };
+  const at = (turn: string) => restarted.read("A", "chat", turn, undefined, access);
+  assert.deepEqual(at("T").children?.map(c => [c.fork, c.direct, c.received]), [["first", true, false], ["second", true, false]]);
+  assert.deepEqual(at("later").children?.map(c => [c.fork, c.direct, c.received]), [["second", false, true]]);
+  assert.equal(at("first").children?.length, 0);
+  assert.ok(!JSON.stringify(at("T")).includes("wrong"));
+});

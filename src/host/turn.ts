@@ -41,6 +41,7 @@ import type { AgentRecord, AgentRegistry } from "../agents/registry.ts";
 import type { AgentBus, InboundMessage } from "../agents/bus.ts"; import { speakersOf } from "./question-expiry.ts";
 import type { BoxClient } from "../box/client.ts";
 import { captureStream, captureReply } from "./model-capture.ts";
+import { resultTracker } from "./model-links.ts";
 import { contextObserver } from "./model-context.ts";
 import { startModelCall } from "./model-calls.ts";
 import type { Tracer } from "./trace.ts";
@@ -1863,6 +1864,7 @@ ${outcome.text}`;
   if (!audit && deps.hooks?.has("PreCompact")) {
     await deps.hooks.run("PreCompact", { session_id: turnId, agent_name: agent.profile.name, trigger: "auto" });
   }
+  const tracker = resultTracker();
   const observed = deps.usage?.calls && contextObserver(memoryRecall, sharedMemoryRecall);
   const onCompacted = (event: CompactedEvent) => {
     if (routineContext) {
@@ -2331,8 +2333,10 @@ ${outcome.text}`;
     }
     const offered = outcomeOnly ? tools.filter(t => t.name === ROUTINE_OUTCOME_TOOL) : tools;
     const context = observed?.snapshot(system, offered, messages.length, requestEstimate, answering.model, trigger);
+    const links = { task: taskBinding?.taskId, fork: activeFork?.id, parent: taskBinding?.parent,
+      receipts: inbound.flatMap(m => m.forkReceipt ? [m.forkReceipt] : []).slice(-24), included: tracker.included(messages) };
     const { call, span } = startModelCall(deps.usage?.calls, deps.tracer, traceAttempt(round, answering),
-      { agentId: agent.id, turnId, conversation, workId, context }, agent.profile.name, promptFingerprint, promptChanged);
+      { agentId: agent.id, turnId, conversation, workId, context, links }, agent.profile.name, promptFingerprint, promptChanged);
     const recording = call && capture?.(call.id);
     roundStartedAt = new Date().toISOString();
     const stepSignal = audit?.planId ? AbortSignal.any([signal, step.stepSignal]) : step.stepSignal;
@@ -3280,6 +3284,7 @@ ${outcome.text}`;
         screenshot: outcome.images?.[0]?.data, ...(deps.policy?.verdicts.get(toolUse.id) !== undefined ? { gate: deps.policy.verdicts.get(toolUse.id)! } : {}),
       });
 
+      if (outcome.resultRead && !outcome.isError) { call?.read(outcome.resultRead); tracker.read(toolUse.id, outcome.resultRead); }
       outcome = decorateToolOutcome(outcome, toolUse.id, deps.networkEvents, provider.vision);
       // PostToolUse hooks see the result; a block here is a note appended for the model, which is
       // what Claude Code does with a hook's stderr on exit 2.
