@@ -20,6 +20,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, realpathSync, rmSync, rmdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { isAbsolute, join, relative, sep } from "node:path";
+import { LOCAL_IDENTITY } from "./mac-local-signing.mjs";
 
 /** The internal Developer ID team, retained for the local default only. */
 export const DEVELOPER_ID_TEAM = "A69VRB2X6U";
@@ -28,15 +29,18 @@ export function macSigningPolicy(env) {
   const mode = env.LUMENBOX_MAC_SIGNING;
   if (mode === undefined) return { mode: "developer-id", team: DEVELOPER_ID_TEAM };
   if (mode === "adhoc") return { mode };
-  if (mode !== "developer-id") throw new Error("LUMENBOX_MAC_SIGNING must be adhoc or developer-id");
+  if (mode === "self-signed") return { mode, localIdentity: LOCAL_IDENTITY };
+  if (mode !== "developer-id") throw new Error("LUMENBOX_MAC_SIGNING must be adhoc, self-signed or developer-id");
   const team = env.MAC_SIGNING_TEAM_ID;
   if (!/^[A-Z0-9]{10}$/.test(team ?? "")) throw new Error("Set MAC_SIGNING_TEAM_ID to your 10-character Apple Developer team ID");
   if (team === DEVELOPER_ID_TEAM) throw new Error("The company Developer ID is for internal builds only; use your own Apple Developer team");
   return { mode, team };
 }
 
-export function signingIdentity({ mode, team }) {
-  return mode === "adhoc" ? "an ad-hoc signature" : `the Developer ID of team ${team}`;
+export function signingIdentity({ mode, team, localIdentity }) {
+  if (mode === "adhoc") return "an ad-hoc signature";
+  if (mode === "self-signed") return `the local certificate "${localIdentity}"`;
+  return `the Developer ID of team ${team}`;
 }
 
 /** Why a build ends up signed the way it was refused for, one sentence per kind of finding. */
@@ -54,7 +58,7 @@ export const CAUSES = {
  * stdout+stderr together): `verify` from `codesign --verify --deep --strict`, `describe` from
  * `codesign -dv --verbose=2`. `problems` says what was found; `causes` are keys of CAUSES.
  */
-export function signatureVerdict(verify, describe, { mode = "developer-id", team = DEVELOPER_ID_TEAM } = {}) {
+export function signatureVerdict(verify, describe, { mode = "developer-id", team = DEVELOPER_ID_TEAM, localIdentity = LOCAL_IDENTITY } = {}) {
   const problems = [];
   const causes = new Set();
   const text = describe.output;
@@ -78,6 +82,14 @@ export function signatureVerdict(verify, describe, { mode = "developer-id", team
       if (teamId !== undefined && teamId !== "" && teamId !== "not set") {
         problems.push('expected TeamIdentifier=not set for an ad-hoc signature, found "' + teamId + '"');
         causes.add("adhoc");
+      }
+    } else if (mode === "self-signed") {
+      if (adhoc || authority === undefined) {
+        problems.push(`ad-hoc signed (Signature=adhoc, TeamIdentifier=${teamId ?? "not set"}), not the local certificate`);
+        causes.add("adhoc");
+      } else if (authority !== localIdentity) {
+        problems.push(`signed by "${authority}", not the local certificate "${localIdentity}"`);
+        causes.add("identity");
       }
     } else if (adhoc || authority === undefined) {
       problems.push(`ad-hoc signed (Signature=adhoc, TeamIdentifier=${teamId ?? "not set"}), not Developer ID`);

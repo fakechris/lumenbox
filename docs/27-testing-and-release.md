@@ -253,11 +253,26 @@ installers with three packages in node_modules and every new user's first launch
    `scripts/dist.mjs` submits each signed dmg to the notary service and staples it. `release:check`
    requires `stapler validate` and `spctl --assess` unless `RELEASE_CHECK_SKIP_NOTARIZE=1` is set
    for a build that will not be published. Make `SHA256SUMS` after stapling.
+   **A local build on one Mac (not through the public GitHub workflow):** `LUMENBOX_MAC_SIGNING=self-signed`
+   signs the app with a certificate this machine makes once and keeps
+   (`~/Library/Keychains/lumenbox-local.keychain-db`, the identity `LumenBox Local Code Signing`,
+   trusted for this user only). The reason is the code identity: macOS records a login item
+   against the identity of the app that registered it, an ad-hoc signature has only the cdhash of
+   that exact build, and so every update that registered itself left another row in Login Items —
+   one row per version, each with the same name and the same path, each removed on its own. A
+   certificate carries the same requirement in every build (`identifier "io.lumenbox.app" and
+   certificate leaf = H"..."`), so the system updates one record and keeps one row. Measured on
+   macOS 14.6: two builds under an ad-hoc signature left two rows, two builds under this
+   certificate left one. electron-builder's identity lookup accepts only Apple's certificate
+   names, so the local certificate is applied by the sign hook (`electron/mac-local-sign.mjs`).
+   This build is not notarized, says it runs on this machine and nowhere else, and is not a
+   release.
    **The signing identity is checked always, and cannot be skipped** (INV-2309). After a `--mac`
    build, `scripts/dist.mjs` reads every built app and the app inside every dmg with
    `codesign --verify --deep --strict` and `codesign -dv --verbose=2`, and fails unless each
    verifies and matches the configured identity. `LUMENBOX_MAC_SIGNING=adhoc` requires
-   `Signature=adhoc` with no signing authority; `developer-id` requires a Developer ID Application
+   `Signature=adhoc` with no signing authority; `self-signed` requires the local certificate's
+   authority; `developer-id` requires a Developer ID Application
    authority for the team in `MAC_SIGNING_TEAM_ID` (not the company team). With no signing mode
    set, the local default still expects the internal team `A69VRB2X6U` and must not be published.
    Only that default permits `DIST_SKIP_SIGNING_CHECK=1`, for a local build that will never

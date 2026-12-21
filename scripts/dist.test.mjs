@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { dirname } from "node:path";
 import { test } from "node:test";
-import { buildAdhoc, notaryCredentials, submissionStatus } from "./dist.mjs";
+import { buildAdhoc, buildSelfSigned, notaryCredentials, submissionStatus } from "./dist.mjs";
 
 test("ad-hoc packaging uses only an empty keychain, with notarization disabled, and cleans up on failure", () => {
   const calls = [];
@@ -20,6 +20,29 @@ test("ad-hoc packaging uses only an empty keychain, with notarization disabled, 
   assert.deepEqual(calls[1][2].env, { CSC_IDENTITY_AUTO_DISCOVERY: "false", CSC_KEYCHAIN: keychain });
   assert.deepEqual(calls[2].slice(0, 2), ["security", ["delete-keychain", keychain]]);
   assert.equal(existsSync(dirname(keychain)), false);
+});
+
+test("a local build is signed by the sign hook, with the certificate's own keychain", () => {
+  const calls = [];
+  buildSelfSigned(["--mac"], { CSC_NAME: "unused" }, (...args) => {
+    calls.push(args);
+  }, () => ({ keychain: "/Users/someone/Library/Keychains/lumenbox-local.keychain-db" }));
+  // codesign finds an identity by name among the keychains the user searches, so the local one
+  // joins that list for the build and the list is put back as it was afterwards.
+  assert.deepEqual(calls[0][1], ["list-keychains", "-d", "user"]);
+  assert.deepEqual(calls[1][1], ["list-keychains", "-d", "user", "-s", "/Users/someone/Library/Keychains/lumenbox-local.keychain-db"]);
+  assert.deepEqual(calls[2][1], [
+    "--mac",
+    "-c.mac.identity=-",
+    "-c.mac.sign=electron/mac-local-sign.mjs",
+    "-c.mac.notarize=false",
+    "-c.mac.hardenedRuntime=false",
+  ]);
+  assert.deepEqual(calls[2][2].env, {
+    CSC_IDENTITY_AUTO_DISCOVERY: "false",
+    CSC_KEYCHAIN: "/Users/someone/Library/Keychains/lumenbox-local.keychain-db",
+  });
+  assert.deepEqual(calls[3][1], ["list-keychains", "-d", "user", "-s"]);
 });
 
 test("credentials come from the variables electron-builder reads, the keychain profile first, and none means none", () => {
