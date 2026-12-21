@@ -340,7 +340,7 @@ export class Principals {
       for (const id of new Set(identities)) {
         if (held.has(id)) continue;
         const row = channelContact(id, 1, id, this.incarnationOf(id) === 1);
-        if (row) (file.contacts ??= []).push(row);
+        if (row) { file.contacts ??= []; file.contacts.push(row); }
       }
       this.persist(file);
     });
