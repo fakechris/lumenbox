@@ -38,6 +38,7 @@ import { UI_NEXT_DELIVERED } from "./ui-next-delivered.ts";
 import { UI_NEXT_QUOTE } from "./ui-next-quote.ts";
 import { UI_NEXT_SESSION } from "./ui-next-session.ts";
 import { UI_NEXT_WORKSPACE } from "./ui-next-workspace.ts";
+import { UI_CARD_WORDS } from "./ui-card-words.ts";
 import { UI_NEXT_ASK } from "./ui-next-ask.ts";
 import { UI_NEXT_PLAIN } from "./ui-next-plain.ts";
 import { UI_NEXT_ROUTINE_OUTBOUND } from "./ui-next-routine-outbound.ts";
@@ -66,6 +67,7 @@ const UI_WORDS: Record<string, readonly [zh: string, en: string]> = {
   ...UI_NEXT_QUOTE,
   ...UI_NEXT_SESSION,
   ...UI_NEXT_WORKSPACE,
+  ...UI_CARD_WORDS, // a card's own buttons (INV-3360)
   ...UI_NEXT_ROUTINE_OUTBOUND,
   ...UI_PERSONAL_COMPUTERS, ...UI_AUDIT, ...UI_DIRECTORY, // the organisation's directory and activation (INV-2202)
   ...UI_ORG_SKILLS, // the organisation's skill library (INV-2222)

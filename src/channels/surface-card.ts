@@ -8,6 +8,7 @@
  * option becomes a press that speaks the same action line the page would send.
  */
 
+import { cardWord } from "../i18n/ui-card-words.ts";
 import { type A2uiMessage, actionText, tableColumns } from "../host/show-ui-catalog.ts";
 
 export interface SurfaceButton {
@@ -72,6 +73,8 @@ function text(value: unknown, data: Record<string, unknown>): string {
 /** Reads the surface into lines and buttons. Unknown components are skipped, not drawn wrong. */
 export function surfaceCard(input: { surfaceId: string; agentName: string; title?: string; messages: readonly A2uiMessage[] }): SurfaceCardState {
   const { byId, data } = componentsOf(input.messages);
+  // A chat has no page language: a card written in Chinese gets Chinese buttons where the agent named none (INV-3360).
+  const english = !/[\u3400-\u9fff]/.test(JSON.stringify(input.messages) + (input.title ?? ""));
   const lines: string[] = [];
   const buttons: SurfaceButton[] = [];
   const seen = new Set<string>();
@@ -171,7 +174,9 @@ export function surfaceCard(input: { surfaceId: string; agentName: string; title
           const name = typeof event?.name === "string" ? event.name : fallback;
           const context: Record<string, unknown> = {};
           for (const [key, value] of Object.entries((event?.context as Record<string, unknown> | undefined) ?? {})) { const resolved = resolve(value, data); if (resolved !== undefined) context[key] = resolved; }
-          buttons.push({ label: text(component[field === "onApprove" ? "approveLabel" : "rejectLabel"], data) || (field === "onApprove" ? "Allow" : "Reject"), name, ...(Object.keys(context).length > 0 ? { context } : {}) });
+          const named = text(component[field === "onApprove" ? "approveLabel" : "rejectLabel"], data);
+          const label = named || cardWord(field === "onApprove" ? "ui.card.allow" : "ui.card.reject", english);
+          buttons.push({ label, name, ...(Object.keys(context).length > 0 ? { context } : {}) });
         }
         break;
       }
