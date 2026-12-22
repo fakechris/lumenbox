@@ -13,6 +13,13 @@ For a bug, separate the observed broken promise from the suspected cause. In acc
 working path and relevant failure or recovery. Review the combined change against the original request
 and identify any unverified outcome. Skip questions that do not apply.
 
+**Three rounds without converging: stop patching.** When the same core problem survives three rounds, across
+pull requests too, author and reviewer answer the five questions in
+[design review principles](docs/132-design-principles.md) before a fourth: is the need real, is a basic fact
+missing, is it understood, is the defence worth its cost, is the review itself right. Then choose one: redo the
+design, shrink the need, accept the stated limit, or withdraw the change. A reviewer names the root cause and who
+meets the failure, not only another counterexample. A confirmed local mistake is still simply fixed.
+
 How agents work on this repository. Written for whatever is reading it — Claude Code, Codex, an
 agent inside a LumenBox box — not for a person, though a person should be able to read it.
 
