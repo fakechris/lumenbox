@@ -1,3 +1,6 @@
+Use the [design review principles](https://github.com/fakechris/lumenbox/blob/main/docs/132-design-principles.md).
+Compare the result with the original request. Cover only the questions relevant to this change.
+
 For host controls, link the proposal’s [five recovery answers](../docs/130-box-authority.md#recovery-belongs-in-the-requirement).
 What could be removed? Which facts decide? What stays runnable? Show the refusal,
 working control and recovery. Explain execution register changes and guarantee limits.
@@ -18,7 +21,8 @@ Identify any conflicting historical requirement and its disposition.
 
 ## How it was verified
 
-<!-- The commands you ran and what they printed. -->
+<!-- Which user outcome did you verify? Include the working path, relevant failure and recovery,
+     and what you tested together with main. Link existing evidence instead of copying it. -->
 
 ## What was not verified
 

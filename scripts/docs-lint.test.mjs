@@ -13,7 +13,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import * as awaitImported from "./docs-lint.mjs";
-import { boxAuthorityProblems, lintDocs, parseHeader, renderIndex, titleOf } from "./docs-lint.mjs";
+import { boxAuthorityProblems, designReviewProblems, lintDocs, parseHeader, renderIndex, titleOf } from "./docs-lint.mjs";
 
 const root = join(fileURLToPath(new URL(".", import.meta.url)), "..");
 const docs = join(root, "docs");
@@ -35,6 +35,19 @@ test("a proposal, review or old requirement leads to the same current Box author
     const problems = boxAuthorityProblems(headers, stale);
     assert.equal(problems.length, 1, path);
     assert.ok(problems[0].startsWith(path));
+  }
+});
+
+test("requirements and review entry points visibly link the current design review spec", () => {
+  const { docs: headers } = lintDocs(docs);
+  const read = path => readFileSync(join(root, path), "utf8");
+  assert.deepEqual(designReviewProblems(headers, read), []);
+  const [owner, spec] = [...headers].find(([, h]) => h.domain === "design-review" && h.status === "current");
+  const retired = new Map(headers).set(owner, { ...spec, status: "superseded" });
+  assert.ok(designReviewProblems(retired, read).length);
+  for (const path of ["AGENTS.md", "CLAUDE.md", "docs/01-requirements.md", "docs/04-design.md", "docs/INDEX.md", ".github/pull_request_template.md"]) {
+    const hidden = file => file === path ? "<!-- " + read(file).split(/^## /m)[0].replaceAll("-->", "") + " -->" : read(file);
+    assert.deepEqual(designReviewProblems(headers, hidden).map(p => p.split(":")[0]), [path]);
   }
 });
 

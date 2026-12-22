@@ -7,8 +7,11 @@ history. Cite that revision in Involute. It governs Box permissions wherever old
 disagree. Compare both a working task and a forbidden crossing, including how work resumes.
 A spec describes intended behavior. Verify shipped behavior separately.
 
-Use the [design principles](docs/132-design-principles.md) to review what the agent can resolve,
-what requires a person and how to verify delivery after recovery.
+Apply the [design review principles](docs/132-design-principles.md) from the first draft through PR review.
+Use existing fields and evidence. For a requirement, name the user outcome and the path to preserve.
+For a bug, separate the observed broken promise from the suspected cause. In acceptance, show the
+working path and relevant failure or recovery. Review the combined change against the original request
+and identify any unverified outcome. Skip questions that do not apply.
 
 How agents work on this repository. Written for whatever is reading it — Claude Code, Codex, an
 agent inside a LumenBox box — not for a person, though a person should be able to read it.
