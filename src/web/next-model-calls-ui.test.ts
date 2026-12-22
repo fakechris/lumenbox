@@ -2,11 +2,28 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import vm from "node:vm";
 import { MODEL_CALLS_JS } from "./next-model-calls-ui.ts";
+import { NEXT_FOLD_JS } from "./next-fold-ui.ts";
+
+function fakeEl(tag: string, cls?: string, value?: unknown) {
+  return {
+    tag,
+    cls,
+    value,
+    style: {} as Record<string, string>,
+    classList: { add(_c: string) {} },
+    children: [] as unknown[],
+    appendChild(child: unknown) { this.children.push(child); },
+  };
+}
+
+function fakeT(key: string, data?: Record<string, unknown>) {
+  return data ? `${key}:${JSON.stringify(data)}` : key;
+}
 
 test("task diagnostics use the step's conversation and ignore a response after closing", async () => {
   const urls: string[] = [];
   let resolve!: (v: unknown) => void;
-  const show = vm.runInNewContext(MODEL_CALLS_JS + ";showModelCalls", {
+  const show = vm.runInNewContext(`${MODEL_CALLS_JS};showModelCalls`, {
     chat: { agentId: "other", conversation: "main" }, URLSearchParams, el: () => ({}), t: (key: string) => key,
     getJson: (url: string) => { urls.push(url); return new Promise(r => { resolve = r; }); },
   });
@@ -21,34 +38,223 @@ test("task diagnostics use the step's conversation and ignore a response after c
   assert.equal(panel.hidden, true);
 });
 
-test("auxiliary calls show their purpose without a fake round or a missing recording warning", () => {
-  const draw = vm.runInNewContext(MODEL_CALLS_JS + ";drawModelCall", {
-    t: (key: string) => key,
-    el: (tag: string, _name: string, value: string) => ({
-      tag, value, children: [] as unknown[], appendChild(child: unknown) { this.children.push(child); },
-    }),
-  });
+test("auxiliary calls show their purpose without a fake round, first-text dash, or missing recording warning", () => {
+  const draw = vm.runInNewContext(`${MODEL_CALLS_JS};drawModelCall`, { t: fakeT, el: fakeEl });
   const row = { at: 1, model: "model", provider: "fixture", result: { status: "failed", failure: "transient" } };
   const summary = JSON.stringify(draw({ ...row, purpose: "summarize" }));
   assert.match(summary, /purpose.summarize/);
   assert.match(summary, /transient/);
+  assert.doesNotMatch(summary, /noContent|ordinal|metricFirst|toolsOnly|noText|—/);
+  const brief = JSON.stringify(draw({
+    ...row,
+    purpose: "brief",
+    result: { status: "completed", durationMs: 3427, input: 314, output: 83, cacheRead: 0, cacheWrite: 0 },
+  }));
+  assert.match(brief, /metricInput/);
+  assert.doesNotMatch(brief, /metricFirst|toolsOnly|noText|—/);
   const timeout = draw({ ...row, purpose: "brief", result: { status: "timeout" } });
   assert.match(JSON.stringify(timeout), /calls.timeout/);
-  assert.doesNotMatch(summary, /noContent|ordinal/);
   assert.match(JSON.stringify(draw({ ...row, captureReason: "expired" })), /calls.expired/);
   assert.match(JSON.stringify(draw(row)), /calls.noContent/);
 });
 
-test("tool stops can include text, and a measured zero is distinct from an absent metric", () => {
-  const draw = vm.runInNewContext(`${MODEL_CALLS_JS};drawModelCall`, {
-    t: (key: string, data: unknown) => key === "ui.next.calls.metrics" ? data : key,
-    el: (_tag: string, _name: string, value: unknown) => ({
-      value, children: [] as unknown[], appendChild(child: unknown) { this.children.push(child); },
+test("tool-only stops say toolsOnly, non-tool stops say noText, and measured zero stays distinct from absent", () => {
+  const draw = vm.runInNewContext(`${MODEL_CALLS_JS};drawModelCall`, { t: fakeT, el: fakeEl });
+  const render = (metrics: object) => JSON.stringify(draw({ at: 1, round: 0, attempt: 1, result: { status: "completed", stop: "tool_use", ...metrics } }));
+  assert.match(render({}), /calls.toolsOnly/);
+  assert.doesNotMatch(render({}), /calls.noText/);
+  assert.match(render({}), /calls.unreported/);
+  assert.match(render({ firstTextMs: 0, cacheWrite: 0 }), /metricFirst:\{\\"value\\":\\"0 ms\\"\}/);
+  assert.match(render({ firstTextMs: 0, cacheWrite: 0 }), /metricCacheWrite:\{\\"value\\":\\"0\\"\}/);
+  assert.match(render({ firstTextMs: 125 }), /metricFirst:\{\\"value\\":\\"125 ms\\"\}/);
+  const noTextEndTurn = JSON.stringify(draw({ at: 1, round: 0, attempt: 1, result: { status: "completed", stop: "end_turn" } }));
+  assert.match(noTextEndTurn, /calls.noText/);
+  assert.doesNotMatch(noTextEndTurn, /calls.toolsOnly/);
+});
+
+test("context view omits dash placeholders when settings are unchanged or excluded count is absent", () => {
+  const draw = vm.runInNewContext(`${MODEL_CALLS_JS};drawModelCall`, { t: fakeT, el: fakeEl });
+  const card = JSON.stringify(draw({
+    at: 1,
+    round: 1,
+    attempt: 1,
+    result: { status: "completed", stop: "tool_use", durationMs: 100 },
+    context: {
+      estimates: { instructions: 10, tools: 20, history: 30 },
+      trigger: 60000,
+      personal: { body: 2, index: 1 },
+      shared: { body: 1, index: 0, excluded: 4 },
+      change: { system: false, tools: false, model: false, messageDelta: 2 },
+      reductions: [],
+    },
+  }));
+  assert.match(card, /memoryBasic/);
+  assert.match(card, /deltaUnchanged/);
+  assert.doesNotMatch(card, /—/);
+});
+
+test("showModelCalls pairs thread tool steps and replies to each completed round by turn, execution and time", async () => {
+  const t0 = Date.parse("2026-12-22T01:45:20.191Z");
+  const t1 = Date.parse("2026-12-22T01:45:23.628Z");
+  const t2 = Date.parse("2026-12-22T01:45:27.979Z");
+  const t3 = Date.parse("2026-12-22T01:45:32.189Z");
+  const t4 = Date.parse("2026-12-22T01:45:36.364Z");
+  const calls = [
+    { id: "brief-1", purpose: "brief", provider: "OpenAI", model: "gpt-6.1-terra", at: t0, executionId: "e1",
+      result: { status: "completed", stop: "end_turn", durationMs: 3427, input: 314, output: 83, cacheRead: 0, cacheWrite: 0 } },
+    { id: "r0-fail", round: 0, attempt: 1, provider: "OpenAI", model: "gpt-6.1-terra", at: t1 - 500, executionId: "e1",
+      result: { status: "failed", failure: "transient", durationMs: 200 } },
+    { id: "r0", round: 0, attempt: 2, provider: "OpenAI", model: "gpt-6.1-terra", at: t1, executionId: "e1",
+      result: { status: "completed", stop: "tool_use", durationMs: 4315, firstTextMs: 3139, input: 24195, output: 108, cacheRead: 0, cacheWrite: 0 } },
+    { id: "r1", round: 1, attempt: 1, provider: "OpenAI", model: "gpt-6.1-terra", at: t2, executionId: "e1",
+      result: { status: "completed", stop: "tool_use", durationMs: 4202, input: 135, output: 22, cacheRead: 24192, cacheWrite: 0 } },
+    { id: "r2", round: 2, attempt: 1, provider: "OpenAI", model: "gpt-6.1-terra", at: t3, executionId: "e1",
+      result: { status: "completed", stop: "tool_use", durationMs: 4157, input: 231, output: 132, cacheRead: 24324, cacheWrite: 0 } },
+    { id: "r3", round: 3, attempt: 1, provider: "OpenAI", model: "gpt-6.1-terra", at: t4, executionId: "e1",
+      result: { status: "completed", stop: "end_turn", durationMs: 3435, firstTextMs: 2753, input: 174, output: 61, cacheRead: 24552, cacheWrite: 0 } },
+  ];
+  const entries = [
+    { kind: "text", role: "user", turnId: "turn-1", text: "王广峰每天写日报", at: "2026-12-22T01:45:20.168Z" },
+    { kind: "text", role: "assistant", opening: true, turnId: "turn-1", executionId: "e1", text: "明白了，我记下这个情况。", at: "2026-12-22T01:45:27.951Z" },
+    { kind: "tools", at: "2026-12-22T01:45:27.951Z", tools: [
+      { turnId: "turn-1", executionId: "e1", toolUseId: "u1", name: "RememberFact", phrase: { zh: "记住一件事", en: "remembering a fact" }, detail: "王广峰每天写日报", result: "Kept." },
+    ] },
+    { kind: "tools", at: "2026-12-22T01:45:32.182Z", tools: [
+      { turnId: "turn-1", executionId: "e1", toolUseId: "u2", name: "Tasks", phrase: { zh: "查看任务板", en: "checking the task board" }, detail: "read", result: "t1946" },
+    ] },
+    { kind: "tools", at: "2026-12-22T01:45:36.349Z", tools: [
+      { turnId: "turn-1", executionId: "e1", toolUseId: "u3", name: "Tasks", phrase: { zh: "查看任务板", en: "checking the task board" }, detail: "submit", result: "submitted" },
+    ] },
+    { kind: "text", role: "assistant", turnId: "turn-1", executionId: "e1", text: "记下了：王广峰每天都写日报。", at: "2026-12-22T01:45:39.887Z" },
+    { kind: "tools", at: "2026-12-22T01:45:32.182Z", tools: [
+      { turnId: "other-turn", executionId: "e9", toolUseId: "u9", name: "Bash", detail: "echo wrong" },
+    ] },
+  ];
+  const children: unknown[] = [];
+  const panel = {
+    hidden: true,
+    firstChild: undefined as unknown,
+    replaceChildren(node?: unknown) { children.length = 0; if (node) children.push(node); this.firstChild = node; },
+    appendChild(node: unknown) { children.push(node); },
+  };
+  const show = vm.runInNewContext(`${MODEL_CALLS_JS.replaceAll("{{@locale}}", "zh")};showModelCalls`, {
+    chat: { agentId: "a1", conversation: "routine/brief", entries },
+    URLSearchParams,
+    el: fakeEl,
+    t: fakeT,
+    getJson: () => Promise.resolve({ calls, partial: false, children: [] }),
+  });
+  show({ nextElementSibling: panel }, { conversation: "routine/brief", turnId: "turn-1" }, "a1");
+  await new Promise(r => setImmediate(r));
+
+  // children[0] is modelChildren, then 6 call cards in order
+  const cards = children.slice(1).map(c => JSON.stringify(c));
+  assert.equal(cards.length, 6);
+  // brief & failed attempt do not steal thread activity
+  assert.doesNotMatch(cards[0]!, /RememberFact|明白了/);
+  assert.doesNotMatch(cards[1]!, /RememberFact|明白了/);
+  // round 0 gets opening text + RememberFact
+  assert.match(cards[2]!, /记住一件事 王广峰每天写日报/);
+  assert.match(cards[2]!, /明白了，我记下这个情况。/);
+  assert.match(cards[2]!, /Kept\./);
+  // round 1 gets Tasks read
+  assert.match(cards[3]!, /查看任务板 read/);
+  assert.match(cards[3]!, /t1946/);
+  // round 2 gets Tasks submit
+  assert.match(cards[4]!, /查看任务板 submit/);
+  assert.match(cards[4]!, /submitted/);
+  // round 3 gets final reply
+  assert.match(cards[5]!, /记下了：王广峰每天都写日报。/);
+  // other turn's tool never leaks
+  assert.doesNotMatch(JSON.stringify(children), /echo wrong/);
+});
+
+test("diagnostics view for another conversation never attaches chat.entries, and partial calls keep unmatched steps separate", async () => {
+  const show = vm.runInNewContext(`${MODEL_CALLS_JS.replaceAll("{{@locale}}", "en")};showModelCalls`, {
+    chat: {
+      agentId: "a1",
+      conversation: "main",
+      entries: [
+        { kind: "tools", at: "2026-12-22T01:45:25.000Z", tools: [{ turnId: "t1", executionId: "e1", toolUseId: "u1", name: "Tasks", detail: "read" }] },
+        { kind: "text", role: "assistant", turnId: "t1", executionId: "e1", text: "late reply", at: "2026-12-22T01:45:40.000Z" },
+      ],
+    },
+    URLSearchParams,
+    el: fakeEl,
+    t: fakeT,
+    getJson: () => Promise.resolve({
+      partial: true,
+      children: [],
+      calls: [
+        { id: "r0", round: 0, attempt: 1, provider: "OpenAI", model: "m", at: Date.parse("2026-12-22T01:45:24.000Z"), executionId: "e1",
+          result: { status: "completed", stop: "tool_use", durationMs: 900 } },
+      ],
     }),
   });
-  const render = (metrics: object) => JSON.stringify(draw({ at: 1, result: { status: "completed", stop: "tool_use", ...metrics } }));
-  assert.match(render({}), /calls.noText/);
-  assert.match(render({}), /calls.unreported/);
-  assert.match(render({ firstTextMs: 0, cacheWrite: 0 }), /"write":"0","first":"0 ms"/);
-  assert.match(render({ firstTextMs: 125 }), /"first":"125 ms"/);
+
+  // Different conversation: must not attach anything from chat.entries
+  const otherChildren: unknown[] = [];
+  const otherPanel = {
+    hidden: true, firstChild: undefined as unknown,
+    replaceChildren(node?: unknown) { otherChildren.length = 0; if (node) otherChildren.push(node); this.firstChild = node; },
+    appendChild(node: unknown) { otherChildren.push(node); },
+  };
+  show({ nextElementSibling: otherPanel }, { conversation: "other", turnId: "t1" }, "a1");
+  await new Promise(r => setImmediate(r));
+  assert.doesNotMatch(JSON.stringify(otherChildren), /Tasks|late reply|otherActivity/);
+
+  // Same conversation with partial=true: r0 gets the tool at +100ms after end, while the late reply (+15s) goes to otherActivity
+  const sameChildren: unknown[] = [];
+  const samePanel = {
+    hidden: true, firstChild: undefined as unknown,
+    replaceChildren(node?: unknown) { sameChildren.length = 0; if (node) sameChildren.push(node); this.firstChild = node; },
+    appendChild(node: unknown) { sameChildren.push(node); },
+  };
+  show({ nextElementSibling: samePanel }, { conversation: "main", turnId: "t1" }, "a1");
+  await new Promise(r => setImmediate(r));
+  const serialized = JSON.stringify(sameChildren);
+  assert.match(serialized, /Tasks/);
+  assert.match(serialized, /otherActivity/);
+  assert.match(serialized, /late reply/);
+});
+
+test("when NEXT_FOLD_JS is loaded, paired tool steps render via stepLine with expandable results", async () => {
+  const children: unknown[] = [];
+  const panel = {
+    hidden: true, firstChild: undefined as unknown,
+    replaceChildren(node?: unknown) { children.length = 0; if (node) children.push(node); this.firstChild = node; },
+    appendChild(node: unknown) { children.push(node); },
+  };
+  const context = vm.createContext({
+    chat: {
+      agentId: "a1",
+      conversation: "main",
+      entries: [
+        { kind: "tools", at: "2026-12-22T01:45:27.951Z", tools: [
+          { turnId: "t1", executionId: "e1", toolUseId: "u1", name: "Tasks", phrase: { zh: "查看任务板", en: "checking the task board" }, detail: "read", result: "t1946 [doing]" },
+        ] },
+      ],
+    },
+    URLSearchParams,
+    el: (tag: string, cls?: string, value?: unknown) => ({ ...fakeEl(tag, cls, value), dataset: {} as Record<string, string> }),
+    t: fakeT,
+    clip: (s: string, n: number) => s.slice(0, n),
+    clock: () => "05:45 PM",
+    getJson: () => Promise.resolve({
+      partial: false,
+      children: [],
+      calls: [
+        { id: "c1", round: 0, attempt: 1, provider: "OpenAI", model: "m", at: Date.parse("2026-12-22T01:45:23.628Z"), executionId: "e1",
+          result: { status: "completed", stop: "tool_use", durationMs: 4315 } },
+      ],
+    }),
+  });
+  vm.runInContext(NEXT_FOLD_JS.replaceAll("{{@locale}}", "zh"), context);
+  vm.runInContext(MODEL_CALLS_JS.replaceAll("{{@locale}}", "zh"), context);
+  context.showModelCalls({ nextElementSibling: panel }, { conversation: "main", turnId: "t1" }, "a1");
+  await new Promise(r => setImmediate(r));
+  const serialized = JSON.stringify(children);
+  assert.match(serialized, /call-step:c1:u1/);
+  assert.match(serialized, /05:45 PM/);
+  assert.match(serialized, /t1946 \[doing\]/);
 });
