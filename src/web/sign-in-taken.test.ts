@@ -6,7 +6,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Principals } from "../host/principals.ts";
 import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
@@ -90,4 +90,27 @@ test("a crash between ending the tokens and writing the roster leaves the old ro
   const reread = new McpTokenStore(join(dir, "mcp-tokens.json"), () => {}, () => {}, () => {});
   assert.equal(reloaded.resolve("web:ada").id, "ada", "the old roster");
   assert.equal(reread.personFor(fromSignIn, reloaded), undefined, "the old token is dead: it never comes back as anyone");
+});
+
+test("while the token ledger cannot be read, a sign-in is not taken from its holder: repaired, its old token is still theirs; an ordinary edit is saved", () => {
+  const { dir, principals, tokens } = installation();
+  const path = join(dir, "mcp-tokens.json");
+  const fromSignIn = tokens.mint("web:ada", "laptop").token;
+  const whole = readFileSync(path, "utf8");
+  const broken: [string, string][] = [["cut short", whole.slice(0, -20)], ["no list", "{}"], ["one entry damaged", JSON.stringify({ tokens: [{ ...JSON.parse(whole).tokens[0], principalId: 7 }] })]];
+  for (const [name, content] of broken) {
+    writeFileSync(path, content);
+    const restarted = new Principals(join(dir, "principals.json"));
+    endWhatSignInsMade(restarted, { tokens: new McpTokenStore(path, () => {}, () => {}, () => {}), devices: () => {} });
+    assert.throws(() => moveToBo(restarted), /roster was not changed: what web:ada made could not be ended \(.*mcp-tokens\.json/, name);
+    assert.equal(readFileSync(path, "utf8"), content, `${name}: the file is kept as it was, for repair`);
+    // An edit that takes no sign-in from anybody does not depend on the ledger.
+    restarted.save(restarted.list().map(person => person.id === "ada" ? { ...person, name: `Ada (${name})` } : person));
+    assert.equal(new Principals(join(dir, "principals.json")).byId("ada")?.name, `Ada (${name})`);
+
+    // Repaired: the roster never moved, so the old token is Ada's and never Bo's.
+    writeFileSync(path, whole);
+    const repaired = new Principals(join(dir, "principals.json"));
+    assert.equal(new McpTokenStore(path, () => {}, () => {}, () => {}).personFor(fromSignIn, repaired), "ada", name);
+  }
 });
