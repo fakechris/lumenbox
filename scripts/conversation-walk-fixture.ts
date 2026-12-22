@@ -309,6 +309,8 @@ function latestUserText(body: { messages?: { role?: string; content?: unknown }[
   return "";
 }
 
+let releaseAnnualRead!: () => void;
+const annualRead = new Promise<void>(resolve => { releaseAnnualRead = resolve; });
 let releaseStopPeer!: () => void;
 const stopPeer = new Promise<void>(resolve => { releaseStopPeer = resolve; });
 const model = createServer((req, res) => {
@@ -316,6 +318,9 @@ const model = createServer((req, res) => {
   req.on("end", () => {
     const raw = Buffer.concat(chunks).toString("utf8");
     if (req.url?.startsWith("/walk/turns")) { res.writeHead(200, { "content-type": "application/json" }); res.end(JSON.stringify([...turns])); return; }
+    if (req.url === "/walk/release-annual-read" && req.method === "POST") {
+      releaseAnnualRead(); res.writeHead(204); res.end(); return;
+    }
     if (req.url === "/walk/release-stop-peer" && req.method === "POST") {
       releaseStopPeer(); res.writeHead(204); res.end(); return;
     }
@@ -426,7 +431,10 @@ const kept: Record<string, unknown> = {
     return { path: dir, entries: [...children].map(([name, type]) => ({ name, type, size: 1 })), work_only: true };
   },
   readFile: async (path: string) => {
-    if (path === "/work/annual.txt") await new Promise(resolve => setTimeout(resolve, 4000));
+    // The step Send now waits on lasts until the walk has pressed it and seen the wait named (INV-3384): a fixed four
+    // seconds ran out on a loaded runner before the press, the messages were taken in as usual and nothing was left to press.
+    // The cap only keeps a walk that broke before releasing it from hanging.
+    if (path === "/work/annual.txt") await Promise.race([annualRead, new Promise(resolve => setTimeout(resolve, 60_000))]);
     if (/\/resume-(?:\d+|delivery)\.txt$/.test(path) && !files.has(path)) throw new Error("file does not exist");
     if ((path.endsWith("/SKILL.md") || path.endsWith("/skill.yaml")) && !files.has(path)) throw new Error("file not found");
     const content = Buffer.from(files.get(path) ?? "", "base64").toString("utf8");

@@ -1288,12 +1288,13 @@ export const STEPS = [
         await until(c.page, async () => (await c.seen()).live.some(line => inc(line, "annual.txt")), 10000, 50);
         await c.send(c.w.sendNowFirst); await c.send(c.w.sendNowSecond);
         const actions = c.page.locator(".unread-mark .send-now", { hasText: c.t("ui.next.chat.sendAllNow") });
-        await until(c.page, async () => (await actions.count()) === 2, 3000, 50);
+        if (!await until(c.page, async () => (await actions.count()) === 2, 3000, 50)) throw new Error("the two queued messages did not both offer to send all now");
         c.sendNowMarksFit = await c.page.locator(".unread-mark").evaluateAll(marks => marks.length === 2 && marks.every(mark => {
           const { left, right } = mark.getBoundingClientRect();
           return left >= 0 && right <= document.documentElement.clientWidth;
         }));
-        c.sendNowTarget = (await actions.last().boundingBox())?.height ?? 0;
+        // Measured in the page in one go: the list is redrawn as the turn moves, and a handle resolved before a redraw measured nothing.
+        c.sendNowTarget = await actions.evaluateAll(buttons => buttons.at(-1)?.getBoundingClientRect().height ?? 0);
         await actions.last().click();
         const [before, after] = c.t("ui.next.chat.interruptingStep", { name: "Ada", step: "|" }).split("|");
         await until(c.page, async () => {
@@ -1312,9 +1313,12 @@ export const STEPS = [
           c.sendNowDisabled = pending.disabled;
           return pending.disabled;
         }, 1500, 50);
+        // The step it waits on ends only now, after the press and its named wait were seen (the fixture holds it, INV-3384).
+        await fetch(`${c.meta.model}/walk/release-annual-read`, { method: "POST" });
         await until(c.page, async () => (await c.seen()).unread === 0, 10000, 50);
         await c.idle();
       } finally {
+        await fetch(`${c.meta.model}/walk/release-annual-read`, { method: "POST" }).catch(() => {});
         await c.page.setViewportSize(viewport);
       }
     },
@@ -1324,7 +1328,8 @@ export const STEPS = [
       return [
         ...want(!!c.sendNowWaiting, "the press did not immediately name the step it is waiting for"),
         ...want(c.sendNowDisabled, "the pending action looks enabled"),
-        ...want(c.sendNowTarget >= 24 && c.sendNowInset > 0, "the 320px action or waiting line lacks room"),
+        ...want(c.sendNowTarget >= 24, `the 320px Send now action is ${c.sendNowTarget}px high, under 24`),
+        ...want(c.sendNowInset > 0, `the 320px waiting line has no inset (${c.sendNowInset})`),
         ...want(c.sendNowMarksFit, "an unread mark extends outside the 320px viewport"),
         ...want(seen.unread === 0 && !(await c.page.locator(".send-now").count()), "the actions or unread marks stayed after delivery"),
         ...want(first >= 0 && second === first + 1, "the queued messages did not stay together in their original order"),
