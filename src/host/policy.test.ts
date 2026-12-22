@@ -1369,3 +1369,32 @@ test("a consent a routine's run asked for keeps the routine's conversation it wa
   assert.ok(again.grant(routine, "ada", "once"));
   assert.equal(again.check(ask({ conversation: "routine/nightly" })).allow, true);
 });
+
+test("the operator changes the rules while work goes on: the work keeps its mandate, and the gate stops or asks at the action the rule names (INV-3431)", async () => {
+  const { TaskStore } = await import("./tasks.ts");
+  const { lazyRuleStore } = await import("./rules.ts");
+  const { mandateHeld } = await import("./mandate.ts");
+  const { cleanup, path } = fixture();
+  try {
+    const dir = join(path, "..", "rules");
+    let rules = rulesIn(dir, {});
+    // The gate reads whatever the rules are now, as the orchestrator's does.
+    const gate = new PolicyGate({ path, limits: { budgetWindowHours: 24, wakesPerWindow: 30, wakeWindowMinutes: 10, approvalRequiredTools: [], approvalRequiredCommands: [] }, rules: lazyRuleStore(() => rules) });
+    const board = new TaskStore(join(path, "..", "tasks.jsonl"), () => {});
+    const work = board.create({ title: "Ship the release", requester: "p-ada", assigneeId: "agent-1" })!;
+    /** One wake of the work under today's rules: whether it may go on, then the action a rule may name and one no rule names. */
+    const wake = () => {
+      const goesOn = board.revalidate(work.id, "p-ada", { mayDrive: () => true }).status, held = mandateHeld(board.get(work.id)!)?.reasons;
+      const verdict = (command: string) => { const decision = gate.check(toolRequest(command)); return decision.allow ? "runs" : decision.approval !== undefined ? "asks" : "refused"; };
+      return { goesOn, held, deploy: verdict("./deploy production"), status: verdict("git status") };
+    };
+    assert.deepEqual(wake(), { goesOn: "ok", held: undefined, deploy: "runs", status: "runs" }, "no rule");
+    rules = rulesIn(dir, { "no-deploy": "---\neffect: deny\ntool: bash\ncommand: ./deploy\n---\nNo deploys this week.\n" });
+    assert.deepEqual(wake(), { goesOn: "ok", held: undefined, deploy: "refused", status: "runs" }, "a rule that refuses the deploy stops the deploy, not the work");
+    rules = rulesIn(dir, { "no-deploy": "---\neffect: ask\ntool: bash\ncommand: ./deploy\n---\nA person looks at every deploy.\n" });
+    assert.deepEqual(wake(), { goesOn: "ok", held: undefined, deploy: "asks", status: "runs" }, "changed to ask: the deploy waits for a person, the work goes on");
+    assert.equal(board.get(work.id)!.mandate?.stale, undefined, "nothing was marked on the work");
+  } finally {
+    cleanup();
+  }
+});
