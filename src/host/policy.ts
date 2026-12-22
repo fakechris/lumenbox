@@ -613,9 +613,10 @@ export class PolicyGate {
         consequence: { at: this.now().toISOString(), kind: "approval-used", id: standing.id },
       };
     }
-    // A rule about this computer (INV-2394): this agent, this folder, a prefix or any command. Not on a tainted turn, whose answer is only ever "once".
+    // A rule about this computer (INV-2394): this agent, this folder, a prefix or any command. Not on a tainted turn, whose answer is only ever "once",
+    // and not where an operator's ask rule asked: an exact grant carries that rule's id in what was consented to, a folder rule was given without it.
     const localAsk = request.local, localCommand = String(request.input.command ?? "");
-    const localRule = localAsk === undefined || this.lastTaint !== undefined ? undefined
+    const localRule = localAsk === undefined || this.lastTaint !== undefined || rule?.effect === "ask" ? undefined
       : [...this.always.values()].find(entry => entry.rule !== undefined && entry.agentId === request.agentId && localRuleCovers(entry.rule, localAsk, localCommand));
     if (localRule !== undefined) {
       return { decision: { allow: true }, inputGrant, consequence: { at: this.now().toISOString(), kind: "approval-used", id: localRule.id, rule: localRule.description } };
