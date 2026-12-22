@@ -208,11 +208,3 @@ test("a record is its person's by the roster id it kept; a sign-in is never how 
   assert.equal(recordIsFor(org, "p-ada", "web"), false, "nor is the page signed in as nobody: managing an installation is not deciding for its people");
   assert.equal(recordIsFor(roster("single-machine"), "chat:me", "web"), true, "one person's machine: the page and the chat are both them");
 });
-  const org = roster("organisation");
-  assert.equal(samePerson(org, "p-ada", "p-ada"), true);
-  assert.equal(samePerson(org, "p-ada", "chat:ada"), true, "her sign-in is her");
-  assert.equal(samePerson(org, "p-ada", "p-bo"), false, "a colleague in the same sandbox is not");
-  assert.equal(samePerson(org, "p-ada", "web"), false, "nor is the page signed in as nobody: managing an installation is not deciding for its people");
-  assert.equal(samePerson(org, "chat:gone", "chat:other"), false, "two ids the roster does not know are nobody's but their own");
-  assert.equal(samePerson(roster("single-machine"), "chat:me", "web"), true, "one person's machine: the page and the chat are both them");
-});

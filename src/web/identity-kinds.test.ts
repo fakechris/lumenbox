@@ -12,7 +12,8 @@ import { join } from "node:path";
 import { Principals } from "../host/principals.ts";
 import { redeemInvite } from "../host/invite-redeem.ts";
 import { admissionFields } from "../host/prompt-options.ts";
-import { askedBy, mandateMayDrive, personOf, recordPerson, turnCaller, vaultPrincipal } from "../host/turn-principal.ts";
+import { askedBy, mandateMayDrive, personOf, recordIsFor, recordPerson, turnCaller, vaultPrincipal } from "../host/turn-principal.ts";
+import { taskActor } from "./goal-resume.ts";
 import { TaskStore } from "../host/tasks.ts";
 import { WorkAttention } from "../agents/work-attention.ts";
 import { waitOwner } from "./member-waits.ts";
@@ -108,4 +109,27 @@ test("a record that names a sign-in, from before records named the person, is no
   assert.equal(waitOwner({ agentId: "agent-1", work: { id: "w1" } as never }, world), undefined, "nor one read off work that kept only a name");
   // With no roster at all, an installation's ids are its own names.
   assert.equal(recordPerson(rosterOf([]), "gateway-user"), "gateway-user");
+});
+
+test("a request that waits on one person is answered by that person; a sign-in of theirs handed to somebody else answers nothing (INV-3422)", () => {
+  const principals = rosterOf([
+    { id: "p-ada", name: "Ada", role: "driver", identities: ["web:ada"] },
+    { id: "p-bo", name: "Bo", role: "driver", identities: ["web:bo"] },
+  ]);
+  const board = new TaskStore(null), focus = new WorkAttention();
+  board.agents = { has: (id: string) => id === "agent-1" } as never;
+  board.sameActor = (kept, by) => recordIsFor(principals, kept, by);
+  /** The page's writer for a session, as the server names them. */
+  const writer = (signIn: string, id: string) => taskActor(board.get(id), signIn, principals.resolve(signIn).id);
+  const { task } = requestFrom(board, focus, principals, "web:ada", "m1", "Sign the form");
+  board.update(task.id, { status: "blocked", note: "Which one?", options: ["A", "B"] }, "agent-1");
+  assert.equal(board.get(task.id)?.wait?.on, "p-ada", "it waits on her, by roster id");
+  // Her browser sign-in is taken off her and given to Bo.
+  principals.save(principals.list().map(person => (person.id === "p-ada" ? { ...person, identities: ["web:ada-2"] } : person.id === "p-bo" ? { ...person, identities: ["web:bo", "web:ada"] } : person)));
+  assert.equal(writer("web:ada", task.id), "p-bo", "the session under her old sign-in is his");
+  board.update(task.id, { note: "I think A." }, writer("web:ada", task.id));
+  assert.equal(board.get(task.id)?.wait?.answer, undefined, "what he writes is a remark, not her answer");
+  assert.ok(board.update(task.id, { snoozeUntil: new Date(Date.now() + 3_600_000).toISOString() }, writer("web:ada", task.id))?.coerced, "nor may he put it off");
+  board.update(task.id, { note: "B." }, writer("web:ada-2", task.id));
+  assert.deepEqual([board.get(task.id)?.wait?.answer?.what, board.get(task.id)?.wait?.answer?.by], ["answered", "p-ada"], "she answers it from her new sign-in");
 });

@@ -86,7 +86,7 @@ export interface TaskMeaning {
 export const waitsOn = (task: Partial<Pick<Task, "workRoot" | "requester">>, isAgent: (id: string) => boolean): string | undefined =>
   task.workRoot?.state.principal ?? (task.requester === undefined || isAgent(task.requester) ? undefined : task.requester);
 
-/** Whether two ids name one person: the id a record kept and the id a writer came as. The host says (the roster knows a person's sign-ins); with nobody to ask, only the same id does. */
+/** Whether the roster id a record kept is the writer's: both are roster ids, and the host adds only what the roster records about ids (a merge, a one-person installation; turn-principal.ts `recordIsFor`). No sign-in is looked up. */
 export type SameActor = (kept: string, by: string) => boolean;
 const SAME_ID: SameActor = (kept, by) => kept === by;
 

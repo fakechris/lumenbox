@@ -8,19 +8,17 @@
 import type { ResumeProblem } from "../host/goal-loop.ts";
 
 /**
- * Who a person acts on a task as (INV-2971): its requester or reviewer as the task names them, when the task names this
- * session's own sign-in or this person's roster id; else the roster's person for the session. A task that names another
- * sign-in of the same person is not this session's to act on: the page tells it to switch accounts (INV-2870). The
- * operator's page, which names nobody, acts as "web".
+ * Who a person acts on a task as: the roster person their door found for the session (INV-3420). A task keeps roster ids,
+ * so that is what its requester and reviewer are compared with; the session's sign-in is never matched against a record,
+ * since the record may have kept that name when it was somebody else's. The operator's page, which names nobody, acts as "web".
  */
-export function taskActor(task: { requester: string; reviewerId?: string } | undefined, by: string | undefined, person: string | undefined): string {
-  if (by === undefined) return "web";
-  return [task?.requester, task?.reviewerId].find(id => id !== undefined && (id === by || id === person)) ?? person ?? "web";
+export function taskActor(_task: { requester: string; reviewerId?: string } | undefined, by: string | undefined, person: string | undefined): string {
+  return by === undefined ? "web" : person ?? "web";
 }
 
-/** Who a resume is asked as: the requester itself when the session's own sign-in is the requester, else the roster's person. */
+/** Who a resume is asked as: the roster's person for the session. */
 export function resumeRequester(task: { requester: string }, by: string | undefined, person: string | undefined): string {
-  return taskActor({ requester: task.requester }, by, person);
+  return taskActor(task, by, person);
 }
 
 /** Whether this reader can pick the task's paused goal up now: they may drive its agent, and the loop would not refuse them for a reason it can know without changing anything. */

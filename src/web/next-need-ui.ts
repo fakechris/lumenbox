@@ -109,8 +109,10 @@ function laterButton(taskId, done) {
  * The person's word on a piece of work, written on the work it answers: the host tells the agent in the conversation the
  * work belongs to and starts its turn, and the card is one line from then on (person-word.ts).
  */
-function sayNeed(row, text, attachments) {
+function sayNeed(row, text, attachments, choiceId) {
   var name = agentName(row.assigneeId), body = { id: row.id, note: text };
+  // A pressed option names the question it was offered for, so a card left open cannot answer a later question (choiceOf in task-meaning.ts).
+  if (choiceId) body.choiceId = choiceId;
   // Files chosen for the reply go with it: uploaded to this conversation, named by id (INV-2492).
   if (attachments && attachments.length) Object.assign(body, { attachments: attachments, conversation: chat.conversation });
   return postJson("/api/tasks/update", body).then(function () {
@@ -203,7 +205,7 @@ function needActs(box, row, reply) {
   } else {
     options.forEach(function (option) {
       var pick = el("button", "act", option);
-      pick.addEventListener("click", function () { sayNeed(row, option).catch(failed); });
+      pick.addEventListener("click", function () { sayNeed(row, option, undefined, row.choice && row.choice.id).catch(failed); });
       acts.appendChild(pick);
     });
   }
