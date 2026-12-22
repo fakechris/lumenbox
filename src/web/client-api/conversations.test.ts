@@ -488,3 +488,22 @@ test("with a model that answers, a repeated message makes one turn; the stream c
   assert.ok(await until(/"sent":\{"id":"v1-/), seen);
   await reader.cancel();
 });
+
+test("in an organisation what one member and the agent say moves that member's row on the page and nobody else's, though it counts on both (INV-3381)", async t => {
+  const box = await server(t);
+  writeFileSync(join(box.home, "conversation-state.jsonl"), `${JSON.stringify({ kind: "activity", agentId: box.writer.id, conversation: "main", at: "2026-11-28T10:00:00.000Z", unread: true, person: "dee" })}\n`);
+  await box.restart();
+  const { makeSession, sessionKey, SESSION_COOKIE } = await import("../session.ts");
+  const page = (identity: string) => ({ "content-type": "application/json", cookie: `${SESSION_COOKIE}=${encodeURIComponent(makeSession(identity, sessionKey("t0k"), 0, Math.floor(Date.now() / 1000)))}` });
+  type Row = { unreadCount: number; lastActivityAt?: string; mine?: { at?: string; unread: boolean } };
+  const row = async (identity: string): Promise<Row> => ((await (await fetch(`${box.base()}/api/state`, { headers: page(identity) })).json()) as { agents: { id: string; facts: Row }[] }).agents.find(agent => agent.id === box.writer.id)!.facts;
+  const before = { at: "2026-11-28T10:00:00.000Z", unread: true };
+  assert.deepEqual([(await row("ding:dee-staff")).mine, (await row("ding:ann-staff")).mine], [before, { unread: false }]);
+  const sent = await fetch(`${box.base()}/api/prompt`, { method: "POST", headers: page("ding:ann-staff"), body: JSON.stringify({ agent: box.writer.id, conversation: "main", text: "What is left to do?" }) });
+  assert.ok(sent.ok, `${sent.status}`);
+  let ann = await row("ding:ann-staff");
+  for (let tries = 0; ann.unreadCount < 2 && tries < 100; tries++) { await new Promise(resolve => setTimeout(resolve, 50)); ann = await row("ding:ann-staff"); }
+  assert.deepEqual([ann.unreadCount, ann.mine?.unread, ann.mine?.at === ann.lastActivityAt], [2, true, true], "Ann spoke and was answered: her row moved with it");
+  const dee = await row("ding:dee-staff");
+  assert.deepEqual([dee.unreadCount, dee.lastActivityAt === ann.lastActivityAt, dee.mine], [2, true, before], "Dee's counts the answer and stays where it was");
+});
