@@ -14,6 +14,7 @@
 
 import type { ToolContext } from "./tools.ts";
 import { personOf } from "./turn-principal.ts";
+import { askedInRoutine } from "./policy-describe.ts";
 
 export const ORG_CORRECTION_TOOL = "CorrectOrgKnowledge";
 
@@ -50,7 +51,7 @@ export function runOrgCorrectionTool(context: ToolContext, input: Record<string,
   if (action === "retract" || action === "supersede") {
     if (context.policy === undefined) return { text: `Outcome: refused — ${action} changes what every reader is told, and there is no one here to approve it.`, isError: true };
     const decision = context.policy.check({
-      kind: "tool",
+      kind: "tool", ...askedInRoutine(context.conversation),
       agentId: context.agent.id,
       agentName: context.agent.profile.name,
       tool: ORG_CORRECTION_TOOL,

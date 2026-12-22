@@ -10,6 +10,8 @@ The box's browser keeps its logins between turns. Open the page first; you may a
 
 Name the field's ref from the latest outline and the secret's id. The host looks the value up and types it so that neither you nor the page's scripts see it, and the outline you get back shows the field as `<redacted>`.
 
+A saved website login holds both halves: fill the account field with `part: "username"`, then the password field without it. If you do not know the id, call it with the site's name; the refusal lists the logins you may fill.
+
 It is refused, and the refusal says why, unless all of these hold:
 
 - the secret is granted to you;

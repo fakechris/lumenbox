@@ -31,6 +31,7 @@ import { delegateEndedNote, readReportFile, recordedReportFile } from "./engine-
 import type { PendingWork } from "./pending-work.ts";
 import type { PolicyGate } from "./policy.ts";
 import { describeWorktree, worktreeState } from "./worktree-state.ts";
+import { askedInRoutine } from "./policy-describe.ts";
 
 export type AcpBox = Pick<BoxClient, "acpOpen" | "acpSend" | "acpReply" | "acpEvents" | "acpClose" | "acpSessions"> & Partial<Pick<BoxClient, "exec" | "readFile">>;
 
@@ -545,7 +546,7 @@ export class AcpDelegates {
     const consent = await awaitDelegatedConsent(
       this.deps.policy,
       { agentId: watch.agentId, agentName: watch.agentName, jobId: watch.jobId, engineTool, input,
-        ...(flight.workId ? {returnTo:this.deps.returnFor?.(watch.agentId,watch.conversation,flight.workId)} : {}) },
+        ...askedInRoutine(watch.conversation), ...(flight.workId ? {returnTo:this.deps.returnFor?.(watch.agentId,watch.conversation,flight.workId)} : {}) },
       { cancelled, now: this.deps.now, pollMs: this.deps.consentPollMs, waitMs: this.deps.consentWaitMs, log: this.deps.log, by: "acp-delegate" }
     );
     if (watch.stopped) return;

@@ -762,22 +762,6 @@ test("where the host recorded what the agent said in a turn, that record decides
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
-test("assistant replies with markdown checklists carry parsed decisions for inline strikethrough (INV-2546)", () => {
-  const display = toDisplayEntries(
-    [
-      { role: "user", text: "What needs my call?", fromPerson: true, at: "2026-12-01T00:00:00Z" },
-      { role: "assistant", text: "Two items:\n- [x] Mac signing — use ad-hoc\n- [ ] Replace 0.4.19 dmg", at: "2026-12-01T00:00:05Z" },
-    ],
-    [],
-  );
-  const reply = display.find(entry => entry.kind === "text" && entry.role === "assistant");
-  assert.ok(reply && reply.kind === "text");
-  assert.deepEqual(reply.decisions, [
-    { title: "Mac signing", note: "use ad-hoc", addressed: true },
-    { title: "Replace 0.4.19 dmg", addressed: false },
-  ]);
-});
-
 test("delegation links prefer exact IDs and never open a namesake for an ambiguous or deleted target", () => {
   const id = "12345678-1234-1234-1234-123456789abc";
   const roster = [{ id: "other", name: id }, { id, name: "Pat" }, { id: "another", name: "PAT" }];

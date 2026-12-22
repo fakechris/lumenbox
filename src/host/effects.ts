@@ -32,6 +32,7 @@ import { MCP_SEPARATOR } from "./mcp.ts";
 import type { OpenFork, PendingWork } from "./pending-work.ts";
 import type { PendingApproval } from "./policy.ts";
 import { MAX_REMINDER_MS, owedReminder, type Reminder, setReminder } from "./reminders.ts";
+import { askedInRoutine } from "./policy-describe.ts";
 
 /** Reads effects from a tool's raw result, keeping only well-formed members of the closed set. */
 export function parseEffects(raw: unknown): { effects: ToolEffect[]; problems: string[] } {
@@ -147,7 +148,7 @@ export class Effects {
           const approval = this.deps.policy.requestConfirmation({
             agentId: input.agentId,
             principalId: input.principalId, ...(input.taskLevel !== undefined ? { taskLevel: input.taskLevel } : {}), ...(input.turnId !== undefined ? { turnId: input.turnId } : {}),
-            agentName: input.agentName, ...(input.workId ? {returnTo:this.deps.returnFor?.(input.agentId,input.conversation,input.workId)} : {}),
+            agentName: input.agentName, ...askedInRoutine(input.conversation), ...(input.workId ? {returnTo:this.deps.returnFor?.(input.agentId,input.conversation,input.workId)} : {}),
             description: effect.reason,
             action: `continue ${input.tool} once you answer`,
             phrase: { en: `continue ${input.tool} once you answer`, zh: `继续 ${input.tool}（你回答之后）` }, // what the card and the Needs you title say in each language (INV-2883)

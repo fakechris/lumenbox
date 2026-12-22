@@ -20,6 +20,7 @@ import { packageRunChanges, runLaterPath } from "./run-later-paths.ts";
 import { awaitForkConsent } from "./fork-consent.ts";
 import type { ToolOutcome } from "./tool-outcome.ts";
 import { isForkConversation, type ToolContext } from "./tools.ts";
+import { askedInRoutine } from "./policy-describe.ts";
 
 /**
  * What dispatch asks the gate about a tool call: who is calling, for whom, on which task and
@@ -50,7 +51,7 @@ export function toolGateRequest(name: string, input: Record<string, unknown>, co
   const returnConversation = inFork ? (fork?.parent ?? MAIN_CONVERSATION) : (context.conversation ?? MAIN_CONVERSATION);
   return {
     kind: "tool",
-    ...(context.work ? { returnTo: { work: context.work, conversation: returnConversation } } : {}),
+    ...(context.work ? { returnTo: { work: context.work, conversation: returnConversation } } : {}), ...askedInRoutine(returnConversation),
     agentId: context.agent.id,
     agentName: context.agent.profile.name,
     tool: name, ...(gateway ? { gateway } : {}),

@@ -4289,13 +4289,6 @@ test("running composer names queue vs guide keys, tool approvals use a split but
 });
 
 test("top floating pill opens centered focus decision popover, a checklist in a message is drawn once as the agent's words, expired asks stay in history, and sidebar previews pending + today counts (INV-2546)", async () => {
-  const { askCheckpoints } = await import("../host/person-ask.ts");
-  const parsed = askCheckpoints("- [x] 定一下 Mac 签名方式，先用临时签名\n- [ ] 定一下旧安装包要不要换\n```md\n- [ ] code block ignored\n```");
-  assert.deepEqual(parsed, [
-    { title: "定一下 Mac 签名方式", note: "先用临时签名", addressed: true },
-    { title: "定一下旧安装包要不要换", addressed: false },
-  ]);
-
   const t = (key: string, values?: Record<string, unknown>) => key + (values ? `(${Object.values(values).join("|")})` : "");
   const tCount = (key: string, n: number) => `${key}(${n})`;
   const makeBox = (cls = "") => {
@@ -4371,25 +4364,25 @@ test("top floating pill opens centered focus decision popover, a checklist in a 
 
   // 3. A checklist in a message (INV-2561/2562): the list the message renders keeps everything it renders — formatting, links,
   // continuation lines — and only the [ ] / [x] brackets become a mark; nothing is drawn twice, nothing is a control, and no line is
-  // bound to a task (nothing the host records ties one to it, INV-2565), whatever the board holds.
+  // bound to a task, whatever the board holds. The host adds no word of its own above it: not that it waits on the person, nor that it is done (INV-2565).
   const html = (tree: Dom) => tree.html();
-  const check = (markdown: Dom[], decisions: unknown[], rows: unknown[] = []) => {
+  const check = (markdown: Dom[], rows: unknown[] = []) => {
     const bubble = new Dom("div", markdown);
     const page = { el: (tag: string, cls = "", words = "") => new Dom(tag, [new Dom("#text", words)], cls), t, next: { rows }, markChecklistLine: (li: Dom) => (pageFunction("markChecklistLine", page) as (li: Dom) => void)(li) };
-    (pageFunction("renderDecisionCheckpoints", page) as (node: Dom, decisions: unknown[]) => void)(bubble, decisions);
+    (pageFunction("drawChecklist", page) as (node: Dom) => void)(bubble);
     return html(bubble);
   };
   const text = (value: string) => new Dom("#text", value), tag = (name: string, ...kids: Dom[]) => new Dom(name, kids);
   // Formatting: the bold title is kept, and the line is not appended again below the list.
-  assert.equal(check([tag("ul", tag("li", text("[ ] "), tag("strong", text("确认方案"))), tag("li", text("[x] done")))], [{ title: "**确认方案**", addressed: false }, { title: "done", addressed: true }]),
-    '<div><div class="bubble-status status-need">ui.next.need.pending</div><ul><li class="decision-item"><span class="decision-mark">☐ </span><strong>确认方案</strong></li><li class="decision-item decision-done"><span class="decision-mark">☑ </span>done</li></ul></div>');
+  assert.equal(check([tag("ul", tag("li", text("[ ] "), tag("strong", text("确认方案"))), tag("li", text("[x] done")))]),
+    '<div><ul><li class="decision-item"><span class="decision-mark">☐ </span><strong>确认方案</strong></li><li class="decision-item decision-done"><span class="decision-mark">☑ </span>done</li></ul></div>');
   // A continuation line stays, and a plain bullet beside it is untouched.
-  assert.equal(check([tag("ul", tag("li", text("[ ] 确认方案"), tag("br"), text("\n请重点核对第三项预算。")), tag("li", text("plain")))], [{ title: "确认方案", addressed: false }]),
-    '<div><div class="bubble-status status-need">ui.next.need.pending</div><ul><li class="decision-item"><span class="decision-mark">☐ </span>确认方案<br></br>\n请重点核对第三项预算。</li><li>plain</li></ul></div>');
-  // A link in a loose list's paragraph stays a link; every line marked done is addressed; same-titled work on the board, in either order, binds nothing.
-  const linked = (rows: unknown[]) => check([tag("ul", tag("li", text("\n"), tag("p", text("[x] 看 "), Object.assign(tag("a", text("文档")), { href: "https://example.com/a" }), text(" 再定"))))], [{ title: "看 [文档](https://example.com/a) 再定", addressed: true }], rows);
+  assert.equal(check([tag("ul", tag("li", text("[ ] 确认方案"), tag("br"), text("\n请重点核对第三项预算。")), tag("li", text("plain")))]),
+    '<div><ul><li class="decision-item"><span class="decision-mark">☐ </span>确认方案<br></br>\n请重点核对第三项预算。</li><li>plain</li></ul></div>');
+  // A link in a loose list's paragraph stays a link; same-titled work on the board, in either order, binds nothing.
+  const linked = (rows: unknown[]) => check([tag("ul", tag("li", text("\n"), tag("p", text("[x] 看 "), Object.assign(tag("a", text("文档")), { href: "https://example.com/a" }), text(" 再定"))))], rows);
   const same = (order: string[]) => order.map(id => ({ id, assigneeId: "ada", title: "看文档再定", status: id === "t1" ? "done" : "blocked" }));
-  assert.equal(linked([]), '<div><div class="bubble-status status-done">ui.next.need.addressed</div><ul><li class="decision-item decision-done">\n<p><span class="decision-mark">☑ </span>看 <a href="https://example.com/a">文档</a> 再定</p></li></ul></div>');
+  assert.equal(linked([]), '<div><ul><li class="decision-item decision-done">\n<p><span class="decision-mark">☑ </span>看 <a href="https://example.com/a">文档</a> 再定</p></li></ul></div>');
   assert.deepEqual([linked(same(["t1", "t2"])), linked(same(["t2", "t1"]))], [linked([]), linked([])], "the board's work, in any order, changes nothing");
 
   // 4. Expired questions remain part of the record.
@@ -5498,6 +5491,25 @@ test("a press on the row lands on the message the reply answers, where its bubbl
   const landOn = pageFunction("landOn", { chat, need: {}, questionWaits: () => true, isTask: () => false, openChat: (id: string) => { opened.push(id); }, render: () => {}, showConversation: () => {}, failed: () => {}, refreshSoon: () => {}, t: (key: string) => key });
   landOn({ kind: "undeliverable", ref: "reply:owed", at: { agentId: "ada", conversation: "main", message: "m-1" } });
   assert.deepEqual(JSON.parse(JSON.stringify([opened, chat.anchor])), [["ada"], { message: "m-1" }], "the conversation opens anchored on that message, by its id");
+});
+
+test("a consent a routine's run asked for opens the routine's own page, where its card is answered (INV-3382)", () => {
+  const item = { kind: "approval", ref: "ap-2", agentId: "ada", at: { agentId: "ada", conversation: "routine/nightly" } };
+  const chat: Record<string, unknown> = { agentId: "bob", conversation: "main", session: null };
+  const opened: unknown[] = [];
+  const landOn = pageFunction("landOn", { chat, need: {}, questionWaits: () => true, isTask: () => false, render: () => {}, failed: () => {}, t: (key: string) => key,
+    openChat: (id: string) => { opened.push(["chat", id]); }, showConversation: (id: string, conversation: string) => { opened.push(["topic", id, conversation]); },
+    openSession: (id: string, conversation: string, about: unknown) => { opened.push(["session", id, conversation, about]); Object.assign(chat, { agentId: id, conversation, session: about }); } });
+  landOn(item);
+  assert.deepEqual(JSON.parse(JSON.stringify(opened)), [["session", "ada", "routine/nightly", { routine: { slug: "nightly" } }]]);
+  // On that page the consent is an entry of the pill, with the card the page holds for it; on the main conversation it is not.
+  const sessionRunId = pageFunction("sessionRunId", { chat }), sessionShows = pageFunction("sessionShows", { chat, sessionRunId });
+  const entries = () => (pageFunction("listedEntries", { next: { mine: [item] }, sessionShows, entryFor: () => null, itemEntryId: () => "need:approval:ap-2",
+    itemAgent: () => "ada", itemConversation: pageFunction("itemConversation", { itemRow: () => null }),
+    itemCard: (row: { ref: string }) => ({ id: row.ref, node: "the card" }) }) as (agent: unknown, standing: unknown[]) => { id: string; node: string }[])({ id: "ada" }, []);
+  assert.deepEqual(JSON.parse(JSON.stringify(entries())), [{ id: "ap-2", node: "the card" }]);
+  chat.conversation = "main";
+  assert.equal(entries().length, 0);
 });
 
 test("the empty sandbox exposes the same creation flow only to drivers (INV-3015)", () => {

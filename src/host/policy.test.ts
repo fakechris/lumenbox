@@ -12,6 +12,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import * as policyModule from "./policy.ts";
 import {
+  defaultLimits,
   DEFAULT_LIMITS,
   describeRequest,
   envLimit,
@@ -1352,4 +1353,21 @@ test("approval for an offline launch cannot authorize a network-capable launch",
     assert.equal(gate.check({...request, shellOffline: true}).allow, true);
     assert.equal(gate.check(request).allow, false);
   } finally { cleanup(); }
+});
+
+test("a consent a routine's run asked for keeps the routine's conversation it was asked in, across a restart; a person's keeps its own way back (INV-3382)", async () => {
+  const { toolGateRequest } = await import("./run-later-gate.ts");
+  const dir = tempDir("asked-in-");
+  const path = join(dir, "policy.jsonl"), gate = () => new PolicyGate({ path, limits: { ...defaultLimits(), approvalRequiredTools: ["bash"] } });
+  const ask = (over: Record<string, unknown>) => toolGateRequest("bash", { command: "ls" }, { agent: { id: "a1", profile: { name: "Ada" } }, ...over } as never);
+  const asked = (over: Record<string, unknown>) => { const got = gate().check(ask(over)); assert.ok(!got.allow && got.approval); return got.approval.id; };
+  const work = { id: "work-1", owner: "a1", conversation: "main", generation: 1, epoch: 0 };
+  const routine = asked({ conversation: "routine/nightly" }), person = asked({ conversation: "c-2", work });
+  const held = new Map(gate().pending().map(row => [row.id, row]));
+  assert.deepEqual([held.get(routine)?.askedIn, held.get(routine)?.returnTo], ["routine/nightly", undefined]);
+  assert.deepEqual([held.get(person)?.askedIn, held.get(person)?.returnTo?.conversation], [undefined, "c-2"]);
+  // Where it was asked is not part of what is consented to: the next run's same call finds the grant.
+  const again = gate();
+  assert.ok(again.grant(routine, "ada", "once"));
+  assert.equal(again.check(ask({ conversation: "routine/nightly" })).allow, true);
 });

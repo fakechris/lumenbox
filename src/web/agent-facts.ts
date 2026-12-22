@@ -34,12 +34,16 @@ export interface AgentFactsDeps {
   working: (agentId: string) => boolean;
   /** What the agent says it is doing now, while that is still true (member-now.ts, INV-1926). */
   now?: (agentId: string) => MemberNow | undefined;
+  /** Whom the turn running in a conversation answers, by roster id; undefined when it is nobody's. */
+  person?: (agentId: string, conversation: string) => string | undefined;
 }
 
 export interface AgentRowFacts {
   lastActivityAt?: string;
   lastViewedAt?: string;
   unreadCount: number;
+  /** What moves the row in one member's own list (INV-3381): their exchanges with the agent and what is nobody's. Absent where the list is one person's, and the facts above order it. */
+  mine?: { at?: string; unread: boolean };
   /** Which conversations the unread are in, so the page can say where and go there. */
   unreadIn?: { conversation: string; count: number }[];
   /** The first of this person's decisions with the agent, by urgency: the row is blocked on them and the desktop says "needs you". */
@@ -116,6 +120,8 @@ export class AgentFacts {
 
   /** The installation's one Admin, whom the operator's credential stands for (INV-1681); wired by the client API, which knows the roster. */
   soleAdmin?: () => string | undefined;
+  /** Whether several people share this installation; wired with the above. On one person's own, everything that moves is theirs. */
+  organisation?: () => boolean;
 
   constructor(readonly state: ConversationState, private readonly deps: AgentFactsDeps) {}
 
@@ -156,7 +162,8 @@ export class AgentFacts {
     else if (event.type === "text") {
       if (this.spoke.has(key) || isHiddenConversation(conversation)) return;
       this.spoke.add(key);
-      this.state.note({ kind: "agentSaid", agentId: event.agentId, conversation });
+      const person = this.deps.person?.(event.agentId, conversation);
+      this.state.note({ kind: "agentSaid", agentId: event.agentId, conversation, ...(person !== undefined ? { person } : {}) });
     } else if (event.type === "turn_ended") {
       this.spoke.delete(key);
       this.doing.delete(key);
@@ -164,9 +171,9 @@ export class AgentFacts {
   }
 
   /** A message on its way to the agent: the person's own words are activity; the host's and a teammate's are not. */
-  noteInbound(agentId: string, conversation: string, message: { fromId: string; synthetic?: boolean; origin?: string; messageId?: string }): void {
+  noteInbound(agentId: string, conversation: string, message: { fromId: string; synthetic?: boolean; origin?: string; messageId?: string }, person?: string): void {
     if (isHiddenConversation(conversation)) return;
-    this.state.note({ kind: activityOfInbound(message), agentId, conversation });
+    this.state.note({ kind: activityOfInbound(message), agentId, conversation, ...(person !== undefined ? { person } : {}) });
   }
 
   /**
@@ -180,6 +187,9 @@ export class AgentFacts {
     const own = this.state.all(waits?.reader === undefined ? undefined : this.readerOf(waits.reader)).filter(facts => facts.agentId === agentId && !isHiddenConversation(facts.conversation));
     const latest = (pick: (facts: ConversationFacts) => string | undefined): string | undefined =>
       own.map(pick).filter((at): at is string => at !== undefined).sort().at(-1);
+    const member = waits?.reader !== undefined && waits.reader !== "" && this.organisation?.() === true ? waits.reader : undefined;
+    const moved = member === undefined ? undefined : own.map(facts => this.state.movedFor(agentId, facts.conversation, member, this.readerOf(member)));
+    const mineAt = moved?.map(one => one.at).filter(at => at !== undefined).sort().at(-1);
     const unreadCount = own.reduce((sum, facts) => sum + facts.unreadCount, 0);
     const awaiting = waits?.awaiting.get(agentId), waitingOn = awaiting === undefined ? waits?.waitingOn.get(agentId) : undefined;
     const marker = awaiting !== undefined ? "blocked" : rowMarker({ unreadCount }, this.deps.working(agentId));
@@ -190,6 +200,7 @@ export class AgentFacts {
       ...(latest(f => f.lastActivityAt) !== undefined ? { lastActivityAt: latest(f => f.lastActivityAt) } : {}),
       ...(latest(f => f.lastViewedAt) !== undefined ? { lastViewedAt: latest(f => f.lastViewedAt) } : {}),
       unreadCount,
+      ...(moved !== undefined ? { mine: { ...(mineAt !== undefined ? { at: mineAt } : {}), unread: moved.some(one => one.unread) } } : {}),
       ...(unreadCount > 0 ? { unreadIn: own.filter(facts => facts.unreadCount > 0).map(facts => ({ conversation: facts.conversation, count: facts.unreadCount })) } : {}),
       ...(awaiting !== undefined ? { awaiting } : {}),
       ...(waitingOn !== undefined ? { waitingOn } : {}),

@@ -25,7 +25,6 @@ import type { HeardRow, SaidRow } from "../agents/heard-record.ts";
 import { activityPhrases, type Phrase } from "../host/activity-phrase.ts";
 import { type HistoryEntry } from "../host/compaction.ts";
 import { personWordsIn } from "../host/person-word.ts";
-import { askCheckpoints, type AskCheckpoint } from "../host/person-ask.ts";
 import type { ConsentDecision } from "../host/consent-record.ts";
 
 export interface DisplayTool {
@@ -146,8 +145,6 @@ export type DisplayEntry = (
       answers?: { task: string; title: string; what: "answered" | "returned" };
       /** Told to the person in the middle of the turn (Tell, INV-1853): a message in its own right, with the files it carried. */
       told?: true; files?: (NonNullable<SaidRow["files"]>[number] & { copyGone?: "space-limit" | "removed" })[]; // copyGone: its copy as sent let go or removed (host/kept-limit.ts)
-      /** Inline multi-item decision checklist extracted from assistant prose (INV-2546). */
-      decisions?: AskCheckpoint[];
       /** When it was said, from the transcript; absent on entries written before it was kept. */
       at?: string;
       turnId?: string; executionId?: string; textThrough?: number; answeredBy?: string; fallbackFrom?: string; causedBy?: string[];
@@ -327,11 +324,9 @@ export function toDisplayEntries(
       const told = saidHere(entry.turnId, "opening", text) ?? (entry.told === true || (owedOpening && calls.length > 0 && entry.silent === undefined));
       if (text && told) owedOpening = false;
       if (text) {
-        const decisions = told ? askCheckpoints(text) : [];
         push({
           kind: "text", role: "assistant", text,
           ...(told ? { opening: true as const } : { aside: true as const, ...(calls.length > 0 ? { live: true as const } : {}) }),
-          ...(decisions.length > 0 ? { decisions } : {}),
           ...(told ? saidMessageAt(entry.turnId, "opening", text) : {}), ...stamp(raw),
         });
       }
@@ -396,10 +391,10 @@ export function toDisplayEntries(
         const named = paths.filter((path): path is string => typeof path === "string" && path.startsWith("/")).map(path => ({ name: path.split("/").pop()!, path }));
         const files = row !== undefined ? row.files ?? [] : named;
         toldSoFar.set(turn, nth + 1);
-        const toldText = row?.text ?? String(input.text ?? ""), toldDecisions = askCheckpoints(toldText);
+        const toldText = row?.text ?? String(input.text ?? "");
         push({
           kind: "text", role: "assistant", text: toldText, told: true,
-          ...(files.length > 0 ? { files } : {}), ...(toldDecisions.length > 0 ? { decisions: toldDecisions } : {}),
+          ...(files.length > 0 ? { files } : {}),
           ...stamp(raw), ...(row !== undefined ? { messageAt: row.at } : {}),
         });
       }
@@ -531,8 +526,7 @@ export function toDisplayEntries(
       continue;
     }
     const reply = saidHere(entry.turnId, "reply", text);
-    const decisions = reply === false ? [] : askCheckpoints(text);
-    push({ kind: "text", role: "assistant", text, ...(reply === false ? { aside: true as const } : {}), ...(decisions.length > 0 ? { decisions } : {}), ...(reply === true ? saidMessageAt(entry.turnId, "reply", text) : {}), ...stamp(raw) });
+    push({ kind: "text", role: "assistant", text, ...(reply === false ? { aside: true as const } : {}), ...(reply === true ? saidMessageAt(entry.turnId, "reply", text) : {}), ...stamp(raw) });
   }
 
   // A colleague's answer is reported once their message has come back into this conversation after the ask (INV-2037).

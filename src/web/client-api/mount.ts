@@ -133,7 +133,10 @@ export function mountClientApi(server: {
 }) {
   const { registry, principals } = server;
   // The operator's look and the one Admin's are one reader's, as a token minted with nobody signed in is that Admin's (INV-1681).
-  if (server.unread !== undefined) server.unread.soleAdmin = () => soleAdmin(principals.list());
+  if (server.unread !== undefined) {
+    server.unread.soleAdmin = () => soleAdmin(principals.list());
+    server.unread.organisation = () => principals.installation().mode === "organisation";
+  }
   // What changed, on disk, for a client that comes back later (change-ledger.ts).
   const changes = new ChangeLedger(join(server.home, CHANGES_LEDGER), server.log);
   // A fork's every step is a change of its own, routed by its agent as its conversation is; the conversation that started it is named.
