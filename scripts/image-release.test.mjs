@@ -133,16 +133,14 @@ test("the release digest CLI passes the checked-in pins to Docker", { skip: proc
   assert.ok(!args.some(arg => arg.startsWith("APT_EPOCH=")), "the calendar is not a build input");
 });
 
-test("nothing Docker says while an image is built or published carries the proxy's account (INV-2014)", { skip: process.platform === "win32" }, t => {
+test("nothing Docker says while an image is built or published carries the proxy's account, and what it says is decided on unredacted (INV-2014)", { skip: process.platform === "win32" }, t => {
   const dir = mkdtempSync(join(tmpdir(), "lumenbox-proxy-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const argsFile = join(dir, "create-args.txt");
-  const proxy = "http://ada:s3cr%40t@proxy.example:3128";
-  // A Docker whose daemon proxy has an account, and which repeats it — the URL, and the password on its own — on stdout and
-  // stderr of every subcommand, succeeding or failing as each case says.
+  // A Docker whose daemon proxy ($P) has an account, and which repeats it — the URL, and the password ($PASS) on its own —
+  // on stdout and stderr of every subcommand, succeeding or failing as each case says.
   writeFileSync(join(dir, "docker"), `#!/bin/sh
-P='${proxy}'
-say() { echo "$1 via $P (s3cr@t)"; echo "$1 err via $P (s3cr%40t)" >&2; }
+say() { echo "$1 via $P ($PASS)"; echo "$1 err via $P ($PASS)" >&2; }
 case "$1 $2" in
   "info "*) echo "info err via $P" >&2; printf '%s\\n' "[\\"$P\\",\\"$P\\",\\"localhost,.internal\\"]"; exit 0;;
   "buildx inspect") say inspect; [ "$FAKE_INSPECT" = ok ] && { printf 'Name: lumenbox-release\\nDriver: docker-container\\nDriver Options: env.http_proxy="%s"\\n' "$P"; exit 0; }; exit 1;;
@@ -157,29 +155,34 @@ exit 0
   const context = join(dir, "box");
   mkdirSync(context);
   writeFileSync(join(context, "Dockerfile"), readFileSync(new URL("../docker/box/Dockerfile", import.meta.url), "utf8"));
-  const run = (args, fake) => spawnSync(process.execPath, [fileURLToPath(new URL("./build-image.mjs", import.meta.url)), ...args], {
+  const run = (args, env) => spawnSync(process.execPath, [fileURLToPath(new URL("./build-image.mjs", import.meta.url)), ...args], {
     cwd: fileURLToPath(new URL("..", import.meta.url)), encoding: "utf8",
     env: { ...process.env, PATH: [dir, process.env.PATH].filter(Boolean).join(delimiter), CREATE_ARGS: argsFile, LUMENBOX_BOX_CONTEXT: context,
-      LUMENBOX_RELEASE_IMAGE: "", OPENCODE_VERSION: "", CLAUDE_CODE_VERSION: "", PI_VERSION: "", MCODE_VERSION: "", ...fake },
+      LUMENBOX_RELEASE_IMAGE: "", OPENCODE_VERSION: "", CLAUDE_CODE_VERSION: "", PI_VERSION: "", MCODE_VERSION: "", ...env },
   });
   const cases = [
     { name: "no builder, and creating it fails", args: ["--push"], fake: { FAKE_CREATE: "fail" }, ok: false, says: /create err via http:\/\/\*\*\*@proxy/ },
     { name: "builder created, the build fails", args: ["--push"], fake: { FAKE_BUILD: "fail" }, ok: false, says: /build err via/ },
-    { name: "builder there, the build succeeds", args: ["--push"], fake: { FAKE_INSPECT: "ok" }, ok: true, says: /build via http:\/\/\*\*\*@proxy\.example:3128 \(\*\*\*\)/ },
+    { name: "builder there, the build succeeds", args: ["--push"], fake: { FAKE_INSPECT: "ok" }, ok: true, says: /build via http:\/\/\*\*\*@proxy\.example:3128/ },
     { name: "a local build succeeds", args: [], fake: {}, ok: true, says: /local-build via/ },
     { name: "a local build fails", args: [], fake: { FAKE_BUILD: "fail" }, ok: false, says: /local-build err via/ },
   ];
-  for (const { name, args, fake, ok, says } of cases) {
-    const result = run(args, fake);
-    const printed = `${result.stdout}\n${result.stderr}`;
-    assert.equal(result.status === 0, ok, `${name}: exit ${result.status}\n${printed}`);
-    assert.match(printed, says, `${name}: what Docker said still reaches the terminal`);
-    for (const secret of ["s3cr", "ada:"]) assert.ok(!printed.includes(secret), `${name}: "${secret}" reached the output:\n${printed}`);
+  // A password worth hiding on its own; one inside "docker-container", which redacting the builder's answer would have broken;
+  // and one letter, which is hidden only where it is a URL's password.
+  for (const [password, shown] of [["s3cr%40t", ["s3cr", "ada:"]], ["tain", ["tain", "ada:"]], ["a", [":a@"]]]) {
+    const proxy = `http://ada:${password}@proxy.example:3128`;
+    for (const { name, args, fake, ok, says } of cases) {
+      const result = run(args, { ...fake, P: proxy, PASS: decodeURIComponent(password) });
+      const printed = `${result.stdout}\n${result.stderr}`;
+      assert.equal(result.status === 0, ok, `${password}, ${name}: exit ${result.status}\n${printed}`);
+      assert.match(printed, says, `${password}, ${name}: what Docker said still reaches the terminal`);
+      for (const secret of shown) assert.ok(!printed.includes(secret), `${password}, ${name}: "${secret}" reached the output:\n${printed}`);
+    }
+    // What Docker was given is the daemon's proxy itself, the host list one CSV field.
+    const given = readFileSync(argsFile, "utf8").trimEnd().split("\n");
+    assert.ok(given.includes(`env.https_proxy=${proxy}`));
+    assert.ok(given.includes('"env.no_proxy=localhost,.internal"'));
   }
-  // What Docker was given is the daemon's proxy itself, the host list one CSV field.
-  const given = readFileSync(argsFile, "utf8").trimEnd().split("\n");
-  assert.ok(given.includes(`env.https_proxy=${proxy}`));
-  assert.ok(given.includes('"env.no_proxy=localhost,.internal"'));
 });
 
 test("the no-push image check watches every source input to the box build", () => {
@@ -292,8 +295,8 @@ test("a new release builder takes the Docker daemon's proxy, and an old one with
 
   const plain = "Name: lumenbox-release\nDriver: docker-container\nNodes:\nDriver Options: image=\"moby/buildkit\"\n";
   assert.match((await docker({ info: proxied, inspection: plain })).said, /docker buildx rm lumenbox-release/);
-  const withProxy = plain.replace('image=', 'env.https_proxy="http://***@proxy.example:3128" image=');
-  assert.equal((await docker({ info: proxied, inspection: withProxy })).said, "", "the boundary's redacted answer still shows the builder has a proxy");
+  const withProxy = plain.replace('image=', 'env.https_proxy="http://ada:secret@proxy.example:3128" image=');
+  assert.equal((await docker({ info: proxied, inspection: withProxy })).said, "");
   assert.equal((await docker({ info: '["","",""]', inspection: plain })).said, "");
 });
 

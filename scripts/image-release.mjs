@@ -161,6 +161,14 @@ export function driverOptField(field) {
  * base image. So a new `lumenbox-release` builder is given the daemon's proxy, and one made before
  * without it is named.
  */
+/** What `docker buildx inspect` says about a builder, read from its raw answer: the driver, and whether it was given a proxy. */
+export function builderFacts(inspection) {
+  return {
+    driver: /^Driver:\s+(\S+)\s*$/m.exec(inspection)?.[1],
+    proxied: /\benv\.https?_proxy=/i.test(inspection),
+  };
+}
+
 export async function publishImage(docker, { image, latest, context, buildArgs }, say = console.log) {
   const builder = "lumenbox-release";
   const proxy = await docker.proxy();
@@ -172,10 +180,11 @@ export async function publishImage(docker, { image, latest, context, buildArgs }
     await docker.run(["buildx", "create", "--name", builder, "--driver", "docker-container", ...driverOpts]);
     if (proxied) say(`Builder ${builder} created with the Docker daemon's proxy (${[proxy.https_proxy, proxy.http_proxy].filter(Boolean).map(redactProxy).join(", ")}).`);
   }
-  if (inspection !== undefined && !/^Driver:\s+docker-container\s*$/m.test(inspection)) {
+  const facts = inspection === undefined ? undefined : builderFacts(inspection);
+  if (facts !== undefined && facts.driver !== "docker-container") {
     throw new Error(`Builder ${builder} must use the docker-container driver; select a different name or remove the conflicting builder.`);
   }
-  if (inspection !== undefined && proxied && !/env\.https?_proxy=/i.test(inspection)) {
+  if (facts !== undefined && proxied && !facts.proxied) {
     say(`Builder ${builder} has no proxy, but the Docker daemon uses one: if the build cannot reach the registry, run \`docker buildx rm ${builder}\` and push again to recreate it with the daemon's proxy.`);
   }
   const tags = latest && latest !== image ? [image, latest] : [image];

@@ -3,9 +3,11 @@
  * any other way (INV-2014). The Docker daemon's proxy may carry an account — `http://user:pass@…`
  * — and Docker repeats it: a failed `buildx create` reports its own command line, `buildx inspect`
  * lists the builder's driver options, a build's progress names the proxy it failed through. So the
- * one place that starts a docker process is the one place its output is redacted: stdout and stderr
- * line by line as they arrive (a build's output is not held in memory), what a caller reads back,
- * and the error a failure throws. No subcommand is special.
+ * one place that starts a docker process is the one place its output is redacted on the way to a
+ * person: stdout and stderr line by line as they arrive (a build's output is not held in memory), and
+ * the error a failure throws. No subcommand is special. What a caller reads back is the raw answer:
+ * it decides things from it (which driver a builder has), and redaction is for display only — a
+ * short password redacted out of `docker-container` would change the decision.
  */
 import { spawn } from "node:child_process";
 
@@ -15,16 +17,20 @@ export function redactProxy(address) {
 }
 
 /**
- * Text with every proxy account gone: any `scheme://user:pass@` in it, and each known proxy's
- * password wherever it appears on its own, as written or decoded. A bare user name is left: it is
- * no secret, and a short one would turn every word containing it into stars.
+ * Text for a person with every proxy account gone: any `scheme://user:pass@` in it, and each known
+ * proxy's password wherever it appears on its own, as written or decoded, when it is at least
+ * MIN_BARE_SECRET characters. A bare user name is left: it is no secret. A shorter password on its own
+ * is no meaningful disclosure, and starring every occurrence of one letter would leave nothing to read.
  */
+export const MIN_BARE_SECRET = 4;
+
 export function redactProxies(text, proxy = {}) {
   let out = String(text ?? "").replace(/([a-z][a-z0-9+.-]*:\/\/)[^/@\s"',]*@/gi, "$1***@");
   for (const value of Object.values(proxy)) {
     let url;
     try { url = new URL(value); } catch { continue; }
-    const secrets = [url.password].filter(Boolean).flatMap(raw => { try { return [raw, decodeURIComponent(raw)]; } catch { return [raw]; } });
+    const secrets = [url.password].filter(Boolean).flatMap(raw => { try { return [raw, decodeURIComponent(raw)]; } catch { return [raw]; } })
+      .filter(secret => secret.length >= MIN_BARE_SECRET);
     for (const secret of [...new Set(secrets)].sort((a, b) => b.length - a.length)) out = out.split(secret).join("***");
   }
   return out;
@@ -58,8 +64,8 @@ function pipeLines(stream, write, redact) {
  * The docker runner. `proxy()` asks the daemon once for its proxy — what the release builder is
  * given, and what every later line is redacted against; it is the one answer read unredacted, and it
  * is never printed. `run(args, { capture, quiet })` runs `docker args`: stdout is streamed to the
- * terminal, or with `capture` returned to the caller; stderr is streamed unless `quiet`, and its last
- * lines go with a failure. Every byte of either, and the failure, is redacted first.
+ * terminal, or with `capture` returned raw to the caller, who must not print it; stderr is streamed
+ * unless `quiet`, and its last lines go with a failure. Everything shown, and the failure, is redacted.
  */
 export function dockerBoundary({ command = "docker", spawnImpl = spawn, stdout = process.stdout, stderr = process.stderr } = {}) {
   let known;
@@ -88,7 +94,7 @@ export function dockerBoundary({ command = "docker", spawnImpl = spawn, stdout =
       child.on("error", error => reject(new Error(redact(`docker ${args.join(" ")}: ${error.message}`))));
       child.on("close", code => {
         flushOut(); flushErr();
-        if (code === 0) { resolve(capture ? redact(captured) : undefined); return; }
+        if (code === 0) { resolve(capture ? captured : undefined); return; }
         const said = tail.filter(Boolean).join("\n");
         reject(new Error(redact(`docker ${args.join(" ")} exited ${code}${said ? `:\n${said}` : ""}`)));
       });
