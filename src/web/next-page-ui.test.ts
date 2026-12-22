@@ -1184,7 +1184,7 @@ function pageFunction(name: string, globals: Record<string, unknown>, locale: "z
     throw new Error(`${wanted} does not end`);
   };
   // What every page function asks about the page it is on (next-session-ui.ts): the page's own, unless the test gives its own.
-  const scope = ["consentHistory", "sessionRunId", "sessionIsMain", "sessionShows", "sessionHolds", "workedFor", "stepsFold", "stepLine", "stepWhole", "stepLooks", "stepsAt"].filter(one => one !== name && !(one in globals)).map(source).join("\n");
+  const scope = ["consentHistory", "sessionRunId", "sessionIsMain", "sessionShows", "sessionHolds", "workedFor", "stepsFold", "stepLine", "stepWhole", "stepLooks", "stepsAt", "stepsKey", "stepsOrigin"].filter(one => one !== name && !(one in globals)).map(source).join("\n");
   // Inside a function of their own: declared at the top they would become properties of the globals a test hands on to the next call.
   return vm.runInNewContext(`(function () { ${scope}\nreturn (${source(name)}); })()`, withWork(globals)) as (...args: unknown[]) => unknown;
 }
@@ -4987,87 +4987,85 @@ test("NEXT_PAGE includes unified control tokens and custom select chevron primit
   }
 });
 
-test("render() re-applies chat scroll after restoreEdits re-opens <details> folds so the viewport never jumps up and oscillates", () => {
-  type FakeSummary = { textContent: string; parentNode: { open: boolean; dataset: Record<string, string> }; focus: (opts?: { preventScroll?: boolean }) => void };
-  let foldOpen = true;
+test("a redraw while the person reads inside an open fold keeps them there, reading, and opens only that fold (INV-2821)", () => {
+  // A small laid-out page: a message is 200 px, a fold's line 40 px and each step inside an open fold 30 px; the view shows 300 px.
+  type Box = { tag: string; cls: string; text: string; kids: Box[]; children: Box[]; childNodes: Box[]; dataset: Record<string, string>; open: boolean; parentNode: Box | null;
+    style: Record<string, string>; className: string; appendChild(kid: Box): void; addEventListener(): void; setAttribute(): void; getBoundingClientRect(): { top: number; bottom: number } };
+  const height = (node: Box): number => node.tag === "summary" ? 40 : node.tag === "li" ? 30
+    : node.tag === "details" ? 40 + (node.open ? node.kids.filter(kid => kid.tag !== "summary").reduce((sum, kid) => sum + height(kid), 0) : 0)
+    : node.tag === "div" && node.kids.length === 0 ? 200 : node.tag === "div" || node.tag === "ul" ? node.kids.reduce((sum, kid) => sum + height(kid), 0) : 0;
   let scrollTop = 0;
-  let focusOpts: { preventScroll?: boolean } | undefined;
-  let jumpRenders = 0;
-
-  const makeSummary = (open: boolean): FakeSummary => ({
-    textContent: "Ran 14 min",
-    parentNode: {
-      get open() { return foldOpen; },
-      set open(v: boolean) { foldOpen = v; },
-      dataset: { foldKey: "message-time:t1" },
-    },
-    focus: opts => { focusOpts = opts; },
-  });
-
-  let currentSummary = makeSummary(true);
-  const view = {
-    clientHeight: 600,
-    get scrollHeight() { return foldOpen ? 2200 : 1600; },
-    get scrollTop() { return scrollTop; },
-    set scrollTop(v: number) {
-      const max = Math.max(0, (foldOpen ? 2200 : 1600) - 600);
-      scrollTop = Math.min(Math.max(0, v), max);
-    },
-    contains: (node: unknown) => node === currentSummary,
-    querySelector: () => null,
-    querySelectorAll: (sel: string) => {
-      if (sel === "input, textarea, select") return [];
-      if (sel === "details[open] > summary") return foldOpen ? [currentSummary] : [];
-      if (sel === "details > summary") return [currentSummary];
-      return [];
-    },
+  const box = (tag: string, cls = "", text = ""): Box => {
+    const kids: Box[] = [];
+    const node: Box = { tag, cls, text, kids, children: kids, childNodes: kids, dataset: {}, open: false, parentNode: null, style: {}, className: cls,
+      appendChild(kid) { kids.push(kid); kid.parentNode = node; }, addEventListener() {}, setAttribute() {},
+      getBoundingClientRect() {
+        const siblings = node.parentNode ? node.parentNode.kids : [node], at = siblings.indexOf(node);
+        const top = siblings.slice(0, at).reduce((sum, kid) => sum + height(kid), 0) - scrollTop;
+        return { top, bottom: top + height(node) };
+      } };
+    return node;
   };
+  const all = (node: Box): Box[] => node.kids.flatMap(kid => [kid, ...all(kid)]);
+  const root = box("view");
+  const view = Object.defineProperties(root, Object.getOwnPropertyDescriptors({ // the accessors themselves, not their values
+    clientHeight: 300,
+    get scrollHeight() { const thread = root.kids[0]; return Math.max(300, thread ? height(thread) + (parseInt(thread.style.paddingBottom || "0", 10) || 0) : 0); },
+    get scrollTop() { return scrollTop; },
+    set scrollTop(value: number) { scrollTop = Math.min(Math.max(0, value), Math.max(0, view.scrollHeight - 300)); },
+    getBoundingClientRect: () => ({ top: 0, bottom: 300 }),
+    replaceChildren() { root.kids.length = 0; },
+    contains: (node: Box) => all(root).includes(node),
+    querySelector: (sel: string) => sel === ".thread" ? root.kids.find(kid => kid.cls === "thread") ?? null : null,
+    querySelectorAll: (sel: string) => sel === "details[open] > summary" ? all(root).filter(node => node.tag === "summary" && node.parentNode?.tag === "details" && node.parentNode.open)
+      : sel === "details > summary" ? all(root).filter(node => node.tag === "summary" && node.parentNode?.tag === "details") : [],
+  })) as Box & { clientHeight: number; scrollTop: number; readonly scrollHeight: number; replaceChildren(): void };
+  const step = (id: string) => ({ name: "bash", detail: "ls", turnId: "t1", toolUseId: id });
+  const steps = (from: number, n: number) => Array.from({ length: n }, (_, i) => step("c" + (from + i)));
+  const said = (id: string, role = "assistant") => ({ kind: "text", role, text: id, messageId: id, turnId: "t1", at: "2026-12-21T10:00:00Z" });
+  // One turn: three steps, then what it told the person, then ten more steps, then its reply. Its two folds are two.
+  const entries: unknown[] = [said("ask", "user"), { kind: "tools", turnId: "t1", tools: steps(1, 3) }, { ...said("told"), told: true }, said("more"), { kind: "tools", turnId: "t1", tools: steps(4, 10) }, said("reply")];
+  const next = { view: "chat", drawn: "", atEnd: true, scrollTop: 0, agents: { ada: { id: "ada", name: "Ada" } }, mine: [] as unknown[], keptView: null as unknown };
+  const chat = { agentId: "ada", conversation: "main", loadedFor: "ada", jump: true, find: "", focus: "", anchor: null, live: null, liveSurfaces: {}, entries, unread: [] as unknown[] };
+  const chatScroll = { mode: "follow", anchor: null as unknown };
+  const none = () => null, empty = () => [], among = () => ({ before: empty, rest: empty });
+  const globals: Record<string, unknown> = {
+    next, chat, chatScroll, settings: { pane: "" }, store: { ui: { forms: {}, answerPress: null } }, Math, Array, JSON, Date, String, Object, Set, Map, parseInt,
+    document: { activeElement: null, body: { dataset: { view: "chat" } }, createTextNode: (text: string) => box("#text", "", text) },
+    $: (id: string) => id === "view" ? view : null, el: box, t: (key: string) => key, tCount: (key: string, n: number) => `${key}(${n})`, clip: (text: string) => text,
+    chatTarget: () => "ada/main", entryKey: (entry: { messageId: string }) => "m:" + entry.messageId, bubble: (entry: { text: string }) => box("div", "msg", entry.text),
+    topicsOf: none, renderReplyTo: none, placeDock: none, needDock: none, heldLines: empty, planIsMine: () => false, setupCard: none, askedList: none, olderTopicsButton: none,
+    receiptsAmong: among, deliveredAmong: among, topicsBetween: among, owedWork: empty, unreadBubbles: none, focusTopic: () => false, focusAnchor: () => false,
+    questionWaits: () => false, noteChatJumpEntries: none, renderChatJump: none,
+    renderView: (v: unknown) => { page.measureChatPlace!(v); view.replaceChildren(); page.renderThread!(v); }, // renderView → renderChat → renderThread
+  };
+  const page = pageFunctions(["render", "measureChatPlace", "renderThread", "drawEntries", "drawnSaid", "consentHistory", "stepsFold", "stepLine", "stepsAt", "stepsKey", "stepsOrigin", "stepLooks", "stepWhole", "workedFor",
+    "keepEdits", "restoreEdits", "foldKey", "eachField", "chatIsAtEnd", "syncChatScrollMode", "jumpAnchorKey", "captureJumpPlace", "restoreJumpPlace", "scrollToEnd"], globals);
+  const folds = () => root.kids[0]!.kids.filter(kid => kid.cls === "fold");
 
-  const nextState = { view: "chat", drawn: "chat||ada/main", atEnd: true, scrollTop: 0 };
-  const chatState = { agentId: "ada", conversation: "main", jump: false, find: "", focus: "", anchor: null };
-  const scrollToEnd = (v: typeof view) => { v.scrollTop = v.scrollHeight; };
-
-  const doc = { get activeElement() { return currentSummary; } };
-  const foldKey = pageFunction("foldKey", {});
-  const keepEdits = pageFunction("keepEdits", { document: doc, eachField: () => {}, foldKey });
-  const restoreEdits = pageFunction("restoreEdits", { document: doc, eachField: () => {}, foldKey });
-
-  const renderFn = pageFunction("render", {
-    $: (id: string) => (id === "view" ? view : null),
-    next: nextState,
-    settings: { pane: "" },
-    chat: chatState,
-    document: doc,
-    keepEdits,
-    restoreEdits,
-    scrollToEnd,
-    renderChatJump: () => { jumpRenders++; },
-    renderView: (v: typeof view) => {
-      nextState.atEnd = v.scrollHeight - v.scrollTop - v.clientHeight < 80;
-      nextState.scrollTop = v.scrollTop;
-      // Rebuild DOM with <details> initially collapsed, then scroll as renderThread does.
-      foldOpen = false;
-      currentSummary = makeSummary(false);
-      if (nextState.atEnd || chatState.jump) scrollToEnd(v);
-      else v.scrollTop = nextState.scrollTop;
-    },
-  }) as () => void;
-
-  // Case 1: User at bottom with an expanded 600px fold above -> must stay at expanded bottom (1600), not collapsed bottom (1000).
-  foldOpen = true;
-  view.scrollTop = 1600;
-  renderFn();
-  assert.equal(foldOpen, true, "expanded <details> stays open");
-  assert.equal(view.scrollTop, 1600, "at-end redraw must re-scroll to expanded bottom after restoreEdits");
-  assert.equal(focusOpts?.preventScroll, true, "restored fold focus must not hijack scroll");
-  assert.ok(jumpRenders >= 1, "jump bar re-synced after expanded height settled");
-
-  // Case 2: User scrolled up near the bottom (scrollTop = 1200, gap = 400 >= 80) -> collapsed clamp (1000) is undone to 1200.
-  foldOpen = true;
-  view.scrollTop = 1200;
-  renderFn();
-  assert.equal(foldOpen, true);
-  assert.equal(view.scrollTop, 1200, "scrolled-up position must be restored unclamped after <details> re-opens");
+  page.render!();
+  assert.deepEqual(folds().map(fold => fold.dataset.foldKey), ["steps:main:t1:c1", "steps:main:t1:c4"], "a fold is named by its first step, so one turn's folds are two");
+  assert.deepEqual([chatScroll.mode, view.scrollTop], ["follow", view.scrollHeight - 300]);
+  // The person opens the second fold and scrolls up into it: its line is above the view's top edge, its steps fill the view.
+  folds()[1]!.open = true;
+  view.scrollTop = folds()[1]!.getBoundingClientRect().top + view.scrollTop + 60;
+  const reading = view.scrollTop;
+  page.syncChatScrollMode!(view); // the scroll event
+  assert.equal(chatScroll.mode, "reading");
+  // Something arrives that redraws the page and changes nothing above them: they stay on the same step, reading, with that fold alone open.
+  // Before, the place was set on the folds drawn closed: the end, which then read as following, and the next redraw kept them there.
+  page.render!();
+  assert.deepEqual(folds().map(fold => fold.open), [false, true], "the fold they opened is open again, and only that one");
+  assert.deepEqual([view.scrollTop, folds()[1]!.getBoundingClientRect().top, chatScroll.mode, next.atEnd], [reading, -60, "reading", false], "still on the step they were reading, not following the end");
+  // A new message under them leaves them there too.
+  entries.push(said("later"));
+  page.render!();
+  assert.deepEqual([view.scrollTop, chatScroll.mode, folds()[1]!.open], [reading, "reading", true]);
+  // Following the end with the fold open, the end is the open layout's end.
+  page.scrollToEnd!(view);
+  entries.push(said("last"));
+  page.render!();
+  assert.deepEqual([view.scrollTop, chatScroll.mode], [view.scrollHeight - 300, "follow"]);
 });
 
 test("unified chatScroll state machine: ResizeObserver obeys reading mode, scrollToEnd sets follow, and step folds get unique foldKeys", () => {
@@ -5130,15 +5128,15 @@ test("unified chatScroll state machine: ResizeObserver obeys reading mode, scrol
   }) as (target: Fake, entries: unknown[], between: null, conv: string) => void;
 
   drawEntries(drawn, [
-    { kind: "tools", turnId: "t-1", at: "2026-12-06T10:00:00Z", tools: [{ name: "bash", detail: "ls" }] },
+    { kind: "tools", turnId: "t-1", at: "2026-12-06T10:00:00Z", tools: [{ name: "bash", detail: "ls", turnId: "t-1", toolUseId: "c1" }] },
     { kind: "text", role: "assistant", text: "first", at: "2026-12-06T10:00:02Z" },
-    { kind: "tools", turnId: "t-2", at: "2026-12-06T10:01:00Z", tools: [{ name: "bash", detail: "pwd" }] },
+    { kind: "tools", turnId: "t-2", at: "2026-12-06T10:01:00Z", tools: [{ name: "bash", detail: "pwd", turnId: "t-2", toolUseId: "c2" }] },
     { kind: "text", role: "assistant", text: "second", at: "2026-12-06T10:01:02Z" },
   ], null, "main");
   const folds = drawn.kids.filter(k => k.cls === "fold");
   assert.equal(folds.length, 2);
-  assert.equal(folds[0]!.dataset.foldKey, "steps:main:t-1");
-  assert.equal(folds[1]!.dataset.foldKey, "steps:main:t-2");
+  assert.equal(folds[0]!.dataset.foldKey, "steps:main:t-1:c1");
+  assert.equal(folds[1]!.dataset.foldKey, "steps:main:t-2:c2");
   assert.notEqual(folds[0]!.dataset.foldKey, folds[1]!.dataset.foldKey);
 });
 
@@ -5158,6 +5156,7 @@ test("streaming text deltas and tool_start status updates patch live bubble/bar 
     querySelector: (sel: string) => LiveEl | null;
     replaceChild: (nextNode: LiveEl, oldNode: LiveEl) => void;
     insertBefore: (nextNode: LiveEl, ref: LiveEl | null) => void;
+    appendChild: (nextNode: LiveEl) => void;
     removeChild: (oldNode: LiveEl) => void;
   };
   const makeNode = (cls: string, text = "", dataset: Record<string, string> = {}): LiveEl => {
@@ -5169,7 +5168,7 @@ test("streaming text deltas and tool_start status updates patch live bubble/bar 
           if (sel === "[data-live-bar]" && c.dataset.liveBar) return c;
           if (sel === "[data-live-bubble]" && c.dataset.liveBubble) return c;
           if (sel === ".live-text" && c.cls === "live-text") return c;
-          if (sel === ".msg-me.unread" && c.cls === "msg-me unread") return c;
+          if (sel === "[data-queued]" && c.dataset.queued) return c;
           const nested = c.querySelector(sel);
           if (nested) return nested;
         }
@@ -5184,6 +5183,7 @@ test("streaming text deltas and tool_start status updates patch live bubble/bar 
         const i = ref ? node.children.indexOf(ref) : -1;
         if (i >= 0) node.children.splice(i, 0, nextNode); else node.children.push(nextNode);
       },
+      appendChild(nextNode: LiveEl) { node.insertBefore(nextNode, null); },
       removeChild(oldNode: LiveEl) {
         const i = node.children.indexOf(oldNode);
         if (i >= 0) { oldNode.parentNode = null; node.children.splice(i, 1); }
@@ -5199,10 +5199,15 @@ test("streaming text deltas and tool_start status updates patch live bubble/bar 
   const liveText = makeNode("live-text", "Working...");
   liveBar.insertBefore(liveText, null);
   thread.insertBefore(earlierMsg, null);
-  thread.insertBefore(liveBar, null);
   view.insertBefore(thread, null);
 
-  const chatState = { agentId: "ada", conversation: "main", find: "", entries: [] as unknown[], live: { text: "", doing: "" }, liveSurfaces: {}, pendingSendNow: new Map() };
+  // The message just sent, not in the record yet: the full draw puts it after the words as they come (renderThread, unreadBubbles).
+  const chatState = { agentId: "ada", conversation: "main", find: "", entries: [] as unknown[], live: { text: "", doing: "" }, liveSurfaces: {}, pendingSendNow: new Map(),
+    unread: [{ kind: "text", role: "user", sending: true, text: "and the totals?" }] };
+  const unreadBubbles = pageFunction("unreadBubbles", { chat: chatState, bubble: (e: { text: string }) => makeNode("msg-me", e.text), t: (k: string) => k }) as (thread: LiveEl, agent: unknown) => void;
+  unreadBubbles(thread, { name: "Ada" });
+  const sending = thread.children[1]!;
+  thread.insertBefore(liveBar, null);
   const nextState = { view: "chat", atEnd: true, agents: { ada: { id: "ada", name: "Ada" } } };
   const scrollState = { mode: "follow", anchor: null };
 
@@ -5250,6 +5255,9 @@ test("streaming text deltas and tool_start status updates patch live bubble/bar 
   assert.equal(fullRenders, 0, "in-place patch avoids full render()");
   assert.equal(thread.children[0], earlierMsg, "earlier message DOM node is untouched (preserves user text selection)");
   assert.equal(thread.querySelector("[data-live-bubble]")?.textContent, "Hello world!");
+  assert.deepEqual(thread.children.map(node => node.textContent), ["Earlier message the user is selecting", "Hello world!", "and the totals?", ""],
+    "the first words come above the message just sent, where the full draw puts them (INV-2821)");
+  assert.equal(thread.children[2], sending);
   assert.equal(scrollEnds, 1, "follow mode scrolls to end after in-place patch");
 
   // 2. tool_start with no text to flush updates livebar in place without full render() and respects reading mode

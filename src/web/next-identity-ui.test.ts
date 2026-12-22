@@ -28,7 +28,7 @@ test("coming back to the conversation from a page scrolled elsewhere keeps where
     syncChatScrollMode: () => { chatScroll.mode = "follow"; }, captureJumpPlace: () => ({ anchor: "", scrollTop: 0 }),
   };
   // Only the opening of renderView: where the conversation was read, before the view is drawn again.
-  const page = pageFunctions(["renderView"], globals);
+  const page = pageFunctions(["renderView", "measureChatPlace"], globals);
   const view = { scrollHeight: 4000, scrollTop: 0, clientHeight: 800, replaceChildren() { throw new Error("measured"); } };
   assert.throws(() => page.renderView!(view), /measured/);
   assert.deepEqual([chatScroll.mode, chatScroll.anchor.anchor, (globals.next as { scrollTop: number }).scrollTop], ["reading", "entry:m:m7", 640], "the settings page's scroll is not the conversation's");

@@ -40,7 +40,8 @@ function patchLiveInPlace() {
     if (nextBubble.dataset) nextBubble.dataset.liveBubble = "1";
     if (existing && existing.parentNode) existing.parentNode.replaceChild(nextBubble, existing);
     else {
-      var anchor = thread.querySelector(".msg-me.unread") || bar;
+      // Where the full draw puts them (renderThread): before every message the agent has not taken yet, sending or unread (INV-2821).
+      var anchor = thread.querySelector("[data-queued]") || bar;
       thread.insertBefore(nextBubble, anchor);
     }
   } else if (existing && existing.parentNode) {

@@ -655,37 +655,36 @@ function render() {
   if (typeof cancelLivePatch === "function") cancelLivePatch();
   var kept = drawing === next.drawn ? [keepEdits(view), keepEdits($("dock")), keepEdits($("need-focus"))] : null; // cards in the dock or focus dialog hold fields too
   next.drawn = drawing;
-  var wasJump = next.view === "chat" && typeof chat !== "undefined" && !!chat.jump;
+  // The conversation opens what was open before it places the reader (renderThread): a place measured on folds still
+  // closed lands at the end and reads as following (INV-2821). Whatever no thread took is restored here.
+  next.keptView = kept ? kept[0] : null;
   try { renderView(view); } finally {
     if (kept) {
-      var reopened = restoreEdits(view, kept[0]);
+      if (next.keptView) restoreEdits(view, next.keptView);
       restoreEdits($("dock"), kept[1]);
       restoreEdits($("need-focus"), kept[2]);
-      // Re-opening <details> folds above the viewport grows scrollHeight after renderThread already scrolled on the collapsed height;
-      // re-apply the chat scroll position synchronously before paint so the viewport never jumps up and oscillates back.
-      if (reopened && next.view === "chat" && typeof chat !== "undefined" && !chat.find && !chat.focus && !chat.anchor) {
-        if (next.atEnd || wasJump) { if (typeof scrollToEnd === "function") scrollToEnd(view); }
-        else if (typeof chatScroll !== "undefined" && chatScroll.anchor && typeof restoreJumpPlace === "function") restoreJumpPlace(view, chatScroll.anchor);
-        else view.scrollTop = next.scrollTop;
-        if (typeof syncChatScrollMode === "function") syncChatScrollMode(view);
-        if (typeof renderChatJump === "function") renderChatJump(view);
-      }
     }
+    next.keptView = null;
+  }
+}
+
+/**
+ * Where the conversation was read is measured on the conversation, and only when it is what is on screen (04-F17).
+ * Coming back from another page, that page's scroll is not the conversation's: what was measured when it was left stands.
+ */
+function measureChatPlace(view) {
+  var onScreen = document.body.dataset.view || "chat";
+  if (onScreen !== "chat") return;
+  if (typeof syncChatScrollMode === "function") syncChatScrollMode(view);
+  else next.atEnd = view.scrollHeight - view.scrollTop - view.clientHeight < 80;
+  next.scrollTop = view.scrollTop;
+  if (typeof chatScroll !== "undefined") {
+    chatScroll.anchor = next.view === "chat" && chatScroll.mode === "reading" && typeof captureJumpPlace === "function" ? captureJumpPlace(view) : null;
   }
 }
 
 function renderView(view) {
-  // Where the conversation was read is measured on the conversation, and only when it is what is on screen (04-F17).
-  // Coming back from another page, that page's scroll is not the conversation's: what was measured when it was left stands.
-  var onScreen = document.body.dataset.view || "chat";
-  if (onScreen === "chat") {
-    if (typeof syncChatScrollMode === "function") syncChatScrollMode(view);
-    else next.atEnd = view.scrollHeight - view.scrollTop - view.clientHeight < 80;
-    next.scrollTop = view.scrollTop;
-    if (typeof chatScroll !== "undefined") {
-      chatScroll.anchor = next.view === "chat" && chatScroll.mode === "reading" && typeof captureJumpPlace === "function" ? captureJumpPlace(view) : null;
-    }
-  }
+  measureChatPlace(view);
   view.replaceChildren();
   if (settings.me && ((next.view === "system" && !canOperateInstallation()) || (next.view === "settings" && !canDriveAgents()))) enterChat();
   document.body.dataset.view = next.view;

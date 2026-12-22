@@ -17,7 +17,13 @@
 export const NEXT_ASK_CSS = `
 .card-ask .ask-items { display: flex; flex-direction: column; gap: 6px; min-height: 0; overflow: auto; flex: 0 1 auto; }
 .card-ask .ask-item { display: flex; flex-direction: column; gap: 2px; }
-.card-ask .ask-top { display: flex; gap: 8px; align-items: baseline; min-width: 0; }
+/* Scrolled, an item's name stays above its fields until the item itself has gone by (INV-2499): no field is seen without it. */
+.card-ask .ask-top { display: flex; gap: 8px; align-items: baseline; min-width: 0; position: sticky; top: 0; z-index: 1; background: var(--surface); }
+.card-need.card-ask .ask-top { background: linear-gradient(var(--warn-soft), var(--warn-soft)), var(--surface); }
+.need-focus-body .card-ask .ask-top { background: var(--surface); }
+/* What is still below what can be seen: said where the scrolling hides it, and pressed, brought into view. */
+.card-ask .ask-below { position: sticky; bottom: 0; z-index: 1; align-self: stretch; border: 0; border-radius: 8px; padding: 4px 10px; font: inherit; font-size: 12.5px; font-weight: 600;
+  color: var(--warn); background: var(--surface); box-shadow: 0 -10px 12px -4px var(--surface); cursor: pointer; text-align: center; }
 .card-ask .ask-top code { font-weight: 600; flex: none; }
 .card-ask .ask-kind { flex: none; font-size: 12px; opacity: .7; }
 .card-ask .ask-what { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -32,6 +38,8 @@ export const NEXT_ASK_CSS = `
 .card-ask .ask-how ol { margin: 4px 0; padding-left: 20px; }
 .card-ask .ask-how a { overflow-wrap: anywhere; }
 .needdock:has(> .card-ask) { max-height: 50vh; }
+/* In the focus dialog the dialog scrolls, not the list: the names stay up against the dialog's edge. */
+.need-focus-body .card-ask .ask-items { overflow: visible; }
 /* Opened, the whole card scrolls with Save kept in view: the fields keep their height rather than squeezing under the details. */
 .needdock[data-open] .card-ask .ask-items { flex: none; overflow: visible; }
 /* Settings → Team → Secrets (INV-2496): who holds a secret, where, and its last use wrap inside the panel. */
@@ -223,13 +231,62 @@ function secretAskSend(key, rows, body, values, saved) {
   });
 }
 
+/**
+ * How many items of a card are below what the person can see of it (INV-2499): an item counts when its fields end past the
+ * nearest edge that cuts the card off — the list's own, the dialog's or the window's. Several scroll it depending on where it
+ * is shown, so each edge is read rather than one assumed.
+ */
+function secretAskBelow(box) {
+  var list = box.querySelector(".ask-items"), hint = box.querySelector(".ask-below");
+  if (!list || !list.getBoundingClientRect) return 0;
+  var edge = typeof window !== "undefined" && window.innerHeight ? window.innerHeight : Infinity;
+  for (var at = list; at && at.getBoundingClientRect; at = at.parentElement) {
+    var style = typeof getComputedStyle === "function" ? getComputedStyle(at) : null;
+    if (style && /auto|scroll|hidden/.test(style.overflowY)) edge = Math.min(edge, at.getBoundingClientRect().bottom);
+  }
+  if (hint && !hint.hidden) edge = Math.min(edge, hint.getBoundingClientRect().top); // held at that edge, the line covers what is under it
+  return Array.prototype.filter.call(list.querySelectorAll(".ask-item .ask-fields"), function (fields) { return fields.getBoundingClientRect().bottom > edge + 1; }).length;
+}
+
+function secretAskPaintBelow() {
+  Object.keys(secretAsks.nodes).forEach(function (key) {
+    var box = secretAsks.nodes[key], hint = box && box.querySelector && box.querySelector(".ask-below");
+    if (!hint || !box.isConnected) return;
+    hint.hidden = false; // measured as it would stand, so showing it never changes what it counts
+    var n = secretAskBelow(box);
+    hint.hidden = n === 0;
+    if (n) hint.textContent = "↓ " + tCount("ui.next.ask.below", n);
+  });
+}
+
+/** Read again whenever anything that holds a card scrolls or the window changes: once for the page, for every card. */
+function secretAskWatchBelow() {
+  if (secretAsks.watching || typeof document === "undefined" || !document.addEventListener) return;
+  secretAsks.watching = true;
+  document.addEventListener("scroll", secretAskPaintBelow, true);
+  if (typeof window !== "undefined" && window.addEventListener) window.addEventListener("resize", secretAskPaintBelow);
+}
+
 function secretAskCard(key, rows, agent) {
   var ids = rows.map(function (row) { return row.id; }), held = secretAsks.nodes[key];
+  secretAskWatchBelow();
+  if (typeof requestAnimationFrame === "function") requestAnimationFrame(secretAskPaintBelow); // once the card stands where it is shown
   if (held && held.dataset.ids === ids.join(",")) { secretAskUpdateStatus(key); return held; }
   var box = cardBox("need", t("ui.next.ask.head", { name: agent.name })), list = el("div", "ask-items"), acts = el("div", "acts");
   box.classList.add("card-ask"); box.dataset.held = "ask-" + key; box.dataset.ids = ids.join(",");
-  var lines = [], redraw = function () { lines.forEach(function (line) { line.paint(); }); };
+  var lines = [], redraw = function () {
+    lines.forEach(function (line) { line.paint(); });
+    if (typeof requestAnimationFrame === "function") requestAnimationFrame(secretAskPaintBelow); // a line said or skipped moves the ones below
+  };
   rows.forEach(function (row) { var line = secretAskRow(row, agent, redraw); lines.push(line); list.appendChild(line); });
+  var below = el("button", "ask-below");
+  below.type = "button"; below.hidden = true;
+  below.addEventListener("click", function () {
+    var edge = below.getBoundingClientRect().top;
+    var first = lines.filter(function (line) { return line.querySelector(".ask-fields").getBoundingClientRect().bottom > edge + 1; })[0]; // as secretAskBelow counts
+    if (first && first.scrollIntoView) first.scrollIntoView({ block: "center" });
+  });
+  list.appendChild(below);
   box.appendChild(list);
   var more = cardMore(box);
   rows.forEach(function (row) { var how = secretAskHow(row); if (how) more.appendChild(how); });
