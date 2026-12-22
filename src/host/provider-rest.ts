@@ -154,6 +154,9 @@ export class ProviderRests {
     return [...this.entries.values()].map(entry => ({ ...entry.state }));
   }
 
+  /** Whether nothing is known against the account: no rest, not even one whose time is over and which no call has ended yet. */
+  clear(account: string): boolean { return !this.entries.has(account); }
+
   /** Whether the account rests now, without claiming the probe (for choosing a fallback). */
   resting(account: string): boolean {
     const entry = this.entries.get(account);
