@@ -92,6 +92,7 @@ It takes precedence for this subject even where a historical decision still appl
 | [128-unattended-alert-loop](128-unattended-alert-loop.md) | The unattended alert loop: setting it up, and how its acceptance was tested | current | 2026-12-16 |
 | [128-unattended-alert-loop.zh](128-unattended-alert-loop.zh.md) | 无人值守告警循环：怎么配置，以及验收怎么测的 | current | 2026-12-16 |
 | [13-design-review](13-design-review.md) | What goes to adversarial review before it is built | current | 2026-08-25 |
+| [132-design-principles](132-design-principles.md) | 设计哲学与评审指南 · Design principles for autonomous work | current | 2026-12-21 |
 | [17-two-agents](17-two-agents.md) | Two agents on one repository | current | 2026-08-26 |
 | [19-pitfalls](19-pitfalls.md) | Pitfalls: remembering how things went wrong | current | 2026-08-28 |
 | [37-onboarding](37-onboarding.md) | Getting started, every way in | current | 2026-12-01 |

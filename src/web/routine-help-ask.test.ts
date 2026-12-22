@@ -25,7 +25,7 @@ test("a run that needs a person may say what it needs; it is cut to size, and ne
   const long = parseRoutineOutcomeInput({ outcome: "blocked", needsHuman: "risk", question: "x".repeat(ASKED_MAX + 50) });
   assert.ok(long.ok && long.declaration.asked?.length === ASKED_MAX);
   const silent = parseRoutineOutcomeInput({ outcome: "blocked", needsHuman: "input" });
-  assert.ok(silent.ok && silent.declaration.asked === undefined, "saying nothing is still a valid request");
+  assert.ok(!silent.ok && silent.error.includes("question"));
   const secret = parseRoutineOutcomeInput({ outcome: "blocked", needsHuman: "credential", question: "send me the token" });
   assert.ok(secret.ok && secret.declaration.asked === undefined, "a credential is never asked for in words");
 });
@@ -94,6 +94,16 @@ test("a run that did not say what it needs is shown as that, in both languages",
   assert.match(row({}).body.text(), /它没有说明缺什么/);
   assert.match(row({}, "en").body.text(), /It did not say what it needs/);
   assert.doesNotMatch(row({ kind: "credential" }).body.text(), /没有说明缺什么/, "a missing credential needs no question");
+});
+
+test("long requests preserve the full evidence behind the decision and name the routine", () => {
+  const asked = "Choose a destination. " + "Supporting evidence. ".repeat(15);
+  const { body, under } = row({ asked });
+  const preview = body.children.find(child => child.cls === "duty-asked")!.text();
+  assert.match(preview, /^Choose a destination/);
+  assert.ok(preview.length < asked.length);
+  assert.ok(under.text().includes(asked));
+  assert.match(row({ kind: "credential" }).body.text(), /daily/);
 });
 
 test("risk requests need a question before notifying an owner", () => {

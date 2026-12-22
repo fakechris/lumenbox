@@ -47,10 +47,14 @@ function dutyControls(item, node, open, body, acts, under) {
   function label(name) { return t("ui.next.duty." + name); }
   node.dataset.duty = duty.kind;
   // What the run said it needs, on the row itself (INV-3249); when it said nothing, that is said, not left for the person to find out.
-  if (duty.kind !== "credential") body.appendChild(el("div", "duty-asked", duty.asked || t("ui.next.duty.notSaid")));
+  var request = duty.kind !== "credential" && duty.asked, longRequest = request && request.length > 160;
+  if (duty.kind !== "credential" && !duty.question) {
+    var preview = longRequest ? Array.from(request).slice(0, 120).join("") + "…" : request;
+    body.appendChild(el("div", "duty-asked", preview || t("ui.next.duty.notSaid")));
+  }
   // A long alert id is cut for reading; the whole of it is the row's hover.
   var alertId = String(duty.alertId || ""), shortId = alertId.length > 12 ? alertId.slice(0, 8) + "…" : alertId;
-  var meta = [duty.at && new Date(duty.at).toLocaleString(document.documentElement.lang || undefined, { dateStyle: "short", timeStyle: "short" }), alertId && label("alert") + " " + shortId];
+  var meta = [item.place?.routine || duty.process, duty.at && new Date(duty.at).toLocaleString(document.documentElement.lang || undefined, { dateStyle: "short", timeStyle: "short" }), alertId && label("alert") + " " + shortId];
   var metaLine = el("div", "duty-meta", meta.filter(Boolean).join(" · "));
   if (alertId) metaLine.title = alertId;
   body.appendChild(metaLine);
@@ -73,7 +77,13 @@ function dutyControls(item, node, open, body, acts, under) {
     }
     if (!action) {
       var primary = duty.kind === "input" ? "answer" : duty.kind === "risk" ? "ask" : draft.canRepair ? "resume" : "";
-      if (draft.report) under.appendChild(el("div", "why", draft.report));
+      if ((longRequest || duty.question) && request && request !== duty.question) under.appendChild(el("div", "why", request));
+      if (draft.report && draft.report !== request && draft.report !== duty.question) {
+        var report = el("details");
+        report.appendChild(el("summary", "", label("report")));
+        report.appendChild(el("div", "why", draft.report));
+        under.appendChild(report);
+      }
       var hint = duty.kind === "credential" ? t("ui.next.duty.repair") : duty.kind === "risk" && !duty.asked && !duty.question && !draft.report
         ? t("ui.next.duty.missing") : t("ui.next.duty.guide." + duty.kind);
       under.appendChild(el("div", "why", hint));
