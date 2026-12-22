@@ -148,7 +148,7 @@ export function followScope(context: Pick<ToolContext, "executionCheck" | "child
     ? { agentId: context.agent.id, conversation: context.conversation ?? MAIN_CONVERSATION, runId: context.routineRunId } : undefined);
   return { lineage: context.executionCheck.lineage,
     ...(context.childTools ? { tools: [...context.childTools] } : {}),
-    ...(context.caller?.userId ? { principalId: context.caller.userId } : {}),
+    ...(context.caller?.userId ? { principalId: context.caller.userId, ...(context.caller.personId !== undefined ? { personId: context.caller.personId } : {}) } : {}),
     ...(context.caller?.orgReader ? { orgReader: context.caller.orgReader } : {}),
     ...(parent ? { routineParent: parent } : {}) };
 }
@@ -166,14 +166,14 @@ export function scheduleScope(context: Parameters<typeof followScope>[0]) {
 /** A result goes back to the sender, never under the child's worker profile.
  * Restore the run role only in the exact owner's context. */
 export function resultScope(scope: ChildScope | undefined, agent: string, conversation: string):
-    Pick<InboundMessage, "childScope" | "routineRunId" | "principalId" | "orgReader"> {
+    Pick<InboundMessage, "childScope" | "routineRunId" | "principalId" | "personId" | "orgReader"> {
   if (!scope) return {};
-  const { lineage, tools, principalId, orgReader, routineParent: parent } = scope;
+  const { lineage, tools, principalId, personId, orgReader, routineParent: parent } = scope, person = personId !== undefined ? { personId } : {};
   const owner = parent && parent.agentId === agent && parent.conversation === conversation;
   return {
-    childScope: { lineage, tools, principalId, orgReader, ...(parent && !owner ? { routineParent: parent } : {}) },
+    childScope: { lineage, tools, principalId, ...person, orgReader, ...(parent && !owner ? { routineParent: parent } : {}) },
     ...(owner ? { routineRunId: parent.runId } : {}),
-    principalId, orgReader,
+    principalId, ...person, orgReader,
   };
 }
 

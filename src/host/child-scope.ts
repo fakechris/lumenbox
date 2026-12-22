@@ -1,7 +1,8 @@
 /** Host-owned delegation boundary. Never parse these fields out of a model's brief. */
 import { createHash } from "node:crypto";
 import type { ToolContext } from "./tools.ts";
-import type { Runtime } from "./provider-fallback.ts";
+import type { AgentRegistry } from "../agents/registry.ts";
+import { canAnswer, type FallbackRuntimes, type Runtime } from "./provider-fallback.ts";
 import { workerSlots } from "../config-custom-models.ts";
 import { createClient, providerForCustomSlot, type ProviderProfile } from "./provider.ts";
 import type { TaskBinding } from "./execution-binding.ts";
@@ -10,6 +11,8 @@ import type { MemberStamp } from "./org-reads.ts";
 export interface ChildScope {
   lineage?: import("./derived-execution.ts").Lineage;
   principalId?: string;
+  /** The roster's id for `principalId` as the parent turn carries it; absent when it is nobody's there (INV-3378). */
+  personId?: string;
   orgReader?: MemberStamp;
   workId?: string;
   boxId?: string;
@@ -105,7 +108,7 @@ export function childScope(context: ToolContext): ChildScope {
     ...(boxId ? { boxId } : {}),
     ...routinePeerScope(context),
     ...(context.workId ? { workId: context.workId } : {}),
-    ...(context.caller?.userId ? { principalId: context.caller.userId } : {}),
+    ...(context.caller?.userId ? { principalId: context.caller.userId, ...(context.caller.personId !== undefined ? { personId: context.caller.personId } : {}) } : {}),
     ...(context.caller?.orgReader ? { orgReader: context.caller.orgReader } : {}),
     ...(context.childTools ? { tools: context.childTools } : {}),
     ...(context.delegateProvider ? { runtime: runtimeId(context.delegateProvider) } : {}),
@@ -121,10 +124,10 @@ export function childScope(context: ToolContext): ChildScope {
 
 export function childAdmission(scope: ChildScope | undefined, id: string) {
   if (!scope) return {};
-  const { principalId, orgReader, binding } = scope;
+  const { principalId, personId, orgReader, binding } = scope;
   return {
     childScope: scope,
-    ...(principalId ? { principalId } : {}),
+    ...(principalId ? { principalId, ...(personId !== undefined ? { personId } : {}) } : {}),
     ...(orgReader ? { orgReader } : {}),
     ...(binding?.parent ? { taskBinding: { ...binding, parent: { ...binding.parent, forkId: id } } } : {}),
   };
@@ -142,6 +145,17 @@ export function childRuntime(scope: ChildScope | undefined, boxId: string, prima
     return { runtime: { provider, client: createClient(provider, () => checkWorker(route)) }, fallbacks: [] };
   }
   return { runtime, fallbacks: [] };
+}
+
+/** Whether the models a turn of this agent would run on can answer now (INV-3403). */
+export async function turnCanBegin(host: {
+  runtimeOf(agentId: string): Runtime;
+  fallbackRuntimes: Pick<FallbackRuntimes, "of">;
+  registry: Pick<AgentRegistry, "get" | "boxOf">;
+}, agentId: string, scope?: ChildScope): Promise<boolean> {
+  const primary = host.runtimeOf(agentId), fallbacks = host.fallbackRuntimes.of(host.registry.get(agentId).profile, primary.provider);
+  const turn = childRuntime(scope, host.registry.boxOf(agentId).id, primary, fallbacks);
+  return canAnswer([turn.runtime, ...turn.fallbacks].map(row => row.provider));
 }
 
 // Fork children retain their admitted work while keeping separate histories.

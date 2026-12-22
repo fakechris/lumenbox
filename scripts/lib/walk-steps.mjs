@@ -3007,10 +3007,13 @@ export const STEPS = [
       const turns = (await c.fetchTurns()).length;
       await c.api("/api/agents/resume", { id: c.meta.agent });
       c.resumeTaken = await until(c.page, async () => (await c.fetchTurns()).length > turns, 20000, 250);
+      // INV-3298: a release run once saw no turn here in 20 s, and nothing said what the server was doing meanwhile. The end of
+      // its log goes with the failure, so the next one names its cause instead of being re-run.
+      c.resumeSeen = c.resumeTaken ? "" : c.serverLog().split("\n").filter(Boolean).slice(-25).join("\n");
       await c.idle();
     },
     // The rules every step is held to say the rest: no bubble that nobody typed, none of the host's markup on the page.
-    expect: async c => want(c.resumeTaken, "the agent did not start on the note it was resumed with"),
+    expect: async c => want(c.resumeTaken, `the agent did not start on the note it was resumed with; the end of the server's log:\n${c.resumeSeen}`),
     needs: 0,
     reload: "after the resume",
   },

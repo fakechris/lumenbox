@@ -159,6 +159,11 @@ export interface KubeBoxLocation {
   boxdUrl: string;
   uiUrl: string;
   running: boolean;
+  /**
+   * The pod has a deletionTimestamp: it is going, however Ready it still looks. Not running, and
+   * neither its digest nor its image is the box's any more — a pod on its way out is not drift (INV-2895).
+   */
+  terminating?: true;
   /** The digest the pod was launched with; undefined when there is no pod. */
   digest?: string;
   image?: string;
@@ -549,6 +554,8 @@ export class KubeBoxes {
    * Where a box is: undefined when it is genuinely gone (no pod, no service, no work volume);
    * not-running at its stable address when stopped (volumes kept); running means Ready, not
    * phase Running — a container whose desktop has not come up answers TCP and nothing else.
+   * A pod being deleted stays Ready until its containers stop, so its deletionTimestamp — the fact
+   * the apiserver records, as podStatus reads it — makes it terminating and not running (INV-2895).
    */
   async locate(name: string): Promise<KubeBoxLocation | undefined> {
     const [service, pod] = await Promise.all([this.options.api.getService(name), this.options.api.getPod(name)]);
@@ -556,6 +563,9 @@ export class KubeBoxes {
       const work = await this.options.api.getPvc(`${name}-work`);
       if (work === undefined) return undefined;
       return { boxdUrl: this.boxdUrlFor(name), uiUrl: this.uiUrlFor(name), running: false };
+    }
+    if (pod?.metadata.deletionTimestamp !== undefined) {
+      return { boxdUrl: this.boxdUrlFor(name), uiUrl: this.uiUrlFor(name), running: false, terminating: true };
     }
     const digest = pod?.metadata.annotations?.[DIGEST_ANNOTATION];
     const containers = pod?.spec.containers;

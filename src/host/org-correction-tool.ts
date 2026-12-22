@@ -13,6 +13,7 @@
  */
 
 import type { ToolContext } from "./tools.ts";
+import { personOf } from "./turn-principal.ts";
 
 export const ORG_CORRECTION_TOOL = "CorrectOrgKnowledge";
 
@@ -45,7 +46,7 @@ export function runOrgCorrectionTool(context: ToolContext, input: Record<string,
   const id = String(input.id ?? "").trim();
   const reason = String(input.reason ?? "");
   if (!/^org:[0-9a-f]{12}$/.test(id)) return { text: "Outcome: refused — id is the item's id, org: and twelve hex characters.", isError: true };
-  const who = { principalId: context.caller?.userId, agentId: context.agent.id };
+  const who = { principalId: personOf(context.caller), agentId: context.agent.id }; // what they may read and whether they own it: by roster id (INV-3378)
   if (action === "retract" || action === "supersede") {
     if (context.policy === undefined) return { text: `Outcome: refused — ${action} changes what every reader is told, and there is no one here to approve it.`, isError: true };
     const decision = context.policy.check({

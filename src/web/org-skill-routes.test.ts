@@ -23,7 +23,8 @@ useTempDirCleanup();
 
 const skillText = (name: string, description: string) => `---\nname: ${name}\ndescription: ${description}\n---\n\nDo the thing.\n`;
 const ROUTES = [
-  "GET /api/org-skills", "GET /api/org-skills/history", "GET /api/org-skills/offers", "POST /api/org-skills/publish", "POST /api/org-skills/withdraw",
+  "GET /api/org-skills", "GET /api/org-skills/history", "GET /api/org-skills/version", "GET /api/org-skills/offers",
+  "POST /api/org-skills/publish", "POST /api/org-skills/withdraw", "POST /api/org-skills/rollback",
   "POST /api/org-skills/require", "POST /api/org-skills/sync", "POST /api/org-skills/offers/decide",
 ];
 /** A member's own: a driver may, a viewer may not. */
@@ -318,4 +319,282 @@ test("opaque setup checks are disclosed to the publisher and the admin reviewing
   const updated = review.offers.find(o => o.setup.programs.length)!;
   assert.match(updated.warnings.join(" "), /^install: uses sudo/);
   assert.deepEqual([updated.setup.programs, updated.setup.stateDir], [["$LUMENBOX_TOOLS/bin/dws"], "$LUMENBOX_TOOLS/state/dws"], "the review shows what it installs and where");
+});
+
+test("update offers expose per-file diff, changelog note, published map, and redact credential-flagged offers (INV-3393)", async () => {
+  const held = new Map<string, string>();
+  const library = new OrgSkills(tempDir("agentbox-org-skill-diff-"), { mode: () => "organisation", held: () => held });
+  let role: Role = "admin";
+  let who = "p-admin";
+  let body: Record<string, unknown> = {};
+  const boxFiles: Record<string, string> = {
+    "/w/skills/notes/SKILL.md": "---\nname: Notes\ndescription: Use for team notes.\n---\n\nLine one.\nLine two.\n",
+    "/w/skills/notes/scripts/run.sh": "echo v1\n",
+  };
+  const box = {
+    listDir: async (path: string) => {
+      const names = new Map<string, string>();
+      for (const key of Object.keys(boxFiles)) if (key.startsWith(`${path}/`)) names.set(key.slice(path.length + 1).split("/")[0]!, key.slice(path.length + 1).includes("/") ? "directory" : "file");
+      return { entries: [...names].map(([name, type]) => ({ name, type })) };
+    },
+    readFile: async (path: string) => ({ content: boxFiles[path]! }),
+  };
+  const sync = new OrgSkillSync({ library, boxes: () => [{ id: "b1", name: "ann", root: "/w/.lumenbox/org-skills", skills: "/w/skills" }], client: () => undefined, log: () => {} });
+  const setup = new OrgSkillSetup(undefined, { client: () => undefined, place: () => ({ work: "/w", root: "/w/.lumenbox/org-skills", tools: "/w/.lumenbox/tools" }), personOpened: () => false, boxOf: () => undefined, mayConsent: () => true, log: () => {} });
+  const told: { to: string; outcome: Record<string, unknown> }[] = [];
+  const call = (route: string) => orgSkillRoute(route, {
+    library, sync, setup, mayConsent: () => true, boxName: id => id, boxOwnerName: id => id, boxes: () => [{ id: "b1", name: "ann", skills: "/w/skills" }], box: () => box, readJson: async () => body, params: new URLSearchParams(),
+    refusedAdmin: () => !roleAtLeast(role, "admin"), refusedDriver: () => !roleAtLeast(role, "driver"), tell: (to, outcome) => told.push({ to, outcome }), by: () => who, nameOf: id => id, log: () => {},
+  });
+
+  // Publish v1 with note.
+  body = { box: "b1", skill: "notes", note: "Initial version" };
+  assert.equal((await call("POST /api/org-skills/publish"))!.status, 200);
+  assert.equal(library.get("notes")?.note, "Initial version");
+
+  // Member sees published map in offers/mine and submits update with note.
+  role = "driver"; who = "p-ann";
+  const mine = (await call("GET /api/org-skills/offers/mine"))!.body as { published: Record<string, { version: number; note?: string }> };
+  assert.equal(mine.published.notes?.version, 1);
+  assert.equal(mine.published.notes?.note, "Initial version");
+
+  boxFiles["/w/skills/notes/SKILL.md"] = "---\nname: Notes\ndescription: Use for team notes.\n---\n\nLine one.\nLine two updated.\n";
+  boxFiles["/w/skills/notes/scripts/extra.sh"] = "echo extra\n";
+  delete boxFiles["/w/skills/notes/scripts/run.sh"];
+  body = { box: "b1", skill: "notes", note: "Refine step 2 and swap script" };
+  const offerRes = (await call("POST /api/org-skills/offer"))!;
+  assert.equal(offerRes.status, 200);
+
+  // Admin review sees note and live per-file diff (added/removed/modified).
+  role = "admin"; who = "p-admin";
+  const pending = (await call("GET /api/org-skills/offers"))!.body as {
+    offers: { id: string; note?: string; description: string; content: Record<string, string>; check: { ok: boolean; code?: string }; replaces: number | null; diff: { added: string[]; removed: string[]; modified: string[]; files: { path: string; patch: string }[] } | null }[];
+  };
+  assert.equal(pending.offers.length, 1);
+  assert.equal(pending.offers[0]!.note, "Refine step 2 and swap script");
+  assert.equal(pending.offers[0]!.replaces, 1);
+  assert.deepEqual(pending.offers[0]!.diff?.added, ["scripts/extra.sh"]);
+  assert.deepEqual(pending.offers[0]!.diff?.removed, ["scripts/run.sh"]);
+  assert.deepEqual(pending.offers[0]!.diff?.modified, ["SKILL.md"]);
+  assert.match(pending.offers[0]!.diff!.files.find(f => f.path === "SKILL.md")!.patch, /\+Line two updated\./);
+
+  // P1-1: If a secret is added to Vault after an offer or publish, NO read, decide, or notification may echo it.
+  const secretVal = "post-offer-vault-secret-99887766";
+  role = "driver"; who = "p-ann";
+  boxFiles["/w/skills/leak/SKILL.md"] = `---\nname: Leak ${secretVal}\ndescription: Contains ${secretVal}\n---\n\nBody ${secretVal}\n`;
+  body = { box: "b1", skill: "leak", note: `Note with ${secretVal}` };
+  const leakOfferId = ((await call("POST /api/org-skills/offer"))!.body as { offer: { id: string } }).offer.id;
+  // Also publish a skill whose note, file, AND install line carry a secret before it enters Vault (P1-1 + P1-2).
+  const oldSecret = "old-published-vault-secret-11223344";
+  role = "admin"; who = "p-admin";
+  body = {
+    slug: "legacy",
+    files: {
+      "SKILL.md": `---\nname: Legacy\ndescription: Uses ${oldSecret}\ninstall: echo ${oldSecret}\ninstalled: test -x "$LUMENBOX_TOOLS/bin/legacy"\n---\n\nLine with ${oldSecret}\n`,
+    },
+    note: `Published with ${oldSecret}`,
+  };
+  assert.equal((await call("POST /api/org-skills/publish"))!.status, 200);
+  const legacyDigest = library.get("legacy")!.digest;
+  await setup.check("b1", [{ slug: "legacy", setup: { install: { run: `echo ${oldSecret}`, check: 'test -x "$LUMENBOX_TOOLS/bin/legacy"' } }, version: 1, publishedBy: "Admin" }]);
+
+  // Now both secrets enter Vault.
+  held.set("POST_OFFER_KEY", secretVal);
+  held.set("OLD_PUBLISHED_KEY", oldSecret);
+
+  const afterVault = (await call("GET /api/org-skills/offers"))!;
+  assert.doesNotMatch(JSON.stringify(afterVault.body), new RegExp(secretVal), "admin offers must not echo secret");
+  const flagged = (afterVault.body as typeof pending).offers.find(o => o.check.code === "credential")!;
+  assert.equal(flagged.check.ok, false);
+  assert.equal(flagged.note, undefined);
+  assert.equal(flagged.description, "");
+  assert.deepEqual(flagged.content, {});
+  assert.equal(flagged.diff, null);
+
+  // History, org-skills list (including setup.install.run!), and decline response + notification must all redact secrets.
+  let params = new URLSearchParams({ slug: "leak" });
+  const callWithParams = (route: string) => orgSkillRoute(route, {
+    library, sync, setup, mayConsent: () => true, boxName: id => id, boxOwnerName: id => id, boxes: () => [{ id: "b1", name: "ann", skills: "/w/skills" }], box: () => box, readJson: async () => body, params,
+    refusedAdmin: () => !roleAtLeast(role, "admin"), refusedDriver: () => !roleAtLeast(role, "driver"), tell: () => {}, by: () => who, nameOf: id => id, log: () => {},
+  });
+  assert.doesNotMatch(JSON.stringify((await callWithParams("GET /api/org-skills/history"))!.body), new RegExp(secretVal), "history acts must not echo secret");
+  params = new URLSearchParams({ slug: "legacy" });
+  assert.doesNotMatch(JSON.stringify((await callWithParams("GET /api/org-skills/history"))!.body), new RegExp(oldSecret), "published history must not echo secret");
+  // Display-only masking: setup summary and member consent mask the vaulted secret while preserving readable install commands and consent capability!
+  const orgList = (await call("GET /api/org-skills"))!;
+  assert.doesNotMatch(JSON.stringify(orgList.body), new RegExp(oldSecret), "org-skills list & setup summary must not echo secret");
+  const legacyEntry = (orgList.body as { skills: { slug: string; setup?: { install?: { run: string } } }[] }).skills.find(s => s.slug === "legacy")!;
+  assert.match(legacyEntry.setup?.install?.run ?? "", /echo \[vault:OLD_PUBLISHED_KEY\]/, "setup summary keeps readable command with secret masked");
+
+  body = { id: leakOfferId, decision: "declined", reason: `Remove ${secretVal} and resubmit` };
+  const declinedRes = (await call("POST /api/org-skills/offers/decide"))!;
+  assert.equal(declinedRes.status, 200);
+  assert.doesNotMatch(JSON.stringify(declinedRes.body), new RegExp(secretVal), "decline response must not echo secret");
+  assert.doesNotMatch(JSON.stringify(told.at(-1)), new RegExp(secretVal), "member notification must not echo secret");
+
+  // Member consent masks only the secret value, keeps readable command lines, and STILL allows the authorized member to agree/install!
+  role = "driver"; who = "p-ann";
+  const consentsMine = (await call("GET /api/org-skills/consents/mine"))!;
+  assert.doesNotMatch(JSON.stringify(consentsMine.body), new RegExp(oldSecret), "consents/mine must not echo vaulted secret");
+  const maskedConsent = ((consentsMine.body as { boxes: { skills: { slug: string; lines: string[] }[] }[] }).boxes[0]!.skills.find(s => s.slug === "legacy"))!;
+  assert.match(maskedConsent.lines.join("\n"), /install: echo \[vault:OLD_PUBLISHED_KEY\]/, "member consent keeps readable install line with secret masked");
+  body = { box: "b1", slug: "legacy", agree: true };
+  assert.equal((await call("POST /api/org-skills/consent"))!.status, 200, "authorized member can still agree to install");
+
+  // Member's own offers list, published map, and share link must not echo either secret.
+  role = "driver"; who = "p-ann";
+  assert.doesNotMatch(JSON.stringify((await call("GET /api/org-skills/offers/mine"))!.body), new RegExp(`${secretVal}|${oldSecret}`), "offers/mine must not echo secrets");
+  params = new URLSearchParams({ shared: "legacy", digest: legacyDigest });
+  assert.doesNotMatch(JSON.stringify((await callWithParams("GET /api/org-skills/offers/mine"))!.body), new RegExp(oldSecret), "share link must not echo secret");
+
+  // P1-2: Member submits a CLEAN v2 removing `oldSecret` from `legacy`: Diff hides old secret, and Admin can STILL approve v2!
+  boxFiles["/w/skills/legacy/SKILL.md"] = "---\nname: Legacy\ndescription: Clean replacement.\n---\n\nCleaned body without secret.\n";
+  body = { box: "b1", skill: "legacy", note: "Remove hardcoded value" };
+  const cleanOfferId = ((await call("POST /api/org-skills/offer"))!.body as { offer: { id: string } }).offer.id;
+  role = "admin"; who = "p-admin";
+  const cleanReview = (await call("GET /api/org-skills/offers"))!;
+  assert.doesNotMatch(JSON.stringify(cleanReview.body), new RegExp(oldSecret), "diff of clean v2 vs leaky v1 must redact old secret");
+  const cleanEntry = (cleanReview.body as typeof pending).offers.find(o => o.id === cleanOfferId)!;
+  assert.equal(cleanEntry.check.ok, true, "clean replacement remains approvable");
+  assert.match(cleanEntry.diff!.files[0]!.patch, /Redacted/);
+  body = { id: cleanOfferId, decision: "approved" };
+  assert.equal((await call("POST /api/org-skills/offers/decide"))!.status, 200, "Admin can approve clean v2");
+});
+
+test("version lookup, forward rollback, and adminAct audit with resulting after-version and source from-version (INV-3394)", async () => {
+  const held = new Map<string, string>([["API_KEY", "vault-route-secret-1234567890"]]);
+  const library = new OrgSkills(tempDir("agentbox-org-skill-rollback-"), { mode: () => "organisation", held: () => held });
+  let role: Role = "admin";
+  let body: Record<string, unknown> = {};
+  let params = new URLSearchParams();
+  let failAudit = false;
+  const audited: Record<string, unknown>[] = [];
+  const sync = new OrgSkillSync({ library, boxes: () => [], client: () => undefined, log: () => {} });
+  const setup = new OrgSkillSetup(undefined, { client: () => undefined, place: () => ({ work: "/w", root: "/w/.lumenbox/org-skills", tools: "/w/.lumenbox/tools" }), personOpened: () => false, boxOf: () => undefined, mayConsent: () => false, log: () => {} });
+  const call = (route: string) => orgSkillRoute(route, {
+    library, sync, setup, mayConsent: () => false, boxName: id => id, boxOwnerName: id => id, boxes: () => [], box: () => undefined, readJson: async () => body, params,
+    refusedAdmin: () => !roleAtLeast(role, "admin"), refusedDriver: () => !roleAtLeast(role, "driver"), tell: () => {}, by: () => "p-admin", nameOf: id => `Name(${id})`, log: () => {},
+    record: entry => {
+      if (failAudit) throw new Error("disk full");
+      audited.push(entry as unknown as Record<string, unknown>);
+    },
+  });
+
+  const v1 = { "SKILL.md": skillText("Notes", "Team notes v1.") };
+  const v2 = { "SKILL.md": skillText("Notes", "Team notes v2.") };
+  assert.ok(library.publish("notes", v1, "p-admin", "upload", undefined, { note: "v1" }).ok);
+  assert.ok(library.publish("notes", v2, "p-admin", "upload", undefined, { note: "v2" }).ok);
+
+  params = new URLSearchParams({ slug: "notes" });
+  const history = (await call("GET /api/org-skills/history"))!;
+  assert.equal(history.status, 200);
+  assert.equal((history.body as { versions: { version: number; byName: string }[] }).versions.length, 2);
+
+  params = new URLSearchParams({ slug: "notes", version: "1" });
+  const snap = (await call("GET /api/org-skills/version"))!;
+  assert.equal(snap.status, 200);
+  assert.deepEqual((snap.body as { files: Record<string, string> }).files, v1);
+
+  // Credential in rollback reason is refused before writing audit ledger.
+  params = new URLSearchParams();
+  body = { slug: "notes", version: 1, reason: "Uses vault-route-secret-1234567890" };
+  const credRefused = (await call("POST /api/org-skills/rollback"))!;
+  assert.equal(credRefused.status, 400);
+  assert.equal((credRefused.body as { code: string }).code, "org-skill-credential");
+  assert.equal(audited.length, 0);
+
+  // Admin audit failure prevents rollback mutation (503).
+  failAudit = true;
+  body = { slug: "notes", version: 1, reason: "Safe reason" };
+  assert.equal((await call("POST /api/org-skills/rollback"))!.status, 503);
+  assert.equal(library.get("notes")?.version, 2);
+  failAudit = false;
+
+  // P2-1 & P3: Successful rollback advances v2 -> v3 and records before: "v2", after: "v3", fromVersion: "v1" in administration ledger.
+  const okRb = (await call("POST /api/org-skills/rollback"))!;
+  assert.equal(okRb.status, 200);
+  assert.equal((okRb.body as { version: number; fromVersion: number }).version, 3);
+  assert.equal((okRb.body as { version: number; fromVersion: number }).fromVersion, 1);
+  assert.equal(audited.length, 1);
+  assert.deepEqual(audited[0], {
+    act: "org-skill.rollback",
+    subject: "notes",
+    before: "v2",
+    after: "v3",
+    fromVersion: "v1",
+    reason: "Safe reason",
+  });
+
+  // P1-1: Historical versions and version-file lookup also redact/refuse secrets added to Vault later.
+  const histSecret = "hist-vault-secret-55667788";
+  assert.ok(library.publish("notes", { "SKILL.md": skillText("Notes", `Has ${histSecret}`) }, "p-admin", "upload", undefined, { note: `Note ${histSecret}` }).ok);
+  held.set("HIST_SECRET", histSecret);
+  params = new URLSearchParams({ slug: "notes" });
+  assert.doesNotMatch(JSON.stringify((await call("GET /api/org-skills/history"))!.body), new RegExp(histSecret), "history versions must not echo newly vaulted secret");
+  params = new URLSearchParams({ slug: "notes", version: "4" });
+  const credSnap = (await call("GET /api/org-skills/version"))!;
+  assert.equal(credSnap.status, 400);
+  assert.equal((credSnap.body as { code: string }).code, "org-skill-credential");
+  assert.doesNotMatch(JSON.stringify(credSnap.body), new RegExp(histSecret));
+
+  // Non-admin cannot access version or rollback.
+  role = "driver";
+  params = new URLSearchParams({ slug: "notes", version: "1" });
+  assert.equal((await call("GET /api/org-skills/version"))!.status, 0);
+  assert.equal((await call("POST /api/org-skills/rollback"))!.status, 0);
+});
+
+test("superseded share links guide members to the latest version without leaking drafts, withdrawn skills, or vaulted credentials (INV-3395)", async () => {
+  const held = new Map<string, string>();
+  const library = new OrgSkills(tempDir("agentbox-org-skill-superseded-"), { mode: () => "organisation", held: () => held });
+  let params = new URLSearchParams();
+  const sync = new OrgSkillSync({ library, boxes: () => [], client: () => undefined, log: () => {} });
+  const setup = new OrgSkillSetup(undefined, { client: () => undefined, place: () => ({ work: "/w", root: "/w/.lumenbox/org-skills", tools: "/w/.lumenbox/tools" }), personOpened: () => false, boxOf: () => undefined, mayConsent: () => false, log: () => {} });
+  const call = (route: string) => orgSkillRoute(route, {
+    library, sync, setup, mayConsent: () => false, boxName: id => id, boxOwnerName: id => id, boxes: () => [], box: () => undefined, readJson: async () => ({}), params,
+    refusedAdmin: () => true, refusedDriver: () => false, tell: () => {}, by: () => "p-member", nameOf: id => id, log: () => {},
+  });
+
+  const p1 = library.publish("notes", { "SKILL.md": skillText("Notes", "v1 description.") }, "p-admin", "upload", undefined, { note: "Initial" });
+  assert.ok(p1.ok);
+  const v1Digest = p1.skill.digest;
+  const p2 = library.publish("notes", { "SKILL.md": skillText("Notes", "v2 description.") }, "p-admin", "upload", undefined, { note: "Added checklist" });
+  assert.ok(p2.ok);
+  const v2Digest = p2.skill.digest;
+  const draftOffer = library.offer("notes", { "SKILL.md": skillText("Notes", "unpublished draft.") }, "p-ann", "box:b1/notes");
+  assert.ok(draftOffer.ok);
+
+  params = new URLSearchParams({ shared: "notes", digest: v1Digest });
+  const oldLink = (await call("GET /api/org-skills/offers/mine"))!;
+  assert.equal(oldLink.status, 200);
+  const body = oldLink.body as { status: string; superseded: { version: number; digest: string }; shared: { version: number; digest: string; note?: string } };
+  assert.equal(body.status, "superseded");
+  assert.deepEqual(body.superseded, { version: 1, digest: v1Digest });
+  assert.equal(body.shared.version, 2);
+  assert.equal(body.shared.digest, v2Digest);
+  assert.equal(body.shared.note, "Added checklist");
+
+  // P1-1: If a value in the current version's note later enters Vault, the superseded share link must NOT echo it.
+  const shareSecret = "superseded-share-secret-77889900";
+  assert.ok(library.publish("notes", { "SKILL.md": skillText("Notes", `v3 desc ${shareSecret}`) }, "p-admin", "upload", undefined, { note: `Release ${shareSecret}` }).ok);
+  held.set("SHARE_SECRET", shareSecret);
+  params = new URLSearchParams({ shared: "notes", digest: v1Digest });
+  const safeSuperseded = (await call("GET /api/org-skills/offers/mine"))!;
+  assert.equal(safeSuperseded.status, 200);
+  assert.doesNotMatch(JSON.stringify(safeSuperseded.body), new RegExp(shareSecret), "superseded share link must redact newly vaulted note/description");
+
+  // Unpublished draft digest must 404.
+  params = new URLSearchParams({ shared: "notes", digest: draftOffer.offer.digest });
+  assert.equal((await call("GET /api/org-skills/offers/mine"))!.status, 404);
+
+  // Rollback creates v4 (matching v1 digest), so v2 link resolves as superseded pointing to v4.
+  assert.ok(library.rollback("notes", 1, "p-admin", "Revert to v1").ok);
+  params = new URLSearchParams({ shared: "notes", digest: v2Digest });
+  const v2AfterRb = (await call("GET /api/org-skills/offers/mine"))!;
+  assert.equal(v2AfterRb.status, 200);
+  assert.equal((v2AfterRb.body as { shared: { version: number } }).shared.version, 4);
+
+  // Withdrawn skill returns 404.
+  assert.ok(library.withdraw("notes", "p-admin").ok);
+  assert.equal((await call("GET /api/org-skills/offers/mine"))!.status, 404);
 });

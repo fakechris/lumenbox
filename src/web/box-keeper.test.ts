@@ -10,7 +10,7 @@ import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
 
 useTempDirCleanup();
 
-function world(over: Partial<{ held: boolean; recreating: boolean; startFails: boolean; identityChanged: boolean }> = {}) {
+function world(over: Partial<{ held: boolean; recreating: boolean | (() => boolean); startFails: boolean; identityChanged: boolean }> = {}) {
   let up = true, state = "running", clock = 0, connects = 0, slow = 0, bootId: string | undefined;
   const said: string[] = [], logs: string[] = [], woken: string[] = [], interrupted: string[][] = [];
   let starts = 0;
@@ -19,7 +19,7 @@ function world(over: Partial<{ held: boolean; recreating: boolean; startFails: b
     connect: async () => { connects += 1; return up ? { connected: true, detail: "box ready" } : { connected: false, detail: "not running", ...(over.identityChanged ? { identityChanged: true } : {}) }; },
     container: { name: "agentbox-box", status: async () => ({ state, containerName: "agentbox-box" }) as never, start: async () => { starts += 1; if (over.startFails) throw new Error("engine busy"); up = true; state = "running"; } },
     heldDown: () => (over.held ? { by: "agentbox box down", at: "2026-11-03T12:00:00Z" } : undefined),
-    recreating: () => over.recreating === true,
+    recreating: () => typeof over.recreating === "function" ? over.recreating() : over.recreating === true,
     agentsOnBox: () => ["bob", "vic"],
     interrupt: ids => { interrupted.push([...ids]); return [...ids]; },
     wake: id => woken.push(id),
@@ -113,6 +113,38 @@ test("an update or reset recreating the box is downtime somebody chose: nothing 
   const result = await w.keeper.tick();
   assert.equal(result.identityChanged, true);
   assert.deepEqual([w.starts(), w.said.length, w.interrupted.length], [0, 0, 0]);
+});
+
+test("an update still waiting for idle leaves the keeper on watch: a box that dies meanwhile is reported and started (INV-2953)", async () => {
+  const { BoxUpdateService } = await import("./box-update-routes.ts");
+  let recreate!: () => void, finish!: () => void;
+  const touched = new Promise<void>(resolve => { recreate = resolve; }), released = new Promise<void>(resolve => { finish = resolve; });
+  const update = new BoxUpdateService({
+    activeTurns: () => 1, log: () => {}, broadcast: () => {}, reconnect: async () => {},
+    manager: () => ({ config: { containerName: "agentbox-box" } }) as never,
+    apply: async (_manager, options) => { await touched; options.beforeRecreate?.(); await released; return { outcome: "updated", detail: "…" } as never; },
+  });
+  (update as unknown as { check: () => Promise<void> }).check = async () => {};
+  update.start({ whenIdle: true, backup: false });
+  // The server's wiring: the keeper yields to the update only while it changes the container.
+  let w = world({ recreating: () => update.changingContainer() });
+  await w.keeper.tick();
+  w.stop();
+  await w.keeper.tick();
+  await w.keeper.tick();
+  assert.ok(w.interrupted.length > 0, "its turns stopped");
+  assert.ok(w.said.length > 0, "the admins told");
+  assert.equal(w.starts(), 1, "and the box started, though an update is waiting");
+
+  recreate();
+  await new Promise(resolve => setImmediate(resolve));
+  w = world({ recreating: () => update.changingContainer() });
+  await w.keeper.tick();
+  w.stop();
+  await w.keeper.tick();
+  await w.keeper.tick();
+  assert.deepEqual([w.starts(), w.said.length, w.interrupted.length], [0, 0, 0], "the re-create itself is still downtime somebody chose");
+  finish();
 });
 
 test("the marker: box down holds it, box up releases it, and an unreadable marker still holds", async () => {

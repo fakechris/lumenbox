@@ -19,10 +19,12 @@ import { join } from "node:path";
 import type Anthropic from "@anthropic-ai/sdk";
 import { sharedChoice, sharedRuntime } from "./shared-models.ts";
 import { agentSlotName } from "../config-custom-models.ts";
-import { agentboxHome } from "../config.ts";
-import { accountFor, createClient, providerForChoice, resolveProviderPreset, type ProviderProfile } from "./provider.ts";
+import { agentboxHome, loadConfig } from "../config.ts";
+import { accountFor, createClient, providerForChoice, resolveProviderPreset, testProvider, type ProviderProfile } from "./provider.ts";
 import { providerRests, type ProviderRests } from "./provider-rest.ts";
+import { quotaHoldError } from "./quota-window.ts";
 import type { Rates } from "./spend.ts";
+import { classifyFailure } from "./transient.ts";
 
 export const MAX_FALLBACKS = 3;
 
@@ -51,6 +53,11 @@ export class FallbackRuntimes {
   constructor(private readonly log: (line: string) => void = line => console.error(line), private readonly build: (profile: ProviderProfile) => Anthropic = createClient) {}
 
   clear() { this.cache.clear(); }
+
+  /** An agent's own list, else the installation's as it is now. */
+  of(profile: { fallbackProviders?: string[] }, primary: ProviderProfile): Runtime[] {
+    return this.for(fallbackNames(profile.fallbackProviders, loadConfig(() => {}).fallbackProviders, primary), primary);
+  }
 
   for(names: readonly string[], primary?: ProviderProfile): Runtime[] {
     const runtimes: Runtime[] = [];
@@ -87,6 +94,26 @@ export class FallbackRuntimes {
 /** The next fallback to send this round to: not tried in this turn, not resting itself. */
 export function nextFallback(fallbacks: readonly Runtime[], tried: ReadonlySet<string>, rests: ProviderRests = providerRests): Runtime | undefined {
   return fallbacks.find(runtime => !tried.has(keyOf(runtime.provider)) && !rests.resting(accountFor(runtime.provider)));
+}
+
+/**
+ * Whether a turn begun now has a model to answer it (INV-3403): asked before a turn nobody is waiting at a screen for.
+ *
+ * A rest whose time is over proves nothing: one short call finds out, so that finding out does not cost a turn that
+ * fails and stays in the conversation. It goes through the account's gate like any other, so it is the one call let
+ * through, and its answer ends or extends the rest. A call that fails for another reason says nothing about usage:
+ * the turn may begin and report it.
+ */
+export async function canAnswer(providers: readonly ProviderProfile[], rests: ProviderRests = providerRests,
+  ask: (provider: ProviderProfile) => Promise<unknown> = provider => testProvider(provider), held: (label: string) => Error | undefined = quotaHoldError): Promise<boolean> {
+  const open = providers.filter(provider => held(provider.label) === undefined);
+  if (open.some(provider => rests.clear(accountFor(provider)))) return true;
+  for (const provider of open) {
+    if (rests.resting(accountFor(provider))) continue;
+    try { await ask(provider); return true; }
+    catch (error) { if (classifyFailure(error) !== "usage_limit") return true; }
+  }
+  return false;
 }
 
 export function keyOf(provider: ProviderProfile): string {

@@ -477,3 +477,46 @@ test("main can use a reviewed Markdown read, keep the links on replay and fall b
   });
   result.cleanup();
 });
+
+for (const [outcome, matches] of [["blocked", true], ["failed", true], ["blocked", false]] as const) {
+  test(`scheduled owner on ${outcome}, matching report ${matches}, one copy after restart`, async () => {
+    const dir = tempDir("retained-owner-");
+    const path = "/home/box/work/stock.md", report = "Counted shelves. Shipment pending.";
+    let step = 0;
+    const result = await runEpisode({
+      team: [{ name: "Nova" }], says: [], files: { [path]: report },
+      script: () => {
+        if (step++ === 0) return { call: "read_file", input: { path } };
+        if (step === 2) return { call: "ReportRoutineOutcome", input: { outcome, reason: "Shipment pending", mainReport: matches ? path : "/missing.md" } };
+        return { say: "Unselected draft" };
+      },
+      drive: async ({ bus, registry, frontId }) => {
+        const { parseSchedule } = await import("./schedule.ts");
+        const parsed = parseSchedule("@every 1h");
+        assert.ok("schedule" in parsed);
+        const world = await routineWorld({ bus, registry, frontId }, dir, () => [{
+          slug: "stock", name: "Stock", path: "/home/box/work/skills/stock/SKILL.md", schedule: parsed.schedule,
+          deliver: "main", deliverWhen: "always", whenIdle: "run", allowedTools: ["read_file"],
+        }]);
+        const scheduler = world.start();
+        await scheduler.tick();
+        await world.settled();
+        assert.equal(scheduler.runs("stock")[0]?.outcome, outcome);
+        await world.start().tick();
+        await world.settled();
+        const main = registry.readTranscript(frontId) as { text: string }[];
+        assert.equal(main.length, 1);
+        if (matches) assert.equal(main[0]?.text, report);
+        else assert.doesNotMatch(main[0]!.text, /Unselected draft|Counted shelves/);
+        const { RoutineResultLedger } = await import("./routine-resolve.ts");
+        const receipt = new RoutineResultLedger(join(dir, "routine-results.jsonl")).lastFor("stock");
+        assert.equal(receipt?.result, outcome);
+        assert.equal(receipt?.delivered, true);
+        assert.equal(receipt?.reportFile?.status, matches ? "saved" : undefined);
+        assert.deepEqual(world.pushed, []);
+      },
+    });
+    result.cleanup();
+    rmSync(dir, { recursive: true, force: true });
+  });
+}

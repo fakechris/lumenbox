@@ -360,6 +360,12 @@ does not match the latest full Markdown read, the tool asks for the report in th
 A failed copy leaves the text available. A local file or an outbox entry alone proves no delivery.
 The result ledger records the copy separately from delivery of the text.
 
+For a scheduled window with `deliver: main` and `deliver_when: always`, a normally
+completed turn can also select a finished report with `blocked` or `failed` when another
+operation could not finish. Include the limitation in the report. The outcome stands.
+Without a matching selection the owner gets only the status. Other chats never receive
+that report.
+
 **A routine is a skill with a `schedule:` or a `trigger:`.** No second object and no second
 store: the difference between a recipe and an automation is a line of frontmatter. All of
 them are listed in the web app's Automations tab, and their runs go through the ordinary turn:

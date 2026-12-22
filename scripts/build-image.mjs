@@ -16,13 +16,13 @@
  * every edit to a Dockerfile or a bundled daemon, not only when the package version does.
  */
 
-import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { requireLockArgs, ARCHES, prepareLocalLocks, requireVerifiedLocks } from "./box-apt.mjs";
 import { boxInputs } from "./box-release.mjs";
+import { dockerBoundary } from "./docker-boundary.mjs";
 import { engineBuildArgs, publicationTarget, publishImage, publishImageDigest, releaseEngineBuildArgs } from "./image-release.mjs";
 
 process.chdir(fileURLToPath(new URL("..", import.meta.url)));
@@ -31,6 +31,13 @@ process.chdir(fileURLToPath(new URL("..", import.meta.url)));
 const CONTEXT = process.env.LUMENBOX_BOX_CONTEXT ?? "docker/box";
 const REPO = process.env.AGENTBOX_IMAGE_REPO ?? "fakechris/lumenbox";
 const VERSION = JSON.parse(readFileSync("package.json", "utf8")).version;
+/** Every docker call below, its output and its failures redacted of the daemon's proxy account (INV-2014). */
+const docker = dockerBoundary();
+/** Exits once what was written to the terminal has gone: Docker's output now reaches it through this process. */
+const exit = async code => {
+  for (const stream of [process.stdout, process.stderr]) await new Promise(resolve => stream.write("", resolve));
+  process.exit(code);
+};
 const [mode, platform, metadataFile] = process.argv.slice(2);
 const releaseBuild = mode === "--push-by-digest" || process.env.LUMENBOX_RELEASE_IMAGE === "1";
 const buildArgs = releaseBuild ? [...requireLockArgs, ...releaseEngineBuildArgs(process.env)] : engineBuildArgs(process.env);
@@ -46,23 +53,28 @@ if (mode === "--push-by-digest") {
   if (process.env.BOX_INPUTS && process.env.BOX_INPUTS !== boxInputs(CONTEXT, buildArgs)) {
     throw new Error("Native Box inputs differ from the release plan");
   }
-  publishImageDigest(args => execFileSync("docker", args, { stdio: "inherit" }), {
-    repo: REPO, platform, metadataFile, context: CONTEXT,
-    buildArgs: process.env.REFRESH_RUNTIME === "true" ? ["--no-cache", ...buildArgs] : buildArgs,
-  });
-  process.exit(0);
+  try {
+    await publishImageDigest(docker, {
+      repo: REPO, platform, metadataFile, context: CONTEXT,
+      buildArgs: process.env.REFRESH_RUNTIME === "true" ? ["--no-cache", ...buildArgs] : buildArgs,
+    });
+  } catch (error) {
+    console.error(error.message);
+    await exit(1);
+  }
+  await exit(0);
 }
 const pushing = process.argv.includes("--push");
 if (pushing) {
   try {
-    publishImage(args => execFileSync("docker", args, { encoding: "utf8", stdio: ["inherit", "pipe", "inherit"] }), {
+    await publishImage(docker, {
       ...publicationTarget(process.argv.slice(2), REPO, VERSION), context: CONTEXT, buildArgs,
     });
   } catch (error) {
     console.error(`${error.message}\nA push to Docker Hub needs docker login on an account that can write ${REPO}.`);
-    process.exit(1);
+    await exit(1);
   }
-  process.exit(0);
+  await exit(0);
 }
 
 /** Everything in the build context, in a stable order, as one hash. */
@@ -86,30 +98,24 @@ function contextHash(dir) {
   return hash.digest("hex").slice(0, 12);
 }
 
-const docker = (args, quiet = false) => {
-  try {
-    return execFileSync("docker", args, { encoding: "utf8", stdio: quiet ? "pipe" : "inherit" });
-  } catch (error) {
-    if (quiet) return undefined;
-    throw error;
-  }
-};
+/** A quiet docker call: its answer, or undefined when it fails. */
+const quietly = args => docker.run(args, { capture: true, quiet: true }).catch(() => undefined);
 
 const tag = contextHash(CONTEXT);
 const versioned = `${REPO}:${tag}`;
 
 // Moved before the build, because after it `:latest` is the new one and what it used to
 // point at is unnamed.
-const outgoing = docker(["image", "inspect", "--format", "{{.Id}}", `${REPO}:latest`], true);
+const outgoing = await quietly(["image", "inspect", "--format", "{{.Id}}", `${REPO}:latest`]);
 if (outgoing) {
-  docker(["tag", `${REPO}:latest`, `${REPO}:previous`], true);
+  await quietly(["tag", `${REPO}:latest`, `${REPO}:previous`]);
   console.log(`previous <- ${outgoing.trim().slice(7, 19)}`);
 } else {
   console.log("no existing :latest, so there is nothing to roll back to yet");
 }
 
 const release = `${REPO}:${VERSION}`;
-docker(["build", ...buildArgs, "-t", versioned, "-t", release, "-t", `${REPO}:latest`, CONTEXT]);
+await docker.run(["build", ...buildArgs, "-t", versioned, "-t", release, "-t", `${REPO}:latest`, CONTEXT]);
 console.log(`\nbuilt ${versioned}`);
 console.log(`       ${release}`);
 console.log(`       ${REPO}:latest -> ${tag}`);

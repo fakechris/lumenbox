@@ -272,3 +272,238 @@ test("approving the linked submission keeps the success toast without a link mis
   assert.doesNotMatch(texts(state.orgSkillsBlock()).join(" "), /链接不匹配/);
   assert.equal(location.search, "?view=settings&pane=organisation&lang=zh");
 });
+
+test("admin offer review renders change note and per-file diff, and disables approve when check fails (INV-3393)", () => {
+  const offer = {
+    id: "o2-abcdef12", slug: "notes", name: "Notes", byName: "Ann", at: "2026-12-22T00:00:00Z",
+    description: "Team notes", note: "Clarify headings", replaces: 2,
+    check: { ok: true }, warnings: [], content: { "SKILL.md": "new body" },
+    diff: {
+      added: [], removed: [], modified: ["SKILL.md"], unchanged: [],
+      files: [{ path: "SKILL.md", status: "modified", addedLines: 2, removedLines: 1, patch: "@@ -1,1 +1,2 @@\n-old\n+new\n+more" }],
+    },
+  };
+  const state = vm.createContext({
+    el: (_tag: string, _cls = "", text = "") => Object.assign(new Element(), { textContent: text }),
+    agoText: () => "1m ago", t: (key: string, vars?: Record<string, string>) => tr(key, "en", vars),
+    render() {},
+  });
+  const texts = (node: Element): string[] => [node.textContent, ...node.children.flatMap(texts)];
+  vm.runInContext(NEXT_SET_ORG_SKILLS_JS, state);
+  state.offerReviewBlock = () => new Element();
+  const row = state.orgOfferRow(offer);
+  const allText = texts(row).join(" ");
+  assert.match(allText, /Change note: Clarify headings/);
+  assert.match(allText, /Changes vs version 2 \(\+2 \/ -1 across 1 file\(s\)\)/);
+  assert.match(allText, /\+more/);
+  const approveBtn = row.children[1]!.children.at(-1)!.children[0]!;
+  assert.equal(approveBtn.disabled, false);
+
+  const credRow = state.orgOfferRow({
+    ...offer, id: "o3-cred", name: "notes", description: "", note: undefined, content: {}, diff: null,
+    check: { ok: false, code: "credential", why: "Change note holds a vault secret." },
+  });
+  assert.equal(credRow.children[1]!.children.at(-1)!.children[0]!.disabled, true);
+});
+
+test("member offer block sends change note, guards missing quick-update sources, and admin publish sends note (INV-3393)", async () => {
+  const posted: { path: string; body: Record<string, unknown> }[] = [];
+  let boxSkillsResponse = ["notes"];
+  const state = vm.createContext({
+    URLSearchParams, navigator: {}, location: { search: "" },
+    canDriveAgents: () => true, setTimeout: () => 0,
+    el: (_tag: string, _cls = "", text = "") => Object.assign(new Element(), { textContent: text }),
+    selectOf: (rows: string[][], value: string) => Object.assign(new Element(), { value, rows }),
+    agoText: () => "just now",
+    t: (key: string, vars?: Record<string, string>) => tr(key, "en", vars),
+    render() {}, toast() {}, failed() {},
+    getJson: async (path: string) => path.startsWith("/api/org-skills/box") ? { skills: boxSkillsResponse } : { offers: [], published: {}, sources: [] },
+    postJson: async (path: string, body: Record<string, unknown>) => { posted.push({ path, body }); return { offer: { id: "o3" }, published: "notes", skills: [], warnings: [] }; },
+  });
+  const texts = (node: Element): string[] => [node.textContent, ...node.children.flatMap(texts)];
+  vm.runInContext(NEXT_SET_ORG_SKILLS_JS, state);
+  state.mySkillOffers.data = {
+    sources: [{ id: "b1", name: "Ann box" }],
+    published: { notes: { version: 3, digest: "d3", note: "v3" } },
+    offers: [{ id: "o1", slug: "notes", name: "Notes", digest: "d1", at: "2026-12-22T00:00:00Z", state: "approved", source: "box:b1/notes", note: "v1" }],
+  };
+  state.mySkillOffers.box = "b1";
+  state.mySkillOffers.skills = ["notes"];
+  state.mySkillOffers.note = "Add examples";
+  const section = state.offerSkillBlock();
+  section.children[2]!.children[2]!.handlers.click!();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(JSON.parse(JSON.stringify(posted[0]!.body)), { box: "b1", skill: "notes", note: "Add examples" });
+
+  // Quick update when original skill was deleted must NOT fall back to selecting another skill.
+  boxSkillsResponse = ["other-skill"];
+  const quickUpdateBtn = section.children.at(-1)!.children.at(-1)!;
+  quickUpdateBtn.handlers.click!();
+  await new Promise(resolve => setImmediate(resolve));
+  const afterMissing = state.offerSkillBlock();
+  assert.match(texts(afterMissing).join(" "), /Original skill "notes" was not found/);
+  assert.equal(afterMissing.children[2]!.children[1]!.value, "", "must not silently select other-skill");
+  assert.equal(afterMissing.children[2]!.children[2]!.disabled, true, "submit stays disabled until user picks a skill");
+
+  state.orgSkills.data = { skills: [{ slug: "notes", version: 3 }], sources: [{ id: "b1", name: "Ann box" }] };
+  state.orgSkills.from = "box";
+  state.orgSkills.box = "b1";
+  state.orgSkills.boxSkills = ["notes"];
+  state.orgSkills.changeNote = "Admin polish";
+  const adminForm = state.orgSkillPublishForm();
+  adminForm.children[0]!.children[3]!.handlers.click!();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(JSON.parse(JSON.stringify(posted[1])), {
+    path: "/api/org-skills/publish",
+    body: { box: "b1", skill: "notes", note: "Admin polish" },
+  });
+
+  // P2: Rapidly clicking quick-update on sandbox A then sandbox B ignores A's late response so B's skill is submitted.
+  const resolvers: Record<string, (v: { skills: string[] }) => void> = {};
+  state.getJson = (path: string) => new Promise(resolve => {
+    const id = new URLSearchParams(path.split("?")[1]).get("box") ?? "";
+    resolvers[id] = resolve as (v: { skills: string[] }) => void;
+  });
+  state.mySkillOffers.data = {
+    sources: [{ id: "A", name: "Box A" }, { id: "B", name: "Box B" }],
+    published: { one: { version: 1, digest: "d1" }, two: { version: 1, digest: "d2" } },
+    offers: [
+      { id: "oa", slug: "one", name: "One", digest: "d1", at: "2026-12-22T00:00:00Z", state: "approved", source: "box:A/one" },
+      { id: "ob", slug: "two", name: "Two", digest: "d2", at: "2026-12-22T00:01:00Z", state: "approved", source: "box:B/two" },
+    ],
+  };
+  const raceBlock = state.offerSkillBlock();
+  // Offers render reversed: [ob (B/two), oa (A/one)]
+  const allButtons = (n: Element): Element[] => [n, ...n.children.flatMap(allButtons)];
+  const updateBtns = allButtons(raceBlock).filter(el => el.textContent === "Submit update");
+  const btnB = updateBtns[0]!, btnA = updateBtns[1]!;
+  btnA.handlers.click!(); // start A/one
+  btnB.handlers.click!(); // switch to B/two
+  resolvers.B!({ skills: ["one", "two"] }); // B returns first
+  await new Promise(resolve => setImmediate(resolve));
+  resolvers.A!({ skills: ["one"] }); // A returns late — must be ignored!
+  await new Promise(resolve => setImmediate(resolve));
+  const afterRace = state.offerSkillBlock();
+  assert.equal(state.mySkillOffers.box, "B");
+  assert.equal(state.mySkillOffers.skill, "two");
+  afterRace.children[2]!.children[2]!.handlers.click!();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(JSON.parse(JSON.stringify(posted[2])), {
+    path: "/api/org-skills/offer",
+    body: { box: "B", skill: "two" },
+  });
+
+  // P2 (submit callback race): Submitting A/one, switching via quick-update to B/two (missing on B), typing a new note,
+  // then A/one's submit resolves late — B's missingSkill, disabled submit, and newly typed note must all stay intact.
+  let resolveLateSubmit: ((v: unknown) => void) | undefined;
+  state.postJson = (path: string, body: Record<string, unknown>) => {
+    posted.push({ path, body });
+    return new Promise(resolve => { resolveLateSubmit = resolve; });
+  };
+  state.getJson = async (path: string) =>
+    path.includes("box=B") ? { skills: ["other-on-b"] } : { offers: state.mySkillOffers.data.offers, published: state.mySkillOffers.data.published, sources: state.mySkillOffers.data.sources };
+  state.mySkillOffers.box = "A";
+  state.mySkillOffers.skill = "one";
+  state.mySkillOffers.skills = ["one"];
+  state.mySkillOffers.missingSkill = "";
+  state.mySkillOffers.note = "Note for A";
+  const formA = state.offerSkillBlock();
+  formA.children[2]!.children[2]!.handlers.click!(); // submit A/one (in flight)
+  const formAButtons = allButtons(formA).filter(el => el.textContent === "Submit update");
+  formAButtons[0]!.handlers.click!(); // switch to B/two while A's submit is in flight
+  await new Promise(resolve => setImmediate(resolve));
+  const formB = state.offerSkillBlock();
+  assert.equal(state.mySkillOffers.missingSkill, "two");
+  assert.equal(formB.children[2]!.children[2]!.disabled, true);
+  // User edits note for B.
+  const noteElB = formB.children[4]!;
+  noteElB.value = "New note for B";
+  noteElB.handlers.input!();
+  // Now A/one's submit resolves late.
+  resolveLateSubmit!({ offer: { id: "o-late" }, warnings: ["old warning"] });
+  await new Promise(resolve => setImmediate(resolve));
+  const formBAfterLate = state.offerSkillBlock();
+  assert.equal(state.mySkillOffers.missingSkill, "two", "late submit response must not clear new form's missingSkill");
+  assert.equal(state.mySkillOffers.note, "New note for B", "late submit response must not clear newly edited note");
+  assert.equal(formBAfterLate.children[2]!.children[2]!.disabled, true, "submit on B must remain disabled");
+});
+
+test("version history invalidates cache on version change and confirms rollback in two steps (INV-3394)", async () => {
+  const posted: { path: string; body: Record<string, unknown> }[] = [];
+  let fetched = 0;
+  let versionsResponse = [{ version: 1, digest: "d1", by: "p-a", byName: "Ann", at: "2026-12-22T00:00:00Z", act: "publish", note: "v1" }];
+  const state = vm.createContext({
+    URLSearchParams, location: { search: "" }, setTimeout: () => 0,
+    canOperateInstallation: () => true, team: {}, next: { view: "settings" },
+    el: (_tag: string, _cls = "", text = "") => Object.assign(new Element(), { textContent: text }),
+    agoText: () => "1m ago",
+    t: (key: string, vars?: Record<string, string>) => tr(key, "en", vars),
+    render() {}, toast() {}, failed() {},
+    getJson: async (path: string) => {
+      if (path.startsWith("/api/org-skills/history")) { fetched += 1; return { versions: versionsResponse }; }
+      return { skills: [], offers: [] };
+    },
+    postJson: async (path: string, body: Record<string, unknown>) => {
+      posted.push({ path, body });
+      return { version: 3, fromVersion: 1, skills: [{ slug: "notes", name: "Notes", version: 3, digest: "d1" }] };
+    },
+  });
+  vm.runInContext(NEXT_SET_ORG_SKILLS_JS, state);
+
+  const v1Skill = { slug: "notes", name: "Notes", version: 1, digest: "d1" };
+  const h1 = state.orgSkillHistoryBlock(v1Skill);
+  h1.open = true;
+  h1.handlers.toggle!();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(fetched, 1);
+
+  // Version advance invalidates cache key without requiring a full page reload.
+  versionsResponse = [
+    ...versionsResponse,
+    { version: 2, digest: "d2", by: "p-a", byName: "Ann", at: "2026-12-22T00:01:00Z", act: "update", note: "v2" },
+  ];
+  const v2Skill = { slug: "notes", name: "Notes", version: 2, digest: "d2" };
+  const h2 = state.orgSkillHistoryBlock(v2Skill);
+  h2.open = true;
+  h2.handlers.toggle!();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(fetched, 2);
+
+  const renderedH2 = state.orgSkillHistoryBlock(v2Skill);
+  renderedH2.children[1]!.children[1]!.children[1]!.handlers.click!(); // arm
+  state.orgSkillHistoryBlock(v2Skill).children[1]!.children[1]!.children[1]!.handlers.click!(); // execute
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(JSON.parse(JSON.stringify(posted[0])), {
+    path: "/api/org-skills/rollback",
+    body: { slug: "notes", version: 1 },
+  });
+  assert.equal(state.orgSkills.histories.size, 0, "keepOrgSkills clears history cache");
+});
+
+test("superseded share link displays upgrade notice, latest change note, and setup selector (INV-3395)", () => {
+  const location = { search: "?orgSkill=weekly-notes&digest=old-v1" };
+  const boxes = { "raw-a": { name: "Ann box", yours: true, connected: true } };
+  const state = vm.createContext({
+    URLSearchParams, location,
+    next: { agents: { a: { id: "a", name: "Helper", boxId: "raw-a" } } },
+    boxById: (id: keyof typeof boxes) => boxes[id],
+    selectOf: (rows: unknown) => Object.assign(new Element(), { rows }),
+    el: (_tag: string, _cls: string, text = "") => Object.assign(new Element(), { textContent: text }),
+    t: (key: string, vars?: Record<string, string>) => tr(key, "en", vars),
+  });
+  const texts = (node: Element): string[] => [node.textContent, ...node.children.flatMap(texts)];
+  vm.runInContext(FIRST_SCREEN_JS, state);
+  vm.runInContext(NEXT_SET_ORG_SKILLS_JS, state);
+  state.mySkillOffers.linkKey = location.search.slice(1);
+  state.mySkillOffers.link = {
+    status: "superseded",
+    superseded: { version: 1, digest: "old-v1" },
+    shared: { slug: "weekly-notes", version: 3, digest: "new-v3", description: "Updated notes.", note: "Clarified steps" },
+  };
+  const section = state.skillLinkBlock();
+  const fullText = texts(section).join(" ");
+  assert.match(fullText, /weekly-notes \(version 3\)/);
+  assert.match(fullText, /This link pointed to version 1; the organisation is now on version 3/);
+  assert.match(fullText, /Change note: Clarified steps/);
+  assert.equal(section.attributes["data-shared-skill"], "");
+});

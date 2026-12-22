@@ -425,18 +425,22 @@ export function oauthResultPage(result: { provider: string } | { why: string }, 
 
 /**
  * The page a desktop iframe shows until noVNC answers: the desktop's own black, one
- * quiet line and a reload every two seconds during startup; a retry when it fails.
+ * quiet line and a reload every two seconds during startup; a retry when it fails. A start that
+ * failed moments ago is inside the box's pause (`retryInSeconds`, INV-2966): the page says when to
+ * retry, not that something is broken.
  */
-export function desktopWaitingPage(reason: string, locale: Locale = "en", loading = reason === ""): string {
+export function desktopWaitingPage(reason: string, locale: Locale = "en", loading = reason === "", retryInSeconds?: number): string {
+  const cooling = !loading && retryInSeconds !== undefined;
+  const headline = loading ? tr("page.desktop.starting", locale) : cooling ? tr("page.desktop.cooling", locale, { seconds: String(retryInSeconds) }) : tr("page.desktop.failed", locale);
   return (
-    `<!doctype html><html lang="${lang(locale)}" data-desktop-state="${loading ? "starting" : "failed"}"><head><meta charset="utf-8">` +
+    `<!doctype html><html lang="${lang(locale)}" data-desktop-state="${loading ? "starting" : cooling ? "cooling" : "failed"}"><head><meta charset="utf-8">` +
     (loading ? '<meta http-equiv="refresh" content="2">' : "") +
     `<title>${escapeHtml(tr("page.desktop.title", locale))}</title>` +
     "<style>html,body{margin:0;height:100%;background:#000;color:#ddd;" +
     "font:13px -apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif}" +
     "body{display:flex;align-items:center;justify-content:center;text-align:center;padding:24px;box-sizing:border-box}" +
     "small{display:block;margin:8px 0;color:#aaa;overflow-wrap:anywhere}a{display:inline-block;color:inherit;padding:6px}</style></head>" +
-    `<body><div>${escapeHtml(tr(loading ? "page.desktop.starting" : "page.desktop.failed", locale))}` +
+    `<body><div>${escapeHtml(headline)}` +
     (reason ? `<small>${escapeHtml(reason)}</small>` : "") +
     (loading ? "" : `<a href="">${escapeHtml(tr("page.desktop.retry", locale))}</a>`) +
     "</div></body></html>"

@@ -26,7 +26,7 @@ export interface KeeperDeps {
   /** The local container, when this installation's box is one; undefined otherwise. */
   container?: { status: () => Promise<BoxStatus>; start: () => Promise<void>; name: string };
   heldDown: () => { by: string; at: string } | undefined;
-  /** An update or reset is recreating the box right now. */
+  /** An update or reset is recreating the box right now — not an update still waiting for idle (INV-2953). */
   recreating: () => boolean;
   agentsOnBox: () => string[];
   /** Stops these agents' turns in flight; returns whose it stopped. */

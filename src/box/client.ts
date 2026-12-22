@@ -89,6 +89,14 @@ export class BoxError extends Error {
   }
 }
 
+/** The box will do this, but not yet: it says how long to wait (a desktop's pause after a failed start, INV-2966). */
+export class BoxRetryLater extends BoxError {
+  constructor(message: string, status: number, readonly retryAfterMs: number) {
+    super(message, status, "refused");
+    this.name = "BoxRetryLater";
+  }
+}
+
 /** A supported protocol with a missing optional endpoint can use an older transport. */
 export class MissingBoxCapability extends BoxError {}
 
@@ -192,6 +200,10 @@ export class BoxClient {
             response.status,
             "crashed"
           );
+        }
+        const retryAfterMs = (parsed as { retryAfterMs?: unknown }).retryAfterMs;
+        if (response.status === 429 && typeof retryAfterMs === "number" && Number.isFinite(retryAfterMs) && retryAfterMs >= 0) {
+          throw new BoxRetryLater(`${path}: ${message}.`, response.status, retryAfterMs);
         }
         throw new BoxError(
           `${path}: ${message}. The box refused this; sending it again unchanged will ` +

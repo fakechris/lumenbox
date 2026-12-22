@@ -10,8 +10,8 @@ import { AgentBus } from "../agents/bus.ts";
 import { fakeModel } from "./testing/fake-model.ts";
 import { runTurn, type TurnEvent } from "./turn.ts";
 import { gateClient, ProviderRests } from "./provider-rest.ts";
-import { FallbackRuntimes, fallbackNames, nextFallback, switchLine, type Runtime } from "./provider-fallback.ts";
-import { resolveProvider, resolveProviderPreset, type ProviderProfile } from "./provider.ts";
+import { canAnswer, FallbackRuntimes, fallbackNames, nextFallback, switchLine, type Runtime } from "./provider-fallback.ts";
+import { accountFor, resolveProvider, resolveProviderPreset, type ProviderProfile } from "./provider.ts";
 
 import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
 import { ModelCalls } from "./model-calls.ts";
@@ -205,4 +205,23 @@ test("a pre-upgrade Custom choice is durable on first boot and named fallbacks k
     assert.ok("refused" in customSlotSave(deletion, config, [{ profile: { fallbackProviders: [name] } }]));
     assert.ok("refused" in customSlotSave(deletion, { ...config, fallbackProviders: [name] }));
   }
+});
+
+test("whether a turn may begin: a clear account needs no call; a rest that is over is asked about once; only a usage answer says no (INV-3403)", async () => {
+  let clock = 0;
+  const rests = new ProviderRests({ now: () => clock });
+  const own = resolveProviderPreset("minimax")!, spare = resolveProviderPreset("anthropic")!;
+  const spent = Object.assign(new Error("Token Plan (2056)"), { status: 429 });
+  const asked: string[] = [];
+  const ready = (error?: Error, held: string[] = [], providers = [own, spare]) => canAnswer(providers, rests, async p => { asked.push(p.label); if (error) throw error; }, label => held.includes(label) ? new Error("held") : undefined);
+  assert.equal(await ready(), true);
+  rests.failed(accountFor(own), own.label, spent);
+  assert.equal(await ready(), true, "the fallback answers");
+  assert.equal(await ready(undefined, [spare.label]), false, "resting, and the other one held");
+  assert.deepEqual(asked, []);
+  clock = 15 * 60_000;
+  assert.equal(await ready(spent, [], [own]), false);
+  assert.equal(await ready(Object.assign(new Error("bad request"), { status: 400 }), [], [own]), true, "not about usage: the turn says it");
+  assert.equal(await ready(undefined, [], [own]), true);
+  assert.deepEqual(asked, [own.label, own.label, own.label]);
 });

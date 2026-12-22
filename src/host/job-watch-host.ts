@@ -18,6 +18,7 @@ interface WatchHost {
   registry: Pick<AgentRegistry, "boxOf" | "withContext">;
   policy?: { pending(): readonly { returnTo?: { work: { id: string } } }[] };
   tasks?: WaitingWorld["tasks"];
+  modelReady?: JobWatchDeps["ready"];
 }
 
 /** The host as the owed-work rule reads it (work-owed.ts); undefined while the host keeps no work roots. */
@@ -92,7 +93,7 @@ function readReach(host: WatchHost, job: { work?: WorkStamp; agentId: string }, 
 }
 
 export function createJobWatch(host: WatchHost, box: JobWatchDeps["box"],
-  closed: () => boolean, tick: MinuteTick = everyMinute(closed), timing: Pick<JobWatchDeps, "retryMs" | "pollMs" | "mergeMs" | "lostAfterMs"> = {}): JobWatch {
+  closed: () => boolean, tick: MinuteTick = everyMinute(closed), timing: Pick<JobWatchDeps, "retryMs" | "pollMs" | "mergeMs" | "lostAfterMs" | "now"> = {}): JobWatch {
   const again = watchOwed(host, () => { watch.recover(); }, tick);
   const watch: JobWatch = new JobWatch({
     ...timing,
@@ -115,9 +116,10 @@ export function createJobWatch(host: WatchHost, box: JobWatchDeps["box"],
     started: job => { if (job.work) host.bus.workAttention?.hold(job.work, job.jobId); },
     released: job => { if (job.work) { host.bus.workAttention?.release(job.work, job.jobId); again(job.work.id); } },
     ended: (job, end) => noteJobEnd(host.exceptions, job, end),
+    ready: async (agent, scope) => await host.modelReady?.(agent, scope) ?? true,
     withdraw: (agent, conversation, id, work) => host.bus.withdrawJobReceipt(agent, conversation, id, work),
     wake: async (agent, conversation, text, work, receipts, execution, scope) => {
-      if (closed()) return;
+      if (closed()) throw new Error("the host is stopping"); // not told: the next start brings the notice back
       await host.registry.withContext(agent, conversation, async () => {
         const run = execution && host.scheduler?.liveRunIn(scope?.routineParent?.conversation ?? conversation, execution.root);
         if (execution && (!run || run.execution?.boot !== execution.boot || run.resources?.active === false || run.state !== "taken")) return;
@@ -125,6 +127,8 @@ export function createJobWatch(host: WatchHost, box: JobWatchDeps["box"],
         const receipt = resultScope(scope, agent, conversation);
         const owner = receipt.childScope?.routineParent ? undefined : run;
         const id = owner?.id ?? work?.id;
+        // An earlier try whose turn never opened left its message queued: this one replaces it.
+        for (const { jobId } of receipts ?? []) host.bus.withdrawJobReceipt(agent, conversation, jobId, work);
         host.bus.sendFromUser(agent, text, { conversation, work, ...receipt, execution: id
             ? { kind: "derived", source: "job", id }
             : scope?.lineage ? { kind: "derived", source: "child", id: scope.lineage.id } : {kind:"host", source:"notice"},
