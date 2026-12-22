@@ -252,6 +252,10 @@ test("an operator's ask rule written after a run-without-asking rule asks at tha
     const asked = await w.call("ada", "local_run", { command: "./deploy prod" });
     assert.ok(asked.approval !== undefined, asked.text);
     assert.match(w.gate.pending().at(-1)?.description ?? "", /\[rule ask-deploy\]/, "the card names the rule that asked");
+    assert.equal(w.gate.pending().at(-1)?.local?.prefix, undefined, "and offers no answer by pattern, which would not answer the rule");
+    w.approve("always", true);
+    assert.equal((await w.call("ada", "local_run", { command: "./deploy prod" })).approval, undefined, "an 'always' given on that card is for this exact command, and holds");
+    assert.ok((await w.call("ada", "local_run", { command: "./deploy staging" })).approval !== undefined, "another deploy asks again");
     assert.equal((await w.call("ada", "local_run", { command: "make all" })).approval, undefined, "a command the new rule is not about runs as before");
   } finally {
     rmSync(w.home, { recursive: true, force: true });

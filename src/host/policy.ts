@@ -615,6 +615,7 @@ export class PolicyGate {
     }
     // A rule about this computer (INV-2394): this agent, this folder, a prefix or any command. Not on a tainted turn, whose answer is only ever "once",
     // and not where an operator's ask rule asked: an exact grant carries that rule's id in what was consented to, a folder rule was given without it.
+    // So a card such a rule raised offers no "always for these words" either (see `cardOf` below): that answer would not answer it.
     const localAsk = request.local, localCommand = String(request.input.command ?? "");
     const localRule = localAsk === undefined || this.lastTaint !== undefined || rule?.effect === "ask" ? undefined
       : [...this.always.values()].find(entry => entry.rule !== undefined && entry.agentId === request.agentId && localRuleCovers(entry.rule, localAsk, localCommand));
@@ -659,7 +660,7 @@ export class PolicyGate {
       ...(request.principalId !== undefined ? { principalId: request.principalId } : {}), ...(request.personId !== undefined ? { personId: request.personId } : {}),
       description,
       ...(later !== undefined ? { action: runLaterAction(later), runLater: later } : effect.action !== undefined ? { action: effect.action } : {}),
-      requestedAt: this.now().toISOString(), tier, ...cardOf({ why: request.why, taskLevel: request.taskLevel, phrase: consentPhrases(request.tool, request.input), local: request.local, askedIn: request.askedIn }),
+      requestedAt: this.now().toISOString(), tier, ...cardOf({ why: request.why, taskLevel: request.taskLevel, phrase: consentPhrases(request.tool, request.input), local: rule?.effect === "ask" && request.local?.kind === "run" ? { ...request.local, prefix: undefined } : request.local, askedIn: request.askedIn }),
       // A write on this computer is answered once (INV-2394), like a tainted turn's call.
       ...(this.lastTaint !== undefined || request.desktopBatch || (request.local !== undefined && request.local.kind !== "run") ? { onceOnly: true as const } : {}),
       ...(request.harnessResumes === true ? { harnessResumes: true } : {}), ...(defaultAlwaysAsk && this.lastAsks.length === 1 ? { everyStep: true as const } : {}),
