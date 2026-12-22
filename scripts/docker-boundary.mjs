@@ -34,14 +34,15 @@ function passwordsOf(address) {
  * read. A bare user name is left: it is no secret.
  */
 export function redactProxies(text, proxy = {}) {
-  let out = String(text ?? "").replace(/([a-z][a-z0-9+.-]*:\/\/)[^/@\s"',]*@/gi, "$1***@").replace(PASSWORD_FIELD, "$1***");
+  let out = String(text ?? "");
   const secrets = new Set(Object.values(proxy).flatMap(passwordsOf));
   for (const secret of [...secrets].sort((a, b) => b.length - a.length)) {
     if (secret.length >= WORD_LENGTH) { out = out.split(secret).join("***"); continue; }
     const literal = secret.replace(/[\\^$.*+?()[\]{}|/]/g, "\\$&");
     out = out.replace(new RegExp(`(?<![\\p{L}\\p{N}_])${literal}(?![\\p{L}\\p{N}_])`, "gu"), "***");
   }
-  return out;
+  // After the known ones: a password may hold what ends a field or an address here (a comma), and half of it would be left.
+  return out.replace(/([a-z][a-z0-9+.-]*:\/\/)[^/@\s"',]*@/gi, "$1***@").replace(PASSWORD_FIELD, "$1***");
 }
 
 const PROXY_FORMAT = "[{{json .HTTPProxy}},{{json .HTTPSProxy}},{{json .NoProxy}}]";

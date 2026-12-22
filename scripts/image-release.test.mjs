@@ -186,7 +186,7 @@ exit 0
 });
 
 test("a proxy password is hidden at any length: in a URL, in a password field, and standing by itself; a letter inside a word stays readable (INV-2014)", () => {
-  for (const password of ["a", "b7", "x.y", "$1", "hunter", "s3cr%40t"]) {
+  for (const password of ["a", "b7", "x.y", "$1", "hunter", "s3cr%40t", "p,q", "left,right", "left%2Cright", "semi;colon", "a&b}c]d", "two%20words"]) {
     const proxy = { http_proxy: `http://ada:${password}@proxy.example:3128` }, plain = decodeURIComponent(password);
     for (const [said, shown] of [
       [`dial ${proxy.http_proxy} failed`, "dial http://***@proxy.example:3128 failed"],
