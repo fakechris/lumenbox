@@ -229,7 +229,7 @@ function modelForm() {
   // The Base URL's shape for each protocol (INV-2967): Anthropic stops before /v1 (a trailing one is dropped), OpenAI ends in it.
   var addressWhy = el("p", "why"), showAddressRule = function () {
     var openai = wire.value === "openai";
-    address.placeholder = openai ? "https://gateway.example.com/v1" : "https://gateway.example.com";
+    address.placeholder = t(openai ? "ui.next.model.baseUrl.example.openai" : "ui.next.model.baseUrl.example.anthropic");
     addressWhy.textContent = t(openai ? "ui.next.model.baseUrl.openai" : "ui.next.model.baseUrl.anthropic");
   };
   wire.addEventListener("change", function () { relaxedLabel.hidden = wire.value !== "openai"; showAddressRule(); });
