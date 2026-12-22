@@ -35,6 +35,12 @@ test("what is done later, asked later or renamed does not change which work a li
   assert.deepEqual(lines([notes(), renamed, later]), [["t1", false, false], ["t2", false, true]]);
 });
 
+test("work that asked, was answered and then handed over a result keeps the line it asked under, though its newest wait is the result's", () => {
+  const handed = login(move(7, "doing"), move(8, "review", "October is reconciled"));
+  assert.deepEqual(lines([notes(), handed])[1], ["t2", false, false], "handed over, not accepted yet");
+  assert.deepEqual(lines([notes(), login(move(7, "doing"), move(8, "review", "October is reconciled"), move(9, "done", undefined, "web:ada"))])[1], ["t2", false, true]);
+});
+
 test("two that fit, another agent's, another conversation's, or work that was not waiting then: the line is as the agent wrote it", () => {
   const twin = task("t9", "登录供应商后台", "blocked", [move(3, "blocked", "Please do: 登录供应商后台")]);
   assert.deepEqual(lines([login(move(6, "done")), twin])[1], [undefined, false, false]);

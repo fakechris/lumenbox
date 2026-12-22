@@ -242,6 +242,7 @@ const HISTORY_READS: Record<string, { reads: number; why: string }> = {
   "host/orchestrator.ts": { reads: 2, why: "the audit trigger and the pitfall writer read the line just written; the file is being changed for INV-2850 and was left alone" },
   "web/server.ts": { reads: 3, why: "the blocked announcer's text and the restart sweep; the file is at its size ceiling and was left alone" },
   "web/task-board-record.ts": { reads: 2, why: "what the board card shows as last said: display" },
+  "web/checklist-work.ts": { reads: 1, why: "what waited on a person when a past message was written: `wait` holds the newest ask alone, and a result handed over after the answer replaces it" },
   "web/mcp-contract.ts": { reads: 1, why: "legacy structured handoff fallback only, no note parsing" },
   "channels/board-view.ts": { reads: 1, why: "the chat board's last line: display" },
 };
