@@ -713,3 +713,64 @@ test("changelog notes with credential scanning and per-file diffs work across pu
     rmSync(home, { recursive: true, force: true });
   }
 });
+
+test("historical versions, tamper check, credential guard, and forward rollback syncing boxes (INV-3394)", async () => {
+  const home = tempDir("org-skills-rollback-");
+  const held = new Map<string, string>([["ROLLBACK_SECRET", "vault-rollback-secret-987654321"]]);
+  const library = new OrgSkills(home, { mode: () => "organisation", held: () => held });
+  const box = diskBox(join(home, "member-box"));
+  const sync = new OrgSkillSync({
+    library,
+    boxes: () => [{ id: "b1", name: "member-box", root: ROOT, skills: `${DOCKER_WORK}/skills` }],
+    client: () => box,
+    log: () => {},
+  });
+
+  const v1Files = { "SKILL.md": skillText("Notes", "Team notes.", "Version one body."), "scripts/v1.sh": "echo v1\n" };
+  const v2Files = { "SKILL.md": skillText("Notes", "Team notes.", "Version two body."), "scripts/v2.sh": "echo v2\n" };
+  const p1 = library.publish("notes", v1Files, "p-admin", "upload", undefined, { note: "Initial" });
+  const p2 = library.publish("notes", v2Files, "p-admin", "upload", undefined, { note: "Second" });
+  assert.ok(p1.ok && p2.ok);
+  await sync.syncDue();
+  assert.match((await box.readFile(`${ROOT}/notes/SKILL.md`)).content, /Version two body\./);
+
+  assert.deepEqual(library.versions("notes").map(v => [v.version, v.act, v.note]), [[1, "publish", "Initial"], [2, "update", "Second"]]);
+  assert.deepEqual(library.filesAt("notes", 1), v1Files);
+  assert.equal(library.filesAt("notes", 99), undefined);
+
+  // Credentials and over-length rollback reasons are refused without mutating state.
+  const credRb = library.rollback("notes", 1, "p-admin", "Leaks vault-rollback-secret-987654321");
+  assert.equal(credRb.ok, false);
+  if (!credRb.ok) {
+    assert.equal(credRb.code, "credential");
+    assert.doesNotMatch(credRb.why, /vault-rollback-secret/);
+  }
+  const longRb = library.rollback("notes", 1, "p-admin", "r".repeat(MAX_NOTE_CHARS + 1));
+  assert.equal(longRb.ok, false);
+  if (!longRb.ok) assert.equal(longRb.code, "invalid");
+
+  // Forward rollback creates v3 with fromVersion: 1, preserves v1/v2 directories, and syncs boxes.
+  const rb = library.rollback("notes", 1, "p-admin", "Revert regression");
+  assert.ok(rb.ok);
+  assert.equal(rb.skill.version, 3);
+  assert.equal(rb.skill.digest, p1.skill.digest);
+  assert.equal(rb.skill.note, "Revert regression");
+  assert.equal(library.versions("notes").at(-1)?.fromVersion, 1);
+  assert.equal(library.versions("notes").at(-1)?.act, "rollback");
+  assert.deepEqual(library.filesAt("notes", 2), v2Files, "v2 directory preserved");
+  await sync.syncDue();
+  assert.match((await box.readFile(`${ROOT}/notes/SKILL.md`)).content, /Version one body\./);
+
+  // Tampered historical file fails digest verification and refuses rollback.
+  writeFileSync(join(home, "org-skills", "notes", "v2", "SKILL.md"), "tampered\n");
+  assert.equal(library.filesAt("notes", 2), undefined);
+  const tampered = library.rollback("notes", 2, "p-admin");
+  assert.equal(tampered.ok, false);
+  if (!tampered.ok) assert.equal(tampered.code, "invalid");
+
+  // Withdrawn skill cannot be rolled back directly (re-publish normally if needed).
+  assert.ok(library.withdraw("notes", "p-admin").ok);
+  const afterWithdraw = library.rollback("notes", 1, "p-admin");
+  assert.equal(afterWithdraw.ok, false);
+  if (!afterWithdraw.ok) assert.equal(afterWithdraw.code, "unknown");
+});

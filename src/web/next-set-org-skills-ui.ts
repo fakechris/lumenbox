@@ -19,7 +19,7 @@ export const NEXT_SET_ORG_SKILLS_CSS = `
 `;
 
 export const NEXT_SET_ORG_SKILLS_JS = `
-var orgSkills = { data: null, loading: false, from: "folder", box: "", boxSkills: null, template: null, note: "", changeNote: "", offers: null, declining: "", reviews: new Map() };
+var orgSkills = { data: null, loading: false, from: "folder", box: "", boxSkills: null, template: null, note: "", changeNote: "", offers: null, declining: "", reviews: new Map(), histories: new Map(), rollingBack: "" };
 
 function loadOrgSkills() {
   if (orgSkills.loading) return;
@@ -46,7 +46,7 @@ function orgSkillSetupBlock(setup) {
   if (setup.signIn) say(t("ui.next.orgSkills.setup.signedIn", { check: setup.signIn.check }));
   return part;
 }
-function keepOrgSkills(got) { orgSkills.data = got; orgSkills.note = ""; render(); }
+function keepOrgSkills(got) { orgSkills.data = got; orgSkills.note = ""; orgSkills.histories.clear(); orgSkills.rollingBack = ""; render(); }
 function orgSkillsRefused(error) { orgSkills.note = error && error.message ? error.message : String(error); render(); }
 
 /** A folder picked on this computer, as a skill's files: the folder's own name dropped, hidden files and anything that is not text left out. */
@@ -148,6 +148,56 @@ function linkedSkillOffer(waiting, params) {
   return waiting.find(function (offer) { return offer.id === params.get("orgOffer") && offer.digest === params.get("digest"); });
 }
 
+function orgSkillHistoryBlock(skill) {
+  var hist = el("details", "fold"), body = el("div", "fold-body");
+  var cacheKey = skill.slug + "@" + skill.version;
+  hist.setAttribute("data-org-skill-history", skill.slug);
+  hist.appendChild(el("summary", "", t("ui.next.orgSkills.historyTitle")));
+  var cached = orgSkills.histories.get(cacheKey);
+  var load = function () {
+    if (orgSkills.histories.get(cacheKey) === "loading") return;
+    orgSkills.histories.set(cacheKey, "loading");
+    getJson("/api/org-skills/history?slug=" + encodeURIComponent(skill.slug)).then(function (got) {
+      orgSkills.histories.set(cacheKey, got.versions || []);
+      render();
+    }, function () { orgSkills.histories.delete(cacheKey); render(); });
+  };
+  hist.addEventListener("toggle", function () { if (hist.open && !orgSkills.histories.has(cacheKey)) load(); });
+  if (cached && cached !== "loading") {
+    hist.open = true;
+    if (!cached.length) body.appendChild(el("p", "why", t("ui.next.orgSkills.historyEmpty")));
+    cached.slice().reverse().forEach(function (v) {
+      var row = el("div", "dept-row");
+      var label = "v" + v.version + " · " + (v.byName || v.by) + " · " + agoText(v.at)
+        + (v.fromVersion ? " · " + t("ui.next.orgSkills.historyFrom", { version: v.fromVersion }) : "")
+        + (v.note ? " — " + v.note : "");
+      row.appendChild(el("span", "grow", label));
+      if (v.version === skill.version) {
+        row.appendChild(el("span", "chip", t("ui.next.orgSkills.historyCurrent")));
+      } else if (v.digest !== skill.digest) {
+        var key = cacheKey + ":" + v.version;
+        var confirming = orgSkills.rollingBack === key;
+        var btn = el("button", "act", confirming ? t("ui.next.orgSkills.rollbackSure", { name: skill.name, version: v.version }) : t("ui.next.orgSkills.rollback"));
+        btn.addEventListener("click", function () {
+          if (orgSkills.rollingBack !== key) { orgSkills.rollingBack = key; render(); return; }
+          btn.disabled = true;
+          postJson("/api/org-skills/rollback", { slug: skill.slug, version: v.version }).then(function (got) {
+            toast(t("ui.next.orgSkills.rolledBack", { name: skill.name, from: v.version, version: got.version }));
+            keepOrgSkills(got);
+            setTimeout(loadOrgSkills, 4000);
+          }, function (err) { btn.disabled = false; orgSkills.rollingBack = ""; orgSkillsRefused(err); });
+        });
+        row.appendChild(btn);
+      }
+      body.appendChild(row);
+    });
+  } else {
+    body.appendChild(el("p", "why", t("ui.next.auto.reading")));
+  }
+  hist.appendChild(body);
+  return hist;
+}
+
 function orgSkillRow(skill) {
   var fold = el("details", "fold"), head = el("summary", ""), body = el("div", "fold-body"), acts = el("div", "dept-row");
   var need = el("label", ""), box = el("input"), gone = el("button", "act", t("ui.next.orgSkills.withdraw"));
@@ -182,6 +232,7 @@ function orgSkillRow(skill) {
   });
   acts.appendChild(need); acts.appendChild(gone);
   body.appendChild(acts);
+  body.appendChild(orgSkillHistoryBlock(skill));
   fold.appendChild(body);
   return fold;
 }
