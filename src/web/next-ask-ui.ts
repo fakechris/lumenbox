@@ -244,7 +244,7 @@ function secretAskBelow(box) {
     var style = typeof getComputedStyle === "function" ? getComputedStyle(at) : null;
     if (style && /auto|scroll|hidden/.test(style.overflowY)) edge = Math.min(edge, at.getBoundingClientRect().bottom);
   }
-  if (hint && !hint.hidden) edge -= hint.getBoundingClientRect().height; // what the line itself covers is not seen either
+  if (hint && !hint.hidden) edge = Math.min(edge, hint.getBoundingClientRect().top); // held at that edge, the line covers what is under it
   return Array.prototype.filter.call(list.querySelectorAll(".ask-item .ask-fields"), function (fields) { return fields.getBoundingClientRect().bottom > edge + 1; }).length;
 }
 

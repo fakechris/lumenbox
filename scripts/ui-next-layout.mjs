@@ -548,11 +548,11 @@ try {
       const s = await page.evaluate(() => {
         const port = document.querySelector("#need-focus .need-focus-body").getBoundingClientRect(), hint = document.querySelector("#need-focus .ask-below");
         const cover = hint && !hint.hidden ? hint.getBoundingClientRect().top : port.bottom;
-        const items = [...document.querySelectorAll("#need-focus .ask-item")].map(item => ({ top: item.querySelector(".ask-top").getBoundingClientRect(), input: item.querySelector("input").getBoundingClientRect() }));
+        const items = [...document.querySelectorAll("#need-focus .ask-item")].map(item => ({ top: item.querySelector(".ask-top").getBoundingClientRect(), input: item.querySelector("input").getBoundingClientRect(), fields: item.querySelector(".ask-fields").getBoundingClientRect() }));
         // A field in view: inside the dialog's edges and not under a name held at the top.
         const seen = items.filter(item => item.input.top >= port.top - 1 && item.input.bottom <= cover + 1 && (item.top.bottom <= item.input.top + 1 || item.top.top >= item.input.bottom - 1));
         return { unnamed: seen.filter(item => item.top.top < port.top - 1).length, seen: seen.length,
-          below: items.filter(item => item.input.bottom > cover + 1).length, hint: hint && !hint.hidden ? hint.textContent : "" };
+          below: items.filter(item => item.fields.bottom > cover + 1).length, hint: hint && !hint.hidden ? hint.textContent : "" };
       });
       assert.equal(s.unnamed, 0, `${where} at ${at}px: a field in view without its item's name above it`);
       assert.equal(s.below > 0, s.hint !== "", `${where} at ${at}px: ${s.below} item(s) below the edge, the line says "${s.hint}"`);

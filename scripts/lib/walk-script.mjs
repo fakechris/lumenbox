@@ -23,6 +23,7 @@ export const WORDS = {
     busy: "再生成一次季度报告", queued1: "六月的也对一下发票", queued2: "再看看六月的退款",
     sendNowBusy: "读一下年度报告", sendNowFirst: "先看五月的收据", sendNowSecond: "再核对五月的退款",
     streamed: "查一下登录为什么失败", midway: "我记得我是管理员啊",
+    streamedLive: "再查一次登录日志", midwayLive: "昨天还能登录",
     later: "催一下合同盖章", two: "建两个", local: "在本机的文件夹里跑一下 npm test", attach: "看看这个文件", sendCopy: "把草稿作为文件发给我",
     planOnly: "整理两份草稿", resumePlan: "继续",
     workerStart: "启动并行子任务检查文件", workerFollowup: "补充一条无关说明", workerPair: "把这个文件分给两个后台子任务核对",
@@ -46,6 +47,7 @@ export const WORDS = {
     busy: "Generate the quarterly report again", queued1: "And June's invoices", queued2: "June's refunds too",
     sendNowBusy: "Read the annual report", sendNowFirst: "Check May's receipts first", sendNowSecond: "Then check May's refunds",
     streamed: "Find out why sign-in fails", midway: "I am an admin, I think",
+    streamedLive: "Check the sign-in log once more", midwayLive: "It worked yesterday",
     later: "Chase the contract stamp", two: "Create two", local: "Run npm test in my folder on this computer", attach: "Have a look at this file", sendCopy: "Send me the draft as a file",
     planOnly: "Organize two drafts", resumePlan: "continue",
     workerStart: "Start a background worker to check the file", workerFollowup: "One unrelated follow-up", workerPair: "Split checking this file between two background runs",
@@ -230,6 +232,11 @@ export function reply(lang, said, turn) {
   if (has(w.sendNowBusy)) return rounds < 1 ? [call("read_file", { path: "/work/annual.txt" })] : [text(s.ok)];
   // Words shown via Tell mid-turn, then a wait so the turn stays open while the person speaks below those words (INV-2495).
   if (has(w.midway)) return [text(s.midwayDone)];
+  if (has(w.midwayLive)) return [text(s.ok)];
+  // Words told, then words streamed a while later before a step (INV-2821): the person speaks in between, and the streamed words
+  // come in while that message is still being sent.
+  if (has(w.streamedLive)) return rounds < 1 ? [call("Tell", { text: s.streamB }, "streamTell")]
+    : rounds < 2 ? [text(s.streamA, { wait: 4000 }), call("bash", { command: "grep -c denied auth-1.log" }, "grep", { wait: 3000 })] : [text(s.ok)];
   if (has(w.streamed)) return rounds < 1
     ? [call("Tell", { text: `${s.streamA}\n${s.streamB}` }, "streamTell"), call("bash", { command: "grep -c denied auth-1.log" }, "grep")]
     : [text(s.ok, { wait: 6000 })];
