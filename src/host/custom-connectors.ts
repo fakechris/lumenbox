@@ -568,14 +568,14 @@ export class CustomConnectorStore {
     return this.data.items.map(item => redactConnectorForRead(item));
   }
 
-  /** `principalId` is the roster id owners are saved under; `identity` the sign-in one a record was saved under before INV-2819. */
-  listVisible(input: { admin: boolean; principalId?: string; identity?: string; visibleBoxIds: readonly string[] }): CustomConnectorRecord[] {
+  /** `principalId` is the roster id owners are saved under; a record saved under a sign-in is nobody's provable record (INV-3391). */
+  listVisible(input: { admin: boolean; principalId?: string; visibleBoxIds: readonly string[] }): CustomConnectorRecord[] {
     if (input.admin) return this.listAll();
     const boxSet = new Set(input.visibleBoxIds);
     return this.data.items
       .filter(item =>
         item.scope === "installation"
-        || (item.ownerPrincipalId !== undefined && (item.ownerPrincipalId === input.principalId || item.ownerPrincipalId === input.identity))
+        || (item.ownerPrincipalId !== undefined && item.ownerPrincipalId === input.principalId)
         || (item.boxId !== undefined && boxSet.has(item.boxId)),
       )
       .map(item => redactConnectorForRead(item));

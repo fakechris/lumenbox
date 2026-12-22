@@ -196,11 +196,11 @@ async function skillsHealthFor(deps: SkillsHealthDeps, ctx: SkillsHealthContext)
 export function buildServerSkillsDeps(
   orchestrator: { skills: { refresh(): Promise<{ skills: readonly Skill[]; problems: readonly string[] }> }; skillsFor(b: string): { refresh(): Promise<{ skills: readonly Skill[]; problems: readonly string[] }> } },
   oauth: { connected(): readonly { provider: string }[] },
-  customConnectors: { listVisible(o: { admin: boolean; principalId?: string; identity?: string; visibleBoxIds: readonly string[] }): readonly { enabled: boolean; name: string }[] },
+  customConnectors: { listVisible(o: { admin: boolean; principalId?: string; visibleBoxIds: readonly string[] }): readonly { enabled: boolean; name: string }[] },
   vault: { list(): readonly { id: string }[] },
   orgSkills: { setup: { forBox(b: string): readonly { slug: string; state: string; lines: readonly string[] }[] }; mayConsent(b: string, by: string): boolean },
-  /** `principalId` is the roster id (`personOf`), `identity` the sign-in a connector was saved under before INV-2819. */
-  scope: { admin: boolean; principalId?: string; identity?: string; visibleBoxIds: readonly string[]; byId: string },
+  /** `principalId` is the roster id (`personOf`); a connector is visible by it alone (INV-3391). */
+  scope: { admin: boolean; principalId?: string; visibleBoxIds: readonly string[]; byId: string },
 ): SkillsHealthDeps {
   return {
     loadSkills: b => (b ? orchestrator.skillsFor(b) : orchestrator.skills).refresh(),

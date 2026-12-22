@@ -106,8 +106,6 @@ export interface AppConnectorRouteContext {
   route: string;
   locale: string;
   role: "admin" | "driver" | "viewer" | "none";
-  /** The sign-in identity, for a record saved under it before INV-2819; never a roster id. */
-  identity?: string;
   /** The roster's id of who asks (`principals.resolve`); connections and the catalog key a person by it (INV-2810, INV-2819). */
   personId?: string;
   principalName?: string;
@@ -123,9 +121,12 @@ export interface AppConnectorRouteContext {
   log?(line: string): void;
 }
 
-/** Whether a stored owner is the caller: their roster id, or the sign-in identity a record was saved under before INV-2819. */
-const isCaller = (ctx: Pick<AppConnectorRouteContext, "personId" | "identity">, owner: string | undefined): boolean =>
-  owner !== undefined && (owner === ctx.personId || owner === ctx.identity);
+/**
+ * Whether a stored owner is the caller: their roster id, and only that (INV-3391). A record saved under a sign-in is not
+ * matched through whoever holds that sign-in now, who may be somebody else; an owner nobody can prove is nobody.
+ */
+const isCaller = (ctx: Pick<AppConnectorRouteContext, "personId">, owner: string | undefined): boolean =>
+  owner !== undefined && owner === ctx.personId;
 
 function canMutateConnector(ctx: AppConnectorRouteContext, item: CustomConnectorRecord): boolean {
   if (ctx.role === "admin") return true;
@@ -351,7 +352,7 @@ export async function appConnectorRoute(deps: AppConnectorRouteDeps, ctx: AppCon
         },
       },
       {
-        route: ctx.route, role: ctx.role, personId: ctx.personId, identity: ctx.identity,
+        route: ctx.route, role: ctx.role, personId: ctx.personId,
         visibleBoxIds: ctx.visibleBoxIds, body: ctx.body, send: ctx.send,
         refusedAdmin: () => ctx.refusedAdmin?.() ?? false,
         adminActRefused: a => ctx.adminActRefused?.(a) ?? false,
@@ -381,7 +382,7 @@ export async function appConnectorRoute(deps: AppConnectorRouteDeps, ctx: AppCon
     const runtimeAll = deps.mcpStatuses();
     // A record's server is the one of its own box and name (INV-2806): a same-named server elsewhere is not its status.
     const runtimeByKey = new Map(runtimeAll.map(srv => [`${srv.box ?? ""}\u0000${srv.name}`, srv]));
-    const visible = deps.store.listVisible({ admin, principalId: ctx.personId, identity: ctx.identity, visibleBoxIds: ctx.visibleBoxIds }).map(raw => {
+    const visible = deps.store.listVisible({ admin, principalId: ctx.personId, visibleBoxIds: ctx.visibleBoxIds }).map(raw => {
       const item = !admin && raw.scope === "installation"
         ? (() => { const { command: _c, args: _a, env: _e, secretRefs: _r, ...rest } = raw; return { ...rest, secretIds: [] }; })()
         : raw;

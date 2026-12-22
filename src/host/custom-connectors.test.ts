@@ -127,7 +127,7 @@ test("appConnectorRoute enforces driver personal-sandbox isolation, Vault secret
         locale: "en",
         role: "driver",
         // Signed in on the web: the login id is not the roster id (INV-2819).
-        personId: "u-alice", identity: "web:alice@example.test",
+        personId: "u-alice",
         isOrganisation: true,
         personalBoxId: "box-alice",
         visibleBoxIds: ["box-alice"],
@@ -342,7 +342,7 @@ test("INV-2788: vault secret ownership, scoped IDs, URL/args sanitization, /api/
         route,
         locale: "en",
         role,
-        personId: principalId, identity: `web:${principalId}@example.test`, // a web sign-in, not the roster id (INV-2819)
+        personId: principalId, // the roster id, however she signed in (INV-2819)
         isOrganisation: true,
         personalBoxId: "box-alice",
         visibleBoxIds: ["box-alice"],
@@ -376,15 +376,15 @@ test("INV-2788: vault secret ownership, scoped IDs, URL/args sanitization, /api/
     const rmOwn = await call("POST /api/apps/remove", { id: ownItem.id });
     assert.equal(rmOwn.status, 200);
     assert.equal(vaultMap.has("ALICE_OWN_KEY"), true, "pre-existing secret referenced via /api/apps/custom must not be deleted");
-    // Hers by the roster id the Security center grants under, while she is signed in on the web (INV-2819); what was saved
-    // under her sign-in before is still hers; nobody else's sign-in or roster id makes it theirs.
+    // Hers by the roster id the Security center grants under (INV-2819); what was saved under a sign-in is nobody's
+    // provable key, since the sign-in may be somebody else's now (INV-3391); nobody else's roster id makes hers theirs.
     vaultMap.set("ALICE_OLD_KEY", { value: "alice-old-token", grants: [{ holder: "principal:web:u-alice@example.test" }] });
-    assert.equal((await call("POST /api/apps/custom", { secretId: "ALICE_OLD_KEY", riskAcknowledged: true })).status, 200);
+    assert.equal((await call("POST /api/apps/custom", { secretId: "ALICE_OLD_KEY", riskAcknowledged: true })).status, 403);
     assert.equal((await call("POST /api/apps/custom", { secretId: "ALICE_OWN_KEY", riskAcknowledged: true }, { personId: "u-bob", personalBoxId: "box-bob", visibleBoxIds: ["box-bob"] })).status, 403);
     const legacy = store.registerFromAskSecret({ secretId: "ALICE_ELSEWHERE", boxId: "box-old", ownerPrincipalId: "web:u-alice@example.test" });
-    const seen = (who: { principalId?: string; identity?: string }) => store.listVisible({ admin: false, visibleBoxIds: [], ...who }).some(item => item.id === legacy.id);
-    assert.equal(seen({ principalId: "u-alice", identity: "web:u-alice@example.test" }), true);
-    assert.equal(seen({ principalId: "u-bob", identity: "web:u-bob@example.test" }), false);
+    const seen = (principalId: string) => store.listVisible({ admin: false, visibleBoxIds: [], principalId }).some(item => item.id === legacy.id);
+    assert.equal(seen("u-alice"), false, "a record kept under a sign-in is nobody's (INV-3391)");
+    assert.equal(seen("u-bob"), false);
 
     // 4. Same names never collide or overwrite (INV-2806): an installation name is refused in a box rather
     // than shadowed, and two boxes' connectors of one name are two connectors with two secrets.
