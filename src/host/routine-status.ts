@@ -28,6 +28,8 @@ export interface RoutineStatus {
   nextRun: string | undefined;
   running: boolean;
   paused: boolean;
+  /** Its file says it is off: a person switched it off, whatever the host holds it for. */
+  leftOff?: true;
   /** Recurring, one-time (`@at`), or on call (INV-430): the view groups on this. */
   kind: "schedule" | "once" | "webhook" | "message";
   /** The box the routine lives in; absent means the installation's own. */

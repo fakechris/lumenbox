@@ -10,7 +10,8 @@
  * that.
  *
  * Shell text selects files for change detection only. It cannot establish authorship.
- * Legacy command guesses invalidate previous attribution until a new observed write.
+ * A legacy command guess by somebody other than the recorded writer invalidates the attribution until a
+ * new observed write. One by the writer changes nothing: written or not, the skill is still theirs (INV-3416).
  */
 
 import { existsSync, readFileSync } from "node:fs";
@@ -71,9 +72,10 @@ export class SkillProvenance {
         if (typeof record.slug === "string" && typeof record.agentId === "string") {
           const key = typeof record.boxId === "string" ? JSON.stringify([record.boxId, record.slug]) : undefined;
           if (record.tool === "bash") {
-            this.writers.delete(record.slug);
-            if (key) this.scoped.delete(key);
-            else this.legacy.delete(record.slug);
+            const drop = (from: Map<string, Writer>, at: string) => { if (from.get(at)?.agentId !== record.agentId) from.delete(at); };
+            drop(this.writers, record.slug);
+            if (key) drop(this.scoped, key);
+            else drop(this.legacy, record.slug);
             continue;
           }
           this.writers.set(record.slug, {

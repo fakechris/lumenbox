@@ -24,6 +24,7 @@ export const UI_NEXT_PRESS: Record<string, readonly [string, string]> = {
   "ui.next.chat.answeredOn": ["回复「{title}」", "Reply on “{title}”"],
   "ui.next.chat.returnedOn": ["打回「{title}」", "Sent back “{title}”"],
   "ui.next.adjust.title": ["放手程度和要等的工作", "How far it goes alone, and what it waits on"],
+  "ui.next.act.leaveOff": ["不用再开了", "Leave it off"],
   "ui.next.act.markDone": ["算它完成了", "Count it as done"],
   "ui.next.panel.markDoneFailed": ["未能结束这项工作。请查看面板里的最新状态，再决定是否继续或停止。", "Couldn't close this work. Check its latest status in the panel before deciding whether to continue or stop it."],
   "ui.next.need.answerThere": ["去对话里回答", "Answer in its conversation"],

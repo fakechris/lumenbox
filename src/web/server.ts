@@ -292,7 +292,7 @@ import { installationRoute, mergeRoute, routeErrorReply } from "./installation-r
 import { installationIdentity } from "./installation-identity.ts";
 import { adoptOperatorNotes, applyPendingMerge, doorOfIdentity, lastActiveByPrincipal, mergePaths } from "../host/self-merge.ts";
 import { operatorKey } from "../host/person.ts";
-import { personMayDrive } from "../host/turn-principal.ts";
+import { mandateMayDrive, personMayDrive } from "../host/turn-principal.ts";
 import { Principals, principalsPath, roleAtLeast, soleAdmin, type Principal, type Role } from "../host/principals.ts";
 import type { MandateWorld } from "../host/mandate.ts";
 import { blockedAnnouncement, boardView } from "../channels/board-view.ts";
@@ -861,7 +861,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
   };
   /** What a task's mandate is checked against now (INV-1457): the principal's role today and the rule set as loaded. */
   const mandateWorld = (): MandateWorld => ({
-    mayDrive: id => roleAtLeast(principals.list().find(person => person.id === id)?.role ?? principals.roleOf(id), "driver"),
+    mayDrive: id => mandateMayDrive(principals, id),
     ...(orchestrator.policy.rulesHash() !== undefined ? { rulesHash: orchestrator.policy.rulesHash()! } : {}),
   });
   /** The mandate's question for one roster id and one agent, never for a sign-in: whoever holds that now may be somebody else (INV-3378). */

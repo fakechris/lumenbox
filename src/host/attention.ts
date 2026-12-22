@@ -24,7 +24,7 @@ import { taskAudience } from "./task-audience.ts";
 
 import type { Task } from "./tasks.ts";
 import { questionFor, type WatchedQuestion } from "./question-expiry.ts"; import { agentCaseText, questionLeanText } from "./consent-case.ts";
-import { describeStale } from "./mandate.ts";
+import { describeStale, mandateHeld } from "./mandate.ts";
 import { currentFlag } from "./task-flag.ts"; import { choiceOf } from "./task-meaning.ts";
 import { claimedButNotDelivered } from "./task-deliverables.ts";
 import { DOCKER_WORK } from "./box-paths.ts"; import { openBlockers } from "./task-deps.ts";
@@ -603,9 +603,9 @@ export function attentionFor(input: AttentionInput): Attention {
     }
     if (!isLive(task) || input.agentIds && taskAudience(task,input.agentIds,input.personIds) !== "user") continue;
     // A wake the mandate refused (INV-1457): the work waits for the person whose word it was.
-    const stale = task.mandate?.stale;
+    const stale = mandateHeld(task);
     const grantor = task.mandate?.by ?? task.requester;
-    if (stale !== undefined && task.mandate?.withdrawn === undefined && isMe(grantor)) {
+    if (stale !== undefined && isMe(grantor)) {
       const requesterName = input.nameOf(grantor);
       const accessLost = stale.reasons.includes("requester-cannot-drive");
       const automatic = task.assigneeId !== undefined && task.conversation !== undefined && dispatchablePursuit(task)
@@ -669,7 +669,7 @@ export function attentionFor(input: AttentionInput): Attention {
     // A blocked task whose member wrote a request is that request, also when it offered no answers; the card draws its buttons from what is in the way.
     if (ask !== undefined && later) continue;
     const answered = task.status === "blocked" && receiptOf(task) !== undefined; // the person has said their word: the member's move now (person-word.ts)
-    if (!answered && ask !== undefined && task.status === "blocked" && stages[task.id]?.startsWith("person/") === true && task.mandate?.stale === undefined && isMe(task.requester)) {
+    if (!answered && ask !== undefined && task.status === "blocked" && stages[task.id]?.startsWith("person/") === true && stale === undefined && isMe(task.requester)) {
       const to = task.assigneeId !== undefined ? { with: input.nameOf(task.assigneeId), answer: { agentId: task.assigneeId, conversation: task.conversation ?? "main" } } : {};
       mine.push({ kind: "question", ref: task.id, stage: stages[task.id], title: ask.title, detail: askLines(ask).slice(1).join(" · "), ask, ignored: { code: "work-waits" }, ...to });
       continue;
@@ -677,7 +677,7 @@ export function attentionFor(input: AttentionInput): Attention {
     // The work waits on whoever its open question was put to: a question somebody else in the sandbox was asked is not mine to answer (INV-2329).
     const open = questionsOn(task, input.questions), asked = choiceOf(task), asksMe = asked !== undefined;
     const askedElsewhere = !asksMe && open.length > 0 && open.every(question => { const to = questionFor(question); return to !== undefined && !isMe(to); });
-    if (!answered && !askedElsewhere && stages[task.id] === "person/answer" && task.mandate?.stale === undefined && isMe(task.requester)) {
+    if (!answered && !askedElsewhere && stages[task.id] === "person/answer" && stale === undefined && isMe(task.requester)) {
       if (!asksMe && open.length > 0) continue; // the question it waits on is listed above as itself: one thing to answer, counted once
       mine.push({ kind: "question", ref: task.id, stage: stages[task.id], ...said("choose", { title: task.title }), ignored: { code: "work-waits" },
         ...(asked ? { choice: { id: asked.id, question: asked.note || task.title } } : {}),

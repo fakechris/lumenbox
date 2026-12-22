@@ -21,7 +21,7 @@ import { Principals } from "./principals.ts";
 import { childAdmission, childScope } from "./child-scope.ts";
 import { followScope, resultScope } from "./derived-execution.ts";
 import { TurnLedger } from "./resume.ts";
-import { personMayDrive, personOf, resumeRefusal, turnCaller, vaultPrincipal } from "./turn-principal.ts";
+import { mandateMayDrive, personMayDrive, personOf, resumeRefusal, turnCaller, vaultPrincipal } from "./turn-principal.ts";
 import { Vault } from "./vault.ts";
 import { apiKeyId } from "./vault-names.ts";
 
@@ -176,4 +176,15 @@ test("a fork, work handed on and its result keep the parent turn's person, also 
       assert.equal(refused !== undefined, id !== undefined, `${name}, roster id ${id}: ${refused}`);
     }
   }
+});
+
+test("a personal installation's page signed in as nobody is its owner; an organisation's is whatever the roster says (INV-3415)", () => {
+  const roster = (mode: "single-machine" | "organisation", known: Record<string, "viewer" | "driver"> = {}) => ({
+    installation: () => ({ mode }) as ReturnType<Principals["installation"]>, byId: () => undefined, isKnown: (id: string) => id in known, roleOf: (id: string) => known[id] ?? "viewer" as const,
+  });
+  assert.equal(mandateMayDrive(roster("single-machine"), "web"), true);
+  assert.equal(mandateMayDrive(roster("organisation"), "web"), false);
+  assert.equal(mandateMayDrive(roster("single-machine"), "feishu:stranger"), false, "a stranger in a chat gains nothing");
+  assert.equal(mandateMayDrive(roster("single-machine", { web: "viewer" }), "web"), false, "a roster that names it is believed");
+  assert.equal(mandateMayDrive(roster("organisation", { "web:ada": "driver" }), "web:ada"), true);
 });

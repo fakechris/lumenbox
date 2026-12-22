@@ -113,6 +113,10 @@ delivering turn for a result to accept. The AskUser path (`questionId`, §8f) is
 generalised, not replaced. The focus popover (`src/web/next-focus-ui.ts:58-134`) stops being where
 "N needs you" leads; whether it survives as a second way in is left to the implementation (§10).
 
+**What waits on the person ends where it is shown** (INV-3415, INV-3416): its row, and the message a press landed on, carry a
+press that settles it or sets it aside — count the work as done, leave the routine off, dismiss the entry until it happens
+again. A button the host would refuse is not drawn, and work already answered never asks for permission again.
+
 ## 5. When acceptance exists
 
 **Confirm / Send back is offered only for work that was set up to be accepted**, and nowhere else:

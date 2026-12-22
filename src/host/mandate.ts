@@ -95,6 +95,15 @@ export function describeStale(reasons: readonly StaleReason[]): string {
   return reasons.map(reason => REASON_TEXT[reason]).join("; ");
 }
 
+/**
+ * Why the task's mandate has to be renewed before the work goes on, or undefined when nobody need be asked: it holds, it
+ * was withdrawn, or the request was already answered, so nothing continues under it (INV-3415). Whatever the person says
+ * next on answered work opens a new turn, and that is checked again.
+ */
+export function mandateHeld(task: Pick<Task, "mandate"> & Partial<Pick<Task, "pursuit">>): NonNullable<Mandate["stale"]> | undefined {
+  return task.mandate?.withdrawn !== undefined || task.pursuit?.status === "complete" ? undefined : task.mandate?.stale;
+}
+
 export interface RevalidationResult { status: "ok" | "stale" | "withdrawn" | "unknown"; reasons?: StaleReason[]; reauthorised?: StaleReason[] }
 
 /** The task's mandate as on file, or the one a pre-mandate task is read with: the requester's explicit word. */

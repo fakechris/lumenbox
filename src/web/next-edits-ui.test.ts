@@ -91,7 +91,7 @@ function outboxPage() {
     postJson: (path: string, body: unknown) => { posts.push([path, body]); return Promise.resolve({}); },
     getJson: () => Promise.resolve({ drafts: [{ id: "d1", body: "Dear Ann, the invoice is attached." }] }),
   };
-  const page = pageFunctions([...EDITS, "inboxRow", "settle"], globals);
+  const page = pageFunctions([...EDITS, "inboxRow", "reminderEnds", "settle"], globals);
   const item = { kind: "outbox", ref: "d1", title: "Reply to Ann" };
   const draw = () => { const view = el("div"); view.appendChild(page.inboxRow!(item, false)); return view; };
   const button = (view: Node, label: string) => all(view).find(node => node.tagName === "BUTTON" && node.text === label)!;

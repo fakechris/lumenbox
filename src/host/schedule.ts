@@ -12,7 +12,7 @@ import { NOT_STARTED, RoutineHolds, previousPolicy, runsOf, tookNothing, type Ro
 import { upcomingFires } from "./schedule-time.ts";
 import { backedOffUntil, laterOf } from "./routine-backoff.ts";
 import { IDLE_OWNER, idleDays, idleReason, type IdledRoutine } from "./routine-idle.ts";
-import { hostDown, missedWindows, type NamedStall, type RoutineStall, RoutineStalls, skippedNote, stallListed, tellNow } from "./routine-stall.ts";
+import { hostDown, missedWindows, type NamedStall, type RoutineStall, RoutineStalls, RUNNER_UNAVAILABLE, skippedNote, stallListed, tellNow } from "./routine-stall.ts";
 import { listenerPrompt, routineOffered, routineToolScope, triggerPrompt } from "./routine-prompt.ts";
 import { RoutineIncidents, webhookAlert } from "./routine-incidents.ts";
 import { RoutineRouteBindings } from "./routine-route-bindings.ts";
@@ -622,7 +622,7 @@ export class Scheduler {
 
       const decision = this.runnerDecision(skill), agent = this.runnerFor(skill, decision);
       if (agent === undefined) {
-        if (due) { this.skip(skill, { code: "runner_unavailable", text: "no agent to run it: " + decision.reason }); this.stalled(skill, undefined); }
+        if (due) { this.skip(skill, { code: RUNNER_UNAVAILABLE, text: "no agent to run it: " + decision.reason }); this.stalled(skill, undefined); }
         continue;
       }
       if (skill.mode === "observe") { this.observe(skill, agent, `run as ${agent} (${describeSchedule(skill.schedule)})${skill.deliver !== undefined ? `, report to ${skill.deliver}` : ""}`); continue; }
@@ -701,7 +701,7 @@ export class Scheduler {
         lastRun: this.live.lastRun(k(skill))?.toISOString(),
         nextRun: skill.paused === true || this.holds.holdOf(k(skill)) !== undefined || this.ended(skill) !== undefined ? undefined : laterOf(nextFire(skill.schedule, this.now(), last(skill), skill.timezone), this.backedOff(skill, k(skill)))?.toISOString(),
         running: this.live.running(k(skill)),
-        paused: skill.paused === true || this.holds.holdOf(k(skill)) !== undefined,
+        paused: skill.paused === true || this.holds.holdOf(k(skill)) !== undefined, ...(skill.paused === true ? { leftOff: true as const } : {}),
         upcoming: skill.paused === true || this.holds.holdOf(k(skill)) !== undefined || this.ended(skill) !== undefined ? [] : upcomingFires(skill.schedule, this.now(), last(skill), skill.timezone).map(at => at.toISOString()),
         kind: skill.schedule.at !== undefined ? ("once" as const) : ("schedule" as const),
         ...(skill.end !== undefined ? { end: skill.end, runsCounted: this.ends.runsOf(k(skill)) } : {}), ...(this.ended(skill) !== undefined ? { ended: this.ended(skill)! } : {}),
@@ -738,7 +738,7 @@ export class Scheduler {
           lastRun: this.live.lastRun(k(skill))?.toISOString(),
           nextRun: undefined,
           running: this.live.running(k(skill)),
-          paused: skill.paused === true || this.holds.holdOf(k(skill)) !== undefined,
+          paused: skill.paused === true || this.holds.holdOf(k(skill)) !== undefined, ...(skill.paused === true ? { leftOff: true as const } : {}),
           upcoming: [],
           kind,
           boxId: skill.boxId,
