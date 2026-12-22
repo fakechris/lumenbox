@@ -10,6 +10,9 @@
 > [Box authority](130-box-authority.md) takes precedence for permissions inside and
 > across Boxes. Verify implementation separately for the version in use.
 
+Use the [design principles](132-design-principles.md) to review what the agent can resolve,
+what requires a person and how to verify delivery after recovery.
+
 The mechanisms, in enough detail to change them safely. Each section says what the thing does,
 then the decision that is easy to get wrong.
 

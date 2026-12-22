@@ -383,7 +383,7 @@ test("an opted-in Chat route sends strict false on every tool, scoped to its mod
   }
   assert.equal(parseRoutineOutcomeInput({ outcome: "done" }).ok, true);
   assert.equal(parseRoutineOutcomeInput({ outcome: "done", needsHuman: "input" }).ok, false);
-  assert.equal(parseRoutineOutcomeInput({ outcome: "blocked", needsHuman: "input" }).ok, true);
+  assert.equal(parseRoutineOutcomeInput({ outcome: "blocked", needsHuman: "input", question: "Which file should I read?" }).ok, true);
 });
 
 test("non-streaming requests propagate cancellation to fetch", async t => {

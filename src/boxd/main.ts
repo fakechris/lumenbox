@@ -655,12 +655,12 @@ const routes: Record<string, Handler> = {
   "POST /jobs": async (): Promise<{ jobs: JobStatus[] }> => ({ jobs: jobs.list() }),
   "POST /jobs/wait": async (body: JobWaitRequest): Promise<JobWaitResult> => {
     const result = await jobs.wait(body);
-    if (result === undefined) throw new Error(`No job ${body.job_id}`);
+    if (result === undefined) throw new HttpError(404, `No job ${body.job_id}`);
     return result;
   },
   "POST /jobs/kill": async (body: { job_id: string }): Promise<JobStatus> => {
     const result = jobs.kill(body.job_id);
-    if (result === undefined) throw new Error(`No job ${body.job_id}`);
+    if (result === undefined) throw new HttpError(404, `No job ${body.job_id}`);
     return result;
   },
   // An engine kept alive and spoken to (docs/81). Opened like a job — same nice, same scrubbed

@@ -23,6 +23,7 @@ import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { BoxClient, BoxError } from "../box/client.ts";
 import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
 
 useTempDirCleanup();
@@ -134,7 +135,7 @@ test("clipboard paste sends a key only after the requested display owns nonempty
   assert.equal((await write("cannot paste", true)).ok, false);
 });
 
-test("SIGTERM exits the daemon within the hard deadline even with a live keep-alive socket", async t => {
+function isolatedBoxd(t: import("node:test").TestContext) {
   const base = tempDir("agentbox-boxd-test-");
   const dirs = {
     data: join(base, "data"),
@@ -158,14 +159,25 @@ test("SIGTERM exits the daemon within the hard deadline even with a live keep-al
     BOXD_JOBS_DIR: dirs.jobs,
     BOXD_COMPONENT_LOG_DIR: dirs.logs,
   });
-  const agent = new HttpAgent({ keepAlive: true });
-  // Whatever happens below, the daemon must not outlive the test — a live child with
-  // open pipes pins the test runner the way a hung daemon pins the supervisor.
   t.after(() => {
-    agent.destroy();
     if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
     rmSync(base, { recursive: true, force: true });
   });
+  return child;
+}
+
+test("missing jobs fail before any operation, so the host need not ask anyone to verify an effect", async t => {
+  const port = await waitForListening(isolatedBoxd(t));
+  const box = new BoxClient({ baseUrl: `http://127.0.0.1:${port}`, token: "shutdown-test-token-0123456789abcdef" });
+  for (const call of [() => box.waitForJob({ job_id: "job-absent" }), () => box.killJob("job-absent")]) {
+    await assert.rejects(call, e => e instanceof BoxError && e.status === 404 && e.kind === "refused" && e.message.includes("No job job-absent"));
+  }
+});
+
+test("SIGTERM exits the daemon within the hard deadline even with a live keep-alive socket", async t => {
+  const child = isolatedBoxd(t);
+  const agent = new HttpAgent({ keepAlive: true });
+  t.after(() => agent.destroy());
   const port = await waitForListening(child);
 
   // The condition that used to pin the process: a pooled keep-alive connection that

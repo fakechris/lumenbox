@@ -411,7 +411,11 @@ test("real dispatch checks a repeated send once and makes one Outbox consent for
 test("an Outbox approval owns the input wait without suppressing a separate risk", () => {
   const opened: string[] = [];
   const marks: RoutineRunMarks = { id: "attempt", routineSlug: "daily-brief", state: "taken", parked: { draftId: "ob-1", reason: "pending" }, requestHelp: kind => opened.push(kind) };
-  dispatchRoutineOutcome({ outcome: "blocked", needsHuman: "input" }, "routine/daily", () => marks);
+  const request = { outcome: "blocked", needsHuman: "input" };
+  const separate = dispatchRoutineOutcome({ ...request, separateInput: true }, "routine/daily", () => marks);
+  assert.ok(separate.isError && separate.text.includes("question"));
+  const duplicate = dispatchRoutineOutcome(request, "routine/daily", () => marks);
+  assert.match(duplicate.text, /Outbox already holds/);
   assert.deepEqual(opened, []);
   assert.deepEqual(routineRunEnd({ result: "done" as const }, marks, undefined), { result: "blocked", code: "outbox_pending", reason: "pending" });
   dispatchRoutineOutcome({ outcome: "blocked", needsHuman: "risk", question: "The destination changed. Is the replacement correct?" }, "routine/daily", () => marks);

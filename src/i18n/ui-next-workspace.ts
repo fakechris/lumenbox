@@ -190,6 +190,7 @@ export const UI_NEXT_WORKSPACE: Record<string, readonly [zh: string, en: string]
   "ui.next.duty.input": ["等待补充资料", "Information needed"],
   "ui.next.duty.risk": ["风险待复核", "Risk review needed"],
   "ui.next.duty.repaired": ["连接已恢复。此前的事件未启动，请从来源重新触发。", "Connection restored. Retrigger the previous event at its source because it never started."],
+  "ui.next.duty.report": ["查看本次运行记录", "View run report"],
   "ui.next.duty.repair": ["管理员请在设置中修复连接后再复查。不要在对话中发送凭据。", "An admin can repair the connection in Settings before retrying. Keep credentials out of chat."],
   "ui.next.duty.note": ["补充说明或问题，请勿填写凭据", "Information or question, without credentials"],
   "ui.next.duty.resume": ["复查连接并续办", "Recheck connection and resume"],

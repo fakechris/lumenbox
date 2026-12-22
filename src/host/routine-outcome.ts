@@ -47,7 +47,7 @@ export function routineOutcomeToolDefinition(): Anthropic.Tool {
       "`done` (completed the routine's work), `noop` (checked and found nothing to act on), " +
       "`blocked` (cannot finish without external input, permission, or dependency), or " +
       "`failed` (could not complete the work). Provide a concise reason unless requesting help. Recover routine problems yourself. " +
-      "For serious risk or missing credentials or information only a person can supply, stop and report blocked with needsHuman. " +
+      "Check receipts and recover first. Use blocked with needsHuman only for a decision, missing input or confirmed missing credentials. A service error alone proves none of these. " +
       "The host contacts the owner even without messaging tools. Never put secrets in tool arguments.",
     input_schema: {
       type: "object",
@@ -59,7 +59,7 @@ export function routineOutcomeToolDefinition(): Anthropic.Tool {
         },
         alertIds: { type: "array", items: { type: "string" }, description: "Alert IDs covered by this outcome only. For partial work name only those handled, or only those needing help." },
         needsHuman: { type: "string", enum: Object.keys(helpText), description: "Only for blocked. Omit reason. Never ask for credentials in chat." },
-        question: { type: "string", description: "Required for risk. Describe the evidence and the decision only the person can make. For input, state what is missing. Shown to them in this installation only. No secrets." },
+        question: { type: "string", description: "Required for risk and input. Lead with one action only the person can take, then evidence, recommendation and consequence. Local only. No secrets." },
         separateInput: { type: "boolean", description: "True only if input is needed in addition to an existing Outbox approval." },
         reason: {
           type: "string",
@@ -72,7 +72,8 @@ export function routineOutcomeToolDefinition(): Anthropic.Tool {
 }
 
 export function parseRoutineOutcomeInput(
-  input: Record<string, unknown>
+  input: Record<string, unknown>,
+  parkedDraft?: string
 ): { ok: true; declaration: RoutineOutcomeDeclaration } | { ok: false; error: string } {
   const rawOutcome = typeof input.outcome === "string" ? input.outcome.trim() : "";
   if (!DECLARED_ROUTINE_OUTCOMES.has(rawOutcome as DeclaredRoutineOutcome)) {
@@ -91,6 +92,9 @@ export function parseRoutineOutcomeInput(
     if (outcome !== "blocked" || !isHelpKind(input.needsHuman)) return { ok: false, error: "Use blocked with needsHuman credential, risk or input." };
     // What it needs, for the person who will answer: read inside the installation, so it is cut to size and passed through the vault's redaction.
     const asked = input.needsHuman !== "credential" && typeof input.question === "string" ? redactText(input.question.replace(/\s+/g, " ").trim()).slice(0, ASKED_MAX) : "";
+    if (input.needsHuman === "input" && !asked && (!parkedDraft || input.separateInput === true)) {
+      return { ok: false, error: "Provide a question naming the missing input and what it will unblock. If you can look it up, do that first." };
+    }
     if (input.needsHuman === "risk" && !asked) {
       return { ok: false, error: "Provide a question with the risk, evidence and decision needed. If you can recover independently, continue without asking the owner." };
     }
@@ -163,10 +167,10 @@ export function dispatchRoutineOutcome(
     return active?.state === "taken" && active.authority ? { text: active.authority.text }
       : { text: "No active permission snapshot.", isError: true };
   }
-  const parsed = parseRoutineOutcomeInput(input);
+  const run = runOf?.(conversation);
+  const parsed = parseRoutineOutcomeInput(input, run?.parked?.draftId);
   if (!parsed.ok) return { text: parsed.error, isError: true };
   const { outcome, reason } = parsed.declaration;
-  const run = runOf?.(conversation);
   if (run?.state !== "taken") {
     // A turn after its run ended (a fork's result that came back late): counted for no run, and the model is told so.
     return { text: `No run of this routine is going now: the outcome ${outcome} counts for no run. Say it plainly in your reply.` };
