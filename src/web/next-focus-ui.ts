@@ -1,6 +1,6 @@
 import { NEXT_LAND_CSS, NEXT_LAND_JS } from "./next-land-ui.ts";
 /**
- * Inline decision checkpoints and the centered focus decision popover (INV-2546, docs/115).
+ * The centered focus decision popover, and how a checklist in a message is drawn (INV-2546, docs/115).
  *
  * Instead of pinning a permanent 160–200 px dock box above the composer whenever anything waits,
  * the conversation keeps a single-line floating pill at the top ("<agent> · N needs you").
@@ -38,10 +38,6 @@ export const NEXT_FOCUS_CSS = `${NEXT_LAND_CSS}
 .need-focus-body .elsewhere:hover { text-decoration: underline; }
 .need-focus-body .acts { margin-top: 6px; gap: 8px; }
 .need-focus-body .more { display: flex; flex-direction: column; gap: 8px; }
-.bubble-status { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; margin-bottom: 6px; }
-.bubble-status::before { content: ""; width: 7px; height: 7px; border-radius: 50%; flex: none; }
-.bubble-status.status-need { color: var(--warn); } .bubble-status.status-need::before { background: var(--warn); }
-.bubble-status.status-done { color: var(--ok); } .bubble-status.status-done::before { background: var(--ok); }
 .decision-item { list-style: none; }
 .decision-item.decision-done { color: var(--muted); text-decoration: line-through; }
 .decision-mark { color: var(--muted); }
@@ -175,18 +171,14 @@ function renderFocusNeed(agent) {
 }
 
 /**
- * A checklist in an agent's message (INV-2546): a badge — "Needs you" until every line is marked done — and each \`[ ]\` / \`[x]\`
- * line of the list the message renders given a mark in place of its brackets (INV-2561). Only the brackets change: the line's
- * own words, formatting, links and continuation lines stay as rendered, and nothing is drawn a second time. Each line is words
- * with the mark the agent wrote, never a control (INV-2562): nothing the host records ties a line to a task, and a title is only
- * a guess. So the badge and the marks are as the agent wrote them; that they do not follow the work once it is done is INV-2565,
- * open until a line's task is recorded when the message is written.
+ * A checklist in an agent's message (INV-2561): each \`[ ]\` / \`[x]\` line of the list the message renders is given a mark in
+ * place of its brackets. Only the brackets change: the line's own words, formatting, links and continuation lines stay as
+ * rendered. The mark is the one the agent wrote, and a line is words, never a control (INV-2562). The host says nothing of
+ * its own here, neither that a line waits on the person nor that it is done: which work a line is about is recorded nowhere
+ * (INV-2565). What waits on a person is in "Needs you", which reads the work itself.
  */
-function renderDecisionCheckpoints(node, decisions) {
-  if (!decisions || !decisions.length) return;
+function drawChecklist(node) {
   if (node.querySelectorAll) Array.prototype.slice.call(node.querySelectorAll("li")).forEach(markChecklistLine);
-  var allDone = decisions.every(function (item) { return !!item.addressed; });
-  node.insertBefore(el("div", "bubble-status " + (allDone ? "status-done" : "status-need"), t(allDone ? "ui.next.need.addressed" : "ui.next.need.pending")), node.firstChild);
 }
 
 /** A rendered list item that opens with \`[ ]\` or \`[x]\`: the brackets become a mark; the rest of the item is not touched. */

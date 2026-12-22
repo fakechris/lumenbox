@@ -341,9 +341,7 @@ function bubble(entry, bare) {
   // Where a request came from when it was not typed here: the chat it arrived through, or a routine.
   if (entry.source && !isRoutineBrief) node.insertBefore(doorMark(entry.source) || el("div", "why", t("ui.next.chat.source." + entry.source)), node.firstChild);
   (entry.files || []).forEach(function (file) { toldFile(file, entry.conversation || chat.conversation).forEach(function (one) { node.appendChild(one); }); });
-  if (entry.role === "assistant" && entry.decisions && entry.decisions.length && typeof renderDecisionCheckpoints === "function") {
-    renderDecisionCheckpoints(node, entry.decisions);
-  }
+  if (entry.role === "assistant" && typeof drawChecklist === "function") drawChecklist(node);
   if (entry.role === "assistant" && typeof entry.text === "string" && typeof renderEntityPills === "function") {
     renderEntityPills(node, entry.text);
   }
