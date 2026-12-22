@@ -864,6 +864,7 @@ export class Orchestrator {
         ? undefined
         : (options.steps ?? new StepLedger(stepLedgerPath(), line => console.error(`[turn-steps] ${line}`)));
     this.policy.settlements.on(({ approval, ending }) => {
+      this.usage.calls.answered(approval, ending.how);
       // A parked turn continues from the waiting step and settles it itself, reading the
       // ledger as it wakes; any other step waiting on this answer closes here (INV-798).
       if (this.parked.has(approval.id)) this.continueParked(approval.id, ending);
