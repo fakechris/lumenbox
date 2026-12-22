@@ -45,10 +45,18 @@ export function upgradeRunners(runners: RoutineRunners, box: string, world: Upgr
 }
 
 /** The host's side of the runner records: what the scheduler reads, and what an agent's save writes. */
-export function runnerRecords(
-  host: { registry: AgentRegistry; skillsFor: (box: string) => { current(): SkillsLoad } },
-  options: { routineRunners?: RoutineRunners | null; skillProvenance?: unknown },
-) {
+type RunnerHost = { registry: AgentRegistry; skillsFor: (box: string) => { current(): SkillsLoad } };
+type RunnerOptions = { routineRunners?: RoutineRunners | null; skillProvenance?: unknown };
+const made = new WeakMap<RunnerHost, ReturnType<typeof makeRunnerRecords>>();
+
+/** One per host, made on first use: by then the host's registry and options are in place. */
+export function runnerRecords(host: RunnerHost, options: RunnerOptions): ReturnType<typeof makeRunnerRecords> {
+  let records = made.get(host);
+  if (records === undefined) { records = makeRunnerRecords(host, options); made.set(host, records); }
+  return records;
+}
+
+function makeRunnerRecords(host: RunnerHost, options: RunnerOptions) {
   const kept = options.skillProvenance !== null, runLedgerPath = scheduleLogPath();
   const provenancePath = kept ? join(agentboxHome(), "skill-provenance.jsonl") : null;
   const records = options.routineRunners ?? new RoutineRunners(options.routineRunners === null ? null : join(agentboxHome(), "routine-runners.jsonl"));
@@ -56,7 +64,7 @@ export function runnerRecords(
   const boxOf = (id: string) => registry.has(id) ? registry.boxOf(id).id : undefined;
   let wroteMemo: ReturnType<typeof legacyWriters> | undefined;
   /** The writer ledger as it was read before runner records existed. */
-  const wrote = (slug: string, box: string) => (wroteMemo ??= legacyWriters(provenancePath, boxOf))(slug, box);
+  const wrote = (slug: string, box: string) => { wroteMemo ??= legacyWriters(provenancePath, boxOf); return wroteMemo(slug, box); };
   /** The records, with this sandbox's older routines given theirs first, once its routines have been read. */
   const runnersIn = (box: string): RoutineRunners => {
     const runners = records, loaded = host.skillsFor(box).current();

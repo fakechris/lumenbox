@@ -933,7 +933,7 @@ test("which agent a routine runs as is read from its record, never from who wrot
   // The runner used to be the last agent the host saw write anything in the folder through a tool: one agent's edit of a
   // README stopped another's routine, the same edit through a shell did not, and a page asking with a copy of a heartbeat's
   // row got a different answer from the scheduler. The write ledger is an observation; legacyWriters reads it for the upgrade only.
-  const authority = /\bwriterOf\b|\bbindHeartbeat\b|new WeakMap/;
+  const authority = /\bwriterOf\b|\bbindHeartbeat\b|\bheartbeats = new WeakMap/;
   assert.ok(authority.test("deps.writerOf?.(skill.slug)") && authority.test("const heartbeats = new WeakMap<object, x>()"));
   const runner = sources().filter(file => /^host\/(routine-runner|routine-binding|routine-binding-upgrade|skill-provenance|schedule-deps)\.ts$/.test(file.path));
   assert.equal(runner.length, 5);

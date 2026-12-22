@@ -694,8 +694,7 @@ export class Orchestrator {
     }),
   });
 
-  private kept?: RunnerRecords;
-  runners(): RunnerRecords { return this.kept ??= runnerRecords(this, this.options); }
+  runners(): RunnerRecords { return runnerRecords(this, this.options); }
 
   readonly scheduler = new Scheduler({
     scopeBox: agent => this.boxFor(agent),
