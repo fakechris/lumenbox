@@ -313,11 +313,11 @@ test("INV-2792: personal install usability & box: migration, per-owner site isol
     assert.equal(vault.resolve(aliceId, { agentId: "agent-a", principalId: "u-alice" }), "alice-pw");
     assert.equal(vault.resolve(bobId, { agentId: "agent-b", principalId: "u-bob" }), "bob-pw");
 
-    // Admin explicitly targeting Alice's secret ID is refused (does not overwrite Alice's personal secret)
+    // Admin explicitly targeting Alice's secret ID is refused, held or not (does not overwrite Alice's personal secret)
     const adminOverwriteAlice = await call("POST /api/secure-store/save", "admin", {
       id: aliceId, kind: "website", domains: "github.com", value: "hijacked", scope: "personal",
     }, { principalId: "u-admin", personalBoxId: "box-admin" });
-    assert.equal(adminOverwriteAlice.status, 403);
+    assert.deepEqual([adminOverwriteAlice.status, adminOverwriteAlice.body.code], [400, "secret-id-reserved"]);
     assert.equal(vault.resolve(aliceId, { agentId: "agent-a", principalId: "u-alice" }), "alice-pw");
 
     // INV-2822: two long sites that differ only past the 64th character of their id are two secrets, not one overwriting the other.
@@ -325,7 +325,7 @@ test("INV-2792: personal install usability & box: migration, per-owner site isol
     const longSite = (region: string) => call("POST /api/secure-store/save", "driver", { kind: "website", domains: `quarterly-reports.department-of-regional-statistics.${region}.example.org`, value: `pw-${region}` }, alice);
     const east = await longSite("east"), west = await longSite("west");
     assert.notEqual(east.body.item.id, west.body.item.id);
-    assert.ok(east.body.item.id.length <= 64 && west.body.item.id.length <= 64);
+    assert.ok(east.body.item.name.length <= 64 && west.body.item.name.length <= 64);
     assert.deepEqual([east.body.item.id, west.body.item.id].map(id => vault.resolve(id, { agentId: "agent-a", principalId: "u-alice" })), ["pw-east", "pw-west"]);
     // A value of only spaces is no value.
     const blank = await call("POST /api/secure-store/save", "driver", { kind: "website", domains: "blank.example.org", value: "   " }, alice);
@@ -333,8 +333,51 @@ test("INV-2792: personal install usability & box: migration, per-owner site isol
     // Somebody else's secret answers a save without a value exactly as one that does not exist: it cannot be probed (INV-2793).
     const bob = { principalId: "u-bob", personalBoxId: "box-bob" };
     const probe = async (id: string) => { const answer = await call("POST /api/secure-store/save", "driver", { kind: "website", id, domains: "github.com" }, bob); return [answer.status, answer.body.code]; };
-    assert.deepEqual(await probe(aliceId), await probe("site_nobody_github_com"));
-    assert.deepEqual(await probe(aliceId), [400, "value-required"]);
+    vault.setSecret({ id: "site_held_by_alice", value: "alice-old", domains: ["github.com"], grants: [{ holder: "principal:u-alice" }] });
+    assert.deepEqual(await probe("site_held_by_alice"), await probe("site_nobody_github_com"));
+    assert.deepEqual(await probe("site_held_by_alice"), [400, "value-required"]);
+    // Alice's own login is edited where it is, by the id she was given.
+    const again = await call("POST /api/secure-store/save", "driver", { kind: "website", id: aliceId, domains: "github.com", value: "alice-new" }, { principalId: "u-alice", personalBoxId: "box-alice" });
+    assert.equal(again.body.item.id, aliceId);
+    assert.equal(vault.resolve(aliceId, { agentId: "agent-a", principalId: "u-alice" }), "alice-new");
+});
+
+test("INV-3380: a member's save under any explicit id answers the same whether or not another member holds that id", async () => {
+  const dir = tempDir("inv3380-");
+  const vaultWith = (name: string, held: boolean) => {
+    const vault = new Vault(join(dir, `${name}.json`), join(dir, `${name}.jsonl`));
+    if (held) for (const [id, domains] of [["TEAM_KEY", undefined], ["shared_login", ["shop.example"]], [`l${"o".repeat(63)}`, ["shop.example"]]] as const) {
+      vault.setSecret({ id, value: `ada-${id}`, username: "ada", grants: [{ holder: "principal:u-ada" }], ...(domains ? { domains: [...domains] } : {}) });
+    }
+    return vault;
+  };
+  const save = async (vault: Vault, body: Record<string, unknown>) => {
+    let answer: { status: number; body: any } = { status: 0, body: null };
+    const deps = { vault, neededBy: () => ({}) } as unknown as SecurityCenterDeps;
+    await securityCenterRoute(deps, {
+      route: "POST /api/secure-store/save", role: "driver", principalId: "u-bo", isOrganisation: true, personalBoxId: "box-bo", visibleBoxIds: ["box-bo"], ownAgentIds: ["agent-bo"], seesAgent: () => true,
+      body: async () => body, send: (status, reply) => { answer = { status, body: reply }; }, refusedAdmin: () => false, adminActRefused: () => false, log: () => {},
+    });
+    return answer;
+  };
+  const free = vaultWith("free", false), taken = vaultWith("taken", true);
+  const before = taken.list(), saved: [string, string][] = [];
+  for (const scope of [undefined, "personal"]) {
+    for (const [kind, id, name] of [["api", "TEAM_KEY", "TEAM_KEY"], ["website", "shared_login", "shared_login"], ["website", `l${"o".repeat(80)}`, undefined]] as const) {
+      const body = { kind, id, value: "bo-value", ...(kind === "website" ? { domains: "shop.example", account: "bo@example.test" } : {}), ...(scope ? { scope } : {}) };
+      const [a, b] = [await save(free, body), await save(taken, body)];
+      assert.equal(a.status, 200, `${kind} ${id} ${scope}`);
+      assert.deepEqual(b, a, `${kind} ${id} ${scope}`);
+      if (name) saved.push([name, a.body.item.id]);
+    }
+  }
+  const bo = { agentId: "agent-bo", principalId: "u-bo" }, ada = { agentId: "agent-ada", principalId: "u-ada" };
+  for (const [name, id] of saved) {
+    assert.equal(taken.resolve(taken.commandId(name, "u-bo"), bo), "bo-value");
+    assert.equal(taken.resolve(taken.commandId(name, "u-ada"), ada), `ada-${name}`, "the earlier record stays its holder's");
+    assert.equal(taken.resolve(id, ada), undefined);
+  }
+  assert.deepEqual(taken.list().filter(row => before.some(old => old.id === row.id)), before);
 });
 
 test("INV-2808: on an organisation the signed-out operator's page read and start leave box: grants alone, and its personal save is refused", async () => {

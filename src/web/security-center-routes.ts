@@ -16,7 +16,7 @@ import type { SiteSessionRecord } from "../protocol/browser-session.ts";
 import type { BrowserRequest, BrowserResponse } from "../protocol/index.ts";
 import type { PolicyGate } from "../host/policy.ts";
 import type { Orchestrator } from "../host/orchestrator.ts";
-import { apiKeyId, commandName, internalName } from "../host/vault-names.ts";
+import { apiKeyId, commandName, internalName, nameHandedBack, ownLoginId } from "../host/vault-names.ts";
 import { isOrgSecretId } from "../host/org-connectors.ts";
 import { apiError } from "./api-error.ts";
 import type { BrowserSessionsDeps } from "./browser-sessions-routes.ts";
@@ -319,7 +319,13 @@ export async function securityCenterRoute(deps: SecurityCenterDeps, ctx: Securit
       ctx.send(400, apiError("security-personal-needs-person"));
       return true;
     }
-    const name = deriveSecretId(kind, String(body.id ?? ""), domains, label, ownerTagFor(ctx, scopeChoice), deps.vault.list());
+    const asked = nameHandedBack(String(body.id ?? "").trim(), ctx.principalId);
+    if (asked === undefined) {
+      ctx.send(400, apiError("secret-id-reserved"));
+      return true;
+    }
+    const name = deriveSecretId(kind, asked, domains, label, ownerTagFor(ctx, scopeChoice),
+      deps.vault.list().filter(row => canSaveOverSecret(row, ctx, scopeChoice))); // only what this caller holds may shape the id (INV-3380)
 
     if (kind === "website" && domains.length === 0) {
       ctx.send(400, apiError("security-site-required"));
@@ -336,9 +342,14 @@ export async function securityCenterRoute(deps: SecurityCenterDeps, ctx: Securit
 
     const holder = scopeChoice === "organisation" ? "*" : `principal:${ctx.principalId}`;
     const entries = deps.vault.list();
-    // An old client editing a literal entry without selecting a scope must not silently create a shadow.
-    const legacyEdit = body.scope === undefined && entries.some(row => row.id === name);
-    const id = kind === "api" && ctx.isOrganisation && !legacyEdit ? apiKeyId(entries, name, holder) : name;
+    const plain = entries.find(row => row.id === name);
+    const editable = plain !== undefined && canSaveOverSecret(plain, ctx, scopeChoice);
+    // An old client editing a literal entry without selecting a scope must not silently create a shadow of its own entry
+    // or the organisation's. Another member's is neither, and answers as no entry does (INV-3380).
+    const legacyEdit = body.scope === undefined && plain !== undefined && (editable || isOrgScoped(plain));
+    const id = !ctx.isOrganisation || legacyEdit ? name
+      : kind === "api" ? apiKeyId(entries, name, holder)
+      : scopeChoice === "personal" && ctx.principalId ? ownLoginId(name, ctx.principalId, editable) : name;
     if (!id) {
       ctx.send(400, apiError("secret-id-reserved"));
       return true;

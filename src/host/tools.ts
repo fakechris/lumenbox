@@ -1786,13 +1786,15 @@ evidence: {
         "the box types it in a way the page's scripts cannot watch, and the outline you get " +
         "back shows the field as <redacted>. It works only on a page whose host the secret " +
         "was configured for, and only if the secret is granted to you — otherwise it is " +
-        "refused and says why. Use it for passwords, API keys and card numbers; never type " +
-        "those with browser_act.",
+        "refused and says why, naming the site logins you do have. For the account name saved " +
+        "with a login, pass part \"username\" for its field, then fill the password. Use it for " +
+        "passwords, API keys and card numbers; never type those with browser_act.",
       input_schema: {
         type: "object",
         properties: {
           ref: { type: "string", description: "The field's handle from the outline, e.g. e2." },
           secret: { type: "string", description: "The vault secret id, e.g. GITHUB_PASSWORD." },
+          part: { type: "string", enum: ["password", "username"], description: "Default password." },
           snapshot: { type: "string", description: "The id of the outline the ref came from." },
         },
         required: ["ref", "secret"],
@@ -3492,20 +3494,28 @@ async function invokeTool(name: string, input: Record<string, unknown>, context:
       // Resolved by the host against the agent's grants, audited in the vault as any
       // resolution is. The value goes to the box and nowhere else: not into this result,
       // not into the transcript, not through keystrokes.
-      const value = context.vault.resolve(secretId, {
+      const part = input.part === "username" ? "username" : "password";
+      // A name is looked up at this person's own address first, as a command's secret is (INV-3380).
+      const principal = vaultPrincipal(context.caller), address = context.vault.commandId(secretId, principal.principalId);
+      const asker = {
         agentId: context.agent.id,
-        agentName: context.agent.profile.name, ...vaultPrincipal(context.caller),
+        agentName: context.agent.profile.name, ...principal,
         // The box's bundles grant it (INV-420/INV-539); an agent's own scope is not a
         // subject of authority any more. See the RunOnHost path for the whole reason.
         scopeGrants: context.bundles?.grantsSecret(boxOfAgent(context), secretId) === true,
-      });
+      };
+      const value = part === "username" ? context.vault.usernameOf(address, asker) : context.vault.resolve(address, asker);
+      if (value === undefined && part === "username" && context.vault.covers(address, asker)) {
+        return { text: outcomeLine("refused", `${secretId} was saved without an account name. Ask the person which account it is for`), isError: true };
+      }
       if (value === undefined) {
+        const logins = context.vault.loginsFor(asker).map(login => `${login.name} (${login.domains.join(", ")})`);
         return {
-          text: outcomeLine("refused", `${secretId} is not a secret granted to you (or does not exist). Ask the person to add it under Settings → Team → Secrets, granted to you and with the sites it may be filled into`),
+          text: outcomeLine("refused", `${secretId} is not a secret granted to you (or does not exist). ${logins.length > 0 ? `Site logins you may fill: ${logins.slice(0, 20).join("; ")}. Otherwise ask` : "Ask"} the person to add it under Settings → Team → Secrets, granted to you and with the sites it may be filled into`),
           isError: true,
         };
       }
-      const domains = context.vault.domainsOf(secretId);
+      const domains = context.vault.domainsOf(address);
       context.policy?.taint.mark(context.turnId ?? "", "vault");
       try {
         const result = await box.browser({
@@ -3519,15 +3529,17 @@ async function invokeTool(name: string, input: Record<string, unknown>, context:
           ...(typeof input.snapshot === "string" && input.snapshot !== "" ? { snapshot: input.snapshot } : {}),
         });
         const outcome = actionOutcome(result, true);
+        // The page may repeat the account name beside the field it was typed into; the redactor knows values, not names.
+        const unnamed = (text: string) => (part === "username" ? text.split(value).join("<redacted>") : text);
         return {
           outcome, delivery: result.progress?.delivery,
           isError: outcome !== "ok",
           text: [
-            `${outcomeLine(outcome)} Secret fill for ${secretId} into ${ref} was requested; inspect the redacted field before continuing.`,
+            `${outcomeLine(outcome)} Secret fill for ${secretId}${part === "username" ? "'s account name" : ""} into ${ref} was requested; inspect the redacted field before continuing.`,
             `${result.snapshot_id !== undefined ? `Snapshot ${result.snapshot_id}: ` : ""}${result.title || "(untitled)"} — ${result.url}`,
             ...(result.note !== undefined ? [result.note] : []),
             result.snapshot,
-          ].join("\n\n"),
+          ].map(unnamed).join("\n\n"),
         };
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
