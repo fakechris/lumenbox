@@ -212,9 +212,10 @@ export class McpTokenStore {
   revokeFor(ids: readonly string[], signInOnly = false, by = "directory"): number {
     const before = this.tokens.length, at = new Date().toISOString();
     const ends = (entry: StoredToken) => ids.includes(entry.principalId) && !(signInOnly && entry.via === "person");
-    const gone = this.tokens.filter(ends);
+    const gone = this.tokens.filter(ends), kept = this.tokens;
     this.tokens = this.tokens.filter(entry => !ends(entry));
-    if (this.tokens.length !== before) this.save();
+    // A write that fails leaves them in force here too, so the caller's refusal is the whole truth (INV-3398).
+    if (this.tokens.length !== before) try { this.save(); } catch (error) { this.tokens = kept; throw error; }
     for (const entry of gone) {
       if (entry.kind === undefined) this.record({ at, event: "revoked", kind: "side-door", for: entry.principalId, label: entry.label, by, reason: "access-ended" });
       else this.record({ at, event: "revoked", kind: entry.kind, id: entry.id!, for: entry.principalId, label: entry.label, by, reason: "access-ended" });

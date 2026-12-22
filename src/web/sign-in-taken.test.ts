@@ -6,6 +6,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { Principals } from "../host/principals.ts";
 import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
@@ -26,8 +27,13 @@ function installation() {
     { id: "bo", name: "Bo", role: "driver", identities: ["web:bo"], anchors: [] },
     { id: "admin", name: "Admin", role: "admin", identities: ["web:admin"], anchors: [] },
   ]);
-  return { principals, tokens, ledger, ended };
+  return { dir, principals, tokens, ledger, ended };
 }
+
+/** Moves web:ada from Ada to Bo, as an Admin would. */
+const moveToBo = (principals: Principals) => principals.save(principals.list().map(person =>
+  person.id === "ada" ? { ...person, identities: person.identities.filter(identity => identity !== "web:ada") }
+    : person.id === "bo" ? { ...person, identities: [...person.identities, "web:ada"] } : person), undefined, "admin");
 
 test("a token minted from a sign-in keeps working while the sign-in stays with its holder", () => {
   const { principals, tokens, ledger } = installation();
@@ -61,4 +67,27 @@ test("a sign-in moved to another person ends the tokens minted from it: never Bo
   principals.save(principals.list().map(person => person.id === "ada" ? { ...person, identities: [] } : person));
   assert.equal(tokens.personFor(fromChat, principals), undefined);
   assert.equal(tokens.personFor(forAda, principals), "ada");
+});
+
+test("when the tokens cannot be ended, the move is refused and the roster is the old one, on disk too", () => {
+  const { dir, principals, tokens } = installation();
+  const fromSignIn = tokens.mint("web:ada", "laptop").token;
+  mkdirSync(join(dir, "mcp-tokens.json.partial")); // the token ledger cannot be written
+  assert.throws(() => moveToBo(principals), /roster was not changed: what web:ada made could not be ended/);
+  assert.equal(principals.resolve("web:ada").id, "ada");
+  assert.equal(new Principals(join(dir, "principals.json")).resolve("web:ada").id, "ada", "nothing new was written");
+  assert.equal(tokens.personFor(fromSignIn, principals), "ada", "still Ada's, as the roster still says");
+});
+
+test("a crash between ending the tokens and writing the roster leaves the old roster and no live old token", () => {
+  const { dir, principals, tokens } = installation();
+  const fromSignIn = tokens.mint("web:ada", "laptop").token;
+  // The tokens end, then the roster write fails: what a process that dies in between leaves on disk.
+  mkdirSync(join(dir, `principals.json.${process.pid}.tmp`));
+  assert.throws(() => moveToBo(principals));
+  // Started again from disk.
+  const reloaded = new Principals(join(dir, "principals.json"));
+  const reread = new McpTokenStore(join(dir, "mcp-tokens.json"), () => {}, () => {}, () => {});
+  assert.equal(reloaded.resolve("web:ada").id, "ada", "the old roster");
+  assert.equal(reread.personFor(fromSignIn, reloaded), undefined, "the old token is dead: it never comes back as anyone");
 });
