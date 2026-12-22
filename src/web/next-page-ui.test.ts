@@ -2105,8 +2105,9 @@ test("a result waiting for the person says where it came from and what was repor
 
 test("beside the message a reminder came from, the work can be ended and not only opened (INV-3415)", () => {
   const t = (key: string) => key;
+  const el = (tag: string, cls = "", text = "") => Object.assign(fakeEl(tag, cls, text), { classList: { add: () => {} } });
   const buttons = (kind: string | undefined) => {
-    const act = pageFunction("landedAct", { el: fakeEl, t, chat: { landed: "t9", agentId: "mia" }, dockEntries: () => [], taskRows: () => [{ id: "t9" }], openPanel: () => {}, openFocusNeed: () => {},
+    const act = pageFunction("landedAct", { el, t, chat: { landed: "t9", agentId: "mia" }, dockEntries: () => [], taskRows: () => [{ id: "t9" }], openPanel: () => {}, openFocusNeed: () => {},
       next: { agents: { mia: {} }, mine: kind ? [{ kind, ref: "t9" }] : [], unread: [] }, markDoneButton: () => fakeEl("button", "act", "done") }) as () => { kids: { text: string }[] };
     return act().kids.map(kid => kid.text);
   };
@@ -2124,7 +2125,7 @@ test("a draft, a proposal to close, and a nudge are decided on their own inbox r
   // Work that waits on the person is answered on its row, with the buttons its card has (INV-2189): drawn by the same two functions.
   const waiting = [{ id: "t5", status: "blocked", ask: { kind: "do" } }, { id: "t6", status: "review", reading: { phase: "review" } }];
   const t = (key: string) => key;
-  const owedText = pageFunction("owedText", { t, next: { rows: [] }, reauthorizationLine: () => "why" });
+  const owedText = pageFunction("owedText", { t, next: { rows: [] }, reauthorizationLine: () => "why", stallWay: () => "why" });
   assert.equal(owedText({ kind: "waiting", requestWait: "handoff", detail: "fallback" }), "ui.wr.blocker.handoff");
   const inboxRow = pageFunction("inboxRow", {
     el, t, itemTitle: titleOf(), owedText, initial: () => "A", isTask: () => true, openPanel: () => {}, openChat: () => {}, failed: () => {}, settle: () => {}, inboxPlace: () => null,
