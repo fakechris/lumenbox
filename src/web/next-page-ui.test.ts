@@ -4359,7 +4359,7 @@ test("top floating pill opens centered focus decision popover, inline checkpoint
   assert.deepEqual([partialBubble.kids[0]!.cls, partialBubble.kids[0]!.text], ["bubble-status status-need", "ui.next.need.pending"]);
   const items = partialBubble.kids[1]!.kids.map(li => li.kids[0]!);
   assert.deepEqual(items.map(item => item.cls), ["decision-anchor decision-done", "decision-anchor", "decision-anchor", "decision-anchor decision-words"], "the done work struck through by its id, not its title");
-  items.slice(0, 3).forEach(item => item.press!());
+  for (const item of items.slice(0, 3)) item.press!();
   assert.deepEqual(opened, ["panel:t1", "focus:t2", "panel:t3"], "waiting here opens its card; anything else its own panel, never somebody else's card");
   assert.equal(items[3]!.press, undefined, "an item about no work is words, not a button that does nothing");
   const doneBubble = makeBox("msg");
