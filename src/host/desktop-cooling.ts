@@ -20,3 +20,9 @@ export function coolingSeconds(cooling: DesktopCooling): number {
 export function desktopCoolingText(cooling: DesktopCooling): string {
   return `This agent's desktop failed to start moments ago and the box tries it again in ${coolingSeconds(cooling)} s; wait that long, then retry (the box itself is reachable). ${cooling.detail}`;
 }
+
+/** An agent's turn needs its desktop: throws, saying a wait as a wait and anything else as before. */
+export function requireDesktop(started: number | DesktopCooling | undefined): void {
+  if (started === undefined) throw new Error("Could not start this agent's desktop. Check the box connection and retry.");
+  if (typeof started !== "number") throw new Error(desktopCoolingText(started));
+}
