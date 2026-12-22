@@ -24,7 +24,7 @@
  * whose use leaves no trace is the thing an audit exists to prevent.
  */
 
-import { commandId, internalName, matchesMember } from "./vault-names.ts";
+import { commandId, internalName, matchesMember, commandName } from "./vault-names.ts";
 import { appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { agentboxHome } from "../config.ts";
@@ -325,13 +325,19 @@ export class Vault {
     return this.secrets.find(secret => secret.id === id)?.kind;
   }
 
-  /** Usable login username for a website credential when a live grant covers the caller (INV-2792). */
-  usernameOf(id: string, caller: VaultCaller & { scopeGrants?: boolean }, now: Date = new Date(), where: SecretUse = "host"): string | undefined {
-    const secret = this.secrets.find(s => s.id === id);
-    if (!secret?.username) return undefined;
-    const allowed = (where === "host" && !internalName(id) && caller.scopeGrants === true)
-      || secret.grants.some(grant => grantCovers(grant, caller, now.getTime(), where));
-    return allowed && ownKey(id, caller) ? secret.username : undefined;
+  /** The account name saved with a website login (INV-2792), under the same grants and the same audit line as its password. */
+  usernameOf(id: string, caller: Parameters<Vault["resolve"]>[1], now: Date = new Date()): string | undefined {
+    return this.resolve(id, caller, now) === undefined ? undefined : this.secrets.find(s => s.id === id)?.username;
+  }
+
+  /**
+   * The website logins this caller may fill, by the name it asks for and the sites each is for: what an agent is told when
+   * it names one that is not there. `scopeGrants` answers for each name on its own: a box's grant of one says nothing of
+   * the next. Never a value.
+   */
+  loginsFor(caller: VaultCaller, scopeGrants: (id: string) => boolean, now: Date = new Date()): { name: string; domains: string[] }[] {
+    return this.secrets.filter(secret => (secret.domains?.length ?? 0) > 0 && this.covers(secret.id, { ...caller, scopeGrants: scopeGrants(secret.id) }, now))
+      .map(secret => ({ name: commandName(secret.id), domains: [...secret.domains!] }));
   }
 
   /**
