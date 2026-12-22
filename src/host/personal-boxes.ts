@@ -57,6 +57,7 @@ export type BoxUpgrade = {
 };
 
 export interface PersonalBoxDriver {
+  relayEndpoint?(record: PersonalBoxRecord): string;
   /** Read live platform resources only. A name, desired manifest or healthy daemon cannot attest isolation. */
   isolatedInstance?(record: PersonalBoxRecord, endpoint: string): Promise<string | undefined>;
   upgrade?(record: PersonalBoxRecord, hooks: BoxUpgrade): Promise<import("../box/box-update.ts").UpdateResult>;
@@ -238,6 +239,16 @@ export class PersonalBoxes {
             .map((row) => row.id),
         ),
     );
+  }
+  /** Only the cluster driver's own Service may receive a job route. This grants no shell or MCP privileges. */
+  relayTarget(box: BoxEntry): string | undefined {
+    const row = this.read(db => this.records(db).find(r => r.id === box.id));
+    if (!row || row.status !== "ready" || row.retained || row.worker !== undefined || row.transferAsked ||
+        box.kind !== "attached" || box.screen !== undefined || box.workDir !== DOCKER_WORK || box.createdAt !== row.createdAt ||
+        box.members.length !== 1 || box.members[0] !== row.owner || box.endpoint?.tokenFile !== row.tokenFile ||
+        !this.options.authorize(row.owner)) return;
+    const url = this.options.driver.relayEndpoint?.(row);
+    if (url && url === box.endpoint?.baseUrl) return url;
   }
   manages(id: string): boolean {
     return this.read((db) => this.records(db).some((row) => row.id === id));

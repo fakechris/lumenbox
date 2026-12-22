@@ -123,6 +123,13 @@ export class BoxClient {
    */
   private readonly watch: { asked?: () => void; answered?: () => void };
 
+  // Work and routine guards wrap methods in async proxies. Compare the underlying
+  // connection on the original client, never call a synchronous predicate on a guard.
+  private readonly connection = Symbol();
+  connectsTo(url: string, caller: BoxClient): boolean {
+    return this.baseUrl === url && this.connection === caller.connection;
+  }
+
   constructor(options: BoxClientOptions) {
     this.baseUrl = options.baseUrl.replace(/\/+$/, "");
     this.token = options.token;

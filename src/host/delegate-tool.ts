@@ -86,8 +86,8 @@ export function delegateTool(engines?: OfferedEngines): Anthropic.Tool {
         },
         mode: {
           type: "string",
-          enum: ["job", "session"],
-          description: "job (default): one run, read with Jobs. session: the engine stays up and can be steered, cancelled and given further briefs.",
+          enum: presets.some(p => p.name === "pi") ? ["job", "session", "proposal"] : ["job", "session"],
+          description: "job: run once (default). session: steerable. Read with Jobs." + (presets.some(p => p.name === "pi") ? " proposal: managed pi, brief only, no tools or project context." : ""),
         },
         session_id: {
           type: "string",

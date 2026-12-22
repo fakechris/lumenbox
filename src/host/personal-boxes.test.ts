@@ -357,12 +357,14 @@ test("an isolated instance belongs to the current personal record before and aft
     attach: (entry: BoxEntry) => { entries[0] = entry; }, detach: () => {}, residents: () => 0,
     driver: {
       start: async () => "http://127.0.0.1:4567", remove: async () => {},
+      relayEndpoint: () => "http://127.0.0.1:4567",
       isolatedInstance: async () => { reads++; duringRead(); return "runtime-1"; },
     },
   };
   const boxes = new PersonalBoxes(options);
   const { id } = await boxes.create("alice", "original");
   const original = entries[0]!;
+  assert.equal(boxes.relayTarget(original), original.endpoint!.baseUrl);
   const check = () => boxes.isolatedInstance(original, "alice");
   assert.equal(await boxes.isolatedInstance(original, "bob"), undefined);
   for (const changed of [
@@ -370,6 +372,7 @@ test("an isolated instance belongs to the current personal record before and aft
     { workDir: "/other" }, { endpoint: { ...original.endpoint!, baseUrl: "http://other" } },
     { endpoint: { ...original.endpoint!, tokenFile: "/other" } },
   ]) {
+    assert.equal(boxes.relayTarget({ ...original, ...changed }), undefined);
     assert.equal(await boxes.isolatedInstance({ ...original, ...changed }, "alice"), undefined);
   }
   entries.push({ ...original, id: "also-registered" });

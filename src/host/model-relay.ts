@@ -136,6 +136,7 @@ function revision(profile: ProviderProfile, key: string | undefined): string | u
 }
 
 export class ModelRelay {
+  managedConnection?: (agent: string, client: import("../box/client.ts").BoxClient) => boolean;
   /** Where the box reaches this host; set by the web server once it listens. */
   baseUrl: string | undefined;
   private readonly bindings = new WeakMap<RelayRoute, { profile: ProviderProfile; revision: string; model?: string; authorized?: () => boolean }>();

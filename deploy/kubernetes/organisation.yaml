@@ -109,6 +109,9 @@ spec:
               value: https://REPLACE_WITH_PUBLIC_HOST
             - name: AGENTBOX_BOX_BACKEND
               value: kubernetes
+            # Boxes resolve the host's model relay and MCP face by Service DNS.
+            - name: AGENTBOX_MCP_FACE_URL
+              value: http://agentbox-organisation:7777
             - name: AGENTBOX_K8S_NAMESPACE
               valueFrom:
                 fieldRef:

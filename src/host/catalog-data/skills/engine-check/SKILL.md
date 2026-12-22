@@ -16,13 +16,12 @@ Below, `<work>` is your work directory: write its full path wherever `<work>` ap
 
 ## Before anything: where the credentials are, so you never ask for them
 
-You do not set any `ANTHROPIC_*` variable, export any key, or ask the person for one. The
-host injects the engine's environment per run — `ANTHROPIC_BASE_URL` pointing at the host's
-relay, a one-job token as `ANTHROPIC_AUTH_TOKEN`, and `ANTHROPIC_MODEL` — and the host
-attaches the real provider key on its side. If the person says "use my env" or "use
-MiniMax-M3", that is already what happens: say so in one line and carry on with the steps.
-If the tool's reply ever says the host has no credential for the provider, report that
-line verbatim and stop; it is the operator's fix, not yours.
+For a managed engine the host supplies a temporary route and credential per job and
+keeps the provider key. Pi reads a job-specific models.json. A standalone model list
+does not test this path. Never request or export a provider key. Verify the selected
+model in Delegate's response and the final output with Jobs. Distinguish a missing
+engine, refused scope, unreachable relay, provider error and missing result. If a
+credential is missing, direct the administrator to the host model settings.
 
 ## 0. Ask which engine
 
