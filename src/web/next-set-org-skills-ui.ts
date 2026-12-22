@@ -19,7 +19,7 @@ export const NEXT_SET_ORG_SKILLS_CSS = `
 `;
 
 export const NEXT_SET_ORG_SKILLS_JS = `
-var orgSkills = { data: null, loading: false, from: "folder", box: "", boxSkills: null, template: null, note: "", offers: null, declining: "", reviews: new Map() };
+var orgSkills = { data: null, loading: false, from: "folder", box: "", boxSkills: null, template: null, note: "", changeNote: "", offers: null, declining: "", reviews: new Map() };
 
 function loadOrgSkills() {
   if (orgSkills.loading) return;
@@ -63,9 +63,11 @@ function readSkillFolder(list) {
 
 function publishOrgSkill(body, button) {
   button.disabled = true;
-  postJson("/api/org-skills/publish", body).then(function (got) {
+  var payload = Object.assign({}, body);
+  if (orgSkills.changeNote && orgSkills.changeNote.trim()) payload.note = orgSkills.changeNote.trim();
+  postJson("/api/org-skills/publish", payload).then(function (got) {
     toast(t("ui.next.orgSkills.published", { name: got.published }));
-    orgSkills.template = null; keepOrgSkills(got); warnOf(got); render(); setTimeout(loadOrgSkills, 4000);
+    orgSkills.template = null; orgSkills.changeNote = ""; keepOrgSkills(got); warnOf(got); render(); setTimeout(loadOrgSkills, 4000);
   }, function (error) { button.disabled = false; orgSkillsRefused(error); });
 }
 
@@ -91,7 +93,8 @@ function orgSkillPublishForm() {
     });
     line.appendChild(file);
     if (orgSkills.template) {
-      var which = selectOf(((orgSkills.template.skills || []).map(function (skill) { return [skill.slug, skill.name || skill.slug]; })), "");
+      var tplSkills = orgSkills.template.skills || [];
+      var which = selectOf(tplSkills.map(function (skill) { return [skill.slug, skill.name || skill.slug]; }), (tplSkills[0] && tplSkills[0].slug) || "");
       which.setAttribute("aria-label", t("ui.next.orgSkills.whichSkill"));
       go.addEventListener("click", function () { publishOrgSkill({ template: orgSkills.template, skill: which.value }, go); });
       line.appendChild(which);
@@ -105,7 +108,7 @@ function orgSkillPublishForm() {
     });
     line.appendChild(boxPick);
     if (orgSkills.box && orgSkills.boxSkills) {
-      var skillPick = selectOf(orgSkills.boxSkills.map(function (slug) { return [slug, slug]; }), "");
+      var skillPick = selectOf(orgSkills.boxSkills.map(function (slug) { return [slug, slug]; }), orgSkills.boxSkills[0] || "");
       skillPick.setAttribute("aria-label", t("ui.next.orgSkills.whichSkill"));
       go.addEventListener("click", function () { publishOrgSkill({ box: orgSkills.box, skill: skillPick.value }, go); });
       line.appendChild(skillPick);
@@ -114,6 +117,12 @@ function orgSkillPublishForm() {
   }
   line.appendChild(go);
   form.appendChild(line);
+  var noteInput = el("input");
+  noteInput.value = orgSkills.changeNote || "";
+  noteInput.placeholder = t("ui.next.orgSkills.changeNotePlaceholder");
+  noteInput.setAttribute("aria-label", t("ui.next.orgSkills.changeNotePlaceholder"));
+  noteInput.addEventListener("input", function () { orgSkills.changeNote = noteInput.value; });
+  form.appendChild(noteInput);
   form.appendChild(el("p", "why", t("ui.next.orgSkills.publishNote")));
   return form;
 }
@@ -147,6 +156,11 @@ function orgSkillRow(skill) {
   fold.setAttribute("data-org-skill", skill.slug);
   fold.appendChild(head);
   body.appendChild(el("p", "why", skill.description));
+  if (skill.note) {
+    var noteLine = el("p", "why", t("ui.next.orgSkills.changeNote", { note: skill.note }));
+    noteLine.setAttribute("data-org-skill-note", "");
+    body.appendChild(noteLine);
+  }
   body.appendChild(organisationSkillLink(skill, false));
   var setupBlock = orgSkillSetupBlock(skill.setup); if (setupBlock) body.appendChild(setupBlock);
   (skill.warnings || []).forEach(function (line) { var w = el("p", "why", line); w.setAttribute("data-org-skill-warning", ""); body.appendChild(w); });
@@ -266,18 +280,48 @@ function offerReviewBlock(offer) {
   return pane;
 }
 
-/** One offer a member made, as the Admin decides it: the files in full, the checks, and the two answers. */
+/** Renders per-file unified diff for an update offer when replacing a live version (INV-3393). */
+function orgOfferDiffBlock(offer) {
+  var diff = offer.diff;
+  if (!diff || !diff.files || !diff.files.length) return null;
+  var added = 0, removed = 0;
+  diff.files.forEach(function (f) { added += f.addedLines || 0; removed += f.removedLines || 0; });
+  var wrap = el("div", "");
+  wrap.setAttribute("data-org-offer-diff", "");
+  wrap.appendChild(el("h4", "group", t("ui.next.orgSkills.diffTitle", {
+    version: offer.replaces || "", added: added, removed: removed, count: diff.files.length,
+  })));
+  diff.files.forEach(function (f) {
+    var item = el("details", "fold");
+    item.open = diff.files.length <= 3;
+    var tag = t("ui.next.orgSkills.diff" + f.status.slice(0, 1).toUpperCase() + f.status.slice(1));
+    item.appendChild(el("summary", "", f.path + " · " + tag + " (+" + (f.addedLines || 0) + " / -" + (f.removedLines || 0) + ")"));
+    var pre = el("pre", "", f.patch || "");
+    pre.style.whiteSpace = "pre-wrap"; pre.style.maxHeight = "240px"; pre.style.overflow = "auto";
+    item.appendChild(pre);
+    wrap.appendChild(item);
+  });
+  return wrap;
+}
+
+/** One offer a member made, as the Admin decides it: the diff, files in full, checks, and two answers. */
 function orgOfferRow(offer) {
   var fold = el("details", "fold"), body = el("div", "fold-body"), acts = el("div", "dept-row");
   fold.setAttribute("data-org-offer", offer.id);
   fold.appendChild(el("summary", "", t("ui.next.orgSkills.offerHead", { name: offer.name, who: offer.byName, when: agoText(offer.at) })));
   body.appendChild(el("p", "why", offer.description));
+  if (offer.note) {
+    var change = el("p", "why", t("ui.next.orgSkills.changeNote", { note: offer.note }));
+    change.setAttribute("data-org-offer-note", "");
+    body.appendChild(change);
+  }
   if (offer.replaces) body.appendChild(el("p", "why", t("ui.next.orgSkills.offerReplaces", { version: offer.replaces })));
   var refusal = offer.check || {};
   // A check line no rebuild keeps: the line, why, and how to fix it, as the publish would say it.
   body.appendChild(el("p", "why", refusal.ok ? t("ui.next.orgSkills.offerChecked") : refusal.code === "unkept" ? t("err.org-skill-unkept", { why: refusal.why || "" }) : t("ui.next.orgSkills.offerRefused", { why: refusal.why || "" })));
   var setupBlock = orgSkillSetupBlock(offer.setup); if (setupBlock) body.appendChild(setupBlock);
   (offer.warnings || []).forEach(function (line) { body.appendChild(el("p", "why", line)); });
+  var diffBlock = orgOfferDiffBlock(offer); if (diffBlock) body.appendChild(diffBlock);
   Object.keys(offer.content || {}).sort().forEach(function (path) {
     var file = el("details", "fold"); file.appendChild(el("summary", "", path));
     var pre = el("pre", "", offer.content[path]); pre.style.whiteSpace = "pre-wrap"; pre.style.maxHeight = "240px"; pre.style.overflow = "auto";
@@ -361,7 +405,29 @@ function consentBlock() {
 }
 
 /** Settings → Mine: offer a skill from a box you may enter, and what became of what you offered. On an organisation only. */
-var mySkillOffers = { data: null, box: "", skills: null, warned: "" };
+var mySkillOffers = { data: null, box: "", skill: "", skills: null, missingSkill: "", note: "", warned: "", boxSeq: 0, noteSeq: 0 };
+
+function loadMyOfferBoxSkills(boxId, wantSkill, missingLabel) {
+  var seq = ++mySkillOffers.boxSeq;
+  mySkillOffers.box = boxId;
+  mySkillOffers.skill = wantSkill || "";
+  mySkillOffers.missingSkill = missingLabel || "";
+  mySkillOffers.skills = null;
+  render();
+  if (!boxId) return;
+  getJson("/api/org-skills/box?box=" + encodeURIComponent(boxId)).then(function (got) {
+    if (seq !== mySkillOffers.boxSeq || mySkillOffers.box !== boxId) return;
+    mySkillOffers.skills = got.skills || [];
+    if (wantSkill && mySkillOffers.skills.indexOf(wantSkill) < 0) {
+      mySkillOffers.skill = "";
+      mySkillOffers.missingSkill = wantSkill;
+    }
+    render();
+  }, function (err) {
+    if (seq !== mySkillOffers.boxSeq || mySkillOffers.box !== boxId) return;
+    failed(err);
+  });
+}
 /** A link identifies a version, never the right to view or publish it. */
 function readSharedSkill(slug, digest, signal) {
   return getJson("/api/org-skills/offers/mine?shared=" + encodeURIComponent(slug) + "&digest=" + encodeURIComponent(digest), signal);
@@ -439,6 +505,13 @@ function skillLinkBlock() {
   }
   if (slug) {
     box.appendChild(el("p", "why", t("ui.next.orgSkills.checkDraft")));
+    var draftNote = el("input");
+    if (got.note === undefined) got.note = data.note || "";
+    draftNote.value = got.note;
+    draftNote.placeholder = t("ui.next.orgSkills.changeNotePlaceholder");
+    draftNote.setAttribute("aria-label", t("ui.next.orgSkills.changeNotePlaceholder"));
+    draftNote.addEventListener("input", function () { got.note = draftNote.value; });
+    box.appendChild(draftNote);
     Object.keys(data.files).forEach(function (path) {
       var fold = el("details", "fold"), pre = el("pre", "", data.files[path]);
       fold.appendChild(el("summary", "", path));
@@ -451,7 +524,9 @@ function skillLinkBlock() {
     go.addEventListener("click", function () {
       if (got.busy) return;
       go.disabled = got.busy = true;
-      postJson("/api/org-skills/offer", Object.assign({}, request, { digest: data.digest })).then(function (result) {
+      var payload = Object.assign({}, request, { digest: data.digest });
+      if (got.note && got.note.trim()) payload.note = got.note.trim();
+      postJson("/api/org-skills/offer", payload).then(function (result) {
         got.submitted = result.offer; mySkillOffers.data = null; render();
       }, function (e) { go.disabled = got.busy = false; failed(e); });
     });
@@ -484,41 +559,93 @@ function offerSkillBlock() {
   }
   if (!mySkillOffers.data || !canDriveAgents()) return null;
   var box = el("section", "setting"), line = el("div", "dept-row"), sources = mySkillOffers.data.sources || [];
+  var published = mySkillOffers.data.published || {};
   box.setAttribute("data-org-skills", "offer");
   box.appendChild(el("h2", "group", t("ui.next.orgSkills.offerTitle")));
   box.appendChild(el("p", "why", t("ui.next.orgSkills.offerNote")));
   var boxPick = selectOf([["", t("ui.next.orgSkills.pickBox")]].concat(sources.map(function (b) { return [b.id, b.name]; })), mySkillOffers.box);
   boxPick.setAttribute("aria-label", t("ui.next.orgSkills.fromBox"));
-  boxPick.addEventListener("change", function () {
-    mySkillOffers.box = boxPick.value; mySkillOffers.skills = null; render();
-    if (boxPick.value) getJson("/api/org-skills/box?box=" + encodeURIComponent(boxPick.value)).then(function (got) { mySkillOffers.skills = got.skills || []; render(); }, failed);
-  });
+  boxPick.addEventListener("change", function () { loadMyOfferBoxSkills(boxPick.value, "", ""); });
   line.appendChild(boxPick);
   var go = el("button", "act-primary", t("ui.next.orgSkills.offer"));
   go.disabled = true;
+  var selectedSlug = "";
   if (mySkillOffers.box && mySkillOffers.skills) {
-    var skillPick = selectOf(mySkillOffers.skills.map(function (slug) { return [slug, slug]; }), "");
+    var hasChosen = mySkillOffers.skill && mySkillOffers.skills.indexOf(mySkillOffers.skill) >= 0;
+    var chosen = hasChosen ? mySkillOffers.skill : (mySkillOffers.missingSkill ? "" : (mySkillOffers.skills[0] || ""));
+    selectedSlug = chosen;
+    var skillOptions = (mySkillOffers.missingSkill || !chosen ? [["", t("ui.next.orgSkills.pickSkill")]] : []).concat(
+      mySkillOffers.skills.map(function (slug) { return [slug, slug]; }),
+    );
+    var skillPick = selectOf(skillOptions, chosen);
     skillPick.setAttribute("aria-label", t("ui.next.orgSkills.whichSkill"));
+    skillPick.addEventListener("change", function () {
+      mySkillOffers.skill = skillPick.value;
+      if (skillPick.value) mySkillOffers.missingSkill = "";
+      render();
+    });
     line.appendChild(skillPick);
-    go.disabled = !mySkillOffers.skills.length;
+    go.disabled = !chosen;
     go.addEventListener("click", function () {
+      if (!skillPick.value) return;
       go.disabled = true;
-      postJson("/api/org-skills/offer", { box: mySkillOffers.box, skill: skillPick.value }).then(function (got) {
+      var submitBoxSeq = mySkillOffers.boxSeq, submitNoteSeq = mySkillOffers.noteSeq;
+      var payload = { box: mySkillOffers.box, skill: skillPick.value };
+      if (mySkillOffers.note && mySkillOffers.note.trim()) payload.note = mySkillOffers.note.trim();
+      postJson("/api/org-skills/offer", payload).then(function (got) {
         toast(t("ui.next.orgSkills.offered"));
+        if (mySkillOffers.boxSeq === submitBoxSeq) {
+          if (mySkillOffers.noteSeq === submitNoteSeq) mySkillOffers.note = "";
+          mySkillOffers.missingSkill = "";
+          mySkillOffers.warned = got && got.warnings && got.warnings.length ? t("ui.next.orgSkills.offerWarned") + " " + got.warnings.join(" ") : "";
+        }
         // Read again in the background: the warnings are this answer's, and need no second request to show.
         getJson("/api/org-skills/offers/mine").then(function (fresh) { mySkillOffers.data = fresh; render(); }, function () {});
-        mySkillOffers.warned = got && got.warnings && got.warnings.length ? t("ui.next.orgSkills.offerWarned") + " " + got.warnings.join(" ") : "";
         render();
-      }, function (error) { go.disabled = false; failed(error); });
+      }, function (error) { if (mySkillOffers.boxSeq === submitBoxSeq) go.disabled = false; failed(error); });
     });
   }
   line.appendChild(go);
   box.appendChild(line);
+  if (mySkillOffers.missingSkill) {
+    var miss = el("p", "why", t("ui.next.orgSkills.updateSourceMissing", { skill: mySkillOffers.missingSkill }));
+    miss.setAttribute("role", "alert");
+    miss.setAttribute("data-my-offer-missing", "");
+    box.appendChild(miss);
+  }
+  var noteInput = el("input");
+  noteInput.value = mySkillOffers.note || "";
+  noteInput.placeholder = t("ui.next.orgSkills.changeNotePlaceholder");
+  noteInput.setAttribute("aria-label", t("ui.next.orgSkills.changeNotePlaceholder"));
+  noteInput.addEventListener("input", function () { mySkillOffers.note = noteInput.value; mySkillOffers.noteSeq += 1; });
+  box.appendChild(noteInput);
+  if (selectedSlug && published[selectedSlug]) {
+    box.appendChild(el("p", "why", t("ui.next.orgSkills.updatingVersion", { version: published[selectedSlug].version })));
+  }
   if (mySkillOffers.warned) { var warned = el("p", "why", mySkillOffers.warned); warned.setAttribute("role", "alert"); warned.setAttribute("data-my-offer-warning", ""); box.appendChild(warned); }
   (mySkillOffers.data.offers || []).slice().reverse().forEach(function (offer) {
-    var text = offer.name + " · " + agoText(offer.at) + " — " + t("ui.next.orgSkills.offerState." + offer.state) + (offer.reason ? ": " + offer.reason : "");
+    var live = published[offer.slug];
+    var text = offer.name + " · " + agoText(offer.at) + " — " + t("ui.next.orgSkills.offerState." + offer.state)
+      + (offer.reason ? ": " + offer.reason : "")
+      + (offer.state === "approved" && live ? " · " + t("ui.next.orgSkills.currentLive", { version: live.version }) : "");
     var p = el("p", "why", text); p.setAttribute("data-my-offer", offer.state); box.appendChild(p);
-    if (offer.state === "approved" || offer.state === "waiting") box.appendChild(organisationSkillLink(offer, offer.state === "waiting"));
+    if (offer.note) box.appendChild(el("p", "why", t("ui.next.orgSkills.changeNote", { note: offer.note })));
+    if (offer.state === "approved" || offer.state === "waiting") {
+      var linkRow = organisationSkillLink(offer, offer.state === "waiting");
+      if (offer.state === "approved" && live && (offer.source || "").indexOf("box:") === 0 && (offer.source || "").indexOf("/") > 4) {
+        var rest = offer.source.slice(4), slash = rest.indexOf("/");
+        var boxId = rest.slice(0, slash), srcName = rest.slice(slash + 1);
+        if (sources.some(function (s) { return s.id === boxId; })) {
+          var upd = el("button", "act", t("ui.next.orgSkills.offerUpdate"));
+          upd.addEventListener("click", function () {
+            var want = srcName.indexOf("draft/") === 0 ? "" : srcName;
+            loadMyOfferBoxSkills(boxId, want, want ? "" : offer.slug);
+          });
+          linkRow.appendChild(upd);
+        }
+      }
+      box.appendChild(linkRow);
+    }
   });
   return box;
 }
