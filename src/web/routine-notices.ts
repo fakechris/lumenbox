@@ -175,6 +175,12 @@ export function routineNotices(scheduler: Pick<Scheduler, "onLifecycle">, deps: 
    * told there; the recipients are never worked out again — so a restart, or an owner or a chat added since, changes nothing.
    */
   const lastFailure = new Map<string, NamedFailure>();
+  /**
+   * Each open window's failure notice and who took it, by episode, while this process runs. A door may answer only after the
+   * routine has run well again and its window closed, when the episode takes no more marks: the recovery waits for that
+   * answer, so it is said after the failure and to whoever took it, and to nobody when nobody did.
+   */
+  const saying = new Map<string, Promise<NoticeTaken[]>>();
   const sayEpisode = (entry: ExceptionEntry, change: EpisodeChange) => {
     if (entry.kind !== "routine" || entry.outcome !== "failed") return;
     const { slug, boxId = deps.registry.box.id } = routineOfKey(entry.subject);
@@ -187,14 +193,19 @@ export function routineNotices(scheduler: Pick<Scheduler, "onLifecycle">, deps: 
         const urgent = failure?.urgency === "urgent";
         if (failure === undefined || failure.held !== undefined || (!failure.continuing && !urgent)) return;
         const about = `routine failed: ${slug}`, escalationChat = route(source, "escalate", failure.escalate);
-        void explainFailure({ escalationChat, toChat: (urgent ? urgentChat : noticeChat)(about), toPeople: toPeople(about, urgent, failure.escalate), localeOf, log },
+        saying.set(entry.id, explainFailure({ escalationChat, toChat: (urgent ? urgentChat : noticeChat)(about), toPeople: toPeople(about, urgent, failure.escalate), localeOf, log },
           { slug, name, reason: entry.reason, ...(failure.continuing ? { continuing: true } : {}), ...(failure.backsOff ? { backsOff: true } : {}), ...(urgent ? { urgency: "urgent" } : {}), ...agent })
-          .then(took => { if (took.length > 0) ledger?.notified(entry.id, took); })
-          .catch(() => log(`${name}: could not mark its failure notice`));
-      } else if (entry.resolution === "succeeded") {
+          .then(took => { if (took.length > 0) ledger?.notified(entry.id, took); return took; })
+          .catch(() => { log(`${name}: could not mark its failure notice`); return []; }));
+        return;
+      }
+      const said = saying.get(entry.id);
+      saying.delete(entry.id);
+      if (entry.resolution === "succeeded") {
         lastFailure.delete(key);
         const about = `routine running again: ${slug}`, text = recoveryText({ name, failures: entry.attempt, since: entry.firstAt });
-        for (const place of entry.notifiedTo ?? []) void sayRecovery(place, source, about, text).catch(() => log(`${name}: could not say it runs again`));
+        const over = (places: readonly NoticeTaken[]) => { for (const place of places) void sayRecovery(place, source, about, text).catch(() => log(`${name}: could not say it runs again`)); };
+        if (said === undefined) over(entry.notifiedTo ?? []); else void said.then(over);
       }
     });
   };

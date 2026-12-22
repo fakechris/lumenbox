@@ -153,8 +153,8 @@ test("one failed run that runs again tells nobody; the failure that pauses it is
  * one exception ledger on disk and the notices over it; `restart` is a new process: the ledger read back, the notices wired again.
  */
 function episodes(options: { quota?: "send" | "hold" } = {}) {
-  /** Which chats may be told, what refuses (every door, or only chats, or only people), and whose agent Ada is: a test may change each as it goes. */
-  const doors = { allowed: new Set(["feishu:oc_alerts"]), refuse: false, refuseChat: false, refusePeople: false, owner: "chris" as string | undefined, quota: options.quota ?? "send" };
+  /** Which chats may be told, how long a chat takes to answer, what refuses (every door, or only chats, or only people), and whose agent Ada is: a test may change each as it goes. */
+  const doors = { allowed: new Set(["feishu:oc_alerts"]), refuse: false, refuseChat: false, refusePeople: false, answer: undefined as Promise<void> | undefined, owner: "chris" as string | undefined, quota: options.quota ?? "send" };
   const dir = tempDir("routine-window-");
   let clock = new Date("2026-12-11T09:00:00.000Z");
   const pushed: { chatKey: string; purpose: OutboundPurpose; text: string }[] = [], told: { to: string; text: string; exempt: boolean; digest: boolean }[] = [], shown: string[] = [];
@@ -172,6 +172,7 @@ function episodes(options: { quota?: "send" | "hold" } = {}) {
       noticeAllowed: ({ chatKey }: { chatKey: string }) => doors.allowed.has(chatKey),
       followUps: { compose: () => undefined, reserve: () => {}, release: () => {}, record: () => {} }, pushBudget,
       channels: { tryPushToChat: async (chatKey: string, text: string, purpose: OutboundPurpose) => {
+        if (doors.answer !== undefined) await doors.answer;
         if (doors.refuse || doors.refuseChat) return { delivered: false, notSent: true, why: "the channel refused it" };
         pushed.push({ chatKey, text, purpose }); return { delivered: true };
       } },
@@ -195,7 +196,7 @@ function episodes(options: { quota?: "send" | "hold" } = {}) {
     await settle();
     clock = new Date(clock.getTime() + 10 * 60_000);
   };
-  return { doors, ledger: () => ledger, pushed, told, shown, admitted, run, restart: open, done: () => { stop(); rmSync(dir, { recursive: true, force: true }); } };
+  return { doors, ledger: () => ledger, pushed, told, shown, admitted, run, settle, restart: open, done: () => { stop(); rmSync(dir, { recursive: true, force: true }); } };
 }
 
 test("the alert table: a run that will retry is on its record only; a window that keeps running is one ordinary notice and one recovery, on the daily quota; an urgent routine's window is one urgent alert to its group and its person; a pause needs a person (INV-2816)", async () => {
@@ -367,6 +368,29 @@ test("a window is marked only when its notice was taken, with where it actually 
     world.restart();
     await world.run(undefined);
     assert.deepEqual([world.pushed, world.told], [[], []], "nobody heard of the failure, so nobody hears it is over");
+  } finally { world.done(); }
+});
+
+for (const taken of [true, false]) test(`a failure notice still being sent when its routine runs well again: once the chat ${taken ? "takes it, its recovery follows, once" : "refuses it, no recovery is said"} (INV-2816)`, async () => {
+  const world = episodes();
+  try {
+    world.doors.owner = undefined;
+    let answer = () => {};
+    world.doors.answer = new Promise(resolve => { answer = resolve; });
+    await world.run({ continuing: true, escalate: "feishu:oc_alerts" });
+    await world.run(undefined);
+    assert.notEqual(world.ledger().list()[0]?.resolvedAt, undefined, "the window closed first");
+    assert.deepEqual([world.pushed, world.told], [[], []], "and nothing is said over before the failure itself is");
+    if (!taken) world.doors.refuse = true;
+    answer();
+    await world.settle();
+    assert.deepEqual(world.pushed.map(row => row.purpose.kind === "notice" && row.purpose.about), taken ? ["routine failed: watch", "routine running again: watch"] : []);
+
+    // The next window is its own: said and closed once more, with nothing left over from the first.
+    world.doors.answer = undefined; world.doors.refuse = false; world.pushed.length = 0;
+    await world.run({ continuing: true, escalate: "feishu:oc_alerts" });
+    await world.run(undefined);
+    assert.equal(world.pushed.length, 2);
   } finally { world.done(); }
 });
 
