@@ -25,7 +25,7 @@ function harness() {
         return { delivered: state.online };
       },
     },
-    principals: { list: () => [{ id: "guest" }, { id: "ops" }], roleOf: (id: string) => id === "ops" ? "admin" : "driver" },
+    principals: { list: () => [{ id: "guest", role: "driver" }, { id: "ops", role: "admin" }] },
     localeOfPerson: () => "zh", log: () => {},
   } as unknown as RoutineNoticeDeps;
   return { path, sent, state, deps };

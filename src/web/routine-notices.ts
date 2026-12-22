@@ -42,7 +42,7 @@ export interface RoutineNoticeDeps {
   pushBudget: Pick<PushBudget, "admit">;
   channels: Pick<ChannelManager, "tryPushToChat">;
   reach: Pick<PersonReach, "ownerOf" | "tell">;
-  principals: Pick<Principals, "list" | "roleOf">;
+  principals: Pick<Principals, "list" | "byId">;
   registry: Pick<AgentRegistry, "tryGet" | "box">;
   /** The page's feed (server.ts `broadcast`): a host notice there, which is also what makes an open page read "Needs you" again. */
   broadcast: (event: { type: "error"; message: string; boxId: string; agentId?: string }) => void;
@@ -120,7 +120,7 @@ export function routineNotices(scheduler: Pick<Scheduler, "onLifecycle">, deps: 
   /** The agent's own person, or the admins, each in their own language: where a notice goes when its routine reports to no chat. */
   const toPeople = (about: string, exempt: boolean, target?: string) => async (agentId: string | undefined, text: (locale: Locale) => string) => {
     const owner = target !== "admins" && agentId !== undefined ? deps.reach.ownerOf(agentId) : undefined;
-    const people = owner !== undefined ? [owner.id] : deps.principals.list().filter(person => deps.principals.roleOf(person.id) === "admin").map(person => person.id);
+    const people = owner !== undefined ? [owner.id] : deps.principals.list().filter(person => person.role === "admin").map(person => person.id);
     const sent = await Promise.all(people.map(id => deps.reach.tell(id, (owner ? text : review)(deps.localeOfPerson(id)), {
       about: owner ? about : "routine notice", ...(exempt ? { exempt } : {}), ...(agentId !== undefined ? { from: agentId } : {}) })));
     // Who took it, each by their own id as resolved now: the owner, or the admins when there was none.
@@ -219,7 +219,7 @@ export function routineNotices(scheduler: Pick<Scheduler, "onLifecycle">, deps: 
     const person = place.person;
     if (person === undefined) return;
     const owner = source.agent !== undefined ? deps.reach.ownerOf(source.agent)?.id === person : false;
-    if (!owner && deps.principals.roleOf(person) !== "admin") { log(`${source.slug}: running again; ${person} may no longer be told of it`); return; }
+    if (!owner && deps.principals.byId(person)?.role !== "admin") { log(`${source.slug}: running again; ${person} may no longer be told of it`); return; }
     await deps.reach.tell(person, (owner ? text : review)(deps.localeOfPerson(person)), { about: owner ? about : "routine notice", ...from, ...(digest ? { digest } : {}) });
   };
   const unwatch = ledger?.watch(sayEpisode);

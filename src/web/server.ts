@@ -1167,7 +1167,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
     refused: routineDoors.crossBoxRefusal,
     exceptions: orchestrator.exceptions, owner: agent => reach.ownerOf(agent)?.id,
     onDuty,
-    address: person => reach.addressOf(person)?.chatKey, admin: person => principals.roleOf(person) === "admin",
+    address: person => reach.addressOf(person)?.chatKey, admin: person => principals.byId(person)?.role === "admin",
   });
   orchestrator.scheduler.incidents.connect(outbox, pushBudget);
   const outboxSender = new OutboxSender(outbox, log, undefined, undefined, deliveryObserver(orchestrator, conversations), maySend);
@@ -2351,7 +2351,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
   orchestrator.orgKnowledge.isAdmin = id => id === undefined || principals.byId(id)?.role === "admin"; orchestrator.orgKnowledge.notify = (owner, notice) => { const text = tr("org.unverified-notice", resolveLocale({}), { ...notice, by: principals.byId(notice.by)?.name ?? notice.by }); log(`organisation knowledge: told ${owner} that ${notice.id} was marked unverified`); for (const identity of principals.byId(owner)?.identities ?? []) { const adapter = identity.split(":")[0] ?? ""; if (adapter !== "" && adapter !== "web") void channels.push(adapter, identity, text); } }; // the roster says who is an Admin; an owner is told on their own channels (INV-1730) // the row's "waiting on you" readers (INV-1625); the person's name for the record (INV-1653)
   // The organisation's skill library, placed in every box (INV-2222, docs/109 §6); nothing on a personal installation.
   const orgSkills = startOrgSkills({ home: agentboxHome(), host: orchestrator, mode: () => principals.installation().mode, held: () => vault.heldValues(), log,
-    nameOf: id => principals.byId(id)?.name ?? id, box: id => registry.boxById(id), resolve: id => principals.resolve(id).id, isAdmin: id => principals.roleOf(id) === "admin", mayEnter: mayEnterBox });
+    nameOf: id => principals.byId(id)?.name ?? id, box: id => registry.boxById(id), resolve: id => principals.byId(id)?.id ?? id, isAdmin: id => principals.byId(id)?.role === "admin", mayEnter: mayEnterBox });
   startHandOverClear(orchestrator, personalBoxes, { record: adminRecord, checked: orgSkills.check, answers: orgSkills.answers, sites: siteSessions.store, log });
   if (!kubernetes) void boxUpdate.check();
   // Notify admins once per confirmed protocol gap (INV-1538, docs/12 §6).
@@ -2967,7 +2967,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
         conversation, messageId, principalId, personId: principalId, // the app names its person by roster id
       }),
       unread: (id, conversation) => unreadIn(orchestrator.bus, id, conversation), // not read yet (INV-2386)
-      chatKeyFor: id => conversations.chatKeyFor(id), boxOf: id => chatBoxOf(id), ...chatFiles({ boxOf: chatBoxOf, workRoot: workRootOf, log, mayEnter: (box, identity) => mayEnterBox(box, principals.resolve(identity).id) }),
+      chatKeyFor: id => conversations.chatKeyFor(id), boxOf: id => chatBoxOf(id), ...chatFiles({ boxOf: chatBoxOf, workRoot: workRootOf, log, mayEnter: mayEnterBox }), // this door names the roster person
       record: entry => recordSent(messages, entry) }, boxClient: id => orchestrator.boxClient(id), unread: orchestrator.agentFacts, forks: forkAccess(orchestrator, registry, conversationLive, forkUsageRecords), // its device; desktops, forks (INV-2214, INV-2710)
     tasksFile: () => orchestrator.tasks?.path ?? undefined, pushGatewayUrl: pushGatewayUrl(), // phones woken (INV-2326)
     pauses: { agents: agentPauses, record: adminRecord }, // INV-2535
@@ -3284,7 +3284,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
       const mayChangeFullAccess = (agentId: string): boolean => {
         if (currentCallerRole() === "admin") return true;
         const owner = registry.tryGet(agentId)?.profile.ownerUserId;
-        return owner !== undefined && caller.userId !== undefined && principals.resolve(owner).id === principals.resolve(caller.userId).id;
+        return owner !== undefined && caller.userId !== undefined && (principals.byId(owner)?.id ?? owner) === personOf();
       };
 
       /**
@@ -5035,7 +5035,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
         if (route === "GET /api/skills" || route === "GET /api/skills/health" || route === "POST /api/skills/toggle") {
           const vBoxes = registry.listBoxes().filter(b => mayReadBox(b.id));
           const ownBox = skillsBoxOf(vBoxes, personOf(), principals.installation().mode, registry.box.id, registry.defaultBox().id);
-          const scope = { admin: callerRole === "admin", principalId: personOf(), visibleBoxIds: vBoxes.map(b => b.id), byId: caller.userId ?? orchestrator.people.operator };
+          const scope = { admin: callerRole === "admin", principalId: personOf(), visibleBoxIds: vBoxes.map(b => b.id), byId: personOf() ?? orchestrator.people.operator };
           if (await skillsHealthRoute(
             buildServerSkillsDeps(orchestrator, oauth, orchestrator.customConnectors, vault, orgSkills, scope, {
               client: b => orchestrator.boxClientById(b),
@@ -5270,7 +5270,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
           boxes: () => registry.listBoxes().filter(entry => caller.userId === undefined || mayEnterBox(entry, principals.resolve(caller.userId).id)).map(entry => ({ id: entry.id, name: entry.name, work: workDir(entry), skills: skillsDir(entry) })),
           refusedDriver: () => refusedRole("driver"),
           tell: (id, outcome) => void reach.tell(id, tr(`org-skills.offer-${outcome.decision}`, resolveLocale({}), { name: outcome.name, reason: outcome.reason ?? "" }), { about: "organisation skill offer", exempt: true }), // INV-2221
-          refusedAdmin: () => refusedRole("admin"), by: () => caller.userId ?? orchestrator.people.operator, nameOf: id => principals.byId(id)?.name ?? id, log,
+          refusedAdmin: () => refusedRole("admin"), by: () => personOf() ?? orchestrator.people.operator, nameOf: id => principals.byId(id)?.name ?? id, log,
         });
         if (orgSkillAnswer !== undefined) { if (orgSkillAnswer.status !== 0) send(res, orgSkillAnswer.status, orgSkillAnswer.body); return; } // INV-2222
         const orgItems = await orgCorrectionRoute(route, { ledger: orchestrator.orgKnowledge, readJson: () => readJson(req) as Promise<Record<string, unknown>>, refused: () => refused(), principalId: caller.userId === undefined ? undefined : principals.resolve(caller.userId).id, nameOf: id => principals.byId(id)?.name ?? id, boxName: id => registry.listBoxes().find(box => box.id === id)?.name, log }); if (orgItems !== undefined) { if (orgItems.status !== 0) send(res, orgItems.status, orgItems.body); return; } // INV-1730

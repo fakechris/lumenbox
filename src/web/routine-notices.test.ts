@@ -30,7 +30,7 @@ function wired(owner?: string) {
     pushBudget,
     channels: { tryPushToChat: async (chatKey: string, text: string, purpose: OutboundPurpose) => { pushed.push({ chatKey, text, purpose }); return { delivered: true }; } },
     reach: { ownerOf: () => (owner !== undefined ? { id: owner } : undefined), tell: async (to: string, text: string, why: { about: string; from?: string; exempt?: boolean }) => { told.push({ to, text, why }); return { delivered: to !== "unreachable" }; } },
-    principals: { list: () => [{ id: "chris" }, { id: "lin" }, { id: "guest" }], roleOf: (id: string) => (id === "guest" ? "driver" : "admin") },
+    principals: people([["chris", "admin"], ["lin", "admin"], ["guest", "driver"]]),
     registry: { tryGet: (id: string) => (id === "ada" ? { profile: { name: "Ada" } } : undefined), box: { id: "box-1" } },
     broadcast: (event: { message: string; agentId?: string }) => { shown.push(`${event.agentId}: ${event.message}`); },
     localeOfPerson: (id: string) => (id === "lin" ? "zh" : "en"),
@@ -43,6 +43,9 @@ function wired(owner?: string) {
   const idle = (deliver: string) => scheduler.onLifecycle!({ kind: "idle", days: 7, routines: [{ deliver, agent: "ada", name: "Inbox watch", slug: "watch" }] });
   return { pushed, told, logged, shown, pushBudget, explain, ended, failed, idle };
 }
+
+/** A roster as the notices read it: by roster id, never by a sign-in (INV-3420). */
+const people = (rows: [string, string][]) => { const list = rows.map(([id, role]) => ({ id, role })); return { list: () => list, byId: (id: string) => list.find(row => row.id === id) }; };
 
 test("a stalled routine never pollutes its business deliver chat; it escalates to an explicit escalate room or its owner (INV-2646, INV-2960)", async () => {
   const noEscalate = wired("chris");
@@ -182,7 +185,7 @@ function episodes(options: { quota?: "send" | "hold" } = {}) {
         const digest = pushBudget.admit({ chatKey: `dm:${to}`, exempt: why.exempt === true, digest: why.digest === true }) === "hold";
         told.push({ to, text, exempt: why.exempt === true, digest }); return digest ? { delivered: true, digest: true } : { delivered: true };
       } },
-      principals: { list: () => [{ id: "chris" }, { id: "lin" }], roleOf: (id: string) => (id === "lin" ? "admin" : "driver") }, registry: { tryGet: () => ({ profile: { name: "Ada" } }), box: { id: "box-1" } },
+      principals: people([["chris", "driver"], ["lin", "admin"]]), registry: { tryGet: () => ({ profile: { name: "Ada" } }), box: { id: "box-1" } },
       broadcast: (event: { message: string }) => { shown.push(event.message); }, localeOfPerson: () => "en", log: () => {},
       orchestrator: { exceptions: ledger, spendLimits: { alertsOnly: () => false }, scheduler: { intake: undefined }, bus: {}, registry: { tryGet: () => ({ profile: { name: "Ada" } }), box: { id: "box-1" }, readTranscript: () => [] }, settleIn: async () => {}, replyForMessage: () => "" },
     } as unknown as RoutineNoticeDeps);
@@ -294,7 +297,7 @@ for (const organisation of [true, false]) test(`${organisation ? "an organisatio
     followUps: { compose: () => undefined, reserve: () => {}, release: () => {}, record: () => {} }, pushBudget: new PushBudget(),
     channels: { tryPushToChat: async () => ({ delivered: true }) },
     reach: { ownerOf: () => ({ id: "chris" }), tell: async (_to: string, text: string, why: { exempt?: boolean }) => { told.push(text); if (why.exempt) loud.push(why); return { delivered: true }; } },
-    principals: { list: () => [{ id: "chris" }], roleOf: () => "admin" }, registry: { tryGet: () => ({ profile: { name: "Ada" } }), box: { id: "box-1" } },
+    principals: people([["chris", "admin"]]), registry: { tryGet: () => ({ profile: { name: "Ada" } }), box: { id: "box-1" } },
     broadcast: (event: unknown) => { loud.push(event); }, localeOfPerson: () => "en", log: () => {}, orchestrator, eventsPath: join(dir, "events.jsonl"),
   } as unknown as RoutineNoticeDeps);
   const help = startHelpWebhook({ home: dir, envUrl: "https://hooks.example/", origin: () => undefined, outbox: new Outbox(join(dir, "outbox.jsonl")), enabled: () => true, turns: new Set(),
