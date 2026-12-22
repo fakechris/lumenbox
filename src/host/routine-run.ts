@@ -158,7 +158,7 @@ async function during(host: RoutineRunHost, run: RoutineRunInput, record: AgentR
   if (routine !== undefined) {
     const { renewed } = openRoutineSession(host.registry, host.bus, agentId, conversation);
     if (renewed !== undefined) host.log?.(`${routine}: its conversation was replaced with an empty one (${renewed}); its checkpoints came along`);
-    if (run.run && run.deliver === MAIN_CONVERSATION) enableMainReport(run.run);
+    if (run.run && run.deliver === MAIN_CONVERSATION) enableMainReport(run.run, run.run.trigger === "window" && run.deliverWhen === "always");
     if (run.run) run.run.reportExpected = !!run.deliver;
     host.chatOf?.(conversation, run.deliver === MAIN_CONVERSATION ? undefined : run.deliver);
   }
@@ -223,13 +223,17 @@ export async function runRoutine(host: RoutineRunHost, run: RoutineRunInput): Pr
   const cut = madeWay(host.bus.outcomeOf?.(messageId), host.bus.cutOffUntil?.(agentId, conversation) !== undefined);
   if (cut) return { ...ended(), result: "failed", code: SUPERSEDED, reason: "an urgent event took the agent's attention; it runs again at its next window" };
   const silent = silenceAfter(entries, before);
-  const report = run.deliver === MAIN_CONVERSATION && run.run?.declared?.outcome === "done" ? selectedMainReport(run.run) : undefined;
+  const base = ended();
+  const report = run.deliver === MAIN_CONVERSATION ? selectedMainReport(run.run) : undefined;
   const said = report ? report.text : replyAfter(entries, before).trim();
   // What the run declared and what the host held were recorded on the Run as the tools were called (INV-2973).
-  const resolvedEnd = routine !== undefined ? routineRunEnd(ended(), run.run, silent?.silent) : ended();
+  const resolvedEnd = routine !== undefined ? routineRunEnd(base, run.run, silent?.silent) : base;
   const missing = run.run?.trigger === "window" && run.run.state === "taken" && !run.run.clarifying &&
     run.origin === undefined && run.slug !== undefined && run.deliver === MAIN_CONVERSATION && run.deliverWhen === "always" &&
     (resolvedEnd.result !== "done" || said === "" || silent?.silent !== undefined);
+  // An independent report survives a declared failure, never an interrupted turn or an unselected draft.
+  const retained = missing && base.result === "done" && !base.code && !silent?.silent && report &&
+    (resolvedEnd.result === "blocked" || resolvedEnd.result === "failed") ? report : undefined;
   if (isHelpCode(resolvedEnd.code) && !missing) return resolvedEnd;
   const reported = !missing && routine !== undefined ? reportedLine(said, silent?.silent) : undefined;
   if (run.run?.clarifying) return {
@@ -274,17 +278,17 @@ export async function runRoutine(host: RoutineRunHost, run: RoutineRunInput): Pr
     { ...source, slug, result: end.result, agentId, agentName: record.profile.name, deliver, current: run.current,
       ...(run.run?.source?.key === slug && host.registry.listBoxes?.().length === 1 ? { singleSandbox: true } : {}),
       ...(run.deliverWhen !== undefined ? { deliverWhen: run.deliverWhen } : {}),
-      ...(missing ? { ownerStatus: host.reportLocale?.(agentId) ?? "zh", said: "" } : { said, ...(silent ?? {}) }) },
+      ...(missing ? { ownerStatus: host.reportLocale?.(agentId) ?? "zh", said: "", selectedOwnerReport: retained?.text } : { said, ...(silent ?? {}) }) },
     {
       ...delivery, ...(!local && attachNext ? { attachNext } : {}), ...(reconcile !== undefined ? { reconcile } : {}),
       // No door configured is not a delivery: the result stays retryable.
       deliverToChat: async (chatKey, text, fromAgentId) => {
         const send = async (incident?: string): Promise<DeliveryOutcome> => {
-          if (local && host.mainReport) return host.mainReport(agentId, text, missing ? undefined : report && report.name);
+          if (local && host.mainReport) return host.mainReport(agentId, text, missing ? retained?.name : report && report.name);
           if (!local && door) return door(chatKey, text, fromAgentId, urgent, incident);
           return { delivered: false, notSent: true, why: "no chat door is configured" };
         };
-        // A host status is a private transcript append. It has its own result receipt and
+        // A status or retained owner report is a private transcript append. It has its own result receipt and
         // must neither reserve a business send nor suppress the scheduler's normal retries.
         if (missing) {
           if (!local || run.run?.state !== "taken" || run.run.resources?.active === false || stale())
