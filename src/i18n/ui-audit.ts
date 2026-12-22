@@ -16,7 +16,7 @@ export const UI_AUDIT: Record<string, readonly [string, string]> = {
   "ui.next.team.disk.title.critical": ["数据盘就要写满了", "The data volume is about to fill up"],
   "ui.next.team.disk.use": ["已用{percent}%：用了{used}，剩{free}，共{total}。", "{percent}% used: {used} used, {free} left of {total}."],
   "ui.next.team.disk.warn.kubernetes": ["写满之后，对话、消息和审计记录都写不进去。请扩大这个安装的状态卷（它的 PVC），或清掉不再需要的数据。", "Once it is full, conversations, messages and the audit record can no longer be written. Grow this installation's state volume (its PVC) or clear what is no longer needed."],
-  "ui.next.team.disk.warn.local": ["写满之后，对话、消息和审计记录都写不进去。请清理这台电脑磁盘上不再需要的文件，或换更大的磁盘。", "Once it is full, conversations, messages and the audit record can no longer be written. Clear what is no longer needed from this computer's disk, or give it a larger one."],
+  "ui.next.team.disk.warn.local": ["写满之后，对话、消息和审计记录都写不进去。请清理本机磁盘上不再需要的文件，或换更大的磁盘。", "Once it is full, conversations, messages and the audit record can no longer be written. Clear what is no longer needed from this computer's disk, or give it a larger one."],
   "ui.next.team.disk.critical": ["已经超过95%，只剩{free}，写入随时会开始失败，请现在就处理。", "It is past 95% with only {free} left: writes may start failing at any moment. Act now."],
   "ui.next.team.disk.largest": ["占用最多的：{list}", "Taking the most space: {list}"],
   "ui.next.team.disk.partial": ["文件太多，只数了一部分，实际占用更大。", "There are too many files to count them all; the real sizes are larger."],
