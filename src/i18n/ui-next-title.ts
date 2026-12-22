@@ -30,7 +30,6 @@ export const UI_NEXT_TITLE: Record<string, readonly [string, string]> = {
   "ui.next.title.box-update": ["沙盒可以更新了", "The sandbox can be updated"],
   "ui.next.title.spend-limit": ["{who}已暂停：今天的花费上限到了", "{who} is paused: its daily spend line was reached"],
   "ui.next.title.provider-resting": ["{name}的额度用完了", "{name} is out of usage"],
-  "ui.next.title.probe-paused": ["恢复或继续暂停{who}：它试图拿本机的凭据", "Resume or keep {who} paused: it reached for this machine's credentials"],
   "ui.next.title.probe": ["{who}的一条命令触发了凭据或访问警告", "A command from {who} matched a credential or access warning"],
   "ui.next.title.team-memory": ["批准或拒绝{who}想让团队记住的内容", "Approve or reject what {who} wants the team to remember"],
   "ui.next.title.team-memory-agent": ["批准或拒绝某个智能体想让团队记住的内容", "Approve or reject what an agent wants the team to remember"],

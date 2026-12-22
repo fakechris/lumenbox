@@ -1,4 +1,5 @@
 import {workRootSummary} from "../host/work-root-store.ts";
+import { mandateState } from "../host/mandate.ts";
 import { summarizeTaskProgress, type TaskProgressSummary, type ProgressSourceAccess } from "../host/task-progress.ts";
 /**
  * A task as the record has it, for a caller that reads facts rather than prose (INV-1506, docs/90 §3.1).
@@ -94,8 +95,8 @@ export function pursuitRecord(pursuit: Pursuit): PursuitRecord {
 function mandateRecord(task: Task): TaskRecord["mandate"] {
   const mandate = task.mandate;
   if (mandate === undefined) return undefined;
-  const state = mandate.withdrawn !== undefined ? "withdrawn" : mandate.stale !== undefined ? "stale" : "valid";
-  return { by: mandate.by, strength: mandate.strength, state, ...(state === "stale" ? { staleReasons: [...mandate.stale!.reasons] } : {}) };
+  const stands = mandateState(mandate);
+  return { by: mandate.by, strength: mandate.strength, state: stands.state, ...(stands.state === "stale" ? { staleReasons: stands.reasons } : {}) };
 }
 
 export function taskRecord(task: Task, deps: { progressAccess?: ProgressSourceAccess; nameOf: (id: string) => string; stageWorld?: (task: Task) => StageWorld; forksOf?: (taskId: string) => readonly ForkChild[] }): TaskRecord {

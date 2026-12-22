@@ -10,6 +10,7 @@
  *
  * The same admission is used at the budget line and for an explicit continuation request.
  */
+import { mandateState } from "./mandate.ts";
 import { DEFAULT_PURSUIT_LIMITS, newPursuit } from "./goal-mode.ts";
 import { SYSTEM_SENDER } from "../agents/senders.ts";
 import type { Task, TaskChangeOrigin, TaskStore } from "./tasks.ts";
@@ -80,7 +81,7 @@ export function continueAcrossBudget(tasks: TaskStore, slice: BudgetSlice, limit
   // made by hand, a subtask or an internal record keeps the hand-back it always had.
   const root = task.workRoot;
   if (root?.automatic !== true || root.state.id !== slice.workId || root.cancellation !== undefined) return false;
-  if (task.mandate?.withdrawn || task.mandate?.stale || root.state.unresolved || root.state.status === "cancelled") return false;
+  if (mandateState(task.mandate).state !== "valid" || root.state.unresolved || root.state.status === "cancelled") return false;
   if (task.assigneeId !== slice.agentId || (task.conversation ?? "main") !== slice.conversation) return false;
 
   // A delivery can be the last call in a slice. Its turn cannot reclaim it as unfinished work.

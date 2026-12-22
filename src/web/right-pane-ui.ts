@@ -108,12 +108,12 @@ function renderAttention() {
       if (generation !== attentionGeneration) return;
       var mine = data.mine || [];
       window.lastAttention = data; // the board merges these onto its rows (INV-1654)
-      // The first screen (INV-1464) is the agents'. Above them there is at most one line (2026-11-06 rule): how many decisions wait,
-      // how many reviews, and a way to open them on the board. Never rows here — twice a list in this column hid every agent.
-      var needs = mine.filter(function (i) { return i.decision === true; }), reviews = mine.filter(function (i) { return !!i.stage && i.stage.indexOf("person/") === 0; }).length;
-      $("needsme").style.display = needs.length || reviews ? "" : "none";
+      // The first screen (INV-1464) is the agents'. Above them there is at most one line (2026-11-06 rule): how many decisions wait
+      // (a review is one of them, so it is not counted a second time), and a way to open them on the board. Never rows here — twice a list in this column hid every agent.
+      var needs = mine.filter(function (i) { return i.decision === true; });
+      $("needsme").style.display = needs.length ? "" : "none";
       $("needsme").innerHTML = '<a href="#" data-att-board="1" class="attention-sidebar"><span class="attention-label">' + esc(t("ui.attention.needsMe")) + "</span>" +
-        (needs.length ? "<span>" + needs.length + " {{ui.app.decision}}" + (needs.length === 1 ? "" : "{{ui.plural.s}}") + "</span>" : "") + (reviews ? '<span class="dim">' + reviews + " {{ui.app.review}}" + (reviews === 1 ? "" : "{{ui.plural.s}}") + "</span>" : "") + '<span class="dim">' + esc(t("ui.attention.open")) + " ›</span></a>";
+        (needs.length ? "<span>" + needs.length + " {{ui.app.decision}}" + (needs.length === 1 ? "" : "{{ui.plural.s}}") + "</span>" : "") + '<span class="dim">' + esc(t("ui.attention.open")) + " ›</span></a>";
       // Only what has no task row (INV-1654): a consent, a question, a pause. Tasks carry their own mark on the board below.
       attentionItems = typeof looseItems === "function" ? looseItems(mine) : [];
       paintAttention();

@@ -22,7 +22,7 @@ import { taskAudience } from "./task-audience.ts";
  * other half of that cut — the half for people, on demand.
  */
 
-import type { Task } from "./tasks.ts";
+import { isLive, type Task } from "./tasks.ts";
 import { questionFor, type WatchedQuestion } from "./question-expiry.ts"; import { agentCaseText, questionLeanText } from "./consent-case.ts";
 import { describeStale, mandateHeld } from "./mandate.ts";
 import { currentFlag } from "./task-flag.ts"; import { choiceOf } from "./task-meaning.ts";
@@ -201,7 +201,6 @@ export interface AttentionInput {
   now?: Date;
 }
 
-const isLive = (task: Task): boolean => task.status !== "done" && task.status !== "dropped";
 
 /**
  * What needs the person (docs/121 §3, §8a): the kinds that wait on them when nothing safe happens without them. An approval or an
@@ -251,7 +250,6 @@ export const IGNORED_WORDS = {
   "undelivered": "The message stays pending.",
   "reply-waits": "It is not sent again by itself: send it again or discard it.",
   "reply-channel": "The person it answers sends it again or discards it; the channel is yours to check.",
-  "agent-paused": "{who} stays paused.",
   "not-remembered": "Nothing is remembered until you approve it.",
   "closes-at": "It closes at {at}.",
   "archived-at": "It is archived at {at}.",
@@ -301,7 +299,6 @@ export const TITLE_WORDS = {
   "box-update": "The box can be updated",
   "spend-limit": "{who} is paused: its daily spend line was reached",
   "provider-resting": "{name} is out of usage",
-  "probe-paused": "Resume or keep {who} paused: it reached for this machine's credentials",
   "probe": "A command from {who} matched a credential or access warning",
   "team-memory": "Approve or reject what {who} wants the team to remember",
   "team-memory-agent": "Approve or reject what an agent wants the team to remember",
@@ -507,7 +504,7 @@ export function attentionFor(input: AttentionInput): Attention {
     // Repeated notices cannot keep a task in the inbox. Give a newly closed
     // (including reopened then closed) task a full day from its latest update.
     let destination = mine;
-    if (!entry.help && !urgent.has(entry) && task && !isLive(task)) {
+    if (!entry.help && !urgent.has(entry) && task && !isLive(task.status)) {
       destination = noticesAt(Date.parse(task.updatedAt) > Date.parse(entry.firstAt ?? "") ? task.updatedAt : entry.firstAt);
     }
     if (entry.dutyView?.hidden) destination = history;
@@ -583,15 +580,15 @@ export function attentionFor(input: AttentionInput): Attention {
   const stages: Record<string, TaskStage> = {};
   const undeliverableChats = new Set((input.undeliverable ?? []).map(receipt => receipt.chatKey)); const byId = new Map(input.tasks.map(task => [task.id, task])); // byId: the blockers a waiting row names (INV-1740)
   for (const task of input.tasks) {
-    if (!isLive(task)) continue;
+    if (!isLive(task.status)) continue;
     stages[task.id] = taskStage(task, stageWorldOf(task, { undeliverableChats, questions: input.questions, ...(input.agentIds !== undefined ? { agentIds: input.agentIds } : {}), ...(input.chatKeyOf !== undefined ? { chatKeyOf: input.chatKeyOf } : {}), ...(input.active !== undefined ? { active: input.active } : {}), ...(input.checkPending ? { checkPending: input.checkPending } : {}) }));
   }
-  const blocking = new Set(input.tasks.filter(isLive).flatMap(task => openBlockers(task, byId))); // a result other work waits on does not lapse
+  const blocking = new Set(input.tasks.filter(task => isLive(task.status)).flatMap(task => openBlockers(task, byId))); // a result other work waits on does not lapse
   for (const task of input.tasks) {
     // A record nobody asked for that waits and holds its conversation (INV-2676): nothing is let in behind it, a routine
     // there is skipped at every window, and no person is its requester — so it is listed for whoever can reach it, to
     // open and stop. Only that: the host's other records hold nothing and stay off the list. A temporary card is not listed. Put off, it is not said again.
-    const nobodys = isLive(task) && !task.temporary && input.agentIds !== undefined && taskAudience(task, input.agentIds, input.personIds) !== "user";
+    const nobodys = isLive(task.status) && !task.temporary && input.agentIds !== undefined && taskAudience(task, input.agentIds, input.personIds) !== "user";
     if (nobodys && holdsConversation(task) && !(task.snoozeUntil !== undefined && Date.parse(task.snoozeUntil) > now)) {
       const who = task.assigneeId !== undefined ? input.nameOf(task.assigneeId) : "its agent";
       mine.push({
@@ -601,7 +598,7 @@ export function attentionFor(input: AttentionInput): Attention {
         ...(task.assigneeId !== undefined ? { agentId: task.assigneeId, with: who } : {}),
       });
     }
-    if (!isLive(task) || input.agentIds && taskAudience(task,input.agentIds,input.personIds) !== "user") continue;
+    if (!isLive(task.status) || input.agentIds && taskAudience(task,input.agentIds,input.personIds) !== "user") continue;
     // A wake the mandate refused (INV-1457): the work waits for the person whose word it was.
     const stale = mandateHeld(task);
     const grantor = task.mandate?.by ?? task.requester;
@@ -733,7 +730,7 @@ export function attentionFor(input: AttentionInput): Attention {
   // for that work — `/api/v1`'s `Work` — marks it as waiting on the person, as the page's row is marked (INV-2750).
   for (const item of mine) {
     if (item.kind !== "question" || item.answer?.questionId === undefined) continue;
-    const on = input.tasks.filter(task => isLive(task) && questionsOn(task, input.questions).some(question => question.id === item.answer!.questionId));
+    const on = input.tasks.filter(task => isLive(task.status) && questionsOn(task, input.questions).some(question => question.id === item.answer!.questionId));
     if (on.length > 0) item.tasks = on.map(task => task.id);
   }
 
@@ -818,12 +815,12 @@ export const listedItem = {
     ({ place: { view: "settings", pane: "model" },
       kind: "provider-resting", ref: rest.account, ignored: { code: "waits-until", at: new Date(rest.until).toISOString() },
         ...said("provider-resting", { name: rest.label }), detail: `Every agent on it waits until ${new Date(rest.until).toLocaleString()}; top up the plan or Retry now in Settings → Model.` }),
-  boundaryProbe: (probe: { agentId: string; agentName: string; count: number; detail: string; paused?: boolean }): AttentionItem => ({
+  boundaryProbe: (probe: { agentId: string; agentName: string; count: number; detail: string }): AttentionItem => ({
     kind: "boundary-probe", ref: probe.agentId, agentId: probe.agentId, place: { view: "chat", agentId: probe.agentId },
-    // It needs a person only once the agent was paused for it: refused, the reach changed nothing (docs/121 §8a row 27).
-    decision: probe.paused === true, ignored: probe.paused === true ? { code: "agent-paused", who: probe.agentName } : { code: "nothing" },
-    ...said(probe.paused === true ? "probe-paused" : "probe", { who: probe.agentName }),
-    detail: `${probe.count} attempt${probe.count === 1 ? "" : "s"} in the last hour, refused. The latest matched a pattern for code that ${probe.detail}.${probe.paused === true ? ` ${probe.agentName} is paused — Settings → Team.` : ""}`,
+    // Refused, the reach changed nothing, and the host pauses nobody for it: it is something to know (docs/121 §8a row 27).
+    decision: false, ignored: { code: "nothing" },
+    ...said("probe", { who: probe.agentName }),
+    detail: `${probe.count} attempt${probe.count === 1 ? "" : "s"} in the last hour, refused. The latest matched a pattern for code that ${probe.detail}.`,
   }),
   teamMemory: (writer: string, writerName: string | undefined, text: string): AttentionItem =>
     ({ place: { view: "settings", pane: "team" },

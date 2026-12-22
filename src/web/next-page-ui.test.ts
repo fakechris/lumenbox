@@ -5944,3 +5944,13 @@ test("Browse files opens the selected sandbox root once, even after viewing anot
   assert.equal(next.view, "files");
   assert.deepEqual(calls, [["second", ""]]);
 });
+
+test("the panel says work is held for authority from what the host says of it, not from how the newest note begins", () => {
+  const MSG = { "ui.next.panel.mandateStale.rules-changed": "x" };
+  const needBlock = pageFunction("needBlock", { el: fakeEl, t: (key: string) => key, MSG, nextNeedOf: () => undefined, goalPauseOf: () => undefined }) as (task: unknown) => Fake | null;
+  const row = { stage: "person/answer", history: [{ note: "Bo: I can look at it tomorrow." }] };
+  assert.equal(needBlock(row)!.kids[0]!.text, "Bo: I can look at it tomorrow.", "nothing held: the newest note, as it was");
+  assert.equal(needBlock({ ...row, held: ["rules-changed", "not-a-reason-this-page-knows"] })!.kids[0]!.text, "ui.next.panel.mandateStale ui.next.panel.mandateStale.rules-changed",
+    "held: why, whatever was written on the work after the host's own line");
+  assert.equal(needBlock({ ...row, history: [{ note: "mandate stale: rules-changed" }] })!.kids[0]!.text, "mandate stale: rules-changed", "and a note that only begins like the host's line explains nothing by itself");
+});

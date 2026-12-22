@@ -24,7 +24,7 @@ import { envNumber } from "../config.ts";
 import { WORK_WAITS } from "../agents/work-attention.ts";
 import { automaticAnswer, ownsRequest } from "./request-settlement.ts";
 import { type Pursuit, pursuitControlsCard, taskStatusFor } from "./goal-mode.ts";
-import { applyWithdrawal } from "./mandate.ts";
+import { applyWithdrawal, mandateHeld } from "./mandate.ts";
 import { AGING_ACTOR, GOAL_GATE_ACTOR, HARNESS_ACTORS, isBookkeeper, mayDeliverOn, resolveOrigin, type TaskChangeOrigin } from "./task-actors.ts";
 import { snoozesNudge, TASK_NUDGE_GAP_MS, TASK_NUDGES_BEFORE_ARCHIVE } from "./task-ageing.ts";
 import type { TaskAgents } from "./task-agents.ts";
@@ -142,7 +142,7 @@ function endsContinuation(task: Task, changes: TaskUpdate, status: TaskStatus | 
  */
 function personEndsPaused(task: Task, status: TaskStatus | undefined, by: string, world: TransitionWorld): boolean {
   if (task.pursuit?.completion !== "answer" || (status !== "done" && status !== "dropped")) return false;
-  const authorizationHeld = task.pursuit.status === "active" && task.mandate?.stale !== undefined && task.mandate.withdrawn === undefined;
+  const authorizationHeld = task.pursuit.status === "active" && mandateHeld(task) !== undefined;
   if (task.pursuit.status !== "paused" && !authorizationHeld) return false;
   // The page's own actor ("web") is a person here: it is who a personal installation's owner is at the page.
   return world.agents !== undefined && resolveOrigin(by, task.assigneeId, world.agents.has(by)) === "person";

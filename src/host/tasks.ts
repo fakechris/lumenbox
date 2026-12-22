@@ -341,7 +341,7 @@ export class TaskStore {
     due?: string;
     goal?: { area: string; commitment?: string };
     pursuit?: Pursuit;
-    mandate?: { source?: string; rulesHash?: string }; // What the mandate rests on (INV-1457).
+    mandate?: { rulesHash?: string }; // What the mandate rests on (INV-1457).
     blockedBy?: string[]; level?: Level; discovery?: Discovery; // blockedBy: what it waits on (INV-1740); level: a person's own setting (INV-1650), otherwise the sandbox default applies; discovery: from a sensing routine (INV-1652), always a proposal
     now?: Date; durable?: boolean; workRoot?: TaskWorkRoot; brief?: WorkBrief; offline?: boolean; signOff?: boolean; temporary?: boolean;
   }): Task | undefined {

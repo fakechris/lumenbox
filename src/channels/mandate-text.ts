@@ -9,7 +9,6 @@ export function reauthorisationNeeded(taskId: string, mandate: { status: string;
 const REAUTH_REASONS: Record<string, string> = {
   "requester-cannot-drive": "发起它的人现在没有在这里指挥工作的权限",
   "rules-changed": "授权后操作者的规则已变更",
-  "source-disabled": "它所依据的定时任务已停用",
 };
 /** The line a turn is told when the person's message itself re-authorised the task. */
 export function mandateNote(reauthorised: readonly string[] | undefined): string {

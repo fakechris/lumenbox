@@ -438,19 +438,19 @@ test("only what needs the person is under \"Needs you\", each saying what silenc
     all: false,
   });
   fileItems(found, [listedItem.boxUpdate({ expectedRef: "b" }), ...listedItem.spendLimits([{ agentId: "a1", day: "d" }], nameOf), listedItem.providerResting({ account: "k", label: "K", until: T0 }),
-    listedItem.boundaryProbe({ agentId: "a1", agentName: "Ada", count: 1, detail: "x" }), listedItem.boundaryProbe({ agentId: "a2", agentName: "Vic", count: 2, detail: "y", paused: true }),
+    listedItem.boundaryProbe({ agentId: "a1", agentName: "Ada", count: 1, detail: "x" }), listedItem.boundaryProbe({ agentId: "a2", agentName: "Vic", count: 2, detail: "y" }),
     listedItem.teamMemory("a1", "Ada", "x"), listedItem.verification({ id: "v1", agentName: "Ada", taskId: "t1", title: "x" }, { passed: 1, failed: 0, unchecked: 0 }),
     listedItem.orgKnowledge("o1", "x", { kind: "review-due" })]);
   const source = (item: { kind: string; ref: string }) => `${item.kind} ${item.ref}`;
   // All sixteen sources that stay are here. A desktop handover and the credentials a stopped task lacks were the conversation's own card, and
   // so counted on its pill and not under "Needs you" (INV-2880).
   assert.deepEqual(found.mine.map(source).sort(), [
-    "approval ap-1", "boundary-probe a2", "credentials t-creds", "exception t1", "exception x-handed", "exception x-stall", "handover h-1", "outbox d-1", "question feishu-oc_x", "question t-ask",
+    "approval ap-1", "credentials t-creds", "exception t1", "exception x-handed", "exception x-stall", "handover h-1", "outbox d-1", "question feishu-oc_x", "question t-ask",
     "question t-options", "reauthorize t-stale", "review t-review", "routine-paused nightly", "secret GITHUB_TOKEN", "team-memory a1", "undeliverable feishu:oc_9",
   ]);
   // The thirteenth source that leaves, a result nobody set up to accept, ends on delivery and is listed nowhere (INV-2737).
   assert.deepEqual(found.unread.map(source).sort(), [
-    "boundary-probe a1", "box-update box", "close-proposal t-close", "exception x-notice", "exception x-urgent", "flagged t-flagged", "nudged t-nudged", "org-knowledge o1", "paused a1",
+    "boundary-probe a1", "boundary-probe a2", "box-update box", "close-proposal t-close", "exception x-notice", "exception x-urgent", "flagged t-flagged", "nudged t-nudged", "org-knowledge o1", "paused a1",
     "provider-resting k", "spend-limit a1", "verification v1",
   ]);
   assert.ok([...found.mine, ...found.unread].every(item => item.decision === (found.mine.includes(item))), "each item says which it is");

@@ -4,6 +4,7 @@
  * Only the board can prove a scheduled wake or an active continuation.
  * Model output, tool names, and other tasks in the conversation are not inputs.
  */
+import { mandateState } from "./mandate.ts";
 import { sameRequest, WORK_WAITS, type CurrentWork, type WorkStamp, type WorkWait } from "../agents/work-attention.ts";
 import { actedSince, openWait } from "./task-meaning.ts";
 import { dateWakesAssignee } from "./task-wakes.ts";
@@ -28,7 +29,7 @@ type Carrier = Pick<Task, "status" | "history"> & Partial<Task>;
 export function ownsRequest(task: Carrier, work: WorkStamp): boolean {
   const root = task.workRoot, state = root?.state;
   return !!state && !root?.cancellation && !state.unresolved && state.status !== "cancelled" &&
-    !task.mandate?.withdrawn && !task.mandate?.stale && task.status !== "done" && task.status !== "dropped" &&
+    mandateState(task.mandate).state === "valid" && task.status !== "done" && task.status !== "dropped" &&
     sameRequest(state, work) && task.id === work.taskId && task.assigneeId === work.owner &&
     (task.conversation ?? "main") === work.conversation;
 }

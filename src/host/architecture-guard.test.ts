@@ -910,3 +910,17 @@ test("a turn reads its person's things by roster id: the Vault gets vaultPrincip
   assert.deepEqual(allowed.filter(entry => counted.get(entry) !== entry.count).map(entry => `${entry.path}: ${entry.snippet} (${counted.get(entry) ?? 0}, listed ${entry.count})`), [],
     "an allowed use that changed: update its count, or remove it when it is gone");
 });
+
+test("whether a mandate is stale is read in mandate.ts and nowhere else (INV-3426)", () => {
+  // Five readers each read `mandate.stale` with their own idea of what else had to hold — withdrawn or not, answered or not —
+  // and the page took its explanation from how the newest note began. mandate.ts answers the two questions there are:
+  // `mandateState` (does anything stand in the way) and `mandateHeld` (must a person be asked).
+  const reads = /\bmandate[?!]?\.stale\b/;
+  // The pattern has to catch what it is for, or the empty list below proves nothing.
+  assert.ok(reads.test("if (task.mandate?.withdrawn || task.mandate?.stale || root.state.unresolved) return false;"));
+  assert.ok(reads.test("var stale = task.mandate && !task.mandate.withdrawn && task.mandate.stale;"));
+  assert.ok(reads.test("staleReasons: [...mandate.stale!.reasons]") && reads.test("mandate!.stale"));
+  assert.ok(!reads.test("mandate: { ...mandate, stale: { at, reasons } }") && !reads.test("mandateState(task.mandate).state === \"stale\""));
+  const elsewhere = sources().filter(file => file.path !== "host/mandate.ts" && reads.test(file.text)).map(file => file.path);
+  assert.deepEqual(elsewhere, [], "mandate.stale read outside src/host/mandate.ts: ask mandateState or mandateHeld there");
+});
