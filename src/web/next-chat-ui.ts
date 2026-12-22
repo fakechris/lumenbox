@@ -380,6 +380,7 @@ function unreadBubbles(thread, agent) {
   var action = chat.unread.filter(function (entry) { return entry.unread; }).length > 1 ? "ui.next.chat.sendAllNow" : "ui.next.chat.sendNow";
   chat.unread.forEach(function (entry) {
     var said = bubble(entry);
+    if (said.dataset) said.dataset.queued = "1"; // drawn after the words as they come: the live patch puts them before these (next-chat-live-ui.ts)
     if (entry.unread) {
       var mark = el("div", "unread-mark", agentRunning(agent) ? t("ui.next.chat.notReadYetBusy", { name: agent.name }) : t("ui.next.chat.notReadYet"));
       if (entry.canSendNow && !watchOnly()) {
@@ -504,7 +505,7 @@ function drawEntries(target, entries, between, conversation) {
   var history = consentHistory(entries);
   function flush(until) {
     if (steps.length === 0) return;
-    target.appendChild(stepsFold(steps, since, until || lastAt, "steps:" + convKey + ":" + stepOrigin, history.step)); // next-fold-ui.ts
+    target.appendChild(stepsFold(steps, since, until || lastAt, stepsKey(convKey, steps, stepOrigin), history.step)); // next-fold-ui.ts
     steps = []; stepOrigin = "";
     since = until || lastAt; // the next run starts where this one ended, not at what was said before it
   }
@@ -536,7 +537,7 @@ function drawEntries(target, entries, between, conversation) {
         drawn[tool.surface.surfaceId] = true;
       });
       var added = (entry.tools || []).filter(function (tool) { return !tool.question && !((tool.surface || (tool.delegate && !tool.delegate.unsent)) && !tool.isError); });
-      if (added.length && !stepOrigin) stepOrigin = entry.turnId || entry.at || String(index);
+      if (added.length && !stepOrigin) stepOrigin = stepsOrigin(entry, index);
       steps = steps.concat(stepsAt(added, entry.at));
       return;
     }
@@ -547,7 +548,7 @@ function drawEntries(target, entries, between, conversation) {
       if (entry.live) {
         var note = String(entry.text || "").trim();
         if (note && !steps.some(function (step) { return step.note && step.text === note; })) {
-          if (!stepOrigin) stepOrigin = entry.turnId || entry.at || String(index);
+          if (!stepOrigin) stepOrigin = stepsOrigin(entry, index);
           steps.push({ note: true, text: note });
         }
       }
@@ -655,6 +656,7 @@ function renderThread(view) {
   if (typeof renderConversationForkStrip === "function") renderConversationForkStrip(thread);
   if (thread.childNodes.length === 0) thread.appendChild(emptyThread(agent));
   view.appendChild(thread);
+  if (next.keptView) { restoreEdits(view, next.keptView); next.keptView = null; } // open what was open before anything measures (render)
   if (focusTopic(view)) {
     focusAnchor(view);
     if (!chat.anchor) { chat.focus = ""; chat.focusAsked = ""; }

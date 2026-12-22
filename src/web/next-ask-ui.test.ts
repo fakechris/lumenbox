@@ -392,3 +392,27 @@ test("a name collision restores the field and asks before retrying with the offe
   assert.equal(input.value, "");
   assert.equal(p.draw().length, 0);
 });
+
+test("a card says how many of its items are below what can be seen, against whichever edge cuts it off (INV-2499)", () => {
+  const drawn = page("en", ROWS).draw()[0]!;
+  assert.equal(find(drawn, node => node.cls === "ask-below").hidden, true, "nothing said until it is measured where the card is shown");
+  const rect = (top: number, bottom: number) => ({ top, bottom, height: bottom - top });
+  type Part = { overflowY: string; rect: { top: number; bottom: number; height: number }; parentElement: Part | null };
+  const dialog: Part = { overflowY: "auto", rect: rect(60, 300), parentElement: null };
+  const list: Part = { overflowY: "visible", rect: rect(80, 400), parentElement: dialog };
+  const fields = [rect(100, 130), rect(200, 230), rect(320, 350)].map(at => ({ getBoundingClientRect: () => at }));
+  const hint = { hidden: false, getBoundingClientRect: () => rect(276, 300) };
+  const shown = (part: Part) => Object.assign(part, { getBoundingClientRect: () => part.rect, querySelectorAll: () => fields });
+  shown(dialog); shown(list);
+  const globals: Record<string, unknown> = { window: { innerHeight: 600 }, getComputedStyle: (part: Part) => ({ overflowY: part.overflowY }) };
+  vm.createContext(globals); vm.runInContext(NEXT_ASK_JS, globals);
+  const below = globals.secretAskBelow as (box: unknown) => number;
+  const box = { querySelector: (sel: string) => sel === ".ask-items" ? list : sel === ".ask-below" ? hint : null };
+  assert.equal(below(box), 1, "the dialog's edge, less the line saying it, hides the third");
+  dialog.rect = rect(60, 360); hint.hidden = true;
+  assert.equal(below(box), 0, "all three seen in a taller dialog");
+  list.overflowY = "auto"; list.rect = rect(80, 220);
+  assert.equal(below(box), 2, "where the list scrolls on its own, its own edge");
+  (globals.window as { innerHeight: number }).innerHeight = 120;
+  assert.equal(below(box), 3, "and the window's");
+});

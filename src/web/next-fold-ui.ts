@@ -46,6 +46,17 @@ function workedFor(from, to) {
 }
 
 /** The steps of one entry, each knowing when: a step has no time of its own, its entry has. */
+/**
+ * A fold's name, kept across redraws (what was opened stays open, where the person reads stays put): its first call (INV-2821).
+ * One turn cut into several folds by what it said or showed between them gives each its own, and the name holds from the live
+ * turn to the record. A fold with no call yet is named by where it began.
+ */
+function stepsKey(conversation, steps, origin) {
+  var first = steps.filter(function (step) { return !step.note && step.toolUseId; })[0];
+  return "steps:" + conversation + ":" + (first ? (first.turnId || "") + ":" + first.toolUseId : origin);
+}
+function stepsOrigin(entry, index) { return (entry.turnId || "") + "@" + (entry.at || entry.messageAt || String(index)); }
+
 function stepsAt(tools, at) { return at ? tools.map(function (tool) { return tool.at ? tool : Object.assign({ at: at }, tool); }) : tools; }
 
 /** Whether a long step is shown whole: asked for by its key, and kept with what else a person unfolded in this conversation. */

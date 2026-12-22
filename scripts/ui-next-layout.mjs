@@ -513,7 +513,7 @@ try {
     three: [askRow("ACME_BASE_URL", "value"), askRow("ACME_COPILOT_API_KEY", "secret", { use: "sandbox", usable: { host: false, sandbox: true } }), askRow("ACME_ACCOUNT", "value")],
     six: ["A_URL", "B_KEY", "C_KEY", "D_NAME", "E_KEY", "F_KEY"].map((id, n) => askRow(id, n % 3 === 0 ? "value" : "secret", { use: "sandbox", usable: { host: true, sandbox: true } })),
   };
-  for (const lang of ["en", "zh"]) for (const [width, height] of [[1440, 900], [800, 600]]) for (const [name, requests] of Object.entries(askSets)) {
+  for (const lang of ["en", "zh"]) for (const [width, height] of [[1440, 900], [800, 600], [420, 600]]) for (const [name, requests] of Object.entries(askSets)) {
     const where = `ask ${name} ${lang} ${width}×${height}`;
     const context = await browser.newContext({ viewport: { width, height }, extraHTTPHeaders: { authorization: "Bearer layout-fixture", "x-agentbox-user": "web:layout-viewer" } });
     const page = await context.newPage(), errors = [];
@@ -539,6 +539,26 @@ try {
     assert.ok(g.actsIn, `${where}: Save and Not now are rendered`);
     assert.ok(!g.wide, `${where}: wider than the window`);
     assert.ok(g.shown >= 1, `${where}: at least the first field is in view (${g.shown} shown)`);
+    // INV-2499: scrolled anywhere, a field in view shows whose it is, and what is still below says so.
+    const body = page.locator("#need-focus .need-focus-body");
+    const room = await body.evaluate(node => node.scrollHeight - node.clientHeight);
+    for (let at = 0; ; at = Math.min(room, at + 37)) {
+      await body.evaluate((node, top) => { node.scrollTop = top; }, at);
+      await page.waitForTimeout(80); // the scroll event and the frame after it
+      const s = await page.evaluate(() => {
+        const port = document.querySelector("#need-focus .need-focus-body").getBoundingClientRect(), hint = document.querySelector("#need-focus .ask-below");
+        const cover = hint && !hint.hidden ? hint.getBoundingClientRect().top : port.bottom;
+        const items = [...document.querySelectorAll("#need-focus .ask-item")].map(item => ({ top: item.querySelector(".ask-top").getBoundingClientRect(), input: item.querySelector("input").getBoundingClientRect() }));
+        // A field in view: inside the dialog's edges and not under a name held at the top.
+        const seen = items.filter(item => item.input.top >= port.top - 1 && item.input.bottom <= cover + 1 && (item.top.bottom <= item.input.top + 1 || item.top.top >= item.input.bottom - 1));
+        return { unnamed: seen.filter(item => item.top.top < port.top - 1).length, seen: seen.length,
+          below: items.filter(item => item.input.bottom > cover + 1).length, hint: hint && !hint.hidden ? hint.textContent : "" };
+      });
+      assert.equal(s.unnamed, 0, `${where} at ${at}px: a field in view without its item's name above it`);
+      assert.equal(s.below > 0, s.hint !== "", `${where} at ${at}px: ${s.below} item(s) below the edge, the line says "${s.hint}"`);
+      if (s.below) assert.match(s.hint, new RegExp(String(s.below)), `${where} at ${at}px: the line counts what is below`);
+      if (at >= room) break;
+    }
     assert.deepEqual(errors, [], `${where}: the page reported errors`);
     await context.close(); cases++;
   }

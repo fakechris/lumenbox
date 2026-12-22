@@ -1153,6 +1153,29 @@ export const STEPS = [
       c.foldNoteAsLine = await thread.locator(".made-row").filter({ hasText: "walk fold fact" }).count();
       await c.page.evaluate(() => render());
       c.foldKeptOpen = await fold.evaluate(node => node.open) && await group.evaluate(node => node.open);
+      // INV-2821: reading inside the open fold when the page draws again — a read of the record, as an event's end makes — the
+      // person stays on the step they were reading and is not made to follow the end. A short window, so the fold can be read
+      // with more below it.
+      const size = c.page.viewportSize();
+      await c.page.setViewportSize({ width: size.width, height: 560 });
+      try {
+        const place = () => c.page.evaluate(key => {
+          const view = document.getElementById("view"), node = [...view.querySelectorAll(".thread > details.fold")].find(one => one.dataset.foldKey === key);
+          return node ? { top: Math.round(node.getBoundingClientRect().top - view.getBoundingClientRect().top), open: node.open, mode: chatScroll.mode, folds: view.querySelectorAll(".thread > details.fold[open]").length } : null;
+        }, c.foldKey);
+        c.foldKey = await fold.evaluate(node => node.dataset.foldKey);
+        await c.page.evaluate(key => {
+          const view = document.getElementById("view"), node = [...view.querySelectorAll(".thread > details.fold")].find(one => one.dataset.foldKey === key);
+          view.scrollTop += node.getBoundingClientRect().top - view.getBoundingClientRect().top + 40; // its line just above the top edge
+          view.dispatchEvent(new Event("scroll"));
+        }, c.foldKey);
+        await c.page.waitForTimeout(100);
+        c.foldReadBefore = await place();
+        await c.page.evaluate(() => { loadThread(); });
+        await until(c.page, () => c.page.evaluate(() => !chat.loading), 10000, 50);
+        await c.page.waitForTimeout(300);
+        c.foldReadAfter = await place();
+      } finally { await c.page.setViewportSize(size); }
       // The two deliveries of one file, each a line at its time.
       const made = thread.locator(".made-row[data-delivered]");
       c.madeLines = await made.count();
@@ -1170,6 +1193,9 @@ export const STEPS = [
       ...want(sq(c.foldGroup) === sq(c.t("ui.next.chat.looked", { n: 4 })) && c.foldGroupSteps === 4, `four steps that only look are not one line that opens on the four: "${c.foldGroup}" / ${c.foldGroupSteps}`),
       ...want(c.foldNoteAsStep === 1 && c.foldNoteAsLine === 0, `a call to remember is not a step in the fold, or is drawn as a line saying it was remembered: ${c.foldNoteAsStep} / ${c.foldNoteAsLine}`),
       ...want(c.foldKeptOpen === true, "what was opened in the fold closed when the page redrew"),
+      ...want(c.foldReadBefore?.mode === "reading" && c.foldReadBefore.top < 0, `the walk could not read inside the open fold with more below it: ${JSON.stringify(c.foldReadBefore)}`),
+      ...want(!!c.foldReadAfter && c.foldReadAfter.open && c.foldReadAfter.mode === "reading" && Math.abs(c.foldReadAfter.top - c.foldReadBefore?.top) <= 2
+        && c.foldReadAfter.folds === c.foldReadBefore?.folds, `reading inside the open fold, a redraw moved the reader or made them follow the end: before ${JSON.stringify(c.foldReadBefore)}, after ${JSON.stringify(c.foldReadAfter)}`),
       ...want(c.madeLines === 2, `${c.madeLines} lines for the notes delivered twice, not 2`),
       ...want(inc(c.madeFirst, c.s.notesV1) && !inc(c.madeFirst, c.s.notesV2), `the first delivery's line did not open the first version: "${c.madeFirst}"`),
       ...want(inc(c.madeBoth, c.s.notesV1) && inc(c.madeBoth, c.s.notesV2), `the second delivery's line did not open the second version beside the first: "${c.madeBoth}"`),
@@ -1416,6 +1442,39 @@ export const STEPS = [
     },
     needs: 0,
     reload: "once the turn has ended",
+  },
+  {
+    // INV-2821: the first words the agent streams while the person's message is still being sent came in under that message,
+    // and swapped above it at the next whole redraw. Held at that moment: the send's answer waits until the words are in.
+    name: "words streamed while a message is still being sent come above it, where the whole page puts them",
+    act: async c => {
+      let release, held = new Promise(resolve => { release = resolve; });
+      const pattern = "**/api/prompt", hold = async route => { const response = await route.fetch(); await held; await route.fulfill({ response }); };
+      try {
+        await c.send(c.w.streamed);
+        await until(c.page, async () => inc((await c.seen()).visible, c.s.streamB), 20000, 50); // its last round waits before answering
+        await c.page.route(pattern, hold);
+        await c.send(c.w.midway);
+        await until(c.page, () => c.page.evaluate(() => (chat.unread || []).some(entry => entry.sending)), 5000, 50);
+        // The answer's first words, streamed into the page in place, while the message is still "sending".
+        await until(c.page, async () => (await c.page.locator(".thread [data-live-bubble]").count()) > 0, 20000, 30);
+        c.sendingOrder = await c.page.evaluate(words => {
+          const kids = [...document.querySelectorAll(".thread > *")], text = node => (node.textContent || "").replace(/\s+/g, "");
+          const live = kids.findIndex(node => node.hasAttribute("data-live-bubble")), sent = kids.findIndex(node => node.classList.contains("msg-me") && text(node).includes(words));
+          return { live, sent, sending: (chat.unread || []).some(entry => entry.sending) };
+        }, sq(c.w.midway));
+      } finally {
+        release();
+        await c.page.unroute(pattern, hold);
+      }
+      await c.idle();
+    },
+    expect: async c => [
+      ...want(c.sendingOrder?.sending === true, "the message was no longer being sent when the words came: the walk did not catch the moment"),
+      ...want(c.sendingOrder && c.sendingOrder.live >= 0 && c.sendingOrder.sent >= 0 && c.sendingOrder.live < c.sendingOrder.sent,
+        `the first streamed words stand ${c.sendingOrder?.live < c.sendingOrder?.sent ? "above" : "below"} the message still being sent (${JSON.stringify(c.sendingOrder)}), not above it`),
+    ],
+    needs: 0,
   },
   {
     // INV-2767: a turn's end took its words off the page before the record holding them was read again, so the redraw the

@@ -34,6 +34,7 @@ export const UI_NEXT_ASK: Record<string, readonly [string, string]> = {
   "ui.next.ask.refreshFailed": ["无法刷新请求；保留了上次的列表。", "Could not refresh requests; keeping the last list."],
   "ui.next.ask.retry": ["重试", "Try again"],
   "ui.next.ask.notNowAll": ["先不给", "Not now"],
+  "ui.next.ask.below": ["下面还有{n}项", "{n} more below"],
   "ui.next.ask.saved": ["密钥已保存到本机保险箱。", "Secrets saved in the vault on this machine."],
   "ui.next.ask.putOff": ["已告诉它先不给", "Told it not now"],
   "ui.next.ask.empty": ["填上这一项，或者选“这项先不给”", "Fill this in, or choose Not this one"],
