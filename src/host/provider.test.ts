@@ -442,10 +442,10 @@ async function probeEndpoint(stream: ProbeStream, plainStatus = 200): Promise<{ 
   return { base, requests, close: () => new Promise(resolve => server.close(() => resolve())) };
 }
 
-async function probe(wire: "anthropic" | "openai", stream: ProbeStream, plainStatus = 200) {
+async function probe(wire: "anthropic" | "openai", stream: ProbeStream, plainStatus = 200, path = "") {
   const { testProvider } = await import("./provider.ts");
   const endpoint = await probeEndpoint(stream, plainStatus);
-  const profile: ProviderProfile = { ...resolveProviderPreset("custom")!, model: "m", baseUrl: endpoint.base, wire, keyEnv: "AGENTBOX_TEST_PROBE_KEY" };
+  const profile: ProviderProfile = { ...resolveProviderPreset("custom")!, model: "m", baseUrl: endpoint.base + path, wire, keyEnv: "AGENTBOX_TEST_PROBE_KEY" };
   try {
     const outcome = await testProvider(profile, "k-probe", { toolCall: true }).then(value => ({ ok: value }), (error: unknown) => ({ error }));
     return { outcome, requests: endpoint.requests };
@@ -464,6 +464,17 @@ test("the connection test passes only when a streamed tool call brings its argum
     assert.equal(tools.length, 1);
     assert.deepEqual(tools[0]!.input_schema?.required ?? tools[0]!.function?.parameters.required, ["word"], `${wire}: the one tool has a required argument`);
     assert.ok(streamed.body.tool_choice !== undefined, `${wire}: the tool is forced`);
+  }
+});
+
+test("an address kept from the OpenAI protocol does not send Anthropic requests to /v1/v1/messages; a gateway's own path stays (INV-2967)", async () => {
+  for (const [wire, path, expected] of [
+    ["anthropic", "/v1", "/v1/messages"], ["anthropic", "/v1/", "/v1/messages"], ["anthropic", "", "/v1/messages"],
+    ["anthropic", "/gateway/anthropic", "/gateway/anthropic/v1/messages"], ["openai", "/v1", "/v1/chat/completions"],
+  ] as const) {
+    const { outcome, requests } = await probe(wire, "tool", 200, path);
+    assert.ok("ok" in outcome, `${wire} ${path}: ${String((outcome as { error?: unknown }).error)}`);
+    assert.deepEqual([...new Set(requests.map(request => request.path.split("?")[0]))], [expected], `${wire} at ${path || "the origin"}`);
   }
 });
 

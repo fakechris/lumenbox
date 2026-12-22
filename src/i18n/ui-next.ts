@@ -496,6 +496,8 @@ export const UI_NEXT: Record<string, readonly [string, string]> = {
   "ui.next.model.notConfigured": ["模型尚未配置。", "The model is not configured."],
   "ui.next.model.name": ["模型（留空用供应商默认）", "Model (empty for the provider's default)"],
   "ui.next.model.baseUrl": ["接口地址", "Base URL"],
+  "ui.next.model.baseUrl.anthropic": ["Anthropic 协议：填到 /v1 之前，例如 https://gateway.example.com；请求发往 …/v1/messages，末尾多写的 /v1 会被去掉。", "Anthropic protocol: the address before /v1, e.g. https://gateway.example.com. Requests go to …/v1/messages; a trailing /v1 is dropped."],
+  "ui.next.model.baseUrl.openai": ["OpenAI 协议：填到 /v1 为止，例如 https://gateway.example.com/v1；请求发往 …/chat/completions。", "OpenAI protocol: the address up to and including /v1, e.g. https://gateway.example.com/v1. Requests go to …/chat/completions."],
   "ui.next.model.key": ["密钥（只在要换的时候填）", "Key (only when changing it)"],
   "ui.next.model.keySet": ["这个供应商已经有密钥；密钥保存后不会再显示。", "This provider has a key; a saved key is never shown again."],
   "ui.next.model.keyMissing": ["这个供应商还没有密钥。", "This provider has no key yet."],

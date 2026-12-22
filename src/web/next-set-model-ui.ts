@@ -226,7 +226,13 @@ function modelForm() {
   [name, address, wire].forEach(function (control) {
     control.addEventListener("input", function () { relaxed.checked = false; if (model.draft) model.draft.relaxed = false; });
   });
-  wire.addEventListener("change", function () { relaxedLabel.hidden = wire.value !== "openai"; });
+  // The Base URL's shape for each protocol (INV-2967): Anthropic stops before /v1 (a trailing one is dropped), OpenAI ends in it.
+  var addressWhy = el("p", "why"), showAddressRule = function () {
+    var openai = wire.value === "openai";
+    address.placeholder = openai ? "https://gateway.example.com/v1" : "https://gateway.example.com";
+    addressWhy.textContent = t(openai ? "ui.next.model.baseUrl.openai" : "ui.next.model.baseUrl.anthropic");
+  };
+  wire.addEventListener("change", function () { relaxedLabel.hidden = wire.value !== "openai"; showAddressRule(); });
   var advanced = el("details"), fields = {}, labels = {}, removeSlot = el("button", "act", t("ui.next.model.removeSlot"));
   advanced.appendChild(el("summary", "", t("ui.next.model.endpointOptions")));
   ["auth", "contextWindow", "compactAtTokens", "maxTokens", "promptCaching", "adaptiveThinking", "effort", "allowWorkers"].forEach(function (k) {
@@ -325,7 +331,8 @@ function modelForm() {
   var follow = function () {
     var prov = currentProvider(), activeSlot = currentSlot();
     var preset = presetOf(prov), isCustom = prov === "custom";
-    addressLabel.hidden = wireLabel.hidden = slotLabel.hidden = slotHint.hidden = !isCustom;
+    addressLabel.hidden = addressWhy.hidden = wireLabel.hidden = slotLabel.hidden = slotHint.hidden = !isCustom;
+    showAddressRule();
     relaxedLabel.hidden = !isCustom || wire.value !== "openai";
     slotNameLabel.hidden = !isCustom || activeSlot !== "";
     var named = isCustom && activeSlot !== "default";
@@ -382,7 +389,7 @@ function modelForm() {
   };
   [labelled(t("ui.next.config.provider"), provider), el("p", "why", t("ui.next.model.providerSavedNote")),
     slotLabel, slotNameLabel, slotHint, removeSlot, picker.row, refreshList, hint, advanced,
-    addressLabel, wireLabel, wireWhy, relaxedLabel, labelled(t("ui.next.model.key"), key), keyNote,
+    addressLabel, addressWhy, wireLabel, wireWhy, relaxedLabel, labelled(t("ui.next.model.key"), key), keyNote,
     labelled(t("ui.next.model.vision"), vision), summaryPicker.row, labelled(t("ui.next.model.search"), searchProvider),
     labelled(t("ui.next.model.searchKey"), searchKey), labelled(t("ui.next.model.userAgent"), userAgent), el("p", "why", t("ui.next.model.userAgentNote"))].forEach(function (node) { box.appendChild(node); });
   var acts = el("div", "acts"), save = el("button", "act-primary", t("ui.next.settings.save")), test = el("button", "act", t("ui.next.model.test"));
