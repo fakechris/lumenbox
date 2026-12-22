@@ -24,6 +24,8 @@ export interface PersonActionDeps {
   message(agentId: string, text: string, personId: string, conversation: string, onAdmitted?: () => void): Promise<void>;
   /** Whether something runs for this work now (a turn in its conversation, a command it let go of). */
   running(task: Task): boolean;
+  /** Whom the board hears this person as on this work: themselves, or the operator's page for an Admin on work that is no member's (goal-resume.ts `taskActor`). */
+  actsAs?(task: Task, personId: string): string;
   /** The identities a person speaks from, their roster id among them. */
   identitiesOf(personId: string): readonly string[];
   log(line: string): void;
@@ -65,7 +67,7 @@ export function personActions(deps: PersonActionDeps) {
         if (deps.running(task as Task)) return { ok: false, why: "it is running and cannot be stopped from here; stop it on the page" };
       }
       const changes = decision === "put-off" ? { snoozeUntil: until! } : { status: decision === "done" ? "done" as const : "dropped" as const, ...(note !== undefined && note.trim() !== "" ? { note } : {}) };
-      const updated = board.update(taskId, changes, personId);
+      const updated = board.update(taskId, changes, deps.actsAs?.(task as Task, personId) ?? personId);
       if (updated === undefined) return { ok: false, why: "the work is not on the board" };
       return updated.coerced !== undefined ? { ok: false, why: updated.coerced } : { ok: true };
     },
