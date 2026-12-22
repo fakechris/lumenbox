@@ -1,4 +1,4 @@
-import { agentTargetByName, earliestAgent } from "../identity-target.ts";
+import { agentTargetByName, earliestAgent } from "../identity-target.ts"; import { sameBoxIdentity } from "../box/same-identity.ts";
 import { readPause, writePause } from "../agents/pause.ts";
 import { askingPersonIn } from "./ask-every-step.ts";
 import { CustomConnectorStore, customConnectorsToMcpConfigs } from "./custom-connectors.ts";
@@ -303,11 +303,6 @@ export interface OrchestratorOptions {
 }
 
 /** A newer version of an already-imported template arrived without `update` (INV-411). */
-function sameBoxIdentity(left: BoxClient["identity"], right: BoxClient["identity"]): boolean {
-  if (left === undefined || right === undefined) return left === right;
-  return left.protocol === right.protocol && left.protocolMin === right.protocolMin && JSON.stringify(left.build) === JSON.stringify(right.build);
-}
-
 export class TemplateVersionConflict extends Error { readonly status = 409; }
 
 /** The heartbeat cadence (INV-777). Parsed once; the text is ours, so a problem is a bug. */
@@ -2390,7 +2385,7 @@ export class Orchestrator {
           ...(last?.at !== undefined ? { at: last.at } : {}),
           // Taking notes on a person's conversation is that person's cost. A batch that
           // spans two people bills to neither — see Rememberer.payerOf.
-          ...(caller?.userId !== undefined ? { principal: caller.userId } : {}),
+          ...(caller?.userId !== undefined ? { principal: this.options.personOf?.(caller.userId) ?? caller.userId } : {}),
         })
         .catch(() => {
           // Already logged inside; a second report here would be noise on a path nobody is watching.

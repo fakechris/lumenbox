@@ -1,0 +1,155 @@
+/**
+ * A member's memory is read and kept by their roster id (INV-3378). Box membership is recorded by roster id (`ada`), so a
+ * turn that checked it with the sign-in (`web:ada`, a door's `feishu:ou_ada`) hid the member's own box memory, and their
+ * person record, an organisation item's owner and a usage row were kept under whichever door they came from. The same
+ * member signed in on the web or from a chat now reads one memory, kept under the roster id. A record kept earlier under a
+ * sign-in is read by nobody through that sign-in: a sign-in can be re-bound to another person, and today's roster is no
+ * evidence of whose the record was. Invented ids only.
+ */
+
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { join } from "node:path";
+import type Anthropic from "@anthropic-ai/sdk";
+import { AgentRegistry } from "../agents/registry.ts";
+import { TestBus } from "../agents/testing/bus.ts";
+import { fixturePrompt } from "../testing/admission.ts";
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+import { OrgKnowledge, orgItemId, type OrgKnowledgeItem } from "./org-knowledge.ts";
+import { Orchestrator } from "./orchestrator.ts";
+import { resolveProvider } from "./provider.ts";
+import { fakeModel } from "./testing/fake-model.ts";
+import { dispatchTool } from "./tools.ts";
+import { readSiteLearnings, noteSiteLearning } from "./site-learnings.ts";
+import { personOf, turnCaller } from "./turn-principal.ts";
+import { UsageLog } from "./usage.ts";
+
+useTempDirCleanup();
+
+/** The roster: Ada signs in on the web and from a chat door; Bo only on the web. */
+const roster = (id: string): string | undefined => ({ "web:ada": "ada", "feishu:ou_ada": "ada", ada: "ada", "web:bo": "bo", bo: "bo" })[id];
+
+test("in a whole turn, Ada signed in on the web and from a chat reads the same box memory and person record, billed to one person", async () => {
+  const dir = tempDir("agentbox-memory-roster-");
+  const saved = process.env.AGENTBOX_HOME;
+  process.env.AGENTBOX_HOME = dir;
+  try {
+    const registry = new AgentRegistry(join(dir, "agents"));
+    const helper = registry.create({ name: "Helper" });
+    registry.updateBox(registry.boxOf(helper.id).id, { members: ["ada"] }); // membership by roster id
+    registry.appendSharedMemory(helper.id, [{ at: "2026-12-02T00:00:00.000Z", kind: "fact", text: "The weekly-report goes out on Fridays", source: "test" }]);
+    const systems: string[] = [];
+    const usage = { input_tokens: 5, output_tokens: 2, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 };
+    const client = fakeModel(({ params }) => {
+      systems.push(JSON.stringify(params.system));
+      return { id: "m", type: "message", role: "assistant", model: "fake", stop_reason: "end_turn", stop_sequence: null, usage,
+        content: [{ type: "text", text: "ok", citations: null }] } as unknown as Anthropic.Message;
+    });
+    const orchestrator = new Orchestrator({ registry, provider: { ...resolveProvider("anthropic"), label: "Fake", model: "fake" }, client, inbox: null, turns: null, personOf: roster });
+    orchestrator.people.add("ada", { field: "habits", text: "Works mornings", source: "person" });
+
+    for (const signIn of ["web:ada", "feishu:ou_ada"]) {
+      await orchestrator.prompt(helper.id, `When does the weekly-report go out? (${signIn})`, { userId: signIn }, fixturePrompt({ userId: signIn }, {}));
+      const system = systems.at(-1) ?? "";
+      assert.match(system, /The weekly-report goes out on Fridays/, `${signIn}: her own box's memory`);
+      assert.match(system, /Works mornings/, `${signIn}: her person record`);
+    }
+    // Both turns are billed to one person.
+    assert.deepEqual(orchestrator.usage.byPrincipalSince(0).filter(group => group.principal !== "").map(group => group.principal), ["ada"]);
+  } finally {
+    if (saved === undefined) delete process.env.AGENTBOX_HOME; else process.env.AGENTBOX_HOME = saved;
+  }
+});
+
+test("Recall, site notes and RememberFact read box memory by roster id from either door, and Remember's about is the roster id", async () => {
+  const dir = tempDir("agentbox-memory-roster-");
+  const registry = new AgentRegistry(join(dir, "agents"));
+  const helper = registry.create({ name: "Helper" });
+  registry.updateBox(registry.boxOf(helper.id).id, { members: ["ada"] });
+  registry.appendSharedMemory(helper.id, [{ at: "2026-12-02T00:00:00.000Z", kind: "fact", text: "The weekly-report goes out on Fridays", source: "test" }]);
+  const bus = new TestBus(registry, async () => {});
+  const context = (signIn: string) => ({ agent: helper, registry, bus, box: undefined as never, caller: turnCaller(signIn, undefined, roster) }) as unknown as Parameters<typeof dispatchTool>[2];
+
+  for (const signIn of ["web:ada", "feishu:ou_ada"]) {
+    const recalled = await dispatchTool("Recall", { search: "weekly-report" }, context(signIn));
+    assert.match(recalled.text, /goes out on Fridays/, `${signIn}: Recall reads her box's memory`);
+  }
+  const bo = await dispatchTool("Recall", { search: "weekly-report" }, context("web:bo"));
+  assert.doesNotMatch(bo.text, /goes out on Fridays/, "a non-member still does not");
+
+  const learnings = { learningsDir: join(dir, "learnings"), agent: helper, registry };
+  noteSiteLearning("reports.example.com", { at: new Date("2026-12-02T00:00:00.000Z"), worked: true, text: "the export button is under Share" }, { ...learnings, caller: turnCaller("web:ada", undefined, roster) });
+  for (const signIn of ["web:ada", "feishu:ou_ada"]) {
+    assert.match(readSiteLearnings("reports.example.com", { ...learnings, caller: turnCaller(signIn, undefined, roster) }).box.join("\n"), /export button/, `${signIn}: her box's site notes`);
+  }
+  assert.deepEqual(readSiteLearnings("reports.example.com", { ...learnings, caller: turnCaller("web:bo", undefined, roster) }).box, []);
+
+  const kept = await dispatchTool("RememberFact", { fact: "Ada keeps the weekly-report short" }, context("web:ada"));
+  assert.ok(!kept.isError, kept.text);
+  assert.equal(registry.readMemoryRecords(helper.id).find(record => record.text === "Ada keeps the weekly-report short")?.about, "ada");
+  const again = await dispatchTool("RememberFact", { fact: "The weekly-report goes out on Fridays" }, context("feishu:ou_ada"));
+  assert.match(again.text, /already remembered/, "Remember sees her box's memory from the chat door too");
+});
+
+test("an organisation item's owner is the roster id of whoever promoted it, and only that id owns it", async () => {
+  const dir = tempDir("agentbox-memory-roster-");
+  const registry = new AgentRegistry(join(dir, "agents"));
+  const helper = registry.create({ name: "Helper" });
+  registry.updateBox(registry.boxOf(helper.id).id, { members: ["ada", "bo"] });
+  const ledger = new OrgKnowledge(join(dir, "org.jsonl"), { mode: () => "organisation", boxes: () => registry });
+  ledger.isAdmin = principalId => principalId === undefined;
+  const told: string[] = [];
+  ledger.notify = owner => told.push(owner);
+  const bus = new TestBus(registry, async () => {});
+  const policy = { check: () => ({ allow: true }) } as never;
+  const as = (signIn: string) => ({ agent: helper, registry, bus, box: undefined as never, orgKnowledge: ledger, policy, caller: turnCaller(signIn, undefined, roster) }) as never;
+
+  // Promote from her chat door: her box's memory is hers to point at, and the owner is her roster id.
+  registry.appendSharedMemory(helper.id, [{ at: "2026-12-02T00:00:00.000Z", kind: "fact", text: "Standups are at nine", source: "test" }]);
+  const promoted = await dispatchTool("Promote", { memory: "Standups are at nine", scope: "org", evidence: ["doc:docs/98"] }, as("feishu:ou_ada"));
+  assert.ok(!promoted.isError, promoted.text);
+  const line = ledger.lines().at(-1)!;
+  assert.equal(line.owner, "ada");
+  const item = ledger.append({ ...line, held: undefined, verifiedBy: "admin", verifiedAt: "2026-12-03T00:00:00.000Z" } as OrgKnowledgeItem);
+
+  assert.match((await dispatchTool("CorrectOrgKnowledge", { action: "retract", id: orgItemId(item), reason: "no" }, as("web:bo"))).text, /refused — Only/, "not Bo's");
+  await dispatchTool("CorrectOrgKnowledge", { action: "unverify", id: orgItemId(item), reason: "checking" }, as("web:ada"));
+  assert.deepEqual(told, [], "her own doubt, from the web, is not news to her");
+  assert.match((await dispatchTool("CorrectOrgKnowledge", { action: "retract", id: orgItemId(item), reason: "moved" }, as("feishu:ou_ada"))).text, /Outcome: ok/, "hers from either door");
+});
+
+test("a sign-in re-bound to another person takes nothing of the first one's with it: person lines, org items and spend kept under it stay unattributed", async () => {
+  const dir = tempDir("agentbox-memory-roster-");
+  const saved = process.env.AGENTBOX_HOME;
+  process.env.AGENTBOX_HOME = dir;
+  try {
+    const registry = new AgentRegistry(join(dir, "agents"));
+    const helper = registry.create({ name: "Helper" });
+    // The sign-in `web:ada` now belongs to Bo; Ada keeps her chat door. The host's stores are the Orchestrator's own.
+    const rebound = (id: string): string | undefined => ({ "web:ada": "bo", "feishu:ou_ada": "ada", ada: "ada", bo: "bo" })[id];
+    const orchestrator = new Orchestrator({ registry, provider: { ...resolveProvider("anthropic"), label: "Fake", model: "fake" }, inbox: null, turns: null, personOf: rebound });
+    const { people, orgKnowledge: ledger, usage } = orchestrator;
+    ledger.mode = () => "organisation";
+    ledger.isAdmin = principalId => principalId === undefined;
+    // Kept under `web:ada` while Ada held it, with nothing recording that it was hers.
+    people.add("web:ada", { field: "preferences", text: "Prefers short answers", source: "person" });
+    const old = ledger.append({ at: "2026-12-01T00:00:00.000Z", kind: "fact", text: "Invoices close on the 25th", scope: "org", surface: "recall", owner: "web:ada",
+      evidence: ["doc:docs/98"], verifiedBy: "admin", verifiedAt: "2026-12-02T00:00:00.000Z" });
+    usage.record({ kind: "turn", agentId: helper.id, agentName: "Helper", provider: "Fake", model: "fake", inputTokens: 0, outputTokens: 10, cacheReadTokens: 0, cacheWriteTokens: 0, principal: "web:ada" } as never);
+    const oldLine = people.live("web:ada")[0]!.id;
+
+    const bus = new TestBus(registry, async () => {});
+    for (const signIn of ["web:ada", "feishu:ou_ada"]) {
+      const caller = turnCaller(signIn, undefined, rebound);
+      const person = personOf(caller)!;
+      assert.equal(orchestrator.renderPerson(person), undefined, `${signIn} (${person}): no person line nobody can prove is theirs`);
+      assert.equal(people.retract(person, oldLine, person), false);
+      assert.equal(usage.spentSincePrincipal(0, person), 0, `${signIn} (${person}): no spend billed to the sign-in`);
+      const retract = await dispatchTool("CorrectOrgKnowledge", { action: "retract", id: orgItemId(old), reason: "mine" },
+        { agent: helper, registry, bus, box: undefined as never, orgKnowledge: ledger, policy: { check: () => ({ allow: true }) }, caller } as never);
+      assert.match(retract.text, /refused — Only/, `${signIn} (${person}): not the owner of an item kept under the sign-in`);
+    }
+  } finally {
+    if (saved === undefined) delete process.env.AGENTBOX_HOME; else process.env.AGENTBOX_HOME = saved;
+  }
+});
