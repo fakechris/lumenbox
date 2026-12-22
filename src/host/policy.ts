@@ -111,7 +111,7 @@ export interface PendingApproval {
    * doors then skip their generic "go ahead now" note, which would tell the agent to retry a
    * call that is not waiting to be retried.
    */
-  harnessResumes?: boolean; askedIn?: string; everyStep?: true; // everyStep (INV-2820): asked because the person chose "ask me before every step"
+  harnessResumes?: boolean; askedIn?: string; askingTurn?: string; everyStep?: true; // everyStep (INV-2820): asked because the person chose "ask me before every step"
   /** Only "once" may be granted (INV-1309): a tainted turn's outbound call is never a standing grant. */
   onceOnly?: true; why?: string; taskLevel?: 1 | 2 | 3 | 4 | 5; tier?: SideEffectTier; // why: the agent's one-line case for the step, as its claim (INV-1651); taskLevel: the task it serves (INV-1650) — the card's background
 }
@@ -663,7 +663,7 @@ export class PolicyGate {
       requestedAt: this.now().toISOString(), tier, ...cardOf({ why: request.why, taskLevel: request.taskLevel, phrase: consentPhrases(request.tool, request.input), local: rule?.effect === "ask" && request.local?.kind === "run" ? { ...request.local, prefix: undefined } : request.local, askedIn: request.askedIn }),
       // A write on this computer is answered once (INV-2394), like a tainted turn's call.
       ...(this.lastTaint !== undefined || request.desktopBatch || (request.local !== undefined && request.local.kind !== "run") ? { onceOnly: true as const } : {}),
-      ...(request.harnessResumes === true ? { harnessResumes: true } : {}), ...(defaultAlwaysAsk && this.lastAsks.length === 1 ? { everyStep: true as const } : {}),
+      ...(request.harnessResumes === true ? { harnessResumes: true } : {}), ...(request.turnId ? { askingTurn: request.turnId } : {}), ...(defaultAlwaysAsk && this.lastAsks.length === 1 ? { everyStep: true as const } : {}),
     };
     this.awaiting.set(fingerprint, approval);
     this.log(`waiting for a person to approve: ${description}`);

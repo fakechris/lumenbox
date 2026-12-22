@@ -27,7 +27,7 @@ export interface ApprovalAnswerDeps {
   policy: Pick<PolicyGate, "pending" | "grant" | "deny" | "path">;
   /** A call parked on this approval resumes by itself once it is answered. */
   parked(id: string): boolean;
-  deliverSystem(agentId: string, text: string, conversation: string, work?: WorkStamp, asked?: undefined, wordOf?: undefined, principal?: undefined, options?: { chatModel: string }): void;
+  deliverSystem(agentId: string, text: string, conversation: string, work?: WorkStamp, asked?: undefined, wordOf?: undefined, principal?: undefined, options?: { chatModel?: string; sourcesOf?: string }): void;
 }
 
 /** Allows or refuses the approval `id`. False when it is not waiting (answered already, expired, or never). */
@@ -54,7 +54,8 @@ export function answerApproval(deps: ApprovalAnswerDeps, input: { id: string; al
         waiting.agentId,
         input.allow ? approvedCallNotice(waiting.description, input.scope) : `[The person refused it: ${waiting.description}. Do not retry it; do without, or say what cannot be done.]`,
         waiting.returnTo.conversation, waiting.returnTo.work,
-        undefined, undefined, undefined, waiting.chatModel ? { chatModel: waiting.chatModel } : undefined,
+        // The turn this opens keeps what the asking turn read: an answer, a refusal too, is not a clean start (INV-3435).
+        undefined, undefined, undefined, { ...(waiting.chatModel ? { chatModel: waiting.chatModel } : {}), ...(waiting.askingTurn ? { sourcesOf: waiting.askingTurn } : {}) },
       );
     }
   }

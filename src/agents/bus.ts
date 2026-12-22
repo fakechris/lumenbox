@@ -641,7 +641,7 @@ export class AgentBus {
       fromName: SYSTEM_SENDER,
       ...(options?.routineRunId ? { routineRunId: options.routineRunId } : {}),
       ...(options?.forkReceipt ? { forkReceipt: options.forkReceipt } : {}),
-      ...(options?.noticeOf ? { noticeOf: options.noticeOf } : {}),
+      ...(options?.noticeOf ? { noticeOf: options.noticeOf } : {}), ...(options?.sourcesOf ? { sourcesOf: options.sourcesOf } : {}),
       text: clampMessage(text, options?.maxTextLength ?? AGENT_MESSAGE_MAX_LENGTH),
       priority: false,
       receivedAt: new Date().toISOString(),
@@ -995,4 +995,4 @@ export class AgentBus {
   }
 }
 type SystemOptions = { personId?: string | undefined; chatModel?: string; taskBinding?: InboundMessage["taskBinding"]; childScope?: InboundMessage["childScope"];
-  forkReceipt?: string; routineRunId?: string; maxTextLength?: number; orgReader?: InboundMessage["orgReader"]; noticeOf?: string };
+  forkReceipt?: string; routineRunId?: string; maxTextLength?: number; orgReader?: InboundMessage["orgReader"]; noticeOf?: string; sourcesOf?: string };

@@ -3,7 +3,7 @@
      family: spec
      status: current
      domain: mechanisms
-     updated: 2026-12-19
+     updated: 2026-12-22
 -->
 # Design
 
@@ -420,6 +420,14 @@ approve RunOnHost. A vault source records a resolution, not proof of a transfer.
 applies to subsequent calls, not the process receiving the credential. Recovery uses the
 recorded sources of the interrupted execution. A missing sensitivity checkpoint is treated
 as unknown. Private chats and memories alone do not set the vault source.
+
+**The turn an approval's answer opens (INV-3435).** A waiting approval records the turn that
+asked. When a person answers and the host opens a turn with that answer, an allow or a refusal,
+the new turn starts with the asking turn's recorded sources. A refused call sent again there is
+asked again, and an allowed call runs under its one-time approval. An asking turn with no
+remaining record is unknown. This covers that one turn. The host does not guarantee anything
+about a later turn a person or a teammate opens: it starts with no sources, as any turn does.
+An approval asked outside a turn, or already waiting at upgrade, names no turn and carries none.
 
 ## 16. Resuming an interrupted turn
 

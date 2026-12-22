@@ -120,6 +120,14 @@ test("sensitive reads survive active-turn pressure and a process restart without
     steps.pending("clean","read","opaque");
     recovered.track("clean",new StepLedger(path),"clean");
     assert.deepEqual(recovered.sourcesOf("clean"),[]);
+    // The turn an approval's answer opens (INV-3435): what the asking turn read; nothing from one that read nothing;
+    // unknown from one no record tells of.
+    const ledger = new StepLedger(path);
+    for (const [turn, asking, sources] of [["answer", "old", ["vault"]], ["plain", "clean", []], ["lost", "gone", ["unknown"]]] as const) {
+      recovered.track(turn, ledger);
+      recovered.inherit(turn, asking, ledger);
+      assert.deepEqual(recovered.sourcesOf(turn), sources, `${turn} follows ${asking}`);
+    }
     writeFileSync(path,JSON.stringify({event:"pending",turnId:"legacy",toolUseId:"step",name:"opaque"}));
     recovered.track("legacy",new StepLedger(path),"legacy");
     assert.ok(taintOf({...call,turnId:"legacy"},recovered,[]));
