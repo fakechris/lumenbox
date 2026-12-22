@@ -225,6 +225,21 @@ test("the wake a job's end owes is written down as the watch begins and outlives
   }
 });
 
+test("a job past the cap is asked about before it is stopped: one that ended meanwhile reports its own exit and gets no kill, one still running is stopped (INV-3403)", async () => {
+  for (const [script, kills, says] of [
+    [[{ running: false, exit_code: 0 }], [], /finished with exit code 0/],
+    [[{ running: false, exit_code: 1 }], [], /finished with exit code 1/],
+    [[{ running: true }, { running: false, exit_code: 143 }], ["job-long"], /was stopped after 30 minutes/],
+  ] as const) {
+    const box = fakeBox([...script]), woken: string[] = [];
+    const watch = new JobWatch({ box: () => box, wake: async (_a, _c, text) => { woken.push(text); }, log: () => {}, mergeMs: 5 });
+    watch.watch({ agentId: "a1", conversation: "main", jobId: "job-long", command: "npm run build", onEnd: "wake", startedAt: Date.now() - 45 * 60_000 }, true);
+    await settle(() => woken.length > 0);
+    assert.deepEqual(box.killed, kills);
+    assert.match(woken[0]!, says);
+  }
+});
+
 test("the merge window keeps an unread failure after a completed wait", async () => {
   const outcomes: string[] = [], released: string[] = [], woken: string[] = [];
   const box = fakeBox([{ running: false, exit_code: 1 }, { running: false, exit_code: 2 }]);
@@ -255,7 +270,7 @@ test("the merge window keeps an unread failure after a completed wait", async ()
 test("a recovered watch reports an observation that could not be recorded", async () => {
   const messages: string[] = [];
   const watch = new JobWatch({
-    box: () => fakeBox([{ running: false, exit_code: 2 }]), log: () => {},
+    box: () => fakeBox([{ running: false, exit_code: 2 }]), log: () => {}, mergeMs: 5,
     observed: () => { throw Error("fixture ledger unavailable"); },
     wake: async (_agent, _conversation, text) => { messages.push(text); },
   });

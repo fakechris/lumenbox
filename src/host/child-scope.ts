@@ -1,7 +1,8 @@
 /** Host-owned delegation boundary. Never parse these fields out of a model's brief. */
 import { createHash } from "node:crypto";
 import type { ToolContext } from "./tools.ts";
-import type { Runtime } from "./provider-fallback.ts";
+import type { AgentRegistry } from "../agents/registry.ts";
+import { canAnswer, type FallbackRuntimes, type Runtime } from "./provider-fallback.ts";
 import { workerSlots } from "../config-custom-models.ts";
 import { createClient, providerForCustomSlot, type ProviderProfile } from "./provider.ts";
 import type { TaskBinding } from "./execution-binding.ts";
@@ -142,6 +143,17 @@ export function childRuntime(scope: ChildScope | undefined, boxId: string, prima
     return { runtime: { provider, client: createClient(provider, () => checkWorker(route)) }, fallbacks: [] };
   }
   return { runtime, fallbacks: [] };
+}
+
+/** Whether the models a turn of this agent would run on can answer now (INV-3403). */
+export async function turnCanBegin(host: {
+  runtimeOf(agentId: string): Runtime;
+  fallbackRuntimes: Pick<FallbackRuntimes, "of">;
+  registry: Pick<AgentRegistry, "get" | "boxOf">;
+}, agentId: string, scope?: ChildScope): Promise<boolean> {
+  const primary = host.runtimeOf(agentId), fallbacks = host.fallbackRuntimes.of(host.registry.get(agentId).profile, primary.provider);
+  const turn = childRuntime(scope, host.registry.boxOf(agentId).id, primary, fallbacks);
+  return canAnswer([turn.runtime, ...turn.fallbacks].map(row => row.provider));
 }
 
 // Fork children retain their admitted work while keeping separate histories.

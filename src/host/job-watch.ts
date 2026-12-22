@@ -21,6 +21,10 @@ import type { WorkStamp, StopResource } from "../agents/work-attention.ts";
  * box's own list and outlived the host. Before this the restart forgot it, and "I'll tell you when
  * the build finishes" depended on nothing going wrong for half an hour. An end that only goes on
  * the record for the next turn is still in memory: nobody was promised a wake for it.
+ *
+ * Three facts are kept apart (INV-3403): what became of the job, whether the agent was told, and whether
+ * its model can answer now. The first is written down as soon as it is known and is never asked or judged
+ * again; a notice that cannot be delivered waits, whatever the reason, and still says what happened then.
  */
 
 import { recordedParent } from "../agents/recovery-identity.ts";
@@ -42,6 +46,9 @@ export const JOB_LOST_AFTER_MS = 10 * 60_000;
 /** How long a job is kept watched with no box connected at all before the same is done. */
 export const JOB_BOXLESS_AFTER_MS = 24 * 3_600_000;
 const RETRY_MS = 15_000;
+/** After a wake whose turn failed, how long before the notice is tried again: doubled at each failure, up to the last. */
+const REDELIVER_MS = 60_000;
+const REDELIVER_MAX_MS = 3_600_000;
 /** Recorded ends kept per conversation; older ones fall off, the log file still has them. */
 const RECORD_CAP = 40;
 
@@ -103,6 +110,8 @@ export interface JobWatchDeps {
   box: (agentId?: string) => JobWatchBox | undefined;
   /** Tells the agent, in its conversation, as a host message. */
   wake: (agentId: string, conversation: string, text: string, work?: WorkStamp, receipts?: JobReceipt[], execution?: WatchedJob["execution"], scope?: WatchedJob["scope"]) => Promise<void>;
+  /** Whether the agent's model can answer now; false keeps the notice owed and opens no turn. Absent: always. */
+  ready?: (agentId: string, scope?: WatchedJob["scope"]) => Promise<boolean>;
   withdraw?: (agentId: string, conversation: string, jobId: string, work?: WorkStamp) => void;
   /** The current generation of the agent's box (INV-1476); absent means generations are not tracked. */
   generation?: (agentId: string) => number;
@@ -110,7 +119,7 @@ export interface JobWatchDeps {
   /** Every end, woken for or not (INV-1741): the exception list counts a failed one and resolves on a success. */
   ended?: (job: WatchedJob, end: JobEnd) => void;
   /** Where an owed wake is written down (INV-2652); read at each use, because the ledger is opened after the watch is built. Absent: in memory only. */
-  ledger?: () => Pick<PendingWork, "open" | "prepare" | "commit" | "dropped"> | undefined;
+  ledger?: () => Pick<PendingWork, "open" | "prepare" | "noted" | "commit" | "dropped"> | undefined;
   now?: () => number;
   capMs?: number;
   pollMs?: number;
@@ -172,6 +181,10 @@ export class JobWatch {
   private readonly unconfirmedStops = new Map<string, string[]>();
   private readonly suppressedWakeConversations = new Set<string>();
   private readonly held = new Map<string, { entries: { job: WatchedJob; note: string }[]; timer: ReturnType<typeof setTimeout>; resolve: () => void; done: Promise<void> }>();
+  /** Ended jobs whose notice is on its way: in the merge window, or in the turn it woke. */
+  private readonly delivering = new Map<string, WatchedJob>();
+  /** Notices not delivered yet: how many wakes failed, when the next may go, and whether the wait was said. */
+  private readonly undelivered = new Map<string, { failures: number; after: number; said?: true }>();
   private readonly read = new WeakSet<WatchedJob>();
   private readonly settled = new WeakSet<WatchedJob>();
   private readonly released = new WeakSet<WatchedJob>();
@@ -189,6 +202,7 @@ export class JobWatch {
     this.controllers.clear();
     for (const entry of this.held.values()) { clearTimeout(entry.timer); entry.resolve(); }
     this.held.clear();
+    this.delivering.clear();
     for (const pause of this.pauses) { clearTimeout(pause.timer); pause.resume(); }
     this.pauses.clear();
     this.open.clear();
@@ -225,7 +239,7 @@ export class JobWatch {
       // It used to be told only for a watch taken up after a restart; any other watch ended here in silence, its wake owed until the next start.
       if (job.work && this.deps.isCancelled?.(job.work.id)) { this.paid(watched, "gone"); return; }
       if (job.execution && job.onEnd === "record") { this.paid(watched, "gone"); return; }
-      if (recovered || this.owes(watched)) await this.deps.wake(job.agentId, job.conversation, lostJobNote(watched, detail, recovered), job.work, undefined, job.execution, job.scope).then(() => this.paid(watched, "told"), () => undefined);
+      if (recovered || this.owes(watched)) await this.hold(watched, lostJobNote(watched, detail, recovered));
     }).finally(() => { this.open.delete(job.jobId); this.reached(watched); this.release(watched); });
   }
 
@@ -237,7 +251,7 @@ export class JobWatch {
 
   /** A terminal Jobs wait delivered the result to this work. A box-wide listing is not a receipt. */
   async received(agentId: string, conversation: string, work: WorkStamp | undefined, jobId: string, end: Ended): Promise<void> {
-    const candidate = this.open.get(jobId);
+    const candidate = this.open.get(jobId) ?? this.delivering.get(jobId);
     const job = candidate?.agentId === agentId && candidate.conversation === conversation && sameJobWork(candidate.work, work) ? candidate : undefined;
     if (job && !this.staleNow(job)) {
       this.read.add(job);
@@ -251,6 +265,11 @@ export class JobWatch {
     if (recorded) this.recorded.set(key, recorded.filter(row =>
       row.jobId !== jobId || row.workId !== work?.id || row.workGeneration !== work?.generation || row.workEpoch !== work?.epoch));
     if (job && this.read.has(job)) this.paid(job, "told");
+    // Its notice waits on the ledger with nobody delivering it: this result is the delivery.
+    else if (!candidate) for (const row of this.deps.ledger?.()?.open() ?? []) {
+      if (row.kind === JOB_WAKE && row.data?.jobId === jobId && typeof row.data.notice === "string" && row.agentId === agentId &&
+        row.parent === conversation && sameJobWork(row.data.work as WorkStamp | undefined, work)) this.deps.ledger!()!.commit([{ id: row.id, how: "done" }]);
+    }
   }
 
   /** Writes down the wake a job's end may owe, before the turn moves on. A routine also owes its child process time to finish before its resource scope closes. */
@@ -272,8 +291,20 @@ export class JobWatch {
     }
   }
 
+  /** Writes down what the agent will be told, once the end is known: from here the box is not asked again, by this process or the next. */
+  private known(job: WatchedJob, notice: string): void {
+    try {
+      const ledger = this.deps.ledger?.();
+      for (const row of ledger?.open() ?? [])
+        if (row.kind === JOB_WAKE && row.data?.jobId === job.jobId && row.agentId === job.agentId && row.data.notice === undefined) ledger!.noted(row.id, { notice });
+    } catch (error) {
+      this.deps.log(`job watch ${job.jobId}: its end could not be written down (${error instanceof Error ? error.message : String(error)})`);
+    }
+  }
+
   /** The owed wake is settled: the agent was told, the end went on the record, or the job no longer has anyone to tell. */
   private paid(job: WatchedJob, how: "told" | "gone"): void {
+    this.undelivered.delete(job.jobId);
     try {
       const ledger = this.deps.ledger?.();
       for (const row of ledger?.open() ?? []) {
@@ -287,15 +318,17 @@ export class JobWatch {
   }
 
   /**
-   * After a restart (INV-2652): every job whose end-wake was written down and never settled is watched
-   * again, from when it started, under the policy it was started with. Returns how many. A job whose
-   * box is not connected stays written down for the next start.
+   * After a restart (INV-2652), and every minute: a job whose end-wake was written down and never settled is
+   * watched again, from when it started, under the policy it was started with; one whose end is already known
+   * only has its notice delivered (INV-3403). Returns how many. A job whose box is not connected stays written
+   * down for the next start.
    */
   recover(): number {
     let count = 0;
     for (const row of this.deps.ledger?.()?.open() ?? []) {
       const data = row.data ?? {};
-      if (row.kind !== JOB_WAKE || typeof data.jobId !== "string" || this.open.has(data.jobId)) continue;
+      if (row.kind !== JOB_WAKE || typeof data.jobId !== "string" || this.open.has(data.jobId) || this.delivering.has(data.jobId)) continue;
+      if ((this.undelivered.get(data.jobId)?.after ?? 0) > this.now()) continue;
       if (inheritedRoutine(row)) {
         this.deps.ledger?.()?.dropped(row.id, "restart");
         continue;
@@ -304,15 +337,18 @@ export class JobWatch {
         this.deps.ledger?.()?.dropped(row.id, "unverified-owner");
         continue;
       }
-      const onEnd = data.onEnd === "wake" || data.onEnd === "wake_on_failure" ? data.onEnd : undefined;
-      this.watch({
+      const onEnd: OnEnd | undefined = data.onEnd === "wake" || data.onEnd === "wake_on_failure" ? data.onEnd : undefined;
+      const job = {
         ...(data.scope ? { scope: data.scope as WatchedJob["scope"] } : {}),
         agentId: row.agentId, conversation: row.parent, jobId: data.jobId, command: String(data.command ?? row.brief),
         startedAt: typeof data.startedAt === "number" ? data.startedAt : Date.parse(row.at),
         ...(onEnd !== undefined ? { onEnd } : {}), ...(typeof data.wakeWhen === "string" ? { wakeWhen: data.wakeWhen } : {}),
         ...(data.capped === false ? { capped: false } : {}), ...(data.work !== undefined ? { work: data.work as WorkStamp } : {}),
-      }, true);
+      };
       count += 1;
+      if (typeof data.notice !== "string") this.watch(job, true);
+      else if (job.work && this.deps.isCancelled?.(job.work.id)) this.paid(job, "gone");
+      else void this.hold(job, data.notice);
     }
     return count;
   }
@@ -406,6 +442,8 @@ export class JobWatch {
 
   /** The first wake in a window starts the timer; the rest join it; one message goes when it fires. */
   private hold(job: WatchedJob, note: string): Promise<void> {
+    this.known(job, note);
+    this.delivering.set(job.jobId, job);
     const key = `${job.agentId}/${job.conversation}/${job.execution?.root ?? ""}/${job.work?.id ?? ""}/${job.work?.generation ?? 0}/${job.work?.epoch ?? 0}/${JSON.stringify(job.scope)}`;
     const window = this.deps.mergeMs ?? MERGE_WINDOW_MS;
     const already = this.held.get(key);
@@ -418,24 +456,49 @@ export class JobWatch {
     const entries = [{ job, note }];
     const timer = setTimeout(() => {
       this.held.delete(key);
-      const unread = entries.filter(entry => !this.read.has(entry.job));
       for (const entry of entries) this.release(entry.job);
-      if (this.stopped || !unread.length) { resolve(); return; }
-      if (this.suppressedWakeConversations.has(`${job.agentId}\u0000${job.conversation}`)) {
-        for (const entry of unread) this.paid(entry.job, "gone");
+      void this.deliver(job, entries).finally(() => {
+        for (const entry of entries) if (this.delivering.get(entry.job.jobId) === entry.job) this.delivering.delete(entry.job.jobId);
         resolve();
-        return;
-      }
-      const receipts = unread.map(entry => ({ jobId: entry.job.jobId, note: entry.note }));
-      void this.deps.wake(job.agentId, job.conversation, mergedEndsNote(receipts.map(r => r.note)), job.work, receipts, job.execution, job.scope)
-        .then(() => { for (const entry of unread) this.paid(entry.job, "told"); })
-        .catch(error => this.deps.log(`job watch wake for ${job.agentId}: ${error}`))
-        .finally(resolve);
+      });
     }, window);
     timer.unref?.();
     this.held.set(key, { entries, timer, resolve, done });
     return done;
   }
+
+  /** One wake for a window's notices, if the agent's model can answer. A notice that did not get through stays owed; `recover` brings it back. */
+  private async deliver(job: WatchedJob, entries: readonly { job: WatchedJob; note: string }[]): Promise<void> {
+    const due = () => this.stopped ? [] : entries.filter(entry => !this.read.has(entry.job));
+    if (!due().length) return;
+    if (this.suppressedWakeConversations.has(`${job.agentId}\u0000${job.conversation}`)) {
+      for (const entry of due()) this.paid(entry.job, "gone");
+      return;
+    }
+    if (this.deps.ready !== undefined && !await this.deps.ready(job.agentId, job.scope).catch(() => true)) {
+      for (const { job: { jobId } } of due()) {
+        const waits = this.undelivered.get(jobId) ?? { failures: 0, after: 0 };
+        if (!waits.said) this.deps.log(`job watch ${jobId}: ${job.agentId}'s model account is out of usage; the notice waits until it answers`);
+        this.undelivered.set(jobId, { ...waits, said: true });
+      }
+      return;
+    }
+    const unread = due();
+    if (!unread.length) return;
+    const receipts = unread.map(entry => ({ jobId: entry.job.jobId, note: entry.note }));
+    try {
+      await this.deps.wake(job.agentId, job.conversation, mergedEndsNote(receipts.map(r => r.note)), job.work, receipts, job.execution, job.scope);
+      for (const entry of unread) this.paid(entry.job, "told");
+    } catch (error) {
+      this.deps.log(`job watch wake for ${job.agentId}: ${error}`);
+      for (const { job: { jobId } } of unread) {
+        const failures = (this.undelivered.get(jobId)?.failures ?? 0) + 1;
+        this.undelivered.set(jobId, { failures, after: this.now() + Math.min(REDELIVER_MAX_MS, REDELIVER_MS * 2 ** (failures - 1)) });
+      }
+    }
+  }
+
+  private now(): number { return (this.deps.now ?? Date.now)(); }
 
   private readonly unreachableSince = new WeakMap<WatchedJob, number>();
   private readonly boxless = new WeakSet<WatchedJob>();
@@ -481,24 +544,12 @@ export class JobWatch {
         if (this.stopped || this.settled.has(job)) return;
         throw new Error("no box was connected for a day");
       }
-      const elapsed = now() - job.startedAt;
-      if (job.capped !== false && elapsed >= cap) {
-        await box.killJob(job.jobId).catch(() => undefined);
-        const ended = await box.waitForJob({ job_id: job.jobId, timeout_ms: 3_000 }).catch(() => undefined);
-        if (this.stopped || this.settled.has(job)) return;
-        this.deps.log(`job watch ${job.jobId}: killed at the ${Math.round(cap / 60_000)}-minute cap`);
-        if (this.staleNow(job)) return;
-        if (ended === undefined || ended.interrupted === true || ended.reason !== "exited") {
-          this.noteUnconfirmedStop(job.agentId, job.conversation, `job ${job.jobId} stop at cap had no recorded exit`);
-        }
-        await this.settle(job, ended ?? { log_path: "(unknown)", tail: "" }, true);
-        return;
-      }
+      const left = job.capped === false ? Infinity : cap - (now() - job.startedAt);
       const controller = new AbortController();
       this.controllers.set(job, controller);
       let waited: Awaited<ReturnType<JobWatchBox["waitForJob"]>>;
       try {
-        waited = await box.waitForJob({ job_id: job.jobId, timeout_ms: job.capped === false ? (this.deps.pollMs ?? POLL_MS) : Math.min(this.deps.pollMs ?? POLL_MS, cap - elapsed) }, controller.signal);
+        waited = await box.waitForJob({ job_id: job.jobId, timeout_ms: Math.max(1, Math.min(this.deps.pollMs ?? POLL_MS, left)) }, controller.signal);
       } catch (error) {
         // One wait that failed (a tunnel hiccup, the box daemon restarting) is asked again, not the end of the watch.
         if (this.stopped || this.settled.has(job)) return;
@@ -510,7 +561,23 @@ export class JobWatch {
       this.unreachableSince.delete(job);
       this.reached(job);
       if (this.stopped || this.settled.has(job)) return;
-      if (waited.running) continue;
+      if (waited.running) {
+        // Asked first, stopped second (INV-3403): only a job the box says is still running is past its cap. One that ended
+        // while the host was down, or while its notice waited, reports its own exit and is sent no kill.
+        if (left > 0) continue;
+        await box.killJob(job.jobId).catch(() => undefined);
+        const ended = await box.waitForJob({ job_id: job.jobId, timeout_ms: 3_000 }).catch(() => undefined);
+        if (this.stopped || this.settled.has(job)) return;
+        // It finished between the answer and the stop: the box marks an exit its own stop caused as unknown.
+        const itself = ended?.reason === "exited" && !ended.running && ended.exit_code === 0 && ended.exitUnknown !== true && ended.interrupted !== true;
+        this.deps.log(`job watch ${job.jobId}: ${itself ? "ended by itself" : "killed"} at the ${Math.round(cap / 60_000)}-minute cap`);
+        if (this.staleNow(job)) return;
+        if (ended === undefined || ended.interrupted === true || ended.reason !== "exited") {
+          this.noteUnconfirmedStop(job.agentId, job.conversation, `job ${job.jobId} stop at cap had no recorded exit`);
+        }
+        await this.settle(job, ended ?? { log_path: "(unknown)", tail: "" }, !itself);
+        return;
+      }
       if (waited.interrupted === true || waited.reason !== "exited") {
         this.noteUnconfirmedStop(job.agentId, job.conversation, `job ${job.jobId} ended without a recorded exit`);
       }
