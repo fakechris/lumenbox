@@ -669,3 +669,13 @@ test("only terminal information with a known timestamp retires after one day and
     for (const id of ["active", "missing", "urgent", "missing-date", "unknown"]) assert.ok(result.unread.some(x => x.ref === id), id);
   }
 });
+
+test("a request kept under an id the roster folded into its person is still that person's (INV-3422)", () => {
+  // Two records of one person were merged: the task's requester was rewritten, whom the request waits on was not.
+  const asks = task({ id: "t-merged", status: "blocked", requester: "p-ada", assigneeId: "bot", kept: 1,
+    history: [{ at: "t", by: "bot", status: "blocked", note: "us or eu?", options: ["us", "eu"] }],
+    wait: { id: "w1", at: "t", by: "bot", for: "blocked", on: "p-ada-before", note: "us or eu?", options: ["us", "eu"] }, choice: { id: "w1", note: "us or eu?", options: ["us", "eu"] } });
+  const mine = (identities: string[]) => attentionFor({ principalId: "p-ada", identities, tasks: [asks], questions: [], nameOf, now: new Date(T0) }).mine.map(item => `${item.kind} ${item.ref}`);
+  assert.deepEqual(mine(["p-ada-before"]), ["question t-merged"], "the viewer's ids include what the roster folded in (decisions.ts viewerOf)");
+  assert.deepEqual(mine([]), [], "and without them it is somebody else's");
+});

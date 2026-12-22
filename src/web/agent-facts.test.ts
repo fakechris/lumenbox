@@ -10,7 +10,7 @@ import type { Draft } from "../host/outbox-drafts.ts";
 import type { PendingApproval } from "../host/policy.ts";
 import type { WatchedQuestion } from "../host/question-expiry.ts";
 import type { Task } from "../host/tasks.ts";
-import { type DecisionWorld, decisionNames, decisionsFor, type Viewer } from "./decisions.ts";
+import { type DecisionWorld, decisionNames, decisionsFor, type Viewer, viewerOf } from "./decisions.ts";
 import { Principals } from "../host/principals.ts";
 import { rmSync } from "node:fs";
 import { join } from "node:path";
@@ -224,4 +224,10 @@ test("one conversation's turn ending clears neither another conversation's reply
   assert.equal(facts.forAgent("vic").unreadCount, 1, "the reply still streaming in main is counted once, not again");
   facts.noteTurnEvent({ type: "turn_ended", agentId: "vic", conversation: "main" });
   assert.equal(facts.forAgent("vic").doing, undefined);
+});
+
+test("a viewer is known by the ids the roster folded into them, as by their sign-ins (INV-3422)", () => {
+  const reach = { agent: () => true, box: () => true, task: () => true };
+  assert.deepEqual(viewerOf({ id: "p-ada", identities: ["web:ada"], aliases: ["p-ada-before"] }, reach).identities, ["web:ada", "p-ada-before"]);
+  assert.deepEqual(viewerOf(undefined, reach).identities, []);
 });
