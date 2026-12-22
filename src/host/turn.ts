@@ -1265,6 +1265,7 @@ async function runContextTurn(agent: AgentRecord, inbound: readonly InboundMessa
   const capture = deps.usage?.calls?.captures.take(agent.id, conversation, inbound);
   const turnId = continuing ? deps.resumeOf!.id : deps.turnId ?? randomUUID();
   deps.policy?.taint?.track(turnId, deps.steps, deps.resumeOf?.id);
+  for (const message of inbound) if (message.sourcesOf !== undefined) deps.policy?.taint?.inherit(turnId, message.sourcesOf, deps.steps);
   let textAt: string | undefined;
   const say = (text: string, kind: "reply" | "opening", at = textAt ?? new Date().toISOString()) =>
     bus.heard?.said(agent.id, conversation, turnId, text, kind, work?.id, undefined, undefined, at);

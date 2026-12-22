@@ -67,6 +67,16 @@ export class TurnTaint {
     }
   }
 
+  /**
+   * The turn an approval's answer opens keeps what the asking turn read (INV-3435): from that turn while it is open, else
+   * from its record, and "unknown" when neither can say. Only that one turn: a later message starts as any turn does.
+   */
+  inherit(id: string, from: string, steps?: Pick<import("./resume.ts").StepLedger, "sourcesOf">): void {
+    if (from === id) return;
+    const open = this.turns.get(from);
+    for (const source of open ?? steps?.sourcesOf(from) ?? ["unknown" as const]) this.mark(id, source);
+  }
+
   close(id: string): void {
     this.turns.delete(id);
     this.used.delete(id);

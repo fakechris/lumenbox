@@ -27,7 +27,7 @@ For requirements, bugs, acceptance and PRs, use the [design review principles](1
 | [01-requirements](01-requirements.md) | Requirements | current | 2026-12-15 |
 | [02-product](02-product.md) | Product | current | 2026-11-06 |
 | [03-architecture](03-architecture.md) | Architecture | superseded by [113-system-overview](113-system-overview.md) — four views of the whole system replace three parts and two topologies; isolation, egress, failure model and the desktop contract are restated in §6 there | 2026-11-29 |
-| [04-design](04-design.md) | Design | current | 2026-12-19 |
+| [04-design](04-design.md) | Design | current | 2026-12-22 |
 | [05-data](05-data.md) | Data | current | 2026-12-07 |
 | [08-control-plane](08-control-plane.md) | Control plane | current | 2026-11-06 |
 | [101-speaking-unprompted](101-speaking-unprompted.md) | Speaking unprompted: what a member says to a person nobody asked it to say | current | 2026-12-04 |
