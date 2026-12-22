@@ -140,7 +140,8 @@ export function routineNotices(scheduler: Pick<Scheduler, "onLifecycle">, deps: 
    * any push, and kept for the digest past it; never urgent, never on the page.
    */
   const noticeChat = (about: string) => async (chatKey: string, text: string, agentId?: string) => {
-    if (deps.pushBudget.admit({ ...(agentId !== undefined ? { agentId } : {}), chatKey, text }) === "hold") return { delivered: false, why: "held for today's digest: past the agent's daily allowance" };
+    // Kept for the digest is taken, as a person's door does (reach-person.ts): it reaches them with the digest.
+    if (deps.pushBudget.admit({ ...(agentId !== undefined ? { agentId } : {}), chatKey, text }) === "hold") return { delivered: true, why: "held for today's digest: past the agent's daily allowance" };
     return channels.tryPushToChat(chatKey, text, { kind: "notice", about, ...(agentId !== undefined ? { from: agentId } : {}) });
   };
   const urgentChat = (about: string) => (chatKey: string, text: string, agentId?: string) => {
@@ -166,8 +167,10 @@ export function routineNotices(scheduler: Pick<Scheduler, "onLifecycle">, deps: 
    * - it keeps running (`continuing`: its failures never pause it): its window is said once, as an ordinary notice;
    * - its file says its events are urgent: its window is said once, as an urgent alert, to whom every urgent thing goes;
    * - it was paused (`held`): that is what needs a person, said by the run itself below, not here.
-   * A window said is marked on its episode (`notified`); its recovery is said when, and only when, the episode carries that mark
-   * — so a restart between the two changes nothing. The scheduler's failure only lends the words and the route.
+   * A window said — sent, or kept for the digest — is marked on its episode (`notified`) with where it actually went: its chat,
+   * or its person or the admins when that chat could not be used. A refusal or no door marks nothing. Its recovery is said when,
+   * and only when, the episode carries that mark, to that same place, if it may still be told there — so a restart between the
+   * two changes nothing. The scheduler's failure only lends the words and the route.
    */
   const lastFailure = new Map<string, NamedFailure>();
   const sayEpisode = (entry: ExceptionEntry, change: EpisodeChange) => {
@@ -176,20 +179,22 @@ export function routineNotices(scheduler: Pick<Scheduler, "onLifecycle">, deps: 
     const key = JSON.stringify([boxId, entry.agent, slug]);
     queueMicrotask(() => { // the run's own failure, with its route, is lent right after the episode is written
       const failure = lastFailure.get(key), name = failure?.name ?? slug;
-      // Where its window was said is on the episode: its recovery goes the same way, whatever this process remembers.
-      const escalate = change === "opened" ? failure?.escalate : entry.notifiedTo;
+      const escalate = change === "opened" ? failure?.escalate : entry.notifiedTo; // a recovery goes where its window was said
       const escalationChat = route({ slug, boxId, agent: entry.agent }, "escalate", escalate);
       const agent = entry.agent !== undefined ? { agent: entry.agent } : {};
       if (change === "opened") {
         const urgent = failure?.urgency === "urgent";
         if (failure === undefined || failure.held !== undefined || (!failure.continuing && !urgent)) return;
-        ledger?.notified(entry.id, failure.escalate);
         const about = `routine failed: ${slug}`;
         void explainFailure({ escalationChat, toChat: (urgent ? urgentChat : noticeChat)(about), toPeople: toPeople(about, urgent, failure.escalate), localeOf, log },
-          { slug, name, reason: entry.reason, ...(failure.continuing ? { continuing: true } : {}), ...(failure.backsOff ? { backsOff: true } : {}), ...(urgent ? { urgency: "urgent" } : {}), ...agent });
+          { slug, name, reason: entry.reason, ...(failure.continuing ? { continuing: true } : {}), ...(failure.backsOff ? { backsOff: true } : {}), ...(urgent ? { urgency: "urgent" } : {}), ...agent })
+          .then(took => { if (took !== undefined) ledger?.notified(entry.id, took === "chat" ? escalationChat : failure.escalate === "admins" ? "admins" : "owner"); })
+          .catch(() => log(`${name}: could not mark its failure notice`));
       } else if (entry.resolution === "succeeded") {
         lastFailure.delete(key);
         if (entry.notifiedAt === undefined) return; // its opening was never said
+        const person = escalate === "owner" || escalate === "admins";
+        if (!person && escalationChat === undefined) { log(`${name}: running again; the chat its failure was said in may no longer be told`); return; }
         const about = `routine running again: ${slug}`;
         void explainRecovery({ escalationChat, toChat: noticeChat(about), toPeople: toPeople(about, false, escalate), localeOf, log },
           { name, failures: entry.attempt, since: entry.firstAt, ...agent });

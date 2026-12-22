@@ -153,6 +153,8 @@ test("one failed run that runs again tells nobody; the failure that pauses it is
  * one exception ledger on disk and the notices over it; `restart` is a new process: the ledger read back, the notices wired again.
  */
 function episodes(options: { quota?: "send" | "hold" } = {}) {
+  /** Which chats may be told, and whether the channel refuses: both a test may change as it goes. */
+  const doors = { allowed: new Set(["feishu:oc_alerts"]), refuse: false };
   const dir = tempDir("routine-window-");
   let clock = new Date("2026-12-11T09:00:00.000Z");
   const pushed: { chatKey: string; purpose: OutboundPurpose; text: string }[] = [], told: { to: string; text: string; exempt: boolean }[] = [], shown: string[] = [], admitted: { exempt: boolean }[] = [];
@@ -163,10 +165,16 @@ function episodes(options: { quota?: "send" | "hold" } = {}) {
     ledger = new ExceptionLedger(join(dir, "exceptions.jsonl"), { now: () => clock });
     scheduler = { onLifecycle: undefined };
     stop = routineNotices(scheduler, {
-      noticeAllowed: ({ chatKey }: { chatKey: string }) => chatKey === "feishu:oc_alerts",
+      noticeAllowed: ({ chatKey }: { chatKey: string }) => doors.allowed.has(chatKey),
       followUps: { compose: () => undefined, reserve: () => {}, release: () => {}, record: () => {} }, pushBudget,
-      channels: { tryPushToChat: async (chatKey: string, text: string, purpose: OutboundPurpose) => { pushed.push({ chatKey, text, purpose }); return { delivered: true }; } },
-      reach: { ownerOf: () => ({ id: "chris" }), tell: async (to: string, text: string, why: { exempt?: boolean }) => { told.push({ to, text, exempt: why.exempt === true }); return { delivered: true }; } },
+      channels: { tryPushToChat: async (chatKey: string, text: string, purpose: OutboundPurpose) => {
+        if (doors.refuse) return { delivered: false, notSent: true, why: "the channel refused it" };
+        pushed.push({ chatKey, text, purpose }); return { delivered: true };
+      } },
+      reach: { ownerOf: () => ({ id: "chris" }), tell: async (to: string, text: string, why: { exempt?: boolean }) => {
+        if (doors.refuse) return { delivered: false, why: "the channel refused it" };
+        told.push({ to, text, exempt: why.exempt === true }); return { delivered: true };
+      } },
       principals: { list: () => [{ id: "chris" }], roleOf: () => "admin" }, registry: { tryGet: () => ({ profile: { name: "Ada" } }), box: { id: "box-1" } },
       broadcast: (event: { message: string }) => { shown.push(event.message); }, localeOfPerson: () => "en", log: () => {},
       orchestrator: { exceptions: ledger, spendLimits: { alertsOnly: () => false }, scheduler: { intake: undefined }, bus: {}, registry: { tryGet: () => ({ profile: { name: "Ada" } }), box: { id: "box-1" }, readTranscript: () => [] }, settleIn: async () => {}, replyForMessage: () => "" },
@@ -181,7 +189,7 @@ function episodes(options: { quota?: "send" | "hold" } = {}) {
     await settle();
     clock = new Date(clock.getTime() + 10 * 60_000);
   };
-  return { pushed, told, shown, admitted, run, restart: open, done: () => { stop(); rmSync(dir, { recursive: true, force: true }); } };
+  return { doors, ledger: () => ledger, pushed, told, shown, admitted, run, restart: open, done: () => { stop(); rmSync(dir, { recursive: true, force: true }); } };
 }
 
 test("the alert table: a run that will retry is on its record only; a window that keeps running is one ordinary notice and one recovery, on the daily quota; an urgent routine's window is one urgent alert to its group and its person; a pause needs a person (INV-2816)", async () => {
@@ -341,4 +349,44 @@ test("an explicit administrator audience gets a review prompt, not private detai
   await room.failed({ agent: "ada", slug: "sensitive", name: "sensitive", escalate: "admins", reason: "sensitive", held: { by: "host", at: "2026-12-07T08:00:00Z", code: "consecutive_failures", reason: "failed 3 times in a row" } });
   assert.deepEqual(room.told.map(row => row.to), ["chris", "lin"]);
   assert.doesNotMatch(JSON.stringify(room.told), /sensitive/);
+});
+
+test("a window is marked only when its notice was taken, with where it actually went: refused, nothing is marked and no recovery follows a restart (INV-2816)", async () => {
+  const world = episodes();
+  try {
+    world.doors.refuse = true;
+    await world.run({ continuing: true, escalate: "feishu:oc_alerts" });
+    assert.equal(world.ledger().list()[0]?.notifiedAt, undefined, "the channel refused the failure notice: not marked");
+    world.doors.refuse = false;
+    world.restart();
+    await world.run(undefined);
+    assert.deepEqual([world.pushed, world.told], [[], []], "nobody heard of the failure, so nobody hears it is over");
+  } finally { world.done(); }
+});
+
+test("a window said to its person because its group could not be told records the person; its recovery goes there even once the group may be told (INV-2816)", async () => {
+  const world = episodes();
+  try {
+    world.doors.allowed.clear();
+    await world.run({ continuing: true, escalate: "feishu:oc_alerts" });
+    assert.deepEqual(world.told.map(row => row.to), ["chris"], "the group was not authorized: its person was told");
+    assert.equal(world.ledger().list()[0]?.notifiedTo, "owner", "and that is what the episode records, not the configured group");
+    world.doors.allowed.add("feishu:oc_alerts");
+    world.restart();
+    await world.run(undefined);
+    assert.deepEqual(world.pushed, [], "the group never saw the failure, so it does not get the recovery");
+    assert.equal(world.told.length, 2);
+    assert.match(world.told[1]!.text, /running well again/);
+  } finally { world.done(); }
+});
+
+test("a window said in its group records the group; its recovery is checked against that group's authorization again (INV-2816)", async () => {
+  const world = episodes();
+  try {
+    await world.run({ continuing: true, escalate: "feishu:oc_alerts" });
+    assert.equal(world.ledger().list()[0]?.notifiedTo, "feishu:oc_alerts");
+    world.doors.allowed.clear();
+    await world.run(undefined);
+    assert.deepEqual([world.pushed.length, world.told], [1, []], "no longer authorized there: no recovery to it, and not rerouted");
+  } finally { world.done(); }
 });

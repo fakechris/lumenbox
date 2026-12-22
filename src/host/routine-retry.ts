@@ -65,6 +65,7 @@ export function buildNamedFailure(
  * Says a routine's failure: that the host paused it, that its failure window opened, or — for a routine whose file says its
  * events are urgent — that a run failed. Which of those is said at all, and as what, is the caller's (routine-notices.ts).
  * Delivered to the routine's escalation chat, or its agent's owner / admins when it has none; never to its business chat.
+ * Returns which of the two took it (sent, or kept for the digest), or undefined when neither did — a refusal, no door.
  */
 export async function explainFailure(
   deps: {
@@ -77,7 +78,7 @@ export async function explainFailure(
     log: (line: string) => void;
   },
   failure: NamedFailure
-): Promise<void> {
+): Promise<"chat" | "people" | undefined> {
   const key = failure.held !== undefined ? "routine.failed.held" : failure.continuing ? (failure.backsOff ? "routine.failed.continuing" : "routine.failed.unpaused") : "routine.failed";
   const text = (locale: Locale): string => tr(key, locale, { routine: failure.name, reason: failure.reason });
   deps.onPage?.(text);
@@ -86,9 +87,11 @@ export async function explainFailure(
   const sent = await (escalateChat !== undefined ? deps.toChat(escalateChat, text(deps.localeOf(escalateChat)), failure.agent) : deps.toPeople(failure.agent, text))
     .catch((error: unknown) => ({ delivered: false, why: error instanceof Error ? error.message : String(error) }));
   if (!sent.delivered) deps.log(`${failure.name}: failed (${failure.reason}), and nobody was told (${sent.why ?? "no reason given"})`);
-  if (failure.urgency !== "urgent") return;
+  const took = sent.delivered ? (escalateChat !== undefined ? "chat" as const : "people" as const) : undefined;
+  if (failure.urgency !== "urgent") return took;
   if (escalateChat !== undefined) await deps.toPeople(failure.agent, text).catch(() => undefined);
   deps.raised?.(text("en"));
+  return took;
 }
 
 /**
