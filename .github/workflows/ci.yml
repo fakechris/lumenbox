@@ -10,7 +10,7 @@
 #   build     — proves the bundles the Docker image needs still build
 # The suite runs beside it in three shards (INV-3385: one job took 9 to 14 minutes and was the
 # longest path), each through scripts/test-floor.mjs; test-shards then checks, over all three, that
-# every tracked test file ran exactly once — the check one unsharded run made by itself.
+# every tracked test file ran in one shard and only one — the check one unsharded run made by itself.
 #
 # Not here, deliberately: the smoke suite and anything else needing a real X server and a container.
 # Those run against a live box (`npm run smoke`) and cost minutes; they belong to a release check,

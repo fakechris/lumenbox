@@ -70,8 +70,9 @@ async function walk(lang, browser, words, steps, env) {
     /** The reads the page has asked for since `from` (a length of this same list, taken earlier). */
     asked: (from = 0) => asked.slice(from),
     // The composer takes one message at a time: while a send is out it ignores Enter and keeps what was typed (sendMessage).
-    // So the next send waits for this one to be answered, not for a fixed moment: on a loaded runner 250 ms was not enough and
-    // the second of two quick messages stayed in the box (INV-3384).
+    // So the next send waits for this one's request to end, not for a fixed moment: on a loaded runner 250 ms was not enough and
+    // the second of two quick messages stayed in the box (INV-3384). The request ending is not the message being taken: a refused
+    // send or one held back by the model's readiness ends it too. Whether it arrived is the step's own expectation to check.
     send: async (text, recorded = text) => {
       if (await page.locator("#need-focus").isVisible()) await page.keyboard.press("Escape");
       await page.fill("#composer-text", text);
