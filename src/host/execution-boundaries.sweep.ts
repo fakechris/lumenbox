@@ -5,9 +5,10 @@
  * The separate SIGKILL sweeps check the actual process and tool boundaries.
  */
 import assert from "node:assert/strict";
-import { cpSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { appendFileSync, readdirSync, cpSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
+import { reviewStep, evidenceDigest, type Review } from "./review-evidence.ts";
 import { observe, shadowPlan } from "../evals/ops-shadow.ts";
 import { AgentRegistry } from "../agents/registry.ts";
 import { routineDefault, routineDefaultPath, publishBinding } from "./routine-default.ts";
@@ -131,7 +132,20 @@ async function episode(root: string, progress: { attempted: boolean; dispatched:
     model: "test", tokens: 1, text: JSON.stringify({ choice: "investigate", reason: "check receipt" }),
   }), () => 20);
   assert.equal(saved.rows[0]?.status, "pending");
+  const review = reviewFixture(root);
+  mkdirSync(review.directory);
+  assert.equal((await reviewStep(review)).status, "reviewed");
+  const log = readdirSync(review.directory).find(name => name.endsWith(".jsonl"))!;
+  appendFileSync(join(review.directory, log), '{"batch":');
+  assert.equal((await reviewStep(review)).status, "idle");
   return checkOwners;
+}
+
+function reviewFixture(root: string): Review {
+  const scope = { organization: "store", box: "office", agent: "clerk", principal: "owner", routine: "orders", grant: "one" };
+  const evidence = [{ scope, id: "order", title: "Order", observed: 1, digest: evidenceDigest("saved"), read: () => "saved" }];
+  return { directory: join(root, "review"), scope, cutoff: 2, method: "Check receipt", route: "local",
+    allowed: () => true, evidence, ask: async () => ({ model: "test", text: '{"findings":[]}', tokens: 1 }) };
 }
 
 test("every persistent execution writer has a restart witness", async t => {
@@ -162,6 +176,19 @@ test("every persistent execution writer has a restart witness", async t => {
     }
     const after = await restart(image, false);
     await checkOwners(site, image);
+    if (site.startsWith("host/review-evidence.ts:")) {
+      const review = reviewFixture(image);
+      review.ask = async () => assert.fail("committed review must not run again");
+      assert.equal((await reviewStep(review)).status, "idle", site);
+      const files = readdirSync(review.directory);
+      const log = files.find(name => name.endsWith(".jsonl"))!;
+      const saved = JSON.parse(readFileSync(join(review.directory, log), "utf8"));
+      assert.deepEqual(saved.step, { findings: [] }, site);
+      if (site.endsWith("writeFileSync")) {
+        const backup = files.find(name => name.includes(".partial-"))!;
+        assert.equal(readFileSync(join(review.directory, backup), "utf8"), '{"batch":', site);
+      }
+    }
     if (site.startsWith("evals/ops-shadow.ts:")) {
       // The approved digest includes the absolute directory. Restore the crash
       // image to its original test path, keeping the finished pair separately.

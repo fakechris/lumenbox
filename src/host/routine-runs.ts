@@ -39,6 +39,7 @@ export interface RoutineReason {
 
 /** One line of the ledger. Append-only, like everything else durable here. */
 export interface RunRecord {
+  followup?: import("./review-observation.ts").Followup;
   /** Acknowledged late observations, independent of delivery and work completion. */
   reviewedReceipts?: string[];
   listenerReceipt?: string;
@@ -151,6 +152,7 @@ export function previousPolicy(records: readonly RunRecord[], slug: string, agen
 
 /** One run as a person reads it. */
 export interface RoutineRun {
+  followup?: import("./review-observation.ts").Followup;
   lastDeliveryMs?: number;
   effect?: "unknown";
   authority?: import("./routine-authority.ts").PolicyStamp;
@@ -235,6 +237,8 @@ export function runsOf(records: readonly RunRecord[], slug: string, options: { l
       const run = open ?? (runs.push({ at: record.at, outcome: "done" }), runs[runs.length - 1]!);
       // A finish that says nothing about its result came from a runner that did not say; it ended, which is done.
       run.outcome = record.result ?? "done";
+      if (options.review && record.followup && record.run && run.run === record.run && run.agent === record.agent)
+        run.followup = record.followup;
       Object.assign(run, pick(record, ["agent", "ms", "tokens", "models", "code", "reason", "retrying", "said", "authority", "effect"]));
       if (record.retrying !== undefined) waiting = run;
       open = undefined;

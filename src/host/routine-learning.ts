@@ -1,5 +1,6 @@
 /** Facts derived from the scheduler journal. A repeated outcome is a reason to
  * investigate, not evidence that a procedure is wrong or permission to retry. */
+import { reviewNotice } from "./review-observation.ts";
 import { receiptReview } from "./routine-feedback.ts";
 import type { RoutineRun, RunRecord } from "./routine-runs.ts";
 import { type RevisionKey, type RoutineRevisions, supplement } from "./routine-revisions.ts";
@@ -63,7 +64,10 @@ export function prepareGuidance(run: RunToken, agent: string, prompt: string, tr
     const scope = { key: run.key, agent, base: definition };
     const amendment = process && revisions.history(scope).at(-1);
     if (!run.resumedFrom && run.trigger !== "retry") {
-      prompt += repeatNotice(recent(), scope, amendment?.id ?? definition, run.trigger);
+      const history = recent(), version = amendment?.id ?? definition;
+      prompt += repeatNotice(history, scope, version, run.trigger);
+      if (run.trigger === "window" && run.conversation && !run.alertIds?.length)
+        prompt += reviewNotice(history, run.conversation, r => sameRevision(r, scope, version));
     }
     if (run.trigger === "window" && run.conversation && !run.resumedFrom && !run.alertIds?.length) {
       run.receiptReview = receiptReview(records, scope, amendment?.id ?? definition, run.conversation);
@@ -77,4 +81,13 @@ export function prepareGuidance(run: RunToken, agent: string, prompt: string, tr
       ...(run.resumedFrom ? { resumedFrom: run.resumedFrom } : {}) };
   }
   return { prompt, process };
+}
+
+/** The report observation survives an independent failure. Only matching declarations count. */
+export function finishedReview(run: RunToken, result: RunRecord["result"]) {
+  return {
+    ...(run.followup ? { followup: run.followup } : {}),
+    ...(run.declared?.reviewedReceipts && run.declared.outcome === result ? { reviewedReceipts: run.declared.reviewedReceipts } : {}),
+    ...(result === "blocked" && run.declared?.outcome === "blocked" ? { declaredBlocked: true } : {}),
+  };
 }

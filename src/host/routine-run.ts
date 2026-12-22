@@ -284,7 +284,16 @@ export async function runRoutine(host: RoutineRunHost, run: RoutineRunInput): Pr
       // No door configured is not a delivery: the result stays retryable.
       deliverToChat: async (chatKey, text, fromAgentId) => {
         const send = async (incident?: string): Promise<DeliveryOutcome> => {
-          if (local && host.mainReport) return host.mainReport(agentId, text, missing ? retained?.name : report && report.name);
+          if (local && host.mainReport) {
+            const outcome = await host.mainReport(agentId, text, missing ? retained?.name : report && report.name);
+            const selected = missing ? retained : report;
+            if (run.run) run.run.followup = {
+              main: !outcome.delivered ? "unconfirmed" : missing && !retained ? "status" : "report",
+              ...(selected && selected.progress ? { progress: selected.progress } : {}),
+              ...(outcome.reportFile ? { attachment: outcome.reportFile.status } : {}),
+            };
+            return outcome;
+          }
           if (!local && door) return door(chatKey, text, fromAgentId, urgent, incident);
           return { delivered: false, notSent: true, why: "no chat door is configured" };
         };

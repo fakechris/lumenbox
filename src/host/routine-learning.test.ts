@@ -92,3 +92,30 @@ test("ordinary hourly runs learn from distinct cutoffs without exposing private 
   assert.match(pair.control!.frozen!.input, /Fixed cutoff for this run 2026-11-02T04:00/);
   assert.doesNotMatch(pair.control!.frozen!.input, /run record|repeat outcome/);
 });
+
+test("normal windows recheck changed work once without changing a schedule or replay input", async () => {
+  const parsed = parseSchedule("@every 1h");
+  assert.ok("schedule" in parsed);
+  let now = new Date("2026-11-02T01:00:00Z");
+  let version = "tree";
+  const prompts: string[] = [];
+  const scheduler = new Scheduler({
+    path: null, now: () => now, defaultAgent: () => "alice",
+    definition: async () => version, requestHelp: () => {},
+    due: async () => [{ slug: "catalog", name: "Catalog", path: "/catalog", schedule: parsed.schedule }],
+    run: async (...args) => {
+      prompts.push(args[1]);
+      args[9]!.followup = { main: "report", progress: { object: "a".repeat(64), version: prompts.length < 3 ? 3 : 4, remaining: 8, carried: 3 } };
+      return { result: "done" };
+    },
+  });
+  for (let i = 0; i < 5; i++) {
+    if (i === 4) version = "replaced";
+    await scheduler.tick();
+    await new Promise(resolve => setImmediate(resolve));
+    now = new Date(now.getTime() + 3600000);
+  }
+  assert.deepEqual(prompts.map(p => p.includes("[Prior window]")), [false, true, false, true, false]);
+  assert.match(prompts[1]!, /version 3, remaining 8 .*5 current, 3 carried/);
+  assert.match(prompts[3]!, /version 4, remaining 8/);
+});
