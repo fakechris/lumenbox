@@ -4259,7 +4259,7 @@ test("running composer names queue vs guide keys, tool approvals use a split but
   assert.deepEqual([taskResult.cls, taskResult.innerHTML], ["msg", "<p>Synthetic result: the example routine completed.</p>"], "task results remain ordinary assistant messages");
 });
 
-test("top floating pill opens centered focus decision popover, inline checkpoints strike through to Addressed, expired asks stay in history, and sidebar previews pending + today counts (INV-2546)", async () => {
+test("top floating pill opens centered focus decision popover, a checklist in a message is drawn once as the agent's words, expired asks stay in history, and sidebar previews pending + today counts (INV-2546)", async () => {
   const { askCheckpoints } = await import("../host/person-ask.ts");
   const parsed = askCheckpoints("- [x] 定一下 Mac 签名方式，先用临时签名\n- [ ] 定一下旧安装包要不要换\n```md\n- [ ] code block ignored\n```");
   assert.deepEqual(parsed, [
@@ -4340,38 +4340,32 @@ test("top floating pill opens centered focus decision popover, inline checkpoint
   assert.deepEqual([landed.length, needState.focusOpen], [1, true], "a routine that is not running is no message: its card opens");
   needState.focusOpen = false; needState.replying = "";
 
-  // 3. Inline decision checkpoints: each item is the task the server bound it to, by id (INV-2565), whatever the work is titled; settled
-  // work strikes through; partial -> Needs you; all done -> Addressed. Only an item bound to work is a control (INV-2562).
-  const opened: string[] = [];
-  const renderDecisionCheckpoints = pageFunction("renderDecisionCheckpoints", {
-    el: fakeEl, t, chat: { agentId: "ada" }, waitsHere: (r: { status?: string }) => r.status === "blocked",
-    next: { rows: [{ id: "t1", assigneeId: "ada", title: "Reconcile October", status: "done" }, { id: "t2", assigneeId: "ada", title: "Replace old dmg", status: "blocked" }, { id: "t3", assigneeId: "ada", title: "Notes", status: "doing" }] },
-    openFocusNeed: (id: string) => opened.push(`focus:${id}`), openPanel: (id: string) => opened.push(`panel:${id}`),
-    decisionItem: (item: unknown) => (pageFunction("decisionItem", { el: fakeEl, waitsHere: (r: { status?: string }) => r.status === "blocked", openFocusNeed: (id: string) => opened.push(`focus:${id}`), openPanel: (id: string) => opened.push(`panel:${id}`) }) as (item: unknown) => Fake[])(item),
-  }) as (node: Fake, decisions: unknown[]) => void;
-  const partialBubble = makeBox("msg");
-  renderDecisionCheckpoints(partialBubble, [
-    { title: "Log in to the supplier portal", note: "download the invoices", addressed: false, taskId: "t1" },
-    { title: "Replace old dmg", addressed: false, taskId: "t2" },
-    { title: "Write the notes", addressed: false, taskId: "t3" },
-    { title: "Review the tax rate", addressed: false },
-  ]);
-  assert.deepEqual([partialBubble.kids[0]!.cls, partialBubble.kids[0]!.text], ["bubble-status status-need", "ui.next.need.pending"]);
-  const items = partialBubble.kids[1]!.kids.map(li => li.kids[0]!);
-  assert.deepEqual(items.map(item => item.cls), ["decision-anchor decision-done", "decision-anchor", "decision-anchor", "decision-anchor decision-words"], "the done work struck through by its id, not its title");
-  for (const item of items.slice(0, 3)) item.press!();
-  assert.deepEqual(opened, ["panel:t1", "focus:t2", "panel:t3"], "waiting here opens its card; anything else its own panel, never somebody else's card");
-  assert.equal(items[3]!.press, undefined, "an item about no work is words, not a button that does nothing");
-  const doneBubble = makeBox("msg");
-  renderDecisionCheckpoints(doneBubble, [{ title: "Signing", addressed: false, taskId: "t1" }, { title: "Asked before", addressed: true }]);
-  assert.deepEqual([doneBubble.kids[0]!.cls, doneBubble.kids[0]!.text], ["bubble-status status-done", "ui.next.need.addressed"]);
-  // The message's own list holds the items (INV-2561): each [ ] line becomes its item in place, beside the plain bullets; nothing is drawn twice.
+  // 3. A checklist in a message is the agent's words (INV-2565): nothing the host records ties a line to a task, so no line binds
+  // to one — not by title, whatever the board holds or its order — none is a control (INV-2562), and the message claims no live status.
+  const sameTitle = (order: string[]) => ({ rows: order.map(id => ({ id, assigneeId: "ada", title: "Replace old dmg", status: id === "t1" ? "done" : "blocked", conversation: id === "t1" ? "main" : "topic-2" })) });
+  const draw = (next: unknown) => {
+    const pressed: string[] = [];
+    const page = { el: fakeEl, t, chat: { agentId: "ada", conversation: "main" }, next, waitsHere: () => true, openFocusNeed: (id: string) => pressed.push(id), openPanel: (id: string) => pressed.push(id) };
+    const render = pageFunction("renderDecisionCheckpoints", { ...page, decisionItem: pageFunction("decisionItem", page) }) as (node: Fake, decisions: unknown[]) => void;
+    const bubble = makeBox("msg");
+    render(bubble, [{ title: "Replace old dmg", note: "before Friday", addressed: false }, { title: "Review the tax rate", addressed: true }]);
+    return { bubble, pressed };
+  };
+  const drawn = [draw(sameTitle(["t1", "t2"])), draw(sameTitle(["t2", "t1"])), draw({ rows: [] })];
+  const look = (bubble: Fake) => bubble.kids.map(kid => [kid.cls, kid.kids.map(li => li.kids.map(part => [part.cls, part.text, typeof part.press]))]);
+  assert.deepEqual(look(drawn[0]!.bubble), [["decision-list", [
+    [["decision-mark", "☐", "undefined"], ["decision-words", "Replace old dmg", "undefined"], ["decision-note", "before Friday", "undefined"]],
+    [["decision-mark", "☑", "undefined"], ["decision-words decision-done", "Review the tax rate", "undefined"]],
+  ]]], "each line with the mark the agent wrote, as words: no status over it, nothing to press");
+  assert.deepEqual([look(drawn[1]!.bubble), look(drawn[2]!.bubble)], [look(drawn[0]!.bubble), look(drawn[0]!.bubble)], "two works with its title, in either order, or work in another conversation, change nothing");
+  // The message's own list holds the lines (INV-2561): each [ ] line becomes its item in place, beside the plain bullets; nothing is drawn twice.
   const line = (text: string) => { const li = Object.assign(fakeEl("li", "", text), { textContent: text, children: [] as Fake[], className: "", replaceChildren(...kids: Fake[]) { li.kids.length = 0; li.kids.push(...kids); } }); return li; };
   const raw = [line("[ ] Replace old dmg — before Friday"), line("The build is on the share"), line("[x] Log in to the supplier portal")];
   const mixed = Object.assign(makeBox("msg"), { querySelectorAll: (sel: string) => (sel === "li" ? raw : []) });
-  renderDecisionCheckpoints(mixed, [{ title: "Replace old dmg", note: "before Friday", addressed: false, taskId: "t2" }, { title: "Log in to the supplier portal", addressed: true, taskId: "t1" }]);
-  assert.deepEqual(raw.map(li => [li.className, li.kids.map(kid => kid.cls)]), [["decision-item", ["decision-anchor", "decision-note"]], ["", []], ["decision-item", ["decision-anchor decision-done"]]]);
-  assert.deepEqual(mixed.kids.map(kid => kid.cls), ["bubble-status status-need"], "no second list under the message");
+  const inPlace = { el: fakeEl, t, next: { rows: [] } };
+  (pageFunction("renderDecisionCheckpoints", { ...inPlace, decisionItem: pageFunction("decisionItem", inPlace) }) as (node: Fake, decisions: unknown[]) => void)(mixed, [{ title: "Replace old dmg", note: "before Friday", addressed: false }, { title: "Log in to the supplier portal", addressed: true }]);
+  assert.deepEqual(raw.map(li => [li.className, li.kids.map(kid => kid.cls)]), [["decision-item", ["decision-mark", "decision-words", "decision-note"]], ["", []], ["decision-item", ["decision-mark", "decision-words decision-done"]]]);
+  assert.deepEqual(mixed.kids.length, 0, "no second list under the message");
 
   // 4. Expired questions remain part of the record.
   // "Expired" is remembered by the question's id (INV-2849); by its words only when nothing names it.

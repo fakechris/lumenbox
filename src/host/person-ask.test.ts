@@ -1,7 +1,7 @@
 /** A member's request to the person read back out of its note (INV-1923): the card, the inbox row and the chat all depend on this reading. */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { ASK_KINDS, ASK_SENTENCES, PERSON_ASK_RULE, askLabel, askLines, askProse, askOf, bindCheckpoints, splitAsk } from "./person-ask.ts";
+import { ASK_KINDS, ASK_SENTENCES, PERSON_ASK_RULE, askLabel, askLines, askProse, askOf, splitAsk } from "./person-ask.ts";
 import { parseDelivery } from "./delivery-report.ts";
 import { TaskStore } from "./tasks.ts";
 
@@ -76,18 +76,4 @@ test("a task carries a request while it waits on a person, and only the member d
   assert.equal(askOf(board.get(task.id)!), undefined, "answered: the request is over");
   board.update(task.id, { status: "blocked", note: "Please do: x" }, "feishu:ou_1");
   assert.equal(askOf(board.get(task.id)!), undefined, "somebody else parking the task is not the member asking");
-});
-
-test("a checklist item is bound to its task by the request the task recorded, and stays bound once the request is answered and the work done (INV-2565)", () => {
-  const board = new TaskStore(null);
-  const invoices = board.create({ title: "Reconcile October", requester: "feishu:ou_1", assigneeId: "mia" })!;
-  const notes = board.create({ title: "写一份发布说明，先给我看", requester: "feishu:ou_1", assigneeId: "mia" })!;
-  board.update(invoices.id, { status: "blocked", note: ASK }, "mia");
-  const items = [{ title: "登录供应商后台", addressed: false }, { title: "写一份发布说明", addressed: false }, { title: "复核税率", addressed: false }];
-  const bound = () => bindCheckpoints(items, board.list()).map(item => item.taskId);
-  assert.deepEqual(bound(), [invoices.id, notes.id, undefined], "by the request's title, by the work's title; an item about no work is bound to none");
-  board.update(invoices.id, { status: "doing", note: "已经下载好了" }, "feishu:ou_1");
-  board.update(invoices.id, { status: "done", note: "done" }, "mia");
-  assert.equal(askOf(board.get(invoices.id)!), undefined, "the request is over: the card no longer carries it");
-  assert.deepEqual(bound(), [invoices.id, notes.id, undefined], "and the item is still the same work's, not loose under a title nobody shows");
 });

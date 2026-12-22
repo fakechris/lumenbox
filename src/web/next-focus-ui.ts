@@ -38,16 +38,10 @@ export const NEXT_FOCUS_CSS = `${NEXT_LAND_CSS}
 .need-focus-body .elsewhere:hover { text-decoration: underline; }
 .need-focus-body .acts { margin-top: 6px; gap: 8px; }
 .need-focus-body .more { display: flex; flex-direction: column; gap: 8px; }
-.bubble-status { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; margin-bottom: 6px; }
-.bubble-status::before { content: ""; width: 7px; height: 7px; border-radius: 50%; flex: none; }
-.bubble-status.status-need { color: var(--warn); } .bubble-status.status-need::before { background: var(--warn); }
-.bubble-status.status-done { color: var(--ok); } .bubble-status.status-done::before { background: var(--ok); }
 .decision-list { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
 .decision-item { display: flex; align-items: baseline; gap: 6px; font-size: 13.5px; line-height: 1.45; }
-.decision-anchor { display: inline-flex; align-items: center; gap: 4px; text-decoration: underline; text-decoration-style: dotted; text-underline-offset: 3px; text-align: left; }
-.decision-anchor.decision-done { text-decoration: line-through; color: var(--muted); }
-.decision-anchor.decision-words { text-decoration: none; }
-.decision-anchor.decision-words.decision-done { text-decoration: line-through; }
+.decision-mark { color: var(--muted); flex: none; }
+.decision-words.decision-done { text-decoration: line-through; color: var(--muted); }
 .decision-note { color: var(--soft); }
 
 .side-needs-box { display: flex; flex-direction: column; gap: 4px; }
@@ -179,23 +173,16 @@ function renderFocusNeed(agent) {
 }
 
 /**
- * Multi-item inline decision checkpoints inside an agent bubble (INV-2546):
- * status badge at top ("Needs you" -> "Addressed") and per-item strikethrough once settled.
- * Each item is the task the server bound it to, by id (transcript.ts \`withBoundCheckpoints\`, INV-2565): its state is that task's,
- * read from the board as it changes, so settling it updates the bubble live and it never comes loose when the request is answered.
- * The items are drawn where the message wrote them (INV-2561): each \`[ ]\` line of the message's own list becomes its item, in
- * its place, beside the plain bullets around it; only an item the list did not hold is added below. Only an item bound to work
- * is a control (INV-2562): the rest are words.
+ * A checklist in an agent's message (INV-2546): each \`[ ]\` / \`[x]\` line drawn once, where the message wrote it, beside the plain
+ * bullets around it (INV-2561); only a line the list did not hold is added below. The lines are the agent's words, not work:
+ * nothing the host records ties a line to a task, and a title is only a guess — two pieces of work with one title swapped it,
+ * other work finishing struck the list, and pressing a line opened another work's card (INV-2565). So a line is words, never a
+ * control (INV-2562), its mark is the one the agent wrote, and the message claims no live "Needs you": what waits on the person
+ * is the pill and the sidebar, read from the board.
  */
 function renderDecisionCheckpoints(node, decisions) {
   if (!decisions || !decisions.length) return;
-  var rows = typeof taskRows === "function" ? taskRows() : [];
-  var resolved = decisions.map(function (item) {
-    var row = item.taskId ? rows.filter(function (one) { return one.id === item.taskId; })[0] : null;
-    var settled = row ? !!(row.receipt || row.status === "done" || row.status === "closed" || row.status === "dropped") : !!item.addressed;
-    return { title: item.title, note: item.note, row: row || null, addressed: settled };
-  });
-  var marked = /^\\s*\\[[ xX]\\]\\s+/, unplaced = resolved.slice();
+  var marked = /^\\s*\\[[ xX]\\]\\s+/, unplaced = decisions.slice();
   if (node.querySelectorAll) {
     Array.prototype.slice.call(node.querySelectorAll("li")).forEach(function (li) {
       var text = li.textContent || "";
@@ -205,9 +192,6 @@ function renderDecisionCheckpoints(node, decisions) {
       li.className = "decision-item";
     });
   }
-  var allDone = resolved.every(function (item) { return !!item.addressed; });
-  var badge = el("div", "bubble-status " + (allDone ? "status-done" : "status-need"), t(allDone ? "ui.next.need.addressed" : "ui.next.need.pending"));
-  node.insertBefore(badge, node.firstChild);
   if (!unplaced.length) return;
   var list = el("ul", "decision-list");
   unplaced.forEach(function (item) {
@@ -218,15 +202,9 @@ function renderDecisionCheckpoints(node, decisions) {
   node.appendChild(list);
 }
 
-/** One checklist item: its work to open where it has some — its card while it waits on the person here, else its panel — else its words. */
+/** One checklist line as the agent wrote it: its mark, its words (struck through when it marked it done), its note. */
 function decisionItem(item) {
-  var cls = "decision-anchor" + (item.addressed ? " decision-done" : ""), parts = [];
-  if (item.row) {
-    var row = item.row, anchor = el("button", cls, item.title);
-    anchor.type = "button";
-    anchor.addEventListener("click", function () { if (!item.addressed && waitsHere(row)) openFocusNeed(row.id); else openPanel(row.id); });
-    parts.push(anchor);
-  } else parts.push(el("span", cls + " decision-words", item.title));
+  var parts = [el("span", "decision-mark", item.addressed ? "☑" : "☐"), el("span", item.addressed ? "decision-words decision-done" : "decision-words", item.title)];
   if (item.note) parts.push(el("span", "decision-note", item.note));
   return parts;
 }
