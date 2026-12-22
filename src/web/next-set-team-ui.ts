@@ -223,7 +223,7 @@ function peopleBlock() {
   return box;
 }
 
-/** The home's volume past 85% full (INV-2338): how full, what is left, what takes the room; red past 95%. Absent below 85%. */
+/** The home's volume nearly full (INV-2338, INV-2364; the levels are disk-watch.ts's): how full, what is left, what takes the room, and the remedy for the kind of volume it is. */
 function diskSize(size) { return size >= 1073741824 ? (size / 1073741824).toFixed(1) + " GB" : Math.round(size / 1048576) + " MB"; }
 function diskBlock() {
   var disk = team.disk;
@@ -234,8 +234,8 @@ function diskBlock() {
   var title = el("h2", "group", t("ui.next.team.disk.title." + disk.level)); title.style.color = tone;
   box.appendChild(title);
   box.appendChild(el("p", "guidance", t("ui.next.team.disk.use", { percent: disk.percent, used: diskSize(disk.usedBytes), free: diskSize(disk.freeBytes), total: diskSize(disk.totalBytes) })));
-  if (disk.level === "critical") box.appendChild(el("p", "guidance", t("ui.next.team.disk.critical")));
-  box.appendChild(el("p", "guidance", t("ui.next.team.disk.warn")));
+  if (disk.level === "critical") box.appendChild(el("p", "guidance", t("ui.next.team.disk.critical", { free: diskSize(disk.freeBytes) })));
+  box.appendChild(el("p", "guidance", t(disk.volume === "kubernetes" ? "ui.next.team.disk.warn.kubernetes" : "ui.next.team.disk.warn.local")));
   var largest = (disk.largest || []).filter(function (entry) { return entry.bytes >= 1048576; }).map(function (entry) { return entry.name + " " + diskSize(entry.bytes); }).join(" · ");
   if (largest) box.appendChild(el("p", "guidance", t("ui.next.team.disk.largest", { list: largest })));
   if (disk.partial) box.appendChild(el("p", "guidance", t("ui.next.team.disk.partial")));

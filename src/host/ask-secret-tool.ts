@@ -113,7 +113,7 @@ export async function askSecretTool(context: ToolContext, input: Record<string, 
     if (use === "sandbox" && !sandbox) { use = "host"; notes.push(`${ask.id}: you have no sandbox, so the card offers it to commands on their computer.`); }
     const boxOfAgent = (() => { try { const box = context.registry.boxOf(context.agent.id); return { id: box.id, name: box.name }; } catch { return undefined; } })();
     const scopeGrants = use === "host" && context.bundles?.grantsSecret(boxOfAgent, ask.id) === true;
-    const address = context.vault?.commandId?.(ask.id, caller.principalId, caller.identity) ?? ask.id;
+    const address = context.vault?.commandId?.(ask.id, caller.principalId) ?? ask.id;
     if (context.vault?.covers(address, { ...caller, scopeGrants }, new Date(), use) === true) {
       notes.push(`${ask.id}: already saved for you ${use === "sandbox" ? "in your sandbox" : "on their computer"}; not asked again. Name it in \`secrets\`.`);
       continue;

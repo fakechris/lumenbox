@@ -69,6 +69,17 @@ test("a failed desktop replaces the starting state and offers retry without poll
   assert.doesNotMatch(page, /Desktop is starting|http-equiv="refresh"/);
 });
 
+test("a desktop inside the box's pause after a failed start says when to retry, not to check the connection (INV-2966)", () => {
+  const cooling = desktopWaitingPage("/displays/ensure: Desktop 2 did not start (exited 47); it is tried again in 21 s.", "en", false, 21);
+  assert.match(cooling, /data-desktop-state="cooling"/);
+  assert.match(cooling, /tries it again in 21 s/);
+  assert.match(cooling, /<a href="">Retry<\/a>/);
+  assert.doesNotMatch(cooling, /Check the box connection|http-equiv="refresh"/);
+  // A box that cannot be reached keeps its own words.
+  assert.match(desktopWaitingPage("Cannot start the desktop. Check the box connection and retry."), /data-desktop-state="failed"[\s\S]*Check the box connection/);
+  assert.match(desktopWaitingPage("x", "zh", false, 5), /5 ?秒后再试/);
+});
+
 test("the stream a signed-in person gets is their roster role's; a gateway's word can lower it and never raise it (INV-2228)", async t => {
   // A roster viewer who signed in with an invite code was joined to the driving stream: the
   // stream was chosen from the gateway's role header alone, and with no gateway there is no

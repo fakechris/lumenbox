@@ -139,7 +139,7 @@ test("an agent is created into a named box, or beside its creator — never by d
   // the Docker box because the call named no box. The registry resolves `beside` to the
   // creator's box; a call that passes neither is an install-time site and is listed here.
   const allowed = new Set([
-    "cli.ts:STARTER_TEAM", "cli.ts:golden", "host/orchestrator.ts:STARTER_TEAM",
+    "cli.ts:STARTER_TEAM", "cli.ts:golden", "host/starter-team.ts:STARTER_TEAM",
   ]);
   const offenders: string[] = [];
   for (const file of sources()) {
@@ -460,6 +460,7 @@ const ADMIN_ROUTES: Record<string, AdminRouteRecord> = {
   "POST /api/activations/retry-boxes": { not: "asks again for the computers an activation already wrote down" },
   "POST /api/directories/sync": { ledger: "activations.jsonl", writer: "host/activations.ts" },
   "POST /api/org-skills/publish": { ledger: "org-skills.jsonl", writer: "host/org-skills.ts" },
+  "POST /api/org-skills/rollback": { acts: ["org-skill.rollback"], via: "web/org-skill-routes.ts" },
   "POST /api/org-skills/require": { ledger: "org-skills.jsonl", writer: "host/org-skills.ts" },
   "POST /api/org-skills/withdraw": { ledger: "org-skills.jsonl", writer: "host/org-skills.ts" },
   "POST /api/org-skills/offers/decide": { ledger: "org-skills.jsonl", writer: "host/org-skills.ts" },
@@ -853,19 +854,24 @@ test("a web route never takes the sign-in identity for a roster id: it compares 
   assert.deepEqual(allowed.filter(snippet => !hits.some(hit => hit.line.includes(snippet))), [], "an allowed use that is gone: remove it from the list");
 });
 
-test("a turn reads its person's things by roster id: the Vault gets vaultPrincipal(caller), never the sign-in (INV-3375)", () => {
+test("a turn reads its person's things by roster id: the Vault gets vaultPrincipal(caller), memory personOf(caller), never the sign-in (INV-3375, INV-3378)", () => {
   // `caller.userId` in a turn is the sign-in (`web:ada`); a `principal:` grant, a member's own key and permission prefs are
   // kept under the roster's id, which the turn resolves when it starts (turn-principal.ts). Handing the sign-in to the Vault
-  // made a web-signed-in member's own key not theirs in their own turn.
+  // made a web-signed-in member's own key not theirs in their own turn; handing it to memory admission (box membership is
+  // kept by roster id) hid a web-signed-in member's own box memory, and wrote owners and "about" nobody's roster matched.
   const login = String.raw`(?<![\w.?])(?:context|deps|options)\.caller\??\.userId\b`;
   const patterns = [
-    new RegExp(String.raw`\b(?:principalId|principal|ownerUserId|ownerPrincipalId|personId|owner)\s*:\s*${login}`),
+    new RegExp(String.raw`\b(?:principalId|principal|ownerUserId|ownerPrincipalId|personId|owner|about|createdBy|caller)\s*:\s*${login}`),
     new RegExp(String.raw`principal:\$\{${login}`),
     new RegExp(String.raw`\b(?:commandId|covers|resolve|bearerFor|usernameOf)\??\.?\(.*${login}`),
+    // Memory admission and the person record take the reader positionally (INV-3378).
+    new RegExp(String.raw`\b(?:readSharedMemory|recalledFor|section|forRecall|cite|person)\??\.?\([^)]*${login}`),
   ];
   const offends = (line: string) => patterns.some(pattern => pattern.test(line));
   for (const old of ["...(context.caller?.userId !== undefined ? { principalId: context.caller.userId } : {}),", "principalId: deps.caller?.userId,",
-    "{ ownerUserId: options.caller.userId }", "vault.commandId(name, context.caller?.userId)"]) assert.equal(offends(old), true, old);
+    "{ ownerUserId: options.caller.userId }", "vault.commandId(name, context.caller?.userId)",
+    "registry.readSharedMemory(agent.id, deps.caller?.userId)", "deps.orgKnowledge?.section(agent.id, deps.caller?.userId, memoryQuery)", "deps.person?.(deps.caller?.userId)",
+    "{ about: context.caller.userId }", "{ caller: context.caller.userId }"]) assert.equal(offends(old), true, old);
   for (const fine of ["...vaultPrincipal(context.caller),", "turnCaller(principalId, inbound[0]?.orgReader, this.options.personOf)", "const principal = context.caller?.userId;"])
     assert.equal(offends(fine), false, fine);
   // Where the sign-in is meant, or not yet moved, with how many and why. A count that no longer matches fails either way.
@@ -875,19 +881,17 @@ test("a turn reads its person's things by roster id: the Vault gets vaultPrincip
     { path: "host/tools.ts", snippet: "{ principalId: context.caller.userId }", count: 3, why: sameCard }, // ShowUI, HandOverDesktop, AskUser
     { path: "host/ask-secret-tool.ts", snippet: "{ principalId: context.caller.userId }", count: 1, why: sameCard },
     { path: "host/verification-report.ts", snippet: "{ principalId: context.caller.userId }", count: 1, why: sameCard },
-    { path: "host/child-scope.ts", snippet: "{ principalId: context.caller.userId }", count: 1, why: "a child's admission carries the sign-in; its turn resolves it (turnCaller)" },
-    { path: "host/derived-execution.ts", snippet: "{ principalId: context.caller.userId }", count: 1, why: "a child's admission carries the sign-in; its turn resolves it (turnCaller)" },
+    { path: "host/child-scope.ts", snippet: "{ principalId: context.caller.userId, ...(context.caller.personId !== undefined ? { personId: context.caller.personId } : {}) }", count: 1, why: "a child's admission carries the sign-in and, beside it, the parent turn's person (INV-3378)" },
+    { path: "host/derived-execution.ts", snippet: "{ principalId: context.caller.userId, ...(context.caller.personId !== undefined ? { personId: context.caller.personId } : {}) }", count: 1, why: "a child's admission carries the sign-in and, beside it, the parent turn's person (INV-3378)" },
     { path: "host/tools.ts", snippet: "taskId:context.taskBinding?.taskId, principalId: context.caller?.userId,", count: 1, why: "an orchestration's children are admitted as the sign-in and resolve it" },
     { path: "host/run-later-gate.ts", snippet: "{ principalId: context.caller.userId }", count: 1, why: policy },
     { path: "host/outbox-tool.ts", snippet: "{ principalId: context.caller.userId }", count: 1, why: policy },
     { path: "host/poppy-tools.ts", snippet: "principalId: context.caller?.userId,", count: 1, why: policy },
-    { path: "host/org-correction-tool.ts", snippet: "principalId: context.caller?.userId", count: 2, why: policy },
+    { path: "host/org-correction-tool.ts", snippet: "principalId: context.caller?.userId", count: 1, why: policy },
     { path: "host/tools.ts", snippet: "principal: context.caller?.userId ?? \"\"", count: 1, why: policy },
     { path: "host/tools.ts", snippet: "principalId: context.caller?.userId,", count: 1, why: policy },
-    { path: "host/turn.ts", snippet: "{ principalId: deps.caller.userId }", count: 2, why: "not yet moved: the model-call spend check (policy) and the turn's record" },
-    { path: "host/turn.ts", snippet: "{ principal: deps.caller.userId }", count: 2, why: "not yet moved: usage rows are billed to the sign-in" },
-    { path: "host/turn.ts", snippet: "workId, principalId: deps.caller?.userId,", count: 1, why: "not yet moved: a tool's effects are applied for the sign-in" },
-    { path: "host/site-learnings.ts", snippet: "{ principalId: context.caller.userId }", count: 1, why: "not yet moved: memory admission (mayEnterBox) is read by the sign-in" },
+    { path: "host/turn.ts", snippet: "{ principalId: deps.caller.userId, ...(deps.caller.personId !== undefined", count: 1, why: "the turn's record: an interrupted turn resumes as that sign-in, for the person it was admitted for (INV-3378)" },
+    { path: "host/turn.ts", snippet: "workId, principalId: deps.caller?.userId,", count: 1, why: policy + "; an effect's pause is a confirmation request" },
   ];
   const hits = sources().filter(file => file.path.startsWith("host/") || file.path.startsWith("agents/"))
     .flatMap(file => file.text.split("\n").filter(offends).map(line => ({ path: file.path, line: line.trim() })));

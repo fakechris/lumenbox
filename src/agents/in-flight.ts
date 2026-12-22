@@ -38,6 +38,8 @@ export type TurnFor =
 export interface InFlightTurn {
   solo?: boolean; // Own turn, without changing the meaning of a typed reply.
   chatModel?: string;
+  /** Who the turn is for, by roster id, as its first message was admitted (INV-3378). */
+  personId?: string;
   agentId: string;
   /** The conversation the turn runs and writes in. */
   conversation: string;

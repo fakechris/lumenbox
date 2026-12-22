@@ -25,14 +25,14 @@ export interface PromptOptions {
       routineRunId?: string;
 }
 
-export function admissionFields(options: PromptOptions, userId?: string): import("../agents/execution-ref.ts").Admission {
+export function admissionFields(options: PromptOptions, userId?: string, personId?: string): import("../agents/execution-ref.ts").Admission {
   return {
     execution: options.execution,
     ...(options.solo ? { solo: true } : {}),
     ...(options.chatModel ? { chatModel: options.chatModel } : {}),
     ...(options.childScope ? { childScope: options.childScope } : {}),
     ...(options.taskBinding !== undefined ? { taskBinding: options.taskBinding } : {}),
-    ...(userId !== undefined ? { principalId: userId } : {}),
+    ...(userId !== undefined ? { principalId: userId, ...(personId !== undefined ? { personId } : {}) } : {}),
     ...(options.orgReader ? { orgReader: options.orgReader } : {}),
     ...(options.synthetic === true ? { synthetic: true } : {}), ...(options.origin !== undefined ? { origin: options.origin } : {}),
     ...(options.steerable === false ? { steerable: false } : {}),

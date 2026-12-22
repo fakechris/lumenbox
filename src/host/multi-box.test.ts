@@ -12,7 +12,7 @@ import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type Anthropic from "@anthropic-ai/sdk";
 import { AgentRegistry } from "../agents/registry.ts";
-import type { BoxClient } from "../box/client.ts";
+import { BoxRetryLater, type BoxClient } from "../box/client.ts";
 import { attachedBox } from "../box/boxes.ts";
 import { BOXD_PROTOCOL } from "../protocol/index.ts";
 import { Orchestrator } from "./orchestrator.ts";
@@ -173,6 +173,16 @@ test("two boxes: files, skills, desktops and memory follow the agent's box; a sc
     assert.deepEqual(ownDisplays, []);
     assert.equal(await orchestrator.ensureAgentDesktop(ada.id), 1);
     assert.deepEqual(ownDisplays, [1]);
+
+    // A start that failed moments ago, inside the box's pause: said as a wait with its end, not as a failure (INV-2966).
+    const own = orchestrator.boxClient(ada.id) as unknown as { ensureDisplay: unknown };
+    const working = own.ensureDisplay;
+    own.ensureDisplay = async () => { throw new BoxRetryLater("/displays/ensure: Desktop 1 did not start (exited 47); it is tried again in 21 s.", 429, 20_400); };
+    const failures = events.filter(event => event.includes("could not start desktop")).length;
+    assert.deepEqual(await orchestrator.startAgentDesktop(ada.id), { coolingMs: 20_400, detail: "/displays/ensure: Desktop 1 did not start (exited 47); it is tried again in 21 s." });
+    assert.equal(await orchestrator.ensureAgentDesktop(ada.id), undefined, "callers that only ask whether there is a desktop still hear no");
+    assert.equal(events.filter(event => event.includes("could not start desktop")).length, failures, "a wait is not reported as a failed turn");
+    own.ensureDisplay = working;
 
     // The scheduler sees both boxes' skills and sends grok's to an agent of grok.
     const scheduled = await orchestrator.scheduler.status();

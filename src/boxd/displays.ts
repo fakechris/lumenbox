@@ -154,6 +154,15 @@ export class UserInControlError extends Error {}
  */
 export class DisplayGuardError extends Error {}
 
+/**
+ * A desktop whose start failed moments ago, inside the pause before it is started again (INV-2852).
+ * A wait with a known end, not a fault: answered as HTTP 429 with `retryAfterMs`, so the host can
+ * say when to try again instead of sending the person to check the box's connection (INV-2966).
+ */
+export class DesktopStartCoolingError extends Error {
+  constructor(message: string, readonly retryAfterMs: number) { super(message); this.name = "DesktopStartCoolingError"; }
+}
+
 /** How long a takeover lasts unless renewed or handed back. */
 export const USER_CONTROL_TTL_MS = 20 * 60_000;
 
@@ -1082,7 +1091,7 @@ export class DisplayManager {
       // the desktop being refused for as long as boxd lives (INV-2852).
       if (resource.startFailed === undefined) throw new Error(`Desktop ${index} process state is unknown; inspection required`);
       const wait = (resource.startFailedAt ?? 0) + START_RETRY_MS - this.resourcesRuntime.now();
-      if (wait > 0) throw new Error(`Desktop ${index} did not start (${resource.startFailed}); it is tried again in ${Math.ceil(wait / 1000)} s`);
+      if (wait > 0) throw new DesktopStartCoolingError(`Desktop ${index} did not start (${resource.startFailed}); it is tried again in ${Math.ceil(wait / 1000)} s`, wait);
     }
     const existing = this.desktops.get(index);
     if (existing) {

@@ -41,13 +41,18 @@ test("work in flight: an update waits rather than interrupting, or waits it out 
   assert.deepEqual([waiting.outcome, waiting.busy], ["waiting", ["1 turn(s) in progress"]]);
   assert.deepEqual(now.recreated, [], "nothing was recreated");
   const idle = fake({ busy: [["job j1: npm test"], ["job j1: npm test"], []] });
-  const done = await applyUpdate(idle.deps, { whenIdle: true });
+  const touched: number[] = [];
+  const done = await applyUpdate({ ...idle.deps, recreate: async (image, out) => { touched.push(idle.recreated.length); return idle.deps.recreate(image, out); } },
+    { whenIdle: true, beforeRecreate: () => touched.push(-1) });
   assert.equal(done.outcome, "updated", "waited until the job ended, then updated");
   assert.deepEqual(idle.recreated, [undefined]);
+  assert.deepEqual(touched, [-1, 0], "the box is said to be changing only once the wait is over, just before the re-create (INV-2953)");
   let clock = 0;
   const forever = fake({ busy: [["job j2: sleep"]] });
-  const timedOut = await applyUpdate({ ...forever.deps, now: () => (clock += 60_000) }, { whenIdle: true, maxWaitMs: 5 * 60_000 });
+  let changed = false;
+  const timedOut = await applyUpdate({ ...forever.deps, now: () => (clock += 60_000) }, { whenIdle: true, maxWaitMs: 5 * 60_000, beforeRecreate: () => { changed = true; } });
   assert.equal(timedOut.outcome, "waiting", "the wait has an end");
+  assert.equal(changed, false, "a wait that ran out never changed the box");
 });
 
 test("no backup unless asked; the volumes are not touched by an update", async () => {

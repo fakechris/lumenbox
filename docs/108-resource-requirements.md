@@ -173,7 +173,11 @@ second volume or external storage; if you point it inside `/state`, multiply the
 (`src/host/disk-watch.ts`; also on the desktop app, for the volume holding `~/.agentbox`). Past
 **85%** an Admin sees a notice at the top of Settings → Team: how full, how much is left, and the
 home's largest entries; members never see it. Past **95%** the notice turns red and the server logs
-`disk: the volume holding /state is N% full`. A full volume stops transcripts, messages and audit
+`disk: the volume holding /state is N% full`. Each level also needs little room left in bytes
+(INV-2364): under **20 GiB** for the notice, under **2 GiB** for red. On the 20Gi volume as shipped
+the percentage decides (85% leaves 3 GiB, 95% leaves 1 GiB); on a 1 TB desktop disk 98% still
+leaves 16 GB, which is "nearly full", not "about to fail". The notice names the remedy for the
+volume it is on: grow the PVC on Kubernetes, clear or enlarge this computer's disk otherwise. A full volume stops transcripts, messages and audit
 lines from being written; Admin acts that give access are then refused until their audit line can
 be written (docs/111 §3).
 

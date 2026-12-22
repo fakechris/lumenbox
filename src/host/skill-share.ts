@@ -1,5 +1,5 @@
 /** One portable recipe. Only explicit draft entries travel; nothing makes a schedule executable. */
-import { digestOf, publishRefusal, type SkillFiles } from "./org-skills.ts";
+import { digestOf, publishRefusal, type SkillFiles, validateOrgSkillNote } from "./org-skills.ts";
 import { parseSchedule } from "./schedule-time.ts";
 import { IMPORT_MAX_FILE_BYTES, IMPORT_MAX_FILES, IMPORT_MAX_TOTAL_BYTES } from "./skill-import.ts";
 import { SKILL_FILENAME } from "./skills.ts";
@@ -8,7 +8,7 @@ import type { DownloadFileResult } from "../protocol/index.ts";
 import type { TurnEvent } from "./turn-events.ts";
 import type { Redactor } from "./redact-outbound.ts";
 
-type Package = { slug: string; files: SkillFiles; digest: string; relocations?: Record<string, string> };
+type Package = { slug: string; files: SkillFiles; digest: string; note?: string; relocations?: Record<string, string> };
 type Problem = { code: "invalid" | "credential"; why: string };
 const record = (x: unknown): x is Record<string, unknown> => typeof x === "object" && x !== null && !Array.isArray(x);
 const text = (x: unknown): x is string => typeof x === "string" && x.trim().length > 0;
@@ -19,12 +19,19 @@ export async function skillShare(raw: string, held: ReadonlyMap<string, string>,
   let draft: unknown;
   try { draft = JSON.parse(raw); } catch { return invalid("Expected a complete skill draft in JSON."); }
   if (!record(draft) || draft.format !== "skill-share/1" ||
-      Object.keys(draft).some(key => !["format", "slug", "description", "setup", "instructions", "schedule", "assets"].includes(key))) {
+      Object.keys(draft).some(key => !["format", "slug", "description", "setup", "instructions", "schedule", "assets", "note"].includes(key))) {
     return invalid("Use the skill-share/1 fields only. Keep local settings in the receiving box.");
   }
-  const { slug, description, setup, instructions, schedule, assets = [] } = draft;
+  const { slug, description, setup, instructions, schedule, assets = [], note: rawNote } = draft;
   if (!text(slug) || !text(description) || /[\r\n]/.test(description) || !text(setup) || !text(instructions) || !Array.isArray(assets)) {
     return invalid("Include a slug, one-line description, setup instructions and the task.");
+  }
+  let note: string | undefined;
+  if (rawNote !== undefined) {
+    if (typeof rawNote !== "string") return invalid("Change note must be plain text.");
+    const checked = validateOrgSkillNote(rawNote, held);
+    if (!checked.ok) return { code: checked.code, why: checked.why };
+    note = checked.note;
   }
   if (schedule !== undefined && (!text(schedule) || /[\r\n]/.test(schedule) || "problem" in parseSchedule(schedule))) {
     return invalid("Supply a supported schedule suggestion or leave it out.");
@@ -81,7 +88,11 @@ export async function skillShare(raw: string, held: ReadonlyMap<string, string>,
       return invalid(`${path} still references relocated source ${previous}. ${edit} to use ${destination}, then retry PackTemplate.`);
     }
   }
-  return { slug, files, digest: digestOf(files), ...(Object.keys(relocations).length ? { relocations } : {}) };
+  return {
+    slug, files, digest: digestOf(files),
+    ...(note !== undefined ? { note } : {}),
+    ...(Object.keys(relocations).length ? { relocations } : {}),
+  };
 }
 
 function referencesOldPath(content: string, previous: string, destination: string): boolean {
