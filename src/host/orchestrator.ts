@@ -289,7 +289,7 @@ export interface OrchestratorOptions {
   ownerOfAgent?: (agentId: string) => string | undefined;
   chatKeyFor?: (conversation: string) => string | undefined;
   routineChat?: (conversation: string, chatKey: string | undefined) => void;
-  /** What an agent asked a person in a conversation and still waits on — a question, a secret, a desktop (INV-2075). */
+  /** What an agent asked a person in a conversation and still waits on: a question, a secret, a desktop (INV-2075). */
   personWaits?: (agentId: string, conversation: string) => number;
   /**
    * A principal id as the roster shows it, so an operator rule can be written about a
@@ -1035,7 +1035,7 @@ export class Orchestrator {
       bus: this.bus,
       busy: (agentId, conversation) => [
         ...(this.hasOpenTurn(agentId, conversation) ? ["这个会话里有一个回合还没有收尾"] : []),
-        ...goalWaits(openTurnsOf(this.turns, this.steps), agentId, conversation, this.policy.pending(), this.options.personWaits?.(agentId, conversation) ?? 0), // this conversation's only (INV-1622, INV-2075)
+        ...goalWaits(openTurnsOf(this.turns, this.steps), agentId, conversation, this.policy.pending(), this.options.personWaits?.(agentId, conversation) ?? 0), // this conversation's (INV-1622, INV-2075)
       ],
       wakeGate: id => goalWakeGate(this.policy, id, this.registry.tryGet(id)?.profile.name ?? id, !!this.bus.pauseOf(id)),
       durableState: (agentId, conversation) => this.registry.readDurableState(agentId, workStateConversation(this.bus.workAttention?.get(agentId, conversation), conversation)),
