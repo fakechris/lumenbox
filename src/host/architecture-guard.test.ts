@@ -929,6 +929,15 @@ test("whose a message is, is read through messagePerson: principalId alone is a 
   assert.deepEqual(elsewhere, [], "a message's principalId read by itself: ask messagePerson (src/agents/admitted-message.ts)");
 });
 
+test("a task's mandate does not depend on the operator's rule set (INV-3431)", () => {
+  // The mandate kept the rule set's hash and lapsed when it changed: an unrelated rule stopped work it never named, and only
+  // work whose door happened to record the hash. The gate applies the rules as they are to each action; that is the one place.
+  const named = /\brulesHash\b|rules-changed/;
+  assert.ok(named.test("mandate: { rulesHash }") && named.test('reasons.push("rules-changed")'));
+  const code = (text: string) => text.split("\n").filter(line => !/^\s*(\/\/|\*|\/\*)/.test(line)).join("\n");
+  assert.deepEqual(sources().filter(file => named.test(code(file.text))).map(file => file.path), []);
+});
+
 test("whether a mandate is stale is read in mandate.ts and nowhere else (INV-3426)", () => {
   // Five readers each read `mandate.stale` with their own idea of what else had to hold — withdrawn or not, answered or not —
   // and the page took its explanation from how the newest note began. mandate.ts answers the two questions there are:

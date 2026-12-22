@@ -444,7 +444,6 @@ export class PolicyGate {
     if (!this.append(event)) return undefined;
     this.askModes.note(event); return this.askMode(principalId);
   }
-  rulesHash(): string | undefined { return this.rules?.currentHash() || undefined; } // The rule set as loaded now, for a mandate to be granted and checked under.
   notifyReplyRefused(purpose: string, chatKey: string, reason: string): void { this.append({ at: this.now().toISOString(), kind: "reply-refused", purpose, chatKey, reason }); }
   notifyObserved(slug: string, would: string): void { this.append({ at: this.now().toISOString(), kind: "observed", slug, would }); }
   checkRoutineOutbound(check: RoutineOutboundCheck): RoutineGrantVerdict { return verifyRoutineOutbound(this.routineGrants, check); }

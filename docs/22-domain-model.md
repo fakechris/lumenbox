@@ -3,7 +3,7 @@
      family: spec
      status: current
      domain: identity-and-authority
-     updated: 2026-12-20
+     updated: 2026-12-22
 -->
 # The domain model: people, doors, workers, rooms
 
@@ -259,9 +259,8 @@ goal continuation — took that record as authority. Now a task carries a **mand
 | Field | Holds |
 | --- | --- |
 | `by` | The person whose authority this is: the requester's roster id, written when the task was made. It is read by that id only, never as a sign-in (INV-3420, docs/05 §2.2g). |
-| `strength` | `explicit`, a person's own request; `inferred`, work started on a rule — a proposal, a routine, a listener — which also needs its `source` still enabled. |
-| `rulesHash` | The operator's rule set (`~/.agentbox/rules`) as loaded at the grant. |
-| `stale` | Set when a wake found the mandate no longer holds, with every reason: the person can no longer drive, the rules changed, the source is off. |
+| `strength` | `explicit`, a person's own request; `inferred`, work an agent proposed. It decides nothing in the host; a reader of the task's record is told it. |
+| `stale` | Set when a wake found the mandate no longer holds: the person can no longer command work here. |
 | `withdrawn` | Set by a person's stop. Final. |
 
 Rules the store keeps (`src/host/tasks.ts`, `src/host/mandate.ts`):
@@ -270,10 +269,23 @@ Rules the store keeps (`src/host/tasks.ts`, `src/host/mandate.ts`):
 - **Checked before every wake.** `/continue tN` and `/recover tN` from a chat, and a goal
   continuation, call `revalidate` first. A failed check cancels nothing that runs: it marks
   the task stale, writes a `mandate-stale` row to `policy.jsonl`, and the task appears under
-  *what needs me* for the person whose word it was. Nobody else's reply moves it.
-- **The person's own word settles what their word can.** A changed rule set or a switched-off
-  source is accepted by the requester's next `/continue`, and the turn is told so. A driver
-  role they no longer hold is not theirs to restore.
+  *what needs me* for the person whose word it was.
+- **One thing makes it stale: its person can no longer command work.** Nobody's reply restores
+  that; when the role is given back, the next wake finds the mandate holding and clears the mark.
+- **The operator's rules are not part of the mandate (INV-3431).** The gate applies the rules
+  as they are now to each action a turn takes, whatever they were when the work was asked for:
+
+  | What changed | What happens to the work |
+  | --- | --- |
+  | A rule that has nothing to do with it | It goes on. |
+  | A new rule forbids something it does | That action is refused when it is tried, under the rules as they are. |
+  | A new rule asks for approval | That action asks when it is tried. |
+  | A rule was relaxed | The work still keeps to what was asked of it. |
+  | The requester lost the role | It no longer goes on in their name. |
+  | A person stopped it | It stops, and nothing resumes it. |
+
+  A record from an earlier build that kept the rule set (`rulesHash`), or was marked stale
+  because the rules changed, is read as holding.
 - **A stop withdraws it.** `停` on a running task drops the task and withdraws its mandate; no
   later message on the thread wakes it, `/recover` refuses it. New work there is a new task.
 - **Older tasks** have no mandate on file; they are read as the requester's explicit word and

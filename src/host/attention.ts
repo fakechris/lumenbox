@@ -606,9 +606,9 @@ export function attentionFor(input: AttentionInput): Attention {
     const grantor = task.mandate?.by ?? task.requester;
     if (stale !== undefined && isMe(grantor)) {
       const requesterName = input.nameOf(grantor);
+      // Held for one reason only: its person cannot command work now (INV-3431). A goal that can be dispatched tries again by itself.
       const accessLost = stale.reasons.includes("requester-cannot-drive");
-      const automatic = task.assigneeId !== undefined && task.conversation !== undefined && dispatchablePursuit(task)
-        && (grantor === task.requester || accessLost && stale.reasons.length === 1);
+      const automatic = task.assigneeId !== undefined && task.conversation !== undefined && dispatchablePursuit(task);
       mine.push({
         kind: "reauthorize",
         ref: task.id, stage: stages[task.id],

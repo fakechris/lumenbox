@@ -2964,7 +2964,7 @@ test("a wake checks the task's mandate: stale waits for its person, withdrawn is
   const adapter = cardAdapter();
   const withdrawn: string[] = [];
   let opened = 0;
-  let verdict: { status: "ok" | "stale" | "withdrawn" | "unknown"; reasons?: string[]; reauthorised?: string[] } = { status: "ok" };
+  let verdict: { status: "ok" | "stale" | "withdrawn" | "unknown"; reasons?: string[] } = { status: "ok" };
   const asked: string[] = [];
   let release: () => void = () => {};
   const manager = new ChannelManager({
@@ -2994,14 +2994,14 @@ test("a wake checks the task's mandate: stale waits for its person, withdrawn is
     await adapter.inject({ ...room, messageId: "m1", text: "汇总报表" });
     await new Promise(resolve => setTimeout(resolve, 20));
 
-    verdict = { status: "stale", reasons: ["rules-changed"] };
-    assert.match(String(await adapter.inject({ ...room, messageId: "m2", text: "/continue t1 改成百分比" })), /需要重新授权.*规则已变更/);
+    verdict = { status: "stale", reasons: ["requester-cannot-drive"] };
+    assert.match(String(await adapter.inject({ ...room, messageId: "m2", text: "/continue t1 改成百分比" })), /需要重新授权.*没有在这里指挥工作的权限/);
     assert.equal(asked.length, 1, "a stale mandate starts no turn");
 
-    verdict = { status: "ok", reauthorised: ["rules-changed"] };
+    verdict = { status: "ok" };
     assert.equal(await adapter.inject({ ...room, messageId: "m3", text: "/continue t1 改成百分比" }), undefined);
     await new Promise(resolve => setTimeout(resolve, 20));
-    assert.match(asked[1] ?? "", /re-authorised this task with this message after: rules-changed/);
+    assert.match(asked[1] ?? "", /Additional instruction for task t1/);
 
     verdict = { status: "withdrawn" };
     assert.match(String(await adapter.inject({ ...room, messageId: "m4", text: "/continue t1 再来" })), /已被叫停/);
