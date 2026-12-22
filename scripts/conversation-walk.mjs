@@ -69,7 +69,15 @@ async function walk(lang, browser, words, steps, env) {
     seen: () => read(page),
     /** The reads the page has asked for since `from` (a length of this same list, taken earlier). */
     asked: (from = 0) => asked.slice(from),
-    send: async (text, recorded = text) => { if (await page.locator("#need-focus").isVisible()) await page.keyboard.press("Escape"); await page.fill("#composer-text", text); await page.keyboard.press("Enter"); c.said.push(recorded); await page.waitForTimeout(250); },
+    // The composer takes one message at a time: while a send is out it ignores Enter and keeps what was typed (sendMessage).
+    // So the next send waits for this one to be answered, not for a fixed moment: on a loaded runner 250 ms was not enough and
+    // the second of two quick messages stayed in the box (INV-3384).
+    send: async (text, recorded = text) => {
+      if (await page.locator("#need-focus").isVisible()) await page.keyboard.press("Escape");
+      await page.fill("#composer-text", text); await page.keyboard.press("Enter"); c.said.push(recorded);
+      await until(page, () => page.evaluate(() => typeof chatComposer !== "object" || !chatComposer.pending.has(chatComposer.key)), 15000, 25);
+      await page.waitForTimeout(250);
+    },
     idle: async () => { await settle(page, c.quiet); await page.waitForTimeout(500); },
     /** No turn runs in the conversation the page has open, and nothing the person sent there waits to be read: the server's word. */
     quiet: async () => {

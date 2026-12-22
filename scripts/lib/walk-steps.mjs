@@ -1288,7 +1288,7 @@ export const STEPS = [
         await until(c.page, async () => (await c.seen()).live.some(line => inc(line, "annual.txt")), 10000, 50);
         await c.send(c.w.sendNowFirst); await c.send(c.w.sendNowSecond);
         const actions = c.page.locator(".unread-mark .send-now", { hasText: c.t("ui.next.chat.sendAllNow") });
-        await until(c.page, async () => (await actions.count()) === 2, 3000, 50);
+        if (!await until(c.page, async () => (await actions.count()) === 2, 3000, 50)) throw new Error("the two queued messages did not both offer to send all now");
         c.sendNowMarksFit = await c.page.locator(".unread-mark").evaluateAll(marks => marks.length === 2 && marks.every(mark => {
           const { left, right } = mark.getBoundingClientRect();
           return left >= 0 && right <= document.documentElement.clientWidth;
@@ -1312,9 +1312,12 @@ export const STEPS = [
           c.sendNowDisabled = pending.disabled;
           return pending.disabled;
         }, 1500, 50);
+        // The step it waits on ends only now, after the press and its named wait were seen (the fixture holds it, INV-3384).
+        await fetch(`${c.meta.model}/walk/release-annual-read`, { method: "POST" });
         await until(c.page, async () => (await c.seen()).unread === 0, 10000, 50);
         await c.idle();
       } finally {
+        await fetch(`${c.meta.model}/walk/release-annual-read`, { method: "POST" }).catch(() => {});
         await c.page.setViewportSize(viewport);
       }
     },
