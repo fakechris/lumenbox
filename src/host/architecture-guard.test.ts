@@ -889,7 +889,7 @@ test("a turn reads its person's things by roster id: the Vault gets vaultPrincip
     { path: "host/org-correction-tool.ts", snippet: "principalId: context.caller?.userId", count: 1, why: policy },
     { path: "host/tools.ts", snippet: "principal: context.caller?.userId ?? \"\"", count: 1, why: policy },
     { path: "host/tools.ts", snippet: "principalId: context.caller?.userId,", count: 1, why: policy },
-    { path: "host/turn.ts", snippet: "{ principalId: deps.caller.userId, ...((inbound[0]?.personId ?? deps.caller.personId) !== undefined", count: 1, why: "the turn's record: an interrupted turn resumes as that sign-in, for the person it was admitted for (INV-3378)" },
+    { path: "host/turn.ts", snippet: "{ principalId: deps.caller.userId, ...(deps.caller.personId !== undefined", count: 1, why: "the turn's record: an interrupted turn resumes as that sign-in, for the person it was admitted for (INV-3378)" },
     { path: "host/turn.ts", snippet: "workId, principalId: deps.caller?.userId,", count: 1, why: policy + "; an effect's pause is a confirmation request" },
   ];
   const hits = sources().filter(file => file.path.startsWith("host/") || file.path.startsWith("agents/"))

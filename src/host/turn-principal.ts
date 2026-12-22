@@ -14,12 +14,13 @@ import type { BoxEntry } from "../box/boxes.ts";
 type Caller = { userId?: string | undefined; personId?: string | undefined } | undefined;
 
 /**
- * The caller of a turn for this sign-in, with the roster's id when it is another one. `resolved` is the id the message was
+ * The caller of a turn for this sign-in, with the roster's id for it, kept also when the two are the same: having one is what says
+ * a person was found, and a sign-in alone may be somebody else's later. A contact or a peer has none. `resolved` is the id the message was
  * admitted with (INV-3378), which stands for the whole turn and what follows it; `personOf`, the roster, only for a message without one.
  */
 export function turnCaller(userId: string, orgReader: MemberStamp | undefined, personOf?: (id: string) => string | undefined, resolved?: string): OrgCaller {
   const personId = resolved ?? personOf?.(userId);
-  return { userId, orgReader, ...(personId !== undefined && personId !== userId ? { personId } : {}) };
+  return { userId, orgReader, ...(personId !== undefined ? { personId } : {}) };
 }
 
 /** The roster's id of who the turn runs for; the sign-in when the roster has nobody for it. Undefined when nobody drives it. */

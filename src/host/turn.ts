@@ -2012,7 +2012,7 @@ ${outcome.text}`;
     id: turnId, executionId, ...(audit ? { audit } : {}), boxId: registry.boxOf(agent.id).id, ...(taskBinding ? { taskBinding } : {}),
     agentId: agent.id,
     causedBy: inbound.map(message => message.id), ...(inbound[0]?.chatModel ? { chatModel: inbound[0].chatModel } : {}),
-    ...(deps.caller?.userId !== undefined ? { principalId: deps.caller.userId, ...((inbound[0]?.personId ?? deps.caller.personId) !== undefined ? { personId: inbound[0]?.personId ?? deps.caller.personId! } : {}) } : {}), // a resume keeps who it was for (INV-3378)
+    ...(deps.caller?.userId !== undefined ? { principalId: deps.caller.userId, ...(deps.caller.personId !== undefined ? { personId: deps.caller.personId } : {}) } : {}), // a resume keeps who it was for (INV-3378)
     ...(personCanAnswer ? { personCanAnswer: true } : {}),
     about: inbound.map(message => message.text).join(" / "),
     recoveryOwner: recoveryOwnerOf(inbound[0], executionCheck.lineage, childTools),

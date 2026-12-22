@@ -10,7 +10,7 @@ import type { MemberStamp } from "./org-reads.ts";
 export interface ChildScope {
   lineage?: import("./derived-execution.ts").Lineage;
   principalId?: string;
-  /** The roster's id for `principalId` when it is another one, as the parent turn carries it (INV-3378). */
+  /** The roster's id for `principalId` as the parent turn carries it; absent when it is nobody's there (INV-3378). */
   personId?: string;
   orgReader?: MemberStamp;
   workId?: string;

@@ -21,7 +21,7 @@ import { Principals } from "./principals.ts";
 import { childAdmission, childScope } from "./child-scope.ts";
 import { followScope, resultScope } from "./derived-execution.ts";
 import { TurnLedger } from "./resume.ts";
-import { personMayDrive, personOf, turnCaller, vaultPrincipal } from "./turn-principal.ts";
+import { personMayDrive, personOf, resumeRefusal, turnCaller, vaultPrincipal } from "./turn-principal.ts";
 import { Vault } from "./vault.ts";
 import { apiKeyId } from "./vault-names.ts";
 
@@ -36,7 +36,7 @@ function saveOwn(vault: Vault, holder: string, name: string, value: string, sand
 
 test("a turn's caller carries the roster's id when the sign-in is another one, and the Vault reads by it alone", () => {
   assert.deepEqual(turnCaller("web:ada", undefined, roster), { userId: "web:ada", orgReader: undefined, personId: "ada" });
-  assert.deepEqual(turnCaller("ada", undefined, roster), { userId: "ada", orgReader: undefined }, "a roster id is its own person");
+  assert.deepEqual(turnCaller("ada", undefined, roster), { userId: "ada", orgReader: undefined, personId: "ada" }, "a roster id is its own person, and says so");
   assert.deepEqual(turnCaller("web:nobody", undefined, roster), { userId: "web:nobody", orgReader: undefined }, "nobody on the roster: the sign-in stays the person");
   assert.equal(personOf({ userId: "web:ada", personId: "ada" }), "ada");
   assert.deepEqual(vaultPrincipal({ userId: "web:ada", personId: "ada" }), { principalId: "ada" });
@@ -162,12 +162,18 @@ test("an open turn's record names a roster person only when a person asked: a co
   }
 });
 
-test("a fork, work handed on and its result keep the parent turn's person beside the sign-in, so none of them asks the roster again (INV-3378)", () => {
-  const context = { agent: { id: "helper" }, caller: { userId: "web:ada", personId: "ada" }, executionCheck: { lineage: { id: "l", participants: [] } } } as never;
+test("a fork, work handed on and its result keep the parent turn's person, also when the roster id is the sign-in: re-bound since, their resume is refused, never Bo's (INV-3378)", () => {
   const person = (of: { principalId?: string | undefined; personId?: string | undefined }) => [of.principalId, of.personId];
-  assert.deepEqual(person(childAdmission(childScope(context), "fork")), ["web:ada", "ada"]);
-  const handed = followScope(context);
-  assert.deepEqual(person(handed!), ["web:ada", "ada"]);
-  const result = resultScope(handed, "helper", "main");
-  assert.deepEqual([person(result), person(result.childScope!)], [["web:ada", "ada"], ["web:ada", "ada"]]);
+  for (const id of ["ada", "web:ada", undefined]) { // her own roster id; the one a person who joined by invite has; a contact, who has none
+    const caller = turnCaller("web:ada", undefined, () => id);
+    const context = { agent: { id: "helper" }, caller, executionCheck: { lineage: { id: "l", participants: [] } } } as never;
+    const handed = followScope(context), result = resultScope(handed, "helper", "main");
+    const inherited: Record<string, { principalId?: string | undefined; personId?: string | undefined }> = { fork: childAdmission(childScope(context), "fork"), handed: handed!, result, "result's scope": result.childScope! };
+    for (const [name, of] of Object.entries(inherited)) {
+      assert.deepEqual(person(of), ["web:ada", id], `${name}, roster id ${id}`);
+      // The roster has nobody by her id now, and `web:ada` signs Bo in.
+      const refused = resumeRefusal({ principalId: "web:ada", ...(id !== undefined ? { personId: of.personId! } : {}), resumeOf: { id: "t" } }, () => undefined);
+      assert.equal(refused !== undefined, id !== undefined, `${name}, roster id ${id}: ${refused}`);
+    }
+  }
 });
