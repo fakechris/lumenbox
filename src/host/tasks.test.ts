@@ -460,28 +460,23 @@ test("a recovery attempt has one monotonic lifecycle on the original task", () =
   }
 });
 
-test("a task's mandate: granted with the request, stale when the world moved, re-authorised by its person, withdrawn by a stop (INV-1457)", () => {
+test("a task's mandate: granted with the request, stale while its person cannot command work, withdrawn by a stop (INV-1457)", () => {
   const { store, reopen, cleanup } = tempStore();
   try {
-    const task = store.create({ title: "Sum the reports", requester: "p-chris", mandate: { rulesHash: "r1" } })!;
-    assert.deepEqual({ by: task.mandate?.by, strength: task.mandate?.strength, rulesHash: task.mandate?.rulesHash }, { by: "p-chris", strength: "explicit", rulesHash: "r1" });
+    const task = store.create({ title: "Sum the reports", requester: "p-chris" })!;
+    assert.deepEqual({ by: task.mandate?.by, strength: task.mandate?.strength }, { by: "p-chris", strength: "explicit" });
     assert.equal(store.create({ title: "Tidy", requester: "p-chris", proposedBy: "ada" })!.mandate?.strength, "inferred");
 
-    const driver = { mayDrive: (id: string) => id === "p-chris", rulesHash: "r1" };
+    const driver = { mayDrive: (id: string) => id === "p-chris" };
     assert.deepEqual(store.revalidate("t1", "p-chris", driver), { status: "ok" });
 
-    // The rules changed: a wake by somebody else waits for the person; the person's own word settles it.
-    const rulesMoved = { ...driver, rulesHash: "r2" };
-    assert.deepEqual(store.revalidate("t1", "p-mia", rulesMoved), { status: "stale", reasons: ["rules-changed"] });
-    assert.deepEqual(store.get("t1")!.mandate?.stale?.reasons, ["rules-changed"]);
-    assert.deepEqual(store.revalidate("t1", "p-chris", rulesMoved), { status: "ok", reauthorised: ["rules-changed"] });
-    assert.equal(store.get("t1")!.mandate?.stale, undefined);
-    assert.equal(store.get("t1")!.mandate?.rulesHash, "r2", "re-authorised under the rules as they are now");
-
     // The requester lost the driver role: not even their own word brings the work back.
-    const demoted = { mayDrive: () => false, rulesHash: "r2" };
+    const demoted = { mayDrive: () => false };
     assert.deepEqual(store.revalidate("t1", "p-chris", demoted), { status: "stale", reasons: ["requester-cannot-drive"] });
     assert.equal(reopen().get("t1")!.mandate?.stale?.reasons[0], "requester-cannot-drive", "stale survives a restart");
+    // Given it back, the next wake finds the mandate holding again, whoever's wake it is: nobody has to say so.
+    assert.deepEqual(store.revalidate("t1", "p-mia", driver), { status: "ok" });
+    assert.equal(store.get("t1")!.mandate?.stale, undefined);
 
     // A stop withdraws it for good: dropped, and no later check reopens it.
     store.withdraw("t1", "p-mia", "stopped from the chat");

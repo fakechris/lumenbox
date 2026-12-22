@@ -26,7 +26,7 @@ import { contactRoute, type ContactTarget } from "./contact.ts";
  * config file's env map — never as constructor literals.
  */
 
-import { mandateNote, reauthorisationNeeded } from "./mandate-text.ts";
+import { reauthorisationNeeded } from "./mandate-text.ts";
 import { followUpPrompt } from "../host/follow-up.ts";
 import type { NotStarted } from "../agents/turn-outcome.ts";
 import { type Drop, type DropDeps, dropsFor, handedFilesNote } from "./drop-files.ts";
@@ -610,8 +610,8 @@ export interface ChannelManagerDeps extends ReplyOutcomeDeps {
     schedules?: (chatKey: string) => Promise<string>;
     /** Where a person can watch this task work, when this installation is reachable. */
     urlFor?: (taskId: string) => string | undefined;
-    /** Whether a task's mandate still holds for this person's wake (INV-1457); `reauthorised` is what this message settled. */
-    revalidate?: (taskId: string, identity: string) => { status: "ok" | "stale" | "withdrawn" | "unknown"; reasons?: string[]; reauthorised?: string[] };
+    /** Whether a task's mandate still holds for this person's wake (INV-1457). */
+    revalidate?: (taskId: string, identity: string) => { status: "ok" | "stale" | "withdrawn" | "unknown"; reasons?: string[] };
     withdraw?: (taskId: string, identity: string) => void; // A person's stop withdraws the task's mandate for good.
     /** The task that owns a thread's follow-ups (INV-1462), when one does; the message is delivered to it. */
     ownerOf?: (threadKey: string, messageId: string) => { taskId: string; title: string; agent?: { id: string; name: string } } | undefined; // agent: the task's own, who gets its follow-up (INV-2221)
@@ -1591,7 +1591,7 @@ export class ChannelManager {
       const mandate = this.deps.board?.revalidate?.(reference.id, message.identity);
       if (mandate?.status === "withdrawn" || mandate?.status === "stale") return reauthorisationNeeded(reference.id, mandate);
       // Even an explicit addition gets a tracked turn: fire-and-forget steering can race the old turn's exit.
-      addition = { agentName: target.agentName, text: `[Additional instruction for task ${reference.id}; handle after the current turn]${mandateNote(mandate?.reauthorised)}\n\n${reference.text}` };
+      addition = { agentName: target.agentName, text: `[Additional instruction for task ${reference.id}; handle after the current turn]\n\n${reference.text}` };
     } else if (claimsReference(text)) {
       return "请使用 /answer 问题编号 答案，或 /continue 任务编号 追加内容。";
     }

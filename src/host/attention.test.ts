@@ -143,12 +143,12 @@ test("a paused teammate chain is everyone's to see, with either agent as the way
 });
 
 test("a task whose mandate went stale waits on the person whose word it was (INV-1457)", () => {
-  const stale = task({ id: "t7", requester: "p-mia", assigneeId: "bot", mandate: { by: "p-chris", strength: "explicit", grantedAt: "2026-09-01T00:00:00.000Z", stale: { at: "2026-09-15T08:00:00.000Z", reasons: ["rules-changed"] } } });
+  const stale = task({ id: "t7", requester: "p-mia", assigneeId: "bot", mandate: { by: "p-chris", strength: "explicit", grantedAt: "2026-09-01T00:00:00.000Z", stale: { at: "2026-09-15T08:00:00.000Z", reasons: ["requester-cannot-drive"] } } });
   const mine = attentionFor({ principalId: "p-chris", identities: [], tasks: [stale], questions: [], nameOf, now: new Date(T0) }).mine;
   assert.equal(mine.length, 1);
   assert.deepEqual({ kind: mine[0]!.kind, ref: mine[0]!.ref, with: mine[0]!.with }, { kind: "reauthorize", ref: "t7", with: "Ada" });
-  assert.match(mine[0]!.detail, /rules changed/);
-  assert.deepEqual(mine[0]!.reauthorization, { requesterName: "Chris", accessLost: false, automatic: false }, "name the grantor, not the task requester or assignee");
+  assert.match(mine[0]!.detail, /can no longer command/);
+  assert.deepEqual(mine[0]!.reauthorization, { requesterName: "Chris", accessLost: true, automatic: false }, "name the grantor, not the task requester or assignee");
   assert.equal(attentionFor({ principalId: "p-mia", identities: [], tasks: [stale], questions: [], nameOf, now: new Date(T0) }).mine.length, 0, "not Mia's to re-authorise");
   const withdrawn = task({ ...stale, mandate: { ...stale.mandate!, withdrawn: { at: "t", by: "p-chris", reason: "stop" } } });
   assert.equal(attentionFor({ principalId: "p-chris", identities: [], tasks: [withdrawn], questions: [], nameOf, now: new Date(T0) }).mine.length, 0, "a withdrawn mandate asks nobody");
@@ -167,7 +167,7 @@ test("answered work asks for what it waits on, not for permission again (INV-341
 
 test("reauthorization distinguishes a goal's automatic retry from a reply in the original conversation", () => {
   const pursuit = newPursuit({ objective: "Finish the report", workId: "w", completion: "answer" });
-  const access = "requester-cannot-drive", rules = "rules-changed";
+  const access = "requester-cannot-drive";
   const recovery = (reasons: NonNullable<NonNullable<Task["mandate"]>["stale"]>["reasons"], over: Partial<Task> = {}) => {
     const goal = task({ assigneeId: "bot", conversation: "main", pursuit,
       mandate: { by: "p-chris", strength: "explicit", grantedAt: new Date(T0).toISOString(), stale: { at: new Date(T0).toISOString(), reasons } },
@@ -177,8 +177,6 @@ test("reauthorization distinguishes a goal's automatic retry from a reply in the
   assert.deepEqual(recovery([access]), { requesterName: "Chris", accessLost: true, automatic: true });
   assert.equal(recovery([access], { pursuit: { ...pursuit, status: "paused", pausedReason: "continuations" } })?.automatic, false);
   assert.equal(recovery([access], { requester: "p-mia" })?.automatic, true, "an otherwise valid mandate needs no grantor reply");
-  assert.equal(recovery([access, rules], { requester: "p-mia" })?.automatic, false, "the loop cannot renew under someone else's grant");
-  assert.equal(recovery([rules])?.automatic, true, "the loop checks as the requester, who is also the grantor");
 });
 
 test("a message the host could not get into a chat after its retries is everyone's to see (INV-1460)", () => {
@@ -423,7 +421,7 @@ test("only what needs the person is under \"Needs you\", each saying what silenc
       on({ id: "t-ask", status: "blocked", history: [{ at: "t", by: "bot", status: "blocked", note: "Please do: sign in\nWhy you: the code goes to your phone" }] }),
       on({ id: "t-options", status: "blocked", history: [{ at: "t", by: "bot", status: "blocked", note: "us or eu?", options: ["us", "eu"] }] }),
       on({ id: "t-review", status: "review", reviewerId: "p-chris", history: [{ at: "2026-09-14T09:00:00.000Z", by: "bot", status: "review" }] }),
-      on({ id: "t-stale", mandate: { by: "p-chris", strength: "explicit", grantedAt: "t", stale: { at: "t", reasons: ["rules-changed"] } } }),
+      on({ id: "t-stale", mandate: { by: "p-chris", strength: "explicit", grantedAt: "t", stale: { at: "t", reasons: ["requester-cannot-drive"] } } }),
       on({ id: "t-close", closeProposal: { by: "bot", at: "t", reason: "done elsewhere", decideBy: "2026-09-16T09:00:00Z" } }),
       on({ id: "t-nudged", aging: { nudges: 1, lastNudgedAt: "2026-09-14T09:00:00Z", reason: "idle" } }),
       on({ id: "t-flagged", flag: { at: "t", by: "a1", note: "check the totals" } }),

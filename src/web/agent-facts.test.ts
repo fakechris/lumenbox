@@ -93,7 +93,7 @@ test("waiting on the person is their own list: an outbox draft, stale authority 
   assert.equal(facts.forAgent("vic", await agree(ann)).awaiting, undefined, "a close proposal asks nothing of Ann");
   tasks.length = 0;
   // Work whose authority went stale waits on the person whose word it was.
-  tasks.push({ ...base, id: "t1", mandate: { by: "ann", strength: "explicit", grantedAt: "2026-11-28T00:00:00.000Z", stale: { at: "2026-11-29T00:00:00.000Z", reasons: ["rules-changed"] } } } as Task);
+  tasks.push({ ...base, id: "t1", mandate: { by: "ann", strength: "explicit", grantedAt: "2026-11-28T00:00:00.000Z", stale: { at: "2026-11-29T00:00:00.000Z", reasons: ["requester-cannot-drive"] } } } as Task);
   waits = await agree(ann);
   assert.equal(facts.forAgent("vic", waits).awaiting?.kind, "reauthorize", "Ann's work: hers to re-authorise or stop");
   waits = await agree(bea);

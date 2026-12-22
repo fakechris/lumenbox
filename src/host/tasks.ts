@@ -343,7 +343,6 @@ export class TaskStore {
     due?: string;
     goal?: { area: string; commitment?: string };
     pursuit?: Pursuit;
-    mandate?: { rulesHash?: string }; // What the mandate rests on (INV-1457).
     blockedBy?: string[]; level?: Level; discovery?: Discovery; // blockedBy: what it waits on (INV-1740); level: a person's own setting (INV-1650), otherwise the sandbox default applies; discovery: from a sensing routine (INV-1652), always a proposal
     now?: Date; durable?: boolean; workRoot?: TaskWorkRoot; brief?: WorkBrief; offline?: boolean; signOff?: boolean; temporary?: boolean;
   }): Task | undefined {
@@ -369,7 +368,7 @@ export class TaskStore {
       ...(input.conversation !== undefined ? { conversation: input.conversation } : {}),
       ...(input.contract !== undefined ? { contract: input.contract } : {}),
       ...(input.proposedBy !== undefined ? { proposedBy: input.proposedBy } : {}), ...(input.discovery !== undefined ? { discovery: input.discovery } : {}), ...(input.blockedBy !== undefined && input.blockedBy.length > 0 ? { blockedBy: [...input.blockedBy] } : {}),
-      mandate: grantMandate({ by: input.requester, ...(input.proposedBy !== undefined ? { proposedBy: input.proposedBy } : {}), ...input.mandate, now: input.now ?? new Date() }),
+      mandate: grantMandate({ by: input.requester, ...(input.proposedBy !== undefined ? { proposedBy: input.proposedBy } : {}), now: input.now ?? new Date() }),
       ...(dueOf(input.due) !== undefined ? { due: dueOf(input.due)! } : {}),
       ...(input.goal !== undefined && input.goal.area.trim() !== ""
         ? { goal: { area: input.goal.area.trim().slice(0, 80), ...(input.goal.commitment?.trim() ? { commitment: input.goal.commitment.trim().slice(0, 500) } : {}) } }

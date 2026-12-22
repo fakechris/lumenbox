@@ -96,7 +96,7 @@ function reasonOf(row, notMine) {
 
 function reauthorizationLine(item) {
   var facts = item.reauthorization || {};
-  var key = facts.automatic ? (facts.accessLost ? "automaticAfterAccess" : "automatic") : (facts.accessLost ? "replyAfterAccess" : "reply");
+  var key = facts.automatic ? "automaticAfterAccess" : "replyAfterAccess";
   return t("ui.next.line.reauthorize." + key, {
     requester: facts.requesterName || t("ui.next.line.reauthorize.requester"),
   });

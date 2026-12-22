@@ -858,11 +858,8 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
         && doors.some(door => door.id === identity.slice(0, separator));
     });
   };
-  /** What a task's mandate is checked against now (INV-1457): the principal's role today and the rule set as loaded. */
-  const mandateWorld = (): MandateWorld => ({
-    mayDrive: id => mandateMayDrive(principals, id),
-    ...(orchestrator.policy.rulesHash() !== undefined ? { rulesHash: orchestrator.policy.rulesHash()! } : {}),
-  });
+  /** What a task's mandate is checked against now (INV-1457): the principal's role today. */
+  const mandateWorld = (): MandateWorld => ({ mayDrive: id => mandateMayDrive(principals, id) });
   if (orchestrator.tasks !== undefined) orchestrator.tasks.sameActor = (kept, by) => recordIsFor(principals, kept, by);
   /** The mandate's question for one roster id and one agent, never for a sign-in: whoever holds that now may be somebody else (INV-3378). */
   const rosterMayDrive = (agentId: string, id: string): boolean | undefined => {
@@ -1784,7 +1781,6 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
           ...(assigneeId !== undefined ? { assigneeId } : {}),
           ...(reviewerId !== undefined ? { reviewerId } : {}),
           conversation,
-          ...(orchestrator.policy.rulesHash() !== undefined ? { mandate: { rulesHash: orchestrator.policy.rulesHash()! } } : {}),
         });
         return task?.id;
       },
