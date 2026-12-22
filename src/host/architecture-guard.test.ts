@@ -139,7 +139,7 @@ test("an agent is created into a named box, or beside its creator — never by d
   // the Docker box because the call named no box. The registry resolves `beside` to the
   // creator's box; a call that passes neither is an install-time site and is listed here.
   const allowed = new Set([
-    "cli.ts:STARTER_TEAM", "cli.ts:golden", "host/orchestrator.ts:STARTER_TEAM",
+    "cli.ts:STARTER_TEAM", "cli.ts:golden", "host/starter-team.ts:STARTER_TEAM",
   ]);
   const offenders: string[] = [];
   for (const file of sources()) {
@@ -889,7 +889,7 @@ test("a turn reads its person's things by roster id: the Vault gets vaultPrincip
     { path: "host/org-correction-tool.ts", snippet: "principalId: context.caller?.userId", count: 1, why: policy },
     { path: "host/tools.ts", snippet: "principal: context.caller?.userId ?? \"\"", count: 1, why: policy },
     { path: "host/tools.ts", snippet: "principalId: context.caller?.userId,", count: 1, why: policy },
-    { path: "host/turn.ts", snippet: "{ principalId: deps.caller.userId }", count: 1, why: "the turn's record: an interrupted turn resumes as that sign-in, and turnCaller resolves its person again" },
+    { path: "host/turn.ts", snippet: "{ principalId: deps.caller.userId, personId: personOf(deps.caller)! }", count: 1, why: "the turn's record: an interrupted turn resumes as that sign-in, for the person it was admitted for (INV-3378)" },
     { path: "host/turn.ts", snippet: "workId, principalId: deps.caller?.userId,", count: 1, why: policy + "; an effect's pause is a confirmation request" },
   ];
   const hits = sources().filter(file => file.path.startsWith("host/") || file.path.startsWith("agents/"))

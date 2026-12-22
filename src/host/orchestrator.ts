@@ -24,7 +24,7 @@ import { admitProgressMessage } from "./progress-admission.ts";
  */
 
 import { admissionFields } from "./prompt-options.ts";
-import type { OrgCaller } from "./org-reads.ts"; import { callerNames, personOf, turnCaller } from "./turn-principal.ts";
+import type { OrgCaller } from "./org-reads.ts"; import { callerNames, personOf, resumeRefusal, turnCaller } from "./turn-principal.ts";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { bindingsOf, CommitmentLedger, describeGaps, parseCommitments, priorCommitmentsPrompt, reconcileCommitments } from "./commitments.ts";
 import { PendingAttachments, RoutineResultLedger, routineResolveMode, type DeliveryOutcome } from "./routine-resolve.ts";
@@ -138,7 +138,7 @@ import { McpManager } from "./mcp.ts";
 import { mcpServersFrom } from "./mcp-connectors.ts";
 import { CapabilityLedger } from "./mcp-capabilities.ts";
 import { outboundRedactor } from "./redact-outbound.ts";
-import { poppyFor } from "./poppy-host.ts"; import { STARTER_TEAM } from "./starter-team.ts";
+import { poppyFor } from "./poppy-host.ts"; import { seedStarterTeam } from "./starter-team.ts";
 import { PolicyGate } from "./policy.ts";
 import { TaskStore, type Task } from "./tasks.ts";
 import type { MandateWorld } from "./mandate.ts";
@@ -1801,6 +1801,7 @@ export class Orchestrator {
     if (isForkChild(conversation) && !inbound[0]?.childScope) {
       throw new Error("Missing child admission. Review the original work with the parent before starting a new fork.");
     }
+    const refused = resumeRefusal(inbound[0], this.options.personOf); if (refused) throw new Error(refused);
     if (inbound[0]?.childScope?.routineParent && !inbound[0].childScope.routineParent.runId)
       throw new Error("The parent routine execution cannot be verified. Start from its next authorized run.");
     const principalId = inbound[0]?.principalId; await this.turnOpening(agent.id, inbound).catch(() => undefined);
@@ -2622,7 +2623,4 @@ export class Orchestrator {
     return this.options.starterTeam === false ? undefined : earliestAgent(this.registry.list()) ?? seedStarterTeam(this.registry, true)[0];
   }
 }
-/** The starter team, made in an empty registry where the installation starts with one (INV-2310); what was made. */
-export const seedStarterTeam = (registry: Pick<AgentRegistry, "list" | "create">, starts: boolean): AgentRecord[] => starts && registry.list().length === 0 ? STARTER_TEAM.map(profile => registry.create(profile)) : [];
-
-export { ALL_TOOLS, STARTER_TEAM } from "./starter-team.ts";
+export { ALL_TOOLS, STARTER_TEAM, seedStarterTeam } from "./starter-team.ts";

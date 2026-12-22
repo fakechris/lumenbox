@@ -43,3 +43,14 @@ export function callerNames(caller: Caller, roster: { principalName?: (id: strin
     ...(roster.principalIdentities !== undefined ? { callerIdentities: roster.principalIdentities(person) ?? [] } : {}),
   };
 }
+
+/**
+ * Why a resumed turn may not go on, or undefined when it may (INV-3378). It keeps the person it was admitted for, whoever
+ * holds the sign-in now; whether that person may still act is the roster's answer today. One it no longer has is told,
+ * never re-attributed to the sign-in's new holder.
+ */
+export function resumeRefusal(first: { resumeOf?: unknown; principalId?: string; personId?: string } | undefined, personOf?: (id: string) => string | undefined): string | undefined {
+  const person = first?.personId;
+  if (first?.resumeOf === undefined || person === undefined || person === first.principalId || personOf === undefined || personOf(person) === person) return undefined;
+  return `This interrupted work was for ${person}, who is no longer on the roster, so it is not continued for anyone else. Start it again as the person it is for.`;
+}

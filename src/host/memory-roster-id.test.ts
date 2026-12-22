@@ -21,7 +21,9 @@ import { resolveProvider } from "./provider.ts";
 import { fakeModel } from "./testing/fake-model.ts";
 import { dispatchTool } from "./tools.ts";
 import { readSiteLearnings, noteSiteLearning } from "./site-learnings.ts";
-import { personOf, turnCaller } from "./turn-principal.ts";
+import { personOf, resumeRefusal, turnCaller } from "./turn-principal.ts";
+import { resumeSelection, StepLedger, TurnLedger } from "./resume.ts";
+import { canShareTurn, type InboundMessage } from "../agents/admitted-message.ts";
 import { UsageLog } from "./usage.ts";
 
 useTempDirCleanup();
@@ -188,6 +190,56 @@ test("who a turn is for is fixed when its message is admitted: a sign-in re-boun
     const billed = orchestrator.usage.since(0, Number.MAX_SAFE_INTEGER).filter(row => row.principal !== undefined);
     for (const kind of ["turn", "select"]) assert.ok(billed.some(row => row.kind === kind), `billed: the ${kind}`);
     assert.deepEqual([...new Set(billed.map(row => row.principal))], ["ada"], "usage owner: the same person");
+  } finally {
+    if (saved === undefined) delete process.env.AGENTBOX_HOME; else process.env.AGENTBOX_HOME = saved;
+  }
+});
+
+test("two messages on one sign-in, admitted for two people, never share a turn", () => {
+  const ada = { id: "m1", fromId: "user", text: "a", receivedAt: "2026-12-22T00:00:00.000Z", principalId: "web:ada", personId: "ada" } as InboundMessage;
+  const bo = { ...ada, id: "m2", personId: "bo" } as InboundMessage;
+  assert.equal(canShareTurn(bo, ada), false, "the sign-in was re-bound between them");
+  assert.equal(canShareTurn({ ...ada, id: "m3" }, ada), true, "the same person's next message still joins");
+});
+
+test("a turn left open is resumed after a restart for the person it was admitted for, not the sign-in's new holder; one no longer on the roster is told, not re-attributed", async () => {
+  const dir = tempDir("agentbox-memory-roster-");
+  const saved = process.env.AGENTBOX_HOME;
+  process.env.AGENTBOX_HOME = dir;
+  try {
+    const registry = new AgentRegistry(join(dir, "agents"));
+    const helper = registry.create({ name: "Helper" });
+    const turnsPath = join(dir, "turns.jsonl");
+    // The run before the restart: Ada's turn on `web:ada` began and never ended.
+    new TurnLedger(turnsPath).begin({ recoveryOwner: { kind: "person" }, id: "t-ada", agentId: helper.id, about: "the weekly-report", principalId: "web:ada", personId: "ada" });
+    const reloaded = new TurnLedger(turnsPath).interrupted();
+    assert.equal(reloaded[0]?.personId, "ada", "the ledger read back from disk keeps who it was for");
+    assert.deepEqual(resumeSelection(reloaded[0]!), { principalId: "web:ada", personId: "ada" });
+
+    // After the restart `web:ada` is Bo's.
+    let roster: Record<string, string> = { "web:ada": "bo", ada: "ada", bo: "bo" };
+    const usage = { input_tokens: 5, output_tokens: 2, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 };
+    const text = (said: string) => ({ id: "m", type: "message", role: "assistant", model: "fake", stop_reason: "end_turn", stop_sequence: null, usage,
+      content: [{ type: "text", text: said, citations: null }] }) as unknown as Anthropic.Message;
+    const host = new Orchestrator({ registry, provider: { ...resolveProvider("anthropic"), label: "Fake", model: "fake" }, inbox: null, turns: new TurnLedger(turnsPath),
+      steps: new StepLedger(join(dir, "turn-steps.jsonl")), client: fakeModel(() => text("ok"), { create: () => text("[]") }), personOf: id => roster[id] });
+    assert.deepEqual(host.resumeInterrupted(), { resumed: 1, abandoned: 0 });
+    await host.bus.wake(helper.id);
+    await host.settle();
+    const billed = host.usage.since(0, Number.MAX_SAFE_INTEGER).filter(row => row.kind === "turn");
+    assert.ok(billed.length > 0);
+    assert.deepEqual([...new Set(billed.map(row => row.principal))], ["ada"], "the resumed turn is Ada's");
+
+    // Ada has left the roster before the next restart: her open turn stops, with a reason, and is nobody else's.
+    new TurnLedger(turnsPath).begin({ recoveryOwner: { kind: "person" }, id: "t-ada-2", agentId: helper.id, about: "the weekly-report", principalId: "web:ada", personId: "ada" });
+    roster = { "web:ada": "bo", bo: "bo" };
+    assert.match(resumeRefusal({ resumeOf: { id: "t-ada-2" }, principalId: "web:ada", personId: "ada" }, id => roster[id]) ?? "", /no longer on the roster/);
+    const again = new Orchestrator({ registry, provider: { ...resolveProvider("anthropic"), label: "Fake", model: "fake" }, inbox: null, turns: new TurnLedger(turnsPath),
+      steps: new StepLedger(join(dir, "turn-steps-2.jsonl")), client: fakeModel(() => text("ok"), { create: () => text("[]") }), personOf: id => roster[id] });
+    again.resumeInterrupted();
+    await again.bus.wake(helper.id);
+    await again.settle();
+    assert.ok(!again.usage.since(0, Number.MAX_SAFE_INTEGER).some(row => row.kind === "turn" && row.principal === "bo"), "never run as Bo");
   } finally {
     if (saved === undefined) delete process.env.AGENTBOX_HOME; else process.env.AGENTBOX_HOME = saved;
   }
