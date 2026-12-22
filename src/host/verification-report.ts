@@ -8,6 +8,7 @@
  * host beside the task board, and the video stays in the box under its retention (INV-1949).
  */
 
+import { askedBy } from "./turn-principal.ts";
 import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -319,7 +320,7 @@ export async function verifyTool(context: ToolContext, input: Record<string, unk
     store.save(report);
     const counts = reportCounts(report);
     const shown = context.showUI === undefined ? undefined : await context.showUI({
-      ...(context.caller?.userId !== undefined ? { principalId: context.caller.userId } : {}),
+      ...askedBy(context.caller),
       agentId: context.agent.id, agentName: context.agent.profile.name, conversation,
       surface: `verify-${report.id}`, title: `Verification: ${report.title}`, components: reportCard(report),
       ...(context.work ? { work: context.work } : {}),

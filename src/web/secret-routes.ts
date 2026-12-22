@@ -73,7 +73,7 @@ export function secretAsker(deps: SecretAskerDeps): (input: AskSecretCall) => st
     const rows: SecretRequest[] = input.items.map(item => ({
       ...item, waitId: deps.pending.newId("sr"), agentId: input.agentId, agentName: input.agentName, group: input.group, at,
       ...(input.work !== undefined ? { work: input.work } : {}),
-      ...(input.principalId !== undefined ? { principalId: input.principalId } : {}),
+      ...(input.principalId !== undefined ? { principalId: input.principalId } : {}), ...(input.personId !== undefined ? { personId: input.personId } : {}),
       ...(input.conversation !== undefined ? { conversation: input.conversation } : {}),
     }));
     for (const row of rows) {

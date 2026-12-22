@@ -37,7 +37,7 @@ export function redeemInvite(principals: Principals, invite: Invite, identity: s
     principals.save(roster, browserSignIn);
     return { kind: "linked", person: principals.byId(target.id) ?? target };
   }
-  const person: Principal = { id: identity, name, role: invite.role, identities: [identity] };
+  const person: Principal = { id: principals.newId(), name, role: invite.role, identities: [identity] }; // never the sign-in: that can pass to somebody else (INV-3418)
   principals.save([...roster, person], browserSignIn);
   return { kind: "joined", person };
 }

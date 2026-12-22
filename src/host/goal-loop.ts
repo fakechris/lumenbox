@@ -129,6 +129,8 @@ export interface GoalLoopDeps {
   onlyAlerts?: (task: Task, limit: "continuations" | "deadline" | "budget", budget?: number) => boolean;
   /** Whether the task's mandate still holds (INV-1457); false leaves the continuation to a person. Absent means always. */
   revalidate?: (task: Task) => boolean;
+  /** The roster person a task's requester names, or undefined when it is nobody on the roster; absent, the requester itself. Read by roster id, never as a sign-in (INV-3420). */
+  person?: (requester: string) => string | undefined;
   /** Plan and todos as the prompt sees them, for the stall hash. */
   durableState: (agentId: string, conversation: string) => DurableState | undefined;
   /** The workspace as path→hash, when there is a box to ask. */
@@ -493,9 +495,11 @@ export class GoalLoop {
     const text = limit === undefined ? continuationNotice(task, nth, this.deps.progress?.(task) ?? []) : finishOnlyNotice(task, limit);
     try {
       const principalId = task.requester === "web" || task.requester === "host" ? undefined : task.requester;
+      // The work goes on for the person its record names, by the roster id written on it; never for whoever holds a sign-in of that spelling today (INV-3420).
+      const personId = principalId === undefined ? undefined : this.deps.person === undefined ? principalId : this.deps.person(principalId);
       this.deps.bus.sendFromUser(key.agentId, text, {
         execution: { kind: "derived", source: "goal", id: marker.workId }, conversation: key.conversation, synthetic: true, steerable: false,
-        lane: "background", goal: marker, ...(principalId === undefined ? {} : { principalId }),
+        lane: "background", goal: marker, ...(principalId === undefined ? {} : { principalId, ...(personId === undefined ? {} : { personId }) }),
       }); // model-text: goal
     } catch (error) {
       this.deps.log(`goal ${task.id}: could not enqueue the next turn: ${error instanceof Error ? error.message : String(error)}`);

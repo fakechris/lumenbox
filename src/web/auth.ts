@@ -136,9 +136,13 @@ export function mayDrive(caller: Caller): boolean {
   return caller.role === undefined || roleAtLeast(caller.role, "driver");
 }
 
-/** Who answered an approval, as `policy.jsonl` names them (docs/106 §5 R8): the person, or `user` for the operator's own credential. */
-export function deciderOf(caller: Pick<Caller, "userId">): string {
-  return caller.userId === undefined ? "user" : `user:${caller.userId}`;
+/**
+ * Who answered an approval, as `policy.jsonl` names them (docs/106 §5 R8): `user:<roster id>` of the person the door found
+ * for the request, as the phone and a chat write it, or `user` for the operator's own credential. Never the sign-in: the
+ * row is read later by that id, when the sign-in may be somebody else's (INV-3420).
+ */
+export function deciderOf(person: string | undefined): string {
+  return person === undefined ? "user" : `user:${person}`;
 }
 
 /**

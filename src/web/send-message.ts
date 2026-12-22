@@ -32,15 +32,15 @@ export interface SendMessageDeps {
    * The orchestrator's turn for a person's message (`Orchestrator.submit`). Resolves with the not-started outcome when
    * the message was refused at admission: the refusal's code is read from that value, never from an error's class (INV-2850).
    */
-  turn(agentId: string, text: string, caller: { userId?: string }, options: PromptOptions): Promise<NotStarted | undefined>;
+  turn(agentId: string, text: string, caller: { userId?: string; personId?: string }, options: PromptOptions): Promise<NotStarted | undefined>;
   transcriptLength(agentId: string, conversation: string): number;
   replySince(agentId: string, from: number, conversation: string): string;
   /** This member's conversation has no turn in flight and nothing ready to start one (`Orchestrator.settleIn`): what a chat's reply waits for. */
   settleIn(agentId: string, conversation: string): Promise<void>;
   /** Told once the message is in the agent's queue: the page's `prompt` event. */
-  admitted(event: { agentId: string; messageId: string; text: string; conversation: string; userId?: string; questionId?: string; at?: string }): void;
+  admitted(event: { agentId: string; messageId: string; text: string; conversation: string; userId?: string; personId?: string; questionId?: string; at?: string }): void;
   /** An inbox answer names the pending question so stale or another person's item cannot be answered. */
-  questionAnswer?(input: { agentId: string; conversation: string; questionId: string; userId?: string }): "question-not-waiting" | "question-not-for-you" | undefined;
+  questionAnswer?(input: { agentId: string; conversation: string; questionId: string; userId?: string; personId?: string }): "question-not-waiting" | "question-not-for-you" | undefined;
   failed(agentId: string, message: string): void;
   log(line: string): void;
 }
@@ -53,6 +53,8 @@ export interface SendMessage {
   conversation?: string;
   /** Who is asking: absent for the installation's own credential. */
   userId?: string;
+  /** Their roster id, from a door that already holds it (an app's sign-in names the person, not an account); absent, the turn's door finds who holds `userId`. */
+  personId?: string;
   messageId: string;
   /** A press on a card the agent drew (show-ui.ts): `{ surface, name }`. */
   surfaceAction?: unknown;
@@ -116,7 +118,8 @@ export async function sendMessage(deps: SendMessageDeps, input: SendMessage): Pr
   const conversation = input.conversation !== undefined && input.conversation !== "" ? input.conversation : MAIN_CONVERSATION;
   if (isForkChild(conversation)) return { refused: "fork-read-only", status: 409 }; // INV-1667
   if (input.questionId !== undefined) {
-    const refusal = deps.questionAnswer ? deps.questionAnswer({ agentId, conversation, questionId: input.questionId, ...(input.userId !== undefined ? { userId: input.userId } : {}) }) : "question-not-waiting";
+    const refusal = deps.questionAnswer ? deps.questionAnswer({ agentId, conversation, questionId: input.questionId,
+      ...(input.userId !== undefined ? { userId: input.userId } : {}), ...(input.personId !== undefined ? { personId: input.personId } : {}) }) : "question-not-waiting";
     if (refusal) return { refused: refusal, status: refusal === "question-not-for-you" ? 403 : 409 };
   }
   const ready = await deps.modelReady(agentId, input.chatModel);
@@ -140,13 +143,14 @@ export async function sendMessage(deps: SendMessageDeps, input: SendMessage): Pr
       if (chatKey !== undefined) deps.pushToChat(chatKey, input.chatLine ?? `〔控制台〕${text}`, "console");
       deps.admitted({
         agentId, messageId: input.messageId, text, conversation,
-        ...(input.userId !== undefined ? { userId: input.userId } : {}),
+        ...(input.userId !== undefined ? { userId: input.userId } : {}), ...(input.personId !== undefined ? { personId: input.personId } : {}),
         ...(input.questionId !== undefined ? { questionId: input.questionId } : {}),
         ...(at !== undefined ? { at } : {}),
       });
       resolve({ admitted: true, messageId: input.messageId, conversation, ...(at !== undefined ? { at } : {}) });
     };
-    void deps.turn(agentId, text, input.userId !== undefined ? { userId: input.userId } : {}, { execution: personRoot(input.userId), conversation, messageId: input.messageId, ...work,
+    const caller = input.userId !== undefined ? { userId: input.userId, ...(input.personId !== undefined ? { personId: input.personId } : {}) } : {};
+    void deps.turn(agentId, text, caller, { execution: personRoot(input.userId), conversation, messageId: input.messageId, ...work,
       ...(input.capture ? { solo: true } : {}),
       ...(typeof input.chatModel === "string" ? { chatModel: input.chatModel } : {}),
       ...(input.orgReader ? { orgReader: input.orgReader } : {}), onAdmitted, sendNow: !input.capture && input.sendNow === true })

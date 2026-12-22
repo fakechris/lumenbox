@@ -41,6 +41,9 @@ export function enrol(activations: Activations, principals: Roster, source: Dire
     const back = principals.byId(activation.principalId ?? identity);
     roster = back !== undefined
       ? roster.map(person => person.id === back.id ? { ...person, role: activation.role, identities: [...person.identities, identity] } : person)
+      // The one entrance where the id is still the directory's own subject for the person (INV-3418): a subject names one person
+      // for good, a later activation of it is found by this id (`back` above), and quotas are set by it before the person exists.
+      // The roster refuses a second person under one id whatever an entrance does.
       : [...roster, { id: identity, name: activation.name || activation.subject, role: activation.role, identities: [identity] }];
   }
   if (roster !== before) principals.save(roster);

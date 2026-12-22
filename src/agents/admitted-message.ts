@@ -7,6 +7,13 @@ import type { Lane } from "./admission-options.ts";
 /** Assigned by the bus at the door, before focus and durable admission. */
 export type AdmissionKind = "person" | "host" | "peer-request" | "peer-notice";
 
+/**
+ * Whose a message is, as every record made from it keeps it (INV-3420): the roster person its door found, else the name it
+ * came under for somebody the roster does not list. `principalId` alone is the sign-in on one door and the roster id on
+ * another, so nothing that is compared with a record reads it directly.
+ */
+export const messagePerson = (message: { principalId?: string; personId?: string }): string | undefined => message.personId ?? message.principalId;
+
 export interface InboundMessage {
   solo?: boolean; // Own turn, without changing the meaning of a typed reply.
   chatModel?: string;

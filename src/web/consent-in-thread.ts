@@ -18,7 +18,7 @@ import { soleAdmin, type Principals } from "../host/principals.ts";
 import type { ConsentBy, DisplayEntry } from "./transcript.ts";
 
 export type ConsentLine = Extract<DisplayEntry, { kind: "consent" }>;
-type People = Pick<Principals, "list" | "personOf" | "resolve">;
+type People = Pick<Principals, "list" | "byId" | "resolve">;
 
 /** The consent lines of one conversation, for whoever reads it (`viewer`: the reader's sign-in; none is the installation's operator). */
 export function consentsIn(path: string, people: People) {
@@ -40,7 +40,8 @@ export function whoAnswered(row: Pick<ConsentDecided, "by">, people: People, me:
   if (!decidedByPerson(row.by)) return { door: "host" };
   const [who = "", where = ""] = row.by.split(" ");
   if (who.startsWith("channel:")) return { door: doorOf(who.slice("channel:".length)) }; // the chat's own account: nobody on the roster
-  const id = who === "user" ? soleAdmin(people.list()) : who.slice("user:".length), person = id === undefined ? undefined : people.personOf(id);
+  const id = who === "user" ? soleAdmin(people.list()) : who.slice("user:".length), 
+    person = id === undefined ? undefined : people.byId(id); // a decision names who answered by roster id (auth.ts `deciderOf`)
   const door = where.startsWith("device:") ? "phone" : where.startsWith("token:") ? "app" : where.startsWith("channel:") ? doorOf(where.slice("channel:".length)) : "web";
   return { door, ...(person !== undefined ? { name: person.name } : {}), ...(person !== undefined && person.id === me ? { you: true as const } : {}) };
 }

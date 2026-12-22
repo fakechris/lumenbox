@@ -7,6 +7,7 @@
  * read what a package.json held.
  */
 
+import { askedBy } from "./turn-principal.ts";
 import { PRIVATE_WORKSPACE } from "./box-authority.ts";
 import type { BoxClient } from "../box/client.ts";
 import { MAIN_CONVERSATION } from "../agents/registry.ts";
@@ -61,7 +62,7 @@ export function toolGateRequest(name: string, input: Record<string, unknown>, co
     ...(annotatedWhy !== undefined ? { why: annotatedWhy } : {}),
     ...(inFork ? { harnessResumes: true } : {}),
     // Whose turn this is, so a rule a person wrote about their own routine work applies from whichever door they drove it (INV-156).
-    ...(context.caller?.userId !== undefined ? { principalId: context.caller.userId } : {}),
+    ...askedBy(context.caller),
     ...(context.callerName !== undefined ? { principalName: context.callerName } : {}),
     ...(report && name !== "DeliverFile" && (task?.level === 1 || task?.level === 2) ? { reportPath: String(asked.path) } : {}),
     ...(level !== undefined ? { taskLevel: level, defaultTaskLevel: task?.levelBy === "rule" } : {}),

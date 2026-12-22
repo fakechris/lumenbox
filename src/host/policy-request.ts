@@ -32,6 +32,8 @@ export type PolicyRequest =
        * standing intent allowed it.
        */
       principalId?: string;
+      /** The roster person the turn runs for, beside the name its message came under: whose a wait this makes is (INV-3420). */
+      personId?: string | undefined;
       principalName?: string;
       /**
        * Set when a delegated engine, not the agent, is calling through an MCP route (docs/33).

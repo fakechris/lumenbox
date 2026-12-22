@@ -72,6 +72,8 @@ test("the roster keeps an admin; a code says who it is for; a person's own code 
     let rows = (await people()).people;
     const ada = rows.find(row => row.name === "Ada")!, bob = rows.find(row => row.name === "Bob")!;
     const adaIdentity = ada.identities[0]!;
+    // INV-3418: who joins by a code is kept under an id of the roster's making, never their sign-in or their name.
+    for (const person of [ada, bob]) assert.ok(/^p-[\w-]{12}$/.test(person.id) && !person.identities.includes(person.id) && person.id !== person.name, `${person.name} is kept under ${person.id}`);
     const adaExpiry = new Principals().browserSignInExpiresAt(ada.id, adaIdentity);
     const sessionLifetime = SESSION_MAX_AGE_SECONDS * 1_000;
     assert.ok(adaExpiry !== undefined && adaExpiry >= beforeAdaLogin + sessionLifetime && adaExpiry <= Date.now() + sessionLifetime);
@@ -268,6 +270,15 @@ test("the roster keeps an admin; a code says who it is for; a person's own code 
     const twice = await post("/api/principals", { principals: withPhone.map(person => person.id === ada.id ? { ...person, identities: [...person.identities, " web:cleo-phone"] } : person) });
     assert.deepEqual([twice.status, ((await twice.json()) as { code: string }).code], [409, "principals-identity-twice"]);
     assert.equal(lines().length, linesBefore, "a refused save writes nothing");
+    // INV-3418: somebody added on the page gets an id the same way, whatever id the page sends for them; and one id cannot be two rows.
+    // Dee is sent with somebody's sign-in for an id, Eli with none (where the page used to take the first sign-in, or the name).
+    const added = await post("/api/principals", { principals: [...withPhone, { id: "web:cleo-phone", name: "Dee", role: "viewer", identities: ["web:dee"] }, { name: "Eli", role: "viewer", identities: ["web:eli"] }] });
+    const now = ((await added.json()) as { principals: { id: string; name: string }[] }).principals, dee = now.find(person => person.name === "Dee")!, eli = now.find(person => person.name === "Eli")!;
+    assert.ok(added.status === 200 && /^p-[\w-]{12}$/.test(dee.id) && /^p-[\w-]{12}$/.test(eli.id) && dee.id !== eli.id, `Dee is kept under ${dee.id}, Eli under ${eli.id}`);
+    assert.equal((await post("/api/principals/remove", { principalId: eli.id })).status, 200);
+    const sameId = await post("/api/principals", { principals: [...new Principals().list(), { ...new Principals().list().find(person => person.id === dee.id)!, name: "Dee again", identities: ["web:dee-2"] }] });
+    assert.deepEqual([sameId.status, ((await sameId.json()) as { code: string }).code], [409, "principals-id-twice"]);
+    assert.equal((await post("/api/principals/remove", { principalId: dee.id })).status, 200);
     // The line cannot be written (a member filled the disk): taking Cleo's access away still works, giving her more does not
     // (docs/111 §7, INV-2337). What took effect waits in memory and the People pane says so until it is written.
     rmSync(ledger); mkdirSync(ledger); // appending to a directory fails, as a full or read-only disk does

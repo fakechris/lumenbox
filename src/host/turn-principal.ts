@@ -1,9 +1,12 @@
 /**
- * Who a turn runs for (INV-3375). `caller.userId` is how the person signed in (`web:ada`, a door's id); the roster keeps
- * one id for them however they sign in (`principals.resolve(identity).id`), and a Vault grant (`principal:<id>`), a
- * member's own key, a name and the doors they speak from are kept under that id. The turn resolves it once, when it
- * starts, and carries both: what is the person's is read by `personId`, what is the sign-in's (a wait a chat answers,
- * an approval card) keeps `userId`.
+ * Who a turn runs for (INV-3375, INV-3420). Three questions, three facts, and no lookup here answers two of them:
+ *   - who is signed in now: the roster's current binding of a sign-in (`Principals.signedIn`), asked by a door of the
+ *     request in front of it;
+ *   - whose a record is: the roster id written on it when it was made (`Principals.byId`), whoever holds any sign-in today;
+ *   - whether that person may do it now: their role and what they are let into, as things stand.
+ * `caller.userId` is the name a message came under (`web:ada`, a door's id); `caller.personId` is the roster id its door
+ * found for it, once, when the message was admitted. What is the person's is read by `personId`; what is the sign-in's
+ * (a chat a card is sent to) keeps `userId`. Nothing downstream looks the name up again: by then it may be somebody else's.
  */
 
 import type { MemberStamp, OrgCaller } from "./org-reads.ts";
@@ -14,18 +17,38 @@ import type { BoxEntry } from "../box/boxes.ts";
 type Caller = { userId?: string | undefined; personId?: string | undefined } | undefined;
 
 /**
- * The caller of a turn for this sign-in, with the roster's id for it, kept also when the two are the same: having one is what says
- * a person was found, and a sign-in alone may be somebody else's later. A contact or a peer has none. `resolved` is the id the message was
- * admitted with (INV-3378), which stands for the whole turn and what follows it; `personOf`, the roster, only for a message without one.
+ * The caller of a turn: the name its message came under and the roster person its door found for it (INV-3378), which
+ * stands for the whole turn and what follows it. A message with none is a contact's, a peer's or an unlisted caller's.
  */
-export function turnCaller(userId: string, orgReader: MemberStamp | undefined, personOf?: (id: string) => string | undefined, resolved?: string): OrgCaller {
-  const personId = resolved ?? personOf?.(userId);
+export function turnCaller(userId: string, orgReader: MemberStamp | undefined, personId?: string): OrgCaller {
   return { userId, orgReader, ...(personId !== undefined ? { personId } : {}) };
 }
 
-/** The roster's id of who the turn runs for; the sign-in when the roster has nobody for it. Undefined when nobody drives it. */
+/**
+ * The key a turn's own things are kept under: the roster id its door found, else the name it came under, for a caller the
+ * roster does not list (a contact, a peer, an installation with no roster). The roster names a sign-in nobody holds so
+ * that it is never a member's id (`Principals.resolve`), and that name is what a door hands on.
+ */
 export function personOf(caller: Caller): string | undefined {
   return caller?.personId ?? caller?.userId;
+}
+
+/**
+ * What a record made in a turn keeps of who asked: `principalId`, the name the turn's message came under, which is where
+ * its card is answered; and `personId`, the roster person the door found, which is whose it is. A reader of the record
+ * takes the owner from `personId` and looks nothing up by the name (INV-3420).
+ */
+export function askedBy(caller: Caller): { principalId?: string; personId?: string } {
+  if (caller?.userId === undefined) return {};
+  return { principalId: caller.userId, ...(caller.personId !== undefined ? { personId: caller.personId } : {}) };
+}
+
+/**
+ * The person a stored record names: the roster id written on it, or the id a merge folded it into. Undefined when the
+ * roster has nobody under it, whoever signs in with a name of that spelling today. With no roster at all, an id is its own.
+ */
+export function recordPerson(principals: Pick<Principals, "byId" | "list">, id: string): string | undefined {
+  return principals.byId(id)?.id ?? (principals.list().length === 0 ? id : undefined);
 }
 
 /**
@@ -55,14 +78,14 @@ export function personMayDrive(principals: Pick<Principals, "byId">, id: string,
 }
 
 /**
- * Whether the person a task's mandate names may still command work. On a personal installation the page signed in as
- * nobody is its owner at this machine, under the name "web", which no roster lists: the request that made the task had an
- * admin's rights, so its continuation has them too (INV-3415). An organisation's roster is the whole answer.
+ * Whether the person a task's mandate names may still command work. The mandate keeps the roster id of who asked, and that
+ * is the only thing looked up: a name that is nobody's id on the roster commands nothing, whoever signs in under it today
+ * (INV-3420). On a personal installation the page signed in as nobody is its owner at this machine, under the name "web",
+ * which no roster lists: the request that made the task had an admin's rights, so its continuation has them too (INV-3415).
  */
-export function mandateMayDrive(principals: Pick<Principals, "byId" | "roleOf" | "installation" | "isKnown">, id: string): boolean {
+export function mandateMayDrive(principals: Pick<Principals, "byId" | "installation" | "isKnown">, id: string): boolean {
   if (id === "web" && principals.installation().mode === "single-machine" && !principals.isKnown(id)) return true;
-  const person = principals.byId(id);
-  return roleAtLeast(person?.id === id ? person.role : principals.roleOf(id), "driver");
+  return roleAtLeast(principals.byId(id)?.role, "driver");
 }
 
 /**

@@ -82,7 +82,7 @@ export type PolicyDecision =
 
 /** An action waiting for a person. Survives a restart, because the person's answer is worth keeping. */
 export interface PendingApproval {
-  principalId?: string;
+  principalId?: string; personId?: string; // the name the asking turn came under, and the roster person its door found: whose the approval is (turn-principal.ts `askedBy`)
   id: string; chatModel?: string; returnTo?: WorkReturn; grantFingerprint?: string; runLater?: RunLaterFinding; // runLater (INV-1861): the file is run later, and by whom — the card says so
   /**
    * A hash of the exact action as it was described to the person.
@@ -533,7 +533,7 @@ export class PolicyGate {
     if (routineGrant !== undefined && !routineGrant.allowed && !fullAccess) return { decision: { allow: false, reason: routineGrant.message, outboxAsk: true } };
     const hostBoxAsk = request.onHostBox === true ? hostBoxWrite(request.tool, request.input) : undefined;
     // Every step but handing back: talking to the person, and moving the task this turn serves (dispatch says which, `handsBack`).
-    const defaultAlwaysAsk = this.askMode(request.principalId, request.agentId).defaultMode === "always_ask" && !request.handsBack && !request.routineCheck && !handsBack(request.tool, request.input, undefined);
+    const defaultAlwaysAsk = this.askMode(request.personId ?? request.principalId, request.agentId).defaultMode === "always_ask" && !request.handsBack && !request.routineCheck && !handsBack(request.tool, request.input, undefined);
     const configuredAsk = this.needsApproval(request) || (gate === "enforce" && tierWouldAsk) || defaultAlwaysAsk || byLevel === "ask" || hostBoxAsk !== undefined || later !== undefined;
     const mustAsk = (request.gateway !== undefined && this.limits.approvalRequiredTools.includes("UseMcpTool")) || isHostCommand(request.tool) || request.local !== undefined || request.irreversible !== undefined || this.lastTaint !== undefined || request.reviewAsks !== undefined;
     // A person's own "always ask me" is theirs to lift: an operator's allow rule loosens the installation's lists, not it.
@@ -656,7 +656,7 @@ export class PolicyGate {
       fingerprint,
       agentId: request.agentId,
       agentName: request.agentName, ...(request.returnTo ? {returnTo:request.returnTo,grantFingerprint:actionFingerprint} : {}),
-      ...(request.principalId !== undefined ? { principalId: request.principalId } : {}),
+      ...(request.principalId !== undefined ? { principalId: request.principalId } : {}), ...(request.personId !== undefined ? { personId: request.personId } : {}),
       description,
       ...(later !== undefined ? { action: runLaterAction(later), runLater: later } : effect.action !== undefined ? { action: effect.action } : {}),
       requestedAt: this.now().toISOString(), tier, ...cardOf({ why: request.why, taskLevel: request.taskLevel, phrase: consentPhrases(request.tool, request.input), local: request.local, askedIn: request.askedIn }),
@@ -687,7 +687,7 @@ export class PolicyGate {
   /** Full access as it stands for this call: on for the turn it runs in (when known) and on the agent now. */
   private fullAccessNow = (agentId: string, turnId?: string): boolean => hasFullAccess(this.agentPermissions?.(agentId, undefined)) && (turnId === undefined || hasFullAccess(this.agentPermissions?.(agentId, turnId)));
 
-  requestConfirmation(input: { returnTo?: WorkReturn; askedIn?: string; principalId?: string | undefined; agentId: string; agentName: string; description: string; action?: string; why?: string;
+  requestConfirmation(input: { returnTo?: WorkReturn; askedIn?: string; principalId?: string | undefined; personId?: string | undefined; agentId: string; agentName: string; description: string; action?: string; why?: string;
     taskLevel?: 1 | 2 | 3 | 4 | 5; local?: LocalAsk; phrase?: Phrase; turnId?: string }): PendingApproval {
     // Its own fingerprint space: an extension's reason that happens to read like a gated call's
     // description must neither answer that call's grant nor borrow its approval.
@@ -703,7 +703,7 @@ export class PolicyGate {
       ...cardOf(input),
       requestedAt: this.now().toISOString(),
       harnessResumes: true, ...(input.returnTo ? {returnTo:input.returnTo} : {}),
-      ...(input.principalId !== undefined ? { principalId: input.principalId } : {}),
+      ...(input.principalId !== undefined ? { principalId: input.principalId } : {}), ...(input.personId !== undefined ? { personId: input.personId } : {}),
     };
     this.awaiting.set(fingerprint, approval);
     this.append(approvalRequested(approval));
@@ -711,7 +711,7 @@ export class PolicyGate {
     // Not for work whose task stops before acting on the world (L1, L2): that scope is never lifted, here as for a tool call.
     const scoped = input.taskLevel !== undefined && levelAllows(input.taskLevel, "reach") === "deny";
     // Not when the asking person chose to be asked every time; connecting a folder is the person's picker's alone.
-    const keptAsk = input.local?.kind === "folder" || this.askMode(input.principalId, input.agentId).defaultMode === "always_ask";
+    const keptAsk = input.local?.kind === "folder" || this.askMode(input.personId ?? input.principalId, input.agentId).defaultMode === "always_ask";
     // Read as a tool call in the same turn reads it: off now is off, and on is taken from the next turn.
     if (!keptAsk && !scoped && this.fullAccessNow(input.agentId, input.turnId)) {
       this.log(`allowed on full access: ${input.description}`);
@@ -800,7 +800,7 @@ export class PolicyGate {
         agentId: found.agentId,
         grantedAt: at,
         id,
-        ...(found.principalId !== undefined ? { principalId: found.principalId } : {}),
+        ...(found.principalId !== undefined ? { principalId: found.principalId } : {}), ...(found.personId !== undefined ? { personId: found.personId } : {}),
       };
       this.always.set(grant.fingerprint, grant);
       this.append(standingGrantEvent(grant, by));

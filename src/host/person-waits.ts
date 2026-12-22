@@ -35,6 +35,8 @@ export interface PersonWait {
   waitId: string;
   agentId: string;
   principalId?: string;
+  /** The roster person the asking turn ran for: whose the wait is (turn-principal.ts `askedBy`). */
+  personId?: string;
   at: string;
   work?: WorkStamp;
   conversation?: string;

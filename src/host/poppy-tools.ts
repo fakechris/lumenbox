@@ -15,6 +15,7 @@
  * - PoppyStatus: this agent's Sessions and sign-ins here.
  */
 
+import { askedBy } from "./turn-principal.ts";
 import type Anthropic from "@anthropic-ai/sdk";
 import type { Phrase } from "./activity-phrase.ts";
 import { poppyBrowserJoinUrl } from "./poppy-browser.ts";
@@ -250,7 +251,7 @@ export interface PoppyCallContext {
 /** How a Poppy approval is put to the gate: who asked, and the turn and task it serves, as any confirmation is. */
 export function poppyConfirmation(context: PoppyCallContext) {
   return (request: { agentId: string; agentName: string; description: string; action?: string; phrase?: Phrase }) => context.policy!.requestConfirmation({
-    ...request, principalId: context.caller?.userId, ...askedInRoutine(context.conversation),
+    ...request, ...askedBy(context.caller), ...askedInRoutine(context.conversation),
     ...(context.turnId !== undefined ? { turnId: context.turnId } : {}), ...(context.taskLevel !== undefined ? { taskLevel: context.taskLevel } : {}),
   });
 }

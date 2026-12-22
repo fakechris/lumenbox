@@ -880,7 +880,7 @@ export async function runForkTool(input: Record<string, unknown>, context: ToolC
           context.agent.id,
           parentWakeMessage(forkId, status, text, false),
           parent,
-          context.work, undefined, undefined, context.caller?.userId, { orgReader: context.caller?.orgReader, forkReceipt: forkId, routineRunId: context.routineRunId }
+          context.work, undefined, undefined, context.caller?.userId, { orgReader: context.caller?.orgReader, personId: context.caller?.personId, forkReceipt: forkId, routineRunId: context.routineRunId }
         );
         if (forkId !== undefined) {
           context.pendingWork?.commit([{ id: forkId, how: hows[index]! === "failed" ? "failed" : "late", ...closeNote(delivery) }]);
@@ -970,7 +970,7 @@ export async function runForkTool(input: Record<string, unknown>, context: ToolC
         context.agent.id,
         parentWakeMessage(forkId, status, text, outcome === "steered"),
         parent,
-        context.work, undefined, undefined, context.caller?.userId, { orgReader: context.caller?.orgReader, forkReceipt: forkId, routineRunId: context.routineRunId }
+        context.work, undefined, undefined, context.caller?.userId, { orgReader: context.caller?.orgReader, personId: context.caller?.personId, forkReceipt: forkId, routineRunId: context.routineRunId }
       );
       if (forkId !== undefined) {
         context.pendingWork?.commit([{ id: forkId, how: hows[index] === "failed" ? "failed" : "late", ...closeNote(delivery) }]);

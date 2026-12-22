@@ -120,10 +120,12 @@ test("a typed message answers the newest request waiting on whoever typed it, of
   const typed = (text: string, more: Record<string, unknown> = {}) => answerTyped(board, "mia", { id: text, admissionKind: "person" as const, fromId: "user", fromName: "user", text, priority: false, receivedAt: "", principalId: "chris", ...more } as never);
   const said = (id: string) => receiptOf(board.get(id)!)?.text;
   typed("someone else speaking", { principalId: "dana" });
+  // The request waits on a roster id; a sign-in that only looks like it, held by somebody else today, answers nothing (INV-3420).
+  typed("a newcomer signed in under her old name", { principalId: "chris", personId: "p-dana" });
   typed("a press on a card", { steerable: false });
   typed("in another conversation", { conversation: "feishu-1" });
   assert.deepEqual([tell, act, go, check].map(said), [undefined, undefined, undefined, undefined], "nobody it waits on typed here: nothing settled");
-  typed("the header is right");
+  typed("the header is right", { principalId: "web:chris-on-the-page", personId: "chris" }); // the page's door names the sign-in; the person is the roster id it found
   assert.deepEqual([said(check), receiptOf(board.get(check)!)?.heard, said(go)], ["the header is right", true, undefined], "the newest request, and only it");
   typed("go ahead");
   typed("明白了，我上传到 /root 了");

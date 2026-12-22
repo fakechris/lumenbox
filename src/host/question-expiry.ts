@@ -28,6 +28,7 @@
 
 import { mkdirSync, readFileSync } from "node:fs";
 import { dirname } from "node:path";
+import { messagePerson } from "../agents/admitted-message.ts";
 import { appendLine } from "./jsonl.ts";
 import { Notifier } from "./notifier.ts";
 import type { Withdrawal } from "./approval-ending.ts";
@@ -75,8 +76,8 @@ export const questionFor = (question: Pick<WatchedQuestion, "asker" | "forPerson
  * A person's words the host carried in its own voice — an answer written on a card (`wordOf`, INV-2387) — are that
  * person speaking, wherever they were written; `UNSIGNED` when nobody was signed in to write them.
  */
-export function speakersOf(messages: readonly { fromId: string; synthetic?: boolean; principalId?: string; wordOf?: string }[]): { by?: readonly string[] } {
-  const by = [...new Set(messages.flatMap(message => message.wordOf !== undefined ? [message.wordOf] : message.fromId === "user" && message.synthetic !== true && message.principalId !== undefined ? [message.principalId] : []))];
+export function speakersOf(messages: readonly { fromId: string; synthetic?: boolean; principalId?: string; personId?: string; wordOf?: string }[]): { by?: readonly string[] } {
+  const by = [...new Set(messages.flatMap(message => message.wordOf !== undefined ? [message.wordOf] : message.fromId === "user" && message.synthetic !== true && messagePerson(message) !== undefined ? [messagePerson(message)!] : []))];
   return by.length > 0 ? { by } : {};
 }
 

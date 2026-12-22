@@ -169,7 +169,8 @@ export interface OrchestrationDeps {
   isCancelled?: (workId: string) => boolean;
   pendingWork: PendingWork;
   policy: {
-    requestConfirmation(input: { returnTo?: import("../agents/work-attention.ts").WorkReturn; principalId?: string | undefined; agentId: string; agentName: string; description: string; action?: string; phrase?: Phrase }): PendingApproval;
+    requestConfirmation(input: { returnTo?: import("../agents/work-attention.ts").WorkReturn; principalId?: string | undefined; personId?: string | undefined;
+      agentId: string; agentName: string; description: string; action?: string; phrase?: Phrase }): PendingApproval;
     pending(): PendingApproval[];
   };
   /**
@@ -300,7 +301,7 @@ export class Orchestrations {
    * Takes a plan from a turn. Returns what the model is told, and the approval when the person has
    * to confirm first. A plan identical to one still open is not started twice.
    */
-  submit(input: { scope?: ChildScope; taskId?:string; workId?: string; principalId?: string | undefined;
+  submit(input: { scope?: ChildScope; taskId?:string; workId?: string; principalId?: string | undefined; personId?: string | undefined;
     taskLevel?: 1 | 2 | 3 | 4 | 5; turnId?: string; agentId: string; agentName: string; parent: string; plan: OrchestrationPlan }): { text: string; approval?: { id: string } } {
     if (input.workId && this.deps.isCancelled?.(input.workId)) return {text:"Work cancelled; no plan was started."};
     const hash = planHash(input.plan);
@@ -325,7 +326,7 @@ export class Orchestrations {
     const approval = needsConfirm
       ? this.deps.policy.requestConfirmation({
           agentId: input.agentId,
-          principalId: input.principalId, ...(input.taskLevel !== undefined ? { taskLevel: input.taskLevel } : {}), ...(input.turnId !== undefined ? { turnId: input.turnId } : {}),
+          principalId: input.principalId, personId: input.personId, ...(input.taskLevel !== undefined ? { taskLevel: input.taskLevel } : {}), ...(input.turnId !== undefined ? { turnId: input.turnId } : {}),
           agentName: input.agentName, ...askedInRoutine(input.parent), ...(input.workId ? {returnTo:this.deps.returnFor?.(input.agentId,input.parent,input.workId)} : {}),
           description: `Run ${calls} sub-agent turns for "${input.plan.brief}" (${input.plan.items.length} items${input.plan.reduce !== undefined ? " and a summary" : ""}).`,
           action: "start a fan-out of sub-agents",

@@ -72,7 +72,7 @@ export interface Delivery {
 export interface Draft {
   id: string;
   agentId: string;
-  principalId?: string;
+  principalId?: string; personId?: string; // who the asking turn ran for (turn-principal.ts `askedBy`)
   agentName: string;
   conversation: string;
   taskId?: string;

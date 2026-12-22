@@ -68,7 +68,7 @@ test("waiting on the person is their own list: an outbox draft, stale authority 
   const roster = new Principals(join(dir, "principals.json"));
   roster.save([{ id: "ann", name: "Ann", role: "driver", identities: ["feishu:ou_ann"] }, { id: "bea", name: "Bea", role: "driver", identities: [] }]);
   const world = { tasks: () => tasks, questions: () => questions, approvals: () => approvals, drafts: () => drafts, paused: () => [], exceptions: () => stalled, routinesHeld: async () => held, handovers: () => handovers,
-    undeliverable: () => [], unanswered: () => [], nameOf: decisionNames(() => undefined, roster), personIds: () => new Set(["ann", "bea"]), agentIds: () => new Set(["ada", "vic"]),
+    undeliverable: () => [], unanswered: () => [], nameOf: decisionNames(() => undefined, roster), holderName: (account: string) => roster.signedIn(account)?.name, personIds: () => new Set(["ann", "bea"]), agentIds: () => new Set(["ada", "vic"]),
     chatKeyOf: () => undefined, active: () => false, checkPending: () => false, workOf: () => "/work", defaultBoxId: () => "default" } as unknown as DecisionWorld;
   const sees = { agent: () => true, box: () => true, task: () => true };
   const ann: Viewer = { principalId: "ann", identities: ["feishu:ou_ann"], all: false, sees }, bea: Viewer = { principalId: "bea", identities: [], all: false, sees };

@@ -10,6 +10,7 @@
  *     pollute business delivery chats.
  */
 
+import { askedBy } from "./turn-principal.ts";
 import { createHash } from "node:crypto";
 import { posix } from "node:path";
 import type Anthropic from "@anthropic-ai/sdk";
@@ -242,8 +243,8 @@ function parkRoutineDraft(
   const task = currentTaskOf(context as never) as { id: string; level?: number } | undefined;
   const id = outbox.newId();
   const description = draftDescription({ id, kind: "message", target: input.chatKey, body: input.body });
-  const principalId = context.caller?.userId ?? input.ownerPrincipalId;
-  const person = principalId === undefined ? {} : { principalId };
+  // A run nobody speaks in asks for its routine's owner, whom the routine names by roster id.
+  const person = context.caller?.userId !== undefined ? askedBy(context.caller) : input.ownerPrincipalId === undefined ? {} : { principalId: input.ownerPrincipalId, personId: input.ownerPrincipalId };
   const approval = context.policy.requestConfirmation({
     ...person,
     ...(context.work ? { returnTo: { work: context.work, conversation: context.conversation ?? "main" } } : {}),

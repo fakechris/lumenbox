@@ -13,7 +13,7 @@ import { mayActOn, standingOn } from "./reply-owner.ts";
 const ROSTER: Record<string, Role> = { ada: "driver", bob: "driver", olga: "admin" };
 
 function world(organisation = true) {
-  return memberWaitsOf({ organisation: () => organisation, personId: id => (id in ROSTER ? id : undefined), workPrincipal: () => undefined, taskPrincipal: () => undefined });
+  return memberWaitsOf({ organisation: () => organisation, person: id => (id in ROSTER ? id : undefined), workPrincipal: () => undefined, taskPrincipal: () => undefined });
 }
 
 test("a wait's owner is what was recorded on it; who is in the box now never makes it somebody's", () => {
@@ -22,21 +22,22 @@ test("a wait's owner is what was recorded on it; who is in the box now never mak
   // Ada was the box's only member when a routine asked; Bob is now. Neither owns it: nobody asked for it.
   assert.deepEqual(["ada", "bob"].map(id => standing(wait, reader(id, true))), ["none", "none"]);
   assert.equal(standing(wait, reader("olga", false)), "unowned", "the Admin answers it as the operator");
-  assert.equal(standing({ ...wait, principalId: "ada" }, reader("ada", true)), "owned");
-  assert.equal(standing({ ...wait, principalId: "ada" }, reader("olga", true)), "operational");
+  assert.equal(standing({ ...wait, personId: "ada" }, reader("ada", true)), "owned");
+  assert.equal(standing({ ...wait, principalId: "ada" }, reader("ada", true)), "none", "the name the asking turn came under is not whose it is: only the person its door found");
+  assert.equal(standing({ ...wait, personId: "ada" }, reader("olga", true)), "operational");
 });
 
 test("the page, a reply and a chat card give the same answer for the same person and thing", () => {
   const standing = world();
   const asReply = (owner: string | undefined): { agentId: string; identity?: string } => (owner === undefined ? { agentId: "a" } : { agentId: "a", identity: owner });
-  const replyWorld = { task: () => undefined, isAgent: () => false, personOf: (id: string) => (id in ROSTER ? { id } : undefined) };
+  const replyWorld = { task: () => undefined, isAgent: () => false, person: (id: string) => (id in ROSTER ? { id } : undefined), holder: (id: string) => (id in ROSTER ? { id } : undefined) };
   for (const owner of ["ada", undefined]) {
     for (const who of Object.keys(ROSTER)) {
       for (const inBox of [true, false]) {
         const sees = { agent: () => inBox };
-        const page: WaitStanding = standing({ agentId: "a", ...(owner ? { principalId: owner } : {}) }, { principalId: who, all: false, role: ROSTER[who], sees });
+        const page: WaitStanding = standing({ agentId: "a", ...(owner ? { personId: owner } : {}) }, { principalId: who, all: false, role: ROSTER[who], sees });
         const reply = standingOn(asReply(owner), { id: who, admin: ROSTER[who] === "admin", reaches: () => inBox }, replyWorld);
-        const chat = mayAnswerInChat(standing, { agentId: "a", ...(owner ? { principalId: owner } : {}) }, who, ROSTER[who], sees);
+        const chat = mayAnswerInChat(standing, { agentId: "a", ...(owner ? { personId: owner } : {}) }, who, ROSTER[who], sees);
         const label = `${who} on ${owner ?? "nobody"}'s, ${inBox ? "in" : "out of"} the box`;
         assert.equal(reply === "owner" ? "owned" : reply, page, label);
         assert.equal(mayActOn(reply), mayReadWait(page), label);
@@ -63,7 +64,7 @@ test("in an organisation an approval nobody asked for is carded to an Admin who 
 test("the team's operational list excludes expired receipts from pending drafts", () => {
   const rows = operationalWaits({
     approvals: () => [], secrets: () => [], handovers: () => [],
-    drafts: () => ["expired", "waiting"].map(status => ({ agentId: "solo", principalId: "ada", status, createdAt: status })),
+    drafts: () => ["expired", "waiting"].map(status => ({ agentId: "solo", personId: "ada", status, createdAt: status })),
   }, { principalId: "olga", all: false, role: "admin", sees: { agent: () => true } }, world());
   assert.deepEqual(rows, [{ agentId: "solo", kind: "draft", at: "waiting" }]);
 });

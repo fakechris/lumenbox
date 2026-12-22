@@ -49,7 +49,7 @@ export function watchRoutineHelp(ledger: ExceptionLedger, deps: HelpDeps) {
       if (entry.notifiedAt) { retry = false; return; }
       // Never redirect a personal request to the next owner, a business destination or a group.
       if (owner && key === id && deps.reach.ownerOf(entry.agent)?.id !== owner) return;
-      const people = owner ? [owner] : deps.principals.list().map(p => p.id).filter(p => deps.principals.roleOf(p) === "admin");
+      const people = owner ? [owner] : deps.principals.list().filter(p => p.role === "admin").map(p => p.id);
       for (const person of people) {
         const current = ledger.get(id);
         if (signal.aborted || !current || current.resolvedAt || current.notifiedAt || !current.help || shiftNotice(id, current.help) !== key) { retry = false; return; }

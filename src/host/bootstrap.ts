@@ -1,5 +1,6 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { chmodSync, existsSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { newPersonId } from "./principals.ts";
 import { withRosterLock } from "./roster-lock.ts";
 
 interface BootstrapState { hash?: string; expiresAt?: number; disabled?: boolean; redeemedAt?: number; redeemedBy?: string }
@@ -55,7 +56,7 @@ export class BootstrapAdmins {
     return withRosterLock(this.path, () => {
       const roster = read(this.path);
       if (!live(roster, now) || roster.bootstrap!.hash !== digest(code) || !identity || !name.trim() || !Number.isSafeInteger(incarnation) || incarnation < 1) return false;
-      write(this.path, { principals: [{ id: identity, name: name.trim().slice(0, 60), role: "admin", identities: [{ identity, incarnation }] }],
+      write(this.path, { principals: [{ id: newPersonId(), name: name.trim().slice(0, 60), role: "admin", identities: [{ identity, incarnation }] }],
         bootstrap: { disabled: true, redeemedAt: now, redeemedBy: identity } });
       // A crash before deletion leaves an unusable code, never a second admin path.
       rmSync(this.codePath, { force: true });

@@ -270,7 +270,7 @@ test("a channel grant belongs to this connection and yields to a confirmed ident
     const id = "feishu:sample";
     assert.ok(principals.setContact(id, "Sample", true));
     principals.reload();
-    assert.equal(principals.personOf(id), undefined);
+    assert.deepEqual([principals.signedIn(id), principals.byId(id)], [undefined, undefined]);
     assert.equal(principals.roleOf(id), "viewer");
     assert.equal(route.contactTarget("feishu", id)?.id, desk.id);
     assert.equal(route.contactTarget("dingtalk", id), undefined);

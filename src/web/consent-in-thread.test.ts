@@ -19,7 +19,7 @@ test("an answered or ended consent is one line in the conversation that asked it
   const at = (minutes: number) => new Date(Date.parse("2026-11-29T10:00:00Z") + minutes * 60_000).toISOString();
   const gate = new PolicyGate({ path, now: () => new Date(clock), limits: { budgetWindowHours: 24, wakesPerWindow: 30, wakeWindowMinutes: 10, approvalRequiredTools: [], approvalRequiredCommands: ["rm "] } });
   const people = [{ id: "chris", name: "Chris", role: "admin" as const, identities: ["web:chris"] }, { id: "dee", name: "Dee", role: "driver" as const, identities: ["feishu:ou_dee"] }];
-  const roster = { list: () => people, personOf: (id: string) => people.find(person => person.id === id), resolve: (identity: string) => people.find(person => person.identities.includes(identity)) ?? { id: identity, name: identity, role: "viewer" as const, identities: [identity] } };
+  const roster = { list: () => people, byId: (id: string) => people.find(person => person.id === id), signedIn: (signIn: string) => people.find(person => person.identities.includes(signIn)), resolve: (identity: string) => people.find(person => person.identities.includes(identity)) ?? { id: identity, name: identity, role: "viewer" as const, identities: [identity] } };
   const deps = { policy: gate, parked: () => false, deliverSystem: () => {} };
   const ask = (minute: number, command: string, callId: string) => {
     clock = Date.parse(at(minute));
@@ -35,7 +35,7 @@ test("an answered or ended consent is one line in the conversation that asked it
     const draft = gate.requestConfirmation({ agentId: "ada", agentName: "Ada", description: "Send the October summary to the finance group" }).id;
     answer(4, () => answerApproval(deps, { id: draft, allow: false, scope: "once", reason: "Not before the numbers are checked", decider: "user:dee device:phone-1" }));
     const fromChat = ask(5, "rm build/b.txt", "c3");
-    answer(6, () => answerFromChat({ ...deps, personOf: identity => roster.resolve(identity), mayAnswer: () => true, mayDrive: () => true }, { approvalId: fromChat, reply: "once", identity: "feishu:ou_dee" }));
+    answer(6, () => answerFromChat({ ...deps, personOf: identity => roster.signedIn(identity), mayAnswer: () => true, mayDrive: () => true }, { approvalId: fromChat, reply: "once", identity: "feishu:ou_dee" }));
     const lapsed = ask(7, "rm build/c.txt", "c4");
     answer(8, () => gate.end(lapsed, { how: "expired", by: "host", reason: "waited 25 hours for an answer; the limit is 24" }));
     const elsewhere = ask(9, "rm build/d.txt", "c5");

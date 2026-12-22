@@ -33,7 +33,7 @@ async function world(t: Parameters<typeof server>[0]) {
   const all = async (token: string) => (await page(token, 0, 100)).items;
   /** Writes into the gate's own record, as a chat door's answer and the host's expiry write it (approval-answer.ts, approval-wait.ts). */
   const gate = (...lines: Record<string, unknown>[]) => appendFileSync(join(box.home, "policy.jsonl"), lines.map(line => `${JSON.stringify(line)}\n`).join(""));
-  const asked = (id: string, description: string, at = new Date()) => ({ at: at.toISOString(), kind: "approval-requested", id, fingerprint: `fp-${id}`, agentId: box.ids.writer, principalId: "dee", description });
+  const asked = (id: string, description: string, at = new Date()) => ({ at: at.toISOString(), kind: "approval-requested", id, fingerprint: `fp-${id}`, agentId: box.ids.writer, principalId: "dee", personId: "dee", description });
   return { box, page, all, gate, asked };
 }
 
