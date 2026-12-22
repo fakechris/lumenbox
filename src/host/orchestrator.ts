@@ -123,7 +123,7 @@ import { intersectTools } from "./catalog.ts";
 import { DisplayLease } from "../box/display-lease.ts";
 import { AttachedBoxProvisioner, resolveBoxProvisioner, type BoxProvisioner } from "../box/provisioner.ts";
 import { type BoxEntry, desktopIndexOn, tokenOf } from "../box/boxes.ts";
-import { planChild, childAdmission, childRuntime } from "./child-scope.ts";
+import { planChild, childAdmission, childRuntime, turnCanBegin } from "./child-scope.ts";
 import { authorityFor } from "./box-authority.ts"; import { classifyBox, type BoxClass } from "../box/access.ts";
 import type { ResolutionConfig, DesktopResources } from "../protocol/index.ts";
 import { stopAgent } from "./stop.ts";
@@ -133,7 +133,7 @@ import { runTurn, type TurnDeps } from "./turn.ts"; import type { HostSink } fro
 import { orThrow, type NotStarted, type TurnOutcome } from "../agents/turn-outcome.ts";
 import { readHandoff, type ToolContext } from "./tools.ts";
 import { createJobWatch } from "./job-watch-host.ts"; import { ConversationState } from "./conversation-state.ts"; import { AgentFacts } from "../web/agent-facts.ts"; import { memberNow } from "../web/member-now.ts";
-import { evalMode, loadConfig } from "../config.ts"; import { selectedRuntime } from "./chat-model.ts"; import { FallbackRuntimes, fallbackNames } from "./provider-fallback.ts"; import { setRejectionNote } from "./provider-rest.ts";
+import { evalMode, loadConfig } from "../config.ts"; import { selectedRuntime } from "./chat-model.ts"; import { FallbackRuntimes } from "./provider-fallback.ts"; import { setRejectionNote } from "./provider-rest.ts";
 import { McpManager } from "./mcp.ts";
 import { mcpServersFrom } from "./mcp-connectors.ts";
 import { CapabilityLedger } from "./mcp-capabilities.ts";
@@ -1809,7 +1809,7 @@ export class Orchestrator {
     // model, and gets its own client for it. Absent, it runs on the installation's.
     const primary = this.runtimeForAgent(agent, inbound[0]?.chatModel);
     const { runtime, fallbacks } = childRuntime(inbound[0]?.childScope, agentBoxId, primary,
-      this.fallbackRuntimes.for(fallbackNames(agent.profile.fallbackProviders, loadConfig(() => {}).fallbackProviders, primary.provider), primary.provider));
+      this.fallbackRuntimes.of(agent.profile, primary.provider));
 
     return runTurn(agent, inbound, signal, {
       ...ends,
@@ -2114,7 +2114,9 @@ export class Orchestrator {
    * clear message, which `createClient` already throws. So a build failure here is
    * caught by the turn, not hidden.
    */
-  private readonly runtimeCache = new Map<string, { client: Anthropic; provider: ProviderProfile }>(); private readonly fallbackRuntimes = new FallbackRuntimes(); runtimeOf(agentId: string): { client: Anthropic; provider: ProviderProfile } { return this.runtimeForAgent(this.registry.get(agentId)); } // and the providers a turn goes on with (INV-1578); the model a guest turn runs on, the agent's own (INV-1708)
+  private readonly runtimeCache = new Map<string, { client: Anthropic; provider: ProviderProfile }>(); readonly fallbackRuntimes = new FallbackRuntimes(); runtimeOf(agentId: string): { client: Anthropic; provider: ProviderProfile } { return this.runtimeForAgent(this.registry.get(agentId)); } // and the providers a turn goes on with (INV-1578); the model a guest turn runs on, the agent's own (INV-1708)
+
+  readonly modelReady = (agentId: string, scope?: import("./child-scope.ts").ChildScope) => turnCanBegin(this, agentId, scope);
 
   resetAgentClients() { this.runtimeCache.clear(); this.fallbackRuntimes.clear(); }
   private runtimeForAgent(agent: AgentRecord, selection?: string): { client: Anthropic; provider: ProviderProfile } {

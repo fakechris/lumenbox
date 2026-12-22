@@ -10,6 +10,11 @@ import { ExceptionLedger } from "./exceptions.ts";
 import { COMPUTER_OUT_OF_REACH, createJobWatch } from "./job-watch-host.ts";
 import type { JobWatchBox } from "./job-watch.ts";
 import { PendingWork } from "./pending-work.ts";
+import type { ProviderProfile } from "./provider.ts";
+import { accountFor } from "./provider.ts";
+import { canAnswer } from "./provider-fallback.ts";
+import { gateClient, ProviderRests } from "./provider-rest.ts";
+import { fakeModel } from "./testing/fake-model.ts";
 import { taskStage } from "./task-stage.ts";
 import { TaskStore } from "./tasks.ts";
 import { NOTHING_OWED } from "./work-owed.ts";
@@ -188,4 +193,69 @@ test("a current routine's recorded end forwards the actual client and receipt wi
     assert.deepEqual(got[1], [receipt]);
     assert.equal(h.sent.length, 0);
   } finally { h.watch.stop(); }
+});
+
+/** One host process over a ledger that outlives it: its own watch and its own memory of the account; every turn it opens is one model call. */
+function deliveringHost(path: string, world: { clock: number; answer: () => void; box: JobWatchBox; turns: string[]; calls: number }) {
+  const provider = { label: "Fixture plan", model: "fixture", baseUrl: "https://model.example", keyEnv: "FIXTURE_PLAN_KEY" } as ProviderProfile;
+  const rests = new ProviderRests({ now: () => world.clock });
+  const call = () => { world.calls += 1; world.answer(); return {} as never; };
+  const client = gateClient(fakeModel(call, { create: call }), accountFor(provider), provider.label, rests, () => undefined);
+  const ask = () => client.messages.create({ model: "fixture", max_tokens: 1, messages: [] });
+  const ledger = new PendingWork(path);
+  let minute: (now: Date) => void = () => {}, queued = "";
+  const watch = createJobWatch({
+    bus: { workAttention: new WorkAttention(), relatedPending: () => 0, isActive: () => false, wake: async () => {}, withdrawJobReceipt: () => {},
+      sendFromUser: (_agent: string, text: string) => { queued = text; }, runExclusive: async () => { world.turns.push(queued); await ask(); } } as never,
+    exceptions: new ExceptionLedger(`${path}.exceptions`), pendingWork: ledger, generations: { current: () => 1 },
+    registry: { boxOf: () => ({ id: "box-1" }), withContext: async (_agent: string, _conversation: string, run: () => Promise<void>) => run() } as never,
+    modelReady: () => canAnswer([provider], rests, ask, () => undefined),
+  }, () => world.box, () => false, run => { minute = run; }, { retryMs: 5, pollMs: 5, mergeMs: 1, now: () => world.clock });
+  // No fixed pause: a minute is over when no notice is on its way, however loaded the machine is.
+  const idle = () => until(() => watch.snapshot().length === 0 && (watch as unknown as { delivering: Map<string, unknown> }).delivering.size === 0);
+  return { watch, idle, owed: () => ledger.open().filter(row => row.kind === "job-wake"),
+    minutes: async (count: number) => { for (let i = 0; i < count; i += 1) { world.clock += 60_000; minute(new Date(world.clock)); await idle(); } } };
+}
+
+test("a finished job's notice waits out an exhausted plan without opening turns, across the 30-minute mark and a restart, and is delivered once with the job's own exit (INV-3403)", async () => {
+  const path = join(tempDir("agentbox-job-quota-"), "pending-work.jsonl");
+  const killed: string[] = []; let asked = 0;
+  const world = { clock: T0.getTime(), turns: [] as string[], calls: 0,
+    answer: (): void => { throw Object.assign(new Error("Token Plan (2056)"), { status: 429 }); },
+    box: { waitForJob: async request => { asked += 1; return { running: false, exit_code: 0, log_path: `/jobs/${request.job_id}.log`, tail: "built", reason: "exited" }; }, killJob: async id => { killed.push(id); } } as JobWatchBox };
+  const first = deliveringHost(path, world);
+  first.watch.watch({ scope: parentScope("mia", "main"), agentId: "mia", conversation: "main", jobId: "job-build", command: "make", onEnd: "wake" });
+  await first.idle();
+  await first.minutes(45);
+  assert.equal(world.turns.length, 1, "only the turn that found the plan exhausted");
+  assert.equal(world.calls, 2, "and one short call when the first rest was over");
+  assert.equal(first.owed().length, 1, "still owed");
+  first.watch.stop();
+
+  // The host restarts, and the box has forgotten the job since: what is known is on the ledger.
+  world.box = { waitForJob: async () => { asked += 1; throw new Error("No job job-build"); }, killJob: world.box.killJob };
+  const second = deliveringHost(path, world);
+  await second.minutes(5);
+  assert.equal(world.turns.length, 2, "a new process finds the plan exhausted once");
+  world.answer = () => {};
+  await second.minutes(30);
+  assert.equal(world.turns.length, 3, "told once when the plan is back, and never again");
+  assert.match(world.turns[2]!, /finished with exit code 0: job-build[\s\S]*built/);
+  assert.ok(world.turns.every(text => text === world.turns[0]), "the same fact each time");
+  assert.deepEqual(second.owed(), []);
+  assert.equal(asked, 1, "the box is asked once");
+  assert.deepEqual(killed, []);
+  second.watch.stop();
+});
+
+test("a wake that keeps failing for any other reason is tried less and less often; the result read through Jobs meanwhile settles it (INV-3403)", async () => {
+  const world = { clock: T0.getTime(), turns: [] as string[], calls: 0, answer: (): void => { throw Object.assign(new Error("invalid request"), { status: 400 }); }, box: exits(3) };
+  const h = deliveringHost(join(tempDir("agentbox-job-backoff-"), "pending-work.jsonl"), world);
+  h.watch.watch({ scope: parentScope("mia", "main"), agentId: "mia", conversation: "main", jobId: "job-lint", command: "make lint", onEnd: "wake" });
+  await h.idle();
+  await h.minutes(60);
+  assert.equal(world.turns.length, 6, "after 1, 3, 7, 15 and 31 minutes, not 60 times");
+  await h.watch.received("mia", "main", undefined, "job-lint", { exit_code: 3, log_path: "", tail: "" });
+  assert.deepEqual(h.owed(), []);
+  h.watch.stop();
 });
