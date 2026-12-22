@@ -12,7 +12,7 @@ import { apiError } from "./api-error.ts";
 type ReviewDeps = {
   person: () => string | undefined;
   signedIn?: () => string | undefined;
-  grants?: Pick<RoutineGrantLedger, "activeProof" | "approve">;
+  grants?: Pick<RoutineGrantLedger, "activeProof" | "approve" | "unverifiable">;
   owner: (agent: string) => string | undefined;
   allowed: (agent: string, box: string) => boolean;
   refresh?: (boxId: string, slug: string) => Promise<Pick<import("../host/skills.ts").Skill, "outbound"> | undefined>;
@@ -82,6 +82,7 @@ export async function routineReview(scheduler: Scheduler, body: Record<string, u
     if (action === "routes") return { status: 200, body: { agent, contentHash, routes: live.declared } };
     const selected = live.declared.find(d => d.action === body.operation && d.channel === body.channel && d.target === body.target);
     if (body.agent !== agent || body.contentHash !== contentHash || !selected || scheduler.inFlight(key)) return stale;
+    if (deps.grants.unverifiable() !== undefined) return { status: 409, body: apiError("routine-grants-unverified") };
     approveRoutineRoute(deps.grants, agent, { slug, contentHash, declaration: selected }, "user:" + by);
     return { status: 200, body: { granted: true } };
   }

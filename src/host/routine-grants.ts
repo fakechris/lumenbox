@@ -261,7 +261,8 @@ function replayed(event: Partial<RoutineGrantEvent>): RoutineGrantProof | { revo
   }
   if (event.kind === "routine-grant-revoked") {
     if (!("agentId" in event)) return "skipped"; // the older, unscoped format: it revoked a scope no grant has now
-    if (!nonEmpty(event.slug) || !nonEmpty(event.agentId) || typeof event.by !== "string") return "corrupt";
+    if (!nonEmpty(event.slug) || !nonEmpty(event.agentId) || typeof event.by !== "string" ||
+        (event.at !== undefined && typeof event.at !== "string") || (event.reason !== undefined && typeof event.reason !== "string")) return "corrupt";
     return { revoked: ledgerScopeKey(event.slug, event.agentId) };
   }
   return "corrupt";
@@ -289,6 +290,8 @@ export class RoutineGrantLedger {
     grants: readonly RoutineOutboundDeclaration[];
     by: string;
   }): RoutineGrantProof {
+    // Approving over records nobody can read would replace grants it cannot see, and still allow nothing (INV-3117).
+    if (this.unreadable !== undefined) throw new Error(`The outbound grant records cannot be verified: ${this.unreadable}.`);
     const slug = input.slug.trim();
     if (!slug) throw new Error("Routine slug is required.");
     if (!isSignedInPerson(input.by)) {
@@ -345,13 +348,19 @@ export class RoutineGrantLedger {
     return true;
   }
 
-  /** The grant for this agent's routine; never another agent's of the same name (INV-2972). */
-  activeProof(slug: string, agentId: string | undefined): RoutineGrantProof | undefined {
-    return agentId === undefined || agentId === "" ? undefined : this.active.get(ledgerScopeKey(slug, agentId));
+  /** Why the records cannot be verified, for whoever looks into it; undefined when they can. While it is set, no read below answers with a grant (INV-3117). */
+  unverifiable(): string | undefined {
+    return this.unreadable;
   }
 
+  /** The grant for this agent's routine; never another agent's of the same name (INV-2972), and none while the records cannot be verified. */
+  activeProof(slug: string, agentId: string | undefined): RoutineGrantProof | undefined {
+    return this.unreadable !== undefined || agentId === undefined || agentId === "" ? undefined : this.active.get(ledgerScopeKey(slug, agentId));
+  }
+
+  /** The grants in force: none while the records cannot be verified, as `verify` answers. */
   list(): RoutineGrantProof[] {
-    return [...this.active.values()];
+    return this.unreadable !== undefined ? [] : [...this.active.values()];
   }
 
   verify(check: {

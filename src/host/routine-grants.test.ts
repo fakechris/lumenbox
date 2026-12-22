@@ -170,6 +170,14 @@ test("a record in the current format that fails its own shape makes the ledger u
       const verdict = replay(`broken-${name}.jsonl`, grant, broken);
       assert.equal(!verdict.allowed && verdict.reason, "unreadable", `a corrupt ${name} makes the grants unverifiable`);
     }
+    // Every read that authorises gives that same answer; why is a read of its own.
+    const unread = (() => { const path = join(dir, "reads.jsonl"); writeFileSync(path, [grant, { ...revoke, agentId: 42 }].map(line => JSON.stringify(line)).join("\n") + "\n"); return new RoutineGrantLedger({ path }); })();
+    assert.deepEqual([unread.verify(check).allowed, unread.activeProof("x", "agent-a"), unread.list()], [false, undefined, []]);
+    assert.match(unread.unverifiable() ?? "", /line 2 of .* is not a valid grant record/);
+    for (const [field, value] of [["at", 1766311200000], ["reason", { said: "changed" }]] as const) {
+      const verdict = replay(`revoke-${field}.jsonl`, grant, { ...revoke, [field]: value });
+      assert.equal(!verdict.allowed && verdict.reason, "unreadable", `a revocation with a wrong-typed ${field}`);
+    }
     // The older unscoped revocation names no agent: it revoked a scope no grant has now, and is skipped on purpose.
     const { agentId: _unscoped, ...legacyRevoke } = revoke;
     assert.equal(replay("legacy-revoke.jsonl", grant, legacyRevoke).allowed, true);
