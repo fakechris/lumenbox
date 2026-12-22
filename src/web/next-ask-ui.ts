@@ -274,13 +274,16 @@ function secretAskCard(key, rows, agent) {
   if (held && held.dataset.ids === ids.join(",")) { secretAskUpdateStatus(key); return held; }
   var box = cardBox("need", t("ui.next.ask.head", { name: agent.name })), list = el("div", "ask-items"), acts = el("div", "acts");
   box.classList.add("card-ask"); box.dataset.held = "ask-" + key; box.dataset.ids = ids.join(",");
-  var lines = [], redraw = function () { lines.forEach(function (line) { line.paint(); }); };
+  var lines = [], redraw = function () {
+    lines.forEach(function (line) { line.paint(); });
+    if (typeof requestAnimationFrame === "function") requestAnimationFrame(secretAskPaintBelow); // a line said or skipped moves the ones below
+  };
   rows.forEach(function (row) { var line = secretAskRow(row, agent, redraw); lines.push(line); list.appendChild(line); });
   var below = el("button", "ask-below");
   below.type = "button"; below.hidden = true;
   below.addEventListener("click", function () {
     var edge = below.getBoundingClientRect().top;
-    var first = lines.filter(function (line) { return line.getBoundingClientRect().bottom > edge; })[0];
+    var first = lines.filter(function (line) { return line.querySelector(".ask-fields").getBoundingClientRect().bottom > edge + 1; })[0]; // as secretAskBelow counts
     if (first && first.scrollIntoView) first.scrollIntoView({ block: "center" });
   });
   list.appendChild(below);
