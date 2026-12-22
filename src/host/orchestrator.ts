@@ -24,7 +24,7 @@ import { admitProgressMessage } from "./progress-admission.ts";
  */
 
 import { admissionFields } from "./prompt-options.ts";
-import type { OrgCaller } from "./org-reads.ts"; import { callerNames, turnCaller } from "./turn-principal.ts";
+import type { OrgCaller } from "./org-reads.ts"; import { callerNames, personOf, turnCaller } from "./turn-principal.ts";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { bindingsOf, CommitmentLedger, describeGaps, parseCommitments, priorCommitmentsPrompt, reconcileCommitments } from "./commitments.ts";
 import { PendingAttachments, RoutineResultLedger, routineResolveMode, type DeliveryOutcome } from "./routine-resolve.ts";
@@ -770,9 +770,7 @@ export class Orchestrator {
         source,
         attempt: task.description ?? task.title,
         detail,
-        ...(this.callerFor(task.assigneeId)?.userId !== undefined
-          ? { principal: this.callerFor(task.assigneeId)!.userId! }
-          : {}),
+        principal: personOf(this.callerFor(task.assigneeId)),
       })
       .catch(() => {}); // Already logged inside; a failure to take notes is not the person's problem.
   }
@@ -1331,17 +1329,19 @@ export class Orchestrator {
     return this.teachRunner.drain(boxId, box, caller);
   }
 
+  /** The roster's id for a request's sign-in, resolved once per request (INV-3378). */
+  private personFor(caller: { userId?: string } | undefined): string | undefined { return caller?.userId === undefined ? undefined : this.options.personOf?.(caller.userId) ?? caller.userId; }
+
   /** Draft generation cannot call tools or write into the box's skill directory. */
   async draftText(agentId: string, text: string, caller?: { userId?: string }): Promise<string> {
-    const agent = this.registry.get(agentId);
-    const decision = this.policy.check({ kind: "model-call", agentId, agentName: agent.profile.name, round: 1,
-      ...(caller?.userId === undefined ? {} : { principalId: caller.userId }) });
+    const agent = this.registry.get(agentId), person = this.personFor(caller);
+    const decision = this.policy.check({ kind: "model-call", agentId, agentName: agent.profile.name, round: 1, ...(person === undefined ? {} : { principalId: person }) });
     if (!decision.allow) throw new Error(decision.reason);
     const { client, provider } = this.runtimeForAgent(agent);
     const response = await client.messages.create({ model: provider.model, max_tokens: Math.min(TEACH_MAX_TOKENS, provider.maxTokens), ...effortConfig(provider, "review"),
       messages: [{ role: "user", content: text }] });
     this.usage.recordAside({ kind: "review", agentId, agentName: agent.profile.name, provider: provider.label,
-      model: provider.model, usage: response.usage, ...(caller?.userId === undefined ? {} : { principal: caller.userId }) });
+      model: provider.model, usage: response.usage, ...(person === undefined ? {} : { principal: person }) });
     if (response.stop_reason !== "end_turn" || !response.content.some(block => block.type === "text")) throw new Error(`Teaching generation did not return a complete text proposal (stop: ${response.stop_reason})`);
     return response.content.filter((block): block is Anthropic.TextBlock => block.type === "text").map(block => block.text).join("\n");
   }
@@ -1806,7 +1806,7 @@ export class Orchestrator {
     const principalId = inbound[0]?.principalId; await this.turnOpening(agent.id, inbound).catch(() => undefined);
     return this.executionCaller.run({
       agentId: agent.id,
-      ...(principalId !== undefined ? { caller: turnCaller(principalId, inbound[0]?.orgReader, this.options.personOf) } : {}),
+      ...(principalId !== undefined ? { caller: turnCaller(principalId, inbound[0]?.orgReader, this.options.personOf, inbound[0]?.personId) } : {}),
     }, () => runGoalTurn(this.goalLoop, this.goalGate, agent.id, conversation, inbound, onGoalTurn => runForOutcome(signal,
       onEnd => this.executeContextTurn(agent, inbound, signal, conversation, { onReady: acknowledge, onGoalTurn, onEnd, turnId, executionId }),
       error => noteTurnEnd(this.exceptions, agent.id, conversation, inbound, error))));
@@ -1940,9 +1940,7 @@ export class Orchestrator {
               source: "loop",
               attempt: inbound.map(message => message.text).join("\n").slice(0, 2_000),
               detail: event.reason,
-              ...(this.callerFor(agent.id)?.userId !== undefined
-                ? { principal: this.callerFor(agent.id)!.userId! }
-                : {}),
+              principal: personOf(this.callerFor(agent.id)),
             })
             .catch(() => {});
         }
@@ -2210,7 +2208,7 @@ export class Orchestrator {
       }));
       billQuestion({ usage: this.usage, spend: this.spendLimits }, {
         kind, agentId: agent.id, agentName: agent.profile.name, provider: profile.label, model: profile.model, usage: response.usage,
-        turnId: aside?.turnId, conversation: aside?.conversation, principal: guest ? undefined : this.callerFor(agent.id)?.userId,
+        turnId: aside?.turnId, conversation: aside?.conversation, principal: guest ? undefined : personOf(this.callerFor(agent.id)),
       }, guest);
       return response.content
         .filter((block): block is Anthropic.TextBlock => block.type === "text")
@@ -2341,10 +2339,10 @@ export class Orchestrator {
     const agent = this.registry.resolve(agentIdOrName);
     const conversation = options.conversation ?? MAIN_CONVERSATION;
     return this.registry.withContext(agent.id, conversation, async () => {
-    let receivedAt: string | undefined;
+    let receivedAt: string | undefined; const person = this.personFor(caller); // once, for the turn and its notes (INV-3378)
     const refused = this.bus.admitFromUser(agent.id, text, {
       conversation, ...(options.workRelation?{workRelation:options.workRelation}:{}), ...(options.work ? { work: options.work } : {}), ...(options.audit !== undefined ? { audit: options.audit } : {}),
-      ...admissionFields(options, caller?.userId),
+      ...admissionFields(options, caller?.userId, person),
       ...(options.sendNow ? { onQueued: (messageId: string) => {
         this.stopAgent(agent.id, "user", { conversation, messageId, principalId: caller?.userId });
       } } : {}),
@@ -2385,7 +2383,7 @@ export class Orchestrator {
           ...(last?.at !== undefined ? { at: last.at } : {}),
           // Taking notes on a person's conversation is that person's cost. A batch that
           // spans two people bills to neither — see Rememberer.payerOf.
-          ...(caller?.userId !== undefined ? { principal: this.options.personOf?.(caller.userId) ?? caller.userId } : {}),
+          ...(person !== undefined ? { principal: person } : {}),
         })
         .catch(() => {
           // Already logged inside; a second report here would be noise on a path nobody is watching.

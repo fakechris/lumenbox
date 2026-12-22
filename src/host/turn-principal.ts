@@ -10,9 +10,12 @@ import type { MemberStamp, OrgCaller } from "./org-reads.ts";
 
 type Caller = { userId?: string | undefined; personId?: string | undefined } | undefined;
 
-/** The caller of a turn for this sign-in, with the roster's id when it is another one. `personOf` is the roster's resolver. */
-export function turnCaller(userId: string, orgReader: MemberStamp | undefined, personOf?: (id: string) => string | undefined): OrgCaller {
-  const personId = personOf?.(userId);
+/**
+ * The caller of a turn for this sign-in, with the roster's id when it is another one. `resolved` is the id the message was
+ * admitted with (INV-3378), which stands for the whole turn and what follows it; `personOf`, the roster, only for a message without one.
+ */
+export function turnCaller(userId: string, orgReader: MemberStamp | undefined, personOf?: (id: string) => string | undefined, resolved?: string): OrgCaller {
+  const personId = resolved ?? personOf?.(userId);
   return { userId, orgReader, ...(personId !== undefined && personId !== userId ? { personId } : {}) };
 }
 

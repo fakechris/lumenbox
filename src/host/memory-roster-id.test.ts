@@ -153,3 +153,42 @@ test("a sign-in re-bound to another person takes nothing of the first one's with
     if (saved === undefined) delete process.env.AGENTBOX_HOME; else process.env.AGENTBOX_HOME = saved;
   }
 });
+
+test("who a turn is for is fixed when its message is admitted: a sign-in re-bound mid-turn moves neither its notes nor its bills", async () => {
+  const dir = tempDir("agentbox-memory-roster-");
+  const saved = process.env.AGENTBOX_HOME;
+  process.env.AGENTBOX_HOME = dir;
+  try {
+    const registry = new AgentRegistry(join(dir, "agents"));
+    const helper = registry.create({ name: "Helper" });
+    // `web:ada` is Ada's when she sends, and Bo's from the moment the model is first called.
+    let rebound = false;
+    const roster = (id: string): string | undefined => (rebound ? { "web:ada": "bo", ada: "ada", bo: "bo" } : { "web:ada": "ada", ada: "ada", bo: "bo" } as Record<string, string>)[id];
+    const usage = { input_tokens: 5, output_tokens: 2, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 };
+    const text = (said: string) => ({ id: "m", type: "message", role: "assistant", model: "fake", stop_reason: "end_turn", stop_sequence: null, usage,
+      content: [{ type: "text", text: said, citations: null }] }) as unknown as Anthropic.Message;
+    let orchestrator: Orchestrator | undefined;
+    const client = fakeModel(async ({ index }) => {
+      if (index === 0) {
+        rebound = true;
+        // A side call made during the turn (memory selection): billed to whoever the turn is for.
+        await (orchestrator as unknown as { askCheaply(agent: unknown, prompt: string, kind: string): Promise<unknown> }).askCheaply(helper, "pick one", "select");
+      }
+      return text("ok");
+    }, { create: () => text("[]") });
+    orchestrator = new Orchestrator({ registry, provider: { ...resolveProvider("anthropic"), label: "Fake", model: "fake" }, client, inbox: null, turns: null, personOf: roster });
+    // The memory extractor's input: whose exchange it notes, which is also who pays for it and whose record it feeds.
+    const noted: (string | undefined)[] = [];
+    const rememberer = (orchestrator as unknown as { rememberer: { record(exchange: { principal?: string }): Promise<void> } }).rememberer;
+    rememberer.record = async exchange => { noted.push(exchange.principal); };
+
+    await orchestrator.prompt(helper.id, "Draft the weekly-report", { userId: "web:ada" }, fixturePrompt({ userId: "web:ada" }, {}));
+    assert.equal(rebound, true, "the sign-in moved while the turn ran");
+    assert.deepEqual(noted, ["ada"], "memory owner: the person the turn was admitted for");
+    const billed = orchestrator.usage.since(0, Number.MAX_SAFE_INTEGER).filter(row => row.principal !== undefined);
+    for (const kind of ["turn", "select"]) assert.ok(billed.some(row => row.kind === kind), `billed: the ${kind}`);
+    assert.deepEqual([...new Set(billed.map(row => row.principal))], ["ada"], "usage owner: the same person");
+  } finally {
+    if (saved === undefined) delete process.env.AGENTBOX_HOME; else process.env.AGENTBOX_HOME = saved;
+  }
+});
