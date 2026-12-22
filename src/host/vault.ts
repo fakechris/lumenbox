@@ -330,9 +330,13 @@ export class Vault {
     return this.resolve(id, caller, now) === undefined ? undefined : this.secrets.find(s => s.id === id)?.username;
   }
 
-  /** The website logins this caller may fill, by the name it asks for and the sites each is for: what an agent is told when it names one that is not there. Never a value. */
-  loginsFor(caller: VaultCaller, now: Date = new Date()): { name: string; domains: string[] }[] {
-    return this.secrets.filter(secret => (secret.domains?.length ?? 0) > 0 && this.covers(secret.id, caller, now))
+  /**
+   * The website logins this caller may fill, by the name it asks for and the sites each is for: what an agent is told when
+   * it names one that is not there. `scopeGrants` answers for each name on its own: a box's grant of one says nothing of
+   * the next. Never a value.
+   */
+  loginsFor(caller: VaultCaller, scopeGrants: (id: string) => boolean, now: Date = new Date()): { name: string; domains: string[] }[] {
+    return this.secrets.filter(secret => (secret.domains?.length ?? 0) > 0 && this.covers(secret.id, { ...caller, scopeGrants: scopeGrants(secret.id) }, now))
       .map(secret => ({ name: commandName(secret.id), domains: [...secret.domains!] }));
   }
 

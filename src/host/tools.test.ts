@@ -924,6 +924,10 @@ test("a saved website login is filled whole, account name and password, and neit
       assert.match(theirs.text, /refused — bo_login is not a secret granted to you .*shop_login \(shop\.test\); bare_login \(shop\.test\)/);
       assert.doesNotMatch(theirs.text, /bo@example|ada@example|saved without/);
     }
+    // A name the box's bundle grants, with nothing saved under it: that grant is of the one name, and opens no other login to the list.
+    const bundled = { ...context, bundles: { grantsSecret: (_box: unknown, id: string) => id === "gone_login" } } as unknown as typeof context;
+    const gone = await dispatchTool("browser_fill_secret", { ref: "e1", secret: "gone_login" }, bundled);
+    assert.match(gone.text, /Site logins you may fill: shop_login \(shop\.test\); bare_login \(shop\.test\)\. Otherwise/);
     assert.equal(requests.length, 2, "nothing refused reaches the box");
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });

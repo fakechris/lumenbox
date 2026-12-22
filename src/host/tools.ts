@@ -3497,19 +3497,20 @@ async function invokeTool(name: string, input: Record<string, unknown>, context:
       const part = input.part === "username" ? "username" : "password";
       // A name is looked up at this person's own address first, as a command's secret is (INV-3380).
       const principal = vaultPrincipal(context.caller), address = context.vault.commandId(secretId, principal.principalId);
+      const inScope = (id: string) => context.bundles?.grantsSecret(boxOfAgent(context), id) === true;
+      const identity = { agentId: context.agent.id, agentName: context.agent.profile.name, ...principal };
       const asker = {
-        agentId: context.agent.id,
-        agentName: context.agent.profile.name, ...principal,
+        ...identity,
         // The box's bundles grant it (INV-420/INV-539); an agent's own scope is not a
         // subject of authority any more. See the RunOnHost path for the whole reason.
-        scopeGrants: context.bundles?.grantsSecret(boxOfAgent(context), secretId) === true,
+        scopeGrants: inScope(secretId),
       };
       const value = part === "username" ? context.vault.usernameOf(address, asker) : context.vault.resolve(address, asker);
       if (value === undefined && part === "username" && context.vault.covers(address, asker)) {
         return { text: outcomeLine("refused", `${secretId} was saved without an account name. Ask the person which account it is for`), isError: true };
       }
       if (value === undefined) {
-        const logins = context.vault.loginsFor(asker).map(login => `${login.name} (${login.domains.join(", ")})`);
+        const logins = context.vault.loginsFor(identity, inScope).map(login => `${login.name} (${login.domains.join(", ")})`);
         return {
           text: outcomeLine("refused", `${secretId} is not a secret granted to you (or does not exist). ${logins.length > 0 ? `Site logins you may fill: ${logins.slice(0, 20).join("; ")}. Otherwise ask` : "Ask"} the person to add it under Settings → Team → Secrets, granted to you and with the sites it may be filled into`),
           isError: true,
