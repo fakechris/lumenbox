@@ -677,7 +677,7 @@ test("a routine runs as the agent its record names, and a file's own word for it
   assert.deepEqual(runs, ["agent-ada"], "only Ada's own skill ran, as Ada");
   assert.equal(scheduler.runnerDecision({ slug: "adas-brief", runAs: "Ada" }).agent, "agent-ada");
   assert.equal(scheduler.runnerDecision({ slug: "orphan" }).agent, "agent-ops");
-  assert.match(scheduler.runnerDecision({ slug: "bobs-retro", runAs: "Ada" }).reason!, /nobody with the right to has set it.*POST \/api\/schedules\/runner.*Without the agent: line it runs as agent-ops/);
+  assert.match(scheduler.runnerDecision({ slug: "bobs-retro", runAs: "Ada" }).reason!, /nobody with the right to has set it.*Choose agent-ops\..*POST \/api\/schedules\/runner/);
   assert.equal(scheduler.runnerDecision({ slug: "adas-brief", runAs: "Someone Else" }).agent, "agent-ada", "set once, the file's line is not read again");
   for (const slug of ["bobs-retro", "orphan"]) {
     assert.ok(lines.some(line => line.startsWith(`${slug}: does not run — Ada can't run this automation`)), `refused and said so: ${lines.join(" | ")}`);

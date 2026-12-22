@@ -34,6 +34,6 @@ export function newRunner(deps: Pick<RunnerDeps, "defaultAgent" | "resolveAgent"
   // Nobody set a runner, and the file asks for one. Asking for the default is asking for what it gets anyway.
   if (fallback !== undefined && (runAs === fallback || deps.resolveAgent?.(runAs, boxId) === fallback)) return { agent: fallback };
   return { reason: `${runAs} can't run this automation: its file asks for that agent, and nobody with the right to has set it. ` +
-    `An agent sets itself by saving its own routine; naming another agent would borrow its permissions. ${ASSIGN}` +
-    (fallback === undefined ? " " + REPAIR_DEFAULT : ` Without the agent: line it runs as ${display(fallback)}.`) };
+    `An agent sets itself by saving its own routine; naming another agent would borrow its permissions. ` +
+    (fallback === undefined ? `${ASSIGN} ${REPAIR_DEFAULT}` : `Choose ${display(fallback)}. ${ASSIGN}`) };
 }
