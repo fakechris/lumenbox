@@ -352,6 +352,8 @@ export interface RoutineRun {
   deliverWhen?: DeliverWhen;
   /** A scheduled owner status, generated here without any turn text. */
   ownerStatus?: import("../i18n/locale.ts").Locale;
+  /** Only a complete selected snapshot, separate from draft turn text. */
+  selectedOwnerReport?: string | undefined;
   /** What the turn said, as `replySince` reads it. */
   said: string;
   silent?: { reason: string };
@@ -412,7 +414,8 @@ export const RECENT_CHAT_LINES = 12;
 export async function finishRoutineRun(run: RoutineRun, deps: RoutineDeliveryDeps): Promise<RoutineDelivery> {
   const at = (run.at ?? new Date()).toISOString();
   const status = run.ownerStatus !== undefined && run.deliver === "main" && run.deliverWhen === "always" && !!run.source;
-  const text = status ? tr("routine.ownerStatus", run.ownerStatus, {
+  const selected = status && (run.result === "blocked" || run.result === "failed") && run.selectedOwnerReport;
+  const text = status ? selected || tr("routine.ownerStatus", run.ownerStatus, {
     routine: run.slug.replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 80),
     why: tr("routine.ownerStatus." + (run.result ?? "unreported"), run.ownerStatus),
   }) : run.deliver === "main" ? run.said : run.said.trim();
@@ -424,7 +427,7 @@ export async function finishRoutineRun(run: RoutineRun, deps: RoutineDeliveryDep
   });
   const base: Omit<RoutineResultRecord, "verdict" | "reason"> = {
     id: randomUUID(),
-    ...(status ? { ownerStatus: true as const } : {}),
+    ...(status && !selected ? { ownerStatus: true as const } : {}),
     ...(run.source ? { source: run.source } : {}),
     slug: run.slug,
     at,
@@ -444,7 +447,7 @@ export async function finishRoutineRun(run: RoutineRun, deps: RoutineDeliveryDep
     deps.ledger.record({ ...base, ...suppressed, delivered: false });
     return suppressed;
   }
-  const resolution: RoutineResolution = status ? { verdict: "push_now", reason: "owner status only, no routine content" } : await resolveRoutineResult(
+  const resolution: RoutineResolution = status ? { verdict: "push_now", reason: selected ? "selected report for owner" : "owner status only, no routine content" } : await resolveRoutineResult(
     {
       slug: run.slug,
       text,
