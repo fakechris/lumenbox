@@ -118,11 +118,10 @@ export function mountClientApi(server: {
   appRedirects?: string | undefined;
   /** `AGENTBOX_PUSH_GATEWAY_URL` as given (config.ts): where phones are woken from; unset, LumenBox's own gateway (docs/110 §5). */
   pushGatewayUrl?: string | undefined;
-  /** The event ledger and routines' runs as the page reads them (ledgers.ts), and the allowance an ordinary wake keeps to (push.ts). */
+  /** The event ledger and routines' runs as the page reads them (ledgers.ts). */
   ledgers?: LedgerAccess;
   /** The shelf, an agent's skills and the routine switch, as the page has them (start.ts). */
   start?: StartAccess;
-  allowanceSpent?(agentId: string): boolean;
   /** Background runs as the page reads and stops them (fork-read.ts `forkAccess`, INV-2710). */
   forks?: ForkAccess;
   /** What the page's box lists read beyond the registry: the connections, and a person's personal computers (boxes.ts, INV-2752). */
@@ -366,7 +365,7 @@ export function mountClientApi(server: {
       of: id => devices.pushTargets(holds).find(target => target.credential.id === id)?.push,
       testSeq: id => changes.append({ type: "push-test", id, op: "upsert" }).seq,
     },
-    ...(server.ledgers !== undefined ? { ledgers: server.ledgers } : {}), ...(server.unread !== undefined ? { unread: server.unread } : {}), ...(server.allowanceSpent !== undefined ? { allowanceSpent: server.allowanceSpent } : {}),
+    ...(server.ledgers !== undefined ? { ledgers: server.ledgers } : {}), ...(server.unread !== undefined ? { unread: server.unread } : {}),
     receipts, ...(server.forks !== undefined ? { forks: server.forks } : {}), ...(server.start !== undefined ? { start: server.start } : {}),
     ...(server.pauses !== undefined ? { pauses: pauseAccess(server.pauses) } : {}),
   };

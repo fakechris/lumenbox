@@ -179,9 +179,9 @@ anything is still owed and the background run it waits on — which the page ope
   record of the same facts.
 - **Waking a phone** is one table (`src/push-gateway/wake-rules.ts`, docs/101 §2.1): an urgent
   item is the class `urgent`, which nothing holds back and which is never silent; an ordinary
-  needs-you goes through quiet hours (silently) and is held once its agent's daily allowance of
-  unprompted messages (`push-budget.ts`) is spent; a completion is counted on no allowance. The
-  allowance is read, never spent, by a wake.
+  needs-you goes through quiet hours (silently) and nothing holds it back; a completion is held
+  only by the device's level and its quiet hours. The daily allowance of unprompted messages
+  (`push-budget.ts`) caps an agent's chat messages, never a wake (INV-2795).
 
 A routine's own run history reaches `/api/v1` the same way: `GET /api/v1/routines/{id}/runs` is
 `routineRunsFor` (`src/web/routine-runs-routes.ts`), the function the page's

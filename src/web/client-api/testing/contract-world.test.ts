@@ -337,6 +337,9 @@ async function seedSentFiles(home: string, registry: import("../../../agents/reg
  * the Writer's routine `digest` (two runs, a window whose check found nothing new) and PatBot's `pat-digest`. With `urgent`,
  * the entry the urgent events left under "Needs you", and a routine `stuck` whose windows the paused Writer keeps skipping.
  */
+/** Not a real key: a value long enough for the outbound redactor to recognise (secret-scan.ts). */
+export const LIST_KEY = "fixture-list-key-0123456789";
+
 async function seedLedgers(home: string, agents: { writer: string; patBot: string }, urgent: boolean) {
   const { EventIntake } = await import("../../../host/event-intake.ts");
   const { routineConversation } = await import("../../../host/routine-session.ts");
@@ -360,7 +363,7 @@ async function seedLedgers(home: string, agents: { writer: string; patBot: strin
     { slug: "digest", at: at(120), event: "started", agent: agents.writer, conversation: routineConversation("digest"), deliver: "feishu:oc_news" },
     { slug: "digest", at: at(119), event: "finished", agent: agents.writer, result: "done", ms: 42_000, tokens: 900, said: "12 new subscribers this week." },
     { slug: "digest", at: at(60), event: "unchanged", agent: agents.writer, reason: "its check found nothing new: no new sign-ups" },
-    { slug: "digest", at: at(30), event: "started", agent: agents.writer, conversation: routineConversation("digest"), manual: true },
+    { slug: "digest", at: at(30), event: "started", agent: agents.writer, conversation: routineConversation("digest"), manual: true, check: "changed", checkSaid: `2 new sign-ups, list key ${LIST_KEY}` },
     { slug: "digest", at: at(29), event: "finished", agent: agents.writer, result: "failed", ms: 5_000, code: "turn_failed", reason: "the mailing list API answered 500" },
     { slug: "pat-digest", at: at(50), event: "started", agent: agents.patBot, conversation: routineConversation("pat-digest") },
     { slug: "pat-digest", at: at(49), event: "finished", agent: agents.patBot, result: "done", ms: 1_000 },
@@ -370,6 +373,9 @@ async function seedLedgers(home: string, agents: { writer: string; patBot: strin
     ] : []),
   ];
   writeFileSync(join(home, "schedules.jsonl"), `${runs.map(line => JSON.stringify(line)).join("\n")}\n`);
+  // A held value the check's own line repeats: what the API answers with is scrubbed of it (INV-2795). Granted to nobody, so it is in nobody's way.
+  const { Vault } = await import("../../../host/vault.ts");
+  new Vault(join(home, "vault.json"), join(home, "vault-audit.jsonl")).setSecret({ id: "LIST_KEY", value: LIST_KEY, grants: [] });
   if (urgent) {
     const { ExceptionLedger, noteUrgentEvent } = await import("../../../host/exceptions.ts");
     noteUrgentEvent(new ExceptionLedger(join(home, "exceptions.jsonl")), alert, "Disk alert (Writer) could not take an urgent event: db-1 disk at 99%");

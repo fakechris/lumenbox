@@ -26,6 +26,11 @@ export interface ImageState {
   /** The image reference the box was created from, e.g. fakechris/lumenbox:0.3.7; absent with no box. */
   runningRef?: string;
   runningId?: string;
+  /**
+   * The box's container itself. A recreate that failed left the box untouched only if this is the same after: the
+   * image id is not enough, since `--recreate` on the image it already runs replaces the container with one of the same image.
+   */
+  containerId?: string;
   /** The reference this app runs its box on. */
   expectedRef: string;
   expectedVersion?: string;
@@ -44,19 +49,19 @@ export interface ImageState {
 
 export async function imageState(manager: BoxManager, run: DockerRunner = docker): Promise<ImageState> {
   const expectedRef = manager.config.image;
-  const running = await run(["inspect", "--format", "{{.Config.Image}}|{{.Image}}", manager.config.containerName], 20_000).catch(() => undefined);
+  const running = await run(["inspect", "--format", "{{.Config.Image}}|{{.Image}}|{{.Id}}", manager.config.containerName], 20_000).catch(() => undefined);
   const expectedId = await run(["image", "inspect", "--format", "{{.Id}}", expectedRef], 20_000).catch(() => undefined);
   // The tag being here is not enough: an image for another platform cannot start, and is no more "ready" than a missing one.
   const needsPull = expectedId === undefined || await inspectImagePlatformProblem(run, expectedRef) !== undefined;
   if (running === undefined) return { expectedRef, ...(expectedId !== undefined ? { expectedId } : {}), available: false, needsPull };
-  const [recorded = "", runningId = ""] = running.split("|");
+  const [recorded = "", runningId = "", containerId = ""] = running.split("|");
   // A box that went back is recorded by image id; name it by a tag of that image when it has one.
   const tags = recorded.startsWith("sha256:") ? await run(["image", "inspect", "--format", "{{join .RepoTags \",\"}}", runningId], 20_000).catch(() => "") : "";
   const runningRef = tags.split(",").find(tag => tag !== "") ?? recorded;
   // The id decides when the expected image is here: the same tag rebuilt is an update, and a box
   // recorded by id that runs the expected image is not.
   const available = expectedId !== undefined ? runningId !== expectedId : runningRef !== expectedRef;
-  return { runningRef, runningId, expectedRef, ...(expectedId !== undefined ? { expectedId } : {}), available, needsPull };
+  return { runningRef, runningId, ...(containerId !== "" ? { containerId } : {}), expectedRef, ...(expectedId !== undefined ? { expectedId } : {}), available, needsPull };
 }
 
 /** A different image is an option in Settings. Only a proven protocol gap needs attention. */
@@ -165,8 +170,10 @@ export async function applyUpdate(deps: UpdateDeps, options: UpdateOptions = {})
     if (error instanceof RecreateRefusedError) return { outcome: "failed", detail: `${why} The existing box was left untouched.` };
     // Nothing to go back to when it never left: the pull that failed comes before the old
     // container is removed (INV-2801), so a recreate error usually leaves the working box in place.
+    // Untouched is the same container, not the same image: a forced recreate on the image it runs
+    // removes the old one and makes one of the same image, which may be the one that failed (INV-2822).
     const after = await deps.state().catch(() => undefined);
-    if (after !== undefined && before.runningId !== undefined && after.runningId === before.runningId) {
+    if (after?.containerId !== undefined && after.containerId === before.containerId) {
       return { outcome: "failed", detail: `${why} The existing box was left untouched.` };
     }
     return goBack(deps, before, `the new box could not be created: ${why}`);

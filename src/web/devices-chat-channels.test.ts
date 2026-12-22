@@ -10,7 +10,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { CustomConnectorStore } from "../host/custom-connectors.ts";
-import { appConnectorRoute, summarizeChatChannels } from "./app-connector-routes.ts";
+import { appConnectorRoute, hasChannelCredentials, summarizeChatChannels } from "./app-connector-routes.ts";
 import { NEXT_BOXES_JS } from "./next-boxes-ui.ts";
 import { runInNewContext } from "node:vm";
 import { NEXT_SET_DEVICES_JS } from "./next-set-devices-ui.ts";
@@ -43,6 +43,19 @@ test("summarizeChatChannels separates credentialsSet from running and strips sec
   assert.equal(serialized.includes("sec_feishu_must_not_leak"), false);
   assert.equal(serialized.includes("sec_ding_must_not_leak"), false);
   assert.equal(serialized.includes("tok_leak"), false);
+});
+
+test("a door's credentials are set exactly when the door could start: one answer for sign-in, the first screen and the channels page (INV-2822)", () => {
+  const set = (id: string, type: string, env: Record<string, string>) => hasChannelCredentials({ id, type }, id.toUpperCase().replace(/[^A-Z0-9]+/g, "_"), {}, env);
+  // Telegram starts from TELEGRAM_BOT_TOKEN only; a token under the door's own name starts nothing.
+  assert.equal(set("telegram", "telegram", { TELEGRAM_BOT_TOKEN: "t" }), true);
+  assert.equal(set("telegram-2", "telegram", { TELEGRAM_2_BOT_TOKEN: "t" }), false);
+  // A tailmsg door needs no credentials to start.
+  assert.equal(set("tailmsg", "tailmsg", {}), true);
+  // Feishu and DingTalk by the record id, both halves, saved in the config or in the environment; blank is not set.
+  assert.equal(set("feishu-work", "feishu", { FEISHU_WORK_APP_ID: "a", FEISHU_WORK_APP_SECRET: "b" }), true);
+  assert.equal(set("feishu-work", "feishu", { FEISHU_WORK_APP_ID: "a", FEISHU_WORK_APP_SECRET: " " }), false);
+  assert.equal(hasChannelCredentials({ id: "dingtalk", type: "dingtalk" }, "DINGTALK", { DINGTALK_CLIENT_ID: "a" }, { DINGTALK_CLIENT_SECRET: "b" }), true);
 });
 
 test("GET /api/chat-channels/summary exposes non-secret channel status to driver and admin, refuses viewer (INV-2779, INV-2797)", async () => {

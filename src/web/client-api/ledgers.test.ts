@@ -10,7 +10,7 @@ import assert from "node:assert/strict";
 import { conversationIdOf, messagesOf } from "./conversations.ts";
 import { routineConversation } from "../../host/routine-session.ts";
 import { SCOPE_NAMES } from "./schema.ts";
-import { server } from "./testing/contract-world.test.ts";
+import { LIST_KEY, server } from "./testing/contract-world.test.ts";
 
 type Event = { id: string; agentId: string; words?: string; source: { kind: string; name: string }; urgency: string; replyTo: { kind: string; chat?: string }; disposition: string; open: boolean;
   steps: { how: string; cause?: string; since?: string; by?: string }[]; background: { forkId: string; state: string }[]; conversationId?: string; routineId?: string };
@@ -95,6 +95,11 @@ test("the event ledger and a routine's runs: the page and /api/v1 say the same f
   assert.equal((await v1("listRoutineRuns", { id: "pat-digest" })).status, 404);
   assert.equal((await v1("listRoutineRuns", { id: "no-such-routine" })).status, 404);
 
+  // What the check said reaches a reader of chat text, with the held value it repeated scrubbed (INV-2795, INV-2822).
+  const checked = ((await v1("listRoutineRuns", { id: "digest" })).body.items as { check?: string; checkSaid?: string }[]).find(run => run.check === "changed");
+  assert.equal(checked?.checkSaid, "2 new sign-ups, list key [vault:LIST_KEY]");
+  assert.ok(!JSON.stringify((await v1("listRoutineRuns", { id: "digest" })).body).includes(LIST_KEY), "the held value is in no field of the answer");
+
   // INV-2795: A personal token with only `work:read` (no `chat:read`) must NOT receive event words, replyTo.chat,
   // conversationId, routine run output, checkSaid, or unchanged check reason.
   const workOnlyToken = (await box.mint({ principalId: "dee", label: "work-only", scopes: ["work:read"] })).token;
@@ -107,6 +112,7 @@ test("the event ledger and a routine's runs: the page and /api/v1 say the same f
   }
   const workOnlyRuns = (await v1("listRoutineRuns", { token: workOnlyToken, id: "digest" })).body as { items: { outcome: string; output?: string; reason?: string; checkSaid?: string; conversationId?: string }[] };
   assert.equal(workOnlyRuns.items.length, 3);
+  assert.ok(workOnlyRuns.items.some(run => (run as { check?: string }).check === "changed"), "the run that has a check line is among them");
   for (const run of workOnlyRuns.items) {
     assert.equal(run.output, undefined, "work:read token must not see run output");
     assert.equal(run.checkSaid, undefined, "work:read token must not see run checkSaid");

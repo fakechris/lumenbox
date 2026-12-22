@@ -116,7 +116,7 @@ function vaultAddForm(admin) {
   save.addEventListener("click", function () {
     var payload = {
       kind: vaultUi.kind,
-      value: secretInput.value.trim(),
+      value: secretInput.value, // as typed: a password may begin or end with a space (INV-2792)
       scope: scopeSel ? scopeSel.value : "personal",
     };
     if (vaultUi.kind === "website") {

@@ -14,6 +14,8 @@ import { PolicyGate } from "../host/policy.ts";
 import { BrowserSessionStore } from "../host/browser-session-store.ts";
 import { maskAccountIdentifier, revokeStoredBrowserSession, securityCenterRoute, type SecurityCenterContext, type SecurityCenterDeps } from "./security-center-routes.ts";
 import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+import vm from "node:vm";
+import { NEXT_SET_VAULT_JS } from "./next-set-vault-ui.ts";
 
 useTempDirCleanup();
 
@@ -317,6 +319,22 @@ test("INV-2792: personal install usability & box: migration, per-owner site isol
     }, { principalId: "u-admin", personalBoxId: "box-admin" });
     assert.equal(adminOverwriteAlice.status, 403);
     assert.equal(vault.resolve(aliceId, { agentId: "agent-a", principalId: "u-alice" }), "alice-pw");
+
+    // INV-2822: two long sites that differ only past the 64th character of their id are two secrets, not one overwriting the other.
+    const alice = { principalId: "u-alice", personalBoxId: "box-alice" };
+    const longSite = (region: string) => call("POST /api/secure-store/save", "driver", { kind: "website", domains: `quarterly-reports.department-of-regional-statistics.${region}.example.org`, value: `pw-${region}` }, alice);
+    const east = await longSite("east"), west = await longSite("west");
+    assert.notEqual(east.body.item.id, west.body.item.id);
+    assert.ok(east.body.item.id.length <= 64 && west.body.item.id.length <= 64);
+    assert.deepEqual([east.body.item.id, west.body.item.id].map(id => vault.resolve(id, { agentId: "agent-a", principalId: "u-alice" })), ["pw-east", "pw-west"]);
+    // A value of only spaces is no value.
+    const blank = await call("POST /api/secure-store/save", "driver", { kind: "website", domains: "blank.example.org", value: "   " }, alice);
+    assert.deepEqual([blank.status, blank.body.code], [400, "value-required"]);
+    // Somebody else's secret answers a save without a value exactly as one that does not exist: it cannot be probed (INV-2793).
+    const bob = { principalId: "u-bob", personalBoxId: "box-bob" };
+    const probe = async (id: string) => { const answer = await call("POST /api/secure-store/save", "driver", { kind: "website", id, domains: "github.com" }, bob); return [answer.status, answer.body.code]; };
+    assert.deepEqual(await probe(aliceId), await probe("site_nobody_github_com"));
+    assert.deepEqual(await probe(aliceId), [400, "value-required"]);
 });
 
 test("INV-2808: on an organisation the signed-out operator's page read and start leave box: grants alone, and its personal save is refused", async () => {
@@ -463,4 +481,27 @@ test("INV-2793: offline clear returns 503 & keeps records, members cannot touch 
   assert.equal(clearAdmin.body.clearedCount, 2);
   const clearedSubjects = ledgerActs.filter(a => a.act === "permissions.clear-browser").map(a => a.subject).sort();
   assert.deepEqual(clearedSubjects, ["box-alice", "box-team"]);
+});
+
+test("the Secure Store page sends a password as typed, spaces and all, as the server keeps it (INV-2792, INV-2822)", () => {
+  type Node = { value: string; kids: Node[]; type?: string; press?: () => void; appendChild(kid: Node): void; addEventListener(name: string, run: () => void): void; setAttribute(): void };
+  const inputs: Node[] = [];
+  const node = (tag: string): Node => {
+    const one: Node = { value: "", kids: [], appendChild(kid) { one.kids.push(kid); }, addEventListener(_name, run) { one.press = run; }, setAttribute() {} };
+    if (tag === "input") inputs.push(one);
+    return one;
+  };
+  const posted: Record<string, unknown>[] = [];
+  const ctx = vm.createContext({
+    el: (tag: string) => node(tag), t: (key: string) => key, labelled: (_text: string, control: Node) => control, render() {}, toast() {}, failed() {},
+    postJson: (_url: string, body: Record<string, unknown>) => { posted.push(body); return new Promise(() => {}); },
+  });
+  vm.runInContext(NEXT_SET_VAULT_JS, ctx);
+  const form = vm.runInContext("vaultAddForm(false)", ctx) as Node;
+  const [site, , , , secret] = inputs;
+  site!.value = "intranet.example.org";
+  secret!.value = "  pass phrase  ";
+  const save = form.kids.at(-1)!.kids[0]!;
+  save.press!();
+  assert.equal(posted[0]!.value, "  pass phrase  ");
 });

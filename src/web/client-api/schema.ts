@@ -366,7 +366,7 @@ export const SCHEMAS = {
     question: ref("InboxQuestion"),
     secret: ref("InboxSecret"),
     closeProposal: ref("InboxCloseProposal"),
-    urgent: flag("An urgent event, or the stall of a routine whose events are urgent: listed first, and it wakes a device inside quiet hours and past the daily allowance."),
+    urgent: flag("An urgent event, or the stall of a routine whose events are urgent: listed first, and it wakes a device inside quiet hours, with sound."),
     event: ref("LedgerEvent"),
     forkId: text("For an `approval` a background run asked for and waits on: that run, what `GET /forks/{id}` names, when the caller may read it."),
     routineId: text("For `routine-paused`: the routine, what `PATCH /routines/{id}` turns on again. Since 1.25."),

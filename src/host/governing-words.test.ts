@@ -57,7 +57,7 @@ test("long daily words crowd out nothing that governs: the first request and eve
 test("rules too many to keep whole are cut to the sentence that governs, a restated one is carried once, and the render says the record has the rest", () => {
   const first = word("e0#0", "Write the Ferncliff report.");
   const days = Array.from({ length: 30 }, (_, i) => word(`e0#${i + 1}`, `Day ${i + 2}: ${ROUTINE}Remember, never send a draft outside the office.`, i + 2));
-  const { words, omitted } = chooseGoverning([first, ...days], size, 1_500);
+  const { words, omitted } = chooseGoverning([first, ...days, word("e0#31", "Carry on.", 33)], size, 1_500);
   const rules = words.filter(one => /never send a draft/.test(one.text));
   assert.equal(rules.length, 1, "said every day, carried once");
   assert.equal(rules[0]!.source, "e0#30", "at its latest");
@@ -82,19 +82,24 @@ test("corrections retain the exact earlier words and their own anchors in both l
   }
 });
 
-test("INV-2798: many older rule-like messages never crowd out the latest ordinary user instruction under budget", () => {
+test("INV-2798, INV-2822: many older rule-like messages never crowd out the latest instruction, kept whole even when it has a rule word of its own", () => {
   const first = word("e0#0", "Build the quarterly briefing deck.");
   const oldRules = Array.from({ length: 29 }, (_, i) =>
     word(`e0#${i + 1}`, `Note ${i + 1}: always use palette variant ${i + 1} for chart series ${i + 1}. ${ROUTINE}`, i + 2),
   );
   const latest = word(
     "e0#30",
-    `Please draft the final Q4 executive summary covering revenue growth, customer retention, and regional expansion. ${"Include verified metrics for each region and link the source workbook. ".repeat(12)}`,
+    `Please draft the final Q4 executive summary covering revenue growth, customer retention, and regional expansion. ${"Include verified metrics for each region and link the source workbook. ".repeat(12)}Never round the totals.`,
     32,
   );
   const { words, omitted } = chooseGoverning([first, ...oldRules, latest], size, 4_000);
   assert.equal(words[0]!.source, "e0#0", "first request kept");
-  assert.equal(words.at(-1)!.source, "e0#30", "latest ordinary instruction must survive even with 29 older rule-like messages");
-  assert.equal(words.at(-1)!.text, latest.text, "latest ordinary instruction kept verbatim");
+  assert.equal(words.at(-1)!.source, "e0#30", "the latest instruction must survive even with 29 older rule-like messages");
+  assert.equal(words.at(-1)!.text, latest.text, "kept verbatim, not cut to its one rule sentence");
+  assert.equal(words.at(-1)!.shortened, undefined);
   assert.ok(size(words, omitted) <= 4_000, "stays within budget");
+  // Too long to fit whole, it is cut to what governs like any other rule, and still carried.
+  const huge = word("e0#30", `${"Include verified metrics for each region and link the source workbook. ".repeat(250)}Never round the totals.`, 32);
+  const cut = chooseGoverning([first, ...oldRules, huge], size, 4_000).words.at(-1)!;
+  assert.deepEqual([cut.source, cut.text, cut.shortened], ["e0#30", "… Never round the totals.", true]);
 });

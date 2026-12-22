@@ -9,6 +9,7 @@
  *   - Admin state mutations record an administration ledger act before taking effect.
  */
 
+import { createHash } from "node:crypto";
 import type { Grant, SecretView, Vault } from "../host/vault.ts";
 import type { CustomConnectorRecord } from "../host/custom-connectors.ts";
 import type { SiteSessionRecord } from "../protocol/browser-session.ts";
@@ -183,7 +184,14 @@ function ownerTagFor(ctx: SecurityCenterContext, scopeChoice: "organisation" | "
   return "personal";
 }
 
-function deriveSecretId(kind: "website" | "api", rawId: string, domains: string[], label: string, ownerTag: string): string {
+const SECRET_ID_MAX = 64;
+
+/**
+ * The id a save goes to. One longer than 64 characters keeps its start and ends in a hash of the whole, so two long
+ * addresses that differ only past the cut are two secrets, not one overwriting the other (INV-2822). A site saved
+ * before that under the cut id is still found there when the entry is for the same site.
+ */
+export function deriveSecretId(kind: "website" | "api", rawId: string, domains: string[], label: string, ownerTag: string, entries: readonly Pick<SecretView, "id" | "domains">[] = []): string {
   const explicit = rawId.trim();
   const base = explicit
     ? explicit
@@ -191,7 +199,12 @@ function deriveSecretId(kind: "website" | "api", rawId: string, domains: string[
       ? `site_${ownerTag}_${domains[0] ?? label}`
       : `${label}_${ownerTag}`;
   const slug = base.replace(/[^a-zA-Z0-9_]+/g, "_").replace(/^_+|_+$/g, "");
-  return (kind === "api" ? slug.toUpperCase() : slug.toLowerCase()).slice(0, 64);
+  const cased = kind === "api" ? slug.toUpperCase() : slug.toLowerCase();
+  if (cased.length <= SECRET_ID_MAX) return cased;
+  const cut = cased.slice(0, SECRET_ID_MAX);
+  if (kind === "website" && entries.some(entry => entry.id === cut && domains.length > 0 && (entry.domains ?? []).includes(domains[0]!))) return cut;
+  const hash = createHash("sha256").update(cased).digest("hex").slice(0, 8);
+  return `${cased.slice(0, SECRET_ID_MAX - hash.length - 1)}_${kind === "api" ? hash.toUpperCase() : hash}`;
 }
 
 export async function securityCenterRoute(deps: SecurityCenterDeps, ctx: SecurityCenterContext): Promise<boolean> {
@@ -236,7 +249,7 @@ export async function securityCenterRoute(deps: SecurityCenterDeps, ctx: Securit
     deps.vault.setSecret({
       id,
       ...(typeof body.description === "string" ? { description: body.description } : {}),
-      ...(typeof body.value === "string" && body.value !== "" ? { value: body.value } : {}),
+      ...(typeof body.value === "string" && body.value.trim() !== "" ? { value: body.value } : {}),
       grants,
       ...(body.kind === "git" ? { kind: "git" as const } : body.kind === null ? { kind: null } : {}),
       ...(Array.isArray(body.domains)
@@ -306,7 +319,7 @@ export async function securityCenterRoute(deps: SecurityCenterDeps, ctx: Securit
       ctx.send(400, apiError("security-personal-needs-person"));
       return true;
     }
-    const name = deriveSecretId(kind, String(body.id ?? ""), domains, label, ownerTagFor(ctx, scopeChoice));
+    const name = deriveSecretId(kind, String(body.id ?? ""), domains, label, ownerTagFor(ctx, scopeChoice), deps.vault.list());
 
     if (kind === "website" && domains.length === 0) {
       ctx.send(400, apiError("security-site-required"));
@@ -331,12 +344,17 @@ export async function securityCenterRoute(deps: SecurityCenterDeps, ctx: Securit
       return true;
     }
     const existing = deps.vault.list().find(item => item.id === id);
-    if (existing && !canSaveOverSecret(existing, ctx, scopeChoice)) {
-      ctx.send(403, apiError("security-secret-denied"));
+    const mayEdit = existing !== undefined && canSaveOverSecret(existing, ctx, scopeChoice);
+    // A value of only spaces is no value: nothing could sign in with it.
+    const hasValue = value.trim() !== "";
+    // A secret the caller may not save over answers as no secret does, so a save without a value cannot ask whether
+    // somebody else's exists (INV-2793): only a write onto it is refused.
+    if (!mayEdit && !hasValue) {
+      ctx.send(400, apiError("value-required"));
       return true;
     }
-    if (!existing && value.length === 0) {
-      ctx.send(400, apiError("value-required"));
+    if (existing && !mayEdit) {
+      ctx.send(403, apiError("security-secret-denied"));
       return true;
     }
 
@@ -360,7 +378,7 @@ export async function securityCenterRoute(deps: SecurityCenterDeps, ctx: Securit
     deps.vault.setSecret({
       id,
       description,
-      ...(value.length > 0 ? { value } : {}),
+      ...(hasValue ? { value } : {}),
       ...(account ? { username: account } : {}),
       grants,
       ...(kind === "website" ? { domains } : {}),

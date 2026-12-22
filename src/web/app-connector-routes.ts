@@ -40,6 +40,11 @@ export interface AppConnectorVault {
   removeSecret?(id: string): unknown;
 }
 
+/**
+ * Whether a door's credentials exist — in the environment or saved in the config — read by the names the doors themselves
+ * start from (server.ts): Feishu and DingTalk by the record id, uppercased; Telegram by `TELEGRAM_BOT_TOKEN` alone; a
+ * tailmsg door needs none. The one answer for the sign-in doors, the first screen and the chat channels page (INV-2822).
+ */
 export function hasChannelCredentials(
   record: { id: string; type: string },
   envBase: string,
@@ -52,8 +57,8 @@ export function hasChannelCredentials(
   };
   if (record.type === "feishu") return has(`${envBase}_APP_ID`) && has(`${envBase}_APP_SECRET`);
   if (record.type === "dingtalk") return has(`${envBase}_CLIENT_ID`) && has(`${envBase}_CLIENT_SECRET`);
-  if (record.type === "telegram") return has(`${envBase}_BOT_TOKEN`) || has("TELEGRAM_BOT_TOKEN");
-  return false;
+  if (record.type === "telegram") return has("TELEGRAM_BOT_TOKEN");
+  return record.type === "tailmsg";
 }
 
 /** One chat channel as the settings page reads it: no secret, and the connection its chip shows. */

@@ -8,6 +8,8 @@ var member = { id: "", creating: false, way: "", boxId: "", paused: {}, allTools
 
 function field(labelText, value, multiline) {
   var label = el("label", "", labelText), input = el(multiline ? "textarea" : "input");
+  // What the field started with is its default too: the Esc check compares against it, so a prefilled field is not a draft (INV-2822).
+  input.defaultValue = value || "";
   input.value = value || "";
   label.appendChild(input);
   return { label: label, input: input };
@@ -186,6 +188,8 @@ function memberStart() {
   $("view-title").addEventListener("click", function () { if (next.view === "chat" && chat.agentId) openMember(chat.agentId); });
   var avatar = $("chat-agent-avatar");
   if (avatar) avatar.addEventListener("click", function () { if (next.view === "chat" && chat.agentId) openMember(chat.agentId); });
+  // Captured: the drawer is the top layer, so its Esc runs before the panel's, the dock's and the composer's, which
+  // listen on the way back up, and stopping it here keeps one press from closing two layers (INV-2822).
   document.addEventListener("keydown", function (event) {
     if (event.key !== "Escape" || $("member").hidden) return;
     if (typeof event.stopImmediatePropagation === "function") event.stopImmediatePropagation();
@@ -202,7 +206,7 @@ function memberStart() {
     });
     if (hasDraft) return;
     closeMember();
-  });
+  }, true);
   loadPauses();
 }
 `;

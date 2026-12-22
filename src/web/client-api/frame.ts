@@ -119,8 +119,6 @@ export interface ClientApiDeps {
   pauses?: AgentPauseAccess;
   /** The template shelf, an agent's skills and the routine switch, as the page has them (start.ts); absent, those operations answer 404. */
   start?: StartAccess;
-  /** Whether an agent's daily allowance of unprompted messages is spent (push-budget.ts): what an ordinary wake keeps to (push.ts). */
-  allowanceSpent?(agentId: string): boolean;
   /** The roster person with this id, now; undefined once they are gone. */
   person(id: string): ClientPerson | undefined;
   installationMode(): "single-machine" | "organisation";
