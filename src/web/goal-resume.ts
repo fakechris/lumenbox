@@ -6,19 +6,26 @@
  * what the route itself uses, so the button and the press cannot disagree about either.
  */
 import type { ResumeProblem } from "../host/goal-loop.ts";
+import { recordUnowned } from "../host/turn-principal.ts";
 
 /**
  * Who a person acts on a task as: the roster person their door found for the session (INV-3420). A task keeps roster ids,
  * so that is what its requester and reviewer are compared with; the session's sign-in is never matched against a record,
- * since the record may have kept that name when it was somebody else's. The operator's page, which names nobody, acts as "web".
+ * since the record may have kept that name when it was somebody else's. The operator's page, which names nobody, acts as
+ * "web" — and so does an Admin on work whose requester the roster has nobody for (`recordUnowned`): nobody can act on it as
+ * theirs, and a reminder about it must still be something somebody can close (INV-3422).
  */
-export function taskActor(_task: { requester: string; reviewerId?: string } | undefined, by: string | undefined, person: string | undefined): string {
-  return by === undefined ? "web" : person ?? "web";
+export function taskActor(
+  task: { requester: string } | undefined, person: string | undefined, role: string,
+  principals: Parameters<typeof recordUnowned>[0], agents: { has(id: string): boolean },
+): string {
+  if (task !== undefined && role === "admin" && recordUnowned(principals, task.requester, id => agents.has(id))) return "web";
+  return person ?? "web";
 }
 
 /** Who a resume is asked as: the roster's person for the session. */
-export function resumeRequester(task: { requester: string }, by: string | undefined, person: string | undefined): string {
-  return taskActor(task, by, person);
+export function resumeRequester(_task: { requester: string }, by: string | undefined, person: string | undefined): string {
+  return by === undefined ? "web" : person ?? "web";
 }
 
 /** Whether this reader can pick the task's paused goal up now: they may drive its agent, and the loop would not refuse them for a reason it can know without changing anything. */

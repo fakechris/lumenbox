@@ -391,48 +391,36 @@ export const STEPS = [
     needs: 0,
   },
   {
-    name: "a linked sign-in can read the inactivity reminder but is told to switch accounts to act",
+    name: "a second sign-in of the same member acts on the inactivity reminder as the first does",
     when: c => c.meta.nudged?.length === 2 && !!c.meta.linkedSignIn,
     act: async c => {
+      // A task is its member's, by roster id (INV-3422): which of her sign-ins the session is changes nothing. This one is
+      // from before tasks kept that id, so it is nobody's to act on as theirs; the member here is an Admin, who closes it as
+      // the operator's page does. Nobody is told to switch accounts: no account is what the task belongs to.
       const [task] = c.meta.nudged, linked = await c.page.context().newPage();
       const operator = await c.page.context().browser().newContext({ viewport: { width: 1440, height: 900 }, extraHTTPHeaders: { authorization: "Bearer walk" } });
       const url = c.meta.base + "/?ui=next&lang=" + c.lang + "&agent=" + c.meta.agent;
-      const hint = c.t("ui.next.inbox.requesterSignIn");
-      const hasControls = async where => (await Promise.all(["ui.next.act.markDone", "ui.next.act.snooze"].map(key =>
-        where.getByRole("button", { name: c.t(key), exact: true }).count()))).some(Boolean);
+      const markDone = where => where.getByRole("button", { name: c.t("ui.next.act.markDone"), exact: true });
       try {
         await linked.setExtraHTTPHeaders({ "x-agentbox-user": c.meta.linkedSignIn });
         await linked.goto(url);
         await linked.locator("#to-read").click({ timeout: 10000 });
         const row = linked.locator("#view .row[data-to-read]", { hasText: task.title });
         await row.waitFor({ timeout: 5000 });
-        c.linkedRow = !(await hasControls(row)) && await row.getByText(hint, { exact: true }).isVisible();
-        await row.locator("button.open").click();
-        await linked.locator(".thread button.pin", { hasText: task.title }).click();
-        const foot = linked.locator("#panel-inner .foot");
-        await foot.waitFor({ timeout: 5000 });
-        c.linkedPanel = !(await hasControls(foot)) && await foot.getByText(hint, { exact: true }).isVisible();
-        await foot.getByRole("button", { name: c.t("ui.next.stopWork.more") }).click({ timeout: 5000 });
-        c.linkedAdminCanStop = await foot.getByRole("menuitem", { name: c.t("ui.next.stopWork.item") }).isVisible();
-        c.linkedDoneStatus = await linked.evaluate(async id => (await fetch("/api/tasks/update", {
-          method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ id, status: "done" }),
-        })).status, task.id);
+        c.linkedRow = await markDone(row).isVisible() && await row.getByText(c.t("ui.next.inbox.requesterSignIn"), { exact: true }).count() === 0;
         const local = await operator.newPage();
         await local.goto(url);
         await local.locator("#to-read").click({ timeout: 10000 });
         const operatorRow = local.locator("#view .row[data-to-read]", { hasText: task.title });
         await operatorRow.waitFor({ timeout: 5000 });
-        c.operatorCanMarkDone = await operatorRow.getByRole("button", { name: c.t("ui.next.act.markDone"), exact: true }).isVisible();
+        c.operatorCanMarkDone = await markDone(operatorRow).isVisible();
       } finally {
         await linked.close();
         await operator.close();
       }
     },
     expect: async c => [
-      ...want(c.linkedRow, "the linked sign-in's reminder must explain how to act instead of showing reminder buttons"),
-      ...want(c.linkedPanel, "opening the reminder must not put the refused buttons back in its panel"),
-      ...want(c.linkedAdminCanStop, "the linked admin must keep its separate Stop control"),
-      ...want(c.linkedDoneStatus === 409, "the linked sign-in must still be refused by the existing completion rule"),
+      ...want(c.linkedRow, "the member's other sign-in must be offered the same reminder buttons, and not be told to switch accounts"),
       ...want(c.operatorCanMarkDone, "the installation operator must keep its existing completion control"),
     ],
     needs: 0,

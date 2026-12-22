@@ -9,6 +9,7 @@
  * (a chat a card is sent to) keeps `userId`. Nothing downstream looks the name up again: by then it may be somebody else's.
  */
 
+import { HARNESS_ACTORS } from "./task-actors.ts";
 import type { MemberStamp, OrgCaller } from "./org-reads.ts";
 import { mayEnterBox } from "../box/membership.ts";
 import { roleAtLeast, type Principals } from "./principals.ts";
@@ -83,6 +84,15 @@ export function personMayDrive(principals: Pick<Principals, "byId">, id: string,
  * merge. A one-person installation holds one person under every name. Nothing here asks who holds a sign-in: a record
  * that kept one is nobody's, whoever signs in under it today.
  */
+/**
+ * Whether a record's person can be found at all: false for one that kept a name the roster has nobody under (a sign-in, from
+ * before records kept the roster id). Such work is nobody's to answer as theirs; an Admin still closes it, as the operator's
+ * page does, so a reminder about it never stands with nothing anybody can do (INV-3422).
+ */
+export function recordUnowned(principals: Pick<Principals, "byId" | "list">, kept: string, isAgent: (id: string) => boolean): boolean {
+  return principals.list().length > 0 && !isAgent(kept) && !HARNESS_ACTORS.has(kept) && recordPerson(principals, kept) === undefined;
+}
+
 export function recordIsFor(principals: Pick<Principals, "byId" | "list" | "installation">, kept: string, by: string): boolean {
   return kept === by || principals.installation().mode === "single-machine" || recordPerson(principals, kept) === by;
 }

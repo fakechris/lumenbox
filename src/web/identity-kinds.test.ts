@@ -120,7 +120,7 @@ test("a request that waits on one person is answered by that person; a sign-in o
   board.agents = { has: (id: string) => id === "agent-1" } as never;
   board.sameActor = (kept, by) => recordIsFor(principals, kept, by);
   /** The page's writer for a session, as the server names them. */
-  const writer = (signIn: string, id: string) => taskActor(board.get(id), signIn, principals.resolve(signIn).id);
+  const writer = (signIn: string, id: string) => taskActor(board.get(id), principals.resolve(signIn).id, principals.resolve(signIn).role, principals, board.agents!);
   const { task } = requestFrom(board, focus, principals, "web:ada", "m1", "Sign the form");
   board.update(task.id, { status: "blocked", note: "Which one?", options: ["A", "B"] }, "agent-1");
   assert.equal(board.get(task.id)?.wait?.on, "p-ada", "it waits on her, by roster id");

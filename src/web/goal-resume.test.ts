@@ -28,9 +28,12 @@ test("the page is told a goal can be picked up by the rule the press is held to:
 // A member signed in on the web drops, updates and objects to their own task under their roster id, which is what a task keeps (INV-2971, INV-3420).
 test("a person acts on a task as their roster person, whichever sign-in the session is", () => {
   const web = "web:ana@example.test";
-  assert.equal(taskActor({ requester: "p-ana" }, web, "p-ana"), "p-ana", "asked by the roster id: any sign-in of hers acts as it");
-  assert.equal(taskActor({ requester: web }, web, "p-ana"), "p-ana", "a task that kept this sign-in is not matched by it: the name may have been somebody else's then");
-  assert.equal(taskActor({ requester: "p-bo", reviewerId: "p-ana" }, web, "p-ana"), "p-ana", "her as its reviewer");
-  assert.equal(taskActor({ requester: "feishu:ou_ana" }, web, "p-ana"), "p-ana", "asked from another sign-in: that one's to act on (INV-2870)");
-  assert.equal(taskActor({ requester: "p-ana" }, undefined, undefined), "web", "the operator's own page names nobody");
+  const roster = { list: () => [{ id: "p-ana" }, { id: "p-bo" }], byId: (id: string) => ["p-ana", "p-bo"].includes(id) ? { id } : undefined } as never, agents = { has: (id: string) => id === "vic" };
+  const as = (requester: string, person: string | undefined, role = "driver") => taskActor({ requester }, person, role, roster, agents);
+  assert.equal(as("p-ana", "p-ana"), "p-ana", "asked by the roster id: any sign-in of hers acts as it");
+  assert.equal(as(web, "p-ana"), "p-ana", "a task that kept this sign-in is not matched by it: the name may have been somebody else's then");
+  assert.equal(as("p-ana", undefined), "web", "the operator's own page names nobody");
+  // Work whose requester the roster has nobody for is nobody's to act on as theirs; an Admin closes it as the operator's page does.
+  assert.deepEqual([as(web, "p-bo", "admin"), as("p-ana", "p-bo", "admin"), as("vic", "p-bo", "admin"), as("host", "p-bo", "admin")], ["web", "p-bo", "p-bo", "p-bo"],
+    "only for a requester that is no member, no agent and not the host");
 });
