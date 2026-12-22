@@ -42,11 +42,9 @@ export const NEXT_FOCUS_CSS = `${NEXT_LAND_CSS}
 .bubble-status::before { content: ""; width: 7px; height: 7px; border-radius: 50%; flex: none; }
 .bubble-status.status-need { color: var(--warn); } .bubble-status.status-need::before { background: var(--warn); }
 .bubble-status.status-done { color: var(--ok); } .bubble-status.status-done::before { background: var(--ok); }
-.decision-list { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
-.decision-item { display: flex; align-items: baseline; gap: 6px; font-size: 13.5px; line-height: 1.45; }
-.decision-mark { color: var(--muted); flex: none; }
-.decision-words.decision-done { text-decoration: line-through; color: var(--muted); }
-.decision-note { color: var(--soft); }
+.decision-item { list-style: none; }
+.decision-item.decision-done { color: var(--muted); text-decoration: line-through; }
+.decision-mark { color: var(--muted); }
 
 .side-needs-box { display: flex; flex-direction: column; gap: 4px; }
 .side-needs-box[hidden] { display: none; }
@@ -178,41 +176,35 @@ function renderFocusNeed(agent) {
 
 /**
  * A checklist in an agent's message (INV-2546): a badge — "Needs you" until every line is marked done — and each \`[ ]\` / \`[x]\`
- * line drawn once, where the message wrote it, beside the plain bullets around it (INV-2561); only a line the list did not hold
- * is added below. Each line is words with the mark the agent wrote, never a control (INV-2562): nothing the host records ties a
- * line to a task, and a title is only a guess — two pieces of work with one title swapped it, other work finishing struck the
- * list, and pressing a line opened another work's card. So the badge and the marks are as the agent wrote them; that they do
- * not follow the work once it is done is INV-2565, open until a line's task is recorded when the message is written.
+ * line of the list the message renders given a mark in place of its brackets (INV-2561). Only the brackets change: the line's
+ * own words, formatting, links and continuation lines stay as rendered, and nothing is drawn a second time. Each line is words
+ * with the mark the agent wrote, never a control (INV-2562): nothing the host records ties a line to a task, and a title is only
+ * a guess. So the badge and the marks are as the agent wrote them; that they do not follow the work once it is done is INV-2565,
+ * open until a line's task is recorded when the message is written.
  */
 function renderDecisionCheckpoints(node, decisions) {
   if (!decisions || !decisions.length) return;
-  var marked = /^\\s*\\[[ xX]\\]\\s+/, unplaced = decisions.slice();
-  if (node.querySelectorAll) {
-    Array.prototype.slice.call(node.querySelectorAll("li")).forEach(function (li) {
-      var text = li.textContent || "";
-      if (!marked.test(text) || !unplaced.length || text.replace(marked, "").trim().indexOf(unplaced[0].title) !== 0) return;
-      var nested = Array.prototype.slice.call(li.children || []).filter(function (kid) { return kid.tagName === "UL" || kid.tagName === "OL"; });
-      li.replaceChildren.apply(li, decisionItem(unplaced.shift()).concat(nested));
-      li.className = "decision-item";
-    });
-  }
+  if (node.querySelectorAll) Array.prototype.slice.call(node.querySelectorAll("li")).forEach(markChecklistLine);
   var allDone = decisions.every(function (item) { return !!item.addressed; });
   node.insertBefore(el("div", "bubble-status " + (allDone ? "status-done" : "status-need"), t(allDone ? "ui.next.need.addressed" : "ui.next.need.pending")), node.firstChild);
-  if (!unplaced.length) return;
-  var list = el("ul", "decision-list");
-  unplaced.forEach(function (item) {
-    var li = el("li", "decision-item");
-    decisionItem(item).forEach(function (part) { li.appendChild(part); });
-    list.appendChild(li);
-  });
-  node.appendChild(list);
 }
 
-/** One checklist line as the agent wrote it: its mark, its words (struck through when it marked it done), its note. */
-function decisionItem(item) {
-  var parts = [el("span", "decision-mark", item.addressed ? "☑" : "☐"), el("span", item.addressed ? "decision-words decision-done" : "decision-words", item.title)];
-  if (item.note) parts.push(el("span", "decision-note", item.note));
-  return parts;
+/** A rendered list item that opens with \`[ ]\` or \`[x]\`: the brackets become a mark; the rest of the item is not touched. */
+function markChecklistLine(li) {
+  var first = (function textIn(parent) {
+    for (var kid = parent.firstChild; kid; kid = kid.nextSibling) {
+      if (kid.nodeType === 3 && /\\S/.test(kid.nodeValue)) return kid;
+      if (kid.nodeType === 1 && kid.tagName !== "UL" && kid.tagName !== "OL") { var found = textIn(kid); if (found) return found; }
+    }
+    return null;
+  })(li);
+  var marker = first && /^\\s*\\[([ xX])\\]\\s+/.exec(first.nodeValue);
+  if (!marker) return;
+  var done = marker[1] !== " ";
+  first.nodeValue = first.nodeValue.slice(marker[0].length);
+  first.parentNode.insertBefore(el("span", "decision-mark", done ? "☑ " : "☐ "), first);
+  li.classList.add("decision-item");
+  if (done) li.classList.add("decision-done");
 }
 
 /** Sidebar inline pending preview + Snoozed / Resolved today counts (INV-2546). */

@@ -557,6 +557,29 @@ const fakeEl = (_tag: string, cls = "", text = ""): Fake => {
   };
   return node;
 };
+/** Just enough of the DOM for a rendered message: text and element nodes, siblings, classes, and the HTML they make. */
+class Dom {
+  childNodes: Dom[] = []; parentNode: Dom | null = null; nodeValue: string; href?: string;
+  private classes: string[];
+  constructor(readonly tagName: string, kids: Dom[] | string = [], cls = "") {
+    this.nodeValue = typeof kids === "string" ? kids : "";
+    this.classes = cls ? cls.split(" ") : [];
+    if (typeof kids !== "string") for (const kid of kids) this.appendChild(kid);
+  }
+  get nodeType() { return this.tagName === "#text" ? 3 : 1; }
+  get firstChild(): Dom | null { return this.childNodes[0] ?? null; }
+  get nextSibling(): Dom | null { const at = this.parentNode ? this.parentNode.childNodes.indexOf(this) : -1; return at >= 0 ? this.parentNode!.childNodes[at + 1] ?? null : null; }
+  get classList() { return { add: (name: string) => { if (!this.classes.includes(name)) this.classes.push(name); } }; }
+  get textContent(): string { return this.nodeType === 3 ? this.nodeValue : this.childNodes.map(kid => kid.textContent).join(""); }
+  appendChild(kid: Dom) { kid.parentNode = this; this.childNodes.push(kid); return kid; }
+  insertBefore(kid: Dom, before: Dom | null) { kid.parentNode = this; const at = before ? this.childNodes.indexOf(before) : -1; this.childNodes.splice(at < 0 ? this.childNodes.length : at, 0, kid); return kid; }
+  querySelectorAll(name: string): Dom[] { return this.childNodes.flatMap(kid => (kid.nodeType === 1 ? [...(kid.tagName === name ? [kid] : []), ...kid.querySelectorAll(name)] : [])); }
+  html(): string {
+    if (this.nodeType === 3) return this.nodeValue;
+    const attrs = (this.classes.length ? ` class="${this.classes.join(" ")}"` : "") + (this.href ? ` href="${this.href}"` : "");
+    return `<${this.tagName}${attrs}>${this.childNodes.map(kid => kid.html()).join("")}</${this.tagName}>`;
+  }
+}
 /** A card's own parts and, after them, what it folds behind "Show more" in the entry above the box (INV-2422). */
 const seen = (card: Fake): Fake[] => [...card.kids, ...(card.more?.kids ?? [])];
 const cardMore = pageFunction("cardMore", { el: fakeEl }), kept = pageFunction("kept", {});
@@ -4340,35 +4363,28 @@ test("top floating pill opens centered focus decision popover, a checklist in a 
   assert.deepEqual([landed.length, needState.focusOpen], [1, true], "a routine that is not running is no message: its card opens");
   needState.focusOpen = false; needState.replying = "";
 
-  // 3. A checklist in a message is the agent's words: nothing the host records ties a line to a task, so no line binds to one —
-  // not by title, whatever the board holds or its order (INV-2565 stays open for that) — and none is a control (INV-2562).
-  const sameTitle = (order: string[]) => ({ rows: order.map(id => ({ id, assigneeId: "ada", title: "Replace old dmg", status: id === "t1" ? "done" : "blocked", conversation: id === "t1" ? "main" : "topic-2" })) });
-  const draw = (next: unknown) => {
-    const pressed: string[] = [];
-    const page = { el: fakeEl, t, chat: { agentId: "ada", conversation: "main" }, next, waitsHere: () => true, openFocusNeed: (id: string) => pressed.push(id), openPanel: (id: string) => pressed.push(id) };
-    const render = pageFunction("renderDecisionCheckpoints", { ...page, decisionItem: pageFunction("decisionItem", page) }) as (node: Fake, decisions: unknown[]) => void;
-    const bubble = makeBox("msg");
-    render(bubble, [{ title: "Replace old dmg", note: "before Friday", addressed: false }, { title: "Review the tax rate", addressed: true }]);
-    return { bubble, pressed };
+  // 3. A checklist in a message (INV-2561/2562): the list the message renders keeps everything it renders — formatting, links,
+  // continuation lines — and only the [ ] / [x] brackets become a mark; nothing is drawn twice, nothing is a control, and no line is
+  // bound to a task (nothing the host records ties one to it, INV-2565), whatever the board holds.
+  const html = (tree: Dom) => tree.html();
+  const check = (markdown: Dom[], decisions: unknown[], rows: unknown[] = []) => {
+    const bubble = new Dom("div", markdown);
+    const page = { el: (tag: string, cls = "", words = "") => new Dom(tag, [new Dom("#text", words)], cls), t, next: { rows }, markChecklistLine: (li: Dom) => (pageFunction("markChecklistLine", page) as (li: Dom) => void)(li) };
+    (pageFunction("renderDecisionCheckpoints", page) as (node: Dom, decisions: unknown[]) => void)(bubble, decisions);
+    return html(bubble);
   };
-  const drawn = [draw(sameTitle(["t1", "t2"])), draw(sameTitle(["t2", "t1"])), draw({ rows: [] })];
-  const look = (bubble: Fake) => bubble.kids.map(kid => [kid.cls, kid.kids.map(li => li.kids.map(part => [part.cls, part.text, typeof part.press]))]);
-  assert.deepEqual(look(drawn[0]!.bubble), [["bubble-status status-need", []], ["decision-list", [
-    [["decision-mark", "☐", "undefined"], ["decision-words", "Replace old dmg", "undefined"], ["decision-note", "before Friday", "undefined"]],
-    [["decision-mark", "☑", "undefined"], ["decision-words decision-done", "Review the tax rate", "undefined"]],
-  ]]], "the badge and each line as the agent marked them, as words: nothing to press");
-  assert.deepEqual([look(drawn[1]!.bubble), look(drawn[2]!.bubble)], [look(drawn[0]!.bubble), look(drawn[0]!.bubble)], "two works with its title, in either order, or work in another conversation, change nothing");
-  // The message's own list holds the lines (INV-2561): each [ ] line becomes its item in place, beside the plain bullets; nothing is drawn twice.
-  const line = (text: string) => { const li = Object.assign(fakeEl("li", "", text), { textContent: text, children: [] as Fake[], className: "", replaceChildren(...kids: Fake[]) { li.kids.length = 0; li.kids.push(...kids); } }); return li; };
-  const raw = [line("[ ] Replace old dmg — before Friday"), line("The build is on the share"), line("[x] Log in to the supplier portal")];
-  const mixed = Object.assign(makeBox("msg"), { querySelectorAll: (sel: string) => (sel === "li" ? raw : []) });
-  const inPlace = { el: fakeEl, t, next: { rows: [] } };
-  (pageFunction("renderDecisionCheckpoints", { ...inPlace, decisionItem: pageFunction("decisionItem", inPlace) }) as (node: Fake, decisions: unknown[]) => void)(mixed, [{ title: "Replace old dmg", note: "before Friday", addressed: false }, { title: "Log in to the supplier portal", addressed: true }]);
-  assert.deepEqual(raw.map(li => [li.className, li.kids.map(kid => kid.cls)]), [["decision-item", ["decision-mark", "decision-words", "decision-note"]], ["", []], ["decision-item", ["decision-mark", "decision-words decision-done"]]]);
-  assert.deepEqual(mixed.kids.map(kid => kid.cls), ["bubble-status status-need"], "the badge, and no second list under the message");
-  const allMarked = makeBox("msg");
-  (pageFunction("renderDecisionCheckpoints", { ...inPlace, decisionItem: pageFunction("decisionItem", inPlace) }) as (node: Fake, decisions: unknown[]) => void)(allMarked, [{ title: "Signing", addressed: true }]);
-  assert.deepEqual([allMarked.kids[0]!.cls, allMarked.kids[0]!.text], ["bubble-status status-done", "ui.next.need.addressed"], "every line marked done: addressed");
+  const text = (value: string) => new Dom("#text", value), tag = (name: string, ...kids: Dom[]) => new Dom(name, kids);
+  // Formatting: the bold title is kept, and the line is not appended again below the list.
+  assert.equal(check([tag("ul", tag("li", text("[ ] "), tag("strong", text("确认方案"))), tag("li", text("[x] done")))], [{ title: "**确认方案**", addressed: false }, { title: "done", addressed: true }]),
+    '<div><div class="bubble-status status-need">ui.next.need.pending</div><ul><li class="decision-item"><span class="decision-mark">☐ </span><strong>确认方案</strong></li><li class="decision-item decision-done"><span class="decision-mark">☑ </span>done</li></ul></div>');
+  // A continuation line stays, and a plain bullet beside it is untouched.
+  assert.equal(check([tag("ul", tag("li", text("[ ] 确认方案"), tag("br"), text("\n请重点核对第三项预算。")), tag("li", text("plain")))], [{ title: "确认方案", addressed: false }]),
+    '<div><div class="bubble-status status-need">ui.next.need.pending</div><ul><li class="decision-item"><span class="decision-mark">☐ </span>确认方案<br></br>\n请重点核对第三项预算。</li><li>plain</li></ul></div>');
+  // A link in a loose list's paragraph stays a link; every line marked done is addressed; same-titled work on the board, in either order, binds nothing.
+  const linked = (rows: unknown[]) => check([tag("ul", tag("li", text("\n"), tag("p", text("[x] 看 "), Object.assign(tag("a", text("文档")), { href: "https://example.com/a" }), text(" 再定"))))], [{ title: "看 [文档](https://example.com/a) 再定", addressed: true }], rows);
+  const same = (order: string[]) => order.map(id => ({ id, assigneeId: "ada", title: "看文档再定", status: id === "t1" ? "done" : "blocked" }));
+  assert.equal(linked([]), '<div><div class="bubble-status status-done">ui.next.need.addressed</div><ul><li class="decision-item decision-done">\n<p><span class="decision-mark">☑ </span>看 <a href="https://example.com/a">文档</a> 再定</p></li></ul></div>');
+  assert.deepEqual([linked(same(["t1", "t2"])), linked(same(["t2", "t1"]))], [linked([]), linked([])], "the board's work, in any order, changes nothing");
 
   // 4. Expired questions remain part of the record.
   // "Expired" is remembered by the question's id (INV-2849); by its words only when nothing names it.
