@@ -15,6 +15,7 @@ import { commandPrefix, prefixCovers } from "./command-prefix.ts";
 import type { LocalReach } from "./local-reach.ts";
 import { ownRun } from "./run-result.ts";
 import { PolicyGate } from "./policy.ts";
+import { lazyRuleStore, RuleStore } from "./rules.ts";
 import { ThisComputer } from "./this-computer.ts";
 import { buildTools, dispatchTool } from "./tools.ts";
 
@@ -49,6 +50,8 @@ interface World {
   sandbox: Map<string, Buffer>;
   call: (agent: "ada" | "bob", name: string, input: Record<string, unknown>, extra?: Record<string, unknown>) => ReturnType<typeof dispatchTool>;
   approve: (scope?: "once" | "session" | "always", prefix?: boolean) => void;
+  /** The operator writes a rule file; the gate reads it from the next call on. */
+  writeRule: (name: string, body: string) => void;
 }
 
 function world(): World {
@@ -90,7 +93,9 @@ function world(): World {
     downloadFile: async (path: string) => { const bytes = sandbox.get(path); if (bytes === undefined) throw new Error(`${path} does not exist`); return { path, size: bytes.length, media_type: "text/plain", base64: bytes.toString("base64") }; },
     listDir: async (path: string) => { if (sandbox.has(path)) throw new Error(`${path} is not a directory`); return { path, entries: [...sandbox].filter(([name]) => dirname(name) === path).map(([name, bytes]) => ({ name: name.slice(path.length + 1), type: "file", size: bytes.length })) }; },
   } as unknown as BoxClient;
-  const gate = new PolicyGate({ path: join(home, "policy.jsonl"), limits: { budgetWindowHours: 24, wakesPerWindow: 30, wakeWindowMinutes: 10, approvalRequiredTools: [], approvalRequiredCommands: [] } });
+  let rules: RuleStore | undefined;
+  const writeRule: World["writeRule"] = (name, body) => { const dir = join(home, "rules"); mkdirSync(dir, { recursive: true }); writeFileSync(join(dir, `${name}.md`), body); rules = new RuleStore(dir); };
+  const gate = new PolicyGate({ path: join(home, "policy.jsonl"), limits: { budgetWindowHours: 24, wakesPerWindow: 30, wakeWindowMinutes: 10, approvalRequiredTools: [], approvalRequiredCommands: [] }, rules: lazyRuleStore(() => rules) });
   const reach = { up: true, state: () => store.read(), online: () => reach.up, computerName: () => "Chris的MacBook Pro", daemon: () => (reach.up ? daemon : undefined), hosts: () => ["registry.npmjs.org"] };
   const names = { ada: "Ada", bob: "Bob" };
   let seq = 0;
@@ -103,7 +108,7 @@ function world(): World {
     assert.ok(waiting !== undefined, "a card is waiting");
     assert.equal(gate.grant(waiting.id, "user:chris", scope, { prefix }), true);
   };
-  return { home, ada: "ada", bob: "bob", project, contracts, pictures, store, gate, reach, ran, sandbox, call, approve };
+  return { home, ada: "ada", bob: "bob", project, contracts, pictures, store, gate, reach, ran, sandbox, call, approve, writeRule };
 }
 
 test("an agent with no folder is offered nothing, and one with a folder gets three tools and not the old door", () => {
@@ -233,6 +238,25 @@ test("run without asking: this agent, this folder; the card goes, the record nam
     assert.ok((await w.call("ada", "local_run", { command: "curl https://example.com/x" }, { turnId: "turn-tainted" })).approval !== undefined);
     assert.equal(w.gate.revokeLocal("ada", w.project), 1);
     assert.ok((await w.call("ada", "local_run", { command: "ls" })).approval !== undefined, "disconnected: it asks again");
+  } finally {
+    rmSync(w.home, { recursive: true, force: true });
+  }
+});
+
+test("an operator's ask rule written after a run-without-asking rule asks at that command; the folder rule still answers the rest", async () => {
+  const w = world();
+  try {
+    w.gate.setLocalRule("ada", "Ada", { kind: "folder", folder: w.project }, "user:chris");
+    assert.equal((await w.call("ada", "local_run", { command: "./deploy prod" })).approval, undefined, "before the rule the folder rule answers");
+    w.writeRule("ask-deploy", "---\neffect: ask\ntool: local_run\ncommand: ./deploy\n---\nA person looks at every deploy.\n");
+    const asked = await w.call("ada", "local_run", { command: "./deploy prod" });
+    assert.ok(asked.approval !== undefined, asked.text);
+    assert.match(w.gate.pending().at(-1)?.description ?? "", /\[rule ask-deploy\]/, "the card names the rule that asked");
+    assert.equal(w.gate.pending().at(-1)?.local?.prefix, undefined, "and offers no answer by pattern, which would not answer the rule");
+    w.approve("always", true);
+    assert.equal((await w.call("ada", "local_run", { command: "./deploy prod" })).approval, undefined, "an 'always' given on that card is for this exact command, and holds");
+    assert.ok((await w.call("ada", "local_run", { command: "./deploy staging" })).approval !== undefined, "another deploy asks again");
+    assert.equal((await w.call("ada", "local_run", { command: "make all" })).approval, undefined, "a command the new rule is not about runs as before");
   } finally {
     rmSync(w.home, { recursive: true, force: true });
   }
