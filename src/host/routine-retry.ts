@@ -35,8 +35,10 @@ export interface NamedFailure {
   reason: string;
   held?: RoutineHold;
   urgency?: Urgency;
-  /** An organisation's routine that keeps its schedule and backs off (INV-3003): said so, once per failure window. */
+  /** A routine its failures never pause (K = 0, INV-2816): said once per failure window, from the exception episode. */
   continuing?: true;
+  /** And it waits longer between windows while it fails (an organisation's, routine-backoff.ts, INV-3003): its words say so. */
+  backsOff?: true;
 }
 
 export function buildNamedFailure(
@@ -60,8 +62,9 @@ export function buildNamedFailure(
 }
 
 /**
- * Tells a person when a routine run fails (and is not about to auto-retry) or gets paused by the host after repeated failures.
- * Delivered to the routine's chat (or its agent's owner / admins when it has no chat) as something that needs a person.
+ * Says a routine's failure: that the host paused it, that its failure window opened, or — for a routine whose file says its
+ * events are urgent — that a run failed. Which of those is said at all, and as what, is the caller's (routine-notices.ts).
+ * Delivered to the routine's escalation chat, or its agent's owner / admins when it has none; never to its business chat.
  */
 export async function explainFailure(
   deps: {
@@ -75,7 +78,7 @@ export async function explainFailure(
   },
   failure: NamedFailure
 ): Promise<void> {
-  const key = failure.held !== undefined ? "routine.failed.held" : failure.continuing ? "routine.failed.continuing" : "routine.failed";
+  const key = failure.held !== undefined ? "routine.failed.held" : failure.continuing ? (failure.backsOff ? "routine.failed.continuing" : "routine.failed.unpaused") : "routine.failed";
   const text = (locale: Locale): string => tr(key, locale, { routine: failure.name, reason: failure.reason });
   deps.onPage?.(text);
   // Decouple failure escalation from business deliver (INV-2960): route to explicit escalate chat or owner/admins, never business deliver.

@@ -80,7 +80,7 @@ import {
 } from "./resume.ts";
 import { reconcileCustody, recoveryReporter } from "./recovery-interrupt.ts";
 import { cutBeforeFirstStep, resumeMarkerOf, recoveryTurns } from "./resume-shape.ts";
-import { approvalsHolding, describeHolding, openTurnsOf } from "./approval-wait.ts"; import { OUTBOX_FILE, OutboxDrafts } from "./outbox-drafts.ts";
+import { approvalsHolding, describeHolding, goalWaits, openTurnsOf } from "./approval-wait.ts"; import { OUTBOX_FILE, OutboxDrafts } from "./outbox-drafts.ts";
 import { workReviewer } from "./work-brief.ts";
 import { AgentRegistry, type AgentRecord } from "../agents/registry.ts"; import { permissionsInEffect } from "../agents/config-versions.ts";
 import { TemplateImportAccessDenied, TemplateImportPlanner, type TemplateImportOptions, type TemplateImportPlan, type TemplateImportRequest, type TemplateImportResult } from "./template-import-planner.ts";
@@ -289,7 +289,8 @@ export interface OrchestratorOptions {
   ownerOfAgent?: (agentId: string) => string | undefined;
   chatKeyFor?: (conversation: string) => string | undefined;
   routineChat?: (conversation: string, chatKey: string | undefined) => void;
-  pendingQuestions?: (agentId: string, conversation: string) => number;
+  /** What an agent asked a person in a conversation and still waits on — a question, a secret, a desktop (INV-2075). */
+  personWaits?: (agentId: string, conversation: string) => number;
   /**
    * A principal id as the roster shows it, so an operator rule can be written about a
    * person by name (INV-156). Absent leaves rules id-only, which still works.
@@ -1034,8 +1035,7 @@ export class Orchestrator {
       bus: this.bus,
       busy: (agentId, conversation) => [
         ...(this.hasOpenTurn(agentId, conversation) ? ["这个会话里有一个回合还没有收尾"] : []),
-        ...approvalsHolding(openTurnsOf(this.turns, this.steps), agentId, conversation, this.policy.pending()).map(held => describeHolding(held, Date.now())), // this conversation's only, as a context switch (INV-1622, INV-2659)
-        ...((this.options.pendingQuestions?.(agentId, conversation) ?? 0) > 0 ? ["有一个提问在等你回答"] : []),
+        ...goalWaits(openTurnsOf(this.turns, this.steps), agentId, conversation, this.policy.pending(), this.options.personWaits?.(agentId, conversation) ?? 0), // this conversation's only (INV-1622, INV-2075)
       ],
       wakeGate: id => goalWakeGate(this.policy, id, this.registry.tryGet(id)?.profile.name ?? id, !!this.bus.pauseOf(id)),
       durableState: (agentId, conversation) => this.registry.readDurableState(agentId, workStateConversation(this.bus.workAttention?.get(agentId, conversation), conversation)),

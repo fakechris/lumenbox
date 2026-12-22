@@ -79,3 +79,29 @@ test("a request for a folder on this computer is never \"allowed\" from a phone 
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+// INV-2873: a routine's run asked, ended, and nobody waited; its answer was posted into the main conversation as "make the same call
+// again now", where it was held behind unrelated work or replayed there, spending a "once" grant the routine's next run needed.
+test("an answer goes back to the work that asked; a turn with no work (a routine's run) gets none, and its next run's same call finds the grant", () => {
+  const dir = tempDir("consent-return-"), path = join(dir, "policy.jsonl");
+  const gate = new PolicyGate({ path, limits: { budgetWindowHours: 24, wakesPerWindow: 30, wakeWindowMinutes: 10, approvalRequiredTools: [], approvalRequiredCommands: ["rm "] } });
+  const told: { conversation: string; work?: unknown; text: string }[] = [];
+  const deps = { policy: gate, parked: () => false, deliverSystem: (_agent: string, text: string, conversation: string, work?: unknown) => { told.push({ conversation, text, ...(work !== undefined ? { work } : {}) }); } };
+  const routineCall = { kind: "tool", agentId: "ada", agentName: "Ada", tool: "bash", input: { command: "rm -rf /tmp/weekly-report" } } as PolicyRequest;
+  const ask = (request: PolicyRequest) => { const decision = gate.check(request); assert.ok(!decision.allow && decision.approval !== undefined); return decision.approval.id; };
+  try {
+    for (const scope of ["once", "session"] as const) {
+      assert.ok(answerApproval(deps, { id: ask(routineCall), allow: true, scope, decider: "user:chris" }));
+      assert.equal(told.length, 0, `allowed ${scope}: nothing is posted anywhere — no turn waits on it`);
+      assert.equal(gate.check(routineCall).allow, true, `the routine's next run makes the same call and it is allowed (${scope})`);
+    }
+    assert.ok(answerApproval(deps, { id: ask({ ...routineCall, input: { command: "rm -rf /tmp/other" } } as PolicyRequest), allow: false, scope: "once", decider: "user:chris" }));
+    assert.equal(told.length, 0, "refused: recorded, and nothing posted either");
+
+    const work = { id: "w-1", owner: "ada", conversation: "feishu:oc_team", generation: 1, epoch: 0 };
+    assert.ok(answerApproval(deps, { id: ask({ ...routineCall, input: { command: "rm -rf /tmp/draft" }, returnTo: { work, conversation: "feishu:oc_team" } } as PolicyRequest), allow: true, scope: "once", decider: "user:chris" }));
+    assert.equal(told.length, 1);
+    assert.deepEqual([told[0]!.conversation, told[0]!.work], ["feishu:oc_team", work], "a person's turn hears it in its own conversation, on its own work");
+    assert.match(told[0]!.text, /rm -rf \/tmp\/draft/);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});

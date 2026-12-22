@@ -4,7 +4,7 @@
      status: current
      covers: approval
      audience: user
-     updated: 2026-12-18
+     updated: 2026-12-21
 -->
 # Approvals
 
@@ -126,6 +126,8 @@ cannot get any other way.
 - A request ends with what it was for. When the work is cancelled, the agent's turn is stopped
   or the agent is removed, its requests are withdrawn and leave "Needs you" at once.
 - *This session* lasts until the app restarts.
+- A request a routine's run made is answered for its next run: that run's same step uses your
+  answer. Nothing is posted into a conversation, because the run that asked has already ended.
 - An agent's *allowed* never lifts an *ask* or a *deny* your organisation set.
 - Some tools that only talk to you are allowed or off, never *ask me*.
 - Full access never lifts a *deny* your organisation set (an organisation that needs a hard line

@@ -4,7 +4,7 @@
      status: current
      covers: routine
      audience: user
-     updated: 2026-12-07
+     updated: 2026-12-21
 -->
 # Automations
 
@@ -136,7 +136,11 @@ with a valid secret. Turn it on and resend the POST. A call that finds the routi
 ## Limits
 
 - A routine that fails 3 times in a row (or the number you set) is paused, with the last
-  failure as the reason, until someone presses *Turn on*.
+  failure as the reason, until someone presses *Turn on*. You are told once, when it is paused;
+  a single failed run before that is in its runs and in the list of what went wrong, and tells
+  nobody. A routine whose file says its events are urgent tells you of each failure.
+- A routine set never to pause (*Pause after failures in a row* 0) keeps its schedule; its first
+  failure is said once, as an ordinary notice, and once more when a run succeeds again.
 - On an organisation server a failing routine is not paused unless an Admin set *Pause after
   failures in a row* themselves. It keeps its schedule and waits longer while it keeps failing:
   the usual interval, then twice it, four times, up to an hour (or the interval itself, if that

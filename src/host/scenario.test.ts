@@ -8299,3 +8299,52 @@ test("INV-3090: a missing fork verdict returns to the parent without replay and 
     } finally { episode.cleanup(); }
   }
 });
+
+// INV-2075: a goal's continuation that asked a person and then ended silent was read as empty output — a failed continuation,
+// retried with backoff, a strike towards pausing the goal — and the next continuation could start before the person answered.
+for (const asks of ["an approval", "a secret"] as const) test(`a goal continuation that asks for ${asks} and ends silent waits for the person: no failure counted, nothing more until they answer (INV-2075)`, async () => {
+  const { secretAsker } = await import("../web/secret-routes.ts");
+  const { goalWaits } = await import("./approval-wait.ts");
+  const dir = tempDir("agentbox-goal-asks-");
+  const tasks = new TaskStore(join(dir, "tasks.jsonl"));
+  const policy = new PolicyGate({ path: join(dir, "policy.jsonl"),
+    limits: { budgetWindowHours: 24, wakesPerWindow: 30, wakeWindowMinutes: 10, approvalRequiredTools: [], approvalRequiredCommands: [], tierGate: "off" } });
+  const secrets = new PersonWaits<import("../web/secret-requests.ts").SecretRequest>(null);
+  let wakes = 0;
+  const result = await runEpisode({
+    team: [{ name: "Ada", toolPermissions: { tools: { bash: "ask" } } }], says: [], tasks, policy,
+    askSecret: secretAsker({ pending: secrets, broadcast() {}, toChat: () => undefined, publicUrl: () => undefined, log() {} }),
+    goalLoop: ({ bus, registry }) => new GoalLoop({
+      tasks, modelRecoveryRoot: registry.root, agentName: id => registry.tryGet(id)?.profile.name, bus,
+      // The orchestrator's own wait list (orchestrator.ts `busy`), over this episode's gate and waits.
+      busy: (agentId, conversation) => goalWaits(undefined, agentId, conversation, policy.pending(),
+        secrets.list().filter(wait => wait.agentId === agentId && (wait.conversation ?? "main") === conversation).length),
+      wakeGate: () => ({ allowed: true }), durableState: (agentId, conversation) => registry.readDurableState(agentId, conversation),
+      notify: async () => {}, log: () => {},
+      schedule: (fn, ms) => { const timer = setTimeout(fn, Math.min(ms, 10)); return { cancel: () => clearTimeout(timer) }; },
+    }),
+    script: ({ messages }) => {
+      if (!/Continue working toward goal/.test(JSON.stringify(messages.at(-1)?.content ?? ""))) return wakes > 1 ? { say: "Ready." } : undefined; // silent after asking
+      wakes++;
+      if (wakes > 1) return { say: "Ready." };
+      return asks === "an approval" ? { call: "bash", input: { command: "echo ready" } } : { call: "AskSecret", input: { id: "REPORT_KEY", description: "For the weekly report." } };
+    },
+    drive: async ({ frontId, goalLoop }) => {
+      const task = tasks.create({ title: "weekly report", requester: "person", assigneeId: frontId, conversation: "main", pursuit: newPursuit({ objective: "write the weekly report", workId: "asks-goal" }) })!;
+      goalLoop!.rearm();
+      const asked = () => asks === "an approval" ? policy.pending() : secrets.list();
+      await settled(() => wakes === 1 && asked().length === 1 && (tasks.get(task.id)!.pursuit!.spent.activeMs > 0 || tasks.get(task.id)!.pursuit!.spent.cost > 0));
+      await new Promise(resolve => setTimeout(resolve, 300)); // a retry or a second continuation would have come by now
+      const pursuit = tasks.get(task.id)!.pursuit!;
+      assert.deepEqual([wakes, pursuit.status, pursuit.spent.errorStreak ?? 0, asked().length], [1, "active", 0, 1], "one continuation, still active, no failure counted, the request still waiting");
+
+      // The person answers; the goal goes on.
+      if (asks === "an approval") policy.deny(policy.pending()[0]!.id, "user:person");
+      else secrets.withdraw(() => true, "asker-withdrew", "user:person");
+      goalLoop!.onTaskChanged(tasks.get(task.id)!);
+      await settled(() => wakes === 2);
+      tasks.setPursuit(task.id, p => ({ ...p, status: "paused", pausedReason: "person" }), "test ends", "person");
+    },
+  });
+  result.cleanup(); rmSync(dir, { recursive: true, force: true });
+});

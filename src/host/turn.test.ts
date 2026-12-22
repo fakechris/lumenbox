@@ -290,7 +290,16 @@ test("a goal continuation turn: the pursuit's workId, a host inbound entry, unde
       askSecret: () => { requested = true; return "in the app"; }, onGoalTurn: report => reports.push(report),
     });
     assert.ok(requested, "the continuation requested the secret");
-    assert.equal(reports.at(-1)?.how, "empty_output", "keep Goal backoff for confirmations the scheduler does not track as questions");
+    assert.equal(reports.at(-1)?.how, "waiting_confirmation", "a secret asked for is waited on like a question: never empty output, never a failure to retry (INV-2075)");
+
+    const needsDesktop = stubClient([message([toolUseBlock("HandOverDesktop", { instruction: "Sign in to the portal.", reason: "auth" })], "tool_use"), message([])], { params: [] });
+    let handed = false;
+    await runTurn(ada, inbound({ ...marker, seq: 5 }, "continue"), new AbortController().signal, {
+      client: needsDesktop.client, registry, bus, box, resolution: undefined, tasks, turns,
+      handOver: () => { handed = true; return "in the app"; }, onGoalTurn: report => reports.push(report),
+    });
+    assert.ok(handed, "the continuation handed the desktop over");
+    assert.equal(reports.at(-1)?.how, "waiting_confirmation", "and so is a desktop handed over");
   } finally {
     cleanup();
     rmSync(home, { recursive: true, force: true });

@@ -1,0 +1,3 @@
+section: Fixed
+inv: INV-2816, INV-2873, INV-2075
+A routine that fails once and runs again at its next window no longer pushes you an urgent message or lights "Needs you": you hear when the host pauses it, once; a routine set never to pause tells you once when it starts failing and once when it runs well again, as an ordinary notice. Approving or refusing a card a routine put up no longer posts "run it again" into your main conversation: the routine's next run uses your answer. And a goal that asked you for an approval, a secret or the desktop now waits for your answer instead of counting it as a failed attempt and trying again.

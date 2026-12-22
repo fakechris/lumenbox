@@ -370,8 +370,10 @@ export class LiveRuns {
     if (hold !== undefined) { this.doors.record(key, "held", { by: hold.by, code: hold.code, reason: hold.reason }); log(`${skill.name}: paused — ${hold.reason}`); }
     // A turn that never started is not the routine failing: no message, as it is no pause either.
     if (outcome.result !== "failed" || tookNothing(outcome.code)) return;
-    // Under the organisation default (INV-3003) the failure is marked continuing: what is said, and when, is the exception episode's (routine-notices.ts).
-    try { this.doors.failed({ ...buildNamedFailure(skill, agent, outcome.reason, deliver, hold), ...(continuous && hold === undefined ? { continuing: true } : {}) }); } catch (error) {
+    // A routine its failures never pause (K = 0: the organisation default, INV-3003, or a person's choice) is marked continuing:
+    // what is said, and when, is the exception episode's (routine-notices.ts) — once per failure window, never once per run (INV-2816).
+    const continuing = hold === undefined && holds.pauseAfterFor(continuous) <= 0;
+    try { this.doors.failed({ ...buildNamedFailure(skill, agent, outcome.reason, deliver, hold), ...(continuing ? { continuing: true, ...(continuous ? { backsOff: true } : {}) } : {}) }); } catch (error) {
       log(`${skill.name}: could not say it failed (${error instanceof Error ? error.message : String(error)})`);
     }
   }

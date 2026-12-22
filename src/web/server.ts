@@ -693,7 +693,8 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
   const routineDoors = routineChatDeliveries({ registry, pushBudget, chats: () => chats, log, channelBox });
   const orchestrator = new Orchestrator({ local: lateReach(() => thisComputer.reach),
     mandateWorld: () => mandateWorld(),
-    pendingQuestions: (agentId, conversation) => questions.list().filter(item => item.agentId === agentId && item.conversation === conversation && item.expiresAt > Date.now()).length,
+    personWaits: (agentId, conversation) => [...questions.list().filter(item => item.expiresAt > Date.now()), ...pendingSecrets.list(), ...pendingHandovers.list()]
+      .filter(item => item.agentId === agentId && (item.conversation ?? MAIN_CONVERSATION) === conversation).length,
     registry,
     provider,
     useBox: options.useBox, starterTeam: startsWithStarterTeam(backend),

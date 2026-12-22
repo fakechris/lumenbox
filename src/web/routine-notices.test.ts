@@ -116,37 +116,37 @@ test("the stall of an urgent routine notifies both its explicit escalate room an
   assert.deepEqual(noEscalate.told.map(row => row.to), ["chris"], "owner is told once, not twice");
 });
 
-test("a routine run that fails (or gets paused after repeated failures) notifies its explicit escalate room or owner, never its business deliver chat (INV-2960)", async () => {
-  const deliverOnly = wired("chris");
-  await deliverOnly.failed({ slug: "morning-brief", name: "钉钉晨报", agent: "ada", deliver: "dingtalk:cid_customer", reason: "dws binary missing after rebuild" });
-  assert.deepEqual(deliverOnly.pushed, [], "business deliver chat must NEVER receive failure noise");
-  assert.deepEqual(deliverOnly.told.map(row => row.to), ["chris"]);
+test("one failed run that runs again tells nobody; the failure that pauses it is told once, as what needs a person, to its escalate room or owner, never its business deliver chat (INV-2816, INV-2960)", async () => {
+  const once = wired("chris");
+  await once.failed({ slug: "morning-brief", name: "钉钉晨报", agent: "ada", deliver: "dingtalk:cid_customer", escalate: "dingtalk:cid_ops", reason: "dws binary missing after rebuild" });
+  assert.deepEqual([once.pushed, once.told, once.shown], [[], [], []], "no push, nobody told, nothing on the page: it runs again at its next window");
+  assert.equal(once.pushBudget.counts("ada").exempt, 0, "and nothing counted past the daily allowance");
+  assert.match(once.logged.join("\n"), /钉钉晨报: failed \(dws binary missing after rebuild\); it runs again at its next window/);
+
+  const held = wired("chris");
+  const paused = { by: "host", at: "2026-12-07T08:00:00Z", code: "consecutive_failures", reason: "failed 3 times in a row; the last: timeout" };
+  await held.failed({ slug: "morning-brief", name: "Morning brief", agent: "ada", deliver: "dingtalk:cid_customer", reason: paused.reason, held: paused });
+  assert.deepEqual(held.pushed, [], "business deliver chat must NEVER receive failure noise");
+  assert.deepEqual(held.told.map(row => [row.to, row.why]), [["chris", { about: "routine failed: morning-brief", exempt: true, from: "ada" }]]);
+  assert.match(held.told[0]!.text, /Routine Morning brief failed and has been paused: failed 3 times in a row; the last: timeout\. Fix the cause, then turn it on again in Automations\./);
+  assert.match(held.shown.join(), /^ada: .*Morning brief/, "a pause is what needs a person");
 
   const chat = wired("chris");
-  await chat.failed({ slug: "morning-brief", name: "钉钉晨报", agent: "ada", deliver: "dingtalk:cid_customer", escalate: "dingtalk:cid_ops", reason: "dws binary missing after rebuild" });
+  await chat.failed({ slug: "morning-brief", name: "钉钉晨报", agent: "ada", deliver: "dingtalk:cid_customer", escalate: "dingtalk:cid_ops", reason: paused.reason, held: paused });
   assert.equal(chat.pushed.length, 1);
   assert.equal(chat.pushed[0]!.chatKey, "dingtalk:cid_ops");
   assert.deepEqual(chat.pushed[0]!.purpose, { kind: "notice", about: "routine failed: morning-brief", urgent: true, from: "ada" });
-  assert.match(chat.pushed[0]!.text, /定时任务「钉钉晨报」本次运行失败：dws binary missing after rebuild。/);
-  assert.equal(chat.pushBudget.counts("ada").exempt, 1, "counted as exempt so daily budget never silences a failure");
-  assert.match(chat.shown.join(), /^ada: .*钉钉晨报/);
-
-  const held = wired("chris");
-  await held.failed({
-    slug: "morning-brief", name: "Morning brief", agent: "ada", reason: "3 consecutive failures",
-    held: { by: "host", at: "2026-12-07T08:00:00Z", code: "repeated_failure", reason: "3 consecutive failures" },
-  });
-  assert.deepEqual(held.told.map(row => [row.to, row.why]), [["chris", { about: "routine failed: morning-brief", exempt: true, from: "ada" }]]);
-  assert.match(held.told[0]!.text, /Routine Morning brief failed and has been paused: 3 consecutive failures\. Fix the cause, then turn it on again in Automations\./);
+  assert.match(chat.pushed[0]!.text, /定时任务「钉钉晨报」运行失败并已被自动暂停/);
+  assert.equal(chat.pushBudget.counts("ada").exempt, 1, "counted as exempt so daily budget never silences a pause");
 
   const urgent = wired("chris");
   await urgent.failed({ slug: "monitor", name: "Monitor", agent: "ada", deliver: "feishu:oc_customer", escalate: "feishu:oc_ops", reason: "timeout", urgency: "urgent" });
-  assert.equal(urgent.pushed.length, 1);
+  assert.equal(urgent.pushed.length, 1, "a routine whose file says its events are urgent is told of each failure");
   assert.equal(urgent.pushed[0]!.chatKey, "feishu:oc_ops");
   assert.deepEqual(urgent.told.map(row => row.to), ["chris"], "urgent routine failure notifies owner in addition to escalate room");
 });
 
-test("an organisation's failing routine is said from its exception episode: three failures then a success are one episode, one chat failure line with one run.failed, then one recovery line with one run.failed.resolved, agreeing on when (INV-3003)", async () => {
+for (const organisation of [true, false]) test(`${organisation ? "an organisation's failing routine" : "a routine a person set never to pause (K = 0)"} is said from its exception episode: three failures then a success are one episode, one ordinary chat failure line with one run.failed, then one recovery line with one run.failed.resolved, agreeing on when (INV-3003, INV-2816)`, async () => {
   const { join } = await import("node:path");
   const { ExceptionLedger, noteRoutineEnd } = await import("../host/exceptions.ts");
   const { Outbox } = await import("../host/outbox.ts");
@@ -155,24 +155,24 @@ test("an organisation's failing routine is said from its exception episode: thre
   const dir = tempDir("routine-episode-");
   let clock = new Date("2026-12-11T09:00:00.000Z");
   const ledger = new ExceptionLedger(join(dir, "exceptions.jsonl"), { now: () => clock });
-  const told: string[] = [], hooked: { type: string; occurredAt?: string }[] = [];
+  const told: string[] = [], hooked: { type: string; occurredAt?: string }[] = [], loud: unknown[] = [];
   const scheduler: Parameters<typeof routineNotices>[0] = { onLifecycle: undefined };
   const orchestrator = {
-    exceptions: ledger, spendLimits: { alertsOnly: () => true }, scheduler: { intake: undefined }, bus: {}, registry: { tryGet: () => ({ profile: { name: "Ada" } }), box: { id: "box-1" }, readTranscript: () => [] },
+    exceptions: ledger, spendLimits: { alertsOnly: () => organisation }, scheduler: { intake: undefined }, bus: {}, registry: { tryGet: () => ({ profile: { name: "Ada" } }), box: { id: "box-1" }, readTranscript: () => [] },
     settleIn: async () => {}, replyForMessage: () => "",
   };
   routineNotices(scheduler, {
     followUps: { compose: () => undefined, reserve: () => {}, release: () => {}, record: () => {} }, pushBudget: new PushBudget(),
     channels: { tryPushToChat: async () => ({ delivered: true }) },
-    reach: { ownerOf: () => ({ id: "chris" }), tell: async (_to: string, text: string) => { told.push(text); return { delivered: true }; } },
+    reach: { ownerOf: () => ({ id: "chris" }), tell: async (_to: string, text: string, why: { exempt?: boolean }) => { told.push(text); if (why.exempt) loud.push(why); return { delivered: true }; } },
     principals: { list: () => [{ id: "chris" }], roleOf: () => "admin" }, registry: { tryGet: () => ({ profile: { name: "Ada" } }), box: { id: "box-1" } },
-    broadcast: () => {}, localeOfPerson: () => "en", log: () => {}, orchestrator, eventsPath: join(dir, "events.jsonl"),
+    broadcast: (event: unknown) => { loud.push(event); }, localeOfPerson: () => "en", log: () => {}, orchestrator, eventsPath: join(dir, "events.jsonl"),
   } as unknown as RoutineNoticeDeps);
   const help = startHelpWebhook({ home: dir, envUrl: "https://hooks.example/", origin: () => undefined, outbox: new Outbox(join(dir, "outbox.jsonl")), enabled: () => true, turns: new Set(),
     chatDoor: () => undefined, log: () => {}, now: () => clock, host: { exceptions: ledger, policy: { pending: () => [] }, bus: { pausedChains: () => [] } }, registry: { tryGet: () => ({ profile: { name: "Ada" } }) },
     sender: { send: async input => { const event = JSON.parse(input.text) as { type: string; occurredAt?: string }; hooked.push(event); return { delivered: true }; }, retry: async () => {} } });
   const settle = () => new Promise(resolve => setImmediate(resolve));
-  const failure: NamedFailure = { slug: "watch", name: "Inbox watch", agent: "ada", reason: "the API said 500", continuing: true };
+  const failure: NamedFailure = { slug: "watch", name: "Inbox watch", agent: "ada", reason: "the API said 500", continuing: true, ...(organisation ? { backsOff: true as const } : {}) };
   const opened = clock.toISOString();
   for (let n = 0; n < 3; n++) {
     noteRoutineEnd(ledger, "watch", "ada", "failed", "the API said 500");
@@ -185,6 +185,8 @@ test("an organisation's failing routine is said from its exception episode: thre
   assert.equal(ledger.list().filter(entry => entry.kind === "routine").length, 1, "one episode");
   assert.equal(told.length, 2, "one failure line and one recovery line");
   assert.match(told[0]!, /Inbox watch failed: the API said 500\. It is not paused/);
+  assert.equal(/waits longer between runs/.test(told[0]!), organisation, "only an organisation's routine backs off, and only its words say so");
+  assert.deepEqual(loud, [], "information, not something that needs anybody: never past the daily allowance, never on the page");
   assert.match(told[1]!, /Inbox watch is running well again: after 3 failed runs in a row since 2026-12-11 09:00/);
   assert.deepEqual(hooked.map(event => event.type), ["run.failed", "run.failed.resolved"]);
   assert.equal(hooked[0]!.occurredAt, opened, "the webhook's window opened when the episode did");
@@ -211,7 +213,7 @@ test("an unapproved room gets no lifecycle notices even when it has a valid addr
   const room = wired();
   const common = { agent: "ada", slug: "watch", name: "Sensitive", deliver: "im:private", escalate: "im:private", reason: "Sensitive" };
   await room.explain(stall({ ...common, urgency: "urgent" }));
-  await room.failed(common);
+  await room.failed({ ...common, held: { by: "host", at: "2026-12-07T08:00:00Z", code: "consecutive_failures", reason: "failed 3 times in a row" } });
   await room.ended({ ...common, code: "until", value: "2026-12-01" });
   room.idle(common.deliver);
   await new Promise(resolve => setImmediate(resolve));
@@ -222,7 +224,7 @@ test("an unapproved room gets no lifecycle notices even when it has a valid addr
 
 test("an explicit administrator audience gets a review prompt, not private details", async () => {
   const room = wired("owner");
-  await room.failed({ agent: "ada", slug: "sensitive", name: "sensitive", escalate: "admins", reason: "sensitive" });
+  await room.failed({ agent: "ada", slug: "sensitive", name: "sensitive", escalate: "admins", reason: "sensitive", held: { by: "host", at: "2026-12-07T08:00:00Z", code: "consecutive_failures", reason: "failed 3 times in a row" } });
   assert.deepEqual(room.told.map(row => row.to), ["chris", "lin"]);
   assert.doesNotMatch(JSON.stringify(room.told), /sensitive/);
 });

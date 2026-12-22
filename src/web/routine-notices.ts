@@ -135,6 +135,9 @@ export function routineNotices(scheduler: Pick<Scheduler, "onLifecycle">, deps: 
     toPeople: (agentId, text, about) => toPeople(about, true)(agentId, text),
     ...(deps.vault !== undefined ? { redact: text => outboundRedactor(deps.vault!.heldValues())(text) } : {}),
   });
+  /** An ordinary notice in a chat: information, not something that needs anybody (docs/121 §3) — never urgent, never on the page. */
+  const noticeChat = (about: string) => (chatKey: string, text: string, agentId?: string) =>
+    channels.tryPushToChat(chatKey, text, { kind: "notice", about, ...(agentId !== undefined ? { from: agentId } : {}) });
   const urgentChat = (about: string) => (chatKey: string, text: string, agentId?: string) => {
     deps.pushBudget.admit({ ...(agentId !== undefined ? { agentId } : {}), chatKey, text, exempt: true });
     return channels.tryPushToChat(chatKey, text, { kind: "notice", about, urgent: true, ...(agentId !== undefined ? { from: agentId } : {}) });
@@ -152,29 +155,34 @@ export function routineNotices(scheduler: Pick<Scheduler, "onLifecycle">, deps: 
   const localeOf = (chatKey: string) => resolveLocale({ channelType: chatKey.split(":")[0] });
 
   /**
-   * An organisation's failing routine is said from its exception episode (INV-3003): the same episode the help webhook sends as
-   * `run.failed` and `run.failed.resolved`, so the chat and the webhook are two outputs of one window and agree on when it opened
-   * and closed. The scheduler's own failure only lends the words and the route (its name, its escalation chat).
+   * A routine its failures never pause (`continuing`: K = 0, an organisation's by default, INV-3003) is said from its exception
+   * episode: the same episode the help webhook sends as `run.failed` and `run.failed.resolved`, so the chat and the webhook are
+   * two outputs of one window and agree on when it opened and closed. Once when it opens and once when it closes, however many
+   * runs fail between (INV-2816), and as information: it keeps running, so silence is safe (docs/121 §3) — an ordinary notice,
+   * counted like any other, not urgent and not on the page as something that needs anybody. Unless its file says its events
+   * are urgent. The scheduler's own failure only lends the words and the route (its name, its escalation chat).
    */
   const lastFailure = new Map<string, NamedFailure>();
   const continuous = (agent: string | undefined) => agent !== undefined && deps.orchestrator?.spendLimits?.alertsOnly?.(agent) === true;
   const sayEpisode = (entry: ExceptionEntry, change: EpisodeChange) => {
-    if (entry.kind !== "routine" || entry.outcome !== "failed" || !continuous(entry.agent)) return;
+    if (entry.kind !== "routine" || entry.outcome !== "failed") return;
     const { slug, boxId = deps.registry.box.id } = routineOfKey(entry.subject);
     const key = JSON.stringify([boxId, entry.agent, slug]);
     queueMicrotask(() => { // the run's own failure, with its route, is lent right after the episode is written
       const failure = lastFailure.get(key), name = failure?.name ?? slug;
       const escalationChat = route({ slug, boxId, agent: entry.agent }, "escalate", failure?.escalate);
+      const agent = entry.agent !== undefined ? { agent: entry.agent } : {};
       if (change === "opened") {
-        const about = `routine failed: ${slug}`;
-        void explainFailure({ escalationChat, toChat: urgentChat(about), toPeople: toPeople(about, true, failure?.escalate), localeOf, onPage: onPage(entry.agent), log },
-          { slug, name, reason: entry.reason, continuing: true, ...(entry.agent !== undefined ? { agent: entry.agent } : {}) });
-      } else if (entry.resolution === "succeeded") {
+        if (failure === undefined) return; // a routine its failures pause is said when it is paused, not before
+        const about = `routine failed: ${slug}`, urgent = failure.urgency === "urgent";
+        void explainFailure({ escalationChat, toChat: (urgent ? urgentChat : noticeChat)(about), toPeople: toPeople(about, urgent, failure.escalate), localeOf, log,
+          ...(urgent ? { onPage: onPage(entry.agent) } : {}) },
+        { slug, name, reason: entry.reason, continuing: true, ...(failure.backsOff ? { backsOff: true } : {}), ...agent });
+      } else if (entry.resolution === "succeeded" && (failure !== undefined || continuous(entry.agent))) { // its opening was said, before a restart too
         lastFailure.delete(key);
         const about = `routine running again: ${slug}`;
-        void explainRecovery({ escalationChat, toChat: (chatKey, text, agentId) => channels.tryPushToChat(chatKey, text, { kind: "notice", about, ...(agentId !== undefined ? { from: agentId } : {}) }),
-          toPeople: toPeople(about, false, failure?.escalate), localeOf, onPage: onPage(entry.agent), log },
-        { name, failures: entry.attempt, since: entry.firstAt, ...(entry.agent !== undefined ? { agent: entry.agent } : {}) });
+        void explainRecovery({ escalationChat, toChat: noticeChat(about), toPeople: toPeople(about, false, failure?.escalate), localeOf, log },
+          { name, failures: entry.attempt, since: entry.firstAt, ...agent });
       }
     });
   };
@@ -185,7 +193,7 @@ export function routineNotices(scheduler: Pick<Scheduler, "onLifecycle">, deps: 
       case "ended": {
         const about = `routine ended: ${event.ended.slug}`;
         void explainEnd({
-          toChat: (chatKey, text, agentId) => channels.tryPushToChat(chatKey, text, { kind: "notice", about, ...(agentId !== undefined ? { from: agentId } : {}) }),
+          toChat: noticeChat(about),
           toPeople: toPeople(about, false), localeOf, log,
         }, { ...event.ended, deliver: route(event.ended, "lifecycle", event.ended.deliver) });
         return;
@@ -210,8 +218,13 @@ export function routineNotices(scheduler: Pick<Scheduler, "onLifecycle">, deps: 
       }
       case "failed": {
         const { failure } = event, about = `routine failed: ${failure.slug}`;
-        // An organisation's routine (INV-3003): said from its exception episode below, once when it opens and once when it closes.
+        // A routine its failures never pause: said from its exception episode above, once when it opens and once when it closes.
         if (failure.continuing === true) { lastFailure.set(JSON.stringify([failure.boxId ?? deps.registry.box.id, failure.agent, failure.slug]), failure); return; }
+        // One failed run of a routine that runs again at its next window is on its run record and under Issues, and is nobody's
+        // to be told (docs/121 §3, INV-2816): pushing each one was up to K urgent messages a streak, and with K = 0 one a window
+        // for ever. What needs a person is the failure that paused it — once, until somebody turns it back on — or any failure
+        // of a routine whose file says its events are urgent (INV-2643).
+        if (failure.held === undefined && failure.urgency !== "urgent") { log(`${failure.name}: failed (${failure.reason}); it runs again at its next window`); return; }
         const escalationChat = route(failure, "escalate", failure.escalate);
         void explainFailure({
           escalationChat, toChat: urgentChat(about), toPeople: toPeople(about, true, failure.escalate),

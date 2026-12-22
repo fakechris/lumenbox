@@ -53,8 +53,8 @@ For requirements, bugs, acceptance and PRs, use the [design review principles](1
 | doc | title | status | updated |
 |---|---|---|---|
 | [manual/agent](manual/agent.md) | Agent | current | 2026-11-27 |
-| [manual/approvals](manual/approvals.md) | Approvals | current | 2026-12-18 |
-| [manual/automations](manual/automations.md) | Automations | current | 2026-12-07 |
+| [manual/approvals](manual/approvals.md) | Approvals | current | 2026-12-21 |
+| [manual/automations](manual/automations.md) | Automations | current | 2026-12-21 |
 | [manual/box](manual/box.md) | Sandbox | current | 2026-12-14 |
 | [manual/channels](manual/channels.md) | Channels | current | 2026-12-04 |
 | [manual/files](manual/files.md) | Giving an agent a file | current | 2026-11-30 |
