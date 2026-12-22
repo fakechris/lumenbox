@@ -78,9 +78,10 @@ export interface CompactionPolicy {
   maxEntries: number;
 }
 
+/** What applies when nobody set a number and the window is unknown. The settings are read in `policyForModel`, not here. */
 export const DEFAULT_POLICY: CompactionPolicy = {
-  triggerTokens: envNumber("AGENTBOX_COMPACT_AT_TOKENS", 60_000),
-  keepTailTokens: envNumber("AGENTBOX_COMPACT_KEEP_TOKENS", 20_000),
+  triggerTokens: 60_000,
+  keepTailTokens: 20_000,
   // 320, up from 50 — the 2026-08-29 chronic-compaction root cause (docs/23). Entries
   // are not the scarce resource; tokens are, and the token trigger governs. A
   // computer-use turn writes two entries per round, so 50 fired after nearly every
@@ -88,7 +89,7 @@ export const DEFAULT_POLICY: CompactionPolicy = {
   // all logged as "over the 50 entry trigger", one of which cost MiniMax the
   // `computer` tool schema mid-task. The count stays only as a backstop against the
   // assembler's own entry cap, and sits under it for the same reason it always did.
-  maxEntries: envNumber("AGENTBOX_COMPACT_MAX_ENTRIES", 320),
+  maxEntries: 320,
 };
 
 /**
@@ -110,9 +111,12 @@ export { knownContextWindow, noteContextWindow } from "./context-window.ts";
  * Expressed as "how much must be left free" rather than "how much may be used", which is the way it
  * has to be reasoned about: what matters is whether the *next* round still fits, and a round can add
  * a screenshot and a page of shell output.
+ *
+ * Functions, like every compaction setting here: config.json is applied after this module loads and again
+ * when Settings are saved, so a constant would keep the default for the life of the process (INV-3404).
  */
-const FREE_FRACTION = envNumber("AGENTBOX_COMPACT_FREE_FRACTION", 0.35);
-const TAIL_FRACTION = envNumber("AGENTBOX_COMPACT_TAIL_FRACTION", 0.3);
+const freeFraction = (): number => envNumber("AGENTBOX_COMPACT_FREE_FRACTION", 0.35);
+const tailFraction = (): number => envNumber("AGENTBOX_COMPACT_TAIL_FRACTION", 0.3);
 
 /**
  * The policy to use for a model, derived from its real window when that is known.
@@ -120,23 +124,24 @@ const TAIL_FRACTION = envNumber("AGENTBOX_COMPACT_TAIL_FRACTION", 0.3);
  * A trigger set on the route itself (a Custom slot's "compact at") wins over everything: it is the most
  * specific number a person gave. It is held under 90% of a known window, so a number written for a larger
  * window than the endpoint reports still compacts before the request is refused.
- * Otherwise an explicit `AGENTBOX_COMPACT_AT_TOKENS` wins: someone who set a number meant it.
+ * Otherwise an explicit `AGENTBOX_COMPACT_AT_TOKENS` wins, under the same 90%: someone who set a number meant it.
  */
 export function policyForModel(model: WindowRoute): CompactionPolicy {
   const window = knownContextWindow(model);
+  const maxEntries = envNumber("AGENTBOX_COMPACT_MAX_ENTRIES", DEFAULT_POLICY.maxEntries);
+  const held = (tokens: number): number => window === undefined ? tokens : Math.min(tokens, Math.floor(window * 0.9));
+  const share = (trigger: number): CompactionPolicy =>
+    ({ triggerTokens: trigger, keepTailTokens: Math.max(1_000, Math.floor(trigger * tailFraction())), maxEntries });
   const own = typeof model === "string" ? undefined : model.compactAtTokens;
-  if (own !== undefined && Number.isSafeInteger(own) && own > 0) {
-    const trigger = window === undefined ? own : Math.min(own, Math.floor(window * 0.9));
-    return { triggerTokens: trigger, keepTailTokens: Math.max(1_000, Math.floor(trigger * TAIL_FRACTION)), maxEntries: DEFAULT_POLICY.maxEntries };
+  if (own !== undefined && Number.isSafeInteger(own) && own > 0) return share(held(own));
+  if (window === undefined || process.env.AGENTBOX_COMPACT_AT_TOKENS?.trim()) {
+    return {
+      triggerTokens: held(envNumber("AGENTBOX_COMPACT_AT_TOKENS", DEFAULT_POLICY.triggerTokens)),
+      keepTailTokens: envNumber("AGENTBOX_COMPACT_KEEP_TOKENS", DEFAULT_POLICY.keepTailTokens),
+      maxEntries,
+    };
   }
-  if (process.env.AGENTBOX_COMPACT_AT_TOKENS !== undefined) return DEFAULT_POLICY;
-  if (window === undefined) return DEFAULT_POLICY;
-  const trigger = Math.floor(window * (1 - FREE_FRACTION));
-  return {
-    triggerTokens: trigger,
-    keepTailTokens: Math.max(1_000, Math.floor(trigger * TAIL_FRACTION)),
-    maxEntries: DEFAULT_POLICY.maxEntries,
-  };
+  return share(Math.floor(window * (1 - freeFraction())));
 }
 
 /** What the transcript holds. Mirrors turn.ts, plus the summary this file adds. */
@@ -1311,7 +1316,7 @@ export interface PendingSummary {
  * reached, and a summarising call takes tens of seconds. Too close and it never wins the race; too
  * far and most of the summaries computed are thrown away.
  */
-const BACKGROUND_AT = envNumber("AGENTBOX_COMPACT_BACKGROUND_AT", 0.75);
+const backgroundAt = (): number => envNumber("AGENTBOX_COMPACT_BACKGROUND_AT", 0.75);
 
 export type CompactionUrgency = "none" | "background" | "now";
 
@@ -1331,8 +1336,8 @@ export function compactionUrgency(
   // compaction in its own right. Without this a conversation can be under every token threshold and
   // still lose its oldest entries to the cap.
   if (entries.length > policy.maxEntries) return "now";
-  if (total > policy.triggerTokens * BACKGROUND_AT) return "background";
-  if (entries.length > policy.maxEntries * BACKGROUND_AT) return "background";
+  if (total > policy.triggerTokens * backgroundAt()) return "background";
+  if (entries.length > policy.maxEntries * backgroundAt()) return "background";
   return "none";
 }
 

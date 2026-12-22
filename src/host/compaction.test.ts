@@ -11,6 +11,8 @@ import { continuationPrompt } from "./progress.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type Anthropic from "@anthropic-ai/sdk";
+import { applyConfigEnv, reapplyConfigEnv } from "../config.ts";
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
 import { resolveProvider, resolveSummaryProvider, summaryRuntimeFor } from "./provider.ts";
 import { buildTurnPrompt } from "./prompt.ts";
 import { listenerPrompt, triggerPrompt } from "./schedule.ts";
@@ -75,6 +77,8 @@ const result = (size: number): HistoryEntry => ({
   blocks: [{ type: "tool_result", tool_use_id: "t1", content: "y".repeat(size * 4) }],
   at: "2026-08-19T00:00:00Z",
 });
+
+useTempDirCleanup();
 
 test("a short history is left alone", () => {
   assert.equal(chooseCutPoint([text("user", 10), text("assistant", 10)], POLICY), undefined);
@@ -1135,9 +1139,9 @@ test("a route's own compact-at wins over the window and the environment, and sta
   assert.equal(own.keepTailTokens, 90_000);
   const was = process.env.AGENTBOX_COMPACT_AT_TOKENS;
   try {
-    process.env.AGENTBOX_COMPACT_AT_TOKENS = "60000";
+    process.env.AGENTBOX_COMPACT_AT_TOKENS = "40000"; // not the default, which would pass without being read
     assert.equal(policyForModel(route).triggerTokens, 300_000, "the slot is more specific than the installation-wide variable");
-    assert.equal(policyForModel({ ...route, compactAtTokens: undefined }).triggerTokens, DEFAULT_POLICY.triggerTokens, "without it the variable still wins");
+    assert.equal(policyForModel({ ...route, compactAtTokens: undefined }).triggerTokens, 40_000, "without it the variable still wins");
   } finally {
     if (was === undefined) delete process.env.AGENTBOX_COMPACT_AT_TOKENS; else process.env.AGENTBOX_COMPACT_AT_TOKENS = was;
   }
@@ -1149,5 +1153,30 @@ test("a route's own compact-at wins over the window and the environment, and sta
     assert.equal(policyForModel({ ...route, compactAtTokens: 0 }).triggerTokens, 650_000, "zero is not a setting");
   } finally {
     if (savedAt === undefined) delete process.env.AGENTBOX_COMPACT_AT_TOKENS; else process.env.AGENTBOX_COMPACT_AT_TOKENS = savedAt;
+  }
+});
+
+test("compaction settings written only in config.json are the ones used, though this module loaded first; a save is followed, and removing them returns to the window (INV-3404)", () => {
+  const config = (env: Record<string, string>) => ({ activityLimit: 5, env });
+  const names = ["AGENTBOX_HOME", "AGENTBOX_COMPACT_AT_TOKENS", "AGENTBOX_COMPACT_KEEP_TOKENS", "AGENTBOX_COMPACT_MAX_ENTRIES", "AGENTBOX_COMPACT_FREE_FRACTION"];
+  const was = names.map(name => process.env[name]);
+  const route = { model: "config-order-model", label: "config-order", contextWindow: 1_000_000 };
+  try {
+    for (const name of names) delete process.env[name];
+    process.env.AGENTBOX_HOME = tempDir("agentbox-compact-config-");
+    applyConfigEnv(config({ AGENTBOX_COMPACT_AT_TOKENS: "200000", AGENTBOX_COMPACT_KEEP_TOKENS: "50000", AGENTBOX_COMPACT_MAX_ENTRIES: "200" }));
+    const set = { triggerTokens: 200_000, keepTailTokens: 50_000, maxEntries: 200 };
+    assert.deepEqual(policyForModel(route), set);
+    assert.deepEqual(policyForModel("config-order-unknown"), set, "with no known window too");
+    assert.equal(policyForModel({ ...route, contextWindow: 200_000 }).triggerTokens, 180_000, "held under a window the number does not fit");
+    reapplyConfigEnv(config({ AGENTBOX_COMPACT_AT_TOKENS: "120000" }));
+    assert.deepEqual(policyForModel(route), { triggerTokens: 120_000, keepTailTokens: 20_000, maxEntries: 320 });
+    reapplyConfigEnv(config({ AGENTBOX_COMPACT_FREE_FRACTION: "0.5" }));
+    assert.equal(policyForModel(route).triggerTokens, 500_000);
+    reapplyConfigEnv(config({}));
+    assert.equal(policyForModel(route).triggerTokens, 650_000);
+    assert.equal(policyForModel("config-order-unknown").triggerTokens, 60_000);
+  } finally {
+    names.forEach((name, i) => { if (was[i] === undefined) delete process.env[name]; else process.env[name] = was[i]; });
   }
 });

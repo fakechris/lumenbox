@@ -398,7 +398,8 @@ allows a high-confidence failure to add a host-labelled recovery hint. Classifie
 Past `AGENTBOX_COMPACT_AT_TOKENS` (default 60,000, estimated at four characters per token) the
 entries before a cut point are summarised into one `summary` entry, which is appended to the
 transcript and used from then on. `AGENTBOX_COMPACT_KEEP_TOKENS` (default 20,000) is the tail kept
-verbatim, so recent work is never a paraphrase. A Custom endpoint's own "compact at" (`compactAtTokens` on its saved slot) replaces both the
+verbatim, so recent work is never a paraphrase. Both are read when used, so a value in config.json applies like an exported one, and a
+trigger is held under 90% of a known window. A Custom endpoint's own "compact at" (`compactAtTokens` on its saved slot) replaces both the
 variable and the window's 65% for that endpoint (at least 20,000 tokens), held under 90% of a known window.
 
 Invariants, both load-bearing:
