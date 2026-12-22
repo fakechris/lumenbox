@@ -9,6 +9,8 @@ export const NEXT_CONTEXT_VIEW_CSS = `
 html[data-theme="dark"] .ctx { --f-instructions:#338ced; --f-tools:#e76624; --f-summary:#00a888; --f-person:#d28e05; --f-host:#e24d8b; --f-assistant:#0aac23; --f-results:#9887ef; --f-images:#eb6263; --f-history:#85878f; }
 .ctx h4 { margin: 16px 0 4px; font-size: 13px; font-weight: 600; }
 .ctx .why { color: var(--muted); } .ctx-steps li > .why, .ctx-pick > .why { display: inline; }
+.ctx-notable { margin: 0 0 12px; padding: 0 0 10px; border-bottom: 1px solid var(--border); } .ctx-notable h4 { margin-top: 0; }
+.ctx-notable ul { margin: 0; padding: 0; list-style: none; } .ctx-notable li { padding: 4px 0; overflow-wrap: anywhere; }
 .ctx-facts { margin: 0; display: grid; grid-template-columns: max-content minmax(0,1fr); gap: 2px 12px; }
 .ctx-facts dt { color: var(--muted); } .ctx-facts dd { margin: 0; }
 .ctx button.ctx-go { padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
@@ -104,6 +106,32 @@ function ctxFacts(view, numbers, pick) {
   fact("slowest", [slow ? jump(t("ui.next.ctx.slowestValue", {name:slow.name || t("ui.next.ctx.steps.unnamed"), time:ctxTime(slow.ms), n:numbers[slow.request]}), slow.request)
     : el("span", "why", t("ui.next.ctx.unknown"))]);
   return list;
+}
+function ctxNoticed(n) {
+  if (n.rule === "repeatedFailure") return t("ui.next.ctx.note." + (n.partial ? "seenFailing" : "repeated"), {source:t("ui.next.ctx.cause." + n.source), id:n.id, count:n.count}) +
+    (n.failure ? t("ui.next.ctx.note.alike", {failure:t("ui.next.ctx.failure." + n.failure)}) : "");
+  if (n.rule === "cacheAfterCompaction") return t("ui.next.ctx.note.cache", {count:n.count, before:ctxShare(n.before, 1), after:ctxShare(n.after, 1)});
+  if (n.rule === "fixedPart") return t("ui.next.ctx.note.fixed", {fixed:ctxNumber(n.fixed), threshold:ctxNumber(n.threshold)});
+  if (n.rule === "slowStep") return t("ui.next.ctx.note.slow", {name:n.name || t("ui.next.ctx.steps.unnamed"), time:ctxTime(n.ms)});
+  if (n.rule === "failingTool") return t("ui.next.ctx.note.failing", {name:n.name || t("ui.next.ctx.steps.unnamed"), count:n.count, calls:n.calls});
+  return (n.configured === undefined ? t("ui.next.ctx.note.used", {used:ctxNumber(n.used)})
+    : t("ui.next.ctx.note.threshold", {used:ctxNumber(n.used), configured:ctxNumber(n.configured)})) + (n.held ? t("ui.next.ctx.note.held") : "");
+}
+function ctxNotable(view, numbers, pick) {
+  var box = el("div", "ctx-notable"), list = el("ul");
+  box.appendChild(el("h4", "", t("ui.next.ctx.notable")));
+  view.notable.forEach(function (n) {
+    var row = el("li", "", ctxNoticed(n)), from = new Date(n.from).toLocaleString(), to = new Date(n.to).toLocaleString();
+    var where = el("div", "why", (from === to ? from : from + " – " + to) + " · ");
+    // The first and the last of them bound the span; the columns between show the rest.
+    [n.requests[0], n.requests[n.requests.length - 1]].filter(function (id, i, all) { return all.indexOf(id) === i; }).forEach(function (id, i) {
+      if (i) where.appendChild(el("span", "", " · "));
+      where.appendChild(ctxGo(t("ui.next.ctx.request", {n:numbers[id]}), function () { pick(id); }));
+    });
+    row.appendChild(where); list.appendChild(row);
+  });
+  box.appendChild(list);
+  return box;
 }
 function ctxOccupancy(box, r) {
   box.appendChild(el("h4", "", t("ui.next.ctx.latest")));
@@ -275,6 +303,7 @@ function drawContextView(view, agentId, conversation) {
       close.focus({preventScroll:true}); if (details.scrollIntoView) details.scrollIntoView({block:"nearest"});
     }, function () { if (picked === id) wait.textContent = t("ui.next.calls.error"); });
   }
+  if (view.notable.length) box.appendChild(ctxNotable(view, numbers, pick));
   box.appendChild(ctxFacts(view, numbers, pick));
   ctxOccupancy(box, view.requests.filter(function (r) { return r.fills; }).slice(-1)[0]);
   timeline = ctxTimeline(box, view, pick);

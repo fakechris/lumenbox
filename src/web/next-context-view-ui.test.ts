@@ -5,7 +5,7 @@ import { test } from "node:test";
 import vm from "node:vm";
 import { contextView, FILLS } from "../host/context-view.ts";
 import { ModelCalls } from "../host/model-calls.ts";
-import { contextSession } from "../host/testing/context-session.ts";
+import { contextSession, wakeStorm } from "../host/testing/context-session.ts";
 import { MESSAGES } from "../i18n/messages.ts";
 import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
 import { NEXT_CONTEXT_VIEW_CSS, NEXT_CONTEXT_VIEW_JS } from "./next-context-view-ui.ts";
@@ -30,9 +30,9 @@ class Node {
   all(cls: string): Node[] { return this.kids.flatMap(kid => [...(kid.className.split(" ").includes(cls) ? [kid] : []), ...kid.all(cls)]); }
 }
 
-function page(lang: "en" | "zh", count: number, rows?: string) {
-  const path = join(tempDir("context-ui-"), "calls"), owner = { agentId: "A", conversation: "chat" };
-  writeFileSync(path, rows ?? contextSession(owner, count));
+function page(lang: "en" | "zh", count: number, rows: string = contextSession({ agentId: "A", conversation: "chat" }, count), setting?: number) {
+  const path = join(tempDir("context-ui-"), "calls");
+  writeFileSync(path, rows);
   const calls = new ModelCalls(path), all = calls.read("A", "chat", undefined), document: { activeElement?: Node } = {}, asked: string[] = [];
   const words = MESSAGES[lang] as Record<string, string>;
   const context = vm.createContext({
@@ -41,7 +41,7 @@ function page(lang: "en" | "zh", count: number, rows?: string) {
     getJson: async (url: string) => {
       asked.push(url);
       const query = new URLSearchParams(url.split("?")[1]);
-      return query.get("context") ? JSON.parse(JSON.stringify(contextView(all.calls, false))) : calls.read("A", "chat", query.get("calls")!);
+      return query.get("context") ? JSON.parse(JSON.stringify(contextView(all.calls, all.partial, setting))) : calls.read("A", "chat", query.get("calls")!);
     },
   });
   vm.runInContext(MODEL_CALLS_JS.replaceAll("{{@locale}}", lang) + NEXT_CONTEXT_VIEW_JS, context);
@@ -111,6 +111,40 @@ for (const lang of ["en", "zh"] as const) test(`older rows say what they do not 
   assert.match(times, lang === "en" ? /Waiting for approval +Not recorded/ : /等人批准 +未记录/);
   const picks = hold.all("ctx-pick")[1]!.kids.map(kid => kid.textContent);
   assert.deepEqual(picks, lang === "en" ? ["All 1", "Failed 0", "Outcome unknown 1", "Slow (10 s or more) 0"] : ["全部1", "失败0", "结果未知1", "慢（≥10 秒） 0"]);
+});
+
+for (const lang of ["en", "zh"] as const) test(`a storm of failed wakes is said in one line that opens its first and last turn (${lang})`, async () => {
+  const { open, hold, asked } = page(lang, 0, wakeStorm({ agentId: "A", conversation: "chat" }, 42), 200_000);
+  open.onclick!(); await settle();
+  const rows = hold.all("ctx-notable")[0]!.kids[1]!.kids;
+  assert.equal(rows.length, 2);
+  assert.match(rows[0]!.textContent, lang === "en" ? /background job, job-1\) set off 42 turns in a row, and all of them failed\. Recorded reason, each time: usage limit reached/ : /后台任务 ?job-1）连续触发 ?42 ?个回合，全部失败。已记录的原因都是 ?额度用完/);
+  assert.match(rows[1]!.textContent, /60,000.*200,000/);
+  const gos = rows[0]!.all("ctx-go");
+  assert.equal(gos.length, 2);
+  gos[1]!.onclick!(); await settle();
+  assert.match(asked.at(-1)!, /calls=turn-41$/);
+  assert.match(hold.all("ctx-open")[0]!.textContent, /wake-41\b/);
+});
+
+for (const lang of ["en", "zh"] as const) test(`with records missing, the line says what was seen and not that every turn failed (${lang})`, async () => {
+  const { open, hold } = page(lang, 0, `${wakeStorm({ agentId: "A", conversation: "chat" }, 3)}{torn\n`);
+  open.onclick!(); await settle();
+  const said = hold.all("ctx-notable")[0]!.textContent;
+  assert.match(said, lang === "en" ? /^Worth a look 3 failed requests are on record.*some call records are missing/ : /已记录 ?3 ?次失败请求，部分调用记录缺失/);
+  assert.doesNotMatch(said, lang === "en" ? /all of them failed/ : /全部失败/);
+});
+
+test("each rule has its words, and an ordinary conversation has no such heading", async () => {
+  const busy = page("en", 200);
+  busy.open.onclick!(); await settle();
+  const said = busy.hold.all("ctx-notable")[0]!.textContent;
+  assert.match(said, /Cache hits fell sharply after a compaction, \d+ in all\. The latest went from 90% to 0%/);
+  assert.match(said, /The slowest step: \w+, 1 min 35 s/);
+  assert.doesNotMatch(said, /undefined|NaN|Not recorded/);
+  const quiet = page("en", 4);
+  quiet.open.onclick!(); await settle();
+  assert.equal(quiet.hold.all("ctx-notable").length, 0);
 });
 
 test("every part has its colour in both themes", () => {

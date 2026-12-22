@@ -36,3 +36,13 @@ export function contextSession(owner: { agentId: string; conversation: string },
   }
   return `${rows.map(row => JSON.stringify(row)).join("\n")}\n`;
 }
+
+/** One background job waking the same conversation about once a minute while the account is out of usage. */
+export function wakeStorm(owner: { agentId: string; conversation: string }, count: number, start = Date.parse("2026-01-05T09:00:00Z")): string {
+  const nothing = { body: 0, index: 0 };
+  return `${Array.from({ length: count }, (_, n) => [
+    { ...owner, id: `wake-${n}`, at: start + n * 60_000, turnId: `turn-${n}`, executionId: `run-${n}`, workId: "work", continuation: 0, round: 0, attempt: 1, provider: "example", model: "example-small",
+      cause: { kind: "job", id: "job-1" }, context: { estimates: { instructions: 6_000, tools: 9_000, history: 4_000 }, trigger: 60_000, triggerSource: "default", messages: 4, personal: nothing, shared: nothing, reductions: [] } },
+    { id: `wake-${n}`, result: { status: "failed", failure: "usage_limit", durationMs: 400 } },
+  ]).flat().map(row => JSON.stringify(row)).join("\n")}\n`;
+}
