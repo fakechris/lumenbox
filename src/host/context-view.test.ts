@@ -63,9 +63,26 @@ test("tools side by side count once, a wait inside a call is not run time, and t
     { id: "b", tool: { use: "z", name: "bash", at: 7_000 } }, { id: "b", tool: { use: "z", ms: 500, waitedMs: 9_500, status: "ok" } },
     start("c", 9_000_000, { executionId: "after a restart" }), { id: "c", result: { status: "completed", durationMs: 1_000 } },
   ));
-  assert.deepEqual(got.time, { model: 3_000, tools: 4_500, waiting: 9_500, other: 1_000, unrecorded: 0 });
+  assert.deepEqual(got.time, { model: 3_000, tools: 4_500, waiting: 9_500, other: 1_000, unknown: 0, unrecorded: 0 });
   assert.equal(got.requests[0]!.cacheShare, 0.9);
   assert.equal(got.requests[1]!.cacheShare, undefined, "a provider that reports no cache is not one that missed it");
+});
+
+test("time that no record accounts for is unknown, not the host's own and not a tool that took none", () => {
+  const asked = (id: string, at: number, stop: string) => [start(id, at), { id, result: { status: "completed", stop, durationMs: at ? 200 : 100 } }];
+  // Rows from before tools were recorded: the reply asked for one, and the next request came seven seconds later.
+  const old = view(lines(...asked("a", 0, "tool_use"), ...asked("b", 7_000, "end_turn"))).time;
+  assert.deepEqual(old, { model: 300, tools: undefined, waiting: undefined, other: 0, unknown: 6_900, unrecorded: 1 });
+  // The same gap after a reply that asked for nothing is between steps that are all on record.
+  assert.deepEqual(view(lines(...asked("a", 0, "end_turn"), ...asked("b", 7_000, "end_turn"))).time,
+    { model: 300, tools: 0, waiting: 0, other: 6_900, unknown: 0, unrecorded: 0 });
+  // What is on record stays: one tool measured, the other's end lost.
+  const half = view(lines(...asked("a", 0, "tool_use"), { id: "a", tool: { use: "x", name: "bash", at: 100 } }, { id: "a", tool: { use: "x", ms: 900, status: "ok" } },
+    { id: "a", tool: { use: "y", name: "bash", at: 100 } }, ...asked("b", 7_000, "end_turn"))).time;
+  assert.deepEqual(half, { model: 300, tools: 900, waiting: undefined, other: 0, unknown: 6_000, unrecorded: 1 });
+  // A row that could not be read may have been any of them.
+  const torn = view(`${lines(...asked("a", 0, "end_turn"), ...asked("b", 7_000, "end_turn"))}{torn\n`).time;
+  assert.deepEqual([torn.model, torn.tools, torn.other, torn.unknown], [300, undefined, 0, 6_900]);
 });
 
 test("only the newest requests are drawn, the rest are counted, and housekeeping calls are not requests", () => {

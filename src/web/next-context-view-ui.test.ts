@@ -30,9 +30,9 @@ class Node {
   all(cls: string): Node[] { return this.kids.flatMap(kid => [...(kid.className.split(" ").includes(cls) ? [kid] : []), ...kid.all(cls)]); }
 }
 
-function page(lang: "en" | "zh", count: number) {
+function page(lang: "en" | "zh", count: number, rows?: string) {
   const path = join(tempDir("context-ui-"), "calls"), owner = { agentId: "A", conversation: "chat" };
-  writeFileSync(path, contextSession(owner, count));
+  writeFileSync(path, rows ?? contextSession(owner, count));
   const calls = new ModelCalls(path), all = calls.read("A", "chat", undefined), document: { activeElement?: Node } = {}, asked: string[] = [];
   const words = MESSAGES[lang] as Record<string, string>;
   const context = vm.createContext({
@@ -92,8 +92,25 @@ test("a column is told by words and marks, keys move along them, and the tool li
   assert.match(list.textContent, /Not recorded/, "the tool the host went down under has no time, not zero");
   picks[1]!.onclick!();
   assert.ok(list.kids.length > 0 && list.kids.every(row => /Failed/.test(row.textContent)));
-  picks[2]!.onclick!();
+  picks.at(-1)!.onclick!();
   assert.equal(list.kids.length, 1);
+});
+
+for (const lang of ["en", "zh"] as const) test(`older rows say what they do not hold, and an unknown outcome is not a failure (${lang})`, async () => {
+  const none = { body: 0, index: 0 }, context = { estimates: { instructions: 100, tools: 200, history: 1_000 }, trigger: 6_000, window: 9_000, messages: 1, personal: none, shared: none, reductions: [] };
+  const call = (id: string, at: number, stop: string) => [
+    { agentId: "A", conversation: "chat", id, at, turnId: "T", executionId: "E", workId: "W", continuation: 0, round: 0, attempt: 1, provider: "example", model: "one", context },
+    { id, result: { status: "completed", stop, durationMs: 100 } }];
+  const rows = [...call("a", 1_000, "tool_use"), ...call("b", 8_000, "tool_use"), { id: "b", tool: { use: "x", name: "send_mail", at: 8_100, ms: 50, status: "unknown" } }];
+  const { open, hold } = page(lang, 0, `${rows.map(row => JSON.stringify(row)).join("\n")}\n`);
+  open.onclick!(); await settle();
+  const text = hold.textContent, times = hold.all("ctx-time")[0]!.textContent;
+  assert.match(text, lang === "en" ? /history over 6,000 \(source not recorded\)/ : /6,000 ?时压缩（来源未记录）/);
+  assert.match(text, lang === "en" ? /Window 9,000 \(source not recorded\)/ : /9,000（来源未记录）/);
+  assert.match(times, lang === "en" ? /Not recorded +6\.9 s/ : /未记录 +6\.9 s/);
+  assert.match(times, lang === "en" ? /Waiting for approval +Not recorded/ : /等人批准 +未记录/);
+  const picks = hold.all("ctx-pick")[1]!.kids.map(kid => kid.textContent);
+  assert.deepEqual(picks, lang === "en" ? ["All 1", "Failed 0", "Outcome unknown 1", "Slow (10 s or more) 0"] : ["全部1", "失败0", "结果未知1", "慢（≥10 秒） 0"]);
 });
 
 test("every part has its colour in both themes", () => {

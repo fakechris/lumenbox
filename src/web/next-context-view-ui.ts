@@ -109,7 +109,7 @@ function ctxOccupancy(box, r) {
   box.appendChild(el("h4", "", t("ui.next.ctx.latest")));
   if (!r) { box.appendChild(el("div", "why", t("ui.next.ctx.unknown"))); return; }
   var words = [t("ui.next.ctx.total", {tokens:ctxNumber(r.total)})];
-  words.push(r.window ? t("ui.next.ctx.window", {tokens:ctxNumber(r.window), source:t("ui.next.ctx.windowSource." + (r.windowSource || "profile")), share:ctxShare(r.total, r.window)})
+  words.push(r.window ? t("ui.next.ctx.window", {tokens:ctxNumber(r.window), source:r.windowSource ? t("ui.next.ctx.windowSource." + r.windowSource) : t("ui.next.ctx.sourceUnknown"), share:ctxShare(r.total, r.window)})
     : t("ui.next.ctx.windowUnknown"));
   words.push(t("ui.next.ctx.reported", {tokens:ctxNumber(r.reported)}));
   box.appendChild(el("div", "", words.join(" · ")));
@@ -127,7 +127,7 @@ function ctxOccupancy(box, r) {
   bar.setAttribute("aria-hidden", "true");
   box.appendChild(bar);
   box.appendChild(el("div", "why", "┆ " + t("ui.next.ctx.line", {tokens:ctxNumber(r.threshold),
-    source:[t("ui.next.ctx.source." + (r.thresholdSource || "default"))].concat(r.thresholdHeld ? [t("ui.next.ctx.lineHeld")] : []).join(", ")})));
+    source:[r.thresholdSource ? t("ui.next.ctx.source." + r.thresholdSource) : t("ui.next.ctx.sourceUnknown")].concat(r.thresholdHeld ? [t("ui.next.ctx.lineHeld")] : []).join(", ")})));
   box.appendChild(legend);
 }
 function ctxStrip(col, r, kind, top) {
@@ -195,9 +195,10 @@ function ctxTimeline(box, view, pick) {
 }
 function ctxTimes(box, time) {
   box.appendChild(el("h4", "", t("ui.next.ctx.time")));
-  var keys = ["model","tools","waiting","other"], most = Math.max.apply(null, keys.map(function (k) { return time[k]; })) || 1, grid = el("div", "ctx-time");
+  var keys = ["model","tools","waiting","other"].concat(time.unknown ? ["unknown"] : []);
+  var most = Math.max.apply(null, keys.map(function (k) { return time[k] || 0; })) || 1, grid = el("div", "ctx-time");
   keys.forEach(function (k) {
-    var track = el("div"), bar = el("i"); bar.style.width = (100 * time[k] / most) + "%"; if (time[k]) track.appendChild(bar);
+    var track = el("div"), bar = el("i"); bar.style.width = (100 * (time[k] || 0) / most) + "%"; if (time[k]) track.appendChild(bar);
     grid.appendChild(el("span", "", t("ui.next.ctx.time." + k))); grid.appendChild(track); grid.appendChild(el("span", "", ctxTime(time[k])));
   });
   box.appendChild(grid);
@@ -208,7 +209,8 @@ function ctxSteps(box, view, pick) {
   view.requests.forEach(function (r, i) { r.steps.forEach(function (s) { all.push({step:s, n:i + 1, id:r.id}); }); });
   box.appendChild(el("h4", "", t("ui.next.ctx.steps")));
   if (!all.length) { box.appendChild(el("div", "why", t("ui.next.ctx.steps.none"))); return; }
-  var kinds = {all:all, failed:all.filter(function (x) { return x.step.status === "failed" || x.step.status === "unknown"; }),
+  var kinds = {all:all, failed:all.filter(function (x) { return x.step.status === "failed"; }),
+    unknown:all.filter(function (x) { return !x.step.status || x.step.status === "unknown"; }),
     slow:all.filter(function (x) { return x.step.ms >= 10000; }).sort(function (a, b) { return b.step.ms - a.step.ms; })};
   var choose = el("div", "ctx-pick"), list = el("ul", "ctx-steps");
   function show(kind) {
@@ -222,7 +224,8 @@ function ctxSteps(box, view, pick) {
       row.appendChild(el("span", "why", " · " + words.concat(t("ui.next.ctx.request", {n:x.n})).join(" · "))); list.appendChild(row);
     });
   }
-  ctxPicker(["all","failed","slow"].map(function (k) { return [k, t("ui.next.ctx.steps." + k, {count:kinds[k].length})]; }), "all", show).forEach(function (node) { choose.appendChild(node); });
+  ctxPicker(["all","failed","unknown","slow"].filter(function (k) { return k !== "unknown" || kinds.unknown.length; })
+    .map(function (k) { return [k, t("ui.next.ctx.steps." + k, {count:kinds[k].length})]; }), "all", show).forEach(function (node) { choose.appendChild(node); });
   box.appendChild(choose); box.appendChild(list); show("all");
 }
 function ctxTable(view) {

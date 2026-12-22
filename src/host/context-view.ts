@@ -34,8 +34,11 @@ export interface ContextView {
   /** Requests of this conversation still on record and older than the ones here. */
   earlier: number;
   partial: boolean;
-  /** Milliseconds of the turns shown. `other` is what nothing recorded explains. */
-  time: { model: number; tools: number; waiting: number; other: number; unrecorded: number };
+  /**
+   * Milliseconds of the turns shown. `other` is time between steps that are all on record. A kind of which nothing was
+   * recorded, though something of it happened, is absent. `unknown` is the time records are missing for, whoever's it was.
+   */
+  time: { model?: number; tools?: number; waiting?: number; other: number; unknown: number; unrecorded: number };
   largest?: { fill: Fill; tokens: number; request: string };
   slowest?: { kind: "model" | "tool"; name?: string; ms: number; request: string };
 }
@@ -80,8 +83,12 @@ function covered(spans: [number, number][]): number {
   return total;
 }
 
-function timeOf(calls: readonly Call[]): ContextView["time"] {
-  const time = { model: 0, tools: 0, waiting: 0, other: 0, unrecorded: 0 };
+/** Whether the reply asked for tools: then a call without any tool row is a record that is missing, not a turn without tools. */
+const askedForTools = (call: Call): boolean => call.result?.stop === "tool_use";
+
+function timeOf(calls: readonly Call[], partial: boolean): ContextView["time"] {
+  const time = { model: 0, tools: 0, waiting: 0, other: 0, unknown: 0, unrecorded: 0 };
+  let toolsMissing = false, modelMissing = false;
   // By run of a turn, not by turn: the hours between a host going down and coming back are nobody's.
   const runs = new Map<string, Call[]>();
   for (const call of calls) {
@@ -89,15 +96,18 @@ function timeOf(calls: readonly Call[]): ContextView["time"] {
     runs.set(key, [...(runs.get(key) ?? []), call]);
   }
   for (const run of runs.values()) {
-    let until = 0, model = 0, blocked = 0;
+    let until = 0, model = 0, blocked = 0, missing = partial;
     const spans: [number, number][] = [];
-    for (const { at, result, tools } of run) {
+    for (const call of run) {
+      const { at, result, tools } = call;
+      until = Math.max(until, at);
       if (known(result?.durationMs)) { model += result.durationMs; until = Math.max(until, at + result.durationMs); }
-      else time.unrecorded += 1;
+      else { time.unrecorded += 1; missing = modelMissing = true; }
+      if (askedForTools(call) && !tools?.length) { time.unrecorded += 1; missing = toolsMissing = true; }
       for (const tool of tools ?? []) {
         if (tool.status === "not_run") continue;
         time.waiting += tool.answer?.waitedMs ?? 0;
-        if (!known(tool.at) || !known(tool.ms)) { time.unrecorded += 1; continue; }
+        if (!known(tool.at) || !known(tool.ms)) { time.unrecorded += 1; missing = toolsMissing = true; continue; }
         const end = tool.at + tool.ms + (tool.waitedMs ?? 0);
         spans.push([tool.at, end]);
         blocked += tool.waitedMs ?? 0;
@@ -108,9 +118,12 @@ function timeOf(calls: readonly Call[]): ContextView["time"] {
     time.model += model;
     time.tools += busy - waited;
     time.waiting += waited;
-    if (until > 0) time.other += Math.max(0, until - run[0]!.at - model - busy);
+    // Time nothing accounts for is the host's own only when every step of the run is on record.
+    time[missing ? "unknown" : "other"] += Math.max(0, until - run[0]!.at - model - busy);
   }
-  return time;
+  // Nothing recorded of a kind is not none of it.
+  return { ...time, model: time.model || !(modelMissing || partial) ? time.model : undefined,
+    tools: time.tools || !(toolsMissing || partial) ? time.tools : undefined, waiting: time.waiting || !(toolsMissing || partial) ? time.waiting : undefined };
 }
 
 export function contextView(calls: readonly Call[], partial: boolean, limit = 200): ContextView {
@@ -129,5 +142,5 @@ export function contextView(calls: readonly Call[], partial: boolean, limit = 20
       if (known(step.ms) && step.ms > (slowest?.ms ?? 0)) slowest = { kind: "tool", name: step.name, ms: step.ms, request: request.id };
     }
   }
-  return { requests, earlier, partial, time: timeOf(shown), largest, slowest };
+  return { requests, earlier, partial, time: timeOf(shown, partial), largest, slowest };
 }
