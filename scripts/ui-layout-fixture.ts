@@ -30,10 +30,10 @@ const registry = new AgentRegistry(join(agentboxHome(), "agents"));
 const agent = registry.create({ name: "Nova" });
 registry.appendTranscript(agent.id, { role: "assistant", text: "Anonymous layout fixture", at: new Date().toISOString() });
 const tasks = new TaskStore(join(agentboxHome(), "tasks.jsonl"));
-const task = tasks.create({ title: "Install the approved skill · 安装指定技能", requester: "web:layout-viewer", assigneeId: agent.id, conversation: "main", origin: { kind: "user" }, signOff: true, description: "## Expected result\nInstall the approved skill and retain the original files.\n\n- Verify the installed artifact\n- Return the loading evidence" })!;
+const task = tasks.create({ title: "Install the approved skill · 安装指定技能", requester: "layout-viewer", assigneeId: agent.id, conversation: "main", origin: { kind: "user" }, signOff: true, description: "## Expected result\nInstall the approved skill and retain the original files.\n\n- Verify the installed artifact\n- Return the loading evidence" })!;
 tasks.deliveryCommand(task.id, "submit", agent.id, { evidence: ["Approved artifact and loading report"] });
 if (process.argv.includes("--work-scale")) {
-  for (let n = 1; n < 1600; n++) tasks.create({ title: `Target work ${n} · 用户工作`, requester: "web:layout-viewer", assigneeId: agent.id, conversation: "main", origin: { kind: "user" } });
+  for (let n = 1; n < 1600; n++) tasks.create({ title: `Target work ${n} · 用户工作`, requester: "layout-viewer", assigneeId: agent.id, conversation: "main", origin: { kind: "user" } });
   for (let n = 0; n < 10; n++) tasks.create({ title: `Internal probe fixture ${n}`, requester: agent.id, assigneeId: agent.id, conversation: "main", origin: { kind: "internal" } });
   registry.appendTranscript(agent.id, { role: "user", fromPerson: true, text: "Install the approved skill", at: new Date().toISOString() });
   registry.appendTranscript(agent.id, { role: "user", host: true, text: "Host-only execution context that must not be shown as the user's request", at: new Date().toISOString() });
@@ -77,7 +77,7 @@ if (process.argv.includes("--needs")) {
   // What waits on the person (INV-2189): something only they can do elsewhere, and a go-ahead with the agent's two outcomes.
   // The first is shaped as the owner's own (INV-2422): a title of three lines, an account of a dozen with links in it, and what
   // the agent did not verify; then a request for words, answered by replying below.
-  const act = tasks.create({ title: "https://x.com/nickvasilescu/status/2126983150140051763 请你看一下这个推，后面评论区有很多人都跟了帖子", requester: "web:layout-viewer", assigneeId: agent.id, conversation: "main", origin: { kind: "user" } })!;
+  const act = tasks.create({ title: "https://x.com/nickvasilescu/status/2126983150140051763 请你看一下这个推，后面评论区有很多人都跟了帖子", requester: "layout-viewer", assigneeId: agent.id, conversation: "main", origin: { kind: "user" } })!;
   tasks.update(act.id, { status: "blocked", note: [
     "请你做：① 在浏览器里登录 X，把这条推的回复区（200 条）导出/粘贴给我，或给我一个能读回复的接口凭据；② 跑一次 `agentbox box up`，让我能用 box 上的 involute MCP 凭据写 research inv 并传附件。",
     "发生了什么：推文正文已拿到（Nick Vasilescu，Orgo 联创：AI 现在缺的是统一的 agent 前端，他日常用 Grok Bot / Hermes / OpenClaw / Muse / Devin，每个都在自己的孤岛里，并回帖推 orgo.ai）。但评论区只公开了 2 条：@daleverett 推 flashdrive.ai、作者自己推 orgo.ai，其余全部落在 X 登录墙后。已试过 x.com 原页、twitter.com、r.jina.ai 渲染、xcancel（451 服务暂停）、nitter.poast/lightbrd/nitter.space/tiekoetter/nuku.twiiit（403 或 Anubis 验证墙）、sotwe、twstalker（403），均拿不到回复列表。X 的回复列表要登录态或 API 凭据，我没有；involute.lumenopen.com 是私有工作区，写入要走 /mcp + Bearer 令牌，而我的 box 现在没启动，没有 bash/curl 也读不到 box 上的凭据。",
@@ -85,9 +85,9 @@ if (process.argv.includes("--needs")) {
     "我同时在做：LumenBox 侧的对标材料已读完（README、设计四问、MCP 端点、每 agent 一个 X11 桌面、证据记录），可以先写出对比维度和模板，等名单到了逐个填。",
     "仍归你检查：评论区里哪些算\"自荐项目\"（有些是提问或转发），以及是否要连非项目的产品账号一起收。",
   ].join("\n") }, agent.id);
-  const release = tasks.create({ title: "Renewal notices · 续费通知", requester: "web:layout-viewer", assigneeId: agent.id, conversation: "main", origin: { kind: "user" } })!;
+  const release = tasks.create({ title: "Renewal notices · 续费通知", requester: "layout-viewer", assigneeId: agent.id, conversation: "main", origin: { kind: "user" } })!;
   tasks.update(release.id, { status: "blocked", options: ["Send it", "Don't send"], note: "Please approve: Send the renewal notice to 214 customers\nWhy you: It goes out under your name." }, agent.id);
-  const tell = tasks.create({ title: "New agent · 新成员", requester: "web:layout-viewer", assigneeId: agent.id, conversation: "main", origin: { kind: "user" } })!;
+  const tell = tasks.create({ title: "New agent · 新成员", requester: "layout-viewer", assigneeId: agent.id, conversation: "main", origin: { kind: "user" } })!;
   tasks.update(tell.id, { status: "blocked", note: "Please tell me: What should the new agent be called?\nWhy you: The name is yours to choose." }, agent.id);
   registry.appendTranscript(agent.id, { role: "assistant", text: "推文正文已拿到，但评论区其余回复都在 X 登录墙后。我需要你两样东西：一是这条推的回复区内容（登进去用 thread 导出，或者直接选中复制给我，贴 30 条也行）；二是跑一句 `agentbox box up`。", at: new Date().toISOString() });
 }
