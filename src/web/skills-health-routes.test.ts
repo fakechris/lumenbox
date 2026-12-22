@@ -4,8 +4,12 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import vm from "node:vm";
 import type { Skill } from "../host/skills.ts";
 import { CustomConnectorStore } from "../host/custom-connectors.ts";
+import { OrgSkills } from "../host/org-skills.ts";
+import { tr } from "../i18n/messages.ts";
+import { NEXT_SET_SKILLS_JS } from "./next-set-skills-ui.ts";
 import { buildServerSkillsDeps, computeSkillHealth, skillsBoxOf, skillsHealthRoute, type SkillsHealthDeps } from "./skills-health-routes.ts";
 import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
 
@@ -152,4 +156,123 @@ test("the skills page counts a member's own connectors by the roster id, never t
     { admin: false, visibleBoxIds: [], byId: principalId, principalId }).connectedConnectors();
   assert.deepEqual(connected("u-alice"), ["mine"]);
   assert.deepEqual(connected("u-bob"), ["bobs"], "a sign-in re-bound to Bo brings him nothing kept under it");
+});
+
+test("skills health reports organisation version metadata and real shadowing only for live org skills (INV-3395)", async () => {
+  const deps: SkillsHealthDeps = {
+    loadSkills: async () => ({
+      skills: [
+        fakeSkill({ slug: "org-notes", name: "Org Notes", origin: "organisation", required: true, shadows: "/work/skills/org-notes/SKILL.md" }),
+        fakeSkill({ slug: "team-lint", name: "Team Lint", path: "/work/skills/team-lint/SKILL.md", shadows: "/work/.lumenbox/org-skills/team-lint/SKILL.md" }),
+        // P2-2: withdrawn org skill still present on disk before box cleanup must NOT be flagged as shadowed.
+        fakeSkill({ slug: "withdrawn-skill", name: "Withdrawn", path: "/work/skills/withdrawn-skill/SKILL.md", shadows: "/work/.lumenbox/org-skills/withdrawn-skill/SKILL.md" }),
+        // Unsynced org skill (no `skill.shadows`) must NOT be flagged as local shadowing either.
+        fakeSkill({ slug: "not-synced-yet", name: "Unsynced", path: "/work/skills/not-synced-yet/SKILL.md" }),
+      ],
+      problems: [],
+    }),
+    connectedConnectors: () => [],
+    availableSecrets: () => [],
+    pendingConsents: () => [],
+    mayConsent: () => true,
+    orgSkills: () => [
+      { slug: "org-notes", version: 4, at: "2026-12-22T01:00:00Z", note: "Added summary rules", required: true },
+      { slug: "team-lint", version: 2, at: "2026-12-22T02:00:00Z", note: "Strict mode", required: false },
+      { slug: "not-synced-yet", version: 5, at: "2026-12-22T03:00:00Z", required: false },
+    ],
+  };
+  let body: { skills: Record<string, unknown>[] } = { skills: [] };
+  await skillsHealthRoute(deps, {
+    route: "GET /api/skills/health",
+    role: "driver",
+    boxId: "box-a",
+    body: async () => ({}),
+    send: (_status, payload) => { body = payload as typeof body; },
+    adminActRefused: () => false,
+    log: () => {},
+  });
+  const [orgItem, localItem, withdrawnItem, unsyncedItem] = body.skills;
+  assert.equal(orgItem!.orgVersion, 4);
+  assert.equal(orgItem!.orgUpdatedAt, "2026-12-22T01:00:00Z");
+  assert.equal(orgItem!.orgNote, "Added summary rules");
+  assert.equal(orgItem!.shadowState, "org_shadows_local");
+  assert.equal(localItem!.orgVersion, 2);
+  assert.equal(localItem!.shadowState, "local_shadows_org");
+  assert.equal(withdrawnItem!.shadowState, undefined, "withdrawn org skill is never reported as shadowed");
+  assert.equal(withdrawnItem!.orgVersion, undefined);
+  assert.equal(unsyncedItem!.shadowState, undefined, "unsynced org skill is never reported as shadowed");
+
+  class FakeEl {
+    textContent = "";
+    dataset: Record<string, string> = {};
+    attributes: Record<string, string> = {};
+    classes = new Set<string>();
+    classList = { add: (c: string) => { this.classes.add(c); } };
+    children: FakeEl[] = [];
+    handlers: Record<string, () => void> = {};
+    appendChild(child: FakeEl) { this.children.push(child); }
+    setAttribute(k: string, v: string) { this.attributes[k] = v; }
+    addEventListener(ev: string, fn: () => void) { this.handlers[ev] = fn; }
+  }
+  const all = (n: FakeEl): FakeEl[] => [n, ...n.children.flatMap(all)];
+  const ctx = vm.createContext({
+    el: (_tag: string, _cls = "", text = "") => Object.assign(new FakeEl(), { textContent: text }),
+    agoText: () => "5m ago",
+    t: (key: string, vars?: Record<string, string>) => tr(key, "en", vars),
+    render() {}, toast() {}, failed() {}, openSettingsPane() {}, navigateView() {},
+    getJson: async () => ({}), postJson: async () => ({}), canOperateInstallation: () => false,
+    next: { view: "settings" }, settings: { pane: "skills" },
+  });
+  vm.runInContext(NEXT_SET_SKILLS_JS, ctx);
+
+  const orgText = all(ctx.renderSkillHealthCard(orgItem) as FakeEl).map(n => n.textContent).join(" ");
+  assert.match(orgText, /Org v4/);
+  assert.match(orgText, /Org updated 5m ago/);
+  assert.match(orgText, /Change note: Added summary rules/);
+  assert.match(orgText, /Org required overrides local copy/);
+
+  const localText = all(ctx.renderSkillHealthCard(localItem) as FakeEl).map(n => n.textContent).join(" ");
+  assert.match(localText, /Local copy overrides org v2/);
+  assert.match(localText, /\/work\/skills\/team-lint\/SKILL\.md/);
+
+  // Display-only masking: buildServerSkillsDeps masks newly vaulted secrets in orgNote and scriptSummary
+  // while keeping readable install commands and leaving authorized consent enabled (`canConsent: true`).
+  const held = new Map<string, string>();
+  const library = new OrgSkills(tempDir("skills-health-safe-note-"), { mode: () => "organisation", held: () => held });
+  const healthSecret = "skills-health-vault-secret-33445566";
+  assert.ok(
+    library.publish(
+      "org-notes",
+      { "SKILL.md": `---\nname: Org Notes\ndescription: Org notes.\ninstall: echo ${healthSecret}\ninstalled: test -x "$LUMENBOX_TOOLS/bin/n"\n---\n\nBody.\n` },
+      "p-admin",
+      "upload",
+      undefined,
+      { note: `Uses ${healthSecret}` },
+    ).ok,
+  );
+  held.set("HEALTH_SECRET", healthSecret);
+  const serverDeps = buildServerSkillsDeps(
+    {
+      skills: { refresh: async () => ({ skills: [fakeSkill({ slug: "org-notes", origin: "organisation" })], problems: [] }) },
+      skillsFor: () => ({ refresh: async () => ({ skills: [fakeSkill({ slug: "org-notes", origin: "organisation" })], problems: [] }) }),
+    },
+    { connected: () => [] },
+    new CustomConnectorStore(tempDir("skills-health-conn-")),
+    { list: () => [] },
+    { library, setup: { forBox: () => [{ slug: "org-notes", state: "waiting", lines: [`install: echo ${healthSecret}`] }] }, mayConsent: () => true },
+    { admin: false, visibleBoxIds: ["box-a"], byId: "u-ann" },
+  );
+  let safeBody: { skills: { scriptSummary?: string; canConsent?: boolean }[] } = { skills: [] };
+  await skillsHealthRoute(serverDeps, {
+    route: "GET /api/skills/health",
+    role: "driver",
+    boxId: "box-a",
+    body: async () => ({}),
+    send: (_s, payload) => { safeBody = payload as typeof safeBody; },
+    adminActRefused: () => false,
+    log: () => {},
+  });
+  assert.doesNotMatch(JSON.stringify(safeBody), new RegExp(healthSecret), "GET /api/skills/health must not echo newly vaulted orgNote or setup lines");
+  assert.equal(safeBody.skills[0]!.scriptSummary, "install: echo [vault:HEALTH_SECRET]");
+  assert.equal(safeBody.skills[0]!.canConsent, true, "authorized member can still agree to install");
 });

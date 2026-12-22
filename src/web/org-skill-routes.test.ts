@@ -543,3 +543,58 @@ test("version lookup, forward rollback, and adminAct audit with resulting after-
   assert.equal((await call("GET /api/org-skills/version"))!.status, 0);
   assert.equal((await call("POST /api/org-skills/rollback"))!.status, 0);
 });
+
+test("superseded share links guide members to the latest version without leaking drafts, withdrawn skills, or vaulted credentials (INV-3395)", async () => {
+  const held = new Map<string, string>();
+  const library = new OrgSkills(tempDir("agentbox-org-skill-superseded-"), { mode: () => "organisation", held: () => held });
+  let params = new URLSearchParams();
+  const sync = new OrgSkillSync({ library, boxes: () => [], client: () => undefined, log: () => {} });
+  const setup = new OrgSkillSetup(undefined, { client: () => undefined, place: () => ({ work: "/w", root: "/w/.lumenbox/org-skills", tools: "/w/.lumenbox/tools" }), personOpened: () => false, boxOf: () => undefined, mayConsent: () => false, log: () => {} });
+  const call = (route: string) => orgSkillRoute(route, {
+    library, sync, setup, mayConsent: () => false, boxName: id => id, boxOwnerName: id => id, boxes: () => [], box: () => undefined, readJson: async () => ({}), params,
+    refusedAdmin: () => true, refusedDriver: () => false, tell: () => {}, by: () => "p-member", nameOf: id => id, log: () => {},
+  });
+
+  const p1 = library.publish("notes", { "SKILL.md": skillText("Notes", "v1 description.") }, "p-admin", "upload", undefined, { note: "Initial" });
+  assert.ok(p1.ok);
+  const v1Digest = p1.skill.digest;
+  const p2 = library.publish("notes", { "SKILL.md": skillText("Notes", "v2 description.") }, "p-admin", "upload", undefined, { note: "Added checklist" });
+  assert.ok(p2.ok);
+  const v2Digest = p2.skill.digest;
+  const draftOffer = library.offer("notes", { "SKILL.md": skillText("Notes", "unpublished draft.") }, "p-ann", "box:b1/notes");
+  assert.ok(draftOffer.ok);
+
+  params = new URLSearchParams({ shared: "notes", digest: v1Digest });
+  const oldLink = (await call("GET /api/org-skills/offers/mine"))!;
+  assert.equal(oldLink.status, 200);
+  const body = oldLink.body as { status: string; superseded: { version: number; digest: string }; shared: { version: number; digest: string; note?: string } };
+  assert.equal(body.status, "superseded");
+  assert.deepEqual(body.superseded, { version: 1, digest: v1Digest });
+  assert.equal(body.shared.version, 2);
+  assert.equal(body.shared.digest, v2Digest);
+  assert.equal(body.shared.note, "Added checklist");
+
+  // P1-1: If a value in the current version's note later enters Vault, the superseded share link must NOT echo it.
+  const shareSecret = "superseded-share-secret-77889900";
+  assert.ok(library.publish("notes", { "SKILL.md": skillText("Notes", `v3 desc ${shareSecret}`) }, "p-admin", "upload", undefined, { note: `Release ${shareSecret}` }).ok);
+  held.set("SHARE_SECRET", shareSecret);
+  params = new URLSearchParams({ shared: "notes", digest: v1Digest });
+  const safeSuperseded = (await call("GET /api/org-skills/offers/mine"))!;
+  assert.equal(safeSuperseded.status, 200);
+  assert.doesNotMatch(JSON.stringify(safeSuperseded.body), new RegExp(shareSecret), "superseded share link must redact newly vaulted note/description");
+
+  // Unpublished draft digest must 404.
+  params = new URLSearchParams({ shared: "notes", digest: draftOffer.offer.digest });
+  assert.equal((await call("GET /api/org-skills/offers/mine"))!.status, 404);
+
+  // Rollback creates v4 (matching v1 digest), so v2 link resolves as superseded pointing to v4.
+  assert.ok(library.rollback("notes", 1, "p-admin", "Revert to v1").ok);
+  params = new URLSearchParams({ shared: "notes", digest: v2Digest });
+  const v2AfterRb = (await call("GET /api/org-skills/offers/mine"))!;
+  assert.equal(v2AfterRb.status, 200);
+  assert.equal((v2AfterRb.body as { shared: { version: number } }).shared.version, 4);
+
+  // Withdrawn skill returns 404.
+  assert.ok(library.withdraw("notes", "p-admin").ok);
+  assert.equal((await call("GET /api/org-skills/offers/mine"))!.status, 404);
+});
