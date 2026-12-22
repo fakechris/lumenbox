@@ -1,14 +1,18 @@
 /**
- * On-demand local installation, 3-way upstream inspection, atomic staged directory swaps,
+ * On-demand local installation, 3-way upstream inspection, staged directory swaps,
  * external revision backups, version-pinned in-place agent updates, and one-click undo for
  * shared organisation skills (INV-3410).
  *
  * Only `required: true` organisation skills are projected read-only into `.lumenbox/org-skills/`.
  * Non-required shared skills install on demand into `<skills>/<slug>/` with `.org-upstream.json`.
  * Pre-update backups and in-progress merge checkpoints live outside the skill folder at
- * `<skills>/.org-revisions/<slug>.json` (skipped by `loadSkills`), and whole-folder transitions
- * (install, unmodified fast-forward, revert) stage into `<skills>/.staging-<slug>-<nonce>/` and
- * swap atomically via `mv`, preserving user dotfiles such as `.local-config`.
+ * `<skills>/.org-revisions/<slug>.json` (skipped by `loadSkills`). Whole-folder transitions
+ * (install, unmodified fast-forward, revert) stage the full tree in `<skills>/.staging-<slug>-<nonce>/`
+ * and persist the backup before touching `<skills>/<slug>/`, then swap via two `mv` calls (rolling
+ * back if the second `mv` fails; a hard crash between the two `mv` calls leaves the old tree in
+ * `.old-<slug>-<nonce>/` and the backup intact in `.org-revisions/`). Directories containing
+ * symlinks or other non-regular entries never use whole-folder replacement and fall back to
+ * in-place agent updates so those entries are never dropped.
  */
 
 import { posix } from "node:path";
@@ -131,10 +135,24 @@ export interface InspectedSkillUpgrade {
   revisions: LocalSkillRevisionMeta[];
 }
 
-function isMissingDirError(error: unknown): boolean {
+function isMissingPathError(error: unknown): boolean {
   if ((error as NodeJS.ErrnoException | undefined)?.code === "ENOENT") return true;
   const msg = error instanceof Error ? error.message : String(error);
   return /\bENOENT\b|no such (?:file or )?directory/i.test(msg);
+}
+
+async function readOptionalFile(
+  box: Pick<InstallSkillBox, "readFile">,
+  path: string,
+): Promise<{ found: true; content: string } | { found: false } | { error: string }> {
+  try {
+    const read = await box.readFile(path);
+    if (read.truncated === true) return { error: `${path} is too long to read whole` };
+    return { found: true, content: read.content };
+  } catch (error) {
+    if (isMissingPathError(error)) return { found: false };
+    return { error: error instanceof Error ? error.message : String(error) };
+  }
 }
 
 function parseStringMap(raw: unknown): SkillFiles | undefined {
@@ -210,32 +228,37 @@ export function revisionMetaOf(rev: LocalSkillRevision): LocalSkillRevisionMeta 
   };
 }
 
+export function allRevisionsOf(local: { revisions: readonly LocalSkillRevision[]; pending?: PendingSkillUpdate }): LocalSkillRevision[] {
+  return local.pending !== undefined ? [...local.revisions, local.pending.revision] : [...local.revisions];
+}
+
 function revisionsPath(skillsDir: string, slug: string): string {
   return `${skillsDir}/${ORG_REVISIONS_DIR}/${slug}.json`;
 }
 
 /**
  * Reads a local writable skill folder's visible files, user dotfiles (e.g. `.local-config`),
- * `.org-upstream.json`, and external `<skills>/.org-revisions/<slug>.json`.
- * Only genuine `ENOENT` maps to `{ exists: false }`; transient box errors fail closed with `{ error }`.
+ * non-regular entries (e.g. symlinks), `.org-upstream.json`, and external `<skills>/.org-revisions/<slug>.json`.
+ * Reading failure is never treated as absence: only genuine `ENOENT` maps to missing.
  */
 export async function readLocalSkillFiles(
   box: Pick<InstallSkillBox, "listDir" | "readFile">,
   dir: string,
 ): Promise<
-  | { exists: true; files: SkillFiles; dotfiles: SkillFiles; upstream?: OrgSkillUpstream; revisions: LocalSkillRevision[]; pending?: PendingSkillUpdate }
-  | { exists: false; files: SkillFiles; dotfiles: SkillFiles; revisions: LocalSkillRevision[] }
+  | { exists: true; files: SkillFiles; dotfiles: SkillFiles; specialEntries: string[]; upstream?: OrgSkillUpstream; revisions: LocalSkillRevision[]; pending?: PendingSkillUpdate }
+  | { exists: false; files: SkillFiles; dotfiles: SkillFiles; specialEntries: string[]; revisions: LocalSkillRevision[] }
   | { error: string }
 > {
   let rootEntries: { name: string; type: string }[];
   try {
     rootEntries = (await box.listDir(dir)).entries;
   } catch (error) {
-    if (isMissingDirError(error)) return { exists: false, files: {}, dotfiles: {}, revisions: [] };
+    if (isMissingPathError(error)) return { exists: false, files: {}, dotfiles: {}, specialEntries: [], revisions: [] };
     return { error: error instanceof Error ? error.message : String(error) };
   }
   const files: Record<string, string> = {};
   const dotfiles: Record<string, string> = {};
+  const specialEntries: string[] = [];
   let totalFiles = 0;
   const walk = async (at: string, prefix: string, hidden: boolean, entries?: { name: string; type: string }[]): Promise<string | undefined> => {
     const list = entries ?? (await box.listDir(at)).entries;
@@ -251,6 +274,8 @@ export async function readLocalSkillFiles(
         const read = await box.readFile(`${at}/${entry.name}`);
         if (read.truncated === true) return `${prefix}${entry.name} is too long to read whole`;
         (isHidden ? dotfiles : files)[`${prefix}${entry.name}`] = read.content;
+      } else {
+        specialEntries.push(`${prefix}${entry.name}`);
       }
     }
     return undefined;
@@ -263,18 +288,24 @@ export async function readLocalSkillFiles(
   }
   let upstream: OrgSkillUpstream | undefined;
   if (rootEntries.some(entry => entry.type === "file" && entry.name === ORG_UPSTREAM_FILE)) {
-    const raw = await box.readFile(`${dir}/${ORG_UPSTREAM_FILE}`).then(r => r.content, () => undefined);
-    upstream = parseOrgUpstream(raw);
+    const upRead = await readOptionalFile(box, `${dir}/${ORG_UPSTREAM_FILE}`);
+    if ("error" in upRead) return { error: `Could not read ${ORG_UPSTREAM_FILE}: ${upRead.error}` };
+    if (upRead.found) upstream = parseOrgUpstream(upRead.content);
   }
-  const extRaw = await box.readFile(revisionsPath(posix.dirname(dir), posix.basename(dir))).then(r => r.content, () => undefined);
-  const revRaw = extRaw ?? (rootEntries.some(e => e.type === "file" && e.name === LEGACY_REVISIONS_FILE)
-    ? await box.readFile(`${dir}/${LEGACY_REVISIONS_FILE}`).then(r => r.content, () => undefined)
-    : undefined);
+  const extRead = await readOptionalFile(box, revisionsPath(posix.dirname(dir), posix.basename(dir)));
+  if ("error" in extRead) return { error: `Could not read revision backup: ${extRead.error}` };
+  let revRaw = extRead.found ? extRead.content : undefined;
+  if (revRaw === undefined && rootEntries.some(e => e.type === "file" && e.name === LEGACY_REVISIONS_FILE)) {
+    const legRead = await readOptionalFile(box, `${dir}/${LEGACY_REVISIONS_FILE}`);
+    if ("error" in legRead) return { error: `Could not read ${LEGACY_REVISIONS_FILE}: ${legRead.error}` };
+    if (legRead.found) revRaw = legRead.content;
+  }
   const doc = parseRevisionsDoc(revRaw);
   return {
     exists: true,
     files,
     dotfiles,
+    specialEntries,
     ...(upstream !== undefined ? { upstream } : {}),
     revisions: doc.revisions,
     ...(doc.pending !== undefined ? { pending: doc.pending } : {}),
@@ -285,14 +316,15 @@ export function evaluateOrgUpstream(
   localFiles: SkillFiles,
   upstream: OrgSkillUpstream | undefined,
   orgSkill: Pick<OrgSkill, "slug" | "version" | "digest" | "required"> | undefined,
+  hasSpecialEntries = false,
 ): OrgSkillUpstreamEval | undefined {
   if (upstream === undefined) return undefined;
   const localDigest = digestOf(localFiles);
-  const localModified = localDigest !== upstream.digest;
+  const localModified = localDigest !== upstream.digest || hasSpecialEntries;
   if (orgSkill === undefined) {
     return { status: "withdrawn", installedVersion: upstream.version, localModified, localDigest };
   }
-  if (orgSkill.version > upstream.version && orgSkill.digest !== localDigest) {
+  if (orgSkill.version > upstream.version && (orgSkill.digest !== localDigest || hasSpecialEntries)) {
     return { status: localModified ? "update_available" : "update_ready", installedVersion: upstream.version, localModified, localDigest };
   }
   return { status: localModified ? "evolved" : "current", installedVersion: upstream.version, localModified, localDigest };
@@ -355,8 +387,9 @@ async function saveRevisionsDoc(box: InstallSkillBox, skillsDir: string, slug: s
 
 /**
  * Stages a complete replacement directory in `<skills>/.staging-<slug>-<nonce>/`, persists the
- * external revision backup BEFORE touching `<skills>/<slug>/`, and swaps atomically via `mv`.
- * If any write fails while staging, `<skills>/<slug>/` remains completely untouched.
+ * external revision backup BEFORE touching `<skills>/<slug>/`, and swaps via `mv` (move old aside,
+ * then move staging into place, restoring old on failure). Any staging write failure leaves
+ * `<skills>/<slug>/` completely untouched.
  */
 async function stageAndSwapSkillDir(
   box: InstallSkillBox,
@@ -484,9 +517,9 @@ export async function inspectOrgSkillUpgrade(
   if (!local.exists) return { ok: false, code: "missing_local", why: `Skill "${slug}" is not installed in this sandbox.` };
 
   const localDigest = digestOf(local.files);
-  const evalState = evaluateOrgUpstream(local.files, local.upstream, standing);
+  const evalState = evaluateOrgUpstream(local.files, local.upstream, standing, local.specialEntries.length > 0);
   const baseFiles = local.upstream !== undefined ? library.filesAt(local.upstream.slug, local.upstream.version) : undefined;
-  const allRevisions = local.pending !== undefined ? [...local.revisions, local.pending.revision] : local.revisions;
+  const allRevisions = allRevisionsOf(local);
 
   return {
     ok: true,
@@ -510,7 +543,47 @@ export async function inspectOrgSkillUpgrade(
   };
 }
 
-/** Deterministic fast-forward from the web UI when the local copy has zero modifications (`localDigest === upstream.digest`). */
+async function executeFastForward(
+  box: InstallSkillBox,
+  skillsDir: string,
+  slug: string,
+  standing: Pick<OrgSkill, "version" | "digest">,
+  orgFiles: SkillFiles,
+  current: { files: SkillFiles; dotfiles: SkillFiles; upstream: OrgSkillUpstream; revisions: LocalSkillRevision[] },
+  localDigest: string,
+  options: { actor: string; now?: () => Date },
+): Promise<FastForwardSkillUpdateResult> {
+  if (current.upstream.version === standing.version && localDigest === standing.digest) {
+    return { ok: false, code: "unchanged", why: `${slug} is already up to date at v${standing.version}.` };
+  }
+  const targetDir = `${skillsDir}/${slug}`;
+  const nowIso = (options.now?.() ?? new Date()).toISOString();
+  const revId = `r${current.revisions.length + 1}-${localDigest.slice(0, 8)}`;
+  const backup: LocalSkillRevision = {
+    id: revId,
+    at: nowIso,
+    actor: options.actor,
+    summary: `Updated to organisation v${standing.version}`,
+    fromVersion: current.upstream.version,
+    toVersion: standing.version,
+    beforeUpstream: current.upstream,
+    beforeDigest: localDigest,
+    beforeFiles: current.files,
+    beforeDotfiles: current.dotfiles,
+  };
+  const nextUpstream: OrgSkillUpstream = { slug, version: standing.version, digest: standing.digest, installedAt: nowIso };
+  const swapped = await stageAndSwapSkillDir(box, skillsDir, slug, {
+    mode: "replace",
+    files: orgFiles,
+    dotfiles: current.dotfiles,
+    upstream: nextUpstream,
+    revisionsDoc: { revisions: [...current.revisions, backup] },
+  });
+  if (!swapped.ok) return { ok: false, code: "invalid", why: swapped.why };
+  return { ok: true, mode: "fast_forward", revisionId: revId, fromVersion: current.upstream.version, toVersion: standing.version, upstream: nextUpstream, path: targetDir };
+}
+
+/** Deterministic fast-forward from the web UI when the local copy has zero modifications or special entries. */
 export async function fastForwardOrgSkillUpdate(
   box: InstallSkillBox,
   skillsDir: string,
@@ -530,46 +603,28 @@ export async function fastForwardOrgSkillUpdate(
 
   const localDigest = digestOf(current.files);
   const hasUpstream = current.upstream !== undefined && current.upstream.slug === slug;
+  if (current.specialEntries.length > 0) {
+    return {
+      ok: false,
+      code: "modified",
+      why: `Local skill "${slug}" contains links or non-regular entries (${current.specialEntries.join(", ")}); let the agent update it in place so they are preserved.`,
+      localDigest,
+    };
+  }
   const localModified = hasUpstream ? localDigest !== current.upstream!.digest : true;
   if (!hasUpstream || localModified) {
     return { ok: false, code: "modified", why: `Local skill "${slug}" has custom modifications; let the agent inspect and merge changes.`, localDigest };
   }
-  if (current.upstream!.version === standing.version && localDigest === standing.digest) {
-    return { ok: false, code: "unchanged", why: `${slug} is already up to date at v${standing.version}.` };
-  }
-
-  const nowIso = (options.now?.() ?? new Date()).toISOString();
-  const revId = `r${current.revisions.length + 1}-${localDigest.slice(0, 8)}`;
-  const backup: LocalSkillRevision = {
-    id: revId,
-    at: nowIso,
-    actor: options.actor,
-    summary: `Updated to organisation v${standing.version}`,
-    fromVersion: current.upstream!.version,
-    toVersion: standing.version,
-    beforeUpstream: current.upstream!,
-    beforeDigest: localDigest,
-    beforeFiles: current.files,
-    beforeDotfiles: current.dotfiles,
-  };
-  const nextUpstream: OrgSkillUpstream = { slug, version: standing.version, digest: standing.digest, installedAt: nowIso };
-  const swapped = await stageAndSwapSkillDir(box, skillsDir, slug, {
-    mode: "replace",
-    files: orgFiles,
-    dotfiles: current.dotfiles,
-    upstream: nextUpstream,
-    revisionsDoc: { revisions: [...current.revisions, backup] },
-  });
-  if (!swapped.ok) return { ok: false, code: "invalid", why: swapped.why };
-  return { ok: true, mode: "fast_forward", revisionId: revId, fromVersion: current.upstream!.version, toVersion: standing.version, upstream: nextUpstream, path: targetDir };
+  return executeFastForward(box, skillsDir, slug, standing, orgFiles, { ...current, upstream: current.upstream! }, localDigest, options);
 }
 
 /**
  * Starts a version-pinned update after `inspect`:
  *   - Requires both `expectedLocalDigest` and `expectedOrgVersion` (refuses `stale` on mismatch).
- *   - If unmodified locally, completes an atomic staged fast-forward in one step.
- *   - If modified locally, saves a restorable pre-update backup snapshot so the agent can edit only
- *     the changed files in place with `edit_file` / `write_file` and finalize via `finishOrgSkillUpdate`.
+ *   - If unmodified locally (and free of symlinks/special entries), fast-forwards using the already-verified
+ *     version and files without re-reading the library.
+ *   - Otherwise saves a restorable pre-update backup snapshot so the agent can edit only the changed files
+ *     in place with `edit_file` / `write_file` and finalize via `finishOrgSkillUpdate`.
  */
 export async function beginOrgSkillUpdate(
   box: InstallSkillBox,
@@ -606,12 +661,12 @@ export async function beginOrgSkillUpdate(
   }
 
   const hasUpstream = current.upstream !== undefined && current.upstream.slug === slug;
-  const localModified = hasUpstream ? localDigest !== current.upstream!.digest : true;
+  const localModified = hasUpstream ? localDigest !== current.upstream!.digest || current.specialEntries.length > 0 : true;
   if (hasUpstream && !localModified) {
-    if (current.upstream!.version === standing.version && localDigest === standing.digest) {
-      return { ok: false, code: "unchanged", why: `${slug} is already up to date at v${standing.version}.` };
-    }
-    const ff = await fastForwardOrgSkillUpdate(box, skillsDir, slug, library, { actor: options.actor, ...(options.now !== undefined ? { now: options.now } : {}) });
+    const ff = await executeFastForward(box, skillsDir, slug, standing, orgFiles, { ...current, upstream: current.upstream! }, localDigest, {
+      actor: options.actor,
+      ...(options.now !== undefined ? { now: options.now } : {}),
+    });
     if (!ff.ok) return { ok: false, code: ff.code === "modified" ? "stale" : ff.code, why: ff.why, ...(ff.localDigest !== undefined ? { localDigest: ff.localDigest } : {}) };
     return ff;
   }
@@ -751,9 +806,16 @@ export async function revertLocalSkill(
   const targetDir = `${skillsDir}/${slug}`;
   const current = await readLocalSkillFiles(box, targetDir);
   if ("error" in current) return { ok: false, code: "invalid", why: `Could not inspect local skill: ${current.error}` };
-  const pool = current.exists && current.pending !== undefined ? [...current.revisions, current.pending.revision] : current.exists ? current.revisions : [];
+  const pool = current.exists ? allRevisionsOf(current) : [];
   if (!current.exists || pool.length === 0) {
     return { ok: false, code: "unknown", why: `No saved revision is available to undo for "${slug}".` };
+  }
+  if (current.specialEntries.length > 0) {
+    return {
+      ok: false,
+      code: "invalid",
+      why: `Local skill "${slug}" contains links or non-regular entries (${current.specialEntries.join(", ")}) that whole-directory undo cannot preserve.`,
+    };
   }
   const target = options.revisionId !== undefined && options.revisionId.trim() !== ""
     ? pool.find(r => r.id === options.revisionId)

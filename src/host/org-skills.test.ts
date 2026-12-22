@@ -11,7 +11,7 @@ import { fixturePrompt } from "../testing/admission.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execSync } from "node:child_process";
-import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type Anthropic from "@anthropic-ai/sdk";
@@ -870,6 +870,88 @@ test("shared org skills stay out of auto-sync, stage atomic swaps, preserve dotf
   assert.ok(p2.ok);
   await sync.syncDue();
   assert.equal(existsSync(join(boxDir, ".lumenbox", "org-skills")), false, "updating shared skill still does not auto-sync");
+
+  // Counterexample P1 (symlinks): a local symlink must never be dropped by fast-forward or revert; falls back to in-place agent update.
+  const linkPath = join(boxDir, "skills", "weekly-review", "SKILL-link.md");
+  symlinkSync("SKILL.md", linkPath);
+  const symFf = await fastForwardOrgSkillUpdate(box, `${DOCKER_WORK}/skills`, "weekly-review", library, { actor: "user:u-ann" });
+  assert.equal(symFf.ok, false);
+  if (!symFf.ok) assert.equal(symFf.code, "modified");
+  assert.equal(lstatSync(linkPath).isSymbolicLink(), true, "symlink stays intact when fast-forward refuses");
+  const symInspect = await inspectOrgSkillUpgrade(box, `${DOCKER_WORK}/skills`, "weekly-review", library);
+  assert.ok(symInspect.ok);
+  assert.equal(symInspect.data.localModified, true);
+  const symBegin = await beginOrgSkillUpdate(box, `${DOCKER_WORK}/skills`, "weekly-review", library, {
+    expectedLocalDigest: symInspect.data.localDigest,
+    expectedOrgVersion: 2,
+    actor: "agent:Ada",
+  });
+  assert.equal(symBegin.ok, true);
+  if (symBegin.ok) assert.equal(symBegin.mode, "edit_in_place", "symlink forces in-place agent update instead of directory replacement");
+  assert.equal(lstatSync(linkPath).isSymbolicLink(), true, "symlink stays intact after begin_update");
+  const symRevert = await revertLocalSkill(box, `${DOCKER_WORK}/skills`, "weekly-review", { actor: "user:u-ann" });
+  assert.equal(symRevert.ok, false);
+  if (!symRevert.ok) assert.equal(symRevert.code, "invalid");
+  assert.equal(lstatSync(linkPath).isSymbolicLink(), true, "symlink stays intact when revert refuses");
+  rmSync(linkPath);
+
+  // Counterexample (revisions read failure): non-ENOENT error reading `.org-revisions/<slug>.json` fails closed instead of wiping history!
+  const revErrBox = {
+    listDir: box.listDir.bind(box),
+    writeFile: box.writeFile.bind(box),
+    exec: box.exec.bind(box),
+    readFile: async (p: string) => {
+      if (p.includes(ORG_REVISIONS_DIR)) throw new Error("EIO: transient revision read error");
+      return box.readFile(p);
+    },
+  };
+  const revErrRead = await readLocalSkillFiles(revErrBox, `${DOCKER_WORK}/skills/weekly-review`);
+  assert.ok("error" in revErrRead, "non-ENOENT backup read failure must return error, not empty history");
+  const revErrFf = await fastForwardOrgSkillUpdate(revErrBox, `${DOCKER_WORK}/skills`, "weekly-review", library, { actor: "user:u-ann" });
+  assert.equal(revErrFf.ok, false);
+
+  // Counterexample P2 (fast-forward version pinning): publishing v3 while `beginOrgSkillUpdate(expectedOrgVersion: 2)` reads local files must install v2, NOT v3!
+  const pinHome = tempDir("org-skills-ff-pin-");
+  const pinBoxDir = join(pinHome, "box");
+  const pinBox = diskBox(pinBoxDir);
+  const pinLib = new OrgSkills(pinHome, { mode: () => "organisation" });
+  const pinP1 = pinLib.publish("pin-skill", v1Files, "p-admin", "upload");
+  assert.ok(pinP1.ok);
+  const pinInst = await installOrgSkillToBox(pinBox, `${DOCKER_WORK}/skills`, pinP1.skill, v1Files);
+  assert.ok(pinInst.ok);
+  const pinP2 = pinLib.publish("pin-skill", v2Files, "p-admin", "upload");
+  assert.ok(pinP2.ok);
+  const pinInspect = await inspectOrgSkillUpgrade(pinBox, `${DOCKER_WORK}/skills`, "pin-skill", pinLib);
+  assert.ok(pinInspect.ok);
+  let publishedV3DuringRead = false;
+  const raceBox = {
+    readFile: pinBox.readFile.bind(pinBox),
+    writeFile: pinBox.writeFile.bind(pinBox),
+    exec: pinBox.exec.bind(pinBox),
+    listDir: async (p: string) => {
+      const res = await pinBox.listDir(p);
+      if (!publishedV3DuringRead && p.endsWith("/pin-skill")) {
+        publishedV3DuringRead = true;
+        assert.ok(pinLib.publish("pin-skill", v3Files, "p-admin", "upload").ok);
+      }
+      return res;
+    },
+  };
+  const pinnedFf = await beginOrgSkillUpdate(raceBox, `${DOCKER_WORK}/skills`, "pin-skill", pinLib, {
+    expectedLocalDigest: pinInspect.data.localDigest,
+    expectedOrgVersion: 2,
+    actor: "agent:Ada",
+  });
+  assert.equal(pinnedFf.ok, true);
+  if (pinnedFf.ok) {
+    assert.equal(pinnedFf.mode, "fast_forward");
+    assert.equal(pinnedFf.toVersion, 2, "must install verified v2, never uninspected v3");
+  }
+  const afterPinnedFf = await readLocalSkillFiles(pinBox, `${DOCKER_WORK}/skills/pin-skill`);
+  assert.ok("exists" in afterPinnedFf && afterPinnedFf.exists);
+  assert.equal(afterPinnedFf.upstream?.version, 2);
+  assert.equal(afterPinnedFf.files["SKILL.md"], v2Files["SKILL.md"]);
+  assert.equal(evaluateOrgUpstream(afterPinnedFf.files, afterPinnedFf.upstream, pinLib.get("pin-skill"))?.status, "update_ready", "v3 remains visible as next update");
 
   // Counterexample P1-1c: failure on 2nd file write during staged update leaves original v1 skill 100% intact!
   let writeCount = 0;

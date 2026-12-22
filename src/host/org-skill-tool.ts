@@ -11,6 +11,7 @@
 
 import type Anthropic from "@anthropic-ai/sdk";
 import {
+  allRevisionsOf,
   beginOrgSkillUpdate,
   evaluateOrgUpstream,
   finishOrgSkillUpdate,
@@ -34,7 +35,7 @@ export function orgSkillsToolDefinition(): Anthropic.Tool {
       "- `install`: install a non-required organisation shared skill into this sandbox's writable skills folder.\n" +
       "- `inspect`: read 3-way upgrade context (`localPath`, `localDigest`, `orgVersion`, `localModified`, `upstreamDiff`, `localDiff`, and changed/removed org files).\n" +
       "- `begin_update`: pass `expectedLocalDigest` and `expectedOrgVersion` from `inspect`. If `localModified` is false, " +
-      "fast-forwards atomically in one step; if `localModified` is true, records a restorable backup checkpoint so you can " +
+      "fast-forwards in one staged step; if `localModified` is true, records a restorable backup checkpoint so you can " +
       "edit only the changed files under `localPath` in place with `edit_file` / `write_file` (leaving unchanged files untouched).\n" +
       "- `finish_update`: after editing changed files in place, pass `expectedOrgVersion` (plus optional `removeFiles` and " +
       "`summary`) to validate the skill and record the new upstream version. Ask via AskUser only on genuine business conflicts.\n" +
@@ -111,9 +112,9 @@ export async function runOrgSkillsTool(
       const local = await readLocalSkillFiles(ctx.box, `${ctx.skillsDir}/${entry.name}`);
       if ("error" in local || !local.exists || local.upstream === undefined) continue;
       const org = ctx.library.get(local.upstream.slug);
-      const ev = evaluateOrgUpstream(local.files, local.upstream, org);
+      const ev = evaluateOrgUpstream(local.files, local.upstream, org, local.specialEntries.length > 0);
       if (ev === undefined) continue;
-      const pool = local.pending !== undefined ? [...local.revisions, local.pending.revision] : local.revisions;
+      const pool = allRevisionsOf(local);
       const last = pool[pool.length - 1];
       installed.set(local.upstream.slug, {
         version: ev.installedVersion,

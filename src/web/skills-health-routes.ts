@@ -11,6 +11,7 @@
 
 import type { Skill } from "../host/skills.ts";
 import {
+  allRevisionsOf,
   evaluateOrgUpstream,
   type InstallSkillBox,
   type LocalSkillRevisionMeta,
@@ -96,7 +97,7 @@ export interface SkillsHealthDeps {
   readLocalSkill?: (
     boxId: string,
     slug: string,
-  ) => Promise<{ files: SkillFiles; upstream?: { slug: string; version: number; digest: string; installedAt: string }; revisions?: LocalSkillRevisionMeta[] } | undefined>;
+  ) => Promise<{ files: SkillFiles; hasSpecialEntries?: boolean; upstream?: { slug: string; version: number; digest: string; installedAt: string }; revisions?: LocalSkillRevisionMeta[] } | undefined>;
 }
 
 export interface SkillsHealthContext {
@@ -245,6 +246,7 @@ async function skillsHealthFor(deps: SkillsHealthDeps, ctx: SkillsHealthContext)
             local.files,
             local.upstream,
             targetOrg !== undefined ? { slug: targetOrg.slug, version: targetOrg.version, digest: targetOrg.digest ?? "", required: targetOrg.required } : undefined,
+            local.hasSpecialEntries === true,
           );
         }
       }
@@ -314,7 +316,12 @@ export function buildServerSkillsDeps(
             const local = await readLocalSkillFiles(client, `${dir}/${slug}`);
             return "error" in local || !local.exists
               ? undefined
-              : { files: local.files, ...(local.upstream !== undefined ? { upstream: local.upstream } : {}), revisions: local.revisions.map(revisionMetaOf) };
+              : {
+                  files: local.files,
+                  ...(local.specialEntries.length > 0 ? { hasSpecialEntries: true } : {}),
+                  ...(local.upstream !== undefined ? { upstream: local.upstream } : {}),
+                  revisions: allRevisionsOf(local).map(revisionMetaOf),
+                };
           },
         }
       : {}),

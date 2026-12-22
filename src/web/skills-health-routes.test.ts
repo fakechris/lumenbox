@@ -289,7 +289,17 @@ test("skills health tracks local upstream updates/revisions and Skills UI offers
   const localStore = new Map<string, string>([
     ["/w/skills/daily-brief/SKILL.md", "---\nname: Daily Brief\ndescription: Draft daily brief.\n---\n\nv1 + custom edits\n"],
     ["/w/skills/daily-brief/.org-upstream.json", JSON.stringify({ slug: "daily-brief", version: 1, digest: p1.skill.digest, installedAt: "2026-12-22T00:00:00Z" })],
-    ["/w/skills/.org-revisions/daily-brief.json", JSON.stringify({ revisions: [{ id: "r1-abcd1234", at: "2026-12-22T00:05:00Z", actor: "agent:Ada", summary: "Merged v1", beforeDigest: "d0", beforeFiles: v1 }] })],
+    [
+      "/w/skills/.org-revisions/daily-brief.json",
+      JSON.stringify({
+        revisions: [{ id: "r1-abcd1234", at: "2026-12-22T00:05:00Z", actor: "agent:Ada", summary: "Merged v1", beforeDigest: "d0", beforeFiles: v1 }],
+        pending: {
+          revision: { id: "r2-pending1", at: "2026-12-22T00:10:00Z", actor: "agent:Ada", summary: "Pre-update backup before merging organisation v2", beforeDigest: "d1", beforeFiles: v1 },
+          targetVersion: 2,
+          targetDigest: p2.skill.digest,
+        },
+      }),
+    ],
   ]);
   const boxClient = {
     listDir: async (dir: string) => {
@@ -334,7 +344,7 @@ test("skills health tracks local upstream updates/revisions and Skills UI offers
   assert.equal(item!.localModified, true);
   assert.equal(item!.orgVersion, 2);
   assert.equal(item!.orgNote, "Added summary block");
-  assert.equal((item!.lastRevision as { id: string }).id, "r1-abcd1234");
+  assert.equal((item!.lastRevision as { id: string }).id, "r2-pending1", "interrupted agent merge exposes pending pre-update revision for web undo");
 
   class FakeEl {
     textContent = "";
@@ -409,12 +419,12 @@ test("skills health tracks local upstream updates/revisions and Skills UI offers
   assert.equal(opened.length, openedBefore);
   assert.ok(toasts.some(m => /Updated Daily Brief to organisation version 2/i.test(m)));
 
-  // One-click Undo calls POST /api/org-skills/revert with the saved revisionId.
+  // One-click Undo calls POST /api/org-skills/revert with the pending pre-update revisionId.
   undoBtn.handlers.click!();
   await new Promise(r => setImmediate(r));
   assert.deepEqual(JSON.parse(JSON.stringify(posted.at(-1))), [
     "/api/org-skills/revert",
-    { box: "box-a", slug: "daily-brief", revisionId: "r1-abcd1234" },
+    { box: "box-a", slug: "daily-brief", revisionId: "r2-pending1" },
   ]);
 
   // Catalog section renders Install to sandbox button for uninstalled non-required org skill.
