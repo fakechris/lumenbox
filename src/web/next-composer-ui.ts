@@ -6,14 +6,16 @@
  */
 export const NEXT_COMPOSER_JS = `
 var composer = { rows: [], at: 0, kind: "" }; // the skills read for the menu are the store's (store.ui.skillLoad, page-store.ts)
-// agent, configured, directory: this conversation's agent. mentioned: an @colleague a send was checked for, kept
-// apart so its answer never stands for this agent's (INV-2140); it lasts until the draft changes or the agent does.
-var modelReadiness = { agent: "", configured: null, request: 0, notice: null, picks: new Map(), directory: null, mentioned: null };
+// agent, configured, directory: this conversation's agent, read under its own sequence (request). mentioned: an @colleague
+// a send was checked for, under another (mentionRequest), so neither answer cancels or stands for the other (INV-2140).
+// A mention check belongs to the draft it was made for: a new draft, a send to this agent or a switch drops it, late or not.
+var modelReadiness = { agent: "", configured: null, request: 0, notice: null, picks: new Map(), directory: null, mentioned: null, mentionRequest: 0 };
 
 function refreshModelReadiness(agent) {
-  var owner = chat.agentId, id = agent || owner, request = ++modelReadiness.request;
-  if (id !== owner) return refreshMentionReadiness(id, owner, request);
-  modelReadiness.agent = owner; modelReadiness.configured = null; modelReadiness.mentioned = null;
+  var owner = chat.agentId, id = agent || owner;
+  if (id !== owner) return refreshMentionReadiness(id, owner);
+  var request = ++modelReadiness.request;
+  modelReadiness.agent = owner; modelReadiness.configured = null; dropMentionReadiness();
   if (!id) return Promise.resolve(true);
   return getJson("/api/model-readiness?agent=" + encodeURIComponent(id)).then(function (got) {
     if (request === modelReadiness.request && owner === chat.agentId) { modelReadiness.directory = got; modelReadiness.configured = got.configured; renderModelNotice(); }
@@ -21,19 +23,28 @@ function refreshModelReadiness(agent) {
   }, function () { return true; });
 }
 
-function refreshMentionReadiness(id, owner, request) {
-  modelReadiness.mentioned = null;
+function refreshMentionReadiness(id, owner) {
+  dropMentionReadiness();
+  var request = modelReadiness.mentionRequest;
   return getJson("/api/model-readiness?agent=" + encodeURIComponent(id)).then(function (got) {
-    if (request === modelReadiness.request && owner === chat.agentId) {
+    if (request === modelReadiness.mentionRequest && owner === chat.agentId) {
       modelReadiness.mentioned = got.configured === false ? { agent: id, owner: owner } : null; renderModelNotice();
     }
     return got.configured !== false;
   }, function () { return true; });
 }
 
-/** The draft changed: a blocked @colleague's sentence was about the words that were sent, not these. */
+/** Ends every mention check: its sentence, and any answer still on its way. */
+function dropMentionReadiness() {
+  modelReadiness.mentionRequest++;
+  var shown = !!modelReadiness.mentioned;
+  modelReadiness.mentioned = null;
+  return shown;
+}
+
+/** The draft changed: a blocked @colleague's sentence, or one still being checked, was about other words. */
 function forgetMentionReadiness() {
-  if (modelReadiness.mentioned) { modelReadiness.mentioned = null; renderModelNotice(); }
+  if (dropMentionReadiness()) renderModelNotice();
 }
 
 function editMessageCopy(text) {
