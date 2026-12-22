@@ -37,6 +37,7 @@
  * already listed, nothing else); each refuses when what it writes already exists.
  *
  *   node scripts/arch-ratchet.mjs                  check
+ *   node scripts/arch-ratchet.mjs --base <commit>  check, comparing the baseline with <commit> instead of origin/main
  *   node scripts/arch-ratchet.mjs --write-baseline  lower ceilings / drop entries that now pass
  */
 import { execFileSync, spawnSync } from "node:child_process";
@@ -220,13 +221,19 @@ function guard(root, script, args = []) {
   return { problems: lines.length > 0 ? lines : [`${script} exited ${run.status} without saying why`], said: [] };
 }
 
-function previousBaseline(root) {
+/**
+ * The baseline at the merge base with main. Without a named base, a checkout that cannot find origin/main is compared with
+ * nothing, as before. A base named with --base is a promise that the comparison runs: when it cannot be read this throws,
+ * so a check against a ref that does not exist fails instead of passing with the comparison skipped.
+ */
+export function previousBaseline(root, named) {
   try {
-    const base = execFileSync("git", ["merge-base", "HEAD", "origin/main"], { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
-    const text = execFileSync("git", ["show", `${base}:${BASELINE_FILE}`], { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
+    const base = execFileSync("git", ["merge-base", "HEAD", named ?? "origin/main"], { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+    const text = execFileSync("git", ["show", `${base}:${BASELINE_FILE}`], { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
     return JSON.parse(text);
-  } catch {
-    return undefined;
+  } catch (error) {
+    if (named === undefined) return undefined;
+    throw new Error(`cannot read ${BASELINE_FILE} at the merge base with --base ${named}: ${String(error.stderr || error.message).trim().split("\n")[0]}`);
   }
 }
 
@@ -266,7 +273,12 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     const pageState = spawnSync(process.execPath, [join(root, "scripts", "page-state-guard.mjs"), "--write-baseline"], { cwd: root, stdio: "inherit" }).status ?? 1;
     process.exit(pageState || (spawnSync(process.execPath, [join(root, "scripts", "prompt-ratchet.mjs"), "--write-baseline"], { cwd: root, stdio: "inherit" }).status ?? 1));
   }
-  const previous = previousBaseline(root);
+  // `--base <commit>` names main when origin/main is not it (merge-check's freshly fetched main).
+  const baseAt = process.argv.indexOf("--base");
+  const named = baseAt > 0 ? process.argv[baseAt + 1] : undefined;
+  if (baseAt > 0 && (!named || named.startsWith("--"))) { console.error("[arch] --base needs a commit"); process.exit(1); }
+  let previous;
+  try { previous = previousBaseline(root, named); } catch (error) { console.error(`[arch] ${error.message}`); process.exit(1); }
   const prompt = guard(root, "prompt-ratchet.mjs");
   const surface = guard(root, "surface-ratchet.mjs"); // the stable surface (INV-2201): additions by saying so, removals through src/deprecations.ts
   const pageState = guard(root, "page-state-guard.mjs"); // the page's state in its store (INV-2853): no new top-level var, no new refreshSoon()

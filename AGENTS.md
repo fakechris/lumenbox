@@ -295,5 +295,11 @@ Every file in `docs/` opens with a header block naming what it is:
   request that must land first. Green CI is not approval. If you were not told to merge it, leave
   it open. (2026-11-28: one tool merged eight other sessions' pull requests within minutes of their
   checks passing, including two still under review.)
+- **Check the combination before you merge.** main requires `check` but not an up-to-date
+  branch, so two pull requests that each passed can still break main together. Before
+  `gh pr merge`, run `npm run merge-check -- <pr-number>`: it merges the head into the latest
+  `origin/main` in a temporary worktree, runs typecheck, lint and arch there, and prints
+  `verified main=<sha> head=<sha>`. Put that line in the merge message or a PR comment. A conflict
+  or a failure means update the branch first, not merge anyway.
 - **Another agent may be working in this checkout.** Check the branch, commit only your own
   files, and never `git add -A` across somebody else's work in progress.

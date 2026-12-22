@@ -36,6 +36,7 @@
     "eval": "node --experimental-transform-types scripts/eval-report.mjs",
     "check": "npm run typecheck && npm run lint && npm run arch && npm run test:ci",
     "arch": "node scripts/arch-ratchet.mjs",
+    "merge-check": "node scripts/merge-check.mjs",
     "contract": "node scripts/contract-package.mjs",
     "accept:api": "node scripts/flaky.mjs src/web/client-api/acceptance.test.ts --runs 1",
     "app": "electron .",

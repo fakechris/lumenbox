@@ -3,10 +3,11 @@
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { earned, lowered, scan, verify } from "./arch-ratchet.mjs";
+import { earned, lowered, previousBaseline, scan, verify } from "./arch-ratchet.mjs";
 
 const lines = n => `${"x\n".repeat(n - 1)}x`;
 function tree(spec) {
@@ -165,4 +166,15 @@ test("characters: a listed file may not grow while its line count holds, and bre
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+test("a base named with --base must be read: a ref that does not exist fails; without one, a tree with no main compares with nothing", () => {
+  const root = tree({ "arch-baseline.json": JSON.stringify(baseline({}, [])) });
+  try {
+    const git = (...args) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", ...args], { cwd: root, stdio: "pipe" });
+    git("init", "-q"); git("add", "."); git("commit", "-qm", "baseline");
+    assert.deepEqual(previousBaseline(root, "HEAD"), baseline({}, []));
+    assert.throws(() => previousBaseline(root, "nonexistent-review-ref"), /--base nonexistent-review-ref/);
+    assert.equal(previousBaseline(root), undefined);
+  } finally { rmSync(root, { recursive: true, force: true }); }
 });
