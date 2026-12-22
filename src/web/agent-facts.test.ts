@@ -184,6 +184,29 @@ test("the page's writes: viewed clears, unread restores, each for the person loo
   assert.equal(rowFor("dee").marker, undefined, "and marking unread is the marker's own too");
 });
 
+test("in an organisation a row moves for whose exchange it is: another member's lifts nothing, a turn that is nobody's lifts it for all; one person's own installation is as before (INV-3381)", () => {
+  let clock = Date.parse("2026-12-06T10:00:00.000Z"), answering: string | undefined;
+  const state = new ConversationState(undefined, () => { clock += 1000; return new Date(clock); });
+  const facts = new AgentFacts(state, { working: () => false, person: () => answering });
+  const mine = (reader: string) => facts.forAgent("mia", { awaiting: new Map(), waitingOn: new Map(), reader }).mine;
+  const exchange = (person: string | undefined) => { answering = person; facts.noteTurnEvent({ type: "text", agentId: "mia", conversation: "main" }); facts.noteTurnEvent({ type: "turn_ended", agentId: "mia", conversation: "main" }); };
+  facts.noteInbound("mia", "main", { fromId: "user" }, "bo");
+  exchange("bo");
+  assert.equal(mine("ada"), undefined, "one person's own: the row's facts order it");
+  facts.organisation = () => true;
+  assert.deepEqual(mine("ada"), { unread: false });
+  assert.deepEqual(mine("bo"), { at: "2026-12-06T10:00:02.000Z", unread: true });
+  assert.equal(facts.forAgent("mia", { awaiting: new Map(), waitingOn: new Map(), reader: "ada" }).unreadCount, 1, "Ada's row still counts it");
+  facts.soleAdmin = () => "ada";
+  exchange("ada");
+  assert.deepEqual(mine("ada"), { at: "2026-12-06T10:00:03.000Z", unread: true });
+  facts.state.viewed("mia", "main", undefined, facts.readerOf("ada"));
+  assert.equal(mine("ada")?.unread, false, "the one Admin's look is kept as the operator's, and counts");
+  exchange(undefined);
+  assert.deepEqual([mine("ada"), mine("bo")], [{ at: "2026-12-06T10:00:05.000Z", unread: true }, { at: "2026-12-06T10:00:05.000Z", unread: true }]);
+  assert.equal(mine(""), undefined, "the operator's list is nobody's own");
+});
+
 test("one conversation's turn ending clears neither another conversation's reply nor what the agent is doing there (01-F2)", () => {
   const { facts, working } = harness();
   working.add("vic");
