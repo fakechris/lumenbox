@@ -189,7 +189,8 @@ export function mountClientApi(server: {
     // The page's own attention (GET /api/attention), for one person and these tasks: what makes the "waiting on you" mark and the board's order.
     attention: (person, tasks) => attentionFor({
       // The open questions as the page's attention reads them (decisions.ts `questionsFor`, INV-2750): work an agent asked about waits on its person here too.
-      principalId: person.id, identities: [...(principals.byId(person.id)?.identities ?? []), ...(principals.byId(person.id)?.aliases ?? [])], tasks, questions: questionsFor(server.decisions.world, { all: false, sees: world.reachOf(person) }),
+      principalId: person.id, identities: [...(principals.byId(person.id)?.identities ?? []), ...(principals.byId(person.id)?.aliases ?? [])],
+      tasks, questions: questionsFor(server.decisions.world, { all: false, sees: world.reachOf(person) }),
       nameOf: id => registry.tryGet(id)?.profile.name ?? principals.byId(id)?.name ?? id,
       agentIds: new Set(registry.list().map(agent => agent.id)), personIds: new Set(principals.list().flatMap(entry => [entry.id, ...entry.identities])),
       active: server.taskActive, checkPending: server.checkPending,
