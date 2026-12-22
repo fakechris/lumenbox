@@ -171,8 +171,8 @@ export interface Skill {
   setup?: SkillSetup;
   /** What of that set-up this box still owes and has not been told of yet, as the sentence the index carries; set by the loader for a required organisation skill or the box's own (INV-2746). */
   setupDue?: string;
-  /** A process kept up whenever the box is: `on_boot` once each connect, `daemon` kept running (docs/93 §2b). */
   residence?: Residence;
+  hasOrgUpstream?: true;
 }
 
 /**
@@ -794,16 +794,14 @@ export async function loadSkills(
   const fromOrg = (root: string) => org?.root !== undefined && root === org.root;
   const readRoot = async (root: string, list: { name: string; type: string }[]) => {
     for (const entry of list) {
-      if (entry.type !== "directory") continue;
-      let text: string;
-      let helpers: string[] = [];
+      if (entry.type !== "directory" || entry.name.startsWith(".")) continue;
+      let text: string, helpers: string[] = [], hasOrgUpstream = false;
       try {
         const read = await source.readFile(`${root}/${entry.name}/${SKILL_FILENAME}`);
         text = read.content ?? read.text ?? "";
         const inside = await source.listDir(`${root}/${entry.name}`);
-        helpers = inside.entries
-          .filter(file => file.type === "file" && file.name !== SKILL_FILENAME)
-          .map(file => file.name);
+        hasOrgUpstream = !fromOrg(root) && inside.entries.some(f => f.type === "file" && f.name === ".org-upstream.json");
+        helpers = inside.entries.filter(f => f.type === "file" && f.name !== SKILL_FILENAME && !f.name.startsWith(".")).map(f => f.name);
       } catch {
         // A directory under skills/ with no readable SKILL.md is a directory, not a broken skill.
         continue;
@@ -828,7 +826,9 @@ export async function loadSkills(
       }
       const result = skillFrom(entry.name, parseSkillFile(text), helpers, root);
       if ("skill" in result) {
-        const mine: Skill = fromOrg(root) ? { ...result.skill, origin: "organisation", ...(org!.required.has(entry.name) ? { required: true as const } : {}) } : result.skill;
+        const mine: Skill = fromOrg(root)
+          ? { ...result.skill, origin: "organisation", ...(org!.required.has(entry.name) ? { required: true as const } : {}) }
+          : hasOrgUpstream ? { ...result.skill, hasOrgUpstream: true as const } : result.skill;
         const due = mine.origin !== "organisation" || mine.required === true ? org?.due?.(mine) : undefined;
         skills.push(due === undefined ? mine : { ...mine, setupDue: due });
         seen.set(entry.name, root);

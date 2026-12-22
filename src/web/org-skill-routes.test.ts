@@ -6,9 +6,10 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { execSync } from "node:child_process";
 import type { IncomingMessage } from "node:http";
-import { rmSync } from "node:fs";
-import { join } from "node:path";
+import { lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import type { InstallationMode } from "../host/installation.ts";
 import { OrgSkillSetup } from "../host/org-skill-setup.ts";
 import { OrgSkillSync } from "../host/org-skill-sync.ts";
@@ -21,14 +22,19 @@ import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
 
 useTempDirCleanup();
 
-const skillText = (name: string, description: string) => `---\nname: ${name}\ndescription: ${description}\n---\n\nDo the thing.\n`;
+const skillText = (name: string, description: string, body = "Do the thing.") => `---\nname: ${name}\ndescription: ${description}\n---\n\n${body}\n`;
 const ROUTES = [
   "GET /api/org-skills", "GET /api/org-skills/history", "GET /api/org-skills/version", "GET /api/org-skills/offers",
   "POST /api/org-skills/publish", "POST /api/org-skills/withdraw", "POST /api/org-skills/rollback",
   "POST /api/org-skills/require", "POST /api/org-skills/sync", "POST /api/org-skills/offers/decide",
 ];
 /** A member's own: a driver may, a viewer may not. */
-const MEMBER_ROUTES = ["POST /api/org-skills/offer", "GET /api/org-skills/offers/mine", "GET /api/org-skills/box", "GET /api/org-skills/consents/mine", "POST /api/org-skills/consent"];
+const MEMBER_ROUTES = [
+  "POST /api/org-skills/offer", "GET /api/org-skills/offers/mine", "GET /api/org-skills/box",
+  "GET /api/org-skills/consents/mine", "POST /api/org-skills/consent",
+  "GET /api/org-skills/catalog", "GET /api/org-skills/upstream-diff",
+  "POST /api/org-skills/install", "POST /api/org-skills/update", "POST /api/org-skills/revert",
+];
 
 test("admin only on every route, an organisation only; publish from an upload, a template and a box; update, require, withdraw; a credential is refused", async () => {
   const home = tempDir("agentbox-org-skill-routes-");
@@ -597,4 +603,143 @@ test("superseded share links guide members to the latest version without leaking
   // Withdrawn skill returns 404.
   assert.ok(library.withdraw("notes", "p-admin").ok);
   assert.equal((await call("GET /api/org-skills/offers/mine"))!.status, 404);
+});
+
+test("catalog, local install, smart update (fast-forward vs agent handoff), revert, setup check, and redacted 3-way diff enforce box permissions (INV-3410)", async () => {
+  const held = new Map<string, string>();
+  const rootDir = tempDir("agentbox-org-skill-install-route-");
+  const library = new OrgSkills(rootDir, { mode: () => "organisation", held: () => held });
+  const makeDiskBox = (boxId: string) => {
+    const base = join(rootDir, `box-${boxId}`);
+    mkdirSync(base, { recursive: true });
+    const at = (p: string) => join(base, p.slice("/w".length));
+    return {
+      base,
+      listDir: async (dir: string) => ({
+        entries: readdirSync(at(dir)).map(name => {
+          const info = lstatSync(join(at(dir), name));
+          return { name, type: info.isSymbolicLink() ? "symlink" : info.isDirectory() ? "directory" : "file" };
+        }),
+      }),
+      readFile: async (p: string) => ({ content: readFileSync(at(p), "utf8") }),
+      writeFile: async (p: string, content: string) => {
+        mkdirSync(dirname(at(p)), { recursive: true });
+        writeFileSync(at(p), content);
+      },
+      exec: async (cmd: string) => {
+        try {
+          execSync(cmd.replaceAll("/w", base), { stdio: "pipe", shell: "/bin/sh" });
+          return { exit_code: 0, stderr: "" };
+        } catch (err) {
+          return { exit_code: 1, stderr: String((err as { stderr?: Buffer }).stderr ?? err) };
+        }
+      },
+    };
+  };
+  const b1 = makeDiskBox("b1");
+  const b2 = makeDiskBox("b2");
+  const boxesMap = new Map([["b1", b1], ["b2", b2]]);
+  const checkedBoxes: string[] = [];
+  const refreshed: string[] = [];
+  let role: "admin" | "driver" | "viewer" = "driver";
+  const allowedBoxes = [{ id: "b1", name: "AnnBox", work: "/w", skills: "/w/skills" }];
+  let body: Record<string, unknown> = {};
+  let params = new URLSearchParams();
+  const sync = new OrgSkillSync({ library, boxes: () => [], client: () => undefined, log: () => {} });
+  const setup = new OrgSkillSetup(undefined, { client: () => undefined, place: () => ({ work: "/w", root: "/w/.lumenbox/org-skills", tools: "/w/.lumenbox/tools" }), personOpened: () => false, boxOf: () => undefined, mayConsent: () => false, log: () => {} });
+  const call = (route: string) => orgSkillRoute(route, {
+    library, sync, setup, mayConsent: () => false, boxName: id => id, boxOwnerName: id => id,
+    boxes: () => allowedBoxes, box: id => boxesMap.get(id),
+    check: async id => { checkedBoxes.push(id); },
+    refreshSkills: id => { refreshed.push(id); },
+    readJson: async () => body, params,
+    refusedAdmin: () => role !== "admin", refusedDriver: () => role === "viewer",
+    tell: () => {}, by: () => "p-ann", nameOf: id => id, log: () => {},
+  });
+
+  const v1 = { "SKILL.md": skillText("Brief", "Draft brief.", "Step 1: gather.") };
+  const v2 = { "SKILL.md": skillText("Brief", "Draft brief.", "Step 1: gather.\nStep 2: summarize.") };
+  const secretVal = "synthetic-later-vault-value-55443322";
+  const v3 = { "SKILL.md": skillText("Brief", "Draft brief.", `Step 1: gather.\nStep 2: use ${secretVal}.`) };
+  assert.ok(library.publish("brief", v1, "p-admin", "upload", undefined, { note: "Initial" }).ok);
+  assert.ok(library.publish("req-skill", { "SKILL.md": skillText("Req", "Required skill.") }, "p-admin", "upload").ok);
+  assert.ok(library.require("req-skill", true, "p-admin").ok);
+
+  // Viewer is refused; driver reads catalog.
+  role = "viewer";
+  assert.deepEqual(await call("GET /api/org-skills/catalog"), { status: 0, body: null });
+  role = "driver";
+  const cat = (await call("GET /api/org-skills/catalog"))!;
+  assert.equal(cat.status, 200);
+  assert.deepEqual((cat.body as { skills: { slug: string; required: boolean }[] }).skills.map(s => [s.slug, s.required]), [["brief", false], ["req-skill", true]]);
+
+  // Unauthorized box is refused with 404; required skill cannot be locally installed (400).
+  body = { box: "b2", slug: "brief" };
+  assert.equal((await call("POST /api/org-skills/install"))!.status, 404);
+  assert.equal((await call("POST /api/org-skills/update"))!.status, 404);
+  assert.equal((await call("POST /api/org-skills/revert"))!.status, 404);
+  body = { box: "b1", slug: "req-skill" };
+  assert.equal((await call("POST /api/org-skills/install"))!.status, 400);
+
+  // Clean install into b1 writes writable local files + `.org-upstream.json` and runs `check(b1)` (P2-1).
+  body = { box: "b1", slug: "brief" };
+  const inst = (await call("POST /api/org-skills/install"))!;
+  assert.equal(inst.status, 200, JSON.stringify(inst.body));
+  assert.deepEqual(checkedBoxes, ["b1"], "web install invokes full checkBox setup check");
+  assert.deepEqual(refreshed, [], "check takes precedence over plain refreshSkills");
+  assert.equal(((await call("GET /api/org-skills/box"))!.body as { code: string }).code, "org-skill-box");
+  params = new URLSearchParams({ box: "b1" });
+  assert.deepEqual(((await call("GET /api/org-skills/box"))!.body as { skills: string[] }).skills, ["brief"]);
+
+  // Unmodified local copy fast-forwards cleanly on POST /api/org-skills/update, preserves `.local-config`, and runs `check(b1)`.
+  await b1.writeFile("/w/skills/brief/.local-config", "keep=1\n");
+  assert.ok(library.publish("brief", v2, "p-admin", "upload", undefined, { note: "Added summary" }).ok);
+  body = { box: "b1", slug: "brief" };
+  const ff = (await call("POST /api/org-skills/update"))!;
+  assert.equal(ff.status, 200, JSON.stringify(ff.body));
+  const ffBody = ff.body as { mode: string; toVersion: number; revisionId: string };
+  assert.equal(ffBody.mode, "fast_forward");
+  assert.equal(ffBody.toVersion, 2);
+  assert.ok(ffBody.revisionId);
+  assert.deepEqual(checkedBoxes, ["b1", "b1"]);
+  assert.match((await b1.readFile("/w/skills/brief/SKILL.md")).content, /Step 2: summarize/);
+  assert.equal((await b1.readFile("/w/skills/brief/.local-config")).content, "keep=1\n");
+  params = new URLSearchParams({ box: "b1" });
+  assert.deepEqual(((await call("GET /api/org-skills/box"))!.body as { skills: string[] }).skills, ["brief"], ".org-revisions directory hidden from box skill listing");
+
+  // One-click revert restores v1 and runs `check(b1)`!
+  body = { box: "b1", slug: "brief", revisionId: ffBody.revisionId };
+  const rev = (await call("POST /api/org-skills/revert"))!;
+  assert.equal(rev.status, 200, JSON.stringify(rev.body));
+  assert.equal((rev.body as { restoredVersion: number }).restoredVersion, 1);
+  assert.equal((await b1.readFile("/w/skills/brief/SKILL.md")).content, v1["SKILL.md"]);
+  assert.deepEqual(checkedBoxes, ["b1", "b1", "b1"]);
+
+  // Local evolution + org v3 publish (with value later vaulted): POST /api/org-skills/update hands off to agent (`needs_agent`) without overwriting.
+  await b1.writeFile("/w/skills/brief/SKILL.md", skillText("Brief", "Draft brief.", "Step 1: my custom step."));
+  assert.ok(library.publish("brief", v3, "p-admin", "upload", undefined, { note: `Added ${secretVal}` }).ok);
+  held.set("DIFF_SECRET", secretVal);
+
+  body = { box: "b1", slug: "brief" };
+  const conflict = (await call("POST /api/org-skills/install"))!;
+  assert.equal(conflict.status, 409);
+  assert.equal((conflict.body as { code: string }).code, "org-skill-install-conflict");
+
+  const handoff = (await call("POST /api/org-skills/update"))!;
+  assert.equal(handoff.status, 200);
+  assert.equal((handoff.body as { mode: string }).mode, "needs_agent");
+  assert.match((await b1.readFile("/w/skills/brief/SKILL.md")).content, /my custom step/, "evolved local copy is never overwritten");
+
+  // `GET /api/org-skills/upstream-diff` returns 3-way diffs & revisions without echoing newly vaulted secrets.
+  params = new URLSearchParams({ box: "b1", slug: "brief" });
+  const diffRes = (await call("GET /api/org-skills/upstream-diff"))!;
+  assert.equal(diffRes.status, 200);
+  const diffBody = diffRes.body as { status: string; orgVersion: number; installedVersion: number; localModified: boolean; upstreamDiff: { files: unknown[] }; revisions: unknown[] };
+  assert.equal(diffBody.status, "update_available");
+  assert.equal(diffBody.orgVersion, 3);
+  assert.equal(diffBody.installedVersion, 1);
+  assert.equal(diffBody.localModified, true);
+  assert.ok(diffBody.upstreamDiff.files.length > 0);
+  assert.ok(diffBody.revisions.length > 0);
+  assert.doesNotMatch(JSON.stringify(diffRes.body), new RegExp(secretVal), "upstream-diff must redact newly vaulted secrets");
 });

@@ -276,3 +276,164 @@ test("skills health reports organisation version metadata and real shadowing onl
   assert.equal(safeBody.skills[0]!.scriptSummary, "install: echo [vault:HEALTH_SECRET]");
   assert.equal(safeBody.skills[0]!.canConsent, true, "authorized member can still agree to install");
 });
+
+test("skills health tracks local upstream updates/revisions and Skills UI offers unified update, draft-safe agent handoff, and one-click undo (INV-3410)", async () => {
+  const library = new OrgSkills(tempDir("skills-health-upstream-"), { mode: () => "organisation" });
+  const v1 = { "SKILL.md": "---\nname: Daily Brief\ndescription: Draft daily brief.\n---\n\nv1\n" };
+  const v2 = { "SKILL.md": "---\nname: Daily Brief\ndescription: Draft daily brief.\n---\n\nv2\n" };
+  const p1 = library.publish("daily-brief", v1, "p-admin", "upload", undefined, { note: "Initial" });
+  assert.ok(p1.ok);
+  const p2 = library.publish("daily-brief", v2, "p-admin", "upload", undefined, { note: "Added summary block" });
+  assert.ok(p2.ok);
+
+  const localStore = new Map<string, string>([
+    ["/w/skills/daily-brief/SKILL.md", "---\nname: Daily Brief\ndescription: Draft daily brief.\n---\n\nv1 + custom edits\n"],
+    ["/w/skills/daily-brief/.org-upstream.json", JSON.stringify({ slug: "daily-brief", version: 1, digest: p1.skill.digest, installedAt: "2026-12-22T00:00:00Z" })],
+    [
+      "/w/skills/.org-revisions/daily-brief.json",
+      JSON.stringify({
+        revisions: [{ id: "r1-abcd1234", at: "2026-12-22T00:05:00Z", actor: "agent:Ada", summary: "Merged v1", beforeDigest: "d0", beforeFiles: v1 }],
+        pending: {
+          revision: { id: "r2-pending1", at: "2026-12-22T00:10:00Z", actor: "agent:Ada", summary: "Pre-update backup before merging organisation v2", beforeDigest: "d1", beforeFiles: v1 },
+          targetVersion: 2,
+          targetDigest: p2.skill.digest,
+        },
+      }),
+    ],
+  ]);
+  const boxClient = {
+    listDir: async (dir: string) => {
+      const prefix = `${dir}/`;
+      const entries = [...localStore.keys()].filter(k => k.startsWith(prefix)).map(k => ({ name: k.slice(prefix.length), type: "file" }));
+      if (!entries.length) throw new Error("ENOENT");
+      return { entries };
+    },
+    readFile: async (path: string) => {
+      const content = localStore.get(path);
+      if (content === undefined) throw new Error("ENOENT");
+      return { content };
+    },
+  };
+
+  const serverDeps = buildServerSkillsDeps(
+    {
+      skills: { refresh: async () => ({ skills: [fakeSkill({ slug: "daily-brief", name: "Daily Brief", path: "/w/skills/daily-brief/SKILL.md", hasOrgUpstream: true })], problems: [] }) },
+      skillsFor: () => ({ refresh: async () => ({ skills: [fakeSkill({ slug: "daily-brief", name: "Daily Brief", path: "/w/skills/daily-brief/SKILL.md", hasOrgUpstream: true })], problems: [] }) }),
+    },
+    { connected: () => [] },
+    new CustomConnectorStore(tempDir("skills-health-up-conn-")),
+    { list: () => [] },
+    { library, setup: { forBox: () => [] }, mayConsent: () => true },
+    { admin: false, visibleBoxIds: ["box-a"], byId: "u-ann" },
+    { client: b => (b === "box-a" ? boxClient : undefined), skillsDir: () => "/w/skills" },
+  );
+
+  let body: { boxId: string; skills: Record<string, unknown>[] } = { boxId: "", skills: [] };
+  await skillsHealthRoute(serverDeps, {
+    route: "GET /api/skills/health",
+    role: "driver",
+    boxId: "box-a",
+    body: async () => ({}),
+    send: (_s, payload) => { body = payload as typeof body; },
+    adminActRefused: () => false,
+    log: () => {},
+  });
+  const [item] = body.skills;
+  assert.equal(item!.upstreamVersion, 1);
+  assert.equal(item!.upstreamStatus, "update_available");
+  assert.equal(item!.localModified, true);
+  assert.equal(item!.orgVersion, 2);
+  assert.equal(item!.orgNote, "Added summary block");
+  assert.equal((item!.lastRevision as { id: string }).id, "r2-pending1", "interrupted agent merge exposes pending pre-update revision for web undo");
+
+  class FakeEl {
+    textContent = "";
+    disabled = false;
+    isConnected = true;
+    dataset: Record<string, string> = {};
+    attributes: Record<string, string> = {};
+    classes = new Set<string>();
+    classList = { add: (c: string) => { this.classes.add(c); } };
+    children: FakeEl[] = [];
+    handlers: Record<string, () => void> = {};
+    appendChild(child: FakeEl) { this.children.push(child); }
+    setAttribute(k: string, v: string) { this.attributes[k] = v; }
+    addEventListener(ev: string, fn: () => void) { this.handlers[ev] = fn; }
+  }
+  const all = (n: FakeEl): FakeEl[] => [n, ...n.children.flatMap(all)];
+  const opened: string[] = [], drafts = new Map<string, string>(), toasts: string[] = [], posted: unknown[] = [];
+  let nextUpdateMode: "fast_forward" | "needs_agent" = "needs_agent";
+  const ctx = vm.createContext({
+    el: (_tag: string, _cls = "", text = "") => Object.assign(new FakeEl(), { textContent: text }),
+    agoText: () => "2m ago",
+    t: (key: string, vars?: Record<string, string>) => tr(key, "en", vars),
+    render() {}, toast: (m: string) => toasts.push(m), failed() {}, openSettingsPane() {}, navigateView() {},
+    boxById: (id: string) => ({ id, connected: true }),
+    openChat: (id: string) => { opened.push(id); ctx.chat.agentId = id; },
+    chat: { agentId: "agent-b" },
+    chatTarget: () => `${ctx.chat.agentId}:main`,
+    chatDraft: (k: string) => drafts.get(k) ?? "",
+    setChatDraft: (k: string, v: string) => drafts.set(k, v),
+    attachCount: () => 0,
+    watchOnly: () => false,
+    getJson: async () => ({ skills: [], problems: [] }),
+    postJson: async (url: string, payload: unknown) => {
+      posted.push([url, payload]);
+      if (url === "/api/org-skills/update") return { ok: true, mode: nextUpdateMode, toVersion: 2 };
+      return { ok: true, version: 2 };
+    },
+    canOperateInstallation: () => false,
+    next: { view: "settings", agents: { "agent-b": { id: "agent-b", boxId: "box-b" }, "agent-a": { id: "agent-a", boxId: "box-a" } } },
+    settings: { pane: "skills" },
+    location: { search: "" },
+  });
+  vm.runInContext(NEXT_SET_SKILLS_JS, ctx);
+
+  const card = ctx.renderSkillHealthCard(item, "box-a") as FakeEl;
+  const nodes = all(card);
+  const updateBtn = nodes.find(n => n.attributes["data-skill-update"] === "daily-brief");
+  const undoBtn = nodes.find(n => n.attributes["data-skill-undo"] === "daily-brief");
+  assert.ok(updateBtn, "unified Update button shown for newer org version");
+  assert.ok(undoBtn, "one-click Undo button shown when backup revision exists");
+  assert.equal(nodes.some(n => n.attributes["data-skill-overwrite"]), false, "manual overwrite button removed from primary UI");
+
+  // With existing unsent draft on box-a's agent, agent handoff preserves it.
+  drafts.set("agent-a:main", "existing unsent message");
+  updateBtn.handlers.click!();
+  await new Promise(r => setImmediate(r));
+  assert.deepEqual(opened, ["agent-a"], "always targets box-a's agent, never box-b's");
+  assert.equal(drafts.get("agent-a:main"), "existing unsent message");
+  assert.ok(toasts.some(m => /existing chat draft/i.test(m)));
+
+  // With empty draft, agent handoff populates concise OrgSkills tool update prompt.
+  drafts.delete("agent-a:main");
+  updateBtn.handlers.click!();
+  await new Promise(r => setImmediate(r));
+  assert.match(drafts.get("agent-a:main") ?? "", /OrgSkills.*daily-brief.*version 2/i);
+
+  // Fast-forward response updates in place without opening chat.
+  nextUpdateMode = "fast_forward";
+  const openedBefore = opened.length;
+  updateBtn.handlers.click!();
+  await new Promise(r => setImmediate(r));
+  assert.equal(opened.length, openedBefore);
+  assert.ok(toasts.some(m => /Updated Daily Brief to organisation version 2/i.test(m)));
+
+  // One-click Undo calls POST /api/org-skills/revert with the pending pre-update revisionId.
+  undoBtn.handlers.click!();
+  await new Promise(r => setImmediate(r));
+  assert.deepEqual(JSON.parse(JSON.stringify(posted.at(-1))), [
+    "/api/org-skills/revert",
+    { box: "box-a", slug: "daily-brief", revisionId: "r2-pending1" },
+  ]);
+
+  // Catalog section renders Install to sandbox button for uninstalled non-required org skill.
+  ctx.skillsUi.catalog = { skills: [{ slug: "new-shared", name: "New Shared", description: "Helpful.", version: 1, required: false }] };
+  const host = new FakeEl();
+  ctx.renderOrgSharedCatalogSection(host, { boxId: "box-a", skills: [item] });
+  const installBtn = all(host).find(n => n.attributes["data-org-catalog-install"] === "new-shared");
+  assert.ok(installBtn);
+  installBtn.handlers.click!();
+  await new Promise(r => setImmediate(r));
+  assert.deepEqual(JSON.parse(JSON.stringify(posted.at(-1))), ["/api/org-skills/install", { box: "box-a", slug: "new-shared" }]);
+});

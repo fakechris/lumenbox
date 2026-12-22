@@ -593,6 +593,7 @@ function skillLinkBlock() {
       if (data.note) box.appendChild(el("p", "why", t("ui.next.orgSkills.sharedSupersededNote", { note: data.note })));
     }
     box.appendChild(el("p", "why", data.description));
+    if (data.required === false) box.appendChild(el("p", "why", t("ui.next.orgSkills.sharedLocalNote")));
     var agents = Object.values(next.agents).flatMap(function (a) {
       var target = sharedSetupBox(a);
       return target ? [orgSkillAssistantChoice(a, target)] : [];
@@ -600,12 +601,32 @@ function skillLinkBlock() {
     if (!agents.length) { box.appendChild(el("p", "why", t("ui.next.orgSkills.needSetupAgent"))); return box; }
     var pick = selectOf([["", t("ui.next.orgSkills.chooseAgent")]].concat(agents), data.preparing || data.agent || "");
     pick.dataset.editKey = "shared-skill:" + data.digest;
-    var start = el("button", "act-primary", t("ui.next.orgSkills.configure"));
-    pick.disabled = !!data.preparing;
-    start.disabled = pick.disabled || !pick.value;
-    pick.addEventListener("change", function () { data.agent = pick.value; start.disabled = !pick.value; });
+    var start = el("button", data.required === false ? "act" : "act-primary", t("ui.next.orgSkills.configure"));
+    var installBtn = data.required === false ? el("button", "act-primary", t("ui.next.orgSkills.installToSandbox")) : null;
+    var syncBtns = function () {
+      pick.disabled = !!data.preparing || !!data.installing;
+      start.disabled = pick.disabled || !pick.value;
+      if (installBtn) installBtn.disabled = pick.disabled || !pick.value;
+    };
+    syncBtns();
+    pick.addEventListener("change", function () { data.agent = pick.value; syncBtns(); });
     start.addEventListener("click", function () { prepareSharedSkill(data, pick, start); });
-    box.appendChild(pick); box.appendChild(start);
+    box.appendChild(pick);
+    if (installBtn) {
+      installBtn.setAttribute("data-shared-install", data.slug);
+      installBtn.addEventListener("click", function () {
+        var agent = next.agents[pick.value];
+        if (!sharedSetupBox(agent)) { toast(t("ui.next.orgSkills.needSetupAgent")); render(); return; }
+        data.installing = true; syncBtns();
+        postJson("/api/org-skills/install", { box: agent.boxId, slug: data.slug }).then(function (res) {
+          delete data.installing; syncBtns();
+          toast(t("ui.next.orgSkills.installedShared", { slug: data.slug, version: res.version || data.version }));
+          if (typeof skillsUi !== "undefined") skillsUi.data = null;
+        }, function (err) { delete data.installing; syncBtns(); failed(err); });
+      });
+      box.appendChild(installBtn);
+    }
+    box.appendChild(start);
   }
   return box;
 }

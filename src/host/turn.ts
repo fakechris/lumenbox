@@ -390,6 +390,8 @@ export interface TurnDeps {
    * copy it may edit is the copy the prompt carries. Absent means no mirror — tests, or no box.
    */
   syncStanding?: (agentId: string) => Promise<unknown>; person?: (principalId: string | undefined) => string | undefined; orgKnowledge?: Pick<OrgKnowledge, "section" | "forRecall" | "append" | "lines" | "recalledFor" | "unverify" | "retract" | "supersede">; conflicts?: Pick<MemoryConflicts, "section">; // the host's record of the person driving, rendered (INV-1653); the organisation's knowledge (INV-1726)
+  orgSkills?: ToolContext["orgSkills"];
+  refreshSkills?: ToolContext["refreshSkills"];
   /** The template this turn installs, when it is an imported bot's setup turn (docs/29). */
   templateSetup?: string;
   templates?: ToolContext["templates"];
@@ -1500,6 +1502,8 @@ async function runContextTurn(agent: AgentRecord, inbound: readonly InboundMessa
     claims: deps.claims,
     policy: deps.policy,
     caller: deps.caller, ...hostExtrasForTurn(deps, isolated, workId, inbound[0]?.childScope?.routineParent),
+    ...(deps.orgSkills !== undefined && !isolated && !audit ? { orgSkills: deps.orgSkills } : {}),
+    ...(deps.refreshSkills !== undefined ? { refreshSkills: deps.refreshSkills } : {}),
     ...(deps.callerName !== undefined ? { callerName: deps.callerName } : {}),
     ...(deps.callerIdentities !== undefined ? { callerIdentities: deps.callerIdentities } : {}),
     displayIndex: deps.displayIndex,
@@ -1839,7 +1843,9 @@ ${outcome.text}`;
 
   let offered = currentTools()
     // Require a return path to a person before offering interactive tools.
-    .filter(tool => (tool.name !== "TaskProgress" || deps.tasks !== undefined) && (!POPPY_TOOLS.has(tool.name) || deps.poppyManager !== undefined))
+    .filter(tool => (tool.name !== "TaskProgress" || deps.tasks !== undefined)
+      && (!POPPY_TOOLS.has(tool.name) || deps.poppyManager !== undefined)
+      && (tool.name !== "OrgSkills" || (deps.orgSkills !== undefined && deps.orgSkills.mode() !== "single-machine" && !isolated && !audit)))
     .filter(tool => personIsHere || !PERSON_FACING_TOOLS.has(tool.name) || (tool.name === "Tell" && canNotifyChat))
     // Current human ingress gates person-response tools; eval mode withholds host-UI confirmation tools.
     .filter(tool => personCanAnswer || !PERSON_RESPONSE_TOOLS.has(tool.name))
@@ -3182,6 +3188,8 @@ ${outcome.text}`;
             claims: deps.claims,
             policy: deps.policy, ...(reviewAsks !== undefined ? { reviewAsks } : {}),
             caller: deps.caller, ...hostExtrasForTurn(deps, isolated, workId, inbound[0]?.childScope?.routineParent),
+    ...(deps.orgSkills !== undefined && !isolated && !audit ? { orgSkills: deps.orgSkills } : {}),
+    ...(deps.refreshSkills !== undefined ? { refreshSkills: deps.refreshSkills } : {}),
           ...(deps.callerName !== undefined ? { callerName: deps.callerName } : {}),
           ...(deps.callerIdentities !== undefined ? { callerIdentities: deps.callerIdentities } : {}),
             display: deps.display,

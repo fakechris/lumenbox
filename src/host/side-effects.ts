@@ -97,6 +97,8 @@ const DECLARED: Record<string, SideEffect & { mixed?: boolean; readActions?: rea
   RememberFact: { tier: "self" },
   // Only proposes: the item is held until an Admin approves it, and nobody reads it before (INV-1729).
   Promote: { tier: "self" },
+  // Installs, merges, or reverts organisation shared skills inside the agent's own writable skills dir (INV-3410).
+  OrgSkills: { tier: "self", mixed: true, readActions: ["list", "inspect"] },
   TaskProgress: { tier: "self" },
   Tasks: { tier: "self" },
   // Copies a file off the box onto the task's record and, in a chat, into the outbox for the person who asked (INV-1663).

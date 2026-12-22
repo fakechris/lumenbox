@@ -97,6 +97,7 @@ export const otherWriters = new Map<string, string>([
   ["host/notify-targets.ts", "renameSync writeFileSync"],
   ["host/org-connectors.ts", "renameSync writeFileSync"],
   ["host/org-shared-catalog.ts", "renameSync writeFileSync"],
+  ["host/org-skill-install.ts", "writeFile"],
   ["host/org-skill-setup.ts", "appendLineDurably"],
   ["host/org-skill-sync.ts", "writeFile:3"],
   ["host/org-skills.ts", "appendLineDurably renameSync writeFileSync"],

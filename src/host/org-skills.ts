@@ -389,9 +389,9 @@ export class OrgSkills {
     return new Set(this.list().filter(skill => skill.required).map(skill => skill.slug));
   }
 
-  /** One number for "what every box should hold": changes with every publish, update and withdrawal. */
+  /** One number for what every box must hold automatically: only `required` skills are synced read-only (INV-3410). */
   revision(): string {
-    return createHash("sha256").update(JSON.stringify(this.list().map(skill => [skill.slug, skill.digest]))).digest("hex").slice(0, 16);
+    return createHash("sha256").update(JSON.stringify(this.list().filter(skill => skill.required).map(skill => [skill.slug, skill.digest]))).digest("hex").slice(0, 16);
   }
 
   /** The files of a standing skill's current version, read from its directory; undefined when the directory is not what the ledger says. */

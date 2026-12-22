@@ -7,6 +7,8 @@ import { deliveryTool } from "./task-delivery-tools.ts"; import { taskResultTool
 import { isDeliveryAction } from "./task-delivery.ts"; import { evidenceDigest } from "./review-dispatch.ts";
 import { executionTarget } from "./tool-roster.ts"; import { resolveAllowedMcpTools, type AllowedMcpTools } from "./mcp-view.ts";
 import { TASK_PROGRESS_TOOL, runTaskProgressTool } from "./task-progress-tool.ts";
+import type { OrgSkills } from "./org-skills.ts";
+import { ORG_SKILLS_TOOL, orgSkillsToolDefinition, runOrgSkillsTool } from "./org-skill-tool.ts";
 import { childExecution, routineOwner } from "./routine-execution.ts";
 import { routineAction, shellDisposition } from "./routine-retry-policy.ts";
 import { saveCheckpoint } from "./routine-progress.ts";
@@ -187,6 +189,8 @@ export interface ToolContext extends TellContext, CommentsContext {
    * case and where "about whom" has one answer.
    */
   caller?: Partial<import("./org-reads.ts").OrgCaller>; orgKnowledge?: Pick<OrgKnowledge, "forRecall" | "append" | "lines" | "unverify" | "retract" | "supersede">; // the organisation's knowledge this turn may read, admitted for `caller` (INV-1726), propose into (Promote, INV-1729) and correct (INV-1730); absent in isolated and guest turns
+  orgSkills?: OrgSkills;
+  refreshSkills?: () => Promise<unknown>;
   /** The person's name, for a rule written with a name rather than an id (INV-156). */
   callerName?: string;
   /** Every door identity the person driving this turn speaks from, e.g. `feishu:ou_…` (INV-754). */
@@ -488,7 +492,7 @@ export const FORK_WITHHELD_TOOLS: ReadonlySet<string> = new Set([
   "Tasks", "DeliverFile", "Comments",
   "HandBack",
   "ClaimWork",
-  "RememberFact", "Promote", "CorrectOrgKnowledge", "Outbox", // a fork works; what goes to the person is its parent's to draft (INV-1739)
+  "RememberFact", "Promote", "CorrectOrgKnowledge", "Outbox", ORG_SKILLS_TOOL, // a fork works; what goes to the person is its parent's to draft (INV-1739)
   "PackTemplate",
   "Delegate",
   "Fork",
@@ -2173,6 +2177,7 @@ evidence: {
   tools.push(routineOutcomeToolDefinition());
   tools.push(routineOutboundToolDefinition());
   tools.push(...poppyToolDefinitions()); // withheld by the turn where Poppy is off (docs/poppy.md)
+  tools.push(orgSkillsToolDefinition()); // withheld by the turn outside organisation member turns (INV-3410)
 
   const offered = withheldFrom(allowed, tools);
   if (!fork) return offered;
@@ -3820,6 +3825,21 @@ async function invokeTool(name: string, input: Record<string, unknown>, context:
           ? { search: input.search.trim() }
           : {};
       return { text: `${wanted}:\n${describeHistory(readHistory(entries, query), query)}` };
+    }
+
+    case ORG_SKILLS_TOOL: {
+      return runOrgSkillsTool(input, {
+        library: context.orgSkills,
+        box: context.box,
+        skillsDir: skillsOf(context),
+        agentId: context.agent.id,
+        agentName: context.agent.profile.name,
+        isGuest: false,
+        refreshSkills: context.refreshSkills,
+        noteWrite: path => {
+          context.skillProvenance?.noteWrite({ path, agentId: context.agent.id, agentName: context.agent.profile.name, tool: ORG_SKILLS_TOOL, skills: skillsOf(context) });
+        },
+      });
     }
 
     case "Recall": {

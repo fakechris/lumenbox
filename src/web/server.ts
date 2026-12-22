@@ -5027,7 +5027,10 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
           const ownBox = skillsBoxOf(vBoxes, personOf(), principals.installation().mode, registry.box.id, registry.defaultBox().id);
           const scope = { admin: callerRole === "admin", principalId: personOf(), visibleBoxIds: vBoxes.map(b => b.id), byId: caller.userId ?? orchestrator.people.operator };
           if (await skillsHealthRoute(
-            buildServerSkillsDeps(orchestrator, oauth, orchestrator.customConnectors, vault, orgSkills, scope),
+            buildServerSkillsDeps(orchestrator, oauth, orchestrator.customConnectors, vault, orgSkills, scope, {
+              client: b => orchestrator.boxClientById(b),
+              skillsDir: b => { try { return skillsDir(registry.boxById(b)); } catch { return undefined; } },
+            }),
             { route, role: callerRole, boxId: ownBox, body: () => readJson(req), send: (s, b) => send(res, s, b), adminActRefused: a => adminActRefused(a), log },
           )) return;
         }
@@ -5253,7 +5256,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
         if (route === "POST /api/outbox/decide" && refused()) return; const outboxAnswer = await outboxRoute(route, { drafts: orchestrator.outboxDrafts, policy: orchestrator.policy, routineGrants: orchestrator.routineGrants, resolveRoutine: routineOutboundForHost(orchestrator, {}).resolve, readJson: () => readJson(req), mayAnswer: seesWait, decider: () => deciderOf(caller), by: () => (caller.userId !== undefined ? principals.resolve(caller.userId).name ?? caller.userId : "the operator") }); if (outboxAnswer !== undefined) { send(res, outboxAnswer.status, outboxAnswer.body); return; }
         const orgReview = await orgKnowledgeRoute(route, { ledger: orchestrator.orgKnowledge, registry, tasks: () => orchestrator.tasks, receipts: orchestrator.receipts, readJson: () => readJson(req) as Promise<Record<string, unknown>>, params: url.searchParams, refusedAdmin: () => refusedRole("admin"), by: () => (caller.userId === undefined ? orchestrator.people.operator : principals.resolve(caller.userId).id), nameOf: id => (principals.byId(id) ?? principals.resolve(id)).name ?? id, log, mayReadAgent, mayReadTask }); if (orgReview !== undefined) { if (orgReview.status !== 0) send(res, orgReview.status, orgReview.body); return; } // promotion and review of the organisation's knowledge (INV-1729)
         const orgSkillAnswer = await orgSkillRoute(route, {
-          ...orgSkills, record: adminAct, box: id => orchestrator.boxClientById(id), readJson: () => readJson(req) as Promise<Record<string, unknown>>, params: url.searchParams,
+          ...orgSkills, record: adminAct, box: id => orchestrator.boxClientById(id), refreshSkills: id => orchestrator.skillsFor(id).refresh(true), readJson: () => readJson(req) as Promise<Record<string, unknown>>, params: url.searchParams,
           boxes: () => registry.listBoxes().filter(entry => caller.userId === undefined || mayEnterBox(entry, principals.resolve(caller.userId).id)).map(entry => ({ id: entry.id, name: entry.name, work: workDir(entry), skills: skillsDir(entry) })),
           refusedDriver: () => refusedRole("driver"),
           tell: (id, outcome) => void reach.tell(id, tr(`org-skills.offer-${outcome.decision}`, resolveLocale({}), { name: outcome.name, reason: outcome.reason ?? "" }), { about: "organisation skill offer", exempt: true }), // INV-2221

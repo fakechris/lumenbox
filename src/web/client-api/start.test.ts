@@ -24,6 +24,8 @@ test("a published organisation skill reaches the same authorized Agent in Web an
     "SKILL.md": `---\nname: ${skill.name}\ndescription: ${skill.description}\n---\nShow the onboarding marker.`,
   } }) });
   assert.equal(published.status, 200);
+  const req = await fetch(`${box.base}/api/org-skills/require`, { method: "POST", headers: box.operator, body: JSON.stringify({ slug: skill.slug, required: true }) });
+  assert.equal(req.status, 200);
   const sync = await fetch(`${box.base}/api/org-skills/sync`, { method: "POST", headers: box.operator, body: "{}" });
   assert.equal(sync.status, 200);
   const stored = [...box.sandbox.files.keys()].find(path => path.endsWith(`/.lumenbox/org-skills/${skill.slug}/SKILL.md`))!;
