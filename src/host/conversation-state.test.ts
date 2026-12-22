@@ -109,6 +109,8 @@ test("a conversation moves for the person whose exchange it is and for nobody's;
   state.note({ kind: "personSaid", agentId: "mia", conversation: "main", person: "ada" }); // 1
   state.note({ kind: "agentSaid", agentId: "mia", conversation: "main", person: "ada" }); // 2
   assert.deepEqual([state.movedFor("mia", "main", "ada"), state.movedFor("mia", "main", "bo")], [{ at: minute(2), unread: true }, { unread: false }]);
+  state.note({ kind: "personSaid", agentId: "mia", conversation: "main", at: minute(2.5), person: "bo" });
+  assert.deepEqual(state.movedFor("mia", "main", "ada"), { at: minute(2), unread: true }, "Bo speaking is no look of Ada's: her answer is still unread");
   state.viewed("mia", "main", undefined, "ada"); // 3
   state.note({ kind: "agentSaid", agentId: "mia", conversation: "main", person: "bo" }); // 4
   assert.equal(state.summary("mia", "main", "ada").unreadCount, 1, "the count is everybody's still");
@@ -131,6 +133,9 @@ test("a ledger from before exchanges had a person moves for everybody, as it did
   writeFileSync(path, `${JSON.stringify({ kind: "state", facts: { agentId: "mia", conversation: "main", lastActivityAt: at, unreadCount: 1 } })}\n${JSON.stringify({ kind: "activity", agentId: "mia", conversation: "goal-3", at, unread: true })}\n`);
   const state = new ConversationState(path);
   assert.deepEqual(["main", "goal-3"].map(conversation => state.movedFor("mia", conversation, "ada")), [{ at, unread: true }, { at, unread: true }]);
+  state.viewed("mia", "main", at); // as a ledger from before looks had readers says it: everybody's
+  state.note({ kind: "agentSaid", agentId: "mia", conversation: "main", person: "bo" });
+  assert.deepEqual(state.movedFor("mia", "main", "ada"), { at, unread: false }, "what everybody had read stays read when Bo is answered");
 });
 
 test("a bus message is classified by who wrote it: the person, a door, a teammate, or the host", () => {

@@ -154,9 +154,10 @@ export class ConversationState {
   movedFor(agentId: string, conversation: string, person: string, reader: string = person): { at?: string; unread: boolean } {
     const facts = this.facts.get(key(agentId, conversation));
     if (facts === undefined) return { unread: false };
-    const own = [facts.movedBy?.[person], facts.movedForAll].filter(moved => moved !== undefined), view = facts.readers?.[reader] ?? facts;
+    const own = [facts.movedBy?.[person], facts.movedForAll].filter(moved => moved !== undefined), look = facts.readers?.[reader], view = look ?? facts;
     const at = own.map(moved => moved.at).sort().at(-1), arrived = own.map(moved => moved.arrived).filter(time => time !== undefined).sort().at(-1);
-    const since = arrived !== undefined && (view.lastViewedAt === undefined || arrived > view.lastViewedAt);
+    // Only this reader's own look is compared: the time kept for everybody moves when anybody speaks, and that is no look of theirs.
+    const since = arrived !== undefined && (look?.lastViewedAt === undefined || arrived > look.lastViewedAt);
     return { ...(at !== undefined ? { at } : {}), unread: view.unreadCount > 0 && (view.marked === true || since) };
   }
 
@@ -186,7 +187,7 @@ export class ConversationState {
   private apply(line: Line): void {
     if (line.kind === "state") {
       const { facts } = line, last = facts.lastActivityAt;
-      const before = facts.movedBy === undefined && facts.movedForAll === undefined && last !== undefined ? { at: last, arrived: last } : facts.movedForAll; // from before exchanges had a person
+      const before = facts.movedBy === undefined && facts.movedForAll === undefined && last !== undefined ? { at: last, ...((facts.unreadCount ?? 0) > 0 ? { arrived: last } : {}) } : facts.movedForAll; // from before exchanges had a person
       this.facts.set(key(facts.agentId, facts.conversation), { ...facts, unreadCount: facts.unreadCount ?? 0, ...(before !== undefined ? { movedForAll: before } : {}) });
       return;
     }
@@ -208,6 +209,7 @@ export class ConversationState {
         view.lastViewedAt = line.at;
         view.unreadCount = 0;
         delete view.marked;
+        if (line.reader === undefined) for (const moved of [facts.movedForAll, ...Object.values(facts.movedBy ?? {})]) delete moved?.arrived; // everybody looked
         break;
       }
       case "unread": {
