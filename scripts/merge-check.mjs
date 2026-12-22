@@ -4,28 +4,32 @@
  *
  * main requires `check` to pass but not that a branch is up to date with main, so two pull
  * requests that each passed can still break main together. This command merges the head into
- * the latest origin/main in a throwaway worktree under the system temp directory, runs the cheap
- * checks there (typecheck, lint, arch) and prints the two commits it verified:
+ * origin's current main in a throwaway worktree under the system temp directory, installs the
+ * dependencies there, runs the cheap checks (typecheck, lint, arch) and prints the two commits it
+ * verified:
  *
  *   npm run merge-check                 the current branch's HEAD
  *   npm run merge-check -- 1607         pull request 1607's head (refs/pull/1607/head on origin)
  *   npm run merge-check -- some-branch  a local branch, or origin's branch of that name
  *
- * It never touches the caller's checkout, index or branch: everything happens in the temporary
- * worktree, which is removed on success, on failure and on Ctrl-C. The full test suite is not
- * run here; CI ran it on the branch.
+ * Main and the head are fetched in one fetch into refs of this run only (refs/merge-check/<id>/),
+ * so neither the remote's configured refspec nor a concurrent fetch can hand it a stale commit;
+ * from then on everything is by SHA. It never touches the caller's checkout, index or branch, or
+ * any other worktree: the temporary worktree and the run's refs are removed on success, on failure
+ * and on Ctrl-C. The full test suite is not run here; CI ran it on the branch.
  */
 
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
-export const DEFAULT_CHECKS = [
+/** The checks on the merged tree. arch compares baselines with main itself, not the caller's origin/main. */
+export const defaultChecks = main => [
   ["npm", "run", "typecheck"],
   ["npm", "run", "lint"],
-  ["npm", "run", "arch"],
+  ["npm", "run", "arch", "--", "--base", main],
 ];
 
 /** A throwaway merge commit: a fixed identity, no signing, so the caller's config cannot stop it. */
@@ -43,81 +47,57 @@ function tryGit(cwd, args) {
   }
 }
 
-/** The commit to merge: HEAD by default, a pull request number, or a branch (local first, then origin's). */
-function resolveHead(root, target) {
+/**
+ * What to merge: HEAD by default, a pull request number, or a branch (local first, then origin's).
+ * Returns the commit when it is already local, or the source ref to fetch alongside main.
+ */
+function headSource(root, target) {
   if (!target) return { sha: git(root, ["rev-parse", "HEAD"]), label: "HEAD" };
-  if (/^\d+$/.test(target)) {
-    const fetched = tryGit(root, ["fetch", "--quiet", "origin", `refs/pull/${target}/head`]);
-    if (!fetched.ok) throw new Error(`could not fetch pull request ${target} from origin: ${fetched.out}`);
-    return { sha: git(root, ["rev-parse", "FETCH_HEAD"]), label: `pull request ${target}` };
-  }
+  if (/^\d+$/.test(target)) return { fetch: `refs/pull/${target}/head`, label: `pull request ${target}` };
   const local = tryGit(root, ["rev-parse", "--verify", "--quiet", `refs/heads/${target}^{commit}`]);
   if (local.ok && local.out) return { sha: local.out, label: `branch ${target}` };
-  const fetched = tryGit(root, ["fetch", "--quiet", "origin", `refs/heads/${target}`]);
-  if (!fetched.ok) throw new Error(`no local branch ${target}, and origin has none either: ${fetched.out}`);
-  return { sha: git(root, ["rev-parse", "FETCH_HEAD"]), label: `origin's branch ${target}` };
+  return { fetch: `refs/heads/${target}`, label: `origin's branch ${target}` };
 }
 
-/**
- * Gives the merged tree dependencies: a link to an existing checkout's node_modules when that
- * checkout's lockfile is the merged one, otherwise `npm ci`. Returns a description for the log.
- */
-export function prepareDependencies({ tree, candidates }) {
-  const lock = existsSync(join(tree, "package-lock.json")) ? readFileSync(join(tree, "package-lock.json"), "utf8") : null;
-  for (const checkout of candidates) {
-    const modules = join(checkout, "node_modules");
-    const theirLock = join(checkout, "package-lock.json");
-    if (!existsSync(modules) || !existsSync(theirLock)) continue;
-    if (lock !== null && readFileSync(theirLock, "utf8") !== lock) continue;
-    symlinkSync(modules, join(tree, "node_modules"), "dir");
-    return `linked ${modules}`;
-  }
+/** The dependencies of the merged tree, from its own lockfile: a shared node_modules may not match it. */
+export function installDependencies({ tree }) {
   const run = spawnSync("npm", ["ci", "--ignore-scripts", "--no-audit", "--no-fund"], { cwd: tree, stdio: ["ignore", 2, 2] });
-  if (run.status !== 0) throw new Error("npm ci failed in the merged tree");
-  return "installed with npm ci (no checkout had node_modules for this lockfile)";
+  if (run.status !== 0) throw new Error(`npm ci failed in the merged tree (exit ${run.status ?? run.signal})`);
+  return "npm ci --ignore-scripts";
 }
 
 /**
- * Runs the whole check. Returns { code, main, head, conflicts? }. `checks`, `prepare`, `scratchRoot`
- * and the two writers are injectable so the tests need neither a real typecheck nor a real install.
+ * Runs the whole check. Returns { code, main, head, conflicts? }. `checks` (a function of main's
+ * SHA), `prepare`, `scratchRoot` and the two writers are injectable so the tests need neither a
+ * real typecheck nor a real install.
  */
 export function mergeCheck({
   cwd = process.cwd(),
   target,
-  checks = DEFAULT_CHECKS,
-  prepare = prepareDependencies,
+  checks = defaultChecks,
+  prepare = installDependencies,
   scratchRoot = tmpdir(),
   out = line => console.log(line),
   err = line => console.error(line),
 } = {}) {
   const root = git(cwd, ["rev-parse", "--show-toplevel"]);
-  const fetched = tryGit(root, ["fetch", "--quiet", "origin", "main"]);
-  if (!fetched.ok) {
-    err(`[merge-check] could not fetch origin main: ${fetched.out}`);
-    return { code: 2 };
-  }
-  const main = git(root, ["rev-parse", "refs/remotes/origin/main^{commit}"]);
-  let head;
-  try {
-    head = resolveHead(root, target);
-  } catch (error) {
-    err(`[merge-check] ${error.message}`);
-    return { code: 2 };
-  }
-  if (!target && git(root, ["status", "--porcelain", "--untracked-files=no"])) {
-    err("[merge-check] note: uncommitted changes are not part of the check; it merges the committed HEAD");
-  }
-  err(`[merge-check] merging ${head.label} ${head.sha} into origin/main ${main}`);
+  const id = `${process.pid}-${Date.now().toString(36)}`;
+  const refs = { main: `refs/merge-check/${id}/main`, head: `refs/merge-check/${id}/head` };
+  const source = headSource(root, target);
 
   const scratch = mkdtempSync(join(scratchRoot, "merge-check-"));
   const tree = join(scratch, "tree");
+  let adminDir;
   let cleaned = false;
+  // Only what this run made: its worktree, its directory, its refs. Never `git worktree prune`,
+  // which drops every other worktree whose path is unreachable at that moment.
   const cleanup = () => {
     if (cleaned) return;
     cleaned = true;
-    tryGit(root, ["worktree", "remove", "--force", tree]);
+    const removed = tryGit(root, ["worktree", "remove", "--force", tree]);
     rmSync(scratch, { recursive: true, force: true });
-    tryGit(root, ["worktree", "prune"]);
+    if (!removed.ok && adminDir) rmSync(adminDir, { recursive: true, force: true });
+    for (const ref of Object.values(refs)) tryGit(root, ["update-ref", "-d", ref]);
   };
   const onSignal = signal => {
     cleanup();
@@ -127,42 +107,56 @@ export function mergeCheck({
   process.once("SIGTERM", onSignal);
 
   try {
+    // One fetch, explicit destinations, no refmap: the configured refspec and FETCH_HEAD play no part.
+    const refspecs = [`+refs/heads/main:${refs.main}`, ...(source.fetch ? [`+${source.fetch}:${refs.head}`] : [])];
+    const fetched = tryGit(root, ["fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "--refmap=", "origin", ...refspecs]);
+    if (!fetched.ok) {
+      err(`[merge-check] could not fetch origin main${source.fetch ? ` and ${source.label}` : ""}: ${fetched.out}`);
+      return { code: 2 };
+    }
+    const main = git(root, ["rev-parse", `${refs.main}^{commit}`]);
+    const head = source.sha ?? git(root, ["rev-parse", `${refs.head}^{commit}`]);
+    if (!target && git(root, ["status", "--porcelain", "--untracked-files=no"])) {
+      err("[merge-check] note: uncommitted changes are not part of the check; it merges the committed HEAD");
+    }
+    err(`[merge-check] merging ${source.label} ${head} into origin's main ${main}`);
+
     const added = tryGit(root, ["worktree", "add", "--quiet", "--detach", tree, main]);
     if (!added.ok) {
       err(`[merge-check] could not create the temporary worktree: ${added.out}`);
-      return { code: 2, main, head: head.sha };
+      return { code: 2, main, head };
     }
-    const merged = tryGit(tree, [...MERGE_IDENTITY, "merge", "--no-ff", "--no-edit", "--quiet", head.sha]);
+    adminDir = resolve(tree, git(tree, ["rev-parse", "--git-dir"]));
+    const merged = tryGit(tree, [...MERGE_IDENTITY, "merge", "--no-ff", "--no-edit", "--quiet", head]);
     if (!merged.ok) {
       const conflicts = tryGit(tree, ["diff", "--name-only", "--diff-filter=U"]).out.split("\n").filter(Boolean);
       if (conflicts.length) {
-        err(`[merge-check] ${head.label} conflicts with origin/main in ${conflicts.length} file(s):`);
+        err(`[merge-check] ${source.label} conflicts with main ${main} in ${conflicts.length} file(s):`);
         for (const file of conflicts) err(`  ${file}`);
       } else {
         err(`[merge-check] the merge failed: ${merged.out}`);
       }
-      return { code: 1, main, head: head.sha, conflicts };
+      return { code: 1, main, head, conflicts };
     }
 
-    const candidates = [root, dirname(resolve(root, git(root, ["rev-parse", "--git-common-dir"])))];
     try {
-      err(`[merge-check] dependencies: ${prepare({ tree, candidates: [...new Set(candidates)] })}`);
+      err(`[merge-check] dependencies: ${prepare({ tree })}`);
     } catch (error) {
       err(`[merge-check] ${error.message}`);
-      return { code: 2, main, head: head.sha };
+      return { code: 2, main, head };
     }
 
-    for (const [command, ...args] of checks) {
+    for (const [command, ...args] of checks(main)) {
       err(`[merge-check] ${command} ${args.join(" ")}`);
       // Their output goes to stderr: stdout carries only the verdict line.
       const run = spawnSync(command, args, { cwd: tree, stdio: ["ignore", 2, 2] });
       if (run.status !== 0) {
         err(`[merge-check] failed on the merged tree: ${command} ${args.join(" ")} (exit ${run.status ?? run.signal})`);
-        return { code: 1, main, head: head.sha };
+        return { code: 1, main, head };
       }
     }
-    out(`verified main=${main} head=${head.sha}`);
-    return { code: 0, main, head: head.sha };
+    out(`verified main=${main} head=${head}`);
+    return { code: 0, main, head };
   } finally {
     cleanup();
     process.removeListener("SIGINT", onSignal);

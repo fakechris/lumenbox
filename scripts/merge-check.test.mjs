@@ -6,10 +6,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { mergeCheck, prepareDependencies } from "./merge-check.mjs";
+import { mergeCheck } from "./merge-check.mjs";
 
 const IDENTITY = ["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"];
 const git = (cwd, ...args) => execFileSync("git", [...IDENTITY, ...args], { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
@@ -45,13 +45,14 @@ function moveMain(writer, file, text) {
   return sha;
 }
 
-/** What must be the same before and after: the caller's branch, HEAD, index, worktrees. */
+/** What must be the same before and after: the caller's branch, HEAD, index, worktrees, and no run refs left. */
 function callerState(caller) {
   return {
     branch: git(caller, "symbolic-ref", "HEAD"),
     head: git(caller, "rev-parse", "HEAD"),
     status: git(caller, "status", "--porcelain"),
     worktrees: git(caller, "worktree", "list", "--porcelain"),
+    runRefs: git(caller, "for-each-ref", "refs/merge-check/"),
   };
 }
 
@@ -69,7 +70,7 @@ function run(caller, options = {}) {
       trees.push(tree);
       return "none needed";
     },
-    checks: [[process.execPath, "-e", "0"]],
+    checks: () => [[process.execPath, "-e", "0"]],
     out: line => out.push(line),
     err: line => err.push(line),
     ...options,
@@ -86,7 +87,7 @@ test("a text conflict fails, names the file, and leaves the caller as it was", (
     const result = run(caller);
     assert.equal(result.code, 1);
     assert.deepEqual(result.conflicts, ["shared.txt"]);
-    assert.match(result.err, /conflicts with origin\/main in 1 file\(s\):\n {2}shared\.txt/);
+    assert.match(result.err, /conflicts with main [0-9a-f]{40} in 1 file\(s\):\n {2}shared\.txt/);
     assert.deepEqual(result.out, [], "no verdict line on a conflict");
     assert.deepEqual(callerState(caller), before);
     assert.deepEqual(result.scratchLeft, [], "the temporary worktree is removed after a conflict");
@@ -106,7 +107,7 @@ test("a merge that is clean but breaks a check fails: the two sides only break t
     const before = callerState(caller);
     let tree;
     const result = run(caller, {
-      checks: [[process.execPath, "-e", "0"], [process.execPath, "-e", bothPresent]],
+      checks: () => [[process.execPath, "-e", "0"], [process.execPath, "-e", bothPresent]],
       prepare: ({ tree: t }) => {
         tree = t;
         assert.ok(existsSync(join(t, "one.txt")) && existsSync(join(t, "two.txt")), "the checks run on the merged tree");
@@ -164,28 +165,47 @@ test("a pull request number merges origin's refs/pull/<n>/head, and a branch nam
 
     const missing = run(caller, { target: "999" });
     assert.equal(missing.code, 2);
-    assert.match(missing.err, /could not fetch pull request 999/);
+    assert.match(missing.err, /could not fetch origin main and pull request 999/);
     assert.deepEqual(callerState(caller), before);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
 });
 
-test("dependencies: a checkout whose lockfile matches is linked, not installed", () => {
-  const dir = mkdtempSync(join(tmpdir(), "merge-check-test-"));
+test("main is origin's main now, even when the remote's fetch refspec never covers main", () => {
+  const { dir, writer, caller } = setup();
   try {
-    const checkout = join(dir, "checkout");
-    const stale = join(dir, "stale");
-    const tree = join(dir, "tree");
-    for (const d of [checkout, stale, tree]) mkdirSync(d);
-    mkdirSync(join(checkout, "node_modules"));
-    mkdirSync(join(stale, "node_modules"));
-    writeFileSync(join(tree, "package-lock.json"), "lock v2");
-    writeFileSync(join(checkout, "package-lock.json"), "lock v2");
-    writeFileSync(join(stale, "package-lock.json"), "lock v1");
-    const how = prepareDependencies({ tree, candidates: [stale, checkout] });
-    assert.equal(how, `linked ${join(checkout, "node_modules")}`, "a checkout on another lockfile is skipped");
-    assert.ok(existsSync(join(tree, "node_modules")));
+    // A narrowed clone: fetching updates only another branch, so origin/main stays where it was
+    // and a plain `git fetch origin main` would leave it stale.
+    git(caller, "config", "remote.origin.fetch", "+refs/heads/other:refs/remotes/origin/other");
+    const staleMain = git(caller, "rev-parse", "refs/remotes/origin/main");
+    const newMain = moveMain(writer, "shared.txt", "main's line\n");
+    commit(caller, "shared.txt", "feature's line\n");
+    const result = run(caller);
+    assert.equal(result.code, 1, "the merge into the real main conflicts");
+    assert.equal(result.main, newMain);
+    assert.notEqual(result.main, staleMain);
+    assert.deepEqual(result.conflicts, ["shared.txt"]);
+    assert.match(result.err, new RegExp(`into origin's main ${newMain}`));
+    assert.equal(git(caller, "rev-parse", "refs/remotes/origin/main"), staleMain, "the caller's tracking ref is not touched either");
+    assert.equal(git(caller, "for-each-ref", "refs/merge-check/"), "", "the run's own refs are deleted");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("another worktree whose path is missing stays registered: no global prune", () => {
+  const { dir, writer, caller } = setup();
+  try {
+    const main = moveMain(writer, "one.txt", "1\n");
+    const head = commit(caller, "two.txt", "2\n");
+    const elsewhere = join(realpathSync(dir), "elsewhere"); // git lists the resolved path
+    git(caller, "worktree", "add", "-q", "--detach", elsewhere, "HEAD");
+    rmSync(elsewhere, { recursive: true, force: true }); // an unmounted disk, a moved directory
+    const result = run(caller);
+    assert.equal(result.code, 0, result.err);
+    assert.deepEqual(result.out, [`verified main=${main} head=${head}`]);
+    assert.ok(git(caller, "worktree", "list", "--porcelain").includes(`worktree ${elsewhere}`), "the other worktree is still registered");
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
