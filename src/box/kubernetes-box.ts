@@ -89,6 +89,8 @@ function startFailure(error: KubernetesError): PersonalBoxStartError {
 export class KubernetesBoxDriver implements PersonalBoxDriver {
   constructor(private readonly options: KubernetesBoxDriverOptions) {}
 
+  relayEndpoint(record: PersonalBoxRecord): string { return this.options.boxes.boxdUrlFor(record.name); }
+
   async isolatedInstance(record: PersonalBoxRecord, endpoint: string): Promise<string | undefined> {
     if (!record.image || record.image !== this.image) return;
     return this.options.boxes.isolatedInstance(this.placement(record, ""), record.id, endpoint);

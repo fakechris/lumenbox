@@ -61,3 +61,13 @@ test("the organisation's state claim is the size the guides size it at, and they
   assert.ok(read("README.md").includes(`asks for \`${claim}\``), `README.md says ${claim}`);
   assert.match(guide, /kubectl -n agentbox patch pvc agentbox-organisation-state/, "docs/108 says how to grow the claim");
 });
+
+test("organisation boxes reach the relay on the declared Service and port", () => {
+  const manifest = read("organisation.yaml");
+  const service = manifest.split(/^---$/m).find(doc => /^kind: Service$/m.test(doc));
+  assert.ok(service);
+  const name = /^  name: (\S+)/m.exec(service)?.[1];
+  const port = /^ +port: (\d+)/m.exec(service)?.[1];
+  assert.ok(name && port);
+  assert.equal(/- name: AGENTBOX_MCP_FACE_URL\s+value: (\S+)/.exec(manifest)?.[1], `http://${name}:${port}`);
+});

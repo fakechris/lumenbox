@@ -275,6 +275,27 @@ test("Pi and OpenCode delegate on the requesting runtime across a global switch 
     assert.equal(seen.length,8);
     assert.ok((await start("pi","team")).isError);
     assert.equal(commands.length,6);
+    const proposal = (extra: Record<string, unknown>) => dispatchTool("Delegate",
+      { preset: "pi", prompt: "@secret ' --help", mode: "proposal", ...extra },
+      { agent, registry, box, boxKind: "attached", modelRelay: relay, delegateProvider: profiles[0] } as never);
+    assert.ok((await proposal({})).isError);
+    let attached = true;
+    relay.managedConnection = (id, client) => attached && id === agent.id && Object.is(client, box);
+    for (const option of [{ preset: "opencode" }, { install: true }, { tools: ["x"] }, { cwd: "/tmp" }, { session_id: "old" }])
+      assert.ok((await proposal(option)).isError);
+    assert.equal(commands.length, 6);
+    assert.ok(!(await proposal({})).isError);
+    const command = commands.at(-1)!;
+    assert.match(command, /printf .*\| pi -p/);
+    assert.doesNotMatch(command, /--approve|ln -s|delivery report/);
+    for (const flag of ["tools", "skills", "extensions", "context-files", "prompt-templates", "themes", "session"])
+      assert.ok(command.includes("--no-" + flag));
+    const job = relay.active().at(-1)!;
+    assert.ok(job.jobId);
+    attached = false;
+    assert.equal((await send(job, profiles[0]!.model)).status, 403);
+    assert.ok((await proposal({})).isError);
+    relay.endJob(job.jobId);
     assert.equal(relay.active().length, 0);
   } finally {
     host.close();
@@ -332,4 +353,16 @@ test("worker and reducer bind distinct approved slots, including after restart, 
     applyCustomModelSlots();
     for (const server of servers) server.close();
   }
+});
+
+test("a job guard preserves the original managed connection but a reconnect does not", async () => {
+  const { BoxClient } = await import("../box/client.ts");
+  const { workBox } = await import("./work-executor.ts");
+  const config = { baseUrl: "http://managed.example", token: "example" };
+  const live = new BoxClient(config);
+  const guarded = workBox(live, undefined, "id", "main", {} as never, undefined, (() => true) as never)!;
+  assert.notEqual(guarded, live);
+  assert.ok(live.connectsTo(config.baseUrl, new Proxy(guarded, {})));
+  assert.equal(live.connectsTo("http://other.example", guarded), false);
+  assert.equal(new BoxClient(config).connectsTo(config.baseUrl, guarded), false);
 });

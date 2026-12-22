@@ -893,6 +893,10 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
     detach: id => { orchestrator.detachBox(id); openDesktops.recheck(); }, residents: id => registry.agentsIn(id).length,
     driver: boxDriver,
   });
+  if (kubernetes) orchestrator.modelRelay.managedConnection = (id, client) => {
+    const url = personalBoxes.relayTarget(registry.boxOf(id));
+    return !!url && orchestrator.boxFor(id)?.connectsTo(url, client) === true;
+  };
   orchestrator.isolatedInstance = (entry, owner) => personalBoxes.isolatedInstance(entry, owner);
   const unavailableHere = () => { const boxes = personalBoxes.unavailable(), own = hiddenBox(); if (own !== undefined) boxes.add(own); return boxes; };
   /** The language a person is written to before they have opened anything: their door's. */

@@ -110,7 +110,7 @@ import { forkTool, runForkTool } from "./fork-tool.ts"; import { ASYNC_CONTRACT 
 import { exploreAllows } from "./side-effects.ts";
 import { type ForkMode, resolveChildToolPath } from "./worktree-isolation.ts";
 import type { PolicyGate } from "./policy.ts";
-import { delegateCommand, delegateEnv, delegateModel, engineMissing, installCommand, presetsIn, probeCommand, quoteForShell } from "./presets.ts"; import { delegateTool } from "./delegate-tool.ts";
+import { delegateCommand, delegateEnv, delegateModel, engineMissing, installCommand, piProposal, presetsIn, probeCommand, quoteForShell } from "./presets.ts"; import { delegateTool } from "./delegate-tool.ts";
 import { readOutcome, textShape, withReadOutcome } from "./read-outcome.ts";
 import { findKeptResult } from "./results.ts"; import { recordedResult } from "./cold-results.ts";
 import type { ScopeStore } from "./scopes.ts";
@@ -2745,6 +2745,14 @@ async function invokeTool(name: string, input: Record<string, unknown>, context:
         };
       }
       const prompt = String(input.prompt ?? "").trim();
+      const reachable = () => {
+        if (context.boxKind !== "attached") return true;
+        try { return context.modelRelay?.managedConnection?.(context.agent.id, box) === true; } catch { return false; }
+      };
+      const proposal = input.mode === "proposal";
+      if (proposal && (preset.name !== "pi" || input.session_id || input.cwd || input.install || input.tools || input.session ||
+        !context.modelRelay || !reachable()))
+        return { text: "A proposal needs managed pi and a brief only. No installation, tools, session or workspace.", isError: true };
       // Acting on an open session (docs/81): steer, cancel, close, or the next brief.
       if (typeof input.session_id === "string" && input.session_id !== "") {
         if (input.workerModel !== undefined && !input.cancel && !input.close) return { text: "An open session keeps its model. Start a new session to change it.", isError: true };
@@ -2764,6 +2772,8 @@ async function invokeTool(name: string, input: Record<string, unknown>, context:
       }
       const paths = boxPaths({ kind: context.boxKind ?? "docker", ...(context.boxWorkDir !== undefined ? { workDir: context.boxWorkDir } : {}) }, context.agent.id);
       if ("error" in paths) return { text: paths.error, isError: true };
+      if (proposal && Object.keys(delegateEnv(preset, paths)).length)
+        return { text: "A proposal requires the built-in host relay.", isError: true };
       // Checked rather than assumed, and said as an install problem rather than as a
       // failed run: an engine that is not there produces a shell error the model would
       // otherwise try to debug.
@@ -2794,14 +2804,16 @@ async function invokeTool(name: string, input: Record<string, unknown>, context:
       // job, unless the box is attached and cannot reach the host. An engine that cannot
       // speak the provider's wire is refused here, not after its first failed call.
       let env = delegateEnv(preset, paths);
-      if (chosen.route && (Object.keys(env).length || !context.modelRelay || context.boxKind === "attached"))
+      const managed = Object.keys(env).length === 0 && context.modelRelay && reachable();
+      if (chosen.route && !managed)
         return { text: "This engine cannot reach the selected profile through the host relay. Use Fork or handle the work here.", isError: true };
+      if (proposal && !managed) return { text: "The managed connection changed.", isError: true };
       let destination = "";
       let enginePaths = paths;
       let relayKey: string | undefined;
       let relayFile: { file: string; content: string } | undefined;
       let relayModel: string | undefined;
-      if (Object.keys(env).length === 0 && context.modelRelay !== undefined && context.boxKind !== "attached") {
+      if (managed && context.modelRelay) {
         const provider = chosen.provider ?? context.delegateProvider ?? context.modelRelay.defaultProfile();
         destination = runtimeId(provider);
         const wire = provider.wire === "openai" ? "openai" : "anthropic";
@@ -2816,7 +2828,7 @@ async function invokeTool(name: string, input: Record<string, unknown>, context:
         }
         relayModel = chosen.route ? provider.model : delegateModel() ?? provider.model;
         const minted = context.modelRelay.mint({
-          provider, model: relayModel, authorized: () => (sessionMode ? context.acpDelegates!.canRelay(jobId) : currentExecution(context.executionCheck, "Delegate")) && chosen.authorized?.() !== false,
+          provider, model: relayModel, authorized: () => reachable() && (sessionMode ? context.acpDelegates!.canRelay(jobId) : currentExecution(context.executionCheck, "Delegate")) && chosen.authorized?.() !== false,
           agentId: context.agent.id,
           agentName: context.agent.profile.name,
           conversation: context.conversation ?? MAIN_CONVERSATION,
@@ -2893,7 +2905,7 @@ async function invokeTool(name: string, input: Record<string, unknown>, context:
             // Which engine's report to read when the job ends (INV-908).
             // The engine, and where it worked: what settling needs to read its report and
             // ask git whether the code landed (INV-1258).
-            data: { ...childExecution(context, "job", jobId), engine: preset.name, report: reportFile, model: relayModel, workerModel: chosen.route?.name, ...(input.cwd ? { cwd: String(input.cwd) } : {}) },
+            data: { ...childExecution(context, "job", jobId), engine: preset.name, ...(proposal ? {} : { report: reportFile }), model: relayModel, workerModel: chosen.route?.name, ...(input.cwd ? { cwd: String(input.cwd) } : {}) },
           });
         } catch (error) {
           return {
@@ -2996,7 +3008,8 @@ async function invokeTool(name: string, input: Record<string, unknown>, context:
 
       let started: Awaited<ReturnType<typeof box.startJob>>;
       try {
-        started = await box.startJob(delegateCommand(preset, enginePaths, preset.run(quoteForShell(briefed), relayModel ?? delegateModel(), extraArgs, enginePaths, relayKey !== undefined)), {
+        const command = proposal ? piProposal(prompt, relayModel!) : preset.run(quoteForShell(briefed), relayModel ?? delegateModel(), extraArgs, enginePaths, relayKey !== undefined);
+        started = await box.startJob(delegateCommand(preset, proposal ? { ...enginePaths, skillsAtRun: false } : enginePaths, command), {
           ...(input.cwd ? { cwd: String(input.cwd) } : {}),
           ...(Object.keys(jobEnv).length > 0 ? { env: jobEnv } : {}),
           ...(context.boxOwner !== undefined ? { owner: context.boxOwner } : {}),

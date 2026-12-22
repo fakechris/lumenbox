@@ -78,6 +78,11 @@ export function skillsLink(preset: Preset, paths: BoxPaths): string | undefined 
   return `mkdir -p ${paths.shell(posix.dirname(mount))} && ln -sfn ${paths.skills} ${paths.shell(mount)}`;
 }
 
+export function piProposal(prompt: string, model: string): string {
+  // stdin keeps @paths and flags in the brief literal. Do not load project code or link skills.
+  return `printf '%s' ${quoteForShell(prompt)} | pi -p --no-session --no-tools --no-extensions --no-context-files --no-skills --no-prompt-templates --no-themes ${MACHINE_OUTPUT.pi} --model ${quoteForShell("lumenbox/" + model)}`;
+}
+
 /**
  * A delegated run as the box starts it: the engines on PATH and, where the engine homes are
  * per agent (a host box), the skills linked into this agent's home first.
