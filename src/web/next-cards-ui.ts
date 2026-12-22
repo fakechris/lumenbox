@@ -9,8 +9,9 @@
  * wait-events.ts), so nothing polls for them.
  */
 import { showUiCss } from "./show-ui-css.ts";
+import { NEXT_SPLIT_MENU_CSS, NEXT_SPLIT_MENU_JS } from "./next-split-menu-ui.ts";
 
-export const NEXT_CARDS_CSS = `
+export const NEXT_CARDS_CSS = `${NEXT_SPLIT_MENU_CSS}
 /* A card the agent drew (docs/79): the elements' own look, in this page's words for the colours they name. */
 .card-ui { --text-soft: var(--muted); --surface-2: var(--bg); --radius-md: 8px; --danger: var(--bad); --danger-soft: var(--bad-soft); --accent-strong: var(--accent); }
 ${showUiCss(".card-ui", ".card-ui")}
@@ -24,19 +25,9 @@ ${showUiCss(".card-ui", ".card-ui")}
 .card-inline-approval { max-width: 82%; width: 100%; background: var(--surface); border: 1px solid var(--blue); border-left: 3px solid var(--blue); }
 .card-inline-approval .more { display: flex; flex-direction: column; gap: 6px; }
 .card-inline-approval .acts { align-items: center; }
-.split-act { position: relative; display: inline-flex; align-items: stretch; }
-.split-act .split-main { border-top-right-radius: 0; border-bottom-right-radius: 0; }
-.split-act .split-caret { border-top-left-radius: 0; border-bottom-left-radius: 0; border-left: 1px solid rgba(255,255,255,.28); padding: 4px 8px; }
-html[data-theme="dark"] .split-act .split-caret { border-left-color: rgba(15,18,24,.35); }
-.split-menu { position: absolute; left: 0; top: calc(100% + 4px); z-index: 25; min-width: 210px; max-width: 320px; padding: 4px; display: flex; flex-direction: column; gap: 2px; }
-.split-menu { background: var(--surface); border: 1px solid var(--border-strong); border-radius: 10px; box-shadow: 0 10px 28px rgba(0,0,0,.14); }
-.split-menu[hidden] { display: none; }
-.split-menu button { text-align: left; padding: 7px 10px; border-radius: 7px; font-size: 13px; color: var(--text); }
-.split-menu button:hover { background: var(--rail); }
-.split-menu .why { padding: 4px 10px 6px; font-size: 11.5px; white-space: normal; }
 `;
 
-export const NEXT_CARDS_JS = `
+export const NEXT_CARDS_JS = `${NEXT_SPLIT_MENU_JS}
 var cards = storeShowsCards({ credentials: {}, surfaces: {}, vendor: "idle", waiting: [], splitOpen: "" });
 var secretListError = false;
 
@@ -120,17 +111,11 @@ function approvalCard(approval, agent) {
   } else {
     var split = el("span", "split-act"), main = el("button", "act-primary split-main", t("ui.next.card.allow.once"));
     var caret = el("button", "act-primary split-caret", "▾"), menu = el("div", "split-menu");
-    var isOpen = typeof cards !== "undefined" && cards.splitOpen === approval.id;
     main.type = "button"; caret.type = "button";
-    caret.setAttribute("aria-haspopup", "menu"); caret.setAttribute("aria-expanded", String(isOpen));
     caret.setAttribute("aria-label", t("ui.next.card.allowMore"));
-    menu.setAttribute("role", "menu"); menu.hidden = !isOpen;
     main.addEventListener("click", function () { approveScope("once"); });
-    caret.addEventListener("click", function (event) {
-      if (event && event.stopPropagation) event.stopPropagation();
-      var openNow = menu.hidden;
-      menu.hidden = !openNow; caret.setAttribute("aria-expanded", String(openNow));
-      if (typeof cards !== "undefined") cards.splitOpen = openNow ? approval.id : "";
+    wireSplitMenu(caret, menu, typeof cards !== "undefined" && cards.splitOpen === approval.id, function (open) {
+      if (typeof cards !== "undefined") cards.splitOpen = open ? approval.id : "";
     });
     ["session", "always"].forEach(function (scope) {
       var item = el("button", "", t("ui.next.card.allow." + scope));
@@ -324,14 +309,6 @@ function cardsEvent(event) {
     chat.liveSurfaces[event.surfaceId] = true;
     if (next.view === "chat") render();
   }
-}
-
-function closeSplitMenus() {
-  cards.splitOpen = "";
-  Object.keys(store.ui.forms).forEach(function (key) { if (key.indexOf("more:") === 0) delete store.ui.forms[key]; }); // the work's "…" menu (next-stop-work-ui.ts)
-  if (typeof localUi !== "undefined") localUi.always = "";
-  document.querySelectorAll(".split-menu").forEach(function (node) { node.hidden = true; });
-  document.querySelectorAll(".split-caret").forEach(function (node) { node.setAttribute("aria-expanded", "false"); });
 }
 
 function cardsStart() {

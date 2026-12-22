@@ -96,10 +96,18 @@ test("MCP and extension tools get a generic phrase with the tool's display name"
 });
 
 test("the quiet tools have sensible phrases", () => {
-  assert.equal(activityPhrase("NothingToSay", {}, "zh"), "无需回复");
+  assert.equal(activityPhrase("NothingToSay", {}, "zh"), "确认无需回复", "said as something it is doing: the working line reads 正在… before it");
   assert.equal(activityPhrase("RememberFact", { fact: "the boss likes tea" }, "en"), "remembering a fact");
   assert.equal(activityPhrase("Checkpoint", {}, "zh"), "保存进度点");
   assert.equal(activityPhrase("connector_request", { connector: "github", method: "post", path: "/repos" }, "en"), "calling github POST");
+});
+
+test("a tool whose action decides what it does is said by that action: waiting on a job or stopping one is not looking at them (INV-2568)", () => {
+  assert.deepEqual(["list", "wait", "kill"].map(action => activityPhrase("Jobs", { action, id: "j1" }, "zh")), ["查看后台任务", "等待后台任务结束", "停止后台任务"]);
+  assert.deepEqual(["list", "wait", "kill"].map(action => activityPhrase("Jobs", { action }, "en")), ["checking on background jobs", "waiting for a background job to finish", "stopping a background job"]);
+  assert.deepEqual(["set", "list", "cancel"].map(action => activityPhrase("Reminder", { action }, "en")), ["setting itself a reminder", "looking at its reminders", "cancelling a reminder"]);
+  assert.deepEqual(["reply", "list", "resolve"].map(action => activityPhrase("Comments", { action }, "en")), ["answering a comment on its work", "reading the comments on its work", "resolving a comment on its work"]);
+  assert.equal(activityPhrase("Jobs", { action: "something-new" }, "en"), "checking on background jobs", "an action the table does not know: the tool's own phrase");
 });
 
 test("both languages at once, for the stored event", () => {

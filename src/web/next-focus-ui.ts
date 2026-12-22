@@ -42,11 +42,9 @@ export const NEXT_FOCUS_CSS = `${NEXT_LAND_CSS}
 .bubble-status::before { content: ""; width: 7px; height: 7px; border-radius: 50%; flex: none; }
 .bubble-status.status-need { color: var(--warn); } .bubble-status.status-need::before { background: var(--warn); }
 .bubble-status.status-done { color: var(--ok); } .bubble-status.status-done::before { background: var(--ok); }
-.decision-list { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
-.decision-item { display: flex; align-items: baseline; gap: 6px; font-size: 13.5px; line-height: 1.45; }
-.decision-anchor { display: inline-flex; align-items: center; gap: 4px; text-decoration: underline; text-decoration-style: dotted; text-underline-offset: 3px; text-align: left; }
-.decision-anchor.decision-done { text-decoration: line-through; color: var(--muted); }
-.decision-note { color: var(--soft); }
+.decision-item { list-style: none; }
+.decision-item.decision-done { color: var(--muted); text-decoration: line-through; }
+.decision-mark { color: var(--muted); }
 
 .side-needs-box { display: flex; flex-direction: column; gap: 4px; }
 .side-needs-box[hidden] { display: none; }
@@ -67,6 +65,7 @@ function openFocusNeed(entryId) {
   var agent = next.agents[chat.agentId];
   if (!agent) return;
   if (entryId) need.page[agent.id] = entryId;
+  if (!need.focusOpen && typeof document !== "undefined") need.focusFrom = document.activeElement; // where the keyboard goes back to (INV-2563)
   need.focusOpen = true;
   var shown = dockShown(agent);
   if (shown.entry && shown.entry.row) need.replying = shown.entry.row.id;
@@ -77,7 +76,38 @@ function closeFocusNeed(keepReply) {
   if (!need.focusOpen) return;
   need.focusOpen = false;
   if (keepReply !== true && need.replying) need.replying = "";
+  var from = need.focusFrom;
+  need.focusFrom = null;
   render();
+  focusBack(from);
+}
+
+/** What the keyboard can stop on inside a box, in order: what is drawn and enabled. */
+function focusStops(root) {
+  var all = root.querySelectorAll("a[href], button, input, textarea, select, summary, [tabindex]");
+  return Array.prototype.slice.call(all).filter(function (node) { return !node.disabled && node.tabIndex >= 0 && node.getClientRects().length > 0; });
+}
+
+/**
+ * The dialog holds the keyboard while it is open (INV-2563). Called before it is drawn again, the returned function, called
+ * after, puts the focus back on the same stop — paging with ‹ › keeps it on the arrow — or, when the focus was not in the
+ * dialog (it has just opened), on the decision itself: the card's first control, else the dialog's first.
+ */
+function dialogFocus(modal) {
+  var was = focusStops(modal).indexOf(document.activeElement);
+  return function () {
+    var stops = focusStops(modal), body = modal.querySelector(".need-focus-body"), first = body ? focusStops(body)[0] : null;
+    var to = was >= 0 ? stops[Math.min(was, stops.length - 1)] : first || stops[0];
+    if (to) to.focus();
+  };
+}
+
+/** After the dialog closes, back where the person was: what opened it, else the pill that reopens it, else the composer. */
+function focusBack(from) {
+  if (typeof document === "undefined") return;
+  var pill = $("need-pill") && $("need-pill").querySelector("button"), composer = $("composer-text");
+  var to = from && from.isConnected && from !== document.body && from.getClientRects().length ? from : pill && pill.getClientRects().length ? pill : composer;
+  if (to && to.focus) to.focus();
 }
 
 /** Top single-line floating pill + centered focus decision popover replacing the permanent dock box (INV-2546). */
@@ -135,59 +165,46 @@ function renderFocusNeed(agent) {
   nav.appendChild(close);
   head.appendChild(nav);
   body.appendChild(card);
+  var keepFocus = dialogFocus(modal);
   modal.dataset.focus = entry.id;
+  modal.setAttribute("role", "dialog"); modal.setAttribute("aria-modal", "true"); modal.setAttribute("aria-label", t("ui.next.need.focusHead", { n: shown.at + 1, m: total }));
   modal.replaceChildren(head, body);
   scrim.hidden = false; modal.hidden = false;
+  keepFocus();
   return true;
 }
 
 /**
- * Multi-item inline decision checkpoints inside an agent bubble (INV-2546):
- * status badge at top ("Needs you" -> "Addressed") and per-item strikethrough once settled.
- * Cross-matches titles against the agent's task rows so settling a task updates the bubble live.
+ * A checklist in an agent's message (INV-2546): a badge — "Needs you" until every line is marked done — and each \`[ ]\` / \`[x]\`
+ * line of the list the message renders given a mark in place of its brackets (INV-2561). Only the brackets change: the line's
+ * own words, formatting, links and continuation lines stay as rendered, and nothing is drawn a second time. Each line is words
+ * with the mark the agent wrote, never a control (INV-2562): nothing the host records ties a line to a task, and a title is only
+ * a guess. So the badge and the marks are as the agent wrote them; that they do not follow the work once it is done is INV-2565,
+ * open until a line's task is recorded when the message is written.
  */
 function renderDecisionCheckpoints(node, decisions) {
   if (!decisions || !decisions.length) return;
-  var rows = (typeof taskRows === "function") ? taskRows().filter(function (r) { return !chat.agentId || r.assigneeId === chat.agentId; }) : [];
-  var resolved = decisions.map(function (item) {
-    var taskId = item.taskId || "", addressed = !!item.addressed;
-    if (!taskId && rows.length) {
-      var match = rows.filter(function (row) {
-        var title = (row.ask && row.ask.title) || row.title || "";
-        return title && (title === item.title || title.indexOf(item.title) >= 0 || item.title.indexOf(title) >= 0);
-      })[0];
-      if (match) {
-        taskId = match.id;
-        if (match.receipt || match.status === "done" || match.status === "closed" || match.status === "dropped") addressed = true;
-      }
+  if (node.querySelectorAll) Array.prototype.slice.call(node.querySelectorAll("li")).forEach(markChecklistLine);
+  var allDone = decisions.every(function (item) { return !!item.addressed; });
+  node.insertBefore(el("div", "bubble-status " + (allDone ? "status-done" : "status-need"), t(allDone ? "ui.next.need.addressed" : "ui.next.need.pending")), node.firstChild);
+}
+
+/** A rendered list item that opens with \`[ ]\` or \`[x]\`: the brackets become a mark; the rest of the item is not touched. */
+function markChecklistLine(li) {
+  var first = (function textIn(parent) {
+    for (var kid = parent.firstChild; kid; kid = kid.nextSibling) {
+      if (kid.nodeType === 3 && /\\S/.test(kid.nodeValue)) return kid;
+      if (kid.nodeType === 1 && kid.tagName !== "UL" && kid.tagName !== "OL") { var found = textIn(kid); if (found) return found; }
     }
-    return { title: item.title, note: item.note, taskId: taskId, addressed: addressed };
-  });
-  if (node.querySelectorAll) {
-    node.querySelectorAll("ul").forEach(function (ul) {
-      var rawItems = Array.prototype.slice.call(ul.querySelectorAll("li"));
-      if (rawItems.length && rawItems.every(function (li) { return /^\s*\[[ xX]\]\s+/.test(li.textContent || ""); })) {
-        if (ul.remove) ul.remove();
-      }
-    });
-  }
-  var allDone = resolved.every(function (item) { return !!item.addressed; });
-  var badge = el("div", "bubble-status " + (allDone ? "status-done" : "status-need"), t(allDone ? "ui.next.need.addressed" : "ui.next.need.pending"));
-  node.insertBefore(badge, node.firstChild);
-  var list = el("ul", "decision-list");
-  resolved.forEach(function (item) {
-    var li = el("li", "decision-item");
-    var anchor = el("button", item.addressed ? "decision-anchor decision-done" : "decision-anchor", item.title);
-    anchor.type = "button";
-    anchor.addEventListener("click", function () {
-      if (item.taskId && !item.addressed) openFocusNeed(item.taskId);
-      else if (item.taskId) openPanel(item.taskId);
-    });
-    li.appendChild(anchor);
-    if (item.note) li.appendChild(el("span", "decision-note", item.note));
-    list.appendChild(li);
-  });
-  node.appendChild(list);
+    return null;
+  })(li);
+  var marker = first && /^\\s*\\[([ xX])\\]\\s+/.exec(first.nodeValue);
+  if (!marker) return;
+  var done = marker[1] !== " ";
+  first.nodeValue = first.nodeValue.slice(marker[0].length);
+  first.parentNode.insertBefore(el("span", "decision-mark", done ? "☑ " : "☐ "), first);
+  li.classList.add("decision-item");
+  if (done) li.classList.add("decision-done");
 }
 
 /** Sidebar inline pending preview + Snoozed / Resolved today counts (INV-2546). */
@@ -244,6 +261,19 @@ function renderSideNeeds() {
 function focusStart() {
   var scrim = $("need-scrim");
   if (scrim) scrim.addEventListener("click", function () { closeFocusNeed(false); });
-  document.addEventListener("keydown", function (event) { if (event.key === "Escape" && need.focusOpen) { event.preventDefault(); closeFocusNeed(false); } });
+  document.addEventListener("keydown", function (event) {
+    if (event.key === "Escape" && need.focusOpen) { event.preventDefault(); closeFocusNeed(false); }
+    if (event.key === "Tab" && need.focusOpen) trapTab(event);
+  });
+}
+
+/** Tab and Shift+Tab go round the dialog's own controls, never to the page behind the scrim (INV-2563). */
+function trapTab(event) {
+  var modal = $("need-focus");
+  if (!modal || modal.hidden) return;
+  var stops = focusStops(modal), at = stops.indexOf(document.activeElement);
+  if (!stops.length) { event.preventDefault(); return; }
+  var to = at < 0 ? (event.shiftKey ? stops.length - 1 : 0) : event.shiftKey ? (at === 0 ? stops.length - 1 : -1) : (at === stops.length - 1 ? 0 : -1);
+  if (to >= 0) { event.preventDefault(); stops[to].focus(); }
 }
 `;

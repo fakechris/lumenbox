@@ -33,6 +33,11 @@ interface Template {
    * "Create the agent OpsOne", not `Ada: CreateAgent — {"name":…}`. The exact text the consent covers is shown on demand.
    */
   ask?: Phrase;
+  /**
+   * For a tool whose `action` decides what the call does, the phrase of each action (INV-2568): waiting on a background job or
+   * stopping one is not "checking on" them. An action not listed, or none, is said with the template's own phrase.
+   */
+  actions?: Record<string, Phrase>;
 }
 
 /** One sentence in both languages. */
@@ -82,12 +87,14 @@ const TEMPLATES: Record<string, Template> = {
   Fork: { en: "sending out {detail} subtasks", zh: "派出 {detail} 个子任务", ask: { en: "Send out {detail} subtasks", zh: "派出 {detail} 个子任务" } },
   Orchestrate: { en: "running a plan over {detail} items", zh: "按计划处理 {detail} 个条目", ask: { en: "Run a plan over {detail} items", zh: "按计划处理 {detail} 个条目" } },
   Delegate: { en: "handing work to a specialist engine", zh: "把工作交给专用引擎", ask: { en: "Hand work to a specialist engine", zh: "把工作交给专用引擎" } },
-  Jobs: { en: "checking on background jobs", zh: "查看后台任务" },
+  Jobs: { en: "checking on background jobs", zh: "查看后台任务", actions: {
+    wait: { en: "waiting for a background job to finish", zh: "等待后台任务结束" }, kill: { en: "stopping a background job", zh: "停止后台任务" } } },
   AskUser: { en: "asking you a question", zh: "向你提问" },
   AskSecret: { en: "asking you for a credential", zh: "向你请求凭据" },
   ShowUI: { en: "showing you a card", zh: "给你看一张卡片" },
   Tell: { en: "telling you something", zh: "告诉你一件事" },
-  Reminder: { en: "setting itself a reminder", zh: "给自己设提醒" },
+  Reminder: { en: "setting itself a reminder", zh: "给自己设提醒", actions: {
+    list: { en: "looking at its reminders", zh: "查看自己的提醒" }, cancel: { en: "cancelling a reminder", zh: "取消提醒" } } },
   Teammates: { en: "looking up teammates", zh: "查看队友" },
   SendToAgent: { en: "messaging a teammate", zh: "给队友发消息", ask: { en: "Send a message to a teammate", zh: "给队友发消息" } },
   CreateAgent: { en: "creating a teammate", zh: "创建队友", ask: { en: "Create the agent {detail}", zh: "新建智能体 {detail}" } },
@@ -109,12 +116,13 @@ const TEMPLATES: Record<string, Template> = {
   TaskProgress: { en: "recording task progress", zh: "记录任务进度" },
   Tasks: { en: "checking the task board", zh: "查看任务板" },
   DeliverFile: { en: "handing over a finished file", zh: "交付文件", ask: { en: "Hand over a file", zh: "交付文件" } },
-  Comments: { en: "answering a comment on its work", zh: "回复工作上的评论" },
+  Comments: { en: "answering a comment on its work", zh: "回复工作上的评论", actions: {
+    list: { en: "reading the comments on its work", zh: "查看工作上的评论" }, resolve: { en: "resolving a comment on its work", zh: "把工作上的评论标为已解决" } } },
   Verify: { en: "verifying with a recording", zh: "录像验证" },
   HandBack: { en: "handing a follow-up back", zh: "退回跟进消息" },
   Goal: { en: "working on the goal's checklist", zh: "整理目标清单" },
   PackTemplate: { en: "packing a template", zh: "打包模板" },
-  NothingToSay: { en: "nothing to add", zh: "无需回复" },
+  NothingToSay: { en: "deciding it has nothing to add", zh: "确认无需回复" },
   ReportRoutineOutcome: { en: "recording routine outcome", zh: "申报定时任务结局" },
   SendRoutineMessage: { en: "sending a routine message through the host gate", zh: "通过宿主发送门外发例行消息" },
 };
@@ -258,7 +266,8 @@ function fill(template: string, detail: string | undefined): string {
 export function activityPhrase(tool: string, input: unknown, locale: Locale): string {
   const template = TEMPLATES[tool];
   if (template === undefined) return fill(GENERIC[locale], displayNameOf(tool, locale));
-  return fill(template[locale], safeDetailOf(tool, input));
+  const action = stringAt(asRecord(input), "action"), own = action === undefined ? undefined : template.actions?.[action];
+  return fill((own ?? template)[locale], safeDetailOf(tool, input));
 }
 
 /** The argument a consent sentence names: the command itself (it is what is consented to), an agent's name, else the safe one. */

@@ -378,16 +378,11 @@ function localCard(approval, agent) {
       var caret = el("button", "act-primary split-caret", "▾"), menu = el("div", "split-menu");
       var isOpen = (typeof cards !== "undefined" && cards.splitOpen === approval.id) || localUi.always === approval.id;
       main.type = "button"; caret.type = "button";
-      caret.setAttribute("aria-haspopup", "menu"); caret.setAttribute("aria-expanded", String(isOpen));
       caret.setAttribute("aria-label", t("ui.next.card.allowMore"));
-      menu.setAttribute("role", "menu"); menu.hidden = !isOpen;
       main.addEventListener("click", function () { main.disabled = true; answer("once"); });
-      caret.addEventListener("click", function (event) {
-        if (event && event.stopPropagation) event.stopPropagation();
-        var openNow = menu.hidden;
-        menu.hidden = !openNow; caret.setAttribute("aria-expanded", String(openNow));
-        localUi.always = openNow ? approval.id : "";
-        if (typeof cards !== "undefined") cards.splitOpen = openNow ? approval.id : "";
+      wireSplitMenu(caret, menu, isOpen, function (open) {
+        localUi.always = open ? approval.id : "";
+        if (typeof cards !== "undefined") cards.splitOpen = open ? approval.id : "";
       });
       var addItem = function (label, run) {
         var item = el("button", "", label);

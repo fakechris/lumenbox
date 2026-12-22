@@ -492,8 +492,16 @@ try {
       await nextBtn.click();
     }
     assert.equal(seen.size, 4, `waiting ${lang} ${width}×${height}: a result and three requests in the focus dialog, one at a time`);
+    // The dialog holds the keyboard (INV-2563): Tab and Shift+Tab go round its own controls, never behind the scrim, and Esc gives it back.
+    const inDialog = () => page.evaluate(() => document.getElementById("need-focus").contains(document.activeElement));
+    assert.ok(await inDialog(), `waiting ${lang} ${width}×${height}: the focus is in the dialog`);
+    for (const key of [...Array(12).fill("Tab"), ...Array(12).fill("Shift+Tab")]) {
+      await page.keyboard.press(key);
+      assert.ok(await inDialog(), `waiting ${lang} ${width}×${height}: ${key} leaves the dialog for the page behind it`);
+    }
     await page.keyboard.press("Escape");
     assert.equal(await page.locator("#need-focus").isHidden(), true, `waiting ${lang} ${width}×${height}: Esc closes the focus dialog`);
+    assert.ok(await page.evaluate(() => document.activeElement?.matches("#need-pill button, #composer-text") === true), `waiting ${lang} ${width}×${height}: the focus goes back to the pill that opened the dialog`);
     // Pending tool approvals render inline in the conversation thread (INV-2545), with a split primary button for broader scopes.
     assert.equal(await page.locator(".thread .card-inline-approval").count(), 2, `waiting ${lang} ${width}×${height}: both pending approvals render inline in the thread`);
     const ap2 = page.locator('.thread .card-inline-approval[data-held="ap2"]');
@@ -502,6 +510,23 @@ try {
     assert.ok(await ap2.locator(".split-menu button").count() >= 3, `waiting ${lang} ${width}×${height}: ap2 split menu lists session, exact always, and prefix always`);
     await page.keyboard.press("Escape");
     assert.equal(await ap2.locator(".split-menu").isHidden(), true, `waiting ${lang} ${width}×${height}: Esc closes the split menu`);
+    // One menu open at a time (INV-2559): opening the second card's closes the first's, which would otherwise cover the second card.
+    const ap1 = page.locator('.thread .card-inline-approval[data-held="ap1"]');
+    await ap1.locator(".split-caret").click();
+    await ap2.locator(".split-caret").click();
+    assert.deepEqual([await ap1.locator(".split-menu").isHidden(), await ap2.locator(".split-menu").isVisible(), await page.locator(".split-menu:not([hidden])").count()], [true, true, 1],
+      `waiting ${lang} ${width}×${height}: opening a second scope menu closes the first`);
+    await page.keyboard.press("Escape");
+    // A card just above the composer opens its menu where every choice can be pressed (INV-2560): not cut off by the composer or the conversation's edge.
+    await ap2.evaluate(card => card.scrollIntoView({ block: "end" }));
+    await ap2.locator(".split-caret").click();
+    const cut = await page.evaluate(() => {
+      const view = document.getElementById("view").getBoundingClientRect(), composer = document.getElementById("composer-form").getBoundingClientRect();
+      const items = [...document.querySelectorAll('.card-inline-approval[data-held="ap2"] .split-menu button')].map(node => node.getBoundingClientRect());
+      return items.filter(r => r.top < view.top - 1 || r.bottom > Math.min(view.bottom, composer.top) + 1).length;
+    });
+    assert.equal(cut, 0, `waiting ${lang} ${width}×${height}: a scope menu by the composer is cut off`);
+    await page.keyboard.press("Escape");
     assert.deepEqual(errors, [], `waiting ${lang} ${width}×${height}: the page reported errors`);
     await context.close(); cases++;
   }
