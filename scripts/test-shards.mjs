@@ -113,6 +113,6 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
   }
   console.log(
     `[test-shards] ${result.pass} tests ran across ${shards.length} shards. ` +
-      `All ${expected.length} tracked test files ran exactly once.`
+      `Each of the ${expected.length} tracked test files ran in one shard and only one.`
   );
 }
