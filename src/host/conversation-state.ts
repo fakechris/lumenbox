@@ -30,6 +30,10 @@
  * looking clears nothing of mine. A reader who has never looked at a conversation reads it as the
  * ledger had it before looks had readers — what was read then was read by everybody — plus all
  * that arrived since. Activity is the conversation's, and counts for every reader.
+ *
+ * Whose exchange an activity was is kept beside it (INV-3381): the person who spoke, or whom the agent was answering, by
+ * roster id; none for a turn that is nobody's. In an organisation one member's list moves with that member's own exchanges
+ * and with what is nobody's in particular (`movedFor`), not with another member's. The count is everybody's, as before.
  */
 
 import { existsSync, readFileSync } from "node:fs";
@@ -58,7 +62,12 @@ export interface Awaiting {
 export interface ReaderView {
   lastViewedAt?: string;
   unreadCount: number;
+  /** They asked to come back to it, and have not looked since. */
+  marked?: true;
 }
+
+/** When an exchange last moved, and when something last arrived in it that nobody was looking at. */
+interface Moved { at: string; arrived?: string }
 
 export interface ConversationFacts extends ReaderView {
   agentId: string;
@@ -67,6 +76,10 @@ export interface ConversationFacts extends ReaderView {
   awaiting?: Awaiting;
   /** Each reader who has looked or marked it unread, by their key; anybody else reads `lastViewedAt` and `unreadCount` above. */
   readers?: Record<string, ReaderView>;
+  /** When each person's own exchange last moved, by roster id. */
+  movedBy?: Record<string, Moved>;
+  /** When it last moved for nobody in particular: a turn no person's message started, and all from before exchanges had a person. */
+  movedForAll?: Moved;
 }
 
 export interface ActivityEvent {
@@ -76,10 +89,12 @@ export interface ActivityEvent {
   at?: string;
   /** True when the person had this conversation open in a focused window: read as it lands. */
   looking?: boolean;
+  /** Whose exchange it is, by roster id (a chat contact's by their sign-in); none when it is nobody's. */
+  person?: string;
 }
 
 type Line =
-  | { kind: "activity"; agentId: string; conversation: string; at: string; unread: boolean }
+  | { kind: "activity"; agentId: string; conversation: string; at: string; unread: boolean; person?: string }
   | { kind: "viewed"; agentId: string; conversation: string; at: string; reader?: string }
   | { kind: "unread"; agentId: string; conversation: string; at: string; reader?: string }
   | { kind: "awaiting"; agentId: string; conversation: string; awaiting: Awaiting | null }
@@ -100,7 +115,7 @@ export class ConversationState {
     if (event.kind === "peerMessage" || event.kind === "hostPrompt") return this.summary(event.agentId, event.conversation);
     const at = event.at ?? this.now().toISOString();
     const unread = event.kind !== "personSaid" && event.looking !== true;
-    this.write({ kind: "activity", agentId: event.agentId, conversation: event.conversation, at, unread });
+    this.write({ kind: "activity", agentId: event.agentId, conversation: event.conversation, at, unread, ...(event.person !== undefined ? { person: event.person } : {}) });
     // The person spoke: whatever the agent was waiting for, the chat now has an answer.
     if (event.kind === "personSaid" && this.summary(event.agentId, event.conversation).awaiting !== undefined) this.setAwaiting(event.agentId, event.conversation, undefined);
     return this.summary(event.agentId, event.conversation);
@@ -132,6 +147,19 @@ export class ConversationState {
     return found !== undefined ? seenBy({ ...found, ...(found.awaiting !== undefined ? { awaiting: { ...found.awaiting } } : {}) }, reader) : { agentId, conversation, unreadCount: 0 };
   }
 
+  /**
+   * When a conversation last moved for one person — their own exchange, or nobody's in particular — and whether something of
+   * that is still unread by them (`reader`: the key their looks are kept under). Another person's exchange is in neither.
+   */
+  movedFor(agentId: string, conversation: string, person: string, reader: string = person): { at?: string; unread: boolean } {
+    const facts = this.facts.get(key(agentId, conversation));
+    if (facts === undefined) return { unread: false };
+    const own = [facts.movedBy?.[person], facts.movedForAll].filter(moved => moved !== undefined), view = facts.readers?.[reader] ?? facts;
+    const at = own.map(moved => moved.at).sort().at(-1), arrived = own.map(moved => moved.arrived).filter(time => time !== undefined).sort().at(-1);
+    const since = arrived !== undefined && (view.lastViewedAt === undefined || arrived > view.lastViewedAt);
+    return { ...(at !== undefined ? { at } : {}), unread: view.unreadCount > 0 && (view.marked === true || since) };
+  }
+
   /** Every conversation with a fact on it, for the roster, each as `reader` sees it. */
   all(reader?: string): ConversationFacts[] {
     return [...this.facts.values()].map(facts => seenBy(facts, reader));
@@ -157,26 +185,35 @@ export class ConversationState {
 
   private apply(line: Line): void {
     if (line.kind === "state") {
-      this.facts.set(key(line.facts.agentId, line.facts.conversation), { ...line.facts, unreadCount: line.facts.unreadCount ?? 0 });
+      const { facts } = line, last = facts.lastActivityAt;
+      const before = facts.movedBy === undefined && facts.movedForAll === undefined && last !== undefined ? { at: last, arrived: last } : facts.movedForAll; // from before exchanges had a person
+      this.facts.set(key(facts.agentId, facts.conversation), { ...facts, unreadCount: facts.unreadCount ?? 0, ...(before !== undefined ? { movedForAll: before } : {}) });
       return;
     }
     const k = key(line.agentId, line.conversation);
     const facts = this.facts.get(k) ?? { agentId: line.agentId, conversation: line.conversation, unreadCount: 0 };
     switch (line.kind) {
-      case "activity":
+      case "activity": {
         facts.lastActivityAt = line.at;
+        const was = line.person === undefined ? facts.movedForAll : facts.movedBy?.[line.person];
+        const moved: Moved = { ...was, at: line.at, ...(line.unread ? { arrived: line.at } : {}) };
+        if (line.person === undefined) facts.movedForAll = moved;
+        else facts.movedBy = { ...facts.movedBy, [line.person]: moved };
         if (line.unread) for (const view of [facts, ...Object.values(facts.readers ?? {})]) view.unreadCount += 1; // unread to every reader
         else facts.lastViewedAt = line.at; // the person was looking, or speaking: seen as it lands
         break;
+      }
       case "viewed": {
         const view = viewOf(facts, line.reader);
         view.lastViewedAt = line.at;
         view.unreadCount = 0;
+        delete view.marked;
         break;
       }
       case "unread": {
         const view = viewOf(facts, line.reader);
         view.unreadCount = Math.max(view.unreadCount, 1);
+        view.marked = true;
         // The view time steps behind the last activity, so "new since you" has something to sit above.
         if (facts.lastActivityAt !== undefined) view.lastViewedAt = new Date(Date.parse(facts.lastActivityAt) - 1).toISOString();
         break;
@@ -227,7 +264,7 @@ function viewOf(facts: ConversationFacts, reader: string | undefined): ReaderVie
 
 /** A conversation's facts as one reader sees them: their own look when they have one, else everybody's; never the other readers'. */
 export function seenBy(facts: ConversationFacts, reader: string | undefined): ConversationFacts {
-  const { readers, lastViewedAt, unreadCount, ...rest } = facts;
+  const { readers, lastViewedAt, unreadCount, marked: _marked, movedBy: _movedBy, movedForAll: _movedForAll, ...rest } = facts; // whose exchanges they were is nobody else's to read
   const view = (reader !== undefined ? readers?.[reader] : undefined) ?? { ...(lastViewedAt !== undefined ? { lastViewedAt } : {}), unreadCount };
   return { ...rest, ...(view.lastViewedAt !== undefined ? { lastViewedAt: view.lastViewedAt } : {}), unreadCount: view.unreadCount };
 }

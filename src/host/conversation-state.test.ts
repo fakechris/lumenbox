@@ -2,7 +2,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync, rmSync } from "node:fs";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { activityOfInbound, COMPACT_AT, ConversationState, rowMarker } from "./conversation-state.ts";
 
@@ -99,6 +99,38 @@ test("a restart keeps every fact; past the line the ledger is rewritten as one s
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("a conversation moves for the person whose exchange it is and for nobody's; another member's neither moves it nor makes it unread for them, and a restart keeps that (INV-3381)", () => {
+  const dir = tempDir("conversation-moved-"), path = join(dir, "state.jsonl");
+  let clock = Date.parse("2026-12-06T10:00:00.000Z");
+  const tick = () => { clock += 1000; return new Date(clock); }, minute = (second: number) => new Date(Date.parse("2026-12-06T10:00:00.000Z") + second * 1000).toISOString();
+  const state = new ConversationState(path, tick);
+  state.note({ kind: "personSaid", agentId: "mia", conversation: "main", person: "ada" }); // 1
+  state.note({ kind: "agentSaid", agentId: "mia", conversation: "main", person: "ada" }); // 2
+  assert.deepEqual([state.movedFor("mia", "main", "ada"), state.movedFor("mia", "main", "bo")], [{ at: minute(2), unread: true }, { unread: false }]);
+  state.viewed("mia", "main", undefined, "ada"); // 3
+  state.note({ kind: "agentSaid", agentId: "mia", conversation: "main", person: "bo" }); // 4
+  assert.equal(state.summary("mia", "main", "ada").unreadCount, 1, "the count is everybody's still");
+  assert.deepEqual(state.movedFor("mia", "main", "ada"), { at: minute(2), unread: false }, "and Bo's exchange lifts nothing in Ada's list");
+  state.note({ kind: "personSaid", agentId: "mia", conversation: "main", person: "ada" }); // 5
+  assert.deepEqual(state.movedFor("mia", "main", "ada"), { at: minute(5), unread: false }, "what Ada says herself is not unread to her");
+  state.markUnread("mia", "main", "ada"); // 6
+  assert.equal(state.movedFor("mia", "main", "ada").unread, true, "what she marked is");
+  state.viewed("mia", "main", undefined, "ada"); // 7
+  assert.equal(state.movedFor("mia", "main", "ada").unread, false);
+  state.note({ kind: "agentSaid", agentId: "mia", conversation: "main" }); // 8: a routine's, nobody's in particular
+  const after = [{ at: minute(8), unread: true }, { at: minute(8), unread: true }];
+  assert.deepEqual(["ada", "bo"].map(person => state.movedFor("mia", "main", person)), after);
+  assert.deepEqual(["ada", "bo"].map(person => new ConversationState(path).movedFor("mia", "main", person)), after);
+  assert.doesNotMatch(JSON.stringify(state.all("ada")), /bo|moved/, "whose exchanges they were is nobody else's to read");
+});
+
+test("a ledger from before exchanges had a person moves for everybody, as it did", () => {
+  const dir = tempDir("conversation-moved-old-"), path = join(dir, "state.jsonl"), at = "2026-12-06T10:00:00.000Z";
+  writeFileSync(path, `${JSON.stringify({ kind: "state", facts: { agentId: "mia", conversation: "main", lastActivityAt: at, unreadCount: 1 } })}\n${JSON.stringify({ kind: "activity", agentId: "mia", conversation: "goal-3", at, unread: true })}\n`);
+  const state = new ConversationState(path);
+  assert.deepEqual(["main", "goal-3"].map(conversation => state.movedFor("mia", conversation, "ada")), [{ at, unread: true }, { at, unread: true }]);
 });
 
 test("a bus message is classified by who wrote it: the person, a door, a teammate, or the host", () => {

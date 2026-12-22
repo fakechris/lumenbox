@@ -104,6 +104,11 @@ export class InFlight {
   runningIn(agentId: string, conversation: string): InFlightTurn | undefined {
     return this.all().find(turn => turn.agentId === agentId && turn.conversation === conversation);
   }
+  /** Whom the turn running in this conversation answers, by roster id (a chat contact by their sign-in); undefined when it is nobody's. */
+  personIn(agentId: string, conversation: string): string | undefined {
+    const turn = this.runningIn(agentId, conversation);
+    return turn?.personId ?? turn?.principalId;
+  }
 
   stopTurn(agentId: string, conversation: string, turnId: string, executionId: string): boolean {
     const turn = this.runningIn(agentId, conversation);
