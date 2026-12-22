@@ -1,5 +1,6 @@
 import { agentTargetByName } from "../identity-target.ts";
 import { embeddedHostEnabled } from "../config.ts"; import { connectorTool, readCaller } from "./connector-tools.ts";
+import { askedInRoutine } from "./policy-describe.ts";
 import { beginComparison } from "./artifact-check.ts";
 import { offlineRefusal, taskCommand } from "./offline-task.ts";
 import { deliveryTool } from "./task-delivery-tools.ts"; import { taskResultTool } from "./task-result.ts"; import { PROPOSED_INSTEAD } from "./turn-standing.ts";
@@ -3720,7 +3721,7 @@ async function invokeTool(name: string, input: Record<string, unknown>, context:
             };
           }
           const decision = context.policy.check({
-            kind: "tool", ...(context.work ? {returnTo:{work:context.work,conversation:context.conversation ?? MAIN_CONVERSATION}} : {}),
+            kind: "tool", ...(context.work ? {returnTo:{work:context.work,conversation:context.conversation ?? MAIN_CONVERSATION}} : {}), ...askedInRoutine(context.conversation),
             agentId: context.agent.id,
             agentName: context.agent.profile.name,
             tool: name,

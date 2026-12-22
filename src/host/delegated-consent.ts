@@ -15,7 +15,7 @@ import { mapEngineTool, PERMISSION_POLL_MS, PERMISSION_WAIT_MS } from "./mcp-fac
 import type { PolicyGate } from "./policy.ts";
 
 export interface DelegatedConsentRequest {
-  returnTo?: import("../agents/work-attention.ts").WorkReturn;
+  returnTo?: import("../agents/work-attention.ts").WorkReturn; askedIn?: string;
   agentId: string;
   agentName: string;
   jobId?: string;
@@ -50,7 +50,7 @@ export async function awaitDelegatedConsent(
   const now = options.now ?? (() => Date.now());
   const ask = (waited?: ReturnType<PolicyGate["settlements"]["wait"]>) =>
     policy.check({
-      kind: "tool", ...(request.returnTo ? {returnTo:request.returnTo} : {}),
+      kind: "tool", ...(request.returnTo ? {returnTo:request.returnTo} : {}), ...(request.askedIn !== undefined ? { askedIn: request.askedIn } : {}),
       agentId: request.agentId,
       agentName: request.agentName,
       tool,
