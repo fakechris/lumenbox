@@ -1,3 +1,4 @@
+import { personOf } from "./turn-principal.ts";
 import { connectorsFor } from "./connector-tools.ts";
 import { toolResultBlock, ExecutionNotice, decorateToolOutcome } from "./tool-outcome.ts";
 import { commitToolResults } from "./tool-outcome.ts";
@@ -1320,7 +1321,7 @@ async function runContextTurn(agent: AgentRecord, inbound: readonly InboundMessa
       conversation,
       // The same principal the turn's own rows carry: summarising a person's conversation
       // is that person's cost, and billing it to nobody made per-principal totals read low.
-      ...(deps.caller?.userId !== undefined ? { principal: deps.caller.userId } : {}),
+      ...(personOf(deps.caller) !== undefined ? { principal: personOf(deps.caller)! } : {}),
     });
   };
   meter.scope = { calls: deps.usage?.calls, agentId: agent.id, turnId, executionId, conversation, workId };
@@ -1414,13 +1415,13 @@ async function runContextTurn(agent: AgentRecord, inbound: readonly InboundMessa
     await deps.syncStanding(agent.id).catch(() => undefined);
   }
   const standing = isolated || audit ? undefined : readStanding(registry.dirFor(agent.id), agent.profile.name);
-  const standingNotice = standing === undefined || audit ? undefined : changeNotice(takeChanges(registry.dirFor(agent.id), standing)); const person = isolated || audit ? undefined : deps.person?.(deps.caller?.userId); // INV-1653
+  const standingNotice = standing === undefined || audit ? undefined : changeNotice(takeChanges(registry.dirFor(agent.id), standing)); const person = isolated || audit ? undefined : deps.person?.(personOf(deps.caller)); // INV-1653; the roster's id, however they signed in (INV-3378)
 
   // Both personal and shared memories pass the same relevance gate, even below budget.
   // Admitted by scope for this turn's person, then only what may be recalled: a cite-only item is read by id, never here (INV-1725).
   const ownMemory = isolated || audit ? [] : recallable(registry.readMemoryRecords(agent.id));
-  const sharedMemory = isolated || audit ? [] : recallable(registry.readSharedMemory(agent.id, deps.caller?.userId));
-  const memoryQuery = inbound.map(message => message.text).join(" "); const orgKnowledge = isolated || audit ? undefined : deps.orgKnowledge?.section(agent.id, deps.caller?.userId, memoryQuery); const memoryConflicts = isolated || audit ? undefined : deps.conflicts?.section({ agentId: agent.id, agent: ownMemory, box: sharedMemory, org: deps.orgKnowledge?.recalledFor(agent.id, deps.caller?.userId) ?? [] }); // L1 admitted for the person driving, before ranking (INV-1726); pairs across layers, each side read as this turn may read it (INV-1732)
+  const sharedMemory = isolated || audit ? [] : recallable(registry.readSharedMemory(agent.id, personOf(deps.caller))); // membership is kept by roster id (INV-3378)
+  const memoryQuery = inbound.map(message => message.text).join(" "); const orgKnowledge = isolated || audit ? undefined : deps.orgKnowledge?.section(agent.id, personOf(deps.caller), memoryQuery); const memoryConflicts = isolated || audit ? undefined : deps.conflicts?.section({ agentId: agent.id, agent: ownMemory, box: sharedMemory, org: deps.orgKnowledge?.recalledFor(agent.id, personOf(deps.caller)) ?? [] }); // L1 admitted for the person driving, before ranking (INV-1726); pairs across layers, each side read as this turn may read it (INV-1732)
   const selection = {
     query: memoryQuery,
     ask: deps.selectMemory ?? (async () => undefined),
@@ -2011,7 +2012,7 @@ ${outcome.text}`;
     id: turnId, executionId, ...(audit ? { audit } : {}), boxId: registry.boxOf(agent.id).id, ...(taskBinding ? { taskBinding } : {}),
     agentId: agent.id,
     causedBy: inbound.map(message => message.id), ...(inbound[0]?.chatModel ? { chatModel: inbound[0].chatModel } : {}),
-    ...(deps.caller?.userId !== undefined ? { principalId: deps.caller.userId } : {}),
+    ...(deps.caller?.userId !== undefined ? { principalId: deps.caller.userId, ...(deps.caller.personId !== undefined ? { personId: deps.caller.personId } : {}) } : {}), // a resume keeps who it was for (INV-3378)
     ...(personCanAnswer ? { personCanAnswer: true } : {}),
     about: inbound.map(message => message.text).join(" / "),
     recoveryOwner: recoveryOwnerOf(inbound[0], executionCheck.lineage, childTools),
@@ -2233,7 +2234,7 @@ ${outcome.text}`;
       agentId: agent.id,
       agentName: agent.profile.name,
       round,
-      ...(deps.caller?.userId !== undefined ? { principalId: deps.caller.userId } : {}),
+      ...(personOf(deps.caller) !== undefined ? { principalId: personOf(deps.caller)! } : {}), // only the per-person spend cap reads it: one person, one cap, however they signed in (INV-3378)
     });
     if (permitted !== undefined && !permitted.allow) {
       stoppedBy = deps.policy?.isStopped(agent.id) ? "person" : "spend_limit";
@@ -2585,8 +2586,8 @@ ${outcome.text}`;
       ...(inbound[0]?.childScope?.worker ? { workerModel: answering.customModelSlot } : {}),
       ...(activeFork?.mode !== undefined ? { forkMode: activeFork.mode } : {}),
       // Who this spend is on behalf of. Absent when no person drove it — a wake, a
-      // scheduled run — which is exactly what byPrincipalSince groups separately.
-      ...(deps.caller?.userId !== undefined ? { principal: deps.caller.userId } : {}),
+      // scheduled run — which is exactly what byPrincipalSince groups separately. The roster's id (INV-3378).
+      ...(personOf(deps.caller) !== undefined ? { principal: personOf(deps.caller)! } : {}),
       // Recorded from what was actually used, with a fallback rather than an optional field: a
       // usage record whose model is missing cannot be priced later.
       provider: deps.provider ? answering.label : "unknown", ...(answering !== provider ? { fallbackFor: provider.label } : {}),

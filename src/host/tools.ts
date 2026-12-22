@@ -540,7 +540,7 @@ export function isForkConversation(conversation: string | undefined): boolean {
 }
 
 import { sandboxSecretsFor, sandboxSecretsNote, type SandboxConfigurationNeed } from "./sandbox-secrets.ts";
-import { askSecretTool } from "./ask-secret-tool.ts"; import { vaultPrincipal } from "./turn-principal.ts";
+import { askSecretTool } from "./ask-secret-tool.ts"; import { personOf, vaultPrincipal } from "./turn-principal.ts";
 export { FORK_PROMPT_LINE, HANDOFF_PREFIX, readHandoff, type Handoff } from "./fork-handoff.ts";
 
 const FORK_CONFIGURATION_NOTICES = new Map<string, string[]>();
@@ -3828,11 +3828,11 @@ async function invokeTool(name: string, input: Record<string, unknown>, context:
             record,
             tier: "yours",
           }));
-      const team = dedupe(recallable(context.registry.readSharedMemory(context.agent.id, context.caller?.userId))).map(record => ({
+      const team = dedupe(recallable(context.registry.readSharedMemory(context.agent.id, personOf(context.caller)))).map(record => ({
         record,
         tier: "team",
       }));
-      const org = context.orgKnowledge?.forRecall(context.agent.id, context.caller?.userId, String(input.search ?? "")); if (org?.cited !== undefined) return { text: org.cited }; // an item cited by id, read whatever its surface (INV-1726)
+      const org = context.orgKnowledge?.forRecall(context.agent.id, personOf(context.caller), String(input.search ?? "")); if (org?.cited !== undefined) return { text: org.cited }; // an item cited by id, read whatever its surface (INV-1726)
       const records = [...own, ...team, ...(org?.items ?? []).map(record => ({ record, tier: `organisation ${orgItemId(record)}` }))];
       // Every word first, as always; then what is related by meaning but phrased otherwise (INV-1580).
       const { exact: found, related } = recallMatches(String(input.search ?? ""), records);
@@ -4689,7 +4689,7 @@ async function invokeTool(name: string, input: Record<string, unknown>, context:
       // something a colleague already shared, and should not share what it already knows privately
       // without that being visible.
       const own = context.registry.readMemoryRecords(context.agent.id);
-      const team = context.registry.readSharedMemory(context.agent.id, context.caller?.userId);
+      const team = context.registry.readSharedMemory(context.agent.id, personOf(context.caller)); // membership is kept by roster id (INV-3378)
 
       // What this fact withdraws, if anything. Written as its own record rather than by editing the
       // file: memory is an append-only log of what was believed when, and that is what makes a
@@ -4743,7 +4743,8 @@ async function invokeTool(name: string, input: Record<string, unknown>, context:
         source: fromTemplate ? `${TEMPLATE_SOURCE_PREFIX}${context.templateSetup}` : "RememberFact",
         // Who it is about, when the box was told. Without it a fact learned from one person reads as
         // being about whoever asks next, which in a team is worse than not recording it.
-        ...(context.caller?.userId !== undefined && !fromTemplate ? { about: context.caller.userId } : {}),
+        // The roster's id, so the same person signed in on the web or from a chat is one "about" (INV-3378).
+        ...(personOf(context.caller) !== undefined && !fromTemplate ? { about: personOf(context.caller)! } : {}),
         // Where it was decided: the conversation this turn is in, now. A template's facts come
         // from the template, which `source` already says.
         from: fromTemplate
@@ -4822,7 +4823,7 @@ async function invokeTool(name: string, input: Record<string, unknown>, context:
           },
           teammates,
           memoryRecords: context.registry.readMemoryRecords(context.agent.id),
-          ...(context.caller?.userId !== undefined ? { createdBy: context.caller.userId } : {}),
+          ...(personOf(context.caller) !== undefined ? { createdBy: personOf(context.caller)! } : {}),
           ...(bundleRefs.length > 0 ? { bundles: bundleRefs } : {}),
           learningsFor: host => { const notes = readSiteLearnings(host, context, 50); return [...notes.historical, ...notes.box]; }, skillsDir: skillsOf(context),
         }

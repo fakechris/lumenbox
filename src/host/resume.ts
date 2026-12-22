@@ -72,6 +72,8 @@ const COMPACT_AT = envNumber("AGENTBOX_TURN_LEDGER_COMPACT_AT", 5_000);
 interface BeginRecord {
   audit?: AuditContext;
   principalId?: string;
+  /** Who the turn was for, by roster id, as admitted: a resumed turn keeps them, whoever holds the sign-in now (INV-3378). */
+  personId?: string;
   chatModel?: string;
   causedBy?: string[];
   id: string;
@@ -242,11 +244,11 @@ export interface ResumeMarker {
   approval?: InterruptedTurnApproval;
 }
 
-export function resumeSelection({ principalId, chatModel }: Pick<BeginRecord, "principalId" | "chatModel">) {
-  return { ...(principalId !== undefined ? { principalId } : {}), ...(chatModel ? { chatModel } : {}) };
+export function resumeSelection({ principalId, personId, chatModel }: Pick<BeginRecord, "principalId" | "personId" | "chatModel">) {
+  return { ...(principalId !== undefined ? { principalId, ...(personId !== undefined ? { personId } : {}) } : {}), ...(chatModel ? { chatModel } : {}) };
 }
 /** A turn that began and never ended. */
-export interface InterruptedTurn extends Pick<BeginRecord, "principalId" | "chatModel"> {
+export interface InterruptedTurn extends Pick<BeginRecord, "principalId" | "personId" | "chatModel"> {
   audit?: AuditContext;
   taskBinding?: TaskBinding;
   personCanAnswer?: true;
@@ -318,7 +320,7 @@ export class TurnLedger {
   }
 
   /** Records that a turn is starting. Returns the handle its end is reported against. */
-  begin(options: Pick<BeginRecord, "principalId" | "chatModel" | "audit" | "executionId" | "boxId" | "taskBinding"> & {
+  begin(options: Pick<BeginRecord, "principalId" | "personId" | "chatModel" | "audit" | "executionId" | "boxId" | "taskBinding"> & {
     causedBy?: string[];
     agentId: string;
     about: string;

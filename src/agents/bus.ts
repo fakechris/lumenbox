@@ -8,7 +8,7 @@ import { validateExecution, type Admission } from "./execution-ref.ts";
 import { issuedHere } from "./principal-root.ts";
 import type { Lane } from "./admission-options.ts";
 import { recoverAdmission, type RecoveryStop } from "./recovery-identity.ts";
-import { canShareTurn, type InboundMessage } from "./admitted-message.ts";
+import { canShareTurn, samePerson, type InboundMessage } from "./admitted-message.ts";
 import { requestInterrupt, type ActiveTurn, type CurrentTurn } from "./active-turn.ts";
 import { InFlight, workerKey } from "./in-flight.ts";
 export type { InboundMessage } from "./admitted-message.ts";
@@ -474,7 +474,7 @@ export class AgentBus {
       ...(options.chatModel ? { chatModel: options.chatModel } : {}), ...(options.work ? {work: options.work} : {}), ...(options.workRelation?{workRelation:options.workRelation}:{}),
       ...(options.audit !== undefined ? { audit: options.audit } : {}),
       ...(options.resumeOf !== undefined ? { resumeOf: options.resumeOf } : {}),
-      ...(options.principalId !== undefined ? { principalId: options.principalId, ...(options.orgReader ? { orgReader: options.orgReader } : {}) } : {}),
+      ...(options.principalId !== undefined ? { principalId: options.principalId, ...(options.orgReader ? { orgReader: options.orgReader } : {}), ...(options.personId !== undefined ? { personId: options.personId } : {}) } : {}),
       fromId: "user",
       fromName: "user",
       ...(options.synthetic === true || options.origin !== undefined ? { synthetic: true } : {}), ...(options.origin !== undefined ? { origin: options.origin } : {}),
@@ -659,7 +659,7 @@ export class AgentBus {
    * Only the person driving this turn counts: a teammate or another person is new work.
    */
   newerFromPerson(agentId: string, conversation: string, since: string): readonly { text: string; receivedAt: string }[] {
-    const driver = this.active.get(workerKey(agentId, conversation))?.principalId;
+    const driver = this.active.get(workerKey(agentId, conversation));
     return (this.pending.get(agentId) ?? [])
       .filter(message =>
         (message.conversation ?? MAIN_CONVERSATION) === conversation &&
@@ -668,7 +668,7 @@ export class AgentBus {
         message.steerable === false &&
         // Inclusive: a message stamped in the same millisecond the request went out was not in it.
         message.receivedAt >= since &&
-        (driver === undefined || message.principalId === driver))
+        (driver?.principalId === undefined || samePerson(message, driver)))
       .map(message => ({ text: message.text, receivedAt: message.receivedAt }));
   }
 
@@ -851,6 +851,7 @@ export class AgentBus {
       turnId: first.resumeOf?.continues === true ? first.resumeOf.id : randomUUID(), startedAt: new Date().toISOString(),
       for: side ? "errand" : inbound.some(message => message.goal !== undefined) ? "goal" : first.resumeOf !== undefined ? "resume" : person ? "person" : this.registry.has(first.fromId) ? "colleague" : "host",
       ...(first.origin !== undefined ? { origin: first.origin } : {}), workId: messageWorkId(first), principalId: first.principalId, chatModel: first.chatModel, solo: first.solo,
+      ...(first.personId !== undefined ? { personId: first.personId } : {}),
       ...(first.routineRunId ? { routineRunId: first.routineRunId } : {}),
       controller: new TurnInterrupt(), userDriven: person || (first.resumeOf !== undefined && first.goal === undefined), ...(!side && (ownWork || person || continued) ? { forPerson: true } : {}),
     };

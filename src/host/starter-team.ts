@@ -2,6 +2,7 @@
  * The team a fresh install starts with, and what each of them may use (split from orchestrator.ts).
  */
 
+import type { AgentRecord, AgentRegistry } from "../agents/registry.ts";
 import { POPPY_TOOLS } from "./poppy-tools.ts";
 import { ALL_MCP_TOOLS } from "./scopes.ts";
 
@@ -153,3 +154,6 @@ export const STARTER_TEAM: readonly {
     tools: NO_TEAM_BUILDING.filter(tool => tool !== "write_file" && tool !== ALL_MCP_TOOLS && tool !== "PoppyConverse"),
   },
 ];
+
+/** The starter team, made in an empty registry where the installation starts with one (INV-2310); what was made. */
+export const seedStarterTeam = (registry: Pick<AgentRegistry, "list" | "create">, starts: boolean): AgentRecord[] => starts && registry.list().length === 0 ? STARTER_TEAM.map(profile => registry.create(profile)) : [];

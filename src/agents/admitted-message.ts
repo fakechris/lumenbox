@@ -29,6 +29,8 @@ export interface InboundMessage {
   resumeOf?: ResumeMarker;
   /** Authenticated host identity, frozen at admission; never supplied by an agent tool. */
   principalId?: string;
+  /** The roster's id for `principalId`, resolved once at admission: who the turn and everything after it is for (INV-3378). */
+  personId?: string;
   /** Whose words the host carries in its own voice — an answer written on a card — by principal (INV-2387): speech for the question watch, authority for nothing. */
   wordOf?: string;
   /** How often a person's work interrupted this message's side turn and it was queued again (INV-1824). */
@@ -134,8 +136,16 @@ export interface InboundMessage {
   taskBinding?: TaskBinding;
 }
 
+/**
+ * Whether two messages are from the same person: the same sign-in, and the same roster id when both were admitted with
+ * one (INV-3378). A sign-in re-bound between them is two people, never one turn.
+ */
+export function samePerson(message: Pick<InboundMessage, "principalId" | "personId">, other?: Pick<InboundMessage, "principalId" | "personId">): boolean {
+  return message.principalId === other?.principalId && (message.personId === undefined || other?.personId === undefined || message.personId === other.personId);
+}
+
 // Individual requests cannot join a batch or steer another turn, in either direction.
-export function canShareTurn(message: InboundMessage, other?: Pick<InboundMessage, "principalId" | "chatModel" | "solo">) {
+export function canShareTurn(message: InboundMessage, other?: Pick<InboundMessage, "principalId" | "personId" | "chatModel" | "solo">) {
   if (message.solo || other?.solo) return false;
-  return message.principalId === other?.principalId && message.chatModel === other?.chatModel;
+  return samePerson(message, other) && message.chatModel === other?.chatModel;
 }

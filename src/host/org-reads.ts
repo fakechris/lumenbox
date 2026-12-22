@@ -5,7 +5,7 @@ import type { Vault } from "./vault.ts";
 
 /** Stamped by authenticated web admission. A gateway tenant can have no local roster. */
 export type MemberStamp = { member: string; gateway: boolean };
-/** `userId` is the sign-in; `personId` the roster's id for it when that is another one (turn-principal.ts, INV-3375). */
+/** `userId` is the sign-in; `personId` the roster's id for it, absent when it is nobody's there (turn-principal.ts, INV-3375). */
 export type OrgCaller = { userId: string; orgReader?: MemberStamp; personId?: string };
 interface Reader { orgReader?: MemberStamp; agentId: string; boxId?: string; principalId?: string; routine?: () => import("./routine-process.ts").RoutineOrigin | undefined }
 export type ReadAuthority = (who: Reader, record: OrgConnectorRecord) => boolean;
