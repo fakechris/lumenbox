@@ -10,6 +10,9 @@
 > [Box authority](130-box-authority.md) takes precedence for permissions inside and
 > across Boxes. Verify implementation separately for the version in use.
 
+Use the [design review principles](132-design-principles.md) to turn a user outcome into
+acceptance criteria. Keep the observed failure separate from the proposed fix.
+
 Written from what the system is for, not from what it currently does. Where the two differ,
 the gap is a finding for [07-review.md](07-review.md) rather than a softened requirement.
 

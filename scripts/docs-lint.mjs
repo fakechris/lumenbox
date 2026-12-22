@@ -603,19 +603,30 @@ export function bundleVocabularyProblems(file, text, glossary) {
 /** The index, generated: what exists, what it is, and what replaced it. */
 // Only a current spec can own a domain. Old decisions may still be current
 // within their own scope, so a full-document supersession would lose information.
-function boxAuthority(docs) {
-  return [...docs].find(([, h]) => h.family === "spec" && h.status === "current" && h.domain === "box-authority")?.[0];
+function currentSpec(docs, domain) {
+  return [...docs].find(([, h]) => h.family === "spec" && h.status === "current" && h.domain === domain)?.[0];
 }
 
 /** Check direct links at the points where an old requirement could be reintroduced.
  * No claim about the meaning of the prose. The negative controls use the same check.
  */
 export function boxAuthorityProblems(docs, read) {
-  const owner = boxAuthority(docs);
+  const owner = currentSpec(docs, "box-authority");
   if (!owner) return ["missing current spec for box-authority"];
   const paths = ["AGENTS.md", "CLAUDE.md", ".github/pull_request_template.md", "docs/INDEX.md",
     ...["01-requirements", "04-design", "11-roadmap", "22-domain-model", "93-skills", "113-system-overview",
       "10-security-backlog", "14-from-outside-reading", "15-secrets-in-the-record", "33-mcp-face"].map(slug => `docs/${slug}.md`)];
+  return introLinkProblems(paths, owner, read);
+}
+
+export function designReviewProblems(docs, read) {
+  const owner = currentSpec(docs, "design-review");
+  if (!owner) return ["missing current spec for design-review"];
+  return introLinkProblems(["AGENTS.md", "CLAUDE.md", ".github/pull_request_template.md",
+    "docs/01-requirements.md", "docs/04-design.md", "docs/INDEX.md"], owner, read);
+}
+
+function introLinkProblems(paths, owner, read) {
   const problems = [];
   for (const path of paths) {
     const prefix = path.startsWith("docs/") ? "" :
@@ -649,9 +660,11 @@ export function renderIndex(docs) {
     "- **manual** — how a person uses the product, one page per concept, in `manual/`, and one page per team in `manual/teams/`. Start at [the manual](manual/README.md).",
     "",
   ];
-  const owner = boxAuthority(docs);
+  const owner = currentSpec(docs, "box-authority");
   if (owner) lines.push(`**Before changing Box permissions**, read [the governing spec](${owner}.md).`,
     "It takes precedence for this subject even where a historical decision still applies to its own route.", "");
+  const review = currentSpec(docs, "design-review");
+  if (review) lines.push(`For requirements, bugs, acceptance and PRs, use the [design review principles](${review}.md).`, "");
   for (const family of ["spec", "manual", "guide", "decision", "handoff"]) {
     const rows = [...docs.entries()].filter(([, h]) => h.family === family).sort(([a], [b]) => a.localeCompare(b));
     if (rows.length === 0) continue;

@@ -18,6 +18,8 @@ this file and the headers disagree. Edit the header, not this table.
 **Before changing Box permissions**, read [the governing spec](130-box-authority.md).
 It takes precedence for this subject even where a historical decision still applies to its own route.
 
+For requirements, bugs, acceptance and PRs, use the [design review principles](132-design-principles.md).
+
 ## spec
 
 | doc | title | status | updated |
@@ -35,6 +37,7 @@ It takes precedence for this subject even where a historical decision still appl
 | [111-organisation-administration](111-organisation-administration.md) | Administering an organisation: who may do what, what is recorded, and the Admin's console | current | 2026-12-06 |
 | [113-system-overview](113-system-overview.md) | The whole system: who reaches what, what runs where, and where data lives | current | 2026-12-15 |
 | [130-box-authority](130-box-authority.md) | Box authority and agent autonomy | current | 2026-12-19 |
+| [132-design-principles](132-design-principles.md) | 设计哲学与评审指南 · Design principles for autonomous work | current | 2026-12-21 |
 | [21-dingtalk-wire](21-dingtalk-wire.md) | The DingTalk wire | current | 2026-12-11 |
 | [22-domain-model](22-domain-model.md) | The domain model: people, doors, workers, rooms | current | 2026-12-20 |
 | [27-testing-and-release](27-testing-and-release.md) | Testing and release stability: ours, against OpenClaw and Hermes | current | 2026-12-14 |
@@ -92,7 +95,6 @@ It takes precedence for this subject even where a historical decision still appl
 | [128-unattended-alert-loop](128-unattended-alert-loop.md) | The unattended alert loop: setting it up, and how its acceptance was tested | current | 2026-12-16 |
 | [128-unattended-alert-loop.zh](128-unattended-alert-loop.zh.md) | 无人值守告警循环：怎么配置，以及验收怎么测的 | current | 2026-12-16 |
 | [13-design-review](13-design-review.md) | What goes to adversarial review before it is built | current | 2026-08-25 |
-| [132-design-principles](132-design-principles.md) | 设计哲学与评审指南 · Design principles for autonomous work | current | 2026-12-21 |
 | [17-two-agents](17-two-agents.md) | Two agents on one repository | current | 2026-08-26 |
 | [19-pitfalls](19-pitfalls.md) | Pitfalls: remembering how things went wrong | current | 2026-08-28 |
 | [37-onboarding](37-onboarding.md) | Getting started, every way in | current | 2026-12-01 |
