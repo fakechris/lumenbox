@@ -24,6 +24,7 @@ import { legacySettlements } from "./task-legacy.ts";
 import { type Asked, openWait, type ReceiptKind, type WaitAnswer, waitOf } from "./task-meaning.ts";
 import type { Task, TaskStore } from "./tasks.ts";
 import { personMessage } from "../agents/work-attention.ts";
+import { messagePerson } from "../agents/admitted-message.ts";
 import type { InboundMessage } from "../agents/bus.ts";
 
 export { RECEIPT_KINDS, type ReceiptKind, waitsOn } from "./task-meaning.ts";
@@ -163,7 +164,7 @@ export const workOf = (task: Task): string | undefined => task.workRoot?.state.i
 export function answerTyped(tasks: Pick<TaskStore, "list" | "update"> & { agents?: { has(id: string): boolean } | undefined }, agentId: string, message: InboundMessage, now = Date.now()): void {
   // Typed, not pressed: a card's press and a chat's task message are admitted unsteerable, to the work they name.
   if (!personMessage(message) || message.steerable === false || message.text.trim() === "") return;
-  const conversation = message.conversation ?? "main", by = message.principalId ?? "web", isAgent = (id: string) => tasks.agents?.has(id) === true;
+  const conversation = message.conversation ?? "main", by = messagePerson(message) ?? "web", isAgent = (id: string) => tasks.agents?.has(id) === true;
   // The ask that stands on each: unanswered, the card still where it put it, waiting on the person who wrote (the wait says whom).
   const asked = (task: Task) => task.status === "blocked" ? openWait(task, isAgent) : undefined;
   const open = tasks.list().filter(task =>

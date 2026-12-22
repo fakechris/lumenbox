@@ -917,6 +917,18 @@ test("no lookup takes a name as either a roster id or a sign-in: a door asks sig
   assert.deepEqual(hits.map(hit => `${hit.path}: ${hit.line.slice(0, 200)}`), []);
 });
 
+test("whose a message is, is read through messagePerson: principalId alone is a sign-in on one door and a roster id on another (INV-3420)", () => {
+  // The page's door stamps the session's sign-in and the chat door the roster id, both as `principalId`; the roster person is
+  // `personId`. A typed answer compared `principalId` with the roster id a request waits on, so on the page nothing a member
+  // with an id of her own typed answered anything. The files listed keep it as the name a message came in under — a key, a
+  // provenance line — and compare it with no record.
+  const reads = /\b(?:message|first|row\.message|inbound|m)\.principalId\b/;
+  assert.ok(reads.test('by = message.principalId ?? "web"') && !reads.test("messagePerson(message)") && !reads.test("principalId: first.personId"));
+  const keeps = ["agents/bus.ts", "agents/execution-ref.ts", "agents/heard-record.ts", "agents/recovery-identity.ts", "host/model-capture.ts", "host/work-root-store.ts"];
+  const elsewhere = sources().filter(file => !keeps.includes(file.path) && file.text.split("\n").some(line => reads.test(line) && !line.includes("personId"))).map(file => file.path);
+  assert.deepEqual(elsewhere, [], "a message's principalId read by itself: ask messagePerson (src/agents/admitted-message.ts)");
+});
+
 test("whether a mandate is stale is read in mandate.ts and nowhere else (INV-3426)", () => {
   // Five readers each read `mandate.stale` with their own idea of what else had to hold — withdrawn or not, answered or not —
   // and the page took its explanation from how the newest note began. mandate.ts answers the two questions there are:

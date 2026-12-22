@@ -64,7 +64,7 @@ if (process.env.WALK_REPLY_FIXTURE === "1" && existsSync(join(root, "src/web/uns
   const { TaskStore } = await from("src/host/tasks.ts");
   const home = agentboxHome(), deliveries = new Deliveries(deliveriesPath(home));
   const chatKey = "feishu:oc_walk_unsent", id = "walk-unsent-reply";
-  const tasks = new TaskStore(), common = { requester: "web:chris", assigneeId: ada.id, origin: { kind: "user" as const } };
+  const tasks = new TaskStore(), common = { requester: "chris", assigneeId: ada.id, origin: { kind: "user" as const } };
   const failed = tasks.create({ ...common, title: lang === "zh" ? "未送达的回复" : "Undelivered reply", conversation: "walk-unsent" })!;
   const question = tasks.create({ ...common, title: lang === "zh" ? "确认草稿" : "Confirm the draft", conversation: "walk-question" })!;
   tasks.turnFailed(failed.id, "Walk fixture: original send failed");
@@ -124,6 +124,7 @@ if (existsSync(join(root, "src/i18n/ui-next-ignored.ts"))) {
   const asked = store.create({ title: "Tidy the walk notes", requester: "chris", assigneeId: ada.id, conversation: "walk-close", origin: { kind: "user" }, now: new Date(Date.now() - 3 * 86_400_000) });
   if (asked && "task" in store.proposeClose(asked.id, ada.id, "the notes were tidied in another request")) closing = { id: asked.id, title: asked.title };
   for (const title of ["Reconcile the walk ledger", "Review the walk archive"]) {
+    // Eight days old, so from before a task kept its requester's roster id (INV-3420): it names the sign-in it was asked under.
     const task = store.create({ title, requester: "web:chris", assigneeId: ada.id, origin: { kind: "user" }, now: new Date(Date.now() - 8 * 86_400_000) });
     if (task && store.recordNudge(task.id, "idle")) nudged.push({ id: task.id, title });
   }
@@ -181,9 +182,9 @@ if (process.env.WALK_CLOSE_WAIT_FIXTURE === "1") {
     const question = held ? (lang === "zh" ? "用 UTC 还是本地时间？" : "UTC or local time?") : (lang === "zh" ? "应该用哪份草稿？" : "Which draft should I use?");
     const turnId = "turn-" + conversation, toolUseId = "ask-" + conversation;
     const pursuit = newPursuit({ objective: title, workId, completion: "answer" });
-    const task = tasks.create({ title, requester: "web:chris", assigneeId: ada.id, conversation, origin: { kind: "user" },
+    const task = tasks.create({ title, requester: "chris", assigneeId: ada.id, conversation, origin: { kind: "user" },
       pursuit: held ? pursuit : { ...pursuit, status: "paused", pausedReason: "continuations" } });
-    if (held) tasks.revalidate(task.id, "web:chris", { mayDrive: () => false });
+    if (held) tasks.revalidate(task.id, "chris", { mayDrive: () => false });
     const at = new Date().toISOString();
     registry.appendTranscript(ada.id, { role: "user", text: title, at, fromPerson: true }, conversation);
     registry.appendTranscript(ada.id, { role: "assistant", kind: "blocks", at, turnId,

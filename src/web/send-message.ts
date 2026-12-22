@@ -38,9 +38,9 @@ export interface SendMessageDeps {
   /** This member's conversation has no turn in flight and nothing ready to start one (`Orchestrator.settleIn`): what a chat's reply waits for. */
   settleIn(agentId: string, conversation: string): Promise<void>;
   /** Told once the message is in the agent's queue: the page's `prompt` event. */
-  admitted(event: { agentId: string; messageId: string; text: string; conversation: string; userId?: string; questionId?: string; at?: string }): void;
+  admitted(event: { agentId: string; messageId: string; text: string; conversation: string; userId?: string; personId?: string; questionId?: string; at?: string }): void;
   /** An inbox answer names the pending question so stale or another person's item cannot be answered. */
-  questionAnswer?(input: { agentId: string; conversation: string; questionId: string; userId?: string }): "question-not-waiting" | "question-not-for-you" | undefined;
+  questionAnswer?(input: { agentId: string; conversation: string; questionId: string; userId?: string; personId?: string }): "question-not-waiting" | "question-not-for-you" | undefined;
   failed(agentId: string, message: string): void;
   log(line: string): void;
 }
@@ -118,7 +118,8 @@ export async function sendMessage(deps: SendMessageDeps, input: SendMessage): Pr
   const conversation = input.conversation !== undefined && input.conversation !== "" ? input.conversation : MAIN_CONVERSATION;
   if (isForkChild(conversation)) return { refused: "fork-read-only", status: 409 }; // INV-1667
   if (input.questionId !== undefined) {
-    const refusal = deps.questionAnswer ? deps.questionAnswer({ agentId, conversation, questionId: input.questionId, ...(input.userId !== undefined ? { userId: input.userId } : {}) }) : "question-not-waiting";
+    const refusal = deps.questionAnswer ? deps.questionAnswer({ agentId, conversation, questionId: input.questionId,
+      ...(input.userId !== undefined ? { userId: input.userId } : {}), ...(input.personId !== undefined ? { personId: input.personId } : {}) }) : "question-not-waiting";
     if (refusal) return { refused: refusal, status: refusal === "question-not-for-you" ? 403 : 409 };
   }
   const ready = await deps.modelReady(agentId, input.chatModel);
@@ -142,7 +143,7 @@ export async function sendMessage(deps: SendMessageDeps, input: SendMessage): Pr
       if (chatKey !== undefined) deps.pushToChat(chatKey, input.chatLine ?? `〔控制台〕${text}`, "console");
       deps.admitted({
         agentId, messageId: input.messageId, text, conversation,
-        ...(input.userId !== undefined ? { userId: input.userId } : {}),
+        ...(input.userId !== undefined ? { userId: input.userId } : {}), ...(input.personId !== undefined ? { personId: input.personId } : {}),
         ...(input.questionId !== undefined ? { questionId: input.questionId } : {}),
         ...(at !== undefined ? { at } : {}),
       });

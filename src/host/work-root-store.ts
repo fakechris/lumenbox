@@ -3,7 +3,7 @@ import { restoredRequest } from "./request-settlement.ts";
 import { requestControls } from "./request-controls.ts";
 import { createHash } from "node:crypto";
 import { redactText } from "./secret-redaction.ts";
-import type { InboundMessage } from "../agents/admitted-message.ts";
+import { messagePerson, type InboundMessage } from "../agents/admitted-message.ts";
 import { isBareContinue } from "../channels/commands.ts";
 import { asksToContinue, joinsCurrentRequest, personMessage, type WorkAttention } from "../agents/work-attention.ts";
 import { transition } from "./task-transition.ts";
@@ -56,12 +56,7 @@ export const strandedPlan = (task: Task): boolean => {
 const soundRoot = (task: Task): task is Task & { workRoot: TaskWorkRoot } =>
   typeof task.workRoot?.state === "object" && task.workRoot.state !== null;
 
-/**
- * Whose a request is, as its work and its task keep it (INV-3420): the roster person the message's door found, else the name
- * it came under for somebody the roster does not list, else the page nobody signed in to. Written once here; a later
- * message is the same person's when its door found the same id, whoever holds any sign-in by then.
- */
-const askerOf = (message: Pick<InboundMessage, "principalId" | "personId">): string => message.personId ?? message.principalId ?? "web";
+const askerOf = (message: Pick<InboundMessage, "principalId" | "personId">): string => messagePerson(message) ?? "web"; // the page nobody signed in to
 
 export class TaskWorkRoots implements RootPersistence {
   private readonly written = new Map<string, string>();

@@ -768,7 +768,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
       // answers it. A question from the page names nobody, and any voice in that
       // conversation is the one that was asked.
       // It waits on the person whose turn asked, not on all who share the sandbox (INV-2329); a turn nobody signed in to is the installation's one Admin's, as GET /api/me (INV-2343).
-      const forPerson = input.principalId ?? soleAdmin(principals.list());
+      const forPerson = input.personId ?? input.principalId ?? soleAdmin(principals.list()); // a roster id, as the speakers of a turn are kept (INV-3420)
       const taskId = input.taskId ?? input.work?.taskId, task = taskId ? orchestrator.tasks?.get(taskId) : undefined;
       if (task?.status === "done" || task?.status === "dropped") return undefined;
       const watched = questions.ask({ work: input.work, taskId,
@@ -2119,7 +2119,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
     const answeredSince = (q: WatchedQuestion): boolean => {
       if (!registry.has(q.agentId)) return true;
       const entries = registry.readTranscript(q.agentId, q.conversation === "main" ? undefined : q.conversation) as Parameters<typeof spokeSince>[0];
-      return spokeSince(entries, q, id => principals.resolve(id).id, soleAdmin(principals.list()));
+      return spokeSince(entries, q, id => principals.byId(id)?.id ?? id, soleAdmin(principals.list()));
     };
     for (const expiry of questions.sweep(answeredSince)) {
       if (expiry.verdict === "answered" || expiry.verdict === "superseded") continue;
@@ -5562,7 +5562,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
             }));
             return;
           }
-          const shown = replyViews.marked(displayOf(id, conversation), id, conversation, personOf(), callerRole), owner = callerRole === "viewer" ? undefined : { id: caller.userId };
+          const shown = replyViews.marked(displayOf(id, conversation), id, conversation, personOf(), callerRole), owner = callerRole === "viewer" ? undefined : { id: personOf() };
           const forks = url.searchParams.get("sync") === "1"
             ? forksOnPage(orchestrator.pendingWork, conversationLive, orchestrator.bus, id, conversation, forkUsageRecords)
             : undefined;

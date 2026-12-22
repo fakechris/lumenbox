@@ -61,6 +61,7 @@
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname, posix } from "node:path";
+import { messagePerson } from "../agents/admitted-message.ts";
 import { appendLineDurably, type LedgerKind } from "./jsonl.ts";
 import type { SkillFiles } from "./org-skills.ts";
 import { NOT_PERMITTED_EXIT, owedSentence } from "./skill-setup-due.ts";
@@ -150,6 +151,7 @@ export interface AnswerMessage {
   fromId: string;
   text: string;
   principalId?: string;
+  personId?: string;
   synthetic?: boolean;
   origin?: string;
   toolScope?: readonly unknown[];
@@ -379,11 +381,11 @@ export class OrgSkillSetup {
     const boxId = this.deps.boxOf(agentId);
     if (boxId === undefined) return;
     for (const message of inbound) {
-      if (message.fromId !== "user" || message.synthetic === true || message.origin !== undefined || message.toolScope !== undefined || message.principalId === undefined) continue;
+      if (message.fromId !== "user" || message.synthetic === true || message.origin !== undefined || message.toolScope !== undefined || messagePerson(message) === undefined) continue;
       const said = ANSWER.exec(message.text);
       if (said === null) continue;
       const agreed = /^(agree|yes|同意)$/i.test(said[1]!);
-      await this.answer(boxId, said[2]!.toLowerCase(), agreed, message.principalId, "chat");
+      await this.answer(boxId, said[2]!.toLowerCase(), agreed, messagePerson(message)!, "chat");
     }
   }
 

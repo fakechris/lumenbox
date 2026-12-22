@@ -7,9 +7,8 @@ export type QuestionAnswerRefusal = "question-not-waiting" | "question-not-for-y
 
 type QuestionPerson = { id: string; identities: readonly string[] };
 
-function principalIdFor(identity: string, people: readonly QuestionPerson[]): string {
-  return people.find(person => person.id === identity || person.identities.includes(identity))?.id ?? identity;
-}
+/** Who holds a sign-in now, by roster id: asked for a chat account a door put a question to, and for a caller whose door did not say (INV-3420). */
+const holderOf = (signIn: string, people: readonly QuestionPerson[]): string => people.find(person => person.identities.includes(signIn))?.id ?? signIn;
 
 /** Map a pending watch to the call that opened it; old watches fall back to its text and creation time. */
 export function questionCallIds(entries: readonly unknown[], questions: readonly WatchedQuestion[]): Map<string, string> {
@@ -68,21 +67,21 @@ export function questionCallContext(input: Pick<Parameters<QuestionWatch["ask"]>
 export function questionAnswerOf(
   questions: readonly WatchedQuestion[],
   people: readonly QuestionPerson[],
-  input: { agentId: string; conversation: string; questionId: string; userId?: string; operatorId?: string },
+  input: { agentId: string; conversation: string; questionId: string; userId?: string; personId?: string; operatorId?: string },
   now = Date.now()
 ): QuestionAnswerRefusal | undefined {
   const question = questions.find(item => item.id === input.questionId && item.agentId === input.agentId && item.conversation === input.conversation);
   if (!question || question.expiresAt <= now) return "question-not-waiting";
-  const recipient = question.asker ?? question.forPerson;
-  if (recipient === undefined) return undefined;
-  const owner = principalIdFor(recipient, people);
-  const caller = input.userId ?? input.operatorId;
-  return caller !== undefined && principalIdFor(caller, people) === owner ? undefined : "question-not-for-you";
+  // Put to a chat account: whoever holds it now. Put to the person whose turn asked: the roster id the question kept.
+  const owner = question.asker !== undefined ? holderOf(question.asker, people) : question.forPerson;
+  if (owner === undefined) return undefined;
+  const caller = input.personId ?? (input.userId !== undefined ? holderOf(input.userId, people) : input.operatorId);
+  return caller === owner ? undefined : "question-not-for-you";
 }
 
 export function questionSendCallbacks(
   questions: Pick<QuestionWatch, "list" | "noteReply" | "noteSaid">,
-  principals: Pick<Principals, "list" | "resolve">,
+  principals: Pick<Principals, "list" | "byId">,
   operatorId: () => string | undefined,
   publish: (event: Parameters<SendMessageDeps["admitted"]>[0]) => void
 ): Pick<SendMessageDeps, "questionAnswer" | "admitted"> {
@@ -92,7 +91,7 @@ export function questionSendCallbacks(
       if (event.questionId !== undefined) {
         const question = questions.list().find(item => item.id === event.questionId && item.agentId === event.agentId && item.conversation === event.conversation);
         if (question) questions.noteReply(event.agentId, question.asker ?? question.forPerson, event.questionId, event.conversation);
-      } else questions.noteSaid(event.agentId, event.conversation, event.userId, id => principals.resolve(id).id, operatorId());
+      } else questions.noteSaid(event.agentId, event.conversation, event.personId ?? event.userId, id => principals.byId(id)?.id ?? id, operatorId());
       publish(event);
     },
   };

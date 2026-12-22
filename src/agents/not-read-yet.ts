@@ -8,7 +8,7 @@
  * timer and no second list: whoever asks reads the queue as it is now.
  */
 
-import type { InboundMessage } from "./admitted-message.ts";
+import { messagePerson, type InboundMessage } from "./admitted-message.ts";
 import { MAIN_CONVERSATION } from "./registry.ts";
 import { personMessage } from "./work-attention.ts";
 
@@ -29,5 +29,5 @@ export function notReadYet(queued: readonly { agentId: string; message: InboundM
   return queued
     .filter(row => row.agentId === agentId && (row.message.conversation ?? MAIN_CONVERSATION) === conversation && personMessage(row.message))
     .map(row => ({ messageId: row.message.id, text: row.message.text, at: row.message.receivedAt,
-      ...(sender && sender.id === row.message.principalId ? { canSendNow: true as const } : {}) }));
+      ...(sender && sender.id === messagePerson(row.message) ? { canSendNow: true as const } : {}) }));
 }
