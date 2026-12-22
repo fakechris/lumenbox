@@ -9,7 +9,7 @@ test("a computer deleted in another tab is gone from the open shelf once the pag
   const nodes: Record<string, { textContent: string; innerHTML: string; disabled: boolean; value: string; style: { display: string } }> = {};
   const $ = (id: string) => (nodes[id] ??= { textContent: "", innerHTML: "", disabled: false, value: "", style: { display: "" } });
   const listeners: Record<string, (() => void)[]> = {};
-  const on = (type: string, fn: () => void) => { (listeners[type] ??= []).push(fn); };
+  const on = (type: string, fn: () => void) => { listeners[type] = [...(listeners[type] ?? []), fn]; };
   const document = { visibilityState: "hidden", addEventListener: on };
   let listing = { name: "ada", held: 1, quota: 1, canCreate: true, boxes: [{ id: "pb-1", name: "Ada's computer", status: "ready" }] };
   let fetched = 0;
