@@ -289,7 +289,7 @@ test("skills health tracks local upstream updates/revisions and Skills UI offers
   const localStore = new Map<string, string>([
     ["/w/skills/daily-brief/SKILL.md", "---\nname: Daily Brief\ndescription: Draft daily brief.\n---\n\nv1 + custom edits\n"],
     ["/w/skills/daily-brief/.org-upstream.json", JSON.stringify({ slug: "daily-brief", version: 1, digest: p1.skill.digest, installedAt: "2026-12-22T00:00:00Z" })],
-    ["/w/skills/daily-brief/.org-revisions.json", JSON.stringify({ revisions: [{ id: "r1-abcd1234", at: "2026-12-22T00:05:00Z", actor: "agent:Ada", summary: "Merged v1", beforeDigest: "d0", beforeFiles: v1 }] })],
+    ["/w/skills/.org-revisions/daily-brief.json", JSON.stringify({ revisions: [{ id: "r1-abcd1234", at: "2026-12-22T00:05:00Z", actor: "agent:Ada", summary: "Merged v1", beforeDigest: "d0", beforeFiles: v1 }] })],
   ]);
   const boxClient = {
     listDir: async (dir: string) => {

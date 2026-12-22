@@ -6,9 +6,10 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { execSync } from "node:child_process";
 import type { IncomingMessage } from "node:http";
-import { rmSync } from "node:fs";
-import { join } from "node:path";
+import { lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import type { InstallationMode } from "../host/installation.ts";
 import { OrgSkillSetup } from "../host/org-skill-setup.ts";
 import { OrgSkillSync } from "../host/org-skill-sync.ts";
@@ -604,42 +605,41 @@ test("superseded share links guide members to the latest version without leaking
   assert.equal((await call("GET /api/org-skills/offers/mine"))!.status, 404);
 });
 
-test("catalog, local install, smart update (fast-forward vs agent handoff), revert, and redacted 3-way diff enforce box permissions (INV-3410)", async () => {
+test("catalog, local install, smart update (fast-forward vs agent handoff), revert, setup check, and redacted 3-way diff enforce box permissions (INV-3410)", async () => {
   const held = new Map<string, string>();
-  const library = new OrgSkills(tempDir("agentbox-org-skill-install-route-"), { mode: () => "organisation", held: () => held });
-  const filesByBox = new Map<string, Map<string, string>>([["b1", new Map()], ["b2", new Map()]]);
-  const makeBox = (boxId: string) => {
-    const store = filesByBox.get(boxId)!;
+  const rootDir = tempDir("agentbox-org-skill-install-route-");
+  const library = new OrgSkills(rootDir, { mode: () => "organisation", held: () => held });
+  const makeDiskBox = (boxId: string) => {
+    const base = join(rootDir, `box-${boxId}`);
+    mkdirSync(base, { recursive: true });
+    const at = (p: string) => join(base, p.slice("/w".length));
     return {
-      listDir: async (dir: string) => {
-        const prefix = dir.endsWith("/") ? dir : `${dir}/`;
-        const seen = new Map<string, string>();
-        for (const key of store.keys()) {
-          if (!key.startsWith(prefix)) continue;
-          const rest = key.slice(prefix.length);
-          const part = rest.split("/")[0]!;
-          seen.set(part, rest.includes("/") ? "directory" : "file");
-        }
-        if (seen.size === 0) throw new Error("ENOENT");
-        return { entries: [...seen].map(([name, type]) => ({ name, type })) };
+      base,
+      listDir: async (dir: string) => ({
+        entries: readdirSync(at(dir)).map(name => {
+          const info = lstatSync(join(at(dir), name));
+          return { name, type: info.isSymbolicLink() ? "symlink" : info.isDirectory() ? "directory" : "file" };
+        }),
+      }),
+      readFile: async (p: string) => ({ content: readFileSync(at(p), "utf8") }),
+      writeFile: async (p: string, content: string) => {
+        mkdirSync(dirname(at(p)), { recursive: true });
+        writeFileSync(at(p), content);
       },
-      readFile: async (path: string) => {
-        const content = store.get(path);
-        if (content === undefined) throw new Error("ENOENT");
-        return { content };
-      },
-      writeFile: async (path: string, content: string) => { store.set(path, content); },
       exec: async (cmd: string) => {
-        const match = /rm -rf '([^']+)'/.exec(cmd);
-        if (match) {
-          const target = `${match[1]!}/`;
-          for (const key of [...store.keys()]) if (key.startsWith(target)) store.delete(key);
+        try {
+          execSync(cmd.replaceAll("/w", base), { stdio: "pipe", shell: "/bin/sh" });
+          return { exit_code: 0, stderr: "" };
+        } catch (err) {
+          return { exit_code: 1, stderr: String((err as { stderr?: Buffer }).stderr ?? err) };
         }
-        return { exit_code: 0, stderr: "" };
       },
     };
   };
-  const boxesMap = new Map([["b1", makeBox("b1")], ["b2", makeBox("b2")]]);
+  const b1 = makeDiskBox("b1");
+  const b2 = makeDiskBox("b2");
+  const boxesMap = new Map([["b1", b1], ["b2", b2]]);
+  const checkedBoxes: string[] = [];
   const refreshed: string[] = [];
   let role: "admin" | "driver" | "viewer" = "driver";
   const allowedBoxes = [{ id: "b1", name: "AnnBox", work: "/w", skills: "/w/skills" }];
@@ -649,7 +649,9 @@ test("catalog, local install, smart update (fast-forward vs agent handoff), reve
   const setup = new OrgSkillSetup(undefined, { client: () => undefined, place: () => ({ work: "/w", root: "/w/.lumenbox/org-skills", tools: "/w/.lumenbox/tools" }), personOpened: () => false, boxOf: () => undefined, mayConsent: () => false, log: () => {} });
   const call = (route: string) => orgSkillRoute(route, {
     library, sync, setup, mayConsent: () => false, boxName: id => id, boxOwnerName: id => id,
-    boxes: () => allowedBoxes, box: id => boxesMap.get(id), refreshSkills: id => { refreshed.push(id); },
+    boxes: () => allowedBoxes, box: id => boxesMap.get(id),
+    check: async id => { checkedBoxes.push(id); },
+    refreshSkills: id => { refreshed.push(id); },
     readJson: async () => body, params,
     refusedAdmin: () => role !== "admin", refusedDriver: () => role === "viewer",
     tell: () => {}, by: () => "p-ann", nameOf: id => id, log: () => {},
@@ -679,32 +681,42 @@ test("catalog, local install, smart update (fast-forward vs agent handoff), reve
   body = { box: "b1", slug: "req-skill" };
   assert.equal((await call("POST /api/org-skills/install"))!.status, 400);
 
-  // Clean install into b1 writes writable local files + `.org-upstream.json` and refreshes skill cache.
+  // Clean install into b1 writes writable local files + `.org-upstream.json` and runs `check(b1)` (P2-1).
   body = { box: "b1", slug: "brief" };
   const inst = (await call("POST /api/org-skills/install"))!;
   assert.equal(inst.status, 200, JSON.stringify(inst.body));
-  assert.deepEqual(refreshed, ["b1"]);
+  assert.deepEqual(checkedBoxes, ["b1"], "web install invokes full checkBox setup check");
+  assert.deepEqual(refreshed, [], "check takes precedence over plain refreshSkills");
+  assert.equal(((await call("GET /api/org-skills/box"))!.body as { code: string }).code, "org-skill-box");
+  params = new URLSearchParams({ box: "b1" });
+  assert.deepEqual(((await call("GET /api/org-skills/box"))!.body as { skills: string[] }).skills, ["brief"]);
 
-  // Unmodified local copy fast-forwards cleanly on POST /api/org-skills/update and saves an undo revision.
+  // Unmodified local copy fast-forwards cleanly on POST /api/org-skills/update, preserves `.local-config`, and runs `check(b1)`.
+  await b1.writeFile("/w/skills/brief/.local-config", "keep=1\n");
   assert.ok(library.publish("brief", v2, "p-admin", "upload", undefined, { note: "Added summary" }).ok);
   body = { box: "b1", slug: "brief" };
   const ff = (await call("POST /api/org-skills/update"))!;
-  assert.equal(ff.status, 200);
+  assert.equal(ff.status, 200, JSON.stringify(ff.body));
   const ffBody = ff.body as { mode: string; toVersion: number; revisionId: string };
   assert.equal(ffBody.mode, "fast_forward");
   assert.equal(ffBody.toVersion, 2);
   assert.ok(ffBody.revisionId);
-  assert.match(filesByBox.get("b1")!.get("/w/skills/brief/SKILL.md")!, /Step 2: summarize/);
+  assert.deepEqual(checkedBoxes, ["b1", "b1"]);
+  assert.match((await b1.readFile("/w/skills/brief/SKILL.md")).content, /Step 2: summarize/);
+  assert.equal((await b1.readFile("/w/skills/brief/.local-config")).content, "keep=1\n");
+  params = new URLSearchParams({ box: "b1" });
+  assert.deepEqual(((await call("GET /api/org-skills/box"))!.body as { skills: string[] }).skills, ["brief"], ".org-revisions directory hidden from box skill listing");
 
-  // One-click revert restores v1!
+  // One-click revert restores v1 and runs `check(b1)`!
   body = { box: "b1", slug: "brief", revisionId: ffBody.revisionId };
   const rev = (await call("POST /api/org-skills/revert"))!;
-  assert.equal(rev.status, 200);
+  assert.equal(rev.status, 200, JSON.stringify(rev.body));
   assert.equal((rev.body as { restoredVersion: number }).restoredVersion, 1);
-  assert.equal(filesByBox.get("b1")!.get("/w/skills/brief/SKILL.md"), v1["SKILL.md"]);
+  assert.equal((await b1.readFile("/w/skills/brief/SKILL.md")).content, v1["SKILL.md"]);
+  assert.deepEqual(checkedBoxes, ["b1", "b1", "b1"]);
 
   // Local evolution + org v3 publish (with value later vaulted): POST /api/org-skills/update hands off to agent (`needs_agent`) without overwriting.
-  filesByBox.get("b1")!.set("/w/skills/brief/SKILL.md", skillText("Brief", "Draft brief.", "Step 1: my custom step."));
+  await b1.writeFile("/w/skills/brief/SKILL.md", skillText("Brief", "Draft brief.", "Step 1: my custom step."));
   assert.ok(library.publish("brief", v3, "p-admin", "upload", undefined, { note: `Added ${secretVal}` }).ok);
   held.set("DIFF_SECRET", secretVal);
 
@@ -716,7 +728,7 @@ test("catalog, local install, smart update (fast-forward vs agent handoff), reve
   const handoff = (await call("POST /api/org-skills/update"))!;
   assert.equal(handoff.status, 200);
   assert.equal((handoff.body as { mode: string }).mode, "needs_agent");
-  assert.match(filesByBox.get("b1")!.get("/w/skills/brief/SKILL.md")!, /my custom step/, "evolved local copy is never overwritten");
+  assert.match((await b1.readFile("/w/skills/brief/SKILL.md")).content, /my custom step/, "evolved local copy is never overwritten");
 
   // `GET /api/org-skills/upstream-diff` returns 3-way diffs & revisions without echoing newly vaulted secrets.
   params = new URLSearchParams({ box: "b1", slug: "brief" });

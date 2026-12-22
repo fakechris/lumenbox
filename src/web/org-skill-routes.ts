@@ -25,7 +25,7 @@ import type { InstallationMode } from "../host/installation.ts";
 import { ORG_SKILL_SETUP_LEDGER, type OrgSkillSetup } from "../host/org-skill-setup.ts";
 import { reviewWarnings, setupSummary } from "../host/org-skill-gate.ts";
 import {
-  applyOrgSkillUpdate,
+  fastForwardOrgSkillUpdate,
   inspectOrgSkillUpgrade,
   type InstallSkillBox,
   installOrgSkillToBox,
@@ -59,7 +59,8 @@ export interface OrgSkillRouteDeps {
   /** The boxes of the installation the caller may enter, with each one's own skills directory. */
   boxes: () => readonly { id: string; name: string; work?: string; skills: string }[];
   box: (boxId: string) => SkillBox | undefined;
-  /** Refreshes a box's cached skill index after a local install or upgrade (INV-3410). */
+  /** Runs setup checks and refreshes a box's cached skill index after a local install or upgrade (INV-3410). */
+  check?: (boxId: string) => Promise<unknown>;
   refreshSkills?: (boxId: string) => void | Promise<unknown>;
   readJson: () => Promise<Record<string, unknown>>;
   params: URLSearchParams;
@@ -357,7 +358,7 @@ export async function orgSkillRoute(route: string, deps: OrgSkillRouteDeps): Pro
       }
       return refused({ code: installed.code, why: installed.why });
     }
-    await deps.refreshSkills?.(from.id);
+    await (deps.check ? deps.check(from.id) : deps.refreshSkills?.(from.id));
     deps.log(`organisation skills: ${deps.by()} installed ${slug} v${standing.version} into ${from.name}`);
     return { status: 200, body: { ok: true, slug, version: standing.version, box: from.id, path: installed.path, upstream: installed.upstream } };
   }
@@ -366,9 +367,9 @@ export async function orgSkillRoute(route: string, deps: OrgSkillRouteDeps): Pro
     const from = deps.boxes().find(box => box.id === boxId);
     const client = from === undefined ? undefined : deps.box(from.id);
     if (from === undefined || client === undefined) return { status: 404, body: apiError("org-skill-box") };
-    const applied = await applyOrgSkillUpdate(client, from.skills, slug, deps.library, { actor: `user:${deps.by()}` });
+    const applied = await fastForwardOrgSkillUpdate(client, from.skills, slug, deps.library, { actor: `user:${deps.by()}` });
     if (applied.ok) {
-      await deps.refreshSkills?.(from.id);
+      await (deps.check ? deps.check(from.id) : deps.refreshSkills?.(from.id));
       deps.log(`organisation skills: ${deps.by()} fast-forwarded ${slug} to v${applied.toVersion} in ${from.name} (rev ${applied.revisionId})`);
       return { status: 200, body: { ...applied, slug, box: from.id } };
     }
@@ -401,7 +402,7 @@ export async function orgSkillRoute(route: string, deps: OrgSkillRouteDeps): Pro
       actor: `user:${deps.by()}`,
     });
     if (!reverted.ok) return refused({ code: reverted.code, why: reverted.why });
-    await deps.refreshSkills?.(from.id);
+    await (deps.check ? deps.check(from.id) : deps.refreshSkills?.(from.id));
     deps.log(`organisation skills: ${deps.by()} reverted ${slug} to revision ${reverted.restoredRevisionId} in ${from.name}`);
     return { status: 200, body: { ...reverted, slug, box: from.id } };
   }

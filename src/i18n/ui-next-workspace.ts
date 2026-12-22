@@ -606,8 +606,8 @@ export const UI_NEXT_WORKSPACE: Record<string, readonly [zh: string, en: string]
   "ui.next.skills.mergeNeedAgent": ["请先连接此沙盒的智能体，再让智能体更新。", "Connect an agent in this sandbox to update this customized skill."],
   "ui.next.skills.mergeDraftBusy": ["已保留当前对话草稿。处理完草稿后再点击更新。", "Your existing chat draft is preserved. Finish it before starting the update."],
   "ui.next.skills.agentUpdatePrompt": [
-    "请使用 OrgSkills 工具检查并更新我沙盒中的本地技能「{slug}」到组织第{version}版：对比原安装版、我当前的本地修改和组织最新版，保留我的自定义改动并合并组织的新改进（仅在遇到需要我决定的业务冲突时询问我）；完成后直接应用更新，向我说明改了什么、保留了什么，并提醒我随时可以撤销。",
-    "Use the OrgSkills tool to inspect and update my local skill \"{slug}\" to organisation version {version}. Compare the installed base, my local edits, and the latest organisation version; preserve my customizations while merging the new improvements (ask me only on genuine business conflicts); apply the update directly and summarize what changed, what was preserved, and that I can undo it anytime.",
+    "请使用 OrgSkills 工具将我沙盒中的本地技能「{slug}」升级到组织第{version}版：先 inspect 查看差异并 begin_update 保存备份快照，再用文件编辑工具只修改需要变动的文件以保留我的自定义改动（仅在遇到业务冲突时询问我），最后调用 finish_update 记录新版本，并向我说明改了什么、保留了什么以及可随时撤销。",
+    "Use the OrgSkills tool to upgrade my local skill \"{slug}\" to organisation version {version}: run inspect and begin_update to save a backup snapshot, edit only the files that need changes in place while preserving my customizations (ask me only on genuine business conflicts), then run finish_update and summarize what changed, what was preserved, and that I can undo it anytime.",
   ],
   "ui.next.skills.orgCatalogTitle": ["组织共享技能", "Organisation shared skills"],
   "ui.next.skills.orgCatalogDesc": [

@@ -794,7 +794,7 @@ export async function loadSkills(
   const fromOrg = (root: string) => org?.root !== undefined && root === org.root;
   const readRoot = async (root: string, list: { name: string; type: string }[]) => {
     for (const entry of list) {
-      if (entry.type !== "directory") continue;
+      if (entry.type !== "directory" || entry.name.startsWith(".")) continue;
       let text: string, helpers: string[] = [], hasOrgUpstream = false;
       try {
         const read = await source.readFile(`${root}/${entry.name}/${SKILL_FILENAME}`);
