@@ -126,7 +126,8 @@ try {
   const me = await page.evaluate(async () => (await fetch("/api/me")).json());
   assert.equal(me.identity, "dingtalk:ana-staff");
   assert.equal(me.role, "admin");
-  assert.deepEqual(new Principals().list().map(p => [p.id, p.role]), [["dingtalk:ana-staff", "admin"]]);
+  // Kept under an id of the roster's making, holding the sign-in the door gave (INV-3418).
+  assert.deepEqual(new Principals().list().map(p => [p.identities, p.role, /^p-[\w-]{12}$/.test(p.id)]), [[["dingtalk:ana-staff"], "admin", true]]);
 
   // Step 8: `/bootstrap` is now closed (404 already has an administrator)
   const closedRes = await page.goto(`${base}/bootstrap?lang=en`);
