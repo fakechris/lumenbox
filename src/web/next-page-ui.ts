@@ -12,6 +12,7 @@ import { COMPONENT_VERSIONS_JS } from "./component-versions.ts";
 import { AGENT_TARGET_LOGIC_JS } from "./agent-target.ts";
 import { ROW_ORDER_JS } from "./row-order.ts";
 import { NEXT_LOGIC_JS } from "./next-logic-ui.ts"; import { FIRST_SCREEN_LOGIC_JS } from "./first-screen.ts"; import { FIRST_SCREEN_CSS, FIRST_SCREEN_JS } from "./first-screen-ui.ts";
+import { NEXT_REMINDER_ENDS_JS } from "./next-reminder-ends-ui.ts";
 import { NEXT_VIEWS_JS } from "./next-views-ui.ts";
 import { NEXT_PANEL_JS } from "./next-panel-ui.ts";
 import { NEXT_CHAT_JS } from "./next-chat-ui.ts";
@@ -876,6 +877,7 @@ ${FIRST_SCREEN_LOGIC_JS}
 ${AGENT_TARGET_LOGIC_JS}
 ${ROW_ORDER_JS}
 ${NEXT_VIEWS_JS}
+${NEXT_REMINDER_ENDS_JS}
 ${NEXT_CHAT_JS}
 ${NEXT_PANEL_JS}
 ${NEXT_DIAGNOSTICS_JS}

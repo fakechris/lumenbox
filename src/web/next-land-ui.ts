@@ -172,6 +172,9 @@ function landedAct() {
   go.type = "button"; go.classList.add("land-open");
   go.addEventListener("click", function () { if (waits) openFocusNeed(id); else openPanel(id); });
   row.appendChild(go);
+  // Work the list still reminds of can be ended here too, not only opened (INV-3415). What waits as a card is answered on the card.
+  var reminds = next.mine.concat(next.unread).some(function (item) { return item.ref === id && !item.requesterSignInRequired && (item.kind === "reauthorize" || item.kind === "waiting" || item.kind === "nudged"); });
+  if (reminds) row.appendChild(markDoneButton(id, function () { row.remove(); }));
   return row;
 }
 

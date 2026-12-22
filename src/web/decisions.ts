@@ -176,7 +176,7 @@ export function routineAttention(
 ): Pick<DecisionWorld, "routinesHeld" | "receiptReviews" | "dutyFilter"> {
   return {
     dutyFilter: () => dutyDisplayFilter(scheduler),
-    routinesHeld: async () => (await scheduler.status({ includeListeners: true })).flatMap(entry => entry.hold ? [{
+    routinesHeld: async () => (await scheduler.status({ includeListeners: true })).flatMap(entry => entry.hold && !entry.leftOff ? [{ // switched off by hand as well: nobody is waiting for it (INV-3416)
       slug: entry.slug, name: entry.name, ...entry.hold, ...(entry.boxId ? { boxId: entry.boxId } : {}), ...(entry.agent ? { agentId: entry.agent } : {}),
     }] : []),
     receiptReviews: viewer => scheduler.incidents.reviewCounts().flatMap(({ key, agent, count }) => {

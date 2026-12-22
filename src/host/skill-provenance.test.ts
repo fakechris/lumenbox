@@ -49,6 +49,21 @@ test("legacy shell guesses never establish writer authority on upgrade", () => {
   assert.equal(new SkillProvenance(path).writerOf("old"), undefined);
 });
 
+test("the writer's own legacy shell command leaves the skill theirs; somebody else's does not (INV-3416)", () => {
+  const home = tempDir("own-shell-");
+  const ledger = (name: string, rows: [string, string, string?][]) => {
+    const path = join(home, name);
+    for (const [agentId, tool, boxId] of rows) appendFileSync(path, JSON.stringify({ slug: "watch", agentId, agentName: agentId, tool, boxId }) + "\n");
+    const book = new SkillProvenance(path);
+    book.boxOf = () => "east";
+    return [book.writerOf("watch")?.agentId, book.writerOf("watch", "east")?.agentId];
+  };
+  assert.deepEqual(ledger("own", [["bo", "write_file"], ["bo", "bash"]]), ["bo", "bo"]);
+  assert.deepEqual(ledger("own-box", [["bo", "write_file", "east"], ["bo", "bash", "east"]]), ["bo", "bo"]);
+  assert.deepEqual(ledger("other", [["bo", "write_file"], ["ada", "bash"]]), [undefined, undefined]);
+  assert.deepEqual(ledger("other-then-own", [["bo", "write_file"], ["ada", "bash"], ["bo", "bash"]]), [undefined, undefined], "a guess never brings a writer back");
+});
+
 test("two sandboxes writing a skill of the same name keep independent writers across restart", () => {
   const path = join(tempDir("writers-"), "provenance.jsonl");
   const load = () => {

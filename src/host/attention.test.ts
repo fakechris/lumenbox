@@ -154,6 +154,17 @@ test("a task whose mandate went stale waits on the person whose word it was (INV
   assert.equal(attentionFor({ principalId: "p-chris", identities: [], tasks: [withdrawn], questions: [], nameOf, now: new Date(T0) }).mine.length, 0, "a withdrawn mandate asks nobody");
 });
 
+test("answered work asks for what it waits on, not for permission again (INV-3415)", () => {
+  const at = new Date(T0).toISOString(), pursuit = newPursuit({ objective: "Look into it", workId: "w", completion: "answer" });
+  const shown = (status: "active" | "complete") => attentionFor({ principalId: "p-chris", identities: [], questions: [], nameOf, now: new Date(T0), tasks: [task({
+    id: "t8", requester: "p-chris", assigneeId: "bot", status: "blocked", pursuit: { ...pursuit, status },
+    mandate: { by: "p-chris", strength: "explicit", grantedAt: at, stale: { at, reasons: ["requester-cannot-drive"] } },
+    history: [{ at, by: "bot", status: "blocked", note: "Which one?", options: ["Go on", "Stop"] }],
+  })] }).mine.map(item => item.kind);
+  assert.deepEqual(shown("active"), ["reauthorize"]);
+  assert.deepEqual(shown("complete"), ["question"]);
+});
+
 test("reauthorization distinguishes a goal's automatic retry from a reply in the original conversation", () => {
   const pursuit = newPursuit({ objective: "Finish the report", workId: "w", completion: "answer" });
   const access = "requester-cannot-drive", rules = "rules-changed";

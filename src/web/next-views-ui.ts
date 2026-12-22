@@ -87,7 +87,7 @@ function itemTitle(item) {
   return parts && MSG[key] !== undefined ? t(key, titleVars(parts)) : item.title;
 }
 function stallWay(stall, who) {
-  var known = ["member_paused", "member_busy", "overlap_in_flight", "host_down", "idle_owner"].indexOf(stall.code) >= 0;
+  var known = ["member_paused", "member_busy", "overlap_in_flight", "host_down", "idle_owner", "runner_unavailable"].indexOf(stall.code) >= 0;
   var card = stall.card ? stall.card.id + (stall.card.title ? " “" + stall.card.title + "”" : "") : t("ui.next.stall.earlier");
   return t("ui.next.stall." + (known ? stall.code : stall.held ? "held" : "other"), {
     agent: who || t("ui.next.stall.itsAgent"), by: stall.by ? t("ui.next.stall.by", { by: stall.by }) : "", card: card, reason: stall.reason,
@@ -414,7 +414,8 @@ function inboxRow(item, readOnly) {
     acts.appendChild(change); acts.appendChild(refuse);
     if (held && held.form === "edit") editForm(held.body); else if (held && held.form === "refuse") refuseForm();
   }
-  if (item.routine && item.routine.since && item.routine.missed > 0) {
+  // Not where no agent may run it: the host would refuse the rerun for the same cause (INV-3416).
+  if (item.routine && item.routine.since && item.routine.missed > 0 && !(item.stall && item.stall.code === "runner_unavailable")) {
     var rerun = el("button", "act", t("ui.next.act.rerunMissed"));
     rerun.addEventListener("click", function () {
       rerun.disabled = true;
@@ -424,6 +425,7 @@ function inboxRow(item, readOnly) {
     });
     acts.appendChild(rerun);
   }
+  reminderEnds(item, node, acts);
   // Credentials a started task lacks are put in Settings → Team, as the card says (INV-2880); this row is all there is after a reload, when the card's event is gone.
   if (item.kind === "credentials" && canOperateInstallation()) {
     var fill = el("button", "act-primary", t("ui.next.card.credentialsOpen"));
@@ -437,14 +439,10 @@ function inboxRow(item, readOnly) {
     keep.addEventListener("click", function () { postJson("/api/tasks/oppose-close", { id: item.ref }).then(function () { settle(node, t("ui.next.done.kept")); }, failed); });
     acts.appendChild(keep);
   }
-  if (item.kind === "nudged" && !item.requesterSignInRequired) {
-    var done = el("button", "act", t("ui.next.act.markDone"));
+  if ((item.kind === "nudged" || item.kind === "reauthorize") && !item.requesterSignInRequired) {
     var clearNudge = function () { node.remove(); readAgain(["attention", "state"], item.ref); };
-    done.addEventListener("click", function () {
-      postJson("/api/tasks/update", { id: item.ref, status: "done" }).then(clearNudge, failed);
-    });
-    acts.appendChild(done);
-    acts.appendChild(laterButton(item.ref, clearNudge));
+    acts.appendChild(markDoneButton(item.ref, function () { node.remove(); }));
+    if (item.kind === "nudged") acts.appendChild(laterButton(item.ref, clearNudge));
   }
   ((item.answer && item.answer.options) || []).forEach(function (option) {
     var pick = el("button", "act", option);
@@ -473,6 +471,12 @@ function inboxRow(item, readOnly) {
   if (family === "delivery") resultActs(answer, work);
   else if (family) needActs(answer, work);
   if (family) under.appendChild(answer);
+  // Work stopped with nothing to choose from (a hand-over): it can be counted as done or put off here, as its panel offers.
+  if (item.kind === "waiting" && !family && !acts.childNodes.length) {
+    answer.appendChild(markDoneButton(item.ref, function () { node.remove(); }));
+    answer.appendChild(laterButton(item.ref, function () { node.remove(); readAgain(["attention", "state"], item.ref); }));
+    under.appendChild(answer);
+  }
   node.appendChild(under);
   return node;
 }

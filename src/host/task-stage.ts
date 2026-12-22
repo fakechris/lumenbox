@@ -10,6 +10,7 @@
  * `idle` means it waits for something to happen. Derived every time, never stored.
  */
 
+import { mandateHeld } from "./mandate.ts";
 import { requestWait } from "./request-settlement.ts";
 import {workRootSummary} from "./work-root-store.ts";
 import { choiceOf } from "./task-meaning.ts";
@@ -65,11 +66,11 @@ export function stageWorldOf<T extends Pick<Task, "conversation" | "assigneeId" 
  * | working         | status doing and something of it runs now                             |
  * | idle            | status doing and nothing runs: it waits for a message, a job, a wake  |
  */
-export function taskStage(task: Pick<Task, "status" | "history" | "mandate" | "proposedBy" | "workRoot" | "kept" | "choice" | "assigneeId">, world: StageWorld): TaskStage {
+export function taskStage(task: Pick<Task, "status" | "history" | "mandate" | "proposedBy" | "workRoot" | "kept" | "choice" | "assigneeId"> & Partial<Pick<Task, "pursuit">>, world: StageWorld): TaskStage {
   if (task.status === "done" || task.status === "dropped") return "ended";
   if (world.undelivered) return "person/delivery";
   const asksWithOptions = task.status === "blocked" && choiceOf(task) !== undefined; // the answers the block offers, while they stand, whatever was written after them (INV-2851)
-  const staleMandate = task.mandate?.stale !== undefined && task.mandate.withdrawn === undefined;
+  const staleMandate = mandateHeld(task) !== undefined;
   if (world.questionPending || asksWithOptions || staleMandate) return "person/answer";
   if (task.status === "review") return (world.checkPending ?? world.reviewerIsAgent) === true ? "review" : "person/review";
   if (task.status === "blocked") return "person/blocked";

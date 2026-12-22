@@ -2103,6 +2103,17 @@ test("a result waiting for the person says where it came from and what was repor
   for (const key of DELIVERY_SECTIONS.slice(1)) for (const locale of ["zh", "en"] as const) assert.equal(MESSAGES[locale][`ui.next.report.${key}`], deliveryLabel(key, locale), key);
 });
 
+test("beside the message a reminder came from, the work can be ended and not only opened (INV-3415)", () => {
+  const t = (key: string) => key;
+  const buttons = (kind: string | undefined) => {
+    const act = pageFunction("landedAct", { el: fakeEl, t, chat: { landed: "t9", agentId: "mia" }, dockEntries: () => [], taskRows: () => [{ id: "t9" }], openPanel: () => {}, openFocusNeed: () => {},
+      next: { agents: { mia: {} }, mine: kind ? [{ kind, ref: "t9" }] : [], unread: [] }, markDoneButton: () => fakeEl("button", "act", "done") }) as () => { kids: { text: string }[] };
+    return act().kids.map(kid => kid.text);
+  };
+  assert.deepEqual(buttons("reauthorize"), ["ui.next.land.open", "done"]);
+  assert.deepEqual(buttons(undefined), ["ui.next.land.open"], "work nothing reminds of is only opened");
+});
+
 test("a draft, a proposal to close, and a nudge are decided on their own inbox rows", async () => {
   interface Fake { text: string; kids: Fake[]; childNodes: Fake[]; style: Record<string, string>; dataset: Record<string, string>; press?: () => void; appendChild(kid: Fake): void; addEventListener(name: string, run: () => void): void; remove(): void; replaceChildren(): void; querySelectorAll(): Fake[] }
   const el = (_tag: string, _cls = "", text = ""): Fake => {
@@ -2113,13 +2124,14 @@ test("a draft, a proposal to close, and a nudge are decided on their own inbox r
   // Work that waits on the person is answered on its row, with the buttons its card has (INV-2189): drawn by the same two functions.
   const waiting = [{ id: "t5", status: "blocked", ask: { kind: "do" } }, { id: "t6", status: "review", reading: { phase: "review" } }];
   const t = (key: string) => key;
-  const owedText = pageFunction("owedText", { t, next: { rows: [] } });
+  const owedText = pageFunction("owedText", { t, next: { rows: [] }, reauthorizationLine: () => "why" });
   assert.equal(owedText({ kind: "waiting", requestWait: "handoff", detail: "fallback" }), "ui.wr.blocker.handoff");
   const inboxRow = pageFunction("inboxRow", {
     el, t, itemTitle: titleOf(), owedText, initial: () => "A", isTask: () => true, openPanel: () => {}, openChat: () => {}, failed: () => {}, settle: () => {}, inboxPlace: () => null,
     postJson: (path: string, body: unknown) => { posted.push([path, body]); return Promise.resolve({}); },
     next: { rows: waiting }, nextNeedOf: nextLogic.nextNeedOf, canOperateInstallation: () => true, openSettingsPane: (pane: string) => posted.push(["settings", pane]),
-    laterButton: () => el("button", "act", "Remind me later"), refreshSoon: () => {},
+    laterButton: () => el("button", "act", "Remind me later"), refreshSoon: () => {}, readAgain: () => {},
+    ...pageFunctions(["markDoneButton", "reminderEnds"], { el, t, readAgain: () => {}, failed: () => {}, postJson: (path: string, body: unknown) => { posted.push([path, body]); return Promise.resolve({}); } }),
     needActs: (box: Fake, row: { id: string }) => box.appendChild(el("button", "act", "needActs " + row.id)), resultActs: (box: Fake, row: { id: string }) => box.appendChild(el("button", "act", "resultActs " + row.id)),
   });
   const actions = (row: Fake) => row.kids.slice(1).flatMap(kid => kid.kids).flatMap(kid => (kid.kids.length ? kid.kids : [kid]));
@@ -2148,12 +2160,27 @@ test("a draft, a proposal to close, and a nudge are decided on their own inbox r
     nudge[0]!.press!();
     assert.deepEqual(JSON.parse(JSON.stringify(posted.at(-1))), ["/api/tasks/update", { id, status: "done" }]);
   }
+  // What reminds a person can be ended where it reminds them (INV-3415, INV-3416): one press each, and what it sends.
+  const row = (item: Record<string, unknown>) => actions(inboxRow({ title: "x", ...item }) as Fake);
+  const routine = { slug: "watch", boxId: "east", missed: 3, since: "2026-12-03T04:00:00.000Z" };
+  const ends = (item: Record<string, unknown>, label: string) => {
+    const found = row(item).find(button => button.text === label);
+    assert.ok(found, `${item.kind} offers ${label}`);
+    found.press!();
+    return JSON.parse(JSON.stringify(posted.at(-1))) as unknown;
+  };
+  assert.deepEqual(ends({ kind: "reauthorize", ref: "t9" }, "ui.next.act.markDone"), ["/api/tasks/update", { id: "t9", status: "done" }]);
+  assert.deepEqual(ends({ kind: "waiting", ref: "t9" }, "ui.next.act.markDone"), ["/api/tasks/update", { id: "t9", status: "done" }]);
+  assert.deepEqual(ends({ kind: "exception", ref: "x7", place: { view: "system" } }, "ui.next.card.dismiss"), ["/api/exceptions/dismiss", { id: "x7" }]);
+  assert.deepEqual(ends({ kind: "routine-paused", ref: "watch", routine: { slug: "watch", boxId: "east" } }, "ui.next.act.leaveOff"), ["/api/schedules/pause", { slug: "watch", boxId: "east" }]);
+  assert.deepEqual(row({ kind: "exception", ref: "x8", routine, stall: { code: "member_paused" } }).map(button => button.text), ["ui.next.act.rerunMissed", "ui.next.card.dismiss"]);
+  assert.deepEqual(row({ kind: "exception", ref: "x8", routine, stall: { code: "runner_unavailable" } }).map(button => button.text), ["ui.next.card.dismiss"], "no rerun the host would refuse");
   const readOnly = inboxRow({ kind: "nudged", ref: "t5", title: "x", requesterSignInRequired: true }) as Fake;
   assert.deepEqual(actions(readOnly), [], "a linked sign-in gets no reminder or request actions");
   assert.ok(readOnly.kids[0]!.kids.some(kid => kid.kids.some(line => line.text === "ui.next.inbox.requesterSignIn")));
   // A row that is not about a piece of work goes where it is dealt with, from its button and from the row itself.
   const opened: string[] = [], routines: { open?: string; runs?: unknown; targetBox?: string } = {};
-  const placed = pageFunction("inboxRow", {
+  const placed = pageFunction("inboxRow", { reminderEnds: () => {},
     el, t: (key: string, values?: Record<string, unknown>) => key + (values ? `(${Object.values(values).join("|")})` : ""), itemTitle: titleOf(), owedText: () => "", initial: () => "A", isTask: (ref: string) => /^t\d+$/.test(ref), openPanel: (id: string) => opened.push("panel " + id), failed: () => {}, settle: () => {}, postJson: () => Promise.resolve({}),
     inboxPlace: pageFunction("inboxPlace", {
       next: { agents: { mia: {} } }, agentName: () => "Mia", t: (key: string, values?: Record<string, unknown>) => key + (values ? `(${Object.values(values).join("|")})` : ""),
@@ -2184,9 +2211,9 @@ test("a draft, a proposal to close, and a nudge are decided on their own inbox r
   assert.equal(stallWay(busy, "Mia"), "ui.next.stall.member_busy(Mia||t12 “Host work”|raw)", "the card in the way, by id and title");
   assert.equal(stallWay(pausedStall, "Mia"), "ui.next.stall.member_paused(Mia|ui.next.stall.by(LumenBox (spend limit))|ui.next.stall.earlier|raw)", "who paused the agent");
   assert.match(stallWay({ ...busy, code: "missing_credentials", held: true }), /^ui\.next\.stall\.held\(/, "a cause the page has no sentence for says the host's reason");
-  for (const code of ["member_paused", "member_busy", "overlap_in_flight", "host_down", "idle_owner", "held", "other", "title", "by", "earlier", "itsAgent"])
+  for (const code of ["member_paused", "member_busy", "overlap_in_flight", "host_down", "idle_owner", "runner_unavailable", "held", "other", "title", "by", "earlier", "itsAgent"])
     assert.ok(UI_NEXT_STALL[`ui.next.stall.${code}`]?.every(words => words.trim() !== ""), `both languages have ui.next.stall.${code}`);
-  const stalled = pageFunction("inboxRow", {
+  const stalled = pageFunction("inboxRow", { reminderEnds: () => {},
     el, t: said, initial: () => "A", isTask: (ref: string) => /^t\d+$/.test(ref), failed: () => {}, settle: () => {}, postJson: () => Promise.resolve({}), next: { rows: [] }, stallTitle, itemTitle: titleOf("en", stallTitle), owedText: (item: { stall: unknown; with?: string }) => stallWay(item.stall, item.with),
     inboxPlace: pageFunction("inboxPlace", { placeOf: () => null, next: { agents: { mia: {} } }, agentName: () => "Mia", t: said, isTask: (ref: string) => /^t\d+$/.test(ref),
       openPanel: (id: string) => opened.push("panel " + id), openChat: (id: string) => opened.push("chat " + id) }),
@@ -2228,7 +2255,7 @@ test("a draft, a proposal to close, and a nudge are decided on their own inbox r
   assert.equal(told.kids[1]!.kids[1]!.text, "The feed did not answer. · ui.next.system.handed(Chris)", "a reason in words, and a person who took it, read as before");
 
   const questionRoute: string[] = [];
-  const questionRow = pageFunction("inboxRow", {
+  const questionRow = pageFunction("inboxRow", { reminderEnds: () => {},
     el, t: (key: string) => key, itemTitle: titleOf(), owedText: () => "", initial: () => "A", isTask: () => true, openPanel: () => questionRoute.push("task"), openChat: () => {},
     failed: () => {}, settle: () => {}, postJson: () => Promise.resolve({}), inboxPlace: () => ({ go: () => questionRoute.push("place"), label: "other place" }),
     landOn: (question: { at: { question: string } }) => questionRoute.push("question " + question.at.question),
@@ -5345,7 +5372,7 @@ test("the page words a title the host composed in its own language; a title that
   // A row draws it: the zh sentence, not the server's English, in the inbox row, the held line and the sidebar list.
   type Fake = { text: string; kids: Fake[]; childNodes: Fake[]; appendChild(kid: Fake): void; addEventListener(): void };
   const el = (_tag: string, _cls = "", text = ""): Fake => { const kids: Fake[] = [], node: Fake = { text, kids, childNodes: kids, appendChild(kid) { kids.push(kid); }, addEventListener() {} }; return node; };
-  const row = pageFunction("inboxRow", {
+  const row = pageFunction("inboxRow", { reminderEnds: () => {},
     el, t: (key: string) => key, itemTitle: zh, owedText: () => "", initial: (text: string) => text.slice(0, 1), isTask: () => false, failed: () => {}, settle: () => {}, postJson: () => Promise.resolve({}),
     inboxPlace: () => null, next: { rows: [] }, nextNeedOf: () => null, needActs: () => {}, resultActs: () => {},
   }) as (item: unknown) => Fake;

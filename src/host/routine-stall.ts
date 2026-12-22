@@ -37,6 +37,8 @@ import { nextFire, type Schedule } from "./schedule-time.ts";
 /** A skip that stands for the windows that passed while the host was not running. */
 export const HOST_DOWN = "host_down";
 const OVERLAP = "overlap_in_flight";
+/** The agent its file names may not run it, or there is none to run it (routine-runner.ts). */
+export const RUNNER_UNAVAILABLE = "runner_unavailable";
 /**
  * What stands in the way of an event and never of a window (event-undelivered.ts, INV-2694): the routine is switched off,
  * or its file says `mode: off` or `mode: observe`. A window of such a routine is not due; a call to its URL still arrives.
@@ -196,6 +198,7 @@ export function wayOut(stall: Pick<StallFacts, "code" | "reason" | "card" | "by"
   if (stall.code === MODE_OBSERVE) return `It is in observe mode, which records what it would do and runs nothing. Set \`mode: auto\` in its file and it ${next}.`;
   if (stall.code === OVERLAP) return "Its previous run has not finished. Stop that run if it is stuck; it runs again at the first window after it ends.";
   if (stall.code === HOST_DOWN) return "The host was not running. Nothing to do: it runs at its next window.";
+  if (stall.code === RUNNER_UNAVAILABLE) return "No agent may run it: a routine runs as the default agent or as the agent that wrote it. Have the agent it names save the routine again, or pause it in Automations.";
   return sentence(stall.reason);
 }
 
@@ -204,7 +207,7 @@ export function wayOut(stall: Pick<StallFacts, "code" | "reason" | "card" | "by"
  * way out names it (INV-2871). Its agent's chat is where a person already is, and ends none of them.
  */
 export const endsInAutomations = (stall: Pick<StallFacts, "code" | "held">): boolean =>
-  stall.held === true || stall.code === IDLE_OWNER || stall.code === ROUTINE_OFF || stall.code === CHECK_UNTRIED;
+  stall.held === true || stall.code === IDLE_OWNER || stall.code === ROUTINE_OFF || stall.code === CHECK_UNTRIED || stall.code === RUNNER_UNAVAILABLE;
 
 /** The stall as a list words it — the exception list's line and the item under "Needs you" — so both say one thing. */
 export function stallWords(stall: StallFacts, who: string): { title: string; detail: string } {
