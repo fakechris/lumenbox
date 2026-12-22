@@ -1,4 +1,5 @@
 import type { AuditContext } from "./audit-context.ts";
+import type { TurnOutcome } from "../agents/turn-outcome.ts";
 import { ExecutionArchives } from "./execution-archives.ts";
 import { randomUUID } from "node:crypto";
 import type { TaskBinding } from "./execution-binding.ts";
@@ -170,6 +171,14 @@ interface EndRecord {
   /** The failure class, when `how` is failed (failure-taxonomy.ts). */
   category?: string;
   modelFailure?: string;
+  /**
+   * How it ended as a value, and the work and the task it was an attempt at (INV-3423). The turn writes all three as it
+   * closes; the host writes the outcome of a turn the process stopped under when it gives it up (`abandon`). A turn handed on
+   * to a resumption carries none: how the attempt ended is its successor's line.
+   */
+  outcome?: TurnOutcome;
+  workId?: string;
+  taskId?: string;
   /**
    * What this turn read and kept, as the self-describing pointers say it (INV-659, INV-665).
    *
@@ -459,8 +468,14 @@ export class TurnLedger {
    */
   onEnd?: (id: string, how: string) => void;
 
+  /**
+   * The host ends a turn the process stopped under and will not go on with it: interrupted by the host, with the host's word
+   * for why as the reason. A turn handed on — resumed, continued — is ended with `end`: its outcome is its successor's to say.
+   */
+  abandon(id: string, why: string): void { this.end(id, why, undefined, undefined, undefined, undefined, { outcome: { how: "interrupted", by: "host", reason: why } }); }
+
   /** Records that a turn is over, however it ended. */
-  end(id: string, how: string, now = new Date(), category?: string, evidence?: readonly KeptEvidence[], modelFailure?: string): void {
+  end(id: string, how: string, now = new Date(), category?: string, evidence?: readonly KeptEvidence[], modelFailure?: string, said?: Pick<EndRecord, "outcome" | "workId" | "taskId">): void {
     this.append({
       id,
       event: "end",
@@ -468,6 +483,7 @@ export class TurnLedger {
       how,
       ...(category !== undefined ? { category } : {}),
       ...(modelFailure !== undefined ? { modelFailure } : {}),
+      ...(said?.outcome !== undefined ? { outcome: said.outcome } : {}), ...(said?.workId !== undefined ? { workId: said.workId } : {}), ...(said?.taskId !== undefined ? { taskId: said.taskId } : {}),
       ...(evidence !== undefined && evidence.length > 0 ? { evidence: [...evidence] } : {}),
     });
     this.executionCommitted(id); this.pendingExecution.delete(id);

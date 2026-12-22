@@ -285,7 +285,7 @@ for (const expectResult of [true, false]) test(`web task SendToAgent runs the re
     const episode = await runEpisode({
       team: [{ name: "Ada" }, { name: "Rex" }], says: [], tasks,
       onBusEvent: event => {
-        if (event.type === "turn_failed") noteTurnEnd(exceptions, event.agentId, "main", [], new Error(event.error));
+        if (event.type === "turn_failed") noteTurnEnd(exceptions, event.agentId, "main", [], { how: "failed", class: "thrown", error: event.error });
         if ((event.type === "turn_failed" || event.type === "turn_finished") && event.agentId === rexId) settleRex();
       },
       script: async ({ agent }) => {

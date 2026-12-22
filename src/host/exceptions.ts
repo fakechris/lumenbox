@@ -28,6 +28,7 @@
  */
 
 import { dutySnapshot } from "./duty-display.ts";
+import type { TurnOutcome } from "../agents/turn-outcome.ts";
 import { createHash, randomUUID } from "node:crypto";
 import { handler, shiftNotice, type DutyEvent, helpText, isHelpCode, type RoutineHelp, type HelpKind } from "./routine-help.ts";
 import { canRetryException, type Preserved, type RoutineWork } from "./routine-retry-policy.ts";
@@ -246,12 +247,15 @@ export class ExceptionLedger {
   /**
    * A job is grouped by command for display. Recovery must identify the actual job; a turn by its conversation; a delivery by its chat; a routine by its slug.
    */
-  succeeded(match: { jobId?: string; alertIds?: string[]; routineDone?: boolean; kind: ExceptionKind; subject: string; agent?: string; conversation?: string; skipped?: true; note?: string }): ExceptionEntry[] {
+  succeeded(match: { jobId?: string; alertIds?: string[]; routineDone?: boolean; kind: ExceptionKind; subject: string; agent?: string; conversation?: string; skipped?: true; task?: string; note?: string }): ExceptionEntry[] {
+    // A turn's failure is over when the task it failed on completes a turn, not when anything else in the conversation does (INV-3423).
+    const task = match.kind !== "turn" ? undefined : match.task ?? (match.agent !== undefined && match.conversation !== undefined ? this.options.taskOf?.(match.agent, match.conversation) : undefined);
     const matching = this.list().filter(entry =>
       // An urgent event is a person's to close: the routine running well afterwards does not take it off the list.
       (!entry.help || match.routineDone === true && (!entry.help.alertId || match.alertIds?.includes(entry.help.alertId))) && (entry.urgent !== true || entry.skip !== undefined) &&
       entry.resolvedAt === undefined && entry.kind === match.kind && entry.subject === match.subject && (match.skipped !== true || entry.skip !== undefined) &&
-      (match.agent === undefined || entry.agent === match.agent) && (match.conversation === undefined || entry.conversation === match.conversation)
+      (match.agent === undefined || entry.agent === match.agent) && (match.conversation === undefined || entry.conversation === match.conversation) &&
+      (match.kind !== "turn" || entry.task === undefined || entry.task === task)
     );
     // One failure window can cover many alerts. Closing part of it must not emit a recovery.
     const covered = new Set(match.alertIds);
@@ -455,15 +459,16 @@ export function noteJobEnd(ledger: ExceptionLedger, job: { agentId: string; conv
 }
 
 /**
- * A turn ended (orchestrator.ts): thrown is a failure, finished resolves the conversation's turn entry.
- * A turn every message of which is background — a routine's, a job's wake — is counted by its own
- * source, so one failure is not two lines.
+ * A turn ended (orchestrator.ts), told as its one outcome (INV-3423). A failure opens or counts on the conversation's turn
+ * entry. Only a turn that completed closes it, and only for the task it failed on: a turn cut at a budget, stopped, or
+ * waiting on a person has not shown that the failure is over. A turn every message of which is background — a routine's,
+ * a job's wake — is counted by its own source, so one failure is not two lines.
  */
-export function noteTurnEnd(ledger: ExceptionLedger, agentId: string, conversation: string, inbound: readonly { lane?: string }[], error?: unknown): void {
+export function noteTurnEnd(ledger: ExceptionLedger, agentId: string, conversation: string, inbound: readonly { lane?: string }[], outcome: TurnOutcome, task?: string): void {
   try {
-    if (error === undefined) { ledger.succeeded({ kind: "turn", subject: conversation, agent: agentId, conversation }); return; }
-    if (inbound.length > 0 && inbound.every(message => message.lane === "background")) return;
-    ledger.failed({ kind: "turn", agent: agentId, conversation, subject: conversation, reason: error instanceof Error ? error.message : String(error) });
+    if (outcome.how === "completed" && (outcome.as === "done" || outcome.as === "silent")) { ledger.succeeded({ kind: "turn", subject: conversation, agent: agentId, conversation, ...(task !== undefined ? { task } : {}) }); return; }
+    if (outcome.how !== "failed" || (inbound.length > 0 && inbound.every(message => message.lane === "background"))) return;
+    ledger.failed({ kind: "turn", agent: agentId, conversation, subject: conversation, reason: outcome.error, ...(task !== undefined ? { task } : {}) });
   } catch (failure) {
     console.error(`[exceptions] ${failure instanceof Error ? failure.message : String(failure)}`); // bookkeeping never fails a turn
   }

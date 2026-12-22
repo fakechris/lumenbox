@@ -324,6 +324,19 @@ export class AgentBus {
   }
 
   /**
+   * A turn that ended without closing itself — it threw while opening, or returned before it opened — never reached the
+   * place that settles its request (turn.ts `finish`). Nothing runs the request now, so its record says so here, the way
+   * a restart reads a request the process stopped under, with why (INV-3423).
+   */
+  private leftRunning(agentId: string, turn: OpeningTurn, outcome: TurnOutcome): void {
+    const stamp = turn.inbound[0]?.work, started = turn.started;
+    if (stamp === undefined || started === undefined || stamp.owner !== agentId || !this.workAttention?.valid(stamp, agentId)) return;
+    if (this.workAttention.byId(stamp.id)?.status !== "running") return;
+    const why = outcome.how === "failed" ? `the turn could not start: ${outcome.error}` : outcome.how === "not_started" ? outcome.reason : `the turn ended as ${outcome.how} before it settled this request`;
+    this.workAttention.settle(stamp, "waiting", why.slice(0, 300), "interrupted");
+  }
+
+  /**
    * Tells whoever sent a message that the turn it reached did not finish.
    *
    * Only agents, and only about their own messages: the user watches turns fail in the UI, and a
@@ -896,6 +909,7 @@ export class AgentBus {
       // Closing, in order: each message gets its fate; the conversation is free; then the one terminal event, after the
       // active flag is cleared (INV-770). A fate that cannot be written fails the turn: its messages stay admitted.
       try { if (turn.custody !== undefined) this.settle(agent, turn.inbound, turn.custody, outcome); } catch (error) { outcome = failed(error); }
+      this.leftRunning(agentId, turn, outcome);
       if (outcome.how === "failed") this.failures.set(key, outcome.error);
       if (turn.started !== undefined) this.exits.ended(turn.started, outcome, turn.custody!.settled(), options.unattended ? this.queuedCount(agentId, conversation) : undefined);
       if (outcome.how !== "failed") return;
