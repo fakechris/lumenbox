@@ -145,7 +145,32 @@ export function publicationTarget(args, repo, version) {
 
 /** A proxy address with any account and password replaced, for printing. */
 export function redactProxy(address) {
-  return address.replace(/^([a-z][a-z0-9+.-]*:\/\/)[^/@]*@/i, "$1***@");
+  return address.replace(/^([a-z][a-z0-9+.-]*:\/\/)[^/@\s]*@/i, "$1***@");
+}
+
+/**
+ * Text that may carry the daemon's proxy addresses — a failed command's line, its error, its stderr —
+ * with every account and password gone (INV-2014): any `scheme://user:pass@` in it, and each proxy's own
+ * account however it is spelt there (as written, or decoded).
+ */
+export function redactProxies(text, proxy = {}) {
+  let out = String(text ?? "").replace(/([a-z][a-z0-9+.-]*:\/\/)[^/@\s"',]*@/gi, "$1***@");
+  for (const value of Object.values(proxy)) {
+    let url;
+    try { url = new URL(value); } catch { continue; }
+    const secrets = [url.username, url.password].filter(Boolean).flatMap(raw => { try { return [raw, decodeURIComponent(raw)]; } catch { return [raw]; } });
+    for (const secret of [...new Set(secrets)].sort((a, b) => b.length - a.length)) out = out.split(secret).join("***");
+  }
+  return out;
+}
+
+/**
+ * One `--driver-opt` value as buildx reads it: each value is a CSV record of `key=value` fields
+ * (builder.go `csvToMap`, go-csvvalue, RFC 4180), so a value holding a comma — `no_proxy` lists
+ * hosts with them — or a quote is one quoted field, its quotes doubled.
+ */
+export function driverOptField(field) {
+  return /[",\r\n]/.test(field) || field.trim() !== field ? `"${field.replaceAll('"', '""')}"` : field;
 }
 
 /**
@@ -156,7 +181,7 @@ export function redactProxy(address) {
  */
 export function daemonProxy(run) {
   let raw;
-  try { raw = run(["info", "--format", "[{{json .HTTPProxy}},{{json .HTTPSProxy}},{{json .NoProxy}}]"]); }
+  try { raw = run(["info", "--format", "[{{json .HTTPProxy}},{{json .HTTPSProxy}},{{json .NoProxy}}]"], { captureStderr: true }); }
   catch { return {}; }
   let values;
   try { values = JSON.parse(String(raw)); }
@@ -166,15 +191,30 @@ export function daemonProxy(run) {
   return Object.fromEntries(Object.entries({ http_proxy: http, https_proxy: https, no_proxy: no }).filter(([, value]) => value));
 }
 
+/**
+ * `run(args, options)` runs `docker args`; `options.captureStderr` asks that the command's stderr be
+ * kept on the error rather than shown, because it may repeat the proxy. Whatever fails here is thrown
+ * again with every proxy account taken out of its message and stderr: the command line a failed
+ * `buildx create` reports carries the proxy as given (INV-2014).
+ */
 export function publishImage(run, { image, latest, context, buildArgs }, say = console.log) {
-  const builder = "lumenbox-release";
   const proxy = daemonProxy(run);
+  try {
+    publishWith(run, proxy, { image, latest, context, buildArgs }, say);
+  } catch (error) {
+    const stderr = error?.stderr ? String(error.stderr).trim() : "";
+    throw new Error(redactProxies(`${error instanceof Error ? error.message : String(error)}${stderr ? `\n${stderr}` : ""}`, proxy));
+  }
+}
+
+function publishWith(run, proxy, { image, latest, context, buildArgs }, say) {
+  const builder = "lumenbox-release";
   const proxied = proxy.http_proxy !== undefined || proxy.https_proxy !== undefined;
   let inspection;
   try { inspection = run(["buildx", "inspect", builder]); }
   catch {
-    const driverOpts = Object.entries(proxy).flatMap(([name, value]) => ["--driver-opt", `env.${name}=${value}`]);
-    run(["buildx", "create", "--name", builder, "--driver", "docker-container", ...driverOpts]);
+    const driverOpts = Object.entries(proxy).flatMap(([name, value]) => ["--driver-opt", driverOptField(`env.${name}=${value}`)]);
+    run(["buildx", "create", "--name", builder, "--driver", "docker-container", ...driverOpts], { captureStderr: true });
     if (proxied) say(`Builder ${builder} created with the Docker daemon's proxy (${[proxy.https_proxy, proxy.http_proxy].filter(Boolean).map(redactProxy).join(", ")}).`);
   }
   if (inspection !== undefined && !/^Driver:\s+docker-container\s*$/m.test(inspection)) {

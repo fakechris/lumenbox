@@ -7,7 +7,7 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { aptGroups, baseImage, writeLocks } from "./box-apt.mjs";
 import { checkDelta, deltaReport, formalBaseline, layerComponents, platformLayers, platformManifest, releasedBox, reportLine, summaryTable } from "./image-delta.mjs";
-import { ENGINE_PINS, engineBuildArgs, publicationTarget, publishedEngineContract, publishImage, publishImageDigest, releaseEngineBuildArgs, releaseEngines, releaseOnRequest, requireDeclaredEngines, requireReleasePlatforms } from "./image-release.mjs";
+import { driverOptField, ENGINE_PINS, engineBuildArgs, publicationTarget, publishedEngineContract, publishImage, publishImageDigest, releaseEngineBuildArgs, releaseEngines, releaseOnRequest, requireDeclaredEngines, requireReleasePlatforms } from "./image-release.mjs";
 
 test("a native build pushes only its platform by digest without applying tags", () => {
   const opts = { repo: "fakechris/lumenbox", platform: "linux/arm64", metadataFile: "/tmp/build.json", context: "docker/box", buildArgs: ["--build-arg", "PI_VERSION=1"] };
@@ -132,6 +132,38 @@ test("the release digest CLI passes the checked-in pins to Docker", { skip: proc
   assert.ok(!args.some(arg => arg.startsWith("APT_EPOCH=")), "the calendar is not a build input");
 });
 
+test("a builder that cannot be created never prints the proxy's account (INV-2014)", { skip: process.platform === "win32" }, t => {
+  const dir = mkdtempSync(join(tmpdir(), "lumenbox-proxy-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const argsFile = join(dir, "create-args.txt");
+  const proxy = "http://ada:s3cr%40t@proxy.example:3128";
+  // A Docker whose daemon has a proxy with an account, and whose buildx refuses to create the builder, repeating what it was given.
+  writeFileSync(join(dir, "docker"), [
+    "#!/bin/sh",
+    `if [ "$1" = info ]; then printf '%s\\n' '["${proxy}","${proxy}","localhost,.internal"]'; exit 0; fi`,
+    'if [ "$1 $2" = "buildx inspect" ]; then echo "ERROR: no builder lumenbox-release found" >&2; exit 1; fi',
+    'if [ "$1 $2" = "buildx create" ]; then printf "%s\\n" "$@" > "$CREATE_ARGS"; echo "ERROR: failed to create lumenbox-release: $*" >&2; exit 1; fi',
+    "exit 0",
+  ].join("\n") + "\n", { mode: 0o700 });
+  const context = join(dir, "box");
+  mkdirSync(context);
+  writeFileSync(join(context, "Dockerfile"), readFileSync(new URL("../docker/box/Dockerfile", import.meta.url), "utf8"));
+  const result = spawnSync(process.execPath, [fileURLToPath(new URL("./build-image.mjs", import.meta.url)), "--push"], {
+    cwd: fileURLToPath(new URL("..", import.meta.url)), encoding: "utf8",
+    env: { ...process.env, PATH: [dir, process.env.PATH].filter(Boolean).join(delimiter), CREATE_ARGS: argsFile, LUMENBOX_BOX_CONTEXT: context,
+      LUMENBOX_RELEASE_IMAGE: "", OPENCODE_VERSION: "", CLAUDE_CODE_VERSION: "", PI_VERSION: "", MCODE_VERSION: "" },
+  });
+  assert.notEqual(result.status, 0, "the push stops");
+  const printed = `${result.stdout}\n${result.stderr}`;
+  assert.match(printed, /failed to create lumenbox-release/, "the failure is still said");
+  assert.match(printed, /\*\*\*@proxy\.example:3128/);
+  for (const secret of ["s3cr", "ada:", "ada%3A"]) assert.ok(!printed.includes(secret), `"${secret}" reached the output:\n${printed}`);
+  // What Docker was given is the daemon's proxy itself, the host list one CSV field.
+  const given = readFileSync(argsFile, "utf8").trimEnd().split("\n");
+  assert.ok(given.includes(`env.https_proxy=${proxy}`));
+  assert.ok(given.includes('"env.no_proxy=localhost,.internal"'));
+});
+
 test("the no-push image check watches every source input to the box build", () => {
   const workflow = readFileSync(new URL("../.github/workflows/image-build-check.yml", import.meta.url), "utf8");
   const pullRequest = workflow.slice(workflow.indexOf("  pull_request:\n"), workflow.indexOf("  push:\n"));
@@ -225,10 +257,12 @@ test("a new release builder takes the Docker daemon's proxy, and an old one with
   };
   const proxied = '["http://ada:secret@proxy.example:3128","http://ada:secret@proxy.example:3128","localhost,.internal"]\n';
   const { create, said } = docker({ info: proxied });
+  // buildx reads each --driver-opt as a CSV record of key=value fields (builder.go csvToMap): a list of hosts is one quoted field.
   assert.deepEqual(create, ["buildx", "create", "--name", "lumenbox-release", "--driver", "docker-container",
     "--driver-opt", "env.http_proxy=http://ada:secret@proxy.example:3128",
     "--driver-opt", "env.https_proxy=http://ada:secret@proxy.example:3128",
-    "--driver-opt", "env.no_proxy=localhost,.internal"]);
+    "--driver-opt", '"env.no_proxy=localhost,.internal"']);
+  assert.equal(driverOptField('env.no_proxy=a"b,c'), '"env.no_proxy=a""b,c"', "a quote inside is doubled");
   assert.match(said, /proxy\.example:3128/);
   assert.doesNotMatch(said, /secret|ada:/, "the proxy's account never reaches the output");
 

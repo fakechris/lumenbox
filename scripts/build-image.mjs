@@ -55,7 +55,8 @@ if (mode === "--push-by-digest") {
 const pushing = process.argv.includes("--push");
 if (pushing) {
   try {
-    publishImage(args => execFileSync("docker", args, { encoding: "utf8", stdio: ["inherit", "pipe", "inherit"] }), {
+    // stderr kept on the error where it may repeat the proxy, so publishImage can take its account out (INV-2014).
+    publishImage((args, { captureStderr = false } = {}) => execFileSync("docker", args, { encoding: "utf8", stdio: ["inherit", "pipe", captureStderr ? "pipe" : "inherit"] }), {
       ...publicationTarget(process.argv.slice(2), REPO, VERSION), context: CONTEXT, buildArgs,
     });
   } catch (error) {
