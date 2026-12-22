@@ -283,6 +283,10 @@ test("member provisioning uses canonical owner, rejects injected host options, e
       (await request(`/api/transcript?agent=${secretAgent.id}`, undefined, "web:bob")).status,
       403,
     );
+    assert.equal(
+      (await request(`/api/transcript?agent=${secretAgent.id}&conversation=main&context=1`, undefined, "web:bob")).status,
+      403,
+    );
     assert.equal((await request(`/api/progress?agent=${secretAgent.id}`, undefined, "web:bob")).status, 403);
     assert.ok(
       !JSON.stringify((await request("/api/state", undefined, "web:bob")).data).includes(secretAgent.id),

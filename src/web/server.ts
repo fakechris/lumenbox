@@ -1,3 +1,4 @@
+import { contextView } from "../host/context-view.ts";
 import { earliestAgent, namedTarget } from "../identity-target.ts";
 import { personRoot } from "../agents/principal-root.ts";
 import { ConversationLive } from "./conversation-live.ts";
@@ -5523,6 +5524,12 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
             return;
           }
           const conversation = url.searchParams.get("conversation") ?? MAIN_CONVERSATION;
+          if (url.searchParams.get("context") === "1") {
+            res.setHeader("Cache-Control", "no-store");
+            const { calls, partial } = orchestrator.usage.calls.read(id, conversation, undefined);
+            send(res, 200, contextView(calls, partial));
+            return;
+          }
           const turn = url.searchParams.get("calls");
           if (turn) {
             res.setHeader("Cache-Control", "no-store");

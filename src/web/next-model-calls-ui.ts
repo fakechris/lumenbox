@@ -255,6 +255,7 @@ function showModelCalls(button, entry, agentId) {
   getJson(callsUrl(targetAgent, targetConversation, entry.turnId)).then(function (got) {
     if (panel.firstChild !== pending) return;
     panel.replaceChildren();
+    if (typeof contextEntry === "function") contextEntry(targetAgent, targetConversation).forEach(function (node) { panel.appendChild(node); });
     if (got.partial) panel.appendChild(el("div", "why", t("ui.next.calls.partial")));
     else if (!got.calls.length) panel.appendChild(el("div", "why", t("ui.next.calls.none")));
     if (got.calls.length) panel.appendChild(modelChildren(got));

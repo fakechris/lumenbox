@@ -22,6 +22,7 @@ import { NEXT_RUN_CSS, NEXT_RUN_JS } from "./next-run-ui.ts";
 import { NEXT_DELEGATE_JS } from "./next-delegate-ui.ts";
 import { NEXT_FOLD_CSS, NEXT_FOLD_JS } from "./next-fold-ui.ts";
 import { NEXT_SESSION_CSS } from "./next-session-ui.ts";
+import { NEXT_CONTEXT_VIEW_CSS, NEXT_CONTEXT_VIEW_JS } from "./next-context-view-ui.ts";
 import { NEXT_SIDE_TABS_CSS, NEXT_SIDE_TABS_JS } from "./next-side-tabs-ui.ts";
 import { NEXT_READ_JS } from "./next-read-ui.ts";
 import { NEXT_FILES_JS } from "./next-files-ui.ts";
@@ -637,6 +638,7 @@ body.electron-mac .side { padding-top: 40px; }
 ${NEXT_RUN_CSS}
 ${NEXT_SESSION_CSS}
 ${NEXT_FOLD_CSS}
+${NEXT_CONTEXT_VIEW_CSS}
 ${NEXT_SIDE_TABS_CSS}
 #member > header .x { margin-left: auto; }
 #panel-who { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -883,6 +885,7 @@ ${NEXT_READ_JS}
 ${NEXT_RUN_JS}
 ${NEXT_FOLD_JS}
 ${NEXT_DELEGATE_JS}
+${NEXT_CONTEXT_VIEW_JS}
 ${NEXT_SIDE_TABS_JS}
 ${NEXT_FILES_JS}
 ${NEXT_SETTINGS_WORKSPACE_JS}

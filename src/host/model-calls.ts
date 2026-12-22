@@ -94,10 +94,12 @@ export class ModelCalls {
     this.write({ approval: approval.id, answer: { how, waitedMs: Math.max(0, Date.now() - Date.parse(approval.requestedAt)) } });
   }
 
-  read(agentId: string, conversation: string, turnId: string, reader?: { principal?: string }, access?: Access) {
+  /** The calls of one turn, or of the whole conversation when no turn is named. */
+  read(agentId: string, conversation: string, turnId: string | undefined, reader?: { principal?: string }, access?: Access) {
     const rows = new Map<string, Start & { result?: Metrics; reads?: ResultRead[]; tools?: Map<string, ToolCall> }>();
     const answers = new Map<string, Answer>();
-    let partial = this.gaps.has(JSON.stringify([agentId, conversation, turnId]));
+    const lost = (one: string) => { const [agent, thread] = JSON.parse(one) as string[]; return agent === agentId && thread === conversation; };
+    let partial = turnId === undefined ? [...this.gaps].some(lost) : this.gaps.has(JSON.stringify([agentId, conversation, turnId]));
     for (const path of [this.path + ".previous", this.path]) {
       try {
         for (const row of readRecords<Row>(path, () => { partial = true; })) {
@@ -120,7 +122,7 @@ export class ModelCalls {
         }
       } catch { partial = true; }
     }
-    const selected = [...rows.values()].filter(row => row.agentId === agentId && row.conversation === conversation && row.turnId === turnId);
+    const selected = [...rows.values()].filter(row => row.agentId === agentId && row.conversation === conversation && (turnId === undefined || row.turnId === turnId));
     const related = access && relations(selected, rows.values(), access);
     const calls = selected.map(({ links, reads, tools, ...row }) => ({
       ...row,
