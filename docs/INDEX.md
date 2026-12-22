@@ -39,7 +39,7 @@ For requirements, bugs, acceptance and PRs, use the [design review principles](1
 | [130-box-authority](130-box-authority.md) | Box authority and agent autonomy | current | 2026-12-19 |
 | [132-design-principles](132-design-principles.md) | 设计哲学与评审指南 · Design principles for autonomous work | current | 2026-12-21 |
 | [21-dingtalk-wire](21-dingtalk-wire.md) | The DingTalk wire | current | 2026-12-11 |
-| [22-domain-model](22-domain-model.md) | The domain model: people, doors, workers, rooms | current | 2026-12-20 |
+| [22-domain-model](22-domain-model.md) | The domain model: people, doors, workers, rooms | current | 2026-12-22 |
 | [27-testing-and-release](27-testing-and-release.md) | Testing and release stability: ours, against OpenClaw and Hermes | current | 2026-12-14 |
 | [57-agent-consumer-contract](57-agent-consumer-contract.md) | Agent 消费者合同：谁去拉，谁保证，不同架构怎么统一 | current | 2026-09-15 |
 | [92-web-ui](92-web-ui.md) | The web UI's visual rules: type, spacing, components | current | 2026-11-30 |
