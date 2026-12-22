@@ -175,6 +175,19 @@ export function lostJobNote(job: WatchedJob, detail: string, restarted = true): 
   );
 }
 
+class StopUnconfirmed extends Error {
+  constructor() { super("told to stop at the cap and still not seen to end"); }
+}
+
+/** The message for a job that passed the cap, was told to stop, and was never seen to end. */
+export function stillRunningNote(job: WatchedJob): string {
+  return (
+    `[A command you started earlier passed the ${Math.round(JOB_WATCH_CAP_MS / 60_000)}-minute limit and was told to stop, but it has not been seen to end: ${job.jobId}]\n` +
+    `Command: ${job.command.slice(0, 200)}\n\n` +
+    "It may still be running, and it is no longer watched. Use Jobs to see its state before relying on its result or starting it again."
+  );
+}
+
 export class JobWatch {
   private readonly open = new Map<string, WatchedJob>();
   private readonly recorded = new Map<string, RecordedEnd[]>();
@@ -188,6 +201,8 @@ export class JobWatch {
   private readonly read = new WeakSet<WatchedJob>();
   private readonly settled = new WeakSet<WatchedJob>();
   private readonly released = new WeakSet<WatchedJob>();
+  /** Jobs told to stop at the cap and not seen to end, since when. */
+  private readonly stopAsked = new WeakMap<WatchedJob, number>();
   private readonly controllers = new Map<WatchedJob, AbortController>();
   private readonly pauses = new Set<{ timer: ReturnType<typeof setTimeout>; resume: () => void }>();
   private stopped = false;
@@ -233,13 +248,13 @@ export class JobWatch {
     void this.follow(watched).catch(async error => {
       if (this.stopped || this.settled.has(watched)) return;
       const detail = error instanceof Error ? error.message : String(error);
-      if (!this.unreachableSince.has(watched)) this.noteUnconfirmedStop(job.agentId, job.conversation, `job ${job.jobId} watch could not verify exit: ${detail}`);
+      if (!this.unreachableSince.has(watched) && !this.stopAsked.has(watched)) this.noteUnconfirmedStop(job.agentId, job.conversation, `job ${job.jobId} watch could not verify exit: ${detail}`);
       this.deps.log(`job watch ${job.jobId}: ${detail}`);
       // The box cannot say what became of the job: a wake that was promised is still owed, as the fact that nobody knows (INV-2851).
       // It used to be told only for a watch taken up after a restart; any other watch ended here in silence, its wake owed until the next start.
       if (job.work && this.deps.isCancelled?.(job.work.id)) { this.paid(watched, "gone"); return; }
       if (job.execution && job.onEnd === "record") { this.paid(watched, "gone"); return; }
-      if (recovered || this.owes(watched)) await this.hold(watched, lostJobNote(watched, detail, recovered));
+      if (recovered || this.owes(watched)) await this.hold(watched, error instanceof StopUnconfirmed ? stillRunningNote(watched) : lostJobNote(watched, detail, recovered));
     }).finally(() => { this.open.delete(job.jobId); this.reached(watched); this.release(watched); });
   }
 
@@ -568,14 +583,26 @@ export class JobWatch {
         await box.killJob(job.jobId).catch(() => undefined);
         const ended = await box.waitForJob({ job_id: job.jobId, timeout_ms: 3_000 }).catch(() => undefined);
         if (this.stopped || this.settled.has(job)) return;
-        // It finished between the answer and the stop: the box marks an exit its own stop caused as unknown.
-        const itself = ended?.reason === "exited" && !ended.running && ended.exit_code === 0 && ended.exitUnknown !== true && ended.interrupted !== true;
+        if (ended === undefined || ended.running) {
+          // Asked to stop is not stopped (INV-3403): nothing is settled on it. The box is asked again, and what it says next is reported.
+          const since = this.stopAsked.get(job) ?? now();
+          if (!this.stopAsked.has(job)) {
+            this.stopAsked.set(job, since);
+            this.noteUnconfirmedStop(job.agentId, job.conversation, `job ${job.jobId} was told to stop at its cap and has not been seen to end`);
+            this.deps.log(`job watch ${job.jobId}: told to stop at the cap and not seen to end; asking again`);
+          }
+          if (now() - since >= (this.deps.lostAfterMs ?? JOB_LOST_AFTER_MS)) throw new StopUnconfirmed();
+          await this.pause(this.deps.retryMs ?? RETRY_MS);
+          continue;
+        }
+        // The box marks an exit its own stop caused as unknown; any other recorded exit, whatever the code, is the command's own.
+        const itself = ended.exitUnknown !== true;
         this.deps.log(`job watch ${job.jobId}: ${itself ? "ended by itself" : "killed"} at the ${Math.round(cap / 60_000)}-minute cap`);
         if (this.staleNow(job)) return;
-        if (ended === undefined || ended.interrupted === true || ended.reason !== "exited") {
+        if (ended.interrupted === true || ended.reason !== "exited") {
           this.noteUnconfirmedStop(job.agentId, job.conversation, `job ${job.jobId} stop at cap had no recorded exit`);
         }
-        await this.settle(job, ended ?? { log_path: "(unknown)", tail: "" }, !itself);
+        await this.settle(job, ended, !itself);
         return;
       }
       if (waited.interrupted === true || waited.reason !== "exited") {
@@ -583,7 +610,8 @@ export class JobWatch {
       }
       if (this.staleNow(job)) return;
       if (waited.reason === "exited" && waited.job_id === job.jobId) this.deps.exitReceipt?.(job, box, waited);
-      await this.settle(job, waited, false);
+      // One that would not stop at once and has now: the end is the stop's, unless the box recorded the command's own.
+      await this.settle(job, waited, this.stopAsked.has(job) && waited.exitUnknown === true);
       return;
     }
   }
