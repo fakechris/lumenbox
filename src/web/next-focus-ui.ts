@@ -174,23 +174,32 @@ function renderFocusNeed(agent) {
   return true;
 }
 
+/** Whether a checklist line is done: by the agent's own mark, or by the work it is about, as the page holds that work now. */
+function checkpointDone(line) {
+  if (line.addressed || !line.task) return !!line.addressed;
+  var row = taskRows().filter(function (one) { return one.id === line.task; })[0];
+  return row ? row.status === "done" : !!line.done;
+}
+
 /**
  * A checklist in an agent's message (INV-2546): a badge — "Needs you" until every line is marked done — and each \`[ ]\` / \`[x]\`
  * line of the list the message renders given a mark in place of its brackets (INV-2561). Only the brackets change: the line's
  * own words, formatting, links and continuation lines stay as rendered, and nothing is drawn a second time. Each line is words
- * with the mark the agent wrote, never a control (INV-2562): nothing the host records ties a line to a task, and a title is only
- * a guess. So the badge and the marks are as the agent wrote them; that they do not follow the work once it is done is INV-2565,
- * open until a line's task is recorded when the message is written.
+ * with a mark, never a control (INV-2562). The mark is the agent's, and a line the host's record ties to a piece of work
+ * (checklist-work.ts, INV-2565) is also done once that work is: as the page's row has it, else as it stood when this was read.
  */
 function renderDecisionCheckpoints(node, decisions) {
   if (!decisions || !decisions.length) return;
-  if (node.querySelectorAll) Array.prototype.slice.call(node.querySelectorAll("li")).forEach(markChecklistLine);
-  var allDone = decisions.every(function (item) { return !!item.addressed; });
+  var items = node.querySelectorAll ? Array.prototype.slice.call(node.querySelectorAll("li")).filter(checklistMarker) : [];
+  // The host reads bullet lines only: where the message renders another number of them, which is which is not known, and each is as written.
+  var bullets = items.filter(function (li) { return !li.parentNode || li.parentNode.tagName !== "OL"; }), matched = bullets.length === decisions.length;
+  items.forEach(function (li) { var line = matched ? decisions[bullets.indexOf(li)] : null; markChecklistLine(li, !!line && checkpointDone(line)); });
+  var allDone = decisions.every(matched ? checkpointDone : function (line) { return !!line.addressed; });
   node.insertBefore(el("div", "bubble-status " + (allDone ? "status-done" : "status-need"), t(allDone ? "ui.next.need.addressed" : "ui.next.need.pending")), node.firstChild);
 }
 
-/** A rendered list item that opens with \`[ ]\` or \`[x]\`: the brackets become a mark; the rest of the item is not touched. */
-function markChecklistLine(li) {
+/** The text a rendered list item opens with, when it is \`[ ]\` or \`[x]\`, and the match; null for any other item. */
+function checklistMarker(li) {
   var first = (function textIn(parent) {
     for (var kid = parent.firstChild; kid; kid = kid.nextSibling) {
       if (kid.nodeType === 3 && /\\S/.test(kid.nodeValue)) return kid;
@@ -199,8 +208,14 @@ function markChecklistLine(li) {
     return null;
   })(li);
   var marker = first && /^\\s*\\[([ xX])\\]\\s+/.exec(first.nodeValue);
-  if (!marker) return;
-  var done = marker[1] !== " ";
+  return marker ? { first: first, marker: marker } : null;
+}
+
+/** The brackets a checklist line opens with become a mark; the rest of the item is not touched. */
+function markChecklistLine(li, workDone) {
+  var found = checklistMarker(li);
+  if (!found) return;
+  var first = found.first, marker = found.marker, done = marker[1] !== " " || workDone;
   first.nodeValue = first.nodeValue.slice(marker[0].length);
   first.parentNode.insertBefore(el("span", "decision-mark", done ? "☑ " : "☐ "), first);
   li.classList.add("decision-item");

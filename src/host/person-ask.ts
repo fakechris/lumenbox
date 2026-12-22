@@ -143,7 +143,13 @@ export function askLines(ask: PersonAsk): string[] {
 }
 
 /** One inline decision item parsed from a structured checklist inside an agent's message (INV-2546). */
-export interface AskCheckpoint { title: string; note?: string; addressed: boolean }
+export interface AskCheckpoint {
+  title: string; note?: string;
+  /** The mark the agent wrote. */
+  addressed: boolean;
+  /** The work the line is about, where the record names one, and that it is done now (web/checklist-work.ts, INV-2565). */
+  task?: string; done?: true;
+}
 
 /**
  * Reads markdown checklist items (`- [ ] ...` / `- [x] ...`) outside fenced code blocks as inline

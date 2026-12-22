@@ -228,6 +228,7 @@ import { BoxUpdateService, boxUpdateRoute, upgradeNotice, type UpgradeNotice } f
 import { personRoute } from "./person-routes.ts";
 import { endWhatSignInsMade } from "./sign-in-taken.ts";
 import { agentFactsRoute, agentWaits } from "./agent-facts.ts";
+import { checklistWork } from "./checklist-work.ts";
 import { agentCaseText } from "../host/consent-case.ts";
 import { teamMemoryReviewRoute } from "./team-memory-review-routes.ts";
 import { routineOutboundForHost } from "../host/routine-outbound.ts"; import { outboxRoute } from "./outbox-routes.ts";
@@ -2922,10 +2923,10 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
   /** What the page draws of a conversation (transcript.ts): `GET /api/transcript` and `/api/v1` read the same. */
   const displayOf = (id: string, conversation: string, layout: "bubbles" | "v1" = "bubbles") => {
     const transcript = registry.readTranscript(id, conversation);
-    return withKeptState(toDisplayEntries(transcript, registry.teammatesOf(id).map(record => ({ id: record.id, name: record.profile.name })),
+    return withKeptState(checklistWork(toDisplayEntries(transcript, registry.teammatesOf(id).map(record => ({ id: record.id, name: record.profile.name })),
       callId => orchestrator.policy.verdicts.get(callId), conversations.chatKeyFor(conversation) !== undefined, messageId => orchestrator.bus.heard?.get(id, messageId), turn => orchestrator.bus.heard?.saidIn(id, turn) ?? [],
       questionIdForCall(transcript, questions, id, conversation), layout,
-      (recipient, message) => orchestrator.bus.heard?.get(recipient, message)?.speaker.by === "teammate"), orchestrator.tasks?.path, id, conversation);
+      (recipient, message) => orchestrator.bus.heard?.get(recipient, message)?.speaker.by === "teammate"), orchestrator.tasks?.list() ?? [], id, conversation), orchestrator.tasks?.path, id, conversation);
   };
   keepToConfiguredLimit(orchestrator.tasks?.path, log); // the kept files' limit: at start, then after each Tell that kept a file (kept-limit.ts)
   const sendDeps: SendMessageDeps = { has: id => registry.has(id), modelReady: (id, pick) => modelReady(registry, orchestrator.provider, id, pick), log, // a person's message (send-message.ts)

@@ -4370,12 +4370,14 @@ test("top floating pill opens centered focus decision popover, a checklist in a 
   needState.focusOpen = false; needState.replying = "";
 
   // 3. A checklist in a message (INV-2561/2562): the list the message renders keeps everything it renders — formatting, links,
-  // continuation lines — and only the [ ] / [x] brackets become a mark; nothing is drawn twice, nothing is a control, and no line is
-  // bound to a task (nothing the host records ties one to it, INV-2565), whatever the board holds.
+  // continuation lines — and only the [ ] / [x] brackets become a mark; nothing is drawn twice, nothing is a control, and the page binds
+  // no line to a task itself, whatever the board holds: a line follows the work the host named on it (checklist-work.ts, INV-2565).
   const html = (tree: Dom) => tree.html();
   const check = (markdown: Dom[], decisions: unknown[], rows: unknown[] = []) => {
     const bubble = new Dom("div", markdown);
-    const page = { el: (tag: string, cls = "", words = "") => new Dom(tag, [new Dom("#text", words)], cls), t, next: { rows }, markChecklistLine: (li: Dom) => (pageFunction("markChecklistLine", page) as (li: Dom) => void)(li) };
+    const page = { el: (tag: string, cls = "", words = "") => new Dom(tag, [new Dom("#text", words)], cls), t, taskRows: () => rows,
+      checklistMarker: (li: Dom) => (pageFunction("checklistMarker", page) as (li: Dom) => unknown)(li), checkpointDone: (line: unknown) => (pageFunction("checkpointDone", page) as (line: unknown) => boolean)(line),
+      markChecklistLine: (li: Dom, done: boolean) => (pageFunction("markChecklistLine", page) as (li: Dom, done: boolean) => void)(li, done) };
     (pageFunction("renderDecisionCheckpoints", page) as (node: Dom, decisions: unknown[]) => void)(bubble, decisions);
     return html(bubble);
   };
@@ -4391,6 +4393,17 @@ test("top floating pill opens centered focus decision popover, a checklist in a 
   const same = (order: string[]) => order.map(id => ({ id, assigneeId: "ada", title: "看文档再定", status: id === "t1" ? "done" : "blocked" }));
   assert.equal(linked([]), '<div><div class="bubble-status status-done">ui.next.need.addressed</div><ul><li class="decision-item decision-done">\n<p><span class="decision-mark">☑ </span>看 <a href="https://example.com/a">文档</a> 再定</p></li></ul></div>');
   assert.deepEqual([linked(same(["t1", "t2"])), linked(same(["t2", "t1"]))], [linked([]), linked([])], "the board's work, in any order, changes nothing");
+  // A line the host named work on follows that work as the page's row moves, one line at a time, and the badge with the last of them (INV-2565).
+  const two = (rows: unknown[], done = false) => check([tag("ul", tag("li", text("[ ] 写一份说明")), tag("li", text("[ ] 登录后台")))],
+    [{ title: "写一份说明", addressed: false, task: "t1" }, { title: "登录后台", addressed: false, task: "t2", ...(done ? { done: true } : {}) }], rows);
+  const state = (drawn: string) => [drawn.includes("status-done"), [...drawn.matchAll(/decision-mark">(.)/gu)].map(found => found[1])];
+  assert.deepEqual(state(two([{ id: "t1", status: "review" }, { id: "t2", status: "blocked" }])), [false, ["☐", "☐"]]);
+  assert.deepEqual(state(two([{ id: "t1", status: "done" }, { id: "t2", status: "blocked" }])), [false, ["☑", "☐"]]);
+  assert.deepEqual(state(two([{ id: "t1", status: "done" }, { id: "t2", status: "done" }])), [true, ["☑", "☑"]]);
+  assert.deepEqual(state(two([{ id: "t1", status: "done" }, { id: "t2", status: "doing" }], true)), [false, ["☑", "☐"]], "taken up again: the row now, not the read before it");
+  assert.deepEqual(state(two([{ id: "t1", status: "done" }], true)), [true, ["☑", "☑"]], "a row the page no longer holds: as the read had it");
+  // Numbered lines are not the host's: with other lines in the message than it read, none is guessed at.
+  assert.deepEqual(state(check([tag("ul", tag("li", text("[ ] a")), tag("li", text("[ ] b")))], [{ title: "b", addressed: false, task: "t1" }], [{ id: "t1", status: "done" }])), [false, ["☐", "☐"]]);
 
   // 4. Expired questions remain part of the record.
   // "Expired" is remembered by the question's id (INV-2849); by its words only when nothing names it.
