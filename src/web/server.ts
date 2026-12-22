@@ -289,6 +289,7 @@ import { installationRoute, mergeRoute, routeErrorReply } from "./installation-r
 import { installationIdentity } from "./installation-identity.ts";
 import { adoptOperatorNotes, applyPendingMerge, doorOfIdentity, lastActiveByPrincipal, mergePaths } from "../host/self-merge.ts";
 import { operatorKey } from "../host/person.ts";
+import { personMayDrive } from "../host/turn-principal.ts";
 import { Principals, principalsPath, roleAtLeast, soleAdmin, type Principal, type Role } from "../host/principals.ts";
 import type { MandateWorld } from "../host/mandate.ts";
 import { blockedAnnouncement, boardView } from "../channels/board-view.ts";
@@ -792,6 +793,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
     // Names for rules written about a person (INV-156): the roster is the one place that knows a principal's name, and an operator should not have to paste a uuid.
     principalName: id => principals.personOf(id)?.name, principalIdentities: id => principals.personOf(id)?.identities,
     personOf: id => principals.personOf(id)?.id, // a turn's person by roster id: their grants, prefs, names (INV-3375)
+    mayDrive: (agentId, id) => rosterMayDrive(agentId, id), // before an interrupted turn goes on (INV-3378)
     reportLocale: id => localeOfPerson(reach.ownerOf(id)?.id ?? ""),
     routineChat: (conversation, chatKey) => chatKey ? conversations.record(conversation, chatKey) : conversations.forget(conversation),
     chatKeyFor: conversation => conversations.chatKeyFor(conversation),
@@ -859,6 +861,12 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
     mayDrive: id => roleAtLeast(principals.list().find(person => person.id === id)?.role ?? principals.roleOf(id), "driver"),
     ...(orchestrator.policy.rulesHash() !== undefined ? { rulesHash: orchestrator.policy.rulesHash()! } : {}),
   });
+  /** The mandate's question for one roster id and one agent, never for a sign-in: whoever holds that now may be somebody else (INV-3378). */
+  const rosterMayDrive = (agentId: string, id: string): boolean | undefined => {
+    principals.reload();
+    if (principals.list().length === 0 && (trustsGatewayIdentity() || gatewayIdentityKey() !== undefined)) return true; // the gateway keeps the roster, and let them in
+    return personMayDrive(principals, id, registry.boxOf(agentId));
+  };
   const bootstrap = new BootstrapAdmins(principalsPath(), join(agentboxHome(), "bootstrap-code"));
   const bootstrapPending = () => { try { return bootstrap.pending(); } catch { return false; } };
   const directoryQuotaContext = (id: string) => directories.membership(

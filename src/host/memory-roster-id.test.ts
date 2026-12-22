@@ -233,13 +233,46 @@ test("a turn left open is resumed after a restart for the person it was admitted
     // Ada has left the roster before the next restart: her open turn stops, with a reason, and is nobody else's.
     new TurnLedger(turnsPath).begin({ recoveryOwner: { kind: "person" }, id: "t-ada-2", agentId: helper.id, about: "the weekly-report", principalId: "web:ada", personId: "ada" });
     roster = { "web:ada": "bo", bo: "bo" };
-    assert.match(resumeRefusal({ resumeOf: { id: "t-ada-2" }, principalId: "web:ada", personId: "ada" }, id => roster[id]) ?? "", /no longer on the roster/);
+    const mayDrive = (id: string) => (roster[id] === id ? true : undefined);
+    assert.match(resumeRefusal({ resumeOf: { id: "t-ada-2" }, principalId: "web:ada", personId: "ada" }, mayDrive) ?? "", /no longer on the roster/);
     const again = new Orchestrator({ registry, provider: { ...resolveProvider("anthropic"), label: "Fake", model: "fake" }, inbox: null, turns: new TurnLedger(turnsPath),
-      steps: new StepLedger(join(dir, "turn-steps-2.jsonl")), client: fakeModel(() => text("ok"), { create: () => text("[]") }), personOf: id => roster[id] });
+      steps: new StepLedger(join(dir, "turn-steps-2.jsonl")), client: fakeModel(() => text("ok"), { create: () => text("[]") }), personOf: id => roster[id], mayDrive: (_agent, id) => mayDrive(id) });
     again.resumeInterrupted();
     await again.bus.wake(helper.id);
     await again.settle();
     assert.ok(!again.usage.since(0, Number.MAX_SAFE_INTEGER).some(row => row.kind === "turn" && row.principal === "bo"), "never run as Bo");
+  } finally {
+    if (saved === undefined) delete process.env.AGENTBOX_HOME; else process.env.AGENTBOX_HOME = saved;
+  }
+});
+
+test("a turn is resumed only for a person who may still command its agent: on the roster but made a viewer, with no sign-in left, is refused — also when their roster id is their sign-in", async () => {
+  const dir = tempDir("agentbox-memory-roster-");
+  const saved = process.env.AGENTBOX_HOME;
+  process.env.AGENTBOX_HOME = dir;
+  try {
+    const registry = new AgentRegistry(join(dir, "agents"));
+    const helper = registry.create({ name: "Helper" });
+    const usage = { input_tokens: 5, output_tokens: 2, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 };
+    const text = (said: string) => ({ id: "m", type: "message", role: "assistant", model: "fake", stop_reason: "end_turn", stop_sequence: null, usage,
+      content: [{ type: "text", text: said, citations: null }] }) as unknown as Anthropic.Message;
+    // Each case is a restart over one open turn, with the roster as it stands then; `ran` is whether the model was asked.
+    const restart = async (name: string, turn: { principalId: string; personId?: string }, mayDrive: (id: string) => boolean | undefined) => {
+      const turnsPath = join(dir, `turns-${name}.jsonl`);
+      new TurnLedger(turnsPath).begin({ recoveryOwner: { kind: "person" }, id: `t-${name}`, agentId: helper.id, about: "the weekly-report", ...turn });
+      const host = new Orchestrator({ registry, provider: { ...resolveProvider("anthropic"), label: "Fake", model: "fake" }, inbox: null, turns: new TurnLedger(turnsPath),
+        steps: new StepLedger(join(dir, `steps-${name}.jsonl`)), client: fakeModel(() => text("ok"), { create: () => text("[]") }), personOf: id => (id === "web:ada" ? "bo" : undefined), mayDrive: (_agent, id) => mayDrive(id) });
+      const before = host.usage.since(0, Number.MAX_SAFE_INTEGER).filter(row => row.kind === "turn").length;
+      assert.equal(host.resumeInterrupted().resumed, 1);
+      await host.bus.wake(helper.id);
+      await host.settle();
+      return host.usage.since(0, Number.MAX_SAFE_INTEGER).filter(row => row.kind === "turn").length > before;
+    };
+    assert.equal(await restart("driver", { principalId: "web:ada", personId: "ada" }, () => true), true, "still a driver: it goes on");
+    assert.equal(await restart("viewer", { principalId: "web:ada", personId: "ada" }, id => id !== "ada"), false, "kept on the roster as a viewer: no model is asked");
+    assert.equal(await restart("same-id", { principalId: "web:ada", personId: "web:ada" }, () => false), false, "the same when the roster id is the sign-in");
+    assert.equal(await restart("gone", { principalId: "web:ada", personId: "web:ada" }, () => undefined), false, "off the roster");
+    assert.equal(await restart("contact", { principalId: "feishu:guest" }, () => undefined), true, "a contact was never a roster person, and is not judged as one");
   } finally {
     if (saved === undefined) delete process.env.AGENTBOX_HOME; else process.env.AGENTBOX_HOME = saved;
   }

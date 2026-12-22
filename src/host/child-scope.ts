@@ -10,6 +10,8 @@ import type { MemberStamp } from "./org-reads.ts";
 export interface ChildScope {
   lineage?: import("./derived-execution.ts").Lineage;
   principalId?: string;
+  /** The roster's id for `principalId` when it is another one, as the parent turn carries it (INV-3378). */
+  personId?: string;
   orgReader?: MemberStamp;
   workId?: string;
   boxId?: string;
@@ -105,7 +107,7 @@ export function childScope(context: ToolContext): ChildScope {
     ...(boxId ? { boxId } : {}),
     ...routinePeerScope(context),
     ...(context.workId ? { workId: context.workId } : {}),
-    ...(context.caller?.userId ? { principalId: context.caller.userId } : {}),
+    ...(context.caller?.userId ? { principalId: context.caller.userId, ...(context.caller.personId !== undefined ? { personId: context.caller.personId } : {}) } : {}),
     ...(context.caller?.orgReader ? { orgReader: context.caller.orgReader } : {}),
     ...(context.childTools ? { tools: context.childTools } : {}),
     ...(context.delegateProvider ? { runtime: runtimeId(context.delegateProvider) } : {}),
@@ -121,10 +123,10 @@ export function childScope(context: ToolContext): ChildScope {
 
 export function childAdmission(scope: ChildScope | undefined, id: string) {
   if (!scope) return {};
-  const { principalId, orgReader, binding } = scope;
+  const { principalId, personId, orgReader, binding } = scope;
   return {
     childScope: scope,
-    ...(principalId ? { principalId } : {}),
+    ...(principalId ? { principalId, ...(personId !== undefined ? { personId } : {}) } : {}),
     ...(orgReader ? { orgReader } : {}),
     ...(binding?.parent ? { taskBinding: { ...binding, parent: { ...binding.parent, forkId: id } } } : {}),
   };

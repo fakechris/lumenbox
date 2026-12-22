@@ -7,6 +7,9 @@
  */
 
 import type { MemberStamp, OrgCaller } from "./org-reads.ts";
+import { mayEnterBox } from "../box/membership.ts";
+import { roleAtLeast, type Principals } from "./principals.ts";
+import type { BoxEntry } from "../box/boxes.ts";
 
 type Caller = { userId?: string | undefined; personId?: string | undefined } | undefined;
 
@@ -44,13 +47,22 @@ export function callerNames(caller: Caller, roster: { principalName?: (id: strin
   };
 }
 
+/** Whether the person with this roster id may command agents on this box now: a driver, and let into it. Undefined when no one on the roster has the id; it is never looked up as a sign-in. */
+export function personMayDrive(principals: Pick<Principals, "byId">, id: string, box: BoxEntry): boolean | undefined {
+  const person = principals.byId(id);
+  return person?.id !== id ? undefined : roleAtLeast(person.role, "driver") && mayEnterBox(box, id);
+}
+
 /**
  * Why a resumed turn may not go on, or undefined when it may (INV-3378). It keeps the person it was admitted for, whoever
- * holds the sign-in now; whether that person may still act is the roster's answer today. One it no longer has is told,
- * never re-attributed to the sign-in's new holder.
+ * holds the sign-in now; whether they may still command this agent is asked again, of that person and never of the
+ * sign-in. `mayDrive` answers for a roster id as things stand now: undefined when it is nobody's on the roster. A turn
+ * admitted for a person (`personId`) then stops; one that never was a person's (a contact, a peer) carries no `personId`.
  */
-export function resumeRefusal(first: { resumeOf?: unknown; principalId?: string; personId?: string } | undefined, personOf?: (id: string) => string | undefined): string | undefined {
-  const person = first?.personId;
-  if (first?.resumeOf === undefined || person === undefined || person === first.principalId || personOf === undefined || personOf(person) === person) return undefined;
-  return `This interrupted work was for ${person}, who is no longer on the roster, so it is not continued for anyone else. Start it again as the person it is for.`;
+export function resumeRefusal(first: { resumeOf?: unknown; principalId?: string; personId?: string } | undefined, mayDrive?: (person: string) => boolean | undefined): string | undefined {
+  const person = first?.personId ?? first?.principalId;
+  if (first?.resumeOf === undefined || person === undefined || mayDrive === undefined) return undefined;
+  const now = mayDrive(person);
+  if (now === true || (now === undefined && first.personId === undefined)) return undefined;
+  return `This interrupted work was for ${person}, who ${now === undefined ? "is no longer on the roster" : "may no longer command this agent"}, so it is not continued, for them or anyone else. Start it again as the person it is for.`;
 }

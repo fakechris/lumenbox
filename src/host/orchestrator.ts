@@ -300,6 +300,8 @@ export interface OrchestratorOptions {
   principalIdentities?: (principalId: string) => readonly string[] | undefined;
   /** The roster's id for a sign-in or a roster id (INV-3375); absent, a turn's person is its sign-in. */
   personOf?: (id: string) => string | undefined;
+  /** Whether the person with this roster id may command this agent now; undefined when the roster has no such id. Asked before a turn is resumed (INV-3378). */
+  mayDrive?: (agentId: string, personId: string) => boolean | undefined;
 }
 
 /** A newer version of an already-imported template arrived without `update` (INV-411). */
@@ -1801,7 +1803,7 @@ export class Orchestrator {
     if (isForkChild(conversation) && !inbound[0]?.childScope) {
       throw new Error("Missing child admission. Review the original work with the parent before starting a new fork.");
     }
-    const refused = resumeRefusal(inbound[0], this.options.personOf); if (refused) throw new Error(refused);
+    const refused = resumeRefusal(inbound[0], this.options.mayDrive && (person => this.options.mayDrive!(agent.id, person))); if (refused) throw new Error(refused);
     if (inbound[0]?.childScope?.routineParent && !inbound[0].childScope.routineParent.runId)
       throw new Error("The parent routine execution cannot be verified. Start from its next authorized run.");
     const principalId = inbound[0]?.principalId; await this.turnOpening(agent.id, inbound).catch(() => undefined);
@@ -2343,7 +2345,7 @@ export class Orchestrator {
     let receivedAt: string | undefined; const person = this.personFor(caller); // once, for the turn and its notes (INV-3378)
     const refused = this.bus.admitFromUser(agent.id, text, {
       conversation, ...(options.workRelation?{workRelation:options.workRelation}:{}), ...(options.work ? { work: options.work } : {}), ...(options.audit !== undefined ? { audit: options.audit } : {}),
-      ...admissionFields(options, caller?.userId, person),
+      ...admissionFields(options, caller?.userId, options.execution?.source === "integration" ? undefined : person), // a contact or a peer is no roster person
       ...(options.sendNow ? { onQueued: (messageId: string) => {
         this.stopAgent(agent.id, "user", { conversation, messageId, principalId: caller?.userId });
       } } : {}),

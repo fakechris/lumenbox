@@ -17,7 +17,9 @@ import { Orchestrator } from "./orchestrator.ts";
 import { resolveProvider } from "./provider.ts";
 import { fakeModel } from "./testing/fake-model.ts";
 import { dispatchTool } from "./tools.ts";
-import { personOf, turnCaller, vaultPrincipal } from "./turn-principal.ts";
+import { Principals } from "./principals.ts";
+import { TurnLedger } from "./resume.ts";
+import { personMayDrive, personOf, turnCaller, vaultPrincipal } from "./turn-principal.ts";
 import { Vault } from "./vault.ts";
 import { apiKeyId } from "./vault-names.ts";
 
@@ -119,5 +121,41 @@ test("a sign-in re-bound to another person does not carry the grants and own key
     assert.equal(vault.covers("ACME_API_KEY", caller, new Date(), "sandbox"), false, `${signIn}: a grant to the sign-in is nobody's provable grant`);
     assert.equal(vault.covers(ownAddress, caller, new Date(), "sandbox"), false, `${signIn}: a key at the sign-in's address is nobody's provable key`);
     assert.equal(vault.commandId("OLD_API_KEY", caller.principalId), "OLD_API_KEY", `${signIn}: the name does not find the sign-in's key`);
+  }
+});
+
+test("who may command an agent now is asked of the roster id itself: a leaver kept as a viewer may not, and a sign-in somebody else holds answers for nobody (INV-3378)", () => {
+  const principals = new Principals(join(tempDir("person-may-drive-"), "principals.json"));
+  const everyone = { members: "everyone" } as never, onlyBo = { members: ["bo"] } as never;
+  const admin = { id: "admin", name: "Admin", role: "admin" as const, identities: ["web:admin"], anchors: [] }, bo = { id: "bo", name: "Bo", role: "driver" as const, identities: ["web:bo"], anchors: [] };
+  // Ada joined by invite, so her roster id is her first sign-in.
+  principals.save([admin, bo, { id: "web:ada", name: "Ada", role: "driver", identities: ["web:ada"], anchors: [] }]);
+  assert.equal(personMayDrive(principals, "web:ada", everyone), true);
+  assert.equal(personMayDrive(principals, "web:ada", onlyBo), false, "a driver, but no longer let into that box");
+  // The directory no longer lists her: she stays on the roster, a viewer with no sign-in.
+  principals.save([admin, bo, { id: "web:ada", name: "Ada", role: "viewer", identities: [], anchors: [] }]);
+  assert.equal(personMayDrive(principals, "web:ada", everyone), false);
+  // Removed, and her sign-in is Bo's: his role is not the answer for her.
+  principals.save([admin, { ...bo, identities: ["web:bo", "web:ada"] }]);
+  assert.equal(personMayDrive(principals, "web:ada", everyone), undefined);
+});
+
+test("an open turn's record names a roster person only when a person asked: a contact's or a peer's carries none (INV-3378)", async () => {
+  const dir = tempDir("person-stamp-"), saved = process.env.AGENTBOX_HOME;
+  process.env.AGENTBOX_HOME = dir;
+  try {
+    const registry = new AgentRegistry(join(dir, "agents")), helper = registry.create({ name: "Helper" });
+    const begun: { principalId?: string | undefined; personId?: string | undefined }[] = [];
+    const turns = new TurnLedger(join(dir, "turns.jsonl")), begin = turns.begin.bind(turns);
+    turns.begin = options => { begun.push({ principalId: options.principalId, personId: options.personId }); return begin(options); };
+    const message = { id: "m", type: "message", role: "assistant", model: "fake", stop_reason: "end_turn", stop_sequence: null,
+      usage: { input_tokens: 1, output_tokens: 1, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 }, content: [{ type: "text", text: "ok", citations: null }] } as unknown as Anthropic.Message;
+    const host = new Orchestrator({ registry, provider: { ...resolveProvider("anthropic"), label: "Fake", model: "fake" }, client: fakeModel(() => message, { create: () => message }), inbox: null, turns, personOf: roster });
+    await host.prompt(helper.id, "hello", { userId: "web:ada" }, fixturePrompt({ userId: "web:ada" }, {}));
+    await host.prompt(helper.id, "hello", { userId: "ada" }, fixturePrompt({ userId: "ada" }, {}));
+    await host.prompt(helper.id, "hello", { userId: "feishu:guest" }, { execution: { kind: "root", source: "integration", subject: "feishu:guest" } });
+    assert.deepEqual(begun, [{ principalId: "web:ada", personId: "ada" }, { principalId: "ada", personId: "ada" }, { principalId: "feishu:guest", personId: undefined }]);
+  } finally {
+    if (saved === undefined) delete process.env.AGENTBOX_HOME; else process.env.AGENTBOX_HOME = saved;
   }
 });
