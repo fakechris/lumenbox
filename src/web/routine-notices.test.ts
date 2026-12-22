@@ -153,12 +153,16 @@ test("one failed run that runs again tells nobody; the failure that pauses it is
  * one exception ledger on disk and the notices over it; `restart` is a new process: the ledger read back, the notices wired again.
  */
 function episodes(options: { quota?: "send" | "hold" } = {}) {
-  /** Which chats may be told, and whether the channel refuses: both a test may change as it goes. */
-  const doors = { allowed: new Set(["feishu:oc_alerts"]), refuse: false };
+  /** Which chats may be told, what refuses (every door, or only chats, or only people), and whose agent Ada is: a test may change each as it goes. */
+  const doors = { allowed: new Set(["feishu:oc_alerts"]), refuse: false, refuseChat: false, refusePeople: false, owner: "chris" as string | undefined, quota: options.quota ?? "send" };
   const dir = tempDir("routine-window-");
   let clock = new Date("2026-12-11T09:00:00.000Z");
-  const pushed: { chatKey: string; purpose: OutboundPurpose; text: string }[] = [], told: { to: string; text: string; exempt: boolean }[] = [], shown: string[] = [], admitted: { exempt: boolean }[] = [];
-  const pushBudget = { admit: (input: { exempt?: boolean }) => { admitted.push({ exempt: input.exempt === true }); return input.exempt === true ? "send" as const : options.quota ?? "send"; } };
+  const pushed: { chatKey: string; purpose: OutboundPurpose; text: string }[] = [], told: { to: string; text: string; exempt: boolean; digest: boolean }[] = [], shown: string[] = [];
+  const admitted: { exempt: boolean; digest?: true; chatKey?: string }[] = [];
+  const pushBudget = { admit: (input: { exempt?: boolean; digest?: boolean; chatKey?: string }) => {
+    admitted.push({ exempt: input.exempt === true, ...(input.digest === true ? { digest: true as const } : {}), ...(input.chatKey !== undefined && input.chatKey.startsWith("dm:") ? { chatKey: input.chatKey } : {}) });
+    return input.exempt === true ? "send" as const : input.digest === true ? "hold" as const : doors.quota;
+  } };
   let scheduler: Parameters<typeof routineNotices>[0] = { onLifecycle: undefined }, ledger!: InstanceType<typeof ExceptionLedger>, stop = () => {};
   const open = () => {
     stop();
@@ -168,14 +172,16 @@ function episodes(options: { quota?: "send" | "hold" } = {}) {
       noticeAllowed: ({ chatKey }: { chatKey: string }) => doors.allowed.has(chatKey),
       followUps: { compose: () => undefined, reserve: () => {}, release: () => {}, record: () => {} }, pushBudget,
       channels: { tryPushToChat: async (chatKey: string, text: string, purpose: OutboundPurpose) => {
-        if (doors.refuse) return { delivered: false, notSent: true, why: "the channel refused it" };
+        if (doors.refuse || doors.refuseChat) return { delivered: false, notSent: true, why: "the channel refused it" };
         pushed.push({ chatKey, text, purpose }); return { delivered: true };
       } },
-      reach: { ownerOf: () => ({ id: "chris" }), tell: async (to: string, text: string, why: { exempt?: boolean }) => {
-        if (doors.refuse) return { delivered: false, why: "the channel refused it" };
-        told.push({ to, text, exempt: why.exempt === true }); return { delivered: true };
+      // A person's door as reach-person.ts is: the same quota, past it (or asked to) kept for the digest — taken, not sent.
+      reach: { ownerOf: () => (doors.owner !== undefined ? { id: doors.owner } : undefined), tell: async (to: string, text: string, why: { exempt?: boolean; digest?: boolean }) => {
+        if (doors.refuse || doors.refusePeople) return { delivered: false, why: "the channel refused it" };
+        const digest = pushBudget.admit({ chatKey: `dm:${to}`, exempt: why.exempt === true, digest: why.digest === true }) === "hold";
+        told.push({ to, text, exempt: why.exempt === true, digest }); return digest ? { delivered: true, digest: true } : { delivered: true };
       } },
-      principals: { list: () => [{ id: "chris" }], roleOf: () => "admin" }, registry: { tryGet: () => ({ profile: { name: "Ada" } }), box: { id: "box-1" } },
+      principals: { list: () => [{ id: "chris" }, { id: "lin" }], roleOf: (id: string) => (id === "lin" ? "admin" : "driver") }, registry: { tryGet: () => ({ profile: { name: "Ada" } }), box: { id: "box-1" } },
       broadcast: (event: { message: string }) => { shown.push(event.message); }, localeOfPerson: () => "en", log: () => {},
       orchestrator: { exceptions: ledger, spendLimits: { alertsOnly: () => false }, scheduler: { intake: undefined }, bus: {}, registry: { tryGet: () => ({ profile: { name: "Ada" } }), box: { id: "box-1" }, readTranscript: () => [] }, settleIn: async () => {}, replyForMessage: () => "" },
     } as unknown as RoutineNoticeDeps);
@@ -233,8 +239,8 @@ test("an ordinary notice is counted on the daily quota: past it, the failure and
   try {
     await world.run({ continuing: true, escalate: "feishu:oc_alerts" });
     await world.run(undefined);
-    assert.deepEqual(world.admitted, [{ exempt: false }, { exempt: false }], "both asked the quota");
-    assert.deepEqual(world.pushed, [], "and neither went past it");
+    assert.deepEqual(world.admitted, [{ exempt: false }, { exempt: false, digest: true }], "the failure asked the quota; its recovery follows it into the digest");
+    assert.deepEqual(world.pushed, [], "and neither was sent");
   } finally { world.done(); }
 });
 
@@ -264,7 +270,7 @@ test("an urgent routine that never pauses: its window is one urgent alert to its
     for (let n = 0; n < 3; n++) await world.run({ continuing: true, urgency: "urgent", escalate: "feishu:oc_alerts" });
     await world.run(undefined);
     assert.deepEqual(world.pushed.map(row => [row.chatKey, row.purpose.kind === "notice" && row.purpose.urgent === true]), [["feishu:oc_alerts", true], ["feishu:oc_alerts", false]], "one urgent alert, then one ordinary recovery");
-    assert.deepEqual(world.told.map(row => [row.to, row.exempt]), [["chris", true]], "the person hears the alert too");
+    assert.deepEqual(world.told.map(row => [row.to, row.exempt]), [["chris", true], ["chris", false]], "the person hears the alert too, and so its recovery");
   } finally { world.done(); }
 });
 
@@ -364,29 +370,76 @@ test("a window is marked only when its notice was taken, with where it actually 
   } finally { world.done(); }
 });
 
-test("a window said to its person because its group could not be told records the person; its recovery goes there even once the group may be told (INV-2816)", async () => {
+test("a window said to its person because its group could not be told records that person; its recovery goes to them even once the group may be told (INV-2816)", async () => {
   const world = episodes();
   try {
     world.doors.allowed.clear();
     await world.run({ continuing: true, escalate: "feishu:oc_alerts" });
     assert.deepEqual(world.told.map(row => row.to), ["chris"], "the group was not authorized: its person was told");
-    assert.equal(world.ledger().list()[0]?.notifiedTo, "owner", "and that is what the episode records, not the configured group");
+    assert.deepEqual(world.ledger().list()[0]?.notifiedTo, [{ person: "chris" }], "and that is what the episode records, not the configured group");
     world.doors.allowed.add("feishu:oc_alerts");
     world.restart();
     await world.run(undefined);
     assert.deepEqual(world.pushed, [], "the group never saw the failure, so it does not get the recovery");
-    assert.equal(world.told.length, 2);
+    assert.deepEqual(world.told.map(row => row.to), ["chris", "chris"]);
     assert.match(world.told[1]!.text, /running well again/);
   } finally { world.done(); }
 });
 
-test("a window said in its group records the group; its recovery is checked against that group's authorization again (INV-2816)", async () => {
+test("a window said in its group records the group; its recovery is checked against that group's authorization again, and not rerouted (INV-2816)", async () => {
   const world = episodes();
   try {
     await world.run({ continuing: true, escalate: "feishu:oc_alerts" });
-    assert.equal(world.ledger().list()[0]?.notifiedTo, "feishu:oc_alerts");
+    assert.deepEqual(world.ledger().list()[0]?.notifiedTo, [{ chat: "feishu:oc_alerts" }]);
     world.doors.allowed.clear();
     await world.run(undefined);
-    assert.deepEqual([world.pushed.length, world.told], [1, []], "no longer authorized there: no recovery to it, and not rerouted");
+    assert.deepEqual([world.pushed.length, world.told], [1, []], "no longer authorized there: no recovery to it, and nobody else instead");
+  } finally { world.done(); }
+});
+
+for (const [group, person] of [["takes", "refuses"], ["refuses", "takes"], ["refuses", "refuses"]] as const) {
+  test(`an urgent alert its group ${group} and its person ${person}: the episode records exactly who took it, and the recovery goes to exactly them (INV-2816)`, async () => {
+    const world = episodes();
+    try {
+      world.doors.refuseChat = group === "refuses";
+      world.doors.refusePeople = person === "refuses";
+      await world.run({ continuing: true, urgency: "urgent", escalate: "feishu:oc_alerts" });
+      const took = [...(group === "takes" ? [{ chat: "feishu:oc_alerts" }] : []), ...(person === "takes" ? [{ person: "chris" }] : [])];
+      assert.deepEqual(world.ledger().list()[0]?.notifiedTo, took.length > 0 ? took : undefined);
+      Object.assign(world.doors, { refuseChat: false, refusePeople: false });
+      world.restart();
+      const before = { pushed: world.pushed.length, told: world.told.length };
+      await world.run(undefined);
+      assert.deepEqual(world.pushed.slice(before.pushed).map(row => row.chatKey), group === "takes" ? ["feishu:oc_alerts"] : []);
+      assert.deepEqual(world.told.slice(before.told).map(row => row.to), person === "takes" ? ["chris"] : []);
+    } finally { world.done(); }
+  });
+}
+
+test("an agent nobody owns: its window goes to the admins, recorded by name; an owner added before it recovers does not get a recovery for a failure they never saw (INV-2816)", async () => {
+  const world = episodes();
+  try {
+    world.doors.owner = undefined;
+    world.doors.allowed.clear();
+    await world.run({ continuing: true, escalate: "feishu:oc_alerts" });
+    assert.deepEqual(world.told.map(row => row.to), ["lin"], "no owner: the admins were told");
+    assert.deepEqual(world.ledger().list()[0]?.notifiedTo, [{ person: "lin" }], "recorded as the admin who took it, not as 'owner'");
+    world.doors.owner = "chris";
+    world.restart();
+    await world.run(undefined);
+    assert.deepEqual(world.told.map(row => row.to), ["lin", "lin"], "the recovery goes to lin, who saw the failure; chris is not told");
+  } finally { world.done(); }
+});
+
+test("a window kept only for the digest is recorded as accepted for the digest, not as delivered, and its recovery goes through the digest too (INV-2816)", async () => {
+  const world = episodes({ quota: "hold" });
+  try {
+    await world.run({ continuing: true, escalate: "feishu:oc_alerts" });
+    assert.deepEqual(world.ledger().list()[0]?.notifiedTo, [{ chat: "feishu:oc_alerts", digest: true }]);
+    world.doors.quota = "send"; // the quota is back the next day: the recovery still follows its failure into the digest
+    world.restart();
+    await world.run(undefined);
+    assert.deepEqual(world.pushed, [], "neither the failure nor the recovery was sent on its own");
+    assert.deepEqual(world.admitted.at(-1), { exempt: false, digest: true });
   } finally { world.done(); }
 });

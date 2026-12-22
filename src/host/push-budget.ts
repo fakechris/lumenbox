@@ -67,14 +67,15 @@ export class PushBudget {
    * Whether this push goes now or is held for the chat's digest. `exempt` is what needs a person
    * and is never held; a push nobody is accountable for (no agent) is not counted at all.
    */
-  admit(input: { incident?: string; agentId?: string; chatKey: string; text: string; exempt?: boolean }): "send" | "hold" {
+  /** `digest`: kept for the digest whatever is left today — the word that follows one that was (a routine's recovery, INV-2816). */
+  admit(input: { incident?: string; agentId?: string; chatKey: string; text: string; exempt?: boolean; digest?: boolean }): "send" | "hold" {
     if (input.agentId === undefined) return "send";
     const at = this.now().toISOString();
     if (input.exempt === true) {
       this.write({ kind: "exempt", at, agentId: input.agentId, chatKey: input.chatKey });
       return "send";
     }
-    if (this.counts(input.agentId).sent < this.perDayOf(input.agentId)) {
+    if (input.digest !== true && this.counts(input.agentId).sent < this.perDayOf(input.agentId)) {
       this.write({ kind: "sent", at, agentId: input.agentId, chatKey: input.chatKey });
       return "send";
     }

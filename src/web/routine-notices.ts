@@ -26,8 +26,8 @@ import type { PersonReach } from "../host/reach-person.ts";
 import { outboundRedactor } from "../host/redact-outbound.ts";
 import { explainEnd } from "../host/routine-end.ts";
 import { explainIdlePause } from "../host/routine-idle.ts";
-import { explainFailure, explainRecovery, type NamedFailure } from "../host/routine-retry.ts";
-import type { EpisodeChange, ExceptionEntry } from "../host/exceptions.ts";
+import { explainFailure, recoveryText, type NamedFailure } from "../host/routine-retry.ts";
+import type { EpisodeChange, ExceptionEntry, NoticeTaken } from "../host/exceptions.ts";
 import { routineOfKey } from "../host/routine-ledger.ts";
 import { explainStall } from "../host/routine-stall.ts";
 import type { Scheduler } from "../host/schedule.ts";
@@ -123,7 +123,9 @@ export function routineNotices(scheduler: Pick<Scheduler, "onLifecycle">, deps: 
     const people = owner !== undefined ? [owner.id] : deps.principals.list().filter(person => deps.principals.roleOf(person.id) === "admin").map(person => person.id);
     const sent = await Promise.all(people.map(id => deps.reach.tell(id, (owner ? text : review)(deps.localeOfPerson(id)), {
       about: owner ? about : "routine notice", ...(exempt ? { exempt } : {}), ...(agentId !== undefined ? { from: agentId } : {}) })));
-    return sent.find(result => result.delivered) ?? sent[0] ?? { delivered: false, why: "its agent is no one person's and there is no admin to tell" };
+    // Who took it, each by their own id as resolved now: the owner, or the admins when there was none.
+    const took = people.flatMap((person, n) => sent[n]!.digest ? [{ person, digest: true as const }] : sent[n]!.delivered ? [{ person }] : []);
+    return { ...(sent.find(result => result.delivered) ?? sent[0] ?? { delivered: false, why: "its agent is no one person's and there is no admin to tell" }), took };
   };
   const ledger = deps.orchestrator?.exceptions;
   let stopped = false, stopHelp: (() => void) | undefined;
@@ -139,9 +141,9 @@ export function routineNotices(scheduler: Pick<Scheduler, "onLifecycle">, deps: 
    * An ordinary notice in a chat: information, not something that needs anybody (docs/121 §3). Counted on its agent's day like
    * any push, and kept for the digest past it; never urgent, never on the page.
    */
-  const noticeChat = (about: string) => async (chatKey: string, text: string, agentId?: string) => {
-    // Kept for the digest is taken, as a person's door does (reach-person.ts): it reaches them with the digest.
-    if (deps.pushBudget.admit({ ...(agentId !== undefined ? { agentId } : {}), chatKey, text }) === "hold") return { delivered: true, why: "held for today's digest: past the agent's daily allowance" };
+  const noticeChat = (about: string, digest = false) => async (chatKey: string, text: string, agentId?: string): Promise<{ delivered: boolean; digest?: true; why?: string }> => {
+    // Kept for the digest is taken, not sent: it reaches the chat with the digest. `digest`: kept there whatever is left today.
+    if (deps.pushBudget.admit({ ...(agentId !== undefined ? { agentId } : {}), chatKey, text, digest }) === "hold") return { delivered: false, digest: true, why: "kept for today's digest" };
     return channels.tryPushToChat(chatKey, text, { kind: "notice", about, ...(agentId !== undefined ? { from: agentId } : {}) });
   };
   const urgentChat = (about: string) => (chatKey: string, text: string, agentId?: string) => {
@@ -167,10 +169,10 @@ export function routineNotices(scheduler: Pick<Scheduler, "onLifecycle">, deps: 
    * - it keeps running (`continuing`: its failures never pause it): its window is said once, as an ordinary notice;
    * - its file says its events are urgent: its window is said once, as an urgent alert, to whom every urgent thing goes;
    * - it was paused (`held`): that is what needs a person, said by the run itself below, not here.
-   * A window said — sent, or kept for the digest — is marked on its episode (`notified`) with where it actually went: its chat,
-   * or its person or the admins when that chat could not be used. A refusal or no door marks nothing. Its recovery is said when,
-   * and only when, the episode carries that mark, to that same place, if it may still be told there — so a restart between the
-   * two changes nothing. The scheduler's failure only lends the words and the route.
+   * A window's notice is marked on its episode (`notified`) with each place that took it, as it was then: its chat, its person,
+   * or each admin when it had none; a place that kept it for the digest is marked so — taken, not sent. A refusal or no door
+   * marks nothing. Its recovery goes to exactly those places, through the digest where the failure did, each if it may still be
+   * told there; the recipients are never worked out again — so a restart, or an owner or a chat added since, changes nothing.
    */
   const lastFailure = new Map<string, NamedFailure>();
   const sayEpisode = (entry: ExceptionEntry, change: EpisodeChange) => {
@@ -179,27 +181,35 @@ export function routineNotices(scheduler: Pick<Scheduler, "onLifecycle">, deps: 
     const key = JSON.stringify([boxId, entry.agent, slug]);
     queueMicrotask(() => { // the run's own failure, with its route, is lent right after the episode is written
       const failure = lastFailure.get(key), name = failure?.name ?? slug;
-      const escalate = change === "opened" ? failure?.escalate : entry.notifiedTo; // a recovery goes where its window was said
-      const escalationChat = route({ slug, boxId, agent: entry.agent }, "escalate", escalate);
+      const source = { slug, boxId, ...(entry.agent !== undefined ? { agent: entry.agent } : {}) };
       const agent = entry.agent !== undefined ? { agent: entry.agent } : {};
       if (change === "opened") {
         const urgent = failure?.urgency === "urgent";
         if (failure === undefined || failure.held !== undefined || (!failure.continuing && !urgent)) return;
-        const about = `routine failed: ${slug}`;
+        const about = `routine failed: ${slug}`, escalationChat = route(source, "escalate", failure.escalate);
         void explainFailure({ escalationChat, toChat: (urgent ? urgentChat : noticeChat)(about), toPeople: toPeople(about, urgent, failure.escalate), localeOf, log },
           { slug, name, reason: entry.reason, ...(failure.continuing ? { continuing: true } : {}), ...(failure.backsOff ? { backsOff: true } : {}), ...(urgent ? { urgency: "urgent" } : {}), ...agent })
-          .then(took => { if (took !== undefined) ledger?.notified(entry.id, took === "chat" ? escalationChat : failure.escalate === "admins" ? "admins" : "owner"); })
+          .then(took => { if (took.length > 0) ledger?.notified(entry.id, took); })
           .catch(() => log(`${name}: could not mark its failure notice`));
       } else if (entry.resolution === "succeeded") {
         lastFailure.delete(key);
-        if (entry.notifiedAt === undefined) return; // its opening was never said
-        const person = escalate === "owner" || escalate === "admins";
-        if (!person && escalationChat === undefined) { log(`${name}: running again; the chat its failure was said in may no longer be told`); return; }
-        const about = `routine running again: ${slug}`;
-        void explainRecovery({ escalationChat, toChat: noticeChat(about), toPeople: toPeople(about, false, escalate), localeOf, log },
-          { name, failures: entry.attempt, since: entry.firstAt, ...agent });
+        const about = `routine running again: ${slug}`, text = recoveryText({ name, failures: entry.attempt, since: entry.firstAt });
+        for (const place of entry.notifiedTo ?? []) void sayRecovery(place, source, about, text).catch(() => log(`${name}: could not say it runs again`));
       }
     });
+  };
+  /** One place its window's notice was taken, told it is over the same way: if it may still be told there, and through the digest if that is how it took the failure. */
+  const sayRecovery = async (place: NoticeTaken, source: Source, about: string, text: (locale: Locale) => string) => {
+    const digest = place.digest === true, from = source.agent !== undefined ? { from: source.agent } : {};
+    if (place.chat !== undefined) {
+      if (route(source, "escalate", place.chat) !== undefined) await noticeChat(about, digest)(place.chat, text(localeOf(place.chat)), source.agent);
+      return;
+    }
+    const person = place.person;
+    if (person === undefined) return;
+    const owner = source.agent !== undefined ? deps.reach.ownerOf(source.agent)?.id === person : false;
+    if (!owner && deps.principals.roleOf(person) !== "admin") { log(`${source.slug}: running again; ${person} may no longer be told of it`); return; }
+    await deps.reach.tell(person, (owner ? text : review)(deps.localeOfPerson(person)), { about: owner ? about : "routine notice", ...from, ...(digest ? { digest } : {}) });
   };
   const unwatch = ledger?.watch(sayEpisode);
 

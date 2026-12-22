@@ -76,8 +76,8 @@ export interface ExceptionEntry {
   resolvedBy?: string;
   /** Handed to a person (Hand to me): a decision on the attention strip until resolved. A routine's failure window: when it was said (INV-2816). */
   notifiedAt?: string;
-  /** Where a routine's failure window was said (its escalation chat), so its recovery goes the same way, after a restart too. */
-  notifiedTo?: string;
+  /** Each place a routine's failure window was taken, as it was then, so its recovery goes to exactly those, after a restart too. */
+  notifiedTo?: NoticeTaken[];
   handedAt?: string;
   handedBy?: string;
   retriedAt?: string;
@@ -93,6 +93,9 @@ export interface ExceptionEntry {
   outcome?: RunOutcome;
   work?: RoutineWork;
 }
+
+/** One place a notice was taken (INV-2816): a chat, or one person; `digest` when it was kept for the day's digest — accepted, not sent. */
+export interface NoticeTaken { chat?: string; person?: string; digest?: true }
 
 export type RunOutcome = "failed" | "blocked" | "unreported";
 /** An episode opened (the first failure of its window) or closed: what the help webhook hears (help-events.ts, INV-3000). */
@@ -127,7 +130,7 @@ type Line =
   | { e: "resolved"; key: string; at: string; how: "succeeded" | "dismissed"; by?: string; reason?: string }
   /** Written by the first help webhook (INV-2999), which INV-3000 folded into the outbox; read and ignored. */
   | { e: "webhook"; key: string; at: string }
-  | { e: "notified"; key: string; at: string; to?: string }
+  | { e: "notified"; key: string; at: string; to?: NoticeTaken[] }
   | { e: "handed" | "retried"; key: string; at: string; by: string };
 
 const cut = (text: string, n = 300) => text.replace(/\s+/g, " ").trim().slice(0, n);
@@ -193,8 +196,8 @@ export class ExceptionLedger {
     return true;
   }
 
-  /** `to`: where it was said, when that is a chat the next word on this episode goes to as well (a routine's recovery). */
-  notified(receipt: string, to?: string): void {
+  /** `to`: each place it was taken, which the next word on this episode goes to as well (a routine's recovery). */
+  notified(receipt: string, to?: NoticeTaken[]): void {
     const id = receipt.split(".")[0]!;
     const entry = this.get(id);
     if (entry?.notifiedAt || (entry?.help && shiftNotice(id, entry.help) !== receipt)) return;
