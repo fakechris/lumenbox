@@ -504,16 +504,8 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
 
   /** One rule for every door's credential names: the id, uppercased. */
   const channelEnvBase = (id: string): string => id.toUpperCase().replace(/[^A-Z0-9]+/g, "_");
-  /** Whether a door's credentials exist — in the environment or saved in the config. */
-  const channelCredentialsSet = (record: { id: string; type: string }): boolean => {
-    const saved = loadConfig().env ?? {};
-    const has = (key: string) => Boolean((process.env[key] ?? saved[key])?.trim());
-    const base = channelEnvBase(record.id);
-    if (record.type === "telegram") return has("TELEGRAM_BOT_TOKEN");
-    if (record.type === "tailmsg") return true;
-    if (record.type === "dingtalk") return has(`${base}_CLIENT_ID`) && has(`${base}_CLIENT_SECRET`);
-    return has(`${base}_APP_ID`) && has(`${base}_APP_SECRET`);
-  };
+  /** Whether a door's credentials exist — in the environment or saved in the config (app-connector-routes.ts). */
+  const channelCredentialsSet = (record: { id: string; type: string }): boolean => hasChannelCredentials(record, channelEnvBase(record.id), loadConfig().env, process.env);
   const directories = new Directories();
   const directory = directoryHelpers({ channelRecords, directories, channelEnvBase, env: key => process.env[key] ?? (loadConfig().env ?? {})[key], feishuDomain: () => process.env.FEISHU_DOMAIN ?? "feishu" });
   const { credentials: directoryCredentials, sources: directorySources, departments: directoryDepartments } = directory;
@@ -2960,7 +2952,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
       record: entry => recordSent(messages, entry) }, boxClient: id => orchestrator.boxClient(id), unread: orchestrator.agentFacts, forks: forkAccess(orchestrator, registry, conversationLive, forkUsageRecords), // its device; desktops, forks (INV-2214, INV-2710)
     tasksFile: () => orchestrator.tasks?.path ?? undefined, pushGatewayUrl: pushGatewayUrl(), // phones woken (INV-2326)
     pauses: { agents: agentPauses, record: adminRecord }, // INV-2535
-    appRedirects: appRedirects(), ...ledgerAccess(orchestrator, registry, vault, pushBudget) }); // the https app links a sign-in's code may go to (INV-2332); the ledgers (INV-2711/2712)
+    appRedirects: appRedirects(), ...ledgerAccess(orchestrator, registry, vault) }); // the https app links a sign-in's code may go to (INV-2332); the ledgers (INV-2711/2712)
   tellClients = v1.live;
 
   let phoneRelay: ReturnType<typeof phoneRelayFor>;
@@ -4162,7 +4154,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
               oauthProviders: l => oauth.providers(l === "zh" ? "zh" : "en"), oauthConnected: () => oauth.connected(),
               oauthBegin: i => oauth.begin(i), oauthConnect: i => oauth.connect(i), redirectUri: () => oauthCallbackUrl(req),
               mcpStatuses: () => orchestrator.mcp.statuses(), reloadMcp: () => { orchestrator.reloadMcp(); },
-              chatChannels: detail => summarizeChatChannels(channels.list(localeOf(req, url)), channelRecords, r => hasChannelCredentials(r, channelEnvBase(r.id), loadConfig().env, process.env), detail),
+              chatChannels: detail => summarizeChatChannels(channels.list(localeOf(req, url)), channelRecords, channelCredentialsSet, detail),
               topology: buildServerTopologyDeps(principals, registry, mayReadBox, kubernetes),
             },
             {

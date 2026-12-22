@@ -6,7 +6,7 @@ import { applyUpdate, imageState, needsBoxUpgrade, updateAdvice, type ImageState
 import type { DockerRunner } from "./box-network.ts";
 import { BoxManager, RecreateRefusedError } from "./docker.ts";
 
-const OLD: ImageState = { runningRef: "fakechris/lumenbox:0.3.9", runningId: "sha256:old0000000000000", expectedRef: "fakechris/lumenbox:0.3.10", expectedId: "sha256:new", available: true, needsPull: false };
+const OLD: ImageState = { runningRef: "fakechris/lumenbox:0.3.9", runningId: "sha256:old0000000000000", containerId: "c-old", expectedRef: "fakechris/lumenbox:0.3.10", expectedId: "sha256:new", available: true, needsPull: false };
 
 function fake(overrides: Partial<{ state: ImageState | ImageState[]; busy: string[][]; verify: (string | Error | undefined)[]; recreateFails: number; recreateError: Error }> = {}) {
   const recreated: (string | undefined)[] = [];
@@ -73,9 +73,15 @@ test("a box that comes back broken goes back to the image it had, by id; when th
   const afterPull = await applyUpdate(pullFails.deps);
   assert.deepEqual([afterPull.outcome, pullFails.recreated], ["failed", [undefined]], "an image that never arrived leaves the running box alone: nothing to go back to (INV-2801)");
   assert.match(afterPull.detail, /left untouched/);
-  const lost = fake({ recreateFails: 1, state: [OLD, { ...OLD, runningRef: undefined, runningId: undefined, available: false, needsPull: true }] });
+  const lost = fake({ recreateFails: 1, state: [OLD, { ...OLD, runningRef: undefined, runningId: undefined, containerId: undefined, available: false, needsPull: true }] });
   const afterLoss = await applyUpdate(lost.deps);
   assert.deepEqual([afterLoss.outcome, lost.recreated], ["rolled_back", [undefined, "sha256:old0000000000000"]], "a recreate that took the container down still goes back");
+  // `box up --recreate` on the image it already runs: the old container is gone and the new one, of the same image, did not
+  // come up. Same image id, another container: not "left untouched", and it goes back (INV-2822).
+  const sameImage = fake({ recreateFails: 1, state: [{ ...OLD, available: false }, { ...OLD, available: false, containerId: "c-new" }] });
+  const afterSameImage = await applyUpdate(sameImage.deps, { force: true });
+  assert.deepEqual([afterSameImage.outcome, sameImage.recreated], ["rolled_back", [undefined, "sha256:old0000000000000"]]);
+  assert.doesNotMatch(afterSameImage.detail, /left untouched/);
   const platformMessage = "Cannot start image image:1: its platform is linux/arm64, but the Docker server platform is linux/amd64.";
   const refused = fake({ recreateFails: 1, recreateError: new RecreateRefusedError(platformMessage) });
   const afterRefusal = await applyUpdate(refused.deps);
@@ -111,6 +117,8 @@ test("an expected image that is here but made for another platform has to be pul
   const state = (answers: Parameters<typeof dockerSaying>[0]) => imageState(manager, dockerSaying({ running, ...answers }));
 
   const fits = await state({ imageId: "sha256:expected", imagePlatform: "linux/arm64", server: "linux/arm64" });
+  const named = await imageState(manager, dockerSaying({ running: `${running}|c0ffee`, imageId: "sha256:expected", imagePlatform: "linux/arm64", server: "linux/arm64" }));
+  assert.equal(named.containerId, "c0ffee", "the container is read with its image, so a failed recreate can tell it was replaced (INV-2822)");
   assert.deepEqual([fits.available, fits.needsPull], [true, false], "the right platform is ready as it is");
 
   const wrong = await state({ imageId: "sha256:expected", imagePlatform: "linux/amd64", server: "linux/arm64" });

@@ -3,14 +3,13 @@
  *
  * `GET /api/event-ledger` is the System page's Events view: the intake's ledger through `eventsFor` (host/event-ledger.ts), the
  * one reading `agentbox events` and `GET /api/v1/event-ledger` make too, filtered to the agents the caller may read and with
- * held values scrubbed from the words. `ledgerAccess` hands `/api/v1` the same ledger, the scheduler whose runs the page's
- * `GET /api/schedules/runs` reads, and the agent's daily allowance a phone's ordinary wake keeps to (wake-rules.ts `heldBack`).
+ * held values scrubbed from the words. `ledgerAccess` hands `/api/v1` the same ledger and the scheduler whose runs the page's
+ * `GET /api/schedules/runs` reads.
  */
 
 import type { EventIntake } from "../host/event-intake.ts";
 import { eventsFor } from "../host/event-ledger.ts";
 import type { ExceptionLedger } from "../host/exceptions.ts";
-import type { PushBudget } from "../host/push-budget.ts";
 import { outboundRedactor } from "../host/redact-outbound.ts";
 import type { Scheduler } from "../host/schedule.ts";
 import type { LedgerAccess } from "./client-api/ledgers.ts";
@@ -30,13 +29,12 @@ export function eventLedgerRoute(route: string, url: URL, intake: Pick<EventInta
   return { status: 200, body: { events: page.items, more: page.more } };
 }
 
-/** What `/api/v1` reads the ledgers through (client-api/ledgers.ts), and the allowance its wakes keep to. */
+/** What `/api/v1` reads the ledgers through (client-api/ledgers.ts). */
 export function ledgerAccess(
   orchestrator: { eventIntake?: Pick<EventIntake, "list">; scheduler: Scheduler; exceptions: Pick<ExceptionLedger, "list"> },
   registry: LedgerAccess["registry"],
   vault: Held,
-  pushBudget: Pick<PushBudget, "counts">,
-): { ledgers: LedgerAccess; allowanceSpent(agentId: string): boolean } {
+): { ledgers: LedgerAccess } {
   return {
     ledgers: {
       events: () => orchestrator.eventIntake?.list() ?? [],
@@ -45,6 +43,5 @@ export function ledgerAccess(
       registry,
       entry: id => orchestrator.exceptions.list().find(entry => entry.id === id),
     },
-    allowanceSpent: agentId => { const today = pushBudget.counts(agentId); return today.sent >= today.perDay; },
   };
 }

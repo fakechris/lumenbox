@@ -14273,7 +14273,7 @@
           },
           "urgent": {
             "type": "boolean",
-            "description": "An urgent event, or the stall of a routine whose events are urgent: listed first, and it wakes a device inside quiet hours and past the daily allowance."
+            "description": "An urgent event, or the stall of a routine whose events are urgent: listed first, and it wakes a device inside quiet hours, with sound."
           },
           "event": {
             "$ref": "#/components/schemas/LedgerEvent"
@@ -14884,7 +14884,7 @@
           },
           "urgent": {
             "type": "boolean",
-            "description": "Raised as urgent: woken past quiet hours and the daily allowance, never silent, and worth showing as such (a time-sensitive alert)."
+            "description": "Raised as urgent: woken inside quiet hours too, never silent, and worth showing as such (a time-sensitive alert)."
           }
         },
         "required": [
@@ -15926,7 +15926,7 @@
           },
           "outcome": {
             "type": "string",
-            "description": "`sent`: the gateway took it. Not sent: `level` (a completion, and this device asked for `needs-you` only); `quiet-hours` (a completion, in quiet hours); `daily-allowance` (something waiting on the person, from an agent that has spent its day's allowance of unprompted messages; never an urgent one); `not-registered` (no push token here); `push-off` (no push gateway); `device-not-registered` (the gateway says the app is gone: the token is forgotten); `gateway-refused` (the gateway took the request and could not deliver it, see `gatewayError`); `gateway-unreachable` (no answer, or an error).",
+            "description": "`sent`: the gateway took it. Not sent: `level` (a completion, and this device asked for `needs-you` only); `quiet-hours` (a completion, in quiet hours); `daily-allowance` (no longer recorded: nothing waiting on the person is held by an agent's allowance of unprompted messages); `not-registered` (no push token here); `push-off` (no push gateway); `device-not-registered` (the gateway says the app is gone: the token is forgotten); `gateway-refused` (the gateway took the request and could not deliver it, see `gatewayError`); `gateway-unreachable` (no answer, or an error).",
             "x-extensible-enum": [
               "sent",
               "level",

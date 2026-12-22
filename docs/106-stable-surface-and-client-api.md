@@ -725,8 +725,9 @@ was decided here that docs/110 §5 and INV-2215 left open:
 - **The event ledger, routines' runs, and urgent wakes** (INV-2712, INV-2711, INV-2695, 1.13): `GET /event-ledger`,
   `GET /event-ledger/{id}` and `GET /routines/{id}/runs` (docs/118 §6); `InboxItem.urgent` and `.event`,
   `Notification.urgent`, `Message.routineId`, `Conversation.routineId`. Wakes gain a third class, `urgent`, which
-  nothing holds back and which is never silent; an ordinary needs-you is held once its agent has spent its daily
-  allowance of unprompted messages (outcome `daily-allowance`). Same table, docs/101 §2.1 (`wake-rules.ts`).
+  nothing holds back and which is never silent; an ordinary needs-you is never held either, only silent in quiet
+  hours — the agent's daily allowance caps its unprompted chat messages, not wakes (INV-2795), and the outcome
+  `daily-allowance` stays listed but is no longer recorded. Same table, docs/101 §2.1 (`wake-rules.ts`).
 - **Cleanup**: a `DeviceNotRegistered` ticket forgets that capability, on whichever device held it; the
   same capability given by a second device moves to it (one app on one phone); a person removed from the
   roster is woken no more at once (their sign-in no longer holds) and their devices end.

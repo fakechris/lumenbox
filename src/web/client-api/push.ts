@@ -240,9 +240,8 @@ export function wakeDevices(options: {
       // Not this device's to be told of: nothing to send, and nothing to say about it.
       if (words === undefined) continue;
       kind = words.kind;
-      // One rule (wake-rules.ts): the class, then what holds it back — an urgent item nothing, an ordinary one its agent's spent allowance.
-      const spent = line.assigneeId !== undefined && deps.allowanceSpent?.(line.assigneeId) === true;
-      const hold = heldBack(wakeClassOf(line, "urgent" in words ? words : undefined), target.push, now, spent);
+      // One rule (wake-rules.ts): the class, then what holds it back — a completion the level and quiet hours, the others nothing.
+      const hold = heldBack(wakeClassOf(line, "urgent" in words ? words : undefined), target.push, now);
       if (hold !== undefined) held.push([target.credential.id, hold]);
       else chosen.push({ deviceId: target.credential.id, push: target.push });
     }

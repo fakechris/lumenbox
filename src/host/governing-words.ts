@@ -9,8 +9,8 @@
  * What must survive is what still governs, so the budget is spent in this order:
  *
  *   1. the first thing the person said that is still on record — the request the work began with —
- *      and, when the latest message is not itself a rule/correction, the latest instruction so old
- *      rules can never crowd out what the person just asked;
+ *      and the latest message, whole, so old rules can never crowd out what the person just asked
+ *      (a rule word in it does not cut it to that sentence unless it cannot fit whole);
  *   2. every message that states a rule or a correction — whole when they all fit in half the
  *      budget, otherwise cut to the sentences that state them, newest first if even that is too much;
  *   3. everything else, newest first, in what is left.
@@ -92,8 +92,9 @@ export function chooseGoverning(
 
   const ruling = new Set(candidates.flatMap((word, index) => (index > 0 && governingSentences(word.text).length > 0 ? [index] : [])));
   const lastIndex = candidates.length - 1;
-  // Always reserve the latest ordinary instruction before spending budget on older rules (INV-2798).
-  if (lastIndex > 0 && !ruling.has(lastIndex)) tryAdd(lastIndex, candidates[lastIndex]!);
+  // The latest message is reserved whole before any older rule, rule word or not: it is what the person asked last
+  // (INV-2798). Only when it does not fit whole is it cut like the other rules below (INV-2822).
+  if (lastIndex > 0) tryAdd(lastIndex, candidates[lastIndex]!);
 
   const whole = [
     ...inOrder(),
@@ -109,7 +110,7 @@ export function chooseGoverning(
       const key = cut.text.replace(/\s+/g, " ").toLowerCase();
       if (seen.has(key)) continue;
       seen.add(key);
-      tryAdd(index, cut);
+      if (!chosen.has(index)) tryAdd(index, cut);
     }
   }
   // The rest, newest first, while it fits: a gap in the middle would read as if nothing was said there.

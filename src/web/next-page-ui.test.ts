@@ -30,6 +30,7 @@ import { NEXT_DOCK_JS } from "./next-dock-ui.ts";
 import { NEXT_STOP_JS } from "./next-stop-ui.ts";
 import { NEXT_ATTACH_JS } from "./next-attach-ui.ts";
 import { NEXT_COMPOSER_JS } from "./next-composer-ui.ts";
+import { NEXT_MEMBER_JS } from "./next-member-ui.ts";
 import { MARKDOWN_OPTIONS } from "./markdown.ts";
 import { firstScreen } from "./first-screen.ts";
 import { agentTarget } from "./agent-target.ts";
@@ -1808,10 +1809,46 @@ test("INV-2799: disabled/compact CSS rules, drawer /api/memory/agent + SOUL.md, 
   assert.equal(subList.kids.find(k => k.dataset.foldKey === "files-system"), undefined, "subdirectory `memory` must not be folded as system file");
   assert.equal(subList.kids.filter(k => k.cls === "file").length, 2, "both memory/ and README.md stay in primary list");
 
-  // 4. Member Esc stops immediate propagation (never closes Settings underneath) and guards unsaved input edits
-  const memberSrc = readFileSync(new URL("./next-member-ui.ts", import.meta.url), "utf8");
-  assert.match(memberSrc, /stopImmediatePropagation/, "member Esc handler must stop propagation to lower layers");
-  assert.match(memberSrc, /hasDraft/, "member Esc handler must guard unsaved edits");
+});
+
+test("Esc closes the agent drawer over a prefilled edit page, guards a real draft, and never closes the layer under it too (INV-2799, INV-2822)", () => {
+  type Listener = { run: (event: unknown) => void; capture: boolean };
+  type Node = { hidden?: boolean; value?: string; defaultValue?: string; type?: string; tagName?: string; kids: Node[]; appendChild(kid: Node): void; addEventListener(): void; querySelectorAll(): Node[] };
+  const node = (tag = "div"): Node => {
+    const one: Node = { tagName: tag.toUpperCase(), kids: [], appendChild(kid) { one.kids.push(kid); }, addEventListener() {}, querySelectorAll: () => [] };
+    return one;
+  };
+  const listeners: Listener[] = [], fields: Node[] = [];
+  const drawer = { ...node(), hidden: false, querySelectorAll: () => fields }, panel = { ...node(), hidden: false }, ids: Record<string, Node> = { member: drawer, panel, scrim: node() };
+  const document = { activeElement: node("body"), addEventListener: (_: string, run: (event: unknown) => void, capture?: boolean) => { listeners.push({ run, capture: capture === true }); } };
+  const ctx = vm.createContext({ document, el: (tag: string) => node(tag), $: (id: string) => (ids[id] ??= node()) });
+  vm.runInContext(NEXT_MEMBER_JS, ctx);
+  Object.assign(ctx, { loadPauses() {} });
+  // The work panel's Esc is registered before the drawer's, as the page starts them (next-views-ui.ts).
+  let panelClosed = 0;
+  document.addEventListener("keydown", () => { panelClosed++; });
+  vm.runInContext("memberStart()", ctx);
+  const press = () => {
+    let stopped = false;
+    const event = { key: "Escape", stopImmediatePropagation() { stopped = true; } };
+    // The order a browser keeps on the document: capturing listeners first, then the bubbling ones, each in registration order.
+    for (const one of [...listeners.filter(l => l.capture), ...listeners.filter(l => !l.capture)]) { if (stopped) break; one.run(event); }
+  };
+  // The edit page, its fields filled from the agent as field() fills them, untouched.
+  const named = vm.runInContext(`field("Name", "Ada")`, ctx) as { input: Node };
+  const purpose = vm.runInContext(`field("What it is for", "Weekly report", true)`, ctx) as { input: Node };
+  fields.push(named.input, purpose.input);
+  press();
+  assert.equal(drawer.hidden, true, "nothing edited: Esc closes the drawer");
+  assert.equal(panelClosed, 0, "and only the drawer: the panel under it stays open");
+  drawer.hidden = false;
+  named.input.value = "Ada Lovelace";
+  press();
+  assert.equal(drawer.hidden, false, "an edited field is a draft: Esc does not throw it away");
+  assert.equal(panelClosed, 0);
+  drawer.hidden = true;
+  press();
+  assert.equal(panelClosed, 1, "with the drawer closed, Esc is the panel's again");
 });
 
 test("a member's checklist is their own sandbox and their agent; a viewer gets no list", () => {

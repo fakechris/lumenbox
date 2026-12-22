@@ -58,7 +58,7 @@ export const NOTIFICATION_SCHEMAS = {
     workId: text(asInbox("workId")),
     ifIgnored: text(asInbox("ifIgnored")),
     silent: flag("For a device that asked to be woken: whether this arrives in its quiet hours, to be shown without sound or vibration."),
-    urgent: flag("Raised as urgent: woken past quiet hours and the daily allowance, never silent, and worth showing as such (a time-sensitive alert)."),
+    urgent: flag("Raised as urgent: woken inside quiet hours too, never silent, and worth showing as such (a time-sensitive alert)."),
   }, ["seq", "itemId", "kind", "title", "body", "at"]),
   NotificationWork: object("Work the person asked for that reached its end (kind `work`).", {
     id: text("The work: what `GET /work/{id}` names."),
@@ -104,7 +104,7 @@ export const DEVICE_PUSH_SCHEMAS = {
     kind: known("What it was about, by kind only.", NOTIFICATION_KINDS),
     outcome: known([
       "`sent`: the gateway took it. Not sent: `level` (a completion, and this device asked for `needs-you` only); `quiet-hours` (a completion, in quiet hours);",
-      "`daily-allowance` (something waiting on the person, from an agent that has spent its day's allowance of unprompted messages; never an urgent one);",
+      "`daily-allowance` (no longer recorded: nothing waiting on the person is held by an agent's allowance of unprompted messages);",
       "`not-registered` (no push token here); `push-off` (no push gateway); `device-not-registered` (the gateway says the app is gone: the token is forgotten);",
       "`gateway-refused` (the gateway took the request and could not deliver it, see `gatewayError`); `gateway-unreachable` (no answer, or an error).",
     ].join(" "), PUSH_OUTCOMES),
