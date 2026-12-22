@@ -84,16 +84,21 @@ export class McpTokenStore {
     if (path === undefined || !existsSync(path)) return;
     try {
       const parsed = JSON.parse(readFileSync(path, "utf8")) as { tokens?: StoredToken[] };
-      this.tokens = (parsed.tokens ?? []).filter(entry => typeof entry.hash === "string" && typeof entry.principalId === "string");
+      if (!Array.isArray(parsed?.tokens)) throw new Error("it holds no list of tokens");
+      this.tokens = parsed.tokens.filter(entry => typeof entry?.hash === "string" && typeof entry.principalId === "string");
+      if (this.tokens.length !== parsed.tokens.length) this.unverified = `${path} holds an entry that is not a token`;
     } catch (error) {
       // Unreadable is not "no tokens, start over": that would silently lock every client out on a parse
       // error and then overwrite the evidence. Say so, keep the file, run with none until it is looked at.
       warn(`mcp tokens: ${path} is unreadable (${error instanceof Error ? error.message : String(error)}); no side-door token is accepted until it is fixed`);
       this.readOnly = true;
+      this.unverified = `${path} is unreadable`;
     }
   }
 
   private readOnly = false;
+  /** Why the file may hold a token this store does not know, until it is next written whole: what it holds for a sign-in cannot be said to have ended (INV-3398). */
+  private unverified: string | undefined;
 
   private save(): void {
     if (this.path === undefined || this.readOnly) return;
@@ -101,6 +106,7 @@ export class McpTokenStore {
     writeFileSync(partial, `${JSON.stringify({ tokens: this.tokens }, null, 2)}\n`, { mode: 0o600 });
     chmodSync(partial, 0o600);
     renameSync(partial, this.path);
+    this.unverified = undefined;
   }
 
   /** A new token for a person; the secret is in the answer and nowhere else. */
@@ -208,13 +214,16 @@ export class McpTokenStore {
   /**
    * Tokens that end when the directory says somebody left (INV-2202). `signInOnly`: only those made from
    * that sign-in, for a person who keeps another way in; otherwise every token of these ids, whoever made it.
+   * Throws when the file may hold others of theirs: once it is repaired they would be live again (INV-3398).
    */
   revokeFor(ids: readonly string[], signInOnly = false, by = "directory"): number {
+    if (this.unverified !== undefined) throw new Error(`${this.unverified}; repair or remove it first, and restart`);
     const before = this.tokens.length, at = new Date().toISOString();
     const ends = (entry: StoredToken) => ids.includes(entry.principalId) && !(signInOnly && entry.via === "person");
-    const gone = this.tokens.filter(ends);
+    const gone = this.tokens.filter(ends), kept = this.tokens;
     this.tokens = this.tokens.filter(entry => !ends(entry));
-    if (this.tokens.length !== before) this.save();
+    // A write that fails leaves them in force here too, so the caller's refusal is the whole truth (INV-3398).
+    if (this.tokens.length !== before) try { this.save(); } catch (error) { this.tokens = kept; throw error; }
     for (const entry of gone) {
       if (entry.kind === undefined) this.record({ at, event: "revoked", kind: "side-door", for: entry.principalId, label: entry.label, by, reason: "access-ended" });
       else this.record({ at, event: "revoked", kind: entry.kind, id: entry.id!, for: entry.principalId, label: entry.label, by, reason: "access-ended" });

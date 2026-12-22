@@ -357,14 +357,27 @@ export class Principals {
    * world it was made in. The one-identity-one-person rule is applied here too, so
    * the file never stores the conflict `reload` would have to resolve.
    */
-  save(principals: Principal[], browserSignIn?: { identity: string; expiresAt: number }): void {
-    this.write(principals, browserSignIn);
+  /**
+   * Before a save that takes a sign-in from the person who had it — removed, revoked, or moved to somebody else (INV-3398).
+   * Whatever was made from that sign-in ends here, the one place a sign-in leaves its holder: it may be somebody else's next.
+   * It runs before the new roster is written, so no moment exists, not even a crash, where that roster is on disk and the
+   * old grants still stand (after it, nothing would tell the next save that the sign-in had moved). Ending them early is
+   * safe whatever follows. When it throws, the save is refused and the old roster stays.
+   */
+  signInsTaken: (identities: readonly string[], by: string) => void = () => {};
+
+  /** `by`: who made the change, for the record of what it ended; the roster itself when a save is no one's request. */
+  save(principals: Principal[], browserSignIn?: { identity: string; expiresAt: number }, by = "roster"): void {
+    this.write(principals, browserSignIn, by);
     this.changed();
   }
 
-  private write(principals: Principal[], browserSignIn?: { identity: string; expiresAt: number }): void {
+  /** Writes the roster, first ending what any sign-in no longer linked to the person who held it made. */
+  private write(principals: Principal[], browserSignIn: { identity: string; expiresAt: number } | undefined, by: string): void {
     withRosterLock(this.path, () => {
     const previousFile = existsSync(this.path) ? JSON.parse(readFileSync(this.path, "utf8")) as PrincipalsFile : undefined;
+    const before = (Array.isArray(previousFile?.principals) ? previousFile.principals : []).flatMap(person =>
+      (Array.isArray(person?.identities) ? person.identities : []).flatMap(entry => { const link = asLink(entry); return link ? [{ person: String(person.id), identity: link.identity }] : []; }));
     const browserExpiries = new Map<string, number>();
     for (const person of Array.isArray(previousFile?.principals) ? previousFile.principals : []) {
       for (const entry of Array.isArray(person?.identities) ? person.identities : []) {
@@ -427,6 +440,14 @@ export class Principals {
         ...(principal.homeAgentId !== undefined ? { homeAgentId: principal.homeAgentId } : {}),
       })),
     };
+    const after = new Set(cleaned.flatMap(person => person.links.map(link => `${person.id}\0${link.identity}`)));
+    const taken = before.filter(link => !after.has(`${link.person}\0${link.identity}`)).map(link => link.identity);
+    if (taken.length > 0) {
+      try { this.signInsTaken(taken, by); }
+      catch (error) {
+        throw new Error(`The roster was not changed: what ${taken.join(", ")} made could not be ended (${error instanceof Error ? error.message : String(error)}).`);
+      }
+    }
     this.persist(file);
     });
   }
@@ -447,7 +468,7 @@ export class Principals {
   setHomeAgent(principalId: string, agentId: string | undefined): boolean {
     this.reload();
     if (!this.stored.some(principal => principal.id === principalId)) return false;
-    this.write(this.list().map(principal => principal.id === principalId ? { ...principal, homeAgentId: agentId ?? "" } : principal));
+    this.write(this.list().map(principal => principal.id === principalId ? { ...principal, homeAgentId: agentId ?? "" } : principal), undefined, "roster");
     return true;
   }
 

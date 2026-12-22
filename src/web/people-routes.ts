@@ -96,8 +96,6 @@ export interface PeopleDeps {
   disk?: () => DiskNotice | undefined;
   /** The administration ledger, for this request: each act below is written before it takes effect (docs/111 §7, INV-2313). */
   record: WriteAdminAct;
-  /** One sign-in taken from a person: what it signed in (devices, their open streams) ends now (INV-2214). */
-  signInEnded: (identity: string) => void;
   now?: () => number;
 }
 
@@ -162,8 +160,7 @@ export async function peopleRoute(route: string, deps: PeopleDeps): Promise<Repl
           return { status: 409, body: apiError("sign-in-last-admin") };
       }
       const refused = unrecorded(deps.record, { act: "people.sign-in-revoke", person: person.id, subject: identity }); if (refused) return refused;
-      principals.save(roster.map(entry => entry.id === person.id ? { ...entry, identities } : entry));
-      deps.signInEnded(identity);
+      principals.save(roster.map(entry => entry.id === person.id ? { ...entry, identities } : entry), undefined, deps.callerId() ?? "operator"); // ends what the sign-in made (INV-3398)
       return { status: 200, body: { principals: principals.list() } };
     }
     const kept = roster.filter(entry => entry.id !== person.id);
@@ -173,7 +170,7 @@ export async function peopleRoute(route: string, deps: PeopleDeps): Promise<Repl
     let dispose: () => Promise<void>;
     try { dispose = deps.planRemoval(person, kept, body.disposition); }
     catch (error) { return { status: 409, body: { error: (error as Error).message } }; }
-    principals.save(kept);
+    principals.save(kept, undefined, deps.callerId() ?? "operator");
     deps.signOut(person.id);
     invites.dropWhere(invite => invite.principalId === person.id);
     deps.log(`principal removed: ${person.name} (${person.id}) by ${deps.callerId() ?? "the operator"}`);

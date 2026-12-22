@@ -225,6 +225,7 @@ import { UnknownAgentError } from "../host/task-agents.ts";
 import { adminRecipients, upgradePrompt } from "../host/upgrade.ts";
 import { BoxUpdateService, boxUpdateRoute, upgradeNotice, type UpgradeNotice } from "./box-update-routes.ts";
 import { personRoute } from "./person-routes.ts";
+import { endWhatSignInsMade } from "./sign-in-taken.ts";
 import { agentFactsRoute, agentWaits } from "./agent-facts.ts";
 import { agentCaseText } from "../host/consent-case.ts";
 import { teamMemoryReviewRoute } from "./team-memory-review-routes.ts";
@@ -2959,6 +2960,8 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
     pauses: { agents: agentPauses, record: adminRecord }, // INV-2535
     appRedirects: appRedirects(), ...ledgerAccess(orchestrator, registry, vault) }); // the https app links a sign-in's code may go to (INV-2332); the ledgers (INV-2711/2712)
   tellClients = v1.live;
+  // A sign-in taken from its holder by any roster save ends what was made from it: its devices and its side-door tokens (INV-3398).
+  endWhatSignInsMade(principals, { tokens: mcpTokens, devices: (ids, by) => v1.endAccess(ids, true, by) });
 
   let phoneRelay: ReturnType<typeof phoneRelayFor>;
   void commentDelivery.sweep(); // comments that waited for somebody to be assigned while the host was down (INV-3346)
@@ -4620,7 +4623,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
           boxesOf: id => ({ quota: personalQuotaFor(id, loadConfig(), directoryQuotaContext(id)) ?? null, held: personalBoxesOf(registry.listBoxes(), id).length }), lastActive: people => lastActiveByPrincipal(mergePaths(), people),
           doorType: door => channelRecords.find(record => record.id === door)?.type, publicUrl: configuredPublicUrl(), callerId: () => caller.userId, log,
           disk: () => diskWatch.notice(), ledger: () => auditStatus(auditLedgerAt(join(agentboxHome(), ADMINISTRATION_LEDGER)), auditLedgerAt(join(agentboxHome(), TOKENS_LEDGER))), // INV-2337
-          freshSignIn, signInEnded: identity => v1.endAccess([identity], true, caller.userId ?? "operator"), // an invite is a credential; a sign-in taken ends its devices (INV-2214)
+          freshSignIn,
           recordInvite: invite => appendTokenRecord(join(agentboxHome(), TOKENS_LEDGER), { at: new Date().toISOString(), event: "minted", kind: "invite", ...invite, by: caller.userId ?? "operator" }),
           record: adminAct });
         if (peopleReply !== undefined) { if (peopleReply.status !== 0) send(res, peopleReply.status, peopleReply.body); return; }
@@ -4726,9 +4729,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
           }
           if (claimedTwice(roster)) { send(res, 409, apiError("principals-identity-twice")); return; }
           if (!recorded(adminAct, ...rosterActs(previous, roster))) { send(res, 503, apiError("admin-ledger-failed")); return; } // written before it changes (INV-2313)
-          principals.save(roster);
-          const dropped = previous.flatMap(person => person.identities.filter(identity => !(roster.find(next => next.id === person.id)?.identities ?? []).includes(identity)));
-          if (dropped.length > 0) v1.endAccess(dropped, true, caller.userId ?? "operator"); // a sign-in a save took away ends its devices (INV-2214)
+          principals.save(roster, undefined, caller.userId ?? "operator"); // a sign-in it takes from its holder ends its devices and tokens (Principals.signInsTaken)
           log(`principals roster updated (${roster.length} people)`);
           send(res, 200, { principals: principals.list() });
           return;

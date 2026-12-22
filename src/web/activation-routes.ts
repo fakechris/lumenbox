@@ -186,11 +186,11 @@ export function admission(deps: AdmissionDeps) {
       if (person !== undefined) roster = roster.map(entry => entry.id !== person.id ? entry : kept.length > 0 ? { ...entry, identities: kept } : { ...entry, role: "viewer" as Role, identities: [] });
       gone.push({ activation, kept, ...(person !== undefined ? { person } : {}) });
     }
-    if (gone.some(entry => entry.person !== undefined)) principals.save(roster);
+    if (gone.some(entry => entry.person !== undefined)) principals.save(roster, undefined, "directory");
     for (const { activation, person, kept } of gone) {
       const identity = identityOf(source, activation.subject);
-      if (person !== undefined && kept.length > 0) deps.revokeTokens([identity], true);
-      else if (person !== undefined) { deps.signOut(person.id); deps.revokeTokens([person.id, identity]); }
+      // The sign-in itself was ended by the save (Principals.signInsTaken, INV-3398); a person left with none is signed out too.
+      if (person !== undefined && kept.length === 0) { deps.signOut(person.id); deps.revokeTokens([person.id]); }
       deps.log(`left: ${identity} (${activation.name}) is no longer listed by ${source.channelId}; ${kept.length > 0 ? "that sign-in ended, their others stand" : "sign-ins and tokens ended"}, nothing deleted`);
     }
     return gone.map(({ activation, person }) => ({ ...activation, ...(person !== undefined ? { personId: person.id } : {}) }));
