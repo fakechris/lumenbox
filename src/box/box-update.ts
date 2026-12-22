@@ -130,6 +130,11 @@ export interface UpdateOptions {
   maxWaitMs?: number;
   pollMs?: number;
   backup?: boolean;
+  /**
+   * Called once, just before the container is first touched — after any wait for idle and any
+   * backup. Until then nothing has changed the box, so whoever watches it keeps watching (INV-2953).
+   */
+  beforeRecreate?: () => void;
 }
 
 export async function applyUpdate(deps: UpdateDeps, options: UpdateOptions = {}): Promise<UpdateResult> {
@@ -163,6 +168,7 @@ export async function applyUpdate(deps: UpdateDeps, options: UpdateOptions = {})
 
   say(`${!retained && before.needsPull ? "pulling and " : ""}recreating the box on ${target}; work and browser logins stay on their volumes`);
   let status: BoxStatus;
+  options.beforeRecreate?.();
   try {
     status = await deps.recreate(retained, say);
   } catch (error) {
