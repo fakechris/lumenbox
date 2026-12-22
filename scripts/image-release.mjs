@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { redactProxy } from "./docker-boundary.mjs";
 
 export const RELEASE_PLATFORMS = ["linux/amd64", "linux/arm64"];
 
@@ -143,24 +144,59 @@ export function publicationTarget(args, repo, version) {
   return { image, latest: image === `${repo}:${version}` ? `${repo}:latest` : undefined };
 }
 
-export function publishImage(run, { image, latest, context, buildArgs }) {
-  const builder = "lumenbox-release";
-  let inspection;
-  try { inspection = run(["buildx", "inspect", builder]); }
-  catch { run(["buildx", "create", "--name", builder, "--driver", "docker-container"]); }
-  if (inspection !== undefined && !/^Driver:\s+docker-container\s*$/m.test(inspection)) {
-    throw new Error(`Builder ${builder} must use the docker-container driver; select a different name or remove the conflicting builder.`);
-  }
-  const tags = latest && latest !== image ? [image, latest] : [image];
-  run(["buildx", "build", "--builder", builder, "--platform", RELEASE_PLATFORMS.join(","), "--push", ...buildArgs, ...tags.flatMap(tag => ["-t", tag]), context]);
+/**
+ * One `--driver-opt` value as buildx reads it: each value is a CSV record of `key=value` fields
+ * (builder.go `csvToMap`, go-csvvalue, RFC 4180), so a value holding a comma — `no_proxy` lists
+ * hosts with them — or a quote is one quoted field, its quotes doubled.
+ */
+export function driverOptField(field) {
+  return /[",\r\n]/.test(field) || field.trim() !== field ? `"${field.replaceAll('"', '""')}"` : field;
 }
 
-export function publishImageDigest(run, { repo, platform, metadataFile, context, buildArgs }) {
+/**
+ * The release builder and the multi-platform push, through `docker` — the boundary in
+ * docker-boundary.mjs, which redacts everything Docker says (INV-2014). A docker-container builder
+ * runs BuildKit in a container of its own, which does not inherit the daemon's proxy: on a machine
+ * that reaches Docker Hub only through it, `docker pull` works and every buildx build fails at the
+ * base image. So a new `lumenbox-release` builder is given the daemon's proxy, and one made before
+ * without it is named.
+ */
+/** What `docker buildx inspect` says about a builder, read from its raw answer: the driver, and whether it was given a proxy. */
+export function builderFacts(inspection) {
+  return {
+    driver: /^Driver:\s+(\S+)\s*$/m.exec(inspection)?.[1],
+    proxied: /\benv\.https?_proxy=/i.test(inspection),
+  };
+}
+
+export async function publishImage(docker, { image, latest, context, buildArgs }, say = console.log) {
+  const builder = "lumenbox-release";
+  const proxy = await docker.proxy();
+  const proxied = proxy.http_proxy !== undefined || proxy.https_proxy !== undefined;
+  let inspection;
+  try { inspection = await docker.run(["buildx", "inspect", builder], { capture: true }); }
+  catch {
+    const driverOpts = Object.entries(proxy).flatMap(([name, value]) => ["--driver-opt", driverOptField(`env.${name}=${value}`)]);
+    await docker.run(["buildx", "create", "--name", builder, "--driver", "docker-container", ...driverOpts]);
+    if (proxied) say(`Builder ${builder} created with the Docker daemon's proxy (${[proxy.https_proxy, proxy.http_proxy].filter(Boolean).map(redactProxy).join(", ")}).`);
+  }
+  const facts = inspection === undefined ? undefined : builderFacts(inspection);
+  if (facts !== undefined && facts.driver !== "docker-container") {
+    throw new Error(`Builder ${builder} must use the docker-container driver; select a different name or remove the conflicting builder.`);
+  }
+  if (facts !== undefined && proxied && !facts.proxied) {
+    say(`Builder ${builder} has no proxy, but the Docker daemon uses one: if the build cannot reach the registry, run \`docker buildx rm ${builder}\` and push again to recreate it with the daemon's proxy.`);
+  }
+  const tags = latest && latest !== image ? [image, latest] : [image];
+  await docker.run(["buildx", "build", "--builder", builder, "--platform", RELEASE_PLATFORMS.join(","), "--push", ...buildArgs, ...tags.flatMap(tag => ["-t", tag]), context]);
+}
+
+export function publishImageDigest(docker, { repo, platform, metadataFile, context, buildArgs }) {
   if (!RELEASE_PLATFORMS.includes(platform)) throw new Error(`Expected one release platform: ${RELEASE_PLATFORMS.join(", ")}`);
   if (!metadataFile || metadataFile.startsWith("--")) throw new Error("A Buildx metadata file is required");
   // Native CI runners are disposable. Separate writers so the second arch cannot evict the first.
   const cache = `type=registry,ref=${repo}:buildcache-${platform.split("/")[1]}`;
-  run(["buildx", "build", "--platform", platform, "--metadata-file", metadataFile,
+  return docker.run(["buildx", "build", "--platform", platform, "--metadata-file", metadataFile,
     "--cache-from", cache, "--cache-to", `${cache},mode=max`,
     "--output", `type=image,name=${repo},push-by-digest=true,name-canonical=true,push=true`, ...buildArgs, context]);
 }

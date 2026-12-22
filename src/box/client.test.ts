@@ -10,7 +10,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createServer, type Server } from "node:http";
-import { BoxClient, BoxError } from "./client.ts";
+import { BoxClient, BoxError, BoxRetryLater } from "./client.ts";
 import { boxErrorOutcome } from "../host/tool-outcome.ts";
 import { BOXD_PROTOCOL } from "../protocol/index.ts";
 
@@ -66,6 +66,7 @@ test("each way a box call fails says which way it was, and the remedy", async ()
   const { server, url } = await serve((path, respond) => {
     if (path === "/refused") respond(403, JSON.stringify({ error: "not yours" }));
     else if (path === "/crashed") respond(500, JSON.stringify({ error: "boom" }));
+    else if (path === "/later") respond(429, JSON.stringify({ error: "Desktop 2 did not start (exited 47); it is tried again in 21 s", retryAfterMs: 20_400 }));
     else if (path === "/garbled") respond(200, "<html>not the protocol</html>");
     else respond(200, "{}");
   });
@@ -81,6 +82,12 @@ test("each way a box call fails says which way it was, and the remedy", async ()
     const crashed = await failureOf(post("/crashed"));
     assert.equal(crashed.kind, "crashed");
     assert.match(crashed.message, /effect is unknown/);
+
+    // Not yet, and how long (INV-2966): neither "sending it again will be refused again" nor a broken box.
+    const later = await failureOf(post("/later"));
+    assert.ok(later instanceof BoxRetryLater);
+    assert.deepEqual([later.kind, later.retryAfterMs], ["refused", 20_400]);
+    assert.doesNotMatch(later.message, /refused again/);
 
     const garbled = await failureOf(post("/garbled"));
     assert.equal(garbled.kind, "protocol");

@@ -135,6 +135,7 @@ export const SERVER_ERRORS = {
   "err.request-changed": ["请求已更新；请检查最新请求。", "This request changed; check the latest request."],
   "err.handover-changed": ["桌面交接已更新；请检查最新卡片。", "This handover changed; check the latest card."],
   "err.desktop-start-failed": ["桌面没能启动。等沙盒准备好后再试。", "Could not start the desktop. Retry when the sandbox is ready."],
+  "err.desktop-start-cooling": ["桌面刚才没能启动，沙盒会在{seconds}秒后再试启动它。请到时再试；沙盒本身是连得上的。", "The desktop failed to start moments ago; the sandbox tries it again in {seconds} s. Retry then; the sandbox itself is reachable."],
   "err.watchdog-query-failed": ["查询 xwatchdog 失败：{detail}", "Failed to query xwatchdog: {detail}"],
   "err.browse-outside-work": ["只能浏览{dir}及其下级目录。", "Only {dir} and below can be browsed."],
   "err.work-browsing-needs-update": ["请更新沙盒后再浏览工作目录的子文件夹。", "Update the sandbox to browse subfolders in its work folder."],

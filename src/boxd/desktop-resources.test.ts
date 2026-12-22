@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { rmSync } from "node:fs";
-import { DisplayManager, START_RETRY_MS } from "./displays.ts";
+import { DesktopStartCoolingError, DisplayManager, START_RETRY_MS } from "./displays.ts";
 
 import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
 
@@ -312,6 +312,10 @@ test("a desktop whose start failed is tried again at the next call for it, after
     assert.equal(manager.resources().desktops.find(d => d.index === 30)!.state, "failed");
     // At once: the same failure is not hammered, and the answer says when it will be tried.
     await assert.rejects(manager.ensure(30), /Desktop 30 did not start \(start-display exited 1: Xvfb did not come up\); it is tried again in \d+ s/);
+    clock += 10_000;
+    // A wait with a known end, said as one (INV-2966): the host reads how long, not a broken box.
+    await assert.rejects(manager.ensure(30), (error: unknown) => error instanceof DesktopStartCoolingError && error.retryAfterMs === START_RETRY_MS - 10_000);
+    clock -= 10_000;
     assert.equal(creates, 1);
     clock += START_RETRY_MS;
     const desktop = await manager.ensure(30);

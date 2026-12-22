@@ -143,6 +143,8 @@ import { PolicyGate } from "./policy.ts";
 import { TaskStore, type Task } from "./tasks.ts";
 import type { MandateWorld } from "./mandate.ts";
 import { BoxError } from "../box/client.ts";
+import { requireDesktop } from "./desktop-cooling.ts";
+import { DesktopStarts, type DesktopStart } from "./desktop-starts.ts";
 import { Receipts } from "./receipts.ts";
 import { WedgeWatch } from "./wedge.ts";
 import { buildAuditPrompt, manifestCommand, parseManifest } from "./audit.ts"; import { DEFAULT_REVIEWERS_PER_CLAIM, evidenceDigest, REVIEW_ACTOR, reviewRound, VerificationLedger } from "./review-dispatch.ts";
@@ -406,10 +408,8 @@ export class Orchestrator {
   private readonly borrowed: BorrowedDesktops;
   /** Poppy (docs/poppy.md), when this host has it on: its manager, and the WebFetch that carries its headers. */
   readonly poppy = poppyFor(process.env, agentboxHome(), line => console.error(`[poppy] ${line}`));
-  /** Desktops already brought up, once per process, by `boxId:index` (two boxes each have a desktop 1). */
-  private readonly startingDisplays = new Map<string, Promise<number | undefined>>();
-  private desktopStarts = 0;
-  private readonly desktopStartWaiters: (() => void)[] = [];
+  /** Desktops being brought up (desktop-starts.ts). */
+  private readonly desktopStarts = new DesktopStarts();
   /**
    * What every turn cost, appended as it happens.
    *
@@ -1277,9 +1277,7 @@ export class Orchestrator {
     this.generations.observe(boxId, now);
     void this.borrowed.sweep(boxId); // desktops a run lent before this host stopped (INV-2684)
     this.desktopResources.delete(boxId);
-    for (const key of this.startingDisplays.keys()) {
-      if (key.startsWith(`${boxId}:`)) this.startingDisplays.delete(key);
-    }
+    this.desktopStarts.forgetBox(boxId);
   }
 
   /**
@@ -1402,7 +1400,7 @@ export class Orchestrator {
    * keeps its shell and file tools — but it is reported, because silently falling
    * back to a shared display is how agents end up typing into each other's windows.
    */
-  private async ensureDesktop(agent: AgentRecord): Promise<number | undefined> {
+  private async ensureDesktop(agent: AgentRecord): Promise<DesktopStart> {
     const box = this.boxFor(agent.id);
     if (!box) return undefined;
 
@@ -1412,53 +1410,20 @@ export class Orchestrator {
     if (index === undefined) return undefined;
     const boxId = entry.id;
     const owner = this.registry.boxOwnerTokenFor(agent.id);
-    const key = `${boxId}:${index}:${owner}`;
-    const pending = this.startingDisplays.get(key);
-    if (pending) return pending;
-    const start = (async () => {
-      let slot = false;
-      const current = () => this.boxFor(agent.id) === box && this.registry.boxOf(agent.id).id === boxId
-        && this.registry.boxOwnerTokenFor(agent.id) === owner;
-      try {
-        if (!current()) return undefined;
-        if (typeof box.readyDisplay === "function" && await box.readyDisplay(index, owner) === true) return current() ? index : undefined;
-        if (!current()) return undefined;
-        if (this.desktopStarts >= 2) {
-          await new Promise<void>(resolve => this.desktopStartWaiters.push(resolve));
-        } else this.desktopStarts++;
-        slot = true;
-        // A queued request must not start a desktop on a disconnected or reassigned box.
-        if (this.boxFor(agent.id) !== box || this.registry.boxOf(agent.id).id !== boxId ||
-            this.registry.boxOwnerTokenFor(agent.id) !== owner) return undefined;
-        // Claims the desktop as this agent's while creating it: from here on the box
-        // refuses input for it that does not carry the same token.
-        await box.ensureDisplay(index, owner);
-        if (this.boxFor(agent.id) !== box || this.registry.boxOf(agent.id).id !== boxId ||
-            this.registry.boxOwnerTokenFor(agent.id) !== owner) return undefined;
-        return index;
-      } catch (error) {
-        this.options.onBusEvent?.({
-          type: "turn_failed",
-          agentId: agent.id, scope: "agent",
-          error:
-            `could not start desktop ${index} for ${agent.profile.name}: ` +
-            (error instanceof Error ? error.message : String(error)),
-          // Nothing was dequeued to get here, so nothing is being held back by this failure.
-          waiting: 0,
-        });
-        return undefined;
-      } finally {
-        if (slot) {
-          const next = this.desktopStartWaiters.shift();
-          if (next) next(); else this.desktopStarts--;
-        }
-      }
-    })();
-    this.startingDisplays.set(key, start);
-    try { return await start; }
-    finally {
-      if (this.startingDisplays.get(key) === start) this.startingDisplays.delete(key);
-    }
+    return this.desktopStarts.start({
+      key: `${boxId}:${index}:${owner}`, box, index, owner,
+      current: () => this.boxFor(agent.id) === box && this.registry.boxOf(agent.id).id === boxId
+        && this.registry.boxOwnerTokenFor(agent.id) === owner,
+      failed: error => this.options.onBusEvent?.({
+        type: "turn_failed",
+        agentId: agent.id, scope: "agent",
+        error:
+          `could not start desktop ${index} for ${agent.profile.name}: ` +
+          (error instanceof Error ? error.message : String(error)),
+        // Nothing was dequeued to get here, so nothing is being held back by this failure.
+        waiting: 0,
+      }),
+    });
   }
 
   /**
@@ -1785,6 +1750,12 @@ export class Orchestrator {
 
   /** Explicit GUI demand. Listing agents and reconnecting boxes never call this. */
   async ensureAgentDesktop(agentId: string): Promise<number | undefined> {
+    const started = await this.startAgentDesktop(agentId);
+    return typeof started === "number" ? started : undefined;
+  }
+
+  /** The same, saying when a desktop in its pause after a failed start may be tried again (INV-2966). */
+  async startAgentDesktop(agentId: string): Promise<DesktopStart> {
     return this.ensureDesktop(this.registry.get(agentId));
   }
 
@@ -1846,7 +1817,7 @@ export class Orchestrator {
       displayIndex, desktopLent: lent,
       boxAuthority: isolated || lent ? undefined : authorityFor(this, this.display, agent.id, agentBoxId, displayIndex),
       ensureDesktop: async () => {
-        if (lent ? !await this.borrowed.ensure(agent.id, conversation) : await this.ensureAgentDesktop(agent.id) === undefined) throw new Error("Could not start this agent's desktop. Check the box connection and retry.");
+        requireDesktop(lent ? (await this.borrowed.ensure(agent.id, conversation) ? 0 : undefined) : await this.startAgentDesktop(agent.id));
       },
       boxOwner: this.registry.boxOwnerTokenFor(agent.id),
       usage: this.usage,

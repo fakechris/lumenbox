@@ -125,6 +125,7 @@ export const SERVER_WORDS: Record<string, readonly [zh: string, en: string]> = {
   "page.desktop.starting": ["桌面正在启动…", "Desktop is starting…"],
   "page.desktop.failed": ["无法打开桌面", "Could not open the desktop"],
   "page.desktop.retry": ["重试", "Retry"],
+  "page.desktop.cooling": ["桌面刚才没能启动。沙盒会在{seconds}秒后再试，到时点重试即可；沙盒本身是连得上的。", "The desktop failed to start moments ago. The sandbox tries it again in {seconds} s: retry then. The sandbox itself is reachable."],
   "page.desktop.closed": ["这个桌面的连接已结束：桌面或沙盒被重启了，或你的访问权限变了。", "This desktop's connection ended: the desktop or its sandbox was restarted, or your access changed."],
   "page.desktop.idle": ["这个桌面长时间没有动静，连接已关闭。", "Nothing happened on this desktop for a while, so its connection was closed."],
   "page.desktop.revoked": ["你对这个桌面的访问已结束。", "Your access to this desktop has ended."],
