@@ -40,6 +40,14 @@ export interface SkillConsentInfo {
   summary?: string;
 }
 
+export interface OrgSkillMeta {
+  slug: string;
+  version: number;
+  at: string;
+  note?: string;
+  required: boolean;
+}
+
 export interface SkillHealthItem {
   slug: string;
   name: string;
@@ -53,6 +61,12 @@ export interface SkillHealthItem {
   scriptSummary?: string;
   canConsent?: boolean;
   envReason?: string;
+  /** Live organisation library metadata & actual sandbox shadowing state (INV-3395). */
+  orgVersion?: number;
+  orgUpdatedAt?: string;
+  orgNote?: string;
+  shadowState?: "local_shadows_org" | "org_shadows_local";
+  shadowsPath?: string;
 }
 
 export interface SkillsHealthDeps {
@@ -61,6 +75,7 @@ export interface SkillsHealthDeps {
   availableSecrets(): readonly string[];
   pendingConsents(boxId: string): readonly SkillConsentInfo[];
   mayConsent(boxId: string): boolean;
+  orgSkills?: () => readonly OrgSkillMeta[];
 }
 
 export interface SkillsHealthContext {
@@ -82,6 +97,7 @@ export function computeSkillHealth(
     pendingConsent?: SkillConsentInfo;
     canConsent: boolean;
     envProblem?: string;
+    orgSkill?: OrgSkillMeta;
   },
 ): SkillHealthItem {
   const source: SkillSourceKind =
@@ -115,6 +131,14 @@ export function computeSkillHealth(
     }
   }
 
+  // Report shadowing only when the organisation skill is still standing AND `loadSkills` observed an actual overlap in this sandbox.
+  const shadowState: SkillHealthItem["shadowState"] =
+    opts.orgSkill === undefined || skill.shadows === undefined
+      ? undefined
+      : skill.origin === "organisation"
+        ? "org_shadows_local"
+        : "local_shadows_org";
+
   return {
     slug: skill.slug,
     name: skill.name,
@@ -128,6 +152,10 @@ export function computeSkillHealth(
     ...(scriptSummary !== undefined ? { scriptSummary } : {}),
     ...(canConsent !== undefined ? { canConsent } : {}),
     ...(envReason !== undefined ? { envReason } : {}),
+    ...(opts.orgSkill !== undefined ? { orgVersion: opts.orgSkill.version, orgUpdatedAt: opts.orgSkill.at } : {}),
+    ...(opts.orgSkill?.note !== undefined ? { orgNote: opts.orgSkill.note } : {}),
+    ...(shadowState !== undefined ? { shadowState } : {}),
+    ...(shadowState !== undefined && skill.shadows !== undefined ? { shadowsPath: skill.shadows } : {}),
   };
 }
 
@@ -171,6 +199,7 @@ async function skillsHealthFor(deps: SkillsHealthDeps, ctx: SkillsHealthContext)
       if (match) problemsBySlug.set(match[1]!, p);
     }
     const canConsent = deps.mayConsent(ctx.boxId);
+    const orgBySlug = new Map((deps.orgSkills?.() ?? []).map(item => [item.slug, item]));
     const items = loaded.skills.map(skill => computeSkillHealth(skill, {
       boxId: ctx.boxId,
       connectedConnectors: connectedSet,
@@ -178,6 +207,7 @@ async function skillsHealthFor(deps: SkillsHealthDeps, ctx: SkillsHealthContext)
       pendingConsent: consents.get(skill.slug),
       canConsent,
       envProblem: problemsBySlug.get(skill.slug),
+      orgSkill: orgBySlug.get(skill.slug),
     }));
     ctx.send(200, {
       boxId: ctx.boxId,
@@ -198,7 +228,15 @@ export function buildServerSkillsDeps(
   oauth: { connected(): readonly { provider: string }[] },
   customConnectors: { listVisible(o: { admin: boolean; principalId?: string; visibleBoxIds: readonly string[] }): readonly { enabled: boolean; name: string }[] },
   vault: { list(): readonly { id: string }[] },
-  orgSkills: { setup: { forBox(b: string): readonly { slug: string; state: string; lines: readonly string[] }[] }; mayConsent(b: string, by: string): boolean },
+  orgSkills: {
+    library?: {
+      listSafe?(): readonly OrgSkillMeta[];
+      list(): readonly OrgSkillMeta[];
+      redactLines?(lines: readonly string[]): string[];
+    };
+    setup: { forBox(b: string): readonly { slug: string; state: string; lines: readonly string[] }[] };
+    mayConsent(b: string, by: string): boolean;
+  },
   /** `principalId` is the roster id (`personOf`); a connector is visible by it alone (INV-3391). */
   scope: { admin: boolean; principalId?: string; visibleBoxIds: readonly string[]; byId: string },
 ): SkillsHealthDeps {
@@ -206,8 +244,15 @@ export function buildServerSkillsDeps(
     loadSkills: b => (b ? orchestrator.skillsFor(b) : orchestrator.skills).refresh(),
     connectedConnectors: () => [...oauth.connected().map(c => c.provider), ...customConnectors.listVisible(scope).filter(c => c.enabled).map(c => c.name)],
     availableSecrets: () => vault.list().map(s => s.id),
-    pendingConsents: b => orgSkills.setup.forBox(b).map(s => ({ slug: s.slug, agreed: s.state === "agreed", declined: s.state === "declined", summary: s.lines.join("\n") })),
+    pendingConsents: b =>
+      orgSkills.setup.forBox(b).map(s => ({
+        slug: s.slug,
+        agreed: s.state === "agreed",
+        declined: s.state === "declined",
+        summary: (orgSkills.library?.redactLines?.(s.lines) ?? s.lines).join("\n"),
+      })),
     mayConsent: b => orgSkills.mayConsent(b, scope.byId),
+    orgSkills: () => orgSkills.library?.listSafe?.() ?? orgSkills.library?.list() ?? [],
   };
 }
 
