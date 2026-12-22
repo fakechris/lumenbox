@@ -460,6 +460,7 @@ const ADMIN_ROUTES: Record<string, AdminRouteRecord> = {
   "POST /api/activations/retry-boxes": { not: "asks again for the computers an activation already wrote down" },
   "POST /api/directories/sync": { ledger: "activations.jsonl", writer: "host/activations.ts" },
   "POST /api/org-skills/publish": { ledger: "org-skills.jsonl", writer: "host/org-skills.ts" },
+  "POST /api/org-skills/rollback": { acts: ["org-skill.rollback"], via: "web/org-skill-routes.ts" },
   "POST /api/org-skills/require": { ledger: "org-skills.jsonl", writer: "host/org-skills.ts" },
   "POST /api/org-skills/withdraw": { ledger: "org-skills.jsonl", writer: "host/org-skills.ts" },
   "POST /api/org-skills/offers/decide": { ledger: "org-skills.jsonl", writer: "host/org-skills.ts" },

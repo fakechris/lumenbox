@@ -56,6 +56,8 @@ export interface AdminAct extends Partial<AdminActor> {
   /** What it was and what it became, where that is a name or a role (`driver` → `admin`). Never a value. */
   before?: string;
   after?: string;
+  /** For a version rollback: the historical version whose snapshot was republished forward (INV-3394). */
+  fromVersion?: string;
   /** The roster id the act takes something from, and the one it gives it to. */
   from?: string;
   to?: string;

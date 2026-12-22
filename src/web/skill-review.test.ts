@@ -427,3 +427,55 @@ test("member offer block sends change note, guards missing quick-update sources,
   assert.equal(state.mySkillOffers.note, "New note for B", "late submit response must not clear newly edited note");
   assert.equal(formBAfterLate.children[2]!.children[2]!.disabled, true, "submit on B must remain disabled");
 });
+
+test("version history invalidates cache on version change and confirms rollback in two steps (INV-3394)", async () => {
+  const posted: { path: string; body: Record<string, unknown> }[] = [];
+  let fetched = 0;
+  let versionsResponse = [{ version: 1, digest: "d1", by: "p-a", byName: "Ann", at: "2026-12-22T00:00:00Z", act: "publish", note: "v1" }];
+  const state = vm.createContext({
+    URLSearchParams, location: { search: "" }, setTimeout: () => 0,
+    canOperateInstallation: () => true, team: {}, next: { view: "settings" },
+    el: (_tag: string, _cls = "", text = "") => Object.assign(new Element(), { textContent: text }),
+    agoText: () => "1m ago",
+    t: (key: string, vars?: Record<string, string>) => tr(key, "en", vars),
+    render() {}, toast() {}, failed() {},
+    getJson: async (path: string) => {
+      if (path.startsWith("/api/org-skills/history")) { fetched += 1; return { versions: versionsResponse }; }
+      return { skills: [], offers: [] };
+    },
+    postJson: async (path: string, body: Record<string, unknown>) => {
+      posted.push({ path, body });
+      return { version: 3, fromVersion: 1, skills: [{ slug: "notes", name: "Notes", version: 3, digest: "d1" }] };
+    },
+  });
+  vm.runInContext(NEXT_SET_ORG_SKILLS_JS, state);
+
+  const v1Skill = { slug: "notes", name: "Notes", version: 1, digest: "d1" };
+  const h1 = state.orgSkillHistoryBlock(v1Skill);
+  h1.open = true;
+  h1.handlers.toggle!();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(fetched, 1);
+
+  // Version advance invalidates cache key without requiring a full page reload.
+  versionsResponse = [
+    ...versionsResponse,
+    { version: 2, digest: "d2", by: "p-a", byName: "Ann", at: "2026-12-22T00:01:00Z", act: "update", note: "v2" },
+  ];
+  const v2Skill = { slug: "notes", name: "Notes", version: 2, digest: "d2" };
+  const h2 = state.orgSkillHistoryBlock(v2Skill);
+  h2.open = true;
+  h2.handlers.toggle!();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(fetched, 2);
+
+  const renderedH2 = state.orgSkillHistoryBlock(v2Skill);
+  renderedH2.children[1]!.children[1]!.children[1]!.handlers.click!(); // arm
+  state.orgSkillHistoryBlock(v2Skill).children[1]!.children[1]!.children[1]!.handlers.click!(); // execute
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(JSON.parse(JSON.stringify(posted[0])), {
+    path: "/api/org-skills/rollback",
+    body: { slug: "notes", version: 1 },
+  });
+  assert.equal(state.orgSkills.histories.size, 0, "keepOrgSkills clears history cache");
+});

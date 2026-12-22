@@ -23,7 +23,8 @@ useTempDirCleanup();
 
 const skillText = (name: string, description: string) => `---\nname: ${name}\ndescription: ${description}\n---\n\nDo the thing.\n`;
 const ROUTES = [
-  "GET /api/org-skills", "GET /api/org-skills/history", "GET /api/org-skills/offers", "POST /api/org-skills/publish", "POST /api/org-skills/withdraw",
+  "GET /api/org-skills", "GET /api/org-skills/history", "GET /api/org-skills/version", "GET /api/org-skills/offers",
+  "POST /api/org-skills/publish", "POST /api/org-skills/withdraw", "POST /api/org-skills/rollback",
   "POST /api/org-skills/require", "POST /api/org-skills/sync", "POST /api/org-skills/offers/decide",
 ];
 /** A member's own: a driver may, a viewer may not. */
@@ -458,4 +459,87 @@ test("update offers expose per-file diff, changelog note, published map, and red
   assert.match(cleanEntry.diff!.files[0]!.patch, /Redacted/);
   body = { id: cleanOfferId, decision: "approved" };
   assert.equal((await call("POST /api/org-skills/offers/decide"))!.status, 200, "Admin can approve clean v2");
+});
+
+test("version lookup, forward rollback, and adminAct audit with resulting after-version and source from-version (INV-3394)", async () => {
+  const held = new Map<string, string>([["API_KEY", "vault-route-secret-1234567890"]]);
+  const library = new OrgSkills(tempDir("agentbox-org-skill-rollback-"), { mode: () => "organisation", held: () => held });
+  let role: Role = "admin";
+  let body: Record<string, unknown> = {};
+  let params = new URLSearchParams();
+  let failAudit = false;
+  const audited: Record<string, unknown>[] = [];
+  const sync = new OrgSkillSync({ library, boxes: () => [], client: () => undefined, log: () => {} });
+  const setup = new OrgSkillSetup(undefined, { client: () => undefined, place: () => ({ work: "/w", root: "/w/.lumenbox/org-skills", tools: "/w/.lumenbox/tools" }), personOpened: () => false, boxOf: () => undefined, mayConsent: () => false, log: () => {} });
+  const call = (route: string) => orgSkillRoute(route, {
+    library, sync, setup, mayConsent: () => false, boxName: id => id, boxOwnerName: id => id, boxes: () => [], box: () => undefined, readJson: async () => body, params,
+    refusedAdmin: () => !roleAtLeast(role, "admin"), refusedDriver: () => !roleAtLeast(role, "driver"), tell: () => {}, by: () => "p-admin", nameOf: id => `Name(${id})`, log: () => {},
+    record: entry => {
+      if (failAudit) throw new Error("disk full");
+      audited.push(entry as unknown as Record<string, unknown>);
+    },
+  });
+
+  const v1 = { "SKILL.md": skillText("Notes", "Team notes v1.") };
+  const v2 = { "SKILL.md": skillText("Notes", "Team notes v2.") };
+  assert.ok(library.publish("notes", v1, "p-admin", "upload", undefined, { note: "v1" }).ok);
+  assert.ok(library.publish("notes", v2, "p-admin", "upload", undefined, { note: "v2" }).ok);
+
+  params = new URLSearchParams({ slug: "notes" });
+  const history = (await call("GET /api/org-skills/history"))!;
+  assert.equal(history.status, 200);
+  assert.equal((history.body as { versions: { version: number; byName: string }[] }).versions.length, 2);
+
+  params = new URLSearchParams({ slug: "notes", version: "1" });
+  const snap = (await call("GET /api/org-skills/version"))!;
+  assert.equal(snap.status, 200);
+  assert.deepEqual((snap.body as { files: Record<string, string> }).files, v1);
+
+  // Credential in rollback reason is refused before writing audit ledger.
+  params = new URLSearchParams();
+  body = { slug: "notes", version: 1, reason: "Uses vault-route-secret-1234567890" };
+  const credRefused = (await call("POST /api/org-skills/rollback"))!;
+  assert.equal(credRefused.status, 400);
+  assert.equal((credRefused.body as { code: string }).code, "org-skill-credential");
+  assert.equal(audited.length, 0);
+
+  // Admin audit failure prevents rollback mutation (503).
+  failAudit = true;
+  body = { slug: "notes", version: 1, reason: "Safe reason" };
+  assert.equal((await call("POST /api/org-skills/rollback"))!.status, 503);
+  assert.equal(library.get("notes")?.version, 2);
+  failAudit = false;
+
+  // P2-1 & P3: Successful rollback advances v2 -> v3 and records before: "v2", after: "v3", fromVersion: "v1" in administration ledger.
+  const okRb = (await call("POST /api/org-skills/rollback"))!;
+  assert.equal(okRb.status, 200);
+  assert.equal((okRb.body as { version: number; fromVersion: number }).version, 3);
+  assert.equal((okRb.body as { version: number; fromVersion: number }).fromVersion, 1);
+  assert.equal(audited.length, 1);
+  assert.deepEqual(audited[0], {
+    act: "org-skill.rollback",
+    subject: "notes",
+    before: "v2",
+    after: "v3",
+    fromVersion: "v1",
+    reason: "Safe reason",
+  });
+
+  // P1-1: Historical versions and version-file lookup also redact/refuse secrets added to Vault later.
+  const histSecret = "hist-vault-secret-55667788";
+  assert.ok(library.publish("notes", { "SKILL.md": skillText("Notes", `Has ${histSecret}`) }, "p-admin", "upload", undefined, { note: `Note ${histSecret}` }).ok);
+  held.set("HIST_SECRET", histSecret);
+  params = new URLSearchParams({ slug: "notes" });
+  assert.doesNotMatch(JSON.stringify((await call("GET /api/org-skills/history"))!.body), new RegExp(histSecret), "history versions must not echo newly vaulted secret");
+  params = new URLSearchParams({ slug: "notes", version: "4" });
+  const credSnap = (await call("GET /api/org-skills/version"))!;
+  assert.equal(credSnap.status, 400);
+  assert.equal((credSnap.body as { code: string }).code, "org-skill-credential");
+  assert.doesNotMatch(JSON.stringify(credSnap.body), new RegExp(histSecret));
+
+  // Non-admin cannot access version or rollback.
+  role = "driver";
+  params = new URLSearchParams({ slug: "notes", version: "1" });
+  assert.equal((await call("GET /api/org-skills/version"))!.status, 0);
+  assert.equal((await call("POST /api/org-skills/rollback"))!.status, 0);
 });
