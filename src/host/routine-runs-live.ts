@@ -126,7 +126,7 @@ export interface LiveDoors {
   failed: (failure: NamedFailure) => void;
   retry: (skill: Routine, n: number, of: string) => Promise<Started>;
   /** The exception list's line for a run that ended: the scheduler's `finished`. */
-  noted?: (skill: Routine, agent: string, outcome: Outcome, ids?: string[], run?: string, inspect?: boolean) => void;
+  noted?: (skill: Routine, agent: string, outcome: Outcome, ids?: string[], run?: string, inspect?: import("./routine-retry-policy.ts").Preserved) => void;
   /** Whether the agent runs continuously (an organisation's, INV-3003): its routine is not held for failing unless a person chose so. */
   continuous?: (agent: string) => boolean;
 }
@@ -337,7 +337,7 @@ export class LiveRuns {
   }
 
   finish(skill: Routine, key: string, agent: string, outcome: Outcome, deliver: string | undefined,
-    original: Retry | undefined, run: string, ids: string[], inspect: boolean): void {
+    original: Retry | undefined, run: string, ids: string[], inspect: import("./routine-retry-policy.ts").Preserved): void {
     // Scheduling consumed the pending retry, but admission can still decline its turn.
     if (tookNothing(outcome.code)) {
       if (original) this.missedRetry(key, skill, original, outcome.code);

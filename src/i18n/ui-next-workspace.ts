@@ -128,6 +128,8 @@ export const UI_NEXT_WORKSPACE: Record<string, readonly [zh: string, en: string]
   "ui.next.resolve.taskDetail": ["无需处理。", "No action needed."],
   "ui.next.resolve.noticeDetail": ["读完即可标为已读。", "Mark as read when finished."],
   "ui.next.resolve.helpDetail": ["这条求助没有记录可直接回答的问题。请先查看运行记录。关闭求助不会批准发送或重新运行。", "No direct question was recorded. Check the run first. Closing this request does not approve a send or rerun the work."],
+  "ui.next.system.resend": ["这次运行由外部事件启动（调用它的 webhook 地址或一条匹配的消息），系统没有保留那次请求，无法重跑。请先核对原来的运行记录，再请发送方重新发送。", "An event from outside started this run (a call to its webhook or a matching message), and the host keeps no copy of it to run again. Check the original run, then ask whoever sent it to send it again."],
+  "ui.next.resolve.resendDetail": ["这次运行由外部事件启动（webhook 调用或匹配的消息），系统没有保留那次请求，无法重跑。核对运行记录后，请发送方重新发送。", "An event from outside started this run (a webhook call or a matching message); the host keeps no copy to run again. Check the run, then ask the sender to send it again."],
   "ui.next.resolve.checkRun": ["请核对{name}的处理结果", "Check the outcome of {name}"],
   "ui.next.resolve.inspectDetail": ["重新运行可能重复操作或处理其他告警。请先查看原来的记录。", "Rerunning could repeat an action or process other alerts. Check the original run first."],
   "ui.next.resolve.unknown": ["{name}没有报告本次结果", "{name} did not report an outcome"],

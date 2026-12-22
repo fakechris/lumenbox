@@ -88,7 +88,7 @@ export interface AttentionItem {
   tasks?: string[];
   /** For a question: whom an answer goes to and the choices offered, so it can be answered where it is listed (INV-1825). */
   choice?: { id: string; question: string };
-  resolution?: { kind: "expired" | "notice" | "task" | "inspect" | "retry" | "unreported" | "help"; subject?: string; help?: string };
+  resolution?: { kind: "expired" | "notice" | "task" | "inspect" | "resend" | "retry" | "unreported" | "help"; subject?: string; help?: string };
   answer?: { agentId: string; conversation: string; options?: string[]; questionId?: string }; // questionId: an AskUser question's own id, which a phone's answer names (INV-2214)
   /** An Outbox draft (INV-1739), whole: the page shows the words, the target, the background and the case. */
   /** The member's own request, read from its note (INV-1923): what is in the way, the action, the sentences. */
@@ -532,7 +532,8 @@ export function attentionFor(input: AttentionInput): Attention {
     const routine = entry.kind === "routine" ? routineOfKey(entry.subject) : undefined;
     mine.push({ kind: "exception", ref: entry.id, ignored: { code: "failure-stays" },
       ...said(entry.task !== undefined ? "retry-task" : "retry", { kind: entry.kind, n: entry.attempt, what: entry.subject.slice(0, 80), ...(entry.task !== undefined ? { id: entry.task } : {}) }), detail: `${entry.reason}${entry.handedBy !== undefined ? ` · handed to ${entry.handedBy}` : ""}; retry it or dismiss it in Issues`,
-      ...(routine !== undefined ? { resolution: { kind: entry.outcome === "unreported" ? "unreported" as const : canRetryException(entry) ? "retry" as const : "inspect" as const, subject: routine.slug },
+      ...(routine !== undefined ? { resolution: { subject: routine.slug,
+        kind: entry.outcome === "unreported" ? "unreported" as const : canRetryException(entry) ? "retry" as const : entry.work?.event ? "resend" as const : "inspect" as const },
         routine: { slug: routine.slug, ...(routine.boxId !== undefined ? { boxId: routine.boxId } : {}), ...(entry.work?.run !== undefined ? { run: entry.work.run } : {}) } } : {}),
       ...(entry.agent !== undefined ? { agentId: entry.agent } : {}), place: { view: "system" } });
   }

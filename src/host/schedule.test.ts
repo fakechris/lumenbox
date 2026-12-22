@@ -1871,3 +1871,40 @@ test("a listener pattern cannot hold the scheduler indefinitely", async () => {
   assert.equal(failed, true);
   assert.equal(listenerMatches("/a+/i", "A"), true);
 });
+
+// INV-2098. Retry runs a routine by its name, and a webhook-only routine's failed run was started by a request the host does
+// not keep: its entry must not offer a Retry that fails with "No scheduled skill", and must say who can repeat it.
+test("a failed run a webhook started has no Retry on its entry, and the entry says to ask the caller to send it again", async () => {
+  const { ExceptionLedger, noteRoutineEnd, retryException, RESEND } = await import("./exceptions.ts");
+  const { attentionFor } = await import("./attention.ts");
+  const { exceptionRoute } = await import("../web/exception-routes.ts");
+  const ledger = new ExceptionLedger(join(tempDir("webhook-retry-"), "exceptions.jsonl"));
+  const scheduler = new Scheduler({
+    due: async () => [], hooked: async () => [{ slug: "intake", name: "Intake", path: "/p", webhook: true }], defaultAgent: () => "ada", path: null, log: () => {},
+    run: async () => { throw new Error("model unavailable"); },
+    finished: (skill, agent, result, reason, code, ids, run, inspect) => noteRoutineEnd(ledger, skill.slug, agent, result, reason, code, ids, run, inspect),
+  });
+  await scheduler.fireWebhook({ slug: "intake" }, "order 4417");
+  await turn();
+  const entry = ledger.list().find(e => e.kind === "routine" && e.subject === "intake");
+  assert.ok(entry !== undefined, "the failed run is on the exception list");
+  assert.deepEqual([entry.work?.inspect, entry.work?.event], [true, true], "marked as started by an outside event");
+
+  let ranByName = 0;
+  const retried = await retryException(ledger, entry.id, "Chris", {
+    rerunTurn: async () => {}, redeliver: async () => ({ tried: 0, sent: 0 }), reconnectBox: async () => ({ connected: true, detail: "" }),
+    runRoutine: async key => { ranByName += 1; return scheduler.runNow(key); },
+  });
+  assert.deepEqual([retried, ranByName], [{ ok: false, detail: RESEND }, 0], "no run by name that could only fail, and the answer says what to do");
+  assert.match(RESEND, /ask whoever sent it to send it again/);
+
+  const listed = await exceptionRoute("GET /api/exceptions", { ledger, mayRead: () => true, readJson: async () => ({}), titleOf: () => undefined,
+    retry: { rerunTurn: async () => {}, redeliver: async () => ({ tried: 0, sent: 0 }), reconnectBox: async () => ({ connected: true, detail: "" }), runRoutine: async () => ({ ok: true }) } } as never);
+  const row = JSON.stringify(listed?.body);
+  assert.match(row, /"retryable":false/, "the page is told not to offer Retry");
+  assert.match(row, /"event":true/, "and why, so it can say who repeats it");
+
+  ledger.hand(entry.id, "host");
+  const items = attentionFor({ principalId: "p1", identities: [], tasks: [], questions: [], nameOf: id => id, exceptionsHanded: ledger.list().filter(e => e.handedAt !== undefined) }).mine;
+  assert.equal(items.find(item => item.ref === entry.id)?.resolution?.kind, "resend", "handed to a person, it is a resend, not a Retry");
+});

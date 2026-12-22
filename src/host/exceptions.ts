@@ -30,7 +30,7 @@
 import { dutySnapshot } from "./duty-display.ts";
 import { createHash, randomUUID } from "node:crypto";
 import { handler, shiftNotice, type DutyEvent, helpText, isHelpCode, type RoutineHelp, type HelpKind } from "./routine-help.ts";
-import { canRetryException, type RoutineWork } from "./routine-retry-policy.ts";
+import { canRetryException, type Preserved, type RoutineWork } from "./routine-retry-policy.ts";
 import { isRoutineSuccess } from "./run-result.ts";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
@@ -473,11 +473,11 @@ export function noteRoutineHelp(ledger: ExceptionLedger, slug: string, agent: st
   }
 }
 
-export function noteRoutineEnd(ledger: ExceptionLedger, slug: string, agent: string, result: string | undefined, reason: string | undefined, code?: string, alertIds?: string[], run?: string, inspect?: boolean): void {
+export function noteRoutineEnd(ledger: ExceptionLedger, slug: string, agent: string, result: string | undefined, reason: string | undefined, code?: string, alertIds?: string[], run?: string, inspect?: Preserved): void {
   if (result === "blocked" && (code === "outbox_pending" || isHelpCode(code) || code === "awaiting_clarification")) return; // persisted synchronously before the tool acknowledged it
   if (result === "unreported" || result === "failed" || result === "blocked") {
     const fallback = result === "unreported" ? "the run ended without saying how it went" : result === "blocked" ? "the run was blocked" : "the run failed";
-    const work = { ...(inspect || code === "delivery_unconfirmed" || code === "interrupted" ? { inspect: true } : {}),
+    const work = { ...(inspect || code === "delivery_unconfirmed" || code === "interrupted" ? { inspect: true } : {}), ...(inspect === "event" ? { event: true } : {}),
       ...(alertIds?.length ? { alertIds: [...new Set(alertIds)] } : {}), ...(run ? { run } : {}), ...(code ? { code } : {}) };
     const entry = ledger.failed({ kind: "routine", agent, subject: slug, reason: reason ?? fallback, outcome: result, work });
     if (result === "unreported" && !entry.handedAt) ledger.hand(entry.id, "host");
@@ -514,6 +514,10 @@ export function noteRoutineStall(ledger: ExceptionLedger, stall: NamedStall, nam
   }
 }
 
+/** Why a run an outside event started has no Retry: the host keeps no copy of the request (INV-2098). */
+export const RESEND = "An event from outside started this run (a call to its webhook or a matching message), and the host keeps no copy of it " +
+  "to run again. Check the original run, then ask whoever sent it to send it again.";
+
 /** What each kind of Retry needs, injected so each path is the one its source already has. */
 export interface RetryDeps {
   /** Opens a fresh turn in the conversation that failed, saying what failed and who asked. */
@@ -542,7 +546,7 @@ export async function retryException(ledger: ExceptionLedger, id: string, by: st
   if (entry.kind === "job") return { ok: false, detail: "Check the original job result with the agent. Its summary cannot restore the command and permissions." };
   const blocked = entry.kind === "turn" && entry.task !== undefined ? deps.notReady?.(entry.task) : undefined;
   if (blocked !== undefined) return { ok: false, detail: blocked };
-  if (!canRetryException(entry)) return { ok: false, detail: "Check the original run and receipts before repeating any actions." };
+  if (!canRetryException(entry)) return { ok: false, detail: entry.work?.event ? RESEND : "Check the original run and receipts before repeating any actions." };
   ledger.retried(id, by);
   const failed = (reason: string): RetryOutcome => {
     ledger.failedAgain(id, reason);

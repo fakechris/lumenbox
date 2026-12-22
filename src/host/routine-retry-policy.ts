@@ -48,7 +48,13 @@ export function requiresReconciliation(name: string, input: Record<string, unkno
   return sideEffectOf(name, input).tier !== "observe";
 }
 
-export type RoutineWork = { run?: string; alertIds?: string[]; code?: string; inspect?: boolean };
+/**
+ * `event`: the run was started by an event from outside — a call to its webhook or a matching message (INV-2098). The host
+ * keeps no copy of that request to run again, so only its sender can repeat it; `inspect` is set with it.
+ */
+export type RoutineWork = { run?: string; alertIds?: string[]; code?: string; inspect?: boolean; event?: boolean };
+/** Why a run's end may not be replayed by a name-only retry: `"event"` when an outside event started it. */
+export type Preserved = boolean | "event";
 
 /** A name-only manual retry cannot restore an event's input, alert scope or an uncertain side effect. */
 export function canRetryException(entry: { kind: string; work?: RoutineWork; outcome?: string; help?: unknown }): boolean {
