@@ -262,7 +262,7 @@ import { providerRestRoute, restNotice } from "./provider-rest-routes.ts";
 import { backupSettings, fallbackRoute } from "./provider-fallback-routes.ts";
 import { automationFile } from "./automation-file.ts";
 import { reviewDeps } from "./routine-review.ts";
-import { schedulePage, setRoutineModel, setDefaultRunner, routineMadeBy, setRoutineRunner } from "./routine-model.ts";
+import { schedulePage, scheduleSetting, routineMadeBy } from "./routine-model.ts";
 import { selectedHook, visibleResults } from "./process-view.ts";
 import { routineRunsRoute, runLookup } from "./routine-runs-routes.ts"; import { eventLedgerRoute, ledgerAccess } from "./event-ledger-routes.ts";
 import { clientStartAccess, composerSkills } from "./client-start-access.ts"; import { switchFromPage } from "./routine-switch.ts";
@@ -3813,15 +3813,10 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
           send(res, 200, { ...await schedulePage(orchestrator, scheduleAccess, callerRole === "admin"), armed: process.env.AGENTBOX_SCHEDULER !== "0" });
           return;
         }
-        if (route === "POST /api/schedules/runner") {
-          if (refused()) return;
-          const set = await setRoutineRunner(orchestrator, scheduleAccess, await readJson(req), personOf());
-          send(res, set.status, set.body);
-          return;
-        }
-        if (route === "POST /api/schedules/model" || route === "POST /api/schedules/default-runner") {
-          if (refusedRole("admin")) return;
-          const result = await (route.endsWith("/default-runner") ? setDefaultRunner : setRoutineModel)(orchestrator, scheduleAccess, await readJson(req), adminAct);
+        const setting = scheduleSetting(route);
+        if (setting !== undefined) {
+          if (setting.admin ? refusedRole("admin") : refused()) return;
+          const result = await setting.set(orchestrator, scheduleAccess, await readJson(req), adminAct, personOf());
           send(res, result.status, result.body);
           return;
         }

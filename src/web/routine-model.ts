@@ -100,3 +100,19 @@ export function routineMadeBy(host: Orchestrator, boxId: string, slug: string, r
   host.scheduler.created(slug, boxId); // a new routine, in its box (INV-2689, INV-2784)
   host.runners().runnersIn(boxId).set(boxId, slug, runner, { kind: "person", id: signedIn ?? host.people.operator }, "page");
 }
+
+type Setting = {
+  admin: boolean;
+  set(host: Orchestrator, access: Access, body: Record<string, unknown>, record: WriteAdminAct, signedIn: string | undefined): Promise<{ status: number; body: unknown }>;
+};
+
+/**
+ * The routes that set something on a routine, and who may ask: the model and the sandbox's default runner are an Admin's;
+ * who one routine runs as is for anybody signed in, checked against the agents they direct.
+ */
+export function scheduleSetting(route: string): Setting | undefined {
+  if (route === "POST /api/schedules/model") return { admin: true, set: async (host, access, body, record) => setRoutineModel(host, access, body, record) };
+  if (route === "POST /api/schedules/default-runner") return { admin: true, set: async (host, access, body, record) => setDefaultRunner(host, access, body, record) };
+  if (route === "POST /api/schedules/runner") return { admin: false, set: async (host, access, body, _record, signedIn) => setRoutineRunner(host, access, body, signedIn) };
+  return undefined;
+}

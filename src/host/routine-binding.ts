@@ -34,6 +34,9 @@ type Row = RunnerBinding | { box: string; upgraded: string };
 
 const keyOf = (box: string, slug: string) => JSON.stringify([box, slug]);
 
+/** The record's file, under the installation's home. */
+export const ROUTINE_RUNNERS_FILE = "routine-runners.jsonl";
+
 export class RoutineRunners {
   private readonly rows = new Map<string, RunnerBinding>();
   private readonly upgradedBoxes = new Set<string>();

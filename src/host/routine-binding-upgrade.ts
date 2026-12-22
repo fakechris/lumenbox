@@ -10,7 +10,7 @@
 import type { AgentRegistry } from "../agents/registry.ts";
 import { join } from "node:path";
 import { agentboxHome } from "../config.ts";
-import { agentSaved, RoutineRunners } from "./routine-binding.ts";
+import { agentSaved, ROUTINE_RUNNERS_FILE, RoutineRunners } from "./routine-binding.ts";
 import { scheduleLogPath } from "./schedule.ts";
 import { resolveRoutineAgent, routineDefault } from "./routine-default.ts";
 import { readRunLedger } from "./routine-runs.ts";
@@ -59,7 +59,7 @@ export function runnerRecords(host: RunnerHost, options: RunnerOptions): ReturnT
 function makeRunnerRecords(host: RunnerHost, options: RunnerOptions) {
   const kept = options.skillProvenance !== null, runLedgerPath = scheduleLogPath();
   const provenancePath = kept ? join(agentboxHome(), "skill-provenance.jsonl") : null;
-  const records = options.routineRunners ?? new RoutineRunners(options.routineRunners === null ? null : join(agentboxHome(), "routine-runners.jsonl"));
+  const records = options.routineRunners ?? new RoutineRunners(options.routineRunners === null ? null : join(agentboxHome(), ROUTINE_RUNNERS_FILE));
   const { registry } = host;
   const boxOf = (id: string) => registry.has(id) ? registry.boxOf(id).id : undefined;
   let wroteMemo: ReturnType<typeof legacyWriters> | undefined;

@@ -501,6 +501,8 @@ const ADMIN_ROUTES: Record<string, AdminRouteRecord> = {
   "POST /api/agents/config-versions/restore": { acts: ["agent.update"] },
   "POST /api/schedules/default-runner": { acts: ["routine.default"], via: "web/routine-model.ts" },
   "POST /api/schedules/model": { acts: ["model.routine"], via: "web/routine-model.ts" },
+  // Not an Admin's alone: a person who directs both agents sets who a routine runs as, and the record keeps who did (INV-3421).
+  "POST /api/schedules/runner": { ledger: "routine-runners.jsonl", writer: "host/routine-binding.ts" },
   "POST /api/provider/fallbacks": { acts: ["model.fallbacks"] },
   "POST /api/supervision/key": { acts: ["supervision.key"] },
   "POST /api/supervision/settings": { acts: ["supervision.settings"] },
