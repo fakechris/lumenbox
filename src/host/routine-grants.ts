@@ -58,7 +58,9 @@ export type RoutineGrantVerdict =
       message: string;
       expectedHash?: string;
       actualHash?: string;
-    };
+    }
+  /** The grant records could not be read in full: nobody knows what was granted, which is not "nobody granted it". */
+  | { allowed: false; reason: "unreadable"; message: string };
 
 type RoutineGrantEvent =
   | {
@@ -238,6 +240,8 @@ export class RoutineGrantLedger {
   private readonly now: () => Date;
   private readonly log: (line: string) => void;
   private readonly active = new Map<string, RoutineGrantProof>();
+  /** Why the file could not be read in full (unreadable, or a record that does not parse); every check then fails as unverifiable. */
+  private unreadable: string | undefined;
 
   constructor(options: RoutineGrantLedgerOptions = {}) {
     this.path = options.path ?? join(agentboxHome(), "routine-grants.jsonl");
@@ -326,6 +330,9 @@ export class RoutineGrantLedger {
     channel: string;
     target: string;
   }): RoutineGrantVerdict {
+    if (this.unreadable !== undefined) {
+      return { allowed: false, reason: "unreadable", message: `The outbound grant records cannot be verified: ${this.unreadable}.` };
+    }
     const proof = this.activeProof(check.slug, check.agentId);
     if (proof === undefined) {
       return {
@@ -383,15 +390,21 @@ export class RoutineGrantLedger {
     let raw = "";
     try {
       raw = readFileSync(this.path, "utf8");
-    } catch {
+    } catch (error) {
+      this.unreadable = `${this.path} could not be read (${error instanceof Error ? error.message : String(error)})`;
+      this.log(`routine-grants: ${this.unreadable}`);
       return;
     }
-    for (const line of raw.split("\n")) {
+    for (const [index, line] of raw.split("\n").entries()) {
       if (line.trim() === "") continue;
       let event: Partial<RoutineGrantEvent>;
       try {
         event = JSON.parse(line) as Partial<RoutineGrantEvent>;
+        if (typeof event !== "object" || event === null) throw new Error("not a record");
       } catch {
+        // A record that does not parse may be a grant or a revocation: what is granted is unknown from here on.
+        this.unreadable ??= `line ${index + 1} of ${this.path} is not a readable record`;
+        this.log(`routine-grants: ${this.unreadable}`);
         continue;
       }
       if (event.kind === "routine-grant-approved") {

@@ -549,3 +549,31 @@ test("a check held offline only for want of a grant says it waits for the owner'
   assert.equal(broken.verdict, "failed", "grant records that cannot be read are not something to approve");
   assert.match(broken.said ?? "", /could not be verified/);
 });
+
+test("grant records that cannot be read are unverifiable, never 'not granted yet': a check fails, counts and says why (INV-3117)", async () => {
+  const { mkdirSync, writeFileSync } = await import("node:fs");
+  const { boxCheck } = await import("./routine-check.ts");
+  const w = world();
+  const { contentHash } = (await w.context.routineOutbound!.resolve("ops-watch", "agent-ada"))!;
+  const granted = JSON.stringify({ at: "2026-12-21T09:00:00Z", kind: "routine-grant-approved", id: "g1", slug: "ops-watch", agentId: "agent-ada", contentHash, grants: w.skill.outbound, by: "user:chris" });
+  const root = tempDir("agentbox-grants-unreadable-");
+  const unreadable = join(root, "as-a-directory.jsonl"); mkdirSync(unreadable);
+  const corrupt = join(root, "corrupt.jsonl"); writeFileSync(corrupt, granted + "\n{\"kind\":\"routine-grant-rev\n");
+  const intact = join(root, "intact.jsonl"); writeFileSync(intact, granted + "\n");
+  const checkWith = (path: string) => boxCheck({
+    registry: { resolve: () => ({ id: "agent-ada", profile: { name: "Ada" } }), boxOwnerTokenFor: () => undefined },
+    boxFor: () => ({ exec: async (command: string) => command.includes("seccomp_load")
+      ? { stdout: "", stderr: "curl: (6) Could not resolve host", exit_code: 6, timed_out: false } : { stdout: "skip\n", stderr: "", exit_code: 0, timed_out: false } }),
+    boxEntryOf: () => ({ kind: "docker" }),
+    policy: new PolicyGate({ path: join(root, `policy-${path.split("/").at(-1)}`), routineGrants: new RoutineGrantLedger({ path }), spentSince: () => 0 }),
+  }, () => w.context.routineOutbound!);
+  const skill = { slug: "ops-watch", name: "Ops watch", path: `${DIR}/SKILL.md`, check: "check.sh", boxId: "box-1" };
+
+  assert.deepEqual(await checkWith(intact)(skill, "Ada"), { verdict: "unchanged" }, "the same grant, readable: the check runs online");
+  for (const [what, path, why] of [["an unreadable file", unreadable, /could not be read/], ["a record that does not parse", corrupt, /line 2 of .* is not a readable record/]] as const) {
+    const answer = await checkWith(path)(skill, "Ada");
+    assert.equal(answer.verdict, "failed", `${what}: a failure that counts, not waiting for an approval`);
+    assert.match(answer.said ?? "", /it ran without network \(The outbound grant records cannot be verified/, what);
+    assert.match(answer.said ?? "", why, what);
+  }
+});

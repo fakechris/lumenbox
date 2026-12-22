@@ -101,7 +101,8 @@ async function resolveLaunch(request: ToolRequest, context: LaunchContext): Prom
   // A teammate needs its own approval as well. It cannot lend its grant to the originator.
   for (const agentId of new Set([origin, agent.id])) for (const check of checks) {
     const verdict = policy.checkRoutineOutbound({ ...check, agentId });
-    if (!verdict.allowed) return restricted(verdict.message, "approval");
+    // Grant records that cannot be read are unverifiable, not a grant a person has yet to give.
+    if (!verdict.allowed) return restricted(verdict.message, verdict.reason === "unreadable" ? "unverified" : "approval");
   }
   return { request: { ...request, routineOutbound: checks[0] }, stateDir };
 }

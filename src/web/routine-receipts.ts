@@ -60,6 +60,7 @@ export function receiptChecks(check: Checks) {
         return drop("The original routine no longer declares this delivery");
       }
       const proof = check.grants.verify({ ...declaration, slug, agentId, contentHash: current.contentHash });
+      if (!proof.allowed && proof.reason === "unreadable") return hold("Cannot read the routine grants");
       if (!proof.allowed || proof.proof.id !== grantId) return drop("The original grant no longer covers this routine version");
       if (check.stopped(agentId)) return hold("Agent stopped");
       const reason = check.refused(chatKey, agentId);
