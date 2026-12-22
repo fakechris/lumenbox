@@ -90,6 +90,8 @@ export interface RoutineResultRecord {
    * Absent on the pending line and on a silent run.
    */
   delivered?: boolean;
+  /** Receipt for the main conversation copy, independently of text delivery. */
+  reportFile?: ReportFileReceipt;
   queued?: boolean;
   /** Why the send failed, when `delivered` is false. */
   deliveryError?: string;
@@ -379,7 +381,9 @@ export interface RoutineDeliveryDeps {
 }
 
 /** What the chat door answers to "did anybody get it" — the shape `ChannelManager.tryPushToChat` returns. */
+export type ReportFileReceipt = { status: "saved"; name: string; sha256: string; size: number } | { status: "unavailable" };
 export interface DeliveryOutcome {
+  reportFile?: ReportFileReceipt;
   notSent?: boolean;
   queued?: boolean;
   delivered: boolean;
@@ -411,7 +415,7 @@ export async function finishRoutineRun(run: RoutineRun, deps: RoutineDeliveryDep
   const text = status ? tr("routine.ownerStatus", run.ownerStatus, {
     routine: run.slug.replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 80),
     why: tr("routine.ownerStatus." + (run.result ?? "unreported"), run.ownerStatus),
-  }) : run.said.trim();
+  }) : run.deliver === "main" ? run.said : run.said.trim();
   // What this destination last heard from this routine: another room, or a send that
   // failed, is not "last time" (INV-802).
   const previous = deps.ledger.lastFor(run.slug, {
@@ -481,7 +485,7 @@ export async function finishRoutineRun(run: RoutineRun, deps: RoutineDeliveryDep
     return { ...resolution, queued: true };
   }
   if (outcome.delivered) {
-    deps.ledger.record({ ...resolved, delivered: true });
+    deps.ledger.record({ ...resolved, delivered: true, ...(outcome.reportFile ? { reportFile: outcome.reportFile } : {}) });
     return { ...resolution, delivered };
   }
   const deliveryError = outcome.why ?? "the chat door did not confirm delivery";

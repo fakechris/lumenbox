@@ -10,6 +10,7 @@
 
 import type { AuthorityCarrier } from "./routine-authority.ts";
 import { helpText, isHelpKind, type HelpKind } from "./routine-help.ts";
+import { chooseMainReport } from "./routine-report-file.ts";
 import { redactText } from "./secret-redaction.ts";
 import type Anthropic from "@anthropic-ai/sdk";
 import { isRoutineConversation } from "./routine-session.ts";
@@ -58,6 +59,7 @@ export function routineOutcomeToolDefinition(): Anthropic.Tool {
           description: "Final structured outcome, or inspect for a read-only view of the current permission snapshot.",
         },
         alertIds: { type: "array", items: { type: "string" }, description: "Alert IDs covered by this outcome only. For partial work name only those handled, or only those needing help." },
+        mainReport: { type: "string", description: "Optional for done to main. Exact path returned by this run's latest full Markdown read_file. Use its text and attach a copy. Otherwise write the final report as usual." },
         needsHuman: { type: "string", enum: Object.keys(helpText), description: "Only for blocked. Omit reason. Never ask for credentials in chat." },
         question: { type: "string", description: "Required for risk and input. Lead with one action only the person can take, then evidence, recommendation and consequence. Local only. No secrets." },
         separateInput: { type: "boolean", description: "True only if input is needed in addition to an existing Outbox approval." },
@@ -198,10 +200,11 @@ export function dispatchRoutineOutcome(
     run.requestHelp(parsed.declaration.needsHuman, parsed.declaration.alertIds, parsed.declaration.asked);
   }
   run.declared = parsed.declaration;
+  const note = chooseMainReport(run, outcome === "done" ? input.mainReport : undefined);
   return {
-    text: reason !== undefined
+    text: (reason !== undefined
       ? `Routine outcome recorded: ${outcome} (${reason}).`
-      : `Routine outcome recorded: ${outcome}.`,
+      : `Routine outcome recorded: ${outcome}.`) + note,
   };
 }
 

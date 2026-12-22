@@ -21,6 +21,7 @@ import { SUPERSEDED, type Urgency } from "./event-urgency.ts";
 import type { PromptOptions } from "./prompt-options.ts";
 import { replyAfter, replyForMessage, silenceAfter } from "./reply.ts";
 import { type DeliverWhen, type DeliveryOutcome, finishRoutineRun, recordRoutineResult, type RoutineDeliveryDeps, routineResolveMode } from "./routine-resolve.ts";
+import { enableMainReport, selectedMainReport } from "./routine-report-file.ts";
 import { routineRunEnd } from "./routine-outcome.ts";
 import { openRoutineSession, reportedLine, routineConversation } from "./routine-session.ts";
 import { routineToolScope } from "./routine-prompt.ts";
@@ -82,7 +83,7 @@ export function readRecentChatLines(entries: readonly { role?: string; kind?: st
 
 export interface RoutineRunHost {
   reportLocale?: ((agentId: string) => import("../i18n/locale.ts").Locale) | undefined;
-  mainReport?: ((agentId: string, text: string) => DeliveryOutcome) | undefined;
+  mainReport?: ((agentId: string, text: string, report?: string | false) => DeliveryOutcome) | undefined;
   registry: Pick<AgentRegistry, "resolve" | "boxOf" | "readTranscript" | "contextStore" | "readDurableState" | "writeCheckpoints"> & Partial<Pick<AgentRegistry, "listBoxes">>;
   bus: Pick<AgentBus, "workAttention" | "pauseOf" | "dropAdmissionsWhere" | "isActive" | "heard"> & Partial<Pick<AgentBus, "cutOffUntil" | "outcomeOf">>;
   prompt: (agent: string, text: string, options: PromptOptions) => Promise<void>;
@@ -157,6 +158,7 @@ async function during(host: RoutineRunHost, run: RoutineRunInput, record: AgentR
   if (routine !== undefined) {
     const { renewed } = openRoutineSession(host.registry, host.bus, agentId, conversation);
     if (renewed !== undefined) host.log?.(`${routine}: its conversation was replaced with an empty one (${renewed}); its checkpoints came along`);
+    if (run.run && run.deliver === MAIN_CONVERSATION) enableMainReport(run.run);
     if (run.run) run.run.reportExpected = !!run.deliver;
     host.chatOf?.(conversation, run.deliver === MAIN_CONVERSATION ? undefined : run.deliver);
   }
@@ -220,7 +222,9 @@ export async function runRoutine(host: RoutineRunHost, run: RoutineRunInput): Pr
   // Asked of this run's own turn (INV-2850): the conversation's mark stands as long as the urgent work lasts.
   const cut = madeWay(host.bus.outcomeOf?.(messageId), host.bus.cutOffUntil?.(agentId, conversation) !== undefined);
   if (cut) return { ...ended(), result: "failed", code: SUPERSEDED, reason: "an urgent event took the agent's attention; it runs again at its next window" };
-  const said = replyAfter(entries, before).trim(), silent = silenceAfter(entries, before);
+  const silent = silenceAfter(entries, before);
+  const report = run.deliver === MAIN_CONVERSATION && run.run?.declared?.outcome === "done" ? selectedMainReport(run.run) : undefined;
+  const said = report ? report.text : replyAfter(entries, before).trim();
   // What the run declared and what the host held were recorded on the Run as the tools were called (INV-2973).
   const resolvedEnd = routine !== undefined ? routineRunEnd(ended(), run.run, silent?.silent) : ended();
   const missing = run.run?.trigger === "window" && run.run.state === "taken" && !run.run.clarifying &&
@@ -276,7 +280,7 @@ export async function runRoutine(host: RoutineRunHost, run: RoutineRunInput): Pr
       // No door configured is not a delivery: the result stays retryable.
       deliverToChat: async (chatKey, text, fromAgentId) => {
         const send = async (incident?: string): Promise<DeliveryOutcome> => {
-          if (local && host.mainReport) return host.mainReport(agentId, text);
+          if (local && host.mainReport) return host.mainReport(agentId, text, missing ? undefined : report && report.name);
           if (!local && door) return door(chatKey, text, fromAgentId, urgent, incident);
           return { delivered: false, notSent: true, why: "no chat door is configured" };
         };

@@ -10,6 +10,7 @@ import { childExecution, routineOwner } from "./routine-execution.ts";
 import { routineAction, shellDisposition } from "./routine-retry-policy.ts";
 import { saveCheckpoint } from "./routine-progress.ts";
 import { policySource } from "./routine-authority.ts";
+import { reportRead } from "./routine-report-file.ts";
 import { ROUTINE_OUTCOME_TOOL, type RoutineRunOf, dispatchRoutineOutcome, routineOutcomeToolDefinition } from "./routine-outcome.ts";
 import { ROUTINE_OUTBOUND_TOOL, type RoutineOutboundBridge, dispatchRoutineOutbound, routineOutboundToolDefinition } from "./routine-outbound.ts"; import { routineShellGate } from "./routine-shell-outbound.ts";
 import { boxErrorOutcome, type ToolOutcome } from "./tool-outcome.ts";
@@ -3092,13 +3093,12 @@ async function invokeTool(name: string, input: Record<string, unknown>, context:
           text: describeEnvShape(whole.path, envShape(whole.content)),
         };
       }
+      const remember = reportRead(context, path);
       const result = await box.readFile(path, {
         startLine: input.start_line ? Number(input.start_line) : undefined,
         endLine: input.end_line ? Number(input.end_line) : undefined,
       });
-      // Only a whole-file read establishes what this agent has seen. A range read tells it about
-      // part of the file, and treating that as knowledge of the whole would let it overwrite the
-      // rest on the strength of having looked at ten lines.
+      if (!input.start_line && !input.end_line) remember?.(result);
       if (!result.truncated) {
         context.files?.observed(context.agent.id, result.path, versionOf(result.content));
       }

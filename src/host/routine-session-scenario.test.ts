@@ -36,7 +36,7 @@ async function routineWorld(world: { bus: AgentBus; registry: AgentRegistry; fro
   const { RoutineResultLedger } = await import("./routine-resolve.ts");
   const ledger = new RoutineResultLedger(join(dir, "routine-results.jsonl")), pushed: { chat: string; text: string }[] = [], pending: Promise<unknown>[] = [];
   const host = (registry: AgentRegistry): import("./routine-run.ts").RoutineRunHost => ({
-    mainReport: (id, text) => deliverMainReport(registry, id, text, { mode: "single-machine", owner: undefined, secrets: [], notify: undefined, log: () => {} }),
+    mainReport: (id, text, report) => deliverMainReport(registry, id, text, { report, tasksFile: join(dir, "tasks.jsonl"), mode: "single-machine", owner: undefined, secrets: [], notify: undefined, log: () => {} }),
     registry, bus: world.bus, usage: { spentByTurns: () => 0 },
     prompt: (agent, text, options) => world.registry.withContext(agent, options.conversation ?? "main", async () => {
       world.bus.sendFromUser(agent, text, fixtureAdmission(options));
@@ -421,4 +421,59 @@ test("a blocked scheduled report gives its owner one status across restart and k
   });
   result.cleanup();
   rmSync(dir, { recursive: true, force: true });
+});
+
+test("main can use a reviewed Markdown read, keep the links on replay and fall back without sending a stale file", async () => {
+  const { readSent } = await import("./task-deliverables.ts");
+  const { toDisplayEntries } = await import("../web/transcript.ts");
+  const { RoutineResultLedger } = await import("./routine-resolve.ts");
+  const dir = tempDir("edition-"), path = "/home/box/work/edition.md", report = "See [order](https://example.org/7).\n";
+  let step = 0;
+  const result = await runEpisode({
+    team: [{ name: "Nova" }], says: [], files: { [path]: report },
+    script: () => {
+      switch (step++) {
+        case 0: return { call: "read_file", input: { path } };
+        case 1:
+        case 3: return { call: "ReportRoutineOutcome", input: { outcome: "done", mainReport: path } };
+        case 2: return { say: "Short rewrite without the link." };
+        default: return { say: "Next window." };
+      }
+    },
+    drive: async ({ bus, registry, frontId }) => {
+      const { parseSchedule } = await import("./schedule.ts");
+      const parsed = parseSchedule("@every 1d");
+      assert.ok("schedule" in parsed);
+      const world = await routineWorld({ bus, registry, frontId }, dir, () => [
+        { slug: "digest", name: "Digest", path: "/home/box/work/skills/digest/SKILL.md", schedule: parsed.schedule,
+          deliver: "main", deliverWhen: "always", allowedTools: ["read_file"], whenIdle: "run" },
+      ]);
+      const scheduler = world.start();
+      const ledger = new RoutineResultLedger(join(dir, "routine-results.jsonl"));
+      for (let i = 0; i < 2; i++) {
+        assert.deepEqual(await scheduler.runNow("digest"), { ok: true });
+        await world.settled();
+        const delivered = ledger.lastFor("digest");
+        assert.equal(delivered?.delivered, true);
+        const receipt = delivered.reportFile;
+        const row = toDisplayEntries(registry.readTranscript(frontId), []).at(-1);
+        assert.ok(row?.kind === "text");
+        if (i === 0) {
+          assert.equal(row.text.trim(), report.trim());
+          assert.ok(receipt?.status === "saved");
+          assert.equal(row.files?.[0]?.sha256, receipt.sha256);
+          const store = join(dir, "tasks.jsonl");
+          assert.equal(readSent(store, frontId, "main", receipt.sha256)?.toString(), report);
+          assert.equal(readSent(store, frontId, "other", receipt.sha256), undefined);
+          assert.equal(readSent(store, "other", "main", receipt.sha256), undefined);
+        } else {
+          assert.equal(receipt?.status, "unavailable");
+          assert.match(row.text, /Next window/);
+          assert.equal(row.files, undefined);
+        }
+      }
+      assert.deepEqual(world.pushed, []);
+    },
+  });
+  result.cleanup();
 });

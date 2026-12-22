@@ -352,6 +352,14 @@ a second mechanism.
 
 ## 4. Skills and routines
 
+For `deliver: main`, the final reply normally supplies the report. To send a prepared Markdown
+report, read it in full with an already available `read_file` and give its returned path as
+`mainReport` on `ReportRoutineOutcome` with `outcome: done`. The host uses that read from this
+run and keeps a downloadable copy under the main conversation after redaction. If the path
+does not match the latest full Markdown read, the tool asks for the report in the final reply.
+A failed copy leaves the text available. A local file or an outbox entry alone proves no delivery.
+The result ledger records the copy separately from delivery of the text.
+
 **A routine is a skill with a `schedule:` or a `trigger:`.** No second object and no second
 store: the difference between a recipe and an automation is a line of frontmatter. All of
 them are listed in the web app's Automations tab, and their runs go through the ordinary turn:
