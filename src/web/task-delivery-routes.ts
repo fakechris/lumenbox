@@ -58,8 +58,9 @@ export function mayAnswer(board: Pick<TaskStore, "sameActor">, task: Task, by: s
  */
 export function waitVerdicts(board: Pick<TaskStore, "sameActor" | "unowned">, task: Task, by: string, person?: string): { mayAnswer: boolean; mayClose?: true } {
   const on = task.status === "blocked" ? openWait(task)?.on : undefined;
-  const nobodys = on !== undefined && by === "web" && board.unowned?.(on) === true;
-  return { mayAnswer: !nobodys && mayAnswer(board, task, by, person), ...(nobodys ? { mayClose: true } : {}) };
+  // Theirs to answer comes first: one person holds every name on a one-person installation, whatever name the record kept.
+  if (mayAnswer(board, task, by, person)) return { mayAnswer: true };
+  return { mayAnswer: false, ...(on !== undefined && by === "web" && board.unowned?.(on) === true ? { mayClose: true as const } : {}) };
 }
 
 /**

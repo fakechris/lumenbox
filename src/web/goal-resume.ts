@@ -48,3 +48,11 @@ export function boardReadsRoster(
   board.sameActor = (kept, by) => recordIsFor(principals, kept, by);
   board.unowned = kept => recordUnowned(principals, kept, id => agents.has(id));
 }
+
+/**
+ * Whether a name a task kept is this person, for what is listed as needing them (INV-3436): the board's own comparison, the
+ * one a write is held to, so nothing is listed that a press would be refused for.
+ */
+export function taskListedFor(board: { sameActor: ((kept: string, by: string) => boolean) | undefined } | undefined, kept: string, viewer: { principalId: string }): boolean {
+  return board?.sameActor?.(kept, viewer.principalId) ?? kept === viewer.principalId;
+}

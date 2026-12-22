@@ -77,7 +77,7 @@ import { goalCommand, isGoalCommand } from "../host/goal-mode.ts";
 import { isStandingName, readStanding, STANDING_BYTE_CAP, STANDING_FILES, writeStanding } from "../host/standing.ts";
 import { isRecoveryCommand, recoverTask } from "../host/task-recovery.ts";
 import { isRetryCommand, retryLastAnswer } from "../host/retry-recovery.ts";
-import { missingIds, type PageEvent } from "./page-protocol.ts"; import { ConversationStalls, flightSnapshot } from "./conversation-stalls.ts"; import { boardReadsRoster, goalResumable, taskActor } from "./goal-resume.ts"; import { cardsRoute } from "./card-routes.ts"; import { attentionAnswer } from "./attention-answer.ts";
+import { missingIds, type PageEvent } from "./page-protocol.ts"; import { ConversationStalls, flightSnapshot } from "./conversation-stalls.ts"; import { boardReadsRoster, goalResumable, taskActor, taskListedFor } from "./goal-resume.ts"; import { cardsRoute } from "./card-routes.ts"; import { attentionAnswer } from "./attention-answer.ts";
 import { BoxManager, defaultBoxConfig, dockerEnvironment, readBoxToken, uiToken, type DockerEnvironmentState } from "../box/docker.ts";
 import { managesLocalDocker, resolveBoxProvisioner, type BoxProvisioner } from "../box/provisioner.ts";
 import { boxHeldDown, releaseBoxDown } from "../box/held-down.ts"; import { containerIntent } from "../box/container-intent.ts"; import { connectorsFollowVault } from "./connector-secrets.ts";
@@ -2898,7 +2898,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
   // What waits on a person, and how each is answered: one home for the page and /api/v1 (decisions.ts, approval-answer.ts, secret-requests.ts).
   const decisionName = decisionNames(id => registry.tryGet(id)?.profile.name, principals);
   const decisionWorld = {
-    waitStanding,
+    waitStanding, taskIsOf: (kept: string, viewer: { principalId: string }) => taskListedFor(orchestrator.tasks, kept, viewer),
     tasks: () => orchestrator.tasks?.list() ?? [], questions: () => questions.list(), approvals: () => orchestrator.policy.pending(), drafts: () => orchestrator.outboxDrafts.attention(),
     paused: () => orchestrator.bus.pausedChains(), exceptions: () => orchestrator.exceptions.list(), undeliverable: help.problems, unsentReplies: replyViews.listFor, unanswered: () => involuteUnanswered,
     ...routineAttention(orchestrator.scheduler, id => reach.ownerOf(id)?.id ?? (!organisation() ? soleAdmin(principals.list()) : undefined), () => registry.box.id, runLookup(registry).agentOf),

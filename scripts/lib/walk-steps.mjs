@@ -2481,6 +2481,36 @@ export const STEPS = [
     needs: 0,
   },
   {
+    name: "a request that kept a sign-in from before tasks kept the roster id: on a one-person installation Needs you offers its answers, and it can be closed",
+    when: c => c.meta.nobodysWait !== undefined,
+    act: async c => {
+      const waits = c.meta.nobodysWait, task = async () => (await c.get("/api/tasks/item?task=" + waits.id)).task;
+      // Put off by the fixture until here, so the steps before count only their own. One person holds every name here, so
+      // the record is theirs: the row offers the answers, not "this is not yours". With members it is nobody's — an Admin's
+      // row says so and closes it, which goal-resume.test.ts and next-page-ui.test.ts hold (INV-3434, INV-3436); the walk
+      // has no second member. The answer is not pressed here: it would be a bubble in a conversation later steps count.
+      await c.api("/api/tasks/update", { id: waits.id, snoozeUntil: "" });
+      await c.open();
+      await until(c.page, async () => needsCount(await c.seen()) === 1, 10000, 250).catch(() => {});
+      await c.page.locator("#needs").click();
+      const row = c.page.locator(`#view .row[data-item="question:${waits.id}"]`);
+      c.oldListed = await row.waitFor({ state: "visible", timeout: 10000 }).then(() => true, () => false);
+      c.oldRow = c.oldListed ? await row.innerText() : "";
+      c.oldVerdict = (await task())?.mayAnswer;
+      c.oldOffers = c.oldListed ? await row.getByRole("button", { name: "By month", exact: true }).count() : 0;
+      await c.api("/api/tasks/update", { id: waits.id, status: "dropped" });
+      c.oldGone = await row.waitFor({ state: "detached", timeout: 10000 }).then(() => true, () => false);
+      c.oldAfter = (await task())?.status;
+      await c.open();
+    },
+    expect: async c => [
+      ...want(c.oldListed && c.oldVerdict === true && c.oldOffers === 1, `Needs you does not offer its answers (listed ${c.oldListed}, mayAnswer ${c.oldVerdict}): "${c.oldRow}"`),
+      ...want(!inc(c.oldRow, c.t("ui.next.need.nobodys")) && !inc(c.oldRow, c.t("ui.next.need.notYours")), `its row says it is not theirs: "${c.oldRow}"`),
+      ...want(c.oldAfter === "dropped" && c.oldGone, `closing it did not take it off the list (status ${c.oldAfter}, gone ${c.oldGone})`),
+    ],
+    needs: 0,
+  },
+  {
     // INV-2676: on 2026-12-03 a record the host had opened itself held a conversation and every routine in it, and the
     // page had no place it could be opened from: such records were a count on the System page.
     name: "a record the host opened waits in a conversation: Needs you lists it, its agent's page names it and opens its panel, All work leaves it out, System work lists it",

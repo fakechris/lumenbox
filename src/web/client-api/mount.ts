@@ -190,6 +190,7 @@ export function mountClientApi(server: {
     attention: (person, tasks) => attentionFor({
       // The open questions as the page's attention reads them (decisions.ts `questionsFor`, INV-2750): work an agent asked about waits on its person here too.
       principalId: person.id, identities: [...(principals.byId(person.id)?.identities ?? []), ...(principals.byId(person.id)?.aliases ?? [])],
+      ...(server.decisions.world.taskIsOf ? { owns: (kept: string) => server.decisions.world.taskIsOf!(kept, { principalId: person.id }) } : {}),
       tasks, questions: questionsFor(server.decisions.world, { all: false, sees: world.reachOf(person) }),
       nameOf: id => registry.tryGet(id)?.profile.name ?? principals.byId(id)?.name ?? id,
       agentIds: new Set(registry.list().map(agent => agent.id)), personIds: new Set(principals.list().flatMap(entry => [entry.id, ...entry.identities])),
