@@ -216,3 +216,18 @@ test("relocation allows an explicit install destination with the same basename",
   assert.ok("why" in stale);
   assert.match(stale.why, /scripts\/install\.sh.*vendor\/hello.*assets\/hello/);
 });
+
+test("skill-share/1 carries optional change note without altering SKILL.md and rejects over-long or secret-bearing notes (INV-3393)", async () => {
+  const held = new Map([["API_KEY", "vault-synthetic-note-secret-12345"]]);
+  const ok = await skillShare(JSON.stringify({ ...sample, note: "  Clarify account setup step  " }), held);
+  assert.ok("files" in ok);
+  assert.equal(ok.note, "Clarify account setup step");
+  assert.doesNotMatch(ok.files["SKILL.md"]!, /Clarify account setup step/);
+  const tooLong = await skillShare(JSON.stringify({ ...sample, note: "a".repeat(501) }), held);
+  assert.ok("code" in tooLong && tooLong.code === "invalid");
+  const badType = await skillShare(JSON.stringify({ ...sample, note: 123 }), held);
+  assert.ok("code" in badType && badType.code === "invalid");
+  const leaked = await skillShare(JSON.stringify({ ...sample, note: "Uses vault-synthetic-note-secret-12345" }), held);
+  assert.ok("code" in leaked && leaked.code === "credential");
+  assert.doesNotMatch(leaked.why, /vault-synthetic-note-secret/);
+});

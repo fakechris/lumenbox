@@ -25,7 +25,8 @@ import type { InboundMessage } from "../agents/admitted-message.ts";
 import type { BusEvent } from "../agents/bus.ts";
 import { ORG_SKILL_SETUP_LEDGER, setupLine, setupWarnings } from "./org-skill-setup.ts";
 import { attachOrgSkills, OrgSkillSync } from "./org-skill-sync.ts";
-import { ORG_SKILLS_LEDGER, OrgSkills, publishRefusal } from "./org-skills.ts";
+import { diffSkillFiles } from "./org-skill-diff.ts";
+import { MAX_NOTE_CHARS, ORG_SKILLS_LEDGER, OrgSkills, publishRefusal } from "./org-skills.ts";
 import { readShare } from "./skill-share.ts";
 import { skillWriteRefusal } from "./skill-contract.ts";
 import { loadSkills, type OrgSkillRoot, parseSkillFile, renderSkills, type Skill, SKILL_INDEX_CHARS } from "./skills.ts";
@@ -641,4 +642,74 @@ test("a portable offer reaches a second box after review and leaves both local h
   assert.equal(await installed(), undefined);
   assert.equal((await member.readFile(state)).content, "page 7");
   assert.equal((await author.readFile(state)).content, "page 41");
+});
+
+test("changelog notes with credential scanning and per-file diffs work across publish and offers (INV-3393)", () => {
+  const home = tempDir("org-skills-changelog-diff-");
+  try {
+    const held = new Map<string, string>([["ORG_TOKEN", "vault-synthetic-secret-987654321"]]);
+    const library = new OrgSkills(home, { mode: () => "organisation", held: () => held });
+    const v1Files = {
+      "SKILL.md": "---\nname: Release Notes\ndescription: Use when preparing release notes.\n---\n\nStep 1: gather changes.\nStep 2: write draft.\n",
+      "scripts/old.sh": "echo old\n",
+    };
+    const v2Files = {
+      "SKILL.md": "---\nname: Release Notes\ndescription: Use when preparing release notes.\n---\n\nStep 1: gather changes.\nStep 2: group by section.\nStep 3: write draft.\n",
+      "scripts/new.sh": "echo new\n",
+    };
+
+    // Credentials (vault values & token patterns) in changelog notes are refused without echoing secrets.
+    const ghPattern = `ghp_${"a1B2c3D4".repeat(5)}`;
+    for (const leakyNote of ["Uses vault-synthetic-secret-987654321", `Token ${ghPattern}`]) {
+      const badPub = library.publish("release-notes", v1Files, "p-admin", "upload", undefined, { note: leakyNote });
+      assert.equal(badPub.ok, false);
+      if (!badPub.ok) {
+        assert.equal(badPub.code, "credential");
+        assert.doesNotMatch(badPub.why, /vault-synthetic-secret|ghp_/);
+      }
+      const badOffer = library.offer("release-notes", v1Files, "p-ann", "box:b1/release-notes", { note: leakyNote });
+      assert.equal(badOffer.ok, false);
+      if (!badOffer.ok) assert.equal(badOffer.code, "credential");
+    }
+
+    // Re-check at approval time when a secret is added to the vault after the offer was submitted.
+    const laterOffer = library.offer("later-secret", v1Files, "p-ann", "box:b1/later-secret", { note: "Uses later-vault-secret-xyz123456" });
+    assert.ok(laterOffer.ok);
+    held.set("LATER_KEY", "later-vault-secret-xyz123456");
+    const laterDec = library.decideOffer(laterOffer.offer.id, "approved", "p-admin");
+    assert.equal(laterDec.ok, false);
+    if (!laterDec.ok) assert.equal(laterDec.code, "credential");
+
+    const pub1 = library.publish("release-notes", v1Files, "p-admin", "upload", undefined, { note: "Initial release" });
+    assert.ok(pub1.ok);
+    assert.equal(pub1.skill.note, "Initial release");
+
+    const tooLong = library.publish("release-notes", v2Files, "p-admin", "upload", undefined, { note: "x".repeat(MAX_NOTE_CHARS + 1) });
+    assert.equal(tooLong.ok, false);
+    if (!tooLong.ok) assert.equal(tooLong.code, "invalid");
+
+    const offerA = library.offer("release-notes", v2Files, "p-ann", "box:b1/release-notes", { note: "Group by section" });
+    assert.ok(offerA.ok);
+    assert.equal(offerA.offer.note, "Group by section");
+
+    const decA = library.decideOffer(offerA.offer.id, "approved", "p-admin");
+    assert.ok(decA.ok);
+    assert.equal(decA.skill?.version, 2);
+    assert.equal(decA.skill?.note, "Group by section");
+
+    const reopened = new OrgSkills(home, { mode: () => "organisation" });
+    assert.equal(reopened.get("release-notes")?.note, "Group by section");
+
+    const diff = diffSkillFiles(v1Files, v2Files);
+    assert.deepEqual(diff.added, ["scripts/new.sh"]);
+    assert.deepEqual(diff.removed, ["scripts/old.sh"]);
+    assert.deepEqual(diff.modified, ["SKILL.md"]);
+    assert.deepEqual(diff.unchanged, []);
+    const skillPatch = diff.files.find(f => f.path === "SKILL.md")!;
+    assert.equal(skillPatch.addedLines, 2);
+    assert.equal(skillPatch.removedLines, 1);
+    assert.match(skillPatch.patch, /\+Step 2: group by section\./);
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
 });
