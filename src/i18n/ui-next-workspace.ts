@@ -44,7 +44,7 @@ export const UI_NEXT_WORKSPACE: Record<string, readonly [zh: string, en: string]
   "ui.next.ctx.fill.images": ["图片", "Images"],
   "ui.next.ctx.fill.history": ["历史（未分类）", "History (not split)"],
   "ui.next.ctx.timeline": ["逐次请求", "Request by request"],
-  "ui.next.ctx.keys": ["▼ 压缩　✕ 失败　◆ 换模型　┄ 压缩线　空框：未记录　竖线：新回合", "▼ compacted　✕ failed　◆ model changed　┄ compaction line　empty box: not recorded　divider: new turn"],
+  "ui.next.ctx.keys": ["▼ 压缩　✕ 失败　◆ 换模型　┄ 压缩线　空框：未记录　竖线：新回合", "▼ compacted　✕ failed　◆ model changed　┄ compaction line　outline only: not recorded　divider: new turn"],
   "ui.next.ctx.below": ["下方小条", "Strip below"],
   "ui.next.ctx.duration": ["耗时", "Duration"],
   "ui.next.ctx.cache": ["缓存命中率", "Cache hit rate"],
