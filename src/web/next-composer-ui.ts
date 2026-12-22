@@ -8,12 +8,13 @@ export const NEXT_COMPOSER_JS = `
 var composer = { rows: [], at: 0, kind: "" }; // the skills read for the menu are the store's (store.ui.skillLoad, page-store.ts)
 // agent, configured, directory: this conversation's agent, read under its own sequence (request). mentioned: an @colleague
 // a send was checked for, under another (mentionRequest), so neither answer cancels or stands for the other (INV-2140).
-// A mention check belongs to the draft it was made for: a new draft, a send to this agent or a switch drops it, late or not.
+// A mention check belongs to the draft it was made for, named by chatComposer.key (agent and conversation): an edit, a send
+// to this agent or another key drops it, late or not.
 var modelReadiness = { agent: "", configured: null, request: 0, notice: null, picks: new Map(), directory: null, mentioned: null, mentionRequest: 0 };
 
 function refreshModelReadiness(agent) {
   var owner = chat.agentId, id = agent || owner;
-  if (id !== owner) return refreshMentionReadiness(id, owner);
+  if (id !== owner) return refreshMentionReadiness(id);
   var request = ++modelReadiness.request;
   modelReadiness.agent = owner; modelReadiness.configured = null; dropMentionReadiness();
   if (!id) return Promise.resolve(true);
@@ -23,12 +24,12 @@ function refreshModelReadiness(agent) {
   }, function () { return true; });
 }
 
-function refreshMentionReadiness(id, owner) {
+function refreshMentionReadiness(id) {
   dropMentionReadiness();
-  var request = modelReadiness.mentionRequest;
+  var request = modelReadiness.mentionRequest, key = chatComposer.key;
   return getJson("/api/model-readiness?agent=" + encodeURIComponent(id)).then(function (got) {
-    if (request === modelReadiness.mentionRequest && owner === chat.agentId) {
-      modelReadiness.mentioned = got.configured === false ? { agent: id, owner: owner } : null; renderModelNotice();
+    if (request === modelReadiness.mentionRequest && key === chatComposer.key) {
+      modelReadiness.mentioned = got.configured === false ? { agent: id, key: key } : null; renderModelNotice();
     }
     return got.configured !== false;
   }, function () { return true; });
@@ -114,7 +115,7 @@ function renderModelNotice() {
   }
   if (modelReadiness.agent !== chat.agentId) { modelReadiness.directory = null; refreshModelReadiness(); }
   if (typeof chatTarget === "function") { drawChatModel(); drawCapture(); }
-  var mentioned = modelReadiness.mentioned && modelReadiness.mentioned.owner === chat.agentId ? modelReadiness.mentioned.agent : "";
+  var mentioned = modelReadiness.mentioned && modelReadiness.mentioned.key === chatComposer.key ? modelReadiness.mentioned.agent : "";
   // One place for the sentence (INV-2311): while Getting started shows its model step, the footer says nothing; the words are the list's.
   notice.replaceChildren(); notice.hidden = modelReadiness.configured !== false && !mentioned || !!settings.listShowsModel;
   if (notice.hidden) return;

@@ -117,6 +117,20 @@ test("a late answer for an @colleague in an old draft neither hides this agent's
     assert.equal(posts, 0, `${late}: the old draft was not sent`);
     assert.equal(nodes.get("composer-text").value, "Hello Ada");
   }
+
+  // Another of Ada's conversations is opened while Rex's check is still out: the draft is swapped without an input event,
+  // and Rex's "not configured" belongs to the conversation it was asked from, not the one now open.
+  asked.length = 0;
+  nodes.get("composer-text").value = "@Rex hi";
+  const sending = vm.runInContext("sendMessage()", context);
+  await settle();
+  assert.deepEqual(asked.map(read => read.agent), ["rex"]);
+  vm.runInContext('chat.conversation = "weekly-report"; syncChatComposer(chatTarget());', context);
+  asked[0]!.answer({ configured: false });
+  await sending; await settle();
+  assert.deepEqual(state(), ["ada", true, true, false], "the late answer is dropped in the conversation now open");
+  assert.equal(notice().hidden, true, "no model notice in the other conversation");
+  assert.equal(posts, 0);
 });
 
 test("capture explains missing identity and ownership, and cannot reuse another agent's permission", () => {
