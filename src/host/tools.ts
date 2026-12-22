@@ -352,6 +352,8 @@ export interface ToolContext extends TellContext, CommentsContext {
   forwardedRequest?: string; routineRunId?: string; routineOriginOf?: RoutineRunOf;
   /** Optional poll/wait overrides for fork approval bubbling tests (INV-2603). */
   forkConsentOptions?: { pollMs?: number; waitMs?: number };
+  /** Told how long a call stood still for a person's answer while it ran (INV-3405). */
+  waitedOnPerson?: (ms: number) => void;
   /** Execution mode (`explore` read-only vs `execute`) and bound working dir for a fork child (INV-2605). */
   forkMode?: ForkMode;
   defaultCwd?: string;
