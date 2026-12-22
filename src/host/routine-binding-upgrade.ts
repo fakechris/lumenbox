@@ -81,7 +81,7 @@ function makeRunnerRecords(host: RunnerHost, options: RunnerOptions) {
   return {
     runners: records, wrote, runnersIn,
     deps: {
-      boundRunner: (slug: string, box: string = registry.box.id) => runnersIn(box).get(box, slug)?.runner,
+      binding: (slug: string, box: string = registry.box.id) => runnersIn(box).get(box, slug),
       heartbeatOf: (slug: string, box: string = registry.box.id) => { const id = heartbeatAgentOf(slug); return id !== undefined && boxOf(id) === box ? id : undefined; },
       canRun: (id: string, box: string = registry.box.id) => boxOf(id) === box && registry.tryGet(id)?.profile.hidden !== true,
     },
@@ -98,7 +98,7 @@ export type RunnerRecords = ReturnType<typeof runnerRecords>;
 /** The scheduler's three questions, asked of records that are made on first use. */
 export function runnerDeps(get: () => RunnerRecords): RunnerRecords["deps"] {
   return {
-    boundRunner: (slug, box) => get().deps.boundRunner(slug, box),
+    binding: (slug, box) => get().deps.binding(slug, box),
     heartbeatOf: (slug, box) => get().deps.heartbeatOf(slug, box),
     canRun: (id, box) => get().deps.canRun(id, box),
   };

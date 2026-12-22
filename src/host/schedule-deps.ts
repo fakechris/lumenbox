@@ -83,8 +83,8 @@ export interface SchedulerDeps {
   defaultAgent: (boxId?: string) => string | undefined;
   /** Resolves a name to an agent id, so `agent:` can be compared against the default. */
   resolveAgent?: (nameOrId: string, boxId?: string) => string | undefined;
-  /** The agent a routine was set to run as, from its record (routine-binding.ts). */
-  boundRunner?: (slug: string, boxId?: string) => string | undefined;
+  /** A routine's runner record (routine-binding.ts), when somebody has decided who runs it; no `runner` on it means the default agent. */
+  binding?: (slug: string, boxId?: string) => { runner?: string } | undefined;
   /** The agent whose built-in heartbeat this slug is. */
   heartbeatOf?: (slug: string, boxId?: string) => string | undefined;
   /** Whether this agent is still there to run in this sandbox. */

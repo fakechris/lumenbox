@@ -86,11 +86,11 @@ export async function setRoutineRunner(host: Orchestrator, access: Access, body:
   const { registry, scheduler } = host, home = registry.box.id, { slug, boxId, agentId } = body;
   const row = (await scheduler.status({ includeListeners: true })).find(r => r.slug === slug && (r.boxId ?? home) === boxId);
   if (!row || typeof boxId !== "string" || typeof slug !== "string" || !access.mayReadBox(boxId)) return { status: 404, body: apiError("routine-unknown", { slug: String(slug) }) };
-  const records = host.runners().runnersIn(boxId), current = records.get(boxId, slug)?.runner;
+  const records = host.runners().runnersIn(boxId), record = records.get(boxId, slug), current = record?.runner;
   const agent = typeof agentId === "string" && agentId !== "" ? registry.tryGet(agentId) : undefined;
   if (agentId !== undefined && agentId !== "" && (!agent || agent.profile.hidden || registry.boxOf(agent.id).id !== boxId)) return { status: 403, body: apiError("box-not-yours") };
   const drives = (id: string) => access.mayReadAgent(id) && access.canDrive(id);
-  if ((agent && !drives(agent.id)) || (current !== undefined && registry.has(current) && !drives(current)) || (!agent && current === undefined)) return { status: 403, body: apiError("box-not-yours") };
+  if ((agent && !drives(agent.id)) || (current !== undefined && registry.has(current) && !drives(current)) || (!agent && record === undefined)) return { status: 403, body: apiError("box-not-yours") };
   records.set(boxId, slug, agent?.id, { kind: "person", id: person }, "assigned");
   return { status: 200, body: { ok: true, slug, boxId, agentId: agent?.id ?? null } };
 }

@@ -7,8 +7,10 @@
  * written at the three places where somebody with the right to say so says it: an agent saving
  * its own routine, a person creating one on the page, and a person assigning a runner.
  *
- * `runner` absent means the routine runs as its sandbox's default agent, whoever that is on the
- * day. `by` is who decided, with its kind written down instead of read from the shape of an id.
+ * A record with no `runner` is a decision too: the routine runs as its sandbox's default agent,
+ * whoever that is on the day. No record at all means nobody has decided. The two are different
+ * facts and are read differently (routine-runner.ts). `by` is who decided, with its kind written
+ * down instead of read from the shape of an id.
  */
 
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
@@ -30,7 +32,7 @@ export interface RunnerBinding {
   at: string;
 }
 
-type Row = RunnerBinding | { box: string; upgraded: string };
+type Row = RunnerBinding | { box: string; upgraded: string } | { box: string; slug: string; forgotten: string };
 
 const keyOf = (box: string, slug: string) => JSON.stringify([box, slug]);
 
@@ -46,11 +48,12 @@ export class RoutineRunners {
     if (path === null || !existsSync(path)) return;
     for (const line of readFileSync(path, "utf8").split("\n")) {
       if (line.trim() === "") continue;
-      let row: Partial<RunnerBinding> & { upgraded?: string };
+      let row: Partial<RunnerBinding> & { upgraded?: string; forgotten?: string };
       // A torn line costs that record, not the file.
       try { row = JSON.parse(line) as typeof row; } catch { continue; }
       if (typeof row.box !== "string") continue;
       if (typeof row.upgraded === "string") { this.upgradedBoxes.add(row.box); continue; }
+      if (typeof row.slug === "string" && typeof row.forgotten === "string") { this.rows.delete(keyOf(row.box, row.slug)); continue; }
       const by = row.by;
       if (typeof row.slug !== "string" || by === undefined || typeof by.id !== "string" || (by.kind !== "agent" && by.kind !== "person" && by.kind !== "host")) continue;
       this.rows.set(keyOf(row.box, row.slug), {
@@ -72,6 +75,13 @@ export class RoutineRunners {
     return row;
   }
 
+  /** The routine this record was about is gone and another was made at its name: nobody has decided for the new one. */
+  forget(box: string, slug: string): void {
+    if (!this.rows.has(keyOf(box, slug))) return;
+    this.append({ box, slug, forgotten: this.now().toISOString() });
+    this.rows.delete(keyOf(box, slug));
+  }
+
   /** Whether the routines that existed before this ledger have been given their records in this sandbox. */
   upgraded(box: string): boolean {
     return this.upgradedBoxes.has(box);
@@ -91,26 +101,29 @@ export class RoutineRunners {
 }
 
 /**
- * What an agent saving a routine's file does to its record. The file's `agent:` line is the
- * agent's request; it is honoured here, where the host knows who is asking, and never read again
- * to decide who runs.
+ * What an agent saving a routine's file does to its record: it decides once, when the routine is made or when nobody
+ * has decided yet, and never again. The file's `agent:` line is read here, at that one moment, as the maker's request.
  *
- * An agent decides for a routine it made, or one nobody has decided for. Naming itself binds the
- * routine to it; naming nobody leaves it to the default agent; naming someone else binds nothing,
- * because that would be borrowing. A routine somebody else decided for is not changed by a write.
+ * Naming itself (by id, or by the name it has that day) binds the routine to it. Naming nobody leaves a routine it
+ * makes to the default agent. Naming someone else decides nothing, because that would be borrowing: the routine stays
+ * undecided and is refused with the way out.
+ *
+ * After that a save changes nothing here, whoever saves and whatever the file says: an edit to the text, a script
+ * beside it, a line still carrying the agent's old name after a rename. The file says what the routine does; who runs
+ * it is changed by setting it (POST /api/schedules/runner), not by writing.
  */
 export function agentSaved(
   runners: RoutineRunners,
   input: { box: string; slug: string; agentId: string; agentName: string; asks: string | undefined; born: boolean },
 ): RunnerBinding | undefined {
   const current = runners.get(input.box, input.slug);
-  const own = current === undefined || (current.by.kind === "agent" && current.by.id === input.agentId);
-  // Made anew where an older routine was: the earlier record was about that one.
-  if (!own && !input.born) return current;
-  const asked = input.asks?.trim();
-  const self = asked !== undefined && asked !== "" && (asked === input.agentId || asked.toLowerCase() === input.agentName.trim().toLowerCase());
-  const runner = self ? input.agentId : undefined;
-  if (!input.born && current !== undefined && current.runner === runner) return current;
-  if (!input.born && current === undefined && runner === undefined) return undefined;
-  return runners.set(input.box, input.slug, runner, { kind: "agent", id: input.agentId }, "agent-write");
+  if (current !== undefined && !input.born) return current;
+  const asked = input.asks?.trim() ?? "";
+  const self = asked !== "" && (asked === input.agentId || asked.toLowerCase() === input.agentName.trim().toLowerCase());
+  const by: BindingActor = { kind: "agent", id: input.agentId };
+  if (self) return runners.set(input.box, input.slug, input.agentId, by, "agent-write");
+  if (input.born && asked === "") return runners.set(input.box, input.slug, undefined, by, "agent-write");
+  // Made anew where an older routine was, naming someone else: the earlier record was about that one, and nobody has decided for this one.
+  if (input.born) runners.forget(input.box, input.slug);
+  return undefined;
 }

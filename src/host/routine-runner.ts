@@ -4,8 +4,8 @@ export interface RunnerDeps {
   defaultAgent: (boxId?: string) => string | undefined;
   /** Resolves the name or id in a file's `agent:` line, for a routine nobody has decided a runner for. */
   resolveAgent?: (nameOrId: string, boxId?: string) => string | undefined;
-  /** The agent this routine was set to run as, when somebody set one. */
-  boundRunner?: (slug: string, boxId?: string) => string | undefined;
+  /** This routine's record, when somebody has decided who runs it. A record naming no runner says: the sandbox's default agent. */
+  binding?: (slug: string, boxId?: string) => { runner?: string } | undefined;
   /** The agent whose built-in heartbeat this slug is. The host makes those; a folder cannot be one. */
   heartbeatOf?: (slug: string, boxId?: string) => string | undefined;
   /** Whether this agent is still there to run in this sandbox. */
@@ -18,13 +18,15 @@ const ASSIGN = "A person who directs that agent can set it with POST /api/schedu
 export function decideRunner(deps: RunnerDeps, skill: { slug: string; runAs?: string; boxId?: string }, display: (id: string) => string): { agent?: string; reason?: string; bound?: true } {
   const own = deps.heartbeatOf?.(skill.slug, skill.boxId);
   if (own !== undefined) return { agent: own, bound: true };
-  const bound = deps.boundRunner?.(skill.slug, skill.boxId);
-  if (bound !== undefined) {
-    return deps.canRun?.(bound, skill.boxId) === false
-      ? { reason: `${display(bound)}, the agent set to run this automation, is no longer available in this sandbox. ${ASSIGN}` }
-      : { agent: bound, bound: true };
-  }
-  return newRunner(deps, skill.runAs, skill.boxId, display);
+  const record = deps.binding?.(skill.slug, skill.boxId);
+  // Nobody has decided: the file's request is all there is, and it is honoured only where it borrows nothing.
+  if (record === undefined) return newRunner(deps, skill.runAs, skill.boxId, display);
+  // Somebody decided. From here the file's `agent:` line is not read: what it says is content, and content does not choose who runs.
+  const bound = record.runner;
+  if (bound === undefined) return newRunner(deps, undefined, skill.boxId, display);
+  return deps.canRun?.(bound, skill.boxId) === false
+    ? { reason: `${display(bound)}, the agent set to run this automation, is no longer available in this sandbox. ${ASSIGN}` }
+    : { agent: bound, bound: true };
 }
 
 /** Who a routine nobody has set a runner for runs as, and so who a routine made on the page may be given: the default agent, asked for or not. */

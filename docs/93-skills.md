@@ -470,29 +470,40 @@ a listener and every page read that record and nothing else. Who created the fol
 wrote into it are not consulted; the write ledger (`skill-provenance.jsonl`) is kept as an
 observation only.
 
+The file says what a routine does. The record says who runs it. Once a record exists the file's
+`agent:` line is not read again to decide a runner, and no save changes the record.
+
 A record is written in three places:
 
-- **An agent saves its own routine.** When an agent writes a routine's `SKILL.md` (by a file tool,
-  or by a shell command the host compared before and after), the file's `agent:` line is that
-  agent's request. Naming itself, by id or by its current name, sets the routine to run as it.
-  Naming nobody leaves it to the sandbox's default agent. An agent decides only for a routine it
-  made or one nobody has decided for.
+- **An agent makes a routine.** When an agent first writes a routine's `SKILL.md` (by a file tool,
+  or by a shell command the host compared before and after), the file's `agent:` line is its
+  request, read once. Naming itself, by id or by the name it has that day, sets the routine to run
+  as it. Naming nobody sets it to follow the sandbox's default agent. Naming another agent decides
+  nothing: the routine has no record and is refused with the way out. The same holds for an
+  agent's save of a routine nobody has decided for yet. Any later save, by anyone, decides nothing.
 - **A person makes a routine on the page.** It is set to run as the agent it was made for, which
   is the sandbox's default agent at that moment, and stays with that agent if the default changes.
 - **A person assigns a runner.** `POST /api/schedules/runner` with `slug`, `boxId` and `agentId`
-  (empty `agentId`: back to the default agent). The person must direct the agent they name, and the
-  agent the routine is set to run as now when there is one.
+  (empty `agentId`: follow the sandbox's default agent, which is a decision and is recorded as
+  one). The person must direct the agent they name, and the agent the routine is set to run as now
+  when there is one. This is also how a routine's runner is changed after it was made.
+
+A record that names no agent and no record at all are different facts. The first means somebody
+decided the routine follows the default agent, whatever its file says. The second means nobody
+has decided, and the file's request is honoured only if it asks for the default agent.
 
 What follows from that, case by case:
 
 | What happens | Result |
 |---|---|
 | Another agent edits any file in the folder, by any means | The runner does not change. Approvals to send outward are still tied to the folder's content and are asked for again (`routine-grants.ts`). |
-| Another agent changes the `agent:` line, or removes it | The runner does not change. |
+| Any agent, the routine's own included, changes the `agent:` line or removes it | The runner does not change. |
+| The routine's agent is renamed and goes on editing a file that still carries its old name | The runner does not change and the routine keeps running. |
+| A person sets it back to the default agent while the file still names another | It runs as the default agent, and follows the default when that changes. |
 | The folder is copied | The copy is a new routine with no record. If its file names an agent other than the default it does not run, and the refusal says how to set one; without the line it runs as the default agent. A copy made by an agent through a tool or a compared shell command is that agent's new routine. |
-| The folder is removed and a routine is made again under the same name | A new routine: the record is replaced by whatever its maker may decide. One recreated by hand, unseen by the host, keeps the old record until somebody assigns another. |
+| The folder is removed and a routine is made again under the same name | A new routine: the record is replaced by what its maker may decide, and dropped when the maker names another agent. One recreated by hand, unseen by the host, keeps the old record until somebody assigns another. |
 | The agent is renamed | Nothing changes: the record holds the id. A newcomer taking the old name takes no routine. |
-| The sandbox's default agent changes | Routines with a record keep their agent. Routines nobody set a runner for follow the new default. |
+| The sandbox's default agent changes | Routines set to an agent keep it. Routines set to follow the default, and routines nobody decided for, follow the new default. |
 | The agent is removed or hidden | The routine does not run and says so, until a person assigns another. |
 | A routine with no record names an agent in its file | It runs only if that agent is the default. Naming another agent would borrow its permissions. |
 
@@ -507,5 +518,9 @@ once per sandbox and is marked in the file.
 
 **What the host does not guarantee.** Agents in one sandbox share its files. The record says who
 runs a routine, not that its content is what that agent wrote: another agent in the sandbox can
-change what the routine's files say. What a run may send outward stays tied to the content a person
-approved.
+change what the routine's files say, and the routine then runs the changed content as its recorded
+agent, with that agent's permissions. The sends the host itself performs for a routine (its declared
+outward routes) stay tied to the content a person approved and are asked for again when it changes.
+That is all the re-approval covers: anything else the changed content does from inside the sandbox,
+other network use included, is not asked for again. This is the trust boundary of a shared sandbox;
+agents that must not be able to change each other's routines belong in different sandboxes.

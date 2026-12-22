@@ -37,7 +37,7 @@ function world() {
   const deps = {
     defaultAgent: (box = "box1") => routineDefault(registry, box),
     resolveAgent: (name: string, box?: string) => resolveRoutineAgent(registry, name, box),
-    boundRunner: (slug: string, box = "box1") => runners.get(box, slug)?.runner,
+    binding: (slug: string, box = "box1") => runners.get(box, slug),
     heartbeatOf: (slug: string, box = "box1") => { const id = heartbeatAgentOf(slug); return id !== undefined && inBox(id, box) ? id : undefined; },
     canRun: inBox,
   };
@@ -68,13 +68,42 @@ test("an agent's own routine runs as it; nobody else's edit, by any means, chang
   assert.equal(w.runs("digest", "Bo"), "Mia", "naming himself in Mia's routine does not take it");
   w.saves(w.bo, "digest", undefined);
   assert.equal(w.runs("digest"), "Mia", "nor does deleting the line");
-  // Mia herself drops the line: it is hers to hand to the default agent, and to take back.
+  // Mia's own later saves decide nothing either: the file says what the routine does, the record says who runs it.
   w.saves(w.mia, "digest", undefined);
-  assert.equal(w.runs("digest"), "Ada");
-  w.saves(w.mia, "digest", "a-mia");
-  assert.equal(w.runs("digest", "a-mia"), "Mia");
+  assert.equal(w.runs("digest"), "Mia", "dropping the line is an edit, not a hand-over");
+  w.saves(w.mia, "digest", "Bo");
+  assert.equal(w.runs("digest", "Bo"), "Mia", "nor is writing another name");
   w.restart();
-  assert.equal(w.runs("digest", "a-mia"), "Mia", "the record is on disk");
+  assert.equal(w.runs("digest", "Bo"), "Mia", "the record is on disk");
+});
+
+test("set, save, then schedule: a rename followed by an edit, and a person's return to the default, each run as decided", () => {
+  const w = world();
+  // Mia makes it, is renamed, and goes on maintaining it with the old name still in the file.
+  w.saves(w.mia, "digest", "Mia", true);
+  w.mia.profile.name = "Mira";
+  assert.equal(w.runs("digest", "Mia"), "Mira");
+  w.saves(w.mia, "digest", "Mia");
+  assert.equal(w.runs("digest", "Mia"), "Mira", "her edit after the rename does not stop her routine");
+  w.saves(w.bo, "digest", "Mia");
+  assert.equal(w.runs("digest", "Mia"), "Mira", "nor does a colleague's");
+
+  // A person says: the default agent. That is a decision, not the absence of one, though the file still asks for Mia.
+  w.runners().set("box1", "digest", undefined, { kind: "person", id: "p-cy" }, "assigned");
+  assert.equal(w.runs("digest", "Mia"), "Ada", "it runs as the default agent, not refused");
+  assert.equal(decideRunner(w.deps, { slug: "digest", runAs: "Mia", boxId: "box1" }, w.nameOf).bound, undefined, "and is recorded as a default run");
+  w.saves(w.mia, "digest", "Mira");
+  assert.equal(w.runs("digest", "Mira"), "Ada", "a save naming herself does not take it back: setting it does");
+  publishBinding(routineDefaultPath(w.root, "box1"), { box: "box1", agent: "a-bo", name: "Bo", source: "admin", at: new Date().toISOString() }, true);
+  assert.equal(w.runs("digest", "Mira"), "Bo", "following the default means following it when it changes");
+  w.restart();
+  assert.equal(w.runs("digest", "Mira"), "Bo", "the decision is on disk, distinct from no record");
+  assert.equal(w.runs("never-decided", "Mira"), "refused", "where nobody decided, the file's request for another agent is still refused");
+
+  // An agent making a routine that names nobody decides too: the default agent, and later lines in the file do not change it.
+  w.saves(w.mia, "notes", undefined, true);
+  w.saves(w.mia, "notes", "Mira");
+  assert.equal(w.runs("notes", "Mira"), "Bo");
 });
 
 test("naming another agent borrows nothing; a copy has no record; a routine made anew at an old name starts over", () => {

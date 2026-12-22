@@ -52,5 +52,13 @@ test("assigning a runner: the person must direct the agent they name and the one
   assert.deepEqual(records.get("box1", "digest"), { ...records.get("box1", "digest")!, runner: "a-mia", by: { kind: "person", id: "p-cy" }, how: "assigned" });
   assert.equal(await set(["a-mia"], { agentId: "" }, null), 200, "back to the default agent, by the operator of an installation nobody signs in to");
   assert.deepEqual([records.get("box1", "digest")?.runner, records.get("box1", "digest")?.by.id], [undefined, "p-operator"]);
-  assert.equal(await set(["a-mia"], { agentId: "" }), 403, "nothing is set and nothing is named: there is no decision to record");
+  // What the scheduler does next, read the way it reads it: the default agent runs it, though the file still asks for Mia.
+  const { decideRunner } = await import("../host/routine-runner.ts");
+  const next = () => decideRunner({ defaultAgent: () => "a-ada", resolveAgent: name => (name === "Mia" ? "a-mia" : undefined), binding: slug => records.get("box1", slug), canRun: () => true }, { slug: "digest", runAs: "Mia", boxId: "box1" }, id => id);
+  assert.deepEqual(next(), { agent: "a-ada" }, "the answer was 200 and the next run is the default agent's, not a refusal");
+  assert.equal(await set(["a-ada", "a-mia"], { agentId: "a-mia" }), 200);
+  assert.deepEqual(next(), { agent: "a-mia", bound: true });
+  records.forget("box1", "digest");
+  assert.equal(await set(["a-mia"], { agentId: "" }), 403, "nobody has decided and nobody is named: there is no decision to record");
+  assert.match(next().reason ?? "", /nobody with the right to has set it/, "and an undecided routine asking for another agent is still refused");
 });

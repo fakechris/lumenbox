@@ -668,7 +668,7 @@ test("a routine runs as the agent its record names, and a file's own word for it
     },
     defaultAgent: () => "agent-ops",
     resolveAgent: name => ({ Ada: "agent-ada", Bob: "agent-bob", Ops: "agent-ops" })[name],
-    boundRunner: slug => ({ "adas-brief": "agent-ada" } as Record<string, string>)[slug],
+    binding: slug => (slug === "adas-brief" ? { runner: "agent-ada" } : undefined),
     now: () => clock,
     log: line => lines.push(line),
     path: null,
@@ -706,7 +706,7 @@ test("webhooks and manual schedules read the same runner as the timer", async ()
   const authored = new Scheduler({
     due: async () => [skills[2]!], hooked: async () => [skills[2]!],
     defaultAgent: () => "ada", resolveAgent: () => "quinn",
-    boundRunner: () => "quinn",
+    binding: () => ({ runner: "quinn" }),
     run: async agent => { runs.push(agent); }, path: null,
   });
   assert.equal((await authored.runNow("routine-2")).ok, true);
