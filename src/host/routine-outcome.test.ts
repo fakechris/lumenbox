@@ -5,7 +5,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { rmSync } from "node:fs";
+import { rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { AgentRegistry } from "../agents/registry.ts";
 import { routinePolicy, historicalState, historicalRecall, runBoundary } from "./routine-authority.ts";
@@ -81,6 +81,19 @@ test("policy inspection returns the offered snapshot without declaring an outcom
   assert.equal(run.declared, undefined);
   run.state = "ended";
   assert.ok(inspect().isError);
+
+  // Grant records that cannot be read are said as such, never as an approval a person could give (INV-3117).
+  const corrupt = join(dir, "corrupt.jsonl");
+  writeFileSync(corrupt, "{\"kind\":\"routine-grant-appr\n");
+  const unreadable = new RoutineGrantLedger({ path: corrupt });
+  const view = (await routinePolicy({ state: "taken", hostOutbound: true, routineSlug: slug }, agentId, boxId, {
+    routineOutbound: { declared: async () => declared, resolve: async () => ({ slug, boxId, contentHash, declared, dir, files }) },
+    policy: { checkRoutineOutbound: check => unreadable.verify(check) },
+  })).describe([{ name: ROUTINE_OUTCOME_TOOL }]);
+  assert.match(view.text, /"ops"\] cannot be verified/);
+  assert.match(view.text, /grant records cannot be verified/);
+  assert.doesNotMatch(view.text, /requires owner approval|require approval/);
+  assert.notEqual(view.stamp.generation, initial.stamp.generation, "a different fact from 'not yet approved'");
 });
 
 test("ReportRoutineOutcome validates outcomes, requires reasons on blocked/failed, and refuses non-routine conversations", () => {
