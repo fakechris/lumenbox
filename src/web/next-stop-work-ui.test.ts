@@ -8,6 +8,7 @@ import { test } from "node:test";
 import vm from "node:vm";
 import { NEXT_PANEL_JS } from "./next-panel-ui.ts";
 import { NEXT_STOP_WORK_JS } from "./next-stop-work-ui.ts";
+import { NEXT_SPLIT_MENU_JS } from "./next-split-menu-ui.ts";
 import { tr } from "../i18n/messages.ts";
 import { UI_NEXT_STOP_WORK } from "../i18n/ui-next-stop-work.ts";
 
@@ -35,10 +36,10 @@ function panel(preview: Record<string, unknown>) {
     el: (tag: string, cls?: string, text?: string) => new Node(tag, cls, text ?? ""), t, tCount, agentName: (id: string) => id,
     settings: { me: { role: "driver", identity: "ding:dee" } }, canOperateInstallation: () => false, canDriveAgents: () => true,
     getJson: () => Promise.resolve(preview), postJson: (path: string, body: unknown) => { posts.push({ path, body: JSON.parse(JSON.stringify(body)) }); return Promise.resolve({}); },
-    toast: (text: string) => toasts.push(text), failed: (error: Error) => { throw error; }, loadPanel: () => {}, refreshSoon: () => {}, readAgain: () => {}, store: { ui: { forms: {} } }, // the forms a person has open (page-store.ts) renderPanel: () => {},
+    toast: (text: string) => toasts.push(text), failed: (error: Error) => { throw error; }, loadPanel: () => {}, refreshSoon: () => {}, readAgain: () => {}, store: { ui: { forms: {} } }, document: { querySelectorAll: () => [] }, // the forms a person has open (page-store.ts) renderPanel: () => {},
     updateTask: (_id: string, change: unknown, said: string) => { dropped.push(change); toasts.push(said); },
   });
-  vm.runInContext(NEXT_STOP_WORK_JS, context);
+  vm.runInContext(`${NEXT_SPLIT_MENU_JS}\n${NEXT_STOP_WORK_JS}`, context);
   const task = { id: "t1", title: "Quarterly report", requester: "ding:dee", assigneeId: "ada" };
   const acts = new Node("div", "acts");
   const menu = vm.runInContext("stopWorkMenu", context)(task, acts) as Node;
@@ -106,10 +107,10 @@ test("an old record with no root to cancel is dropped as the work the button was
     settings: { me: { role: "driver", identity: "ding:dee" } }, canOperateInstallation: () => false, canDriveAgents: () => true,
     getJson: () => new Promise(resolve => { answer = resolve; }),
     postJson: (path: string, body: unknown) => { posts.push({ path, body: JSON.parse(JSON.stringify(body)) }); return Promise.resolve({}); },
-    toast: () => {}, failed: (error: Error) => { throw error; }, refreshSoon: () => {}, readAgain: () => {}, store: { ui: { forms: {} } }, // the forms a person has open (page-store.ts)
+    toast: () => {}, failed: (error: Error) => { throw error; }, refreshSoon: () => {}, readAgain: () => {}, store: { ui: { forms: {} } }, document: { querySelectorAll: () => [] }, // the forms a person has open (page-store.ts)
   });
   // The panel's own updateTask, not a stand-in: which work the request names is what is asked here.
-  vm.runInContext(`${NEXT_PANEL_JS}\n${NEXT_STOP_WORK_JS}\nloadPanel = function () {};`, context);
+  vm.runInContext(`${NEXT_PANEL_JS}\n${NEXT_SPLIT_MENU_JS}\n${NEXT_STOP_WORK_JS}\nloadPanel = function () {};`, context);
   vm.runInContext('panel.taskId = "t1"', context);
   const acts = new Node("div", "acts");
   const menu = vm.runInContext("stopWorkMenu", context)({ id: "t1", title: "Quarterly report", requester: "ding:dee", assigneeId: "ada" }, acts) as Node;

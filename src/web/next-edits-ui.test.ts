@@ -128,10 +128,10 @@ test("the work's \"…\" menu and the stop confirmation stay open when the panel
   const store = { ui: { forms: {} as Record<string, unknown> } };
   const preview = { token: "tok", resources: [{ kind: "fork", id: "f1" }, { kind: "pause", id: "a1" }], participants: [] };
   const globals: Record<string, unknown> = {
-    el, t: (key: string) => key, tCount: (key: string, n: number) => `${key}:${n}`, store, agentName: () => "Ada", renderPanel() {}, loadPanel() {}, readAgain() {}, toast() {}, failed(error: Error) { throw error; },
+    el, t: (key: string) => key, tCount: (key: string, n: number) => `${key}:${n}`, store, document: { querySelectorAll: () => [] }, agentName: () => "Ada", renderPanel() {}, loadPanel() {}, readAgain() {}, toast() {}, failed(error: Error) { throw error; },
     getJson: () => Promise.resolve(preview), postJson: () => Promise.resolve({}), updateTask() {},
   };
-  const page = pageFunctions(["stopWorkGroup", "stopWorkCuts", "stopWorkKeeps", "stopWorkMenu", "stopWorkStart", "stopWorkHeld", "stopWorkConfirm", "stopWorkSend"], globals);
+  const page = pageFunctions(["wireSplitMenu", "placeSplitMenu", "closeSplitMenus", "stopWorkGroup", "stopWorkCuts", "stopWorkKeeps", "stopWorkMenu", "stopWorkStart", "stopWorkHeld", "stopWorkConfirm", "stopWorkSend"], globals);
   (globals as { STOP_WORK_GROUPS: unknown }).STOP_WORK_GROUPS = { pause: "approval" };
   (globals as { STOP_WORK_ORDER: unknown }).STOP_WORK_ORDER = ["fork", "approval", "other"];
   const task = { id: "t1", title: "Quarterly report" };

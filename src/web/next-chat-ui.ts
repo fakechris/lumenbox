@@ -790,7 +790,7 @@ function loadThread() {
     chatReadFinish(read, snapshot, function (entries) {
     // Whether a turn is in flight is asked of this conversation, not of the agent: a turn in one of its topics is not one here (INV-2853).
     var busy = !!storeRunningIn(store, id, chat.conversation);
-    if (chat.loadedFor !== id) { chat.jump = true; chat.live = busy && next.agents[id] ? { text: "", doing: doingNow(next.agents[id]) } : null; }
+    if (chat.loadedFor !== id) { chat.jump = true; chat.live = busy && next.agents[id] ? { text: "", doing: doingNow(next.agents[id]), step: true } : null; }
     var merged = withSent(entries, chat.sent, id, chat.conversation, busy); chat.sent = merged.sent; // INV-2367
     // What the record does not hold yet waits at the end, below what the agent is saying now, whatever the record holds above it (INV-2495).
     chat.entries = merged.entries.filter(function (entry) { return !entry.unread && !entry.sending; }); chat.unread = merged.entries.filter(function (entry) { return entry.unread || entry.sending; });
@@ -950,15 +950,16 @@ function applyChatEvent(event) {
       flushedAside = true;
     }
     chat.live.text = ""; delete chat.live.at; chat.live.doing = (event.phrase && (event.phrase["{{@locale}}"] || event.phrase.en)) || event.tool || "";
+    chat.live.step = true; // a tool's step, said as going on (liveBarText); the host's own lines below are whole sentences
     if (flushedAside || !patchLiveInPlace()) render();
   }
   else if (event.type === "retrying" && chat.live) {
     if (event.discardPartial) { chat.live.text = ""; delete chat.live.at; }
-    chat.live.doing = t("ui.next.chat.retrying", { n: event.attempt });
+    chat.live.doing = t("ui.next.chat.retrying", { n: event.attempt }); chat.live.step = false;
     if (!patchLiveInPlace()) render();
   }
-  else if (event.type === "compacted" && chat.live) { chat.live.doing = t("ui.next.chat.compacted"); if (!patchLiveInPlace()) render(); }
-  else if (event.type === "turn_budget_hit" && chat.live) { chat.live.doing = t("ui.next.chat.budget", { n: event.limit }); if (!patchLiveInPlace()) render(); }
+  else if (event.type === "compacted" && chat.live) { chat.live.doing = t("ui.next.chat.compacted"); chat.live.step = false; if (!patchLiveInPlace()) render(); }
+  else if (event.type === "turn_budget_hit" && chat.live) { chat.live.doing = t("ui.next.chat.budget", { n: event.limit }); chat.live.step = false; if (!patchLiveInPlace()) render(); }
   else if (event.type === "turn_interrupted" && chatStopping()) { if (!patchLiveInPlace()) render(); } // stopping: the line stays until it has ended
   else if (event.type === "turn_finished" || event.type === "turn_failed" || event.type === "turn_interrupted") {
     // What it was saying stays where it is until the record holding it is read, which puts the record's copy in its place (INV-2767).

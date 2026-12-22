@@ -57,6 +57,7 @@ export const UI_NEXT_UNREAD: Record<string, readonly [string, string]> = {
   "ui.local.cliFallback": ["在桌面端打开此对话或前往「设置 → 本机」即可选择目录并授权。", "Open this conversation in the desktop app or go to Settings → This computer to connect a folder."],
   "ui.next.chat.interrupting": ["正在打断…", "Interrupting…"],
   "ui.next.chat.interruptingStep": ["等{name}完成「{step}」…", "Waiting for {name} to finish {step}…"],
+  "ui.next.chat.doingStep": ["正在{step}…", "{step}…"], // a step said as going on, not as a link to press (INV-2568)
   "ui.next.chat.notDelivered": ["{name}没有收到这条", "{name} did not get this"],
   "ui.next.chat.jumpLatest": ["↓ 最新消息", "↓ Latest"],
   "ui.next.chat.jumpNew": ["↓ {n}条新消息", "↓ {n} new"],

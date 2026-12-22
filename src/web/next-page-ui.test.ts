@@ -560,6 +560,8 @@ const fakeEl = (_tag: string, cls = "", text = ""): Fake => {
 /** A card's own parts and, after them, what it folds behind "Show more" in the entry above the box (INV-2422). */
 const seen = (card: Fake): Fake[] => [...card.kids, ...(card.more?.kids ?? [])];
 const cardMore = pageFunction("cardMore", { el: fakeEl }), kept = pageFunction("kept", {});
+/** The page's one rule for a split button's menu (next-split-menu-ui.ts); closing the other menus is the test's to watch. */
+const wireSplit = (closeSplitMenus: () => void = () => {}) => pageFunction("wireSplitMenu", { closeSplitMenus, placeSplitMenu: () => {} });
 
 test("the working line says what the tool is doing in the reader's language, never the phrase object", async () => {
   const f = chatComposerTest();
@@ -575,6 +577,10 @@ test("the working line says what the tool is doing in the reader's language, nev
   const doingNow = pageFunction("doingNow", { chat: { conversation: "main" } }) as (agent: unknown) => string;
   const on = (conversation: string) => ({ facts: { doing: { conversation, phrase: { en: "running a command (python)", zh: "运行命令(python)" } } } });
   assert.deepEqual([doingNow(on("main")), doingNow(on("goal-3")), doingNow({ facts: {} })], ["running a command (python)", "", ""]);
+  // INV-2568: the line is a state, not a link — a step is said as going on ("正在查看后台任务…"); the host's own sentences are said as they are.
+  const line = (live: Record<string, unknown>) => (pageFunction("liveBarText", { chat: { live }, chatStopping: () => false, ownTurn: () => true, t: (key: string, values?: Record<string, string>) => tr(key, "zh", values) }) as (agent: unknown) => string)({ name: "Ada" });
+  assert.deepEqual([line({ doing: "查看后台任务", step: true }), line({ doing: "连接出了点问题，正在重试（第2次）", step: false })], ["正在查看后台任务…", "连接出了点问题，正在重试（第2次）"]);
+  assert.equal((f.chat.live as { step?: boolean }).step, true, "a tool's step is marked as one");
   // INV-2380: what it said before a step stayed on screen only until the step began, then came back when the turn ended.
   vm.runInContext("chatEvent", f.context)({ agentId: "ada", conversation: "main", type: "text", delta: "能建。我先看一下任务板。" });
   say({ type: "tool_start", tool: "Tasks" });
@@ -3384,7 +3390,7 @@ test("a request the agent wrote is the card: its title, its sentences, and the b
   let newest: { id: string } | null = null, focused = 0; // what typing below answers (typedAnswers), and presses of the line that put the cursor there
   const replyOn = (row: { id: string }) => { need.replying = row.id; };
   const replyBelow = pageFunction("replyBelow", { ...shared, typedAnswers: () => newest, replyOn, stopReplying: () => { need.replying = ""; }, $: () => ({ focus: () => { focused++; } }) });
-  const needActs = pageFunction("needActs", { ...shared, nextNeedOf: nextLogic.nextNeedOf, laterButton, sayNeed, replyOn, replyBelow });
+  const needActs = pageFunction("needActs", { ...shared, nextNeedOf: nextLogic.nextNeedOf, laterButton, sayNeed, replyOn, replyBelow, wireSplitMenu: wireSplit() });
   const needInto = pageFunction("needInto", { ...shared, nextNeedOf: nextLogic.nextNeedOf, askBlock, askBrief, receiptLine, embedInto, needActs });
   const needCard = pageFunction("needCard", { ...shared, needInto, openPanel: () => {} }) as (row: unknown) => Fake;
   const sent = (): [string, Record<string, unknown>] => JSON.parse(JSON.stringify(posted.pop())); // the page's own objects, as plain ones
@@ -3668,7 +3674,7 @@ test("an answered consent is one line saying what, for how long, who and when; p
   const unknown = consentPhrases("linear__create_issue", { title: "x".repeat(400) });
   assert.ok(unknown.en.startsWith("create_issue on linear {") && unknown.en.length < 120 && unknown.zh.startsWith("linear 的 create_issue"), unknown.en);
   assert.equal(consentWords({ description: `Ada: Legacy — {"a":"${"y".repeat(400)}"}` }).length, 120, "an old record without a sentence is cut short");
-  const card = pageFunction("approvalCard", { el: fakeEl, t, consentWords, cardMore, kept, cardBox: (_tone: string, head: string) => fakeEl("div", "card-need", head), postJson: () => Promise.resolve() })(
+  const card = pageFunction("approvalCard", { el: fakeEl, t, consentWords, cardMore, kept, wireSplitMenu: wireSplit(), cardBox: (_tone: string, head: string) => fakeEl("div", "card-need", head), postJson: () => Promise.resolve() })(
     { id: "a2", agentId: "ada", description: 'Ada: CreateAgent — {"name":"OpsOne"}', action: "create a new agent with its own tools", phrase: consentPhrases("CreateAgent", { name: "OpsOne" }) }, { name: "Ada" }) as Fake;
   const exact = card.more!.kids[0]!;
   assert.deepEqual([card.kids[0]!.text, card.kids[0]!.dataset.keep, exact.cls, exact.kids.map(kid => kid.text)], ["Create the agent OpsOne", "1", "exact", ["ui.next.consent.exact", 'Ada: CreateAgent — {"name":"OpsOne"}']], "one sentence, on the folded card (INV-2422); the exact text behind it");
@@ -4012,6 +4018,7 @@ test("this computer in the conversation: two chips then +N, a grey one offline; 
 
   const posted: unknown[] = [];
   const cardGlobals: Record<string, unknown> = {
+    wireSplitMenu: wireSplit(),
     ...globals, localView: () => ({ enabled: true, online: true, computerName: "Chris's Mac", grants }), tcName: (v: { computerName: string }) => v.computerName, tcShell: () => undefined,
     cardBox: (_tone: string, head: string) => element("div", "card-need", head), localUi: { always: "" }, render: () => {}, toast: () => {}, loadCards: () => {}, refreshSoon: () => {}, failed: () => {}, cardMore, kept, need: { open: "" },
     postJson: (path: string, body: unknown) => { posted.push([path, body]); return Promise.resolve({}); },
@@ -4143,12 +4150,13 @@ test("running composer names queue vs guide keys, tool approvals use a split but
   // 2. Split-button approvalCard: primary click approves once, chevron opens session/always menu, onceOnly omits chevron.
   const t = (key: string, values?: Record<string, unknown>) => key + (values ? `(${Object.values(values).join("|")})` : "");
   const posted: unknown[] = [];
+  let closedOthers = 0;
   const cardsState = { approvals: [{ id: "ap1", agentId: "ada", description: "Ada: bash — ls", action: "Run ls" }], secrets: [], handovers: [], credentials: {}, splitOpen: "" };
   const consentWords = pageFunction("consentWords", { clip: (text: string, n: number) => text.slice(0, n) });
   const cardMore = pageFunction("cardMore", { el: fakeEl }), kept = pageFunction("kept", {});
   let locale: "zh" | "en" = "en";
   const approvalCard = pageFunction("approvalCard", {
-    el: fakeEl, t: (key: string, values?: Record<string, string | number>) => tr(key, locale, values), cards: cardsState, consentWords, cardMore, kept,
+    el: fakeEl, t: (key: string, values?: Record<string, string | number>) => tr(key, locale, values), cards: cardsState, consentWords, cardMore, kept, wireSplitMenu: wireSplit(() => { closedOthers++; }),
     cardBox: (_tone: string, head: string) => fakeEl("div", "card-need", head),
     postJson: (path: string, body: unknown) => { posted.push([path, body]); return Promise.resolve({}); },
     toast: () => {}, loadCards: () => {}, refreshSoon: () => {}, failed: () => {},
@@ -4160,6 +4168,7 @@ test("running composer names queue vs guide keys, tool approvals use a split but
   assert.equal(menu.hidden, true, "broader scopes start closed");
   caretBtn.press!();
   assert.deepEqual([menu.hidden, caretBtn.attrs["aria-expanded"], cardsState.splitOpen], [false, "true", "ap1"], "chevron opens menu and remembers id");
+  assert.equal(closedOthers, 1, "opening it closes every other menu on the page first: one open at a time (INV-2559)");
   mainBtn.press!();
   menu.kids[0]!.press!();
   menu.kids[1]!.press!();
@@ -4192,7 +4201,7 @@ test("running composer names queue vs guide keys, tool approvals use a split but
   cardsState.splitOpen = "";
   const closeSplitMenus = pageFunction("closeSplitMenus", {
     cards: cardsState, localUi: localUiState,
-    document: { querySelectorAll: (sel: string) => (sel === ".split-menu" ? [menu] : sel === ".split-caret" ? [caretBtn] : []) },
+    document: { querySelectorAll: (sel: string) => (sel === ".split-menu" ? [menu] : sel === ".split-act [aria-haspopup]" ? [caretBtn] : []) },
   }) as () => void;
   closeSplitMenus();
   assert.deepEqual([cardsState.splitOpen, localUiState.always, menu.hidden, caretBtn.attrs["aria-expanded"]], ["", "", true, "false"]);
@@ -4280,7 +4289,7 @@ test("top floating pill opens centered focus decision popover, inline checkpoint
     dockShown: () => { const at = Math.max(0, entries.findIndex(e => e.id === needState.page.ada)); return { entries, at, entry: entries[at] }; },
     nextNeedOf: () => "act", needCard: (row: { id: string }) => fakeEl("div", "card-need", row.id), resultCard: (row: { id: string }) => fakeEl("div", "card-plain", row.id), inboxRow: (item: { ref: string }) => fakeEl("div", "row", item.ref),
     $: (id: string) => ({ "need-pill": pillBar, "need-scrim": scrim, "need-focus": modal, dock: dockBar }[id] ?? null),
-    render: () => {},
+    render: () => {}, dialogFocus: () => () => {}, focusBack: () => {}, // where the keyboard goes is the real browser's (ui-next-layout.mjs, INV-2563)
   };
   world.entryCard = pageFunction("entryCard", world);
   world.openFocusNeed = pageFunction("openFocusNeed", world);
@@ -4331,27 +4340,38 @@ test("top floating pill opens centered focus decision popover, inline checkpoint
   assert.deepEqual([landed.length, needState.focusOpen], [1, true], "a routine that is not running is no message: its card opens");
   needState.focusOpen = false; needState.replying = "";
 
-  // 3. Inline decision checkpoints: live task matching strikes through settled tasks; partial -> Needs you; all done -> Addressed.
+  // 3. Inline decision checkpoints: each item is the task the server bound it to, by id (INV-2565), whatever the work is titled; settled
+  // work strikes through; partial -> Needs you; all done -> Addressed. Only an item bound to work is a control (INV-2562).
   const opened: string[] = [];
   const renderDecisionCheckpoints = pageFunction("renderDecisionCheckpoints", {
     el: fakeEl, t, chat: { agentId: "ada" }, waitsHere: (r: { status?: string }) => r.status === "blocked",
-    next: { rows: [{ id: "t1", assigneeId: "ada", title: "Signing", receipt: { at: "2026-12-01T00:00:00Z" } }, { id: "t2", assigneeId: "ada", title: "Replace old dmg", status: "blocked" }] },
+    next: { rows: [{ id: "t1", assigneeId: "ada", title: "Reconcile October", status: "done" }, { id: "t2", assigneeId: "ada", title: "Replace old dmg", status: "blocked" }, { id: "t3", assigneeId: "ada", title: "Notes", status: "doing" }] },
     openFocusNeed: (id: string) => opened.push(`focus:${id}`), openPanel: (id: string) => opened.push(`panel:${id}`),
+    decisionItem: (item: unknown) => (pageFunction("decisionItem", { el: fakeEl, waitsHere: (r: { status?: string }) => r.status === "blocked", openFocusNeed: (id: string) => opened.push(`focus:${id}`), openPanel: (id: string) => opened.push(`panel:${id}`) }) as (item: unknown) => Fake[])(item),
   }) as (node: Fake, decisions: unknown[]) => void;
   const partialBubble = makeBox("msg");
   renderDecisionCheckpoints(partialBubble, [
-    { title: "Signing", note: "use ad-hoc", addressed: false },
-    { title: "Replace old dmg", addressed: false },
+    { title: "Log in to the supplier portal", note: "download the invoices", addressed: false, taskId: "t1" },
+    { title: "Replace old dmg", addressed: false, taskId: "t2" },
+    { title: "Write the notes", addressed: false, taskId: "t3" },
+    { title: "Review the tax rate", addressed: false },
   ]);
-  assert.equal(partialBubble.kids[0]!.cls, "bubble-status status-need");
-  assert.equal(partialBubble.kids[0]!.text, "ui.next.need.pending");
-  const items = partialBubble.kids[1]!.kids;
-  assert.deepEqual([items[0]!.kids[0]!.cls, items[1]!.kids[0]!.cls], ["decision-anchor decision-done", "decision-anchor"]);
-  items[1]!.kids[0]!.press!();
-  assert.deepEqual(opened, ["focus:t2"]);
+  assert.deepEqual([partialBubble.kids[0]!.cls, partialBubble.kids[0]!.text], ["bubble-status status-need", "ui.next.need.pending"]);
+  const items = partialBubble.kids[1]!.kids.map(li => li.kids[0]!);
+  assert.deepEqual(items.map(item => item.cls), ["decision-anchor decision-done", "decision-anchor", "decision-anchor", "decision-anchor decision-words"], "the done work struck through by its id, not its title");
+  items.slice(0, 3).forEach(item => item.press!());
+  assert.deepEqual(opened, ["panel:t1", "focus:t2", "panel:t3"], "waiting here opens its card; anything else its own panel, never somebody else's card");
+  assert.equal(items[3]!.press, undefined, "an item about no work is words, not a button that does nothing");
   const doneBubble = makeBox("msg");
-  renderDecisionCheckpoints(doneBubble, [{ title: "Signing", addressed: true, taskId: "t1" }]);
+  renderDecisionCheckpoints(doneBubble, [{ title: "Signing", addressed: false, taskId: "t1" }, { title: "Asked before", addressed: true }]);
   assert.deepEqual([doneBubble.kids[0]!.cls, doneBubble.kids[0]!.text], ["bubble-status status-done", "ui.next.need.addressed"]);
+  // The message's own list holds the items (INV-2561): each [ ] line becomes its item in place, beside the plain bullets; nothing is drawn twice.
+  const line = (text: string) => { const li = Object.assign(fakeEl("li", "", text), { textContent: text, children: [] as Fake[], className: "", replaceChildren(...kids: Fake[]) { li.kids.length = 0; li.kids.push(...kids); } }); return li; };
+  const raw = [line("[ ] Replace old dmg — before Friday"), line("The build is on the share"), line("[x] Log in to the supplier portal")];
+  const mixed = Object.assign(makeBox("msg"), { querySelectorAll: (sel: string) => (sel === "li" ? raw : []) });
+  renderDecisionCheckpoints(mixed, [{ title: "Replace old dmg", note: "before Friday", addressed: false, taskId: "t2" }, { title: "Log in to the supplier portal", addressed: true, taskId: "t1" }]);
+  assert.deepEqual(raw.map(li => [li.className, li.kids.map(kid => kid.cls)]), [["decision-item", ["decision-anchor", "decision-note"]], ["", []], ["decision-item", ["decision-anchor decision-done"]]]);
+  assert.deepEqual(mixed.kids.map(kid => kid.cls), ["bubble-status status-need"], "no second list under the message");
 
   // 4. Expired questions remain part of the record.
   // "Expired" is remembered by the question's id (INV-2849); by its words only when nothing names it.
@@ -5217,7 +5237,7 @@ test("streaming text deltas and tool_start status updates patch live bubble/bar 
     chat: chatState,
     chatScroll: scrollState,
     ownTurn: () => true,
-    t: (k: string) => k,
+    t: (k: string, v?: Record<string, string>) => (v?.step !== undefined ? tr(k, "en", v) : k), // a step is said as going on (INV-2568)
     stoppingLine: () => "Stopping...", chatStopping: () => false, // nobody pressed Stop in this test (the press is the store's, next-store-ui.ts)
     bubble: (e: { text: string }) => makeNode("msg", e.text),
     scrollToEnd: () => { scrollEnds++; },
@@ -5265,7 +5285,7 @@ test("streaming text deltas and tool_start status updates patch live bubble/bar 
   scrollState.mode = "reading";
   apply({ agentId: "ada", conversation: "main", type: "tool_start", tool: "bash", phrase: { en: "Running bash" } });
   assert.equal(fullRenders, 0, "livebar-only tool_start patches in place without full render()");
-  assert.equal(liveText.textContent, "Running bash");
+  assert.equal(liveText.textContent, "Running bash…");
   assert.equal(scrollEnds, 1, "reading mode must not snap to end on livebar patch");
   assert.equal(jumpUpdates, 1, "reading mode updates jump bar");
 });

@@ -143,7 +143,7 @@ export function askLines(ask: PersonAsk): string[] {
 }
 
 /** One inline decision item parsed from a structured checklist inside an agent's message (INV-2546). */
-export interface AskCheckpoint { title: string; note?: string; addressed: boolean }
+export interface AskCheckpoint { title: string; note?: string; addressed: boolean; taskId?: string }
 
 /**
  * Reads markdown checklist items (`- [ ] ...` / `- [x] ...`) outside fenced code blocks as inline
@@ -166,6 +166,22 @@ export function askCheckpoints(text: string | undefined): AskCheckpoint[] {
     });
   }
   return out;
+}
+
+/**
+ * Which of the agent's tasks each checklist item is about, by id (INV-2565). An item names the work by its title or by the
+ * title of what the member asked the person on it, and the ask is matched as the task records it — the last one it put,
+ * kept after it is answered — not only while it waits: else an item bound while the task waited came loose once it was
+ * done, and its list said "Needs you" over finished work. The page reads the task by this id; an item with none is about
+ * no work the board has, and is not offered as something to open.
+ */
+export function bindCheckpoints(items: readonly AskCheckpoint[], tasks: readonly Pick<Task, "id" | "title" | "status" | "history" | "assigneeId" | "kept" | "wait">[]): AskCheckpoint[] {
+  const titles = tasks.map(task => ({ id: task.id, names: [task.title, splitAsk(waitOf(task)?.note).ask?.title].filter((name): name is string => !!name) }));
+  const names = (item: AskCheckpoint, name: string) => name === item.title || name.includes(item.title) || item.title.includes(name);
+  return items.map(item => {
+    const exact = titles.find(task => task.names.includes(item.title)), near = exact ?? titles.find(task => task.names.some(name => names(item, name)));
+    return near === undefined ? item : { ...item, taskId: near.id };
+  });
 }
 
 /** The request a member's newest word on a task carries, while the task waits on a person: blocked, or delivered for a look. */

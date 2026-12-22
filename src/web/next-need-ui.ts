@@ -174,14 +174,11 @@ function needActs(box, row, reply) {
     if (caret.classList && caret.classList.add) caret.classList.add("split-caret");
     yes.title = t("ui.next.need.title.yes", { name: name }); refuse.title = t("ui.next.need.title.no", { name: name });
     refuse.type = "button"; caret.type = "button";
-    caret.setAttribute("aria-haspopup", "menu"); caret.setAttribute("aria-expanded", "false");
     caret.setAttribute("aria-label", t("ui.next.need.moreActions"));
-    menu.setAttribute("role", "menu"); menu.hidden = true;
     yes.addEventListener("click", function () { sayNeed(row, options[0] || t("ui.next.act.approve")).catch(failed); });
     refuse.addEventListener("click", function () { need.refusing = row.id; render(); if (panel.taskId === row.id) renderPanel(); });
-    caret.addEventListener("click", function (event) {
-      if (event && event.stopPropagation) event.stopPropagation();
-      if (!menu.childNodes.length && typeof nextLaterTimes === "function") {
+    wireSplitMenu(caret, menu, false, function (open) {
+      if (open && !menu.childNodes.length && typeof nextLaterTimes === "function") {
         nextLaterTimes(new Date()).forEach(function (time) {
           var when = el("button", "", t("ui.next.later." + time.key));
           when.type = "button"; when.setAttribute("role", "menuitem");
@@ -195,7 +192,6 @@ function needActs(box, row, reply) {
           menu.appendChild(when);
         });
       }
-      var openNow = menu.hidden; menu.hidden = !openNow; caret.setAttribute("aria-expanded", String(openNow));
     });
     split.appendChild(refuse); split.appendChild(caret); split.appendChild(menu);
     acts.appendChild(yes); acts.appendChild(split);

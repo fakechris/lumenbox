@@ -55,16 +55,10 @@ function mayStopWork(task) {
 function stopWorkMenu(task, acts) {
   var split = el("span", "split-act"), more = el("button", "act", "…"), menu = el("div", "split-menu"), item = el("button", "", t("ui.next.stopWork.item"));
   more.type = "button"; item.type = "button";
-  more.setAttribute("aria-haspopup", "menu"); more.setAttribute("aria-expanded", "false"); more.setAttribute("aria-label", t("ui.next.stopWork.more"));
+  more.setAttribute("aria-label", t("ui.next.stopWork.more")); item.setAttribute("role", "menuitem");
   // Whether the menu is open is held in the store: a redraw of the panel while it is open draws it open (04-F5).
   var key = "more:" + task.id;
-  menu.setAttribute("role", "menu"); menu.hidden = !store.ui.forms[key]; item.setAttribute("role", "menuitem");
-  more.setAttribute("aria-expanded", String(!menu.hidden));
-  more.addEventListener("click", function (event) {
-    if (event && event.stopPropagation) event.stopPropagation();
-    menu.hidden = !menu.hidden; more.setAttribute("aria-expanded", String(!menu.hidden));
-    if (menu.hidden) delete store.ui.forms[key]; else store.ui.forms[key] = true;
-  });
+  wireSplitMenu(more, menu, !!store.ui.forms[key], function (open) { if (open) store.ui.forms[key] = true; else delete store.ui.forms[key]; });
   item.addEventListener("click", function () { menu.hidden = true; delete store.ui.forms[key]; stopWorkStart(task, acts); });
   menu.appendChild(item);
   split.appendChild(more); split.appendChild(menu);

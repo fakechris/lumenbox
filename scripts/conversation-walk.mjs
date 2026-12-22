@@ -99,6 +99,11 @@ async function walk(lang, browser, words, steps, env) {
         await until(page, async () => (await page.locator("#need-focus").isVisible()) || (await page.locator(".thread .land-open").count()) > 0, 10000, 50);
         if (await page.locator("#need-focus").isHidden()) await page.locator(".thread .land-open").first().click();
         await page.locator("#need-focus").waitFor({ state: "visible", timeout: 5000 });
+        // The dialog holds the keyboard (INV-2563): opened, the focus is on the decision, and Tab does not leave it for the page behind the scrim.
+        for (const at of ["opened", "after Tab"]) {
+          if (at === "after Tab") await page.keyboard.press("Tab");
+          if (!(await page.evaluate(() => document.getElementById("need-focus").contains(document.activeElement)))) throw new Error(`the decision dialog does not hold the focus (${at})`);
+        }
       }
     },
     dockButton: async label => { await c.openNeed(); await page.locator("#need-focus button", { hasText: label }).first().click({ timeout: 5000 }); await page.waitForTimeout(250); },

@@ -15,7 +15,9 @@ function liveBarText(agent) {
       ? t("ui.next.chat.interruptingStep", { name: name, step: chat.live.doing })
       : t("ui.next.chat.interrupting");
   }
-  return ownTurn() ? chat.live.doing || t("ui.next.chat.working", { name: name }) : t("ui.next.chat.busyElsewhere", { name: name });
+  // A step is said as going on — "正在查看后台任务", never "查看后台任务", which reads as a link to press (INV-2568).
+  var doing = chat.live.doing && chat.live.step ? t("ui.next.chat.doingStep", { step: chat.live.doing }) : chat.live.doing;
+  return ownTurn() ? doing || t("ui.next.chat.working", { name: name }) : t("ui.next.chat.busyElsewhere", { name: name });
 }
 
 var livePatchFrame = 0;

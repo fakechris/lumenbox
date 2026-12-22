@@ -46,6 +46,8 @@ export const NEXT_FOCUS_CSS = `${NEXT_LAND_CSS}
 .decision-item { display: flex; align-items: baseline; gap: 6px; font-size: 13.5px; line-height: 1.45; }
 .decision-anchor { display: inline-flex; align-items: center; gap: 4px; text-decoration: underline; text-decoration-style: dotted; text-underline-offset: 3px; text-align: left; }
 .decision-anchor.decision-done { text-decoration: line-through; color: var(--muted); }
+.decision-anchor.decision-words { text-decoration: none; }
+.decision-anchor.decision-words.decision-done { text-decoration: line-through; }
 .decision-note { color: var(--soft); }
 
 .side-needs-box { display: flex; flex-direction: column; gap: 4px; }
@@ -67,6 +69,7 @@ function openFocusNeed(entryId) {
   var agent = next.agents[chat.agentId];
   if (!agent) return;
   if (entryId) need.page[agent.id] = entryId;
+  if (!need.focusOpen && typeof document !== "undefined") need.focusFrom = document.activeElement; // where the keyboard goes back to (INV-2563)
   need.focusOpen = true;
   var shown = dockShown(agent);
   if (shown.entry && shown.entry.row) need.replying = shown.entry.row.id;
@@ -77,7 +80,38 @@ function closeFocusNeed(keepReply) {
   if (!need.focusOpen) return;
   need.focusOpen = false;
   if (keepReply !== true && need.replying) need.replying = "";
+  var from = need.focusFrom;
+  need.focusFrom = null;
   render();
+  focusBack(from);
+}
+
+/** What the keyboard can stop on inside a box, in order: what is drawn and enabled. */
+function focusStops(root) {
+  var all = root.querySelectorAll("a[href], button, input, textarea, select, summary, [tabindex]");
+  return Array.prototype.slice.call(all).filter(function (node) { return !node.disabled && node.tabIndex >= 0 && node.getClientRects().length > 0; });
+}
+
+/**
+ * The dialog holds the keyboard while it is open (INV-2563). Called before it is drawn again, the returned function, called
+ * after, puts the focus back on the same stop — paging with ‹ › keeps it on the arrow — or, when the focus was not in the
+ * dialog (it has just opened), on the decision itself: the card's first control, else the dialog's first.
+ */
+function dialogFocus(modal) {
+  var was = focusStops(modal).indexOf(document.activeElement);
+  return function () {
+    var stops = focusStops(modal), body = modal.querySelector(".need-focus-body"), first = body ? focusStops(body)[0] : null;
+    var to = was >= 0 ? stops[Math.min(was, stops.length - 1)] : first || stops[0];
+    if (to) to.focus();
+  };
+}
+
+/** After the dialog closes, back where the person was: what opened it, else the pill that reopens it, else the composer. */
+function focusBack(from) {
+  if (typeof document === "undefined") return;
+  var pill = $("need-pill") && $("need-pill").querySelector("button"), composer = $("composer-text");
+  var to = from && from.isConnected && from !== document.body && from.getClientRects().length ? from : pill && pill.getClientRects().length ? pill : composer;
+  if (to && to.focus) to.focus();
 }
 
 /** Top single-line floating pill + centered focus decision popover replacing the permanent dock box (INV-2546). */
@@ -135,59 +169,66 @@ function renderFocusNeed(agent) {
   nav.appendChild(close);
   head.appendChild(nav);
   body.appendChild(card);
+  var keepFocus = dialogFocus(modal);
   modal.dataset.focus = entry.id;
+  modal.setAttribute("role", "dialog"); modal.setAttribute("aria-modal", "true"); modal.setAttribute("aria-label", t("ui.next.need.focusHead", { n: shown.at + 1, m: total }));
   modal.replaceChildren(head, body);
   scrim.hidden = false; modal.hidden = false;
+  keepFocus();
   return true;
 }
 
 /**
  * Multi-item inline decision checkpoints inside an agent bubble (INV-2546):
  * status badge at top ("Needs you" -> "Addressed") and per-item strikethrough once settled.
- * Cross-matches titles against the agent's task rows so settling a task updates the bubble live.
+ * Each item is the task the server bound it to, by id (transcript.ts \`withBoundCheckpoints\`, INV-2565): its state is that task's,
+ * read from the board as it changes, so settling it updates the bubble live and it never comes loose when the request is answered.
+ * The items are drawn where the message wrote them (INV-2561): each \`[ ]\` line of the message's own list becomes its item, in
+ * its place, beside the plain bullets around it; only an item the list did not hold is added below. Only an item bound to work
+ * is a control (INV-2562): the rest are words.
  */
 function renderDecisionCheckpoints(node, decisions) {
   if (!decisions || !decisions.length) return;
-  var rows = (typeof taskRows === "function") ? taskRows().filter(function (r) { return !chat.agentId || r.assigneeId === chat.agentId; }) : [];
+  var rows = typeof taskRows === "function" ? taskRows() : [];
   var resolved = decisions.map(function (item) {
-    var taskId = item.taskId || "", addressed = !!item.addressed;
-    if (!taskId && rows.length) {
-      var match = rows.filter(function (row) {
-        var title = (row.ask && row.ask.title) || row.title || "";
-        return title && (title === item.title || title.indexOf(item.title) >= 0 || item.title.indexOf(title) >= 0);
-      })[0];
-      if (match) {
-        taskId = match.id;
-        if (match.receipt || match.status === "done" || match.status === "closed" || match.status === "dropped") addressed = true;
-      }
-    }
-    return { title: item.title, note: item.note, taskId: taskId, addressed: addressed };
+    var row = item.taskId ? rows.filter(function (one) { return one.id === item.taskId; })[0] : null;
+    var settled = row ? !!(row.receipt || row.status === "done" || row.status === "closed" || row.status === "dropped") : !!item.addressed;
+    return { title: item.title, note: item.note, row: row || null, addressed: settled };
   });
+  var marked = /^\\s*\\[[ xX]\\]\\s+/, unplaced = resolved.slice();
   if (node.querySelectorAll) {
-    node.querySelectorAll("ul").forEach(function (ul) {
-      var rawItems = Array.prototype.slice.call(ul.querySelectorAll("li"));
-      if (rawItems.length && rawItems.every(function (li) { return /^\s*\[[ xX]\]\s+/.test(li.textContent || ""); })) {
-        if (ul.remove) ul.remove();
-      }
+    Array.prototype.slice.call(node.querySelectorAll("li")).forEach(function (li) {
+      var text = li.textContent || "";
+      if (!marked.test(text) || !unplaced.length || text.replace(marked, "").trim().indexOf(unplaced[0].title) !== 0) return;
+      var nested = Array.prototype.slice.call(li.children || []).filter(function (kid) { return kid.tagName === "UL" || kid.tagName === "OL"; });
+      li.replaceChildren.apply(li, decisionItem(unplaced.shift()).concat(nested));
+      li.className = "decision-item";
     });
   }
   var allDone = resolved.every(function (item) { return !!item.addressed; });
   var badge = el("div", "bubble-status " + (allDone ? "status-done" : "status-need"), t(allDone ? "ui.next.need.addressed" : "ui.next.need.pending"));
   node.insertBefore(badge, node.firstChild);
+  if (!unplaced.length) return;
   var list = el("ul", "decision-list");
-  resolved.forEach(function (item) {
+  unplaced.forEach(function (item) {
     var li = el("li", "decision-item");
-    var anchor = el("button", item.addressed ? "decision-anchor decision-done" : "decision-anchor", item.title);
-    anchor.type = "button";
-    anchor.addEventListener("click", function () {
-      if (item.taskId && !item.addressed) openFocusNeed(item.taskId);
-      else if (item.taskId) openPanel(item.taskId);
-    });
-    li.appendChild(anchor);
-    if (item.note) li.appendChild(el("span", "decision-note", item.note));
+    decisionItem(item).forEach(function (part) { li.appendChild(part); });
     list.appendChild(li);
   });
   node.appendChild(list);
+}
+
+/** One checklist item: its work to open where it has some — its card while it waits on the person here, else its panel — else its words. */
+function decisionItem(item) {
+  var cls = "decision-anchor" + (item.addressed ? " decision-done" : ""), parts = [];
+  if (item.row) {
+    var row = item.row, anchor = el("button", cls, item.title);
+    anchor.type = "button";
+    anchor.addEventListener("click", function () { if (!item.addressed && waitsHere(row)) openFocusNeed(row.id); else openPanel(row.id); });
+    parts.push(anchor);
+  } else parts.push(el("span", cls + " decision-words", item.title));
+  if (item.note) parts.push(el("span", "decision-note", item.note));
+  return parts;
 }
 
 /** Sidebar inline pending preview + Snoozed / Resolved today counts (INV-2546). */
@@ -244,6 +285,19 @@ function renderSideNeeds() {
 function focusStart() {
   var scrim = $("need-scrim");
   if (scrim) scrim.addEventListener("click", function () { closeFocusNeed(false); });
-  document.addEventListener("keydown", function (event) { if (event.key === "Escape" && need.focusOpen) { event.preventDefault(); closeFocusNeed(false); } });
+  document.addEventListener("keydown", function (event) {
+    if (event.key === "Escape" && need.focusOpen) { event.preventDefault(); closeFocusNeed(false); }
+    if (event.key === "Tab" && need.focusOpen) trapTab(event);
+  });
+}
+
+/** Tab and Shift+Tab go round the dialog's own controls, never to the page behind the scrim (INV-2563). */
+function trapTab(event) {
+  var modal = $("need-focus");
+  if (!modal || modal.hidden) return;
+  var stops = focusStops(modal), at = stops.indexOf(document.activeElement);
+  if (!stops.length) { event.preventDefault(); return; }
+  var to = at < 0 ? (event.shiftKey ? stops.length - 1 : 0) : event.shiftKey ? (at === 0 ? stops.length - 1 : -1) : (at === stops.length - 1 ? 0 : -1);
+  if (to >= 0) { event.preventDefault(); stops[to].focus(); }
 }
 `;

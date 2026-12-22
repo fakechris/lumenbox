@@ -25,7 +25,8 @@ import type { HeardRow, SaidRow } from "../agents/heard-record.ts";
 import { activityPhrases, type Phrase } from "../host/activity-phrase.ts";
 import { type HistoryEntry } from "../host/compaction.ts";
 import { personWordsIn } from "../host/person-word.ts";
-import { askCheckpoints, type AskCheckpoint } from "../host/person-ask.ts";
+import { askCheckpoints, bindCheckpoints, type AskCheckpoint } from "../host/person-ask.ts";
+import type { Task } from "../host/tasks.ts";
 import type { ConsentDecision } from "../host/consent-record.ts";
 
 export interface DisplayTool {
@@ -251,6 +252,11 @@ function resultText(block: Record<string, unknown>): string {
 /** The row where the host gave a long conversation a new stretch (INV-2642): one line that opens to the handoff it wrote. */
 const ROLLOVER_LABEL = "continued from a handoff the host wrote";
 const AUDIT_DISPATCH = /^(\[from the host \(host:audit\)[^\]]*\]\s*)?Audit task t\d+:|^\[from the host \(host:audit\)/;
+
+/** A conversation's checklist items each bound to the agent's task it is about (person-ask.ts `bindCheckpoints`, INV-2565). */
+export function withBoundCheckpoints<E extends { kind: string; decisions?: AskCheckpoint[] }>(entries: E[], tasks: readonly Task[]): E[] {
+  return entries.map(entry => (entry.decisions === undefined ? entry : { ...entry, decisions: bindCheckpoints(entry.decisions, tasks) }));
+}
 
 export function toDisplayEntries(
   entries: readonly unknown[],
