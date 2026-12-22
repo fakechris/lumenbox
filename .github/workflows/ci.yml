@@ -4,11 +4,13 @@
 # one maintainer, a regression can sit undetected indefinitely. The decision record in docs/ says
 # what the system is meant to do; this is what makes those claims enforced rather than aspirational.
 #
-# The unit job reports cheaper failures first:
+# The static job reports cheaper failures first:
 #   typecheck — the whole repository, strict, with noUncheckedIndexedAccess
 #   lint      — Biome; zero findings is the state, so a new one fails the build
-#   test      — through scripts/test-floor.mjs, which checks test file discovery
 #   build     — proves the bundles the Docker image needs still build
+# The suite runs beside it in three shards (INV-3385: one job took 9 to 14 minutes and was the
+# longest path), each through scripts/test-floor.mjs; test-shards then checks, over all three, that
+# every tracked test file ran exactly once — the check one unsharded run made by itself.
 #
 # Not here, deliberately: the smoke suite and anything else needing a real X server and a container.
 # Those run against a live box (`npm run smoke`) and cost minutes; they belong to a release check,
@@ -32,11 +34,9 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  unit:
+  static:
     runs-on: ubuntu-latest
-    # The limit is for a job that hangs, not for a slow runner (INV-2881). The last 26 green runs took 10.4 to 14.8 minutes
-    # (median 12.2), 15 left no room, and it cancelled a run that had passed every step before the walk (a slow runner and a
-    # cache outage). More than 1.5 times the slowest green run is a hang, and is still cancelled.
+    # The limit is for a job that hangs, not for a slow runner (INV-2881).
     timeout-minutes: 25
     steps:
       # SHA-pinned rather than tagged: a tag can be moved, and an action runs with access to this
@@ -75,13 +75,11 @@ jobs:
         run: |
           if [ "$BASE" != "HEAD^1" ]; then git fetch --no-tags --depth=1 origin "$BASE"; fi
           node scripts/release-notes.mjs --pr-check "$BASE"
+      # The mutants run recovery tests under the same OS network deny as the suite.
       - name: let the test runner open a network namespace (ubuntu 24.04 restricts unprivileged userns)
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
       - name: the host sandbox's Linux mechanism (INV-1344), so its tests run rather than skip
         run: sudo apt-get install -y --no-install-recommends bubblewrap socat
-
-      - name: test
-        run: npm run test:ci
       - name: prove recovery and routine policy assertions detect faults
         run: node scripts/test-ledger-mutants.mjs
 
@@ -103,6 +101,59 @@ jobs:
           RELEASE_CHECK_SKIP_FRAGMENTS: "1"
           # The required check also gates on the browser job's conversation walk (INV-2388).
           RELEASE_CHECK_SKIP_WALK: "1"
+
+  test:
+    runs-on: ubuntu-latest
+    # The limit is for a job that hangs, not for a slow runner (INV-2881); a third of the suite
+    # still gets the whole suite's room.
+    timeout-minutes: 25
+    strategy:
+      # Every shard finishes, so a red run lists every failing file rather than the first shard's.
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - uses: actions/setup-node@39370e3970a6d050c480ffad4ff0ed4d3fdee5af # v4.1.0
+        with:
+          node-version: '22'
+          cache: npm
+
+      - run: npm ci
+
+      - name: let the test runner open a network namespace (ubuntu 24.04 restricts unprivileged userns)
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+      - name: the host sandbox's Linux mechanism (INV-1344), so its tests run rather than skip
+        run: sudo apt-get install -y --no-install-recommends bubblewrap socat
+
+      - name: test (shard ${{ matrix.shard }} of 3)
+        run: npm run test:ci -- --shard=${{ matrix.shard }}/3 --summary=test-shards/shard-${{ matrix.shard }}.json
+      - name: what this shard ran, for test-shards
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: test-shard-${{ matrix.shard }}
+          path: test-shards/shard-${{ matrix.shard }}.json
+          if-no-files-found: error
+          retention-days: 7
+
+  test-shards:
+    needs: [test]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      # The tracked test files are read from the checkout, as the unsharded run reads them.
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/setup-node@39370e3970a6d050c480ffad4ff0ed4d3fdee5af # v4.1.0
+        with:
+          node-version: '22'
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: test-shard-*
+          path: test-shards
+      - name: every tracked test file ran in exactly one shard
+        run: node scripts/test-shards.mjs test-shards
 
   browser:
     runs-on: ubuntu-latest
@@ -143,16 +194,21 @@ jobs:
       - name: a whole conversation walked on the real page
         run: npm run walk
 
+  # The ruleset's required status check: keep its name. `needs.test.result` is the matrix's
+  # combined result, a success only when all three shards succeeded.
   check:
-    needs: [unit, browser]
+    needs: [static, test, test-shards, browser]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
       - name: require all checks to pass
         env:
-          UNIT_RESULT: ${{ needs.unit.result }}
+          STATIC_RESULT: ${{ needs.static.result }}
+          TEST_RESULT: ${{ needs.test.result }}
+          SHARDS_RESULT: ${{ needs.test-shards.result }}
           BROWSER_RESULT: ${{ needs.browser.result }}
         run: |
-          echo "Unit: $UNIT_RESULT; browser: $BROWSER_RESULT"
-          test "$UNIT_RESULT" = success && test "$BROWSER_RESULT" = success
+          echo "Static: $STATIC_RESULT; test shards: $TEST_RESULT; all shards together: $SHARDS_RESULT; browser: $BROWSER_RESULT"
+          test "$STATIC_RESULT" = success && test "$TEST_RESULT" = success &&
+            test "$SHARDS_RESULT" = success && test "$BROWSER_RESULT" = success

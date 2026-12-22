@@ -1,12 +1,29 @@
-/** Compare tracked tests to actual isolated runner entries. Case counts are informational. */
-import { execFileSync, spawn } from "node:child_process";
-import { missingEntries } from "./test-discovery.mjs";
+/**
+ * Compare tracked tests to actual isolated runner entries. Case counts are informational.
+ *
+ * `--shard=i/n --summary=<file>` (CI, INV-3385) runs only Node's `--test-shard=i/n` part of the
+ * suite and of the sweeps, and writes what it ran to <file>; whether every tracked file ran is then
+ * judged once over all the shards by scripts/test-shards.mjs, since one shard cannot know.
+ */
+import { spawn } from "node:child_process";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { dirname } from "node:path";
+import { missingEntries, seenEntries } from "./test-discovery.mjs";
 import { fileURLToPath } from "node:url";
 import { hermeticEnv } from "./test-env.mjs";
 import { underOsNetworkDeny } from "./test-sandbox.mjs";
+import { parseShard, trackedTestFiles } from "./test-shards.mjs";
 
-const expected = execFileSync("git", ["ls-files", "-z", "--", "*.test.ts", "*.test.mjs", "*.sweep.ts"],
-  { encoding: "utf8", maxBuffer: 8 * 1024 * 1024 }).split("\0").filter(Boolean);
+const flag = name => process.argv.find(arg => arg.startsWith(`--${name}=`))?.slice(name.length + 3);
+const shardText = flag("shard");
+const shard = shardText === undefined ? undefined : parseShard(shardText);
+const summaryPath = flag("summary");
+if ((shardText !== undefined && !shard) || (shard && !summaryPath) || (summaryPath && !shard)) {
+  console.error("usage: node scripts/test-floor.mjs [--shard=<i>/<n> --summary=<file>]");
+  process.exit(2);
+}
+
+const expected = trackedTestFiles();
 
 /** The runner for one set of test files: the guard first, the OS sandbox around, TAP out. */
 function runnerFor(globs) {
@@ -21,6 +38,8 @@ function runnerFor(globs) {
     "--test-timeout=30000",
     // Bound parallelism on busy developer machines without relaxing per-file deadlines.
     ...(process.env.AGENTBOX_TEST_CONCURRENCY ? [`--test-concurrency=${process.env.AGENTBOX_TEST_CONCURRENCY}`] : []),
+    // Node sorts the files the globs match and keeps every n-th, so the shards partition the list.
+    ...(shard ? [`--test-shard=${shard.index}/${shard.total}`] : []),
     ...globs,
   ]);
 }
@@ -73,11 +92,19 @@ const first = await runFiles(main);
 console.error("[test-floor] sweeps: the crash sweep runs after the suite, alone");
 const second = await runFiles(runnerFor(["src/**/*.sweep.ts"]));
 
+const tap = `${first.output}\n${second.output}`;
 const code = first.code !== 0 ? first.code : second.code;
 const counts = [summary(first.output), summary(second.output)];
 const pass = counts[0].pass + counts[1].pass;
 const fail = counts[0].fail + counts[1].fail;
 const total = counts[0].total + counts[1].total;
+
+if (shard) {
+  // Written before the verdict, so a failing shard's artifact still says what it ran.
+  mkdirSync(dirname(summaryPath), { recursive: true });
+  const files = [...seenEntries(tap)].sort();
+  writeFileSync(summaryPath, `${JSON.stringify({ shard, files, tests: total, pass, fail }, null, 2)}\n`);
+}
 
 // Counted from the TAP summaries rather than by counting `ok` lines: subtests each emit one, so
 // counting lines would inflate the number and make the floor meaningless.
@@ -95,7 +122,13 @@ if (total === 0) {
   process.exit(1);
 }
 
-const missing = missingEntries(expected, first.output + "\n" + second.output);
+if (shard) {
+  console.log(`[test-floor] shard ${shard.index}/${shard.total}:`, pass, "tests ran in", seenEntries(tap).size,
+    "files. Whether every tracked file ran is judged over all shards (scripts/test-shards.mjs).");
+  process.exit(0);
+}
+
+const missing = missingEntries(expected, tap);
 if (!expected.length || missing.length || !pass) {
   console.error("[test-floor] No tracked tests, no passes, or missing test entries", missing);
   process.exit(1);
