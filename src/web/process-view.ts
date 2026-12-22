@@ -1,5 +1,6 @@
 import { routineKeyIn, routineOfKey } from "../host/routine-ledger.ts";
 import type { RoutineResultRecord } from "../host/routine-resolve.ts";
+import { type ApiError, apiError } from "./api-error.ts";
 
 interface Access {
   home: string;
@@ -90,9 +91,14 @@ export function scheduleRows<T extends { slug: string; boxId?: string | undefine
   });
 }
 
+/**
+ * A webhook record by the routine's identity — its box and slug (INV-2785). Without a box, the one of that slug among the
+ * boxes the caller may read; two are refused saying a box is needed, never one of them guessed.
+ */
 export function selectedHook<T extends { slug: string; boxId: string }>(
-  hooks: readonly T[], slug: string, box: unknown, allowed: (id: string) => boolean
-) {
-  const rows = hooks.filter(row => row.slug === slug && (box === undefined || row.boxId === box) && allowed(row.boxId));
-  return rows.length === 1 ? rows[0] : undefined;
+  hooks: readonly T[], slug: string, box: unknown, allowed: (id: string) => boolean,
+): { record: T } | { status: 404 | 409; body: ApiError } {
+  const rows = hooks.filter(row => row.slug === slug && (box === undefined || box === "" || row.boxId === box) && allowed(row.boxId));
+  if (rows.length === 1) return { record: rows[0]! };
+  return rows.length > 1 ? { status: 409, body: apiError("routine-ambiguous", { slug }) } : { status: 404, body: apiError("webhook-unknown", { slug }) };
 }

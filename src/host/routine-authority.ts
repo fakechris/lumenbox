@@ -53,11 +53,15 @@ async function routes(run: RoutineRunMarks, agentId: string, boxId: string | und
     const { contentHash } = current;
     const checks = current.declared.map(({ action, channel, target }) => {
       const result = policy.checkRoutineOutbound({ slug, agentId, contentHash, action, channel, target });
-      return { route: JSON.stringify([action, channel, destination(target)]), proof: result.allowed ? result.proof.id : null };
+      // Grant records that cannot be read prove nothing either way: not "requires approval", which a person could give (INV-3117).
+      const unreadable = !result.allowed && result.reason === "unreadable";
+      return { route: JSON.stringify([action, channel, destination(target)]), proof: result.allowed ? result.proof.id : null, ...(unreadable ? { unreadable } : {}) };
     }).sort((a, b) => a.route.localeCompare(b.route));
+    const unreadable = checks.some(c => c.unreadable);
     return { mode: true, contentHash, checks, lines: [
-      ...checks.map(c => c.route + (c.proof ? " approved" : " requires owner approval")),
-      checks.every(c => c.proof) ? "All route grants present." : "Network launches require approval of all routes.",
+      ...checks.map(c => c.route + (c.proof ? " approved" : c.unreadable ? " cannot be verified" : " requires owner approval")),
+      unreadable ? "The outbound grant records cannot be verified, so network launches stay offline; approving does not change that. Check Automations before sending."
+        : checks.every(c => c.proof) ? "All route grants present." : "Network launches require approval of all routes.",
     ] };
   } catch { return unknown; }
 }

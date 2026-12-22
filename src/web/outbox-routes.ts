@@ -18,7 +18,7 @@ export async function outboxRoute(
     drafts: Pick<OutboxDrafts, "get" | "decide" | "waiting" | "acknowledge">;
     policy: Pick<PolicyGate, "pending" | "grant" | "deny">;
     resolveRoutine?: RoutineOutboundBridge["resolve"];
-    routineGrants?: Pick<RoutineGrantLedger, "approve" | "activeProof">;
+    routineGrants?: Pick<RoutineGrantLedger, "approve" | "activeProof" | "unverifiable">;
     readJson: () => Promise<Record<string, unknown>>;
     /** Whether this caller may answer for the agent that drafted it; driving, like any consent. */
     mayAnswer: (draft: Draft) => boolean;
@@ -51,6 +51,7 @@ export async function outboxRoute(
   const decided = answerDraft({ ...deps, ...(verifiedRoutine ? { verifiedRoutine } : {}) }, draft.id, answer, deps.by(), decider);
   if (!decided.ok) {
     if (decided.why === "long-reason") return { status: 400, body: apiError("outbox-long-reason", { max: REJECT_REASON_MAX }) };
+    if (decided.why === "grants-unverified") return { status: 409, body: apiError("routine-grants-unverified") };
     const code = decided.why === "empty-body" ? "outbox-empty-body"
       : decided.why === "no-reason" ? "outbox-no-reason"
         : decided.why === "settled" ? "outbox-settled"

@@ -241,12 +241,33 @@ test("classic Settings loads the driver's own token list without reading install
 });
 
 test("classic Automations shows where a message routine replies (INV-1969)", () => {
-  const source = APP_HTML.slice(APP_HTML.indexOf("function automationRow("), APP_HTML.indexOf("// The URLs and secrets, by slug."));
+  const source = APP_HTML.slice(APP_HTML.indexOf("function automationRow("), APP_HTML.indexOf("// The URLs and secrets, by box and slug."));
   const row = runInNewContext(`${source}; automationRow`, { esc: String }) as (entry: object, hooks: object) => string;
   const message = row({ kind: "message", slug: "report", name: "Report", described: "report", schedule: "message" }, {});
   assert.match(message, /replies in the chat that triggered it/);
   assert.doesNotMatch(message, /no chat hears it/);
   assert.match(row({ kind: "schedule", slug: "daily", name: "Daily", described: "daily", schedule: "0 9 * * *" }, {}), /no chat hears it/);
+});
+
+test("classic Automations shows each box's webhook under its own routine, and its keys act on that box's record (INV-2785)", () => {
+  const source = APP_HTML.slice(APP_HTML.indexOf("function automationGroups("), APP_HTML.indexOf("function refreshAutomations("));
+  const page = runInNewContext(`${source}; ({ automationGroups, hookOf, set: rows => { hookRows = rows; } })`, { esc: String }) as {
+    automationGroups: (list: object[], rows: object, boxes: object[], home: string) => string; hookOf: (key: string) => object; set: (rows: object) => void;
+  };
+  const hooks: Record<string, { slug: string; boxId: string; url: string; secret: string; previousUntil?: string }> = {
+    "home/daily-report": { slug: "daily-report", boxId: "home", url: "https://x/hooks/h-home", secret: "s-home" },
+    "east/daily-report": { slug: "daily-report", boxId: "east", url: "https://x/hooks/h-east", secret: "s-east", previousUntil: "2026-12-22T09:00:00Z" },
+  };
+  page.set(hooks);
+  const routine = { kind: "webhook", slug: "daily-report", name: "Daily report", described: "on call" };
+  const html = page.automationGroups([routine, { ...routine, boxId: "east" }], hooks, [{ id: "home", name: "Ada's" }, { id: "east", name: "Bo's" }], "home");
+  const [home, east] = html.split("Bo's");
+  assert.match(home!, /h-home/); assert.doesNotMatch(home!, /h-east/);
+  assert.match(east!, /h-east/); assert.doesNotMatch(east!, /h-home/);
+  assert.match(east!, /data-rotate="east\/daily-report"/);
+  assert.match(east!, /data-revoke-previous="east\/daily-report"/, "the old secret's grace is read off the hook record");
+  assert.doesNotMatch(home!, /data-revoke-previous/);
+  assert.deepEqual({ ...page.hookOf("east/daily-report") }, { slug: "daily-report", boxId: "east" }, "rotate and revoke send the box with the slug");
 });
 
 test("classic connector setup shows the OAuth callback on its own line", async () => {

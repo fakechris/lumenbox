@@ -2,7 +2,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync, rmSync } from "node:fs";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { OutboxDrafts, REJECT_REASON_MAX } from "../host/outbox-drafts.ts";
 import { PolicyGate } from "../host/policy.ts";
@@ -65,8 +65,8 @@ test("approve_and_grant approves a routine draft and records a hash-bound grant 
       });
     };
     let version = hash, person = "user:chris";
-    const call = (body: Record<string, unknown>) =>
-      outboxRoute("POST /api/outbox/decide", { drafts, policy, routineGrants, resolveRoutine: async slug => ({ slug, boxId: "box-1", contentHash: version, dir: "/", files: {}, declared: [{ action: "send_message", channel: "feishu", target: "oc_vip" }] }), readJson: async () => body, mayAnswer: () => true, by: () => "Chris", decider: () => person });
+    const call = (body: Record<string, unknown>, grants = routineGrants) =>
+      outboxRoute("POST /api/outbox/decide", { drafts, policy, routineGrants: grants, resolveRoutine: async slug => ({ slug, boxId: "box-1", contentHash: version, dir: "/", files: {}, declared: [{ action: "send_message", channel: "feishu", target: "oc_vip" }] }), readJson: async () => body, mayAnswer: () => true, by: () => "Chris", decider: () => person });
 
     // Non-routine draft cannot use approve_and_grant
     const plainApproval = policy.requestConfirmation({ agentId: "a1", agentName: "Ada", description: "plain" });
@@ -88,6 +88,13 @@ test("approve_and_grant approves a routine draft and records a hash-bound grant 
     assert.equal(drafts.get(rDraft.id)?.status, "waiting");
     assert.equal(routineGrants.activeProof("brief", "a1"), undefined);
     version = hash;
+    // Grant records that cannot be verified: no standing grant is claimed, and the draft still waits for a one-time answer.
+    const damagedPath = join(root, "damaged-grants.jsonl");
+    writeFileSync(damagedPath, "{cut short\n");
+    const damaged = await call({ id: rDraft.id, decision: "approve_and_grant" }, new RoutineGrantLedger({ path: damagedPath }));
+    assert.deepEqual([damaged!.status, (damaged!.body as { code?: string }).code], [409, "routine-grants-unverified"]);
+    assert.equal(drafts.get(rDraft.id)?.status, "waiting");
+    assert.equal(readFileSync(damagedPath, "utf8"), "{cut short\n", "nothing is appended over it");
     const res = await call({ id: rDraft.id, decision: "approve_and_grant" });
     assert.equal(res!.status, 200);
     const body = res!.body as { id: string; status: string; routineGrant?: { id: string; contentHash: string } };

@@ -115,10 +115,11 @@ export interface RunRecord {
   said?: string;
   /**
    * The routine's own check (routine-check.ts, INV-2653). On `started`: what it answered before this run — `changed`, `failed`
-   * (the run was started anyway), or `owed` (nothing new now, but an earlier change was never handled). On `tried`: what a
+   * (the run was started anyway), `waiting` (it could not answer without the network its outbound permissions withhold until
+   * the owner reviews this version; started anyway, not a failure towards the pause, INV-3117), or `owed` (nothing new now, but an earlier change was never handled). On `tried`: what a
    * trial answered. `checkSaid` is its line. A window whose check found nothing new is its own event, `unchanged`, with the note in `reason`.
    */
-  check?: "changed" | "unchanged" | "failed" | "owed";
+  check?: "changed" | "unchanged" | "failed" | "waiting" | "owed";
   checkSaid?: string;
   /** IDs covered by this outcome. An empty list discharges nothing, even on a successful run. */
   outcomeAlerts?: string[];
@@ -351,7 +352,7 @@ export const DONE_MEANS = "Done means the run ended, not that its work was accep
 export function checkWords(run: Pick<RoutineRun, "check" | "checkSaid">): string | undefined {
   if (run.check === undefined) return undefined;
   const said = run.checkSaid !== undefined ? `: ${run.checkSaid}` : "";
-  return run.check === "failed" ? `check failed${said}` : run.check === "owed" ? `for an earlier change${said}` : `check found${said === "" ? " something new" : said}`;
+  return run.check === "failed" ? `check failed${said}` : run.check === "waiting" ? `check waiting for outbound review${said}` : run.check === "owed" ? `for an earlier change${said}` : `check found${said === "" ? " something new" : said}`;
 }
 
 /** The runs as lines, for the CLI: the same list the page shows. */

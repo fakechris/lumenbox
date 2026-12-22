@@ -5105,12 +5105,12 @@ function automationGroups(list, rows, boxes, defaultBox) {
       var items = byBox[id].filter(function (s) { return (s.kind || "schedule") === kind[0]; });
       if (!items.length) return "";
       return '<div class="dim" style="padding:6px 16px 0;font-size:10.5px;text-transform:uppercase;letter-spacing:.04em">' + kind[1] + "</div>" +
-        items.map(function (entry) { return automationRow(entry, rows); }).join("");
+        items.map(function (entry) { return automationRow(entry, rows, id); }).join("");
     }).join("");
   }).join("");
 }
 
-function automationRow(s, rows) {
+function automationRow(s, rows, box) {
   var when = esc(s.described) + (s.timezone ? ' <span class="dim">(' + esc(s.timezone) + ")</span>" : "");
   var last = s.running
     ? '<span style="color:var(--accent)">{{ui.app.running-now}}</span>'
@@ -5152,21 +5152,20 @@ function automationRow(s, rows) {
   var observed = (s.observed || []).length
     ? '<div class="dim" style="font-size:11px;margin-top:3px">{{ui.app.would-have-run}} ' + s.observed.length + ' {{ui.app.time}}' + (s.observed.length === 1 ? "" : "{{ui.plural.s}}") + ' {{ui.app.last}} ' + esc(new Date(s.observed[0].at).toLocaleString()) + ': ' + esc(s.observed[0].would) + "</div>"
     : "";
-  // A webhook routine's URL and secret are its whole interface; keyed on the hook data alone (two
-  // endpoints saying the same fact once disagreed and the URL vanished).
-  var hook = (rows || hookRows)[s.slug];
+  // A webhook routine's URL and secret are its whole interface, keyed on its box and slug: two boxes may each have one of the slug (INV-2785).
+  var k = esc(box + "/" + s.slug), hook = (rows || hookRows)[box + "/" + s.slug];
   var hookBlock = hook
     ? '<div style="margin-top:6px;padding:8px 10px;border:1px solid var(--border);border-radius:8px">' +
         '<div class="dim" style="font-size:11px">{{ui.app.post-here-with}} <span class="mono">Authorization: Bearer &lt;secret&gt;</span></div>' +
         '<div class="mono" style="font-size:11px;word-break:break-all;margin-top:3px">' + esc(hook.url) + "</div>" +
         '<div style="display:flex;gap:6px;align-items:center;margin-top:5px">' +
-          '<span class="mono secret" data-secret-for="' + esc(s.slug) + '" style="font-size:11px;word-break:break-all;flex:1">' + "•".repeat(24) + "</span>" +
-          '<button class="btn ghost sm" data-reveal="' + esc(s.slug) + '">{{ui.app.show}}</button>' +
-          '<button class="btn ghost sm" data-copyhook="' + esc(s.slug) + '">{{ui.app.copy}}</button>' +
-          '<button class="btn ghost sm" data-rotate="' + esc(s.slug) + '">{{ui.app.new-secret}}</button>' +
-          (s.previousUntil
-            ? ' <span class="dim" style="font-size:11px">{{ui.app.old-secret-works-until}} ' + esc(new Date(s.previousUntil).toLocaleString()) + '</span>' +
-              ' <button class="btn ghost sm" data-revoke-previous="' + esc(s.slug) + '">{{ui.app.stop-it-now}}</button>'
+          '<span class="mono secret" data-secret-for="' + k + '" style="font-size:11px;word-break:break-all;flex:1">' + "•".repeat(24) + "</span>" +
+          '<button class="btn ghost sm" data-reveal="' + k + '">{{ui.app.show}}</button>' +
+          '<button class="btn ghost sm" data-copyhook="' + k + '">{{ui.app.copy}}</button>' +
+          '<button class="btn ghost sm" data-rotate="' + k + '">{{ui.app.new-secret}}</button>' +
+          (hook.previousUntil
+            ? ' <span class="dim" style="font-size:11px">{{ui.app.old-secret-works-until}} ' + esc(new Date(hook.previousUntil).toLocaleString()) + '</span>' +
+              ' <button class="btn ghost sm" data-revoke-previous="' + k + '">{{ui.app.stop-it-now}}</button>'
             : "") +
         "</div>" +
         '<div class="dim" style="font-size:11px;margin-top:4px">' +
@@ -5191,9 +5190,10 @@ function automationRow(s, rows) {
   "</div>";
 }
 
-// The URLs and secrets, by slug. Admin-only, so a non-admin simply sees the routine without
+// The URLs and secrets, by box and slug. Admin-only, so a non-admin simply sees the routine without
 // them rather than an error: they may know it exists, they may not drive it.
 var hookRows = {};
+function hookOf(key) { var h = hookRows[key] || {}; return { slug: h.slug, boxId: h.boxId }; }
 var hooksReachable = true;
 
 function refreshAutomations() {
@@ -5202,9 +5202,7 @@ function refreshAutomations() {
     .catch(function () { return { hooks: [], reachable: true }; })
     .then(function (data) {
       var rows = {};
-      (data.hooks || []).forEach(function (h) { rows[h.slug] = h; });
-      // The module's copy is for the click handlers, which run long after this render.
-      hookRows = rows;
+      (data.hooks || []).forEach(function (h) { rows[h.boxId + "/" + h.slug] = h; });
       hooksReachable = data.reachable !== false;
       return fetch("/api/schedules").then(function (r) { return r.json(); }).then(function (schedules) {
         return { rows: rows, reachable: data.reachable !== false, schedules: schedules };
@@ -5213,6 +5211,8 @@ function refreshAutomations() {
     .then(function (data) {
       var list = (data.schedules && data.schedules.schedules) || [];
       var rows = data.rows || {};
+      // The click handlers' copy changes with the list they act on, so a button never outlives its record (INV-2785).
+      hookRows = rows;
       // A URL nothing outside can reach is a trap: it works from this machine and silently
       // does not from the phone it was made for. Said once, above the list.
       var unreachable = !data.reachable && Object.keys(rows).length > 0
@@ -5275,7 +5275,7 @@ document.getElementById("autolist").addEventListener("click", function (e) {
     e.preventDefault();
     if (!confirm("{{ui.app.make-a-new-secret-for}}")) return;
     e.target.disabled = true;
-    fetch("/api/hooks/rotate", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ slug: rotate }) })
+    fetch("/api/hooks/rotate", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(hookOf(rotate)) })
       .then(function (r) { return r.json(); })
       .then(function (data) { if (data.error) alert(data.error); return refreshAutomations(); })
       .catch(function () { return refreshAutomations(); });
@@ -5286,7 +5286,7 @@ document.getElementById("autolist").addEventListener("click", function (e) {
     e.preventDefault();
     if (!confirm("{{ui.app.stop-the-old-secret-now}}")) return;
     e.target.disabled = true;
-    fetch("/api/hooks/revoke-previous", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ slug: revokePrevious }) })
+    fetch("/api/hooks/revoke-previous", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(hookOf(revokePrevious)) })
       .then(function (r) { return r.json(); })
       .then(function (data) { if (data.error) alert(data.error); return refreshAutomations(); })
       .catch(function () { return refreshAutomations(); });

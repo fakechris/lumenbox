@@ -15,14 +15,14 @@ export interface OutboxAnswerDeps {
   verifiedRoutine?: RoutineOutboundResolution;
   drafts: Pick<OutboxDrafts, "get" | "decide">;
   policy: Pick<PolicyGate, "pending" | "grant" | "deny">;
-  routineGrants?: Pick<RoutineGrantLedger, "approve" | "activeProof">;
+  routineGrants?: Pick<RoutineGrantLedger, "approve" | "activeProof" | "unverifiable">;
 }
 
 export type OutboxAnswerChoice = Decision | { decision: "approve_and_grant" };
 
 export type OutboxAnswer =
   | { ok: true; draft: Draft; routineGrant?: RoutineGrantProof }
-  | { ok: false; why: DecideRefusal | "not-routine" | "undeclared-target" };
+  | { ok: false; why: DecideRefusal | "not-routine" | "undeclared-target" | "grants-unverified" };
 
 /** `by`: the name the draft is answered under; `decider`: who answered, as the consent record names them (`user:<person>`). */
 export function answerDraft(deps: OutboxAnswerDeps, id: string, answer: OutboxAnswerChoice, by: string, decider: string): OutboxAnswer {
@@ -32,6 +32,7 @@ export function answerDraft(deps: OutboxAnswerDeps, id: string, answer: OutboxAn
   if (draft.status !== "waiting" || !deps.policy.pending().some(approval => approval.id === draft.approvalId)) return { ok: false, why: "settled" };
   if (answer.decision === "approve_and_grant") {
     if (draft.routine === undefined || deps.routineGrants === undefined) return { ok: false, why: "not-routine" };
+    if (deps.routineGrants.unverifiable() !== undefined) return { ok: false, why: "grants-unverified" }; // before the draft is decided: it can still be approved once
     const verified = deps.verifiedRoutine;
     if (!isSignedInPerson(decider) || !verified || verified.unverified !== undefined || verified.slug !== draft.routine.slug ||
         verified.boxId !== draft.routine.boxId || verified.contentHash !== draft.routine.contentHash ||

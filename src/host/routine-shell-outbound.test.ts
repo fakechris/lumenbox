@@ -494,3 +494,86 @@ test("an authorized service survives its run, is reused next window and stops th
   assert.ok(!result.isError,result.text);
   assert.equal(jobs.get(job_id)?.running,false);
 });
+
+test("a check held offline only for want of a grant says it waits for the owner's review; any other restriction fails as itself and counts (INV-3117)", async () => {
+  const { boxCheck } = await import("./routine-check.ts");
+  const w = world();
+  const commands: string[] = [];
+  // The check's script fetches alerts: it answers only with the network, and fails like curl without it.
+  const check = boxCheck({
+    registry: { resolve: () => ({ id: "agent-ada", profile: { name: "Ada" } }), boxOwnerTokenFor: () => undefined },
+    boxFor: () => ({ exec: async (command: string) => {
+      commands.push(command);
+      return command.includes("seccomp_load") ? { stdout: "", stderr: "curl: (6) Could not resolve host: alerts.example", exit_code: 6, timed_out: false }
+        : { stdout: "run: 1 new alerts: a1\n", stderr: "", exit_code: 0, timed_out: false };
+    } }),
+    boxEntryOf: () => ({ kind: "docker" }),
+    policy: w.context.policy!,
+  }, () => w.context.routineOutbound!);
+  const skill = { slug: "ops-watch", name: "Ops watch", path: `${DIR}/SKILL.md`, check: "check.sh", boxId: "box-1" };
+
+  const waiting = await check(skill, "Ada");
+  assert.equal(waiting.verdict, "waiting", "not a plain failure: the host knows the network was withheld");
+  assert.match(waiting.said ?? "", /waiting for the owner to review this version's outbound permissions \(Automations → Outbound permissions\)[\s\S]*curl: \(6\)/);
+  assert.match(commands.at(-1)!, /seccomp_load/, "and the network stays withheld");
+
+  const { contentHash } = (await w.context.routineOutbound!.resolve("ops-watch", "agent-ada"))!;
+  w.routineGrants.approve({ agentId: "agent-ada", slug: "ops-watch", by: "user:chris", contentHash, grants: w.skill.outbound! });
+  assert.deepEqual(await check(skill, "Ada"), { verdict: "changed", said: "1 new alerts: a1" }, "granted, it runs with the network");
+  assert.doesNotMatch(commands.at(-1)!, /seccomp_load/);
+
+  // The agent edits the routine: the grant no longer covers this version (hash_mismatch), and the reason is back.
+  w.files[`${DIR}/SKILL.md`] += "\nAlso mention the disk.";
+  assert.equal((await check(skill, "Ada")).verdict, "waiting");
+  assert.match(commands.at(-1)!, /seccomp_load/);
+
+  // A grant for this version that leaves out a declared route (target_not_declared): approving the whole declaration fixes it.
+  const second = { action: "send_alert" as const, channel: "dingtalk", target: "room2" };
+  w.skill.outbound = [w.skill.outbound![0]!, second];
+  w.files[`${DIR}/SKILL.md`] = w.files[`${DIR}/SKILL.md`]!.replace("cid_ops", "cid_ops,send_alert:dingtalk:room2");
+  const partial = (await w.context.routineOutbound!.resolve("ops-watch", "agent-ada"))!.contentHash;
+  w.routineGrants.approve({ agentId: "agent-ada", slug: "ops-watch", by: "user:chris", contentHash: partial, grants: [w.skill.outbound[0]!] });
+  assert.equal((await check(skill, "Ada")).verdict, "waiting");
+
+  // Restrictions no approval can lift: a failure is the check failing, says why it ran offline, and counts like any other.
+  const elsewhere = await check({ ...skill, boxId: "box-2" }, "Ada");
+  assert.equal(elsewhere.verdict, "failed", "the definition found is another box's: unverifiable, not awaiting approval");
+  assert.match(elsewhere.said ?? "", /it ran without network \(The current routine definition or its outbound permissions could not be verified\.[^)]*\) and it exited 6/);
+  assert.doesNotMatch(elsewhere.said ?? "", /waiting for the owner/);
+  const unreadable = boxCheck({
+    registry: { resolve: () => ({ id: "agent-ada", profile: { name: "Ada" } }), boxOwnerTokenFor: () => undefined },
+    boxFor: () => ({ exec: async () => ({ stdout: "", stderr: "curl: (6)", exit_code: 6, timed_out: false }) }),
+    boxEntryOf: () => ({ kind: "docker" }), policy: w.context.policy!,
+  }, () => ({ ...w.context.routineOutbound!, declared: async () => { throw new Error("grant records unreadable"); } }));
+  const broken = await unreadable(skill, "Ada");
+  assert.equal(broken.verdict, "failed", "grant records that cannot be read are not something to approve");
+  assert.match(broken.said ?? "", /could not be verified/);
+});
+
+test("grant records that cannot be read are unverifiable, never 'not granted yet': a check fails, counts and says why (INV-3117)", async () => {
+  const { mkdirSync, writeFileSync } = await import("node:fs");
+  const { boxCheck } = await import("./routine-check.ts");
+  const w = world();
+  const { contentHash } = (await w.context.routineOutbound!.resolve("ops-watch", "agent-ada"))!;
+  const granted = JSON.stringify({ at: "2026-12-21T09:00:00Z", kind: "routine-grant-approved", id: "g1", slug: "ops-watch", agentId: "agent-ada", contentHash, grants: w.skill.outbound, by: "user:chris" });
+  const root = tempDir("agentbox-grants-unreadable-");
+  const unreadable = join(root, "as-a-directory.jsonl"); mkdirSync(unreadable);
+  const corrupt = join(root, "corrupt.jsonl"); writeFileSync(corrupt, granted + "\n{\"kind\":\"routine-grant-rev\n");
+  const intact = join(root, "intact.jsonl"); writeFileSync(intact, granted + "\n");
+  const checkWith = (path: string) => boxCheck({
+    registry: { resolve: () => ({ id: "agent-ada", profile: { name: "Ada" } }), boxOwnerTokenFor: () => undefined },
+    boxFor: () => ({ exec: async (command: string) => command.includes("seccomp_load")
+      ? { stdout: "", stderr: "curl: (6) Could not resolve host", exit_code: 6, timed_out: false } : { stdout: "skip\n", stderr: "", exit_code: 0, timed_out: false } }),
+    boxEntryOf: () => ({ kind: "docker" }),
+    policy: new PolicyGate({ path: join(root, `policy-${path.split("/").at(-1)}`), routineGrants: new RoutineGrantLedger({ path }), spentSince: () => 0 }),
+  }, () => w.context.routineOutbound!);
+  const skill = { slug: "ops-watch", name: "Ops watch", path: `${DIR}/SKILL.md`, check: "check.sh", boxId: "box-1" };
+
+  assert.deepEqual(await checkWith(intact)(skill, "Ada"), { verdict: "unchanged" }, "the same grant, readable: the check runs online");
+  for (const [what, path, why] of [["an unreadable file", unreadable, /could not be read/], ["a record that does not parse", corrupt, /line 2 of .* is not a readable record/]] as const) {
+    const answer = await checkWith(path)(skill, "Ada");
+    assert.equal(answer.verdict, "failed", `${what}: a failure that counts, not waiting for an approval`);
+    assert.match(answer.said ?? "", /it ran without network \(The outbound grant records cannot be verified/, what);
+    assert.match(answer.said ?? "", why, what);
+  }
+});

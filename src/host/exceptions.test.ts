@@ -402,3 +402,12 @@ test("a later explanation fills only the matching empty risk request across rest
   assert.equal(reopened.find(row => row.help?.alertId === "A")?.help?.asked, "Which address is correct?");
   assert.equal(reopened.find(row => row.help?.alertId === "B")?.help?.asked, undefined);
 });
+
+test("an event-started failure is its own entry, so it keeps who can repeat it beside a window's failure of the same cause (INV-2098)", () => {
+  const { ledger } = fixture();
+  noteRoutineEnd(ledger, "intake", "ada", "failed", "timeout", undefined, [], "window-run", true);
+  noteRoutineEnd(ledger, "intake", "ada", "failed", "timeout", undefined, [], "event-run", "event");
+  ledger.compact();
+  const open = ledger.list().filter(entry => entry.resolvedAt === undefined);
+  assert.deepEqual(open.map(entry => [entry.work?.run, entry.work?.event === true]).sort(), [["event-run", true], ["window-run", false]]);
+});

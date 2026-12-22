@@ -434,7 +434,8 @@ export class Scheduler {
           outcome = { result: "blocked", code: "help_risk", reason: "Delivery needs a receipt check before retrying." };
         }
         if (run.state === "ended") return;
-        const inspect = preserveRoutineRun(run);
+        // Which run cannot be replayed, and whether only its outside sender can repeat it (INV-2098).
+        const inspect = preserveRoutineRun(run) && (run.trigger === "event" ? "event" as const : true);
         const retrying = inspect || tookNothing(outcome.code) ? undefined : this.live.retryOwed(run.key, outcome, started.retry);
         const ids = this.checks.covered(started, assigned, outcome.result, run.declared?.alertIds);
         if (!this.record(run.key, "finished", { boot,

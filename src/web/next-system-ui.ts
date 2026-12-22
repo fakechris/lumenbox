@@ -58,6 +58,8 @@ function exceptionRow(entry) {
   body.appendChild(named);
   var handed = !entry.handedAt ? "" : entry.handedBy === "host" || !entry.handedBy ? t("ui.next.system.handedHost") : t("ui.next.system.handed", { name: entry.handedBy });
   body.appendChild(el("div", "why", why + (handed ? " · " + handed : "")));
+  // A run an outside event started has no Retry (INV-2098): the host keeps no copy of the request, so its sender repeats it.
+  if (entry.work && entry.work.event) body.appendChild(el("div", "why", t("ui.next.system.resend")));
   if (!entry.skip && said.raw) { // what the service answered, word for word, for whoever diagnoses it
     var more = el("details");
     more.appendChild(el("summary", "", t("ui.next.system.why.detail")));
@@ -78,7 +80,9 @@ function exceptionRow(entry) {
     row.appendChild(el("span", "why", t("ui.next.duty.inbox")));
   }
   // Taking it on yourself is offered once: an entry somebody already took says who.
-  (owned || entry.operational ? [] : [["retry", t("ui.next.system.retry")]].concat(entry.handedAt ? [] : [["hand", t("ui.next.system.hand")]])).concat([["dismiss", t("ui.next.card.dismiss")]]).forEach(function (pair) {
+  // A Retry the host would refuse (routine-retry-policy.ts) is not offered: the server marks it retryable: false.
+  var retry = entry.retryable === false ? [] : [["retry", t("ui.next.system.retry")]];
+  (owned || entry.operational ? [] : retry.concat(entry.handedAt ? [] : [["hand", t("ui.next.system.hand")]])).concat([["dismiss", t("ui.next.card.dismiss")]]).forEach(function (pair) {
     var button = el("button", "act", pair[1]);
     button.addEventListener("click", function () {
       // One press, one request: the row's buttons stay off until this one has answered.

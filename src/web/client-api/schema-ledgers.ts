@@ -16,7 +16,7 @@ export const EVENT_WORK_STATES = ["pending", "settled"] as const;
 /** How a routine's run came out (host/routine-runs.ts): the last four started no model turn, and `reason` says why. */
 export const ROUTINE_RUN_OUTCOMES = ["done", "partial", "failed", "running", "interrupted", "skipped", "unchanged", "ended", "observed"] as const;
 /** What a routine's own check answered before a run (host/routine-check.ts). */
-export const ROUTINE_CHECKS = ["changed", "unchanged", "failed", "owed"] as const;
+export const ROUTINE_CHECKS = ["changed", "unchanged", "failed", "waiting", "owed"] as const;
 
 export const LEDGER_SCHEMAS = {
   LedgerEvent: object([

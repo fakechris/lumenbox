@@ -58,7 +58,9 @@ export type RoutineGrantVerdict =
       message: string;
       expectedHash?: string;
       actualHash?: string;
-    };
+    }
+  /** The grant records could not be read in full: nobody knows what was granted, which is not "nobody granted it". */
+  | { allowed: false; reason: "unreadable"; message: string };
 
 type RoutineGrantEvent =
   | {
@@ -233,11 +235,46 @@ export interface RoutineGrantLedgerOptions {
  * Append-only host ledger of human-approved routine outbound grants (`routine-grants.jsonl`).
  * Stored on the host (never inside the writable box) and replayed on startup.
  */
+const nonEmpty = (value: unknown): value is string => typeof value === "string" && value !== "";
+
+/**
+ * One ledger line as replay takes it. Three kinds of line are not applied, and only the last makes the ledger unreadable:
+ *   - a known older format, skipped on purpose: an approval or revocation with no `agentId` (from before a grant named the
+ *     agent whose routine it is, INV-2972) — its scope no longer exists, so it neither grants nor revokes anything now;
+ *   - a record the rules refuse: an approval not by a signed-in person (`user:<id>`), never honoured;
+ *   - a record in the current format that fails its own shape (`corrupt`): what it granted or revoked is unknown.
+ */
+function replayed(event: Partial<RoutineGrantEvent>): RoutineGrantProof | { revoked: string } | "skipped" | "corrupt" {
+  if (event.kind === "routine-grant-approved") {
+    if (!("agentId" in event)) return "skipped"; // the older, unscoped format
+    if (!nonEmpty(event.id) || !nonEmpty(event.slug) || !nonEmpty(event.contentHash) || typeof event.by !== "string" ||
+        !Array.isArray(event.grants) || !nonEmpty(event.agentId) || (event.at !== undefined && typeof event.at !== "string")) return "corrupt";
+    if (!isSignedInPerson(event.by)) return "skipped"; // refused by rule, as when it was written
+    let grants: RoutineOutboundDeclaration[];
+    try {
+      grants = canonicalizeDeclarations(event.grants as RoutineOutboundDeclaration[]);
+    } catch {
+      return "corrupt";
+    }
+    if (grants.length === 0) return "corrupt";
+    return { id: event.id, slug: event.slug, agentId: event.agentId, contentHash: event.contentHash.toLowerCase(), grants, by: event.by, approvedAt: event.at ?? "" };
+  }
+  if (event.kind === "routine-grant-revoked") {
+    if (!("agentId" in event)) return "skipped"; // the older, unscoped format: it revoked a scope no grant has now
+    if (!nonEmpty(event.slug) || !nonEmpty(event.agentId) || typeof event.by !== "string" ||
+        (event.at !== undefined && typeof event.at !== "string") || (event.reason !== undefined && typeof event.reason !== "string")) return "corrupt";
+    return { revoked: ledgerScopeKey(event.slug, event.agentId) };
+  }
+  return "corrupt";
+}
+
 export class RoutineGrantLedger {
   readonly path: string;
   private readonly now: () => Date;
   private readonly log: (line: string) => void;
   private readonly active = new Map<string, RoutineGrantProof>();
+  /** Why the file could not be read in full (unreadable, or a record that does not parse); every check then fails as unverifiable. */
+  private unreadable: string | undefined;
 
   constructor(options: RoutineGrantLedgerOptions = {}) {
     this.path = options.path ?? join(agentboxHome(), "routine-grants.jsonl");
@@ -253,6 +290,8 @@ export class RoutineGrantLedger {
     grants: readonly RoutineOutboundDeclaration[];
     by: string;
   }): RoutineGrantProof {
+    // Approving over records nobody can read would replace grants it cannot see, and still allow nothing (INV-3117).
+    if (this.unreadable !== undefined) throw new Error(`The outbound grant records cannot be verified: ${this.unreadable}.`);
     const slug = input.slug.trim();
     if (!slug) throw new Error("Routine slug is required.");
     if (!isSignedInPerson(input.by)) {
@@ -309,13 +348,19 @@ export class RoutineGrantLedger {
     return true;
   }
 
-  /** The grant for this agent's routine; never another agent's of the same name (INV-2972). */
-  activeProof(slug: string, agentId: string | undefined): RoutineGrantProof | undefined {
-    return agentId === undefined || agentId === "" ? undefined : this.active.get(ledgerScopeKey(slug, agentId));
+  /** Why the records cannot be verified, for whoever looks into it; undefined when they can. While it is set, no read below answers with a grant (INV-3117). */
+  unverifiable(): string | undefined {
+    return this.unreadable;
   }
 
+  /** The grant for this agent's routine; never another agent's of the same name (INV-2972), and none while the records cannot be verified. */
+  activeProof(slug: string, agentId: string | undefined): RoutineGrantProof | undefined {
+    return this.unreadable !== undefined || agentId === undefined || agentId === "" ? undefined : this.active.get(ledgerScopeKey(slug, agentId));
+  }
+
+  /** The grants in force: none while the records cannot be verified, as `verify` answers. */
   list(): RoutineGrantProof[] {
-    return [...this.active.values()];
+    return this.unreadable !== undefined ? [] : [...this.active.values()];
   }
 
   verify(check: {
@@ -326,6 +371,9 @@ export class RoutineGrantLedger {
     channel: string;
     target: string;
   }): RoutineGrantVerdict {
+    if (this.unreadable !== undefined) {
+      return { allowed: false, reason: "unreadable", message: `The outbound grant records cannot be verified: ${this.unreadable}.` };
+    }
     const proof = this.activeProof(check.slug, check.agentId);
     if (proof === undefined) {
       return {
@@ -383,49 +431,33 @@ export class RoutineGrantLedger {
     let raw = "";
     try {
       raw = readFileSync(this.path, "utf8");
-    } catch {
+    } catch (error) {
+      this.unreadable = `${this.path} could not be read (${error instanceof Error ? error.message : String(error)})`;
+      this.log(`routine-grants: ${this.unreadable}`);
       return;
     }
-    for (const line of raw.split("\n")) {
+    for (const [index, line] of raw.split("\n").entries()) {
       if (line.trim() === "") continue;
       let event: Partial<RoutineGrantEvent>;
       try {
         event = JSON.parse(line) as Partial<RoutineGrantEvent>;
+        if (typeof event !== "object" || event === null) throw new Error("not a record");
       } catch {
+        // A record that does not parse may be a grant or a revocation: what is granted is unknown from here on.
+        this.unreadable ??= `line ${index + 1} of ${this.path} is not a readable record`;
+        this.log(`routine-grants: ${this.unreadable}`);
         continue;
       }
-      if (event.kind === "routine-grant-approved") {
-        if (
-          typeof event.id !== "string" ||
-          typeof event.slug !== "string" ||
-          typeof event.contentHash !== "string" ||
-          typeof event.by !== "string" ||
-          !Array.isArray(event.grants) ||
-          !isSignedInPerson(event.by) ||
-          typeof event.agentId !== "string" ||
-          event.agentId === ""
-        ) {
-          continue;
-        }
-        try {
-          const grants = canonicalizeDeclarations(event.grants as RoutineOutboundDeclaration[]);
-          if (grants.length === 0) continue;
-          const proof: RoutineGrantProof = {
-            id: event.id,
-            slug: event.slug,
-            agentId: event.agentId,
-            contentHash: event.contentHash.toLowerCase(),
-            grants,
-            by: event.by,
-            approvedAt: typeof event.at === "string" ? event.at : "",
-          };
-          this.active.set(ledgerScopeKey(proof.slug, event.agentId), proof);
-        } catch {
-          continue;
-        }
-      } else if (event.kind === "routine-grant-revoked" && typeof event.slug === "string" && typeof event.agentId === "string") {
-        this.active.delete(ledgerScopeKey(event.slug, event.agentId));
+      const record = replayed(event);
+      if (record === "skipped") continue;
+      if (record === "corrupt") {
+        // A record in the current format that fails its own shape may be a revocation: skipping it could revive a grant.
+        this.unreadable ??= `line ${index + 1} of ${this.path} is not a valid grant record`;
+        this.log(`routine-grants: ${this.unreadable}`);
+        continue;
       }
+      if ("revoked" in record) this.active.delete(record.revoked);
+      else this.active.set(ledgerScopeKey(record.slug, record.agentId), record);
     }
   }
 }

@@ -12,7 +12,7 @@ export const NEXT_AUTO_CHECK_JS = `
 var autoCheck = { slug: "", tried: null, trying: false };
 
 function autoCheckAnswer(answer) {
-  return t("ui.next.auto.check.said." + answer.verdict, { said: answer.said || "" }) + (answer.said && answer.verdict !== "failed" ? " · " + answer.said : "");
+  return t("ui.next.auto.check.said." + answer.verdict, { said: answer.said || "" }) + (answer.said && answer.verdict !== "failed" && answer.verdict !== "waiting" ? " · " + answer.said : "");
 }
 
 /** The script, where it stands, and Try the check with what it answered. */
@@ -25,6 +25,8 @@ function autoCheckBlock(routine) {
   var missing = !check.triedChanged && !check.triedUnchanged ? "untried" : !check.triedChanged ? "noRun" : "noSkip";
   body.appendChild(el("span", "why", check.ready ? t("ui.next.auto.check.ready") : t("ui.next.auto.check." + missing)));
   if (check.failures) body.appendChild(el("span", "why", t("ui.next.auto.check.failures", { n: check.failures })));
+  // Its last window could not answer for want of an outbound review (INV-3117): the reason, and where the owner gives it.
+  if (check.waiting) body.appendChild(el("span", "why", t("ui.next.auto.check.waiting", { said: check.waiting })));
   if (autoCheck.slug === autoKey(routine) && autoCheck.tried) {
     autoCheck.tried.forEach(function (answer, index) {
       var said = el("span", "why", t(index === 0 ? "ui.next.auto.check.first" : "ui.next.auto.check.again", { answer: autoCheckAnswer(answer) }));

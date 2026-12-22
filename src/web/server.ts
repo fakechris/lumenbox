@@ -3845,11 +3845,9 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
           if (refusedRole("admin")) return;
           const body = await readJson(req);
           const slug = String(body.slug ?? "");
-          const record = selectedHook(webhooks.list(), slug, body.boxId, mayReadBox);
-          if (record === undefined) {
-            send(res, 404, apiError("webhook-unknown", { slug }));
-            return;
-          }
+          const found = selectedHook(webhooks.list(), slug, body.boxId, mayReadBox);
+          if (!("record" in found)) { send(res, found.status, found.body); return; }
+          const record = found.record;
           if (adminMintRefused({ at: new Date().toISOString(), event: "rotated", kind: "webhook", id: record.id, label: slug, by: caller.userId ?? "operator" })) return;
           const rotated = webhooks.rotate(record.id);
           log(`webhook ${record.id} (${slug}): secret rotated; the previous one works until ${rotated?.previousUntil}`);
@@ -3862,11 +3860,9 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
           if (refusedRole("admin")) return;
           const body = await readJson(req);
           const slug = String(body.slug ?? "");
-          const record = selectedHook(webhooks.list(), slug, body.boxId, mayReadBox);
-          if (record === undefined) {
-            send(res, 404, apiError("webhook-unknown", { slug }));
-            return;
-          }
+          const found = selectedHook(webhooks.list(), slug, body.boxId, mayReadBox);
+          if (!("record" in found)) { send(res, found.status, found.body); return; }
+          const record = found.record;
           webhooks.revokePrevious(record.id);
           recordToken({ at: new Date().toISOString(), event: "revoked", kind: "webhook", id: record.id, label: slug, by: caller.userId ?? "operator", reason: "revoked" });
           log(`webhook ${record.id} (${slug}): previous secret revoked`);

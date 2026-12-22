@@ -343,6 +343,8 @@ export async function dispatchRoutineOutbound(
     routineOutbound: checkPayload,
   });
 
+  // Unreadable grant records prove nothing either way: refused, never parked as "not yet granted".
+  if (!grantVerdict.allowed && grantVerdict.reason === "unreadable") return { text: `Outcome: refused — ${grantVerdict.message} Nothing was sent.`, isError: true };
   if (declaredMatch && decision.allow && grantVerdict.allowed) {
     const deliver = (incident?: string) => bridge.deliver({
       ...(incident ? { incident } : {}),

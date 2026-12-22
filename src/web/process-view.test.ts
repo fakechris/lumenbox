@@ -66,9 +66,13 @@ test("the latest result, delivery comparison and hook selection respect the rout
   assert.equal(ledger.lastFor("watch", { key: "watch" })?.text, "watch");
   assert.equal(scheduleRows(rows, ledger.list(), { ...access, mayReadBox: id => id === "home" }).length, 1);
   assert.deepEqual(scheduleRows(rows, ledger.list(), { ...access, mayReadAgent: () => false }), rows);
-  assert.equal(selectedHook(rows, "watch", undefined, () => true), undefined);
-  assert.equal(selectedHook(rows, "watch", "east", id => id === "home"), undefined);
-  assert.equal(selectedHook(rows, "watch", "east", () => true)?.boxId, "east");
+  const refused = (found: ReturnType<typeof selectedHook>) => "record" in found ? undefined : [found.status, found.body.code];
+  assert.deepEqual(refused(selectedHook(rows, "watch", undefined, () => true)), [409, "routine-ambiguous"], "two of the slug and no box: refused saying a box is needed (INV-2785)");
+  assert.deepEqual(refused(selectedHook(rows, "watch", "east", id => id === "home")), [404, "webhook-unknown"]);
+  const east = selectedHook(rows, "watch", "east", () => true);
+  assert.equal("record" in east && east.record.boxId, "east");
+  const single = selectedHook(rows, "watch", undefined, id => id === "home");
+  assert.equal("record" in single && single.record.boxId, "home", "one readable box: the slug alone is enough, as before");
 });
 
 test("a schedule row exposes its resolved runner only if the viewer can read that agent", () => {
