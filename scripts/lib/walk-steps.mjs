@@ -121,6 +121,10 @@ export const STEPS = [
       await c.api("/api/tasks/update", { id: unsentReply.question.id, note: "Looks fine to me." }, asOther).catch(() => undefined);
       await c.api("/api/tasks/update", { id: unsentReply.question.id, snoozeUntil: new Date(Date.now() + 3600_000).toISOString() }, asOther).catch(() => undefined);
       c.questionAfterOther = await questionNow();
+      // A request in the conversation they are looking at that waits on somebody else: a pin to read, no card and no answers to press.
+      c.theirsPin = await pinCopy(unsentReply.theirs.title);
+      c.theirsButtons = await c.page.locator("button").filter({ hasText: /^(Plain|Photo)$/ }).count();
+      c.theirsWhere = await c.page.evaluate(id => ({ conversation: chat.conversation, row: taskRows().filter(row => row.id === id).map(row => [row.conversation, row.mayAnswer])[0] }), unsentReply.theirs.id);
       c.otherMayAnswer = (await c.page.evaluate(async id => (await (await fetch("/api/tasks/item?task=" + id)).json()).task.mayAnswer, unsentReply.question.id));
       await c.page.setExtraHTTPHeaders({ "x-agentbox-user": linkedSignIn });
       await c.open();
@@ -160,6 +164,8 @@ export const STEPS = [
       ...want(c.questionAfterOther.status === "blocked" && c.questionAfterOther.snoozeUntil === undefined && c.questionAfterOther.wait?.answer === undefined && c.questionAfterOther.receipt === undefined,
         `somebody else's line or put-off settled a request that waits on its person: ${JSON.stringify([c.questionAfterOther.status, c.questionAfterOther.snoozeUntil, c.questionAfterOther.wait])}`),
       ...want(String(c.ownerAnswerButtons) === "Yes,No", `after somebody else's line the page still draws the request and its answers for the person asked: ${c.ownerAnswerButtons}`),
+      ...want(String(c.theirsWhere?.row) === "main,false" && c.theirsWhere?.conversation === "main" && inc(c.theirsPin, c.t("ui.next.line.waiting-for-response")) && c.theirsButtons === 0,
+        `a request in the open conversation that waits on somebody else is a pin to read, with nothing to press: "${c.theirsPin}", ${c.theirsButtons} answer button(s), ${JSON.stringify(c.theirsWhere)}`),
       ...want(c.otherMayAnswer === false, "the page tells somebody else the request is theirs to answer"),
       ...want(c.ownerMayAnswer?.mayAnswer === true && String(c.ownerMayAnswer?.choice?.options) === "Yes,No" && c.ownerMayAnswer?.history?.[0]?.note === "Looks fine to me.",
         `after somebody else's line the person asked is still offered the answers: ${JSON.stringify([c.ownerMayAnswer?.mayAnswer, c.ownerMayAnswer?.choice, c.ownerMayAnswer?.history])}`),
