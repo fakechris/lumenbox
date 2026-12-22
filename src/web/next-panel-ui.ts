@@ -110,10 +110,10 @@ function needBlock(task) {
     box.appendChild(el("div", "", t("ui.tf.pause." + goalPauseOf(task))));
     box.appendChild(el("div", "why", t(task.reading?.resumable ? "ui.next.panel.pausedResume" : "ui.next.panel.pausedHow")));
   } else if ((stage === "person/answer" || stage === "person/blocked") && last.note) {
-    var stale = task.mandate && !task.mandate.withdrawn && task.mandate.stale;
+    // Why the work is held, from what the host says of its authority (held, mandate.ts), not from how its newest note begins.
     var note = last.note;
-    if (stale && last.note.indexOf("mandate stale: ") === 0) {
-      note = t("ui.next.panel.mandateStale") + " " + stale.reasons.map(function (reason) {
+    if (task.held) {
+      note = t("ui.next.panel.mandateStale") + " " + task.held.map(function (reason) {
         var key = "ui.next.panel.mandateStale." + reason;
         return MSG[key] ? t(key) : "";
       }).filter(Boolean).join(" ");

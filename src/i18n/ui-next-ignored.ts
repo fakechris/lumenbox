@@ -24,7 +24,6 @@ export const UI_NEXT_IGNORED: Record<string, readonly [string, string]> = {
   "ui.next.ignored.undelivered": ["这条消息一直待发。", "The message stays pending."],
   "ui.next.ignored.reply-channel": ["由它回答的那个人重新发送或放弃；请检查这个聊天渠道。", "The person it answers sends it again or discards it; the channel is yours to check."],
   "ui.next.ignored.reply-waits": ["它不会自己重发：请重新发送，或放弃这条回复。", "It is not sent again by itself: send it again or discard it."],
-  "ui.next.ignored.agent-paused": ["{who}一直暂停。", "{who} stays paused."],
   "ui.next.ignored.not-remembered": ["你批准之前，不会记下来。", "Nothing is remembered until you approve it."],
   "ui.next.ignored.closes-at": ["不管它的话，{at}关闭。", "It closes at {at}."],
   "ui.next.ignored.archived-at": ["不管它的话，{at}归档。", "It is archived at {at}."],

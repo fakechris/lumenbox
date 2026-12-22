@@ -258,7 +258,7 @@ noted; the sidebar entry opens the conversation and the focus popover for task i
 | 24 | `box-update` | `attention.ts:439-440` | Settings → Boxes · n/a · no | Information (admins) | Leaves "Needs you" |
 | 25 | `spend-limit` | `attention.ts:441-443` | The agent · stated ("resumes tomorrow") · yes | Information with "Resume now" | Leaves "Needs you" |
 | 26 | `provider-resting` | `attention.ts:444-445` | Settings → Model · stated (until when) · yes | Information (admins), prominent | Leaves "Needs you" |
-| 27 | `boundary-probe` | `attention.ts:446-449` | The agent · n/a · no | Information, urgent (admins); needs something only when the agent was paused | Narrowed |
+| 27 | `boundary-probe` | `attention.ts:446-449` | The agent · n/a · no | Information, urgent (admins); the host pauses nobody for it, so it never needs a decision | Narrowed |
 | 28 | `team-memory` | `attention.ts:450-451` | Settings → Team · not stated · no | Approval (it changes what every agent is told) | State "not remembered until approved" |
 | 29 | `waiting` | `attention.ts:370-386` | — | Not "Needs you" today (the "owed to me" list) | — |
 | 30 | dock count · every `review` row in the conversation | `next-dock-ui.ts:55-66` via `nextNeedOf` (`next-logic-ui.ts:70`) | Popover (`next-focus-ui.ts:98-107`) | Follows row 9 | The count follows the rule; press lands on the message |

@@ -468,7 +468,6 @@ export const UI_APP: Record<string, readonly [zh: string, en: string]> = {
   "ui.app.retry-hint": ["这条回答有问题？在对应私聊发送 /retry，可只按原始请求重新回答，不产生副作用；系统不会自动清空。", "Something wrong with this answer? Send /retry in the matching direct chat to re-answer only the original request, with no side effects; nothing is cleared automatically."],
   "ui.app.retry-recover": ["重试 / 恢复", "Retry / recover"],
   "ui.app.retrying-round": ["重试轮次", "retrying round"],
-  "ui.app.review": ["项待验收", "review"],
   "ui.app.review-by": ["· 验收人", "· review by"],
   "ui.app.revised-draft-saved-review-it": ["修订稿已保存。发布前请先审阅；未执行任何操作。", "Revised draft saved. Review it before publishing; nothing was executed."],
   "ui.app.revision-of": ["· 修订自", "· revision of"],
