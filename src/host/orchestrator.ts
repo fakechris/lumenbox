@@ -142,7 +142,8 @@ import { poppyFor } from "./poppy-host.ts"; import { STARTER_TEAM } from "./star
 import { PolicyGate } from "./policy.ts";
 import { TaskStore, type Task } from "./tasks.ts";
 import type { MandateWorld } from "./mandate.ts";
-import { BoxError } from "../box/client.ts";
+import { BoxError, BoxRetryLater } from "../box/client.ts";
+import { desktopCoolingText, type DesktopCooling } from "./desktop-cooling.ts";
 import { Receipts } from "./receipts.ts";
 import { WedgeWatch } from "./wedge.ts";
 import { buildAuditPrompt, manifestCommand, parseManifest } from "./audit.ts"; import { DEFAULT_REVIEWERS_PER_CLAIM, evidenceDigest, REVIEW_ACTOR, reviewRound, VerificationLedger } from "./review-dispatch.ts";
@@ -410,7 +411,7 @@ export class Orchestrator {
   /** Poppy (docs/poppy.md), when this host has it on: its manager, and the WebFetch that carries its headers. */
   readonly poppy = poppyFor(process.env, agentboxHome(), line => console.error(`[poppy] ${line}`));
   /** Desktops already brought up, once per process, by `boxId:index` (two boxes each have a desktop 1). */
-  private readonly startingDisplays = new Map<string, Promise<number | undefined>>();
+  private readonly startingDisplays = new Map<string, Promise<number | DesktopCooling | undefined>>();
   private desktopStarts = 0;
   private readonly desktopStartWaiters: (() => void)[] = [];
   /**
@@ -1405,7 +1406,7 @@ export class Orchestrator {
    * keeps its shell and file tools — but it is reported, because silently falling
    * back to a shared display is how agents end up typing into each other's windows.
    */
-  private async ensureDesktop(agent: AgentRecord): Promise<number | undefined> {
+  private async ensureDesktop(agent: AgentRecord): Promise<number | DesktopCooling | undefined> {
     const box = this.boxFor(agent.id);
     if (!box) return undefined;
 
@@ -1440,6 +1441,8 @@ export class Orchestrator {
             this.registry.boxOwnerTokenFor(agent.id) !== owner) return undefined;
         return index;
       } catch (error) {
+        // The box's pause after a failed start: a wait with a known end, not a broken box (INV-2966).
+        if (error instanceof BoxRetryLater) return { coolingMs: error.retryAfterMs, detail: error.message };
         this.options.onBusEvent?.({
           type: "turn_failed",
           agentId: agent.id, scope: "agent",
@@ -1788,6 +1791,12 @@ export class Orchestrator {
 
   /** Explicit GUI demand. Listing agents and reconnecting boxes never call this. */
   async ensureAgentDesktop(agentId: string): Promise<number | undefined> {
+    const started = await this.ensureDesktop(this.registry.get(agentId));
+    return typeof started === "number" ? started : undefined;
+  }
+
+  /** The same demand, saying when a desktop whose start just failed may be tried again instead of only that it is not there (INV-2966). */
+  async startAgentDesktop(agentId: string): Promise<number | DesktopCooling | undefined> {
     return this.ensureDesktop(this.registry.get(agentId));
   }
 
@@ -1848,7 +1857,10 @@ export class Orchestrator {
       displayIndex, desktopLent: lent,
       boxAuthority: isolated || lent ? undefined : authorityFor(this, this.display, agent.id, agentBoxId, displayIndex),
       ensureDesktop: async () => {
-        if (lent ? !await this.borrowed.ensure(agent.id, conversation) : await this.ensureAgentDesktop(agent.id) === undefined) throw new Error("Could not start this agent's desktop. Check the box connection and retry.");
+        if (lent) { if (!await this.borrowed.ensure(agent.id, conversation)) throw new Error("Could not start this agent's desktop. Check the box connection and retry."); return; }
+        const started = await this.startAgentDesktop(agent.id);
+        if (started === undefined) throw new Error("Could not start this agent's desktop. Check the box connection and retry.");
+        if (typeof started !== "number") throw new Error(desktopCoolingText(started));
       },
       boxOwner: this.registry.boxOwnerTokenFor(agent.id),
       usage: this.usage,

@@ -99,6 +99,7 @@ import { IdempotencyStore } from "./idempotency.ts";
 import { mcpServerTools } from "./mcp-tools.ts";
 import { BackupSchedule, backupRoot } from "../host/backup.ts";
 import { ALL_TOOLS, Orchestrator } from "../host/orchestrator.ts";
+import { coolingSeconds } from "../host/desktop-cooling.ts";
 import { installationBoxRuns, runnableAgents, startsWithStarterTeam, strandedAgentsRoute } from "./installation-box-here.ts";
 import { setupRoute, yoursOf } from "./first-screen-route.ts"; import { agentTargetOf } from "./agent-target-route.ts";
 import { effectiveProviderFor, describeProvider, providerApiKey, providerNames, resolveProvider, testProvider, type ProviderProfile } from "../host/provider.ts";
@@ -2499,15 +2500,16 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
    */
   const desktopPagesReady = new Set<string>();
   const desktopPageStarts = new Map<string, Promise<void>>();
-  const desktopPageErrors = new Map<string, string>();
+  const desktopPageErrors = new Map<string, string | { until: number; detail: string }>(); // a reason, or the box's pause after a failed start (INV-2966)
   function prepareDesktopPage(agentId: string): Promise<void> {
     // Agent deletion must not leave an unbounded readiness/error history behind.
     for (const id of desktopPagesReady) if (!registry.has(id)) desktopPagesReady.delete(id);
     for (const id of desktopPageErrors.keys()) if (!registry.has(id)) desktopPageErrors.delete(id);
     const pending = desktopPageStarts.get(agentId);
     if (pending) return pending;
-    const start = orchestrator.ensureAgentDesktop(agentId).then(index => {
+    const start = orchestrator.startAgentDesktop(agentId).then(index => {
       if (index === undefined) throw new Error("Cannot start the desktop. Check the box connection and retry.");
+      if (typeof index !== "number") { desktopPageErrors.set(agentId, { until: Date.now() + index.coolingMs, detail: index.detail }); return; }
       desktopPagesReady.add(agentId);
       desktopPageErrors.delete(agentId);
     }).catch(error => {
@@ -2674,8 +2676,8 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
     req.pipe(upstream);
   }
 
-  function sendDesktopWaiting(res: ServerResponse, reason: string, loading?: boolean): void {
-    const page = desktopWaitingPage(reason, requestLocaleOf(res.req), loading);
+  function sendDesktopWaiting(res: ServerResponse, reason: string, loading?: boolean, retryInSeconds?: number): void {
+    const page = desktopWaitingPage(reason, requestLocaleOf(res.req), loading, retryInSeconds);
     res.writeHead(503, {
       "content-type": "text/html; charset=utf-8",
       "content-length": Buffer.byteLength(page),
@@ -3401,7 +3403,8 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
               const error = desktopPageErrors.get(agent.id);
               if (error === undefined) void prepareDesktopPage(agent.id);
               else desktopPageErrors.delete(agent.id);
-              sendDesktopWaiting(res, error ?? "");
+              if (typeof error === "object") sendDesktopWaiting(res, error.detail, false, Math.max(1, Math.ceil((error.until - Date.now()) / 1000)));
+              else sendDesktopWaiting(res, error ?? "");
               return;
             }
             // The socket opens only with a ticket: one for this person, this desktop and this mode, put where
@@ -5368,10 +5371,9 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
             return;
           }
           try {
-            if (controller === "user" && await orchestrator.ensureAgentDesktop(agentId) === undefined) {
-              send(res, 503, apiError("desktop-start-failed"));
-              return;
-            }
+            const started = controller === "user" ? await orchestrator.startAgentDesktop(agentId) : 0;
+            if (started === undefined) { send(res, 503, apiError("desktop-start-failed")); return; }
+            if (typeof started !== "number") { send(res, 503, apiError("desktop-start-cooling", { seconds: coolingSeconds(started) })); return; }
             const info = await client.setDisplayControl(registry.displayIndexFor(agentId), controller, undefined, { agentId });
             log(`${registry.get(agentId).profile.name}'s desktop: ${controller === "user" ? "a person took over" : "handed back"}`);
             send(res, 200, info);
