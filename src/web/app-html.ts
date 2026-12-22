@@ -5203,8 +5203,6 @@ function refreshAutomations() {
     .then(function (data) {
       var rows = {};
       (data.hooks || []).forEach(function (h) { rows[h.boxId + "/" + h.slug] = h; });
-      // The module's copy is for the click handlers, which run long after this render.
-      hookRows = rows;
       hooksReachable = data.reachable !== false;
       return fetch("/api/schedules").then(function (r) { return r.json(); }).then(function (schedules) {
         return { rows: rows, reachable: data.reachable !== false, schedules: schedules };
@@ -5213,6 +5211,8 @@ function refreshAutomations() {
     .then(function (data) {
       var list = (data.schedules && data.schedules.schedules) || [];
       var rows = data.rows || {};
+      // The click handlers' copy changes with the list they act on, so a button never outlives its record (INV-2785).
+      hookRows = rows;
       // A URL nothing outside can reach is a trap: it works from this machine and silently
       // does not from the phone it was made for. Said once, above the list.
       var unreachable = !data.reachable && Object.keys(rows).length > 0

@@ -136,6 +136,8 @@ export function exceptionKey(failure: Omit<Failure, "reason"> & { reason: string
   const sort = failure.help ? JSON.stringify(["help", failure.help.kind, failure.help.owner, ...(failure.help.alertId ? [failure.help.alertId] : [])])
     : failure.skip !== undefined ? "skipped" : failure.ended === true ? "ended" : failure.urgent === true ? "urgent" : failure.notice === true ? "notice" : classifyFailure(failure.reason);
   const scope = failure.work?.alertIds?.length ? [failure.work.code === "delivery_unconfirmed" ? "delivery" : "alerts"] : failure.work?.inspect ? ["inspect"] : [];
+  // A run an outside event started is its own episode: merged into another run's entry, it would lose who can repeat it (INV-2098).
+  if (failure.work?.event) scope.push("event");
   return [failure.kind, failure.agent ?? "", failure.task ?? failure.conversation ?? "", failure.subject, sort, ...scope].join("\u0000");
 }
 
