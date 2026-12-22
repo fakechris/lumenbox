@@ -533,7 +533,8 @@ function skillLinkBlock() {
     }, function () { if (mySkillOffers.link === pending) { mySkillOffers.link = { error: true }; render(); } });
   }
   var got = mySkillOffers.link, data = got && (got.preview || got.shared);
-  if (!data || data.digest !== digest) {
+  var superseded = !slug && got && got.superseded && got.shared && got.superseded.digest === digest ? got.superseded : null;
+  if (!data || (!superseded && data.digest !== digest)) {
     var message = el("p", "why", t(got.pending ? "ui.next.auto.reading" :
       got.error ? "ui.next.orgSkills.previewFailed" : "ui.next.orgSkills.unavailable"));
     box.appendChild(message);
@@ -584,6 +585,13 @@ function skillLinkBlock() {
     box.appendChild(go);
   } else {
     box.setAttribute("data-shared-skill", "");
+    if (superseded) {
+      var notice = el("p", "why", t("ui.next.orgSkills.sharedSuperseded", { old: superseded.version, current: data.version }));
+      notice.setAttribute("role", "status");
+      notice.setAttribute("data-shared-superseded", "");
+      box.appendChild(notice);
+      if (data.note) box.appendChild(el("p", "why", t("ui.next.orgSkills.sharedSupersededNote", { note: data.note })));
+    }
     box.appendChild(el("p", "why", data.description));
     var agents = Object.values(next.agents).flatMap(function (a) {
       var target = sharedSetupBox(a);

@@ -86,9 +86,39 @@ function renderSkillHealthCard(item) {
 
   var badges = el("div", "skill-badges");
   badges.appendChild(el("span", "chip", t("ui.next.skills.source." + (item.source || "personal"))));
+  if (item.orgVersion && item.source !== "personal") {
+    badges.appendChild(el("span", "chip", t("ui.next.skills.orgVersion", { version: item.orgVersion })));
+  }
+  if (item.shadowState === "local_shadows_org") {
+    var shadowChip = el("span", "chip", t("ui.next.skills.shadowLocalChip", { version: item.orgVersion || "" }));
+    shadowChip.classList.add("need");
+    badges.appendChild(shadowChip);
+  } else if (item.shadowState === "org_shadows_local") {
+    badges.appendChild(el("span", "chip", t("ui.next.skills.shadowOrgChip")));
+  }
   card.appendChild(badges);
 
   card.appendChild(el("p", "why", item.description || t("ui.next.skills.noDesc")));
+  if (item.orgUpdatedAt) {
+    var when = typeof agoText === "function" ? agoText(item.orgUpdatedAt) : item.orgUpdatedAt;
+    var updatedEl = el("p", "why", t("ui.next.skills.orgUpdated", { when: when || item.orgUpdatedAt }));
+    updatedEl.setAttribute("data-skill-org-updated", "");
+    card.appendChild(updatedEl);
+  }
+  if (item.orgNote && item.source !== "personal") {
+    var orgNoteEl = el("p", "why", t("ui.next.skills.orgNote", { note: item.orgNote }));
+    orgNoteEl.setAttribute("data-skill-org-note", "");
+    card.appendChild(orgNoteEl);
+  }
+  if (item.shadowState === "local_shadows_org") {
+    var localShadowEl = el("p", "why", t("ui.next.skills.shadowLocalNote", { path: item.path || "", version: item.orgVersion || "" }));
+    localShadowEl.setAttribute("data-skill-shadow", "local");
+    card.appendChild(localShadowEl);
+  } else if (item.shadowState === "org_shadows_local") {
+    var orgShadowEl = el("p", "why", t("ui.next.skills.shadowOrgNote"));
+    orgShadowEl.setAttribute("data-skill-shadow", "org");
+    card.appendChild(orgShadowEl);
+  }
   if (item.health === "env_not_ready" && item.envReason) {
     card.appendChild(el("p", "why", item.envReason));
   }

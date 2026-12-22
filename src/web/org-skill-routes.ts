@@ -131,12 +131,22 @@ export async function orgSkillRoute(route: string, deps: OrgSkillRouteDeps): Pro
   if (route === "GET /api/org-skills/offers/mine") {
     const shared = deps.params.get("shared");
     if (shared !== null) {
+      const wanted = deps.params.get("digest");
       const current = deps.library.getSafe(shared);
-      if (!current || current.digest !== deps.params.get("digest") || !deps.library.filesOf(current)) {
+      if (!current || !deps.library.filesOf(current)) {
         return { status: 404, body: apiError("org-skill-unknown", { why: "This version is no longer available." }) };
       }
-      const { slug, version, description, digest } = current;
-      return { status: 200, body: { shared: { slug, version, description, digest } } };
+      const { slug, version, description, digest, note } = current;
+      const payload = { slug, version, description, digest, ...(note !== undefined ? { note } : {}) };
+      if (digest === wanted) return { status: 200, body: { shared: payload } };
+      // Smoothly guide members holding an earlier published link to the current version without leaking unpublished drafts (INV-3395).
+      const prior = deps.library.acts().find(
+        act => act.slug === shared && act.digest === wanted && act.version !== undefined && (act.act === "publish" || act.act === "update" || act.act === "rollback"),
+      );
+      if (prior === undefined) {
+        return { status: 404, body: apiError("org-skill-unknown", { why: "This version is no longer available." }) };
+      }
+      return { status: 200, body: { status: "superseded", superseded: { version: prior.version!, digest: wanted }, shared: payload } };
     }
     const offers = deps.library.offers().filter(offer => offer.by === deps.by()).map(offerView);
     const published = Object.fromEntries(

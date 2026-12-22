@@ -9,6 +9,8 @@ export const UI_ORG_SKILLS: Record<string, readonly [string, string]> = {
   "ui.next.orgSkills.existingDraft": ["已保留原有草稿。处理完草稿后，重新打开技能链接即可配置。", "Your existing draft is preserved. Finish it and reopen the skill link to start setup."],
   "ui.next.orgSkills.shared": ["组织技能链接", "Organisation skill link"],
   "ui.next.orgSkills.sharedVersion": ["{slug}（版本{version}）", "{slug} (version {version})"],
+  "ui.next.orgSkills.sharedSuperseded": ["此链接指向第{old}版，组织当前已更新至第{current}版。可直接按最新版配置。", "This link pointed to version {old}; the organisation is now on version {current}. You can set up the latest version below."],
+  "ui.next.orgSkills.sharedSupersededNote": ["变更说明：{note}", "Change note: {note}"],
   "ui.next.orgSkills.needSetupAgent": ["请先连接有智能体的沙盒，再配置此技能。", "Connect a sandbox with an agent before setting up this skill."],
   "ui.next.orgSkills.unavailable": ["此版本已变更、撤下或无权查看，请向分享者索取新链接。", "This version changed, was withdrawn or is unavailable to you. Ask the author for a current link."],
   "ui.next.orgSkills.checkDraft": ["逐个检查文件，移除私人信息。提交后管理员可查看全部内容，批准后组织成员可用。定时任务默认关闭。", "Check each file for private information. Admins see the submitted files. Approval makes them available across the organisation. Scheduling stays off."],

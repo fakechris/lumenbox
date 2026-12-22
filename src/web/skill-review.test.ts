@@ -479,3 +479,31 @@ test("version history invalidates cache on version change and confirms rollback 
   });
   assert.equal(state.orgSkills.histories.size, 0, "keepOrgSkills clears history cache");
 });
+
+test("superseded share link displays upgrade notice, latest change note, and setup selector (INV-3395)", () => {
+  const location = { search: "?orgSkill=weekly-notes&digest=old-v1" };
+  const boxes = { "raw-a": { name: "Ann box", yours: true, connected: true } };
+  const state = vm.createContext({
+    URLSearchParams, location,
+    next: { agents: { a: { id: "a", name: "Helper", boxId: "raw-a" } } },
+    boxById: (id: keyof typeof boxes) => boxes[id],
+    selectOf: (rows: unknown) => Object.assign(new Element(), { rows }),
+    el: (_tag: string, _cls: string, text = "") => Object.assign(new Element(), { textContent: text }),
+    t: (key: string, vars?: Record<string, string>) => tr(key, "en", vars),
+  });
+  const texts = (node: Element): string[] => [node.textContent, ...node.children.flatMap(texts)];
+  vm.runInContext(FIRST_SCREEN_JS, state);
+  vm.runInContext(NEXT_SET_ORG_SKILLS_JS, state);
+  state.mySkillOffers.linkKey = location.search.slice(1);
+  state.mySkillOffers.link = {
+    status: "superseded",
+    superseded: { version: 1, digest: "old-v1" },
+    shared: { slug: "weekly-notes", version: 3, digest: "new-v3", description: "Updated notes.", note: "Clarified steps" },
+  };
+  const section = state.skillLinkBlock();
+  const fullText = texts(section).join(" ");
+  assert.match(fullText, /weekly-notes \(version 3\)/);
+  assert.match(fullText, /This link pointed to version 1; the organisation is now on version 3/);
+  assert.match(fullText, /Change note: Clarified steps/);
+  assert.equal(section.attributes["data-shared-skill"], "");
+});
