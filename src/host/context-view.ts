@@ -4,6 +4,7 @@
  * undefined rather than becoming a zero.
  */
 
+import { notable, type Notable } from "./context-notable.ts";
 import type { ModelCalls } from "./model-calls.ts";
 
 type Call = ReturnType<ModelCalls["read"]>["calls"][number];
@@ -41,6 +42,8 @@ export interface ContextView {
   time: { model?: number; tools?: number; waiting?: number; other: number; unknown: number; unrecorded: number };
   largest?: { fill: Fill; tokens: number; request: string };
   slowest?: { kind: "model" | "tool"; name?: string; ms: number; request: string };
+  /** Empty for an ordinary conversation. */
+  notable: Notable[];
 }
 
 const known = (value: number | undefined): value is number => typeof value === "number" && Number.isFinite(value);
@@ -126,7 +129,7 @@ function timeOf(calls: readonly Call[], partial: boolean): ContextView["time"] {
     tools: time.tools || !(toolsMissing || partial) ? time.tools : undefined, waiting: time.waiting || !(toolsMissing || partial) ? time.waiting : undefined };
 }
 
-export function contextView(calls: readonly Call[], partial: boolean, limit = 200): ContextView {
+export function contextView(calls: readonly Call[], partial: boolean, setting?: number, limit = 200): ContextView {
   const main = calls.filter(call => call.purpose === undefined).sort((a, b) => a.at - b.at);
   const shown = main.slice(-limit), earlier = main.length - shown.length;
   const requests = shown.map((call, at) => requestOf(call, main[earlier + at - 1]));
@@ -142,5 +145,5 @@ export function contextView(calls: readonly Call[], partial: boolean, limit = 20
       if (known(step.ms) && step.ms > (slowest?.ms ?? 0)) slowest = { kind: "tool", name: step.name, ms: step.ms, request: request.id };
     }
   }
-  return { requests, earlier, partial, time: timeOf(shown, partial), largest, slowest };
+  return { requests, earlier, partial, time: timeOf(shown, partial), largest, slowest, notable: notable(requests, setting, partial) };
 }

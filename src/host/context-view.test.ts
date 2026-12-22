@@ -16,7 +16,7 @@ function view(rows: string, limit?: number) {
   const path = join(tempDir("context-view-"), "calls");
   writeFileSync(path, rows);
   const { calls, partial } = new ModelCalls(path).read("A", "chat", undefined);
-  return contextView(calls, partial, limit);
+  return contextView(calls, partial, undefined, limit);
 }
 const lines = (...rows: object[]) => `${rows.map(row => JSON.stringify(row)).join("\n")}\n`;
 const start = (id: string, at: number, more: object = {}) =>

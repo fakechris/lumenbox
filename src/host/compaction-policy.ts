@@ -67,6 +67,12 @@ export function policyForModel(model: WindowRoute): CompactionPolicy {
   return decidePolicy(model).policy;
 }
 
+/** The installation's own compaction threshold, or undefined when nobody set one. */
+export function thresholdSetting(): number | undefined {
+  const setting = envNumber("AGENTBOX_COMPACT_AT_TOKENS", 0);
+  return setting > 0 ? setting : undefined;
+}
+
 /** Whose number the trigger is: the route's own, the installation's setting, a share of the window, or the default. */
 export type ThresholdSource = "endpoint" | "setting" | "window" | "default";
 /** The policy with where its trigger came from; `held` when the 90% of the window cut the number somebody set (INV-3405). */
@@ -78,9 +84,9 @@ export function decidePolicy(model: WindowRoute): { policy: CompactionPolicy; so
     ({ triggerTokens: trigger, keepTailTokens: Math.max(1_000, Math.floor(trigger * tailFraction())), maxEntries });
   const own = typeof model === "string" ? undefined : model.compactAtTokens;
   if (own !== undefined && Number.isSafeInteger(own) && own > 0) return { policy: share(held(own)), source: "endpoint", held: held(own) < own };
-  const setting = envNumber("AGENTBOX_COMPACT_AT_TOKENS", 0), set = setting > 0;
+  const setting = thresholdSetting(), set = setting !== undefined;
   if (window === undefined || set) {
-    const wanted = set ? setting : DEFAULT_POLICY.triggerTokens;
+    const wanted = setting ?? DEFAULT_POLICY.triggerTokens;
     return {
       policy: { triggerTokens: held(wanted), keepTailTokens: envNumber("AGENTBOX_COMPACT_KEEP_TOKENS", DEFAULT_POLICY.keepTailTokens), maxEntries },
       source: set ? "setting" : "default", held: held(wanted) < wanted,
