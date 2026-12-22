@@ -494,3 +494,36 @@ test("an authorized service survives its run, is reused next window and stops th
   assert.ok(!result.isError,result.text);
   assert.equal(jobs.get(job_id)?.running,false);
 });
+
+test("a check whose routine is not granted its outbound routes still runs offline, and a failure there says it waits for the owner's review (INV-3117)", async () => {
+  const { boxCheck } = await import("./routine-check.ts");
+  const w = world();
+  const commands: string[] = [];
+  // The check's script fetches alerts: it answers only with the network, and fails like curl without it.
+  const check = boxCheck({
+    registry: { resolve: () => ({ id: "agent-ada", profile: { name: "Ada" } }), boxOwnerTokenFor: () => undefined },
+    boxFor: () => ({ exec: async (command: string) => {
+      commands.push(command);
+      return command.includes("seccomp_load") ? { stdout: "", stderr: "curl: (6) Could not resolve host: alerts.example", exit_code: 6, timed_out: false }
+        : { stdout: "run: 1 new alerts: a1\n", stderr: "", exit_code: 0, timed_out: false };
+    } }),
+    boxEntryOf: () => ({ kind: "docker" }),
+    policy: w.context.policy!,
+  }, () => w.context.routineOutbound!);
+  const skill = { slug: "ops-watch", name: "Ops watch", path: `${DIR}/SKILL.md`, check: "check.sh", boxId: "box-1" };
+
+  const waiting = await check(skill, "Ada");
+  assert.equal(waiting.verdict, "waiting", "not a plain failure: the host knows the network was withheld");
+  assert.match(waiting.said ?? "", /waiting for the owner to review this version's outbound permissions \(Automations → Outbound permissions\)[\s\S]*curl: \(6\)/);
+  assert.match(commands.at(-1)!, /seccomp_load/, "and the network stays withheld");
+
+  const { contentHash } = (await w.context.routineOutbound!.resolve("ops-watch", "agent-ada"))!;
+  w.routineGrants.approve({ agentId: "agent-ada", slug: "ops-watch", by: "user:chris", contentHash, grants: w.skill.outbound! });
+  assert.deepEqual(await check(skill, "Ada"), { verdict: "changed", said: "1 new alerts: a1" }, "granted, it runs with the network");
+  assert.doesNotMatch(commands.at(-1)!, /seccomp_load/);
+
+  // The agent edits the routine: the grant no longer covers this version, and the reason is back.
+  w.files[`${DIR}/SKILL.md`] += "\nAlso mention the disk.";
+  assert.equal((await check(skill, "Ada")).verdict, "waiting");
+  assert.match(commands.at(-1)!, /seccomp_load/);
+});

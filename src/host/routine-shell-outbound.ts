@@ -9,7 +9,8 @@ import { sameRoutes } from "./routine-authority.ts";
 import type { ToolContext } from "./tools.ts";
 
 type ToolRequest = Extract<PolicyRequest, { kind: "tool" }>;
-type Launch = { request: ToolRequest; offline?: boolean; notice?: string; stateDir?: string; cwdFile?: string; restore?: boolean };
+/** `restricted`: why the routine's outbound permissions withheld the network from this launch (it runs offline instead of being refused). */
+type Launch = { request: ToolRequest; offline?: boolean; notice?: string; restricted?: string; stateDir?: string; cwdFile?: string; restore?: boolean };
 
 type LaunchContext = Pick<ToolContext, "routineRunId" | "routineParent" | "routineOriginOf" | "conversation" | "routineRunOf" |
   "tasks" | "taskBinding" | "routineOutbound" | "boxKind" | "boxWorkDir" | "defaultCwd" | "mcp"> & {
@@ -60,7 +61,7 @@ async function resolveLaunch(request: ToolRequest, context: LaunchContext): Prom
         !input.desktop && !requestedSecrets(input.secrets, input.secret_stdin).names.length) {
       const session = createHash("sha256").update(JSON.stringify([agent.id, context.conversation])).digest("hex");
       const cwdFile = context.check || input.background === true ? undefined : stateDir + "/.cwd-" + session;
-      return { request, stateDir, cwdFile, restore: !input.cwd && !context.defaultCwd, offline: true, notice: "Network isolated for this shell command only. " + why + "\n" };
+      return { request, stateDir, cwdFile, restore: !input.cwd && !context.defaultCwd, offline: true, restricted: why, notice: "Network isolated for this shell command only. " + why + "\n" };
     }
     if (!run?.parked?.draftId) markRoutineParked(runOf, conversation, { reason: "Network launch refused. " + why });
     return { refused: "Outcome: refused — " + (request.tool === "bash" ? "no command ran. " : "tool did not run. ") + why };

@@ -67,8 +67,15 @@ export const FRESH_SKIP = "With nothing seen (an empty directory) it said skip; 
 /** The pause for a check that failed as many times in a row as pause a routine. */
 export const CHECK_FAILING = "check_failing";
 
-/** What a check answered. `failed` is every way of not answering. */
-export type CheckVerdict = { verdict: "changed" | "unchanged"; said?: string } | { verdict: "failed"; said: string };
+/**
+ * What a check answered. `failed` is every way of not answering. `waiting` is not answering while the routine's outbound
+ * permissions withheld its network (INV-3117): the check ran offline, as the routine's own shell would, and could not answer
+ * there. It runs the turn like a failure, says why and where the owner reviews it, and is not counted towards the pause.
+ */
+export type CheckVerdict = { verdict: "changed" | "unchanged"; said?: string } | { verdict: "failed" | "waiting"; said: string };
+
+/** The line a check that could not answer without the network it is not yet granted is shown with. */
+export const CHECK_WAITING = "waiting for the owner to review this version's outbound permissions (Automations → Outbound permissions), so it ran without network";
 
 /** Just enough of a routine to run its check. */
 export interface Checked {
@@ -155,7 +162,9 @@ export function boxCheck(host: CheckBoxHost, outbound?: () => import("./routine-
       const decision = host.policy.check(gated.request);
       if (!decision.allow) return { verdict: "failed", said: oneLine(decision.approval !== undefined ? "its command waits for a person's approval; approve it always and the check runs" : `it was refused: ${decision.reason}`) };
       const owner = host.registry.boxOwnerTokenFor(record.id);
-      return readVerdict(await box.exec(taskCommand(command, {}, gated), { timeoutMs: CHECK_TIMEOUT_MS, actor: `agent:${record.id}`, ...(owner !== undefined ? { owner } : {}) }));
+      const answer = readVerdict(await box.exec(taskCommand(command, {}, gated), { timeoutMs: CHECK_TIMEOUT_MS, actor: `agent:${record.id}`, ...(owner !== undefined ? { owner } : {}) }));
+      // Still offline: the restriction stays. Only what the failure is called changes, so a person sees the review it waits on.
+      return answer.verdict === "failed" && gated.restricted !== undefined ? { verdict: "waiting", said: oneLine(`${CHECK_WAITING}, and ${answer.said}`) } : answer;
     } catch (error) {
       return { verdict: "failed", said: oneLine(`it could not be run: ${error instanceof Error ? error.message : String(error)}`) };
     }
@@ -178,6 +187,13 @@ export function untriedNote(check: string | undefined, missing: string): string 
   return `\n\n[host] This routine's check${named(check)} is not relied on yet (${missing}), so it was not run and this window ran as it did before. ` +
     "It starts saving turns only once a person presses Try the check (试运行检查) on the automations page and sees it answer run once and skip once. " +
     "If you have not told them yet, tell them once in your result.";
+}
+
+/** What a turn is told when its check could not answer because its outbound permissions are not granted for this version. */
+export function waitingNote(check: string | undefined, said: string): string {
+  return `\n\n[host] This routine's check${named(check)} could not answer: ${said}. The host started this run anyway. ` +
+    "Your own commands lose the network the same way until the owner reviews this version under Automations → Outbound permissions; " +
+    "say in your result that the routine is waiting for that review.";
 }
 
 /** What a turn is told when its check could not answer and the turn was started anyway. */
@@ -204,6 +220,8 @@ export interface CheckStatus {
   ready: boolean;
   /** Failures in a row, towards the pause. */
   failures: number;
+  /** What the last window's check said when it could not answer for want of an outbound review (INV-3117); gone once it answers again. */
+  waiting?: string;
 }
 
 /** What the scheduler lends its checks: the ledger, the skip and hold doors, and the routines as they stand now. */
@@ -237,7 +255,7 @@ export function checkedAlerts(said?: string): string[] {
 interface Folded {
   active?: { run: string; ids: string[] };
   needsHelp?: Set<string>;
-  alerts?: Set<string>; owed?: string; failures: number; triedChanged?: string; triedUnchanged?: string }
+  alerts?: Set<string>; owed?: string; failures: number; triedChanged?: string; triedUnchanged?: string; waiting?: string }
 
 /** One more change not yet handled: added to what is owed already, never in its place, and once however often it is noted. */
 function owe(state: Folded, said = ""): void {
@@ -271,11 +289,13 @@ export class RoutineChecks {
       if (record.check === "changed") this.of(record.slug).triedChanged = record.at;
       if (record.check === "unchanged") this.of(record.slug).triedUnchanged = record.at;
     } else if (record.event === "unchanged" || record.event === "resumed") {
-      if (this.folded.has(record.slug)) this.of(record.slug).failures = 0;
+      if (this.folded.has(record.slug)) Object.assign(this.of(record.slug), { failures: 0, waiting: undefined });
     } else if (record.event === "started" && record.check !== undefined) {
       const state = this.of(record.slug);
       if (record.run) state.active = { run: record.run, ids: this.assigned(record.slug, record) };
-      state.failures = record.check === "failed" ? state.failures + 1 : 0;
+      // Waiting on an outbound review is not the script failing: it neither counts towards the pause nor clears the count.
+      if (record.check !== "waiting") state.failures = record.check === "failed" ? state.failures + 1 : 0;
+      state.waiting = record.check === "waiting" ? record.checkSaid ?? CHECK_WAITING : undefined;
       if (record.check === "changed") {
         state.alerts ??= new Set();
         for (const id of checkedAlerts(record.checkSaid)) state.alerts.add(id);
@@ -337,8 +357,9 @@ export class RoutineChecks {
 
   status(skill: { slug: string; boxId?: string; check?: string }): { check?: CheckStatus } {
     if (skill.check === undefined) return {};
-    const { failures = 0, triedChanged, triedUnchanged } = this.folded.get(this.doors().key(skill)) ?? {};
-    return { check: { path: skill.check, ...(triedChanged !== undefined ? { triedChanged } : {}), ...(triedUnchanged !== undefined ? { triedUnchanged } : {}), ready: triedChanged !== undefined && triedUnchanged !== undefined, failures } };
+    const { failures = 0, triedChanged, triedUnchanged, waiting } = this.folded.get(this.doors().key(skill)) ?? {};
+    return { check: { path: skill.check, ...(triedChanged !== undefined ? { triedChanged } : {}), ...(triedUnchanged !== undefined ? { triedUnchanged } : {}),
+      ready: triedChanged !== undefined && triedUnchanged !== undefined, failures, ...(waiting !== undefined ? { waiting } : {}) } };
   }
 
   /**
@@ -372,6 +393,10 @@ export class RoutineChecks {
       doors.record(doors.key(skill), "unchanged", { ...settled, agent, ...(answer.said !== undefined ? { reason: answer.said } : {}) });
       return { stop: ["started", stalled] };
     }
+    if (answer.verdict === "waiting") {
+      doors.log(`${skill.name}: its check is waiting for an outbound review (${answer.said}); running anyway`);
+      return { note: owedNote(owed, new Set(outstanding)) + waitingNote(skill.check, answer.said), started: { check: "waiting", checkSaid: answer.said } };
+    }
     if (answer.verdict === "failed") {
       const pauseAfter = doors.pauseAfter(agent);
       if (pauseAfter > 0 && state.failures + 1 >= pauseAfter) {
@@ -404,7 +429,7 @@ export class RoutineChecks {
       const answer = await doors.run(skill, runner.agent, trial).catch((error: unknown) => ({ verdict: "failed" as const, said: oneLine(String(error)) }));
       tried.push(answer);
       doors.record(doors.key(skill), "tried", { agent: runner.agent, check: answer.verdict, ...(answer.said !== undefined ? { checkSaid: answer.said } : {}) });
-      if (answer.verdict === "failed") break;
+      if (answer.verdict === "failed" || answer.verdict === "waiting") break;
     }
     // With nothing seen it must say run (INV-2875): a script that seeds quietly, or keeps its state outside the directory it is given, never will.
     const check = this.status(skill).check!, why = tried[0]?.verdict === "unchanged" && !check.ready ? FRESH_SKIP : undefined;

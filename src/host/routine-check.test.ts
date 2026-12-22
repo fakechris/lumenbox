@@ -245,6 +245,24 @@ test("a check that fails runs the turn and says so; failing as often in a row as
   assert.match(none.prompts[0] ?? "", /check \(`check\.sh`\) failed/, "a host with no way to run checks runs the routine at every window, as it did before there were checks");
 });
 
+test("a check that could not answer while its outbound review is pending runs the turn, says why and where, and never pauses the routine (INV-3117)", async () => {
+  const dir = tempDir("agentbox-check-waiting-");
+  const waiting: CheckVerdict = { verdict: "waiting", said: "waiting for the owner to review this version's outbound permissions (Automations → Outbound permissions), so it ran without network, and it exited 6: curl: (6)" };
+  const w = world({ path: join(dir, "schedules.jsonl"), answers: [...TRIED, waiting, waiting, waiting, waiting, { verdict: "failed", said: "it exited 2" }] });
+  await w.scheduler.checks.try("orders");
+  for (let n = 0; n < 4; n++) await w.window();
+  assert.equal(w.prompts.length, 4, "every window ran its turn: more waiting windows than pause a routine, and no pause");
+  assert.equal(w.scheduler.holds.holdOf("orders"), undefined);
+  assert.match(w.prompts[0]!, /check \(`check\.sh`\) could not answer: waiting for the owner to review[\s\S]*Automations → Outbound permissions/, "the turn is told why, and where the owner reviews it");
+  assert.deepEqual(w.scheduler.runs("orders", 1).map(run => [run.check, run.checkSaid]), [["waiting", waiting.said]], "its line on the run list says so, not 'check failed'");
+  w.restart();
+  const status = w.scheduler.checks.status({ slug: "orders", check: "check.sh" }).check!;
+  assert.deepEqual([status.failures, status.waiting], [0, waiting.said], "the page reads the reason back after a restart, and no failures towards the pause");
+  await w.window();
+  const after = w.scheduler.checks.status({ slug: "orders", check: "check.sh" }).check!;
+  assert.deepEqual([after.failures, after.waiting], [1, undefined], "a real failure afterwards counts as one, and the waiting reason is gone");
+});
+
 test("what a check found is owed until a run ends without failing: a turn that never happened is not a change handled", async () => {
   const w = world({
     answers: [...TRIED, { verdict: "changed", said: "order 4417 arrived" }, { verdict: "unchanged" }, { verdict: "unchanged" }],
