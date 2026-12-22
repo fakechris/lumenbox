@@ -76,19 +76,19 @@ export function foldPrefsFile(path: string, modes: AskModes, write: (event: AskM
   try { renameSync(path, `${path}.migrated`); } catch (error) { log(`policy: cannot rename ${path}: ${String(error)}`); }
 }
 
-interface Roster { installation(): { mode: InstallationMode }; personOf(id: string): { id: string } | undefined }
+interface Roster { installation(): { mode: InstallationMode } }
 
 /**
  * Whose choice a call is under. A personal installation has one person, so every call is theirs, however it
- * arrived (`undefined`: the one key). On an organisation it is the person the call is for, as the roster names
- * them; for a run nobody started — a routine's window, a wake — the one member of the agent's own box, so a
+ * arrived (`undefined`: the one key). On an organisation it is the person the call is for, as the door of the turn
+ * found them (a roster id; nothing is looked up here); for a run nobody started — a routine's window, a wake — the one member of the agent's own box, so a
  * member's choice holds over their agent's timed runs too. An agent in a shared box with nobody asking: nobody.
  */
 export function askingPersonIn(membersOf: (agentId: string) => "everyone" | readonly string[], roster: () => Roster = () => new Principals()) {
   return (principalId: string | undefined, agentId: string | undefined): string | undefined => {
     const people = roster();
     if (people.installation().mode !== "organisation") return undefined;
-    if (principalId !== undefined && principalId.trim() !== "") return people.personOf(principalId.trim())?.id ?? principalId.trim();
+    if (principalId !== undefined && principalId.trim() !== "") return principalId.trim();
     if (agentId === undefined) return undefined;
     let members: "everyone" | readonly string[];
     try { members = membersOf(agentId); } catch { return undefined; }

@@ -18,7 +18,7 @@ export interface TemplateImportPlanningOptions {
 }
 
 export interface TemplateImportOptions extends TemplateImportPlanningOptions {
-  caller?: { userId?: string };
+  caller?: { userId?: string; personId?: string };
   authorizeCommit?: (boxId: string) => boolean;
   connected?: readonly string[];
   bundleResolutions?: readonly BundleResolution[];

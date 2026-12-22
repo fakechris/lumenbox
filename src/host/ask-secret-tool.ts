@@ -14,7 +14,7 @@ import { randomBytes } from "node:crypto";
 import { offersLocal } from "./local-reach.ts";
 import type { SecretUse } from "./vault.ts";
 import type { ToolContext, ToolOutcome } from "./tools.ts";
-import { vaultPrincipal } from "./turn-principal.ts";
+import { vaultPrincipal, askedBy } from "./turn-principal.ts";
 
 /** One thing asked for, as the card and the answer read it. */
 export interface SecretAsk {
@@ -34,7 +34,7 @@ export interface SecretAsk {
 
 /** What the tool hands the host: a card to show, or a withdrawal of this agent's waiting asks (`all`, or by id). */
 export type AskSecretCall =
-  | { agentId: string; agentName: string; group: string; items: SecretAsk[]; conversation?: string; principalId?: string; work?: import("../agents/work-attention.ts").WorkStamp }
+  | { agentId: string; agentName: string; group: string; items: SecretAsk[]; conversation?: string; principalId?: string; personId?: string; work?: import("../agents/work-attention.ts").WorkStamp }
   | { agentId: string; withdraw: string[] | "all" };
 
 export const MAX_ASKED = 8;
@@ -126,7 +126,7 @@ export async function askSecretTool(context: ToolContext, input: Record<string, 
     group: `ask-${randomBytes(6).toString("hex")}`, items: asks,
     ...(context.work ? { work: context.work } : {}),
     ...(context.conversation !== undefined ? { conversation: context.conversation } : {}),
-    ...(context.caller?.userId !== undefined ? { principalId: context.caller.userId } : {}),
+    ...askedBy(context.caller),
   });
   if (where === undefined) return { text: "The request could not be shown to anyone. Say what you would need and stop.", isError: true };
   const listed = asks.map(ask => (ask.kind === "value" ? `${ask.id} (a setting)` : `${ask.id} (a secret, for ${ask.use === "sandbox" ? "your sandbox" : "commands on their computer"} unless they choose otherwise)`));

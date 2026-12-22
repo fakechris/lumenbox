@@ -23,7 +23,7 @@ export interface McpToolsDeps {
   progressAccess?: (principalId: string) => ProgressSourceAccess;
   registry: AgentRegistry;
   orchestrator: Orchestrator;
-  principals: { resolve(id: string): { name: string }; list?(): readonly { id: string; name: string }[]; byId?(id: string): { aliases?: readonly string[] } | undefined; personOf?(id: string): { id: string } | undefined };
+  principals: { resolve(id: string): { name: string }; list?(): readonly { id: string; name: string }[]; byId?(id: string): { id: string; aliases?: readonly string[] } | undefined };
   workDir: string;
   log: (line: string) => void;
   /** Turn events, for as long as the listener is registered: how a task learns its turn stopped itself. */
@@ -50,7 +50,8 @@ export function mcpServerTools(deps: McpToolsDeps): McpServerTool[] {
   const { registry, orchestrator, principals, workDir, log } = deps;
   const nameOf = (id: string) => registry.tryGet(id)?.profile.name ?? id;
   // Work a token started before INV-2074 is kept under the sign-in that asked for it; it is still the person's.
-  const owns = (requester: string | undefined, principalId: string) => requester === principalId || (requester !== undefined && principals.personOf?.(requester)?.id === principalId);
+  const owns = (requester: string | undefined, principalId: string) => requester === principalId || 
+    (requester !== undefined && principals.byId?.(requester)?.id === principalId); // the requester a task keeps is a roster id; one a merge folded away is found by it
   const recordOf = (task: Task, principalId: string) => taskRecord(task, { progressAccess: deps.progressAccess?.(principalId) ?? { agent: () => false, box: () => false }, nameOf, forksOf: id => orchestrator.pendingWork?.forks?.ofTask(id) ?? [], ...(deps.stageWorld !== undefined ? { stageWorld: deps.stageWorld } : {}) });
   /** task_status, once: the text it always said, and the same tasks as the record has them (INV-1506). */
   const statusOf = (input: Record<string, unknown>, principalId: string): { text: string; structured: Record<string, unknown> } => {
@@ -116,7 +117,7 @@ export function mcpServerTools(deps: McpToolsDeps): McpServerTool[] {
         // The reply is read by the message's own id, so a turn queued beside it is never taken for its answer.
         const messageId = randomUUID();
         void orchestrator
-          .prompt(agent.id, brief, { userId: principalId }, { ...mcpRequest(principalId), messageId, ...(task ? { taskBinding: { taskId: task.id, role: "executor" as const } } : {}) })
+          .prompt(agent.id, brief, { userId: principalId, personId: principalId }, { ...mcpRequest(principalId), messageId, ...(task ? { taskBinding: { taskId: task.id, role: "executor" as const } } : {}) })
           .then(() => {
             if (task === undefined) return;
             const said = orchestrator.replyForMessage(agent.id, messageId);

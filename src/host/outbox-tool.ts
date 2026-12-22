@@ -5,6 +5,7 @@
  * Nothing is sent from here.
  */
 
+import { askedBy } from "./turn-principal.ts";
 import { markRoutineParked } from "./routine-outcome.ts";
 import { isRoutineConversation } from "./routine-session.ts";
 import { currentTaskOf } from "./autonomy-level.ts";
@@ -47,7 +48,7 @@ export function runOutboxTool(context: ToolContext, input: Record<string, unknow
   const task = currentTaskOf(context as never) as { id: string; level?: number } | undefined;
   const id = outbox.newId();
   const description = draftDescription({ id, kind, target, body });
-  const person = context.caller?.userId === undefined ? {} : { principalId: context.caller.userId };
+  const person = askedBy(context.caller);
   const approval = context.policy.requestConfirmation({
     ...person,
     ...(context.work?{returnTo:{work:context.work,conversation:context.conversation??"main"}}:{}),

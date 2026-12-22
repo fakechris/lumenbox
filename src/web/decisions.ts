@@ -44,6 +44,8 @@ export interface DecisionWorld {
   /** Questions put to an agent on outside work that nobody answered: the operator's alone. */
   unanswered(): readonly { work: string; agent: string; detail: string; deadline?: string }[];
   nameOf(id: string): string;
+  /** The name of whoever holds a chat account now; absent or undefined, the account is shown as nobody in particular. */
+  holderName?(account: string): string | undefined;
   personIds(): ReadonlySet<string>;
   agentIds(): ReadonlySet<string>;
   chatKeyOf(conversation: string): string | undefined;
@@ -62,12 +64,11 @@ export interface DecisionWorld {
 }
 
 /**
- * `DecisionWorld.nameOf`: an agent's name, else the name of the roster person an id is — their roster id, or a chat identity
- * they hold, resolved as a chat answer is (`Principals.personOf`, approval-answer.ts) — else the id itself, which a row never
- * shows (agent-facts.ts). So a question asked from a linked chat account is waited on by name (INV-2360).
+ * `DecisionWorld.nameOf`: an agent's name, else the name of the roster person a roster id is, else the id itself, which a
+ * row never shows (agent-facts.ts). A question put to a chat account is named by `holderName`, who holds it now (INV-2360).
  */
-export function decisionNames(agentName: (id: string) => string | undefined, people: Pick<Principals, "personOf">): (id: string) => string {
-  return id => agentName(id) ?? people.personOf(id)?.name ?? id;
+export function decisionNames(agentName: (id: string) => string | undefined, people: Pick<Principals, "byId">): (id: string) => string {
+  return id => agentName(id) ?? people.byId(id)?.name ?? id;
 }
 
 /** Who is looking, and what they may reach (reach.ts). `all`: the installation's own credential, the operator. */

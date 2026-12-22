@@ -78,7 +78,7 @@ export interface EffectsDeps {
   isCancelled?: (workId: string) => boolean;
   pendingWork: PendingWork;
   policy: {
-    requestConfirmation(input: { returnTo?: import("../agents/work-attention.ts").WorkReturn; principalId?: string | undefined; agentId: string; agentName: string;
+    requestConfirmation(input: { returnTo?: import("../agents/work-attention.ts").WorkReturn; principalId?: string | undefined; personId?: string | undefined; agentId: string; agentName: string;
       description: string; action?: string; phrase?: Phrase; taskLevel?: 1 | 2 | 3 | 4 | 5; turnId?: string }): PendingApproval;
     pending(): PendingApproval[];
   };
@@ -128,7 +128,7 @@ export class Effects {
    * callback it names must be a host-only tool of the same server — a result cannot aim the
    * harness at another server's tools, or at a tool the model could call itself.
    */
-  apply(input: { scope?: Scope; agentId: string; agentName: string; conversation: string; workId?: string; principalId?: string | undefined;
+  apply(input: { scope?: Scope; agentId: string; agentName: string; conversation: string; workId?: string; principalId?: string | undefined; personId?: string | undefined;
     taskLevel?: 1 | 2 | 3 | 4 | 5; turnId?: string; tool: string; effects: readonly ToolEffect[] }): Applied {
     const applied: Applied = { notes: [] };
     if (input.workId && this.deps.isCancelled?.(input.workId)) return { notes: ["Work cancelled; no follow-up effects were admitted."] };
@@ -147,7 +147,7 @@ export class Effects {
           }
           const approval = this.deps.policy.requestConfirmation({
             agentId: input.agentId,
-            principalId: input.principalId, ...(input.taskLevel !== undefined ? { taskLevel: input.taskLevel } : {}), ...(input.turnId !== undefined ? { turnId: input.turnId } : {}),
+            principalId: input.principalId, personId: input.personId, ...(input.taskLevel !== undefined ? { taskLevel: input.taskLevel } : {}), ...(input.turnId !== undefined ? { turnId: input.turnId } : {}),
             agentName: input.agentName, ...askedInRoutine(input.conversation), ...(input.workId ? {returnTo:this.deps.returnFor?.(input.agentId,input.conversation,input.workId)} : {}),
             description: effect.reason,
             action: `continue ${input.tool} once you answer`,

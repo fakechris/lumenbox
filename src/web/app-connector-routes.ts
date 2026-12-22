@@ -261,11 +261,11 @@ export function readerSnapshot(host: () => import("../host/orchestrator.ts").Orc
 }
 
 export function createOrgConnectorStores(home: string, vault: import("../host/vault.ts").Vault, registry: Pick<import("../agents/registry.ts").AgentRegistry, "boxOf">,
-  directory: () => Pick<import("../host/principals.ts").Principals, "personOf" | "resolve" | "list">,
+  directory: () => Pick<import("../host/principals.ts").Principals, "byId" | "list">,
   routineSnapshot?: import("../host/org-reads.ts").RoutineSnapshot) {
   const orgConnectors = new OrgConnectorStore(home);
   const mayDelegate = (record: import("../host/org-connectors.ts").OrgConnectorRecord, owner: string) => {
-    const person = directory().personOf(owner);
+    const person = directory().byId(owner); // the grant keeps its owner's roster id
     if (!record.readerId || !person || person.id !== owner || person.role !== "admin" || !person.identities.length) return false;
     const box = registry.boxOf(record.readerId);
     return record.visibility.kind === "boxes" && record.visibility.boxIds[0] === box.id && mayEnterBox(box, owner);
@@ -280,7 +280,7 @@ export function createOrgConnectorStores(home: string, vault: import("../host/va
       }
       const people = directory(), stamp = who.orgReader;
       if (stamp?.gateway) return !people.list().length && stamp.member === who.principalId && mayEnterBox(box, stamp.member);
-      const person = stamp ? people.resolve(who.principalId) : people.personOf(who.principalId);
+      const person = people.byId(who.principalId); // the turn's person, by roster id (connector-tools.ts)
       if (stamp && person?.id !== stamp.member) return false;
       return !!person && person.identities.length > 0 && person.role !== "viewer" && mayEnterBox(box, person.id);
     } catch { return false; }

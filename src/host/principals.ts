@@ -154,12 +154,13 @@ export class RosterIdTwice extends Error {
   constructor(readonly id: string) { super(`Two people cannot share the id ${id}.`); this.name = "RosterIdTwice"; }
 }
 
-/** The ids a list of people holds more than once. */
-function idsTwice(people: readonly { id?: unknown }[]): Set<string> {
-  const seen = new Set<string>(), twice = new Set<string>();
-  for (const person of people) { if (typeof person?.id !== "string") continue; if (seen.has(person.id)) twice.add(person.id); seen.add(person.id); }
-  return twice;
+/** How many records a list of people holds under each id, and the ids held more than once. */
+function idCounts(people: readonly { id?: unknown }[]): Map<string, number> {
+  const counts = new Map<string, number>();
+  for (const person of people) if (typeof person?.id === "string") counts.set(person.id, (counts.get(person.id) ?? 0) + 1);
+  return counts;
 }
+const idsTwice = (people: readonly { id?: unknown }[]): Set<string> => new Set([...idCounts(people)].filter(([, count]) => count > 1).map(([id]) => id));
 
 /**
  * The people, and the resolution from an identity to a person.
@@ -340,16 +341,25 @@ export class Principals {
   resolve(identity: string): Principal {
     const known = this.byIdentity.get(identity);
     if (known !== undefined) return known;
-    return { id: identity, name: identity, role: "viewer", identities: [identity] };
+    // Nobody holds it: a viewer under its own name. When that name is a member's roster id — somebody who joined under this
+    // sign-in and has since given it up — the stranger is not handed the member's id, or everything kept under it (INV-3420).
+    let id = identity;
+    while (this.byId(id) !== undefined) id = `unlinked:${id}`;
+    return { id, name: identity, role: "viewer", identities: [identity] };
   }
 
   roleOf(identity: string): Role {
     return this.resolve(identity).role;
   }
 
-  /** The person an id names: the roster id (or alias) it is, else whoever holds it as a sign-in now (INV-2074). Tokens judge their sign-in in `McpTokenStore.personFor`. */
-  personOf(id: string): Principal | undefined {
-    return this.byId(id) ?? (this.isKnown(id) ? this.resolve(id) : undefined);
+  /**
+   * Who is signed in under this sign-in now: the current binding and nothing else (INV-3420). Undefined for a sign-in nobody
+   * holds. A sign-in can pass to somebody else, so this answers a door's question about the request in front of it and is
+   * never asked of a stored record: a record keeps the roster id it was written with, and that is read with `byId`. No
+   * lookup here takes either kind: one that did named a member by an id-shaped sign-in somebody else had since taken.
+   */
+  signedIn(signIn: string): Principal | undefined {
+    return this.byIdentity.get(signIn);
   }
 
   /** A channel grant never participates in identity, browser or role resolution. */
@@ -455,9 +465,10 @@ export class Principals {
               previous.get(`${principal.id}\0${identity}`) ?? this.incarnationOf(identity),
           })),
       }));
-    // One id, one person. A file that already holds an id twice is not made worse by an unrelated save; nothing new may repeat one.
-    const already = idsTwice(previousFile?.principals ?? []);
-    for (const id of idsTwice(cleaned)) if (!already.has(id)) throw new RosterIdTwice(id);
+    // One id, one person. A file that already holds an id twice keeps its records through an unrelated save, so nobody is
+    // lost; no save may put one more record under any id than the file had.
+    const held = idCounts(previousFile?.principals ?? []);
+    for (const [id, count] of idCounts(cleaned)) if (count > 1 && count > (held.get(id) ?? 0)) throw new RosterIdTwice(id);
     // Read under the lock, so the mode this save is checked against is the file's, not this process's cache.
     guardRoster(installationOf(previousFile), cleaned);
     const bootstrap = previousFile?.bootstrap ?? (previousFile?.principals?.length ? { disabled: true } : undefined);

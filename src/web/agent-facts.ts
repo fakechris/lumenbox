@@ -90,7 +90,7 @@ export async function agentWaits(world: DecisionWorld, viewer: Viewer): Promise<
     if (task !== undefined && !viewer.sees.task(task)) continue; // somebody's work this person may not see says nothing about them
     // A chat identity nobody on the roster answers to reads back as itself ("feishu:ou_…"): an account id on a row the whole
     // sandbox sees is a disclosure, and unreadable besides. Then the row says only that it waits on somebody else.
-    const name = read.nameOf(other);
+    const name = item.forAccount ? read.holderName?.(other) ?? other : read.nameOf(other);
     waitingOn.set(item.agentId, { kind: item.kind, ...(name !== other ? { name } : {}) });
   }
   return { awaiting, waitingOn, reader };

@@ -224,7 +224,7 @@ export interface ToolContext extends TellContext, CommentsContext {
     agentName: string;
     instruction: string;
     reason: "auth" | "captcha" | "payment" | "other";
-    conversation?: string; work?: import("../agents/work-attention.ts").WorkStamp; principalId?: string;
+    conversation?: string; work?: import("../agents/work-attention.ts").WorkStamp; principalId?: string; personId?: string;
   }) => string | undefined;
   /**
    * Shows the person a card the agent composed (docs/79). The host checks the
@@ -244,7 +244,7 @@ export interface ToolContext extends TellContext, CommentsContext {
     close?: boolean; /** The agent's box's work directory: where a FilePreview or Link may point (INV-1736). */ workDir?: string;
   }) => Promise<{ where: string } | { error: string }>;
   askUser?: (input: {
-    principalId?: string;
+    principalId?: string; personId?: string;
     agentId: string;
     agentName: string;
     question: string;
@@ -547,7 +547,7 @@ export function isForkConversation(conversation: string | undefined): boolean {
 }
 
 import { sandboxSecretsFor, sandboxSecretsNote, type SandboxConfigurationNeed } from "./sandbox-secrets.ts";
-import { askSecretTool } from "./ask-secret-tool.ts"; import { personOf, vaultPrincipal } from "./turn-principal.ts";
+import { askSecretTool } from "./ask-secret-tool.ts"; import { personOf, vaultPrincipal, askedBy } from "./turn-principal.ts";
 export { FORK_PROMPT_LINE, HANDOFF_PREFIX, readHandoff, type Handoff } from "./fork-handoff.ts";
 
 const FORK_CONFIGURATION_NOTICES = new Map<string, string[]>();
@@ -2736,7 +2736,7 @@ async function invokeTool(name: string, input: Record<string, unknown>, context:
         agentId: context.agent.id,
         agentName: context.agent.profile.name,
         parent: context.conversation ?? MAIN_CONVERSATION,
-        scope: route.scope, plan: parsed.plan, workId: context.workId, taskId:context.taskBinding?.taskId, principalId: context.caller?.userId,
+        scope: route.scope, plan: parsed.plan, workId: context.workId, taskId:context.taskBinding?.taskId, ...askedBy(context.caller),
         ...(currentTaskOf(context)?.level !== undefined ? { taskLevel: currentTaskOf(context)!.level as Level } : {}), ...(context.turnId !== undefined ? { turnId: context.turnId } : {}),
       });
       return { text: submitted.text };
@@ -3137,7 +3137,7 @@ async function invokeTool(name: string, input: Record<string, unknown>, context:
         return { text: "There is nobody to show a card to on this run. Say it in words instead.", isError: true };
       }
       const shown = await context.showUI({
-        ...(context.caller?.userId !== undefined ? { principalId: context.caller.userId } : {}),
+        ...askedBy(context.caller),
         agentId: context.agent.id,
         agentName: context.agent.profile.name,
         ...(context.conversation !== undefined ? { conversation: context.conversation } : {}),
@@ -3166,7 +3166,7 @@ async function invokeTool(name: string, input: Record<string, unknown>, context:
       }
       const where = context.handOver({
         agentId: context.agent.id, work: context.work,
-        ...(context.caller?.userId !== undefined ? { principalId: context.caller.userId } : {}),
+        ...askedBy(context.caller),
         agentName: context.agent.profile.name,
         instruction,
         reason: reason === "auth" || reason === "captcha" || reason === "payment" ? reason : "other",
@@ -3203,7 +3203,7 @@ async function invokeTool(name: string, input: Record<string, unknown>, context:
       }
       if (fallback === undefined) return { text: "Not asked: name a `default` — what you will do if they move on without answering — and ask again.", isError: true };
       const where = await context.askUser({
-        ...(context.caller?.userId !== undefined ? { principalId: context.caller.userId } : {}),
+        ...askedBy(context.caller),
         agentId: context.agent.id, work: context.work, taskId: context.taskBinding?.taskId,
         agentName: context.agent.profile.name,
         question,
@@ -3751,7 +3751,7 @@ async function invokeTool(name: string, input: Record<string, unknown>, context:
               inputScope: { ...sensitive, turnId: context.turnId, conversation: context.conversation,
                 principal: context.caller?.userId ?? "", target: `${context.registry.boxOf(context.agent.id).id}:${context.displayIndex ?? 1}` },
             } : {}),
-            principalId: context.caller?.userId,
+            ...askedBy(context.caller),
           });
           if (!decision.allow) {
             return { text: outcomeLine("refused", decision.reason), isError: true, ...(decision.approval !== undefined ? { approval: { id: decision.approval.id } } : {}) };

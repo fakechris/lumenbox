@@ -32,7 +32,7 @@ export interface PersonActionDeps {
 /** `PersonActionDeps.message` on the orchestrator: the person's turn, then its own conversation going quiet — not everybody (INV-2674). */
 export function personMessage(host: Pick<Orchestrator, "prompt" | "settleIn">): PersonActionDeps["message"] {
   return (agentId, text, personId, conversation, onAdmitted) =>
-    host.prompt(agentId, text, { userId: personId }, { execution: personRoot(personId), conversation, messageId: randomUUID(), ...(onAdmitted ? { onAdmitted } : {}) }).then(() => host.settleIn(agentId, conversation));
+    host.prompt(agentId, text, { userId: personId, personId }, { execution: personRoot(personId), conversation, messageId: randomUUID(), ...(onAdmitted ? { onAdmitted } : {}) }).then(() => host.settleIn(agentId, conversation));
 }
 
 export function personActions(deps: PersonActionDeps) {

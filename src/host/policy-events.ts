@@ -38,7 +38,7 @@ export type PolicyEvent =
   | { at: string; kind: "resume"; agentId: string; by: string }
   | ({
       at: string; kind: "approval-requested"; chatModel?: string; returnTo?: WorkReturn; grantFingerprint?: string; id: string; fingerprint: string; agentId: string; description: string;
-      runLater?: RunLaterFinding; onceOnly?: true; harnessResumes?: boolean; tier?: SideEffectTier; principalId?: string;
+      runLater?: RunLaterFinding; onceOnly?: true; harnessResumes?: boolean; tier?: SideEffectTier; principalId?: string; personId?: string;
     } & Card) // the card survives a restart (INV-1651)
   | { at: string; kind: "approval-granted"; id: string; by: string; note?: string } // note: what came of it, for its line (a folder's name, INV-2394)
   | { at: string; kind: "approval-granted-session"; id: string; by: string }
@@ -52,7 +52,7 @@ export type PolicyEvent =
       fingerprint: string;
       description: string;
       agentId: string;
-      principalId?: string;
+      principalId?: string; personId?: string;
       localRun?: LocalRun;
       rule?: LocalRule; // a rule about this computer rather than one exact text (INV-2394)
     }
@@ -67,7 +67,7 @@ export interface StandingGrant {
   fingerprint: string;
   description: string;
   agentId: string;
-  principalId?: string;
+  principalId?: string; personId?: string; // as on the approval it answered (policy.ts `PendingApproval`)
   grantedAt: string;
   id: string;
   localRun?: LocalRun;
@@ -81,10 +81,11 @@ export function standingGrantEvent({ grantedAt: at, ...grant }: StandingGrant, b
   return { ...grant, at, by, kind: "approval-granted-always" };
 }
 
-export function standingGrantOf({ fingerprint, description, agentId, at, id, principalId, localRun }: Granted, rule?: LocalRule, original?: PendingApproval): StandingGrant {
+export function standingGrantOf({ fingerprint, description, agentId, at, id, principalId, personId, localRun }: Granted, rule?: LocalRule, original?: PendingApproval): StandingGrant {
   if (!localRun && !rule && original?.agentId === agentId && (original.grantFingerprint ?? original.fingerprint) === fingerprint)
     localRun = localRunOf(original.local);
-  return { fingerprint, description, agentId, grantedAt: at, id, ...(localRun ? {localRun} : {}), ...(rule !== undefined ? { rule } : {}), ...(principalId !== undefined ? { principalId } : {}) };
+  return { fingerprint, description, agentId, grantedAt: at, id, ...(localRun ? {localRun} : {}), ...(rule !== undefined ? { rule } : {}),
+    ...(principalId !== undefined ? { principalId } : {}), ...(personId !== undefined ? { personId } : {}) };
 }
 
 export function shadowSummary(asks: readonly { at: string; tool: string; agentId: string; request: string }[],
@@ -107,7 +108,7 @@ export function approvalOfRow(event: Extract<PolicyEvent, { kind: "approval-requ
     id: event.id,
     fingerprint: event.fingerprint,
     agentId: event.agentId,
-    ...(event.principalId !== undefined ? { principalId: event.principalId } : {}),
+    ...(event.principalId !== undefined ? { principalId: event.principalId } : {}), ...(event.personId !== undefined ? { personId: event.personId } : {}),
     ...(event.chatModel ? { chatModel: event.chatModel } : {}),
     ...(event.returnTo ? { returnTo: event.returnTo, grantFingerprint: event.grantFingerprint } : {}),
     agentName: "",
@@ -127,7 +128,7 @@ export function approvalRequested(approval: PendingApproval): Extract<PolicyEven
     at: requestedAt, kind: "approval-requested", agentId, id, fingerprint, description,
     ...(approval.chatModel ? { chatModel: approval.chatModel } : {}),
     ...(returnTo !== undefined ? { returnTo, grantFingerprint } : {}),
-    ...(principalId !== undefined ? { principalId } : {}),
+    ...(principalId !== undefined ? { principalId } : {}), ...(approval.personId !== undefined ? { personId: approval.personId } : {}),
     ...(runLater !== undefined ? { runLater } : {}),
     ...(tier !== undefined ? { tier } : {}),
     ...(harnessResumes === true ? { harnessResumes } : {}),

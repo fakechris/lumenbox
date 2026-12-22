@@ -13,7 +13,7 @@
  */
 
 import type { ToolContext } from "./tools.ts";
-import { personOf } from "./turn-principal.ts";
+import { personOf, askedBy } from "./turn-principal.ts";
 import { askedInRoutine } from "./policy-describe.ts";
 
 export const ORG_CORRECTION_TOOL = "CorrectOrgKnowledge";
@@ -58,7 +58,7 @@ export function runOrgCorrectionTool(context: ToolContext, input: Record<string,
       input,
       irreversible: action === "retract" ? `withdraw ${id} from the organisation's knowledge, for every reader` : `replace ${id} in the organisation's knowledge, for every reader`,
       ...(context.turnId !== undefined ? { turnId: context.turnId } : {}),
-      principalId: context.caller?.userId,
+      ...askedBy(context.caller),
     });
     if (!decision.allow) return { text: `Outcome: refused — ${decision.reason}`, isError: true, ...(decision.approval !== undefined ? { approval: { id: decision.approval.id } } : {}) };
   }

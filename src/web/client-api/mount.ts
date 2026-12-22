@@ -206,7 +206,7 @@ export function mountClientApi(server: {
     actor: id => {
       const agent = registry.tryGet(id);
       if (agent !== undefined) return { kind: "agent", name: agent.profile.name };
-      const person = principals.byId(id) ?? (principals.isKnown(id) ? principals.resolve(id) : undefined);
+      const person = principals.byId(id);
       return person === undefined ? undefined : { kind: "person", name: person.name };
     },
     changes,
@@ -264,7 +264,7 @@ export function mountClientApi(server: {
     consents: () => consents.all(),
     consentVisible: (row, person) => seesWait(decisions.world, viewerOf({ id: person.id, identities: [] }, world.reachOf(person), person.role), row),
     whoAnswered: (row, me) => whoAnswered(row, principals, me),
-    personOf: id => { const person = principals.byId(id) ?? principals.personOf(id); return person === undefined ? undefined : { id: person.id, name: person.name }; },
+    personOf: id => { const person = principals.byId(id); return person === undefined ? undefined : { id: person.id, name: person.name }; },
   };
   // What waits on anybody, diffed against what the ledger last said: a change record per item that came or went, routed, never its words.
   let noting: Promise<void> | undefined;

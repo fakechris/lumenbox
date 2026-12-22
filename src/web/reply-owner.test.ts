@@ -26,13 +26,14 @@ const ROSTER = [
   { id: "eve", name: "Eve", role: "driver", identities: ["feishu:ou_eve", "web:eve"] },
   { id: "chris", name: "Chris", role: "admin", identities: ["telegram:chris", "web:chris"] },
 ];
-const principals = { list: () => ROSTER, personOf: (id: string) => ROSTER.find(person => person.id === id || person.identities.includes(id)) };
+// The roster's two lookups, kept apart as the real one keeps them: a stored roster id, and who holds a sign-in now.
+const principals = { list: () => ROSTER, byId: (id: string) => ROSTER.find(person => person.id === id), signedIn: (signIn: string) => ROSTER.find(person => person.identities.includes(signIn)) };
 
 /** One reply owed to a chat whose send was not confirmed. `asker`: the chat identity that asked; the task it opened waits on whoever that is. */
 function world(asker = "feishu:ou_dee") {
   const dir = tempDir("agentbox-reply-owner-");
   const tasks = new TaskStore(null);
-  const requester = principals.personOf(asker)?.id ?? asker;
+  const requester = principals.signedIn(asker)?.id ?? asker;
   const task = tasks.create({ title: "Explain the speech models", requester, assigneeId: "agent", sourceMessageId: "m-1", workRoot: { state: { id: "work", owner: "agent", conversation: "main", generation: 1, epoch: 0, status: "answered", messages: ["m-1"], peers: [], awaiting: [] } } as never })!;
   const deliveries = new Deliveries(join(dir, "deliveries.jsonl")), outbox = new Outbox(join(dir, "outbox.jsonl"));
   const sent: string[] = [];
@@ -46,10 +47,11 @@ function world(asker = "feishu:ou_dee") {
   const views = replyViewsOf({ recovery, principals, registry: { has: id => id === "agent" }, tasks: () => tasks, reaches: () => true });
   const acts: AdminAct[] = [];
   /** The recovery routes, as one signed-in person calls them. */
-  const route = async (who: string, method: "GET" | "POST", action?: "send" | "discard", list = false, role: Role = principals.personOf(who)?.role === "admin" ? "admin" : "driver") => {
+  const route = async (who: string, method: "GET" | "POST", action?: "send" | "discard", list = false, role: Role = principals.signedIn(who)?.role === "admin" ? "admin" : "driver") => {
+    const person = principals.signedIn(who)?.id; // the door finds the person for the sign-in, as the server does before it asks
     const token = recovery.preview("owed")?.token ?? "";
     const answer = await deliveryRecoveryRoute(`${method} /api/deliveries/recovery`, new URL(`http://localhost/api/deliveries/recovery${list ? "" : "?id=owed"}`), {
-      recovery, refused: () => false, readJson: async () => ({ id: "owed", token, action }), mayRead: () => true, standing: id => views.standing(id, who, role), by: `user:${who}`, record: act => { acts.push(act); },
+      recovery, refused: () => false, readJson: async () => ({ id: "owed", token, action }), mayRead: () => true, standing: id => views.standing(id, person, role), by: `user:${person}`, record: act => { acts.push(act); },
     });
     return answer as { status: number; body: { reply?: RecoveryView & { standing: string }; replies?: (RecoveryView & { standing: string })[]; code?: string } };
   };
@@ -64,7 +66,7 @@ function world(asker = "feishu:ou_dee") {
 
 test("the rule: a reply is the person's its work waits on, else the roster person who asked; an Admin gets no reach into it by role", () => {
   const w = world();
-  const rosterWorld = { task: () => w.task, isAgent: (id: string) => id === "agent", personOf: principals.personOf };
+  const rosterWorld = { task: () => w.task, isAgent: (id: string) => id === "agent", person: principals.byId, holder: principals.signedIn };
   assert.equal(replyOwner({ taskId: w.task.id, identity: "feishu:ou_eve" }, rosterWorld)?.id, "dee", "the work's person, before the chat identity");
   assert.equal(replyOwner({ identity: "feishu:ou_eve" }, { ...rosterWorld, task: () => undefined })?.id, "eve", "with no work on record, whoever holds the identity that asked");
   assert.equal(replyOwner({ identity: "feishu:ou_stranger" }, { ...rosterWorld, task: () => undefined }), undefined, "an identity nobody on the roster holds is nobody's");
@@ -98,7 +100,7 @@ test("the member it answers may discard it instead", async () => {
 test("another member sees nothing of it: not the item, not the reply, not the acts", async () => {
   const w = world();
   assert.deepEqual(await w.needsYou("eve"), []);
-  assert.deepEqual((await w.route("eve", "GET", undefined, true)).body.replies, []);
+  assert.deepEqual((await w.route("web:eve", "GET", undefined, true)).body.replies, []);
   for (const who of ["eve", "web:eve", "web:unknown"]) {
     assert.deepEqual([(await w.route(who, "GET")).status, (await w.route(who, "POST", "send")).status, (await w.route(who, "POST", "discard")).status], [404, 404, 404]);
   }
@@ -111,10 +113,10 @@ test("an Admin who is not that person sees that the channel failed, and is refus
   assert.deepEqual([item?.ref, item?.title, item?.for, item?.reply?.standing, item?.ignored?.code], ["reply:owed", "Not delivered: Ada's reply to feishu:oc_room", undefined, "operational", "reply-channel"]);
   assert.match(item!.detail, /The send was not confirmed: the door answered 502$/, "which reply, when, and the channel's error");
   assert.equal(JSON.stringify(item).includes("The answer, in full"), false);
-  assert.deepEqual(await w.needsYou("web:chris", "driver"), [], "a gateway member session cannot see the Admin recovery summary");
+  assert.deepEqual(await w.needsYou("chris", "driver"), [], "a gateway member session cannot see the Admin recovery summary");
   const read = await w.route("web:chris", "GET");
   assert.deepEqual([read.status, read.body.reply?.content, read.body.reply?.token, read.body.reply?.canSend, read.body.reply?.canDiscard, read.body.reply?.standing], [200, "", "", false, false, "operational"]);
-  assert.deepEqual((await w.route("chris", "GET", undefined, true)).body.replies?.map(row => [row.id, row.content, row.token]), [["owed", "", ""]]);
+  assert.deepEqual((await w.route("web:chris", "GET", undefined, true)).body.replies?.map(row => [row.id, row.content, row.token]), [["owed", "", ""]]);
   for (const action of ["send", "discard"] as const) {
     const refused = await w.route("web:chris", "POST", action);
     assert.deepEqual([refused.status, refused.body.code], [403, "delivery-not-yours"]);
@@ -129,10 +131,10 @@ test("a reply that answers nobody the roster can name falls to an Admin, who act
   assert.equal(item?.reply?.standing, "unowned");
   assert.match(item!.detail, /It answers nobody the roster can name, so it is an Admin's to settle\.$/);
   assert.deepEqual(await w.needsYou("dee"), [], "and it is no other member's");
-  assert.equal((await w.route("dee", "GET")).status, 404);
+  assert.equal((await w.route("web:dee", "GET")).status, 404);
   assert.equal((await w.route("web:chris", "POST", "discard", false, "driver")).status, 404, "a linked sign-in with a lower gateway role cannot act as Admin");
-  assert.equal((await w.route("chris", "GET")).body.reply?.content, "The answer, in full");
-  assert.equal((await w.route("chris", "POST", "send")).status, 200);
+  assert.equal((await w.route("web:chris", "GET")).body.reply?.content, "The answer, in full");
+  assert.equal((await w.route("web:chris", "POST", "send")).status, 200);
   assert.deepEqual(w.acts.map(act => [act.act, act.subject]), [["delivery.send", "agent"]], "an Admin deciding what a stranger is told is an administration act, written first");
   assert.deepEqual(w.sent, ["The answer, in full"]);
 });
@@ -149,14 +151,14 @@ test("the bubble's mark follows the reply, and only an owner who can drive may s
     { kind: "text", role: "user", turnId: "t2", causedBy: ["m-2"], text: "a later question" },
     { kind: "text", role: "assistant", turnId: "t2", text: "The answer, in full" },
   ];
-  const marked = w.views.marked(thread, "agent", "main", "web:dee", "driver");
+  const marked = w.views.marked(thread, "agent", "main", "dee", "driver");
   assert.deepEqual(marked.map(entry => entry.undelivered?.id), [undefined, undefined, undefined, undefined, undefined, "owed", undefined, undefined], "the last thing said in that turn — not the same words said in another");
   assert.deepEqual(marked[5]!.undelivered, { id: "owed", where: "feishu:oc_room", state: "unknown", at: NOW.toISOString(), error: "The send was not confirmed: the door answered 502", may: true });
-  assert.equal(w.views.marked(thread, "agent", "main", "web:eve", "driver")[5]!.undelivered?.may, false);
-  assert.equal(w.views.marked(thread, "agent", "main", "web:chris", "admin")[5]!.undelivered?.may, false);
-  assert.deepEqual(w.views.marked(thread, "agent", "main", "web:dee", "viewer")[5]!.undelivered,
+  assert.equal(w.views.marked(thread, "agent", "main", "eve", "driver")[5]!.undelivered?.may, false);
+  assert.equal(w.views.marked(thread, "agent", "main", "chris", "admin")[5]!.undelivered?.may, false);
+  assert.deepEqual(w.views.marked(thread, "agent", "main", "dee", "viewer")[5]!.undelivered,
     { ...marked[5]!.undelivered, may: false }, "a read-only owner still sees the mark but cannot settle it");
-  assert.deepEqual(await w.needsYou("web:dee", "viewer"), [], "a read-only owner is not asked to settle it in Needs you either");
+  assert.deepEqual(await w.needsYou("dee", "viewer"), [], "a read-only owner is not asked to settle it in Needs you either");
   assert.deepEqual(w.views.marked(thread, "agent", "another-topic", "dee", "driver").map(entry => entry.undelivered), thread.map(() => undefined));
 });
 
@@ -171,12 +173,12 @@ test("what a reply's bubble says is announced when it changes, once each: not co
   assert.deepEqual(resent.marks, ["reply_mark:owed:agent/main:unknown"], "at the failure");
   await resent.recovery.sweep();
   assert.equal(resent.marks.length, 1, "a sweep that finds it written says nothing more");
-  await resent.route("dee", "POST", "send");
+  await resent.route("web:dee", "POST", "send");
   assert.deepEqual(resent.marks.slice(1), ["reply_mark:owed:agent/main:sent"]);
   assert.equal(resent.views.listFor("dee")[0], undefined);
 
   const given = world();
-  await given.route("dee", "POST", "discard");
+  await given.route("web:dee", "POST", "discard");
   assert.deepEqual(given.marks, ["reply_mark:owed:agent/main:unknown", "reply_mark:owed:agent/main:discarded"]);
   const [item] = await world().needsYou("dee");
   assert.deepEqual(item?.at, { agentId: "agent", conversation: "main", message: "m-1" }, "and a press on its item lands on the message it answers");

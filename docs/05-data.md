@@ -618,10 +618,35 @@ only by `Principals.setHomeAgent`. It may name an agent since deleted — a read
   sign-in or their name: a sign-in can be taken from one person and later be another's.
 - A person the directory activates is kept under the directory's own subject for them (`door:subject`), which names one
   person for good; a later activation of that subject finds them by it.
+  The directory's subject and the roster id are two things that here hold the same text: the subject names the person
+  in the directory outside, the roster id names them inside. That is kept only while the subject is unchanging, never
+  given to a second person, and carries its door's name. A directory that cannot promise those gets ids the roster
+  makes, with the subject as what a sign-in is bound by.
 - People from before keep the ids they have. Nothing is migrated.
-- A save that would give one id to two people is refused (`RosterIdTwice`, 409 `principals-id-twice` on the page).
+- No save may put one more record under an id than the file already holds under it (`RosterIdTwice`, 409
+  `principals-id-twice` on the page): a new duplicate is refused, and so is a third under an id two already share.
 - A file that already holds an id twice: both records stay listed, and the id, their sign-ins and their aliases resolve
   to nobody until one is removed. Whose records they are cannot be proven.
+
+**Three questions, three facts (INV-3420).** No lookup answers two of them from one name.
+
+| Question | Answered from | Asked with |
+| --- | --- | --- |
+| Who is signed in now | the roster's current binding of a sign-in | `Principals.signedIn`, `Principals.resolve` at a door, once per request |
+| Whose a record is | the roster id written on the record when it was made | `Principals.byId`, `recordPerson` |
+| Whether that person may do it now | their role and what they are let into, as things stand | `personMayDrive`, `mandateMayDrive`, box membership |
+
+- A door finds the person for the request in front of it and writes their roster id on what the request makes: the
+  message (`personId`), the task (`requester`, `mandate.by`), its work (`principal`), and every wait a turn asks a person
+  for (`personId`, beside `principalId`, which stays the name the message came under and is where a card is answered).
+- Nothing reads a record's name through the roster's sign-ins. A sign-in revoked or handed to somebody else changes
+  nothing about work already asked for: it stays its person's, and the newcomer's requests are their own.
+- A sign-in nobody holds is a stranger under its own name; when that name is a member's id (a member from before, whose
+  id was their first sign-in and who has since given it up), the roster gives the stranger another name, so the member's
+  id is never handed to them.
+- A record from before that kept only a sign-in which is nobody's roster id belongs to nobody. It is not read through
+  whoever holds that sign-in today. A wait of that kind is shown to an Admin as nobody's, to settle as the operator;
+  work of that kind can be stopped by whoever may command its agent. The person asks again for what they still want.
 
 ### 2.2h `org-skills/` and `org-skills.jsonl` — the organisation's skill library (INV-2222, docs/93 §1a)
 

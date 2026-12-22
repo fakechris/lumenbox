@@ -646,7 +646,8 @@ export class AgentBus {
       priority: false,
       receivedAt: new Date().toISOString(),
       ...(conversation !== MAIN_CONVERSATION ? { conversation } : {}), ...(asked === true ? { asked: true as const } : {}), // the card's standing (INV-1844)
-      ...(wordOf !== undefined ? { wordOf } : {}), ...(principalId !== undefined ? { principalId, ...(options?.orgReader ? { orgReader: options.orgReader } : {}) } : {}),
+      ...(wordOf !== undefined ? { wordOf } : {}),
+      ...(principalId !== undefined ? { principalId, ...(options?.orgReader ? { orgReader: options.orgReader } : {}), ...(options?.personId !== undefined ? { personId: options.personId } : {}) } : {}),
     });
     void this.wake(agentId);
     return { how: "queued", seq };
@@ -765,10 +766,9 @@ export class AgentBus {
     return [...stopped];
   }
 
-  sendNow(agentId: string, conversation: string, messageId: string, principalId: string | undefined, principalOf?: (id: string) => string): boolean {
+  sendNow(agentId: string, conversation: string, messageId: string, principalId: string | undefined, personId?: string): boolean {
     const messages = this.pending.get(agentId)?.filter(row => personMessage(row) && (row.conversation ?? MAIN_CONVERSATION) === conversation) ?? [];
-    const message = messages.find(row => row.id === messageId && (row.principalId === principalId ||
-      (principalId !== undefined && row.principalId !== undefined && principalOf !== undefined && principalOf(row.principalId) === principalOf(principalId))));
+    const message = messages.find(row => row.id === messageId && (row.principalId === principalId || (personId !== undefined && row.personId === personId)));
     const eligible = (row: InboundMessage) => this.workAttention?.eligible(agentId, conversation, row) !== false;
     if (!message || !eligible(message)) return false;
     const running = this.active.get(workerKey(agentId, conversation));
@@ -794,8 +794,8 @@ export class AgentBus {
   steerConversation(agentId: string, conversation: string, text: string, work?: WorkStamp): "delivered" | "idle" {
     const running = this.active.get(workerKey(agentId, conversation));
     if (running === undefined) return "idle";
-    this.sendFromUser(agentId, text, { execution: {kind: "derived", source: "steer", id: running.turnId},
-      conversation, ...(work ? { work } : {}), ...(running.principalId ? { principalId: running.principalId } : {}), steerable: true, origin: "host:fork" });
+    const who = running.principalId ? { principalId: running.principalId, ...(running.personId !== undefined ? { personId: running.personId } : {}) } : {};
+    this.sendFromUser(agentId, text, { execution: {kind: "derived", source: "steer", id: running.turnId}, conversation, ...(work ? { work } : {}), ...who, steerable: true, origin: "host:fork" });
     return "delivered";
   }
   cancelConversation(agentId: string, conversation: string): boolean {
@@ -994,5 +994,5 @@ export class AgentBus {
     return total;
   }
 }
-type SystemOptions = { chatModel?: string; taskBinding?: InboundMessage["taskBinding"]; childScope?: InboundMessage["childScope"]; forkReceipt?: string;
-  routineRunId?: string; maxTextLength?: number; orgReader?: InboundMessage["orgReader"]; noticeOf?: string };
+type SystemOptions = { personId?: string | undefined; chatModel?: string; taskBinding?: InboundMessage["taskBinding"]; childScope?: InboundMessage["childScope"];
+  forkReceipt?: string; routineRunId?: string; maxTextLength?: number; orgReader?: InboundMessage["orgReader"]; noticeOf?: string };

@@ -416,12 +416,12 @@ export class WorkAttention {
     const reuse =
       previous &&
       this.valid(previous, agent) &&
-      (previous.principal === undefined || previous.principal === first.principalId) &&
+      (previous.principal === undefined || previous.principal === (first.personId ?? first.principalId)) &&
       joinsCurrentRequest(first, previous);
     const next: CurrentWork = reuse
       ? {
           ...previous,
-          principal: first.principalId ?? previous.principal,
+          principal: first.personId ?? first.principalId ?? previous.principal,
           messages: [...new Set([...previous.messages, ...humans.map(m => m.id)])].slice(-128),
           status: "running",
           wait: undefined, onDrain: undefined,
@@ -436,7 +436,7 @@ export class WorkAttention {
           isolated: true,
           taskId: first.taskBinding?.taskId,
           ...(previous ? { previous: workStateConversation(previous, conversation) } : {}),
-          principal: first.principalId,
+          principal: first.personId ?? first.principalId,
           status: "running",
           messages: humans.map(m => m.id),
           peers: [],
@@ -542,7 +542,7 @@ export class WorkAttention {
       work.epoch === message.work.epoch &&
       work.epoch === this.epochOf(agent, conversation) &&
       message.work.generation <= work.generation &&
-      (work.principal ?? "web") === (message.principalId ?? "web") &&
+      (work.principal ?? "web") === (message.personId ?? message.principalId ?? "web") && // the person the door found, as the work keeps it (work-root-store.ts `askerOf`)
       (this.persistence?.hasRequest
         ? !!work.taskId && this.persistence.hasRequest(work.taskId, message.id)
         : work.messages.includes(message.id))

@@ -258,7 +258,7 @@ goal continuation — took that record as authority. Now a task carries a **mand
 
 | Field | Holds |
 | --- | --- |
-| `by` | The principal whose authority this is: the requester. |
+| `by` | The person whose authority this is: the requester's roster id, written when the task was made. It is read by that id only, never as a sign-in (INV-3420, docs/05 §2.2g). |
 | `strength` | `explicit`, a person's own request; `inferred`, work started on a rule — a proposal, a routine, a listener — which also needs its `source` still enabled. |
 | `rulesHash` | The operator's rule set (`~/.agentbox/rules`) as loaded at the grant. |
 | `stale` | Set when a wake found the mandate no longer holds, with every reason: the person can no longer drive, the rules changed, the source is off. |

@@ -232,7 +232,7 @@ test("a sign-in that passes to somebody else brings none of the first person's s
     assert.deepEqual([his.name, his.role, principals.byId(his.id)?.name], ["Bo", "viewer", "Bo"], "his sign-in is him, and so is his id");
     assert.equal(personMayDrive(principals, his.id, box), false, "judged by his own role");
     assert.equal(personMayDrive(principals, ada, box), true);
-    assert.notEqual(vaultPrincipal(turnCaller(account, undefined, id => principals.personOf(id)?.id)).principalId, ada, "and his turn reads keys as himself, not as the holder hers were saved under");
+    assert.notEqual(vaultPrincipal(turnCaller(account, undefined, principals.resolve(account).id)).principalId, ada, "and his turn reads keys as himself, not as the holder hers were saved under");
     // No save gives one id to two people.
     assert.throws(() => principals.save([...principals.list(), { id: ada, name: "Cy", role: "viewer", identities: ["web:cy"] }]), RosterIdTwice);
     assert.equal(new Principals(path).list().length, 2, "a refused save writes nothing");
@@ -253,11 +253,14 @@ test("an id a file already gives to two people names nobody: both are kept and l
     const warned: string[] = [], principals = new Principals(path, { warn: line => warned.push(line) });
     assert.match(warned.join("\n"), /more than one person under the id chat:u1/);
     assert.deepEqual(principals.list().map(person => person.name), ["Ada", "Bo", "Cy"], "nobody is lost from the list");
-    assert.deepEqual([principals.byId("chat:u1"), principals.personOf("chat:u1"), principals.byId("p-ada-before"), principals.isKnown("web:ada"), principals.isKnown("chat:u1")], [undefined, undefined, undefined, false, false]);
+    assert.deepEqual([principals.byId("chat:u1"), principals.signedIn("chat:u1"), principals.byId("p-ada-before"), principals.isKnown("web:ada"), principals.isKnown("chat:u1")], [undefined, undefined, undefined, false, false]);
     assert.deepEqual([principals.resolve("web:ada").role, principals.resolve("chat:u1").role], ["viewer", "viewer"], "a sign-in of either is a stranger's");
     assert.equal(personMayDrive(principals, "chat:u1", { members: "everyone" } as never), undefined, "whose work it was cannot be told, so it is nobody's to drive");
     assert.equal(principals.byId("p-cy")?.role, "admin", "everybody else is who they were");
-    // An unrelated save goes through and keeps both records as they were; it cannot add a third.
+    // No save puts one more record under the id they share, however many it already holds.
+    assert.throws(() => principals.save([...principals.list(), { id: "chat:u1", name: "Dee", role: "viewer", identities: ["web:dee"] }]), RosterIdTwice);
+    assert.equal(new Principals(path, { warn: () => {} }).list().filter(person => person.id === "chat:u1").length, 2, "a third is refused and nothing is written");
+    // An unrelated save goes through and keeps both records as they were.
     principals.save([...principals.list(), { id: principals.newId(), name: "Dee", role: "viewer", identities: ["web:dee"] }]);
     assert.deepEqual(new Principals(path, { warn: () => {} }).list().map(person => [person.id === "chat:u1", person.name]), [[true, "Ada"], [true, "Bo"], [false, "Cy"], [false, "Dee"]]);
     assert.throws(() => principals.save([...principals.list(), { id: "p-cy", name: "Cy again", role: "viewer", identities: [] }]), RosterIdTwice);

@@ -318,7 +318,7 @@ test("credential sync keeps names with the request owner in a shared box, includ
   ledger.append({ type: "inbox", op: "delete", id: retired, assigneeId: box.ids.writer });
   const pending = new PersonWaits<SecretRequest>(join(box.home, "secret-requests.jsonl"));
   const request = { agentId: box.ids.writer, agentName: "Writer", description: "synthetic request", at: new Date().toISOString(), group: "fixture" };
-  pending.ask({ ...request, waitId: "sr-private", id: "FIXTURE_PRIVATE", principalId: "ding:dee-staff" });
+  pending.ask({ ...request, waitId: "sr-private", id: "FIXTURE_PRIVATE", ...{ principalId: "ding:dee-staff", personId: "dee" } }); // asked in Dee's turn: the name it came under, and her roster id beside it
   pending.ask({ ...request, waitId: "sr-unclaimed", id: "FIXTURE_UNCLAIMED" });
   await box.restart();
 

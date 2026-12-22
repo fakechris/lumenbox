@@ -73,12 +73,14 @@ describe("a person's \"ask me before every step\" (INV-2791, INV-2820)", () => {
   it("on an organisation, applies a member's choice to their agent's runs nobody started; a personal installation has one person", () => {
     const home = makeHome();
     let mode: "organisation" | "single-machine" = "organisation";
-    const roster = () => ({ installation: () => ({ mode }), personOf: (id: string) => (id === "feishu:ou_alice" ? { id: "u-alice" } : undefined) });
+    const roster = () => ({ installation: () => ({ mode }) });
     const members: Record<string, "everyone" | string[]> = { a1: ["u-alice"], shared: "everyone" };
     const gate = gateIn(home, askingPersonIn(agentId => members[agentId]!, roster));
     gate.setAskMode("u-alice", "always_ask", "u-alice");
     assert.equal(gate.check(req(undefined)).allow, false, "a timed run of Alice's own agent is under her choice");
-    assert.equal(gate.check(req("feishu:ou_alice", "bash", { command: "date" })).allow, false, "her chat identity is her");
+    // From her chat account the request carries her roster id, found once at that door; the gate looks nothing up (INV-3420).
+    assert.equal(gate.check(req("feishu:ou_alice", "bash", { command: "date" }, { personId: "u-alice" })).allow, false, "her chat account, admitted as her, is under her choice");
+    assert.equal(gate.check(req("feishu:ou_alice", "bash", { command: "date" })).allow, true, "the name alone, with no person found for it, is not her");
     assert.equal(gate.check(req("u-bob", "bash", { command: "id" })).allow, true, "Bob driving it is under Bob's");
     assert.equal(gate.check({ ...req(undefined, "bash", { command: "uname" }), agentId: "shared" }).allow, true, "a shared box's unattended run is nobody's choice");
     mode = "single-machine";

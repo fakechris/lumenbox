@@ -35,9 +35,10 @@ function saveOwn(vault: Vault, holder: string, name: string, value: string, sand
 }
 
 test("a turn's caller carries the roster's id when the sign-in is another one, and the Vault reads by it alone", () => {
-  assert.deepEqual(turnCaller("web:ada", undefined, roster), { userId: "web:ada", orgReader: undefined, personId: "ada" });
-  assert.deepEqual(turnCaller("ada", undefined, roster), { userId: "ada", orgReader: undefined, personId: "ada" }, "a roster id is its own person, and says so");
-  assert.deepEqual(turnCaller("web:nobody", undefined, roster), { userId: "web:nobody", orgReader: undefined }, "nobody on the roster: the sign-in stays the person");
+  // The caller carries the person its message's door found; nothing is looked up when the turn starts (INV-3420).
+  assert.deepEqual(turnCaller("web:ada", undefined, "ada"), { userId: "web:ada", orgReader: undefined, personId: "ada" });
+  assert.deepEqual(turnCaller("ada", undefined, "ada"), { userId: "ada", orgReader: undefined, personId: "ada" }, "a name that is the roster id still says a person was found");
+  assert.deepEqual(turnCaller("web:nobody", undefined), { userId: "web:nobody", orgReader: undefined }, "no door found a person: the name it came under is its key");
   assert.equal(personOf({ userId: "web:ada", personId: "ada" }), "ada");
   assert.deepEqual(vaultPrincipal({ userId: "web:ada", personId: "ada" }), { principalId: "ada" });
   assert.deepEqual(vaultPrincipal({ userId: "ada" }), { principalId: "ada" });
@@ -57,7 +58,7 @@ test("a web-signed-in member's own key reaches their sandbox command; one saved 
   } };
   const context = (userId: string) => ({
     agent: { id: "agent-1", profile: { name: "Helper" } }, registry: { boxOf: () => ({ id: "b1", name: "box" }) }, bus: { reportProbe: () => {} },
-    box, vault, caller: turnCaller(userId, undefined, roster),
+    box, vault, caller: turnCaller(userId, undefined, roster(userId)),
   }) as unknown as Parameters<typeof dispatchTool>[2];
 
   const own = await dispatchTool("bash", { command: "acme sync", secrets: ["ACME_API_KEY", "OLD_API_KEY"] }, context("web:ada"));
@@ -98,7 +99,7 @@ test("in a whole turn a web-signed-in member's saved key counts as theirs: AskSe
         content: [{ type: "text", text: "done", citations: null }] } as unknown as Anthropic.Message;
     });
     const orchestrator = new Orchestrator({
-      registry, provider: { ...resolveProvider("anthropic"), label: "Fake", model: "fake" }, client, useBox: true, boxClient: box, inbox: null, turns: null, vault, askSecret: request => { asked.push(request); return "in the app"; }, personOf: roster,
+      registry, provider: { ...resolveProvider("anthropic"), label: "Fake", model: "fake" }, client, useBox: true, boxClient: box, inbox: null, turns: null, vault, askSecret: request => { asked.push(request); return "in the app"; }, signedInAs: id => roster(id) ?? id,
     });
     assert.equal((await orchestrator.connectBox()).connected, true);
     await orchestrator.prompt(ada.id, "Sync the service.", { userId: "web:ada" }, fixturePrompt({ userId: "web:ada" }, {}));
@@ -119,7 +120,7 @@ test("a sign-in re-bound to another person does not carry the grants and own key
   // The sign-in now belongs to Bo; Ada keeps her chat door.
   const rebound = (id: string) => ({ "web:ada": "bo", "feishu:ou_ada": "ada", ada: "ada", bo: "bo" })[id];
   for (const signIn of ["web:ada", "feishu:ou_ada"]) {
-    const caller = { agentId: "agent-1", ...vaultPrincipal(turnCaller(signIn, undefined, rebound)) };
+    const caller = { agentId: "agent-1", ...vaultPrincipal(turnCaller(signIn, undefined, rebound(signIn))) };
     assert.equal(vault.covers("ACME_API_KEY", caller, new Date(), "sandbox"), false, `${signIn}: a grant to the sign-in is nobody's provable grant`);
     assert.equal(vault.covers(ownAddress, caller, new Date(), "sandbox"), false, `${signIn}: a key at the sign-in's address is nobody's provable key`);
     assert.equal(vault.commandId("OLD_API_KEY", caller.principalId), "OLD_API_KEY", `${signIn}: the name does not find the sign-in's key`);
@@ -152,7 +153,7 @@ test("an open turn's record names a roster person only when a person asked: a co
     turns.begin = options => { begun.push({ principalId: options.principalId, personId: options.personId }); return begin(options); };
     const message = { id: "m", type: "message", role: "assistant", model: "fake", stop_reason: "end_turn", stop_sequence: null,
       usage: { input_tokens: 1, output_tokens: 1, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 }, content: [{ type: "text", text: "ok", citations: null }] } as unknown as Anthropic.Message;
-    const host = new Orchestrator({ registry, provider: { ...resolveProvider("anthropic"), label: "Fake", model: "fake" }, client: fakeModel(() => message, { create: () => message }), inbox: null, turns, personOf: roster });
+    const host = new Orchestrator({ registry, provider: { ...resolveProvider("anthropic"), label: "Fake", model: "fake" }, client: fakeModel(() => message, { create: () => message }), inbox: null, turns, signedInAs: id => roster(id) ?? id });
     await host.prompt(helper.id, "hello", { userId: "web:ada" }, fixturePrompt({ userId: "web:ada" }, {}));
     await host.prompt(helper.id, "hello", { userId: "ada" }, fixturePrompt({ userId: "ada" }, {}));
     await host.prompt(helper.id, "hello", { userId: "feishu:guest" }, { execution: { kind: "root", source: "integration", subject: "feishu:guest" } });
@@ -165,7 +166,7 @@ test("an open turn's record names a roster person only when a person asked: a co
 test("a fork, work handed on and its result keep the parent turn's person, also when the roster id is the sign-in: re-bound since, their resume is refused, never Bo's (INV-3378)", () => {
   const person = (of: { principalId?: string | undefined; personId?: string | undefined }) => [of.principalId, of.personId];
   for (const id of ["ada", "web:ada", undefined]) { // her own roster id; the one a person who joined by invite has; a contact, who has none
-    const caller = turnCaller("web:ada", undefined, () => id);
+    const caller = turnCaller("web:ada", undefined, id);
     const context = { agent: { id: "helper" }, caller, executionCheck: { lineage: { id: "l", participants: [] } } } as never;
     const handed = followScope(context), result = resultScope(handed, "helper", "main");
     const inherited: Record<string, { principalId?: string | undefined; personId?: string | undefined }> = { fork: childAdmission(childScope(context), "fork"), handed: handed!, result, "result's scope": result.childScope! };
@@ -179,12 +180,15 @@ test("a fork, work handed on and its result keep the parent turn's person, also 
 });
 
 test("a personal installation's page signed in as nobody is its owner; an organisation's is whatever the roster says (INV-3415)", () => {
-  const roster = (mode: "single-machine" | "organisation", known: Record<string, "viewer" | "driver"> = {}) => ({
-    installation: () => ({ mode }) as ReturnType<Principals["installation"]>, byId: () => undefined, isKnown: (id: string) => id in known, roleOf: (id: string) => known[id] ?? "viewer" as const,
+  // `known`: roster ids and their roles. A mandate names a roster id; a sign-in of any spelling is not looked up (INV-3420).
+  const roster = (mode: "single-machine" | "organisation", known: Record<string, "viewer" | "driver"> = {}, signIns: readonly string[] = []) => ({
+    installation: () => ({ mode }) as ReturnType<Principals["installation"]>, byId: (id: string) => (id in known ? { id, name: id, role: known[id]!, identities: [] } : undefined),
+    isKnown: (id: string) => signIns.includes(id),
   });
   assert.equal(mandateMayDrive(roster("single-machine"), "web"), true);
   assert.equal(mandateMayDrive(roster("organisation"), "web"), false);
   assert.equal(mandateMayDrive(roster("single-machine"), "feishu:stranger"), false, "a stranger in a chat gains nothing");
-  assert.equal(mandateMayDrive(roster("single-machine", { web: "viewer" }), "web"), false, "a roster that names it is believed");
-  assert.equal(mandateMayDrive(roster("organisation", { "web:ada": "driver" }), "web:ada"), true);
+  assert.equal(mandateMayDrive(roster("single-machine", {}, ["web"]), "web"), false, "a roster that names it is believed");
+  assert.equal(mandateMayDrive(roster("organisation", { ada: "driver" }, ["web:ada"]), "ada"), true);
+  assert.equal(mandateMayDrive(roster("organisation", { ada: "driver" }, ["web:ada"]), "web:ada"), false, "her sign-in is not her: a mandate that names one is nobody's provable authority");
 });

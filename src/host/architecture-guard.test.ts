@@ -875,26 +875,17 @@ test("a turn reads its person's things by roster id: the Vault gets vaultPrincip
     "{ ownerUserId: options.caller.userId }", "vault.commandId(name, context.caller?.userId)",
     "registry.readSharedMemory(agent.id, deps.caller?.userId)", "deps.orgKnowledge?.section(agent.id, deps.caller?.userId, memoryQuery)", "deps.person?.(deps.caller?.userId)",
     "{ about: context.caller.userId }", "{ caller: context.caller.userId }"]) assert.equal(offends(old), true, old);
-  for (const fine of ["...vaultPrincipal(context.caller),", "turnCaller(principalId, inbound[0]?.orgReader, this.options.personOf)", "const principal = context.caller?.userId;"])
+  for (const fine of ["...vaultPrincipal(context.caller),", "turnCaller(principalId, inbound[0]?.orgReader, inbound[0]?.personId)", "...askedBy(context.caller),", "const principal = context.caller?.userId;"])
     assert.equal(offends(fine), false, fine);
   // Where the sign-in is meant, or not yet moved, with how many and why. A count that no longer matches fails either way.
-  const sameCard = "a card or wait is answered where the person signed in; the web resolves its owner (waitOwner)";
-  const policy = "not yet moved: a policy request, its consent and its approval are keyed by the sign-in (rules bound to a roster id, per-person spend)";
+  // A wait, a card, a policy request made in a turn keeps both through `askedBy(caller)`: the name for where it is answered,
+  // the roster person for whose it is (INV-3420). The consent a policy request is matched against is still keyed by the name.
+  const policy = "not yet moved: the audit row of a desktop action names the sign-in";
   const allowed: { path: string; snippet: string; count: number; why: string }[] = [
-    { path: "host/tools.ts", snippet: "{ principalId: context.caller.userId }", count: 3, why: sameCard }, // ShowUI, HandOverDesktop, AskUser
-    { path: "host/ask-secret-tool.ts", snippet: "{ principalId: context.caller.userId }", count: 1, why: sameCard },
-    { path: "host/verification-report.ts", snippet: "{ principalId: context.caller.userId }", count: 1, why: sameCard },
     { path: "host/child-scope.ts", snippet: "{ principalId: context.caller.userId, ...(context.caller.personId !== undefined ? { personId: context.caller.personId } : {}) }", count: 1, why: "a child's admission carries the sign-in and, beside it, the parent turn's person (INV-3378)" },
     { path: "host/derived-execution.ts", snippet: "{ principalId: context.caller.userId, ...(context.caller.personId !== undefined ? { personId: context.caller.personId } : {}) }", count: 1, why: "a child's admission carries the sign-in and, beside it, the parent turn's person (INV-3378)" },
-    { path: "host/tools.ts", snippet: "taskId:context.taskBinding?.taskId, principalId: context.caller?.userId,", count: 1, why: "an orchestration's children are admitted as the sign-in and resolve it" },
-    { path: "host/run-later-gate.ts", snippet: "{ principalId: context.caller.userId }", count: 1, why: policy },
-    { path: "host/outbox-tool.ts", snippet: "{ principalId: context.caller.userId }", count: 1, why: policy },
-    { path: "host/poppy-tools.ts", snippet: "principalId: context.caller?.userId,", count: 1, why: policy },
-    { path: "host/org-correction-tool.ts", snippet: "principalId: context.caller?.userId", count: 1, why: policy },
     { path: "host/tools.ts", snippet: "principal: context.caller?.userId ?? \"\"", count: 1, why: policy },
-    { path: "host/tools.ts", snippet: "principalId: context.caller?.userId,", count: 1, why: policy },
     { path: "host/turn.ts", snippet: "{ principalId: deps.caller.userId, ...(deps.caller.personId !== undefined", count: 1, why: "the turn's record: an interrupted turn resumes as that sign-in, for the person it was admitted for (INV-3378)" },
-    { path: "host/turn.ts", snippet: "workId, principalId: deps.caller?.userId,", count: 1, why: policy + "; an effect's pause is a confirmation request" },
   ];
   const hits = sources().filter(file => file.path.startsWith("host/") || file.path.startsWith("agents/"))
     .flatMap(file => file.text.split("\n").filter(offends).map(line => ({ path: file.path, line: line.trim() })));
@@ -909,6 +900,21 @@ test("a turn reads its person's things by roster id: the Vault gets vaultPrincip
   }
   assert.deepEqual(allowed.filter(entry => counted.get(entry) !== entry.count).map(entry => `${entry.path}: ${entry.snippet} (${counted.get(entry) ?? 0}, listed ${entry.count})`), [],
     "an allowed use that changed: update its count, or remove it when it is gone");
+});
+
+test("no lookup takes a name as either a roster id or a sign-in: a door asks signedIn/resolve, a record is read with byId (INV-3420)", () => {
+  // `Principals.personOf(id)` tried the name as a roster id and then as a sign-in. A member whose id was once her sign-in
+  // was then named by whoever signed in under it later, and their turn read her keys; a record that kept a sign-in was
+  // read as whoever held it today. Which kind a name is, is known where it is read; the lookup says so.
+  const roster = sources().find(file => file.path === "host/principals.ts")!.text;
+  assert.doesNotMatch(roster, /^  personOf\(/m, "the either-kind lookup is back on the roster");
+  const both = (line: string) => /\bbyId\(([\w.]+)\)[^;,]*\?\?[^;,]*\b(?:signedIn|resolve)\(\1\)/.test(line) || /\b(?:signedIn|resolve)\(([\w.]+)\)[^;,]*\?\?[^;,]*\bbyId\(\1\)/.test(line)
+    || /\bbyId\(([\w.]+)\)[^;,]*\?\?[^;,]*\bisKnown\(\1\)/.test(line);
+  assert.equal(both("const person = principals.byId(id) ?? (principals.isKnown(id) ? principals.resolve(id) : undefined);"), true);
+  assert.equal(both("return principals.signedIn(identity)?.id ?? principals.byId(identity)?.id;"), true);
+  assert.equal(both("const person = who === \"user\" ? people.byId(id) : people.signedIn(id);"), false, "choosing by what the record says it is");
+  const hits = sources().flatMap(file => file.text.split("\n").filter(both).map(line => ({ path: file.path, line: line.trim() })));
+  assert.deepEqual(hits.map(hit => `${hit.path}: ${hit.line.slice(0, 200)}`), []);
 });
 
 test("whether a mandate is stale is read in mandate.ts and nowhere else (INV-3426)", () => {

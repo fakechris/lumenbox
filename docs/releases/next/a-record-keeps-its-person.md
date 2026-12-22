@@ -1,0 +1,4 @@
+section: Security
+inv: INV-3420
+
+Work, approvals, key requests and desktop handovers now record the member who asked, not the account they were signed in with. Revoking one of a member's sign-ins no longer leaves their running work waiting for an authorisation nobody can give, and a sign-in handed to another member no longer lets that member continue, answer or read the first one's work with it. A chat or browser account that nobody holds is treated as a stranger even when its name matches an existing member's id. An approval or key request that was already waiting when you upgrade, and recorded only an account name that is not a member's id, is shown to Admins as belonging to nobody; unfinished work of that kind can be stopped by anyone who may command its agent. Ask again for anything still needed.

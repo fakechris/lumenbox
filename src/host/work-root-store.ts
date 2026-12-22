@@ -56,9 +56,15 @@ export const strandedPlan = (task: Task): boolean => {
 const soundRoot = (task: Task): task is Task & { workRoot: TaskWorkRoot } =>
   typeof task.workRoot?.state === "object" && task.workRoot.state !== null;
 
+/**
+ * Whose a request is, as its work and its task keep it (INV-3420): the roster person the message's door found, else the name
+ * it came under for somebody the roster does not list, else the page nobody signed in to. Written once here; a later
+ * message is the same person's when its door found the same id, whoever holds any sign-in by then.
+ */
+const askerOf = (message: Pick<InboundMessage, "principalId" | "personId">): string => message.personId ?? message.principalId ?? "web";
+
 export class TaskWorkRoots implements RootPersistence {
   private readonly written = new Map<string, string>();
-  principalOf = (id: string) => id;
   constructor(
     private readonly tasks: () => readonly Task[],
     private readonly create: TaskStore["create"],
@@ -192,7 +198,7 @@ export class TaskWorkRoots implements RootPersistence {
   }
 
   private checkPreviousContinuation(previous: CurrentWork | undefined, principal: string, focus: WorkAttention): NotStarted | undefined {
-    if (!previous || this.principalOf(previous.principal ?? "web") !== this.principalOf(principal)) return undefined;
+    if (!previous || (previous.principal ?? "web") !== principal) return undefined;
     if (previous.status === "cancelled" || focus.cancelled(previous.id))
       return continuationRefused("goal-resume-stopped");
     const task = previous.taskId === undefined ? undefined : this.get(previous.taskId);
@@ -258,11 +264,11 @@ export class TaskWorkRoots implements RootPersistence {
     if (selected?.sourceMessageId === message.id && (selected.status === "done" || selected.status === "dropped"))
       return { message, duplicate: true };
     if (selected?.workRoot?.historical && selected.sourceMessageId === message.id) return { message, duplicate: true };
-    if (explicit?.principal && explicit.principal !== (message.principalId ?? "web"))
+    if (explicit?.principal && explicit.principal !== askerOf(message))
       throw new Error("The work belongs to another principal; admit a separate request");
     const previous = focus.get(agentId, conversation);
     const requested = asksToContinue(message);
-    const refused = requested && !explicit ? this.checkPreviousContinuation(previous, message.principalId ?? "web", focus) : undefined;
+    const refused = requested && !explicit ? this.checkPreviousContinuation(previous, askerOf(message), focus) : undefined;
     if (refused) return refused;
     let continuing =
       explicit && focus.valid(explicit, agentId)
@@ -271,7 +277,7 @@ export class TaskWorkRoots implements RootPersistence {
             previous &&
             joinsCurrentRequest(message, previous) &&
             focus.valid(previous, agentId) &&
-            (previous.principal ?? "web") === (message.principalId ?? "web")
+            (previous.principal ?? "web") === askerOf(message)
           ? previous
           : undefined;
     if (message.workRelation === "continue" && !continuing)
@@ -310,7 +316,7 @@ export class TaskWorkRoots implements RootPersistence {
           generation: Math.max(focus.generation(agentId, conversation), selected?.workRoot?.state.generation ?? 0) + 1,
           epoch: focus.epoch(agentId, conversation),
           isolated: !selected?.pursuit,
-          principal: message.principalId ?? "web",
+          principal: askerOf(message),
           status: "waiting",
           reason: "queued",
           wait: "queue",
@@ -341,7 +347,7 @@ export class TaskWorkRoots implements RootPersistence {
         ...constraints,
         title: redactText(title).slice(0, 180) || "User request",
         description: redactText(message.text),
-        requester: message.principalId ?? "web",
+        requester: askerOf(message),
         sourceMessageId: message.id,
         assigneeId: agentId,
         conversation,

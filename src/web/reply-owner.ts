@@ -19,15 +19,17 @@ import { ownerStanding } from "./member-waits.ts";
 export interface ReplyOwnerWorld {
   task(id: string): Task | undefined;
   isAgent(id: string): boolean;
-  /** The roster person an id is: their own id, or a chat identity they hold. Undefined for somebody the roster cannot name. */
-  personOf(id: string): { id: string; name?: string } | undefined;
+  /** The roster person a record names by roster id. Undefined for somebody the roster cannot name. */
+  person(id: string): { id: string; name?: string } | undefined;
+  /** Who holds a chat account now: the reply was written to that account, so its holder is whom it reaches. */
+  holder(identity: string): { id: string; name?: string } | undefined;
 }
 
 /** The roster person a reply belongs to; undefined when it is nobody's the roster can name. */
 export function replyOwner(reply: { taskId?: string | undefined; identity?: string | undefined }, world: ReplyOwnerWorld): { id: string; name?: string } | undefined {
   const task = reply.taskId === undefined ? undefined : world.task(reply.taskId);
   const waited = task === undefined ? undefined : waitsOn(task, world.isAgent);
-  return (waited === undefined ? undefined : world.personOf(waited)) ?? (reply.identity === undefined ? undefined : world.personOf(reply.identity));
+  return (waited === undefined ? undefined : world.person(waited)) ?? (reply.identity === undefined ? undefined : world.holder(reply.identity));
 }
 
 /**

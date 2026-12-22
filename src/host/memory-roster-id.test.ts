@@ -47,7 +47,7 @@ test("in a whole turn, Ada signed in on the web and from a chat reads the same b
       return { id: "m", type: "message", role: "assistant", model: "fake", stop_reason: "end_turn", stop_sequence: null, usage,
         content: [{ type: "text", text: "ok", citations: null }] } as unknown as Anthropic.Message;
     });
-    const orchestrator = new Orchestrator({ registry, provider: { ...resolveProvider("anthropic"), label: "Fake", model: "fake" }, client, inbox: null, turns: null, personOf: roster });
+    const orchestrator = new Orchestrator({ registry, provider: { ...resolveProvider("anthropic"), label: "Fake", model: "fake" }, client, inbox: null, turns: null, signedInAs: id => roster(id) ?? id });
     orchestrator.people.add("ada", { field: "habits", text: "Works mornings", source: "person" });
 
     for (const signIn of ["web:ada", "feishu:ou_ada"]) {
@@ -70,7 +70,7 @@ test("Recall, site notes and RememberFact read box memory by roster id from eith
   registry.updateBox(registry.boxOf(helper.id).id, { members: ["ada"] });
   registry.appendSharedMemory(helper.id, [{ at: "2026-12-02T00:00:00.000Z", kind: "fact", text: "The weekly-report goes out on Fridays", source: "test" }]);
   const bus = new TestBus(registry, async () => {});
-  const context = (signIn: string) => ({ agent: helper, registry, bus, box: undefined as never, caller: turnCaller(signIn, undefined, roster) }) as unknown as Parameters<typeof dispatchTool>[2];
+  const context = (signIn: string) => ({ agent: helper, registry, bus, box: undefined as never, caller: turnCaller(signIn, undefined, roster(signIn)) }) as unknown as Parameters<typeof dispatchTool>[2];
 
   for (const signIn of ["web:ada", "feishu:ou_ada"]) {
     const recalled = await dispatchTool("Recall", { search: "weekly-report" }, context(signIn));
@@ -80,11 +80,11 @@ test("Recall, site notes and RememberFact read box memory by roster id from eith
   assert.doesNotMatch(bo.text, /goes out on Fridays/, "a non-member still does not");
 
   const learnings = { learningsDir: join(dir, "learnings"), agent: helper, registry };
-  noteSiteLearning("reports.example.com", { at: new Date("2026-12-02T00:00:00.000Z"), worked: true, text: "the export button is under Share" }, { ...learnings, caller: turnCaller("web:ada", undefined, roster) });
+  noteSiteLearning("reports.example.com", { at: new Date("2026-12-02T00:00:00.000Z"), worked: true, text: "the export button is under Share" }, { ...learnings, caller: turnCaller("web:ada", undefined, roster("web:ada")) });
   for (const signIn of ["web:ada", "feishu:ou_ada"]) {
-    assert.match(readSiteLearnings("reports.example.com", { ...learnings, caller: turnCaller(signIn, undefined, roster) }).box.join("\n"), /export button/, `${signIn}: her box's site notes`);
+    assert.match(readSiteLearnings("reports.example.com", { ...learnings, caller: turnCaller(signIn, undefined, roster(signIn)) }).box.join("\n"), /export button/, `${signIn}: her box's site notes`);
   }
-  assert.deepEqual(readSiteLearnings("reports.example.com", { ...learnings, caller: turnCaller("web:bo", undefined, roster) }).box, []);
+  assert.deepEqual(readSiteLearnings("reports.example.com", { ...learnings, caller: turnCaller("web:bo", undefined, roster("web:bo")) }).box, []);
 
   const kept = await dispatchTool("RememberFact", { fact: "Ada keeps the weekly-report short" }, context("web:ada"));
   assert.ok(!kept.isError, kept.text);
@@ -104,7 +104,7 @@ test("an organisation item's owner is the roster id of whoever promoted it, and 
   ledger.notify = owner => told.push(owner);
   const bus = new TestBus(registry, async () => {});
   const policy = { check: () => ({ allow: true }) } as never;
-  const as = (signIn: string) => ({ agent: helper, registry, bus, box: undefined as never, orgKnowledge: ledger, policy, caller: turnCaller(signIn, undefined, roster) }) as never;
+  const as = (signIn: string) => ({ agent: helper, registry, bus, box: undefined as never, orgKnowledge: ledger, policy, caller: turnCaller(signIn, undefined, roster(signIn)) }) as never;
 
   // Promote from her chat door: her box's memory is hers to point at, and the owner is her roster id.
   registry.appendSharedMemory(helper.id, [{ at: "2026-12-02T00:00:00.000Z", kind: "fact", text: "Standups are at nine", source: "test" }]);
@@ -129,7 +129,7 @@ test("a sign-in re-bound to another person takes nothing of the first one's with
     const helper = registry.create({ name: "Helper" });
     // The sign-in `web:ada` now belongs to Bo; Ada keeps her chat door. The host's stores are the Orchestrator's own.
     const rebound = (id: string): string | undefined => ({ "web:ada": "bo", "feishu:ou_ada": "ada", ada: "ada", bo: "bo" })[id];
-    const orchestrator = new Orchestrator({ registry, provider: { ...resolveProvider("anthropic"), label: "Fake", model: "fake" }, inbox: null, turns: null, personOf: rebound });
+    const orchestrator = new Orchestrator({ registry, provider: { ...resolveProvider("anthropic"), label: "Fake", model: "fake" }, inbox: null, turns: null, signedInAs: id => rebound(id) ?? id });
     const { people, orgKnowledge: ledger, usage } = orchestrator;
     ledger.mode = () => "organisation";
     ledger.isAdmin = principalId => principalId === undefined;
@@ -142,7 +142,7 @@ test("a sign-in re-bound to another person takes nothing of the first one's with
 
     const bus = new TestBus(registry, async () => {});
     for (const signIn of ["web:ada", "feishu:ou_ada"]) {
-      const caller = turnCaller(signIn, undefined, rebound);
+      const caller = turnCaller(signIn, undefined, rebound(signIn));
       const person = personOf(caller)!;
       assert.equal(orchestrator.renderPerson(person), undefined, `${signIn} (${person}): no person line nobody can prove is theirs`);
       assert.equal(people.retract(person, oldLine, person), false);
@@ -178,7 +178,7 @@ test("who a turn is for is fixed when its message is admitted: a sign-in re-boun
       }
       return text("ok");
     }, { create: () => text("[]") });
-    orchestrator = new Orchestrator({ registry, provider: { ...resolveProvider("anthropic"), label: "Fake", model: "fake" }, client, inbox: null, turns: null, personOf: roster });
+    orchestrator = new Orchestrator({ registry, provider: { ...resolveProvider("anthropic"), label: "Fake", model: "fake" }, client, inbox: null, turns: null, signedInAs: id => roster(id) ?? id });
     // The memory extractor's input: whose exchange it notes, which is also who pays for it and whose record it feeds.
     const noted: (string | undefined)[] = [];
     const rememberer = (orchestrator as unknown as { rememberer: { record(exchange: { principal?: string }): Promise<void> } }).rememberer;
@@ -222,7 +222,7 @@ test("a turn left open is resumed after a restart for the person it was admitted
     const text = (said: string) => ({ id: "m", type: "message", role: "assistant", model: "fake", stop_reason: "end_turn", stop_sequence: null, usage,
       content: [{ type: "text", text: said, citations: null }] }) as unknown as Anthropic.Message;
     const host = new Orchestrator({ registry, provider: { ...resolveProvider("anthropic"), label: "Fake", model: "fake" }, inbox: null, turns: new TurnLedger(turnsPath),
-      steps: new StepLedger(join(dir, "turn-steps.jsonl")), client: fakeModel(() => text("ok"), { create: () => text("[]") }), personOf: id => roster[id] });
+      steps: new StepLedger(join(dir, "turn-steps.jsonl")), client: fakeModel(() => text("ok"), { create: () => text("[]") }), signedInAs: id => roster[id] ?? id });
     assert.deepEqual(host.resumeInterrupted(), { resumed: 1, abandoned: 0 });
     await host.bus.wake(helper.id);
     await host.settle();
@@ -236,7 +236,7 @@ test("a turn left open is resumed after a restart for the person it was admitted
     const mayDrive = (id: string) => (roster[id] === id ? true : undefined);
     assert.match(resumeRefusal({ resumeOf: { id: "t-ada-2" }, principalId: "web:ada", personId: "ada" }, mayDrive) ?? "", /no longer on the roster/);
     const again = new Orchestrator({ registry, provider: { ...resolveProvider("anthropic"), label: "Fake", model: "fake" }, inbox: null, turns: new TurnLedger(turnsPath),
-      steps: new StepLedger(join(dir, "turn-steps-2.jsonl")), client: fakeModel(() => text("ok"), { create: () => text("[]") }), personOf: id => roster[id], mayDrive: (_agent, id) => mayDrive(id) });
+      steps: new StepLedger(join(dir, "turn-steps-2.jsonl")), client: fakeModel(() => text("ok"), { create: () => text("[]") }), signedInAs: id => roster[id] ?? id, mayDrive: (_agent, id) => mayDrive(id) });
     again.resumeInterrupted();
     await again.bus.wake(helper.id);
     await again.settle();
@@ -261,7 +261,7 @@ test("a turn is resumed only for a person who may still command its agent: on th
       const turnsPath = join(dir, `turns-${name}.jsonl`);
       new TurnLedger(turnsPath).begin({ recoveryOwner: { kind: "person" }, id: `t-${name}`, agentId: helper.id, about: "the weekly-report", ...turn });
       const host = new Orchestrator({ registry, provider: { ...resolveProvider("anthropic"), label: "Fake", model: "fake" }, inbox: null, turns: new TurnLedger(turnsPath),
-        steps: new StepLedger(join(dir, `steps-${name}.jsonl`)), client: fakeModel(() => text("ok"), { create: () => text("[]") }), personOf: id => (id === "web:ada" ? "bo" : undefined), mayDrive: (_agent, id) => mayDrive(id) });
+        steps: new StepLedger(join(dir, `steps-${name}.jsonl`)), client: fakeModel(() => text("ok"), { create: () => text("[]") }), signedInAs: id => (id === "web:ada" ? "bo" : id), mayDrive: (_agent, id) => mayDrive(id) });
       const before = host.usage.since(0, Number.MAX_SAFE_INTEGER).filter(row => row.kind === "turn").length;
       assert.equal(host.resumeInterrupted().resumed, 1);
       await host.bus.wake(helper.id);

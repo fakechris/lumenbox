@@ -78,6 +78,8 @@ export interface AttentionItem {
   agentId?: string;
   /** The one person it waits on, when it is one person's: a question put to them, their own work's close or re-authorising (INV-2350). */
   for?: string;
+  /** `for` is the chat account a question was put to, not a roster id: it is named by who holds that account now. */
+  forAccount?: true;
   dutyView?: { snapshot: string; hidden: boolean };
   duty?: { kind: import("./routine-help.ts").HelpKind; version: number; process: string; alertId?: string; question?: string; asked?: string; at?: string; runId?: string };
   /** The task's stage by the table in task-stage.ts (INV-1464), on items that are about a task. */
@@ -444,7 +446,7 @@ export function attentionFor(input: AttentionInput): Attention {
       deadline: new Date(question.expiresAt).toISOString(),
       ignored: question.fallback !== undefined ? { code: "fallback", at: new Date(question.expiresAt).toISOString(), value: question.fallback }
         : { code: "agent-decides", at: new Date(question.expiresAt).toISOString(), who: question.agentName },
-      with: question.agentName, agentId: question.agentId, ...(putTo !== undefined ? { for: putTo } : {}),
+      with: question.agentName, agentId: question.agentId, ...(putTo !== undefined ? { for: putTo, ...(question.asker !== undefined ? { forAccount: true as const } : {}) } : {}),
       answer: { agentId: question.agentId, conversation: question.conversation, ...(question.options !== undefined ? { options: question.options } : {}), questionId: question.id },
       at: { agentId: question.agentId, conversation: question.conversation, question: question.id },
     });

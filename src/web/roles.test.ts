@@ -251,18 +251,18 @@ test("approvals, grants, tokens and the restart answer to the boxes a person may
     // One question waiting and one standing grant per box, on the gate the server replays at start.
     const gate = new PolicyGate({ path: join(home, "policy.jsonl"), boxOf: id => registry.boxOf(id).id, limits: { ...defaultLimits(), approvalRequiredTools: ["bash"] } });
     const ask = (agentId: string, command: string, principalId?: string) => {
-      const decision = gate.check({ kind: "tool", agentId, agentName: agentId, tool: "bash", input: { command }, ...(principalId ? { principalId } : {}) });
+      const decision = gate.check({ kind: "tool", agentId, agentName: agentId, tool: "bash", input: { command }, ...(principalId ? { principalId, personId: principalId } : {}) }); // as a turn records who asked: the name and the roster person (askedBy)
       assert.ok(!decision.allow && decision.approval);
       return decision.approval;
     };
     const shared = registry.create({ name: "Shared agent" }).id;
     const adas = ask(one, "deploy waiting Ada", "ada"), bobs = ask(two, "deploy waiting Bob", "bob"), unclaimed = ask(shared, "deploy waiting unclaimed");
     const sharedAda = ask(shared, "deploy confidential Ada", "ada");
-    const draftConsent = gate.requestConfirmation({ principalId: "ada", agentId: shared, agentName: "Shared agent", description: "private draft request" });
-    new OutboxDrafts(join(home, OUTBOX_FILE)).record({ id: "draft", approvalId: draftConsent.id,
-      agentId: shared, agentName: "Shared agent", principalId: "ada", conversation: "main", kind: "message",
+    const draftConsent = gate.requestConfirmation({ principalId: "ada", personId: "ada", agentId: shared, agentName: "Shared agent", description: "private draft request" });
+    new OutboxDrafts(join(home, OUTBOX_FILE)).record({ ...{ principalId: "ada", personId: "ada" }, id: "draft", approvalId: draftConsent.id,
+      agentId: shared, agentName: "Shared agent", conversation: "main", kind: "message",
       target: "here", body: "private draft body", why: "share an update" });
-    const wait = { agentId: shared, agentName: "Shared agent", principalId: "ada", at: new Date().toISOString() };
+    const wait = { agentId: shared, agentName: "Shared agent", principalId: "ada", personId: "ada", at: new Date().toISOString() };
     new PersonWaits<SecretRequest>(join(home, "secret-requests.jsonl")).ask({ ...wait, id: "TEST_TOKEN", waitId: "secret", group: "card", kind: "secret", description: "private credential instructions" });
     new PersonWaits<Handover>(join(home, "handovers.jsonl")).ask({ ...wait, id: "desktop", waitId: "desktop", instruction: "private desktop instructions", reason: "auth" });
     for (const [agentId, who] of [[one, "ada"], [two, "bob"]] as const) {
@@ -344,7 +344,7 @@ test("approvals, grants, tokens and the restart answer to the boxes a person may
     assert.equal((await call("olga", "/api/deny", { id: unclaimed.id })).status, 200);
     // An approval answered through the API names who answered it (R8, INV-2204), not only that a person did.
     assert.equal((await call("bob", "/api/deny", { id: bobs.id, reason: "not today" })).status, 200);
-    assert.ok(readFileSync(join(home, "policy.jsonl"), "utf8").split("\n").some(line => line.includes(`"id":"${bobs.id}"`) && line.includes('"by":"user:web:bob"') && line.includes("approval-denied")));
+    assert.ok(readFileSync(join(home, "policy.jsonl"), "utf8").split("\n").some(line => line.includes(`"id":"${bobs.id}"`) && line.includes('"by":"user:bob"') && line.includes("approval-denied")));
     assert.equal((await call("ada", "/api/policy/revoke", { fingerprint: ours.fingerprint })).status, 200, "her own box's grant is hers to end");
     assert.equal((await call("olga", "/api/policy/revoke", { fingerprint: theirs.fingerprint })).status, 200, "an admin's reach is the installation");
     assert.deepEqual((await policy("olga")).standing, [], "both ended, and only those two");
@@ -391,7 +391,7 @@ test("a wait nobody is recorded as asking for is the Admin's as the operator, wh
     const agentId = registry.create({ name: "Solo agent", boxId: "solo" }).id;
     const gate = new PolicyGate({ path: join(home, "policy.jsonl"), boxOf: id => registry.boxOf(id).id, limits: { ...defaultLimits(), approvalRequiredTools: ["bash"] } });
     const routine = gate.check({ kind: "tool", agentId, agentName: "Solo agent", tool: "bash", input: { command: "nightly cleanup" } });
-    const bobs = gate.check({ kind: "tool", agentId, agentName: "Solo agent", tool: "bash", input: { command: "bob's deploy" }, principalId: "bob" });
+    const bobs = gate.check({ kind: "tool", agentId, agentName: "Solo agent", tool: "bash", input: { command: "bob's deploy" }, principalId: "bob", personId: "bob" });
     assert.ok(!routine.allow && routine.approval && !bobs.allow && bobs.approval);
     let base = "";
     stop = await startWebServer({ port: 0, host: "127.0.0.1", token: "t0k", useBox: false, onLog: () => {}, onReady: url => { base = url; } });

@@ -91,7 +91,8 @@ test("a token from a sign-in is whoever holds the sign-in now, never the roster 
     assert.equal(store.personFor(linked.token, principals), "feishu:ou_a");
     assert.equal(store.personFor(store.mint("feishu:ou_x", "ide").token, principals), "p_bob", "Carol's old sign-in, now Bob's, is Bob");
     // Work stored under Carol's roster id stays Carol's, though Bob now holds the sign-in it also names.
-    assert.equal(principals.personOf("feishu:ou_x")?.id, "feishu:ou_x");
+    assert.equal(principals.byId("feishu:ou_x")?.id, "feishu:ou_x");
+    assert.equal(principals.signedIn("feishu:ou_x")?.id, "p_bob", "and the sign-in of that spelling, asked as a sign-in, is Bob");
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

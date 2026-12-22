@@ -32,7 +32,7 @@ export interface SendMessageDeps {
    * The orchestrator's turn for a person's message (`Orchestrator.submit`). Resolves with the not-started outcome when
    * the message was refused at admission: the refusal's code is read from that value, never from an error's class (INV-2850).
    */
-  turn(agentId: string, text: string, caller: { userId?: string }, options: PromptOptions): Promise<NotStarted | undefined>;
+  turn(agentId: string, text: string, caller: { userId?: string; personId?: string }, options: PromptOptions): Promise<NotStarted | undefined>;
   transcriptLength(agentId: string, conversation: string): number;
   replySince(agentId: string, from: number, conversation: string): string;
   /** This member's conversation has no turn in flight and nothing ready to start one (`Orchestrator.settleIn`): what a chat's reply waits for. */
@@ -53,6 +53,8 @@ export interface SendMessage {
   conversation?: string;
   /** Who is asking: absent for the installation's own credential. */
   userId?: string;
+  /** Their roster id, from a door that already holds it (an app's sign-in names the person, not an account); absent, the turn's door finds who holds `userId`. */
+  personId?: string;
   messageId: string;
   /** A press on a card the agent drew (show-ui.ts): `{ surface, name }`. */
   surfaceAction?: unknown;
@@ -146,7 +148,8 @@ export async function sendMessage(deps: SendMessageDeps, input: SendMessage): Pr
       });
       resolve({ admitted: true, messageId: input.messageId, conversation, ...(at !== undefined ? { at } : {}) });
     };
-    void deps.turn(agentId, text, input.userId !== undefined ? { userId: input.userId } : {}, { execution: personRoot(input.userId), conversation, messageId: input.messageId, ...work,
+    const caller = input.userId !== undefined ? { userId: input.userId, ...(input.personId !== undefined ? { personId: input.personId } : {}) } : {};
+    void deps.turn(agentId, text, caller, { execution: personRoot(input.userId), conversation, messageId: input.messageId, ...work,
       ...(input.capture ? { solo: true } : {}),
       ...(typeof input.chatModel === "string" ? { chatModel: input.chatModel } : {}),
       ...(input.orgReader ? { orgReader: input.orgReader } : {}), onAdmitted, sendNow: !input.capture && input.sendNow === true })

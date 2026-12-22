@@ -44,7 +44,7 @@ function desktopPathOf(registry: HandOverDeps["registry"], agentId: string): str
 }
 
 /** The host's side of HandOverDesktop: the handover waits, and the page is told. */
-export function handOverFor(deps: HandOverDeps): (input: { agentId: string; agentName: string; instruction: string; reason: string; conversation?: string; work?: WorkStamp | undefined; principalId?: string }) => string {
+export function handOverFor(deps: HandOverDeps): (input: { agentId: string; agentName: string; instruction: string; reason: string; conversation?: string; work?: WorkStamp | undefined; principalId?: string; personId?: string }) => string {
   return input => {
     const id = deps.waits.newId("ho"), desktopPath = desktopPathOf(deps.registry, input.agentId);
     const { work, ...asked } = input;

@@ -300,8 +300,14 @@ export interface OrchestratorOptions {
   principalName?: (principalId: string) => string | undefined;
   /** Every door identity a principal speaks from (INV-754): how a Feishu write can add the person who asked. */
   principalIdentities?: (principalId: string) => readonly string[] | undefined;
-  /** The roster's id for a sign-in or a roster id (INV-3375); absent, a turn's person is its sign-in. */
-  personOf?: (id: string) => string | undefined;
+  /**
+   * The person a sign-in is for now, asked once by a door of the request in front of it (INV-3375, INV-3420): the roster id of
+   * whoever holds it, else the name the roster gives a sign-in nobody holds (`Principals.resolve`), which is never a
+   * member's id. Absent (no roster), a sign-in is its own person.
+   */
+  signedInAs?: (signIn: string) => string;
+  /** The person a stored record names by roster id, or undefined when that is nobody on the roster. Never asked of a sign-in. Absent, the id itself. */
+  recordPerson?: (id: string) => string | undefined;
   /** Whether the person with this roster id may command this agent now; undefined when the roster has no such id. Asked before a turn is resumed (INV-3378). */
   mayDrive?: (agentId: string, personId: string) => boolean | undefined;
 }
@@ -1040,6 +1046,7 @@ export class Orchestrator {
       isStopped: agentId => this.policy.isStopped(agentId), onlyAlerts: goalLimitAlerts(() => this.spendLimits),
       manifest: () => this.workspaceManifest(),
       notify: (task, text) => notifyGoal(task, text, this.registry, this.options), stuck: event => this.options.onTurnEvent?.({ type: "stuck", ...event }),
+      person: id => this.options.recordPerson === undefined ? id : this.options.recordPerson(id),
       revalidate: task => this.options.mandateWorld === undefined || this.tasks!.revalidate(task.id, task.requester, this.options.mandateWorld()).status === "ok",
       progress: task => { const summary = summarizeTaskProgress(task, 8); return summary === undefined ? [] : progressLines(summary, "en", id => this.registry.tryGet(id)?.profile.name ?? id); },
       judgeExperiment: (prompt, agentId) => this.askCheaply(this.registry.get(agentId), prompt), // the ledger's one question per continuation (INV-1475)
@@ -1332,8 +1339,11 @@ export class Orchestrator {
     return this.teachRunner.drain(boxId, box, caller);
   }
 
-  /** The roster's id for a request's sign-in, resolved once per request (INV-3378). */
-  private personFor(caller: { userId?: string } | undefined): string | undefined { return caller?.userId === undefined ? undefined : this.options.personOf?.(caller.userId) ?? caller.userId; }
+  /** The person a request is for, found once at its door (INV-3378): the roster id the caller already names, else whoever holds its sign-in now. */
+  private personFor(caller: { userId?: string; personId?: string } | undefined): string | undefined {
+    if (caller?.personId !== undefined || caller?.userId === undefined) return caller?.personId;
+    return this.options.signedInAs === undefined ? caller.userId : this.options.signedInAs(caller.userId);
+  }
 
   /** Draft generation cannot call tools or write into the box's skill directory. */
   async draftText(agentId: string, text: string, caller?: { userId?: string }): Promise<string> {
@@ -1602,7 +1612,7 @@ export class Orchestrator {
       ...(template.profile.title !== undefined ? { title: template.profile.title } : {}),
       ...(template.profile.avatarColor !== undefined ? { avatarColor: template.profile.avatarColor } : {}),
       ...(tools !== undefined ? { tools: [...tools] } : {}),
-      ...(options.caller?.userId !== undefined ? { ownerUserId: this.options.personOf?.(options.caller.userId) ?? options.caller.userId } : {}), // the roster's id (INV-3375)
+      ...(this.personFor(options.caller) !== undefined ? { ownerUserId: this.personFor(options.caller)! } : {}), // the roster's id (INV-3375)
       ...(options.tags !== undefined && options.tags.length > 0 ? { tags: options.tags } : {}),
       visibility: "shared",
       importedFrom: {
@@ -1699,7 +1709,7 @@ export class Orchestrator {
         template,
         self: name, skills: skillsDir(this.boxEntryOf(agent.id)),
         recipePath,
-        ...(options.caller?.userId !== undefined ? { createdBy: this.personName?.(options.caller.userId) ?? options.caller.userId } : {}), // a name, not the raw id (INV-2061)
+        ...(options.caller?.userId !== undefined ? { createdBy: this.personName?.(this.personFor(options.caller) ?? "") ?? options.caller.userId } : {}), // a name, not the raw id (INV-2061)
         pending,
         // This machine's zone is the person's, near enough: the app runs where they sit.
         known: { timezone: Intl.DateTimeFormat().resolvedOptions().timeZone },
@@ -1783,7 +1793,7 @@ export class Orchestrator {
     const principalId = inbound[0]?.principalId; await this.turnOpening(agent.id, inbound).catch(() => undefined);
     return this.executionCaller.run({
       agentId: agent.id,
-      ...(principalId !== undefined ? { caller: turnCaller(principalId, inbound[0]?.orgReader, this.options.personOf, inbound[0]?.personId) } : {}),
+      ...(principalId !== undefined ? { caller: turnCaller(principalId, inbound[0]?.orgReader, inbound[0]?.personId) } : {}),
     }, () => runGoalTurn(this.goalLoop, this.goalGate, agent.id, conversation, inbound, onGoalTurn => runForOutcome(signal,
       onEnd => this.executeContextTurn(agent, inbound, signal, conversation, { onReady: acknowledge, onGoalTurn, onEnd, turnId, executionId }),
       error => noteTurnEnd(this.exceptions, agent.id, conversation, inbound, error))));
@@ -2320,7 +2330,7 @@ export class Orchestrator {
   async submit(
     agentIdOrName: string,
     text: string,
-    caller: { userId?: string } | undefined,
+    caller: { userId?: string; personId?: string } | undefined,
     options: import("./prompt-options.ts").PromptOptions
   ): Promise<NotStarted | undefined> {
     if (isContextCommand(text) || isRecoveryCommand(text) || isRetryCommand(text) || isGoalCommand(text)) throw new Error("上下文控制命令只能通过已接入的独立私聊入口执行；不会让模型模拟切换或恢复。");
@@ -2332,7 +2342,7 @@ export class Orchestrator {
       conversation, ...(options.workRelation?{workRelation:options.workRelation}:{}), ...(options.work ? { work: options.work } : {}), ...(options.audit !== undefined ? { audit: options.audit } : {}),
       ...admissionFields(options, caller?.userId, options.execution?.source === "integration" ? undefined : person), // a contact or a peer is no roster person
       ...(options.sendNow ? { onQueued: (messageId: string) => {
-        this.stopAgent(agent.id, "user", { conversation, messageId, principalId: caller?.userId });
+        this.stopAgent(agent.id, "user", { conversation, messageId, principalId: caller?.userId, personId: person });
       } } : {}),
       ...(options.onAdmitted !== undefined ? { onAdmitted: (_messageId: string, at: string) => { receivedAt = at; } } : {}),
       ...(options.addressed === false ? { addressed: false } : {}),
@@ -2435,7 +2445,7 @@ export class Orchestrator {
   private routineHost(): RoutineRunHost {
     return buildRoutineHost({ reportLocale: this.options.reportLocale, providerOf: agent => this.runtimeOf(agent).provider,
       registry: this.registry, bus: this.bus, turns: this.turns, usage: this.usage, generations: this.generations, borrowed: this.borrowed, owed: owedWorldOf(this),
-      prompt: (agent, text, options) => this.prompt(agent, text, options.childScope?.principalId ? {userId: options.childScope.principalId} : undefined, options),
+      prompt: (agent, text, options) => this.prompt(agent, text, options.childScope?.principalId ? {userId: options.childScope.principalId, ...(options.childScope.personId !== undefined ? {personId: options.childScope.personId} : {})} : undefined, options),
       settleIn: (agentId, conversation) => this.settleIn(agentId, conversation),
       forks: agentId => this.pendingWork?.forks?.children(agentId) ?? [], ...(this.options.routineChat !== undefined ? { chatOf: this.options.routineChat } : {}),
       reconcile: (slug, _agent, agentId, _conversation, said) => this.reconcileRoutineCommitments(slug, agentId, said),

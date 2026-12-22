@@ -260,8 +260,7 @@ test("discovery and connector_request use the same live organisation scope and k
   let fingerprint = "current", authorized = true;
   const { oauth, orgStores } = createOrgConnectorStores(dir, vault, registry, () => ({
     list: () => [],
-    resolve: id => ({ id, role: "driver", identities: [id], name: id }),
-    personOf: id => id === "unknown" ? undefined : { id, role: id === "viewer" ? "viewer" : id === "alice" && authorized ? "admin" : "driver", identities: [id], name: id },
+    byId: id => id === "unknown" ? undefined : { id, role: id === "viewer" ? "viewer" : id === "alice" && authorized ? "admin" : "driver", identities: [id], name: id },
   }), async () => ({ key: "watch", definition: "def", fingerprint }));
   const configured = orgStores.orgConnectors.byId(connector)!;
   assert.equal(orgStores.canReadOrg(configured), true);

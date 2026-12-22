@@ -98,7 +98,7 @@ export function owedReplyBlockers(owed: readonly Pick<Delivery, "id" | "agentId"
 /** What the reply views read of the host. */
 export interface ReplyViewsDeps {
   recovery: Pick<DeliveryRecovery, "unsent" | "marks" | "asked">;
-  principals: { list(): People; personOf(identity: string): { id: string; name?: string; role: string } | undefined };
+  principals: { list(): People; byId(id: string): { id: string; name?: string; role: string } | undefined; signedIn(signIn: string): { id: string; name?: string; role: string } | undefined };
   registry: { has(agentId: string): boolean };
   /** Whether a roster person may still enter the box of this agent (box/membership.ts): an owner who may not has no say on its reply. */
   reaches(personId: string, agentId: string): boolean;
@@ -113,11 +113,11 @@ export interface BubbleMark { id: string; where: string; state: ReplyMark["state
  * list under "Needs you", to the routes that read and settle it, and to the mark on its bubble.
  */
 export function replyViewsOf(deps: ReplyViewsDeps) {
-  const world: ReplyOwnerWorld = { task: id => deps.tasks()?.get(id), isAgent: id => deps.registry.has(id), personOf: id => deps.principals.personOf(id) };
+  const world: ReplyOwnerWorld = { task: id => deps.tasks()?.get(id), isAgent: id => deps.registry.has(id), person: id => deps.principals.byId(id), holder: identity => deps.principals.signedIn(identity) };
   /** Nobody signed in is the installation's own credential: its sole Admin, as elsewhere on the page. */
   const viewerOf = (principalId: string | undefined, adminAllowed: boolean) => {
-    const id = principalId ? deps.principals.personOf(principalId)?.id : soleAdmin(deps.principals.list());
-    const admin = adminAllowed && (!principalId || deps.principals.personOf(principalId)?.role === "admin");
+    const id = principalId ? deps.principals.byId(principalId)?.id : soleAdmin(deps.principals.list());
+    const admin = adminAllowed && (!principalId || deps.principals.byId(principalId)?.role === "admin");
     return { id, admin, reaches: (agentId: string) => id !== undefined && deps.reaches(id, agentId) };
   };
   const standingOf = (reply: { agentId: string; taskId?: string | undefined; identity?: string | undefined }, principalId: string | undefined, role?: Role): ReplyStanding =>

@@ -21,7 +21,7 @@ export function handoff(host: Host, routine: () => RoutineRunHost) {
     const work = scope?.lineage ? scope.lineage.work : related;
     if (taskId && !taskCurrent(host.tasks, taskId, agent, conversation)) return told({ how: "superseded" }, agent);
     return told(host.bus.deliverSystem(agent, text, conversation, work, undefined, undefined, scope?.principalId, {
-      maxTextLength, ...resultScope(scope, agent, conversation),
+      maxTextLength, ...resultScope(scope, agent, conversation), personId: scope?.personId,
       ...(taskId ? { taskBinding: { taskId, role: "executor" as const } } : {}),
     }), agent);
   };

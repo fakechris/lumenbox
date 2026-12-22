@@ -5,7 +5,10 @@ import type { PageEvent } from "./page-protocol.ts";
 export interface MemberWait {
   agentId: string;
   agentName?: string | undefined;
+  /** The name the asking turn's message came under: where its card is answered. Never read as whose the wait is. */
   principalId?: string | undefined;
+  /** The roster person that turn ran for, written when the wait was made (turn-principal.ts `askedBy`). */
+  personId?: string | undefined;
   taskId?: string | undefined;
   work?: WorkStamp | undefined;
   returnTo?: { work: WorkStamp } | undefined;
@@ -35,22 +38,23 @@ export const mayReadWait = (standing: WaitStanding): boolean => standing === "ow
 
 interface OwnerWorld {
   organisation(): boolean;
-  personId(identity: string): string | undefined;
+  /** The roster person a recorded roster id names now (turn-principal.ts `recordPerson`); undefined when nobody. */
+  person(id: string): string | undefined;
   workPrincipal(workId: string): string | undefined;
   taskPrincipal(taskId: string): string | undefined;
 }
 
 /**
- * Whose a wait is (INV-2976): what was recorded when it was made, and nothing read off the box as it is now. That is the person
- * whose message started the turn that asked (`principalId`: a turn only ever carries one person's messages, bus.ts `drain`),
+ * Whose a wait is (INV-2976): what was recorded when it was made, and nothing read off the box or the roster's sign-ins as they
+ * are now. That is the roster person the asking turn ran for (`personId`: a turn only ever carries one person's messages, bus.ts `drain`),
  * else the person of the work or task the wait was made for, both written on it when it was asked. A wait with none of these —
  * a routine's or a heartbeat's, which nobody asked for, or a record from before owners were written — is nobody's: an Admin
  * answers it as the operator, and it says so (attention.ts). Who is in the box today never makes it somebody's.
  */
-export function waitOwner(wait: MemberWait, world: Pick<OwnerWorld, "personId" | "workPrincipal" | "taskPrincipal">): string | undefined {
+export function waitOwner(wait: MemberWait, world: Pick<OwnerWorld, "person" | "workPrincipal" | "taskPrincipal">): string | undefined {
   const work = wait.returnTo?.work ?? wait.work, taskId = work?.taskId ?? wait.taskId;
-  const claimedBy = wait.principalId ?? (work && world.workPrincipal(work.id)) ?? (taskId && world.taskPrincipal(taskId));
-  return claimedBy === undefined ? undefined : world.personId(claimedBy);
+  const claimedBy = wait.personId ?? (work && world.workPrincipal(work.id)) ?? (taskId && world.taskPrincipal(taskId));
+  return claimedBy === undefined ? undefined : world.person(claimedBy);
 }
 
 export function memberWaitsOf(world: OwnerWorld) {

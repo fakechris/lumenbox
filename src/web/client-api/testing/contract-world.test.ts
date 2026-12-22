@@ -134,19 +134,21 @@ export async function server(t: TestContext, options: { door?: boolean; urgent?:
   // an approval for an action that leaves the box, one that stays in it, one in Pat's box nobody else may see, an Outbox draft and
   // its consent record, and a question the Writer put to Dee.
   const asked = new Date().toISOString();
+  // Whose a wait is, as a turn records it (turn-principal.ts `askedBy`): the name it came under and, beside it, the roster person its door found.
+  const askedBy = (person: string) => ({ principalId: person, personId: person });
   const approval = (id: string, agentId: string, description: string, more: Record<string, unknown> = {}) =>
-    JSON.stringify({ at: asked, kind: "approval-requested", id, fingerprint: `fp-${id}`, agentId, principalId: agentId === patBot.id ? "pat" : "dee", description, ...more });
+    JSON.stringify({ at: asked, kind: "approval-requested", id, fingerprint: `fp-${id}`, agentId, ...askedBy(agentId === patBot.id ? "pat" : "dee"), description, ...more });
   writeFileSync(join(home, "policy.jsonl"), `${[
     approval("ap-reach", writer.id, "post the issue to the newsletter list", { tier: "reach", action: "send a message outside the box" }),
     approval("ap-self", writer.id, "rename draft.md to issue.md", { tier: "self" }),
     approval("ap-pat", patBot.id, "Pat's private deploy", { tier: "reach" }),
-    approval("ap-unowned", writer.id, "Check the shared queue", { tier: "self", principalId: undefined }),
+    approval("ap-unowned", writer.id, "Check the shared queue", { tier: "self", principalId: undefined, personId: undefined }),
     approval("ap-draft", writer.id, "Send the December issue to the list", { harnessResumes: true }),
     // And one Dee answered from a phone already (INV-2707): what `/inbox/receipts` has to say before anybody answers anything here.
     approval("ap-done", hidden.id, "tidy the archive", { tier: "self" }), JSON.stringify({ at: asked, kind: "approval-granted", id: "ap-done", by: "user:dee device:dev_seed" }),
   ].join("\n")}\n`);
   const { OutboxDrafts, OUTBOX_FILE } = await import("../../../host/outbox-drafts.ts");
-  new OutboxDrafts(join(home, OUTBOX_FILE)).record({ id: "dr-1", agentId: writer.id, agentName: "Writer", principalId: "dee", conversation: "main", kind: "message", target: "the newsletter list", body: "The December issue is out.", why: "The issue is ready", approvalId: "ap-draft" });
+  new OutboxDrafts(join(home, OUTBOX_FILE)).record({ ...askedBy("dee"), id: "dr-1", agentId: writer.id, agentName: "Writer", conversation: "main", kind: "message", target: "the newsletter list", body: "The December issue is out.", why: "The issue is ready", approvalId: "ap-draft" });
   const { QuestionWatch } = await import("../../../host/question-expiry.ts");
   const question = new QuestionWatch(join(home, "questions.jsonl")).ask({ agentId: writer.id, agentName: "Writer", conversation: "main", question: "Which cover, the red or the blue?", asker: "dee", ttlMs: 3_600_000 }).question;
   const questionId = question.id;
