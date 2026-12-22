@@ -1844,7 +1844,7 @@ ${outcome.text}`;
     // Require a return path to a person before offering interactive tools.
     .filter(tool => (tool.name !== "TaskProgress" || deps.tasks !== undefined)
       && (!POPPY_TOOLS.has(tool.name) || deps.poppyManager !== undefined)
-      && (tool.name !== "OrgSkills" || (deps.orgSkills !== undefined && deps.orgSkills.mode() !== "single-machine" && !isolated && !audit && deps.caller?.guest !== true)))
+      && (tool.name !== "OrgSkills" || (deps.orgSkills !== undefined && deps.orgSkills.mode() !== "single-machine" && !isolated && !audit)))
     .filter(tool => personIsHere || !PERSON_FACING_TOOLS.has(tool.name) || (tool.name === "Tell" && canNotifyChat))
     // Current human ingress gates person-response tools; eval mode withholds host-UI confirmation tools.
     .filter(tool => personCanAnswer || !PERSON_RESPONSE_TOOLS.has(tool.name))

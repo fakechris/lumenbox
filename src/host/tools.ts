@@ -3818,7 +3818,7 @@ async function invokeTool(name: string, input: Record<string, unknown>, context:
         skillsDir: skillsOf(context),
         agentId: context.agent.id,
         agentName: context.agent.profile.name,
-        isGuest: context.caller?.guest === true,
+        isGuest: false,
         refreshSkills: context.refreshSkills,
         noteWrite: path => {
           context.skillProvenance?.noteWrite({ path, agentId: context.agent.id, agentName: context.agent.profile.name, tool: ORG_SKILLS_TOOL, skills: skillsOf(context) });

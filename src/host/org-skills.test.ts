@@ -872,8 +872,7 @@ test("shared org skills stay out of auto-sync, install locally, support 3-way ag
 
   // 3-way inspection gives the agent base (v2), local (evolved), and latest (v3) plus separate upstream & local diffs.
   const inspected = await inspectOrgSkillUpgrade(box, `${DOCKER_WORK}/skills`, "weekly-review", library);
-  assert.equal(inspected.ok, true);
-  if (!inspected.ok) throw new Error(inspected.why);
+  if (!inspected.ok) assert.fail(inspected.why);
   assert.equal(inspected.data.installedVersion, 2);
   assert.equal(inspected.data.orgVersion, 3);
   assert.equal(inspected.data.status, "update_available");
