@@ -87,6 +87,41 @@ test("classic AskSecret cards distinguish and submit the request generation (INV
   assert.match(secretActions, /post\("\/api\/secrets\/requests\/dismiss"[\s\S]{0,600}\.catch\(function \(\) \{ if \(item\.state === "pending"\) \{ t\.disabled = false;/);
 });
 
+test("a classic AskSecret card for a setting says what is done with it, and a secret keeps the vault's words (INV-2601)", async () => {
+  const draw = APP_HTML.slice(APP_HTML.indexOf("function drawItem(item) {"), APP_HTML.indexOf("\n}\n", APP_HTML.indexOf("function drawItem(item) {")) + 2);
+  const settled: string[] = [], posted: unknown[] = [];
+  const card = (item: Record<string, unknown>) => {
+    const input = { type: "", value: "ada.example.test", placeholder: "", focus() {} };
+    const div = { innerHTML: "", className: "", hidden: false, setAttribute() {}, onclick: undefined as undefined | ((e: object) => void),
+      addEventListener(_type: string, fn: (e: object) => void) { this.onclick = fn; },
+      querySelector: (selector: string) => selector === "input" ? input : selector.startsWith(".") ? { textContent: "" } : null };
+    const drawItem = runInNewContext(`${draw}; drawItem`, {
+      document: { createElement: () => div }, esc: String, nameOf: String, current: "ada", t: (key: string, vars: { example: string }) => `${key}:${vars.example}`,
+      post: async (_path: string, body: unknown) => { posted.push(body); return { ok: true }; }, settleCard: (_key: string, line: string) => { settled.push(line); },
+      feedActionError() {}, refreshPolicy() {},
+    }) as (item: Record<string, unknown>) => void;
+    drawItem({ kind: "card", card: "secret", state: "pending", id: "REPORT_BASE_URL", agentName: "Ada", key: "k", ...item });
+    input.type = /type="(\w+)"/.exec(div.innerHTML)![1]!;
+    return { div, input, save: async () => { div.onclick!({ target: { getAttribute: (name: string) => name === "data-secret-save" ? "1" : null } }); await new Promise(setImmediate); } };
+  };
+  const setting = card({ setting: true, example: "https://reports.example.test" });
+  assert.match(setting.div.innerHTML, /needs a setting:/);
+  assert.doesNotMatch(setting.div.innerHTML, /vault|Save securely/, "nothing on a setting's card speaks of the vault");
+  assert.equal(setting.input.type, "text", "a setting is typed in clear");
+  assert.equal(setting.input.placeholder, "ui.next.ask.example:https://reports.example.test");
+  await setting.save();
+  assert.match(settled.at(-1)!, /given to the agent as written, not stored in the vault/);
+  const secret = card({ id: "REPORT_TOKEN" });
+  assert.match(secret.div.innerHTML, /needs a secret:[\s\S]*Save securely[\s\S]*Stored in this machine's vault/);
+  assert.equal(secret.input.type, "password");
+  await secret.save();
+  assert.equal(settled.at(-1), "saved to the vault");
+  assert.equal(posted.length, 2, "both are answered on the same path; only the server's record of the kind decides where the value goes");
+  // Both entrances carry the asked kind into the card: the list a page reads on load, and the event as it is asked.
+  assert.match(APP_HTML, /showCard\(key, \{ card: "secret"[^}]*setting: r\.kind === "value"/);
+  assert.match(APP_HTML, /showCard\(secretCardKey\(e\.id, e\.group\), \{ card: "secret"[^}]*setting: e\.kind === "value"/);
+});
+
 test("classic Hand back cards distinguish and submit the handover generation (INV-2590)", () => {
   const source = /function handoverCardKey\(agentId, id\) \{[\s\S]*?\n\}/.exec(APP_HTML)?.[0];
   assert.ok(source, "classic cards have one generation-aware key");

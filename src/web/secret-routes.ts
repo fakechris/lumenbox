@@ -17,8 +17,14 @@ import { type SecretAnswer, type SecretAnswerDeps, type SecretRequest, type Secr
 import { secretRefOf } from "../host/attention.ts";
 import { apiError } from "./api-error.ts";
 
-/** One item was asked for. `id` is its name; `waitId` and `conversation` say which wait, and where it was asked (INV-2849). */
-export interface SecretRequestedEvent { type: "secret_requested"; agentId: string; agentName: string; id: string; group: string; description: string; waitId: string; conversation?: string }
+/**
+ * One item was asked for. `id` is its name; `waitId` and `conversation` say which wait, and where it was asked (INV-2849).
+ * `kind` as the agent asked it: a `value` is a setting, said to the agent in words, never put in the vault (INV-2601).
+ */
+export interface SecretRequestedEvent {
+  type: "secret_requested"; agentId: string; agentName: string; id: string; group: string; description: string; waitId: string; conversation?: string;
+  kind?: "secret" | "value"; example?: string;
+}
 
 export interface SecretAskerDeps {
   pending: SecretWaits;
@@ -77,6 +83,7 @@ export function secretAsker(deps: SecretAskerDeps): (input: AskSecretCall) => st
       // Listed by its name unless another agent's request already is: that one keeps the name, this one goes by its own id.
       deps.pending.ask({ ...row, listedAs: deps.pending.list().some(waiting => secretRefOf(waiting) === row.id) ? row.waitId : row.id });
       deps.broadcast({ type: "secret_requested", agentId: row.agentId, agentName: row.agentName, id: row.id, group: input.group, description: row.description, waitId: row.waitId,
+        ...(row.kind !== undefined ? { kind: row.kind } : {}), ...(row.example !== undefined ? { example: row.example } : {}),
         ...(row.conversation !== undefined ? { conversation: row.conversation } : {}) });
     }
     const notice = chatNotice(input.agentName, rows, deps.publicUrl());

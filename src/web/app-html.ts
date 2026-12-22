@@ -4047,14 +4047,18 @@ function drawItem(item) {
             '<button class="btn sm ghost" data-deny="1">{{ui.app.refuse}}</button></div>'
           : '<div class="settledline"></div>');
     } else if (item.card === "secret") {
-      html = '<div class="chead"><span class="dot"></span>' + esc(item.agentName) + " {{ui.app.needs-a-secret}} <code>" + esc(item.id) + "</code></div>" +
+      // A setting (kind "value", as the agent asked) is said to the agent in words; only a secret goes to the vault (INV-2601).
+      // Carried as item.setting: item.kind is the feed's own ("card", showCard).
+      var setting = !!item.setting;
+      html = '<div class="chead"><span class="dot"></span>' + esc(item.agentName) + (setting ? " {{ui.app.needs-a-setting}} <code>" : " {{ui.app.needs-a-secret}} <code>") + esc(item.id) + "</code></div>" +
         '<div class="note"></div>' +
         (pending
           ? '<div class="cactions" style="gap:8px;align-items:center">' +
-            '<input type="password" placeholder="{{ui.app.paste-the-value}}" autocomplete="off" style="flex:1;height:30px;border-radius:6px;border:1px solid var(--border-strong);background:var(--bg);color:var(--text);padding:0 8px">' +
-            '<button class="btn sm accent" data-secret-save="1">{{ui.app.save-securely}}</button>' +
+            '<input type="' + (setting ? "text" : "password") + '" autocomplete="off" style="flex:1;height:30px;border-radius:6px;border:1px solid var(--border-strong);background:var(--bg);color:var(--text);padding:0 8px">' +
+            '<button class="btn sm accent" data-secret-save="1">' + (setting ? "{{ui.app.give-setting}}" : "{{ui.app.save-securely}}") + "</button>" +
             '<button class="btn sm ghost" data-secret-dismiss="1">{{ui.app.dismiss}}</button></div>' +
-            '<div class="note">{{ui.app.stored-in-this-machines-vault}} ' + esc(item.agentName) + " {{ui.app.credential-copy-warning}}</div>"
+            (setting ? '<div class="note">{{ui.next.ask.settingNote}}</div>'
+              : '<div class="note">{{ui.app.stored-in-this-machines-vault}} ' + esc(item.agentName) + " {{ui.app.credential-copy-warning}}</div>")
           : '<div class="settledline"></div>');
     } else if (item.card === "credentials") { html = window.credentialsCardHtml ? window.credentialsCardHtml(item, pending) : ""; // what a start waits on (INV-1666)
     } else {
@@ -4070,6 +4074,8 @@ function drawItem(item) {
     div.innerHTML = html;
     var code = div.querySelector("code"); if (code && item.card === "consent") code.textContent = item.description || "";
     var note = div.querySelector(".note"); if (note && item.card === "secret") note.textContent = item.description || "";
+    var asked = item.card === "secret" && div.querySelector("input");
+    if (asked) asked.placeholder = item.setting && item.example ? t("ui.next.ask.example", { example: item.example }) : "{{ui.app.paste-the-value}}";
     var instr = div.querySelector(".instr"); if (instr) instr.textContent = item.instruction || "";
     var sl = div.querySelector(".settledline"); if (sl) sl.textContent = item.settled || "{{ui.app.settled}}";
     div.addEventListener("click", function (event) {
@@ -4094,7 +4100,7 @@ function drawItem(item) {
         t.disabled = true;
         post("/api/secrets/requests/answer", { id: item.id, value: value, group: item.group }).then(function (response) {
           if (!response.ok) { if (response.status === 409) { if (field) field.value = ""; feedActionError("save", true); } else { t.disabled = false; feedActionError("save", false); } return refreshPolicy(); }
-          if (field) field.value = ""; settleCard(item.key, "{{ui.app.saved-to-the-vault}}");
+          if (field) field.value = ""; settleCard(item.key, item.setting ? "{{ui.app.setting-given}}" : "{{ui.app.saved-to-the-vault}}");
         }).catch(function () { if (item.state === "pending") { t.disabled = false; feedActionError("save", false); } });
         return;
       }
@@ -4633,7 +4639,8 @@ function reconcileCards(pending, secretRequests, handovers) {
     if (r.agentId !== current) return;
     var key = secretCardKey(r.id, r.group);
     alive[key] = true;
-    showCard(key, { card: "secret", id: r.id, group: r.group, agentId: r.agentId, agentName: r.agentName, description: r.description, at: r.at });
+    showCard(key, { card: "secret", id: r.id, group: r.group, agentId: r.agentId, agentName: r.agentName, description: r.description, at: r.at,
+      setting: r.kind === "value", example: r.example });
   });
   handovers.forEach(function (h) {
     if (h.agentId !== current) return;
@@ -6009,7 +6016,8 @@ stream.onmessage = function (raw) {
 
   if (e.type === "credentials_needed" || e.type === "credentials_covered") { if (e.type === "credentials_covered") settleCard("credentials:" + e.key, "{{ui.app.in-place-the-work-starts}}"); else if (e.agentId === current) showCard("credentials:" + e.key, { card: "credentials", agentId: e.agentId, agentName: e.agentName, title: e.title, items: e.items }); return; } // INV-1666
   if (e.type === "secret_requested") {
-    if (e.agentId === current) showCard(secretCardKey(e.id, e.group), { card: "secret", id: e.id, group: e.group, agentId: e.agentId, agentName: e.agentName, description: e.description });
+    if (e.agentId === current) showCard(secretCardKey(e.id, e.group), { card: "secret", id: e.id, group: e.group, agentId: e.agentId, agentName: e.agentName,
+      description: e.description, setting: e.kind === "value", example: e.example });
     return;
   }
   if (e.type === "handover_pending") {
