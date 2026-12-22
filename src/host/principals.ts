@@ -357,14 +357,25 @@ export class Principals {
    * world it was made in. The one-identity-one-person rule is applied here too, so
    * the file never stores the conflict `reload` would have to resolve.
    */
+  /**
+   * After a save that took a sign-in from the person who had it — removed, revoked, or moved to somebody else (INV-3398).
+   * Whatever was made from that sign-in ends here, the one place a sign-in leaves its holder: it may be somebody else's now.
+   */
+  signInsTaken: (identities: readonly string[]) => void = () => {};
+
   save(principals: Principal[], browserSignIn?: { identity: string; expiresAt: number }): void {
-    this.write(principals, browserSignIn);
+    const taken = this.write(principals, browserSignIn);
     this.changed();
+    if (taken.length > 0) this.signInsTaken(taken);
   }
 
-  private write(principals: Principal[], browserSignIn?: { identity: string; expiresAt: number }): void {
+  /** Writes the roster; returns the sign-ins no longer linked to the person who held them. */
+  private write(principals: Principal[], browserSignIn?: { identity: string; expiresAt: number }): string[] {
+    let before: { person: string; identity: string }[] = [], after = new Set<string>();
     withRosterLock(this.path, () => {
     const previousFile = existsSync(this.path) ? JSON.parse(readFileSync(this.path, "utf8")) as PrincipalsFile : undefined;
+    before = (Array.isArray(previousFile?.principals) ? previousFile.principals : []).flatMap(person =>
+      (Array.isArray(person?.identities) ? person.identities : []).flatMap(entry => { const link = asLink(entry); return link ? [{ person: String(person.id), identity: link.identity }] : []; }));
     const browserExpiries = new Map<string, number>();
     for (const person of Array.isArray(previousFile?.principals) ? previousFile.principals : []) {
       for (const entry of Array.isArray(person?.identities) ? person.identities : []) {
@@ -428,7 +439,9 @@ export class Principals {
       })),
     };
     this.persist(file);
+    after = new Set(cleaned.flatMap(person => person.links.map(link => `${person.id}\0${link.identity}`)));
     });
+    return before.filter(link => !after.has(`${link.person}\0${link.identity}`)).map(link => link.identity);
   }
 
   private persist(file: PrincipalsFile): void {

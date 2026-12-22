@@ -15,6 +15,7 @@ import { directoryProviders } from "../channels/directory.ts";
 import { activationRoute } from "./activation-routes.ts";
 import { holdReason } from "../host/activations.ts";
 import { McpTokenStore } from "./mcp-tokens.ts";
+import { endWhatSignInsMade } from "./sign-in-taken.ts";
 import { SessionEpochs } from "./session-epochs.ts";
 import type { DirectorySnapshot } from "../host/directory.ts";
 
@@ -34,6 +35,7 @@ function organisation(home: string, subjects: string[]) {
     activations, directories, principals, credentials: () => ({ source, clientId: "ding-app", clientSecret: "secret", provider }), fetch,
     signOut: (id: string) => { epochs.bump(id); }, revokeTokens: (ids: readonly string[], signInOnly?: boolean) => { tokens.revokeFor(ids, signInOnly); }, log: () => {},
   };
+  endWhatSignInsMade(principals, { tokens, devices: () => {} }); // as the server wires it (INV-3398)
   const door = admission(deps);
   /** A route as an Admin (`p-ana`) calls it. */
   const call = async (route: string, body: Record<string, unknown> = {}) => (await activationRoute(route, new URLSearchParams({ channelId: "ding" }), {

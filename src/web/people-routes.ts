@@ -96,8 +96,6 @@ export interface PeopleDeps {
   disk?: () => DiskNotice | undefined;
   /** The administration ledger, for this request: each act below is written before it takes effect (docs/111 §7, INV-2313). */
   record: WriteAdminAct;
-  /** One sign-in taken from a person: what it signed in (devices, their open streams) ends now (INV-2214). */
-  signInEnded: (identity: string) => void;
   now?: () => number;
 }
 
@@ -163,7 +161,6 @@ export async function peopleRoute(route: string, deps: PeopleDeps): Promise<Repl
       }
       const refused = unrecorded(deps.record, { act: "people.sign-in-revoke", person: person.id, subject: identity }); if (refused) return refused;
       principals.save(roster.map(entry => entry.id === person.id ? { ...entry, identities } : entry));
-      deps.signInEnded(identity);
       return { status: 200, body: { principals: principals.list() } };
     }
     const kept = roster.filter(entry => entry.id !== person.id);
