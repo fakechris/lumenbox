@@ -24,7 +24,9 @@ function setup() {
   git(dir, "clone", "-q", origin, writer);
   git(writer, "checkout", "-q", "-b", "main");
   writeFileSync(join(writer, "shared.txt"), "base\n");
-  git(writer, "add", "."), git(writer, "commit", "-qm", "base"), git(writer, "push", "-q", "origin", "main");
+  git(writer, "add", ".");
+  git(writer, "commit", "-qm", "base");
+  git(writer, "push", "-q", "origin", "main");
   git(dir, "clone", "-q", origin, caller);
   git(caller, "checkout", "-q", "-b", "feature");
   return { dir, origin, writer, caller };
@@ -32,7 +34,8 @@ function setup() {
 
 function commit(repo, file, text) {
   writeFileSync(join(repo, file), text);
-  git(repo, "add", "."), git(repo, "commit", "-qm", `write ${file}`);
+  git(repo, "add", ".");
+  git(repo, "commit", "-qm", `write ${file}`);
   return git(repo, "rev-parse", "HEAD");
 }
 
@@ -175,7 +178,8 @@ test("dependencies: a checkout whose lockfile matches is linked, not installed",
     const stale = join(dir, "stale");
     const tree = join(dir, "tree");
     for (const d of [checkout, stale, tree]) mkdirSync(d);
-    mkdirSync(join(checkout, "node_modules")), mkdirSync(join(stale, "node_modules"));
+    mkdirSync(join(checkout, "node_modules"));
+    mkdirSync(join(stale, "node_modules"));
     writeFileSync(join(tree, "package-lock.json"), "lock v2");
     writeFileSync(join(checkout, "package-lock.json"), "lock v2");
     writeFileSync(join(stale, "package-lock.json"), "lock v1");
