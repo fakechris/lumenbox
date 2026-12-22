@@ -142,7 +142,9 @@ test("installation and organisation are an admin's; a person's own access is the
       tasks: { title: string; requester: string }[];
     };
     const theirs = board.tasks.find(task => task.title === "dana's work");
-    assert.ok(theirs?.requester.startsWith("web:"), `attributed: ${theirs?.requester}`);
+    // To the person, by the id the roster keeps her under (INV-3418): one of its making, not the sign-in the token was made from.
+    const requesterOnRoster = new Principals().list().find(person => person.id === theirs?.requester);
+    assert.ok(requesterOnRoster !== undefined && requesterOnRoster.identities.some(identity => identity.startsWith("web:")) && !requesterOnRoster.identities.includes(requesterOnRoster.id), `attributed: ${theirs?.requester}`);
 
     // A viewer watches. Reading is the whole of it.
     assert.equal(await status("/api/prompt", vic, { agentId: "x", text: "go" }), 403, "driving");

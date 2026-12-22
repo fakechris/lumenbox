@@ -37,6 +37,7 @@ import { channelContact, type ChannelContact } from "./channel-contacts.ts";
 
 import { withRosterLock } from "./roster-lock.ts";
 import { guardRoster, installationOf, PersonalInstallationOnly, type Installation } from "./installation.ts";
+import { randomBytes } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { agentboxHome } from "../config.ts";
@@ -145,6 +146,21 @@ export function principalsPath(): string {
   return process.env.AGENTBOX_PRINCIPALS ?? join(agentboxHome(), "principals.json");
 }
 
+/** A roster id for a new person: opaque and random. `Principals.newId` is the one that also checks the roster. */
+export const newPersonId = (): string => `p-${randomBytes(9).toString("base64url")}`;
+
+/** A save that would give one id to two people. The web answers 409. */
+export class RosterIdTwice extends Error {
+  constructor(readonly id: string) { super(`Two people cannot share the id ${id}.`); this.name = "RosterIdTwice"; }
+}
+
+/** The ids a list of people holds more than once. */
+function idsTwice(people: readonly { id?: unknown }[]): Set<string> {
+  const seen = new Set<string>(), twice = new Set<string>();
+  for (const person of people) { if (typeof person?.id !== "string") continue; if (seen.has(person.id)) twice.add(person.id); seen.add(person.id); }
+  return twice;
+}
+
 /**
  * The people, and the resolution from an identity to a person.
  *
@@ -164,6 +180,8 @@ export class Principals {
   private readonly incarnationOf: (identity: string) => number;
   private readonly warn: (line: string) => void;
   private readonly changed: () => void;
+  /** Ids the file gives to more than one person. Whose records they are cannot be proven, so they name nobody (INV-3418). */
+  private twice = new Set<string>();
 
   constructor(
     private readonly path: string = principalsPath(),
@@ -192,6 +210,7 @@ export class Principals {
     this.byIdentity.clear();
     this.byAnchor.clear();
     this.byAlias.clear();
+    this.twice = new Set();
     this.mode = { mode: "organisation" };
     if (!existsSync(this.path)) return;
     try {
@@ -203,6 +222,8 @@ export class Principals {
         }
       }
       const claimed = new Set<string>();
+      this.twice = idsTwice(parsed.principals ?? []);
+      for (const id of this.twice) this.warn(`the roster holds more than one person under the id ${id}: it names nobody until one of them is removed`);
       for (const raw of parsed.principals ?? []) {
         if (typeof raw?.id !== "string" || typeof raw?.name !== "string") continue;
         const role: Role = raw.role === "admin" || raw.role === "driver" || raw.role === "viewer"
@@ -232,6 +253,8 @@ export class Principals {
         const aliases = [...new Set((Array.isArray(raw.aliases) ? raw.aliases : []).filter((a): a is string => typeof a === "string" && a !== "" && a !== raw.id))];
         const principal: StoredPrincipal = { id: raw.id, name: raw.name, role, links, anchors, aliases, ...(typeof raw.homeAgentId === "string" && raw.homeAgentId !== "" ? { homeAgentId: raw.homeAgentId } : {}) };
         this.stored.push(principal);
+        // Kept and listed, so a save loses nobody; its sign-ins, aliases and anchors resolve to nobody.
+        if (this.twice.has(principal.id)) continue;
         for (const alias of aliases) if (!this.byAlias.has(alias)) this.byAlias.set(alias, principal);
         for (const anchor of anchors) {
           (this.byAnchor.get(anchor) ?? this.byAnchor.set(anchor, []).get(anchor)!).push(principal);
@@ -268,6 +291,7 @@ export class Principals {
    * an id nobody holds. Not for a channel identity — that is `resolve`.
    */
   byId(id: string): Principal | undefined {
+    if (this.twice.has(id)) return undefined;
     const own = this.stored.find(principal => principal.id === id);
     if (own !== undefined) return this.viewOf(own);
     const merged = this.byAlias.get(id);
@@ -287,6 +311,15 @@ export class Principals {
 
   list(): Principal[] {
     return this.stored.map(principal => this.viewOf(principal));
+  }
+
+  /**
+   * The id a new person is kept under (INV-3418): opaque, so it is never somebody's sign-in or name, and held by nobody
+   * here as an id, an alias or a sign-in. Every entrance that adds a person asks for one; none makes its own.
+   */
+  newId(): string {
+    const taken = new Set(this.stored.flatMap(principal => [principal.id, ...principal.aliases, ...principal.links.map(link => link.identity)]));
+    for (;;) { const id = newPersonId(); if (!taken.has(id)) return id; }
   }
 
   /**
@@ -422,6 +455,9 @@ export class Principals {
               previous.get(`${principal.id}\0${identity}`) ?? this.incarnationOf(identity),
           })),
       }));
+    // One id, one person. A file that already holds an id twice is not made worse by an unrelated save; nothing new may repeat one.
+    const already = idsTwice(previousFile?.principals ?? []);
+    for (const id of idsTwice(cleaned)) if (!already.has(id)) throw new RosterIdTwice(id);
     // Read under the lock, so the mode this save is checked against is the file's, not this process's cache.
     guardRoster(installationOf(previousFile), cleaned);
     const bootstrap = previousFile?.bootstrap ?? (previousFile?.principals?.length ? { disabled: true } : undefined);

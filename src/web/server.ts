@@ -4685,9 +4685,10 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
             return;
           }
           const role: Role = body.role === "viewer" || body.role === "admin" ? body.role : "driver";
-          if (adminActRefused({ act: "people.add", person: identity, subject: identity, after: role, reason: "a knock approved" })) return;
+          const personId = principals.newId(); // never the sign-in: that can pass to somebody else (INV-3418)
+          if (adminActRefused({ act: "people.add", person: personId, subject: identity, after: role, reason: "a knock approved" })) return;
           const roster = principals.list();
-          roster.push({ id: identity, name: knock.senderLabel, role, identities: [identity] });
+          roster.push({ id: personId, name: knock.senderLabel, role, identities: [identity] });
           principals.save(roster);
           knocks.delete(identity);
           log(`channel approve: ${identity} (${knock.senderLabel}) as ${role}`);
@@ -4719,6 +4720,11 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
             return;
           }
           const roster: Principal[] = [];
+          principals.reload();
+          const here = new Set(principals.list().map(person => person.id));
+          // What an id sent for somebody new may not be: anybody's id, an id the roster folded into a person, or a sign-in, here or in this save.
+          const spoken = new Set([...principals.list().flatMap(person => [person.id, ...(person.aliases ?? []), ...person.identities]),
+            ...(body.principals as Record<string, unknown>[]).flatMap(raw => (Array.isArray(raw?.identities) ? raw.identities : []).filter((i): i is string => typeof i === "string").map(i => i.trim()))]);
           for (const raw of body.principals as Record<string, unknown>[]) {
             const name = typeof raw.name === "string" ? raw.name.trim() : "";
             if (name === "") continue;
@@ -4728,7 +4734,9 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
               ? (raw.identities as unknown[]).filter((i): i is string => typeof i === "string")
               : [];
             roster.push({
-              id: typeof raw.id === "string" && raw.id !== "" ? raw.id : (identities[0] ?? name),
+              // Somebody already here keeps their id. Somebody new keeps the id sent for them when it is nobody's id or sign-in;
+              // otherwise, and when none is sent, the roster makes one: never their sign-in or their name (INV-3418).
+              id: typeof raw.id === "string" && raw.id !== "" && (here.has(raw.id) || !spoken.has(raw.id)) ? raw.id : principals.newId(),
               name,
               role,
               identities,
@@ -4741,6 +4749,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
             send(res, 409, apiError("principals-use-remove")); return;
           }
           if (claimedTwice(roster)) { send(res, 409, apiError("principals-identity-twice")); return; }
+          if (new Set(roster.map(person => person.id)).size !== roster.length) { send(res, 409, apiError("principals-id-twice")); return; }
           if (!recorded(adminAct, ...rosterActs(previous, roster))) { send(res, 503, apiError("admin-ledger-failed")); return; } // written before it changes (INV-2313)
           principals.save(roster, undefined, caller.userId ?? "operator"); // a sign-in it takes from its holder ends its devices and tokens (Principals.signInsTaken)
           log(`principals roster updated (${roster.length} people)`);

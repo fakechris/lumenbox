@@ -612,6 +612,17 @@ member template (`memberTemplate`, §2.5) or else the built-in assistant
 several boxes or none and may choose another agent; it is kept by every roster save and changed
 only by `Principals.setHomeAgent`. It may name an agent since deleted — a reader checks the registry.
 
+`id` is what everything a person owns is kept under: their work, their keys, their memory. One id is one person (INV-3418).
+- A person added by an invite code, by approving a request from a chat, on the People page with no usable id, or as the
+  first Admin gets an id the roster makes (`Principals.newId`, `p-` and twelve random characters). It is never their
+  sign-in or their name: a sign-in can be taken from one person and later be another's.
+- A person the directory activates is kept under the directory's own subject for them (`door:subject`), which names one
+  person for good; a later activation of that subject finds them by it.
+- People from before keep the ids they have. Nothing is migrated.
+- A save that would give one id to two people is refused (`RosterIdTwice`, 409 `principals-id-twice` on the page).
+- A file that already holds an id twice: both records stay listed, and the id, their sign-ins and their aliases resolve
+  to nobody until one is removed. Whose records they are cannot be proven.
+
 ### 2.2h `org-skills/` and `org-skills.jsonl` — the organisation's skill library (INV-2222, docs/93 §1a)
 
 On an organisation installation only. `org-skills/<slug>/v<n>/` is one version of one skill, in

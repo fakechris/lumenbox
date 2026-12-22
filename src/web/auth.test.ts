@@ -6,6 +6,7 @@
  * mistake that cannot be walked back, so these check the closed direction hardest.
  */
 
+import { Principals } from "../host/principals.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -281,7 +282,7 @@ test("a published web server keeps member sessions across restarts without loggi
   const { identity } = await (await fetch(base + "/api/me", { headers: { cookie: revoked } })).json() as { identity: string };
   const logout = await fetch(base + "/api/principals/logout", {
     method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
-    body: JSON.stringify({ principalId: identity }),
+    body: JSON.stringify({ principalId: new Principals().resolve(identity).id }),
   });
   assert.equal(logout.status, 200);
   stop(); stop = await start();

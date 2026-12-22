@@ -87,9 +87,10 @@ test("bootstrap HTTP flow uses only vendor identity, never leaks the code and ad
     assert.ok((await issued.json() as { token: string }).token.startsWith("lmbx_"));
     const tokens = (await (await fetch(base + "/api/mcp", { headers: { cookie } })).json()).tokens;
     assert.equal(tokens.length, 1);
-    assert.equal(tokens[0].principalId, new Principals().list()[0]!.id, "the token belongs to the redeemed vendor identity");
+    assert.equal(tokens[0].principalId, new Principals().list()[0]!.identities[0], "the token belongs to the redeemed vendor identity");
+    assert.match(new Principals().list()[0]!.id, /^p-[\w-]{12}$/, "and the first Admin is kept under an id of the roster's making (INV-3418)");
     const roster = new Principals().list();
-    assert.equal(roster.length, 1); assert.match(roster[0]!.id, /^fixture:person[01]$/); assert.equal(roster[0]!.role, "admin");
+    assert.equal(roster.length, 1); assert.match(roster[0]!.identities[0]!, /^fixture:person[01]$/); assert.equal(roster[0]!.role, "admin");
     assert.equal((await begin(code)).status, 400);
     assert.doesNotMatch(await (await fetch(base + "/?lang=en", { headers: { accept: "text/html" } })).text(), /href="\/bootstrap"/, "once an Admin exists, / no longer offers /bootstrap");
     assert.doesNotMatch(await (await fetch(base + "/login?lang=en")).text(), /href="\/bootstrap"/);
@@ -179,7 +180,7 @@ test("at the private level the first Admin needs no token anywhere: the environm
   const me = await fetch(`${base}/api/me`, { headers: { ...browser, cookie: session!.split(";")[0]! } });
   assert.equal(me.status, 200);
   assert.equal((await me.json() as { role: string }).role, "admin");
-  assert.deepEqual(new Principals().list().map(person => [person.id, person.role]), [["dingtalk:ana-staff", "admin"]]);
+  assert.deepEqual(new Principals().list().map(person => [person.identities, person.role]), [[["dingtalk:ana-staff"], "admin"]]);
 
   // Nothing in the environment: no channel can sign in, and the page says what to set and what to register.
   const empty = await fresh({});

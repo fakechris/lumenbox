@@ -10,7 +10,9 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { Principals, roleAtLeast } from "./principals.ts";
+import { Principals, roleAtLeast, RosterIdTwice } from "./principals.ts";
+import { redeemInvite } from "./invite-redeem.ts";
+import { personMayDrive, turnCaller, vaultPrincipal } from "./turn-principal.ts";
 
 import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
 
@@ -206,5 +208,58 @@ test("contact grants are revocable and do not survive a changed connection", () 
     assert.equal(roster.setContact("door:b", "B", true, 1), false);
     roster.reload();
     assert.deepEqual(roster.channelContacts(), []);
+  } finally { cleanup(); }
+});
+
+// INV-3418. A person's id was their first sign-in. Ada joined from a chat account, the account passed to Bo, Bo joined with
+// it, and the roster held two people under one id: Bo's turns were judged by Ada's role and read keys as Ada.
+test("a sign-in that passes to somebody else brings none of the first person's standing with it (INV-3418)", () => {
+  const { path, cleanup } = tempFile();
+  try {
+    writeFileSync(path, JSON.stringify({ installation: { mode: "organisation" }, principals: [] }));
+    const principals = new Principals(path), box = { members: "everyone" } as never, account = "chat:u1";
+    const invite = (role: "driver" | "viewer") => ({ role, expiresAt: Date.now() + 60_000 });
+    const joined = redeemInvite(principals, invite("driver"), account, "Ada");
+    assert.ok(joined.kind === "joined");
+    const ada = joined.person.id;
+    assert.ok(/^p-[\w-]{12}$/.test(ada) && ada !== account && ada !== "Ada", `an id of the roster's making: ${ada}`);
+    // She signs in from the page too; an administrator takes the chat account off her.
+    principals.save(principals.list().map(person => ({ ...person, identities: ["web:ada"] })));
+    const bo = redeemInvite(principals, invite("viewer"), account, "Bo");
+    assert.ok(bo.kind === "joined" && bo.person.id !== ada);
+    assert.deepEqual(principals.list().map(person => [person.name, person.role, person.identities]), [["Ada", "driver", ["web:ada"]], ["Bo", "viewer", [account]]]);
+    const his = principals.resolve(account);
+    assert.deepEqual([his.name, his.role, principals.byId(his.id)?.name], ["Bo", "viewer", "Bo"], "his sign-in is him, and so is his id");
+    assert.equal(personMayDrive(principals, his.id, box), false, "judged by his own role");
+    assert.equal(personMayDrive(principals, ada, box), true);
+    assert.notEqual(vaultPrincipal(turnCaller(account, undefined, id => principals.personOf(id)?.id)).principalId, ada, "and his turn reads keys as himself, not as the holder hers were saved under");
+    // No save gives one id to two people.
+    assert.throws(() => principals.save([...principals.list(), { id: ada, name: "Cy", role: "viewer", identities: ["web:cy"] }]), RosterIdTwice);
+    assert.equal(new Principals(path).list().length, 2, "a refused save writes nothing");
+    for (let n = 0; n < 50; n++) assert.ok(!principals.list().some(person => [person.id, ...person.identities].includes(principals.newId())));
+  } finally { cleanup(); }
+});
+
+test("an id a file already gives to two people names nobody: both are kept and listed, neither is resolved (INV-3418)", () => {
+  const { path, cleanup } = tempFile();
+  try {
+    // Written by an earlier build, as the steps above once left it. Nothing is migrated or rewritten.
+    const link = (identity: string) => ({ identity, incarnation: 1 });
+    writeFileSync(path, JSON.stringify({ installation: { mode: "organisation" }, principals: [
+      { id: "chat:u1", name: "Ada", role: "driver", identities: [link("web:ada")], aliases: ["p-ada-before"] },
+      { id: "chat:u1", name: "Bo", role: "viewer", identities: [link("chat:u1")] },
+      { id: "p-cy", name: "Cy", role: "admin", identities: [link("web:cy")] },
+    ] }));
+    const warned: string[] = [], principals = new Principals(path, { warn: line => warned.push(line) });
+    assert.match(warned.join("\n"), /more than one person under the id chat:u1/);
+    assert.deepEqual(principals.list().map(person => person.name), ["Ada", "Bo", "Cy"], "nobody is lost from the list");
+    assert.deepEqual([principals.byId("chat:u1"), principals.personOf("chat:u1"), principals.byId("p-ada-before"), principals.isKnown("web:ada"), principals.isKnown("chat:u1")], [undefined, undefined, undefined, false, false]);
+    assert.deepEqual([principals.resolve("web:ada").role, principals.resolve("chat:u1").role], ["viewer", "viewer"], "a sign-in of either is a stranger's");
+    assert.equal(personMayDrive(principals, "chat:u1", { members: "everyone" } as never), undefined, "whose work it was cannot be told, so it is nobody's to drive");
+    assert.equal(principals.byId("p-cy")?.role, "admin", "everybody else is who they were");
+    // An unrelated save goes through and keeps both records as they were; it cannot add a third.
+    principals.save([...principals.list(), { id: principals.newId(), name: "Dee", role: "viewer", identities: ["web:dee"] }]);
+    assert.deepEqual(new Principals(path, { warn: () => {} }).list().map(person => [person.id === "chat:u1", person.name]), [[true, "Ada"], [true, "Bo"], [false, "Cy"], [false, "Dee"]]);
+    assert.throws(() => principals.save([...principals.list(), { id: "p-cy", name: "Cy again", role: "viewer", identities: [] }]), RosterIdTwice);
   } finally { cleanup(); }
 });
