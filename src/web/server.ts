@@ -2960,7 +2960,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
     appRedirects: appRedirects(), ...ledgerAccess(orchestrator, registry, vault) }); // the https app links a sign-in's code may go to (INV-2332); the ledgers (INV-2711/2712)
   tellClients = v1.live;
   // A sign-in taken from its holder by any roster save ends what was made from it: its devices and its side-door tokens (INV-3398).
-  endWhatSignInsMade(principals, { tokens: mcpTokens, devices: ids => v1.endAccess(ids, true, "roster") });
+  endWhatSignInsMade(principals, { tokens: mcpTokens, devices: (ids, by) => v1.endAccess(ids, true, by) });
 
   let phoneRelay: ReturnType<typeof phoneRelayFor>;
   void commentDelivery.sweep(); // comments that waited for somebody to be assigned while the host was down (INV-3346)
@@ -4732,7 +4732,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
           }
           if (claimedTwice(roster)) { send(res, 409, apiError("principals-identity-twice")); return; }
           if (!recorded(adminAct, ...rosterActs(previous, roster))) { send(res, 503, apiError("admin-ledger-failed")); return; } // written before it changes (INV-2313)
-          principals.save(roster); // a sign-in it takes from its holder ends its devices and tokens (Principals.signInsTaken)
+          principals.save(roster, undefined, caller.userId ?? "operator"); // a sign-in it takes from its holder ends its devices and tokens (Principals.signInsTaken)
           log(`principals roster updated (${roster.length} people)`);
           send(res, 200, { principals: principals.list() });
           return;

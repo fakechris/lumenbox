@@ -361,12 +361,13 @@ export class Principals {
    * After a save that took a sign-in from the person who had it — removed, revoked, or moved to somebody else (INV-3398).
    * Whatever was made from that sign-in ends here, the one place a sign-in leaves its holder: it may be somebody else's now.
    */
-  signInsTaken: (identities: readonly string[]) => void = () => {};
+  signInsTaken: (identities: readonly string[], by: string) => void = () => {};
 
-  save(principals: Principal[], browserSignIn?: { identity: string; expiresAt: number }): void {
+  /** `by`: who made the change, for the record of what it ended; the roster itself when a save is no one's request. */
+  save(principals: Principal[], browserSignIn?: { identity: string; expiresAt: number }, by = "roster"): void {
     const taken = this.write(principals, browserSignIn);
     this.changed();
-    if (taken.length > 0) this.signInsTaken(taken);
+    if (taken.length > 0) this.signInsTaken(taken, by);
   }
 
   /** Writes the roster; returns the sign-ins no longer linked to the person who held them. */

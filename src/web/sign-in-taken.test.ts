@@ -20,7 +20,7 @@ function installation() {
   const ledger: { event: string; for: string; reason?: string; by?: string }[] = [];
   const tokens = new McpTokenStore(join(dir, "mcp-tokens.json"), () => {}, record => ledger.push(record as never), () => {});
   const ended: string[] = [];
-  endWhatSignInsMade(principals, { tokens, devices: ids => ended.push(...ids) });
+  endWhatSignInsMade(principals, { tokens, devices: (ids, by) => ended.push(...ids.map(id => `${id} by ${by}`)) });
   principals.save([
     { id: "ada", name: "Ada", role: "driver", identities: ["web:ada", "feishu:ou_ada"], anchors: [] },
     { id: "bo", name: "Bo", role: "driver", identities: ["web:bo"], anchors: [] },
@@ -46,15 +46,15 @@ test("a sign-in moved to another person ends the tokens minted from it: never Bo
 
   principals.save(principals.list().map(person =>
     person.id === "ada" ? { ...person, identities: person.identities.filter(identity => identity !== "web:ada") }
-      : person.id === "bo" ? { ...person, identities: [...person.identities, "web:ada"] } : person));
+      : person.id === "bo" ? { ...person, identities: [...person.identities, "web:ada"] } : person), undefined, "admin");
   assert.equal(principals.resolve("web:ada").id, "bo", "the sign-in is Bo's now");
 
   assert.equal(tokens.personFor(fromSignIn, principals), undefined, "Ada's old token is refused, and never resolves to Bo");
   assert.equal(tokens.personFor(forAda, principals), "ada", "a token minted for her roster id stands");
   assert.equal(tokens.personFor(bosOwn, principals), "bo", "Bo's own token stands");
   assert.deepEqual(ledger.filter(record => record.event === "revoked").map(record => ({ for: record.for, reason: record.reason, by: record.by })),
-    [{ for: "web:ada", reason: "access-ended", by: "roster" }]);
-  assert.deepEqual(ended, ["web:ada"], "its devices end with it");
+    [{ for: "web:ada", reason: "access-ended", by: "admin" }], "recorded, with who moved it");
+  assert.deepEqual(ended, ["web:ada by admin"], "its devices end with it");
 
   // Revoking a sign-in outright goes through the same place.
   const fromChat = tokens.mint("feishu:ou_ada", "phone").token;

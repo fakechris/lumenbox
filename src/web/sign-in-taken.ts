@@ -8,6 +8,6 @@
 import type { Principals } from "../host/principals.ts";
 import type { McpTokenStore } from "./mcp-tokens.ts";
 
-export function endWhatSignInsMade(principals: Pick<Principals, "signInsTaken">, ends: { tokens: Pick<McpTokenStore, "revokeFor">; devices: (ids: readonly string[]) => void }): void {
-  principals.signInsTaken = ids => { ends.devices(ids); ends.tokens.revokeFor(ids, true, "roster"); };
+export function endWhatSignInsMade(principals: Pick<Principals, "signInsTaken">, ends: { tokens: Pick<McpTokenStore, "revokeFor">; devices: (ids: readonly string[], by: string) => void }): void {
+  principals.signInsTaken = (ids, by) => { ends.devices(ids, by); ends.tokens.revokeFor(ids, true, by); };
 }

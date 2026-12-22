@@ -186,7 +186,7 @@ export function admission(deps: AdmissionDeps) {
       if (person !== undefined) roster = roster.map(entry => entry.id !== person.id ? entry : kept.length > 0 ? { ...entry, identities: kept } : { ...entry, role: "viewer" as Role, identities: [] });
       gone.push({ activation, kept, ...(person !== undefined ? { person } : {}) });
     }
-    if (gone.some(entry => entry.person !== undefined)) principals.save(roster);
+    if (gone.some(entry => entry.person !== undefined)) principals.save(roster, undefined, "directory");
     for (const { activation, person, kept } of gone) {
       const identity = identityOf(source, activation.subject);
       // The sign-in itself was ended by the save (Principals.signInsTaken, INV-3398); a person left with none is signed out too.
