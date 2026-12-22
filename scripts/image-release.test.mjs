@@ -7,12 +7,13 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { aptGroups, baseImage, writeLocks } from "./box-apt.mjs";
 import { checkDelta, deltaReport, formalBaseline, layerComponents, platformLayers, platformManifest, releasedBox, reportLine, summaryTable } from "./image-delta.mjs";
+import { parseDaemonProxy } from "./docker-boundary.mjs";
 import { driverOptField, ENGINE_PINS, engineBuildArgs, publicationTarget, publishedEngineContract, publishImage, publishImageDigest, releaseEngineBuildArgs, releaseEngines, releaseOnRequest, requireDeclaredEngines, requireReleasePlatforms } from "./image-release.mjs";
 
 test("a native build pushes only its platform by digest without applying tags", () => {
   const opts = { repo: "fakechris/lumenbox", platform: "linux/arm64", metadataFile: "/tmp/build.json", context: "docker/box", buildArgs: ["--build-arg", "PI_VERSION=1"] };
   const calls = [];
-  publishImageDigest(args => calls.push(args), opts);
+  publishImageDigest({ run: async args => { calls.push(args); } }, opts);
   assert.deepEqual(calls, [[
     "buildx", "build", "--platform", "linux/arm64", "--metadata-file", "/tmp/build.json",
     "--cache-from", "type=registry,ref=fakechris/lumenbox:buildcache-arm64",
@@ -20,7 +21,7 @@ test("a native build pushes only its platform by digest without applying tags", 
     "--output", "type=image,name=fakechris/lumenbox,push-by-digest=true,name-canonical=true,push=true",
     "--build-arg", "PI_VERSION=1", "docker/box",
   ]]);
-  const mustNotRun = () => assert.fail("invalid arguments must not invoke Docker");
+  const mustNotRun = { run: () => assert.fail("invalid arguments must not invoke Docker") };
   assert.throws(() => publishImageDigest(mustNotRun, { ...opts, platform: "" }), /Expected one release platform/);
   assert.throws(() => publishImageDigest(mustNotRun, { ...opts, platform: "linux/amd64,linux/arm64" }), /Expected one release platform/);
   assert.throws(() => publishImageDigest(mustNotRun, { ...opts, metadataFile: undefined }), /metadata file is required/);
@@ -132,32 +133,49 @@ test("the release digest CLI passes the checked-in pins to Docker", { skip: proc
   assert.ok(!args.some(arg => arg.startsWith("APT_EPOCH=")), "the calendar is not a build input");
 });
 
-test("a builder that cannot be created never prints the proxy's account (INV-2014)", { skip: process.platform === "win32" }, t => {
+test("nothing Docker says while an image is built or published carries the proxy's account (INV-2014)", { skip: process.platform === "win32" }, t => {
   const dir = mkdtempSync(join(tmpdir(), "lumenbox-proxy-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const argsFile = join(dir, "create-args.txt");
   const proxy = "http://ada:s3cr%40t@proxy.example:3128";
-  // A Docker whose daemon has a proxy with an account, and whose buildx refuses to create the builder, repeating what it was given.
-  writeFileSync(join(dir, "docker"), [
-    "#!/bin/sh",
-    `if [ "$1" = info ]; then printf '%s\\n' '["${proxy}","${proxy}","localhost,.internal"]'; exit 0; fi`,
-    'if [ "$1 $2" = "buildx inspect" ]; then echo "ERROR: no builder lumenbox-release found" >&2; exit 1; fi',
-    'if [ "$1 $2" = "buildx create" ]; then printf "%s\\n" "$@" > "$CREATE_ARGS"; echo "ERROR: failed to create lumenbox-release: $*" >&2; exit 1; fi',
-    "exit 0",
-  ].join("\n") + "\n", { mode: 0o700 });
+  // A Docker whose daemon proxy has an account, and which repeats it — the URL, and the password on its own — on stdout and
+  // stderr of every subcommand, succeeding or failing as each case says.
+  writeFileSync(join(dir, "docker"), `#!/bin/sh
+P='${proxy}'
+say() { echo "$1 via $P (s3cr@t)"; echo "$1 err via $P (s3cr%40t)" >&2; }
+case "$1 $2" in
+  "info "*) echo "info err via $P" >&2; printf '%s\\n' "[\\"$P\\",\\"$P\\",\\"localhost,.internal\\"]"; exit 0;;
+  "buildx inspect") say inspect; [ "$FAKE_INSPECT" = ok ] && { printf 'Name: lumenbox-release\\nDriver: docker-container\\nDriver Options: env.http_proxy="%s"\\n' "$P"; exit 0; }; exit 1;;
+  "buildx create") printf "%s\\n" "$@" > "$CREATE_ARGS"; say create; [ "$FAKE_CREATE" = fail ] && exit 1; exit 0;;
+  "buildx build") say build; [ "$FAKE_BUILD" = fail ] && exit 1; exit 0;;
+  "image inspect") echo "sha256:0123456789abcdef0123"; echo "image err via $P" >&2; exit 0;;
+  "tag "*) say tag; exit 0;;
+  "build "*) say local-build; [ "$FAKE_BUILD" = fail ] && exit 1; exit 0;;
+esac
+exit 0
+`, { mode: 0o700 });
   const context = join(dir, "box");
   mkdirSync(context);
   writeFileSync(join(context, "Dockerfile"), readFileSync(new URL("../docker/box/Dockerfile", import.meta.url), "utf8"));
-  const result = spawnSync(process.execPath, [fileURLToPath(new URL("./build-image.mjs", import.meta.url)), "--push"], {
+  const run = (args, fake) => spawnSync(process.execPath, [fileURLToPath(new URL("./build-image.mjs", import.meta.url)), ...args], {
     cwd: fileURLToPath(new URL("..", import.meta.url)), encoding: "utf8",
     env: { ...process.env, PATH: [dir, process.env.PATH].filter(Boolean).join(delimiter), CREATE_ARGS: argsFile, LUMENBOX_BOX_CONTEXT: context,
-      LUMENBOX_RELEASE_IMAGE: "", OPENCODE_VERSION: "", CLAUDE_CODE_VERSION: "", PI_VERSION: "", MCODE_VERSION: "" },
+      LUMENBOX_RELEASE_IMAGE: "", OPENCODE_VERSION: "", CLAUDE_CODE_VERSION: "", PI_VERSION: "", MCODE_VERSION: "", ...fake },
   });
-  assert.notEqual(result.status, 0, "the push stops");
-  const printed = `${result.stdout}\n${result.stderr}`;
-  assert.match(printed, /failed to create lumenbox-release/, "the failure is still said");
-  assert.match(printed, /\*\*\*@proxy\.example:3128/);
-  for (const secret of ["s3cr", "ada:", "ada%3A"]) assert.ok(!printed.includes(secret), `"${secret}" reached the output:\n${printed}`);
+  const cases = [
+    { name: "no builder, and creating it fails", args: ["--push"], fake: { FAKE_CREATE: "fail" }, ok: false, says: /create err via http:\/\/\*\*\*@proxy/ },
+    { name: "builder created, the build fails", args: ["--push"], fake: { FAKE_BUILD: "fail" }, ok: false, says: /build err via/ },
+    { name: "builder there, the build succeeds", args: ["--push"], fake: { FAKE_INSPECT: "ok" }, ok: true, says: /build via http:\/\/\*\*\*@proxy\.example:3128 \(\*\*\*\)/ },
+    { name: "a local build succeeds", args: [], fake: {}, ok: true, says: /local-build via/ },
+    { name: "a local build fails", args: [], fake: { FAKE_BUILD: "fail" }, ok: false, says: /local-build err via/ },
+  ];
+  for (const { name, args, fake, ok, says } of cases) {
+    const result = run(args, fake);
+    const printed = `${result.stdout}\n${result.stderr}`;
+    assert.equal(result.status === 0, ok, `${name}: exit ${result.status}\n${printed}`);
+    assert.match(printed, says, `${name}: what Docker said still reaches the terminal`);
+    for (const secret of ["s3cr", "ada:"]) assert.ok(!printed.includes(secret), `${name}: "${secret}" reached the output:\n${printed}`);
+  }
   // What Docker was given is the daemon's proxy itself, the host list one CSV field.
   const given = readFileSync(argsFile, "utf8").trimEnd().split("\n");
   assert.ok(given.includes(`env.https_proxy=${proxy}`));
@@ -212,12 +230,15 @@ test("a release declares which engines it carries, and the build and the publish
   assert.throws(() => releaseEngines({ LUMENBOX_RELEASE_ENGINES: "" }), /is empty: name the engines/);
 });
 
-test("publishing creates a multi-platform builder when absent, or reuses a suitable one", () => {
+/** A docker boundary for the unit tests: no proxy unless given, `answer(args)` for every call. */
+const fakeDocker = (answer, proxy = {}) => ({ proxy: async () => proxy, run: async args => answer(args) });
+
+test("publishing creates a multi-platform builder when absent, or reuses a suitable one", async () => {
   for (const argv of [[], ["--image", "registry.example:5000/team/box:custom"]]) {
     const target = publicationTarget(argv, "repo", "1");
     for (const exists of [false, true]) {
       const calls = [];
-      publishImage(args => {
+      await publishImage(fakeDocker(args => {
         calls.push(args);
         if (args[1] === "inspect") {
           assert.deepEqual(args, ["buildx", "inspect", "lumenbox-release"]);
@@ -225,7 +246,7 @@ test("publishing creates a multi-platform builder when absent, or reuses a suita
           return "Name:          lumenbox-release\nDriver:        docker-container\nNodes:\n";
         }
         return "";
-      }, { ...target, context: "context", buildArgs: ["--build-arg", "PI_VERSION=3"] });
+      }), { ...target, context: "context", buildArgs: ["--build-arg", "PI_VERSION=3"] });
       assert.equal(calls.some(args => args[1] === "create"), !exists);
       const build = calls.find(args => args[1] === "build");
       assert.equal(build[build.indexOf("--platform") + 1], "linux/amd64,linux/arm64");
@@ -237,26 +258,25 @@ test("publishing creates a multi-platform builder when absent, or reuses a suita
   }
   for (const args of [["--image"], ["--image", ""], ["--image", "--push"]]) assert.throws(() => publicationTarget(args, "repo", "1"), /requires an image reference/);
   for (const inspection of ["Name: lumenbox-release\nDriver: docker\n", ""]) {
-    assert.throws(() => publishImage(() => inspection, {}), /docker-container driver/);
+    await assert.rejects(publishImage(fakeDocker(() => inspection), {}), /docker-container driver/);
   }
-  assert.throws(() => publishImage(() => { throw new Error("engine offline"); }, {}), /engine offline/);
+  await assert.rejects(publishImage(fakeDocker(() => { throw new Error("engine offline"); }), {}), /engine offline/);
 });
 
-test("a new release builder takes the Docker daemon's proxy, and an old one without it is named", () => {
+test("a new release builder takes the Docker daemon's proxy, and an old one without it is named", async () => {
   const target = { image: "repo:1", context: "context", buildArgs: [] };
-  const docker = ({ info, inspection }) => {
+  const docker = async ({ info, inspection }) => {
     const calls = [];
     const said = [];
-    publishImage(args => {
+    await publishImage(fakeDocker(args => {
       calls.push(args);
-      if (args[0] === "info") return info;
       if (args[1] === "inspect") { if (inspection === undefined) throw new Error("no builder"); return inspection; }
       return "";
-    }, target, line => said.push(line));
+    }, parseDaemonProxy(info)), target, line => said.push(line));
     return { create: calls.find(args => args[1] === "create"), said: said.join("\n") };
   };
   const proxied = '["http://ada:secret@proxy.example:3128","http://ada:secret@proxy.example:3128","localhost,.internal"]\n';
-  const { create, said } = docker({ info: proxied });
+  const { create, said } = await docker({ info: proxied });
   // buildx reads each --driver-opt as a CSV record of key=value fields (builder.go csvToMap): a list of hosts is one quoted field.
   assert.deepEqual(create, ["buildx", "create", "--name", "lumenbox-release", "--driver", "docker-container",
     "--driver-opt", "env.http_proxy=http://ada:secret@proxy.example:3128",
@@ -267,14 +287,14 @@ test("a new release builder takes the Docker daemon's proxy, and an old one with
   assert.doesNotMatch(said, /secret|ada:/, "the proxy's account never reaches the output");
 
   for (const info of ['["","",""]', "", "not json"]) {
-    assert.deepEqual(docker({ info }).create, ["buildx", "create", "--name", "lumenbox-release", "--driver", "docker-container"], "no daemon proxy, the same builder as before");
+    assert.deepEqual((await docker({ info })).create, ["buildx", "create", "--name", "lumenbox-release", "--driver", "docker-container"], "no daemon proxy, the same builder as before");
   }
 
   const plain = "Name: lumenbox-release\nDriver: docker-container\nNodes:\nDriver Options: image=\"moby/buildkit\"\n";
-  assert.match(docker({ info: proxied, inspection: plain }).said, /docker buildx rm lumenbox-release/);
-  const withProxy = plain.replace('image=', 'env.https_proxy="http://proxy.example:3128" image=');
-  assert.equal(docker({ info: proxied, inspection: withProxy }).said, "");
-  assert.equal(docker({ info: '["","",""]', inspection: plain }).said, "");
+  assert.match((await docker({ info: proxied, inspection: plain })).said, /docker buildx rm lumenbox-release/);
+  const withProxy = plain.replace('image=', 'env.https_proxy="http://***@proxy.example:3128" image=');
+  assert.equal((await docker({ info: proxied, inspection: withProxy })).said, "", "the boundary's redacted answer still shows the builder has a proxy");
+  assert.equal((await docker({ info: '["","",""]', inspection: plain })).said, "");
 });
 
 test("large incremental downloads warn without blocking promotion", () => {

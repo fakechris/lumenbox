@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { redactProxy } from "./docker-boundary.mjs";
 
 export const RELEASE_PLATFORMS = ["linux/amd64", "linux/arm64"];
 
@@ -143,27 +144,6 @@ export function publicationTarget(args, repo, version) {
   return { image, latest: image === `${repo}:${version}` ? `${repo}:latest` : undefined };
 }
 
-/** A proxy address with any account and password replaced, for printing. */
-export function redactProxy(address) {
-  return address.replace(/^([a-z][a-z0-9+.-]*:\/\/)[^/@\s]*@/i, "$1***@");
-}
-
-/**
- * Text that may carry the daemon's proxy addresses — a failed command's line, its error, its stderr —
- * with every account and password gone (INV-2014): any `scheme://user:pass@` in it, and each proxy's own
- * account however it is spelt there (as written, or decoded).
- */
-export function redactProxies(text, proxy = {}) {
-  let out = String(text ?? "").replace(/([a-z][a-z0-9+.-]*:\/\/)[^/@\s"',]*@/gi, "$1***@");
-  for (const value of Object.values(proxy)) {
-    let url;
-    try { url = new URL(value); } catch { continue; }
-    const secrets = [url.username, url.password].filter(Boolean).flatMap(raw => { try { return [raw, decodeURIComponent(raw)]; } catch { return [raw]; } });
-    for (const secret of [...new Set(secrets)].sort((a, b) => b.length - a.length)) out = out.split(secret).join("***");
-  }
-  return out;
-}
-
 /**
  * One `--driver-opt` value as buildx reads it: each value is a CSV record of `key=value` fields
  * (builder.go `csvToMap`, go-csvvalue, RFC 4180), so a value holding a comma — `no_proxy` lists
@@ -174,47 +154,22 @@ export function driverOptField(field) {
 }
 
 /**
- * The Docker daemon's own proxy, as `docker info` reports it (INV-2014). A docker-container
- * builder runs BuildKit in a container of its own, which does not inherit it: on a machine that
- * reaches Docker Hub only through that proxy, `docker pull` works and every buildx build fails at
- * the base image. Unreadable or unset is no proxy.
+ * The release builder and the multi-platform push, through `docker` — the boundary in
+ * docker-boundary.mjs, which redacts everything Docker says (INV-2014). A docker-container builder
+ * runs BuildKit in a container of its own, which does not inherit the daemon's proxy: on a machine
+ * that reaches Docker Hub only through it, `docker pull` works and every buildx build fails at the
+ * base image. So a new `lumenbox-release` builder is given the daemon's proxy, and one made before
+ * without it is named.
  */
-export function daemonProxy(run) {
-  let raw;
-  try { raw = run(["info", "--format", "[{{json .HTTPProxy}},{{json .HTTPSProxy}},{{json .NoProxy}}]"], { captureStderr: true }); }
-  catch { return {}; }
-  let values;
-  try { values = JSON.parse(String(raw)); }
-  catch { return {}; }
-  if (!Array.isArray(values)) return {};
-  const [http, https, no] = values.map(value => typeof value === "string" ? value.trim() : "");
-  return Object.fromEntries(Object.entries({ http_proxy: http, https_proxy: https, no_proxy: no }).filter(([, value]) => value));
-}
-
-/**
- * `run(args, options)` runs `docker args`; `options.captureStderr` asks that the command's stderr be
- * kept on the error rather than shown, because it may repeat the proxy. Whatever fails here is thrown
- * again with every proxy account taken out of its message and stderr: the command line a failed
- * `buildx create` reports carries the proxy as given (INV-2014).
- */
-export function publishImage(run, { image, latest, context, buildArgs }, say = console.log) {
-  const proxy = daemonProxy(run);
-  try {
-    publishWith(run, proxy, { image, latest, context, buildArgs }, say);
-  } catch (error) {
-    const stderr = error?.stderr ? String(error.stderr).trim() : "";
-    throw new Error(redactProxies(`${error instanceof Error ? error.message : String(error)}${stderr ? `\n${stderr}` : ""}`, proxy));
-  }
-}
-
-function publishWith(run, proxy, { image, latest, context, buildArgs }, say) {
+export async function publishImage(docker, { image, latest, context, buildArgs }, say = console.log) {
   const builder = "lumenbox-release";
+  const proxy = await docker.proxy();
   const proxied = proxy.http_proxy !== undefined || proxy.https_proxy !== undefined;
   let inspection;
-  try { inspection = run(["buildx", "inspect", builder]); }
+  try { inspection = await docker.run(["buildx", "inspect", builder], { capture: true }); }
   catch {
     const driverOpts = Object.entries(proxy).flatMap(([name, value]) => ["--driver-opt", driverOptField(`env.${name}=${value}`)]);
-    run(["buildx", "create", "--name", builder, "--driver", "docker-container", ...driverOpts], { captureStderr: true });
+    await docker.run(["buildx", "create", "--name", builder, "--driver", "docker-container", ...driverOpts]);
     if (proxied) say(`Builder ${builder} created with the Docker daemon's proxy (${[proxy.https_proxy, proxy.http_proxy].filter(Boolean).map(redactProxy).join(", ")}).`);
   }
   if (inspection !== undefined && !/^Driver:\s+docker-container\s*$/m.test(inspection)) {
@@ -224,15 +179,15 @@ function publishWith(run, proxy, { image, latest, context, buildArgs }, say) {
     say(`Builder ${builder} has no proxy, but the Docker daemon uses one: if the build cannot reach the registry, run \`docker buildx rm ${builder}\` and push again to recreate it with the daemon's proxy.`);
   }
   const tags = latest && latest !== image ? [image, latest] : [image];
-  run(["buildx", "build", "--builder", builder, "--platform", RELEASE_PLATFORMS.join(","), "--push", ...buildArgs, ...tags.flatMap(tag => ["-t", tag]), context]);
+  await docker.run(["buildx", "build", "--builder", builder, "--platform", RELEASE_PLATFORMS.join(","), "--push", ...buildArgs, ...tags.flatMap(tag => ["-t", tag]), context]);
 }
 
-export function publishImageDigest(run, { repo, platform, metadataFile, context, buildArgs }) {
+export function publishImageDigest(docker, { repo, platform, metadataFile, context, buildArgs }) {
   if (!RELEASE_PLATFORMS.includes(platform)) throw new Error(`Expected one release platform: ${RELEASE_PLATFORMS.join(", ")}`);
   if (!metadataFile || metadataFile.startsWith("--")) throw new Error("A Buildx metadata file is required");
   // Native CI runners are disposable. Separate writers so the second arch cannot evict the first.
   const cache = `type=registry,ref=${repo}:buildcache-${platform.split("/")[1]}`;
-  run(["buildx", "build", "--platform", platform, "--metadata-file", metadataFile,
+  return docker.run(["buildx", "build", "--platform", platform, "--metadata-file", metadataFile,
     "--cache-from", cache, "--cache-to", `${cache},mode=max`,
     "--output", `type=image,name=${repo},push-by-digest=true,name-canonical=true,push=true`, ...buildArgs, context]);
 }
