@@ -2093,7 +2093,8 @@ ${outcome.text}`;
         marker: goal,
         turnId,
         conversation,
-        how: endedHow === "waiting_confirmation" && !questionDelivered ? "empty_output" : endedHow ?? "failed", ...(stoppedBy !== undefined ? { stopReason: stoppedBy } : {}),
+        // A continuation that left a person something to answer — an approval, a question, a secret, a desktop — waits for it, said or silent (INV-2075).
+        how: confirmationPending && endedHow === "done" ? "waiting_confirmation" : endedHow ?? "failed", ...(stoppedBy !== undefined ? { stopReason: stoppedBy } : {}),
         ...(yieldedToPerson ? { yieldedToPerson: true as const } : {}),
         worked: [...toolsUsedThisTurn].some(isWorkingTool), activity: activityHash(rounds),
         cost: weightedCost(turnUsage, provider.tokenWeights ?? DEFAULT_TOKEN_WEIGHTS) + asideCost,

@@ -10,6 +10,10 @@ import type { NamedEnd } from "../host/routine-end.ts";
 import type { NamedFailure } from "../host/routine-retry.ts";
 import type { NamedStall } from "../host/routine-stall.ts";
 import { routineNotices, type RoutineNoticeDeps } from "./routine-notices.ts";
+import { rmSync } from "node:fs";
+import { join } from "node:path";
+import { ExceptionLedger, noteRoutineEnd } from "../host/exceptions.ts";
+import { tempDir } from "../testing/temp-dir.ts";
 
 const stall = (more: Partial<NamedStall>): NamedStall => ({
   slug: "watch", name: "Inbox watch", agent: "ada", since: "2026-12-03T11:54:00.000Z", at: "2026-12-03T11:54:00.000Z", count: 1, streak: 1, causes: {},
@@ -116,37 +120,162 @@ test("the stall of an urgent routine notifies both its explicit escalate room an
   assert.deepEqual(noEscalate.told.map(row => row.to), ["chris"], "owner is told once, not twice");
 });
 
-test("a routine run that fails (or gets paused after repeated failures) notifies its explicit escalate room or owner, never its business deliver chat (INV-2960)", async () => {
-  const deliverOnly = wired("chris");
-  await deliverOnly.failed({ slug: "morning-brief", name: "钉钉晨报", agent: "ada", deliver: "dingtalk:cid_customer", reason: "dws binary missing after rebuild" });
-  assert.deepEqual(deliverOnly.pushed, [], "business deliver chat must NEVER receive failure noise");
-  assert.deepEqual(deliverOnly.told.map(row => row.to), ["chris"]);
+test("one failed run that runs again tells nobody; the failure that pauses it is told once, as what needs a person, to its escalate room or owner, never its business deliver chat (INV-2816, INV-2960)", async () => {
+  const once = wired("chris");
+  await once.failed({ slug: "morning-brief", name: "钉钉晨报", agent: "ada", deliver: "dingtalk:cid_customer", escalate: "dingtalk:cid_ops", reason: "dws binary missing after rebuild" });
+  assert.deepEqual([once.pushed, once.told, once.shown], [[], [], []], "no push, nobody told, nothing on the page: it runs again at its next window");
+  assert.equal(once.pushBudget.counts("ada").exempt, 0, "and nothing counted past the daily allowance");
+  assert.match(once.logged.join("\n"), /钉钉晨报: failed \(dws binary missing after rebuild\); it runs again at its next window/);
+
+  const held = wired("chris");
+  const paused = { by: "host", at: "2026-12-07T08:00:00Z", code: "consecutive_failures", reason: "failed 3 times in a row; the last: timeout" };
+  await held.failed({ slug: "morning-brief", name: "Morning brief", agent: "ada", deliver: "dingtalk:cid_customer", reason: paused.reason, held: paused });
+  assert.deepEqual(held.pushed, [], "business deliver chat must NEVER receive failure noise");
+  assert.deepEqual(held.told.map(row => [row.to, row.why]), [["chris", { about: "routine failed: morning-brief", exempt: true, from: "ada" }]]);
+  assert.match(held.told[0]!.text, /Routine Morning brief failed and has been paused: failed 3 times in a row; the last: timeout\. Fix the cause, then turn it on again in Automations\./);
+  assert.match(held.shown.join(), /^ada: .*Morning brief/, "a pause is what needs a person");
 
   const chat = wired("chris");
-  await chat.failed({ slug: "morning-brief", name: "钉钉晨报", agent: "ada", deliver: "dingtalk:cid_customer", escalate: "dingtalk:cid_ops", reason: "dws binary missing after rebuild" });
+  await chat.failed({ slug: "morning-brief", name: "钉钉晨报", agent: "ada", deliver: "dingtalk:cid_customer", escalate: "dingtalk:cid_ops", reason: paused.reason, held: paused });
   assert.equal(chat.pushed.length, 1);
   assert.equal(chat.pushed[0]!.chatKey, "dingtalk:cid_ops");
   assert.deepEqual(chat.pushed[0]!.purpose, { kind: "notice", about: "routine failed: morning-brief", urgent: true, from: "ada" });
-  assert.match(chat.pushed[0]!.text, /定时任务「钉钉晨报」本次运行失败：dws binary missing after rebuild。/);
-  assert.equal(chat.pushBudget.counts("ada").exempt, 1, "counted as exempt so daily budget never silences a failure");
-  assert.match(chat.shown.join(), /^ada: .*钉钉晨报/);
-
-  const held = wired("chris");
-  await held.failed({
-    slug: "morning-brief", name: "Morning brief", agent: "ada", reason: "3 consecutive failures",
-    held: { by: "host", at: "2026-12-07T08:00:00Z", code: "repeated_failure", reason: "3 consecutive failures" },
-  });
-  assert.deepEqual(held.told.map(row => [row.to, row.why]), [["chris", { about: "routine failed: morning-brief", exempt: true, from: "ada" }]]);
-  assert.match(held.told[0]!.text, /Routine Morning brief failed and has been paused: 3 consecutive failures\. Fix the cause, then turn it on again in Automations\./);
+  assert.match(chat.pushed[0]!.text, /定时任务「钉钉晨报」运行失败并已被自动暂停/);
+  assert.equal(chat.pushBudget.counts("ada").exempt, 1, "counted as exempt so daily budget never silences a pause");
 
   const urgent = wired("chris");
   await urgent.failed({ slug: "monitor", name: "Monitor", agent: "ada", deliver: "feishu:oc_customer", escalate: "feishu:oc_ops", reason: "timeout", urgency: "urgent" });
-  assert.equal(urgent.pushed.length, 1);
-  assert.equal(urgent.pushed[0]!.chatKey, "feishu:oc_ops");
-  assert.deepEqual(urgent.told.map(row => row.to), ["chris"], "urgent routine failure notifies owner in addition to escalate room");
+  assert.deepEqual([urgent.pushed, urgent.told], [[], []], "an urgent routine's run says nothing by itself either: its failure window does, once (below)");
 });
 
-test("an organisation's failing routine is said from its exception episode: three failures then a success are one episode, one chat failure line with one run.failed, then one recovery line with one run.failed.resolved, agreeing on when (INV-3003)", async () => {
+/**
+ * The table (INV-2816): "keeps running", "urgent" and "needs a person" are three facts of the run, none read from another. A world of
+ * one exception ledger on disk and the notices over it; `restart` is a new process: the ledger read back, the notices wired again.
+ */
+function episodes(options: { quota?: "send" | "hold" } = {}) {
+  /** Which chats may be told, how long a chat takes to answer, what refuses (every door, or only chats, or only people), and whose agent Ada is: a test may change each as it goes. */
+  const doors = { allowed: new Set(["feishu:oc_alerts"]), refuse: false, refuseChat: false, refusePeople: false, answer: undefined as Promise<void> | undefined, owner: "chris" as string | undefined, quota: options.quota ?? "send" };
+  const dir = tempDir("routine-window-");
+  let clock = new Date("2026-12-11T09:00:00.000Z");
+  const pushed: { chatKey: string; purpose: OutboundPurpose; text: string }[] = [], told: { to: string; text: string; exempt: boolean; digest: boolean }[] = [], shown: string[] = [];
+  const admitted: { exempt: boolean; digest?: true; chatKey?: string }[] = [];
+  const pushBudget = { admit: (input: { exempt?: boolean; digest?: boolean; chatKey?: string }) => {
+    admitted.push({ exempt: input.exempt === true, ...(input.digest === true ? { digest: true as const } : {}), ...(input.chatKey !== undefined && input.chatKey.startsWith("dm:") ? { chatKey: input.chatKey } : {}) });
+    return input.exempt === true ? "send" as const : input.digest === true ? "hold" as const : doors.quota;
+  } };
+  let scheduler: Parameters<typeof routineNotices>[0] = { onLifecycle: undefined }, ledger!: InstanceType<typeof ExceptionLedger>, stop = () => {};
+  const open = () => {
+    stop();
+    ledger = new ExceptionLedger(join(dir, "exceptions.jsonl"), { now: () => clock });
+    scheduler = { onLifecycle: undefined };
+    stop = routineNotices(scheduler, {
+      noticeAllowed: ({ chatKey }: { chatKey: string }) => doors.allowed.has(chatKey),
+      followUps: { compose: () => undefined, reserve: () => {}, release: () => {}, record: () => {} }, pushBudget,
+      channels: { tryPushToChat: async (chatKey: string, text: string, purpose: OutboundPurpose) => {
+        if (doors.answer !== undefined) await doors.answer;
+        if (doors.refuse || doors.refuseChat) return { delivered: false, notSent: true, why: "the channel refused it" };
+        pushed.push({ chatKey, text, purpose }); return { delivered: true };
+      } },
+      // A person's door as reach-person.ts is: the same quota, past it (or asked to) kept for the digest — taken, not sent.
+      reach: { ownerOf: () => (doors.owner !== undefined ? { id: doors.owner } : undefined), tell: async (to: string, text: string, why: { exempt?: boolean; digest?: boolean }) => {
+        if (doors.refuse || doors.refusePeople) return { delivered: false, why: "the channel refused it" };
+        const digest = pushBudget.admit({ chatKey: `dm:${to}`, exempt: why.exempt === true, digest: why.digest === true }) === "hold";
+        told.push({ to, text, exempt: why.exempt === true, digest }); return digest ? { delivered: true, digest: true } : { delivered: true };
+      } },
+      principals: { list: () => [{ id: "chris" }, { id: "lin" }], roleOf: (id: string) => (id === "lin" ? "admin" : "driver") }, registry: { tryGet: () => ({ profile: { name: "Ada" } }), box: { id: "box-1" } },
+      broadcast: (event: { message: string }) => { shown.push(event.message); }, localeOfPerson: () => "en", log: () => {},
+      orchestrator: { exceptions: ledger, spendLimits: { alertsOnly: () => false }, scheduler: { intake: undefined }, bus: {}, registry: { tryGet: () => ({ profile: { name: "Ada" } }), box: { id: "box-1" }, readTranscript: () => [] }, settleIn: async () => {}, replyForMessage: () => "" },
+    } as unknown as RoutineNoticeDeps);
+  };
+  open();
+  const settle = async () => { await new Promise(resolve => setImmediate(resolve)); await new Promise(resolve => setImmediate(resolve)); };
+  /** One run of `watch` ended: its ledger line first, then the scheduler's failure, as schedule.ts does. */
+  const run = async (failed: Omit<NamedFailure, "slug" | "name" | "agent" | "reason"> | undefined) => {
+    noteRoutineEnd(ledger, "watch", "ada", failed ? "failed" : "done", failed ? "the API said 500" : undefined);
+    if (failed) scheduler.onLifecycle!({ kind: "failed", failure: { slug: "watch", name: "Inbox watch", agent: "ada", reason: "the API said 500", ...failed } });
+    await settle();
+    clock = new Date(clock.getTime() + 10 * 60_000);
+  };
+  return { doors, ledger: () => ledger, pushed, told, shown, admitted, run, settle, restart: open, done: () => { stop(); rmSync(dir, { recursive: true, force: true }); } };
+}
+
+test("the alert table: a run that will retry is on its record only; a window that keeps running is one ordinary notice and one recovery, on the daily quota; an urgent routine's window is one urgent alert to its group and its person; a pause needs a person (INV-2816)", async () => {
+  const single = episodes();
+  try {
+    await single.run({});
+    await single.run(undefined);
+    assert.deepEqual([single.pushed, single.told, single.shown], [[], [], []], "an ordinary routine whose failure will be retried: run record only, and no recovery for a window never said");
+  } finally { single.done(); }
+
+  const keeps = episodes();
+  try {
+    for (let n = 0; n < 3; n++) await keeps.run({ continuing: true, escalate: "feishu:oc_alerts" });
+    await keeps.run(undefined);
+    assert.deepEqual(keeps.pushed.map(row => [row.chatKey, row.purpose.kind === "notice" && row.purpose.urgent === true]), [["feishu:oc_alerts", false], ["feishu:oc_alerts", false]]);
+    assert.match(keeps.pushed[0]!.text, /「Inbox watch」运行失败：the API said 500。它不会被暂停/);
+    assert.match(keeps.pushed[1]!.text, /「Inbox watch」已恢复正常：.*连续失败 3 次/);
+    assert.deepEqual(keeps.admitted, [{ exempt: false }, { exempt: false }], "both counted on the agent's day");
+    assert.deepEqual([keeps.told, keeps.shown], [[], []], "information: nobody else, nothing on the page");
+  } finally { keeps.done(); }
+
+  const urgent = episodes();
+  try {
+    for (let n = 0; n < 2; n++) await urgent.run({ urgency: "urgent", escalate: "feishu:oc_alerts" });
+    assert.deepEqual(urgent.pushed.map(row => [row.chatKey, row.purpose.kind === "notice" && row.purpose.urgent === true]), [["feishu:oc_alerts", true]], "one urgent alert for the window, not one a run");
+    assert.deepEqual(urgent.told.map(row => [row.to, row.exempt]), [["chris", true]], "and its person, as every urgent path tells both");
+    assert.deepEqual(urgent.shown, [], "urgent is not 'needs a person': nothing lights Needs you");
+  } finally { urgent.done(); }
+
+  const paused = episodes();
+  try {
+    await paused.run({ held: { by: "host", at: "2026-12-11T09:00:00Z", code: "consecutive_failures", reason: "failed 3 times in a row" }, escalate: "feishu:oc_alerts" });
+    assert.deepEqual(paused.pushed.map(row => [row.chatKey, row.purpose.kind === "notice" && row.purpose.urgent === true]), [["feishu:oc_alerts", true]]);
+    assert.match(paused.pushed[0]!.text, /已被自动暂停/);
+    assert.equal(paused.shown.length, 1, "a pause is what needs a person");
+  } finally { paused.done(); }
+});
+
+test("an ordinary notice is counted on the daily quota: past it, the failure and the recovery are both held for the digest, not pushed (INV-2816)", async () => {
+  const world = episodes({ quota: "hold" });
+  try {
+    await world.run({ continuing: true, escalate: "feishu:oc_alerts" });
+    await world.run(undefined);
+    assert.deepEqual(world.admitted, [{ exempt: false }, { exempt: false, digest: true }], "the failure asked the quota; its recovery follows it into the digest");
+    assert.deepEqual(world.pushed, [], "and neither was sent");
+  } finally { world.done(); }
+});
+
+test("a recovery is said from the mark its window's notice left on the episode, across a restart: said when the opening was, never when it was not (INV-2816)", async () => {
+  const keeps = episodes();
+  try {
+    await keeps.run({ continuing: true, escalate: "feishu:oc_alerts" });
+    keeps.restart();
+    await keeps.run(undefined);
+    assert.deepEqual(keeps.pushed.map(row => row.chatKey), ["feishu:oc_alerts", "feishu:oc_alerts"], "the window's notice, then — after the restart — its recovery, in the same group");
+    assert.deepEqual(keeps.told, []);
+    assert.match(keeps.pushed[1]!.text, /已恢复正常/);
+  } finally { keeps.done(); }
+
+  const pauses = episodes();
+  try {
+    await pauses.run({}); // pause-after 3, first failure: not a window anybody is told of
+    pauses.restart();
+    await pauses.run(undefined);
+    assert.deepEqual([pauses.pushed, pauses.told], [[], []], "no failure notice, so no recovery either");
+  } finally { pauses.done(); }
+});
+
+test("an urgent routine that never pauses: its window is one urgent alert to its alerts group and to its person, like every urgent path (INV-2816)", async () => {
+  const world = episodes();
+  try {
+    for (let n = 0; n < 3; n++) await world.run({ continuing: true, urgency: "urgent", escalate: "feishu:oc_alerts" });
+    await world.run(undefined);
+    assert.deepEqual(world.pushed.map(row => [row.chatKey, row.purpose.kind === "notice" && row.purpose.urgent === true]), [["feishu:oc_alerts", true], ["feishu:oc_alerts", false]], "one urgent alert, then one ordinary recovery");
+    assert.deepEqual(world.told.map(row => [row.to, row.exempt]), [["chris", true], ["chris", false]], "the person hears the alert too, and so its recovery");
+  } finally { world.done(); }
+});
+
+for (const organisation of [true, false]) test(`${organisation ? "an organisation's failing routine" : "a routine a person set never to pause (K = 0)"} is said from its exception episode: three failures then a success are one episode, one ordinary chat failure line with one run.failed, then one recovery line with one run.failed.resolved, agreeing on when (INV-3003, INV-2816)`, async () => {
   const { join } = await import("node:path");
   const { ExceptionLedger, noteRoutineEnd } = await import("../host/exceptions.ts");
   const { Outbox } = await import("../host/outbox.ts");
@@ -155,24 +284,24 @@ test("an organisation's failing routine is said from its exception episode: thre
   const dir = tempDir("routine-episode-");
   let clock = new Date("2026-12-11T09:00:00.000Z");
   const ledger = new ExceptionLedger(join(dir, "exceptions.jsonl"), { now: () => clock });
-  const told: string[] = [], hooked: { type: string; occurredAt?: string }[] = [];
+  const told: string[] = [], hooked: { type: string; occurredAt?: string }[] = [], loud: unknown[] = [];
   const scheduler: Parameters<typeof routineNotices>[0] = { onLifecycle: undefined };
   const orchestrator = {
-    exceptions: ledger, spendLimits: { alertsOnly: () => true }, scheduler: { intake: undefined }, bus: {}, registry: { tryGet: () => ({ profile: { name: "Ada" } }), box: { id: "box-1" }, readTranscript: () => [] },
+    exceptions: ledger, spendLimits: { alertsOnly: () => organisation }, scheduler: { intake: undefined }, bus: {}, registry: { tryGet: () => ({ profile: { name: "Ada" } }), box: { id: "box-1" }, readTranscript: () => [] },
     settleIn: async () => {}, replyForMessage: () => "",
   };
   routineNotices(scheduler, {
     followUps: { compose: () => undefined, reserve: () => {}, release: () => {}, record: () => {} }, pushBudget: new PushBudget(),
     channels: { tryPushToChat: async () => ({ delivered: true }) },
-    reach: { ownerOf: () => ({ id: "chris" }), tell: async (_to: string, text: string) => { told.push(text); return { delivered: true }; } },
+    reach: { ownerOf: () => ({ id: "chris" }), tell: async (_to: string, text: string, why: { exempt?: boolean }) => { told.push(text); if (why.exempt) loud.push(why); return { delivered: true }; } },
     principals: { list: () => [{ id: "chris" }], roleOf: () => "admin" }, registry: { tryGet: () => ({ profile: { name: "Ada" } }), box: { id: "box-1" } },
-    broadcast: () => {}, localeOfPerson: () => "en", log: () => {}, orchestrator, eventsPath: join(dir, "events.jsonl"),
+    broadcast: (event: unknown) => { loud.push(event); }, localeOfPerson: () => "en", log: () => {}, orchestrator, eventsPath: join(dir, "events.jsonl"),
   } as unknown as RoutineNoticeDeps);
   const help = startHelpWebhook({ home: dir, envUrl: "https://hooks.example/", origin: () => undefined, outbox: new Outbox(join(dir, "outbox.jsonl")), enabled: () => true, turns: new Set(),
     chatDoor: () => undefined, log: () => {}, now: () => clock, host: { exceptions: ledger, policy: { pending: () => [] }, bus: { pausedChains: () => [] } }, registry: { tryGet: () => ({ profile: { name: "Ada" } }) },
     sender: { send: async input => { const event = JSON.parse(input.text) as { type: string; occurredAt?: string }; hooked.push(event); return { delivered: true }; }, retry: async () => {} } });
   const settle = () => new Promise(resolve => setImmediate(resolve));
-  const failure: NamedFailure = { slug: "watch", name: "Inbox watch", agent: "ada", reason: "the API said 500", continuing: true };
+  const failure: NamedFailure = { slug: "watch", name: "Inbox watch", agent: "ada", reason: "the API said 500", continuing: true, ...(organisation ? { backsOff: true as const } : {}) };
   const opened = clock.toISOString();
   for (let n = 0; n < 3; n++) {
     noteRoutineEnd(ledger, "watch", "ada", "failed", "the API said 500");
@@ -185,6 +314,8 @@ test("an organisation's failing routine is said from its exception episode: thre
   assert.equal(ledger.list().filter(entry => entry.kind === "routine").length, 1, "one episode");
   assert.equal(told.length, 2, "one failure line and one recovery line");
   assert.match(told[0]!, /Inbox watch failed: the API said 500\. It is not paused/);
+  assert.equal(/waits longer between runs/.test(told[0]!), organisation, "only an organisation's routine backs off, and only its words say so");
+  assert.deepEqual(loud, [], "information, not something that needs anybody: never past the daily allowance, never on the page");
   assert.match(told[1]!, /Inbox watch is running well again: after 3 failed runs in a row since 2026-12-11 09:00/);
   assert.deepEqual(hooked.map(event => event.type), ["run.failed", "run.failed.resolved"]);
   assert.equal(hooked[0]!.occurredAt, opened, "the webhook's window opened when the episode did");
@@ -211,7 +342,7 @@ test("an unapproved room gets no lifecycle notices even when it has a valid addr
   const room = wired();
   const common = { agent: "ada", slug: "watch", name: "Sensitive", deliver: "im:private", escalate: "im:private", reason: "Sensitive" };
   await room.explain(stall({ ...common, urgency: "urgent" }));
-  await room.failed(common);
+  await room.failed({ ...common, held: { by: "host", at: "2026-12-07T08:00:00Z", code: "consecutive_failures", reason: "failed 3 times in a row" } });
   await room.ended({ ...common, code: "until", value: "2026-12-01" });
   room.idle(common.deliver);
   await new Promise(resolve => setImmediate(resolve));
@@ -222,7 +353,117 @@ test("an unapproved room gets no lifecycle notices even when it has a valid addr
 
 test("an explicit administrator audience gets a review prompt, not private details", async () => {
   const room = wired("owner");
-  await room.failed({ agent: "ada", slug: "sensitive", name: "sensitive", escalate: "admins", reason: "sensitive" });
+  await room.failed({ agent: "ada", slug: "sensitive", name: "sensitive", escalate: "admins", reason: "sensitive", held: { by: "host", at: "2026-12-07T08:00:00Z", code: "consecutive_failures", reason: "failed 3 times in a row" } });
   assert.deepEqual(room.told.map(row => row.to), ["chris", "lin"]);
   assert.doesNotMatch(JSON.stringify(room.told), /sensitive/);
+});
+
+test("a window is marked only when its notice was taken, with where it actually went: refused, nothing is marked and no recovery follows a restart (INV-2816)", async () => {
+  const world = episodes();
+  try {
+    world.doors.refuse = true;
+    await world.run({ continuing: true, escalate: "feishu:oc_alerts" });
+    assert.equal(world.ledger().list()[0]?.notifiedAt, undefined, "the channel refused the failure notice: not marked");
+    world.doors.refuse = false;
+    world.restart();
+    await world.run(undefined);
+    assert.deepEqual([world.pushed, world.told], [[], []], "nobody heard of the failure, so nobody hears it is over");
+  } finally { world.done(); }
+});
+
+for (const taken of [true, false]) test(`a failure notice still being sent when its routine runs well again: once the chat ${taken ? "takes it, its recovery follows, once" : "refuses it, no recovery is said"} (INV-2816)`, async () => {
+  const world = episodes();
+  try {
+    world.doors.owner = undefined;
+    let answer = () => {};
+    world.doors.answer = new Promise(resolve => { answer = resolve; });
+    await world.run({ continuing: true, escalate: "feishu:oc_alerts" });
+    await world.run(undefined);
+    assert.notEqual(world.ledger().list()[0]?.resolvedAt, undefined, "the window closed first");
+    assert.deepEqual([world.pushed, world.told], [[], []], "and nothing is said over before the failure itself is");
+    if (!taken) world.doors.refuse = true;
+    answer();
+    await world.settle();
+    assert.deepEqual(world.pushed.map(row => row.purpose.kind === "notice" && row.purpose.about), taken ? ["routine failed: watch", "routine running again: watch"] : []);
+
+    // The next window is its own: said and closed once more, with nothing left over from the first.
+    world.doors.answer = undefined; world.doors.refuse = false; world.pushed.length = 0;
+    await world.run({ continuing: true, escalate: "feishu:oc_alerts" });
+    await world.run(undefined);
+    assert.equal(world.pushed.length, 2);
+  } finally { world.done(); }
+});
+
+test("a window said to its person because its group could not be told records that person; its recovery goes to them even once the group may be told (INV-2816)", async () => {
+  const world = episodes();
+  try {
+    world.doors.allowed.clear();
+    await world.run({ continuing: true, escalate: "feishu:oc_alerts" });
+    assert.deepEqual(world.told.map(row => row.to), ["chris"], "the group was not authorized: its person was told");
+    assert.deepEqual(world.ledger().list()[0]?.notifiedTo, [{ person: "chris" }], "and that is what the episode records, not the configured group");
+    world.doors.allowed.add("feishu:oc_alerts");
+    world.restart();
+    await world.run(undefined);
+    assert.deepEqual(world.pushed, [], "the group never saw the failure, so it does not get the recovery");
+    assert.deepEqual(world.told.map(row => row.to), ["chris", "chris"]);
+    assert.match(world.told[1]!.text, /running well again/);
+  } finally { world.done(); }
+});
+
+test("a window said in its group records the group; its recovery is checked against that group's authorization again, and not rerouted (INV-2816)", async () => {
+  const world = episodes();
+  try {
+    await world.run({ continuing: true, escalate: "feishu:oc_alerts" });
+    assert.deepEqual(world.ledger().list()[0]?.notifiedTo, [{ chat: "feishu:oc_alerts" }]);
+    world.doors.allowed.clear();
+    await world.run(undefined);
+    assert.deepEqual([world.pushed.length, world.told], [1, []], "no longer authorized there: no recovery to it, and nobody else instead");
+  } finally { world.done(); }
+});
+
+for (const [group, person] of [["takes", "refuses"], ["refuses", "takes"], ["refuses", "refuses"]] as const) {
+  test(`an urgent alert its group ${group} and its person ${person}: the episode records exactly who took it, and the recovery goes to exactly them (INV-2816)`, async () => {
+    const world = episodes();
+    try {
+      world.doors.refuseChat = group === "refuses";
+      world.doors.refusePeople = person === "refuses";
+      await world.run({ continuing: true, urgency: "urgent", escalate: "feishu:oc_alerts" });
+      const took = [...(group === "takes" ? [{ chat: "feishu:oc_alerts" }] : []), ...(person === "takes" ? [{ person: "chris" }] : [])];
+      assert.deepEqual(world.ledger().list()[0]?.notifiedTo, took.length > 0 ? took : undefined);
+      Object.assign(world.doors, { refuseChat: false, refusePeople: false });
+      world.restart();
+      const before = { pushed: world.pushed.length, told: world.told.length };
+      await world.run(undefined);
+      assert.deepEqual(world.pushed.slice(before.pushed).map(row => row.chatKey), group === "takes" ? ["feishu:oc_alerts"] : []);
+      assert.deepEqual(world.told.slice(before.told).map(row => row.to), person === "takes" ? ["chris"] : []);
+    } finally { world.done(); }
+  });
+}
+
+test("an agent nobody owns: its window goes to the admins, recorded by name; an owner added before it recovers does not get a recovery for a failure they never saw (INV-2816)", async () => {
+  const world = episodes();
+  try {
+    world.doors.owner = undefined;
+    world.doors.allowed.clear();
+    await world.run({ continuing: true, escalate: "feishu:oc_alerts" });
+    assert.deepEqual(world.told.map(row => row.to), ["lin"], "no owner: the admins were told");
+    assert.deepEqual(world.ledger().list()[0]?.notifiedTo, [{ person: "lin" }], "recorded as the admin who took it, not as 'owner'");
+    world.doors.owner = "chris";
+    world.restart();
+    await world.run(undefined);
+    assert.deepEqual(world.told.map(row => row.to), ["lin", "lin"], "the recovery goes to lin, who saw the failure; chris is not told");
+  } finally { world.done(); }
+});
+
+test("a window kept only for the digest is recorded as accepted for the digest, not as delivered, and its recovery goes through the digest too (INV-2816)", async () => {
+  const world = episodes({ quota: "hold" });
+  try {
+    await world.run({ continuing: true, escalate: "feishu:oc_alerts" });
+    assert.deepEqual(world.ledger().list()[0]?.notifiedTo, [{ chat: "feishu:oc_alerts", digest: true }]);
+    world.doors.quota = "send"; // the quota is back the next day: the recovery still follows its failure into the digest
+    world.restart();
+    await world.run(undefined);
+    assert.deepEqual(world.pushed, [], "neither the failure nor the recovery was sent on its own");
+    assert.deepEqual(world.admitted.at(-1), { exempt: false, digest: true });
+  } finally { world.done(); }
 });

@@ -30,7 +30,8 @@ import type { OutboundPurpose } from "./outbound.ts";
 import type { Principal, Principals } from "./principals.ts";
 import type { PushBudget } from "./push-budget.ts";
 
-export interface Reached { delivered: boolean; why?: string }
+/** `digest`: kept for the day's digest, not sent; `delivered` stays true for the callers that only ask whether it was taken. */
+export interface Reached { delivered: boolean; why?: string; digest?: true }
 
 export interface PersonReachDeps {
   registry: Pick<AgentRegistry, "tryGet" | "boxOf">;
@@ -94,13 +95,13 @@ export class PersonReach {
    * chat's digest like any other. `exempt`: it needs the person (a decision, their agent being
    * ready) and is never held.
    */
-  async tell(principalId: string, text: string, why: { helpId?: string; about: string; from?: string; exempt?: boolean }): Promise<Reached> {
+  async tell(principalId: string, text: string, why: { helpId?: string; about: string; from?: string; exempt?: boolean; digest?: boolean }): Promise<Reached> {
     const address = this.addressOf(principalId);
     if (address === undefined) return { delivered: false, why: `${principalId} holds no identity on a channel whose bot can write to them` };
     const { chatKey } = address;
-    if (this.deps.budget.admit({ ...(why.from !== undefined ? { agentId: why.from } : {}), chatKey, text, exempt: why.exempt === true }) === "hold") {
+    if (this.deps.budget.admit({ ...(why.from !== undefined ? { agentId: why.from } : {}), chatKey, text, exempt: why.exempt === true, digest: why.digest === true }) === "hold") {
       this.deps.log(`message from ${why.from} to ${principalId} held for today's digest: past its ${this.deps.budget.perDayOf(why.from!)}-a-day allowance`);
-      return { delivered: true, why: "held for today's digest: past the agent's daily allowance" };
+      return { delivered: true, digest: true, why: "held for today's digest: past the agent's daily allowance" };
     }
     const sent = await (this.deps.push(chatKey, text, { kind: "notice", about: why.about,
       ...(why.helpId ? { help: { id: why.helpId, person: principalId } } : {}), ...(why.exempt === true ? { urgent: true } : {}), ...(why.from !== undefined ? { from: why.from } : {}) })

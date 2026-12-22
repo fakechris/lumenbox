@@ -171,8 +171,10 @@ test("a routine missing a credential is skipped and paused before it starts, and
 });
 
 test("a run that ends done breaks the streak; K is a setting and 0 never pauses", async () => {
-  const f = fixture(null, [fail("a"), fail("b"), async () => ({ result: "done" }), fail("c"), fail("d")]);
+  const f = fixture(null, [fail("a"), fail("b"), async () => ({ result: "done" }), fail("c"), fail("d"), fail("e")]);
   const scheduler = f.make();
+  const said: string[] = [];
+  scheduler.onLifecycle = event => { if (event.kind === "failed") said.push(event.failure.continuing ? "continuing" : "on its own"); };
   for (let window = 0; window < 5; window += 1) {
     await scheduler.tick();
     await settle();
@@ -184,6 +186,8 @@ test("a run that ends done breaks the streak; K is a setting and 0 never pauses"
   await scheduler.tick();
   await settle();
   assert.equal(scheduler.holds.holdOf("hourly"), undefined, "0 turns the pause off");
+  // What is said of a failure follows: below K the run is on its own (told nobody), with 0 it is a window's (INV-2816).
+  assert.deepEqual(said, ["on its own", "on its own", "on its own", "on its own", "continuing"], "a, b, c, d below K; e with K = 0");
   assert.throws(() => scheduler.setPauseAfter(-1));
 });
 

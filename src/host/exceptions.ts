@@ -74,8 +74,10 @@ export interface ExceptionEntry {
   resolvedAt?: string;
   resolution?: "succeeded" | "dismissed";
   resolvedBy?: string;
-  /** Handed to a person (Hand to me): a decision on the attention strip until resolved. */
+  /** Handed to a person (Hand to me): a decision on the attention strip until resolved. A routine's failure window: when it was said (INV-2816). */
   notifiedAt?: string;
+  /** Each place a routine's failure window was taken, as it was then, so its recovery goes to exactly those, after a restart too. */
+  notifiedTo?: NoticeTaken[];
   handedAt?: string;
   handedBy?: string;
   retriedAt?: string;
@@ -91,6 +93,9 @@ export interface ExceptionEntry {
   outcome?: RunOutcome;
   work?: RoutineWork;
 }
+
+/** One place a notice was taken (INV-2816): a chat, or one person; `digest` when it was kept for the day's digest — accepted, not sent. */
+export interface NoticeTaken { chat?: string; person?: string; digest?: true }
 
 export type RunOutcome = "failed" | "blocked" | "unreported";
 /** An episode opened (the first failure of its window) or closed: what the help webhook hears (help-events.ts, INV-3000). */
@@ -125,7 +130,7 @@ type Line =
   | { e: "resolved"; key: string; at: string; how: "succeeded" | "dismissed"; by?: string; reason?: string }
   /** Written by the first help webhook (INV-2999), which INV-3000 folded into the outbox; read and ignored. */
   | { e: "webhook"; key: string; at: string }
-  | { e: "notified"; key: string; at: string }
+  | { e: "notified"; key: string; at: string; to?: NoticeTaken[] }
   | { e: "handed" | "retried"; key: string; at: string; by: string };
 
 const cut = (text: string, n = 300) => text.replace(/\s+/g, " ").trim().slice(0, n);
@@ -193,11 +198,12 @@ export class ExceptionLedger {
     return true;
   }
 
-  notified(receipt: string): void {
+  /** `to`: each place it was taken, which the next word on this episode goes to as well (a routine's recovery). */
+  notified(receipt: string, to?: NoticeTaken[]): void {
     const id = receipt.split(".")[0]!;
     const entry = this.get(id);
     if (entry?.notifiedAt || (entry?.help && shiftNotice(id, entry.help) !== receipt)) return;
-    this.act(id, key => ({ e: "notified", key, at: this.now().toISOString() }));
+    this.act(id, key => ({ e: "notified", key, at: this.now().toISOString(), ...(to !== undefined ? { to } : {}) }));
   }
 
   constructor(
@@ -396,7 +402,7 @@ export class ExceptionLedger {
         if (open.help) { open.help.duty ??= []; open.help.duty.push(line.change); }
       }
       else if (line.e === "webhook") continue;
-      else if (line.e === "notified") open.notifiedAt = line.at;
+      else if (line.e === "notified") Object.assign(open, { notifiedAt: line.at, ...(line.to !== undefined ? { notifiedTo: line.to } : {}) });
       else if (line.e === "handed") Object.assign(open, { handedAt: line.at, handedBy: line.by });
       else Object.assign(open, { retriedAt: line.at, retriedBy: line.by });
     }
@@ -424,7 +430,8 @@ export class ExceptionLedger {
         ...(entry.urgent === true ? { urgent: true } : {}), ...(entry.notice === true ? { notice: true } : {}) };
       kept.push(JSON.stringify({ e: "failed", key, at: entry.firstAt, ...(entry.jobIds ? { jobIds: entry.jobIds } : {}), ...failure, ...skip }));
       for (let n = 1; n < (entry.skip !== undefined ? Math.min(entry.attempt, 2) : entry.attempt); n++) kept.push(JSON.stringify({ e: "failed", key, at: entry.at, ...failure, ...skip }));
-      if (entry.notifiedAt !== undefined) kept.push(JSON.stringify({ e: "notified", key, at: entry.notifiedAt }));
+      const to = entry.notifiedTo !== undefined ? { to: entry.notifiedTo } : {};
+      if (entry.notifiedAt !== undefined) kept.push(JSON.stringify({ e: "notified", key, at: entry.notifiedAt, ...to }));
       if (entry.handedAt !== undefined) kept.push(JSON.stringify({ e: "handed", key, at: entry.handedAt, by: entry.handedBy }));
       if (entry.retriedAt !== undefined) kept.push(JSON.stringify({ e: "retried", key, at: entry.retriedAt, by: entry.retriedBy }));
       if (entry.display) kept.push(JSON.stringify({ e: "display", entries: [{ key, id: entry.id }], ...entry.display }));

@@ -7,9 +7,9 @@
  *
  * The gate records who answered (`decider`, auth.ts `deciderOf`: `user:<person>`, and for a device
  * `user:<person> device:<id>`) and tells everyone that it settled (approval-ending.ts; the page through
- * approval-broadcast.ts — nothing here announces it, INV-2849), and the agent is told — unless the
- * harness continues by itself (an extension's confirmation, INV-861) or the call is parked and resumes
- * on its own.
+ * approval-broadcast.ts — nothing here announces it, INV-2849), and the work that asked is told — unless
+ * the harness continues by itself (an extension's confirmation, INV-861), the call is parked and resumes
+ * on its own, or no work asked (a routine's run: its next run finds the grant, INV-2873).
  */
 
 import { MAIN_CONVERSATION } from "../agents/registry.ts";
@@ -46,11 +46,14 @@ export function answerApproval(deps: ApprovalAnswerDeps, input: { id: string; al
     // An extension's confirmation is continued by the harness itself (INV-861): the agent hears the result from there,
     // and a "go ahead" here would send it to retry nothing.
     if (waiting.local?.kind === "folder") deps.deliverSystem(waiting.agentId, folderAnswerNote(undefined), waiting.local.conversation ?? MAIN_CONVERSATION);
-    else if (waiting.harnessResumes !== true && !parked) {
+    // The answer goes back to the work that asked (`returnTo`), the only record that anybody waits on it. A turn with no
+    // work — a routine's run, a listener's — asked and ended; its answer stays on the record, where its next run's same
+    // call finds the grant, and is not handed to whatever the main conversation is doing (INV-2873).
+    else if (waiting.harnessResumes !== true && !parked && waiting.returnTo !== undefined) {
       deps.deliverSystem(
         waiting.agentId,
         input.allow ? approvedCallNotice(waiting.description, input.scope) : `[The person refused it: ${waiting.description}. Do not retry it; do without, or say what cannot be done.]`,
-        waiting.returnTo?.conversation ?? MAIN_CONVERSATION, waiting.returnTo?.work,
+        waiting.returnTo.conversation, waiting.returnTo.work,
         undefined, undefined, undefined, waiting.chatModel ? { chatModel: waiting.chatModel } : undefined,
       );
     }

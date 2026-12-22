@@ -626,7 +626,9 @@ function chatApprovals() {
   return {
     told,
     ask(command: string): string {
-      const decision = gate.check({ kind: "tool", agentId: "agent-1", agentName: "Ada", tool: "bash", input: { command } });
+      // Asked by a person's turn, so by its work: the answer has somewhere to go back to (INV-2873).
+      const returnTo = { work: { id: `w-${command}`, owner: "agent-1", conversation: "main", generation: 1, epoch: 0 }, conversation: "main" };
+      const decision = gate.check({ kind: "tool", agentId: "agent-1", agentName: "Ada", tool: "bash", input: { command }, returnTo });
       return (!decision.allow && decision.approval?.id) as string;
     },
     outside: () => gate.requestConfirmation({ agentId: "agent-1", agentName: "Ada", description: "send" }).id,

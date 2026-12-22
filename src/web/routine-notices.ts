@@ -26,8 +26,8 @@ import type { PersonReach } from "../host/reach-person.ts";
 import { outboundRedactor } from "../host/redact-outbound.ts";
 import { explainEnd } from "../host/routine-end.ts";
 import { explainIdlePause } from "../host/routine-idle.ts";
-import { explainFailure, explainRecovery, type NamedFailure } from "../host/routine-retry.ts";
-import type { EpisodeChange, ExceptionEntry } from "../host/exceptions.ts";
+import { explainFailure, recoveryText, type NamedFailure } from "../host/routine-retry.ts";
+import type { EpisodeChange, ExceptionEntry, NoticeTaken } from "../host/exceptions.ts";
 import { routineOfKey } from "../host/routine-ledger.ts";
 import { explainStall } from "../host/routine-stall.ts";
 import type { Scheduler } from "../host/schedule.ts";
@@ -123,7 +123,9 @@ export function routineNotices(scheduler: Pick<Scheduler, "onLifecycle">, deps: 
     const people = owner !== undefined ? [owner.id] : deps.principals.list().filter(person => deps.principals.roleOf(person.id) === "admin").map(person => person.id);
     const sent = await Promise.all(people.map(id => deps.reach.tell(id, (owner ? text : review)(deps.localeOfPerson(id)), {
       about: owner ? about : "routine notice", ...(exempt ? { exempt } : {}), ...(agentId !== undefined ? { from: agentId } : {}) })));
-    return sent.find(result => result.delivered) ?? sent[0] ?? { delivered: false, why: "its agent is no one person's and there is no admin to tell" };
+    // Who took it, each by their own id as resolved now: the owner, or the admins when there was none.
+    const took = people.flatMap((person, n) => sent[n]!.digest ? [{ person, digest: true as const }] : sent[n]!.delivered ? [{ person }] : []);
+    return { ...(sent.find(result => result.delivered) ?? sent[0] ?? { delivered: false, why: "its agent is no one person's and there is no admin to tell" }), took };
   };
   const ledger = deps.orchestrator?.exceptions;
   let stopped = false, stopHelp: (() => void) | undefined;
@@ -135,6 +137,15 @@ export function routineNotices(scheduler: Pick<Scheduler, "onLifecycle">, deps: 
     toPeople: (agentId, text, about) => toPeople(about, true)(agentId, text),
     ...(deps.vault !== undefined ? { redact: text => outboundRedactor(deps.vault!.heldValues())(text) } : {}),
   });
+  /**
+   * An ordinary notice in a chat: information, not something that needs anybody (docs/121 §3). Counted on its agent's day like
+   * any push, and kept for the digest past it; never urgent, never on the page.
+   */
+  const noticeChat = (about: string, digest = false) => async (chatKey: string, text: string, agentId?: string): Promise<{ delivered: boolean; digest?: true; why?: string }> => {
+    // Kept for the digest is taken, not sent: it reaches the chat with the digest. `digest`: kept there whatever is left today.
+    if (deps.pushBudget.admit({ ...(agentId !== undefined ? { agentId } : {}), chatKey, text, digest }) === "hold") return { delivered: false, digest: true, why: "kept for today's digest" };
+    return channels.tryPushToChat(chatKey, text, { kind: "notice", about, ...(agentId !== undefined ? { from: agentId } : {}) });
+  };
   const urgentChat = (about: string) => (chatKey: string, text: string, agentId?: string) => {
     deps.pushBudget.admit({ ...(agentId !== undefined ? { agentId } : {}), chatKey, text, exempt: true });
     return channels.tryPushToChat(chatKey, text, { kind: "notice", about, urgent: true, ...(agentId !== undefined ? { from: agentId } : {}) });
@@ -152,31 +163,64 @@ export function routineNotices(scheduler: Pick<Scheduler, "onLifecycle">, deps: 
   const localeOf = (chatKey: string) => resolveLocale({ channelType: chatKey.split(":")[0] });
 
   /**
-   * An organisation's failing routine is said from its exception episode (INV-3003): the same episode the help webhook sends as
-   * `run.failed` and `run.failed.resolved`, so the chat and the webhook are two outputs of one window and agree on when it opened
-   * and closed. The scheduler's own failure only lends the words and the route (its name, its escalation chat).
+   * A routine's failure window, said from its exception episode: the same episode the help webhook sends as `run.failed` and
+   * `run.failed.resolved`, so the chat and the webhook are two outputs of one window and agree on when it opened and closed
+   * (INV-3003). Three facts, each the run's own and none read from another (INV-2816):
+   * - it keeps running (`continuing`: its failures never pause it): its window is said once, as an ordinary notice;
+   * - its file says its events are urgent: its window is said once, as an urgent alert, to whom every urgent thing goes;
+   * - it was paused (`held`): that is what needs a person, said by the run itself below, not here.
+   * A window's notice is marked on its episode (`notified`) with each place that took it, as it was then: its chat, its person,
+   * or each admin when it had none; a place that kept it for the digest is marked so — taken, not sent. A refusal or no door
+   * marks nothing. Its recovery goes to exactly those places, through the digest where the failure did, each if it may still be
+   * told there; the recipients are never worked out again — so a restart, or an owner or a chat added since, changes nothing.
    */
   const lastFailure = new Map<string, NamedFailure>();
-  const continuous = (agent: string | undefined) => agent !== undefined && deps.orchestrator?.spendLimits?.alertsOnly?.(agent) === true;
+  /**
+   * Each open window's failure notice and who took it, by episode, while this process runs. A door may answer only after the
+   * routine has run well again and its window closed, when the episode takes no more marks: the recovery waits for that
+   * answer, so it is said after the failure and to whoever took it, and to nobody when nobody did.
+   */
+  const saying = new Map<string, Promise<NoticeTaken[]>>();
   const sayEpisode = (entry: ExceptionEntry, change: EpisodeChange) => {
-    if (entry.kind !== "routine" || entry.outcome !== "failed" || !continuous(entry.agent)) return;
+    if (entry.kind !== "routine" || entry.outcome !== "failed") return;
     const { slug, boxId = deps.registry.box.id } = routineOfKey(entry.subject);
     const key = JSON.stringify([boxId, entry.agent, slug]);
     queueMicrotask(() => { // the run's own failure, with its route, is lent right after the episode is written
       const failure = lastFailure.get(key), name = failure?.name ?? slug;
-      const escalationChat = route({ slug, boxId, agent: entry.agent }, "escalate", failure?.escalate);
+      const source = { slug, boxId, ...(entry.agent !== undefined ? { agent: entry.agent } : {}) };
+      const agent = entry.agent !== undefined ? { agent: entry.agent } : {};
       if (change === "opened") {
-        const about = `routine failed: ${slug}`;
-        void explainFailure({ escalationChat, toChat: urgentChat(about), toPeople: toPeople(about, true, failure?.escalate), localeOf, onPage: onPage(entry.agent), log },
-          { slug, name, reason: entry.reason, continuing: true, ...(entry.agent !== undefined ? { agent: entry.agent } : {}) });
-      } else if (entry.resolution === "succeeded") {
+        const urgent = failure?.urgency === "urgent";
+        if (failure === undefined || failure.held !== undefined || (!failure.continuing && !urgent)) return;
+        const about = `routine failed: ${slug}`, escalationChat = route(source, "escalate", failure.escalate);
+        saying.set(entry.id, explainFailure({ escalationChat, toChat: (urgent ? urgentChat : noticeChat)(about), toPeople: toPeople(about, urgent, failure.escalate), localeOf, log },
+          { slug, name, reason: entry.reason, ...(failure.continuing ? { continuing: true } : {}), ...(failure.backsOff ? { backsOff: true } : {}), ...(urgent ? { urgency: "urgent" } : {}), ...agent })
+          .then(took => { if (took.length > 0) ledger?.notified(entry.id, took); return took; })
+          .catch(() => { log(`${name}: could not mark its failure notice`); return []; }));
+        return;
+      }
+      const said = saying.get(entry.id);
+      saying.delete(entry.id);
+      if (entry.resolution === "succeeded") {
         lastFailure.delete(key);
-        const about = `routine running again: ${slug}`;
-        void explainRecovery({ escalationChat, toChat: (chatKey, text, agentId) => channels.tryPushToChat(chatKey, text, { kind: "notice", about, ...(agentId !== undefined ? { from: agentId } : {}) }),
-          toPeople: toPeople(about, false, failure?.escalate), localeOf, onPage: onPage(entry.agent), log },
-        { name, failures: entry.attempt, since: entry.firstAt, ...(entry.agent !== undefined ? { agent: entry.agent } : {}) });
+        const about = `routine running again: ${slug}`, text = recoveryText({ name, failures: entry.attempt, since: entry.firstAt });
+        const over = (places: readonly NoticeTaken[]) => { for (const place of places) void sayRecovery(place, source, about, text).catch(() => log(`${name}: could not say it runs again`)); };
+        if (said === undefined) over(entry.notifiedTo ?? []); else void said.then(over);
       }
     });
+  };
+  /** One place its window's notice was taken, told it is over the same way: if it may still be told there, and through the digest if that is how it took the failure. */
+  const sayRecovery = async (place: NoticeTaken, source: Source, about: string, text: (locale: Locale) => string) => {
+    const digest = place.digest === true, from = source.agent !== undefined ? { from: source.agent } : {};
+    if (place.chat !== undefined) {
+      if (route(source, "escalate", place.chat) !== undefined) await noticeChat(about, digest)(place.chat, text(localeOf(place.chat)), source.agent);
+      return;
+    }
+    const person = place.person;
+    if (person === undefined) return;
+    const owner = source.agent !== undefined ? deps.reach.ownerOf(source.agent)?.id === person : false;
+    if (!owner && deps.principals.roleOf(person) !== "admin") { log(`${source.slug}: running again; ${person} may no longer be told of it`); return; }
+    await deps.reach.tell(person, (owner ? text : review)(deps.localeOfPerson(person)), { about: owner ? about : "routine notice", ...from, ...(digest ? { digest } : {}) });
   };
   const unwatch = ledger?.watch(sayEpisode);
 
@@ -185,7 +229,7 @@ export function routineNotices(scheduler: Pick<Scheduler, "onLifecycle">, deps: 
       case "ended": {
         const about = `routine ended: ${event.ended.slug}`;
         void explainEnd({
-          toChat: (chatKey, text, agentId) => channels.tryPushToChat(chatKey, text, { kind: "notice", about, ...(agentId !== undefined ? { from: agentId } : {}) }),
+          toChat: noticeChat(about),
           toPeople: toPeople(about, false), localeOf, log,
         }, { ...event.ended, deliver: route(event.ended, "lifecycle", event.ended.deliver) });
         return;
@@ -210,8 +254,12 @@ export function routineNotices(scheduler: Pick<Scheduler, "onLifecycle">, deps: 
       }
       case "failed": {
         const { failure } = event, about = `routine failed: ${failure.slug}`;
-        // An organisation's routine (INV-3003): said from its exception episode below, once when it opens and once when it closes.
-        if (failure.continuing === true) { lastFailure.set(JSON.stringify([failure.boxId ?? deps.registry.box.id, failure.agent, failure.slug]), failure); return; }
+        // Lent to its episode above, which says a window once, when it opens (INV-2816).
+        lastFailure.set(JSON.stringify([failure.boxId ?? deps.registry.box.id, failure.agent, failure.slug]), failure);
+        // A failed run that runs again is on its run record and under Issues, and is nobody's to be told here: pushing each
+        // one was up to K urgent messages a streak, and with K = 0 one a window for ever. What needs a person is the failure
+        // that paused it — once, until somebody turns it back on.
+        if (failure.held === undefined) { log(`${failure.name}: failed (${failure.reason}); it runs again at its next window`); return; }
         const escalationChat = route(failure, "escalate", failure.escalate);
         void explainFailure({
           escalationChat, toChat: urgentChat(about), toPeople: toPeople(about, true, failure.escalate),

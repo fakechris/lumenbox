@@ -4,7 +4,7 @@
      status: current
      covers: routine
      audience: user
-     updated: 2026-12-07
+     updated: 2026-12-21
 -->
 # Automations
 
@@ -136,7 +136,17 @@ with a valid secret. Turn it on and resend the POST. A call that finds the routi
 ## Limits
 
 - A routine that fails 3 times in a row (or the number you set) is paused, with the last
-  failure as the reason, until someone presses *Turn on*.
+  failure as the reason, until someone presses *Turn on*. Being paused is under *Needs you*, and
+  you are told once. A single failed run before that is in its runs and in the list of what went
+  wrong, and tells nobody.
+- A routine set never to pause (*Pause after failures in a row* 0) keeps its schedule; its first
+  failure is one ordinary notice, and a run that succeeds again is one more. Both count against
+  the agent's daily push allowance, like any other message.
+- A routine whose file says its events are urgent is told once per failure window as an urgent
+  alert, to its alerts chat and to its agent's person, whether or not it pauses; the recovery is
+  an ordinary notice.
+- A recovery is said only for a failure window that was said, and to the same place, also after
+  LumenBox restarts in between.
 - On an organisation server a failing routine is not paused unless an Admin set *Pause after
   failures in a row* themselves. It keeps its schedule and waits longer while it keeps failing:
   the usual interval, then twice it, four times, up to an hour (or the interval itself, if that
