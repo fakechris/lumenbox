@@ -139,16 +139,17 @@ test("the skills page shows the member's own box by the roster, and the default 
   assert.equal(skillsBoxOf([] as unknown as Parameters<typeof skillsBoxOf>[0], undefined, "single-machine", "home", "home"), "home", "one-person edition: the installation's box");
 });
 
-// A member signed in on the web is known to their connectors by the roster id, and by the sign-in a connector was saved under before (INV-2819).
-test("the skills page counts a member's own connectors by the roster id, not the login id", () => {
+// A member is known to their connectors by the roster id alone (INV-2819). One saved under a sign-in is nobody's: the sign-in may
+// be held by another person now, and today's holder is no evidence of whose it was (INV-3391).
+test("the skills page counts a member's own connectors by the roster id, never through a sign-in", () => {
   const store = new CustomConnectorStore(tempDir("skills-owner-"));
   const own = (name: string, owner: string) => store.upsert({ name, kind: "custom", source: "chat", scope: "sandbox", boxId: "box-elsewhere", ownerPrincipalId: owner,
     secretIds: [], ownedSecretIds: [], discoveredTools: [], enabled: true, backgroundSync: false, status: "connected" });
-  own("mine", "u-alice"); own("mine-before", "web:alice@example.test"); own("bobs", "u-bob");
-  const connected = (scope: { principalId?: string; identity?: string }) => buildServerSkillsDeps(
+  own("mine", "u-alice"); own("under-a-sign-in", "web:alice@example.test"); own("bobs", "u-bob");
+  const connected = (principalId: string) => buildServerSkillsDeps(
     { skills: { refresh: async () => ({ skills: [], problems: [] }) }, skillsFor: () => ({ refresh: async () => ({ skills: [], problems: [] }) }) },
     { connected: () => [] }, store, { list: () => [] }, { setup: { forBox: () => [] }, mayConsent: () => false },
-    { admin: false, visibleBoxIds: [], byId: "u-alice", ...scope }).connectedConnectors();
-  assert.deepEqual(connected({ principalId: "u-alice", identity: "web:alice@example.test" }), ["mine", "mine-before"]);
-  assert.deepEqual(connected({ principalId: "web:alice@example.test" }), ["mine-before"], "the login id alone misses what is recorded by the roster id");
+    { admin: false, visibleBoxIds: [], byId: principalId, principalId }).connectedConnectors();
+  assert.deepEqual(connected("u-alice"), ["mine"]);
+  assert.deepEqual(connected("u-bob"), ["bobs"], "a sign-in re-bound to Bo brings him nothing kept under it");
 });

@@ -4163,7 +4163,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
             },
             {
               route, locale: localeOf(req, url), role: callerRole === "admin" || callerRole === "driver" || callerRole === "viewer" ? callerRole : "none",
-              identity: caller.userId, principalName: caller.userId && principals.resolve(caller.userId).name, isOrganisation: principals.installation().mode === "organisation",
+              principalName: caller.userId && principals.resolve(caller.userId).name, isOrganisation: principals.installation().mode === "organisation",
               personId: personOf(),
               personalBoxId: ownBoxId, visibleBoxIds: vBoxes.map(b => b.id), ownAgentIds: agentsIn(ownBoxId),
               body: () => readJson(req), send: (s, b) => send(res, s, b), refusedAdmin: () => refusedRole("admin"),
@@ -5014,7 +5014,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
         if (route === "GET /api/skills" || route === "GET /api/skills/health" || route === "POST /api/skills/toggle") {
           const vBoxes = registry.listBoxes().filter(b => mayReadBox(b.id));
           const ownBox = skillsBoxOf(vBoxes, personOf(), principals.installation().mode, registry.box.id, registry.defaultBox().id);
-          const scope = { admin: callerRole === "admin", principalId: personOf(), identity: caller.userId, visibleBoxIds: vBoxes.map(b => b.id), byId: caller.userId ?? orchestrator.people.operator };
+          const scope = { admin: callerRole === "admin", principalId: personOf(), visibleBoxIds: vBoxes.map(b => b.id), byId: caller.userId ?? orchestrator.people.operator };
           if (await skillsHealthRoute(
             buildServerSkillsDeps(orchestrator, oauth, orchestrator.customConnectors, vault, orgSkills, scope),
             { route, role: callerRole, boxId: ownBox, body: () => readJson(req), send: (s, b) => send(res, s, b), adminActRefused: a => adminActRefused(a), log },
