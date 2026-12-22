@@ -22,13 +22,12 @@ export function personOf(caller: Caller): string | undefined {
 }
 
 /**
- * Who a Vault read is for: the roster's id, and the sign-in as `identity` when it differs, so a grant or a key saved under
- * the sign-in before INV-2819 still belongs to its owner (the same compatibility as the connectors' `identity`).
+ * Who a Vault read is for: the roster's id only. A grant or key saved under a sign-in is not matched through that sign-in,
+ * because a sign-in can be re-bound to another person and would hand them what the first one saved (INV-3378).
  */
-export function vaultPrincipal(caller: Caller): { principalId?: string; identity?: string } {
+export function vaultPrincipal(caller: Caller): { principalId?: string } {
   const person = personOf(caller);
-  if (person === undefined) return {};
-  return person === caller?.userId ? { principalId: person } : { principalId: person, identity: caller!.userId! };
+  return person === undefined ? {} : { principalId: person };
 }
 
 /** The roster's name for the turn's person (rules, INV-156) and the doors they speak from (INV-754), looked up by roster id. */

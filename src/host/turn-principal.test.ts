@@ -1,6 +1,7 @@
 /**
  * A member signed in on the web (`web:ada`) is one person on the roster (`ada`): their own key, saved in the Security
- * center as `principal:ada`, is theirs in their own turn (INV-3375). A key saved under the sign-in before INV-2819 still is.
+ * center as `principal:ada`, is theirs in their own turn (INV-3375). A key saved under a sign-in is matched by nobody through
+ * that sign-in: it may have been re-bound to another person since (INV-3378).
  * Invented ids and fake values only.
  */
 
@@ -29,17 +30,17 @@ function saveOwn(vault: Vault, holder: string, name: string, value: string, sand
   vault.setSecret({ id: apiKeyId(vault.list(), name, `principal:${holder}`)!, value, grants: [{ holder: `principal:${holder}`, ...(sandbox ? { sandbox: true as const } : {}) }] });
 }
 
-test("a turn's caller carries the roster's id when the sign-in is another one, and the Vault reads by it, the sign-in kept for older grants", () => {
+test("a turn's caller carries the roster's id when the sign-in is another one, and the Vault reads by it alone", () => {
   assert.deepEqual(turnCaller("web:ada", undefined, roster), { userId: "web:ada", orgReader: undefined, personId: "ada" });
   assert.deepEqual(turnCaller("ada", undefined, roster), { userId: "ada", orgReader: undefined }, "a roster id is its own person");
   assert.deepEqual(turnCaller("web:nobody", undefined, roster), { userId: "web:nobody", orgReader: undefined }, "nobody on the roster: the sign-in stays the person");
   assert.equal(personOf({ userId: "web:ada", personId: "ada" }), "ada");
-  assert.deepEqual(vaultPrincipal({ userId: "web:ada", personId: "ada" }), { principalId: "ada", identity: "web:ada" });
+  assert.deepEqual(vaultPrincipal({ userId: "web:ada", personId: "ada" }), { principalId: "ada" });
   assert.deepEqual(vaultPrincipal({ userId: "ada" }), { principalId: "ada" });
   assert.deepEqual(vaultPrincipal(undefined), {}, "nobody drives a schedule");
 });
 
-test("a web-signed-in member's own key reaches their sandbox command; one saved under the sign-in still does; another member's does not", async () => {
+test("a web-signed-in member's own key reaches their sandbox command; one saved under a sign-in does not, nor another member's", async () => {
   const dir = tempDir("agentbox-turn-principal-");
   const vault = new Vault(join(dir, "vault.json"), join(dir, "vault-audit.jsonl"));
   saveOwn(vault, "ada", "ACME_API_KEY", "FAKE-ADA-0123456789", true);
@@ -56,8 +57,12 @@ test("a web-signed-in member's own key reaches their sandbox command; one saved 
   }) as unknown as Parameters<typeof dispatchTool>[2];
 
   const own = await dispatchTool("bash", { command: "acme sync", secrets: ["ACME_API_KEY", "OLD_API_KEY"] }, context("web:ada"));
-  assert.ok(!own.isError, own.text);
-  assert.deepEqual(sent[0], { ACME_API_KEY: "FAKE-ADA-0123456789", OLD_API_KEY: "FAKE-OLD-0123456789" });
+  // Nothing proves whose a key saved under `web:ada` is: whoever holds that sign-in now does not get it (INV-3378).
+  assert.match(own.text, /OLD_API_KEY: not granted to you/);
+  assert.equal(sent.length, 0, "nothing ran with a key nobody can prove is theirs");
+  const mine = await dispatchTool("bash", { command: "acme sync", secrets: ["ACME_API_KEY"] }, context("web:ada"));
+  assert.ok(!mine.isError, mine.text);
+  assert.deepEqual(sent[0], { ACME_API_KEY: "FAKE-ADA-0123456789" });
   const other = await dispatchTool("bash", { command: "acme sync", secrets: ["BOB_API_KEY"] }, context("web:ada"));
   assert.match(other.text, /BOB_API_KEY: not granted to you/);
   assert.equal(sent.length, 1, "nothing ran with another member's key");
@@ -97,5 +102,22 @@ test("in a whole turn a web-signed-in member's saved key counts as theirs: AskSe
     assert.deepEqual(asked, [], "no card asked them for a key they have");
   } finally {
     if (saved === undefined) delete process.env.AGENTBOX_HOME; else process.env.AGENTBOX_HOME = saved;
+  }
+});
+
+test("a sign-in re-bound to another person does not carry the grants and own keys saved under it to them, nor keep them for the first one (INV-3378)", () => {
+  const dir = tempDir("agentbox-turn-principal-");
+  const vault = new Vault(join(dir, "vault.json"), join(dir, "vault-audit.jsonl"));
+  // Saved under the sign-in `web:ada` while Ada held it: a grant to it, and a key at its address.
+  vault.setSecret({ id: "ACME_API_KEY", value: "FAKE-OLD-0123456789", grants: [{ holder: "principal:web:ada", sandbox: true }] });
+  saveOwn(vault, "web:ada", "OLD_API_KEY", "FAKE-OWN-0123456789", true);
+  const ownAddress = apiKeyId(vault.list(), "OLD_API_KEY", "principal:web:ada")!;
+  // The sign-in now belongs to Bo; Ada keeps her chat door.
+  const rebound = (id: string) => ({ "web:ada": "bo", "feishu:ou_ada": "ada", ada: "ada", bo: "bo" })[id];
+  for (const signIn of ["web:ada", "feishu:ou_ada"]) {
+    const caller = { agentId: "agent-1", ...vaultPrincipal(turnCaller(signIn, undefined, rebound)) };
+    assert.equal(vault.covers("ACME_API_KEY", caller, new Date(), "sandbox"), false, `${signIn}: a grant to the sign-in is nobody's provable grant`);
+    assert.equal(vault.covers(ownAddress, caller, new Date(), "sandbox"), false, `${signIn}: a key at the sign-in's address is nobody's provable key`);
+    assert.equal(vault.commandId("OLD_API_KEY", caller.principalId), "OLD_API_KEY", `${signIn}: the name does not find the sign-in's key`);
   }
 });
