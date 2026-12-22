@@ -6,16 +6,46 @@
  */
 export const NEXT_COMPOSER_JS = `
 var composer = { rows: [], at: 0, kind: "" }; // the skills read for the menu are the store's (store.ui.skillLoad, page-store.ts)
-var modelReadiness = { agent: "", configured: null, request: 0, notice: null, picks: new Map(), directory: null };
+// agent, configured, directory: this conversation's agent, read under its own sequence (request). mentioned: an @colleague
+// a send was checked for, under another (mentionRequest), so neither answer cancels or stands for the other (INV-2140).
+// A mention check belongs to the draft it was made for, named by chatComposer.key (agent and conversation): an edit, a send
+// to this agent or another key drops it, late or not.
+var modelReadiness = { agent: "", configured: null, request: 0, notice: null, picks: new Map(), directory: null, mentioned: null, mentionRequest: 0 };
 
 function refreshModelReadiness(agent) {
-  var id = agent || chat.agentId, owner = chat.agentId, request = ++modelReadiness.request;
-  modelReadiness.agent = owner; modelReadiness.configured = null;
+  var owner = chat.agentId, id = agent || owner;
+  if (id !== owner) return refreshMentionReadiness(id);
+  var request = ++modelReadiness.request;
+  modelReadiness.agent = owner; modelReadiness.configured = null; dropMentionReadiness();
   if (!id) return Promise.resolve(true);
   return getJson("/api/model-readiness?agent=" + encodeURIComponent(id)).then(function (got) {
-    if (request === modelReadiness.request && owner === chat.agentId) { if (owner === id) modelReadiness.directory = got; modelReadiness.configured = got.configured; renderModelNotice(); }
+    if (request === modelReadiness.request && owner === chat.agentId) { modelReadiness.directory = got; modelReadiness.configured = got.configured; renderModelNotice(); }
     return got.configured !== false;
   }, function () { return true; });
+}
+
+function refreshMentionReadiness(id) {
+  dropMentionReadiness();
+  var request = modelReadiness.mentionRequest, key = chatComposer.key;
+  return getJson("/api/model-readiness?agent=" + encodeURIComponent(id)).then(function (got) {
+    if (request === modelReadiness.mentionRequest && key === chatComposer.key) {
+      modelReadiness.mentioned = got.configured === false ? { agent: id, key: key } : null; renderModelNotice();
+    }
+    return got.configured !== false;
+  }, function () { return true; });
+}
+
+/** Ends every mention check: its sentence, and any answer still on its way. */
+function dropMentionReadiness() {
+  modelReadiness.mentionRequest++;
+  var shown = !!modelReadiness.mentioned;
+  modelReadiness.mentioned = null;
+  return shown;
+}
+
+/** The draft changed: a blocked @colleague's sentence, or one still being checked, was about other words. */
+function forgetMentionReadiness() {
+  if (dropMentionReadiness()) renderModelNotice();
 }
 
 function editMessageCopy(text) {
@@ -85,11 +115,14 @@ function renderModelNotice() {
   }
   if (modelReadiness.agent !== chat.agentId) { modelReadiness.directory = null; refreshModelReadiness(); }
   if (typeof chatTarget === "function") { drawChatModel(); drawCapture(); }
+  var mentioned = modelReadiness.mentioned && modelReadiness.mentioned.key === chatComposer.key ? modelReadiness.mentioned.agent : "";
   // One place for the sentence (INV-2311): while Getting started shows its model step, the footer says nothing; the words are the list's.
-  notice.replaceChildren(); notice.hidden = modelReadiness.configured !== false || !!settings.listShowsModel;
+  notice.replaceChildren(); notice.hidden = modelReadiness.configured !== false && !mentioned || !!settings.listShowsModel;
   if (notice.hidden) return;
   var admin = canOperateInstallation();
-  notice.appendChild(el("span", "why", t(admin ? "ui.first.model.none" : "ui.first.model.member")));
+  var other = modelReadiness.configured !== false && mentioned && (next.agents[mentioned] || { name: mentioned });
+  notice.appendChild(el("span", "why", other ? t(admin ? "ui.first.model.noneFor" : "ui.first.model.memberFor", { name: other.name })
+    : t(admin ? "ui.first.model.none" : "ui.first.model.member")));
   if (!admin) return;
   var button = el("button", "act", t("ui.first.model.choose"));
   button.type = "button";
@@ -189,6 +222,7 @@ function renderComposerMenu() {
 function composerStart() {
   var input = $("composer-text");
   input.addEventListener("input", renderComposerMenu);
+  input.addEventListener("input", forgetMentionReadiness);
   input.addEventListener("blur", resetComposerMenu);
   // Before the composer's own Enter: with the menu open, Enter chooses instead of sending. Esc is composerEscape's.
   input.addEventListener("keydown", function (event) {

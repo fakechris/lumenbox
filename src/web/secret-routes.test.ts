@@ -41,7 +41,7 @@ function world(scoped = false) {
   const dir = tempDir("agentbox-secret-routes-");
   const vault = new Vault(join(dir, "vault.json"), join(dir, "vault-audit.jsonl"));
   const pending = new PersonWaits<SecretRequest>(null);
-  const told: string[] = [], logs: string[] = [], acts: { act: string; subject: string; after?: string }[] = [], events: { id: string; group: string }[] = [];
+  const told: string[] = [], logs: string[] = [], acts: { act: string; subject: string; after?: string }[] = [], events: { id: string; group: string; kind?: string }[] = [];
   const deps = { pending, vault, scoped: () => scoped,
     grantFor: (_row: SecretRequest, scope: string) => ({ holder: "agent:ada", ...(scope === "sandbox" ? { sandbox: true as const } : {}) }),
     deliverSystem: (_agent: string, text: string) => { told.push(text); }, log: (line: string) => { logs.push(line); } };
@@ -66,7 +66,8 @@ test("a card of a setting and two secrets is answered whole: the setting said, o
       { id: "ACME_COPILOT_API_KEY", kind: "secret", description: "key", use: "host", usable: { host: true, sandbox: true } },
       { id: "LATER_KEY", kind: "secret", description: "later", use: "sandbox", usable: { host: false, sandbox: true } },
     ]);
-    assert.deepEqual(w.events.map(event => event.id), ["ACME_BASE_URL", "ACME_COPILOT_API_KEY", "LATER_KEY"], "one event per item: the classic page draws each");
+    assert.deepEqual(w.events.map(event => [event.id, event.kind]), [["ACME_BASE_URL", "value"], ["ACME_COPILOT_API_KEY", "secret"], ["LATER_KEY", "secret"]],
+      "one event per item, with the kind asked: the classic page draws each, a setting as a setting (INV-2601)");
     const done = await w.post("POST /api/secrets/requests/answer", {
       answers: [{ id: "ACME_BASE_URL", value: "https://acme.example.test/api", group: "ask-1" }, { id: "ACME_COPILOT_API_KEY", value: FAKE, scope: "sandbox", group: "ask-1" }],
       skip: [{ id: "LATER_KEY", group: "ask-1" }], note: "下周再给",

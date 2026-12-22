@@ -5,7 +5,7 @@
  * the chat that the card settled — the path a click on the chat card takes.
  */
 
-import type { Decision, Draft, OutboxDrafts } from "../host/outbox-drafts.ts";
+import type { Decision, DecideRefusal, Draft, OutboxDrafts } from "../host/outbox-drafts.ts";
 import type { PolicyGate } from "../host/policy.ts";
 import { approveRoutineRoute, isSignedInPerson, type RoutineGrantLedger, type RoutineGrantProof } from "../host/routine-grants.ts";
 
@@ -22,7 +22,7 @@ export type OutboxAnswerChoice = Decision | { decision: "approve_and_grant" };
 
 export type OutboxAnswer =
   | { ok: true; draft: Draft; routineGrant?: RoutineGrantProof }
-  | { ok: false; why: "unknown" | "settled" | "empty-body" | "no-reason" | "not-routine" | "undeclared-target" };
+  | { ok: false; why: DecideRefusal | "not-routine" | "undeclared-target" };
 
 /** `by`: the name the draft is answered under; `decider`: who answered, as the consent record names them (`user:<person>`). */
 export function answerDraft(deps: OutboxAnswerDeps, id: string, answer: OutboxAnswerChoice, by: string, decider: string): OutboxAnswer {
@@ -43,7 +43,7 @@ export function answerDraft(deps: OutboxAnswerDeps, id: string, answer: OutboxAn
     return { ok: true, draft: decided.draft, routineGrant };
   }
   const decided = deps.drafts.decide(draft.id, answer, by);
-  if (!decided.ok) return { ok: false, why: decided.why === "empty-body" ? "empty-body" : decided.why === "no-reason" ? "no-reason" : "settled" };
+  if (!decided.ok) return { ok: false, why: decided.why === "unknown" ? "settled" : decided.why };
   if (answer.decision === "reject") deps.policy.deny(draft.approvalId, decider, answer.reason);
   else deps.policy.grant(draft.approvalId, decider, "once");
   return { ok: true, draft: decided.draft };

@@ -283,6 +283,7 @@ export const SERVER_ERRORS = {
   "err.outbox-settled": ["这条草稿已经有了答复，或已过期。", "That draft has already been answered, or it expired."],
   "err.outbox-empty-body": ["修改后的内容不能为空。", "The edited words cannot be empty."],
   "err.outbox-no-reason": ["拒绝时请写一句理由，智能体会读到。", "Give a reason to reject it; the agent reads it."],
+  "err.outbox-long-reason": ["拒绝理由最多{max}个字符。", "A reason to reject is at most {max} characters."],
   "err.org-promote-source": ["要提升的对象必须是一条记忆（`agent`、tier、version）、一个任务（task）或一条回执（receipt）。", "Promote one thing: a memory (`agent`, tier, version), a task (task) or a receipt (receipt)."],
   "err.org-promote-source-unknown": ["找不到要提升的内容：{source}", "Nothing to promote at {source}."],
   "err.org-promote-scope": ["scope 必须是 `org`，或 `box` 并给出一个存在的沙盒 id。", "scope is `org`, or `box` with the id of a sandbox that exists."],

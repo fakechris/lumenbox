@@ -60,8 +60,9 @@ test("the relay carries the provider's key, streams the answer back, and records
     });
   });
   const recorded: Record<string, unknown>[] = [];
+  let base = `${upstream.url}/anthropic`;
   const relay = new ModelRelay({
-    provider: () => ({ ...PROFILE, baseUrl: `${upstream.url}/anthropic` }),
+    provider: () => ({ ...PROFILE, baseUrl: base }),
     key: () => "sk-real-secret",
     usage: () => ({ record: (entry: Record<string, unknown>) => recorded.push(entry) }) as never,
   });
@@ -119,6 +120,10 @@ test("the relay carries the provider's key, streams the answer back, and records
     assert.equal((await call(`${url}/v1/admin/keys`, { headers: { authorization: `Bearer ${route.token}` }, body: "{}" })).status, 404);
     // A bearer works too, for engines that send one.
     assert.equal((await call(`${url}/v1/messages`, { headers: { authorization: `Bearer ${route.token}` }, body: "{}" })).status, 200);
+    // An address that ends in /v1 (as an OpenAI-protocol one does) is not sent the engine's /v1 a second time (INV-2967).
+    base = `${upstream.url}/anthropic/v1`;
+    assert.equal((await call(`${url}/v1/messages`, { headers: { authorization: `Bearer ${route.token}` }, body: "{}" })).status, 200);
+    assert.equal(seenUpstream.at(-1)!.path, "/anthropic/v1/messages");
   } finally {
     host.close();
     upstream.close();

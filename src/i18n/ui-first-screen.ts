@@ -24,6 +24,8 @@ export const UI_FIRST_SCREEN: Record<string, readonly [string, string]> = {
   "ui.first.model.choose": ["选择模型", "Choose a model"],
   "ui.first.model.none": ["还没有选择模型。", "No model is chosen yet."],
   "ui.first.model.member": ["管理员还没有选择模型。", "Your Admin has not chosen a model yet."],
+  "ui.first.model.noneFor": ["{name}还没有可用的模型。", "{name} has no model to answer with yet."],
+  "ui.first.model.memberFor": ["管理员还没有给{name}选择模型。", "Your Admin has not chosen a model for {name} yet."],
   "ui.first.step.sandbox": ["你的沙盒", "Your sandbox"],
   "ui.first.sandbox.quota": ["管理员还没有给你分配沙盒。", "Your Admin has not given you a sandbox yet."],
   "ui.first.sandbox.create": ["创建它", "Create it"],

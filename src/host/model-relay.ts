@@ -21,6 +21,7 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { agentSlot } from "../config-custom-models.ts";
+import { anthropicBaseUrl } from "./anthropic-base-url.ts";
 import type { ProviderProfile } from "./provider.ts";
 import type { UsageLog, UsageMetering } from "./usage.ts";
 
@@ -301,7 +302,9 @@ export class ModelRelay {
       res.end(JSON.stringify({ error: { message: "This model is outside the delegation." } }));
       return;
     }
-    const upstream = `${(profile.baseUrl ?? "https://api.anthropic.com").replace(/\/$/, "")}${suffix}`;
+    const origin = (profile.baseUrl ?? "https://api.anthropic.com").replace(/\/$/, "");
+    // An engine's Anthropic call brings its own /v1: an address that ends in one would send it twice (INV-2967).
+    const upstream = `${profile.wire !== "openai" && suffix.startsWith("/v1/") ? anthropicBaseUrl(origin) : origin}${suffix}`;
     const headers: Record<string, string> = {};
     for (const name of ["content-type", "accept", "anthropic-version", "anthropic-beta", "user-agent", "x-stainless-lang", "x-app"]) {
       const value = req.headers[name];

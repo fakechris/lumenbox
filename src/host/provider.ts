@@ -23,6 +23,7 @@ import { agentSlotName, agentSlot, appliedBudget, appliedCustomSlot, customSlotC
 import { snapshot } from "./model-limits.ts";
 import Anthropic from "@anthropic-ai/sdk";
 import { OpenAIWireClient } from "./openai-wire.ts";
+import { anthropicBaseUrl } from "./anthropic-base-url.ts";
 import { judgeProbe, probeRequest } from "./wire-probe.ts";
 import { buildInfo } from "./build-info.ts";
 import { modelSessionId } from "./model-session.ts";
@@ -774,10 +775,10 @@ function wireClientFor(
   // attempts. A caller that wants SDK retries says so, with the reason.
   const maxRetries = options?.maxRetries ?? 0;
   const defaultHeaders = { "anthropic-version": ANTHROPIC_API_VERSION };
+  const endpoint = { fetch: modelFetch, baseURL: profile.baseUrl && anthropicBaseUrl(profile.baseUrl) }; // no second /v1 (INV-2967)
   if (profile.auth === "bearer") {
     return new Anthropic({
-      fetch: modelFetch,
-      baseURL: profile.baseUrl,
+      ...endpoint,
       authToken: key,
       apiKey: null,
       ...options,
@@ -787,8 +788,7 @@ function wireClientFor(
   }
 
   return new Anthropic({
-    fetch: modelFetch,
-    baseURL: profile.baseUrl,
+    ...endpoint,
     ...(key ? { apiKey: key } : {}),
     ...options,
     maxRetries,

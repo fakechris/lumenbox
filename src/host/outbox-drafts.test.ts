@@ -8,7 +8,7 @@ import { AgentRegistry } from "../agents/registry.ts";
 import { AgentBus } from "../agents/bus.ts";
 import { attentionFor, isDecision } from "./attention.ts";
 import { outboundVerdict } from "./outbound.ts";
-import { chatTarget, type Draft, OutboxDrafts, type OutboxWorld } from "./outbox-drafts.ts";
+import { chatTarget, type Draft, OutboxDrafts, type OutboxWorld, REJECT_REASON_MAX } from "./outbox-drafts.ts";
 import { PolicyGate } from "./policy.ts";
 import { TaskStore } from "./tasks.ts";
 import { dispatchTool } from "./tools.ts";
@@ -93,16 +93,22 @@ test("reject: nothing is sent and the reason is in the message the agent's next 
   const w = world();
   try {
     const kept = w.draft();
+    // The limit counts code points, as the client API's contract does (INV-3248): an emoji is one character, kept whole.
+    const reason = `wait until legal signs off ${"x".repeat(REJECT_REASON_MAX - 29)} 🙂`;
+    assert.equal([...reason].length, REJECT_REASON_MAX);
     assert.deepEqual(w.drafts.decide(kept.id, { decision: "reject", reason: "" }, "Chris"), { ok: false, why: "no-reason" });
-    assert.equal(w.drafts.decide(kept.id, { decision: "reject", reason: "wait until legal signs off" }, "Chris").ok, true);
+    assert.deepEqual(w.drafts.decide(kept.id, { decision: "reject", reason: `${reason}!` }, "Chris"), { ok: false, why: "long-reason" }, "refused, not cut");
+    assert.equal(w.drafts.decide(kept.id, { decision: "reject", reason }, "Chris").ok, true);
     assert.deepEqual(w.drafts.decide(kept.id, { decision: "approve" }, "Chris"), { ok: false, why: "settled" }, "the first answer stands");
-    w.policy.deny(kept.approvalId, "user", "wait until legal signs off");
+    assert.equal(w.drafts.get(kept.id)?.reason, reason, "the record keeps every character the contract accepted");
+    w.policy.deny(kept.approvalId, "user", reason);
     await w.settle();
     assert.equal(w.drafts.get(kept.id)?.status, "rejected");
+    assert.ok(w.told[0]!.text.includes(`Their reason: "${reason}"`), "the agent reads the whole reason");
     assert.deepEqual(w.sent, []);
     assert.equal(w.told[0]!.agentId, "a1");
     assert.equal(w.told[0]!.conversation, "main");
-    assert.match(w.told[0]!.text, /Chris refused your message to here\. Their reason: "wait until legal signs off"\. Nothing was sent/);
+    assert.match(w.told[0]!.text, /Chris refused your message to here\. Their reason: "wait until legal signs off x+ 🙂"\. Nothing was sent/);
     assert.match(w.notes[0]!.text, /refused by Chris — wait until legal signs off/);
   } finally { w.cleanup(); }
 });

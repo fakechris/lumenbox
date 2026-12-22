@@ -4,7 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { OutboxDrafts } from "../host/outbox-drafts.ts";
+import { OutboxDrafts, REJECT_REASON_MAX } from "../host/outbox-drafts.ts";
 import { PolicyGate } from "../host/policy.ts";
 import { RoutineGrantLedger, routineContentHash } from "../host/routine-grants.ts";
 import { outboxRoute } from "./outbox-routes.ts";
@@ -28,6 +28,8 @@ test("approve, edit and reject from the page settle the draft's consent; a secon
     assert.equal((await call({ id: a.id, decision: "approve" }, false))!.status, 404, "an agent this person cannot drive is not theirs to answer");
     assert.equal((await call({ id: a.id, decision: "maybe" }))!.status, 400);
     assert.equal((await call({ id: c.id, decision: "reject" }))!.status, 400, "a rejection carries a reason");
+    const long = await call({ id: c.id, decision: "reject", reason: "x".repeat(REJECT_REASON_MAX + 1) });
+    assert.deepEqual([long!.status, (long!.body as { code: string }).code], [400, "outbox-long-reason"], "refused, never cut");
     assert.equal((await call({ id: a.id, decision: "approve" }))!.status, 200);
     assert.equal((await call({ id: b.id, decision: "edit", body: "hello, all" }))!.status, 200);
     assert.equal((await call({ id: c.id, decision: "reject", reason: "not yet" }))!.status, 200);

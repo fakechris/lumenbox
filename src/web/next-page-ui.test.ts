@@ -1543,6 +1543,12 @@ test("the model form shows the custom provider's protocol source under its choic
   assert.notEqual(why.hidden, true, "shown while custom is chosen");
   const chosen = nodes.filter(node => node.selected === true).map(node => node.value);
   assert.ok(chosen.includes("openai"), "the protocol choice starts at the custom provider's protocol, not the live model's");
+  // The Base URL's rule follows the protocol (INV-2967): switching to Anthropic says to stop before /v1.
+  const rule = nodes.find(node => node.textContent === "ui.next.model.baseUrl.openai");
+  assert.ok(rule && rule.hidden !== true, "the OpenAI rule is shown under the address");
+  const wire = nodes.find(node => node.kids.some(kid => (kid as { value?: string }).value === "anthropic") && node.kids.some(kid => (kid as { value?: string }).value === "openai"))!;
+  Object.assign(wire, { value: "anthropic" }); wire.press!();
+  assert.equal(rule.textContent, "ui.next.model.baseUrl.anthropic");
 });
 
 test("reopening Boxes settings refreshes its status and preserves the settings route", () => {
