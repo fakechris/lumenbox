@@ -164,7 +164,8 @@ export interface AttentionInput {
   /** The agents (INV-1647): a task an agent reviews is the team's to settle, not the person's. */
   agentIds?: ReadonlySet<string>; personIds?: ReadonlySet<string>;
   /** Pending approvals, the most common block (INV-1622/1627): one item each, answered from the strip. */
-  approvals?: readonly { unowned?: true; id: string; agentId: string; agentName: string; description: string; action?: string; phrase?: Phrase; requestedAt: string; why?: string; taskLevel?: number; returnTo?: { conversation: string } }[];
+  approvals?: readonly { unowned?: true; id: string; agentId: string; agentName: string; description: string; action?: string; phrase?: Phrase; requestedAt: string;
+    why?: string; taskLevel?: number; returnTo?: { conversation: string }; askedIn?: string }[];
   /** Secrets and settings an agent asked for with AskSecret (web/secret-requests.ts): only the person has them (docs/121 §8a row 3). */
   secrets?: readonly (SecretAsked & { unowned?: true })[];
   /** Desktops an agent handed to the person (HandOverDesktop, INV-2880): the agent waits, mid-task, until they hand it back. */
@@ -404,7 +405,7 @@ export function attentionFor(input: AttentionInput): Attention {
       ...(refusedAt !== undefined ? { deadline: refusedAt, ignored: { code: "refused-at" as const, at: refusedAt } } : {}),
       detail: `${approval.description.replace(/\s+/g, " ").slice(0, 160)} · asked ${describeAge(approval.requestedAt, now)}${approval.taskLevel !== undefined ? ` · task L${approval.taskLevel}` : ""}${agentCaseText(approval.agentName || input.nameOf(approval.agentId), approval.why) !== undefined ? ` · ${agentCaseText(approval.agentName || input.nameOf(approval.agentId), approval.why)}` : ""}`, // the background and the agent's claim (INV-1651)
       with: approval.agentName || input.nameOf(approval.agentId), agentId: approval.agentId, ...(approval.unowned ? { unowned: true as const } : {}),
-      at: { agentId: approval.agentId, conversation: approval.returnTo?.conversation ?? "main" },
+      at: { agentId: approval.agentId, conversation: approval.returnTo?.conversation ?? approval.askedIn ?? "main" },
     });
   }
 

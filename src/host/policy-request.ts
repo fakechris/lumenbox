@@ -61,7 +61,7 @@ export type PolicyRequest =
       // L3; set by dispatch from the board
       desktopBatch?: true; irreversible?: string; taskLevel?: 1 | 2 | 3 | 4 | 5; why?: string;
       /** The agent lives on the person's own machine (INV-438): a write there asks unless an operator's allow rule lifts it (INV-1700). Set by dispatch, never by the model. */
-      privateAction?: symbol; onHostBox?: true; returnTo?: WorkReturn; runLater?: RunLaterFinding;
+      privateAction?: symbol; onHostBox?: true; returnTo?: WorkReturn; askedIn?: string; runLater?: RunLaterFinding;
       /** The turn this call belongs to, for the taint rule (INV-1309): set by dispatch, never by the model. */
       turnId?: string; reviewAsks?: string; // reviewAsks (INV-1773): what an auto-review that may not refuse alone found; asks a person. Set by dispatch
       /** Host-verified routine outbound metadata (INV-2961), never set by the model. */

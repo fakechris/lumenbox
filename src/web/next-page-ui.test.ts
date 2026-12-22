@@ -5500,6 +5500,25 @@ test("a press on the row lands on the message the reply answers, where its bubbl
   assert.deepEqual(JSON.parse(JSON.stringify([opened, chat.anchor])), [["ada"], { message: "m-1" }], "the conversation opens anchored on that message, by its id");
 });
 
+test("a consent a routine's run asked for opens the routine's own page, where its card is answered (INV-3382)", () => {
+  const item = { kind: "approval", ref: "ap-2", agentId: "ada", at: { agentId: "ada", conversation: "routine/nightly" } };
+  const chat: Record<string, unknown> = { agentId: "bob", conversation: "main", session: null };
+  const opened: unknown[] = [];
+  const landOn = pageFunction("landOn", { chat, need: {}, questionWaits: () => true, isTask: () => false, render: () => {}, failed: () => {}, t: (key: string) => key,
+    openChat: (id: string) => { opened.push(["chat", id]); }, showConversation: (id: string, conversation: string) => { opened.push(["topic", id, conversation]); },
+    openSession: (id: string, conversation: string, about: unknown) => { opened.push(["session", id, conversation, about]); Object.assign(chat, { agentId: id, conversation, session: about }); } });
+  landOn(item);
+  assert.deepEqual(JSON.parse(JSON.stringify(opened)), [["session", "ada", "routine/nightly", { routine: { slug: "nightly" } }]]);
+  // On that page the consent is an entry of the pill, with the card the page holds for it; on the main conversation it is not.
+  const sessionRunId = pageFunction("sessionRunId", { chat }), sessionShows = pageFunction("sessionShows", { chat, sessionRunId });
+  const entries = () => (pageFunction("listedEntries", { next: { mine: [item] }, sessionShows, entryFor: () => null, itemEntryId: () => "need:approval:ap-2",
+    itemAgent: () => "ada", itemConversation: pageFunction("itemConversation", { itemRow: () => null }),
+    itemCard: (row: { ref: string }) => ({ id: row.ref, node: "the card" }) }) as (agent: unknown, standing: unknown[]) => { id: string; node: string }[])({ id: "ada" }, []);
+  assert.deepEqual(JSON.parse(JSON.stringify(entries())), [{ id: "ap-2", node: "the card" }]);
+  chat.conversation = "main";
+  assert.equal(entries().length, 0);
+});
+
 test("the empty sandbox exposes the same creation flow only to drivers (INV-3015)", () => {
   let drive = true, boxes = 1, opened = false;
   const draw = pageFunction("emptyThread", {
