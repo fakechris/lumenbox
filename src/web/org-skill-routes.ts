@@ -24,7 +24,13 @@ import { join } from "node:path";
 import type { InstallationMode } from "../host/installation.ts";
 import { ORG_SKILL_SETUP_LEDGER, type OrgSkillSetup } from "../host/org-skill-setup.ts";
 import { reviewWarnings, setupSummary } from "../host/org-skill-gate.ts";
-import { evaluateOrgUpstream, type InstallMode, type InstallSkillBox, installOrgSkillToBox, readLocalSkillFiles } from "../host/org-skill-install.ts";
+import {
+  applyOrgSkillUpdate,
+  inspectOrgSkillUpgrade,
+  type InstallSkillBox,
+  installOrgSkillToBox,
+  revertLocalSkill,
+} from "../host/org-skill-install.ts";
 import { attachOrgSkills, type BoxSyncStatus, type OrgSkillSync, type OrgSkillsHost } from "../host/org-skill-sync.ts";
 import { type OrgSkillOffer, type OrgSkillRefusal, OrgSkills, publishRefusal, type SkillFiles, slugFor, validateOrgSkillNote } from "../host/org-skills.ts";
 import { readShare } from "../host/skill-share.ts";
@@ -114,6 +120,8 @@ export async function orgSkillRoute(route: string, deps: OrgSkillRouteDeps): Pro
     "GET /api/org-skills/catalog",
     "GET /api/org-skills/upstream-diff",
     "POST /api/org-skills/install",
+    "POST /api/org-skills/update",
+    "POST /api/org-skills/revert",
   ].includes(route);
   if (members ? deps.refusedDriver() : deps.refusedAdmin()) return { status: 0, body: null };
   if (deps.library.mode() === "single-machine") return { status: 409, body: apiError("org-skill-personal") };
@@ -266,39 +274,30 @@ export async function orgSkillRoute(route: string, deps: OrgSkillRouteDeps): Pro
     const from = deps.boxes().find(box => box.id === boxId);
     const client = from === undefined ? undefined : deps.box(from.id);
     if (from === undefined || client === undefined) return { status: 404, body: apiError("org-skill-box") };
-    const standing = deps.library.get(slugParam);
-    const safeStanding = deps.library.getSafe(slugParam);
-    const orgFiles = standing !== undefined ? deps.library.filesOf(standing) : undefined;
-    if (standing === undefined || safeStanding === undefined || orgFiles === undefined) {
-      return { status: 404, body: apiError("org-skill-unknown") };
+    const inspected = await inspectOrgSkillUpgrade(client, from.skills, slugParam, deps.library);
+    if (!inspected.ok) {
+      if (inspected.code === "unknown") return { status: 404, body: apiError("org-skill-unknown") };
+      if (inspected.code === "missing_local") return { status: 404, body: apiError("org-skill-box") };
+      return { status: 400, body: apiError("org-skill-invalid", { why: inspected.why }) };
     }
-    const local = await readLocalSkillFiles(client, `${from.skills}/${slugParam}`);
-    if ("error" in local) {
-      return { status: 400, body: apiError("org-skill-invalid", { why: `${slugParam} could not be read from ${from.name}: ${local.error}` }) };
-    }
-    if (!local.exists) {
-      return { status: 404, body: apiError("org-skill-box") };
-    }
-    const evalState = evaluateOrgUpstream(local.files, local.upstream, standing);
-    const diff = deps.library.safeDiff(local.files, orgFiles);
-    const includeFiles = deps.params.get("includeFiles") === "1";
-    const maskedOrgFiles = includeFiles
-      ? Object.fromEntries(Object.entries(orgFiles).map(([path, text]) => [path, deps.library.redactDisplay(text)]))
-      : undefined;
+    const d = inspected.data;
     return {
       status: 200,
       body: {
-        slug: slugParam,
+        slug: d.slug,
         box: from.id,
-        localPath: `${from.skills}/${slugParam}`,
-        orgVersion: safeStanding.version,
-        orgUpdatedAt: safeStanding.at,
-        ...(safeStanding.note !== undefined ? { orgNote: safeStanding.note } : {}),
-        ...(evalState !== undefined
-          ? { installedVersion: evalState.installedVersion, localModified: evalState.localModified, status: evalState.status }
-          : { localModified: true }),
-        diff,
-        ...(maskedOrgFiles !== undefined ? { orgFiles: maskedOrgFiles } : {}),
+        localPath: d.localPath,
+        orgVersion: d.orgVersion,
+        orgUpdatedAt: d.orgUpdatedAt,
+        ...(d.orgNote !== undefined ? { orgNote: d.orgNote } : {}),
+        ...(d.installedVersion !== undefined ? { installedVersion: d.installedVersion } : {}),
+        localModified: d.localModified,
+        localDigest: d.localDigest,
+        status: d.status,
+        diff: d.directDiff,
+        ...(d.upstreamDiff !== undefined ? { upstreamDiff: d.upstreamDiff } : {}),
+        ...(d.localDiff !== undefined ? { localDiff: d.localDiff } : {}),
+        revisions: d.revisions,
       },
     };
   }
@@ -336,10 +335,6 @@ export async function orgSkillRoute(route: string, deps: OrgSkillRouteDeps): Pro
   const bodyNote = typeof body.note === "string" ? body.note : undefined;
   if (route === "POST /api/org-skills/install") {
     const boxId = typeof body.box === "string" ? body.box : "";
-    const rawMode = typeof body.mode === "string" ? body.mode : "install";
-    const mode: InstallMode | undefined =
-      rawMode === "install" || rawMode === "upgrade" || rawMode === "overwrite" || rawMode === "mark_merged" ? rawMode : undefined;
-    if (mode === undefined) return { status: 400, body: apiError("org-skill-invalid", { why: `Unknown install mode "${rawMode}".` }) };
     const from = deps.boxes().find(box => box.id === boxId);
     const client = from === undefined ? undefined : deps.box(from.id);
     if (from === undefined || client === undefined) return { status: 404, body: apiError("org-skill-box") };
@@ -352,7 +347,7 @@ export async function orgSkillRoute(route: string, deps: OrgSkillRouteDeps): Pro
         body: apiError("org-skill-invalid", { why: `${slug} is required by the organisation and is synced automatically.` }),
       };
     }
-    const installed = await installOrgSkillToBox(client, from.skills, standing, files, { mode });
+    const installed = await installOrgSkillToBox(client, from.skills, standing, files);
     if (!installed.ok) {
       if (installed.code === "conflict") {
         return {
@@ -360,17 +355,55 @@ export async function orgSkillRoute(route: string, deps: OrgSkillRouteDeps): Pro
           body: { ...apiError("org-skill-install-conflict", { why: installed.why }), localModified: installed.localModified, hasUpstream: installed.hasUpstream },
         };
       }
-      if (installed.code === "modified") {
-        return {
-          status: 409,
-          body: { ...apiError("org-skill-local-modified", { why: installed.why }), localModified: true, hasUpstream: installed.hasUpstream },
-        };
-      }
       return refused({ code: installed.code, why: installed.why });
     }
     await deps.refreshSkills?.(from.id);
-    deps.log(`organisation skills: ${deps.by()} ${mode} ${slug} v${standing.version} into ${from.name}`);
-    return { status: 200, body: { ok: true, slug, version: standing.version, box: from.id, path: installed.path, upstream: installed.upstream, mode } };
+    deps.log(`organisation skills: ${deps.by()} installed ${slug} v${standing.version} into ${from.name}`);
+    return { status: 200, body: { ok: true, slug, version: standing.version, box: from.id, path: installed.path, upstream: installed.upstream } };
+  }
+  if (route === "POST /api/org-skills/update") {
+    const boxId = typeof body.box === "string" ? body.box : "";
+    const from = deps.boxes().find(box => box.id === boxId);
+    const client = from === undefined ? undefined : deps.box(from.id);
+    if (from === undefined || client === undefined) return { status: 404, body: apiError("org-skill-box") };
+    const applied = await applyOrgSkillUpdate(client, from.skills, slug, deps.library, { actor: `user:${deps.by()}` });
+    if (applied.ok) {
+      await deps.refreshSkills?.(from.id);
+      deps.log(`organisation skills: ${deps.by()} fast-forwarded ${slug} to v${applied.toVersion} in ${from.name} (rev ${applied.revisionId})`);
+      return { status: 200, body: { ...applied, slug, box: from.id } };
+    }
+    if (applied.code === "modified") {
+      const safe = deps.library.getSafe(slug);
+      return {
+        status: 200,
+        body: {
+          ok: true,
+          mode: "needs_agent",
+          slug,
+          box: from.id,
+          toVersion: safe?.version,
+          localPath: `${from.skills}/${slug}`,
+          ...(safe?.note !== undefined ? { orgNote: safe.note } : {}),
+        },
+      };
+    }
+    if (applied.code === "stale") return { status: 409, body: apiError("org-skill-local-modified", { why: applied.why }) };
+    return refused({ code: applied.code, why: applied.why });
+  }
+  if (route === "POST /api/org-skills/revert") {
+    const boxId = typeof body.box === "string" ? body.box : "";
+    const revisionId = typeof body.revisionId === "string" ? body.revisionId : undefined;
+    const from = deps.boxes().find(box => box.id === boxId);
+    const client = from === undefined ? undefined : deps.box(from.id);
+    if (from === undefined || client === undefined) return { status: 404, body: apiError("org-skill-box") };
+    const reverted = await revertLocalSkill(client, from.skills, slug, {
+      ...(revisionId !== undefined ? { revisionId } : {}),
+      actor: `user:${deps.by()}`,
+    });
+    if (!reverted.ok) return refused({ code: reverted.code, why: reverted.why });
+    await deps.refreshSkills?.(from.id);
+    deps.log(`organisation skills: ${deps.by()} reverted ${slug} to revision ${reverted.restoredRevisionId} in ${from.name}`);
+    return { status: 200, body: { ...reverted, slug, box: from.id } };
   }
   if (route === "POST /api/org-skills/offer") {
     const skill = typeof body.skill === "string" ? body.skill : "";

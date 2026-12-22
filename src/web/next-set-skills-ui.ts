@@ -21,7 +21,7 @@ export const NEXT_SET_SKILLS_CSS = `
 `;
 
 export const NEXT_SET_SKILLS_JS = `
-var skillsUi = { data: null, catalog: null, loading: false, loadSeq: 0, error: "", query: "", reviewSlug: "", showInstall: false, diffSlug: "", diffs: new Map(), overwriting: "", merging: "" };
+var skillsUi = { data: null, catalog: null, loading: false, loadSeq: 0, error: "", query: "", reviewSlug: "", showInstall: false, diffSlug: "", diffs: new Map(), updating: "" };
 
 function loadSkillsUi() {
   var seq = ++skillsUi.loadSeq;
@@ -77,41 +77,44 @@ function agentForSandbox(boxId) {
   return null;
 }
 
-function startAgentUpstreamMerge(item, boxId, button) {
-  var chosen = agentForSandbox(boxId);
-  if (!chosen) { toast(t("ui.next.skills.mergeNeedAgent")); return; }
-  var key = item.slug + "@" + (item.orgVersion || "");
-  if (skillsUi.merging === key) return;
+function updateSharedSkill(item, boxId, button) {
+  var key = boxId + ":" + item.slug + "@" + (item.orgVersion || "");
+  if (skillsUi.updating === key) return;
   var address = typeof location !== "undefined" ? location.search : "";
-  skillsUi.merging = key;
+  skillsUi.updating = key;
   if (button) button.disabled = true;
   function stillHere() {
     return next.view === "settings" && settings.pane === "skills" && (typeof location === "undefined" || location.search === address);
   }
-  getJson("/api/org-skills/upstream-diff?box=" + encodeURIComponent(boxId) + "&slug=" + encodeURIComponent(item.slug) + "&includeFiles=1")
-    .then(function (got) {
-      skillsUi.merging = "";
-      if (!stillHere()) return;
-      var currentAgent = agentForSandbox(boxId);
-      if (!currentAgent || currentAgent.id !== chosen.id) { toast(t("ui.next.skills.mergeNeedAgent")); render(); return; }
-      var bundle = JSON.stringify({ slug: got.slug, orgVersion: got.orgVersion, orgNote: got.orgNote || "", files: got.orgFiles || {}, diff: got.diff || null }, null, 2);
-      var file = typeof File !== "undefined" ? new File([bundle], "org-skill-" + got.slug + "-v" + got.orgVersion + ".json", { type: "application/json" }) : null;
-      openChat(chosen.id);
-      var conversation = chatTarget();
-      if (chat.agentId !== chosen.id || (typeof watchOnly === "function" && watchOnly()) ||
-          (typeof chatDraft === "function" && chatDraft(conversation)) ||
-          (typeof attachCount === "function" && attachCount())) {
-        toast(t("ui.next.skills.mergeDraftBusy"));
-        return;
-      }
-      if (file && typeof attachFiles === "function") attachFiles([file]);
-      var dir = got.localPath || String(item.path || "").replace(/\\/SKILL\\.md$/, "");
-      setChatDraft(conversation, t("ui.next.skills.mergePrompt", { slug: got.slug, version: got.orgVersion, path: item.path || (dir + "/SKILL.md"), dir: dir }));
-    }, function (error) {
-      skillsUi.merging = "";
+  postJson("/api/org-skills/update", { box: boxId, slug: item.slug }).then(function (got) {
+    skillsUi.updating = "";
+    if (!stillHere()) return;
+    if (got && got.mode === "fast_forward") {
+      toast(t("ui.next.skills.updatedFast", { name: item.name || item.slug, version: got.toVersion || item.orgVersion || "" }));
+      skillsUi.diffs.clear();
+      loadSkillsUi();
+      return;
+    }
+    var chosen = agentForSandbox(boxId);
+    if (!chosen) {
+      toast(t("ui.next.skills.mergeNeedAgent"));
       if (button && button.isConnected) button.disabled = false;
-      failed(error);
-    });
+      return;
+    }
+    openChat(chosen.id);
+    var conversation = chatTarget();
+    if (chat.agentId !== chosen.id || (typeof watchOnly === "function" && watchOnly()) ||
+        (typeof chatDraft === "function" && chatDraft(conversation)) ||
+        (typeof attachCount === "function" && attachCount())) {
+      toast(t("ui.next.skills.mergeDraftBusy"));
+      return;
+    }
+    setChatDraft(conversation, t("ui.next.skills.agentUpdatePrompt", { slug: item.slug, version: (got && got.toVersion) || item.orgVersion || "" }));
+  }, function (error) {
+    skillsUi.updating = "";
+    if (button && button.isConnected) button.disabled = false;
+    failed(error);
+  });
 }
 
 function loadUpstreamDiff(item, boxId) {
@@ -161,22 +164,18 @@ function renderSkillHealthCard(item, boxId) {
   head.appendChild(skillHealthChip(item));
   card.appendChild(head);
 
+  var hasUpdate = item.source === "personal" && (item.upstreamStatus === "update_ready" || item.upstreamStatus === "update_available");
   var badges = el("div", "skill-badges");
   badges.appendChild(el("span", "chip", t("ui.next.skills.source." + (item.source || "personal"))));
   if (item.orgVersion && item.source !== "personal") {
     badges.appendChild(el("span", "chip", t("ui.next.skills.orgVersion", { version: item.orgVersion })));
   }
   if (item.upstreamVersion && item.source === "personal") {
-    if (item.upstreamStatus === "update_ready") {
-      var upChip = el("span", "chip", t("ui.next.skills.upstreamUpdateReady", { version: item.orgVersion || "" }));
+    if (hasUpdate) {
+      var upChip = el("span", "chip", t("ui.next.skills.upstreamUpdate", { version: item.orgVersion || "" }));
       upChip.classList.add("need");
-      upChip.setAttribute("data-skill-upstream", "update_ready");
+      upChip.setAttribute("data-skill-upstream", item.upstreamStatus);
       badges.appendChild(upChip);
-    } else if (item.upstreamStatus === "update_available") {
-      var modChip = el("span", "chip", t("ui.next.skills.upstreamUpdateEvolved", { version: item.orgVersion || "" }));
-      modChip.classList.add("need");
-      modChip.setAttribute("data-skill-upstream", "update_available");
-      badges.appendChild(modChip);
     } else if (item.upstreamStatus === "evolved") {
       badges.appendChild(el("span", "chip", t("ui.next.skills.upstreamEvolved", { version: item.upstreamVersion })));
     } else if (item.upstreamStatus === "withdrawn") {
@@ -195,13 +194,13 @@ function renderSkillHealthCard(item, boxId) {
   card.appendChild(badges);
 
   card.appendChild(el("p", "why", item.description || t("ui.next.skills.noDesc")));
-  if (item.orgUpdatedAt && (item.source !== "personal" || item.upstreamStatus === "update_ready" || item.upstreamStatus === "update_available")) {
+  if (item.orgUpdatedAt && (item.source !== "personal" || hasUpdate)) {
     var when = typeof agoText === "function" ? agoText(item.orgUpdatedAt) : item.orgUpdatedAt;
     var updatedEl = el("p", "why", t("ui.next.skills.orgUpdated", { when: when || item.orgUpdatedAt }));
     updatedEl.setAttribute("data-skill-org-updated", "");
     card.appendChild(updatedEl);
   }
-  if (item.orgNote && (item.source !== "personal" || item.upstreamStatus === "update_ready" || item.upstreamStatus === "update_available")) {
+  if (item.orgNote && (item.source !== "personal" || hasUpdate)) {
     var orgNoteEl = el("p", "why", t("ui.next.skills.orgNote", { note: item.orgNote }));
     orgNoteEl.setAttribute("data-skill-org-note", "");
     card.appendChild(orgNoteEl);
@@ -248,39 +247,40 @@ function renderSkillHealthCard(item, boxId) {
     acts.appendChild(useBtn);
   }
 
-  if (boxId && item.upstreamStatus === "update_ready") {
-    var upBtn = el("button", "act-primary", t("ui.next.skills.upgradeNow", { version: item.orgVersion || "" }));
-    upBtn.setAttribute("data-skill-upgrade", item.slug);
-    upBtn.addEventListener("click", function () {
-      upBtn.disabled = true;
-      postJson("/api/org-skills/install", { box: boxId, slug: item.slug, mode: "upgrade" }).then(function (got) {
-        toast(t("ui.next.skills.upgraded", { name: item.name || item.slug, version: got.version || item.orgVersion || "" }));
-        skillsUi.diffs.clear();
-        loadSkillsUi();
-      }, function (err) { upBtn.disabled = false; failed(err); });
-    });
-    acts.appendChild(upBtn);
-  } else if (boxId && item.upstreamStatus === "update_available") {
-    var mergeBtn = el("button", "act-primary", t("ui.next.skills.mergeWithAgent"));
-    mergeBtn.setAttribute("data-skill-merge", item.slug);
-    mergeBtn.addEventListener("click", function () { startAgentUpstreamMerge(item, boxId, mergeBtn); });
-    acts.appendChild(mergeBtn);
+  if (boxId && hasUpdate) {
+    var updateBtn = el("button", "act-primary", t("ui.next.skills.updateSkill", { version: item.orgVersion || "" }));
+    updateBtn.setAttribute("data-skill-update", item.slug);
+    updateBtn.addEventListener("click", function () { updateSharedSkill(item, boxId, updateBtn); });
+    acts.appendChild(updateBtn);
 
     var diffOpen = skillsUi.diffSlug === item.slug;
-    var diffBtn = el("button", "act", t(diffOpen ? "ui.next.skills.hideDiff" : "ui.next.skills.viewDiff"));
+    var diffBtn = el("button", "act", t(diffOpen ? "ui.next.skills.hideChanges" : "ui.next.skills.viewChanges"));
     diffBtn.setAttribute("data-skill-diff-btn", item.slug);
     diffBtn.addEventListener("click", function () {
       skillsUi.diffSlug = diffOpen ? "" : item.slug;
-      skillsUi.overwriting = "";
       if (!diffOpen) loadUpstreamDiff(item, boxId);
       render();
     });
     acts.appendChild(diffBtn);
   }
 
+  if (boxId && item.lastRevision && item.source === "personal") {
+    var undoBtn = el("button", "act", t("ui.next.skills.undoUpdate"));
+    undoBtn.setAttribute("data-skill-undo", item.slug);
+    undoBtn.addEventListener("click", function () {
+      undoBtn.disabled = true;
+      postJson("/api/org-skills/revert", { box: boxId, slug: item.slug, revisionId: item.lastRevision.id }).then(function () {
+        toast(t("ui.next.skills.undoneUpdate", { name: item.name || item.slug }));
+        skillsUi.diffs.clear();
+        loadSkillsUi();
+      }, function (err) { undoBtn.disabled = false; failed(err); });
+    });
+    acts.appendChild(undoBtn);
+  }
+
   card.appendChild(acts);
 
-  if (boxId && item.upstreamStatus === "update_available" && skillsUi.diffSlug === item.slug) {
+  if (boxId && hasUpdate && skillsUi.diffSlug === item.slug) {
     var diffBox = el("div", "skill-diff-box");
     diffBox.setAttribute("data-skill-diff-box", item.slug);
     var diffKey = boxId + ":" + item.slug + "@" + (item.orgVersion || "");
@@ -288,44 +288,18 @@ function renderSkillHealthCard(item, boxId) {
     if (!diffData || diffData === "loading") {
       diffBox.appendChild(el("p", "why", t("ui.next.auto.reading")));
     } else {
-      var files = (diffData.diff && diffData.diff.files) || [];
-      files.forEach(function (f) {
+      var shown = (diffData.upstreamDiff && diffData.upstreamDiff.files && diffData.upstreamDiff.files.length)
+        ? diffData.upstreamDiff.files
+        : ((diffData.diff && diffData.diff.files) || []);
+      shown.forEach(function (f) {
         var d = el("details", "fold");
-        d.open = files.length <= 3;
+        d.open = shown.length <= 3;
         d.appendChild(el("summary", "", f.path + " (+" + (f.addedLines || 0) + " / -" + (f.removedLines || 0) + ")"));
         var pre = el("pre", "", f.patch || "");
         pre.style.whiteSpace = "pre-wrap"; pre.style.maxHeight = "220px"; pre.style.overflow = "auto";
         d.appendChild(pre);
         diffBox.appendChild(d);
       });
-      var diffActs = el("div", "acts");
-      var markBtn = el("button", "act", t("ui.next.skills.markMerged", { version: item.orgVersion || "" }));
-      markBtn.addEventListener("click", function () {
-        markBtn.disabled = true;
-        postJson("/api/org-skills/install", { box: boxId, slug: item.slug, mode: "mark_merged" }).then(function (got) {
-          toast(t("ui.next.skills.markedMerged", { name: item.name || item.slug, version: got.version || item.orgVersion || "" }));
-          skillsUi.diffSlug = "";
-          loadSkillsUi();
-        }, function (err) { markBtn.disabled = false; failed(err); });
-      });
-      var owConfirming = skillsUi.overwriting === diffKey;
-      var owBtn = el("button", "act", owConfirming
-        ? t("ui.next.skills.overwriteConfirm", { version: item.orgVersion || "" })
-        : t("ui.next.skills.overwriteLocal", { version: item.orgVersion || "" }));
-      owBtn.setAttribute("data-skill-overwrite", item.slug);
-      owBtn.addEventListener("click", function () {
-        if (skillsUi.overwriting !== diffKey) { skillsUi.overwriting = diffKey; render(); return; }
-        owBtn.disabled = true;
-        postJson("/api/org-skills/install", { box: boxId, slug: item.slug, mode: "overwrite" }).then(function (got) {
-          toast(t("ui.next.skills.overwritten", { name: item.name || item.slug, version: got.version || item.orgVersion || "" }));
-          skillsUi.diffSlug = "";
-          skillsUi.overwriting = "";
-          loadSkillsUi();
-        }, function (err) { owBtn.disabled = false; skillsUi.overwriting = ""; failed(err); });
-      });
-      diffActs.appendChild(markBtn);
-      diffActs.appendChild(owBtn);
-      diffBox.appendChild(diffActs);
     }
     card.appendChild(diffBox);
   }
@@ -376,7 +350,7 @@ function renderOrgSharedCatalogSection(view, data) {
     var local = localBySlug.get(s.slug);
     if (local && local.upstreamVersion) {
       if (local.upstreamStatus === "update_ready" || local.upstreamStatus === "update_available") {
-        var updChip = el("span", "chip", t("ui.next.skills.upstreamUpdateReady", { version: s.version }));
+        var updChip = el("span", "chip", t("ui.next.skills.upstreamUpdate", { version: s.version }));
         updChip.classList.add("need");
         acts.appendChild(updChip);
       } else {
@@ -391,7 +365,7 @@ function renderOrgSharedCatalogSection(view, data) {
       btn.setAttribute("data-org-catalog-install", s.slug);
       btn.addEventListener("click", function () {
         btn.disabled = true;
-        postJson("/api/org-skills/install", { box: data.boxId, slug: s.slug, mode: "install" }).then(function (got) {
+        postJson("/api/org-skills/install", { box: data.boxId, slug: s.slug }).then(function (got) {
           toast(t("ui.next.skills.installedToBox", { name: s.name || s.slug, version: got.version || s.version }));
           loadSkillsUi();
         }, function (err) { btn.disabled = false; failed(err); });

@@ -13,9 +13,11 @@ import type { Skill } from "../host/skills.ts";
 import {
   evaluateOrgUpstream,
   type InstallSkillBox,
+  type LocalSkillRevisionMeta,
   type OrgSkillUpstreamEval,
   type OrgSkillUpstreamStatus,
   readLocalSkillFiles,
+  revisionMetaOf,
 } from "../host/org-skill-install.ts";
 import type { SkillFiles } from "../host/org-skills.ts";
 import { CATALOG_CONNECTORS, CATALOG_CREWS, CATALOG_EXPERTS, expertNamed, summaryIn } from "../host/catalog.ts";
@@ -80,6 +82,8 @@ export interface SkillHealthItem {
   upstreamVersion?: number;
   upstreamStatus?: OrgSkillUpstreamStatus;
   localModified?: boolean;
+  /** Most recent restorable local backup revision for one-click undo (INV-3410). */
+  lastRevision?: LocalSkillRevisionMeta;
 }
 
 export interface SkillsHealthDeps {
@@ -89,7 +93,10 @@ export interface SkillsHealthDeps {
   pendingConsents(boxId: string): readonly SkillConsentInfo[];
   mayConsent(boxId: string): boolean;
   orgSkills?: () => readonly OrgSkillMeta[];
-  readLocalSkill?: (boxId: string, slug: string) => Promise<{ files: SkillFiles; upstream?: { slug: string; version: number; digest: string; installedAt: string } } | undefined>;
+  readLocalSkill?: (
+    boxId: string,
+    slug: string,
+  ) => Promise<{ files: SkillFiles; upstream?: { slug: string; version: number; digest: string; installedAt: string }; revisions?: LocalSkillRevisionMeta[] } | undefined>;
 }
 
 export interface SkillsHealthContext {
@@ -113,6 +120,7 @@ export function computeSkillHealth(
     envProblem?: string;
     orgSkill?: OrgSkillMeta;
     upstream?: OrgSkillUpstreamEval;
+    lastRevision?: LocalSkillRevisionMeta;
   },
 ): SkillHealthItem {
   const source: SkillSourceKind =
@@ -178,6 +186,7 @@ export function computeSkillHealth(
           localModified: opts.upstream.localModified,
         }
       : {}),
+    ...(opts.lastRevision !== undefined ? { lastRevision: opts.lastRevision } : {}),
   };
 }
 
@@ -224,9 +233,11 @@ async function skillsHealthFor(deps: SkillsHealthDeps, ctx: SkillsHealthContext)
     const orgBySlug = new Map((deps.orgSkills?.() ?? []).map(item => [item.slug, item]));
     const items = await Promise.all(loaded.skills.map(async skill => {
       let upstream: OrgSkillUpstreamEval | undefined;
+      let lastRevision: LocalSkillRevisionMeta | undefined;
       let orgSkill = orgBySlug.get(skill.slug);
       if (skill.origin !== "organisation" && skill.hasOrgUpstream && deps.readLocalSkill !== undefined) {
         const local = await deps.readLocalSkill(ctx.boxId, skill.slug).catch(() => undefined);
+        if (local?.revisions && local.revisions.length > 0) lastRevision = local.revisions[local.revisions.length - 1];
         if (local?.upstream !== undefined) {
           const targetOrg = orgBySlug.get(local.upstream.slug);
           orgSkill = targetOrg;
@@ -246,6 +257,7 @@ async function skillsHealthFor(deps: SkillsHealthDeps, ctx: SkillsHealthContext)
         envProblem: problemsBySlug.get(skill.slug),
         orgSkill,
         upstream,
+        lastRevision,
       });
     }));
     ctx.send(200, {
@@ -300,7 +312,9 @@ export function buildServerSkillsDeps(
             const dir = localBox.skillsDir(boxId);
             if (client === undefined || dir === undefined) return undefined;
             const local = await readLocalSkillFiles(client, `${dir}/${slug}`);
-            return "error" in local || !local.exists ? undefined : { files: local.files, ...(local.upstream !== undefined ? { upstream: local.upstream } : {}) };
+            return "error" in local || !local.exists
+              ? undefined
+              : { files: local.files, ...(local.upstream !== undefined ? { upstream: local.upstream } : {}), revisions: local.revisions.map(revisionMetaOf) };
           },
         }
       : {}),

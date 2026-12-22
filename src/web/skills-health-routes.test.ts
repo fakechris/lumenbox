@@ -277,7 +277,7 @@ test("skills health reports organisation version metadata and real shadowing onl
   assert.equal(safeBody.skills[0]!.canConsent, true, "authorized member can still agree to install");
 });
 
-test("skills health tracks local upstream updates and Skills UI supports catalog install, fast-forward upgrade, and draft-safe agent merge (INV-3410)", async () => {
+test("skills health tracks local upstream updates/revisions and Skills UI offers unified update, draft-safe agent handoff, and one-click undo (INV-3410)", async () => {
   const library = new OrgSkills(tempDir("skills-health-upstream-"), { mode: () => "organisation" });
   const v1 = { "SKILL.md": "---\nname: Daily Brief\ndescription: Draft daily brief.\n---\n\nv1\n" };
   const v2 = { "SKILL.md": "---\nname: Daily Brief\ndescription: Draft daily brief.\n---\n\nv2\n" };
@@ -289,6 +289,7 @@ test("skills health tracks local upstream updates and Skills UI supports catalog
   const localStore = new Map<string, string>([
     ["/w/skills/daily-brief/SKILL.md", "---\nname: Daily Brief\ndescription: Draft daily brief.\n---\n\nv1 + custom edits\n"],
     ["/w/skills/daily-brief/.org-upstream.json", JSON.stringify({ slug: "daily-brief", version: 1, digest: p1.skill.digest, installedAt: "2026-12-22T00:00:00Z" })],
+    ["/w/skills/daily-brief/.org-revisions.json", JSON.stringify({ revisions: [{ id: "r1-abcd1234", at: "2026-12-22T00:05:00Z", actor: "agent:Ada", summary: "Merged v1", beforeDigest: "d0", beforeFiles: v1 }] })],
   ]);
   const boxClient = {
     listDir: async (dir: string) => {
@@ -333,8 +334,8 @@ test("skills health tracks local upstream updates and Skills UI supports catalog
   assert.equal(item!.localModified, true);
   assert.equal(item!.orgVersion, 2);
   assert.equal(item!.orgNote, "Added summary block");
+  assert.equal((item!.lastRevision as { id: string }).id, "r1-abcd1234");
 
-  // Exercise Skills UI merge button: strictly targets box-a's agent, attaches org files, and preserves existing drafts.
   class FakeEl {
     textContent = "";
     disabled = false;
@@ -350,7 +351,8 @@ test("skills health tracks local upstream updates and Skills UI supports catalog
     addEventListener(ev: string, fn: () => void) { this.handlers[ev] = fn; }
   }
   const all = (n: FakeEl): FakeEl[] => [n, ...n.children.flatMap(all)];
-  const opened: string[] = [], drafts = new Map<string, string>(), attached: string[] = [], toasts: string[] = [], posted: unknown[] = [];
+  const opened: string[] = [], drafts = new Map<string, string>(), toasts: string[] = [], posted: unknown[] = [];
+  let nextUpdateMode: "fast_forward" | "needs_agent" = "needs_agent";
   const ctx = vm.createContext({
     el: (_tag: string, _cls = "", text = "") => Object.assign(new FakeEl(), { textContent: text }),
     agoText: () => "2m ago",
@@ -363,16 +365,13 @@ test("skills health tracks local upstream updates and Skills UI supports catalog
     chatDraft: (k: string) => drafts.get(k) ?? "",
     setChatDraft: (k: string, v: string) => drafts.set(k, v),
     attachCount: () => 0,
-    attachFiles: (files: { name: string }[]) => attached.push(...files.map(f => f.name)),
     watchOnly: () => false,
-    File: class FakeFile { name: string; constructor(_parts: unknown[], name: string) { this.name = name; } },
-    getJson: async (url: string) => {
-      if (url.includes("/api/org-skills/upstream-diff")) {
-        return { slug: "daily-brief", localPath: "/w/skills/daily-brief", orgVersion: 2, orgNote: "Added summary block", orgFiles: v2, diff: { files: [] } };
-      }
-      return {};
+    getJson: async () => ({ skills: [], problems: [] }),
+    postJson: async (url: string, payload: unknown) => {
+      posted.push([url, payload]);
+      if (url === "/api/org-skills/update") return { ok: true, mode: nextUpdateMode, toVersion: 2 };
+      return { ok: true, version: 2 };
     },
-    postJson: async (url: string, payload: unknown) => { posted.push([url, payload]); return { ok: true, version: 2 }; },
     canOperateInstallation: () => false,
     next: { view: "settings", agents: { "agent-b": { id: "agent-b", boxId: "box-b" }, "agent-a": { id: "agent-a", boxId: "box-a" } } },
     settings: { pane: "skills" },
@@ -381,24 +380,42 @@ test("skills health tracks local upstream updates and Skills UI supports catalog
   vm.runInContext(NEXT_SET_SKILLS_JS, ctx);
 
   const card = ctx.renderSkillHealthCard(item, "box-a") as FakeEl;
-  const mergeBtn = all(card).find(n => n.attributes["data-skill-merge"] === "daily-brief");
-  assert.ok(mergeBtn, "evolved skill with newer org version shows Merge with agent button");
+  const nodes = all(card);
+  const updateBtn = nodes.find(n => n.attributes["data-skill-update"] === "daily-brief");
+  const undoBtn = nodes.find(n => n.attributes["data-skill-undo"] === "daily-brief");
+  assert.ok(updateBtn, "unified Update button shown for newer org version");
+  assert.ok(undoBtn, "one-click Undo button shown when backup revision exists");
+  assert.equal(nodes.some(n => n.attributes["data-skill-overwrite"]), false, "manual overwrite button removed from primary UI");
 
-  // With an existing unsent draft on box-a's agent, clicking merge refuses to overwrite it.
+  // With existing unsent draft on box-a's agent, agent handoff preserves it.
   drafts.set("agent-a:main", "existing unsent message");
-  mergeBtn.handlers.click!();
+  updateBtn.handlers.click!();
   await new Promise(r => setImmediate(r));
-  assert.deepEqual(opened, ["agent-a"], "always selects box-a's agent, never box-b's");
+  assert.deepEqual(opened, ["agent-a"], "always targets box-a's agent, never box-b's");
   assert.equal(drafts.get("agent-a:main"), "existing unsent message");
-  assert.equal(attached.length, 0);
   assert.ok(toasts.some(m => /existing chat draft/i.test(m)));
 
-  // With an empty draft, clicking merge attaches org v2 bundle and populates merge prompt.
+  // With empty draft, agent handoff populates concise OrgSkills tool update prompt.
   drafts.delete("agent-a:main");
-  mergeBtn.handlers.click!();
+  updateBtn.handlers.click!();
   await new Promise(r => setImmediate(r));
-  assert.deepEqual(attached, ["org-skill-daily-brief-v2.json"]);
-  assert.match(drafts.get("agent-a:main") ?? "", /daily-brief.*version 2/i);
+  assert.match(drafts.get("agent-a:main") ?? "", /OrgSkills.*daily-brief.*version 2/i);
+
+  // Fast-forward response updates in place without opening chat.
+  nextUpdateMode = "fast_forward";
+  const openedBefore = opened.length;
+  updateBtn.handlers.click!();
+  await new Promise(r => setImmediate(r));
+  assert.equal(opened.length, openedBefore);
+  assert.ok(toasts.some(m => /Updated Daily Brief to organisation version 2/i.test(m)));
+
+  // One-click Undo calls POST /api/org-skills/revert with the saved revisionId.
+  undoBtn.handlers.click!();
+  await new Promise(r => setImmediate(r));
+  assert.deepEqual(JSON.parse(JSON.stringify(posted.at(-1))), [
+    "/api/org-skills/revert",
+    { box: "box-a", slug: "daily-brief", revisionId: "r1-abcd1234" },
+  ]);
 
   // Catalog section renders Install to sandbox button for uninstalled non-required org skill.
   ctx.skillsUi.catalog = { skills: [{ slug: "new-shared", name: "New Shared", description: "Helpful.", version: 1, required: false }] };
@@ -408,5 +425,5 @@ test("skills health tracks local upstream updates and Skills UI supports catalog
   assert.ok(installBtn);
   installBtn.handlers.click!();
   await new Promise(r => setImmediate(r));
-  assert.deepEqual(JSON.parse(JSON.stringify(posted[0])), ["/api/org-skills/install", { box: "box-a", slug: "new-shared", mode: "install" }]);
+  assert.deepEqual(JSON.parse(JSON.stringify(posted.at(-1))), ["/api/org-skills/install", { box: "box-a", slug: "new-shared" }]);
 });

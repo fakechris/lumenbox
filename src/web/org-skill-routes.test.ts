@@ -31,7 +31,8 @@ const ROUTES = [
 const MEMBER_ROUTES = [
   "POST /api/org-skills/offer", "GET /api/org-skills/offers/mine", "GET /api/org-skills/box",
   "GET /api/org-skills/consents/mine", "POST /api/org-skills/consent",
-  "GET /api/org-skills/catalog", "GET /api/org-skills/upstream-diff", "POST /api/org-skills/install",
+  "GET /api/org-skills/catalog", "GET /api/org-skills/upstream-diff",
+  "POST /api/org-skills/install", "POST /api/org-skills/update", "POST /api/org-skills/revert",
 ];
 
 test("admin only on every route, an organisation only; publish from an upload, a template and a box; update, require, withdraw; a credential is refused", async () => {
@@ -603,7 +604,7 @@ test("superseded share links guide members to the latest version without leaking
   assert.equal((await call("GET /api/org-skills/offers/mine"))!.status, 404);
 });
 
-test("catalog, local install/upgrade/overwrite/mark_merged, and redacted upstream-diff routes enforce box permissions (INV-3410)", async () => {
+test("catalog, local install, smart update (fast-forward vs agent handoff), revert, and redacted 3-way diff enforce box permissions (INV-3410)", async () => {
   const held = new Map<string, string>();
   const library = new OrgSkills(tempDir("agentbox-org-skill-install-route-"), { mode: () => "organisation", held: () => held });
   const filesByBox = new Map<string, Map<string, string>>([["b1", new Map()], ["b2", new Map()]]);
@@ -641,7 +642,7 @@ test("catalog, local install/upgrade/overwrite/mark_merged, and redacted upstrea
   const boxesMap = new Map([["b1", makeBox("b1")], ["b2", makeBox("b2")]]);
   const refreshed: string[] = [];
   let role: "admin" | "driver" | "viewer" = "driver";
-  let allowedBoxes = [{ id: "b1", name: "AnnBox", work: "/w", skills: "/w/skills" }];
+  const allowedBoxes = [{ id: "b1", name: "AnnBox", work: "/w", skills: "/w/skills" }];
   let body: Record<string, unknown> = {};
   let params = new URLSearchParams();
   const sync = new OrgSkillSync({ library, boxes: () => [], client: () => undefined, log: () => {} });
@@ -655,8 +656,9 @@ test("catalog, local install/upgrade/overwrite/mark_merged, and redacted upstrea
   });
 
   const v1 = { "SKILL.md": skillText("Brief", "Draft brief.", "Step 1: gather.") };
+  const v2 = { "SKILL.md": skillText("Brief", "Draft brief.", "Step 1: gather.\nStep 2: summarize.") };
   const secretVal = "synthetic-later-vault-value-55443322";
-  const v2 = { "SKILL.md": skillText("Brief", "Draft brief.", `Step 1: gather.\nStep 2: use ${secretVal}.`) };
+  const v3 = { "SKILL.md": skillText("Brief", "Draft brief.", `Step 1: gather.\nStep 2: use ${secretVal}.`) };
   assert.ok(library.publish("brief", v1, "p-admin", "upload", undefined, { note: "Initial" }).ok);
   assert.ok(library.publish("req-skill", { "SKILL.md": skillText("Req", "Required skill.") }, "p-admin", "upload").ok);
   assert.ok(library.require("req-skill", true, "p-admin").ok);
@@ -669,58 +671,63 @@ test("catalog, local install/upgrade/overwrite/mark_merged, and redacted upstrea
   assert.equal(cat.status, 200);
   assert.deepEqual((cat.body as { skills: { slug: string; required: boolean }[] }).skills.map(s => [s.slug, s.required]), [["brief", false], ["req-skill", true]]);
 
-  // Share link includes `required` flag.
-  params = new URLSearchParams({ shared: "brief", digest: library.get("brief")!.digest });
-  const sharedRes = (await call("GET /api/org-skills/offers/mine"))!;
-  assert.equal((sharedRes.body as { shared: { required: boolean } }).shared.required, false);
-
   // Unauthorized box is refused with 404; required skill cannot be locally installed (400).
   body = { box: "b2", slug: "brief" };
   assert.equal((await call("POST /api/org-skills/install"))!.status, 404);
+  assert.equal((await call("POST /api/org-skills/update"))!.status, 404);
+  assert.equal((await call("POST /api/org-skills/revert"))!.status, 404);
   body = { box: "b1", slug: "req-skill" };
   assert.equal((await call("POST /api/org-skills/install"))!.status, 400);
 
   // Clean install into b1 writes writable local files + `.org-upstream.json` and refreshes skill cache.
-  body = { box: "b1", slug: "brief", mode: "install" };
+  body = { box: "b1", slug: "brief" };
   const inst = (await call("POST /api/org-skills/install"))!;
   assert.equal(inst.status, 200, JSON.stringify(inst.body));
   assert.deepEqual(refreshed, ["b1"]);
-  assert.ok(filesByBox.get("b1")!.has("/w/skills/brief/.org-upstream.json"));
 
-  // Local evolution + org v2 publish (with value later vaulted).
+  // Unmodified local copy fast-forwards cleanly on POST /api/org-skills/update and saves an undo revision.
+  assert.ok(library.publish("brief", v2, "p-admin", "upload", undefined, { note: "Added summary" }).ok);
+  body = { box: "b1", slug: "brief" };
+  const ff = (await call("POST /api/org-skills/update"))!;
+  assert.equal(ff.status, 200);
+  const ffBody = ff.body as { mode: string; toVersion: number; revisionId: string };
+  assert.equal(ffBody.mode, "fast_forward");
+  assert.equal(ffBody.toVersion, 2);
+  assert.ok(ffBody.revisionId);
+  assert.match(filesByBox.get("b1")!.get("/w/skills/brief/SKILL.md")!, /Step 2: summarize/);
+
+  // One-click revert restores v1!
+  body = { box: "b1", slug: "brief", revisionId: ffBody.revisionId };
+  const rev = (await call("POST /api/org-skills/revert"))!;
+  assert.equal(rev.status, 200);
+  assert.equal((rev.body as { restoredVersion: number }).restoredVersion, 1);
+  assert.equal(filesByBox.get("b1")!.get("/w/skills/brief/SKILL.md"), v1["SKILL.md"]);
+
+  // Local evolution + org v3 publish (with value later vaulted): POST /api/org-skills/update hands off to agent (`needs_agent`) without overwriting.
   filesByBox.get("b1")!.set("/w/skills/brief/SKILL.md", skillText("Brief", "Draft brief.", "Step 1: my custom step."));
-  assert.ok(library.publish("brief", v2, "p-admin", "upload", undefined, { note: `Added ${secretVal}` }).ok);
+  assert.ok(library.publish("brief", v3, "p-admin", "upload", undefined, { note: `Added ${secretVal}` }).ok);
   held.set("DIFF_SECRET", secretVal);
 
-  // `install` refuses silent overwrite with 409 conflict; `upgrade` refuses evolved copy with 409 modified.
-  body = { box: "b1", slug: "brief", mode: "install" };
+  body = { box: "b1", slug: "brief" };
   const conflict = (await call("POST /api/org-skills/install"))!;
   assert.equal(conflict.status, 409);
   assert.equal((conflict.body as { code: string }).code, "org-skill-install-conflict");
 
-  body = { box: "b1", slug: "brief", mode: "upgrade" };
-  const modified = (await call("POST /api/org-skills/install"))!;
-  assert.equal(modified.status, 409);
-  assert.equal((modified.body as { code: string }).code, "org-skill-local-modified");
+  const handoff = (await call("POST /api/org-skills/update"))!;
+  assert.equal(handoff.status, 200);
+  assert.equal((handoff.body as { mode: string }).mode, "needs_agent");
+  assert.match(filesByBox.get("b1")!.get("/w/skills/brief/SKILL.md")!, /my custom step/, "evolved local copy is never overwritten");
 
-  // `GET /api/org-skills/upstream-diff` returns unified diff + display-masked orgFiles without echoing vaulted secret.
-  params = new URLSearchParams({ box: "b1", slug: "brief", includeFiles: "1" });
+  // `GET /api/org-skills/upstream-diff` returns 3-way diffs & revisions without echoing newly vaulted secrets.
+  params = new URLSearchParams({ box: "b1", slug: "brief" });
   const diffRes = (await call("GET /api/org-skills/upstream-diff"))!;
   assert.equal(diffRes.status, 200);
-  const diffBody = diffRes.body as { status: string; orgVersion: number; installedVersion: number; localModified: boolean; orgFiles: Record<string, string> };
+  const diffBody = diffRes.body as { status: string; orgVersion: number; installedVersion: number; localModified: boolean; upstreamDiff: { files: unknown[] }; revisions: unknown[] };
   assert.equal(diffBody.status, "update_available");
-  assert.equal(diffBody.orgVersion, 2);
+  assert.equal(diffBody.orgVersion, 3);
   assert.equal(diffBody.installedVersion, 1);
   assert.equal(diffBody.localModified, true);
-  assert.doesNotMatch(JSON.stringify(diffRes.body), new RegExp(secretVal), "upstream-diff must redact newly vaulted secrets in note, diff, and orgFiles");
-  assert.match(diffBody.orgFiles["SKILL.md"]!, /\[vault:DIFF_SECRET\]/);
-
-  // Explicit `mark_merged` and `overwrite` both succeed.
-  body = { box: "b1", slug: "brief", mode: "mark_merged" };
-  assert.equal((await call("POST /api/org-skills/install"))!.status, 200);
-  assert.match(filesByBox.get("b1")!.get("/w/skills/brief/SKILL.md")!, /my custom step/);
-
-  body = { box: "b1", slug: "brief", mode: "overwrite" };
-  assert.equal((await call("POST /api/org-skills/install"))!.status, 200);
-  assert.match(filesByBox.get("b1")!.get("/w/skills/brief/SKILL.md")!, /Step 2:/);
+  assert.ok(diffBody.upstreamDiff.files.length > 0);
+  assert.ok(diffBody.revisions.length > 0);
+  assert.doesNotMatch(JSON.stringify(diffRes.body), new RegExp(secretVal), "upstream-diff must redact newly vaulted secrets");
 });

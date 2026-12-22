@@ -356,6 +356,8 @@ export interface OrgSkillsHost {
   boxClientById(boxId: string): (OrgSkillBox & SetupBox) | undefined;
   /** The box's skills as its loader reads them: its own are checked from what it read (INV-2746). */
   skillsFor(boxId: string): { refresh(force?: boolean): Promise<{ skills: readonly Skill[] } | undefined> };
+  /** Attached organisation skill library, surfaced to member turns via the `OrgSkills` tool (INV-3410). */
+  orgSkills?: OrgSkills;
   orgSkillRoot: (boxId: string) => OrgSkillRoot | undefined;
   boxConnected: (boxId: string) => void;
   busNoted: (event: BusEvent) => void;
@@ -453,6 +455,7 @@ export function attachOrgSkills(
   host.busNoted = event => { if (event.type === "turn_finished") void setup.noteTurn(event); };
   host.turnOpening = (agentId, inbound) => setup.noteInbound(agentId, inbound);
   // A required mark changes what is owed without changing what is placed: the boxes are looked at whole again.
+  host.orgSkills = library;
   library.changed = () => { sync.forget(); void sync.syncDue(); };
   return { sync, setup, check: checkBox, residence };
 }

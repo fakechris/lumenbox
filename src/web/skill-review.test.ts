@@ -542,7 +542,7 @@ test("non-required shared skill link offers Install to sandbox into the selected
   await new Promise(resolve => setImmediate(resolve));
   assert.deepEqual(JSON.parse(JSON.stringify(posted[0])), {
     path: "/api/org-skills/install",
-    body: { box: "raw-a", slug: "weekly-notes", mode: "install" },
+    body: { box: "raw-a", slug: "weekly-notes" },
   });
   assert.ok(toasts.some(m => /Installed weekly-notes \(version 3\)/i.test(m)));
 });

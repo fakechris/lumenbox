@@ -618,7 +618,7 @@ function skillLinkBlock() {
         var agent = next.agents[pick.value];
         if (!sharedSetupBox(agent)) { toast(t("ui.next.orgSkills.needSetupAgent")); render(); return; }
         data.installing = true; syncBtns();
-        postJson("/api/org-skills/install", { box: agent.boxId, slug: data.slug, mode: "install" }).then(function (res) {
+        postJson("/api/org-skills/install", { box: agent.boxId, slug: data.slug }).then(function (res) {
           delete data.installing; syncBtns();
           toast(t("ui.next.orgSkills.installedShared", { slug: data.slug, version: res.version || data.version }));
           if (typeof skillsUi !== "undefined") skillsUi.data = null;

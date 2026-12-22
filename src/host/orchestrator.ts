@@ -384,6 +384,7 @@ export class Orchestrator {
   readonly people = new PersonRecords(join(agentboxHome(), "people.jsonl")); personName?: (principalId: string) => string | undefined;
   /** The organisation's knowledge, L1 (INV-1726): replayed now, read by member turns, never written on a personal installation. The server replaces `mode` with the desktop-aware reading. */
   readonly orgKnowledge = new OrgKnowledge(join(agentboxHome(), ORG_KNOWLEDGE_FILE), { mode: () => installationModeAt(principalsPath()), boxes: () => this.registry }); readonly conflicts = new MemoryConflicts(join(agentboxHome(), MEMORY_CONFLICTS_FILE)); readonly outboxDrafts = new OutboxDrafts(join(agentboxHome(), OUTBOX_FILE)); readonly comments = new CommentLedger(commentsPath()); // pairs that disagree across layers (INV-1732); what waits for the person before it goes out (INV-1739)
+  orgSkills?: import("./org-skills.ts").OrgSkills;
   renderPerson(principalId: string | undefined): string | undefined { return this.people.render(principalId ?? this.people.operator, principalId === undefined ? "the operator" : (this.personName?.(principalId) ?? "the person")); }
   readonly generations = new BoxGenerations(line => console.error(`[box] ${line}`));
   readonly agentFacts = new AgentFacts(new ConversationState(join(agentboxHome(), "conversation-state.jsonl")), { working: id => this.bus.anyTurnOf(id), now: id => memberNow(this.registry, this.bus, id) });
@@ -1890,6 +1891,7 @@ export class Orchestrator {
       selectMemory: prompt => this.askCheaply(agent, prompt, "select", undefined, aside),
 
       resultChecks: this.resultChecks, skillProvenance: this.skillProvenance, jobWatch: this.jobWatch, verifications: this.verifications, syncStanding: agentId => this.memoryMirror.sync(agentId), person: principalId => this.renderPerson(principalId), orgKnowledge: this.orgKnowledge, conflicts: this.conflicts, outbox: this.outboxDrafts, comments: this.comments, ...(this.spendLimits !== undefined ? { spendLimits: this.spendLimits } : {}),
+      ...(this.orgSkills !== undefined ? { orgSkills: this.orgSkills, refreshSkills: () => this.skillsFor(this.boxEntryOf(agent.id).id).refresh(true) } : {}),
       ...(this.templateSetups.has(agent.id) ? { templateSetup: this.templateSetups.get(agent.id)! } : {}),
       templates: this.templates, hooks: this.hooks,
       routineOutbound: routineOutboundForHost(this, this.options),
