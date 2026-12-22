@@ -1,3 +1,4 @@
+import { mandateHeld } from "../host/mandate.ts";
 import { choiceOf } from "../host/task-meaning.ts";
 import { receiptOf } from "../host/person-word.ts";
 import { apiError } from "./api-error.ts";
@@ -52,7 +53,7 @@ export function updateRefusal(
   const task = board.get(id);
   if (body?.choiceId !== undefined) {
     const choice = task && choiceOf(task);
-    if (!task || !choice || choice.id !== body.choiceId || receiptOf(task) || task.mandate?.stale ||
+    if (!task || !choice || choice.id !== body.choiceId || receiptOf(task) || mandateHeld(task) ||
         typeof body.note !== "string" || !choice.options.includes(body.note) ||
         (by !== "web" && task.requester !== by && task.requester !== person)) {
       return { status: 409, body: apiError("task-choice-stale") };

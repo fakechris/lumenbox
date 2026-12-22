@@ -25,6 +25,7 @@ import { MCP_SEPARATOR, type McpTool } from "./mcp.ts";
 import { awaitDelegatedConsent } from "./delegated-consent.ts";
 import { type DelegateReport, validateDelegateReport } from "./delegate-report.ts";
 import type { PolicyGate } from "./policy.ts";
+import { askedInRoutine } from "./policy-describe.ts";
 import type { McpServerTool } from "../web/mcp-server.ts";
 import { isLoopbackHost } from "../egress/loopback.ts";
 
@@ -391,7 +392,8 @@ export class McpFace {
     // The waiting is shared with the ACP session's permission question (delegated-consent.ts).
     const consent = await awaitDelegatedConsent(
       this.deps.policy,
-      { agentId: route.agentId, agentName: route.agentName, ...(route.jobId !== undefined ? { jobId: route.jobId } : {}), engineTool, input, ...(route.workId ? {returnTo:this.deps.returnFor?.(route.agentId,route.conversation,route.workId)} : {}) },
+      { agentId: route.agentId, agentName: route.agentName, ...(route.jobId !== undefined ? { jobId: route.jobId } : {}), engineTool, input,
+        ...askedInRoutine(route.conversation), ...(route.workId ? {returnTo:this.deps.returnFor?.(route.agentId,route.conversation,route.workId)} : {}) },
       { cancelled, now: () => this.now(), pollMs: this.deps.pollMs, log: line => this.deps.log?.(`route ${route.key}: ${line}`), by: "mcp-face" }
     );
     return consent.allow ? (cancelled() ? deny("Work cancelled") : allow) : deny(consent.reason);
@@ -408,7 +410,7 @@ export class McpFace {
     let text = "";
     try {
       const decision = this.deps.policy?.check({
-        kind: "tool", ...(route.workId ? {returnTo:this.deps.returnFor?.(route.agentId,route.conversation,route.workId)} : {}),
+        kind: "tool", ...askedInRoutine(route.conversation), ...(route.workId ? {returnTo:this.deps.returnFor?.(route.agentId,route.conversation,route.workId)} : {}),
         agentId: route.agentId,
         agentName: route.agentName,
         tool: name,

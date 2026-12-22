@@ -118,6 +118,11 @@ for (const mode of ["personal", "unowned", "admin-owned"]) test("model readiness
         return attempts.find((row: { purpose?: string }) => !row.purpose);
       }));
     };
+    const seen = await fetch(base + "/api/transcript?" + new URLSearchParams({ agent: agent.id, conversation: "main", context: "1" }), { headers });
+    assert.equal(seen.headers.get("Cache-Control"), "no-store");
+    const view = await seen.json();
+    assert.ok(view.requests.length >= 2 && view.requests.every((row: { total?: number }) => row.total! > 0));
+    assert.doesNotMatch(JSON.stringify(view), /Hello|fixture-not-real/);
     const [recorded, ordinary] = await calls("main");
     if (allowed) {
       assert.equal(recorded.capture?.response.text, "Hello from Ada.");

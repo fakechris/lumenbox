@@ -44,6 +44,7 @@ import type { BoxClient } from "../box/client.ts";
 import { captureStream, captureReply } from "./model-capture.ts";
 import { resultTracker } from "./model-links.ts";
 import { contextObserver } from "./model-context.ts";
+import { turnCause } from "./turn-cause.ts";
 import { startModelCall, observeAside, type Aside } from "./model-calls.ts";
 import type { Tracer } from "./trace.ts";
 import { GENAI_SEMCONV, traceUsage, traceAttempts, truncateForEvent } from "./trace.ts";
@@ -132,7 +133,7 @@ import { keptPointer, parseKeptPointer } from "./fetched.ts";
 import { checkQuotes, quoteReportLine } from "./quote-check.ts"; import { answerAfterSendBack, NOT_YET_SEEN } from "./sent-back.ts"; import { unrequestedTurn } from "./turn-standing.ts";
 import { deliverableReport, MAX_DELIVERABLE_NUDGES, outboxFindings } from "./deliverables.ts";
 import type { BoxClass } from "../box/access.ts";
-import { emptySectionFaults, buildSystemPromptParts, buildTurnPrompt, turnOpener,
+import { emptySectionFaults, buildSystemPromptParts, turnOpener,
   chatFilesRoot, turnReminderFor, WORK_SCOPE_NOTE,
 } from "./prompt.ts";
 import { closingNudge, guardsEnabled, readsAsChinese } from "./guards.ts";
@@ -1806,7 +1807,7 @@ ${outcome.text}`;
   let silenceOffered =
     deps.resumeOf === undefined && !cued && (!personOpened || inbound.every(message => message.addressed === false));
 
-  const openerText = turnOpener(inbound), turnText = openerText.text;
+  const openerText = turnOpener(inbound), turnText = openerText.text, cause = turnCause(inbound, deps.resumeOf);
   // Ends of jobs this conversation was not woken for (INV-1613): said once, beside the message, not in the transcript.
   const endedNote = continuing ? undefined : recordedEndsNote(deps.jobWatch?.takeRecorded(agent.id, conversation, openingRun?.id ?? work?.id) ?? []);
 
@@ -1872,6 +1873,7 @@ ${outcome.text}`;
   }
   const tracker = resultTracker();
   const observed = deps.usage?.calls && contextObserver(memoryRecall, sharedMemoryRecall);
+  observed?.said(openerText);
   const onCompacted = (event: CompactedEvent) => {
     if (routineContext) {
       if (openingRun.window) openingRun.window.compactions++;
@@ -2226,8 +2228,9 @@ ${outcome.text}`;
         silenceOffered = false;
       }
       delegation.add(steered);
-      const steerText = buildTurnPrompt(steered);
-      messages.push({ role: "user", content: steerText });
+      const steer = turnOpener(steered);
+      observed?.said(steer);
+      messages.push({ role: "user", content: steer.text });
     }
     // Asked before spending anything. A stop or an exhausted budget ends the turn here, at a round
     // boundary, where the transcript is consistent — aborting mid-request would leave a call with no
@@ -2343,11 +2346,11 @@ ${outcome.text}`;
       if (!permit?.allowed) { emit({ type: "text", agentId: agent.id, agentName: agent.profile.name, delta: permit?.reason ?? "This result check has no spending authority." }); return; }
     }
     const offered = outcomeOnly ? tools.filter(t => t.name === ROUTINE_OUTCOME_TOOL) : tools;
-    const context = observed?.snapshot(system, offered, messages.length, requestEstimate, answering.model, trigger);
+    const context = observed?.snapshot(system, offered, messages, requestEstimate, answering, history);
     const links = { task: taskBinding?.taskId, fork: activeFork?.id, parent: taskBinding?.parent,
       receipts: inbound.flatMap(m => m.forkReceipt ? [m.forkReceipt] : []).slice(-24), included: tracker.included(messages) };
     const { call, span } = startModelCall(deps.usage?.calls, deps.tracer, traceAttempt(round, answering),
-      { agentId: agent.id, turnId, conversation, workId, context, links }, agent.profile.name, promptFingerprint, promptChanged);
+      { agentId: agent.id, turnId, conversation, workId, context, links, cause }, agent.profile.name, promptFingerprint, promptChanged);
     const recording = call && capture?.(call.id);
     roundStartedAt = new Date().toISOString();
     const stepSignal = audit?.planId ? AbortSignal.any([signal, step.stepSignal]) : step.stepSignal;
@@ -3060,6 +3063,8 @@ ${outcome.text}`;
         tool: toolUse.name, toolUseId: toolUse.id, taskBinding: callBinding,
         input: toolUse.input,
       });
+      const startedAt = Date.now(); let waitedMs = 0, dispatched = false;
+      call?.tool({ use: toolUse.id, name: namedTool(toolUse), at: startedAt });
       toolsUsedThisTurn.add(toolUse.name);
       callsThisTurn.push(describeCall(toolUse.name, (toolUse.input ?? {}) as Record<string, unknown>));
       if (toolUse.name === "SendToAgent") {
@@ -3170,6 +3175,7 @@ ${outcome.text}`;
         } else {
           const running = bus.flight?.runningIn(agent.id, conversation);
           if (running?.executionId === executionId && requiresReconciliation(toolUse.name, (toolUse.input ?? {}) as Record<string, unknown>)) running.effectStarted = true;
+          dispatched = true;
           outcome = await dispatchTool(
           toolUse.name,
           (toolUse.input ?? {}) as Record<string, unknown>,
@@ -3230,6 +3236,7 @@ ${outcome.text}`;
             turnId,
             toolUseId: toolUse.id,
             conversation,
+            waitedOnPerson: ms => { waitedMs += ms; },
             memorySources: inbound.map(message => `message:${message.id}`),
             callsThisTurn,
           }
@@ -3294,6 +3301,8 @@ ${outcome.text}`;
         screenshot: outcome.images?.[0]?.data, ...(deps.policy?.verdicts.get(toolUse.id) !== undefined ? { gate: deps.policy.verdicts.get(toolUse.id)! } : {}),
       });
 
+      const ms = Math.max(0, Date.now() - startedAt - waitedMs);
+      const status = outcome.approval ? "waiting" : outcome.outcome ?? (!outcome.isError ? "ok" : dispatched && deps.policy?.verdicts.get(toolUse.id)?.verdict !== "refused" ? "failed" : "refused");
       if (outcome.resultRead && !outcome.isError) { call?.read(outcome.resultRead); tracker.read(toolUse.id, outcome.resultRead); }
       outcome = decorateToolOutcome(outcome, toolUse.id, deps.networkEvents, provider.vision);
       // PostToolUse hooks see the result; a block here is a note appended for the model, which is
@@ -3317,6 +3326,8 @@ ${outcome.text}`;
       return {
         block: (() => {
           const block = toolResultBlock(toolUse.id, outcome);
+          call?.tool({ use: toolUse.id, status, ms, ...(waitedMs > 0 ? { waitedMs } : {}), chars: outcome.text.length, images: outcome.images?.length ?? 0,
+            ...(outcome.approval ? { approval: outcome.approval.id } : {}) });
           const external = toolUse.name === "UseMcpTool" || allowedMcp.some(tool => tool.name === toolUse.name);
           budget.ran(toolUse.name, toolUse.input ?? {}, block.content, !outcome.isError && actsOnTheBox(toolUse.name), external && !outcome.isError);
           return block;
@@ -3329,7 +3340,13 @@ ${outcome.text}`;
       };
     };
 
+    function namedTool(use: Anthropic.ToolUseBlock): string | undefined {
+      const target = executionTarget(use.name, (use.input ?? {}) as Record<string, unknown>);
+      const offers = (name: string) => [tools, deferred, allowedMcp].some(list => list.some(tool => tool.name === name));
+      return offers(target) ? target : offers(use.name) ? use.name : undefined;
+    }
     function skippedTool(use: Anthropic.ToolUseBlock, why: BatchCut) {
+      call?.tool({ use: use.id, name: namedTool(use), status: "not_run" });
       return { block: toolResultBlock(use.id, { text: notRun(why), isError: true }) };
     }
     function cut(): BatchCut | undefined {

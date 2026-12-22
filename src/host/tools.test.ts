@@ -270,6 +270,8 @@ test("ReadHistory reads the conversation the agent is in, not the team room", as
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { Vault } from "./vault.ts";
+import { ownLoginId } from "./vault-names.ts";
 import { AgentRegistry } from "../agents/registry.ts";
 import { parseSkillFile } from "./skills.ts";
 
@@ -853,6 +855,8 @@ test("browser_fill_secret resolves through the vault, sends the value only to th
       return id === "SHOP_PASSWORD" ? "hunter2-very-secret" : undefined;
     },
     domainsOf: (id: string) => (id === "SHOP_PASSWORD" ? ["*.shop.test"] : []),
+    commandId: (id: string) => id,
+    loginsFor: () => [],
   };
   const context = {
     ...boxContext({
@@ -884,6 +888,48 @@ test("browser_fill_secret resolves through the vault, sends the value only to th
   // No vault at all: refused, not thrown.
   const none = await dispatchTool("browser_fill_secret", { ref: "e2", secret: "SHOP_PASSWORD" }, boxContext({ browser: async () => ({ url: "", title: "", snapshot: "" }) }));
   assert.match(none.text, /^Outcome: refused — there is no vault here/);
+});
+
+test("a saved website login is filled whole, account name and password, and neither is in what the model reads (INV-3379)", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "fill-login-"));
+  try {
+    const vault = new Vault(join(dir, "vault.json"), join(dir, "audit.jsonl"));
+    const address = ownLoginId("shop_login", "p-ada", false);
+    vault.setSecret({ id: address, value: "correct-horse-battery", username: "ada@example.test", domains: ["shop.test"], grants: [{ holder: "principal:p-ada" }] });
+    vault.setSecret({ id: "bare_login", value: "another-password", domains: ["shop.test"], grants: [{ holder: "principal:p-ada" }] });
+    vault.setSecret({ id: "bo_login", value: "bo-password", username: "bo@example.test", domains: ["shop.test"], grants: [{ holder: "principal:p-bo" }] });
+    const requests: BrowserRequest[] = [];
+    const context = { ...boxContext({
+      browser: async (request: BrowserRequest) => {
+        requests.push(request);
+        return { url: "https://shop.test/login?u=ada@example.test", title: "Sign in", snapshot: `Signing in as ada@example.test\n- textbox "Account" [ref=e1] value="<redacted>"`, snapshot_id: "s3" };
+      },
+    }), vault, caller: { userId: "web:ada", personId: "p-ada", orgReader: undefined } } as unknown as Parameters<typeof dispatchTool>[2];
+
+    const user = await dispatchTool("browser_fill_secret", { ref: "e1", secret: "shop_login", part: "username" }, context);
+    const password = await dispatchTool("browser_fill_secret", { ref: "e2", secret: "shop_login" }, context);
+    assert.deepEqual(requests.map(r => [r.op, r.ref, r.secret_value, r.domains]), [
+      ["fill_secret", "e1", "ada@example.test", ["shop.test"]],
+      ["fill_secret", "e2", "correct-horse-battery", ["shop.test"]],
+    ]);
+    assert.doesNotMatch(user.text, /ada@example/);
+    assert.match(user.text, /Signing in as <redacted>/);
+    assert.doesNotMatch(password.text, /correct-horse/);
+
+    // One without an account name says so; one that is not theirs names what is, and never the other person's.
+    const bare = await dispatchTool("browser_fill_secret", { ref: "e1", secret: "bare_login", part: "username" }, context);
+    assert.match(bare.text, /refused — bare_login was saved without an account name/);
+    for (const part of ["username", "password"]) {
+      const theirs = await dispatchTool("browser_fill_secret", { ref: "e1", secret: "bo_login", part }, context);
+      assert.match(theirs.text, /refused — bo_login is not a secret granted to you .*shop_login \(shop\.test\); bare_login \(shop\.test\)/);
+      assert.doesNotMatch(theirs.text, /bo@example|ada@example|saved without/);
+    }
+    // A name the box's bundle grants, with nothing saved under it: that grant is of the one name, and opens no other login to the list.
+    const bundled = { ...context, bundles: { grantsSecret: (_box: unknown, id: string) => id === "gone_login" } } as unknown as typeof context;
+    const gone = await dispatchTool("browser_fill_secret", { ref: "e1", secret: "gone_login" }, bundled);
+    assert.match(gone.text, /Site logins you may fill: shop_login \(shop\.test\); bare_login \(shop\.test\)\. Otherwise/);
+    assert.equal(requests.length, 2, "nothing refused reaches the box");
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
 // ── connected services: the host holds the bearer (INV-422) ────────────────────────

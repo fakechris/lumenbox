@@ -12,6 +12,7 @@ import { COMPONENT_VERSIONS_JS } from "./component-versions.ts";
 import { AGENT_TARGET_LOGIC_JS } from "./agent-target.ts";
 import { ROW_ORDER_JS } from "./row-order.ts";
 import { NEXT_LOGIC_JS } from "./next-logic-ui.ts"; import { FIRST_SCREEN_LOGIC_JS } from "./first-screen.ts"; import { FIRST_SCREEN_CSS, FIRST_SCREEN_JS } from "./first-screen-ui.ts";
+import { NEXT_REMINDER_ENDS_JS } from "./next-reminder-ends-ui.ts";
 import { NEXT_VIEWS_JS } from "./next-views-ui.ts";
 import { NEXT_PANEL_JS } from "./next-panel-ui.ts";
 import { NEXT_CHAT_JS } from "./next-chat-ui.ts";
@@ -22,6 +23,7 @@ import { NEXT_RUN_CSS, NEXT_RUN_JS } from "./next-run-ui.ts";
 import { NEXT_DELEGATE_JS } from "./next-delegate-ui.ts";
 import { NEXT_FOLD_CSS, NEXT_FOLD_JS } from "./next-fold-ui.ts";
 import { NEXT_SESSION_CSS } from "./next-session-ui.ts";
+import { NEXT_CONTEXT_VIEW_CSS, NEXT_CONTEXT_VIEW_JS } from "./next-context-view-ui.ts";
 import { NEXT_SIDE_TABS_CSS, NEXT_SIDE_TABS_JS } from "./next-side-tabs-ui.ts";
 import { NEXT_READ_JS } from "./next-read-ui.ts";
 import { NEXT_FILES_JS } from "./next-files-ui.ts";
@@ -637,6 +639,7 @@ body.electron-mac .side { padding-top: 40px; }
 ${NEXT_RUN_CSS}
 ${NEXT_SESSION_CSS}
 ${NEXT_FOLD_CSS}
+${NEXT_CONTEXT_VIEW_CSS}
 ${NEXT_SIDE_TABS_CSS}
 #member > header .x { margin-left: auto; }
 #panel-who { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -874,6 +877,7 @@ ${FIRST_SCREEN_LOGIC_JS}
 ${AGENT_TARGET_LOGIC_JS}
 ${ROW_ORDER_JS}
 ${NEXT_VIEWS_JS}
+${NEXT_REMINDER_ENDS_JS}
 ${NEXT_CHAT_JS}
 ${NEXT_PANEL_JS}
 ${NEXT_DIAGNOSTICS_JS}
@@ -883,6 +887,7 @@ ${NEXT_READ_JS}
 ${NEXT_RUN_JS}
 ${NEXT_FOLD_JS}
 ${NEXT_DELEGATE_JS}
+${NEXT_CONTEXT_VIEW_JS}
 ${NEXT_SIDE_TABS_JS}
 ${NEXT_FILES_JS}
 ${NEXT_SETTINGS_WORKSPACE_JS}

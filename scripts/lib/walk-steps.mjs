@@ -277,6 +277,33 @@ export const STEPS = [
     needs: 0,
   },
   {
+    name: "a reply's call details open the whole conversation's context, and a request in it opens its own card",
+    act: async c => {
+      const time = c.page.locator(".msg-time:has(> .call-records)").last();
+      await time.evaluate(node => { node.open = true; });
+      await time.locator("> button").click();
+      const entry = time.locator("> .call-records > button").first();
+      await entry.click();
+      await c.page.waitForSelector(".ctx-col", { timeout: 10000 });
+      const cols = c.page.locator(".ctx-col"), before = await c.page.evaluate(() => document.querySelector(".ctx").textContent);
+      await cols.last().click();
+      await c.page.waitForSelector(".ctx-open .call-card", { timeout: 10000 });
+      c.context = { before, notable: await c.page.locator(".ctx-notable").count(), count: await cols.count(), pressed: await c.page.locator('.ctx-col[aria-pressed="true"]').count() };
+      await c.page.locator(".ctx-open > button").click();
+      c.context.back = await c.page.evaluate(() => document.activeElement?.classList.contains("ctx-col") === true);
+      await entry.click(); await time.locator("> button").click(); await time.evaluate(node => { node.open = false; });
+    },
+    expect: async c => [
+      ...want(c.context.count > 0, "no request is drawn"),
+      ...want(!/undefined|NaN/.test(c.context.before), `a missing figure is shown raw: ${c.context.before}`),
+      ...want(c.context.notable === 0, `an ordinary conversation is said to be worth a look: ${c.context.before}`),
+      ...want(c.context.pressed === 1, "the opened request is not marked"),
+      ...want(c.context.back, "closing the card does not go back to its column"),
+    ],
+    note: c => `${c.context.count} requests`,
+    needs: 0,
+  },
+  {
     name: "expired routine approval is an unread receipt and marking it read cannot send it",
     when: c => !!c.meta.expiredRoutine,
     act: async c => {

@@ -1,6 +1,7 @@
 import type Anthropic from "@anthropic-ai/sdk";
 import { classifyFailure } from "./transient.ts";
 import { relations, type Access, type ResultRead, type CallLinks } from "./model-links.ts";
+import type { TurnCause } from "./turn-cause.ts";
 import type { ModelContext } from "./model-context.ts";
 import { ModelCaptures } from "./model-capture.ts";
 import { randomUUID } from "node:crypto";
@@ -12,7 +13,7 @@ import type { traceAttempts, Tracer } from "./trace.ts";
 export const LEDGER_KIND: LedgerKind = "feed";
 type Attempt = ReturnType<ReturnType<typeof traceAttempts>>;
 type Identity = {
-  context?: ModelContext; links?: CallLinks;
+  context?: ModelContext; links?: CallLinks; cause?: TurnCause;
   agentId: string; turnId: string; executionId: string; conversation: string; workId: string;
   continuation: number; round: number; attempt: number; provider: string; model: string;
 };
@@ -28,7 +29,29 @@ type Metrics = {
   input?: number; output?: number; cacheRead?: number; cacheWrite?: number;
 };
 type End = { id: string; result: Metrics };
-type Row = Start | End | { id: string; read: ResultRead };
+type Read = { id: string; read: ResultRead };
+/**
+ * One tool call of the model call that asked for it (INV-3405): a row when it starts, one when it ends.
+ * A call with no end is unknown, not zero: it is still running, or the host went down under it.
+ */
+interface ToolCall {
+  use: string;
+  /** Absent when the model named something it was not offered: that is its text, not a tool. */
+  name?: string;
+  at?: number;
+  status?: string;
+  /** From start to result, the checks before it included and the time below left out. */
+  ms?: number;
+  /** Time the call stood still for a person's answer while it ran. */
+  waitedMs?: number;
+  /** The result as the model gets it. */
+  chars?: number; images?: number;
+  /** The approval the call ended on instead of running. How that ended is its own row. */
+  approval?: string;
+}
+type Tool = { id: string; tool: ToolCall };
+type Answer = { how: string; waitedMs: number };
+type Row = Start | End | Read | Tool | { approval: string; answer: Answer };
 
 // An observation never admits or resumes work. A missing end is unknown, including after a crash.
 export class ModelCalls {
@@ -37,7 +60,7 @@ export class ModelCalls {
   private readonly gaps = new Set<string>();
   constructor(private readonly path: string, private readonly limit = 2 * 1024 * 1024) {}
 
-  private write(row: Row, owner: Start): void {
+  private write(row: Row, owner?: Start): void {
     try {
       const line = JSON.stringify(row);
       if (Buffer.byteLength(line) > 8192) throw new RangeError("oversize index row");
@@ -47,6 +70,7 @@ export class ModelCalls {
       }
       appendLine(this.path, line);
     } catch {
+      if (!owner) return;
       this.gaps.add(JSON.stringify([owner.agentId, owner.conversation, owner.turnId]));
       if (this.gaps.size > 1024) this.gaps.delete(this.gaps.values().next().value!);
     }
@@ -56,7 +80,8 @@ export class ModelCalls {
     const start = { ...identity, id: randomUUID(), at: Date.now() };
     this.write(start, start);
     let closed = false;
-    return { id: start.id, read: (read: ResultRead) => this.write({ id: start.id, read }, start), end: (result: Omit<Metrics, "durationMs">, textAt?: string) => {
+    return { id: start.id, read: (read: ResultRead) => this.write({ id: start.id, read }, start),
+      tool: (tool: ToolCall) => this.write({ id: start.id, tool }, start), end: (result: Omit<Metrics, "durationMs">, textAt?: string) => {
       if (closed) return;
       closed = true;
       this.write({ id: start.id, result: { ...result, durationMs: Math.max(0, Date.now() - start.at),
@@ -64,14 +89,28 @@ export class ModelCalls {
     } };
   }
 
-  read(agentId: string, conversation: string, turnId: string, reader?: { principal?: string }, access?: Access) {
-    const rows = new Map<string, Start & { result?: Metrics; reads?: ResultRead[] }>();
-    let partial = this.gaps.has(JSON.stringify([agentId, conversation, turnId]));
+  /** A person's answer, or its absence, to the approval a tool call ended on. */
+  answered(approval: { id: string; requestedAt: string }, how: string) {
+    this.write({ approval: approval.id, answer: { how, waitedMs: Math.max(0, Date.now() - Date.parse(approval.requestedAt)) } });
+  }
+
+  /** The calls of one turn, or of the whole conversation when no turn is named. */
+  read(agentId: string, conversation: string, turnId: string | undefined, reader?: { principal?: string }, access?: Access) {
+    const rows = new Map<string, Start & { result?: Metrics; reads?: ResultRead[]; tools?: Map<string, ToolCall> }>();
+    const answers = new Map<string, Answer>();
+    const lost = (one: string) => { const [agent, thread] = JSON.parse(one) as string[]; return agent === agentId && thread === conversation; };
+    let partial = turnId === undefined ? [...this.gaps].some(lost) : this.gaps.has(JSON.stringify([agentId, conversation, turnId]));
     for (const path of [this.path + ".previous", this.path]) {
       try {
         for (const row of readRecords<Row>(path, () => { partial = true; })) {
           if (!row || typeof row !== "object") { partial = true; continue; }
-          if ("read" in row) {
+          if ("answer" in row) answers.set(row.approval, row.answer);
+          else if ("tool" in row) {
+            const start = rows.get(row.id);
+            if (!start) continue;
+            start.tools ??= new Map();
+            start.tools.set(row.tool.use, { ...start.tools.get(row.tool.use), ...row.tool });
+          } else if ("read" in row) {
             const start = rows.get(row.id);
             if (start) { start.reads ??= []; start.reads.push(row.read); }
           } else if ("result" in row) {
@@ -83,10 +122,12 @@ export class ModelCalls {
         }
       } catch { partial = true; }
     }
-    const selected = [...rows.values()].filter(row => row.agentId === agentId && row.conversation === conversation && row.turnId === turnId);
+    const selected = [...rows.values()].filter(row => row.agentId === agentId && row.conversation === conversation && (turnId === undefined || row.turnId === turnId));
     const related = access && relations(selected, rows.values(), access);
-    const calls = selected.map(({ links, reads, ...row }) => ({
-      ...row, reads: related?.visible(reads), included: related?.visible(links?.included),
+    const calls = selected.map(({ links, reads, tools, ...row }) => ({
+      ...row,
+      tools: tools && [...tools.values()].map(({ approval, ...tool }) => ({ ...tool, answer: approval === undefined ? undefined : answers.get(approval) })),
+      reads: related?.visible(reads), included: related?.visible(links?.included),
       ...(reader ? { capture: this.captures.read(row.id, reader.principal), captureReason: this.captures.reason(row.id, reader.principal) } : {}),
     }));
     return { calls, partial, children: related?.children, truncated: related?.truncated };
@@ -119,7 +160,7 @@ export async function observeAside(scope: Aside | undefined, purpose: Purpose,
 }
 
 export function startModelCall(store: ModelCalls | undefined, tracer: Tracer | undefined, attr: Attempt,
-  scope: Pick<Identity, "agentId" | "workId" | "conversation" | "turnId" | "context" | "links">, agentName: string,
+  scope: Pick<Identity, "agentId" | "workId" | "conversation" | "turnId" | "context" | "links" | "cause">, agentName: string,
   fingerprint: { stable: string; volatile: string; tools: string }, changed?: readonly string[]) {
   const call = store?.start({ ...scope, executionId: attr["agentbox.execution_id"], continuation: attr["agentbox.continuation"],
     round: attr["agentbox.round"], attempt: attr["agentbox.attempt"], provider: attr["gen_ai.system"], model: attr["gen_ai.request.model"] });

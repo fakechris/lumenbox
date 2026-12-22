@@ -154,6 +154,17 @@ test("a task whose mandate went stale waits on the person whose word it was (INV
   assert.equal(attentionFor({ principalId: "p-chris", identities: [], tasks: [withdrawn], questions: [], nameOf, now: new Date(T0) }).mine.length, 0, "a withdrawn mandate asks nobody");
 });
 
+test("answered work asks for what it waits on, not for permission again (INV-3415)", () => {
+  const at = new Date(T0).toISOString(), pursuit = newPursuit({ objective: "Look into it", workId: "w", completion: "answer" });
+  const shown = (status: "active" | "complete") => attentionFor({ principalId: "p-chris", identities: [], questions: [], nameOf, now: new Date(T0), tasks: [task({
+    id: "t8", requester: "p-chris", assigneeId: "bot", status: "blocked", pursuit: { ...pursuit, status },
+    mandate: { by: "p-chris", strength: "explicit", grantedAt: at, stale: { at, reasons: ["requester-cannot-drive"] } },
+    history: [{ at, by: "bot", status: "blocked", note: "Which one?", options: ["Go on", "Stop"] }],
+  })] }).mine.map(item => item.kind);
+  assert.deepEqual(shown("active"), ["reauthorize"]);
+  assert.deepEqual(shown("complete"), ["question"]);
+});
+
 test("reauthorization distinguishes a goal's automatic retry from a reply in the original conversation", () => {
   const pursuit = newPursuit({ objective: "Finish the report", workId: "w", completion: "answer" });
   const access = "requester-cannot-drive", rules = "rules-changed";
@@ -363,7 +374,9 @@ test("every item says where a press lands: the message it is about, else the pla
       moved({ id: "t-asks", status: "blocked", history: [{ at: "t", by: "bot", status: "blocked", note: "Please do: sign in\nWhy you: the code goes to your phone", run: "turn-asked" }] }),
       moved({ id: "t-close", closeProposal: { by: "bot", at: "t", reason: "done elsewhere", decideBy: "2026-09-16T09:00:00Z" }, sourceMessageId: "m-close" }),
     ],
-    approvals: [{ id: "ap-1", agentId: "a2", agentName: "Vic", description: "bash — ls", requestedAt: "2026-11-04T02:36:16.275Z", returnTo: { conversation: "c-2" } }],
+    approvals: [{ id: "ap-1", agentId: "a2", agentName: "Vic", description: "bash — ls", requestedAt: "2026-11-04T02:36:16.275Z", returnTo: { conversation: "c-2" } },
+      { id: "ap-2", agentId: "a2", agentName: "Vic", description: "bash — ls", requestedAt: "2026-11-04T02:36:16.275Z", askedIn: "routine/nightly" },
+      { id: "ap-3", agentId: "a2", agentName: "Vic", description: "bash — ls", requestedAt: "2026-11-04T02:36:16.275Z" }],
     outbox: [{ id: "d-1", agentId: "a2", agentName: "Vic", conversation: "c-3", kind: "email", target: "x@example.com", body: "hi", why: "asked", approvalId: "ap-9", createdAt: "t", status: "waiting" }] as never,
     paused: [{ fromId: "a1", fromName: "Ada", toName: "Bob", hops: 4, at: "t" }],
     routinesHeld: [{ slug: "nightly", name: "Nightly", at: "2026-12-03T04:00:00.000Z", by: "host", code: "consecutive_failures", reason: "failed 3 times" }],
@@ -377,7 +390,7 @@ test("every item says where a press lands: the message it is about, else the pla
     "t-review": { agentId: "bot", conversation: "c-1", turn: "turn-delivered" }, // a result: the turn that delivered it
     "t-asks": { agentId: "bot", conversation: "c-1", turn: "turn-asked" }, // a request: the turn that wrote it
     "t-close": { agentId: "bot", conversation: "c-1", message: "m-close" }, // no move of the member's on record: the message that opened it
-    "ap-1": { agentId: "a2", conversation: "c-2" }, "d-1": { agentId: "a2", conversation: "c-3" }, a1: { agentId: "a1", conversation: "main" },
+    "ap-1": { agentId: "a2", conversation: "c-2" }, "ap-2": { agentId: "a2", conversation: "routine/nightly" }, "ap-3": { agentId: "a2", conversation: "main" }, "d-1": { agentId: "a2", conversation: "c-3" }, a1: { agentId: "a1", conversation: "main" },
     nightly: { view: "auto", routine: "nightly" }, "x-urgent": { view: "system" }, "x-handed": { view: "system" }, "feishu:oc_9": { view: "settings", pane: "doors" },
   });
   // The items the page adds beside these go to their places too, never a row pressed for nothing.

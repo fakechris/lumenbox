@@ -1,3 +1,4 @@
+import { outcomeFacts } from "../host/review-facts.ts";
 import type { Orchestrator } from "../host/orchestrator.ts";
 import { routineOutboundForHost, type RoutineOutboundBridge } from "../host/routine-outbound.ts";
 import { approveRoutineRoute, routineContentHash, type RoutineGrantLedger } from "../host/routine-grants.ts";
@@ -10,6 +11,7 @@ import type { Scheduler } from "../host/schedule.ts";
 import { apiError } from "./api-error.ts";
 
 type ReviewDeps = {
+  results?: (slug: string) => import("../host/routine-resolve.ts").RoutineResultRecord[];
   person: () => string | undefined;
   signedIn?: () => string | undefined;
   grants?: Pick<RoutineGrantLedger, "activeProof" | "approve" | "unverifiable">;
@@ -26,6 +28,7 @@ const proposals = new WeakMap<Scheduler, Map<string, Ticket>>();
 
 export function reviewDeps(host: Orchestrator, person: ReviewDeps["person"], owner: ReviewDeps["owner"], allowed: ReviewDeps["allowed"], signedIn: ReviewDeps["person"]): ReviewDeps {
   return {
+    results: slug => host.routineResults.list({ slug }),
     person, owner, allowed, signedIn, grants: host.routineGrants, resolve: routineOutboundForHost(host, {}).resolve,
     refresh: async (boxId, slug) => (await host.skillsFor(boxId).refresh(true)).skills.find(skill => skill.slug === slug),
     entries: (agent, conversation) => host.registry.readAllContextTranscripts(agent, conversation),
@@ -120,6 +123,16 @@ export async function routineReview(scheduler: Scheduler, body: Record<string, u
     if (pair.control) {
       ({ failure, control } = pair);
       break;
+    }
+  }
+  // Retrospective context only. Never put actual outcomes into either frozen replay.
+  if (failure || control) {
+    let results: ReturnType<NonNullable<ReviewDeps["results"]>> | undefined;
+    try { results = deps.results?.(slug); } catch { /* Keep the original replay available without optional evidence. */ }
+    for (const sample of [failure, control]) {
+      if (!sample) continue;
+      const origin = runs.find(r => r.run === sample.observed.run && r.source?.messageId === sample.observed.message)?.source;
+      if (origin && results) sample.observed.followup = outcomeFacts(origin, agent, slug, results, history, version);
     }
   }
   const view = { previewOnly, version, current, previous: revisions.previous(scope), inactive: revisions.inactive(scope), history: history.slice(-10), failed: failure?.observed.run, control: control?.observed.run,

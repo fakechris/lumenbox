@@ -387,7 +387,8 @@ export class Orchestrator {
   orgSkills?: import("./org-skills.ts").OrgSkills; checkOrgSkillsBox?: (boxId: string) => Promise<void>;
   renderPerson(principalId: string | undefined): string | undefined { return this.people.render(principalId ?? this.people.operator, principalId === undefined ? "the operator" : (this.personName?.(principalId) ?? "the person")); }
   readonly generations = new BoxGenerations(line => console.error(`[box] ${line}`));
-  readonly agentFacts = new AgentFacts(new ConversationState(join(agentboxHome(), "conversation-state.jsonl")), { working: id => this.bus.anyTurnOf(id), now: id => memberNow(this.registry, this.bus, id) });
+  readonly agentFacts = new AgentFacts(new ConversationState(join(agentboxHome(), "conversation-state.jsonl")), { working: id => this.bus.anyTurnOf(id), now: id => memberNow(this.registry, this.bus, id),
+    person: (id, conversation) => this.bus.flight.personIn(id, conversation) });
   readonly exceptions = new ExceptionLedger(join(agentboxHome(), "exceptions.jsonl"), { taskOf: (agentId, conversation) => this.bus.workAttention?.get(agentId,conversation)?.taskId }); readonly jobWatch = createJobWatch(this, this.boxClient.bind(this),
     () => this.closed);
   /**
@@ -865,6 +866,7 @@ export class Orchestrator {
         ? undefined
         : (options.steps ?? new StepLedger(stepLedgerPath(), line => console.error(`[turn-steps] ${line}`)));
     this.policy.settlements.on(({ approval, ending }) => {
+      this.usage.calls.answered(approval, ending.how);
       // A parked turn continues from the waiting step and settles it itself, reading the
       // ledger as it wakes; any other step waiting on this answer closes here (INV-798).
       if (this.parked.has(approval.id)) this.continueParked(approval.id, ending);
@@ -2339,7 +2341,7 @@ export class Orchestrator {
     });
     if (typeof refused === "object") return refused;
     options.onAdmitted?.(receivedAt);
-    const before = this.registry.readTranscript(agent.id, conversation).length; this.agentFacts.noteInbound(agent.id, conversation, { fromId: "user", ...(options.synthetic === true ? { synthetic: true } : {}), ...(options.origin !== undefined ? { origin: options.origin } : {}), ...(options.messageId !== undefined ? { messageId: options.messageId } : {}) }); // what reached the agent, for its row (INV-1625)
+    const before = this.registry.readTranscript(agent.id, conversation).length; this.agentFacts.noteInbound(agent.id, conversation, { fromId: "user", ...(options.synthetic === true ? { synthetic: true } : {}), ...(options.origin !== undefined ? { origin: options.origin } : {}), ...(options.messageId !== undefined ? { messageId: options.messageId } : {}) }, person); // what reached the agent, for its row (INV-1625), and whose (INV-3381)
     await this.bus.runExclusive(agent.id, { userDriven: true, conversation });
 
     // After the turn, and not awaited: a person waiting on an answer should not also wait on

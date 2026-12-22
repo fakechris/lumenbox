@@ -83,8 +83,9 @@ adding `Send now`, six everyday moments still created friction:
 
 - Replace the fixed waiting dock with a one-line top pill (`N needs you`) that opens a centered
   focused decision popover (`1/N` paging, `Esc` dismiss, `Replying to` composer binding).
-- Support multi-item inline decision anchors inside agent bubbles (`● Needs you` → per-item
-  strikethrough → `● Addressed`).
+- Draw a checklist in an agent's message with the marks the agent wrote. The first version also put a
+  `Needs you` / `Addressed` badge above it; that is withdrawn (`INV-2565`, 2026-12-21), because
+  nothing records which work a line is about. What waits on a person is in `Needs you` alone.
 - Give expired questions, approvals and pairing requests a primary `Retry` action and fold
   `Remind me later` under a secondary `[Refuse | ⌄]` split button.
 - Show top 1–3 pending decision titles and `Snoozed · Resolved today` counts inline at the top of

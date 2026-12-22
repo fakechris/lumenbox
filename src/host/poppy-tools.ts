@@ -21,6 +21,7 @@ import { poppyBrowserJoinUrl } from "./poppy-browser.ts";
 import { PoppyRefused } from "./poppy/http.ts";
 import type { PoppyManager } from "./poppy/manager.ts";
 import { consentDescription, type Operation } from "./poppy/operations.ts";
+import { askedInRoutine } from "./policy-describe.ts";
 
 /** The Poppy tools by name: offered only to a turn whose host has Poppy on (docs/poppy.md). */
 export const POPPY_TOOLS: ReadonlySet<string> = new Set(["PoppyDiscover", "PoppyRequest", "PoppyConverse", "PoppyStatus"]);
@@ -249,7 +250,7 @@ export interface PoppyCallContext {
 /** How a Poppy approval is put to the gate: who asked, and the turn and task it serves, as any confirmation is. */
 export function poppyConfirmation(context: PoppyCallContext) {
   return (request: { agentId: string; agentName: string; description: string; action?: string; phrase?: Phrase }) => context.policy!.requestConfirmation({
-    ...request, principalId: context.caller?.userId,
+    ...request, principalId: context.caller?.userId, ...askedInRoutine(context.conversation),
     ...(context.turnId !== undefined ? { turnId: context.turnId } : {}), ...(context.taskLevel !== undefined ? { taskLevel: context.taskLevel } : {}),
   });
 }

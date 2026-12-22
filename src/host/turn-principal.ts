@@ -55,6 +55,17 @@ export function personMayDrive(principals: Pick<Principals, "byId">, id: string,
 }
 
 /**
+ * Whether the person a task's mandate names may still command work. On a personal installation the page signed in as
+ * nobody is its owner at this machine, under the name "web", which no roster lists: the request that made the task had an
+ * admin's rights, so its continuation has them too (INV-3415). An organisation's roster is the whole answer.
+ */
+export function mandateMayDrive(principals: Pick<Principals, "byId" | "roleOf" | "installation" | "isKnown">, id: string): boolean {
+  if (id === "web" && principals.installation().mode === "single-machine" && !principals.isKnown(id)) return true;
+  const person = principals.byId(id);
+  return roleAtLeast(person?.id === id ? person.role : principals.roleOf(id), "driver");
+}
+
+/**
  * Why a resumed turn may not go on, or undefined when it may (INV-3378). It keeps the person it was admitted for, whoever
  * holds the sign-in now; whether they may still command this agent is asked again, of that person and never of the
  * sign-in. `mayDrive` answers for a roster id as things stand now: undefined when it is nobody's on the roster. A turn

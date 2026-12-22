@@ -34,7 +34,7 @@ export async function awaitForkConsent(
 ): Promise<ForkConsentVerdict> {
   const child = context.conversation!;
   const forks = context.pendingWork?.forks;
-  const approval = initial.approval;
+  const approval = initial.approval, askedAt = Date.now();
   const wait = policy.settlements.wait(approval);
   const timedOut = (): ForkConsentVerdict => {
     forks?.resumed(context.agent.id, child, "timed-out");
@@ -78,6 +78,7 @@ export async function awaitForkConsent(
       reason: error instanceof Error ? error.message : String(error),
     };
   } finally {
+    context.waitedOnPerson?.(Date.now() - askedAt);
     wait.leave();
   }
 }
