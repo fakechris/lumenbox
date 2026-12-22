@@ -313,10 +313,10 @@ export class OrgSkillSync {
     return this.pass;
   }
 
-  /** What every box should hold, read from the library once per revision and not once per box. */
+  /** What every box must hold automatically: only `required` organisation skills (INV-3410). */
   private wanted(revision: string): { slug: string; digest: string; files: SkillFiles }[] {
     if (this.held?.revision !== revision) {
-      const skills = this.deps.library.list().map(skill => {
+      const skills = this.deps.library.list().filter(skill => skill.required).map(skill => {
         const files = this.deps.library.filesOf(skill);
         if (files === undefined) throw new Error(`the library's copy of ${skill.slug} v${skill.version} is not what was published; publish it again`);
         return { slug: skill.slug, digest: skill.digest, files };
@@ -435,9 +435,8 @@ export function attachOrgSkills(
     synced: async boxId => { await checkBox(boxId); },
     log,
   });
-  // No second root while there is nothing in it: an organisation with no skills reads its boxes exactly as a personal installation does.
-  // The box's own skills are told what is owed either way.
-  host.orgSkillRoot = boxId => (organisation() && library.list().length > 0
+  // No second root while there are no required organisation skills: non-required shared skills are installed on demand into local `skills/` (INV-3410).
+  host.orgSkillRoot = boxId => (organisation() && library.required().size > 0
     ? { root: orgSkillsDir(host.registry.boxById(boxId)), required: library.required(), due: skill => setup.due(boxId, skill) }
     : { required: new Set(), due: skill => setup.due(boxId, skill) });
   // A box's own `on_boot` and `daemon` (docs/93 §2b). The timer is started by the server, not here: a test that attaches must not keep a process alive.

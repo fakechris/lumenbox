@@ -507,3 +507,42 @@ test("superseded share link displays upgrade notice, latest change note, and set
   assert.match(fullText, /Change note: Clarified steps/);
   assert.equal(section.attributes["data-shared-skill"], "");
 });
+
+test("non-required shared skill link offers Install to sandbox into the selected agent's box (INV-3410)", async () => {
+  const location = { search: "?orgSkill=weekly-notes&digest=new-v3" };
+  const boxes = { "raw-a": { name: "Ann box", yours: true, connected: true } };
+  const posted: unknown[] = [], toasts: string[] = [];
+  const state = vm.createContext({
+    URLSearchParams, location,
+    next: { agents: { a: { id: "a", name: "Helper", boxId: "raw-a" } } },
+    boxById: (id: keyof typeof boxes) => boxes[id],
+    selectOf: (rows: unknown, val = "") => Object.assign(new Element(), { rows, value: val }),
+    el: (_tag: string, _cls: string, text = "") => Object.assign(new Element(), { textContent: text }),
+    t: (key: string, vars?: Record<string, string>) => tr(key, "en", vars),
+    postJson: async (path: string, body: unknown) => { posted.push({ path, body }); return { ok: true, version: 3 }; },
+    toast: (m: string) => toasts.push(m), failed() {}, render() {},
+  });
+  const all = (node: Element): Element[] => [node, ...node.children.flatMap(all)];
+  vm.runInContext(FIRST_SCREEN_JS, state);
+  vm.runInContext(NEXT_SET_ORG_SKILLS_JS, state);
+  state.mySkillOffers.linkKey = location.search.slice(1);
+  state.mySkillOffers.link = {
+    shared: { slug: "weekly-notes", version: 3, digest: "new-v3", required: false, description: "Updated notes." },
+  };
+  const section = state.skillLinkBlock();
+  const nodes = all(section);
+  const pick = nodes.find(n => "rows" in n)!;
+  const installBtn = nodes.find(n => n.attributes["data-shared-install"] === "weekly-notes")!;
+  assert.ok(installBtn);
+  assert.equal(installBtn.disabled, true, "disabled until a sandbox agent is chosen");
+  pick.value = "a";
+  pick.handlers.change!();
+  assert.equal(installBtn.disabled, false);
+  installBtn.handlers.click!();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(JSON.parse(JSON.stringify(posted[0])), {
+    path: "/api/org-skills/install",
+    body: { box: "raw-a", slug: "weekly-notes", mode: "install" },
+  });
+  assert.ok(toasts.some(m => /Installed weekly-notes \(version 3\)/i.test(m)));
+});

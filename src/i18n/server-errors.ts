@@ -304,6 +304,8 @@ export const SERVER_ERRORS = {
   "err.org-skill-source": ["请给出要发布的内容：上传的文件（files）、模板里的 skill（template、skill），或某个沙盒里的 skill（`box`、skill）。", "Say what to publish: uploaded files (files), a template's skill (template, skill), or a skill in a sandbox (`box`, skill)."],
   "err.org-skill-consent": ["只有这个沙盒的主人可以同意或拒绝；团队沙盒由能进入它的管理员决定。", "Only the sandbox's owner agrees or declines; for a team sandbox, an Admin who may enter it does."],
   "err.org-skill-box": ["找不到这个沙盒或其中的 skill：它没有连接，或你不能进入。", "No such sandbox or skill in it: the sandbox is not connected, or you may not enter it."],
+  "err.org-skill-install-conflict": ["沙盒里已有同名本地 skill：{why}", "A local skill with that name already exists in this sandbox: {why}"],
+  "err.org-skill-local-modified": ["本地 skill 已有自定义修改，不会静默覆盖：{why}", "This local skill has custom edits and will not be overwritten automatically: {why}"],
   "err.org-not-pending": ["这条提议没有在等待审核：已经处理过了，或从未提出。", "That proposal is not waiting for review: it was decided already, or never proposed."],
   "err.org-no-readers": ["它要进入的沙盒已不存在，没有人能读到。请拒绝，或为存在的沙盒重新提升。", "The sandbox it was proposed for no longer exists, so nobody could read it. Reject it, or promote it again for a sandbox that exists."],
   "err.org-correction-verb": ["verb 必须是 unverify、supersede 或 retract", "verb must be unverify, supersede or retract"],

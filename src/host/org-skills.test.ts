@@ -24,6 +24,7 @@ import { Orchestrator } from "./orchestrator.ts";
 import type { InboundMessage } from "../agents/admitted-message.ts";
 import type { BusEvent } from "../agents/bus.ts";
 import { ORG_SKILL_SETUP_LEDGER, setupLine, setupWarnings } from "./org-skill-setup.ts";
+import { evaluateOrgUpstream, installOrgSkillToBox, ORG_UPSTREAM_FILE, readLocalSkillFiles } from "./org-skill-install.ts";
 import { attachOrgSkills, OrgSkillSync } from "./org-skill-sync.ts";
 import { diffSkillFiles } from "./org-skill-diff.ts";
 import { MAX_NOTE_CHARS, ORG_SKILLS_LEDGER, OrgSkills, publishRefusal } from "./org-skills.ts";
@@ -126,9 +127,14 @@ test("published once: two boxes' agents list it and read it; an update and a wit
     await sync.syncDue();
     assert.equal(existsSync(join(dirs.own, ".lumenbox", "org-skills")), false, "an organisation with no skills places no directory");
 
-    // Published once, by an Admin.
+    // Published once, by an Admin: non-required shared skills stay out of `.lumenbox/org-skills/` until marked required (INV-3410).
     const published = library.publish("dingtalk-cli", DWS, "p-admin", "upload");
     assert.equal(published.ok, true, JSON.stringify(published));
+    await sync.syncDue();
+    assert.equal(existsSync(join(dirs.own, ".lumenbox", "org-skills")), false, "non-required shared skill is not auto-synced read-only");
+
+    // Marking it required syncs it read-only to every connected box.
+    assert.equal(library.require("dingtalk-cli", true, "p-admin").ok, true);
     await sync.syncDue();
     assert.equal(readFileSync(join(dirs.own, ".lumenbox", "org-skills", "dingtalk-cli", "SKILL.md"), "utf8"), DWS["SKILL.md"]);
     assert.deepEqual(sync.status().map(status => status.state), ["current", "offline"], "a box that is down is not synced, and is said to be offline");
@@ -189,8 +195,8 @@ test("published once: two boxes' agents list it and read it; an update and a wit
     }
 
     // The ledger is the audit: who did what, when, in order; and a restart reads the same library.
-    assert.deepEqual(library.acts().map(act => [act.act, act.slug, act.by, act.version ?? null]), [["publish", "dingtalk-cli", "p-admin", 1], ["update", "dingtalk-cli", "p-admin", 2], ["withdraw", "dingtalk-cli", "p-admin", null]]);
-    assert.equal(readFileSync(join(home, ORG_SKILLS_LEDGER), "utf8").trim().split("\n").length, 3);
+    assert.deepEqual(library.acts().map(act => [act.act, act.slug, act.by, act.version ?? null]), [["publish", "dingtalk-cli", "p-admin", 1], ["require", "dingtalk-cli", "p-admin", null], ["update", "dingtalk-cli", "p-admin", 2], ["withdraw", "dingtalk-cli", "p-admin", null]]);
+    assert.equal(readFileSync(join(home, ORG_SKILLS_LEDGER), "utf8").trim().split("\n").length, 4);
     assert.equal(library.publish("dingtalk-cli", DWS, "p-admin", "upload").ok && library.get("dingtalk-cli")!.version, 3, "published again after a withdrawal, the versions go on");
     assert.deepEqual(new OrgSkills(home, { mode: () => "organisation" }).list(), library.list());
     assert.deepEqual(library.filesOf(library.get("dingtalk-cli")!), DWS);
@@ -524,6 +530,8 @@ test("three hundred boxes: an unchanged library costs each box one small request
     const library = new OrgSkills(home, { mode: () => "organisation" });
     library.publish("hello-tool", helloSkill(), "p-admin", "upload");
     library.publish("dingtalk-cli", DWS, "p-admin", "upload");
+    library.require("hello-tool", true, "p-admin");
+    library.require("dingtalk-cli", true, "p-admin");
     // A box that is a map of files and counts what it is asked. `stall`: how long each answer takes; Infinity never answers.
     const boxes = Array.from({ length: 300 }, (_, n) => ({ id: `b${n}`, name: `box-${n}`, root: "/w/.lumenbox/org-skills", skills: "/w/skills", files: new Map<string, string>(), requests: 0, stall: 0 }));
     const client = (box: (typeof boxes)[number]) => {
@@ -630,6 +638,7 @@ test("a portable offer reaches a second box after review and leaves both local h
     await sync.syncDue();
     assert.notEqual((await installed())?.description, description);
     assert.ok(library.decideOffer(proposal.offer.id, "approved", "admin").ok);
+    if (version === 1) assert.ok(library.require(slug, true, "admin").ok);
     await sync.syncDue();
     const ready = await installed();
     assert.equal(ready?.description, description);
@@ -731,6 +740,7 @@ test("historical versions, tamper check, credential guard, and forward rollback 
   const p1 = library.publish("notes", v1Files, "p-admin", "upload", undefined, { note: "Initial" });
   const p2 = library.publish("notes", v2Files, "p-admin", "upload", undefined, { note: "Second" });
   assert.ok(p1.ok && p2.ok);
+  assert.ok(library.require("notes", true, "p-admin").ok);
   await sync.syncDue();
   assert.match((await box.readFile(`${ROOT}/notes/SKILL.md`)).content, /Version two body\./);
 
@@ -773,4 +783,105 @@ test("historical versions, tamper check, credential guard, and forward rollback 
   const afterWithdraw = library.rollback("notes", 1, "p-admin");
   assert.equal(afterWithdraw.ok, false);
   if (!afterWithdraw.ok) assert.equal(afterWithdraw.code, "unknown");
+});
+
+test("shared org skills stay out of auto-sync, install into writable local skills, preserve evolution, and track upstream updates (INV-3410)", async () => {
+  const home = tempDir("org-skills-local-install-");
+  const boxDir = join(home, "member-box");
+  const box = diskBox(boxDir);
+  const library = new OrgSkills(home, { mode: () => "organisation" });
+  const sync = new OrgSkillSync({
+    library,
+    boxes: () => [{ id: "b1", name: "member-box", root: ROOT, skills: `${DOCKER_WORK}/skills` }],
+    client: () => box,
+    log: () => {},
+  });
+
+  const v1Files = { "SKILL.md": skillText("Weekly Review", "Helps draft a weekly review.", "v1 steps."), "scripts/old.sh": "echo old\n" };
+  const v2Files = { "SKILL.md": skillText("Weekly Review", "Helps draft a weekly review.", "v2 improved steps."), "scripts/new.sh": "echo new\n" };
+  const v3Files = { "SKILL.md": skillText("Weekly Review", "Helps draft a weekly review.", "v3 upstream steps."), "scripts/new.sh": "echo new3\n" };
+  const p1 = library.publish("weekly-review", v1Files, "p-admin", "upload", undefined, { note: "Initial template" });
+  assert.ok(p1.ok);
+
+  // Non-required org skills are NOT auto-synced into `.lumenbox/org-skills/`.
+  await sync.syncDue();
+  assert.equal(existsSync(join(boxDir, ".lumenbox", "org-skills")), false);
+
+  // Install v1 into the member's writable local skills folder.
+  const installed = await installOrgSkillToBox(box, `${DOCKER_WORK}/skills`, p1.skill, v1Files);
+  assert.equal(installed.ok, true);
+  assert.equal(existsSync(join(boxDir, "skills", "weekly-review", ORG_UPSTREAM_FILE)), true);
+  assert.equal(statSync(join(boxDir, "skills", "weekly-review", "SKILL.md")).mode & 0o200, 0o200, "installed local copy is writable");
+
+  // loadSkills sees it as a local skill with `hasOrgUpstream: true`, and hides `.org-upstream.json` from helpers.
+  const loaded = await loadSkills(box, [], `${DOCKER_WORK}/skills`);
+  const found = loaded.skills.find(s => s.slug === "weekly-review");
+  assert.ok(found);
+  assert.equal(found.origin, undefined);
+  assert.equal(found.hasOrgUpstream, true);
+  assert.equal(found.helpers.includes(ORG_UPSTREAM_FILE), false);
+
+  // Re-installing same version reports unchanged; duplicate install when local exists refuses silent overwrite.
+  const dup = await installOrgSkillToBox(box, `${DOCKER_WORK}/skills`, p1.skill, v1Files, { mode: "install" });
+  assert.equal(dup.ok, false);
+  if (!dup.ok) assert.equal(dup.code, "unchanged");
+
+  // Org publishes v2 while local copy is unmodified -> `update_ready`, fast-forward upgrade replaces files cleanly.
+  const p2 = library.publish("weekly-review", v2Files, "p-admin", "upload", undefined, { note: "Improved steps" });
+  assert.ok(p2.ok);
+  await sync.syncDue();
+  assert.equal(existsSync(join(boxDir, ".lumenbox", "org-skills")), false, "updating shared skill still does not auto-sync");
+  const localBeforeUpgrade = await readLocalSkillFiles(box, `${DOCKER_WORK}/skills/weekly-review`);
+  assert.ok("exists" in localBeforeUpgrade && localBeforeUpgrade.exists);
+  assert.equal(evaluateOrgUpstream(localBeforeUpgrade.files, localBeforeUpgrade.upstream, p2.skill)?.status, "update_ready");
+
+  const upgraded = await installOrgSkillToBox(box, `${DOCKER_WORK}/skills`, p2.skill, v2Files, { mode: "upgrade" });
+  assert.equal(upgraded.ok, true);
+  assert.equal(existsSync(join(boxDir, "skills", "weekly-review", "scripts", "old.sh")), false, "removed files from prior version are cleaned up");
+  assert.equal(existsSync(join(boxDir, "skills", "weekly-review", "scripts", "new.sh")), true);
+
+  // Member evolves local copy via chat -> `evolved`; org publishes v3 -> `update_available`, local edits preserved!
+  const evolvedText = skillText("Weekly Review", "Helps draft a weekly review.", "v2 improved steps + my custom metrics.");
+  await box.writeFile(`${DOCKER_WORK}/skills/weekly-review/SKILL.md`, evolvedText);
+  const localEvolved = await readLocalSkillFiles(box, `${DOCKER_WORK}/skills/weekly-review`);
+  assert.ok("exists" in localEvolved && localEvolved.exists);
+  assert.equal(evaluateOrgUpstream(localEvolved.files, localEvolved.upstream, p2.skill)?.status, "evolved");
+
+  const p3 = library.publish("weekly-review", v3Files, "p-admin", "upload", undefined, { note: "v3 rules" });
+  assert.ok(p3.ok);
+  await sync.syncDue();
+  assert.equal((await box.readFile(`${DOCKER_WORK}/skills/weekly-review/SKILL.md`)).content, evolvedText, "org v3 never overwrites evolved local skill");
+  assert.equal(evaluateOrgUpstream(localEvolved.files, localEvolved.upstream, p3.skill)?.status, "update_available");
+
+  // Automatic upgrade refuses when local copy was evolved; mark_merged records v3 while preserving custom edits.
+  const refusedUpgrade = await installOrgSkillToBox(box, `${DOCKER_WORK}/skills`, p3.skill, v3Files, { mode: "upgrade" });
+  assert.equal(refusedUpgrade.ok, false);
+  if (!refusedUpgrade.ok) assert.equal(refusedUpgrade.code, "modified");
+
+  const marked = await installOrgSkillToBox(box, `${DOCKER_WORK}/skills`, p3.skill, v3Files, { mode: "mark_merged" });
+  assert.equal(marked.ok, true);
+  const afterMark = await readLocalSkillFiles(box, `${DOCKER_WORK}/skills/weekly-review`);
+  assert.ok("exists" in afterMark && afterMark.exists);
+  assert.equal(afterMark.files["SKILL.md"], evolvedText);
+  assert.equal(evaluateOrgUpstream(afterMark.files, afterMark.upstream, p3.skill)?.status, "evolved");
+
+  // Explicit overwrite replaces local copy with org v3 -> `current`.
+  const overwritten = await installOrgSkillToBox(box, `${DOCKER_WORK}/skills`, p3.skill, v3Files, { mode: "overwrite" });
+  assert.equal(overwritten.ok, true);
+  const afterOverwrite = await readLocalSkillFiles(box, `${DOCKER_WORK}/skills/weekly-review`);
+  assert.ok("exists" in afterOverwrite && afterOverwrite.exists);
+  assert.equal(evaluateOrgUpstream(afterOverwrite.files, afterOverwrite.upstream, p3.skill)?.status, "current");
+
+  // Promoting to required syncs `.lumenbox/org-skills/`, and downgrading back cleans `.lumenbox/org-skills/` without touching local `skills/`.
+  assert.ok(library.require("weekly-review", true, "p-admin").ok);
+  await sync.syncDue();
+  assert.equal(existsSync(join(boxDir, ".lumenbox", "org-skills", "weekly-review", "SKILL.md")), true);
+  assert.ok(library.require("weekly-review", false, "p-admin").ok);
+  await sync.syncDue();
+  assert.equal(existsSync(join(boxDir, ".lumenbox", "org-skills")), false, "downgrading last required skill removes read-only org-skills dir");
+  assert.equal(existsSync(join(boxDir, "skills", "weekly-review", "SKILL.md")), true, "downgrading never removes member's local writable skill");
+
+  // Withdrawing org skill keeps local copy intact and evaluates as `withdrawn`.
+  assert.ok(library.withdraw("weekly-review", "p-admin").ok);
+  assert.equal(evaluateOrgUpstream(afterOverwrite.files, afterOverwrite.upstream, undefined)?.status, "withdrawn");
 });
