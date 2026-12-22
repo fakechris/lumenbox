@@ -188,6 +188,13 @@ installers with three packages in node_modules and every new user's first launch
    and `:latest` as linux/amd64 + linux/arm64 manifests using the `lumenbox-release`
    docker-container builder. Cross-platform builds need binfmt/QEMU or native builder nodes.
    `npm run build:image` remains a single-platform local developer build, not a release push.
+   **Behind a proxy** (INV-2014): BuildKit in a docker-container builder does not inherit the
+   Docker daemon's proxy, so `docker pull` works while the build fails at the base image (TLS
+   handshake timeout, EOF). A newly created `lumenbox-release` builder takes the daemon's
+   HTTPProxy, HTTPSProxy and NoProxy from `docker info`; one created before without them is named
+   in the output — `docker buildx rm lumenbox-release` and push again. The buildx client fetches
+   its registry token itself, through the `HTTPS_PROXY` of the shell that runs `npm run push:image`,
+   so export it there too when the token request is what times out.
    **A release that carries fewer engines says so** (INV-2201): `LUMENBOX_RELEASE_ENGINES`, a
    comma-separated list of `opencode`, `claude`, `pi`, `mcode`; unset means all four, which is
    every release so far. A commercial build is `LUMENBOX_RELEASE_ENGINES=pi` with only

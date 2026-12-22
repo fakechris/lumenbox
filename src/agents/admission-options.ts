@@ -36,6 +36,7 @@ export interface SendFromUserOptions {
   childScope?: import("../host/child-scope.ts").ChildScope;
   taskBinding?: TaskBinding;
   principalId?: string;
+  personId?: string;
   onQueued?: (id: string, receivedAt: string) => void;
   onAdmitted?: (id: string, receivedAt: string) => void;
   resumeOf?: ResumeMarker;

@@ -13,8 +13,6 @@ export interface HostSecretsCaller {
   agentId: string;
   agentName?: string;
   principalId?: string;
-  /** The sign-in, when a key may still be saved under it (INV-3375). */
-  identity?: string;
   scopeGrants(secretId: string): boolean;
 }
 
@@ -41,12 +39,11 @@ export function resolveHostSecrets(vault: Vault | undefined, asked: readonly unk
   const git: GitCredential[] = [];
   for (const raw of asked) {
     const id = String(raw);
-    const address = vault?.commandId?.(id, caller.principalId, caller.identity) ?? id;
+    const address = vault?.commandId?.(id, caller.principalId) ?? id;
     const value = vault?.resolve(address, {
       agentId: caller.agentId,
       ...(caller.agentName !== undefined ? { agentName: caller.agentName } : {}),
       ...(caller.principalId !== undefined ? { principalId: caller.principalId } : {}),
-      ...(caller.identity !== undefined ? { identity: caller.identity } : {}),
       scopeGrants: caller.scopeGrants(id),
     });
     if (value === undefined) {

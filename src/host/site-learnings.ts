@@ -22,6 +22,7 @@ import { join } from "node:path";
 import type { BoxEntry } from "../box/boxes.ts";
 import { LEARNINGS_SHOWN, appendLearning, learningsDir, readLearnings, renderLearnings } from "./learnings.ts";
 import { scopeAdmits, type MemoryReader, type MemoryScope } from "./memory-scope.ts";
+import { personOf } from "./turn-principal.ts";
 
 /** The scope a new note is kept under: the writer's box. */
 export function learningScope(boxId: string): MemoryScope {
@@ -39,7 +40,7 @@ export function boxLearningsDir(root: string, boxId: string): string {
 export interface SiteLearningsContext {
   learningsDir?: string;
   agent: { id: string; profile: { name: string } };
-  caller?: { userId?: string };
+  caller?: { userId?: string; personId?: string };
   registry: {
     boxOf(agentId: string): Pick<BoxEntry, "id">;
     boxById(id: string): Pick<BoxEntry, "id" | "members"> | undefined;
@@ -51,7 +52,7 @@ function readerOf(context: SiteLearningsContext): { root: string; reader: Memory
     agentId: context.agent.id,
     boxId: context.registry.boxOf(context.agent.id).id,
     boxById: id => context.registry.boxById(id),
-    ...(context.caller?.userId !== undefined ? { principalId: context.caller.userId } : {}),
+    ...(personOf(context.caller) !== undefined ? { principalId: personOf(context.caller)! } : {}), // box membership is kept by roster id (INV-3378)
   };
   return { root: context.learningsDir ?? learningsDir(), reader };
 }

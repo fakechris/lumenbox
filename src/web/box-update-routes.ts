@@ -27,7 +27,7 @@ export interface BoxUpdateDeps {
   log: (line: string) => void;
   manager?: () => BoxManager;
   /** The update itself; `applyUpdate` over Docker unless a test gives another. */
-  apply?: (manager: BoxManager, options: { whenIdle: boolean; backup: boolean; interrupt?: boolean }) => ReturnType<typeof applyUpdate>;
+  apply?: (manager: BoxManager, options: { whenIdle: boolean; backup: boolean; interrupt?: boolean; beforeRecreate?: () => void }) => ReturnType<typeof applyUpdate>;
 }
 
 export interface UpgradeNotice { id: string; image: string; runningId?: string }
@@ -44,6 +44,8 @@ export class BoxUpdateService {
   private state: ImageState | undefined;
   private checkedAt: string | undefined;
   private running = false;
+  /** The container itself is being changed: from the first re-create until the server is pointed at what came back. Never while an update only waits. */
+  private changing = false;
   private progress: string[] = [];
   private last: { outcome: string; detail: string; at: string } | undefined;
 
@@ -99,7 +101,17 @@ export class BoxUpdateService {
     return busy;
   }
 
-  /** While `running` still holds the keeper off; a box that cannot be reached now is the keeper's to find, not this update's failure. */
+  /**
+   * Whether the box's downtime is this service's doing right now (INV-2953): a reset, or an update
+   * past its wait for idle. An update that is only waiting — up to two hours — has changed nothing,
+   * so the keeper still reports a box that dies meanwhile and starts it; `running` covers the wait too
+   * and would hide that.
+   */
+  changingContainer(): boolean {
+    return this.changing;
+  }
+
+  /** While `changing` still holds the keeper off; a box that cannot be reached now is the keeper's to find, not this update's failure. */
   private async reconnectQuietly(): Promise<void> {
     try { await this.deps.reconnect(); } catch (error) { this.deps.log(`box update: could not reconnect (${error instanceof Error ? error.message : String(error)})`); }
   }
@@ -116,7 +128,8 @@ export class BoxUpdateService {
           busy: () => this.busy(box),
           verify: async () => verifyBox(await box.connect()),
           onOutput: line => this.say(line),
-        }), how)))(manager, { whenIdle: options.whenIdle, backup: options.backup, ...(options.interrupt === true ? { interrupt: true } : {}) });
+        }), how)))(manager, { whenIdle: options.whenIdle, backup: options.backup, ...(options.interrupt === true ? { interrupt: true } : {}),
+          beforeRecreate: () => { this.changing = true; } });
         this.last = { outcome: result.outcome, detail: result.busy?.length ? `${result.detail} ${result.busy.join("; ")}` : result.detail, at: new Date().toISOString() };
         this.say(this.last.detail);
         // Whenever the container may be another one — a failed update can have replaced it too, and gone back without mending
@@ -131,6 +144,7 @@ export class BoxUpdateService {
         await this.reconnectQuietly(); // it stopped somewhere past the start: the same reason
       } finally {
         this.running = false;
+        this.changing = false;
         await this.check();
         this.deps.broadcast("", { ok: this.last?.outcome === "updated" || this.last?.outcome === "current" });
       }
@@ -144,6 +158,7 @@ export class BoxUpdateService {
     if (confirm !== manager.config.containerName) return { started: false, ...apiError("reset-needs-name", { name: manager.config.containerName }) };
     if (this.running) return { started: false, ...apiError("reset-busy") };
     this.running = true;
+    this.changing = true;
     this.progress = [];
     void (async () => {
       try {
@@ -156,6 +171,7 @@ export class BoxUpdateService {
         this.say(`failed — ${this.last.detail}`);
       } finally {
         this.running = false;
+        this.changing = false;
         await this.check();
         this.deps.broadcast("", { ok: this.last?.outcome === "reset" });
       }

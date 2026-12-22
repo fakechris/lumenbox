@@ -68,6 +68,30 @@ test("an update that fails after the container was replaced still points the ser
   }
 });
 
+test("waiting for idle is not changing the box: only the re-create onward holds the keeper off (INV-2953)", async () => {
+  let recreate!: () => void, finish!: () => void, ended!: () => void;
+  const touched = new Promise<void>(resolve => { recreate = resolve; }), released = new Promise<void>(resolve => { finish = resolve; });
+  const done = new Promise<void>(resolve => { ended = resolve; });
+  let changingAtReconnect: boolean | undefined;
+  const s: BoxUpdateService = new BoxUpdateService({
+    activeTurns: () => 1, log: () => {}, broadcast: (_line, finished) => { if (finished !== undefined) ended(); },
+    reconnect: async () => { changingAtReconnect = s.changingContainer(); },
+    manager: () => ({ config: { containerName: "agentbox-box" } }) as never,
+    // The update's own sequence: a wait for idle, then the container changed, then the outcome.
+    apply: async (_manager, options) => { await touched; options.beforeRecreate?.(); await released; return { outcome: "updated", detail: "…" } as never; },
+  });
+  (s as unknown as { check: () => Promise<void> }).check = async () => {};
+  assert.equal(s.start({ whenIdle: true, backup: false }), true);
+  assert.deepEqual([s.view().running, s.changingContainer()], [true, false], "an update waiting for idle has changed nothing");
+  recreate();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(s.changingContainer(), true, "from the re-create on, the downtime is the update's");
+  finish();
+  await done;
+  assert.equal(changingAtReconnect, true, "held until the server is pointed at the box that came back");
+  assert.equal(s.changingContainer(), false);
+});
+
 test("visible sandboxes expose version and update availability without private image references or logs", () => {
   const updater = service(0);
   assert.deepEqual(updater.versionInfo(), {});

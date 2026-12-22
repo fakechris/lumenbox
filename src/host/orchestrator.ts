@@ -1,4 +1,4 @@
-import { agentTargetByName, earliestAgent } from "../identity-target.ts";
+import { agentTargetByName, earliestAgent } from "../identity-target.ts"; import { sameBoxIdentity } from "../box/same-identity.ts";
 import { readPause, writePause } from "../agents/pause.ts";
 import { askingPersonIn } from "./ask-every-step.ts";
 import { CustomConnectorStore, customConnectorsToMcpConfigs } from "./custom-connectors.ts";
@@ -24,7 +24,7 @@ import { admitProgressMessage } from "./progress-admission.ts";
  */
 
 import { admissionFields } from "./prompt-options.ts";
-import type { OrgCaller } from "./org-reads.ts"; import { callerNames, turnCaller } from "./turn-principal.ts";
+import type { OrgCaller } from "./org-reads.ts"; import { callerNames, personOf, resumeRefusal, turnCaller } from "./turn-principal.ts";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { bindingsOf, CommitmentLedger, describeGaps, parseCommitments, priorCommitmentsPrompt, reconcileCommitments } from "./commitments.ts";
 import { PendingAttachments, RoutineResultLedger, routineResolveMode, type DeliveryOutcome } from "./routine-resolve.ts";
@@ -138,11 +138,13 @@ import { McpManager } from "./mcp.ts";
 import { mcpServersFrom } from "./mcp-connectors.ts";
 import { CapabilityLedger } from "./mcp-capabilities.ts";
 import { outboundRedactor } from "./redact-outbound.ts";
-import { poppyFor } from "./poppy-host.ts"; import { STARTER_TEAM } from "./starter-team.ts";
+import { poppyFor } from "./poppy-host.ts"; import { seedStarterTeam } from "./starter-team.ts";
 import { PolicyGate } from "./policy.ts";
 import { TaskStore, type Task } from "./tasks.ts";
 import type { MandateWorld } from "./mandate.ts";
 import { BoxError } from "../box/client.ts";
+import { requireDesktop } from "./desktop-cooling.ts";
+import { DesktopStarts, type DesktopStart } from "./desktop-starts.ts";
 import { Receipts } from "./receipts.ts";
 import { WedgeWatch } from "./wedge.ts";
 import { buildAuditPrompt, manifestCommand, parseManifest } from "./audit.ts"; import { DEFAULT_REVIEWERS_PER_CLAIM, evidenceDigest, REVIEW_ACTOR, reviewRound, VerificationLedger } from "./review-dispatch.ts";
@@ -300,14 +302,11 @@ export interface OrchestratorOptions {
   principalIdentities?: (principalId: string) => readonly string[] | undefined;
   /** The roster's id for a sign-in or a roster id (INV-3375); absent, a turn's person is its sign-in. */
   personOf?: (id: string) => string | undefined;
+  /** Whether the person with this roster id may command this agent now; undefined when the roster has no such id. Asked before a turn is resumed (INV-3378). */
+  mayDrive?: (agentId: string, personId: string) => boolean | undefined;
 }
 
 /** A newer version of an already-imported template arrived without `update` (INV-411). */
-function sameBoxIdentity(left: BoxClient["identity"], right: BoxClient["identity"]): boolean {
-  if (left === undefined || right === undefined) return left === right;
-  return left.protocol === right.protocol && left.protocolMin === right.protocolMin && JSON.stringify(left.build) === JSON.stringify(right.build);
-}
-
 export class TemplateVersionConflict extends Error { readonly status = 409; }
 
 /** The heartbeat cadence (INV-777). Parsed once; the text is ours, so a problem is a bug. */
@@ -409,10 +408,8 @@ export class Orchestrator {
   private readonly borrowed: BorrowedDesktops;
   /** Poppy (docs/poppy.md), when this host has it on: its manager, and the WebFetch that carries its headers. */
   readonly poppy = poppyFor(process.env, agentboxHome(), line => console.error(`[poppy] ${line}`));
-  /** Desktops already brought up, once per process, by `boxId:index` (two boxes each have a desktop 1). */
-  private readonly startingDisplays = new Map<string, Promise<number | undefined>>();
-  private desktopStarts = 0;
-  private readonly desktopStartWaiters: (() => void)[] = [];
+  /** Desktops being brought up (desktop-starts.ts). */
+  private readonly desktopStarts = new DesktopStarts();
   /**
    * What every turn cost, appended as it happens.
    *
@@ -775,9 +772,7 @@ export class Orchestrator {
         source,
         attempt: task.description ?? task.title,
         detail,
-        ...(this.callerFor(task.assigneeId)?.userId !== undefined
-          ? { principal: this.callerFor(task.assigneeId)!.userId! }
-          : {}),
+        principal: personOf(this.callerFor(task.assigneeId)),
       })
       .catch(() => {}); // Already logged inside; a failure to take notes is not the person's problem.
   }
@@ -1283,9 +1278,7 @@ export class Orchestrator {
     this.generations.observe(boxId, now);
     void this.borrowed.sweep(boxId); // desktops a run lent before this host stopped (INV-2684)
     this.desktopResources.delete(boxId);
-    for (const key of this.startingDisplays.keys()) {
-      if (key.startsWith(`${boxId}:`)) this.startingDisplays.delete(key);
-    }
+    this.desktopStarts.forgetBox(boxId);
   }
 
   /**
@@ -1337,17 +1330,19 @@ export class Orchestrator {
     return this.teachRunner.drain(boxId, box, caller);
   }
 
+  /** The roster's id for a request's sign-in, resolved once per request (INV-3378). */
+  private personFor(caller: { userId?: string } | undefined): string | undefined { return caller?.userId === undefined ? undefined : this.options.personOf?.(caller.userId) ?? caller.userId; }
+
   /** Draft generation cannot call tools or write into the box's skill directory. */
   async draftText(agentId: string, text: string, caller?: { userId?: string }): Promise<string> {
-    const agent = this.registry.get(agentId);
-    const decision = this.policy.check({ kind: "model-call", agentId, agentName: agent.profile.name, round: 1,
-      ...(caller?.userId === undefined ? {} : { principalId: caller.userId }) });
+    const agent = this.registry.get(agentId), person = this.personFor(caller);
+    const decision = this.policy.check({ kind: "model-call", agentId, agentName: agent.profile.name, round: 1, ...(person === undefined ? {} : { principalId: person }) });
     if (!decision.allow) throw new Error(decision.reason);
     const { client, provider } = this.runtimeForAgent(agent);
     const response = await client.messages.create({ model: provider.model, max_tokens: Math.min(TEACH_MAX_TOKENS, provider.maxTokens), ...effortConfig(provider, "review"),
       messages: [{ role: "user", content: text }] });
     this.usage.recordAside({ kind: "review", agentId, agentName: agent.profile.name, provider: provider.label,
-      model: provider.model, usage: response.usage, ...(caller?.userId === undefined ? {} : { principal: caller.userId }) });
+      model: provider.model, usage: response.usage, ...(person === undefined ? {} : { principal: person }) });
     if (response.stop_reason !== "end_turn" || !response.content.some(block => block.type === "text")) throw new Error(`Teaching generation did not return a complete text proposal (stop: ${response.stop_reason})`);
     return response.content.filter((block): block is Anthropic.TextBlock => block.type === "text").map(block => block.text).join("\n");
   }
@@ -1406,7 +1401,7 @@ export class Orchestrator {
    * keeps its shell and file tools — but it is reported, because silently falling
    * back to a shared display is how agents end up typing into each other's windows.
    */
-  private async ensureDesktop(agent: AgentRecord): Promise<number | undefined> {
+  private async ensureDesktop(agent: AgentRecord): Promise<DesktopStart> {
     const box = this.boxFor(agent.id);
     if (!box) return undefined;
 
@@ -1416,53 +1411,20 @@ export class Orchestrator {
     if (index === undefined) return undefined;
     const boxId = entry.id;
     const owner = this.registry.boxOwnerTokenFor(agent.id);
-    const key = `${boxId}:${index}:${owner}`;
-    const pending = this.startingDisplays.get(key);
-    if (pending) return pending;
-    const start = (async () => {
-      let slot = false;
-      const current = () => this.boxFor(agent.id) === box && this.registry.boxOf(agent.id).id === boxId
-        && this.registry.boxOwnerTokenFor(agent.id) === owner;
-      try {
-        if (!current()) return undefined;
-        if (typeof box.readyDisplay === "function" && await box.readyDisplay(index, owner) === true) return current() ? index : undefined;
-        if (!current()) return undefined;
-        if (this.desktopStarts >= 2) {
-          await new Promise<void>(resolve => this.desktopStartWaiters.push(resolve));
-        } else this.desktopStarts++;
-        slot = true;
-        // A queued request must not start a desktop on a disconnected or reassigned box.
-        if (this.boxFor(agent.id) !== box || this.registry.boxOf(agent.id).id !== boxId ||
-            this.registry.boxOwnerTokenFor(agent.id) !== owner) return undefined;
-        // Claims the desktop as this agent's while creating it: from here on the box
-        // refuses input for it that does not carry the same token.
-        await box.ensureDisplay(index, owner);
-        if (this.boxFor(agent.id) !== box || this.registry.boxOf(agent.id).id !== boxId ||
-            this.registry.boxOwnerTokenFor(agent.id) !== owner) return undefined;
-        return index;
-      } catch (error) {
-        this.options.onBusEvent?.({
-          type: "turn_failed",
-          agentId: agent.id, scope: "agent",
-          error:
-            `could not start desktop ${index} for ${agent.profile.name}: ` +
-            (error instanceof Error ? error.message : String(error)),
-          // Nothing was dequeued to get here, so nothing is being held back by this failure.
-          waiting: 0,
-        });
-        return undefined;
-      } finally {
-        if (slot) {
-          const next = this.desktopStartWaiters.shift();
-          if (next) next(); else this.desktopStarts--;
-        }
-      }
-    })();
-    this.startingDisplays.set(key, start);
-    try { return await start; }
-    finally {
-      if (this.startingDisplays.get(key) === start) this.startingDisplays.delete(key);
-    }
+    return this.desktopStarts.start({
+      key: `${boxId}:${index}:${owner}`, box, index, owner,
+      current: () => this.boxFor(agent.id) === box && this.registry.boxOf(agent.id).id === boxId
+        && this.registry.boxOwnerTokenFor(agent.id) === owner,
+      failed: error => this.options.onBusEvent?.({
+        type: "turn_failed",
+        agentId: agent.id, scope: "agent",
+        error:
+          `could not start desktop ${index} for ${agent.profile.name}: ` +
+          (error instanceof Error ? error.message : String(error)),
+        // Nothing was dequeued to get here, so nothing is being held back by this failure.
+        waiting: 0,
+      }),
+    });
   }
 
   /**
@@ -1789,6 +1751,12 @@ export class Orchestrator {
 
   /** Explicit GUI demand. Listing agents and reconnecting boxes never call this. */
   async ensureAgentDesktop(agentId: string): Promise<number | undefined> {
+    const started = await this.startAgentDesktop(agentId);
+    return typeof started === "number" ? started : undefined;
+  }
+
+  /** The same, saying when a desktop in its pause after a failed start may be tried again (INV-2966). */
+  async startAgentDesktop(agentId: string): Promise<DesktopStart> {
     return this.ensureDesktop(this.registry.get(agentId));
   }
 
@@ -1807,12 +1775,13 @@ export class Orchestrator {
     if (isForkChild(conversation) && !inbound[0]?.childScope) {
       throw new Error("Missing child admission. Review the original work with the parent before starting a new fork.");
     }
+    const refused = resumeRefusal(inbound[0], this.options.mayDrive && (person => this.options.mayDrive!(agent.id, person))); if (refused) throw new Error(refused);
     if (inbound[0]?.childScope?.routineParent && !inbound[0].childScope.routineParent.runId)
       throw new Error("The parent routine execution cannot be verified. Start from its next authorized run.");
     const principalId = inbound[0]?.principalId; await this.turnOpening(agent.id, inbound).catch(() => undefined);
     return this.executionCaller.run({
       agentId: agent.id,
-      ...(principalId !== undefined ? { caller: turnCaller(principalId, inbound[0]?.orgReader, this.options.personOf) } : {}),
+      ...(principalId !== undefined ? { caller: turnCaller(principalId, inbound[0]?.orgReader, this.options.personOf, inbound[0]?.personId) } : {}),
     }, () => runGoalTurn(this.goalLoop, this.goalGate, agent.id, conversation, inbound, onGoalTurn => runForOutcome(signal,
       onEnd => this.executeContextTurn(agent, inbound, signal, conversation, { onReady: acknowledge, onGoalTurn, onEnd, turnId, executionId }),
       error => noteTurnEnd(this.exceptions, agent.id, conversation, inbound, error))));
@@ -1849,7 +1818,7 @@ export class Orchestrator {
       displayIndex, desktopLent: lent,
       boxAuthority: isolated || lent ? undefined : authorityFor(this, this.display, agent.id, agentBoxId, displayIndex),
       ensureDesktop: async () => {
-        if (lent ? !await this.borrowed.ensure(agent.id, conversation) : await this.ensureAgentDesktop(agent.id) === undefined) throw new Error("Could not start this agent's desktop. Check the box connection and retry.");
+        requireDesktop(lent ? (await this.borrowed.ensure(agent.id, conversation) ? 0 : undefined) : await this.startAgentDesktop(agent.id));
       },
       boxOwner: this.registry.boxOwnerTokenFor(agent.id),
       usage: this.usage,
@@ -1946,9 +1915,7 @@ export class Orchestrator {
               source: "loop",
               attempt: inbound.map(message => message.text).join("\n").slice(0, 2_000),
               detail: event.reason,
-              ...(this.callerFor(agent.id)?.userId !== undefined
-                ? { principal: this.callerFor(agent.id)!.userId! }
-                : {}),
+              principal: personOf(this.callerFor(agent.id)),
             })
             .catch(() => {});
         }
@@ -2216,7 +2183,7 @@ export class Orchestrator {
       }));
       billQuestion({ usage: this.usage, spend: this.spendLimits }, {
         kind, agentId: agent.id, agentName: agent.profile.name, provider: profile.label, model: profile.model, usage: response.usage,
-        turnId: aside?.turnId, conversation: aside?.conversation, principal: guest ? undefined : this.callerFor(agent.id)?.userId,
+        turnId: aside?.turnId, conversation: aside?.conversation, principal: guest ? undefined : personOf(this.callerFor(agent.id)),
       }, guest);
       return response.content
         .filter((block): block is Anthropic.TextBlock => block.type === "text")
@@ -2347,10 +2314,10 @@ export class Orchestrator {
     const agent = this.registry.resolve(agentIdOrName);
     const conversation = options.conversation ?? MAIN_CONVERSATION;
     return this.registry.withContext(agent.id, conversation, async () => {
-    let receivedAt: string | undefined;
+    let receivedAt: string | undefined; const person = this.personFor(caller); // once, for the turn and its notes (INV-3378)
     const refused = this.bus.admitFromUser(agent.id, text, {
       conversation, ...(options.workRelation?{workRelation:options.workRelation}:{}), ...(options.work ? { work: options.work } : {}), ...(options.audit !== undefined ? { audit: options.audit } : {}),
-      ...admissionFields(options, caller?.userId),
+      ...admissionFields(options, caller?.userId, options.execution?.source === "integration" ? undefined : person), // a contact or a peer is no roster person
       ...(options.sendNow ? { onQueued: (messageId: string) => {
         this.stopAgent(agent.id, "user", { conversation, messageId, principalId: caller?.userId });
       } } : {}),
@@ -2391,7 +2358,7 @@ export class Orchestrator {
           ...(last?.at !== undefined ? { at: last.at } : {}),
           // Taking notes on a person's conversation is that person's cost. A batch that
           // spans two people bills to neither — see Rememberer.payerOf.
-          ...(caller?.userId !== undefined ? { principal: caller.userId } : {}),
+          ...(person !== undefined ? { principal: person } : {}),
         })
         .catch(() => {
           // Already logged inside; a second report here would be noise on a path nobody is watching.
@@ -2630,7 +2597,4 @@ export class Orchestrator {
     return this.options.starterTeam === false ? undefined : earliestAgent(this.registry.list()) ?? seedStarterTeam(this.registry, true)[0];
   }
 }
-/** The starter team, made in an empty registry where the installation starts with one (INV-2310); what was made. */
-export const seedStarterTeam = (registry: Pick<AgentRegistry, "list" | "create">, starts: boolean): AgentRecord[] => starts && registry.list().length === 0 ? STARTER_TEAM.map(profile => registry.create(profile)) : [];
-
-export { ALL_TOOLS, STARTER_TEAM } from "./starter-team.ts";
+export { ALL_TOOLS, STARTER_TEAM, seedStarterTeam } from "./starter-team.ts";

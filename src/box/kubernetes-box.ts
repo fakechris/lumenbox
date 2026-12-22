@@ -191,9 +191,9 @@ export class KubernetesBoxDriver implements PersonalBoxDriver {
 
   /**
    * After a server restart: a ready box whose pod is missing (node lost, evicted, deleted while
-   * the server was down) is recreated from its stored token onto its surviving volumes. A pod
-   * launched from another configuration is reported as drifted, never rebuilt on its own — that
-   * is a person's decision (INV-712).
+   * the server was down) is recreated from its stored token onto its surviving volumes, and so is one
+   * still terminating once it has gone. A running pod launched from another configuration is
+   * reported as drifted, never rebuilt on its own — that is a person's decision (INV-712).
    */
   async recover(record: PersonalBoxRecord): Promise<RecoveredBox> {
     const placement = this.placement(record);
@@ -201,6 +201,9 @@ export class KubernetesBoxDriver implements PersonalBoxDriver {
     if (found === undefined) return { state: "gone", drifted: false, reason: "Gone" };
     const drifted = found.digest !== undefined && found.digest !== this.options.boxes.digestOf(placement);
     if (found.running) return { state: "running", drifted, endpoint: found.boxdUrl, ...(found.image ? { image: found.image } : {}) };
+    // Deleted just before this server started: not a running box on another configuration but one
+    // still going away. restart waits (bounded) for the name to free, then re-creates it (INV-2895).
+    if (found.terminating) this.options.log?.(`personal box ${record.name}: terminating, waiting for it to go before re-creating it`);
     try {
       await this.options.boxes.restart(placement);
     } catch (error) {

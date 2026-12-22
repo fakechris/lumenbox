@@ -160,10 +160,10 @@ export function vaultAuditPath(): string {
 }
 
 /**
- * Who asks: the agent, and the person it runs for by roster id (`principalId`). `identity` is the sign-in they came by
- * when it differs (INV-3375): a grant or a member's own key saved under it before INV-2819 is still theirs.
+ * Who asks: the agent, and the person it runs for by roster id (`principalId`, INV-3375). Only the roster id: a grant or
+ * key saved under a sign-in is not matched through whoever holds that sign-in now, which may be somebody else (INV-3378).
  */
-export interface VaultCaller { agentId: string; principalId?: string; identity?: string }
+export interface VaultCaller { agentId: string; principalId?: string }
 
 /** Whether a grant covers this caller right now. Exported for the coverage check before a run (credential-coverage.ts), which must agree with `resolve`. */
 export function grantCovers(
@@ -186,16 +186,14 @@ export function grantCovers(
   if (caller.principalId !== undefined && grant.holder === `principal:${caller.principalId}`) {
     return true;
   }
-  // A grant saved under the sign-in before INV-2819 is still its owner's (INV-3375).
-  if (caller.identity !== undefined && grant.holder === `principal:${caller.identity}`) return true;
   // A `box:<id>` holder is matched by nobody here (INV-2808): it marks the sandbox a connector's key
   // belongs to, and that connector reads it. A personal installation's own-box grants were moved to `*`
   // once at start (vault-box-grants.ts); an organisation's stay as they are.
   return false;
 }
 
-/** A member's own key is read only by that member, under the roster id or the sign-in it was saved under. */
-const ownKey = (id: string, caller: VaultCaller) => matchesMember(id, caller.principalId) || (caller.identity !== undefined && matchesMember(id, caller.identity));
+/** A member's own key is read only by that member, by roster id. */
+const ownKey = (id: string, caller: VaultCaller) => matchesMember(id, caller.principalId);
 
 export class Vault {
   private secrets: Secret[] = [];
@@ -301,10 +299,9 @@ export class Vault {
     return meta === undefined ? undefined : { ...meta, ...(meta.scopes !== undefined ? { scopes: [...meta.scopes] } : {}) };
   }
 
-  /** The stored address of a name for this person; `identity` finds a member's own key saved under their sign-in (INV-3375). */
-  commandId(name: string, principal?: string, identity?: string): string {
-    const found = commandId(this.secrets, name, principal);
-    return found === name && identity !== undefined ? commandId(this.secrets, name, identity) : found;
+  /** The stored address of a name for this person, by roster id. */
+  commandId(name: string, principal?: string): string {
+    return commandId(this.secrets, name, principal);
   }
 
   /**
@@ -420,7 +417,6 @@ export class Vault {
       agentId: string;
       agentName?: string;
       principalId?: string;
-      identity?: string;
       /** True when the caller's scope grants this secret — decided by the ScopeStore. */
       scopeGrants?: boolean;
       /** Where it is used (INV-2496); a sandbox command needs a grant the person opened to the sandbox. */

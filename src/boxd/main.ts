@@ -73,7 +73,7 @@ import {
   type TeachClaimResult,
   type TeachDoneRequest,
 } from "../protocol/index.ts";
-import { DisplayManager, DisplayOwnershipError, DisplayGuardError, UserInControlError } from "./displays.ts";
+import { DesktopStartCoolingError, DisplayManager, DisplayOwnershipError, DisplayGuardError, UserInControlError } from "./displays.ts";
 import { borrowDesktop, returnDesktop } from "./borrowed-desktop.ts";
 import { containerMemory, imageContract } from "./box-facts.ts";
 import { CdpError } from "./cdp.ts";
@@ -1071,10 +1071,13 @@ const server = createServer((req, res) => {
                       ? 428
                       : error instanceof CdpError
                         ? 422
-                        : 500;
+                        : error instanceof DesktopStartCoolingError
+                          ? 429
+                          : 500;
       if (status >= 500) log(`error on ${route}: ${describe(error)}`);
       send(res, status, { error: describe(error),
-        ...(error instanceof IrreversibleActionError && error.sensitiveInput !== undefined ? { sensitiveInput: error.sensitiveInput } : {}) });
+        ...(error instanceof IrreversibleActionError && error.sensitiveInput !== undefined ? { sensitiveInput: error.sensitiveInput } : {}),
+        ...(error instanceof DesktopStartCoolingError ? { retryAfterMs: error.retryAfterMs } : {}) });
     }
   })();
 });
