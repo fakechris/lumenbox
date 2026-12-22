@@ -7,7 +7,7 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { aptGroups, baseImage, writeLocks } from "./box-apt.mjs";
 import { checkDelta, deltaReport, formalBaseline, layerComponents, platformLayers, platformManifest, releasedBox, reportLine, summaryTable } from "./image-delta.mjs";
-import { parseDaemonProxy } from "./docker-boundary.mjs";
+import { parseDaemonProxy, redactProxies } from "./docker-boundary.mjs";
 import { driverOptField, ENGINE_PINS, engineBuildArgs, publicationTarget, publishedEngineContract, publishImage, publishImageDigest, releaseEngineBuildArgs, releaseEngines, releaseOnRequest, requireDeclaredEngines, requireReleasePlatforms } from "./image-release.mjs";
 
 test("a native build pushes only its platform by digest without applying tags", () => {
@@ -168,8 +168,8 @@ exit 0
     { name: "a local build fails", args: [], fake: { FAKE_BUILD: "fail" }, ok: false, says: /local-build err via/ },
   ];
   // A password worth hiding on its own; one inside "docker-container", which redacting the builder's answer would have broken;
-  // and one letter, which is hidden only where it is a URL's password.
-  for (const [password, shown] of [["s3cr%40t", ["s3cr", "ada:"]], ["tain", ["tain", "ada:"]], ["a", [":a@"]]]) {
+  // and one letter, which is hidden in the URL and where it stands by itself, and read inside a word.
+  for (const [password, shown] of [["s3cr%40t", ["s3cr", "ada:"]], ["tain", ["tain", "ada:"]], ["a", [":a@", "(a)"]]]) {
     const proxy = `http://ada:${password}@proxy.example:3128`;
     for (const { name, args, fake, ok, says } of cases) {
       const result = run(args, { ...fake, P: proxy, PASS: decodeURIComponent(password) });
@@ -183,6 +183,22 @@ exit 0
     assert.ok(given.includes(`env.https_proxy=${proxy}`));
     assert.ok(given.includes('"env.no_proxy=localhost,.internal"'));
   }
+});
+
+test("a proxy password is hidden at any length: in a URL, in a password field, and standing by itself; a letter inside a word stays readable (INV-2014)", () => {
+  for (const password of ["a", "b7", "x.y", "$1", "hunter", "s3cr%40t"]) {
+    const proxy = { http_proxy: `http://ada:${password}@proxy.example:3128` }, plain = decodeURIComponent(password);
+    for (const [said, shown] of [
+      [`dial ${proxy.http_proxy} failed`, "dial http://***@proxy.example:3128 failed"],
+      [`auth (${plain}) refused`, "auth (***) refused"], [`credential '${plain}'`, "credential '***'"], [`refused ${plain}`, "refused ***"], [`"${plain}", twice: ${plain}`, '"***", twice: ***'],
+      [`password=${plain} rejected`, "password=*** rejected"], [`PROXY_PASSWORD: ${plain}`, "PROXY_PASSWORD: ***"], [`{"password":"${plain}","port":1}`, '{"password":***,"port":1}'],
+      [`{\\"password\\": \\"${plain}\\"}`, '{\\"password\\": ***}'], [`login --password ${plain} --tls`, "login --password *** --tls"],
+    ]) assert.equal(redactProxies(said, proxy), shown, `${password}: ${said}`);
+  }
+  // A field says what it holds: hidden though no proxy is known to use it.
+  assert.equal(redactProxies("passwd=z user=ada"), "passwd=*** user=ada");
+  assert.equal(redactProxies("buildx failed: Dockerfile stage has no base image", { http_proxy: "http://ada:a@proxy.example" }), "buildx failed: Dockerfile stage has no base image");
+  assert.equal(redactProxies("read the password-stdin docs; ada", { http_proxy: "http://ada@proxy.example" }), "read the password-stdin docs; ada", "an account without a password has nothing to hide on its own");
 });
 
 test("the no-push image check watches every source input to the box build", () => {

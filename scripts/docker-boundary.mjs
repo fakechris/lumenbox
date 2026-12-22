@@ -16,22 +16,30 @@ export function redactProxy(address) {
   return address.replace(/^([a-z][a-z0-9+.-]*:\/\/)[^/@\s]*@/i, "$1***@");
 }
 
-/**
- * Text for a person with every proxy account gone: any `scheme://user:pass@` in it, and each known
- * proxy's password wherever it appears on its own, as written or decoded, when it is at least
- * MIN_BARE_SECRET characters. A bare user name is left: it is no secret. A shorter password on its own
- * is no meaningful disclosure, and starring every occurrence of one letter would leave nothing to read.
- */
-export const MIN_BARE_SECRET = 4;
+/** From this length a password is not taken for part of an ordinary word: it is hidden inside a longer run of letters too. */
+const WORD_LENGTH = 4;
+const PASSWORD_FIELD = /((?:password|passwd|passphrase)(?:\\?["'])?[ \t]*[=:][ \t]*|--password[ \t]+)(?:(\\?["']).*?\2|[^\s"',;&}\]]+)/gi;
 
+/** A known proxy's password, as written and decoded; none when its address carries no account. */
+function passwordsOf(address) {
+  const account = /^[a-z][a-z0-9+.-]*:\/\/(.*)@/i.exec(address)?.[1] ?? "";
+  const written = account.includes(":") ? account.slice(account.indexOf(":") + 1) : "";
+  try { return [written, decodeURIComponent(written)].filter(Boolean); } catch { return [written].filter(Boolean); }
+}
+
+/**
+ * Text for a person with every proxy account gone, whatever the password's length: any `scheme://user:pass@` in it, the
+ * value of any password field, and each known proxy's password on its own. A password too short to tell from a letter of
+ * an ordinary word is hidden wherever it stands by itself, and left inside a word (`a` in `failed`), or nothing could be
+ * read. A bare user name is left: it is no secret.
+ */
 export function redactProxies(text, proxy = {}) {
-  let out = String(text ?? "").replace(/([a-z][a-z0-9+.-]*:\/\/)[^/@\s"',]*@/gi, "$1***@");
-  for (const value of Object.values(proxy)) {
-    let url;
-    try { url = new URL(value); } catch { continue; }
-    const secrets = [url.password].filter(Boolean).flatMap(raw => { try { return [raw, decodeURIComponent(raw)]; } catch { return [raw]; } })
-      .filter(secret => secret.length >= MIN_BARE_SECRET);
-    for (const secret of [...new Set(secrets)].sort((a, b) => b.length - a.length)) out = out.split(secret).join("***");
+  let out = String(text ?? "").replace(/([a-z][a-z0-9+.-]*:\/\/)[^/@\s"',]*@/gi, "$1***@").replace(PASSWORD_FIELD, "$1***");
+  const secrets = new Set(Object.values(proxy).flatMap(passwordsOf));
+  for (const secret of [...secrets].sort((a, b) => b.length - a.length)) {
+    if (secret.length >= WORD_LENGTH) { out = out.split(secret).join("***"); continue; }
+    const literal = secret.replace(/[\\^$.*+?()[\]{}|/]/g, "\\$&");
+    out = out.replace(new RegExp(`(?<![\\p{L}\\p{N}_])${literal}(?![\\p{L}\\p{N}_])`, "gu"), "***");
   }
   return out;
 }
