@@ -64,7 +64,7 @@ async function walk(lang, browser, words, steps, env) {
   const asked = [];
   page.on("request", request => { const url = new URL(request.url()); if (url.pathname.startsWith("/api/") && request.method() === "GET") asked.push(url.pathname + url.search); });
   const c = {
-    page, lang, meta: fixture.meta, w: WORDS[lang], s: SAYS[lang], said: [], independentTopics: new Set(),
+    serverLog: () => fixture.log(), page, lang, meta: fixture.meta, w: WORDS[lang], s: SAYS[lang], said: [], independentTopics: new Set(),
     t: (key, vars) => (words[lang][key] === undefined ? `«${key}»` : fill(words[lang][key], vars)),
     seen: () => read(page),
     /** The reads the page has asked for since `from` (a length of this same list, taken earlier). */
