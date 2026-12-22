@@ -11,7 +11,7 @@
 [English](reference-tools.md) · 中文。本页由 `scripts/docs-reference.mjs` 生成，来源：`buildTools()`（src/host/tools.ts）、src/host/side-effects.ts 里的层级、src/host/tool-roster.ts 里的名单和 src/host/catalog.ts 里的目录工具组。
 本页与来源不一致时 `npm test` 会失败；改来源，然后运行 `node scripts/docs-reference.mjs --write`。
 
-72 个工具：`buildTools` 在所有可选项都打开时给出的清单——一台 box、视觉、主机执行器、桌面、飞书文档阅读器、模板暂存、一个搜索 key，以及连接器 github、feishu、dingtalk。真实的一轮拿到的更少；**何时提供**一栏写每个工具需要什么。工具说明来自源代码，保持英文。
+73 个工具：`buildTools` 在所有可选项都打开时给出的清单——一台 box、视觉、主机执行器、桌面、飞书文档阅读器、模板暂存、一个搜索 key，以及连接器 github、feishu、dingtalk。真实的一轮拿到的更少；**何时提供**一栏写每个工具需要什么。工具说明来自源代码，保持英文。
 
 - **层级**——一次调用对外界做了什么（side-effects.ts）：`observe` 只看，`self` 留在 box 里或只涉及提出请求的人，`reach` 越出 box 行事，`credential` 触及权限。
 - **询问**——闸门是否先问人，以及确认卡片上的说法。由主机写，从不由智能体写。
@@ -58,6 +58,7 @@
 | `NoteSiteLearning` | Keep something you found out about a site, for whoever in this box opens it next — you or a teammate. | self | 否 | 需要一台 box | deferred | — | `url`, `text`, `worked` |
 | `NothingToSay` | End this turn on purpose with nothing delivered: the message was not for you, the routine does not apply, the fork's result changes nothing you need to say. | observe | 否 | 总是；分支里没有 | resident | — | `reason` |
 | `Orchestrate` | Run the same question over many items — one sub-agent per item, each with fresh context — and, if you give a `reduce` brief, one more that combines their answers. | self | 否 | 需要一台 box；分支里没有 | deferred | — | `brief`, `items`, `prompt`, `expect`, `reduce` |
+| `OrgSkills` | Inspect, install, update, and undo organisation shared skills in this sandbox's writable skills directory. | self, list: observe, inspect: observe | 否; list: 否; inspect: 否 | 总是；分支里没有 | deferred | — | `action`, `slug`, `files`, `expectedLocalDigest`, `summary`, `revisionId` |
 | `OtherThreads` | List the other conversations in this same chat, and read one. | observe | 否 | 总是；分支里没有 | deferred | desk, web, code, team | `read`, `search` |
 | `Outbox` | Put an outward step in the person's Outbox instead of taking it: a message to someone other than the person you are talking to, a post, a submission, an email. | self | 否 | 总是；分支里没有 | deferred | — | `kind`, `target`, `body`, `why`, `background` |
 | `PackTemplate` | Stage a bot template or preview one skill for organisation review. | self | 否 | 需要模板暂存；分支里没有 | deferred | — | `skill_draft`, `description`, `name`, `title`, `memory`, `skills`, `routines`, `connectors`, `getting_started` |

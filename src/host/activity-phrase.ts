@@ -109,6 +109,17 @@ const TEMPLATES: Record<string, Template> = {
   Recall: { en: "recalling from memory", zh: "回忆记忆" },
   RememberFact: { en: "remembering a fact", zh: "记住一件事" },
   Promote: { en: "proposing something for the organisation's knowledge", zh: "提议写入组织知识" },
+  OrgSkills: {
+    en: "managing an organisation shared skill",
+    zh: "处理组织共享技能",
+    actions: {
+      list: { en: "checking organisation shared skills", zh: "查看组织共享技能" },
+      install: { en: "installing an organisation shared skill", zh: "安装组织共享技能" },
+      inspect: { en: "comparing organisation skill versions", zh: "对比组织技能版本变化" },
+      apply_update: { en: "updating a local skill from the organisation", zh: "更新本地技能到组织新版" },
+      revert: { en: "undoing a recent skill update", zh: "撤销最近的技能更新" },
+    },
+  },
   CorrectOrgKnowledge: { en: "correcting the organisation's knowledge", zh: "为组织知识改错" },
   Outbox: { en: "drafting something for you to approve", zh: "起草一条待你放行的内容" },
   Forget: { en: "forgetting a memory", zh: "忘记一条记忆" },
