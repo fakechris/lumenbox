@@ -237,6 +237,11 @@ html[data-theme="dark"] .msg-me { background: #2b2c32; }
 .call-card pre.raw { color: var(--text); background: var(--bg); }
 .call-card { padding: 8px 0; border-bottom: 1px solid currentColor; }
 .call-card summary { cursor: pointer; font-weight: 600; }
+.call-activity { margin: 6px 0; padding: 6px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); }
+.call-activity summary { font-weight: 400; }
+.call-activity .call-steps { margin: 4px 0 0; }
+.call-text { margin: 2px 0 4px; color: var(--text); }
+.call-text-body { margin-top: 2px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .msg-time-exact { display: block; margin-top: 2px; }
 .msg-me.unread { position: relative; opacity: .6; margin-bottom: 18px; } /* room for its mark: two in a row never touch (INV-2398) */
 .msg-me.msg-folded .msg-body { max-height: 11.5em; overflow: hidden; -webkit-mask-image: linear-gradient(180deg, #000 62%, transparent); mask-image: linear-gradient(180deg, #000 62%, transparent); }
