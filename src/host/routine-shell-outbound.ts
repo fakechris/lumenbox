@@ -9,8 +9,13 @@ import { sameRoutes } from "./routine-authority.ts";
 import type { ToolContext } from "./tools.ts";
 
 type ToolRequest = Extract<PolicyRequest, { kind: "tool" }>;
-/** `restricted`: why the routine's outbound permissions withheld the network from this launch (it runs offline instead of being refused). */
-type Launch = { request: ToolRequest; offline?: boolean; notice?: string; restricted?: string; stateDir?: string; cwdFile?: string; restore?: boolean };
+/**
+ * Why the routine's outbound permissions withheld the network from this launch (it runs offline instead of being refused).
+ * `approval`: the definition was verified and only a person's grant for this version is missing — a review can fix it.
+ * `unverified` (the definition or the grant records could not be checked) and `ended` (the run is no longer live) cannot be approved away.
+ */
+export type Restriction = { code: "approval" | "unverified" | "ended"; reason: string };
+type Launch = { request: ToolRequest; offline?: boolean; notice?: string; restricted?: Restriction; stateDir?: string; cwdFile?: string; restore?: boolean };
 
 type LaunchContext = Pick<ToolContext, "routineRunId" | "routineParent" | "routineOriginOf" | "conversation" | "routineRunOf" |
   "tasks" | "taskBinding" | "routineOutbound" | "boxKind" | "boxWorkDir" | "defaultCwd" | "mcp"> & {
@@ -55,13 +60,13 @@ async function resolveLaunch(request: ToolRequest, context: LaunchContext): Prom
   const { routineOutbound: bridge, policy, agent } = context;
   const bound = context.check?.hostOutbound || context.routineParent?.hostOutbound || run?.hostOutbound;
   const origin = context.routineParent?.agentId ?? agent.id;
-  const restricted = (reason: string): Launch | { refused: string } => {
+  const restricted = (reason: string, code: Restriction["code"] = "unverified"): Launch | { refused: string } => {
     const why = reason + " The signed-in owner can review this version under Automations → Outbound permissions.";
     if (!mcp && request.tool === "bash" && context.boxKind !== "host" && input.network !== true &&
         !input.desktop && !requestedSecrets(input.secrets, input.secret_stdin).names.length) {
       const session = createHash("sha256").update(JSON.stringify([agent.id, context.conversation])).digest("hex");
       const cwdFile = context.check || input.background === true ? undefined : stateDir + "/.cwd-" + session;
-      return { request, stateDir, cwdFile, restore: !input.cwd && !context.defaultCwd, offline: true, restricted: why, notice: "Network isolated for this shell command only. " + why + "\n" };
+      return { request, stateDir, cwdFile, restore: !input.cwd && !context.defaultCwd, offline: true, restricted: { code, reason }, notice: "Network isolated for this shell command only. " + why + "\n" };
     }
     if (!run?.parked?.draftId) markRoutineParked(runOf, conversation, { reason: "Network launch refused. " + why });
     return { refused: "Outcome: refused — " + (request.tool === "bash" ? "no command ran. " : "tool did not run. ") + why };
@@ -82,7 +87,7 @@ async function resolveLaunch(request: ToolRequest, context: LaunchContext): Prom
     resolved = await bridge?.resolve(slug, agent.id);
   } catch { return restricted(unreadable); }
   if (context.routineParent?.runId && run?.state !== "taken")
-    return restricted("The originating routine run is no longer active.");
+    return restricted("The originating routine run is no longer active.", "ended");
   const boxId = context.check?.boxId ?? context.registry?.boxOf?.(agent.id)?.id;
   if (!policy?.checkRoutineOutbound || !declared?.length || !resolved?.contentHash || resolved.unverified || resolved.slug !== slug ||
       (boxId && resolved.boxId !== boxId) || !resolved.declared || !sameRoutes(declared, resolved.declared)) {
@@ -96,7 +101,7 @@ async function resolveLaunch(request: ToolRequest, context: LaunchContext): Prom
   // A teammate needs its own approval as well. It cannot lend its grant to the originator.
   for (const agentId of new Set([origin, agent.id])) for (const check of checks) {
     const verdict = policy.checkRoutineOutbound({ ...check, agentId });
-    if (!verdict.allowed) return restricted(verdict.message);
+    if (!verdict.allowed) return restricted(verdict.message, "approval");
   }
   return { request: { ...request, routineOutbound: checks[0] }, stateDir };
 }

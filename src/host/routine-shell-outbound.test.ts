@@ -495,7 +495,7 @@ test("an authorized service survives its run, is reused next window and stops th
   assert.equal(jobs.get(job_id)?.running,false);
 });
 
-test("a check whose routine is not granted its outbound routes still runs offline, and a failure there says it waits for the owner's review (INV-3117)", async () => {
+test("a check held offline only for want of a grant says it waits for the owner's review; any other restriction fails as itself and counts (INV-3117)", async () => {
   const { boxCheck } = await import("./routine-check.ts");
   const w = world();
   const commands: string[] = [];
@@ -522,8 +522,30 @@ test("a check whose routine is not granted its outbound routes still runs offlin
   assert.deepEqual(await check(skill, "Ada"), { verdict: "changed", said: "1 new alerts: a1" }, "granted, it runs with the network");
   assert.doesNotMatch(commands.at(-1)!, /seccomp_load/);
 
-  // The agent edits the routine: the grant no longer covers this version, and the reason is back.
+  // The agent edits the routine: the grant no longer covers this version (hash_mismatch), and the reason is back.
   w.files[`${DIR}/SKILL.md`] += "\nAlso mention the disk.";
   assert.equal((await check(skill, "Ada")).verdict, "waiting");
   assert.match(commands.at(-1)!, /seccomp_load/);
+
+  // A grant for this version that leaves out a declared route (target_not_declared): approving the whole declaration fixes it.
+  const second = { action: "send_alert" as const, channel: "dingtalk", target: "room2" };
+  w.skill.outbound = [w.skill.outbound![0]!, second];
+  w.files[`${DIR}/SKILL.md`] = w.files[`${DIR}/SKILL.md`]!.replace("cid_ops", "cid_ops,send_alert:dingtalk:room2");
+  const partial = (await w.context.routineOutbound!.resolve("ops-watch", "agent-ada"))!.contentHash;
+  w.routineGrants.approve({ agentId: "agent-ada", slug: "ops-watch", by: "user:chris", contentHash: partial, grants: [w.skill.outbound[0]!] });
+  assert.equal((await check(skill, "Ada")).verdict, "waiting");
+
+  // Restrictions no approval can lift: a failure is the check failing, says why it ran offline, and counts like any other.
+  const elsewhere = await check({ ...skill, boxId: "box-2" }, "Ada");
+  assert.equal(elsewhere.verdict, "failed", "the definition found is another box's: unverifiable, not awaiting approval");
+  assert.match(elsewhere.said ?? "", /it ran without network \(The current routine definition or its outbound permissions could not be verified\.[^)]*\) and it exited 6/);
+  assert.doesNotMatch(elsewhere.said ?? "", /waiting for the owner/);
+  const unreadable = boxCheck({
+    registry: { resolve: () => ({ id: "agent-ada", profile: { name: "Ada" } }), boxOwnerTokenFor: () => undefined },
+    boxFor: () => ({ exec: async () => ({ stdout: "", stderr: "curl: (6)", exit_code: 6, timed_out: false }) }),
+    boxEntryOf: () => ({ kind: "docker" }), policy: w.context.policy!,
+  }, () => ({ ...w.context.routineOutbound!, declared: async () => { throw new Error("grant records unreadable"); } }));
+  const broken = await unreadable(skill, "Ada");
+  assert.equal(broken.verdict, "failed", "grant records that cannot be read are not something to approve");
+  assert.match(broken.said ?? "", /could not be verified/);
 });

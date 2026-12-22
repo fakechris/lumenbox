@@ -163,8 +163,11 @@ export function boxCheck(host: CheckBoxHost, outbound?: () => import("./routine-
       if (!decision.allow) return { verdict: "failed", said: oneLine(decision.approval !== undefined ? "its command waits for a person's approval; approve it always and the check runs" : `it was refused: ${decision.reason}`) };
       const owner = host.registry.boxOwnerTokenFor(record.id);
       const answer = readVerdict(await box.exec(taskCommand(command, {}, gated), { timeoutMs: CHECK_TIMEOUT_MS, actor: `agent:${record.id}`, ...(owner !== undefined ? { owner } : {}) }));
-      // Still offline: the restriction stays. Only what the failure is called changes, so a person sees the review it waits on.
-      return answer.verdict === "failed" && gated.restricted !== undefined ? { verdict: "waiting", said: oneLine(`${CHECK_WAITING}, and ${answer.said}`) } : answer;
+      // Still offline: the restriction stays. Only a grant a person can give makes it waiting; any other restriction is said and counts.
+      const held = answer.verdict === "failed" ? gated.restricted : undefined;
+      if (held === undefined) return answer;
+      return held.code === "approval" ? { verdict: "waiting", said: oneLine(`${CHECK_WAITING}, and ${answer.said}`) }
+        : { verdict: "failed", said: oneLine(`it ran without network (${held.reason}) and ${answer.said}`) };
     } catch (error) {
       return { verdict: "failed", said: oneLine(`it could not be run: ${error instanceof Error ? error.message : String(error)}`) };
     }
