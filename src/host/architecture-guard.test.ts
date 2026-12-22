@@ -880,8 +880,8 @@ test("a turn reads its person's things by roster id: the Vault gets vaultPrincip
     { path: "host/tools.ts", snippet: "{ principalId: context.caller.userId }", count: 3, why: sameCard }, // ShowUI, HandOverDesktop, AskUser
     { path: "host/ask-secret-tool.ts", snippet: "{ principalId: context.caller.userId }", count: 1, why: sameCard },
     { path: "host/verification-report.ts", snippet: "{ principalId: context.caller.userId }", count: 1, why: sameCard },
-    { path: "host/child-scope.ts", snippet: "{ principalId: context.caller.userId }", count: 1, why: "a child's admission carries the sign-in; its turn resolves it (turnCaller)" },
-    { path: "host/derived-execution.ts", snippet: "{ principalId: context.caller.userId }", count: 1, why: "a child's admission carries the sign-in; its turn resolves it (turnCaller)" },
+    { path: "host/child-scope.ts", snippet: "{ principalId: context.caller.userId, ...(context.caller.personId !== undefined ? { personId: context.caller.personId } : {}) }", count: 1, why: "a child's admission carries the sign-in and, beside it, the parent turn's person (INV-3378)" },
+    { path: "host/derived-execution.ts", snippet: "{ principalId: context.caller.userId, ...(context.caller.personId !== undefined ? { personId: context.caller.personId } : {}) }", count: 1, why: "a child's admission carries the sign-in and, beside it, the parent turn's person (INV-3378)" },
     { path: "host/tools.ts", snippet: "taskId:context.taskBinding?.taskId, principalId: context.caller?.userId,", count: 1, why: "an orchestration's children are admitted as the sign-in and resolve it" },
     { path: "host/run-later-gate.ts", snippet: "{ principalId: context.caller.userId }", count: 1, why: policy },
     { path: "host/outbox-tool.ts", snippet: "{ principalId: context.caller.userId }", count: 1, why: policy },
@@ -889,7 +889,7 @@ test("a turn reads its person's things by roster id: the Vault gets vaultPrincip
     { path: "host/org-correction-tool.ts", snippet: "principalId: context.caller?.userId", count: 1, why: policy },
     { path: "host/tools.ts", snippet: "principal: context.caller?.userId ?? \"\"", count: 1, why: policy },
     { path: "host/tools.ts", snippet: "principalId: context.caller?.userId,", count: 1, why: policy },
-    { path: "host/turn.ts", snippet: "{ principalId: deps.caller.userId, personId: personOf(deps.caller)! }", count: 1, why: "the turn's record: an interrupted turn resumes as that sign-in, for the person it was admitted for (INV-3378)" },
+    { path: "host/turn.ts", snippet: "{ principalId: deps.caller.userId, ...((inbound[0]?.personId ?? deps.caller.personId) !== undefined", count: 1, why: "the turn's record: an interrupted turn resumes as that sign-in, for the person it was admitted for (INV-3378)" },
     { path: "host/turn.ts", snippet: "workId, principalId: deps.caller?.userId,", count: 1, why: policy + "; an effect's pause is a confirmation request" },
   ];
   const hits = sources().filter(file => file.path.startsWith("host/") || file.path.startsWith("agents/"))

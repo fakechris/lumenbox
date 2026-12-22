@@ -18,6 +18,8 @@ import { resolveProvider } from "./provider.ts";
 import { fakeModel } from "./testing/fake-model.ts";
 import { dispatchTool } from "./tools.ts";
 import { Principals } from "./principals.ts";
+import { childAdmission, childScope } from "./child-scope.ts";
+import { followScope, resultScope } from "./derived-execution.ts";
 import { TurnLedger } from "./resume.ts";
 import { personMayDrive, personOf, turnCaller, vaultPrincipal } from "./turn-principal.ts";
 import { Vault } from "./vault.ts";
@@ -158,4 +160,14 @@ test("an open turn's record names a roster person only when a person asked: a co
   } finally {
     if (saved === undefined) delete process.env.AGENTBOX_HOME; else process.env.AGENTBOX_HOME = saved;
   }
+});
+
+test("a fork, work handed on and its result keep the parent turn's person beside the sign-in, so none of them asks the roster again (INV-3378)", () => {
+  const context = { agent: { id: "helper" }, caller: { userId: "web:ada", personId: "ada" }, executionCheck: { lineage: { id: "l", participants: [] } } } as never;
+  const person = (of: { principalId?: string | undefined; personId?: string | undefined }) => [of.principalId, of.personId];
+  assert.deepEqual(person(childAdmission(childScope(context), "fork")), ["web:ada", "ada"]);
+  const handed = followScope(context);
+  assert.deepEqual(person(handed!), ["web:ada", "ada"]);
+  const result = resultScope(handed, "helper", "main");
+  assert.deepEqual([person(result), person(result.childScope!)], [["web:ada", "ada"], ["web:ada", "ada"]]);
 });
