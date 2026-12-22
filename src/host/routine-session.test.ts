@@ -229,7 +229,7 @@ test("an organisation checks sandbox membership at the write even for a shared a
   const box = registry.boxOf(agent.id);
   const events: string[] = [];
   const send = () => deliverMainReport(registry, agent.id, "Daily report sensitive-example-value", {
-    mode: "organisation", owner: "one", secrets: [["DEMO", "sensitive-example-value"]], log: () => {},
+    report: "digest.md", tasksFile: join(root, "tasks.jsonl"), mode: "organisation", owner: "one", secrets: [["DEMO", "sensitive-example-value"]], log: () => {},
     notify: event => { events.push(JSON.stringify(event)); throw new Error("page closed"); },
   });
   for (const members of [["other"], ["one", "other"], "everyone" as const]) {
@@ -250,4 +250,26 @@ test("an organisation checks sandbox membership at the write even for a shared a
   assert.deepEqual(restored.readTranscript(other.id), []);
   assert.doesNotMatch(JSON.stringify([events, restored.readTranscript(agent.id)]), /sensitive-example-value/);
   assert.match(events[0]!, /Daily report/);
+  const { readSent } = await import("./task-deliverables.ts");
+  const { toDisplayEntries } = await import("../web/transcript.ts");
+  const row = toDisplayEntries(restored.readTranscript(agent.id), []).at(-1);
+  assert.ok(row?.kind === "text" && row.files?.[0]?.sha256);
+  assert.deepEqual(row.files, JSON.parse(events[0]!).files);
+  assert.equal(readSent(join(root, "tasks.jsonl"), agent.id, "main", row.files[0].sha256)?.toString(), row.text);
+});
+
+test("a failed attachment write preserves the report and its links without a dangling file", async () => {
+  const { deliverMainReport } = await import("./routine-main.ts");
+  const dir = tempDir("failed-copy-"), registry = new AgentRegistry(join(dir, "agents"));
+  const agent = registry.create({ name: "Sky" });
+  writeFileSync(join(dir, "deliverables"), "not a directory");
+  const result = deliverMainReport(registry, agent.id, "[details](https://example.org/detail)", {
+    mode: "single-machine", owner: undefined, secrets: [], notify: undefined, log: () => {},
+    tasksFile: join(dir, "tasks.jsonl"), report: "report.md", locale: "en",
+  });
+  assert.deepEqual(result, { delivered: true, reportFile: { status: "unavailable" } });
+  const [row] = registry.readTranscript(agent.id) as { text: string; files?: unknown }[];
+  assert.match(row!.text, /example.org\/detail/);
+  assert.match(row!.text, /No file was attached/);
+  assert.equal(row!.files, undefined);
 });

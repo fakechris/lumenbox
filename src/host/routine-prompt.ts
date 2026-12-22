@@ -73,6 +73,7 @@ export function triggerPrompt(
     "",
     deliver === "main" && deliverWhen === "always"
       ? "The host saves your final report in the owner's main conversation. Write it once, without interim narration. " +
+        "Keep links inline. A file in the work directory or outbox is not attached to main. Only claim a file was delivered with a receipt. " +
         "Distinguish an unresolved delivery from another run from a delivery due now. Include earlier gaps and what you verified in your report. " +
         "An earlier gap alone does not block this report. Keep any unconfirmed delivery owed by this run blocked."
       : deliver === undefined

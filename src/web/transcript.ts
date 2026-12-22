@@ -526,6 +526,10 @@ export function toDisplayEntries(
       : undefined;
     if (ended !== undefined) { push({ kind: "status", what: ended, text, ...stamp(raw) }); continue; }
     // Where the host recorded what was said in this turn, text it did not record as a reply was not said to anyone.
+    if (entry.host === true && Array.isArray(entry.files) && entry.files.length) {
+      push({ kind: "text", role: "assistant", text, files: entry.files, ...stamp(raw) });
+      continue;
+    }
     const reply = saidHere(entry.turnId, "reply", text);
     const decisions = reply === false ? [] : askCheckpoints(text);
     push({ kind: "text", role: "assistant", text, ...(reply === false ? { aside: true as const } : {}), ...(decisions.length > 0 ? { decisions } : {}), ...(reply === true ? saidMessageAt(entry.turnId, "reply", text) : {}), ...stamp(raw) });

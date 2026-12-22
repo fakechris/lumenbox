@@ -794,14 +794,14 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
     routineChat: (conversation, chatKey) => chatKey ? conversations.record(conversation, chatKey) : conversations.forget(conversation),
     chatKeyFor: conversation => conversations.chatKeyFor(conversation),
     ...routineDoors,
-    mainReport: (id, text) => deliverMainReport(registry, id, text, {
+    mainReport: (id, text, report) => deliverMainReport(registry, id, text, {
+      report, tasksFile: orchestrator.tasks?.path, locale: localeOfPerson(reach.ownerOf(id)?.id ?? ""),
       mode: principals.installation().mode, owner: reach.ownerOf(id)?.id, personOf: key => principals.personOf(key)?.id,
       secrets: vault.heldValues(), notify: broadcast, log,
     }),
     ownerOfAgent: agentId => reach.ownerOf(agentId)?.id,
     onTurnEvent: event => {
-      // An edit_file call goes to the page with its diff attached, computed here once, so
-      // the live row and the replayed row read the same way (INV-112). The host's event
+      // Keep the live and replayed edit_file diff identical (INV-112). The host event
       // stays what it is; the diff is the page's view of it.
       // And the plain-language line, in both languages, so the feed can say "running a
       // command (python)" in the reader's language rather than `bash` (INV-783).
