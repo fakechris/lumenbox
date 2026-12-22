@@ -139,6 +139,40 @@ test("only a signed-in person approves a routine grant, and only for one agent's
     assert.equal(replayed.activeProof("y", "agent-a"), undefined);
     assert.equal(replayed.activeProof("z", "agent-a"), undefined);
     assert.equal(replayed.activeProof("x", "agent-a")?.by, "user:chris");
+    assert.equal(replayed.verify({ slug: "x", agentId: "agent-a", contentHash, action: "send_alert", channel: "dingtalk", target: "cid_ops" }).allowed, true,
+      "an older format and a refused approval are skipped on purpose: the ledger stays readable");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a record in the current format that fails its own shape makes the ledger unreadable: a broken revocation never revives a grant (INV-3117)", () => {
+  const dir = mkdtempSync(join(tmpdir(), "agentbox-routine-grants-"));
+  try {
+    const contentHash = routineContentHash({ "SKILL.md": "v1" });
+    const grants = [{ action: "send_alert" as const, channel: "dingtalk", target: "cid_ops" }];
+    const grant = { at: "2026-12-21T09:00:00Z", kind: "routine-grant-approved", id: "rg-1", slug: "x", agentId: "agent-a", contentHash, grants, by: "user:chris" };
+    const revoke = { at: "2026-12-21T10:00:00Z", kind: "routine-grant-revoked", slug: "x", agentId: "agent-a", by: "user:chris" };
+    const check = { slug: "x", agentId: "agent-a", contentHash, action: "send_alert" as const, channel: "dingtalk", target: "cid_ops" };
+    const replay = (name: string, ...lines: object[]) => {
+      const path = join(dir, name);
+      writeFileSync(path, lines.map(line => JSON.stringify(line)).join("\n") + "\n");
+      return new RoutineGrantLedger({ path }).verify(check);
+    };
+    assert.equal(replay("granted.jsonl", grant).allowed, true);
+    assert.equal(replay("revoked.jsonl", grant, revoke).allowed, false);
+    const brokenRevoke = replay("broken-revoke.jsonl", grant, { ...revoke, agentId: 42 });
+    assert.equal(brokenRevoke.allowed, false, "a revocation with a wrong-typed agentId does not leave the old grant standing");
+    assert.equal(!brokenRevoke.allowed && brokenRevoke.reason, "unreadable");
+    assert.match(!brokenRevoke.allowed ? brokenRevoke.message : "", /line 2 of .* is not a valid grant record/);
+    for (const [name, broken] of [["agentId", { ...grant, id: "rg-2", agentId: ["agent-a"] }], ["grants", { ...grant, id: "rg-2", grants: "send_alert:dingtalk:cid_ops" }],
+      ["declaration", { ...grant, id: "rg-2", grants: [{ action: "send_alert", channel: "*", target: "cid_ops" }] }], ["kind", { ...grant, kind: "routine-grant-renamed" }]] as const) {
+      const verdict = replay(`broken-${name}.jsonl`, grant, broken);
+      assert.equal(!verdict.allowed && verdict.reason, "unreadable", `a corrupt ${name} makes the grants unverifiable`);
+    }
+    // The older unscoped revocation names no agent: it revoked a scope no grant has now, and is skipped on purpose.
+    const { agentId: _unscoped, ...legacyRevoke } = revoke;
+    assert.equal(replay("legacy-revoke.jsonl", grant, legacyRevoke).allowed, true);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
