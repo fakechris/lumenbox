@@ -211,6 +211,8 @@ export class TaskStore {
   private lines = 0;
   /** Who may be named assignee or reviewer, set by the orchestrator; unset takes any id (INV-1542). */
   agents: TaskAgents | undefined;
+  /** Whether a kept id and a writer's id name one person, set by the host from its roster; unset, only the same id does (INV-3422). */
+  sameActor: import("./task-meaning.ts").SameActor | undefined;
   /** The result checks, set by the orchestrator: whether one was authorized for a task decides if its result is reviewed (review-settle.ts `reviewOnDelivery`). */
   resultChecks?: import("./review-settle.ts").ChecksRecord;
   /** Whether the turn of this id is in flight, as the bus holds it. Absent, nothing is known of any turn, and nothing is concluded from that. */
@@ -262,14 +264,14 @@ export class TaskStore {
   private move(id: string, move: TaskMove, by: string, now: Date): { task: Task; rule?: string } | Refusal | undefined {
     const task = this.tasks.get(id);
     if (task === undefined) return undefined;
-    const next = transition(task, move, by, now, { tasks: this.tasks, agents: this.agents });
+    const next = transition(task, move, by, now, { tasks: this.tasks, agents: this.agents, sameActor: this.sameActor });
     if ("refused" in next) return next;
     this.saveTask(next.task); this.told.tell(this.get(id)!);
     return next;
   }
   /** A line or a record added beside the status comes through the same function, so what its line means is kept too (INV-2851). */
   private record(next: Task, tell = true): void {
-    const kept = transition(this.tasks.get(next.id)!, { door: "record", next }, "host", new Date(next.updatedAt), { agents: this.agents });
+    const kept = transition(this.tasks.get(next.id)!, { door: "record", next }, "host", new Date(next.updatedAt), { agents: this.agents, sameActor: this.sameActor });
     const task = "refused" in kept ? next : kept.task;
     this.saveTask(task);
     if (tell) this.told.tell(task);

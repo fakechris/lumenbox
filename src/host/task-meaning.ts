@@ -86,6 +86,17 @@ export interface TaskMeaning {
 export const waitsOn = (task: Partial<Pick<Task, "workRoot" | "requester">>, isAgent: (id: string) => boolean): string | undefined =>
   task.workRoot?.state.principal ?? (task.requester === undefined || isAgent(task.requester) ? undefined : task.requester);
 
+/** Whether the roster id a record kept is the writer's: both are roster ids, and the host adds only what the roster records about ids (a merge, a one-person installation; turn-principal.ts `recordIsFor`). No sign-in is looked up. */
+export type SameActor = (kept: string, by: string) => boolean;
+const SAME_ID: SameActor = (kept, by) => kept === by;
+
+/**
+ * Whether `by` is whom the wait is on (INV-3422). A request put to one person is theirs to answer and theirs to put off: somebody
+ * else who can open the conversation may write on the work, and what they write is a remark. A wait that names nobody keeps the
+ * reading it had, and is not any one person's.
+ */
+export const answersWait = (wait: Pick<TaskWait, "on"> | undefined, by: string, same: SameActor = SAME_ID): boolean => wait?.on === undefined || same(wait.on, by);
+
 /** A line read as an answer to a wait, or undefined when it is not one. */
 export function answerIn(change: TaskChange, waited: string | undefined, task: Pick<Task, "assigneeId">, isAgent: (id: string) => boolean): ReceiptKind | undefined {
   if (change.closed !== undefined) return change.closed === "lapsed" ? "lapsed" : "closed";
@@ -120,8 +131,10 @@ function backfilled(task: Task, isAgent: (id: string) => boolean): Task {
 }
 
 /** What one new line does to the fields. `blocked` is the reason the move itself named, when it moved the task to blocked. */
-function noted(task: Task, was: Task, line: TaskChange, blocked: BlockedFor | undefined, isAgent: (id: string) => boolean): Task {
+function noted(task: Task, was: Task, line: TaskChange, blocked: BlockedFor | undefined, isAgent: (id: string) => boolean, same: SameActor): Task {
   const next: Task = { ...task };
+  // Words written on a request that waits on somebody else are a remark: they answer nothing and take no offered answer away.
+  const remark = (wait: TaskWait | undefined, what: ReceiptKind | undefined): boolean => what === "answered" && !answersWait(wait, line.by, same);
   // The wait: the member asks, somebody answers, the card moves on.
   if (was.assigneeId !== task.assigneeId) delete next.wait; // handed to somebody else: what the previous member asked is not this one's wait
   if (isAsk(line, task.assigneeId)) {
@@ -131,12 +144,13 @@ function noted(task: Task, was: Task, line: TaskChange, blocked: BlockedFor | un
       ...(line.note !== undefined ? { note: line.note } : {}), ...(line.options !== undefined && line.options.length > 0 ? { options: [...line.options] } : {}),
     };
   } else if (next.wait !== undefined) {
-    const what = answerIn(line, next.wait.for, task, isAgent);
+    const read = answerIn(line, next.wait.for, task, isAgent), what = remark(next.wait, read) ? undefined : read;
     next.wait = { ...next.wait, ...(what !== undefined ? { answer: answerFrom(line, what) } : {}), ...(line.status !== undefined && next.wait.left === undefined ? { left: line.at } : {}) };
   }
   // The answers a block offers stand until the status moves or a person answers; lines that are neither leave them.
   if (line.status === "blocked" && line.options !== undefined && line.options.length > 0) next.choice = { id: lineId(line), ...(line.note !== undefined ? { note: line.note } : {}), options: [...line.options] };
-  else if (line.status !== undefined || answerIn(line, "blocked", task, isAgent) !== undefined) delete next.choice;
+  else if (line.status !== undefined) delete next.choice;
+  else { const read = answerIn(line, "blocked", task, isAgent); if (read !== undefined && !remark(next.wait?.id === next.choice?.id ? next.wait : undefined, read)) delete next.choice; }
   if (line.status !== undefined) {
     next.closed = line.closed ?? null;
     // Why it is blocked holds for the move that said so, and a flag holds until the status next moves.
@@ -162,7 +176,7 @@ function noted(task: Task, was: Task, line: TaskChange, blocked: BlockedFor | un
  * The task after a write, with its fields brought up to the lines that write added. `before` is the task as it stood;
  * a record from before the fields is first given what its history says. A write that added no line changes no field.
  */
-export function keepMeaning(before: Task, after: Task, isAgent: (id: string) => boolean, blocked?: BlockedFor): Task {
+export function keepMeaning(before: Task, after: Task, isAgent: (id: string) => boolean, blocked?: BlockedFor, same: SameActor = SAME_ID): Task {
   const base = before.kept === 1 ? before : backfilled(before, isAgent);
   const known = new Set(before.history.map(lineId));
   const fresh = after.history.filter(line => !known.has(lineId(line)));
@@ -171,7 +185,7 @@ export function keepMeaning(before: Task, after: Task, isAgent: (id: string) => 
   for (const name of ["wait", "choice", "blockedFor", "actedAt", "putOffAt", "inReview"] as const) { if (base[name] === undefined) delete next[name]; else Object.assign(next, { [name]: base[name] }); }
   if (after.flag !== undefined && base.flag !== undefined && after.flag.at === base.flag.at) next.flag = base.flag;
   let was = base;
-  for (const line of fresh) { next = noted(next, was, line, blocked, isAgent); was = { ...was, status: line.status ?? was.status, assigneeId: next.assigneeId }; }
+  for (const line of fresh) { next = noted(next, was, line, blocked, isAgent, same); was = { ...was, status: line.status ?? was.status, assigneeId: next.assigneeId }; }
   return next;
 }
 

@@ -20,14 +20,14 @@ export const NEXT_LINE_JS = `
 var NOW_FRESH_MS = ${NOW_FRESH_MS};
 
 /** Whether a row still asks something of the person: a result to look at or a request nobody has answered, not put off. */
-function waitsOnPerson(row) { return !!nextNeedOf(row) && !putOff(row) && !(row.receipt && row.status === "blocked"); }
+function waitsOnPerson(row) { return !!nextNeedOf(row) && !putOff(row) && !(row.status === "blocked" && (row.receipt || row.mayAnswer === false)); }
 
 /** What a member asks of the person, in one line: the title of the card it owes, else the fixed words for that card. */
 function askLine(row) {
   if (row.ask) return row.ask.title;
   if (nextNeedOf(row) === "delivery") return t("ui.next.line.reason.review");
-  var last = (row.history || [])[(row.history || []).length - 1] || {};
-  return last.note ? String(last.note).split("\\n")[0] : t("ui.next.line.answer");
+  var asked = askedNote(row);
+  return asked ? String(asked).split("\\n")[0] : t("ui.next.line.answer");
 }
 
 /** What a member says it is doing, while that can still be true: its turn is running and it said so in the last minutes. */

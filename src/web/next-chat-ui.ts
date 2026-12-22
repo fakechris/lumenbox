@@ -605,7 +605,8 @@ function renderThread(view) {
   }
   // What waits on the person is a card: a result to look at, or a request the agent wrote. One the person put off is a pin again until then.
   var mine = taskRows().filter(function (row) { return row.assigneeId === chat.agentId && sessionHolds(row); }), delivered = mine.filter(function (row) { return nextStateOf(row).key === "review" && !putOff(row); });
-  var asking = mine.filter(function (row) { return row.status === "blocked" && nextNeedOf(row) && !putOff(row) && (row.conversation || "main") === chat.conversation; });
+  // A request put to somebody else is read here, not answered (INV-3422): it stays a pin, as it is in any other conversation.
+  var asking = mine.filter(function (row) { return row.status === "blocked" && row.mayAnswer !== false && nextNeedOf(row) && !putOff(row) && (row.conversation || "main") === chat.conversation; });
   // Waiting items show via the top floating pill + centered focus popover (next-focus-ui.ts, INV-2546).
   var settled = receiptsAmong(), made = deliveredAmong(); placeDock(agent ? needDock(agent) : null, agent);
   var owed = new Set(owedWork(next.mine).map(function (item) { return item.ref; }));

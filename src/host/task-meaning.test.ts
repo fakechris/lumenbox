@@ -235,12 +235,11 @@ const HISTORY_READS: Record<string, { reads: number; why: string }> = {
   "host/task-deliverables.ts": { reads: 1, why: "the submission a deliverable is listed under: display" },
   "host/delivery-report.ts": { reads: 1, why: "the member's delivery note, quoted in the report to the person: display" },
   "host/review-dispatch.ts": { reads: 1, why: "the newest evidence, hashed into the delivery's version" },
-  "host/outbound.ts": { reads: 1, why: "the newest line's words, for the chat card's text: display" },
   "host/org-knowledge-staleness.ts": { reads: 1, why: "when a task was dropped, to age what was learnt from it" },
   "host/golden.ts": { reads: 1, why: "an evaluation's report line: display" },
   "host/attention.ts": { reads: 1, why: "the turn id of the member's newest line, to link the item to its transcript" },
   "host/orchestrator.ts": { reads: 2, why: "the audit trigger and the pitfall writer read the line just written; the file is being changed for INV-2850 and was left alone" },
-  "web/server.ts": { reads: 3, why: "the blocked announcer's text and the restart sweep; the file is at its size ceiling and was left alone" },
+  "web/server.ts": { reads: 2, why: "the restart sweep; the file is at its size ceiling and was left alone" },
   "web/task-board-record.ts": { reads: 2, why: "what the board card shows as last said: display" },
   "web/mcp-contract.ts": { reads: 1, why: "legacy structured handoff fallback only, no note parsing" },
   "channels/board-view.ts": { reads: 1, why: "the chat board's last line: display" },
@@ -265,6 +264,62 @@ test("no production file reads meaning out of a task's history, beyond the liste
     .filter(file => /\bTask\b/.test(readFileSync(join(src, file), "utf8")) && prefix.test(readFileSync(join(src, file), "utf8")))
     .map(file => file.replaceAll("\\", "/"));
   assert.deepEqual(parsed.filter(file => !exempt.has(file)), [], "a note's first words are not a state");
+});
+
+test("the page reads what was asked and the answers offered from the fields, never from the newest line (INV-3422)", () => {
+  const web = join(import.meta.dirname, "..", "web");
+  // The newest line's options or its note, taken as the request: a flag, a nudge or anybody's remark written after the ask took the buttons away.
+  const newest = /history[^;\n]*\)\s*\.options|\blast\.options\b|history[^;\n]*\.at\(-1\)\??\.(?:options|note)/g;
+  const found = (readdirSync(web) as string[]).filter(file => file.endsWith("-ui.ts") && !file.endsWith(".test.ts"))
+    .filter(file => newest.test(readFileSync(join(web, file), "utf8")));
+  assert.deepEqual(found, [], "read row.choice and row.wait, which the board keeps with the request");
+});
+
+test("a request put to one person is theirs to answer and to put off: what anybody else writes on it is a remark (INV-3422)", () => {
+  const ADA = "p-ada", BO = "p-bo";
+  const { tasks, make } = board();
+  const task = make("Sign the contract", { requester: ADA });
+  tasks.update(task.id, { status: "blocked", note: "Which entity signs?", options: ["The parent", "The subsidiary"] }, MIA, undefined, at(1));
+  assert.equal(waitOf(tasks.get(task.id)!, isAgent)?.on, ADA, "the wait says whom it is on");
+
+  // Bo, who can open the conversation, writes on it: his words stay on the work and answer nothing.
+  tasks.update(task.id, { note: "The subsidiary has the licence." }, BO, undefined, at(2));
+  let now = tasks.get(task.id)!;
+  assert.equal(now.history.at(-1)!.note, "The subsidiary has the licence.", "his remark is kept, for the member and for Ada to read");
+  assert.equal(receiptOf(now, isAgent), undefined, "and is not Ada's answer");
+  assert.equal(awaitsPerson(now, isAgent), true);
+  assert.deepEqual(choiceOf(now)?.options, ["The parent", "The subsidiary"], "the answers offered still stand");
+
+  // Nor does he set it aside for her.
+  const put = tasks.update(task.id, { snoozeUntil: at(600).toISOString() }, BO, undefined, at(3))!;
+  assert.match(put.coerced ?? "", /waits on p-ada/);
+  assert.equal(tasks.get(task.id)!.snoozeUntil, undefined);
+  assert.match(tasks.update(task.id, { status: "doing" }, BO, undefined, at(3))!.coerced ?? "", /waits on p-ada/, "nor moves the card off her list");
+  assert.equal(tasks.get(task.id)!.status, "blocked");
+
+  // Ada does both.
+  assert.equal(tasks.update(task.id, { snoozeUntil: at(600).toISOString() }, ADA, undefined, at(4))!.coerced, undefined);
+  tasks.update(task.id, { note: "The subsidiary" }, ADA, undefined, at(5));
+  now = tasks.get(task.id)!;
+  assert.deepEqual([receiptOf(now, isAgent)?.what, receiptOf(now, isAgent)?.by], ["answered", ADA]);
+  assert.equal(choiceOf(now), undefined, "answered: nothing left to choose");
+});
+
+test("whom a wait is on is one person under any of their ids, when the host says so; a wait that names nobody is read as before (INV-3422)", () => {
+  const { tasks, make } = board();
+  tasks.sameActor = (kept, by) => kept === by || (kept === "p-ada" && by === "chat:ada");
+  const task = make("Renew the domain", { requester: "p-ada" });
+  tasks.update(task.id, { status: "blocked", note: "Which card?" }, MIA, undefined, at(1));
+  tasks.update(task.id, { note: "The company card" }, "chat:ada", undefined, at(2));
+  assert.equal(receiptOf(tasks.get(task.id)!, isAgent)?.by, "chat:ada", "her other sign-in is her");
+
+  // An agent asked for this one, so its member's request names no person: whoever writes on it answers it, as before.
+  const peer = tasks.create({ title: "Check the logs", requester: "agent-2", assigneeId: MIA, conversation: "main", now: T0 })!;
+  tasks.agents = { has: id => id === MIA || id === "agent-2" };
+  tasks.update(peer.id, { status: "blocked", note: "Which host?" }, MIA, undefined, at(3));
+  assert.equal(waitOf(tasks.get(peer.id)!, id => id === MIA || id === "agent-2")?.on, undefined);
+  tasks.update(peer.id, { note: "db-3" }, "p-bo", undefined, at(4));
+  assert.equal(receiptOf(tasks.get(peer.id)!, id => id === MIA || id === "agent-2")?.what, "answered");
 });
 
 test("every kept field names its one legacy fallback, and the fallback exists", async () => {

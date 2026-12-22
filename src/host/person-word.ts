@@ -21,7 +21,7 @@
 import { askOf, splitAsk } from "./person-ask.ts";
 import { newestLine } from "./task-history.ts";
 import { legacySettlements } from "./task-legacy.ts";
-import { type Asked, openWait, type ReceiptKind, type WaitAnswer, waitOf } from "./task-meaning.ts";
+import { answersWait, type Asked, openWait, type ReceiptKind, type WaitAnswer, waitOf } from "./task-meaning.ts";
 import type { Task, TaskStore } from "./tasks.ts";
 import { personMessage } from "../agents/work-attention.ts";
 import { messagePerson } from "../agents/admitted-message.ts";
@@ -161,7 +161,7 @@ export const workOf = (task: Task): string | undefined => task.workRoot?.state.i
  * handover. One the person put off is not on show and is left alone; a press, a chat's task message and a message
  * admitted to other work answer nothing here.
  */
-export function answerTyped(tasks: Pick<TaskStore, "list" | "update"> & { agents?: { has(id: string): boolean } | undefined }, agentId: string, message: InboundMessage, now = Date.now()): void {
+export function answerTyped(tasks: Pick<TaskStore, "list" | "update"> & Partial<Pick<TaskStore, "sameActor">> & { agents?: { has(id: string): boolean } | undefined }, agentId: string, message: InboundMessage, now = Date.now()): void {
   // Typed, not pressed: a card's press and a chat's task message are admitted unsteerable, to the work they name.
   if (!personMessage(message) || message.steerable === false || message.text.trim() === "") return;
   const conversation = message.conversation ?? "main", by = messagePerson(message) ?? "web", isAgent = (id: string) => tasks.agents?.has(id) === true;
@@ -169,7 +169,7 @@ export function answerTyped(tasks: Pick<TaskStore, "list" | "update"> & { agents
   const asked = (task: Task) => task.status === "blocked" ? openWait(task, isAgent) : undefined;
   const open = tasks.list().filter(task =>
     task.assigneeId === agentId && (task.conversation ?? "main") === conversation && task.proposedBy === undefined && asked(task) !== undefined && askOf(task) !== undefined &&
-    !(Date.parse(task.snoozeUntil ?? "") > now) && (asked(task)!.on ?? by) === by && (workOf(task) === undefined || workOf(task) === message.work?.id));
+    !(Date.parse(task.snoozeUntil ?? "") > now) && answersWait(asked(task), by, tasks.sameActor) && (workOf(task) === undefined || workOf(task) === message.work?.id));
   const newest = open.sort((a, b) => asked(b)!.at.localeCompare(asked(a)!.at))[0];
   if (newest !== undefined) tasks.update(newest.id, { note: message.text, heard: true }, by);
 }

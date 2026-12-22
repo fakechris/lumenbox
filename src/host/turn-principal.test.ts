@@ -21,7 +21,7 @@ import { Principals } from "./principals.ts";
 import { childAdmission, childScope } from "./child-scope.ts";
 import { followScope, resultScope } from "./derived-execution.ts";
 import { TurnLedger } from "./resume.ts";
-import { mandateMayDrive, personMayDrive, personOf, resumeRefusal, turnCaller, vaultPrincipal } from "./turn-principal.ts";
+import { mandateMayDrive, recordIsFor, personMayDrive, personOf, resumeRefusal, turnCaller, vaultPrincipal } from "./turn-principal.ts";
 import { Vault } from "./vault.ts";
 import { apiKeyId } from "./vault-names.ts";
 
@@ -191,4 +191,20 @@ test("a personal installation's page signed in as nobody is its owner; an organi
   assert.equal(mandateMayDrive(roster("single-machine", {}, ["web"]), "web"), false, "a roster that names it is believed");
   assert.equal(mandateMayDrive(roster("organisation", { ada: "driver" }, ["web:ada"]), "ada"), true);
   assert.equal(mandateMayDrive(roster("organisation", { ada: "driver" }, ["web:ada"]), "web:ada"), false, "her sign-in is not her: a mandate that names one is nobody's provable authority");
+});
+
+test("a record is its person's by the roster id it kept; a sign-in is never how it is matched (INV-3422)", () => {
+  const people = [{ id: "p-ada", aliases: ["p-ada-before"] }, { id: "p-bo" }];
+  const roster = (mode: "single-machine" | "organisation") => ({
+    installation: () => ({ mode }) as ReturnType<Principals["installation"]>, list: () => people as unknown as ReturnType<Principals["list"]>,
+    byId: (id: string) => people.find(person => person.id === id || person.aliases?.includes(id)) as ReturnType<Principals["byId"]>,
+  });
+  const org = roster("organisation");
+  assert.equal(recordIsFor(org, "p-ada", "p-ada"), true);
+  assert.equal(recordIsFor(org, "p-ada-before", "p-ada"), true, "a record written before a merge is still hers");
+  assert.equal(recordIsFor(org, "p-ada", "p-bo"), false, "a colleague in the same sandbox is not her");
+  assert.equal(recordIsFor(org, "web:ada", "p-bo"), false, "a record that kept a sign-in is not whoever holds that sign-in today");
+  assert.equal(recordIsFor(org, "web:ada", "p-ada"), false, "nor provably the one who held it then");
+  assert.equal(recordIsFor(org, "p-ada", "web"), false, "nor is the page signed in as nobody: managing an installation is not deciding for its people");
+  assert.equal(recordIsFor(roster("single-machine"), "chat:me", "web"), true, "one person's machine: the page and the chat are both them");
 });

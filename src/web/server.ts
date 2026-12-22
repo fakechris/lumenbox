@@ -15,7 +15,7 @@ import { evidenceDigest } from "../host/review-dispatch.ts";
 import { resultCheckRoute } from "./result-check-routes.ts";
 import { verificationRoute } from "./verification-routes.ts";
 import { reportsDir, VerificationReports } from "../host/verification-report.ts";
-import { resultView, taskDeliveryRoute, updateRefusal } from "./task-delivery-routes.ts";
+import { mayAnswer, resultView, taskDeliveryRoute, updateRefusal } from "./task-delivery-routes.ts";
 import { acceptFromChat } from "./chat-accept.ts";
 import { owedToChat } from "../host/delivery-report.ts";
 import { askOf } from "../host/person-ask.ts";
@@ -292,7 +292,7 @@ import { installationRoute, mergeRoute, routeErrorReply } from "./installation-r
 import { installationIdentity } from "./installation-identity.ts";
 import { adoptOperatorNotes, applyPendingMerge, doorOfIdentity, lastActiveByPrincipal, mergePaths } from "../host/self-merge.ts";
 import { operatorKey } from "../host/person.ts";
-import { mandateMayDrive, personMayDrive, recordPerson } from "../host/turn-principal.ts";
+import { mandateMayDrive, personMayDrive, recordIsFor, recordPerson } from "../host/turn-principal.ts";
 import { Principals, principalsPath, roleAtLeast, soleAdmin, type Principal, type Role } from "../host/principals.ts";
 import { mandateHeld, type MandateWorld } from "../host/mandate.ts";
 import { blockedAnnouncement, boardView } from "../channels/board-view.ts";
@@ -375,7 +375,7 @@ import { policyFor } from "./policy-scope.ts";
 import { approvalChatTarget } from "./approval-chat.ts";
 import { mayAnswerInChat, mayReadWait, memberWaitsOf, operationalWaits, waitForEvent, waitOwner, type MemberWait } from "./member-waits.ts";
 import { isOrgSecretId } from "../host/org-connectors.ts";
-import { waitsOn } from "../host/task-meaning.ts";
+import { choiceOf, waitOf, waitsOn } from "../host/task-meaning.ts";
 import { type AttentionItem, nudgeListed, urgencyOf } from "../host/attention.ts"; import { listedFor } from "./listed-items.ts";
 import { organisationReader } from "../host/organisation-reader.ts";
 import { docsReaderAt, PACKAGE_DOCS_DIR, watchOrgEvidence } from "../host/org-knowledge-staleness.ts";
@@ -768,7 +768,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
       // answers it. A question from the page names nobody, and any voice in that
       // conversation is the one that was asked.
       // It waits on the person whose turn asked, not on all who share the sandbox (INV-2329); a turn nobody signed in to is the installation's one Admin's, as GET /api/me (INV-2343).
-      const forPerson = input.personId ?? input.principalId ?? soleAdmin(principals.list()); // a roster id, as the speakers of a turn are kept (INV-3420)
+      const forPerson = input.personId ?? input.principalId ?? soleAdmin(principals.list()); // INV-3420
       const taskId = input.taskId ?? input.work?.taskId, task = taskId ? orchestrator.tasks?.get(taskId) : undefined;
       if (task?.status === "done" || task?.status === "dropped") return undefined;
       const watched = questions.ask({ work: input.work, taskId,
@@ -863,6 +863,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
     mayDrive: id => mandateMayDrive(principals, id),
     ...(orchestrator.policy.rulesHash() !== undefined ? { rulesHash: orchestrator.policy.rulesHash()! } : {}),
   });
+  if (orchestrator.tasks !== undefined) orchestrator.tasks.sameActor = (kept, by) => recordIsFor(principals, kept, by);
   /** The mandate's question for one roster id and one agent, never for a sign-in: whoever holds that now may be somebody else (INV-3378). */
   const rosterMayDrive = (agentId: string, id: string): boolean | undefined => {
     principals.reload();
@@ -1192,7 +1193,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
   const waitStanding = memberWaitsOf(waitWorld);
   const ownedWait = (wait: MemberWait) => organisation() ? waitOwner(wait, waitWorld) : undefined;
   orchestrator.policy.scopeConsent = organisation;
-  const chatApprovals: ChatAnswerDeps = { ...approvalAnswers, rosterRequired: organisation, mayDrive: identity => roleAtLeast(principals.roleOf(identity), "driver"), personOf: identity => principals.signedIn(identity), // a chat account's holder now: the one pressing
+  const chatApprovals: ChatAnswerDeps = { ...approvalAnswers, rosterRequired: organisation, mayDrive: identity => roleAtLeast(principals.roleOf(identity), "driver"), personOf: identity => principals.signedIn(identity),
     mayAnswer: (approval, principalId) => {
       const role = principals.byId(principalId)?.role, agent = (id: string) => registry.has(id) && mayEnterBox(registry.boxOf(id), principalId);
       return mayAnswerInChat(waitStanding, approval, principalId, role, { agent }); // the page's rule (INV-2976)
@@ -1591,7 +1592,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
           });
         }
       }
-      // Who holds this chat account now, asked here once (INV-3420): the message carries their roster id from this door on.
+      // Who holds this chat account now, asked once (INV-3420).
       const signed = origin?.contact ? undefined : principals.signedIn(identity);
       const principal = origin?.contact ? JSON.stringify(["contact", incarnationOf(identity), identity]) : principals.resolve(identity).id, theirBox = registry.boxOf(agent.id); // entered: `asked` above is the membership check (INV-538)
       // Only an explicitly bound answer can settle a question. New requests do not.
@@ -1899,9 +1900,9 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
       if (chatKey === undefined) { if (task.assigneeId !== undefined) void reach.tellOwner(task.assigneeId, line, { about: `board: ${task.id} ${task.status}`, exempt: true }); return; }
       // A blocker with answers to choose from is a question card, not a line: the person
       // taps one and the answer lands back in the room the task came from.
-      const last = task.history.at(-1);
-      if (last?.options !== undefined && last.options.length > 0 && last.note !== undefined) {
-        const asker = last.by;
+      const last = choiceOf(task); // INV-3422
+      if (last?.note !== undefined) {
+        const asker = waitOf(task)?.by ?? task.assigneeId ?? "";
         let agentName = asker;
         try {
           agentName = registry.resolve(asker).profile.name;
@@ -2964,10 +2965,10 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
     },
     chat: { send: input => sendMessage(sendDeps, input), stop: (id, by) => orchestrator.stopAgent(id, by), active: orchestrator.bus.isActive.bind(orchestrator.bus), currentTurn: orchestrator.bus.currentTurn.bind(orchestrator.bus), display: (id, conversation) => displayOf(id, conversation, "v1"), // chat
       sendNow: (id, conversation, messageId, principalId) => orchestrator.stopAgent(id, "user", {
-        conversation, messageId, principalId, personId: principalId, // the app names its person by roster id
+        conversation, messageId, principalId, personId: principalId,
       }),
       unread: (id, conversation) => unreadIn(orchestrator.bus, id, conversation), // not read yet (INV-2386)
-      chatKeyFor: id => conversations.chatKeyFor(id), boxOf: id => chatBoxOf(id), ...chatFiles({ boxOf: chatBoxOf, workRoot: workRootOf, log, mayEnter: mayEnterBox }), // this door names the roster person
+      chatKeyFor: id => conversations.chatKeyFor(id), boxOf: id => chatBoxOf(id), ...chatFiles({ boxOf: chatBoxOf, workRoot: workRootOf, log, mayEnter: mayEnterBox }),
       record: entry => recordSent(messages, entry) }, boxClient: id => orchestrator.boxClient(id), unread: orchestrator.agentFacts, forks: forkAccess(orchestrator, registry, conversationLive, forkUsageRecords), // its device; desktops, forks (INV-2214, INV-2710)
     tasksFile: () => orchestrator.tasks?.path ?? undefined, pushGatewayUrl: pushGatewayUrl(), // phones woken (INV-2326)
     pauses: { agents: agentPauses, record: adminRecord }, // INV-2535
@@ -3255,7 +3256,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
       const adminMintRefused = (record: TokenRecord): boolean => { const refusal = unrecordedMint(() => recordMint(record)); if (refusal) send(res, refusal.status, refusal.body); return refusal !== undefined; };
 
       const personOf = () => (caller.userId === undefined ? undefined : principals.resolve(caller.userId).id); // the roster's id of who asks (INV-2492)
-      const taskBy = (task?: Task) => taskActor(task, caller.userId, personOf()); // as the task names them (INV-2971)
+      const taskBy = (task?: Task) => taskActor(task, personOf(), callerRole, principals, registry);
       /** Why this caller may not drive agents, or not this agent; undefined when they may. */
       const driveRefusal = (agentId?: string): string | undefined => {
         // Resolve web sessions against the roster. A gateway asserts its own role.
@@ -3804,8 +3805,8 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
             const reference = (id: string, relation: "parent" | "dependency" | "collaboration") => workReference(id, relation, id => orchestrator.tasks?.get(id), mayReadTask); reading = workReading(task, { resumable, stage: sideDoorStage(task), checks: orchestrator.resultChecks.snapshot(task), verdicts: orchestrator.verifications.recordsFor(task.id, evidenceDigest(task)), references: [...(task.origin?.parentId ? [reference(task.origin.parentId, "parent")] : []), ...(task.blockedBy ?? []).map(id => reference(id, "dependency")), ...(childReferences.get(task.id) ?? []).map(id => reference(id, "collaboration"))] }); readingCache.set(task.id, reading); } return reading; };
         if (taskExecutionRoute(route, url, res, { executions: taskExecutions, access: executionAccess, record: id => ({ ...taskRecord(orchestrator.tasks!.get(id)!, { nameOf: id => registry.tryGet(id)?.profile.name ?? id, stageWorld: sideDoorStage, progressAccess: { agent: mayReadAgent, box: mayReadBox } }), reading: readingFor(orchestrator.tasks!.get(id)!) }), send })) return;
         const resultOf = (task: Task) => resultView(task, taskBy(task), { board: orchestrator.tasks!, isAgent: id => registry.has(id), checks: orchestrator.resultChecks, mayReadAgent });
-        const audienceAgents = new Set(registry.list().map(agent=>agent.id)), audiencePeople = new Set(principals.list().flatMap(person=>[person.id,...person.identities])); const taskView = (task: Task) => { const forks = orchestrator.pendingWork?.forks?.ofTask(task.id) ?? []; return { ...task, report: lastReport(task, 8000), ask: askOf(task), receipt: receiptOf(task, id => registry.has(id)), reading: readingFor(task), work:workRootSummary(task), workRoot:undefined, progress: summarizeTaskProgress(task, 128, { agent: mayReadAgent, box: mayReadBox }), needsApprovals: taskExecutions.approvals(task.id, { task: () => mayReadTask(task), agent: mayReadAgent, box: mayReadBox }, orchestrator.policy.pending().filter(seesWait)), stage: taskStage(task, sideDoorStage(task)), ...resultOf(task), configVersions: switchesForTask(registry, task.id), ...(forks.length ? { forks } : {}), ...dependencyView(task, orchestrator.tasks!), held: mandateHeld(task)?.reasons }; };
-        if (taskListRoute(route, url, res, { audience: task => taskAudience(task,audienceAgents,audiencePeople), pages: taskListPages, position: () => events.cursor, tasks: () => orchestrator.tasks?.list() ?? [], allowed: mayReadTask, detail: taskView, summary: task => ({ ...taskBoardRecord(task, { agent: mayReadAgent, box: mayReadBox }, id => registry.has(id)), reading: readingFor(task), ...resultOf(task), ...dependencyView(task, orchestrator.tasks!) }), send })) return;
+        const audienceAgents = new Set(registry.list().map(agent=>agent.id)), audiencePeople = new Set(principals.list().flatMap(person=>[person.id,...person.identities])); const answerable = (task: Task) => mayAnswer(orchestrator.tasks!, task, taskBy(), personOf()); const taskView = (task: Task) => { const forks = orchestrator.pendingWork?.forks?.ofTask(task.id) ?? []; return { ...task, report: lastReport(task, 8000), ask: askOf(task), receipt: receiptOf(task, id => registry.has(id)), choice: choiceOf(task), wait: waitOf(task, id => registry.has(id)), mayAnswer: answerable(task), reading: readingFor(task), work:workRootSummary(task), workRoot:undefined, progress: summarizeTaskProgress(task, 128, { agent: mayReadAgent, box: mayReadBox }), needsApprovals: taskExecutions.approvals(task.id, { task: () => mayReadTask(task), agent: mayReadAgent, box: mayReadBox }, orchestrator.policy.pending().filter(seesWait)), stage: taskStage(task, sideDoorStage(task)), ...resultOf(task), configVersions: switchesForTask(registry, task.id), ...(forks.length ? { forks } : {}), ...dependencyView(task, orchestrator.tasks!), held: mandateHeld(task)?.reasons }; };
+        if (taskListRoute(route, url, res, { audience: task => taskAudience(task,audienceAgents,audiencePeople), pages: taskListPages, position: () => events.cursor, tasks: () => orchestrator.tasks?.list() ?? [], allowed: mayReadTask, detail: taskView, summary: task => ({ ...taskBoardRecord(task, { agent: mayReadAgent, box: mayReadBox }, id => registry.has(id)), mayAnswer: answerable(task), reading: readingFor(task), ...resultOf(task), ...dependencyView(task, orchestrator.tasks!) }), send })) return;
         if (route === "GET /api/tasks") {
           send(res, 200, { tasks: orchestrator.tasks?.list().filter(mayReadTask).map(taskView) ?? [] });
           return;
@@ -4022,7 +4023,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
           }
           const body = await readJson(req);
           if (organisation() && !seesTaskRef(board.get(String(body.id ?? "")))) return;
-          const committed = board.commit(String(body.id ?? ""), taskBy(board.get(String(body.id ?? ""))));
+          const committed = board.commit(String(body.id ?? ""), taskBy());
           if (committed === undefined) {
             send(res, 404, apiError("task-unknown", { task: String(body.id ?? "") }));
             return;

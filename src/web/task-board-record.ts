@@ -7,6 +7,7 @@ import { comparisonState, fileChecks } from "../host/delivery-evidence.ts";
 import { type DeliveryPart, parseDelivery } from "../host/delivery-report.ts";
 import { askOf, splitAsk } from "../host/person-ask.ts";
 import { receiptOf } from "../host/person-word.ts";
+import { choiceOf, waitOf } from "../host/task-meaning.ts";
 import { BOOKKEEPERS } from "../host/review-settle.ts";
 import { DOCKER_WORK } from "../host/box-paths.ts";
 import { deliveredWhere } from "../host/delivered-files.ts";
@@ -26,6 +27,7 @@ export function lastReport(task: Pick<Task, "history" | "createdAt">, limit = 70
 }
 export function taskBoardRecord(task: Task, access?: ProgressSourceAccess, isAgent?: (id: string) => boolean) {
   const last = task.history.at(-1), report = lastReport(task), ask = askOf(task), receipt = receiptOf(task, isAgent);
+  const choice = choiceOf(task), wait = waitOf(task, isAgent);
   return {
     work:workRootSummary(task),
     comparison: comparisonState(task),
@@ -37,6 +39,8 @@ export function taskBoardRecord(task: Task, access?: ProgressSourceAccess, isAge
     ...(task.discovery ? { discovery: { kind: task.discovery.kind, source: task.discovery.source, evidence: preview(task.discovery.evidence, 160), whyNow: preview(task.discovery.whyNow, 160) } } : {}),
     ...(task.closeProposal ? { closeProposal: { by: task.closeProposal.by, at: task.closeProposal.at, decideBy: task.closeProposal.decideBy, reason: preview(task.closeProposal.reason, 160) } } : {}),
     ...(report ? { report } : {}), ...(ask ? { ask } : {}),
+    // What is asked and of whom, from the fields the board keeps: a later line on the work changes neither (INV-3422).
+    ...(choice ? { choice } : {}), ...(wait ? { wait } : {}),
     // How the newest wait on the person ended, when it has: the one line its card collapsed to (person-word.ts).
     // Files handed with the person's word are drawn as files, not as the note the agent reads (INV-2492).
     ...(receipt ? { receipt: receipt.text === undefined ? receipt : withHandedFiles({ ...receipt, text: receipt.text }) } : {}),

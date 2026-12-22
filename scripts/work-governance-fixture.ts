@@ -14,8 +14,8 @@ new Principals().save([{ id: "layout-viewer", name: "Work operator", role: "admi
 const registry = new AgentRegistry(join(agentboxHome(), "agents")), worker = registry.create({ name: "Mia" }), other = registry.create({ name: "Nova" });
 writePause(registry.dirFor(worker.id), { by: "fixture", at: new Date().toISOString(), reason: "Keep all historical messages held without running any model" });
 const tasks = new TaskStore(join(agentboxHome(), "tasks.jsonl"));
-for (let n = 0; n < 1600; n++) tasks.create({ title: `Legacy installation ${n} · 旧安装工作`, requester: "web:layout-viewer", assigneeId: worker.id, conversation: "main" });
-for (let n = 0; n < 20; n++) { const task = tasks.create({ title: `Ended internal probe ${n}`, requester: "web:layout-viewer", assigneeId: worker.id, origin: { kind: "internal" } })!; tasks.update(task.id, { status: "dropped" }, "web:layout-viewer"); }
+for (let n = 0; n < 1600; n++) tasks.create({ title: `Legacy installation ${n} · 旧安装工作`, requester: "layout-viewer", assigneeId: worker.id, conversation: "main" });
+for (let n = 0; n < 20; n++) { const task = tasks.create({ title: `Ended internal probe ${n}`, requester: "layout-viewer", assigneeId: worker.id, origin: { kind: "internal" } })!; tasks.update(task.id, { status: "dropped" }, "web:layout-viewer"); }
 const inbox = new Inbox<InboundMessage>(join(agentboxHome(), "inbox.jsonl"));
 for (let n = 0; n < 80; n++) inbox.admit(worker.id, { id: `held-message-${n}`, fromId: "system", fromName: "system", text: `Historical callback ${n}`, synthetic: true, origin: "host:legacy-fixture", conversation: "main", priority: false, receivedAt: new Date().toISOString() });
 const pending = new PendingWork(join(agentboxHome(), "pending-work.jsonl"));

@@ -81,8 +81,9 @@ export interface Viewer {
 }
 
 /** The viewer a page request is for: the signed-in person and their reach, or — nobody signed in — the operator, who sees all. */
-export function viewerOf(person: { id: string; identities: readonly string[] } | undefined, reach: Reach, role?: Role): Viewer {
-  return { principalId: person?.id ?? "", identities: person?.identities ?? [], all: person === undefined, role, sees: { agent: reach.agent, box: reach.box, task: reach.task } };
+export function viewerOf(person: { id: string; identities: readonly string[]; aliases?: readonly string[] } | undefined, reach: Reach, role?: Role): Viewer {
+  // The ids the roster folded into this person are theirs too: a record kept under one (whom a request waits on) is not rewritten by the merge.
+  return { principalId: person?.id ?? "", identities: [...(person?.identities ?? []), ...(person?.aliases ?? [])], all: person === undefined, role, sees: { agent: reach.agent, box: reach.box, task: reach.task } };
 }
 
 /**

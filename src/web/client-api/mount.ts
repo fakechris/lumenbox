@@ -189,7 +189,8 @@ export function mountClientApi(server: {
     // The page's own attention (GET /api/attention), for one person and these tasks: what makes the "waiting on you" mark and the board's order.
     attention: (person, tasks) => attentionFor({
       // The open questions as the page's attention reads them (decisions.ts `questionsFor`, INV-2750): work an agent asked about waits on its person here too.
-      principalId: person.id, identities: principals.byId(person.id)?.identities ?? [], tasks, questions: questionsFor(server.decisions.world, { all: false, sees: world.reachOf(person) }),
+      principalId: person.id, identities: [...(principals.byId(person.id)?.identities ?? []), ...(principals.byId(person.id)?.aliases ?? [])],
+      tasks, questions: questionsFor(server.decisions.world, { all: false, sees: world.reachOf(person) }),
       nameOf: id => registry.tryGet(id)?.profile.name ?? principals.byId(id)?.name ?? id,
       agentIds: new Set(registry.list().map(agent => agent.id)), personIds: new Set(principals.list().flatMap(entry => [entry.id, ...entry.identities])),
       active: server.taskActive, checkPending: server.checkPending,
@@ -251,7 +252,7 @@ export function mountClientApi(server: {
   const membersAnswerSecrets = () => principals.installation().mode === "organisation";
   const inboxOf = async (person: ClientPerson) => {
     const reach = world.reachOf(person), roster = principals.byId(person.id);
-    const viewer = viewerOf({ id: person.id, identities: roster?.identities ?? [] }, reach, person.role);
+    const viewer = viewerOf({ id: person.id, identities: roster?.identities ?? [], aliases: roster?.aliases ?? [] }, reach, person.role);
     const found = await decisionsFor(decisions.world, viewer);
     return {
       items: [...found.mine, ...found.unread], approvals: decisions.world.approvals(), drafts: decisions.world.drafts(), tasks: decisions.world.tasks(),

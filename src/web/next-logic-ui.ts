@@ -106,14 +106,14 @@ function nextAgo(iso: string | undefined, now: number): { key: string; n: number
  * a result to look at, a go-ahead, words only they can give, something only they can do elsewhere, or a question with answers to choose from.
  * Undefined where there is nothing for them to press: work parked by a failure is not a request.
  */
-function nextNeedOf(row: { status: string; reading?: { phase: string; pausedReason?: WorkReadingForPage["pausedReason"] }; ask?: { kind: string }; history?: { options?: string[] }[] }): string | undefined {
+function nextNeedOf(row: { status: string; reading?: { phase: string; pausedReason?: WorkReadingForPage["pausedReason"] }; ask?: { kind: string }; choice?: { options?: string[] } }): string | undefined {
   if (goalPauseOf(row)) return undefined;
   if ((row.reading?.phase ?? "") === "review") return "delivery";
   if (row.status !== "blocked") return undefined;
   if (row.ask?.kind === "approve") return "release";
   if (row.ask?.kind === "tell") return "tell"; // words only the person can give: answered by replying in the conversation (INV-2384)
   if (row.ask !== undefined) return "act";
-  return (row.history ?? []).at(-1)?.options?.length ? "answer" : undefined;
+  return row.choice?.options?.length ? "answer" : undefined; // the answers the block offers, as the board keeps them: a later line does not take them away (INV-3422)
 }
 
 /** The ready-made times "later" offers, from now: this evening while there is one, tomorrow morning, and the Monday after. */
