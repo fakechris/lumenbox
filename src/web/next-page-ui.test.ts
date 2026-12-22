@@ -4340,8 +4340,8 @@ test("top floating pill opens centered focus decision popover, a checklist in a 
   assert.deepEqual([landed.length, needState.focusOpen], [1, true], "a routine that is not running is no message: its card opens");
   needState.focusOpen = false; needState.replying = "";
 
-  // 3. A checklist in a message is the agent's words (INV-2565): nothing the host records ties a line to a task, so no line binds
-  // to one — not by title, whatever the board holds or its order — none is a control (INV-2562), and the message claims no live status.
+  // 3. A checklist in a message is the agent's words: nothing the host records ties a line to a task, so no line binds to one —
+  // not by title, whatever the board holds or its order (INV-2565 stays open for that) — and none is a control (INV-2562).
   const sameTitle = (order: string[]) => ({ rows: order.map(id => ({ id, assigneeId: "ada", title: "Replace old dmg", status: id === "t1" ? "done" : "blocked", conversation: id === "t1" ? "main" : "topic-2" })) });
   const draw = (next: unknown) => {
     const pressed: string[] = [];
@@ -4353,10 +4353,10 @@ test("top floating pill opens centered focus decision popover, a checklist in a 
   };
   const drawn = [draw(sameTitle(["t1", "t2"])), draw(sameTitle(["t2", "t1"])), draw({ rows: [] })];
   const look = (bubble: Fake) => bubble.kids.map(kid => [kid.cls, kid.kids.map(li => li.kids.map(part => [part.cls, part.text, typeof part.press]))]);
-  assert.deepEqual(look(drawn[0]!.bubble), [["decision-list", [
+  assert.deepEqual(look(drawn[0]!.bubble), [["bubble-status status-need", []], ["decision-list", [
     [["decision-mark", "☐", "undefined"], ["decision-words", "Replace old dmg", "undefined"], ["decision-note", "before Friday", "undefined"]],
     [["decision-mark", "☑", "undefined"], ["decision-words decision-done", "Review the tax rate", "undefined"]],
-  ]]], "each line with the mark the agent wrote, as words: no status over it, nothing to press");
+  ]]], "the badge and each line as the agent marked them, as words: nothing to press");
   assert.deepEqual([look(drawn[1]!.bubble), look(drawn[2]!.bubble)], [look(drawn[0]!.bubble), look(drawn[0]!.bubble)], "two works with its title, in either order, or work in another conversation, change nothing");
   // The message's own list holds the lines (INV-2561): each [ ] line becomes its item in place, beside the plain bullets; nothing is drawn twice.
   const line = (text: string) => { const li = Object.assign(fakeEl("li", "", text), { textContent: text, children: [] as Fake[], className: "", replaceChildren(...kids: Fake[]) { li.kids.length = 0; li.kids.push(...kids); } }); return li; };
@@ -4365,7 +4365,10 @@ test("top floating pill opens centered focus decision popover, a checklist in a 
   const inPlace = { el: fakeEl, t, next: { rows: [] } };
   (pageFunction("renderDecisionCheckpoints", { ...inPlace, decisionItem: pageFunction("decisionItem", inPlace) }) as (node: Fake, decisions: unknown[]) => void)(mixed, [{ title: "Replace old dmg", note: "before Friday", addressed: false }, { title: "Log in to the supplier portal", addressed: true }]);
   assert.deepEqual(raw.map(li => [li.className, li.kids.map(kid => kid.cls)]), [["decision-item", ["decision-mark", "decision-words", "decision-note"]], ["", []], ["decision-item", ["decision-mark", "decision-words decision-done"]]]);
-  assert.deepEqual(mixed.kids.length, 0, "no second list under the message");
+  assert.deepEqual(mixed.kids.map(kid => kid.cls), ["bubble-status status-need"], "the badge, and no second list under the message");
+  const allMarked = makeBox("msg");
+  (pageFunction("renderDecisionCheckpoints", { ...inPlace, decisionItem: pageFunction("decisionItem", inPlace) }) as (node: Fake, decisions: unknown[]) => void)(allMarked, [{ title: "Signing", addressed: true }]);
+  assert.deepEqual([allMarked.kids[0]!.cls, allMarked.kids[0]!.text], ["bubble-status status-done", "ui.next.need.addressed"], "every line marked done: addressed");
 
   // 4. Expired questions remain part of the record.
   // "Expired" is remembered by the question's id (INV-2849); by its words only when nothing names it.

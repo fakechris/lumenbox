@@ -38,6 +38,10 @@ export const NEXT_FOCUS_CSS = `${NEXT_LAND_CSS}
 .need-focus-body .elsewhere:hover { text-decoration: underline; }
 .need-focus-body .acts { margin-top: 6px; gap: 8px; }
 .need-focus-body .more { display: flex; flex-direction: column; gap: 8px; }
+.bubble-status { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; margin-bottom: 6px; }
+.bubble-status::before { content: ""; width: 7px; height: 7px; border-radius: 50%; flex: none; }
+.bubble-status.status-need { color: var(--warn); } .bubble-status.status-need::before { background: var(--warn); }
+.bubble-status.status-done { color: var(--ok); } .bubble-status.status-done::before { background: var(--ok); }
 .decision-list { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
 .decision-item { display: flex; align-items: baseline; gap: 6px; font-size: 13.5px; line-height: 1.45; }
 .decision-mark { color: var(--muted); flex: none; }
@@ -173,12 +177,12 @@ function renderFocusNeed(agent) {
 }
 
 /**
- * A checklist in an agent's message (INV-2546): each \`[ ]\` / \`[x]\` line drawn once, where the message wrote it, beside the plain
- * bullets around it (INV-2561); only a line the list did not hold is added below. The lines are the agent's words, not work:
- * nothing the host records ties a line to a task, and a title is only a guess — two pieces of work with one title swapped it,
- * other work finishing struck the list, and pressing a line opened another work's card (INV-2565). So a line is words, never a
- * control (INV-2562), its mark is the one the agent wrote, and the message claims no live "Needs you": what waits on the person
- * is the pill and the sidebar, read from the board.
+ * A checklist in an agent's message (INV-2546): a badge — "Needs you" until every line is marked done — and each \`[ ]\` / \`[x]\`
+ * line drawn once, where the message wrote it, beside the plain bullets around it (INV-2561); only a line the list did not hold
+ * is added below. Each line is words with the mark the agent wrote, never a control (INV-2562): nothing the host records ties a
+ * line to a task, and a title is only a guess — two pieces of work with one title swapped it, other work finishing struck the
+ * list, and pressing a line opened another work's card. So the badge and the marks are as the agent wrote them; that they do
+ * not follow the work once it is done is INV-2565, open until a line's task is recorded when the message is written.
  */
 function renderDecisionCheckpoints(node, decisions) {
   if (!decisions || !decisions.length) return;
@@ -192,6 +196,8 @@ function renderDecisionCheckpoints(node, decisions) {
       li.className = "decision-item";
     });
   }
+  var allDone = decisions.every(function (item) { return !!item.addressed; });
+  node.insertBefore(el("div", "bubble-status " + (allDone ? "status-done" : "status-need"), t(allDone ? "ui.next.need.addressed" : "ui.next.need.pending")), node.firstChild);
   if (!unplaced.length) return;
   var list = el("ul", "decision-list");
   unplaced.forEach(function (item) {

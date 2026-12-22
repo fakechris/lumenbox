@@ -35,6 +35,8 @@ export const UI_NEXT_UNREAD: Record<string, readonly [string, string]> = {
   "ui.next.need.pillCount": ["{n}项需要你", "{n} needs you"],
   "ui.next.need.pillCountOne": ["1项需要你", "1 needs you"],
   "ui.next.need.focusHead": ["需要你（{n}/{m}）", "Needs you {n}/{m}"],
+  "ui.next.need.pending": ["等你决定", "Needs you"],
+  "ui.next.need.addressed": ["已处理", "Addressed"],
   "ui.next.need.moreActions": ["更多选项", "More options"],
   "ui.next.chat.pastConsents": ["已结束的审批（{n}）", "Closed approvals ({n})"],
   "ui.next.side.snoozed": ["已延后{n}", "Snoozed {n}"],
