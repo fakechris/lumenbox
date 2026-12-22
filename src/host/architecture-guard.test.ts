@@ -929,6 +929,21 @@ test("whose a message is, is read through messagePerson: principalId alone is a 
   assert.deepEqual(elsewhere, [], "a message's principalId read by itself: ask messagePerson (src/agents/admitted-message.ts)");
 });
 
+test("which agent a routine runs as is read from its record, never from who wrote into its folder (INV-3421)", () => {
+  // The runner used to be the last agent the host saw write anything in the folder through a tool: one agent's edit of a
+  // README stopped another's routine, the same edit through a shell did not, and a page asking with a copy of a heartbeat's
+  // row got a different answer from the scheduler. The write ledger is an observation; legacyWriters reads it for the upgrade only.
+  const authority = /\bwriterOf\b|\bbindHeartbeat\b|new WeakMap/;
+  assert.ok(authority.test("deps.writerOf?.(skill.slug)") && authority.test("const heartbeats = new WeakMap<object, x>()"));
+  const runner = sources().filter(file => /^host\/(routine-runner|routine-binding|routine-binding-upgrade|skill-provenance|schedule-deps)\.ts$/.test(file.path));
+  assert.equal(runner.length, 5);
+  assert.deepEqual(runner.filter(file => authority.test(file.text)).map(file => file.path), []);
+  assert.deepEqual(sources().filter(file => /\bwriterOf\b/.test(file.text)).map(file => file.path), [], "no reader of a folder's last writer is left");
+  assert.deepEqual(sources().filter(file => /\blegacyWriters\(/.test(file.text) && !file.path.endsWith("skill-provenance.ts")).map(file => file.path), ["host/routine-binding-upgrade.ts"]);
+  // A page asks the scheduler about a routine that exists, by its slug: the empty slug was how "nobody wrote this" used to be asked.
+  assert.deepEqual(sources().filter(file => /runnerDecision\(\{\s*slug:\s*""/.test(file.text)).map(file => file.path), []);
+});
+
 test("a task's mandate does not depend on the operator's rule set (INV-3431)", () => {
   // The mandate kept the rule set's hash and lapsed when it changed: an unrelated rule stopped work it never named, and only
   // work whose door happened to record the hash. The gate applies the rules as they are to each action; that is the one place.

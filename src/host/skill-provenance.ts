@@ -6,18 +6,16 @@
  * permissions (audit 2026-09-01 #2, and the reason the scheduler refused every `agent:` but the
  * default). `authored_by` in the file is what the writer *claims*; this ledger is what the host
  * *observed*: every write that reached a skill directory through a tool, with the agent that
- * made the call. The scheduler consults it to let an agent run its own skill as itself, and only
- * that.
+ * made the call. It is a record of what happened and decides nothing: which agent a routine runs
+ * as is its own record (routine-binding.ts, INV-3421), written where somebody says so.
  *
- * Shell text selects files for change detection only. It cannot establish authorship.
- * A legacy command guess by somebody other than the recorded writer invalidates the attribution until a
- * new observed write. One by the writer changes nothing: written or not, the skill is still theirs (INV-3416).
+ * Shell text selects files for change detection only.
  */
 
 import { existsSync, readFileSync } from "node:fs";
 import { DOCKER_WORK } from "./box-paths.ts";
 import { appendLine } from "./jsonl.ts";
-import { SKILLS_DIR } from "./skills.ts";
+import { SKILL_FILENAME, SKILLS_DIR } from "./skills.ts";
 
 export interface Writer {
   agentId: string;
@@ -51,52 +49,26 @@ export function skillsWrittenBy(command: string, dir: string = SKILLS_DIR): stri
 }
 
 export class SkillProvenance {
-  private readonly writers = new Map<string, Writer>();
-  private readonly scoped = new Map<string, Writer>();
-  private readonly legacy = new Map<string, Writer>();
   /** Resolved by the host from the authenticated writer, never from a path in the skill. */
   boxOf?: (agentId: string) => string | undefined;
   /** Told the skill a write made a routine of, where there was none before (routine-written.ts). Set by whoever owns the scheduler, which counts its runs from there. */
   routineBorn: ((slug: string, agentId: string) => void) | undefined;
+  /** Told what an agent saved as a skill's own file, so the routine's runner record can follow the agent's request (routine-binding.ts). */
+  routineSaved: ((input: { slug: string; agentId: string; agentName: string; content: string; born: boolean }) => void) | undefined;
   pausedSchedule: ((slug: string, agentId: string) => Promise<boolean>) | undefined;
   /** The directories the operator indexed beyond the box's own (`skillRoots`), as the skill cache reads them. Set by whoever owns that cache. */
   indexedRoots: (() => readonly string[]) | undefined;
 
   /** `path` null keeps no file, for tests. */
-  constructor(private readonly path: string | null) {
-    if (path === null || !existsSync(path)) return;
-    for (const line of readFileSync(path, "utf8").split("\n")) {
-      if (line.trim() === "") continue;
-      try {
-        const record = JSON.parse(line) as Partial<Writer> & { slug?: string; boxId?: string };
-        if (typeof record.slug === "string" && typeof record.agentId === "string") {
-          const key = typeof record.boxId === "string" ? JSON.stringify([record.boxId, record.slug]) : undefined;
-          if (record.tool === "bash") {
-            const drop = (from: Map<string, Writer>, at: string) => { if (from.get(at)?.agentId !== record.agentId) from.delete(at); };
-            drop(this.writers, record.slug);
-            if (key) drop(this.scoped, key);
-            else drop(this.legacy, record.slug);
-            continue;
-          }
-          this.writers.set(record.slug, {
-            agentId: record.agentId,
-            agentName: record.agentName ?? record.agentId,
-            tool: record.tool ?? "?",
-            at: record.at ?? "",
-          });
-          if (key) this.scoped.set(key, this.writers.get(record.slug)!);
-          else this.legacy.set(record.slug, this.writers.get(record.slug)!);
-        }
-      } catch {
-        // A torn line costs that record, not the file.
-      }
-    }
-  }
+  constructor(private readonly path: string | null) {}
 
-  /** Records a tool-path write to `path`, if it is inside a skill. Returns the slug when it was. */
-  noteWrite(input: { path: string; agentId: string; agentName: string; tool: string; skills?: string; born?: boolean }): string | undefined {
+  /** Records a tool-path write to `path`, if it is inside a skill. Returns the slug when it was. `content`: what the file now holds; read only for a skill's own file. */
+  noteWrite(input: { path: string; agentId: string; agentName: string; tool: string; skills?: string; born?: boolean; content?: string }): string | undefined {
     const slug = skillSlugOf(input.path, input.skills);
     if (slug !== undefined) this.record(slug, input);
+    if (slug !== undefined && input.content !== undefined && input.path.endsWith(`/${slug}/${SKILL_FILENAME}`)) {
+      this.routineSaved?.({ slug, agentId: input.agentId, agentName: input.agentName, content: input.content, born: input.born === true });
+    }
     if (slug !== undefined && input.born === true) this.routineBorn?.(slug, input.agentId);
     return slug;
   }
@@ -106,27 +78,38 @@ export class SkillProvenance {
     return skillsWrittenBy(input.command, input.skills);
   }
 
-  /** The last agent seen writing this skill, or undefined when no tool-path write was ever seen. */
-  writerOf(slug: string, boxId?: string): Writer | undefined {
-    if (boxId === undefined) return this.writers.get(slug);
-    const scoped = this.scoped.get(JSON.stringify([boxId, slug]));
-    if (scoped) return scoped;
-    // Old ledgers only recorded the latest writer. Do not infer an earlier grant.
-    const legacy = this.legacy.get(slug);
-    return legacy && this.boxOf?.(legacy.agentId) === boxId ? legacy : undefined;
-  }
-
   private record(slug: string, input: { agentId: string; agentName: string; tool: string }): void {
-    const writer: Writer = {
-      agentId: input.agentId,
-      agentName: input.agentName,
-      tool: input.tool,
-      at: new Date().toISOString(),
-    };
-    this.writers.set(slug, writer);
-    const boxId = this.boxOf?.(writer.agentId);
-    if (boxId) this.scoped.set(JSON.stringify([boxId, slug]), writer);
-    else this.legacy.set(slug, writer);
-    if (this.path !== null) appendLine(this.path, JSON.stringify({ slug, boxId, ...writer }));
+    if (this.path === null) return;
+    appendLine(this.path, JSON.stringify({ slug, boxId: this.boxOf?.(input.agentId), agentId: input.agentId, agentName: input.agentName, tool: input.tool, at: new Date().toISOString() }));
   }
+}
+
+/**
+ * Who this ledger last showed writing each skill, as the scheduler read it before routines had
+ * their own runner records. Read once, when those records are first made for a sandbox
+ * (routine-binding-upgrade.ts), and to tell a default runner's history from an agent's own runs.
+ */
+export function legacyWriters(path: string | null, boxOf: (agentId: string) => string | undefined): (slug: string, boxId: string) => string | undefined {
+  const scoped = new Map<string, string>(), legacy = new Map<string, string>();
+  if (path !== null && existsSync(path)) {
+    for (const line of readFileSync(path, "utf8").split("\n")) {
+      if (line.trim() === "") continue;
+      try {
+        const record = JSON.parse(line) as Partial<Writer> & { slug?: string; boxId?: string };
+        if (typeof record.slug !== "string" || typeof record.agentId !== "string") continue;
+        const key = typeof record.boxId === "string" ? JSON.stringify([record.boxId, record.slug]) : undefined;
+        const into = key !== undefined ? scoped : legacy, at = key ?? record.slug;
+        if (record.tool === "bash") { if (into.get(at) !== record.agentId) into.delete(at); }
+        else into.set(at, record.agentId);
+      } catch {
+        // A torn line costs that record, not the file.
+      }
+    }
+  }
+  return (slug, boxId) => {
+    const seen = scoped.get(JSON.stringify([boxId, slug]));
+    if (seen !== undefined) return seen;
+    const old = legacy.get(slug);
+    return old !== undefined && boxOf(old) === boxId ? old : undefined;
+  };
 }

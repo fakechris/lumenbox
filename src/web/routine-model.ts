@@ -32,10 +32,10 @@ export async function schedulePage(host: Orchestrator, access: Access, admin: bo
     routineTargets: registry.list().filter(agent => {
       const box = registry.boxOf(agent.id);
       return !!host.boxClientById(box.id) && access.mayReadAgent(agent.id) && access.canDrive(agent.id)
-        && scheduler.runnerDecision({ slug: "", boxId: box.id, runAs: agent.id }).agent === agent.id;
+        && scheduler.runnerForNew(box.id, agent.id).agent === agent.id;
     }).map(agent => ({ id: agent.id, name: agent.profile.name, boxId: registry.boxOf(agent.id).id })),
     runnerAgents: registry.list().filter(agent => access.mayReadAgent(agent.id) &&
-      scheduler.runnerDecision({ slug: "", boxId: registry.defaultBox().id, runAs: agent.id }).agent !== undefined).map(agent => agent.profile.name),
+      scheduler.runnerForNew(registry.defaultBox().id, agent.id).agent !== undefined).map(agent => agent.profile.name),
   };
 }
 
@@ -75,4 +75,28 @@ export function setDefaultRunner({ registry }: Pick<Orchestrator, "registry">, a
   publishBinding(path, { box: boxId, agent: agent.id, name: agent.profile.name, source: "admin", at: new Date().toISOString() }, true);
   const failed = unrecorded(record, { ...event, phase: "completed" });
   return failed ? { status: failed.status, body: { error: "Runner saved, completion audit unavailable", saved: true } } : { status: 200, body: { ok: true, agentId, boxId } };
+}
+
+/**
+ * Sets which agent a routine runs as (INV-3421). For a person who directs the agent they name, and the agent it runs as now when
+ * somebody set one: taking a routine from an agent is a decision about that agent too. `agentId` empty leaves it to the default agent.
+ */
+export async function setRoutineRunner(host: Orchestrator, access: Access, body: Record<string, unknown>, signedIn: string | undefined) {
+  const person = signedIn ?? host.people.operator;
+  const { registry, scheduler } = host, home = registry.box.id, { slug, boxId, agentId } = body;
+  const row = (await scheduler.status({ includeListeners: true })).find(r => r.slug === slug && (r.boxId ?? home) === boxId);
+  if (!row || typeof boxId !== "string" || typeof slug !== "string" || !access.mayReadBox(boxId)) return { status: 404, body: apiError("routine-unknown", { slug: String(slug) }) };
+  const records = host.runners().runnersIn(boxId), current = records.get(boxId, slug)?.runner;
+  const agent = typeof agentId === "string" && agentId !== "" ? registry.tryGet(agentId) : undefined;
+  if (agentId !== undefined && agentId !== "" && (!agent || agent.profile.hidden || registry.boxOf(agent.id).id !== boxId)) return { status: 403, body: apiError("box-not-yours") };
+  const drives = (id: string) => access.mayReadAgent(id) && access.canDrive(id);
+  if ((agent && !drives(agent.id)) || (current !== undefined && registry.has(current) && !drives(current)) || (!agent && current === undefined)) return { status: 403, body: apiError("box-not-yours") };
+  records.set(boxId, slug, agent?.id, { kind: "person", id: person }, "assigned");
+  return { status: 200, body: { ok: true, slug, boxId, agentId: agent?.id ?? null } };
+}
+
+/** A routine made on the page runs as the agent it was made for, from then on: the person who made it said so (INV-3421). */
+export function routineMadeBy(host: Orchestrator, boxId: string, slug: string, runner: string, signedIn: string | undefined): void {
+  host.scheduler.created(slug, boxId); // a new routine, in its box (INV-2689, INV-2784)
+  host.runners().runnersIn(boxId).set(boxId, slug, runner, { kind: "person", id: signedIn ?? host.people.operator }, "page");
 }

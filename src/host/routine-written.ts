@@ -156,7 +156,7 @@ const read = (box: SkillFiles, path: string): Promise<string | undefined> => box
  * ledger attributed them). Call before the command runs; the function returned is called after it,
  * puts back any routine file the rules change, says which of them it made a routine of (`born`), and gives what to tell the author.
  */
-export async function shellSkillWrites(box: SkillFiles, skills: string, slugs: readonly string[], born?: (slug: string) => void): Promise<() => Promise<string>> {
+export async function shellSkillWrites(box: SkillFiles, skills: string, slugs: readonly string[], born?: (slug: string) => void, saved?: (slug: string, content: string, born: boolean) => void): Promise<() => Promise<string>> {
   const paths = slugs.map(slug => `${skills}/${slug}/${SKILL_FILENAME}`);
   const before = await Promise.all(paths.map(path => read(box, path)));
   return async () => {
@@ -168,7 +168,12 @@ export async function shellSkillWrites(box: SkillFiles, skills: string, slugs: r
       const { meta } = parseSkillFile(kept.content);
       const invalid = reportTargetProblem(meta.deliver, meta.paused?.trim() === "true");
       if (invalid && isRoutine(meta)) notes.push(`Routine not registered: ${path}. ${invalid}`);
-      else if (makesRoutine(before[index], now)) born?.(slugs[index]!);
+      else {
+        // The command was this agent's: what it left in the file is its request, as a tool's write is (INV-3421).
+        const made = makesRoutine(before[index], now);
+        saved?.(slugs[index]!, kept.content, made);
+        if (made) born?.(slugs[index]!);
+      }
       const put = kept.content === now ? undefined : await box.writeFile(path, kept.content).then(() => undefined, (error: unknown) => (error instanceof Error ? error.message : String(error)));
       if (put !== undefined) notes.push(`The host could not keep ${path} as a new routine should start (${put}): write \`mode: observe\` into it yourself.`);
       else if (kept.note !== undefined) notes.push(kept.note);

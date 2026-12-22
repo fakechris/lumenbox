@@ -3,7 +3,7 @@
      family: spec
      status: current
      domain: skills
-     updated: 2026-12-15
+     updated: 2026-12-22
 -->
 # Skills: the SKILL.md contract, where skills live, and how a skill becomes a routine
 
@@ -140,7 +140,7 @@ refused, because the description is the only thing read when choosing a skill.
 | `owner` | With `scope: agent`, the agent it belongs to. | Ignored without `scope: agent`. | — |
 | `schedule` | Five cron fields (`*`, numbers, lists, ranges, `*/n`), `@every 30m` (minute floor), `@at <ISO instant>` (once), or `@hourly` `@daily` `@midnight` `@weekly` `@monthly`. | No timer. | Not one of those forms (`schedule-time.ts`). |
 | `timezone` | IANA zone the schedule's times are read in (`America/New_York`, not `ET`). | The host's clock. | Unknown zone, or set without a `schedule`. |
-| `agent` | Which agent a run wakes. | The box's coordinator (the agent listed first). | — |
+| `agent` | A request for which agent a run wakes. Honoured where the host knows who is asking (see "Who a routine runs as"); not read again at run time. | The sandbox's default agent. | — |
 | `deliver` | The chat a run reports to, as a chatKey (`feishu:oc_…`). | No chat hears the run. | Set without a `schedule` or `trigger: webhook`. |
 | `deliver_when` | `always`: every run is delivered. `changed`: a result identical to the last, or a run with nothing to say, stays on the results ledger. | `changed`. | Any other word. |
 | `trigger` | `message` (a listener) or `webhook` (a URL, docs/44). | Not triggered. | Any other word. |
@@ -460,3 +460,52 @@ Two switches, for two different reasons:
 What a webhook URL is and how its secret is kept is docs/44; the secret is never in the skill
 file, because skill files travel. What may and may not travel with a routine in a template —
 and which of its values become `{placeholders}` — is docs/29.
+
+## Who a routine runs as
+
+Each routine has one record of the agent it runs as, kept by the host (`routine-runners.jsonl`,
+`src/host/routine-binding.ts`): the sandbox, the routine's folder name, the agent's id, who decided
+(an agent, a person or the host, said as such) and when. The scheduler, a run by hand, a webhook,
+a listener and every page read that record and nothing else. Who created the folder and who last
+wrote into it are not consulted; the write ledger (`skill-provenance.jsonl`) is kept as an
+observation only.
+
+A record is written in three places:
+
+- **An agent saves its own routine.** When an agent writes a routine's `SKILL.md` (by a file tool,
+  or by a shell command the host compared before and after), the file's `agent:` line is that
+  agent's request. Naming itself, by id or by its current name, sets the routine to run as it.
+  Naming nobody leaves it to the sandbox's default agent. An agent decides only for a routine it
+  made or one nobody has decided for.
+- **A person makes a routine on the page.** It is set to run as the agent it was made for, which
+  is the sandbox's default agent at that moment, and stays with that agent if the default changes.
+- **A person assigns a runner.** `POST /api/schedules/runner` with `slug`, `boxId` and `agentId`
+  (empty `agentId`: back to the default agent). The person must direct the agent they name, and the
+  agent the routine is set to run as now when there is one.
+
+What follows from that, case by case:
+
+| What happens | Result |
+|---|---|
+| Another agent edits any file in the folder, by any means | The runner does not change. Approvals to send outward are still tied to the folder's content and are asked for again (`routine-grants.ts`). |
+| Another agent changes the `agent:` line, or removes it | The runner does not change. |
+| The folder is copied | The copy is a new routine with no record. If its file names an agent other than the default it does not run, and the refusal says how to set one; without the line it runs as the default agent. A copy made by an agent through a tool or a compared shell command is that agent's new routine. |
+| The folder is removed and a routine is made again under the same name | A new routine: the record is replaced by whatever its maker may decide. One recreated by hand, unseen by the host, keeps the old record until somebody assigns another. |
+| The agent is renamed | Nothing changes: the record holds the id. A newcomer taking the old name takes no routine. |
+| The sandbox's default agent changes | Routines with a record keep their agent. Routines nobody set a runner for follow the new default. |
+| The agent is removed or hidden | The routine does not run and says so, until a person assigns another. |
+| A routine with no record names an agent in its file | It runs only if that agent is the default. Naming another agent would borrow its permissions. |
+
+A heartbeat is the host's own routine for one agent and runs as that agent. A skill folder cannot
+take a heartbeat's name.
+
+**Upgrade.** The first time a sandbox's routines are read after this record exists, each routine
+whose file names an agent is given the agent that was running it: the named agent when it is the
+default, was the recorded writer, or ran it last; or, when the name no longer resolves, the agent
+of its last run. A routine that was being refused gets no record and stays refused. This happens
+once per sandbox and is marked in the file.
+
+**What the host does not guarantee.** Agents in one sandbox share its files. The record says who
+runs a routine, not that its content is what that agent wrote: another agent in the sandbox can
+change what the routine's files say. What a run may send outward stays tied to the content a person
+approved.

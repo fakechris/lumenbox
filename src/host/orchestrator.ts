@@ -166,7 +166,8 @@ import type { PitfallSource } from "./pitfalls.ts";
 import { type OrgSkillRoot, SkillCache } from "./skills.ts";
 import { routineDefault, resolveRoutineAgent } from "./routine-default.ts";
 import { scheduleLogPath, parseSchedule, type Schedule, type Scheduled, Scheduler } from "./schedule.ts"; import { lastPersonMessage } from "./routine-idle.ts"; import { goalLimitAlerts } from "./continuous-work.ts";
-import { bindHeartbeat } from "./routine-runner.ts";
+import type { RoutineRunners } from "./routine-binding.ts";
+import { runnerDeps, runnerRecords, type RunnerRecords } from "./routine-binding-upgrade.ts";
 import { heartbeatItems, heartbeatSlug, readStanding, standingBoxDir } from "./standing.ts";
 import { observeAside, type Aside } from "./model-calls.ts"; import { CommentLedger, commentsPath } from "./comments.ts";
 import { UsageLog } from "./usage.ts"; import type { SpendLimits } from "./spend-limits.ts"; import { PersonRecords } from "./person.ts"; import { ORG_KNOWLEDGE_FILE, OrgKnowledge } from "./org-knowledge.ts"; import { MEMORY_CONFLICTS_FILE, MemoryConflicts } from "./memory-conflicts.ts"; import { installationModeAt } from "./installation.ts"; import { Principals, principalsPath } from "./principals.ts";
@@ -238,6 +239,7 @@ export interface OrchestratorOptions {
   extensions?: Extensions | null;
   /** Who wrote each skill. `null` keeps no record, which is what a test wants. */
   skillProvenance?: SkillProvenance | null;
+  routineRunners?: RoutineRunners | null;
   /** Lifecycle hooks (hooks.ts). `null` means none; omitted reads ~/.agentbox/hooks.json. */
   hooks?: HookRunner | null;
   /** Who has taken which piece of work. `null` keeps none. */
@@ -369,14 +371,14 @@ export class Orchestrator {
         continue;
       }
       if (heartbeatItems(text).length === 0) continue;
-      out.push(bindHeartbeat({
+      out.push({
         slug: heartbeatSlug(agent.id),
         name: `${agent.profile.name}'s heartbeat`,
         path: `${standingBoxDir(agent.id, standingRoot(this.boxEntryOf(agent.id)))}/HEARTBEAT.md`,
         schedule: HEARTBEAT_SCHEDULE,
         runAs: agent.id,
         boxId: this.registry.boxOf(agent.id).id,
-      }, agent.id, agent.profile.name));
+      });
     }
     return out;
   }
@@ -692,6 +694,9 @@ export class Orchestrator {
     }),
   });
 
+  private kept?: RunnerRecords;
+  runners(): RunnerRecords { return this.kept ??= runnerRecords(this, this.options); }
+
   readonly scheduler = new Scheduler({
     scopeBox: agent => this.boxFor(agent),
     allowed: skill => !this.governance.revoked(routineResource(skill)),
@@ -715,14 +720,9 @@ export class Orchestrator {
     run: (agent, prompt, deliver, slug, toolScope, deliverWhen, identity, origin, urgency, run) => runRoutine(this.routineHost(), { agent, prompt, deliver, slug, toolScope, deliverWhen, identity, origin, urgency, run }),
     runAndSay: (agent, prompt, toolScope, slug, run) => runRoutineAndSay(this.routineHost(), { agent, prompt, toolScope, slug, run }),
     defaultAgent: (box = this.registry.box.id) => routineDefault(this.registry, box, {
-      path: scheduleLogPath(), skills: this.skillsFor(box).current(), results: this.routineResults, writer: slug => this.skillProvenance.writerOf(slug, box)?.agentId,
+      path: scheduleLogPath(), skills: this.skillsFor(box).current(), results: this.routineResults, writer: slug => this.runners().wrote(slug, box),
     }),
-    writerOf: (slug, boxId) => {
-      const writer = this.skillProvenance.writerOf(slug, boxId ?? this.registry.box.id);
-      if (!writer || !this.registry.tryGet(writer.agentId)) return;
-      if (boxId && this.registry.boxOf(writer.agentId).id !== boxId) return;
-      return writer;
-    },
+    ...runnerDeps(() => this.runners()),
     resolveAgent: (name, box) => resolveRoutineAgent(this.registry, name, box),
     log: line => console.error(`[schedule] ${line}`),
   });
@@ -898,6 +898,7 @@ export class Orchestrator {
     // A routine's count of runs starts where it was made (INV-2689), in the box of the agent that wrote it (INV-2784).
     this.skillProvenance.boxOf = id => this.registry.has(id) ? this.registry.boxOf(id).id : undefined;
     this.skillProvenance.routineBorn = (slug, agent) => this.scheduler.created(slug, this.registry.tryGet(agent) === undefined ? undefined : this.registry.boxOf(agent).id);
+    this.skillProvenance.routineSaved = saved => this.runners().saved(saved);
     this.skillProvenance.indexedRoots = () => this.skillRoots();
     this.skillProvenance.pausedSchedule = async (slug, agent) => {
       const box = this.registry.boxOf(agent);

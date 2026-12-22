@@ -615,7 +615,7 @@ test("a scheduled skill may not borrow another agent's permissions", async () =>
   await scheduler.tick();
   assert.equal(scheduler.runs("borrowed").length, 1, "one refusal per due window");
   assert.ok(
-    lines.some(line => /refuses to run as "Gold"/.test(line)),
+    lines.some(line => /does not run — Gold can.t run this automation/.test(line)),
     `the refusal is said out loud: ${lines.join(" | ")}`
   );
 
@@ -646,10 +646,10 @@ test("a scheduled skill may not borrow another agent's permissions", async () =>
   assert.deepEqual(ordinary, [{ agent: "agent-ada" }]);
 });
 
-test("a skill runs as the agent the host saw write it, and as nobody else", async () => {
-  // Audit 2026-09-01 #2 was a skill file naming another agent and being run as them. With
-  // provenance the rule becomes: your own skill may run as you; a skill Bob wrote that names Ada
-  // is refused with Bob named, so a person reading the log knows who to ask.
+test("a routine runs as the agent its record names, and a file's own word for it is not enough", async () => {
+  // Audit 2026-09-01 #2 was a skill file naming another agent and being run as them. The runner is the
+  // routine's record (INV-3421): Ada's brief was set to run as Ada; a file that only says "agent: Ada" was not,
+  // and is refused with the way to set it, so a person reading the log knows what to do.
   const clock = new Date("2026-09-02T09:00:00Z");
   const runs: string[] = [];
   const lines: string[] = [];
@@ -668,11 +668,7 @@ test("a skill runs as the agent the host saw write it, and as nobody else", asyn
     },
     defaultAgent: () => "agent-ops",
     resolveAgent: name => ({ Ada: "agent-ada", Bob: "agent-bob", Ops: "agent-ops" })[name],
-    writerOf: slug =>
-      ({
-        "bobs-retro": { agentId: "agent-bob", agentName: "Bob" },
-        "adas-brief": { agentId: "agent-ada", agentName: "Ada" },
-      })[slug],
+    boundRunner: slug => ({ "adas-brief": "agent-ada" } as Record<string, string>)[slug],
     now: () => clock,
     log: line => lines.push(line),
     path: null,
@@ -681,18 +677,14 @@ test("a skill runs as the agent the host saw write it, and as nobody else", asyn
   assert.deepEqual(runs, ["agent-ada"], "only Ada's own skill ran, as Ada");
   assert.equal(scheduler.runnerDecision({ slug: "adas-brief", runAs: "Ada" }).agent, "agent-ada");
   assert.equal(scheduler.runnerDecision({ slug: "orphan" }).agent, "agent-ops");
-  assert.match(scheduler.runnerDecision({ slug: "bobs-retro", runAs: "Ada" }).reason!, /Choose agent-ops or Bob/);
-  assert.ok(
-    lines.some(line => /bobs-retro: refuses to run as "Ada" — the host saw Bob write it/.test(line)),
-    `the writer is named: ${lines.join(" | ")}`
-  );
-  assert.ok(
-    lines.some(line => /orphan: refuses to run as "Ada" — the host has no record of who wrote it/.test(line)),
-    "an unattributed skill is refused and says so"
-  );
+  assert.match(scheduler.runnerDecision({ slug: "bobs-retro", runAs: "Ada" }).reason!, /nobody with the right to has set it.*POST \/api\/schedules\/runner.*Without the agent: line it runs as agent-ops/);
+  assert.equal(scheduler.runnerDecision({ slug: "adas-brief", runAs: "Someone Else" }).agent, "agent-ada", "set once, the file's line is not read again");
+  for (const slug of ["bobs-retro", "orphan"]) {
+    assert.ok(lines.some(line => line.startsWith(`${slug}: does not run — Ada can't run this automation`)), `refused and said so: ${lines.join(" | ")}`);
+  }
 });
 
-test("webhooks and manual schedules keep the same default and writer identity gate", async () => {
+test("webhooks and manual schedules read the same runner as the timer", async () => {
   const runs: string[] = [];
   const skills = [undefined, "Ada", "Quinn"].map((runAs, i) => ({
     slug: `routine-${i}`, name: `Routine ${i}`, path: "/p", runAs, schedule: scheduleOf("@every 1h"),
@@ -714,7 +706,7 @@ test("webhooks and manual schedules keep the same default and writer identity ga
   const authored = new Scheduler({
     due: async () => [skills[2]!], hooked: async () => [skills[2]!],
     defaultAgent: () => "ada", resolveAgent: () => "quinn",
-    writerOf: () => ({ agentId: "quinn", agentName: "Quinn" }),
+    boundRunner: () => "quinn",
     run: async agent => { runs.push(agent); }, path: null,
   });
   assert.equal((await authored.runNow("routine-2")).ok, true);
@@ -739,7 +731,7 @@ test("a listener fires once per matching message, in the thread it was said in, 
     },
     defaultAgent: () => "agent-ops",
     resolveAgent: name => ({ Ada: "agent-ada" })[name],
-    writerOf: slug => (slug === "bobs" ? { agentId: "agent-bob", agentName: "Bob" } : undefined),
+
     log: line => lines.push(line),
     path: null,
   });
@@ -756,7 +748,7 @@ test("a listener fires once per matching message, in the thread it was said in, 
   assert.match(runs[0]?.prompt ?? "", /\[listener\]/);
   assert.match(runs[0]?.prompt ?? "", /from Chris in feishu:oc_dev\/om_t1/);
   assert.match(runs[0]?.prompt ?? "", /Deploy FAILED again/);
-  assert.ok(lines.some(line => /Bob's: refuses to run as "Ada" — the host saw Bob write it/.test(line)));
+  assert.ok(lines.some(line => /Bob's: does not run — Ada can't run this automation/.test(line)));
 
   assert.deepEqual(await scheduler.heard({ text: "deploy failed", chatKey: "feishu:oc_dev", messageId: "m1" }), [], "same message id: nothing fires twice");
   assert.deepEqual(await scheduler.heard({ text: "who is on call?", chatKey: "feishu:oc_ops/om_9", messageId: "m2" }), ["only-ops"], "a thread of the bound chat counts");
@@ -938,7 +930,6 @@ test("nobody writing pauses a due routine across a restart; turning it on by han
         due: async () => skills,
         run: async (_agent, _prompt, _deliver, slug) => { runs.push(slug ?? "?"); },
         defaultAgent: () => "agent-ada",
-        writerOf: () => ({ agentId: "agent-ada", agentName: "Ada" }),
         idle: { lastPersonAt: () => lastPerson, days: () => 7 },
         // The days this test jumps between two ticks are, to the host, days it was asleep (INV-2846): written down, and another test's subject.
         stalled: (stall, over) => { if (over === undefined && stall.code !== "host_down") listed.push(`${stall.slug}: ${stall.code}${stall.held === true ? ", held" : ""}`); },
@@ -1001,7 +992,6 @@ test("an organisation's routines run with nobody writing for eight days; one tha
       due: async () => skills,
       run: async (_agent, _prompt, _deliver, slug) => { runs.push(slug ?? "?"); },
       defaultAgent: () => "agent-ada",
-      writerOf: () => ({ agentId: "agent-ada", agentName: "Ada" }),
       idle: { lastPersonAt: () => new Date("2026-11-01T08:00:00Z"), days: () => 7, continuous: agent => agent === "agent-ada" },
       now: () => clock,
       path: join(dir, "schedules.jsonl"),

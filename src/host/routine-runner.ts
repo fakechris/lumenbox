@@ -1,37 +1,39 @@
-/** Which agent a routine runs as (audit 2026-09-01, #2): the reasoning is on `Scheduler.runnerDecision`. */
-const heartbeats = new WeakMap<object, { agentId: string; agentName: string }>();
-
-/** Only the host constructs these descriptors. A skill file or serialized copy
- * can share every public field without inheriting this identity. */
-export function bindHeartbeat<T extends object>(descriptor: T, agentId: string, agentName: string): T {
-  heartbeats.set(descriptor, { agentId, agentName });
-  return descriptor;
-}
+/** Which agent a routine runs as: read from its record (routine-binding.ts), never worked out from who touched its folder (INV-3421). */
 
 export interface RunnerDeps {
   defaultAgent: (boxId?: string) => string | undefined;
+  /** Resolves the name or id in a file's `agent:` line, for a routine nobody has decided a runner for. */
   resolveAgent?: (nameOrId: string, boxId?: string) => string | undefined;
-  writerOf?: (slug: string, boxId?: string) => { agentId: string; agentName: string } | undefined;
+  /** The agent this routine was set to run as, when somebody set one. */
+  boundRunner?: (slug: string, boxId?: string) => string | undefined;
+  /** The agent whose built-in heartbeat this slug is. The host makes those; a folder cannot be one. */
+  heartbeatOf?: (slug: string, boxId?: string) => string | undefined;
+  /** Whether this agent is still there to run in this sandbox. */
+  canRun?: (agentId: string, boxId?: string) => boolean;
 }
 
-export function decideRunner(deps: RunnerDeps, skill: { slug: string; runAs?: string; boxId?: string }, display: (id: string) => string): { agent?: string; reason?: string; seen?: string } {
-  const fallback = deps.defaultAgent(skill.boxId);
-  const repair = "An administrator can repair a missing or invalid binding with POST /api/schedules/default-runner using boxId and agentId.";
-  if (skill.runAs === undefined) return fallback === undefined
-    ? { reason: "No default agent is available. " + repair }
-    : { agent: fallback };
-  const named = deps.resolveAgent?.(skill.runAs, skill.boxId);
-  if (named !== undefined && named === fallback) return { agent: named };
-  if (named === undefined && skill.runAs === fallback) return { agent: fallback };
-  // An agent may schedule its own skill to run as itself: the host saw it write the file, so the
-  // permissions the run carries are its own. Any other name is still borrowing.
-  const writer = heartbeats.get(skill) ?? deps.writerOf?.(skill.slug, skill.boxId);
-  if (named !== undefined && writer !== undefined && writer.agentId === named) return { agent: named };
-  const seen =
-    writer === undefined
-      ? "the host has no record of who wrote it"
-      : `the host saw ${writer.agentName} write it`;
-  const options = [...new Set([fallback === undefined ? undefined : display(fallback), writer?.agentName].filter(value => value !== undefined))];
-  return { seen, reason: `${skill.runAs} can't run this automation: a routine runs as this installation's default agent or as the agent that wrote it, ` +
-    `because naming another agent would borrow its permissions. ${options.length ? `Choose ${options.join(" or ")}.` : "No allowed agent is available."}` + (fallback ? "" : " " + repair) };
+const REPAIR_DEFAULT = "An administrator can repair a missing or invalid binding with POST /api/schedules/default-runner using boxId and agentId.";
+const ASSIGN = "A person who directs that agent can set it with POST /api/schedules/runner using slug, boxId and agentId.";
+
+export function decideRunner(deps: RunnerDeps, skill: { slug: string; runAs?: string; boxId?: string }, display: (id: string) => string): { agent?: string; reason?: string; bound?: true } {
+  const own = deps.heartbeatOf?.(skill.slug, skill.boxId);
+  if (own !== undefined) return { agent: own, bound: true };
+  const bound = deps.boundRunner?.(skill.slug, skill.boxId);
+  if (bound !== undefined) {
+    return deps.canRun?.(bound, skill.boxId) === false
+      ? { reason: `${display(bound)}, the agent set to run this automation, is no longer available in this sandbox. ${ASSIGN}` }
+      : { agent: bound, bound: true };
+  }
+  return newRunner(deps, skill.runAs, skill.boxId, display);
+}
+
+/** Who a routine nobody has set a runner for runs as, and so who a routine made on the page may be given: the default agent, asked for or not. */
+export function newRunner(deps: Pick<RunnerDeps, "defaultAgent" | "resolveAgent">, runAs: string | undefined, boxId: string | undefined, display: (id: string) => string): { agent?: string; reason?: string } {
+  const fallback = deps.defaultAgent(boxId);
+  if (runAs === undefined) return fallback === undefined ? { reason: "No default agent is available. " + REPAIR_DEFAULT } : { agent: fallback };
+  // Nobody set a runner, and the file asks for one. Asking for the default is asking for what it gets anyway.
+  if (fallback !== undefined && (runAs === fallback || deps.resolveAgent?.(runAs, boxId) === fallback)) return { agent: fallback };
+  return { reason: `${runAs} can't run this automation: its file asks for that agent, and nobody with the right to has set it. ` +
+    `An agent sets itself by saving its own routine; naming another agent would borrow its permissions. ${ASSIGN}` +
+    (fallback === undefined ? " " + REPAIR_DEFAULT : ` Without the agent: line it runs as ${display(fallback)}.`) };
 }
