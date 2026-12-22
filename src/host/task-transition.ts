@@ -105,6 +105,8 @@ export interface TransitionWorld {
   agents?: TaskAgents | undefined;
   /** Whether a kept id and a writer's id name one person; absent, only the same id does (task-meaning.ts). */
   sameActor?: SameActor | undefined;
+  /** Whether a kept name is no member's, no agent's and not the host's: a record whose person cannot be found (turn-principal.ts `recordUnowned`). */
+  unowned?: ((kept: string) => boolean) | undefined;
 }
 
 /** A move that was not made: the sentence for whoever asked, and the rule that refused it. */
@@ -289,7 +291,10 @@ function update(task: Task, changes: TaskUpdate, by: string, run: string | undef
   // card off "blocked", would take it off their list unseen. Ending it has its own gate above, and so has a review: who may
   // accept or send back is the reviewer's and the requester's, decided there.
   const waits = (changes.snoozeUntil || status !== undefined) && origin === "person" ? openWait(task, id => world.agents?.has(id) === true) : undefined;
-  if (waits?.for === "blocked" && !answersWait(waits, by, world.sameActor))
+  // A request waiting on a name no member holds is nobody's to answer; the operator's page still ends it, puts it off or moves
+  // it, as it does the work itself (INV-3434). Otherwise nothing could, and it would stand on a list for ever.
+  const nobodys = waits?.on !== undefined && HARNESS_ACTORS.has(by) && world.unowned?.(waits.on) === true;
+  if (waits?.for === "blocked" && !nobodys && !answersWait(waits, by, world.sameActor))
     return refuse("wait-is-its-person's", `${task.id} waits on ${waits.on}: only they can answer it, put it off or move it. What you write on it stays on the work as a remark.`);
   const said = changes.note !== undefined && changes.note.trim() !== "";
   const change: NewTaskChange = {

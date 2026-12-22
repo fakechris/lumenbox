@@ -29,6 +29,8 @@ import { mayReadWait, type MemberWait, type WaitStanding } from "./member-waits.
 /** The records decisions are made from, as the server has them now. */
 export interface DecisionWorld {
   tasks(): readonly Task[];
+  /** Whether a name a task kept is listed for this viewer (goal-resume.ts `taskListedFor`). */
+  taskIsOf?(kept: string, viewer: Pick<Viewer, "principalId">): boolean;
   questions(): readonly WatchedQuestion[];
   approvals(): readonly PendingApproval[];
   drafts(): readonly Draft[];
@@ -126,7 +128,7 @@ export async function decisionsFor(world: DecisionWorld, viewer: Viewer, now?: D
   const eligible = world.dutyFilter?.();
   const found = attentionFor({
     principalId: viewer.principalId,
-    identities: viewer.identities,
+    identities: viewer.identities, ...(world.taskIsOf ? { owns: (kept: string) => world.taskIsOf!(kept, viewer) } : {}),
     tasks: world.tasks().filter(task => all || sees.task(task)),
     questions: questionsFor(world, viewer),
     nameOf: world.nameOf,

@@ -151,7 +151,19 @@ function needActs(box, row, reply) {
   var family = nextNeedOf(row), name = agentName(row.assigneeId), acts = el("div", "acts");
   var options = (row.choice && row.choice.options) || (row.wait && row.wait.options) || [];
   // A request put to somebody else is theirs to answer and to put off (INV-3422): here it is read, and spoken to in the conversation.
-  if (row.status === "blocked" && row.mayAnswer === false) { box.appendChild(el("div", "why", t("ui.next.need.notYours"))); return; }
+  if (row.status === "blocked" && row.mayAnswer === false) {
+    // Asked of a name no member holds (INV-3434): nobody answers it, and an Admin is the one who can take it off the list.
+    box.appendChild(el("div", "why", t(row.mayClose ? "ui.next.need.nobodys" : "ui.next.need.notYours")));
+    if (!row.mayClose) return;
+    var close = el("button", "act", t("ui.next.need.closeNobodys"));
+    close.type = "button";
+    close.addEventListener("click", function () {
+      close.disabled = true;
+      postJson("/api/tasks/update", { id: row.id, status: "dropped" }).then(function () { if (panel.taskId === row.id) loadPanel(); readAgain(["attention", "state"], row.id); }, function (error) { close.disabled = false; failed(error); });
+    });
+    acts.appendChild(close); box.appendChild(acts);
+    return;
+  }
   if (need.refusing === row.id) {
     // Refusing may carry a sentence of why, which the agent reads with the refusal; it is not required.
     var why = el("input"), no = el("button", "act-danger", options[1] || t("ui.next.act.deny")), back = el("button", "act", t("ui.next.act.cancel"));

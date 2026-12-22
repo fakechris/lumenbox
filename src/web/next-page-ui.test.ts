@@ -3553,6 +3553,12 @@ test("a request the agent wrote is the card: its title, its sentences, and the b
   const theirs = el("div"); needInto(theirs, { ...silent, mayAnswer: false }, true);
   assert.equal(theirs.kids.some(kid => kid.cls === "acts"), false, "somebody else's request: nothing to press");
   assert.ok(seen(theirs).some(kid => kid.text === "ui.next.need.notYours"), "and a line saying whose it is to answer");
+  // Asked of somebody who is no member any more (INV-3434): nobody answers it, and the Admin who can take it off the list gets the one button that does.
+  const nobodys = el("div"); needInto(nobodys, { ...silent, id: "t9", mayAnswer: false, mayClose: true }, true);
+  assert.ok(seen(nobodys).some(kid => kid.text === "ui.next.need.nobodys"));
+  assert.deepEqual(buttons(nobodys).map(kid => kid.text), ["ui.next.need.closeNobodys"]);
+  await press(buttons(nobodys)[0]!);
+  assert.deepEqual(sent(), ["/api/tasks/update", { id: "t9", status: "dropped" }]);
 
   // What decides the family, and what is not a request at all.
   assert.equal(nextLogic.nextNeedOf({ status: "review", reading: { phase: "review" }, ask: { kind: "approve" } }), "delivery", "a result to look at keeps confirm and send back, whatever its title was named");

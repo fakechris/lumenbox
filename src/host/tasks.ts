@@ -213,6 +213,8 @@ export class TaskStore {
   agents: TaskAgents | undefined;
   /** Whether a kept id and a writer's id name one person, set by the host from its roster; unset, only the same id does (INV-3422). */
   sameActor: import("./task-meaning.ts").SameActor | undefined;
+  /** Whether a kept name can be shown to be nobody's (INV-3434). Set with `sameActor`, by whoever holds the roster. */
+  unowned: ((kept: string) => boolean) | undefined;
   /** The result checks, set by the orchestrator: whether one was authorized for a task decides if its result is reviewed (review-settle.ts `reviewOnDelivery`). */
   resultChecks?: import("./review-settle.ts").ChecksRecord;
   /** Whether the turn of this id is in flight, as the bus holds it. Absent, nothing is known of any turn, and nothing is concluded from that. */
@@ -264,14 +266,14 @@ export class TaskStore {
   private move(id: string, move: TaskMove, by: string, now: Date): { task: Task; rule?: string } | Refusal | undefined {
     const task = this.tasks.get(id);
     if (task === undefined) return undefined;
-    const next = transition(task, move, by, now, { tasks: this.tasks, agents: this.agents, sameActor: this.sameActor });
+    const next = transition(task, move, by, now, { tasks: this.tasks, agents: this.agents, sameActor: this.sameActor, unowned: this.unowned });
     if ("refused" in next) return next;
     this.saveTask(next.task); this.told.tell(this.get(id)!);
     return next;
   }
   /** A line or a record added beside the status comes through the same function, so what its line means is kept too (INV-2851). */
   private record(next: Task, tell = true): void {
-    const kept = transition(this.tasks.get(next.id)!, { door: "record", next }, "host", new Date(next.updatedAt), { agents: this.agents, sameActor: this.sameActor });
+    const kept = transition(this.tasks.get(next.id)!, { door: "record", next }, "host", new Date(next.updatedAt), { agents: this.agents, sameActor: this.sameActor, unowned: this.unowned });
     const task = "refused" in kept ? next : kept.task;
     this.saveTask(task);
     if (tell) this.told.tell(task);

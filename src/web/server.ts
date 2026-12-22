@@ -15,7 +15,7 @@ import { evidenceDigest } from "../host/review-dispatch.ts";
 import { resultCheckRoute } from "./result-check-routes.ts";
 import { verificationRoute } from "./verification-routes.ts";
 import { reportsDir, VerificationReports } from "../host/verification-report.ts";
-import { mayAnswer, resultView, taskDeliveryRoute, updateRefusal } from "./task-delivery-routes.ts";
+import { resultView, taskDeliveryRoute, updateRefusal, waitVerdicts } from "./task-delivery-routes.ts";
 import { acceptFromChat } from "./chat-accept.ts";
 import { owedToChat } from "../host/delivery-report.ts";
 import { askOf } from "../host/person-ask.ts";
@@ -77,7 +77,7 @@ import { goalCommand, isGoalCommand } from "../host/goal-mode.ts";
 import { isStandingName, readStanding, STANDING_BYTE_CAP, STANDING_FILES, writeStanding } from "../host/standing.ts";
 import { isRecoveryCommand, recoverTask } from "../host/task-recovery.ts";
 import { isRetryCommand, retryLastAnswer } from "../host/retry-recovery.ts";
-import { missingIds, type PageEvent } from "./page-protocol.ts"; import { ConversationStalls, flightSnapshot } from "./conversation-stalls.ts"; import { goalResumable, taskActor } from "./goal-resume.ts"; import { cardsRoute } from "./card-routes.ts"; import { attentionAnswer } from "./attention-answer.ts";
+import { missingIds, type PageEvent } from "./page-protocol.ts"; import { ConversationStalls, flightSnapshot } from "./conversation-stalls.ts"; import { boardReadsRoster, goalResumable, taskActor, taskListedFor } from "./goal-resume.ts"; import { cardsRoute } from "./card-routes.ts"; import { attentionAnswer } from "./attention-answer.ts";
 import { BoxManager, defaultBoxConfig, dockerEnvironment, readBoxToken, uiToken, type DockerEnvironmentState } from "../box/docker.ts";
 import { managesLocalDocker, resolveBoxProvisioner, type BoxProvisioner } from "../box/provisioner.ts";
 import { boxHeldDown, releaseBoxDown } from "../box/held-down.ts"; import { containerIntent } from "../box/container-intent.ts"; import { connectorsFollowVault } from "./connector-secrets.ts";
@@ -292,7 +292,7 @@ import { installationRoute, mergeRoute, routeErrorReply } from "./installation-r
 import { installationIdentity } from "./installation-identity.ts";
 import { adoptOperatorNotes, applyPendingMerge, doorOfIdentity, lastActiveByPrincipal, mergePaths } from "../host/self-merge.ts";
 import { operatorKey } from "../host/person.ts";
-import { mandateMayDrive, personMayDrive, recordIsFor, recordPerson } from "../host/turn-principal.ts";
+import { mandateMayDrive, personMayDrive, recordPerson } from "../host/turn-principal.ts";
 import { Principals, principalsPath, roleAtLeast, soleAdmin, type Principal, type Role } from "../host/principals.ts";
 import { mandateHeld, type MandateWorld } from "../host/mandate.ts";
 import { blockedAnnouncement, boardView } from "../channels/board-view.ts";
@@ -860,7 +860,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
   };
   /** What a task's mandate is checked against now (INV-1457): the principal's role today. */
   const mandateWorld = (): MandateWorld => ({ mayDrive: id => mandateMayDrive(principals, id) });
-  if (orchestrator.tasks !== undefined) orchestrator.tasks.sameActor = (kept, by) => recordIsFor(principals, kept, by);
+  boardReadsRoster(orchestrator.tasks, principals, registry);
   /** The mandate's question for one roster id and one agent, never for a sign-in: whoever holds that now may be somebody else (INV-3378). */
   const rosterMayDrive = (agentId: string, id: string): boolean | undefined => {
     principals.reload();
@@ -2898,7 +2898,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
   // What waits on a person, and how each is answered: one home for the page and /api/v1 (decisions.ts, approval-answer.ts, secret-requests.ts).
   const decisionName = decisionNames(id => registry.tryGet(id)?.profile.name, principals);
   const decisionWorld = {
-    waitStanding,
+    waitStanding, taskIsOf: (kept: string, viewer: { principalId: string }) => taskListedFor(orchestrator.tasks, kept, viewer),
     tasks: () => orchestrator.tasks?.list() ?? [], questions: () => questions.list(), approvals: () => orchestrator.policy.pending(), drafts: () => orchestrator.outboxDrafts.attention(),
     paused: () => orchestrator.bus.pausedChains(), exceptions: () => orchestrator.exceptions.list(), undeliverable: help.problems, unsentReplies: replyViews.listFor, unanswered: () => involuteUnanswered,
     ...routineAttention(orchestrator.scheduler, id => reach.ownerOf(id)?.id ?? (!organisation() ? soleAdmin(principals.list()) : undefined), () => registry.box.id, runLookup(registry).agentOf),
@@ -2949,7 +2949,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
     recordToken, recordMint, doors: () => webSignInDoors(channelRecords, channelCredentialsSet, configuredPublicUrl()), publicUrl: () => configuredPublicUrl(), // devices (INV-2214)
     desktops: { recheck: () => { openDesktops.recheck(); phoneRelay?.recheck(); } }, // and a removed phone's relay sessions (INV-2327)
     arrived: (id, locale) => { const person = principals.byId(id); if (person) autoBoxes.arrive(person, tr("ui.personal.defaultName", locale, { name: person.name })); },
-    decisions: { world: decisionWorld, approvals: approvalAnswers, secrets: secretAnswers, ...personActions({ board: () => orchestrator.tasks, workControl, questions, log, // what waits on a person, answered from /api/v1 (INV-2214)
+    decisions: { world: decisionWorld, approvals: approvalAnswers, secrets: secretAnswers, ...personActions({ board: () => orchestrator.tasks, workControl, questions, log, actsAs: (task, id) => taskActor(task, id, principals.byId(id)?.role ?? "", principals, registry), // what waits on a person, answered from /api/v1 (INV-2214)
       running: taskActive, message: personMessage(orchestrator),
       identitiesOf: id => [id, ...(principals.byId(id)?.identities ?? [])] }),
       drafts: { drafts: orchestrator.outboxDrafts, policy: orchestrator.policy },
@@ -3801,8 +3801,8 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
             const reference = (id: string, relation: "parent" | "dependency" | "collaboration") => workReference(id, relation, id => orchestrator.tasks?.get(id), mayReadTask); reading = workReading(task, { resumable, stage: sideDoorStage(task), checks: orchestrator.resultChecks.snapshot(task), verdicts: orchestrator.verifications.recordsFor(task.id, evidenceDigest(task)), references: [...(task.origin?.parentId ? [reference(task.origin.parentId, "parent")] : []), ...(task.blockedBy ?? []).map(id => reference(id, "dependency")), ...(childReferences.get(task.id) ?? []).map(id => reference(id, "collaboration"))] }); readingCache.set(task.id, reading); } return reading; };
         if (taskExecutionRoute(route, url, res, { executions: taskExecutions, access: executionAccess, record: id => ({ ...taskRecord(orchestrator.tasks!.get(id)!, { nameOf: id => registry.tryGet(id)?.profile.name ?? id, stageWorld: sideDoorStage, progressAccess: { agent: mayReadAgent, box: mayReadBox } }), reading: readingFor(orchestrator.tasks!.get(id)!) }), send })) return;
         const resultOf = (task: Task) => resultView(task, taskBy(task), { board: orchestrator.tasks!, isAgent: id => registry.has(id), checks: orchestrator.resultChecks, mayReadAgent });
-        const audienceAgents = new Set(registry.list().map(agent=>agent.id)), audiencePeople = new Set(principals.list().flatMap(person=>[person.id,...person.identities])); const answerable = (task: Task) => mayAnswer(orchestrator.tasks!, task, taskBy(), personOf()); const taskView = (task: Task) => { const forks = orchestrator.pendingWork?.forks?.ofTask(task.id) ?? []; return { ...task, report: lastReport(task, 8000), ask: askOf(task), receipt: receiptOf(task, id => registry.has(id)), choice: choiceOf(task), wait: waitOf(task, id => registry.has(id)), mayAnswer: answerable(task), reading: readingFor(task), work:workRootSummary(task), workRoot:undefined, progress: summarizeTaskProgress(task, 128, { agent: mayReadAgent, box: mayReadBox }), needsApprovals: taskExecutions.approvals(task.id, { task: () => mayReadTask(task), agent: mayReadAgent, box: mayReadBox }, orchestrator.policy.pending().filter(seesWait)), stage: taskStage(task, sideDoorStage(task)), ...resultOf(task), configVersions: switchesForTask(registry, task.id), ...(forks.length ? { forks } : {}), ...dependencyView(task, orchestrator.tasks!), held: mandateHeld(task)?.reasons }; };
-        if (taskListRoute(route, url, res, { audience: task => taskAudience(task,audienceAgents,audiencePeople), pages: taskListPages, position: () => events.cursor, tasks: () => orchestrator.tasks?.list() ?? [], allowed: mayReadTask, detail: taskView, summary: task => ({ ...taskBoardRecord(task, { agent: mayReadAgent, box: mayReadBox }, id => registry.has(id)), mayAnswer: answerable(task), reading: readingFor(task), ...resultOf(task), ...dependencyView(task, orchestrator.tasks!) }), send })) return;
+        const audienceAgents = new Set(registry.list().map(agent=>agent.id)), audiencePeople = new Set(principals.list().flatMap(person=>[person.id,...person.identities])); const taskView = (task: Task) => { const forks = orchestrator.pendingWork?.forks?.ofTask(task.id) ?? []; return { ...task, report: lastReport(task, 8000), ask: askOf(task), receipt: receiptOf(task, id => registry.has(id)), choice: choiceOf(task), wait: waitOf(task, id => registry.has(id)), ...waitVerdicts(orchestrator.tasks!, task, taskBy(task), personOf()), reading: readingFor(task), work:workRootSummary(task), workRoot:undefined, progress: summarizeTaskProgress(task, 128, { agent: mayReadAgent, box: mayReadBox }), needsApprovals: taskExecutions.approvals(task.id, { task: () => mayReadTask(task), agent: mayReadAgent, box: mayReadBox }, orchestrator.policy.pending().filter(seesWait)), stage: taskStage(task, sideDoorStage(task)), ...resultOf(task), configVersions: switchesForTask(registry, task.id), ...(forks.length ? { forks } : {}), ...dependencyView(task, orchestrator.tasks!), held: mandateHeld(task)?.reasons }; };
+        if (taskListRoute(route, url, res, { audience: task => taskAudience(task,audienceAgents,audiencePeople), pages: taskListPages, position: () => events.cursor, tasks: () => orchestrator.tasks?.list() ?? [], allowed: mayReadTask, detail: taskView, summary: task => ({ ...taskBoardRecord(task, { agent: mayReadAgent, box: mayReadBox }, id => registry.has(id)), ...waitVerdicts(orchestrator.tasks!, task, taskBy(task), personOf()), reading: readingFor(task), ...resultOf(task), ...dependencyView(task, orchestrator.tasks!) }), send })) return;
         if (route === "GET /api/tasks") {
           send(res, 200, { tasks: orchestrator.tasks?.list().filter(mayReadTask).map(taskView) ?? [] });
           return;

@@ -133,6 +133,21 @@ if (existsSync(join(root, "src/i18n/ui-next-ignored.ts"))) {
   }
 }
 
+// A request Ada stopped on to ask, from before tasks kept a roster id (INV-3434): the name it waits on is a sign-in, which
+// no member is, so nobody can answer it. Put off until the walk reaches it, as the host's record below is.
+let nobodysWait: { id: string; title: string } | undefined;
+if (existsSync(join(root, "src/i18n/ui-next-press.ts"))) {
+  const { TaskStore } = await from("src/host/tasks.ts");
+  const store = new TaskStore();
+  const task = store.create({ title: "Sort the walk receipts", requester: "web:chris", assigneeId: ada.id, conversation: "walk-old", origin: { kind: "user" }, now: new Date(Date.now() - 8 * 86_400_000) });
+  if (task) {
+    store.update(task.id, { status: "blocked", note: "By month or by supplier?", options: ["By month", "By supplier"] }, ada.id);
+    // Put off by the name it waits on, after it asked: a put-off from before the question says nothing about the question.
+    store.update(task.id, { snoozeUntil: "2099-01-01T00:00:00.000Z" }, "web:chris");
+    nobodysWait = { id: task.id, title: task.title };
+  }
+}
+
 // The event ledger (INV-2695): a question in a chat taken to the background whose result is still owed, and one whose result
 // was delivered, written by the intake's own rules before the server reads them. The walk finds both under System → Events.
 let events: { owed: string; delivered: string; words: string } | undefined;
@@ -472,5 +487,5 @@ const attach = existsSync(join(root, "src/web/next-attach-ui.ts")); // a file ca
 const ask = existsSync(join(root, "src/web/next-ask-ui.ts")); // one card for secrets and settings (INV-2496)
 const keptLimit = existsSync(join(root, "src/host/kept-limit.ts")); // the kept files' limit (INV-2769)
 const memberWaits = existsSync(join(root, "src/web/member-waits.ts"));
-process.stdout.write(JSON.stringify({ base, agent: ada.id, model: modelUrl, folder, lab, attach, ask, keptLimit, hostWork, events, closing, nudged, expiredRoutine, linkedSignIn, unsentReply, budgetPrompt, stopPrompt, resumePrompt, memberWaits, memberPrompt, closeWaits }) + "\n");
+process.stdout.write(JSON.stringify({ base, agent: ada.id, model: modelUrl, folder, lab, attach, ask, keptLimit, hostWork, events, closing, nudged, nobodysWait, expiredRoutine, linkedSignIn, unsentReply, budgetPrompt, stopPrompt, resumePrompt, memberWaits, memberPrompt, closeWaits }) + "\n");
 process.on("SIGTERM", () => { stop(); model.close(); process.exit(); });

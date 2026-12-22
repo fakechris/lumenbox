@@ -150,6 +150,12 @@ export interface AttentionInput {
   principalId: string;
   /** Every identity this person speaks from, so a question asked in Feishu is theirs on the web. */
   identities: readonly string[];
+  /**
+   * Whether a name a task kept (who asked, whom it waits on) is this person, by the roster and never by who holds a sign-in
+   * today (web/goal-resume.ts `taskListedFor`). It narrows what `identities` lists and adds nothing: a name no member holds
+   * is on nobody's list, and an Admin closes that work from its own panel (INV-3434). Absent: by `identities` alone.
+   */
+  owns?: (kept: string) => boolean;
   tasks: readonly Task[];
   questions: readonly WatchedQuestion[];
   nameOf: (id: string) => string;
@@ -357,6 +363,9 @@ export function attentionFor(input: AttentionInput): Attention {
   const theirs: AttentionItem[] = [];
   const isMe = (id: string | undefined): boolean =>
     input.all === true || (id !== undefined && (id === input.principalId || input.identities.includes(id)));
+  // A task's names are roster ids: a sign-in handed to somebody else brings them none of the first person's work (INV-3436).
+  // So what was listed stays listed only where the roster agrees that the name is this person.
+  const owns = (id: string | undefined): boolean => isMe(id) && (input.owns === undefined || input.all === true || id === undefined || input.owns(id));
 
   // What an agent drafted to send, held in the Outbox (INV-1739); then a command waiting for consent. Both stop the work until a person answers, so they go first.
   const drafted = new Set((input.outbox ?? []).map(draft => draft.approvalId));
@@ -604,7 +613,7 @@ export function attentionFor(input: AttentionInput): Attention {
     // A wake the mandate refused (INV-1457): the work waits for the person whose word it was.
     const stale = mandateHeld(task);
     const grantor = task.mandate?.by ?? task.requester;
-    if (stale !== undefined && isMe(grantor)) {
+    if (stale !== undefined && owns(grantor)) {
       const requesterName = input.nameOf(grantor);
       // Held for one reason only: its person cannot command work now (INV-3431). A goal that can be dispatched tries again by itself.
       const accessLost = stale.reasons.includes("requester-cannot-drive");
@@ -620,7 +629,7 @@ export function attentionFor(input: AttentionInput): Attention {
     }
     // A supervisor said a person should look (INV-1509): the requester's, and the one who raised it sees it too.
     const flag = currentFlag(task);
-    if (flag !== undefined && (isMe(task.requester) || isMe(flag.by))) {
+    if (flag !== undefined && (owns(task.requester) || owns(flag.by))) {
       mine.push({
         kind: "flagged",
         ref: task.id, stage: stages[task.id],
@@ -630,7 +639,7 @@ export function attentionFor(input: AttentionInput): Attention {
       });
     }
     const proposal = task.closeProposal;
-    if (proposal !== undefined && isMe(task.requester)) {
+    if (proposal !== undefined && owns(task.requester)) {
       mine.push({
         kind: "close-proposal",
         ref: task.id, stage: stages[task.id],
@@ -647,7 +656,7 @@ export function attentionFor(input: AttentionInput): Attention {
     const waitsFor = openWait(task)?.on ?? task.requester;
     // Credentials the work needs and the vault lacks (INV-2880): the task was stopped before it started, and it starts by itself when
     // they are given (credential-waits.ts `recheck`). They are the requester's to give; the page keeps the card that says which.
-    if (CredentialWaits.waiting(task) && !later && isMe(task.requester)) {
+    if (CredentialWaits.waiting(task) && !later && owns(task.requester)) {
       const who = task.assigneeId !== undefined ? input.nameOf(task.assigneeId) : "its agent";
       mine.push({
         kind: "credentials", ref: task.id, stage: stages[task.id], ...said("credentials", { who, title: task.title }),
@@ -656,7 +665,7 @@ export function attentionFor(input: AttentionInput): Attention {
       });
       continue;
     }
-    if (task.status === "review" && !later && (isMe(task.reviewerId) || input.checkPending !== undefined && isMe(task.requester)) && stages[task.id] === "person/review") { // an agent reviewer settles it by the record (INV-1614/1647)
+    if (task.status === "review" && !later && (owns(task.reviewerId) || input.checkPending !== undefined && owns(task.requester)) && stages[task.id] === "person/review") { // an agent reviewer settles it by the record (INV-1614/1647)
       mine.push({
         kind: "review",
         ref: task.id, stage: stages[task.id],
@@ -670,7 +679,7 @@ export function attentionFor(input: AttentionInput): Attention {
     // A blocked task whose member wrote a request is that request, also when it offered no answers; the card draws its buttons from what is in the way.
     if (ask !== undefined && later) continue;
     const answered = task.status === "blocked" && receiptOf(task) !== undefined; // the person has said their word: the member's move now (person-word.ts)
-    if (!answered && ask !== undefined && task.status === "blocked" && stages[task.id]?.startsWith("person/") === true && stale === undefined && isMe(waitsFor)) {
+    if (!answered && ask !== undefined && task.status === "blocked" && stages[task.id]?.startsWith("person/") === true && stale === undefined && owns(waitsFor)) {
       const to = task.assigneeId !== undefined ? { with: input.nameOf(task.assigneeId), answer: { agentId: task.assigneeId, conversation: task.conversation ?? "main" } } : {};
       mine.push({ kind: "question", ref: task.id, stage: stages[task.id], title: ask.title, detail: askLines(ask).slice(1).join(" · "), ask, ignored: { code: "work-waits" }, ...to });
       continue;
@@ -678,7 +687,8 @@ export function attentionFor(input: AttentionInput): Attention {
     // The work waits on whoever its open question was put to: a question somebody else in the sandbox was asked is not mine to answer (INV-2329).
     const open = questionsOn(task, input.questions), asked = choiceOf(task), asksMe = asked !== undefined;
     const askedElsewhere = !asksMe && open.length > 0 && open.every(question => { const to = questionFor(question); return to !== undefined && !isMe(to); });
-    if (!answered && !askedElsewhere && stages[task.id] === "person/answer" && stale === undefined && isMe(waitsFor)) {
+    // Put off is put off for a request with answers to pick too, as for one written out above: listed again when the day comes.
+    if (!answered && !askedElsewhere && !later && stages[task.id] === "person/answer" && stale === undefined && owns(waitsFor)) {
       if (!asksMe && open.length > 0) continue; // the question it waits on is listed above as itself: one thing to answer, counted once
       mine.push({ kind: "question", ref: task.id, stage: stages[task.id], ...said("choose", { title: task.title }), ignored: { code: "work-waits" },
         ...(asked ? { choice: { id: asked.id, question: asked.note || task.title } } : {}),
@@ -687,7 +697,7 @@ export function attentionFor(input: AttentionInput): Attention {
     }
     // A move resets the count but keeps the record (aging.nudges = 0): that is a task answered since the last nudge,
     // not one waiting to be asked. Listing it put the same card back on the screen after the answer (INV-2868).
-    if (!later && task.aging !== undefined && task.aging.nudges > 0 && isMe(task.requester)) {
+    if (!later && task.aging !== undefined && task.aging.nudges > 0 && owns(task.requester)) {
       const archiveAt = ageingArchiveAt(task, now), archived = archiveAt !== undefined ? ` With no answer it is archived at ${archiveAt}.` : "";
       mine.push({
         kind: "nudged",
@@ -703,7 +713,7 @@ export function attentionFor(input: AttentionInput): Attention {
       });
       continue;
     }
-    if (isMe(task.requester)) {
+    if (owns(task.requester)) {
       if (!answered && !later && stages[task.id] === "person/blocked" && requestWait(task) === "handoff") {
         mine.push({
           kind: "waiting", requestWait: "handoff", decision: true, ref: task.id, stage: stages[task.id], title: task.title,

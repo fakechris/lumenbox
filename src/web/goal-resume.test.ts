@@ -1,6 +1,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { goalResumable, resumeRequester, taskActor } from "./goal-resume.ts";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { Principals } from "../host/principals.ts";
+import { TaskStore } from "../host/tasks.ts";
+import { boardReadsRoster, goalResumable, resumeRequester, taskActor } from "./goal-resume.ts";
+import { personActions } from "./person-actions.ts";
 
 test("a resume is asked as the person the session's door found (INV-2853, INV-3420)", () => {
   const task = { requester: "feishu:ou_1" };
@@ -36,4 +42,95 @@ test("a person acts on a task as their roster person, whichever sign-in the sess
   // Work whose requester the roster has nobody for is nobody's to act on as theirs; an Admin closes it as the operator's page does.
   assert.deepEqual([as(web, "p-bo", "admin"), as("p-ana", "p-bo", "admin"), as("vic", "p-bo", "admin"), as("host", "p-bo", "admin")], ["web", "p-bo", "p-bo", "p-bo"],
     "only for a requester that is no member, no agent and not the host");
+});
+
+test("a request waiting on a name no member holds: an Admin ends it, puts it off or moves it, from the page and the phone; nobody else does (INV-3434)", async () => {
+  const AGENT = "11111111-1111-4111-8111-111111111111", agents = { has: (id: string) => id === AGENT };
+  const ada = { id: "p-ada0000001", name: "Ada", role: "admin", identities: ["web:ada"] };
+  const bo = { id: "p-bo00000001", name: "Bo", role: "driver", identities: ["web:bo"] };
+  const cy = { id: "p-cy00000001", name: "Cy", role: "driver", identities: ["web:cy"] };
+  const dir = mkdtempSync(join(tmpdir(), "unowned-wait-")), roster = join(dir, "principals.json");
+  writeFileSync(roster, JSON.stringify({ principals: [ada, bo, cy] }));
+  const principals = new Principals(roster, { warn: () => {} });
+  const board = new TaskStore(join(dir, "tasks.jsonl"), () => {});
+  board.agents = agents;
+  boardReadsRoster(board, principals, agents);
+  /** A card blocked on a question to whoever asked for the work. */
+  const waiting = (requester: string) => {
+    const task = board.create({ title: "Quarterly figures", requester, assigneeId: AGENT, conversation: "main" })!;
+    board.update(task.id, { status: "doing" }, AGENT);
+    board.update(task.id, { status: "blocked", note: "Which quarter?", options: ["Q1", "Q2"] }, AGENT);
+    return board.get(task.id)!;
+  };
+  const as = (task: { requester: string }, person: typeof ada) => taskActor(task, person.id, person.role, principals, agents);
+  const press = (id: string, changes: Parameters<TaskStore["update"]>[1], by: string) => { const moved = board.update(id, changes, by); return moved?.coerced === undefined ? board.get(id)!.status : "refused"; };
+
+  // While Bo is a member his request is his: not Ada's as an Admin, not Cy's.
+  const his = waiting(bo.id);
+  assert.equal(his.wait?.on, bo.id);
+  assert.deepEqual([press(his.id, { status: "dropped" }, as(his, ada)), press(his.id, { snoozeUntil: "2027-01-10" }, as(his, ada)), press(his.id, { status: "done" }, as(his, cy))], ["refused", "refused", "refused"]);
+  // A record from before records kept the roster id: it kept a sign-in, as requester and as whom it waits on.
+  const old = waiting("web:someone-long-gone");
+  // Bo leaves the roster.
+  writeFileSync(roster, JSON.stringify({ principals: [ada, cy] }));
+  principals.reload();
+  for (const card of [his, old]) {
+    assert.equal(as(card, ada), "web", "an Admin acts on it as the operator's page does");
+    assert.equal(press(card.id, { status: "dropped" }, as(card, cy)), "refused", "it is still not another member's");
+    assert.equal(press(card.id, { snoozeUntil: "2027-01-10" }, as(card, ada)), "blocked", "put off");
+    assert.match(board.get(card.id)!.snoozeUntil ?? "", /^2027-01-10/);
+  }
+  assert.equal(press(his.id, { status: "done" }, as(his, ada)), "done");
+  // The phone's decision goes through the same reading of who is acting.
+  const phone = personActions({
+    board: () => board, workControl: { preview: () => ({}), cancel: async () => {} } as never, questions: { noteReply: () => {} } as never,
+    message: async () => {}, running: () => false, identitiesOf: () => [], log: () => {},
+    actsAs: (task, id) => taskActor(task, id, principals.byId(id)?.role ?? "", principals, agents),
+  });
+  assert.equal((await phone.work(cy.id, old.id, "stop")).ok, false);
+  assert.equal(board.get(old.id)!.status, "blocked", "Cy's stop from the phone changes nothing");
+  assert.deepEqual(await phone.work(ada.id, old.id, "stop"), { ok: true });
+  assert.equal(board.get(old.id)!.status, "dropped");
+});
+
+test("a request is listed for the member its record names: a sign-in handed to another member lists them nothing, and a name no member holds is on nobody's list (INV-3436)", async () => {
+  const { attentionFor } = await import("../host/attention.ts");
+  const { taskListedFor } = await import("./goal-resume.ts");
+  const AGENT = "11111111-1111-4111-8111-111111111111", agents = { has: (id: string) => id === AGENT };
+  const ada = { id: "p-ada0000001", name: "Ada", role: "admin", identities: ["web:ada"] };
+  const bo = { id: "p-bo00000001", name: "Bo", role: "driver", identities: ["web:bo", "ding:shared"] };
+  const cy = { id: "p-cy00000001", name: "Cy", role: "driver", identities: ["web:cy"] };
+  const dir = mkdtempSync(join(tmpdir(), "listed-for-")), roster = join(dir, "principals.json");
+  writeFileSync(roster, JSON.stringify({ principals: [ada, bo, cy] }));
+  const principals = new Principals(roster, { warn: () => {} });
+  const board = new TaskStore(join(dir, "tasks.jsonl"), () => {});
+  board.agents = agents;
+  boardReadsRoster(board, principals, agents);
+  const waiting = (title: string, requester: string) => {
+    const task = board.create({ title, requester, assigneeId: AGENT, conversation: "main" })!;
+    board.update(task.id, { status: "doing" }, AGENT);
+    board.update(task.id, { status: "blocked", note: "Which quarter?", options: ["Q1", "Q2"] }, AGENT);
+    return task.id;
+  };
+  const hers = waiting("Hers by roster id", bo.id), old = waiting("Kept a sign-in", "ding:shared");
+  /** What the page and the phone list as needing this person: the same call, with the roster's reading of a task's names. */
+  const needs = (person: typeof ada) => {
+    const held = principals.byId(person.id)!;
+    return attentionFor({ principalId: person.id, identities: [...held.identities, ...(held.aliases ?? [])], owns: kept => taskListedFor(board, kept, { principalId: person.id }),
+      tasks: board.list(), questions: [], nameOf: id => id }).mine.map(item => item.ref).sort();
+  };
+  const listed = (...ids: string[]) => [...ids].sort();
+  // Bo holds the sign-in the old record kept: that makes it nobody's, not his — a press of his would be refused.
+  assert.deepEqual(needs(bo), listed(hers));
+  assert.equal(board.update(old, { status: "done" }, bo.id)?.coerced !== undefined, true, "and the board refuses him, as before");
+  // The sign-in moves to Cy: neither record follows it, and the one that names Bo stays his.
+  writeFileSync(roster, JSON.stringify({ principals: [ada, { ...bo, identities: ["web:bo"] }, { ...cy, identities: ["web:cy", "ding:shared"] }] }));
+  principals.reload();
+  assert.deepEqual([needs(bo), needs(cy)], [listed(hers), []]);
+  // The one nobody can answer is on nobody's list, an Admin's too: she closes it from its panel, as the operator's page does.
+  assert.deepEqual(needs(ada), []);
+  assert.equal(board.update(old, { status: "dropped" }, taskActor(board.get(old), ada.id, ada.role, principals, agents))?.coerced, undefined);
+  // Put off by the member it waits on: off their list until the day, as a request with no answers to pick is.
+  board.update(hers, { snoozeUntil: "2099-01-01" }, bo.id);
+  assert.deepEqual(needs(bo), []);
 });

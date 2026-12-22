@@ -6,7 +6,7 @@
  * what the route itself uses, so the button and the press cannot disagree about either.
  */
 import type { ResumeProblem } from "../host/goal-loop.ts";
-import { recordUnowned } from "../host/turn-principal.ts";
+import { recordIsFor, recordUnowned } from "../host/turn-principal.ts";
 
 /**
  * Who a person acts on a task as: the roster person their door found for the session (INV-3420). A task keeps roster ids,
@@ -37,4 +37,22 @@ export function goalResumable(task: { id: string; requester: string; assigneeId?
 }): boolean {
   if (task.assigneeId === undefined || deps.loop === undefined || !deps.mayDrive(task.assigneeId)) return false;
   return deps.loop.resumeProblem(task.id, resumeRequester(task, deps.by, deps.person)) === undefined;
+}
+
+/** The board compares and looks up the names it kept through the roster: one place gives it both readings (INV-3422, INV-3434). */
+export function boardReadsRoster(
+  board: { sameActor: ((kept: string, by: string) => boolean) | undefined; unowned: ((kept: string) => boolean) | undefined } | undefined,
+  principals: Parameters<typeof recordIsFor>[0], agents: { has(id: string): boolean },
+): void {
+  if (board === undefined) return;
+  board.sameActor = (kept, by) => recordIsFor(principals, kept, by);
+  board.unowned = kept => recordUnowned(principals, kept, id => agents.has(id));
+}
+
+/**
+ * Whether a name a task kept is this person, for what is listed as needing them (INV-3436): the board's own comparison, the
+ * one a write is held to, so nothing is listed that a press would be refused for.
+ */
+export function taskListedFor(board: { sameActor: ((kept: string, by: string) => boolean) | undefined } | undefined, kept: string, viewer: { principalId: string }): boolean {
+  return board?.sameActor?.(kept, viewer.principalId) ?? kept === viewer.principalId;
 }
