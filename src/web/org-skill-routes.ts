@@ -18,6 +18,7 @@
  */
 
 import type { BoxEntry } from "../box/boxes.ts";
+import type { WriteAdminAct } from "../host/admin-ledger.ts";
 import type { ErrorCode } from "../i18n/server-errors.ts";
 import { join } from "node:path";
 import type { InstallationMode } from "../host/installation.ts";
@@ -29,6 +30,7 @@ import { readShare } from "../host/skill-share.ts";
 import { IMPORT_MAX_FILES } from "../host/skill-import.ts";
 import { parseSkillFile, SKILL_FILENAME } from "../host/skills.ts";
 import { parseTemplate } from "../host/template.ts";
+import { unrecorded } from "./admin-act.ts";
 import { apiError } from "./api-error.ts";
 
 const REFUSAL: Record<OrgSkillRefusal, { status: number; code: ErrorCode }> = {
@@ -60,6 +62,8 @@ export interface OrgSkillRouteDeps {
   refusedDriver: () => boolean;
   /** What the organisation's required skills would run, and each box's person's answer (org-skill-setup.ts). */
   setup: Pick<OrgSkillSetup, "forBox" | "answer">;
+  /** Unified administration ledger writer for rollback auditing (INV-3394). */
+  record?: WriteAdminAct;
   /** Whether a person may agree for this box (`consentRule`). */
   mayConsent: (boxId: string, principalId: string) => boolean;
   boxName: (boxId: string) => string;
@@ -229,7 +233,26 @@ export async function orgSkillRoute(route: string, deps: OrgSkillRouteDeps): Pro
     return { status: 200, body: { skills: entries.filter(entry => entry.type === "directory" && !entry.name.startsWith(".")).map(entry => entry.name).sort() } };
   }
   if (route === "GET /api/org-skills/history") {
-    return { status: 200, body: { acts: deps.library.actsSafe(deps.params.get("slug") ?? "").map(act => ({ ...act, byName: deps.nameOf(act.by) })) } };
+    const slugParam = deps.params.get("slug") ?? "";
+    const acts = deps.library.actsSafe(slugParam).map(act => ({ ...act, byName: deps.nameOf(act.by) }));
+    const versions = deps.library.versionsSafe(slugParam).map(version => ({ ...version, byName: deps.nameOf(version.by) }));
+    return { status: 200, body: { acts, versions } };
+  }
+  if (route === "GET /api/org-skills/version") {
+    const slugParam = (deps.params.get("slug") ?? "").trim();
+    const versionParam = Number(deps.params.get("version") ?? "");
+    if (slugParam === "" || !Number.isInteger(versionParam) || versionParam < 1) {
+      return { status: 400, body: apiError("org-skill-invalid", { why: "Provide a skill slug and positive version number." }) };
+    }
+    const entry = deps.library.versionsSafe(slugParam).find(item => item.version === versionParam);
+    if (entry === undefined) return { status: 404, body: apiError("org-skill-unknown") };
+    const files = deps.library.filesAt(slugParam, versionParam);
+    if (files === undefined) {
+      return { status: 400, body: apiError("org-skill-invalid", { why: `Version ${versionParam} of ${slugParam} is unreadable or does not match its recorded digest.` }) };
+    }
+    const refusal = publishRefusal(slugParam, files, deps.library.held());
+    if (refusal?.code === "credential") return refused(refusal);
+    return { status: 200, body: { version: { ...entry, byName: deps.nameOf(entry.by) }, files } };
   }
   const body = await deps.readJson();
   const slug = typeof body.slug === "string" ? body.slug.trim() : "";
@@ -306,6 +329,27 @@ export async function orgSkillRoute(route: string, deps: OrgSkillRouteDeps): Pro
     deps.log(`organisation skills: ${deps.by()} published ${name} v${result.skill.version} (${parseSkillFile(files[SKILL_FILENAME] ?? "").meta.name ?? name}) from ${source}`);
     // Said to the Admin with the publish: where its install looks to be outside what a box keeps (never a refusal).
     return { status: 200, body: { ...view(), published: result.skill.slug, warnings: reviewWarnings(files) } };
+  }
+  if (route === "POST /api/org-skills/rollback") {
+    const targetVersion = Number(body.version);
+    const reason = typeof body.reason === "string" ? body.reason : "";
+    const prep = deps.library.prepareRollback(slug, targetVersion, reason);
+    if (!prep.ok) return refused(prep);
+    if (deps.record !== undefined) {
+      const denied = unrecorded(deps.record, {
+        act: "org-skill.rollback",
+        subject: slug,
+        before: `v${prep.currentVersion}`,
+        after: `v${prep.nextVersion}`,
+        fromVersion: `v${targetVersion}`,
+        ...(prep.note !== undefined ? { reason: prep.note } : {}),
+      });
+      if (denied !== undefined) return denied;
+    }
+    const result = deps.library.rollback(slug, targetVersion, deps.by(), reason);
+    if (!result.ok) return refused(result);
+    deps.log(`organisation skills: ${deps.by()} rolled back ${slug} to v${targetVersion} (now v${result.skill.version})`);
+    return { status: 200, body: { ...view(), rolledBack: slug, version: result.skill.version, fromVersion: targetVersion } };
   }
   if (route === "POST /api/org-skills/withdraw") {
     const result = deps.library.withdraw(slug, deps.by());

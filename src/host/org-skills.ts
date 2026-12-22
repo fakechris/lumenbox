@@ -57,12 +57,14 @@ export type SkillFiles = Readonly<Record<string, string>>;
 /** One line of the ledger. */
 export interface OrgSkillAct {
   at: string;
-  act: "publish" | "update" | "withdraw" | "require" | "offer" | "decide";
+  act: "publish" | "update" | "rollback" | "withdraw" | "require" | "offer" | "decide";
   slug: string;
   /** The principal who did it (or the operator's key). */
   by: string;
-  /** `publish` and `update`: the version this line makes current, what it holds, and where it came from. */
+  /** `publish`, `update`, and `rollback`: the version this line makes current, what it holds, and where it came from. */
   version?: number;
+  /** `rollback`: the historical version whose snapshot was republished forward (INV-3394). */
+  fromVersion?: number;
   digest?: string;
   name?: string;
   description?: string;
@@ -114,6 +116,19 @@ export interface OrgSkill {
   at: string;
   source: string;
   note?: string;
+}
+
+/** One historical published version of a skill, in ledger order (INV-3394). */
+export interface OrgSkillVersion {
+  version: number;
+  digest: string;
+  by: string;
+  at: string;
+  act: "publish" | "update" | "rollback";
+  source: string;
+  files: string[];
+  note?: string;
+  fromVersion?: number;
 }
 
 export type OrgSkillRefusal = "personal" | "invalid" | "credential" | "unknown" | "unchanged";
@@ -384,6 +399,43 @@ export class OrgSkills {
     return this.readDir(this.versionDir(skill.slug, skill.version), skill.digest);
   }
 
+  /** Every historical published version of `slug` in chronological order (INV-3394). */
+  versions(slug: string): OrgSkillVersion[] {
+    const out: OrgSkillVersion[] = [];
+    for (const line of this.log) {
+      if (line.slug !== slug || line.version === undefined || line.digest === undefined) continue;
+      if (line.act !== "publish" && line.act !== "update" && line.act !== "rollback") continue;
+      out.push({
+        version: line.version,
+        digest: line.digest,
+        by: line.by,
+        at: line.at,
+        act: line.act,
+        source: line.source ?? "upload",
+        files: line.files ?? [],
+        ...(line.note !== undefined ? { note: line.note } : {}),
+        ...(line.fromVersion !== undefined ? { fromVersion: line.fromVersion } : {}),
+      });
+    }
+    return out;
+  }
+
+  /** Display-safe historical versions with any newly vaulted credential text stripped from `note`. */
+  versionsSafe(slug: string): OrgSkillVersion[] {
+    const held = this.held();
+    return this.versions(slug).map(entry => {
+      const { note, ...rest } = entry;
+      return { ...rest, ...(note !== undefined && !hasCredentialText(note, held) ? { note } : {}) };
+    });
+  }
+
+  /** Reads a historical version's files from disk and verifies its recorded digest (INV-3394). */
+  filesAt(slug: string, version: number): SkillFiles | undefined {
+    const entry = this.versions(slug).find(item => item.version === version);
+    if (entry === undefined) return undefined;
+    return this.readDir(this.versionDir(slug, entry.version), entry.digest);
+  }
+
   private readDir(dir: string, digest: string): SkillFiles | undefined {
     if (!existsSync(dir)) return undefined;
     const files: Record<string, string> = {};
@@ -497,6 +549,67 @@ export class OrgSkills {
     return { ok: true, offer: this.offers().find(candidate => candidate.id === id)!, skill: published.skill };
   }
 
+  /**
+   * Validates a forward rollback before mutating state or writing the unified administration ledger.
+   * Enforces credential scanning on `reason` and digest verification on the historical snapshot.
+   */
+  prepareRollback(
+    slug: string,
+    targetVersion: number,
+    reason = "",
+  ):
+    | { ok: true; files: SkillFiles; target: OrgSkillVersion; currentVersion: number; nextVersion: number; note?: string }
+    | { ok: false; code: OrgSkillRefusal; why: string } {
+    if (this.mode() === "single-machine") return { ok: false, code: "personal", why: PERSONAL };
+    if (!Number.isInteger(targetVersion) || targetVersion < 1) {
+      return { ok: false, code: "invalid", why: "Specify a valid positive version number to roll back to." };
+    }
+    const held = this.held();
+    const noteCheck = validateOrgSkillNote(reason, held);
+    if (!noteCheck.ok) return noteCheck;
+    const standing = this.get(slug);
+    if (standing === undefined) return { ok: false, code: "unknown", why: `The organisation has no standing skill ${slug}.` };
+    const target = this.versions(slug).find(entry => entry.version === targetVersion);
+    if (target === undefined) return { ok: false, code: "unknown", why: `${slug} has no recorded version ${targetVersion}.` };
+    const files = this.filesAt(slug, targetVersion);
+    if (files === undefined) {
+      return { ok: false, code: "invalid", why: `Version ${targetVersion} of ${slug} is missing or does not match its recorded digest.` };
+    }
+    const refusal = publishRefusal(slug, files, held);
+    if (refusal !== undefined) return { ok: false, ...refusal };
+    if (standing.digest === target.digest) {
+      return { ok: false, code: "unchanged", why: `${slug} is already identical to version ${targetVersion} (version ${standing.version}).` };
+    }
+    const nextVersion = this.log.reduce((highest, line) => (line.slug === slug && line.version !== undefined ? Math.max(highest, line.version) : highest), 0) + 1;
+    return { ok: true, files, target, currentVersion: standing.version, nextVersion, ...(noteCheck.note !== undefined ? { note: noteCheck.note } : {}) };
+  }
+
+  /**
+   * Rolls `slug` back to `targetVersion` by publishing that historical snapshot forward as a new
+   * version (INV-3394). History stays append-only and all previous version directories remain intact.
+   */
+  rollback(slug: string, targetVersion: number, by: string, reason = ""): OrgSkillResult {
+    const prep = this.prepareRollback(slug, targetVersion, reason);
+    if (!prep.ok) return prep;
+    this.writeVersion(slug, prep.nextVersion, prep.files);
+    const parsed = parseSkillFile(prep.files[SKILL_FILENAME]!);
+    this.append({
+      at: this.now(),
+      act: "rollback",
+      slug,
+      by,
+      version: prep.nextVersion,
+      fromVersion: targetVersion,
+      digest: prep.target.digest,
+      name: parsed.meta.name?.trim() || slug.replace(/-/g, " "),
+      description: (parsed.meta.description ?? "").trim(),
+      files: Object.keys(prep.files).sort(),
+      source: `rollback:v${targetVersion}`,
+      ...(prep.note !== undefined ? { note: prep.note } : {}),
+    });
+    return { ok: true, skill: this.get(slug)! };
+  }
+
   /** Withdraws a skill: it leaves every box at the next sync. Its versions stay here. */
   withdraw(slug: string, by: string): OrgSkillResult {
     if (this.mode() === "single-machine") return { ok: false, code: "personal", why: PERSONAL };
@@ -552,5 +665,5 @@ export class OrgSkills {
 function readable(line: unknown): line is OrgSkillAct {
   if (typeof line !== "object" || line === null) return false;
   const act = line as Partial<OrgSkillAct>;
-  return typeof act.at === "string" && typeof act.slug === "string" && typeof act.by === "string" && ["publish", "update", "withdraw", "require", "offer", "decide"].includes(act.act ?? "");
+  return typeof act.at === "string" && typeof act.slug === "string" && typeof act.by === "string" && ["publish", "update", "rollback", "withdraw", "require", "offer", "decide"].includes(act.act ?? "");
 }
