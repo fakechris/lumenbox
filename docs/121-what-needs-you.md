@@ -117,6 +117,22 @@ generalised, not replaced. The focus popover (`src/web/next-focus-ui.ts:58-134`)
 press that settles it or sets it aside — count the work as done, leave the routine off, dismiss the entry until it happens
 again. A button the host would refuse is not drawn, and work already answered never asks for permission again.
 
+**A request put to one person is theirs** (INV-3422). When a member asks, the board keeps whom the request waits on with the
+request itself (`TaskWait.on`), and every surface reads that one fact: the list, the card in the conversation, the work's
+panel, the phone and the chat. A shared sandbox shares the place of work, its files and the conversation; it does not share a
+person's decisions, and neither does managing the installation.
+
+- Only the person it waits on answers it, puts it off or moves its card. The board decides, so no door can differ.
+- Anybody else who can open the conversation may still write: what they write stays on the work as a remark, the member can
+  use it, and it settles nothing. The request stays on its person's list with the answers it offered.
+- A request that names no person (an agent asked for the work) is read as it was. Nothing here says everybody may answer it.
+- On a personal installation there is one person, at the page and in every chat.
+- What was asked and the answers offered are the kept fields (`wait`, `choice`), never the newest line of the history: a
+  flag, a nudge or a remark written afterwards takes no button away.
+
+There is no way to answer on somebody's behalf and no setting for one. Work handed over, a question put to a whole team and
+a duty rota are different things, each needing its own record, and none exists yet.
+
 ## 5. When acceptance exists
 
 **Confirm / Send back is offered only for work that was set up to be accepted**, and nowhere else:

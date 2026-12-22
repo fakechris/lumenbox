@@ -481,7 +481,7 @@ function receiptsAmong() {
  * the host picks it (person-word.ts). Never a result to accept, nor what is not a request on a task (a consent, a secret).
  */
 function typedAnswers() {
-  var asked = function (row) { return ((row.history || []).filter(function (change) { return change.by === row.assigneeId && change.status === "blocked"; }).pop() || row).at || ""; };
+  var asked = function (row) { return (row.wait && row.wait.at) || ""; };
   var rows = taskRows().filter(function (row) { return waitsHere(row) && row.ask && row.status === "blocked"; });
   return rows.sort(function (a, b) { return String(asked(b)).localeCompare(String(asked(a))); })[0] || null;
 }

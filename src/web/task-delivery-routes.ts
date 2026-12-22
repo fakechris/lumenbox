@@ -1,5 +1,5 @@
 import { mandateHeld } from "../host/mandate.ts";
-import { choiceOf } from "../host/task-meaning.ts";
+import { answersWait, choiceOf, openWait } from "../host/task-meaning.ts";
 import { receiptOf } from "../host/person-word.ts";
 import { apiError } from "./api-error.ts";
 /** The web and channels use the same explicit domain command as the model tool. */
@@ -40,6 +40,18 @@ function reaches(board: TaskStore, task: Task, by: string, mayReadAgent: (agentI
 }
 
 /**
+ * Whether what this person says on the task answers its request (INV-3422): they are whom the wait is on, as the board reads it
+ * (task-meaning.ts `answersWait`). The page offers the answer buttons to nobody else, and the board keeps anybody else's
+ * words as a remark. A request that names nobody is judged as it always was, by who asked for the work: naming nobody is
+ * not "anybody may".
+ */
+export function mayAnswer(board: Pick<TaskStore, "sameActor">, task: Task, by: string, person?: string): boolean {
+  const on = openWait(task)?.on;
+  if (on === undefined) return by === "web" || task.requester === by || task.requester === person;
+  return answersWait({ on }, by, board.sameActor) || (person !== undefined && answersWait({ on }, person, board.sameActor));
+}
+
+/**
  * What stops `POST /api/tasks/update` before it changes anything, if anything does: blockers a person sets must
  * name real tasks and make no cycle (INV-1740), and a person closing an agent's task must reach its agents (`reaches`).
  * Out of reach reads as no such task.
@@ -55,7 +67,7 @@ export function updateRefusal(
     const choice = task && choiceOf(task);
     if (!task || !choice || choice.id !== body.choiceId || receiptOf(task) || mandateHeld(task) ||
         typeof body.note !== "string" || !choice.options.includes(body.note) ||
-        (by !== "web" && task.requester !== by && task.requester !== person)) {
+        !mayAnswer(board, task, by, person)) {
       return { status: 409, body: apiError("task-choice-stale") };
     }
   }

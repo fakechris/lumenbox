@@ -29,6 +29,7 @@ export const UI_NEXT_PRESS: Record<string, readonly [string, string]> = {
   "ui.next.panel.markDoneFailed": ["未能结束这项工作。请查看面板里的最新状态，再决定是否继续或停止。", "Couldn't close this work. Check its latest status in the panel before deciding whether to continue or stop it."],
   "ui.next.need.answerThere": ["去对话里回答", "Answer in its conversation"],
   "ui.next.need.notNeeded": ["不需要了", "No longer needed"],
+  "ui.next.need.notYours": ["这个请求在等提出这项工作的人回答。你可以在对话里补充，不能替对方回答或推迟。", "This waits on the person the work is for. You can add to the conversation; answering or putting it off is theirs."],
   "ui.next.need.title.notNeeded": ["结束这件事：{name}不再做它，也不再等你。", "Ends this: {name} stops working on it and stops waiting for you."],
   "ui.next.need.waited": ["已经等了{n}天。如果答案已经不重要，可以选“不需要了”。", "Waiting for {n} days. If the answer no longer matters, choose No longer needed."],
   "ui.next.done.markedDone": ["已算作完成", "Counted as done"],

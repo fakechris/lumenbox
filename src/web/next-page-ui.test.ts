@@ -383,7 +383,7 @@ test("one word per row: whose move it is decides the word (docs/99 §4)", () => 
   assert.equal(word("waiting", "scheduled", "doing"), "waiting");
   assert.equal(word("waiting", "plan", "doing"), "running", "between two slices of its own it is still being worked on");
   assert.equal(word("waiting", "dependency"), "waiting");
-  const paused = { ...row("needs", "plan"), reading: { phase: "needs", pausedReason: "continuations" as const }, history: [{ options: ["continue"] }] };
+  const paused = { ...row("needs", "plan"), reading: { phase: "needs", pausedReason: "continuations" as const }, choice: { options: ["continue"] } };
   assert.equal(nextLogic.nextStateOf(paused).key, "paused", "a reached limit takes precedence over an unfinished plan");
   assert.equal(nextLogic.nextGroupOf("paused", true), "others", "a limit reached is not a question to answer");
   assert.equal(nextLogic.nextNeedOf(paused), undefined);
@@ -3448,7 +3448,8 @@ test("a request the agent wrote is the card: its title, its sentences, and the b
   const replyOn = (row: { id: string }) => { need.replying = row.id; };
   const replyBelow = pageFunction("replyBelow", { ...shared, typedAnswers: () => newest, replyOn, stopReplying: () => { need.replying = ""; }, $: () => ({ focus: () => { focused++; } }) });
   const needActs = pageFunction("needActs", { ...shared, nextNeedOf: nextLogic.nextNeedOf, laterButton, sayNeed, replyOn, replyBelow, wireSplitMenu: wireSplit() });
-  const needInto = pageFunction("needInto", { ...shared, nextNeedOf: nextLogic.nextNeedOf, askBlock, askBrief, receiptLine, embedInto, needActs });
+  const askedNote = pageFunction("askedNote", {});
+  const needInto = pageFunction("needInto", { ...shared, nextNeedOf: nextLogic.nextNeedOf, askedNote, askBlock, askBrief, receiptLine, embedInto, needActs });
   const needCard = pageFunction("needCard", { ...shared, needInto, openPanel: () => {} }) as (row: unknown) => Fake;
   const sent = (): [string, Record<string, unknown>] => JSON.parse(JSON.stringify(posted.pop())); // the page's own objects, as plain ones
   const buttons = (card: Fake) => card.kids.find(kid => kid.cls === "acts")!.kids;
@@ -3497,7 +3498,7 @@ test("a request the agent wrote is the card: its title, its sentences, and the b
   assert.equal(closed.kids[0]!.kids[1]!.text, `ui.next.receipt.lapsed(${act.ask!.title})`, "with nobody's words, what it was about");
 
   // A go-ahead: the two outcomes in the agent's words, and a refusal that may say why.
-  const release = { ...base, id: "t2", title: "Renewal notices", ask: splitAsk("Please approve: Send the renewal notice to 214 customers\nWhy you: It goes out under your name.").ask, history: [{ options: ["Send it", "Don't send"] }] };
+  const release = { ...base, id: "t2", title: "Renewal notices", ask: splitAsk("Please approve: Send the renewal notice to 214 customers\nWhy you: It goes out under your name.").ask, choice: { options: ["Send it", "Don't send"] } };
   assert.equal(nextLogic.nextNeedOf(release), "release");
   const relBtns = buttons(needCard(release));
   assert.deepEqual([[relBtns[0]!.text, relBtns[0]!.title], [relBtns[1]!.kids[0]!.text, relBtns[1]!.kids[0]!.title]], [["Send it", "ui.next.need.title.yes(Mia)"], ["Don't send", "ui.next.need.title.no(Mia)"]], "the buttons say what will happen, with snooze folded into the secondary split button");
@@ -3512,14 +3513,14 @@ test("a request the agent wrote is the card: its title, its sentences, and the b
   need.refusing = "t2"; why.value = "the price list is not final";
   await press(buttons(refusing)[0]!);
   assert.equal(sent()[1].note, "Don't sendui.next.need.say.reason(the price list is not final)", "the reason goes with the refusal");
-  const plain = { ...release, history: [{}] }, plainBtns = buttons(needCard(plain));
+  const plain = { ...release, choice: undefined }, plainBtns = buttons(needCard(plain));
   assert.deepEqual([plainBtns[0]!.text, plainBtns[1]!.kids[0]!.text, plainBtns[2]!.text], ["ui.next.act.approve", "ui.next.act.deny", "ui.next.need.reply"], "no outcomes named: the plain pair with snooze folded in split menu");
   await press(buttons(needCard(plain))[0]!);
   assert.equal(sent()[1].note, "ui.next.act.approve");
 
   // Words only the person can give (INV-2384): asked something in a chat, you reply. The card says so where "Done" would be;
   // Remind me later stays; the button puts the cursor in the box, and on an older request marks the box as replying to it.
-  const tell = { ...base, id: "t4", title: "New agent", ask: splitAsk("请告诉我：新 agent 叫什么名字\n为什么是你：名字由你定。").ask, history: [{ by: "mia", status: "blocked", at: "2026-11-19T10:00:00.000Z" }] as { by: string; status: string; at: string; options?: string[] }[] };
+  const tell = { ...base, id: "t4", title: "New agent", ask: splitAsk("请告诉我：新 agent 叫什么名字\n为什么是你：名字由你定。").ask, wait: { at: "2026-11-19T10:00:00.000Z" } };
   assert.equal(nextLogic.nextNeedOf(tell), "tell");
   const telling = needCard(tell), below = buttons(telling)[0]!;
   assert.deepEqual(words(telling), ["ui.next.need.replyBelow", "ui.next.act.snooze"], "no \"Done\" and no Reply: Reply below leads its one row of buttons, the box below is the answer");
@@ -3534,19 +3535,28 @@ test("a request the agent wrote is the card: its title, its sentences, and the b
   assert.ok(!tellPanel.kids.find(kid => kid.cls === "acts")!.kids.some(kid => kid.text === "ui.next.need.replyBelow"), "the panel has no box under it to reply in");
 
   // Nothing written by the agent: its note, or the fixed sentence, and the answers it offered, as before.
-  const silent = { ...base, id: "t3", title: "Pick a region", history: [{ note: "Which region should the bucket live in?", options: ["eu-west-1", "us-east-1"] }] };
+  const silent = { ...base, id: "t3", title: "Pick a region", choice: { note: "Which region should the bucket live in?", options: ["eu-west-1", "us-east-1"] } };
   assert.equal(nextLogic.nextNeedOf(silent), "answer");
   const fallback = needCard(silent);
   assert.equal(fallback.kids[0]!.text, "ui.next.need.head(Mia)");
   assert.ok(seen(fallback).some(kid => kid.text === "Which region should the bucket live in?"), "the note as it was written");
-  assert.ok(seen(needCard({ ...silent, history: [{ options: ["eu-west-1"] }] }) as Fake).some(kid => kid.text === "ui.wr.reason.needs"), "and with no note, the fixed sentence");
+  assert.ok(seen(needCard({ ...silent, choice: { options: ["eu-west-1"] } }) as Fake).some(kid => kid.text === "ui.wr.reason.needs"), "and with no note, the fixed sentence");
   assert.deepEqual(buttons(fallback).map(kid => kid.text), ["eu-west-1", "us-east-1", "ui.next.need.reply", "ui.next.act.snooze"]);
   await press(buttons(fallback)[1]!);
   assert.equal(sent()[1].note, "us-east-1", "an answer is said as it reads");
 
+  // The request and its answers are what the board kept with it (INV-3422): a line written after the ask takes nothing away,
+  // and a request put to somebody else is read here without the buttons that would answer or put it off for them.
+  const afterFlag = needCard({ ...silent, history: [{ by: "supervisor-1", note: "flagged for a person: nobody has looked" }] });
+  assert.ok(seen(afterFlag as Fake).some(kid => kid.text === "Which region should the bucket live in?"), "still what was asked");
+  assert.deepEqual(buttons(afterFlag).map(kid => kid.text).slice(0, 2), ["eu-west-1", "us-east-1"], "and still its answers");
+  const theirs = el("div"); needInto(theirs, { ...silent, mayAnswer: false }, true);
+  assert.equal(theirs.kids.some(kid => kid.cls === "acts"), false, "somebody else's request: nothing to press");
+  assert.ok(seen(theirs).some(kid => kid.text === "ui.next.need.notYours"), "and a line saying whose it is to answer");
+
   // What decides the family, and what is not a request at all.
   assert.equal(nextLogic.nextNeedOf({ status: "review", reading: { phase: "review" }, ask: { kind: "approve" } }), "delivery", "a result to look at keeps confirm and send back, whatever its title was named");
-  assert.equal(nextLogic.nextNeedOf({ status: "blocked", reading: { phase: "needs" }, history: [{}] }), undefined, "work parked by a failure has nothing to press");
+  assert.equal(nextLogic.nextNeedOf({ status: "blocked", reading: { phase: "needs" } }), undefined, "work parked by a failure has nothing to press");
   assert.equal(nextLogic.nextNeedOf({ status: "doing", reading: { phase: "working" }, ask: { kind: "act" } }), undefined);
 
   // "Later" is a few ready times, and the one pressed is when the work is asked about again.
@@ -3613,7 +3623,7 @@ test("a request the agent wrote is the card: its title, its sentences, and the b
   assert.equal(pane.style.overflowAnchor, "");
   // What typing below answers (INV-2384): the newest request for words still waiting here, as the host picks it; never a request to act.
   const typedAnswers = pageFunction("typedAnswers", { ...world, waitsHere }) as () => { id: string } | null;
-  const asking = (id: string, at: string) => ({ ...tell, id, history: [{ by: "mia", status: "blocked", at }] as { by: string; status: string; at: string; options?: string[] }[] });
+  const asking = (id: string, at: string) => ({ ...tell, id, wait: { at } });
   page.rows = [act, asking("t5", "2026-11-19T10:10:00.000Z"), asking("t6", "2026-11-19T10:20:00.000Z"), { ...asking("t7", "2026-11-19T10:30:00.000Z"), snoozeUntil: "2999-01-01T00:00:00.000Z" }];
   assert.equal(typedAnswers()?.id, "t6", "the newest on show, not the one put off");
   page.rows = [act, result];

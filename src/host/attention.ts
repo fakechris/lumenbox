@@ -25,7 +25,7 @@ import { taskAudience } from "./task-audience.ts";
 import { isLive, type Task } from "./tasks.ts";
 import { questionFor, type WatchedQuestion } from "./question-expiry.ts"; import { agentCaseText, questionLeanText } from "./consent-case.ts";
 import { describeStale, mandateHeld } from "./mandate.ts";
-import { currentFlag } from "./task-flag.ts"; import { choiceOf } from "./task-meaning.ts";
+import { currentFlag } from "./task-flag.ts"; import { choiceOf, openWait } from "./task-meaning.ts";
 import { claimedButNotDelivered } from "./task-deliverables.ts";
 import { DOCKER_WORK } from "./box-paths.ts"; import { openBlockers } from "./task-deps.ts";
 import { missedRoutineSend, type Draft } from "./outbox-drafts.ts";
@@ -643,6 +643,8 @@ export function attentionFor(input: AttentionInput): Attention {
     }
     // What the member wrote for the person (INV-1923, person-ask.ts) is what the item says, in its words; one the person put off is not asked again until then.
     const later = task.snoozeUntil !== undefined && Date.parse(task.snoozeUntil) > now, ask = askOf(task);
+    // Whom its request waits on, as the wait recorded it when the member asked (INV-3422); work that asked nothing waits on whoever asked for it.
+    const waitsFor = openWait(task)?.on ?? task.requester;
     // Credentials the work needs and the vault lacks (INV-2880): the task was stopped before it started, and it starts by itself when
     // they are given (credential-waits.ts `recheck`). They are the requester's to give; the page keeps the card that says which.
     if (CredentialWaits.waiting(task) && !later && isMe(task.requester)) {
@@ -668,7 +670,7 @@ export function attentionFor(input: AttentionInput): Attention {
     // A blocked task whose member wrote a request is that request, also when it offered no answers; the card draws its buttons from what is in the way.
     if (ask !== undefined && later) continue;
     const answered = task.status === "blocked" && receiptOf(task) !== undefined; // the person has said their word: the member's move now (person-word.ts)
-    if (!answered && ask !== undefined && task.status === "blocked" && stages[task.id]?.startsWith("person/") === true && stale === undefined && isMe(task.requester)) {
+    if (!answered && ask !== undefined && task.status === "blocked" && stages[task.id]?.startsWith("person/") === true && stale === undefined && isMe(waitsFor)) {
       const to = task.assigneeId !== undefined ? { with: input.nameOf(task.assigneeId), answer: { agentId: task.assigneeId, conversation: task.conversation ?? "main" } } : {};
       mine.push({ kind: "question", ref: task.id, stage: stages[task.id], title: ask.title, detail: askLines(ask).slice(1).join(" · "), ask, ignored: { code: "work-waits" }, ...to });
       continue;
@@ -676,7 +678,7 @@ export function attentionFor(input: AttentionInput): Attention {
     // The work waits on whoever its open question was put to: a question somebody else in the sandbox was asked is not mine to answer (INV-2329).
     const open = questionsOn(task, input.questions), asked = choiceOf(task), asksMe = asked !== undefined;
     const askedElsewhere = !asksMe && open.length > 0 && open.every(question => { const to = questionFor(question); return to !== undefined && !isMe(to); });
-    if (!answered && !askedElsewhere && stages[task.id] === "person/answer" && stale === undefined && isMe(task.requester)) {
+    if (!answered && !askedElsewhere && stages[task.id] === "person/answer" && stale === undefined && isMe(waitsFor)) {
       if (!asksMe && open.length > 0) continue; // the question it waits on is listed above as itself: one thing to answer, counted once
       mine.push({ kind: "question", ref: task.id, stage: stages[task.id], ...said("choose", { title: task.title }), ignored: { code: "work-waits" },
         ...(asked ? { choice: { id: asked.id, question: asked.note || task.title } } : {}),
@@ -744,7 +746,7 @@ export function attentionFor(input: AttentionInput): Attention {
     if (task === undefined) continue;
     if (item.agentId === undefined && task.assigneeId !== undefined) item.agentId = task.assigneeId;
     item.at ??= taskAnchor(task);
-    if (item.for === undefined && isDecision(item)) item.for = item.kind === "reauthorize" ? task.mandate?.by ?? task.requester : task.requester;
+    if (item.for === undefined && isDecision(item)) item.for = item.kind === "reauthorize" ? task.mandate?.by ?? task.requester : item.kind === "question" ? openWait(task)?.on ?? task.requester : task.requester;
   }
 
   // Soonest deadline first, because that is the order a person would choose; anything

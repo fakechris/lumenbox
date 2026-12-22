@@ -78,6 +78,16 @@ export function personMayDrive(principals: Pick<Principals, "byId">, id: string,
 }
 
 /**
+ * Whether the writer is the person a record kept (INV-3422): both are roster ids — the one written on the record when it
+ * was made, the one the writer's door found — and they are equal, or the record's was folded into the writer's by a
+ * merge. A one-person installation holds one person under every name. Nothing here asks who holds a sign-in: a record
+ * that kept one is nobody's, whoever signs in under it today.
+ */
+export function recordIsFor(principals: Pick<Principals, "byId" | "list" | "installation">, kept: string, by: string): boolean {
+  return kept === by || principals.installation().mode === "single-machine" || recordPerson(principals, kept) === by;
+}
+
+/**
  * Whether the person a task's mandate names may still command work. The mandate keeps the roster id of who asked, and that
  * is the only thing looked up: a name that is nobody's id on the roster commands nothing, whoever signs in under it today
  * (INV-3420). On a personal installation the page signed in as nobody is its owner at this machine, under the name "web",

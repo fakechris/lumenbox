@@ -119,6 +119,9 @@ function sayNeed(row, text, attachments) {
   });
 }
 
+/** What the agent wrote when it asked, as the board keeps it with the request: never the newest line, which may be anybody's (INV-3422). */
+function askedNote(row) { return (row.choice && row.choice.note) || (row.wait && !row.wait.left && row.wait.note) || ""; }
+
 /**
  * Fills a box with what is asked on a piece of work and the buttons that answer it: the agent's own
  * sentences where it wrote them, else what it noted, or the fixed sentence where it noted nothing. Used by the card
@@ -126,14 +129,14 @@ function sayNeed(row, text, attachments) {
  * running paragraph, the panel the same sentences under their names.
  */
 function needInto(box, row, listed) {
-  var ask = row.ask, last = (row.history || [])[(row.history || []).length - 1] || {};
+  var ask = row.ask, asked = askedNote(row);
   // Answered, and the agent has not moved yet: the one line it became, in place of the request and its buttons.
   if (row.receipt && row.status === "blocked") { box.appendChild(receiptLine(row)); return; }
   // On the card all of it is "more": the title says what to do, and the agent has just said the rest in the thread (INV-2422).
   var words = listed ? box : cardMore(box);
   if (ask && listed) box.appendChild(askBlock(ask));
   else if (ask) askBrief(words, ask);
-  else words.appendChild(last.note ? rich(last.note, "report") : el("div", "why", t("ui.wr.reason.needs")));
+  else words.appendChild(asked ? rich(asked, "report") : el("div", "why", t("ui.wr.reason.needs")));
   if (!listed) embedInto(words, row); // the panel lists what was handed over under its own heading
   needActs(box, row, !listed); // Reply is the card's in the conversation, where the box it fills is
 }
@@ -143,8 +146,10 @@ function needInto(box, row, listed) {
  * row all draw them from here (INV-2189), so a decision looks and works the same wherever it is met.
  */
 function needActs(box, row, reply) {
-  var family = nextNeedOf(row), last = (row.history || [])[(row.history || []).length - 1] || {}, name = agentName(row.assigneeId), acts = el("div", "acts");
-  var options = last.options || [];
+  var family = nextNeedOf(row), name = agentName(row.assigneeId), acts = el("div", "acts");
+  var options = (row.choice && row.choice.options) || (row.wait && row.wait.options) || [];
+  // A request put to somebody else is theirs to answer and to put off (INV-3422): here it is read, and spoken to in the conversation.
+  if (row.status === "blocked" && row.mayAnswer === false) { box.appendChild(el("div", "why", t("ui.next.need.notYours"))); return; }
   if (need.refusing === row.id) {
     // Refusing may carry a sentence of why, which the agent reads with the refusal; it is not required.
     var why = el("input"), no = el("button", "act-danger", options[1] || t("ui.next.act.deny")), back = el("button", "act", t("ui.next.act.cancel"));

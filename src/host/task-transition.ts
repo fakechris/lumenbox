@@ -34,7 +34,7 @@ import { notReady } from "./task-deps.ts";
 import { clampDescription, dueOf } from "./task-fields.ts";
 import { type NewTaskChange, withChange } from "./task-history.ts";
 import type { Level } from "./autonomy-level.ts";
-import { type BlockedFor, blockedFor, keepMeaning } from "./task-meaning.ts";
+import { answersWait, type BlockedFor, blockedFor, keepMeaning, openWait, type SameActor } from "./task-meaning.ts";
 import type { Task, TaskChange, TaskRecovery, TaskStatus } from "./tasks.ts";
 
 /** Kept on each task so a snapshot stays one line, not a graph; a note holds a delivery and a request to the person in full (INV-1923). */
@@ -103,6 +103,8 @@ export type Door = TaskMove["door"];
 export interface TransitionWorld {
   tasks?: { get(id: string): Task | undefined };
   agents?: TaskAgents | undefined;
+  /** Whether a kept id and a writer's id name one person; absent, only the same id does (task-meaning.ts). */
+  sameActor?: SameActor | undefined;
 }
 
 /** A move that was not made: the sentence for whoever asked, and the rule that refused it. */
@@ -283,6 +285,12 @@ function update(task: Task, changes: TaskUpdate, by: string, run: string | undef
   const origin: TaskChangeOrigin = changes.origin ?? resolveOrigin(by, task.assigneeId, world.agents?.has(by) === true);
   if (origin === "agent" && changes.level !== undefined && changes.level > (task.level ?? 4))
     return refuse("scope", "Only a person may widen the task scope.");
+  // A request put to one person is theirs to put off or to move on from (INV-3422): somebody else setting it aside, or taking the
+  // card off "blocked", would take it off their list unseen. Ending it has its own gate above, and so has a review: who may
+  // accept or send back is the reviewer's and the requester's, decided there.
+  const waits = (changes.snoozeUntil || status !== undefined) && origin === "person" ? openWait(task, id => world.agents?.has(id) === true) : undefined;
+  if (waits?.for === "blocked" && !answersWait(waits, by, world.sameActor))
+    return refuse("wait-is-its-person's", `${task.id} waits on ${waits.on}: only they can answer it, put it off or move it. What you write on it stays on the work as a remark.`);
   const said = changes.note !== undefined && changes.note.trim() !== "";
   const change: NewTaskChange = {
     ...(changes.delivery ? { delivery: changes.delivery } : {}),
@@ -615,7 +623,7 @@ export function transition(task: Task, move: TaskMove, by: string, now: Date, wo
   const moved = through(task, move, by, now, world);
   if ("refused" in moved) return moved;
   const blocked = move.door === "update" && moved.task.status === "blocked" && move.changes.status === "blocked" ? move.changes.blockedFor : undefined;
-  return { ...moved, task: keepMeaning(task, settle(task, moved.task), id => world.agents?.has(id) === true, blocked) };
+  return { ...moved, task: keepMeaning(task, settle(task, moved.task), id => world.agents?.has(id) === true, blocked, world.sameActor) };
 }
 
 /** What a move that changed the status took off the card, kept on the line that moved it (INV-2851). */

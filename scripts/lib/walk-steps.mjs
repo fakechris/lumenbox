@@ -116,9 +116,21 @@ export const STEPS = [
       await c.page.setExtraHTTPHeaders({ "x-agentbox-user": "web:other" });
       await c.open();
       c.nonOwnerQuestionPin = await pinCopy(unsentReply.question.title);
+      // Somebody else who can open the conversation writes on the request and tries to set it aside (INV-3422).
+      const asOther = { "x-agentbox-user": "web:other" }, questionNow = async () => (await c.get("/api/tasks/item?task=" + unsentReply.question.id)).task;
+      await c.api("/api/tasks/update", { id: unsentReply.question.id, note: "Looks fine to me." }, asOther).catch(() => undefined);
+      await c.api("/api/tasks/update", { id: unsentReply.question.id, snoozeUntil: new Date(Date.now() + 3600_000).toISOString() }, asOther).catch(() => undefined);
+      c.questionAfterOther = await questionNow();
+      c.otherMayAnswer = (await c.page.evaluate(async id => (await (await fetch("/api/tasks/item?task=" + id)).json()).task.mayAnswer, unsentReply.question.id));
       await c.page.setExtraHTTPHeaders({ "x-agentbox-user": linkedSignIn });
       await c.open();
       c.ownerPinAsks = await pin(unsentReply.question.title).getByText(c.t("ui.next.state.answer"), { exact: true }).isVisible();
+      await c.page.locator("#needs").click();
+      const ownerQuestion = c.page.locator("#view .row").filter({ hasText: "Approve the draft?" }).first();
+      await ownerQuestion.waitFor({ state: "visible" });
+      c.ownerAnswerButtons = await ownerQuestion.locator("button", { hasText: /^(Yes|No)$/ }).allTextContents();
+      await c.open();
+      c.ownerMayAnswer = await c.page.evaluate(async id => (await (await fetch("/api/tasks/list?ids=" + id)).json()).tasks[0], unsentReply.question.id);
       c.ownerFailurePin = await pinCopy(unsentReply.failedWork);
       await c.api("/api/tasks/update", { id: unsentReply.question.id, status: "dropped" });
       await c.open();
@@ -145,6 +157,12 @@ export const STEPS = [
       ...[c.viewerFailurePin, c.ownerFailurePin].flatMap(text => want(text && !inc(text, c.t("ui.next.state.answer")),
         `a failed reply's task must not ask for an answer: "${text}"`)),
       ...want(c.ownerPinAsks, "the question waiting on the writable owner must ask them for an answer"),
+      ...want(c.questionAfterOther.status === "blocked" && c.questionAfterOther.snoozeUntil === undefined && c.questionAfterOther.wait?.answer === undefined && c.questionAfterOther.receipt === undefined,
+        `somebody else's line or put-off settled a request that waits on its person: ${JSON.stringify([c.questionAfterOther.status, c.questionAfterOther.snoozeUntil, c.questionAfterOther.wait])}`),
+      ...want(String(c.ownerAnswerButtons) === "Yes,No", `after somebody else's line the page still draws the request and its answers for the person asked: ${c.ownerAnswerButtons}`),
+      ...want(c.otherMayAnswer === false, "the page tells somebody else the request is theirs to answer"),
+      ...want(c.ownerMayAnswer?.mayAnswer === true && String(c.ownerMayAnswer?.choice?.options) === "Yes,No" && c.ownerMayAnswer?.history?.[0]?.note === "Looks fine to me.",
+        `after somebody else's line the person asked is still offered the answers: ${JSON.stringify([c.ownerMayAnswer?.mayAnswer, c.ownerMayAnswer?.choice, c.ownerMayAnswer?.history])}`),
       ...want(!c.replyStillOwed, "the discarded reply still waits after reloading"),
       ...want(inc(c.discardedWorkPin, c.t("ui.next.state.stuck")) && inc(c.discardedWorkPin, c.t("ui.next.line.blocker.failed")),
         `the discarded reply's work should explain the failure rather than wait on somebody: "${c.discardedWorkPin}"`),

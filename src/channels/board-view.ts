@@ -15,6 +15,7 @@
 
 import { isLive, type Task } from "../host/tasks.ts";
 import { askLines, askOf } from "../host/person-ask.ts";
+import { choiceOf, openWait } from "../host/task-meaning.ts";
 
 /** One task as a board line shows it. `title` is already clamped for display. */
 export interface BoardTaskLine {
@@ -128,7 +129,8 @@ export function blockedAnnouncement(task: Task): string | undefined {
   // What the member wrote for the person is said as it wrote it: the lines the page card shows (INV-1923, person-ask.ts).
   const ask = askOf(task);
   if (ask !== undefined) return `${task.id}「${task.title}」\n${askLines(ask).join("\n")}`;
-  const note = last?.note;
+  // What was asked, as the board keeps it with the request; with no request kept, the line that blocked it. Never a later line: that may be the person's own answer (INV-3422).
+  const note = choiceOf(task)?.note ?? openWait(task)?.note ?? (last?.status === "blocked" ? last.note : undefined);
   return `${task.id}「${task.title}」卡住了,要人来搭把手${
     note !== undefined ? `:${note}` : "。"
   }`;

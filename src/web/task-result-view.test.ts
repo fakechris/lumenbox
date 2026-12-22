@@ -91,7 +91,8 @@ test("only a current choice can answer the original task, once", () => {
   const answer = (choiceId: string, who = "alice") => updateRefusal(board, task.id, "", undefined, who, () => true, { choiceId, note: "Yes" });
   assert.equal(answer("old")?.status, 409);
   assert.equal(answer(id, "elsewhere")?.status, 409);
-  assert.equal(answer(id), undefined);
+  board.update(task.id, { note: "I would stop." }, "elsewhere"); // somebody else's line on the work: a remark, not the answer (INV-3422)
+  assert.equal(answer(id), undefined, "the choice still stands for the person it was put to");
   board.update(task.id, { note: "Yes" }, "alice");
   assert.equal(answer(id)?.status, 409);
 });

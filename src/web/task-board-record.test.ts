@@ -22,3 +22,11 @@ test("a request answered with files and no words is drawn as the files, not as t
   const long = taskBoardRecord(board.get(task.id)!, undefined, id => id === "mia").receipt as { text: string; handed?: { name: string }[] };
   assert.deepEqual([long.text, long.handed?.length, long.handed?.at(-1)?.name], ["These are the reports for the quarter.", 10, "quarterly-report-9.pdf"]);
 });
+
+test("a list row says what is asked and of whom from the kept fields: a later line on the work takes neither away (INV-3422)", () => {
+  const board = new TaskStore(null), task = board.create({ title: "Licence", requester: "ada", assigneeId: "mia" })!;
+  board.update(task.id, { status: "blocked", note: "Which licence?", options: ["MIT", "Apache"] }, "mia");
+  board.update(task.id, { note: "The subsidiary has one." }, "bo");
+  const row = taskBoardRecord(board.get(task.id)!, undefined, id => id === "mia");
+  assert.deepEqual([row.history[0]!.note, row.choice?.options, row.choice?.note, row.wait?.on, row.wait?.answer], ["The subsidiary has one.", ["MIT", "Apache"], "Which licence?", "ada", undefined]);
+});

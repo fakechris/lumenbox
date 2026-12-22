@@ -21,6 +21,8 @@
  * policy ledger, so a prompt that keeps trying to announce an unfinished draft leaves a trail.
  */
 
+import { choiceOf } from "./task-meaning.ts";
+
 export type OutboundPurpose =
   | { kind: "result"; taskId: string }
   | { kind: "attention"; ref: string; question: string }
@@ -102,8 +104,7 @@ export function describePurpose(purpose: OutboundPurpose): string {
 }
 
 /** The question a blocked task puts to its person, as the board card words it; undefined for any other task. */
-export function blockedQuestion(task: { id: string; title: string; status: string; history: readonly { note?: string; options?: readonly string[] }[] } | undefined): string | undefined {
-  if (task === undefined || task.status !== "blocked") return undefined;
-  const last = task.history.at(-1);
-  return last?.note === undefined || last.options === undefined || last.options.length === 0 ? undefined : `${task.id}「${task.title}」卡住了：${last.note}`;
+export function blockedQuestion(task: Parameters<typeof choiceOf>[0] & { id: string; title: string } | undefined): string | undefined {
+  const asked = task === undefined ? undefined : choiceOf(task); // the answers it offers while they stand, as the board keeps them (INV-3422)
+  return asked?.note === undefined ? undefined : `${task!.id}「${task!.title}」卡住了：${asked.note}`;
 }
