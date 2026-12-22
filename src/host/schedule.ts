@@ -16,7 +16,7 @@ import { hostDown, missedWindows, type NamedStall, type RoutineStall, RoutineSta
 import { listenerPrompt, routineOffered, routineToolScope, triggerPrompt } from "./routine-prompt.ts";
 import { RoutineIncidents, webhookAlert } from "./routine-incidents.ts";
 import { RoutineRouteBindings } from "./routine-route-bindings.ts";
-import { prepareGuidance } from "./routine-learning.ts";
+import { finishedReview, prepareGuidance } from "./routine-learning.ts";
 import { RoutineRevisions } from "./routine-revisions.ts";
 import { reportedLine, routineConversation, runRecord } from "./routine-session.ts";
 export { listenerPrompt, triggerPrompt } from "./routine-prompt.ts";
@@ -385,7 +385,7 @@ export class Scheduler {
       ...(run.trigger === "event" ? { channel: "match" in skill ? "listener" : "webhook" } : {}),
     }, asked);
     const prepared = prepareGuidance(run, agent, prompt, triggerLength, definition, skill.process, this.revisions,
-      !!this.deps.requestHelp || !!assigned.length, () => this.reviewRuns(run.key, Infinity), this.records);
+      !!this.deps.requestHelp || !!assigned.length || started.deliver === "main", () => this.reviewRuns(run.key, Infinity), this.records);
     prompt = prepared.prompt;
     if (!this.record(run.key, "started", { run: run.id, agent, conversation, ...(definition ? { definition } : {}), ...(run.toolScope ? { scope: run.toolScope } : {}), trigger: run.trigger, ...(run.source ? { source: run.source } : {}),
       runnerSelection: skill.runAs === undefined ? "default" : "explicit",
@@ -439,12 +439,11 @@ export class Scheduler {
         const retrying = inspect || tookNothing(outcome.code) ? undefined : this.live.retryOwed(run.key, outcome, started.retry);
         const ids = this.checks.covered(started, assigned, outcome.result, run.declared?.alertIds);
         if (!this.record(run.key, "finished", { boot,
+          ...finishedReview(run, outcome.result),
           ...(run.authority ? { authority: run.authority.stamp } : {}),
-          ...(run.declared?.reviewedReceipts && run.declared.outcome === outcome.result ? { reviewedReceipts: run.declared.reviewedReceipts } : {}),
           ...(assigned.length || ids.length ? { outcomeAlerts: ids } : {}),
           run: run.id, ...(retrying !== undefined ? { retrying } : {}),
           agent, ...(run.models?.length ? { models: run.models } : {}),
-          ...(outcome.result === "blocked" && run.declared?.outcome === "blocked" ? { declaredBlocked: true } : {}),
           ...(outcome.result !== undefined ? { result: outcome.result } : {}),
           ...(outcome.code !== undefined ? { code: outcome.code } : {}), ...(outcome.reason !== undefined ? { reason: outcome.reason.slice(0, 300) } : {}),
           ...(outcome.said !== undefined ? { said: outcome.said } : {}),

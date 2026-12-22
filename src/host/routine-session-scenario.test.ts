@@ -428,11 +428,14 @@ test("main can use a reviewed Markdown read, keep the links on replay and fall b
   const { toDisplayEntries } = await import("../web/transcript.ts");
   const { RoutineResultLedger } = await import("./routine-resolve.ts");
   const dir = tempDir("edition-"), path = "/home/box/work/edition.md", report = "See [order](https://example.org/7).\n";
-  let step = 0;
+  const progress = { object: "a".repeat(64), version: 2, remaining: 7 };
+  const side = "/home/box/work/progress.json";
+  let step = -1;
   const result = await runEpisode({
-    team: [{ name: "Nova" }], says: [], files: { [path]: report },
+    team: [{ name: "Nova" }], says: [], files: { [path]: report, [side]: JSON.stringify({ reviewProgress: progress }) },
     script: () => {
       switch (step++) {
+        case -1: return { call: "read_file", input: { path: side } };
         case 0: return { call: "read_file", input: { path } };
         case 1:
         case 3: return { call: "ReportRoutineOutcome", input: { outcome: "done", mainReport: path } };
@@ -453,6 +456,10 @@ test("main can use a reviewed Markdown read, keep the links on replay and fall b
       for (let i = 0; i < 2; i++) {
         assert.deepEqual(await scheduler.runNow("digest"), { ok: true });
         await world.settled();
+        const observed = scheduler.reviewRuns("digest")[0]?.followup;
+        assert.deepEqual(observed?.progress, i === 0 ? progress : undefined);
+        assert.equal(observed?.main, "report");
+        assert.equal(scheduler.runs("digest")[0]?.followup, undefined);
         const delivered = ledger.lastFor("digest");
         assert.equal(delivered?.delivered, true);
         const receipt = delivered.reportFile;

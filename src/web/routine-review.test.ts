@@ -15,7 +15,8 @@ async function fixture(repeated = false, plain = false) {
   const files = { "SKILL.md": plain ? "Check stock" : "---\nprocess: Inventory\n---\nCheck stock", "check.sh": "old" };
   const hook = { slug: "watch", boxId: "ops", name: "Watch", path: "/watch", webhook: true, ...processOf(parseSkillFile(files["SKILL.md"])) };
   const entries: unknown[] = [], prompts: string[] = [], model: string[] = [];
-  const state = { by: "owner", sends: 0, revoked: 0, fail: false, hold: false };
+  const reports: import("../host/routine-resolve.ts").RoutineResultRecord[] = [];
+  const state = { by: "owner", offline: false, sends: 0, revoked: 0, fail: false, hold: false };
   let release: () => void = () => {};
   const boot = () => new Scheduler({
     path, definition: async () => routineContentHash(files), homeBox: () => "home", defaultAgent: () => "ada", due: async () => [], hooked: async () => [hook],
@@ -24,6 +25,8 @@ async function fixture(repeated = false, plain = false) {
     runAndSay: async (_a, text, _tools, _slug, run) => {
       prompts.push(text);
       const turnId = run!.id;
+      reports.push({ id: turnId, agentId: "ada", source: run!.source!, at: new Date().toISOString(), slug: "watch",
+        deliver: "main", text: "private report", sha256: "digest", delivered: true, verdict: "push_now", reason: "private" });
       entries.push({ role: "user", text, causedBy: [run!.source!.messageId], turnId },
         { role: "assistant", turnId, blocks: [{ type: "tool_use", id: "read", name: "read_file", input: { path: "orders.json" } }] },
         { role: "user", turnId, blocks: [{ type: "tool_result", tool_use_id: "read", content: [{ type: "text", text: "recorded value " + prompts.length }] }] },
@@ -41,6 +44,10 @@ async function fixture(repeated = false, plain = false) {
   const review = async (action: string, fields = {}) => routineReview(scheduler, { slug: "watch", boxId: "ops", action, ...fields }, {
     person: () => state.by, owner: () => "owner", allowed: (agent, box) => agent === "ada" && box === "ops",
     resolve: async () => ({ boxId: "ops", files, contentHash: hash(), dir: "/watch", slug: "watch" }),
+    results: () => {
+      if (state.offline) throw new Error("unavailable");
+      return reports;
+    },
     entries: () => entries, revoke: () => { state.revoked++; },
     draft: async (_, text) => {
       model.push(text);
@@ -63,6 +70,9 @@ test("replay is isolated, approval is versioned and rollback preserves incident 
   const result = await f.review("compare", inspect.body);
   assert.equal(result.status, 200);
   assert.equal(f.model.length, 5);
+  assert.match(f.model[0]!, /"textStatus":"delivered"/);
+  assert.doesNotMatch(f.model[0]!, /private report/);
+  assert.ok(f.model.slice(1).every(p => !p.includes('"followup"')));
   assert.ok(!f.model[0]!.includes("CONTROL-M31"));
   assert.ok(f.model.slice(1).every(p => !p.includes("historical answer")));
   assert.match(f.model[1]!, /recorded value/);
@@ -359,4 +369,13 @@ test("a verified routine without a process can learn and simulate, never activat
   assert.equal(scheduler.revisions.history(f.scope).length, 0);
   f.state.by = "someone";
   assert.equal((await f.review("inspect")).status, 403);
+});
+
+test("an unavailable results ledger does not prevent the original comparison", async () => {
+  const f = await fixture();
+  f.state.offline = true;
+  const inspect = await f.review("inspect");
+  assert.equal(inspect.status, 200);
+  assert.equal((await f.review("compare", inspect.body)).status, 200);
+  assert.doesNotMatch(f.model[0]!, /"followup"/);
 });
