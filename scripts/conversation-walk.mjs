@@ -74,8 +74,12 @@ async function walk(lang, browser, words, steps, env) {
     // the second of two quick messages stayed in the box (INV-3384).
     send: async (text, recorded = text) => {
       if (await page.locator("#need-focus").isVisible()) await page.keyboard.press("Escape");
-      await page.fill("#composer-text", text); await page.keyboard.press("Enter"); c.said.push(recorded);
-      await until(page, () => page.evaluate(() => typeof chatComposer !== "object" || !chatComposer.pending.has(chatComposer.key)), 15000, 25);
+      await page.fill("#composer-text", text);
+      const key = await page.evaluate(() => chatComposer.key); // the conversation this message is sent in
+      await page.keyboard.press("Enter"); c.said.push(recorded);
+      if (!await until(page, () => page.evaluate(key => !chatComposer.pending.has(key), key), 15000, 25)) {
+        throw new Error(`sending "${text}" in ${key} was not answered within 15 s`);
+      }
       await page.waitForTimeout(250);
     },
     idle: async () => { await settle(page, c.quiet); await page.waitForTimeout(500); },
