@@ -296,12 +296,11 @@ export class AgentBus {
    */
   private settle(agent: AgentRecord, inbound: readonly InboundMessage[], custody: TurnCustody, outcome: TurnOutcome): void {
     switch (outcome.how) {
-      case "completed": case "budget": case "interrupted":
-        custody.consume();
-        return;
-      case "not_started":
-        custody.drop(outcome.code);
-        return;
+      case "completed": case "budget": custody.consume(); return;
+      case "interrupted":
+        // Cut short and not tried again: whoever asked is told, as for a failure, or their request waits for an answer that cannot come (INV-3483).
+        custody.consume(); this.notifySenders(agent, inbound, outcome.reason ?? `stopped by ${outcome.by}`, true); return;
+      case "not_started": custody.drop(outcome.code); return;
       case "preempted": {
         // Tried again ahead of what arrived meanwhile, in the order sent; only what is out of retries is told to its sender.
         const { again, spent } = afterPreemption(inbound);
@@ -331,7 +330,7 @@ export class AgentBus {
    * notification about a notification is how a failing agent turns into a broadcast storm. Sent as
    * `system` for the same reason — nothing generated here can generate more of itself.
    */
-  private notifySenders(agent: AgentRecord, inbound: readonly InboundMessage[], reason: string): void {
+  private notifySenders(agent: AgentRecord, inbound: readonly InboundMessage[], reason: string, stopped = false): void {
     const senders = new Set(
       inbound
         .filter(message => message.fromId !== "user" && message.fromId !== SYSTEM_SENDER)
@@ -351,7 +350,7 @@ export class AgentBus {
         id: randomUUID(),
         fromId: SYSTEM_SENDER,
         fromName: SYSTEM_SENDER,
-        text: unfinishedNote(agent.profile.name, theirs, reason),
+        text: unfinishedNote(agent.profile.name, theirs, reason, stopped),
         priority: false,
         receivedAt: new Date().toISOString(),
       });
