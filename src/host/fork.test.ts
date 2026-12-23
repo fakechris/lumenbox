@@ -33,7 +33,7 @@ useTempDirCleanup();
 function harness(recorded = false) {
   const root = tempDir("agentbox-fork-");
   const pendingWork = recorded ? new PendingWork(join(root, "pending-work.jsonl")) : undefined;
-  if (pendingWork) pendingWork.forks = new ForkEvents();
+  if (pendingWork) pendingWork.forks = new ForkEvents(join(root, "fork-events.jsonl"));
   const registry = new AgentRegistry(root);
   const agent = registry.create({ name: "Ada" });
   const seen: { conversation: string; text: string }[] = [];
