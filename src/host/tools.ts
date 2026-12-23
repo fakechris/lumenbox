@@ -382,6 +382,7 @@ export interface ToolContext extends TellContext, CommentsContext {
   /** Built-ins this turn offers only through the lookup pair (INV-1341): found and called by name, gated as themselves. */
   deferredTools?: readonly Anthropic.Tool[];
   offeredTools?: readonly Anthropic.Tool[];
+  ownRuns?: (slug: string) => string;
   /** What kind of box the agent's is (an attached one cannot reach the host's loopback), and its work directory: with the kind, where an engine's files go (box-paths.ts). */
   boxKind?: "docker" | "attached" | "host";
   boxWorkDir?: string; /** The engines the box's image carries (INV-2359); absent when it does not say, and then every preset. */ boxEngines?: readonly string[];
@@ -1497,16 +1498,12 @@ export function buildTools(
     {
       name: "ReadHistory",
       description:
-        "Search or read the recorded history of a conversation — what was actually said, what was " +
-        "called, and what came back. Useful when the start of a conversation has been summarised " +
-        "to fit: the originals were kept, and a summary is a paraphrase. Also how you check what a " +
-        "teammate actually did rather than taking their account of it. Returns a bounded, compact " +
-        "reading with entry anchors (#42, or e1#42 once a conversation has started over with /new), " +
-        "not the raw content, so it will not undo the summarising. Pass an anchor as around to read " +
-        "a longer excerpt and its neighbours. Only the transcript is searched.",
+        "Read conversation history or inspect your own scheduled runs first when diagnosing a missed task. " +
+        "Use the returned conversation IDs for transcripts. Read compact anchored excerpts (#42 or e1#42 after reset); pass around for context. Search matches transcript words only.",
       input_schema: {
         type: "object",
         properties: {
+          runs: { type: "string", description: "Own scheduled runs: slug or * for recent results, child conversations and receipts." },
           conversation: { type: "string", description: "An explicit earlier conversation to inspect; omitted reads this work. Use main for earlier team-room work." },
           search: {
             type: "string",
@@ -2374,17 +2371,23 @@ export async function dispatchTool(
   const target = executionTarget(name, input);
   // The lookup surface and a Run's own reporting endpoint are injected by the
   // host, independently of the agent's configurable capabilities.
-  const hostEndpoint = target === "FindMcpTool" || (owner && !context.routineParent && target === ROUTINE_OUTCOME_TOOL);
-  const expired = () => !currentExecution(context.executionCheck, hostEndpoint ? undefined : target) ||
-    !!(context.routineParent?.runId || context.routineRunId) && (owner?.state !== "taken" || owner.resources?.active === false || routineOwner(context) !== owner);
-  const stopped = { text: "Execution or tool grant is no longer active.", outcome: "refused", isError: true } as const;
-  if (expired()) return stopped;
-  const scope = owner?.toolScope;
-  if (owner && context.routineParent && context.childTools && !context.childTools.includes(executionTarget(name, input)) &&
-      !(name === "FindMcpTool" && routineAllowsGatewayTool(name, new Set(context.childTools), context.deferredTools ?? []))) return stopped;
-  if (scope && !scope.includes(executionTarget(name, input)) &&
-      !(name === "FindMcpTool" && routineAllowsGatewayTool(name, new Set(scope), context.deferredTools ?? [])))
-    return { text: "This tool is outside the current routine's scope.", outcome: "refused", isError: true };
+  const lookup = name === "FindMcpTool" && context.offeredTools?.some(t => t.name === name);
+  const hostEndpoint = lookup || (owner && !context.routineParent && name === ROUTINE_OUTCOME_TOOL);
+  const expired = () => inactive() || (!hostEndpoint && !currentExecution(context.executionCheck, target));
+  const inactive = () => !currentExecution(context.executionCheck) || !!(context.routineParent?.runId || context.routineRunId) &&
+    (owner?.state !== "taken" || owner.resources?.active === false || routineOwner(context) !== owner);
+  const refused = (text: string) => ({ text, outcome: "refused", isError: true } as const);
+  const stopped = () => refused(inactive() ? "Execution is no longer active." :
+    "This tool is outside the current task grant. Continue with available tools or report the specific gap.");
+  if (inactive()) return stopped();
+  if (context.routineParent && target === ROUTINE_OUTCOME_TOOL)
+    return refused("The parent records the routine outcome. Return your evidence to it.");
+  if (expired()) return stopped();
+  for (const scope of [owner && context.routineParent ? context.childTools : undefined, owner?.toolScope]) {
+    if (scope && !scope.includes(target) && !lookup &&
+        !(name === "FindMcpTool" && routineAllowsGatewayTool(name, new Set(scope), context.deferredTools ?? [])))
+      return refused("This tool is outside the routine's scope. Continue with available tools or return the specific gap.");
+  }
   if (name === "UseMcpTool" && context.deferredTools?.some(tool => tool.name === executionTarget(name, input))) {
     return dispatchTool(executionTarget(name, input), (input.arguments ?? {}) as Record<string, unknown>, context);
   }
@@ -2419,14 +2422,14 @@ export async function dispatchTool(
   });
   // This computer's tools ask the gate themselves, once, after deciding what is reachable (local-tools.ts); never in a fork.
   if (isLocalCall(name) && !isForkConversation(context.conversation)) {
-    if (expired()) return stopped;
+    if (expired()) return stopped();
     return routineAction(owner, name, input, () => localTool(name, input, context,
       { box: boxOfAgent(context), unavailable: HOST_EXECUTION_UNAVAILABLE, ...callFor(context) }));
   }
   // SendRoutineMessage checks the same request once it has the verified definition and destination.
   const batch = name === "computer" || name === "RunOperation" ? await prepareDesktop(name, context, input, boxOfAgent(context)?.id) : {};
   if ("text" in batch) return batch;
-  if (expired()) return stopped;
+  if (expired()) return stopped();
   if (batch.finding) {
     if (!context.policy) return { text: "Desktop input requires approval.", isError: true };
     gated.request.irreversible = batch.finding; gated.request.desktopBatch = true;
@@ -2456,7 +2459,7 @@ export async function dispatchTool(
     catch (error) { return { text: error instanceof Error ? error.message : String(error), isError: true, unavailable: name }; }
   }
 
-  if (expired()) return stopped;
+  if (expired()) return stopped();
   // The transport writes its own durable pending receipt before it can send.
   if (name === ROUTINE_OUTBOUND_TOOL && owner?.incident) {
     owner.reconcile = true;
@@ -4387,6 +4390,11 @@ async function invokeTool(name: string, input: Record<string, unknown>, context:
     }
 
     case "ReadHistory": {
+      if (input.runs !== undefined) {
+        if (!context.ownRuns || context.side || context.audit || input.agent !== undefined)
+          return { text: "Only your own run history is available in a regular turn.", isError: true };
+        return { text: context.ownRuns(String(input.runs)) };
+      }
       const who = String(input.agent ?? "").trim();
       // A teammate's history is readable on purpose: everyone here shares a box and a filesystem
       // already, `private` is documented as accident prevention rather than a boundary, and the
@@ -4887,13 +4895,15 @@ async function invokeTool(name: string, input: Record<string, unknown>, context:
         ...(typeof input.pattern === "string" ? { pattern: input.pattern } : {}),
       };
       const requested = query.tool?.trim().toLowerCase();
+      if (context.routineParent && requested === "reportroutineoutcome")
+        return { text: "The parent records the routine outcome. Complete the assigned work and return evidence." };
       if (requested && (!query.server || query.server === "built-in")) {
         const direct = context.offeredTools?.find(tool => RESIDENT_TOOLS.has(tool.name) && tool.name.toLowerCase() === requested);
         if (direct) return { text: `${direct.name} is already in your tool list. Call it directly, not through UseMcpTool.` };
       }
       // One catalog (INV-1341): the deferred built-ins first, then the external services.
       const builtIn = describeDeferred(context.deferredTools ?? [], query);
-      if (context.mcp === undefined) return builtIn !== undefined ? { text: builtIn } : { text: "No external services are connected.", isError: true };
+      if (context.mcp === undefined) return { text: builtIn ?? "No match in this task’s catalog. Continue with the available tools." };
       const external = context.mcp.describeTools(query, resolveAllowedMcpTools(context.allowedMcpTools));
       return { text: builtIn === undefined ? external : query.tool !== undefined ? builtIn : `${builtIn}\n\n${external}` };
     }

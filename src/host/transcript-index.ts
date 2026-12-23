@@ -263,7 +263,23 @@ export class TranscriptIndex {
   /** True once closed; the next `transcriptIndexFor` opens the file again. */
   closed = false;
 
+  private pending?: ReturnType<typeof setTimeout>;
+  /** Finish a bounded batch after a short search. Never spin on a stalled file. */
+  private resume(registry: AgentRegistry, remaining = 24) {
+    if (this.pending || this.closed || remaining === 0) return;
+    this.pending = setTimeout(() => {
+      delete this.pending;
+      if (this.closed) return;
+      try {
+        const before = this.sql("SELECT total_changes() AS n").get()?.n;
+        if (this.refresh(registry, this.now() + 100) && this.sql("SELECT total_changes() AS n").get()?.n !== before) this.resume(registry, remaining - 1);
+      } catch { /* A later search retries from the durable offset. */ }
+    }, 250);
+    this.pending.unref();
+  }
+
   close(): void {
+    clearTimeout(this.pending);
     if (this.closed) return;
     this.closed = true;
     this.statements.clear();
@@ -395,7 +411,7 @@ export class TranscriptIndex {
     const agents = [...names.keys()].filter(id => query.agents === undefined || query.agents.includes(id));
     const incomplete: { behind?: number; reached?: string } = {};
     const behind = this.refresh(registry, started + budget * 0.6);
-    if (behind > 0) incomplete.behind = behind;
+    if (behind > 0) { incomplete.behind = behind; this.resume(registry); }
     if (agents.length === 0) return { hits: [], more: false, ...(behind > 0 ? { incomplete } : {}) };
 
     const kinds = query.kinds !== undefined && query.kinds.length > 0 ? query.kinds : HIT_KINDS.filter(kind => !INJECTED_KINDS.has(kind));
@@ -485,15 +501,20 @@ function sourcesOf(registry: AgentRegistry): Source[] {
   const sources: Source[] = [];
   for (const agent of registry.list()) {
     const ids = new Set([MAIN_CONVERSATION]);
-    try {
-      for (const entry of readdirSync(join(registry.dirFor(agent.id), CONVERSATIONS_DIRNAME), { withFileTypes: true })) {
-        if (entry.name.endsWith(".heard.jsonl")) continue;
-        if (entry.isFile() && entry.name.endsWith(".jsonl")) ids.add(entry.name.slice(0, -".jsonl".length));
-        else if (entry.isDirectory() && entry.name.endsWith(".jsonl.epochs")) ids.add(entry.name.slice(0, -".jsonl.epochs".length));
-      }
-    } catch {
-      // No other conversations yet.
-    }
+    const visit = (prefix: string) => {
+      try {
+        const dir = join(registry.dirFor(agent.id), CONVERSATIONS_DIRNAME, prefix);
+        for (const entry of readdirSync(dir, { withFileTypes: true })) {
+          const key = prefix + entry.name;
+          if (entry.isDirectory() && ["routine", "fork", "fork/routine"].includes(key)) visit(key + "/");
+          if (entry.name.endsWith(".heard.jsonl")) continue;
+          if (prefix && !/^[a-zA-Z0-9_-]+\.jsonl(?:\.epochs)?$/.test(entry.name)) continue;
+          if (entry.isFile() && key.endsWith(".jsonl")) ids.add(key.slice(0, -".jsonl".length));
+          else if (entry.isDirectory() && key.endsWith(".jsonl.epochs")) ids.add(key.slice(0, -".jsonl.epochs".length));
+        }
+      } catch { /* No readable conversations here. */ }
+    };
+    visit("");
     for (const id of ids) if (WORK_PROJECTION.test(id)) ids.delete(id);
     for (const conversation of ids) {
       try {

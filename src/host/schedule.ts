@@ -1,3 +1,5 @@
+import type { AgentRegistry } from "../agents/registry.ts";
+import { selfRuns, childErrors } from "./self-runs.ts";
 /**
  * A routine runs under its current owner, budget, scope and policy. Triggers
  * never imply human consent. One run holds the routine at a time.
@@ -44,8 +46,6 @@ import { decideRunner, newRunner } from "./routine-runner.ts";
 import { closesRetry, LiveRuns, type RunToken } from "./routine-runs-live.ts";
 import { agentboxHome } from "../config.ts";
 export { ONCE_GRACE_MS, describeSchedule, isDue, knownTimezone, nextFire, parseSchedule, wallClock, type Schedule } from "./schedule-time.ts";
-
-// ── running them ──────────────────────────────────────────────────────────────────────
 
 /** The run ledger shares the transcripts' and usage log's lifetime, volume and backup. */
 export function scheduleLogPath(): string {
@@ -158,17 +158,11 @@ export class Scheduler {
     return this.live.persist(key, event, extra, fields =>
       this.remember(this.ledger.append(key, event, this.now().toISOString(), fields)));
   }
-  keyOf(routine: { slug: string; boxId?: string | undefined }): string {
-    return this.ledger.key(routine);
-  }
+  keyOf(routine: { slug: string; boxId?: string | undefined }): string { return this.ledger.key(routine); }
 
   private key(routine: { slug: string; boxId?: string | undefined }): string { return this.ledger.keep(routine); }
 
-  /**
-   * Observe mode (INV-1458): the trigger fired and this is what would have run. Recorded on the
-   * run history and the policy ledger, nothing started, no chat told. The schedule still advances,
-   * so a person reading the record sees each window the routine would have taken.
-   */
+  /** Observe records the trigger and advances the schedule without starting work (INV-1458). */
   private observe(skill: { slug: string; name: string; boxId?: string }, agent: string, would: string): void {
     this.record(this.key(skill), "observed", { agent, would });
     this.deps.observed?.(skill.slug, would);
@@ -181,14 +175,19 @@ export class Scheduler {
       .map(record => ({ at: record.at, would: record.would ?? "", ...(record.agent !== undefined ? { agent: record.agent } : {}) })); // the page names the agent (INV-2398)
   }
 
+  turnReads(agent: string, boxId: string, registry: AgentRegistry) {
+    return {
+      routineRunOf: (c: string, id?: string) => this.liveRunIn(c, id),
+      ownRuns: (slug: string) => selfRuns(this.records, name => this.keyOf({ slug: name, boxId }), key => this.runs(key), agent, slug,
+        id => childErrors(registry.readContextTranscriptsByEpoch(agent, id))),
+    };
+  }
   /** Like runs(), including report receipts that arrived after a run ended. */
   reportHistory() { return [...this.reportRecords.values()]; }
   inFlight(key: string) { return this.live.running(key); }
 
   /** One routine's runs by its key, newest first (INV-1665). */
-  runs(key: string, limit = 20): RoutineRun[] {
-    return runsOf(this.records, key, { limit, running: this.live.running(key) });
-  }
+  runs(key: string, limit = 20): RoutineRun[] { return runsOf(this.records, key, { limit, running: this.live.running(key) }); }
 
   /** Include the original trigger references only for same-owner learning, not the public run list. */
   reviewRuns(key: string, limit = 100): RoutineRun[] {
