@@ -489,6 +489,13 @@ id: one that a newer request set aside stays set aside while it is owed somethin
 that has drained, without first becoming the current one again. A stop is a cancellation, with its
 own record and its own repair at start; a done card a person stopped is never read as completed.
 
+**A turn that will not answer says so (INV-3483).** A request that asked a colleague is owed an
+answer until one comes or the colleague's turn ends without one. A turn that failed told whoever
+sent its messages; a turn that was interrupted is not tried again either, and tells them the same
+way, in the same place (`notifySenders`, bus.ts), saying it was stopped rather than that it failed.
+Without it a request waited for good on a colleague the host itself had stopped — as it stops what
+runs under a card counted done.
+
 - *The request.* A turn that fails while opening, or returns before it opens, never reaches the
   place that settles its request. The bus's one exit settles it then: waiting, interrupted, with
   the reason. The fact read is a request still `running` after its own turn ended; a turn that
