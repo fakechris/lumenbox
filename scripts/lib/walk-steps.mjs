@@ -312,12 +312,14 @@ export const STEPS = [
       const cols = c.page.locator(".ctx-col"), before = await c.page.evaluate(() => document.querySelector(".ctx").textContent);
       await cols.last().click();
       await c.page.waitForSelector(".ctx-open .call-card", { timeout: 10000 });
-      c.context = { before, notable: await c.page.locator(".ctx-notable").count(), count: await cols.count(), pressed: await c.page.locator('.ctx-col[aria-pressed="true"]').count() };
+      const headline = await c.page.locator(".ctx-open .call-context > summary").first().textContent({ timeout: 5000 });
+      c.context = { headline, before, notable: await c.page.locator(".ctx-notable").count(), count: await cols.count(), pressed: await c.page.locator('.ctx-col[aria-pressed="true"]').count() };
       await c.page.locator(".ctx-open > button").click();
       c.context.back = await c.page.evaluate(() => document.activeElement?.classList.contains("ctx-col") === true);
       await entry.click(); await time.locator("> button").click(); await time.evaluate(node => { node.open = false; });
     },
     expect: async c => [
+      ...want(/^(上下文|Context) · /.test(c.context.headline), "missing per-call context figures or event"),
       ...want(c.context.count > 0, "no request is drawn"),
       ...want(!/undefined|NaN/.test(c.context.before), `a missing figure is shown raw: ${c.context.before}`),
       ...want(c.context.notable === 0, `an ordinary conversation is said to be worth a look: ${c.context.before}`),

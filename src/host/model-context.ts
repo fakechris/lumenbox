@@ -8,6 +8,7 @@ import type { MemoryRecall } from "./memory.ts";
 
 interface Reduction {
   outcome: "summary" | "trim" | "notSaved" | "images";
+  check?: { entries: number; maxEntries: number; tokens: number; threshold: number };
   covers: number; tokensBefore?: number; tokensAfter?: number; ms?: number;
 }
 function memory(selection: MemoryRecall) {
@@ -19,13 +20,15 @@ function memory(selection: MemoryRecall) {
 export function contextObserver(personal: MemoryRecall, shared: MemoryRecall) {
   let previous: { system: string; tools: string; messages: number; model: string } | undefined;
   const reductions: Reduction[] = [];
+  let preparing = false;
   const sources = new HistorySources();
   return {
+    preparing() { preparing = true; },
     said: sources.said.bind(sources),
     images(covers: number) { reductions.push({ outcome: "images", covers }); },
-    reduced(event: Omit<Reduction, "outcome"> & { summarised: boolean }, saved: boolean) {
+    reduced(event: Omit<Reduction, "outcome"> & { summarised: boolean }, saved: boolean, check?: Reduction["check"]) {
       const { covers, tokensBefore, tokensAfter, ms } = event;
-      reductions.push({ outcome: !saved ? "notSaved" : event.summarised ? "summary" : "trim", covers, tokensBefore, tokensAfter, ms });
+      reductions.push({ outcome: !saved ? "notSaved" : event.summarised ? "summary" : "trim", covers, tokensBefore, tokensAfter, ms, ...(check ? { check } : {}) });
     },
     snapshot(system: string | readonly { text?: string }[], tools: readonly unknown[], sent: readonly Anthropic.MessageParam[],
       estimate: { total: number; floor: number }, route: Exclude<WindowRoute, string>, history: readonly HistoryEntry[]) {
@@ -45,10 +48,11 @@ export function contextObserver(personal: MemoryRecall, shared: MemoryRecall) {
           parts: sources.parts(sent, history),
           // What the threshold is compared with: the history estimate after the wire's own calibration.
           compared: calibratedTokens(wire, estimate.total) - calibratedTokens(wire, estimate.floor),
+          ...(preparing ? { preparing: true as const } : {}),
           trigger: policy.triggerTokens, triggerSource: source, ...(held ? { triggerHeld: true as const } : {}),
           window: knownContextWindow(route), windowSource: contextWindowSource(route), messages, change, personal: memory(personal), shared: memory(shared), reductions: reductions.splice(0),
         };
-      } catch { previous = undefined; reductions.length = 0; return undefined; }
+      } catch { previous = undefined; reductions.length = 0; return undefined; } finally { preparing = false; }
     },
   };
 }
