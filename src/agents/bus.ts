@@ -895,7 +895,7 @@ export class AgentBus {
       // Closing, in order: each message gets its fate; the conversation is free; then the one terminal event, after the
       // active flag is cleared (INV-770). A fate that cannot be written fails the turn: its messages stay admitted.
       try { if (turn.custody !== undefined) this.settle(agent, turn.inbound, turn.custody, outcome); } catch (error) { outcome = failed(error); }
-      if (turn.started !== undefined) settleLeftRunning(this.workAttention, agentId, turn.inbound[0]?.work, outcome);
+      if (turn.started !== undefined) outcome = settleLeftRunning(this.workAttention, agentId, turn.inbound[0]?.work, outcome);
       if (outcome.how === "failed") this.failures.set(key, outcome.error);
       if (turn.started !== undefined) this.exits.ended(turn.started, outcome, turn.custody!.settled(), options.unattended ? this.queuedCount(agentId, conversation) : undefined);
       if (outcome.how !== "failed") return;

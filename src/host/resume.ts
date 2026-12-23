@@ -1,5 +1,5 @@
 import type { AuditContext } from "./audit-context.ts";
-import { runEnds, type RunEnd } from "./run-ends.ts";
+import { runEndsKept, type RunEnd } from "./run-ends.ts";
 import type { TurnOutcome } from "../agents/turn-outcome.ts";
 import { ExecutionArchives } from "./execution-archives.ts";
 import { randomUUID } from "node:crypto";
@@ -609,7 +609,7 @@ export class TurnLedger {
   }
 
   /** The turns one message set off and how they ended (run-ends.ts): what a routine's result and cost are read from. */
-  turnsOf(messageId: string): { ids: Set<string>; ends: RunEnd[] } { return runEnds(this.read(), messageId); }
+  turnsOf(messageId: string): { ids: Set<string>; ends: RunEnd[] } { return runEndsKept(this.read(), this.archived, messageId); }
   /** How the newest of those turns ended, as it wrote it: what "was my run cut off" is asked of (INV-2850, INV-3423). Undefined while it runs. */
   outcomeOf(messageId: string): TurnOutcome | undefined { return this.turnsOf(messageId).ends.at(-1)?.outcome; }
 
@@ -660,11 +660,12 @@ export class TurnLedger {
    *
    * Only called with nothing outstanding, so every line being moved is a settled one.
    */
+  private archived?: string; // where this process last moved its settled lines: read when the live file no longer knows a run (run-ends.ts)
   private compact(): void {
     if (this.path === undefined) return;
     try {
       const archive = archiveSettled(this.path, this.readLines());
-      this.executionArchives.capture(archive);
+      this.executionArchives.capture(archive); this.archived = archive ?? this.archived;
       const temp = `${this.path}.${process.pid}.tmp`;
       writeFileSync(temp, "", "utf8");
       renameSync(temp, this.path);

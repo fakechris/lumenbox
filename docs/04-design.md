@@ -441,7 +441,9 @@ ending out again:
 - *The request.* A turn that fails while opening, or returns before it opens, never reaches the
   place that settles its request. The bus's one exit settles it then: waiting, interrupted, with
   the reason. The fact read is a request still `running` after its own turn ended; a turn that
-  closed itself always leaves it something else. The message is kept and the next start takes it up.
+  closed itself always leaves it something else. After a failure while opening the message is kept
+  and the next start takes it up; a turn that returned without opening has dropped its message, and
+  nothing is replayed.
 - *The exception list.* A turn's failure is closed by a turn that completed for the same task, and
   by nothing else: a turn cut at a budget, stopped, waiting on a person or never started has not
   shown the failure is over, and neither has another task's turn in the same conversation.

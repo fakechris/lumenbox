@@ -247,7 +247,7 @@ export class ExceptionLedger {
   /**
    * A job is grouped by command for display. Recovery must identify the actual job; a turn by its conversation; a delivery by its chat; a routine by its slug.
    */
-  succeeded(match: { jobId?: string; alertIds?: string[]; routineDone?: boolean; kind: ExceptionKind; subject: string; agent?: string; conversation?: string; skipped?: true; task?: string; note?: string }): ExceptionEntry[] {
+  succeeded(match: { jobId?: string; alertIds?: string[]; routineDone?: boolean; kind: ExceptionKind; subject: string; agent?: string; conversation?: string; skipped?: true; task?: string; retry?: true; note?: string }): ExceptionEntry[] {
     // A turn's failure is over when the task it failed on completes a turn, not when anything else in the conversation does (INV-3423).
     const task = match.kind !== "turn" ? undefined : match.task ?? (match.agent !== undefined && match.conversation !== undefined ? this.options.taskOf?.(match.agent, match.conversation) : undefined);
     const matching = this.list().filter(entry =>
@@ -255,7 +255,8 @@ export class ExceptionLedger {
       (!entry.help || match.routineDone === true && (!entry.help.alertId || match.alertIds?.includes(entry.help.alertId))) && (entry.urgent !== true || entry.skip !== undefined) &&
       entry.resolvedAt === undefined && entry.kind === match.kind && entry.subject === match.subject && (match.skipped !== true || entry.skip !== undefined) &&
       (match.agent === undefined || entry.agent === match.agent) && (match.conversation === undefined || entry.conversation === match.conversation) &&
-      (match.kind !== "turn" || entry.task === undefined || entry.task === task)
+      // A Retry is the failed turn tried again by a person's press: it runs as a message of its own, under whatever task that opens.
+      (match.kind !== "turn" || entry.task === undefined || entry.task === task || match.retry === true)
     );
     // One failure window can cover many alerts. Closing part of it must not emit a recovery.
     const covered = new Set(match.alertIds);
@@ -464,9 +465,16 @@ export function noteJobEnd(ledger: ExceptionLedger, job: { agentId: string; conv
  * waiting on a person has not shown that the failure is over. A turn every message of which is background — a routine's,
  * a job's wake — is counted by its own source, so one failure is not two lines.
  */
-export function noteTurnEnd(ledger: ExceptionLedger, agentId: string, conversation: string, inbound: readonly { lane?: string }[], outcome: TurnOutcome, task?: string): void {
+/** The origin a Retry's message carries (the page's Retry on a failed turn): the turn it starts is that failure tried again. */
+export const RETRY_ORIGIN = "host:retry";
+
+export function noteTurnEnd(ledger: ExceptionLedger, agentId: string, conversation: string, inbound: readonly { lane?: string; origin?: string }[], outcome: TurnOutcome, task?: string): void {
   try {
-    if (outcome.how === "completed" && (outcome.as === "done" || outcome.as === "silent")) { ledger.succeeded({ kind: "turn", subject: conversation, agent: agentId, conversation, ...(task !== undefined ? { task } : {}) }); return; }
+    if (outcome.how === "completed" && (outcome.as === "done" || outcome.as === "silent")) {
+      const retry = inbound.some(message => message.origin === RETRY_ORIGIN);
+      ledger.succeeded({ kind: "turn", subject: conversation, agent: agentId, conversation, ...(task !== undefined ? { task } : {}), ...(retry ? { retry: true as const } : {}) });
+      return;
+    }
     if (outcome.how !== "failed" || (inbound.length > 0 && inbound.every(message => message.lane === "background"))) return;
     ledger.failed({ kind: "turn", agent: agentId, conversation, subject: conversation, reason: outcome.error, ...(task !== undefined ? { task } : {}) });
   } catch (failure) {
@@ -475,7 +483,7 @@ export function noteTurnEnd(ledger: ExceptionLedger, agentId: string, conversati
 }
 
 /** `noteTurnEnd` for one turn, as the runner calls it: with the outcome, and what the turn said it was for when it closed itself. */
-export const turnEnds = (ledger: ExceptionLedger, agentId: string, conversation: string, inbound: readonly { lane?: string }[]) =>
+export const turnEnds = (ledger: ExceptionLedger, agentId: string, conversation: string, inbound: readonly { lane?: string; origin?: string }[]) =>
   (outcome: TurnOutcome, end?: { taskId?: string }): void => noteTurnEnd(ledger, agentId, conversation, inbound, outcome, end?.taskId);
 
 /**

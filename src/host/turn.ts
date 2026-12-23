@@ -1230,6 +1230,7 @@ async function runContextTurn(agent: AgentRecord, inbound: readonly InboundMessa
   const audit = admittedAudit(inbound);
   const auditValid = () => !audit || !!audit.planId && !!deps.tasks?.get(audit.taskId) && auditCurrent(audit, agent.id, conversation, deps.tasks) && deps.resultChecks?.active(deps.tasks.get(audit.taskId)!, audit.planId, agent.id) === true;
   if ((isAuditConversation(conversation) || inbound.some(message => message.origin === "host:audit")) && (!audit || !auditValid())) return;
+  const asked = signal; // who interrupted and why is kept under the signal the turn was given, not the one a deadline is joined to
   if (audit?.planId) { const task = deps.tasks!.get(audit.taskId)!; const deadline = deps.resultChecks!.snapshot(task).plans.find(plan => plan.id === audit.planId)!.deadline; signal = AbortSignal.any([signal, AbortSignal.timeout(Math.max(1, deadline - Date.now()))]); }
   const contextMode = registry.contextMode(agent.id, conversation);
   const clean = contextMode === "clean";
@@ -1409,7 +1410,8 @@ async function runContextTurn(agent: AgentRecord, inbound: readonly InboundMessa
     deps.tasks?.progress.close(progressContext);
     // What it was for, and how it ended as a value: written with the end, so nothing after it has to work either out (INV-3423).
     const taskId = taskBinding?.taskId ?? (work !== undefined ? bus.workAttention?.byId(work.id)?.taskId : undefined);
-    const outcome = thrown === undefined ? outcomeOfEnd({ how, category }, signal) : thrown instanceof TurnAborted ? abortedOutcome(signal, category) : failedOutcome(thrown, category ?? classifyFailureOf(thrown));
+    const told = asked.aborted ? asked : signal;
+    const outcome = thrown === undefined ? outcomeOfEnd({ how, category }, told) : thrown instanceof TurnAborted ? abortedOutcome(told, category) : failedOutcome(thrown, category ?? classifyFailureOf(thrown));
     deps.turns?.end(turnId, how, new Date(), category, keptThisTurn, modelFailure, { outcome, workId, ...(taskId !== undefined ? { taskId } : {}) });
     deps.steps?.closed(turnId); deps.policy?.taint?.close(turnId); registry.configVersions.release(turnId);
     deps.onEnd?.({ how, category, workId, ...(taskId !== undefined ? { taskId } : {}) });

@@ -60,6 +60,13 @@ test("a turn's failure is closed by a completed turn of the same task, not by wh
     noteTurnEnd(f.ledger, "ada", "c1", [{ lane: "user" }], COMPLETED, "t7");
     assert.deepEqual(open(), []);
     assert.equal(f.ledger.list()[0]?.resolution, "succeeded");
+    // A Retry pressed on the entry runs as a message of its own, under a task of its own: completing, it is that failure tried again
+    // and done. Cut short, it closes nothing.
+    noteTurnEnd(f.ledger, "ada", "c1", [{ lane: "user" }], failed(new Error("provider 500")), "t7");
+    noteTurnEnd(f.ledger, "ada", "c1", [{ lane: "user", origin: "host:retry" }], { how: "budget", which: "spend_limit" }, "t10");
+    assert.deepEqual(open(), ["turn:t7"]);
+    noteTurnEnd(f.ledger, "ada", "c1", [{ lane: "user", origin: "host:retry" }], COMPLETED, "t10");
+    assert.deepEqual(open(), [], "the retried turn completed: the entry does not stay open behind a task id the retry never had");
   } finally {
     f.cleanup();
   }

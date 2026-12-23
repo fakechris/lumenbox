@@ -364,3 +364,25 @@ test("the previous turn's prompt fingerprint is found per agent and conversation
     cleanup();
   }
 });
+
+// The turn whose end fills the ledger is the one a waiting run reads next: its end must not vanish with the lines it archived.
+test("a run's ending is still read right after its own end moved the ledger's settled lines to the archive (INV-3423)", async () => {
+  const before = process.env.AGENTBOX_TURN_LEDGER_COMPACT_AT;
+  process.env.AGENTBOX_TURN_LEDGER_COMPACT_AT = "3";
+  const { TurnLedger: Small } = await import(`./resume.ts?compact=${Date.now()}`) as typeof import("./resume.ts");
+  const dir = tempDir("agentbox-ledger-archive-"), path = join(dir, "turns.jsonl");
+  try {
+    const ledger = new Small(path);
+    ledger.begin({ id: "a1", agentId: "ada", about: "first", causedBy: ["m1"] });
+    ledger.end("a1", "done", new Date(), undefined, undefined, undefined, { outcome: { how: "completed", as: "done" }, workId: "w1" });
+    ledger.begin({ id: "a2", agentId: "ada", about: "the digest", causedBy: ["m2"] });
+    ledger.end("a2", "failed", new Date(), "provider", undefined, undefined, { outcome: { how: "failed", class: "provider", error: "upstream unavailable" }, workId: "w2" });
+    assert.equal(readFileSync(path, "utf8"), "", "the live file was emptied by that end");
+    assert.deepEqual(ledger.outcomeOf("m2"), { how: "failed", class: "provider", error: "upstream unavailable" });
+    assert.equal(routineResult(ledger.turnsOf("m2").ends), "failed", "not unreported, and not done");
+    assert.deepEqual([...ledger.turnsOf("m2").ids], ["a2"], "and its cost is still charged to it");
+  } finally {
+    if (before === undefined) delete process.env.AGENTBOX_TURN_LEDGER_COMPACT_AT; else process.env.AGENTBOX_TURN_LEDGER_COMPACT_AT = before;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

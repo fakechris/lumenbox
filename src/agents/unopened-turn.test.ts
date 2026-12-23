@@ -75,3 +75,22 @@ test("a turn that closed itself is left as it settled: the exit does not overwri
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("when that record cannot be written, the turn still leaves flight and tells its end: the exit does not stop half way", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "unopened-turn-"));
+  try {
+    const w = world(dir, async () => { throw new Error("box did not answer"); });
+    const ada = w.registry.create({ name: "Ada" });
+    w.bus.sendFromUser(ada.id, "Reconcile the April invoices", { execution: personRoot("p-mia"), principalId: "p-mia", messageId: "m1" });
+    const settle = w.focus.settle.bind(w.focus);
+    w.focus.settle = ((...args: Parameters<typeof settle>) => { if (args[3] === "interrupted") throw new Error("disk full"); return settle(...args); }) as typeof settle;
+    await assert.rejects(w.bus.runExclusive(ada.id, { userDriven: true }));
+    await w.bus.idle();
+    const ended = w.events.find(event => event.type === "turn_ended");
+    assert.equal(ended?.type === "turn_ended" && ended.outcome.how, "failed", "its one terminal event was told");
+    assert.equal(ended?.type === "turn_ended" && ended.outcome.how === "failed" && ended.outcome.error, "box did not answer", "as its own failure, not the bookkeeping's");
+    assert.equal(w.bus.anyTurnOf(ada.id), false, "and nothing is left in flight");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
