@@ -55,6 +55,17 @@ export class RowInbox<T> extends Inbox<T> {
     if (Number(write("UPDATE inbox_rows SET attempts = attempts + 1, why = ? WHERE seq = ? AND state = 'pending'", failureClass, seq).changes) === 0) return 0;
     return Number((q("SELECT attempts FROM inbox_rows WHERE seq = ?").get(seq) as { attempts: number }).attempts);
   }
+  override waiting(seq: number): Admitted<T> | undefined {
+    const row = q("SELECT seq, agent, at, message FROM inbox_rows WHERE seq = ? AND state = 'pending'").get(seq) as { seq: number; agent: string; at: string; message: string } | undefined;
+    return row && { seq: row.seq, agentId: row.agent, at: row.at, message: JSON.parse(row.message) as T };
+  }
+  override dropMessages(ids: readonly string[], why: string): number {
+    return transaction(() => {
+      let dropped = 0;
+      for (const id of ids) for (const row of q("SELECT seq FROM inbox_rows WHERE state = 'pending' AND message_id = ?").all(id) as { seq: number }[]) if (this.drop(row.seq, why)) dropped += 1;
+      return dropped;
+    });
+  }
   override isPending(seq: number): boolean { return q("SELECT 1 FROM inbox_rows WHERE seq = ? AND state = 'pending'").get(seq) !== undefined; }
   override drop(seq: number | undefined, why?: string, again?: number): boolean {
     if (seq === undefined) return false;

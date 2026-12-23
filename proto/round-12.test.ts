@@ -80,7 +80,7 @@ test("a conversation whose finished request left memory: a failed unit of work o
   h.focus.settle(s, "answered");
   assert.equal(h.focus.resident().requests, 0, "nothing of it is held");
   assert.throws(() => transaction(() => { h.focus.begin("ada", "main", [{ ...person("m2"), workRelation: "new", steerable: false }]); throw new Error("after the begin"); }), /after the begin/);
-  assert.deepEqual(h.focus.resident(), { requests: 0, conversations: 0, stops: 0, stoppedInputs: 0 }, "what the failed unit loaded is let go again, or is as stored");
+  assert.deepEqual(h.focus.resident(), { requests: 1, conversations: 0, stops: 0, stoppedInputs: 0 }, "no working copy is left of what the failed unit touched; one read copy of the finished request is, in the cache");
   assert.equal(controlDb()!.prepare("SELECT count(*) AS n FROM work_rows").get()!.n, 1);
   assert.deepEqual({ ...controlDb()!.prepare("SELECT focus, generation FROM conversation_rows WHERE owner = 'ada'").get() }, { focus: "m1", generation: 1 });
   const next = h.focus.begin("ada", "main", [{ ...person("m2"), workRelation: "new", steerable: false }])!;
@@ -161,9 +161,13 @@ test("a set-aside request taken up again, and an answered one taken up again: th
 test("a member asked before the request was answered keeps the standing of that ask only while it is open", () => {
   const h = host(), s = begun(h);
   h.bus.send({ fromId: "ada", toId: "bo", text: "the quotes", work: s });
-  assert.equal(h.focus.valid(s, "bo"), true);
+  const asked = h.inbox.pending().find(row => row.agentId === "bo")!.message.work!;
+  assert.deepEqual([h.focus.valid(asked, "bo"), h.focus.valid(s, "bo")], [true, false], "Bo stands on the ask, by the stamp that names it, and not on the owner's");
   h.focus.settle(h.focus.get("ada", "main")!, "answered");
   const again = h.focus.existing("ada", "main", "m1");
-  assert.equal(h.focus.valid(s, "bo"), false, "the request ended, and the ask with it");
-  assert.equal(h.focus.valid(again, "bo"), false, "taking the request up again does not bring the ask back");
+  assert.equal(h.focus.valid(asked, "bo"), false, "the request ended, and the ask with it");
+  assert.equal(h.focus.valid({ ...again, delegation: asked.delegation }, "bo"), false, "taking the request up again does not bring the ask back");
+  h.bus.send({ fromId: "ada", toId: "bo", text: "something else", work: again });
+  const second = h.inbox.pending().find(row => row.agentId === "bo")!.message.work!;
+  assert.deepEqual([h.focus.valid(second, "bo"), h.focus.valid(asked, "bo")], [true, false], "asked again, Bo stands on the new ask; the old stamp is still an old stamp");
 });

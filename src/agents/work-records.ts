@@ -1,54 +1,68 @@
 /**
- * PROTOTYPE (INV-3508) — not for merge. The requests the work attention holds, found by id, with what each was before it was
- * touched: at the last save (so a save writes the ones that changed and looks at no others) and at the last commit (so a
- * failed save or a rolled-back transaction puts back those and no others). A request that is not held is asked of the
- * store by its id, and one that has ended is let go again once nothing is pending on it: what stays in memory is the work
- * that is open, not every request there ever was.
+ * PROTOTYPE (INV-3508) — not for merge. The requests the work attention holds.
+ *
+ * Reading and changing are two things, kept apart here:
+ *
+ * - A request taken to be **changed** (`get`, `set`) is a working copy. It is remembered as it was at the last save (so a
+ *   save writes the ones that changed and looks at no others) and at the last commit (so a failed save or a rolled-back
+ *   transaction puts back those and no others), and it stays in memory until its change is committed or rolled back,
+ *   however much is read in between. Nothing about how memory is kept small decides whether a change takes.
+ * - A request taken to be **read** (`read`) that has ended and is not a working copy is a frozen copy in a cache of fixed
+ *   size. Writing to it throws. Taking it to be changed makes a working copy of it.
+ *
+ * What is open is always a working copy and stays; what has ended leaves once nothing is pending on it.
  */
+const ended = (row: { status: string }): boolean => row.status === "answered" || row.status === "cancelled";
+function frozen<T>(value: T): T {
+  if (value !== null && typeof value === "object" && !Object.isFrozen(value)) { Object.freeze(value); for (const part of Object.values(value)) frozen(part); }
+  return value;
+}
 export class WorkRecords<T extends { id: string; status: string }> {
   private readonly rows = new Map<string, T>();
+  private readonly cache = new Map<string, T>();
   private readonly sinceSave = new Map<string, string | null>();
   private readonly sinceCommit = new Map<string, string | null>();
   private readonly fetched = new Set<string>();
-  /** `cap`: how many ended requests may be held only because somebody read them. `left` is told of each that goes. */
-  constructor(private readonly fetch: (id: string) => T | undefined, private readonly cap = 64, private readonly left: (row: T) => void = () => {}) {}
+  /** `cap`: how many ended requests are held only because somebody read them. */
+  constructor(private readonly fetch: (id: string) => T | undefined, private readonly cap = 64) {}
   private note(id: string, row: T | undefined): void {
     if (this.sinceSave.has(id)) return;
     const was = row ? JSON.stringify(row) : null;
     this.sinceSave.set(id, was);
     if (!this.sinceCommit.has(id)) this.sinceCommit.set(id, was);
   }
-  /** The request, to read or to change: what it is now is remembered first. */
+  /** The request, to change: a working copy, remembered as it is now, and held until that change is committed or put back. */
   get(id: string): T | undefined {
     let row = this.rows.get(id);
     if (!row) {
+      const read = this.cache.get(id);
       // Not there is not remembered: asking for what does not exist costs no memory.
-      if (!(row = this.fetch(id))) return undefined;
-      this.rows.set(id, row); this.fetched.add(id);
-      if (this.fetched.size > this.cap) this.trim(id);
+      if (!(row = read ? structuredClone(read) : this.fetch(id))) return undefined;
+      this.cache.delete(id); this.rows.set(id, row); this.fetched.add(id);
     }
     this.note(id, row);
     return row;
   }
-  /** Over the cap: the ended requests read longest ago leave, each only if it is exactly as it was read. One that was
-   *  changed stays until its save. */
-  private trim(keep: string): void {
-    for (const id of this.fetched) {
-      if (this.fetched.size <= this.cap) break;
-      if (id === keep) continue;
-      const row = this.rows.get(id), was = this.sinceCommit.get(id);
-      if (row && (row.status !== "answered" && row.status !== "cancelled" || was === undefined || was === null || JSON.stringify(row) !== was)) continue;
-      this.fetched.delete(id); this.sinceSave.delete(id); this.sinceCommit.delete(id);
-      if (row) { this.rows.delete(id); this.left(row); }
-    }
+  /** The request, to read. One that has ended and is nobody's working copy comes frozen, from a cache of fixed size. */
+  read(id: string): T | undefined {
+    const held = this.rows.get(id);
+    if (held) return held;
+    let row = this.cache.get(id);
+    if (row) { this.cache.delete(id); this.cache.set(id, row); return row; }
+    if (!(row = this.fetch(id))) return undefined;
+    if (!ended(row)) { this.rows.set(id, row); return row; }        // open: it belongs with the working copies
+    this.cache.set(id, frozen(row));
+    for (const old of this.cache.keys()) { if (this.cache.size <= this.cap) break; this.cache.delete(old); }
+    return row;
   }
-  /** Held in memory, for a reader that changes nothing. */
+  /** Held as a working copy. */
   peek(id: string): T | undefined { return this.rows.get(id); }
-  set(id: string, row: T): void { this.note(id, this.rows.get(id)); this.rows.set(id, row); }
-  /** What is held: the open work and whatever was asked for by id since the last commit. Read only. */
+  set(id: string, row: T): void { this.note(id, this.rows.get(id)); this.cache.delete(id); this.rows.set(id, row); }
+  /** The working copies: the open work and whatever is being changed. Read only. */
   values(): IterableIterator<T> { return this.rows.values(); }
   get size(): number { return this.rows.size; }
-  clear(): void { this.rows.clear(); this.sinceSave.clear(); this.sinceCommit.clear(); this.fetched.clear(); }
+  get cached(): number { return this.cache.size; }
+  clear(): void { this.rows.clear(); this.cache.clear(); this.sinceSave.clear(); this.sinceCommit.clear(); this.fetched.clear(); }
   /** The requests that differ from what they were at the last save, and `also`. Looks only at what was touched. */
   changed(also: readonly string[] = []): T[] {
     const out = new Map<string, T>();
@@ -63,14 +77,14 @@ export class WorkRecords<T extends { id: string; status: string }> {
    *  what was touched since the last commit and at nothing else. Returns what left. */
   committed(keep: (row: T) => boolean): T[] {
     const left: T[] = [];
-    for (const id of new Set([...this.sinceCommit.keys(), ...this.fetched])) { const row = this.rows.get(id); if (row && (row.status === "answered" || row.status === "cancelled") && !keep(row)) { this.rows.delete(id); left.push(row); } }
+    for (const id of new Set([...this.sinceCommit.keys(), ...this.fetched])) { const row = this.rows.get(id); if (row && ended(row) && !keep(row)) { this.rows.delete(id); left.push(row); } }
     this.sinceCommit.clear(); this.sinceSave.clear(); this.fetched.clear();
     return left;
   }
   /** Not committed: every touched request is as it was at the last commit. Returns the ids put back. */
   restore(revive: (row: T) => T): string[] {
     const ids = [...this.sinceCommit.keys()];
-    for (const [id, was] of this.sinceCommit) { if (was === null) this.rows.delete(id); else this.rows.set(id, revive(JSON.parse(was) as T)); }
+    for (const [id, was] of this.sinceCommit) { this.cache.delete(id); if (was === null) this.rows.delete(id); else this.rows.set(id, revive(JSON.parse(was) as T)); }
     this.sinceCommit.clear(); this.sinceSave.clear();
     return ids;
   }

@@ -17,6 +17,8 @@ export interface WorkStamp {
   isolated?: boolean;
   previous?: string;
   taskId?: string;
+  /** The delegation this stamp was issued for: what a member stands on. Absent on the owner's. */
+  delegation?: string;
 }
 export function sameRequest(a: WorkStamp, b: WorkStamp): boolean {
   return a.id === b.id && a.owner === b.owner && a.conversation === b.conversation &&
@@ -255,7 +257,7 @@ export function waitHow(how: string, person: boolean, tools: number, auth: boole
 }
 
 export class WorkAttention {
-  private readonly roots = new WorkRecords<CurrentWork>(id => this.fetch(id), 64, row => { const key = keyOf(row.owner, row.conversation); if (this.current.get(key)?.id === row.id && !this.focusToSave.has(key)) this.current.delete(key); });
+  private readonly roots = new WorkRecords<CurrentWork>(id => this.fetch(id));
   private readonly current = new Map<string, CurrentWork>();
   private readonly terminations = new Map<string, CancelledWork>();
   private readonly cancelledInputs = new Set<string>();
@@ -269,20 +271,23 @@ export class WorkAttention {
   private fetch(id: string): CurrentWork | undefined { const row = this.persistence?.find?.(id); return row && validRecord(row) ? adopt(row) : undefined; }
   // Which request a conversation is on is a fact of its own, kept by the store when it can keep it (INV-3508): read by the
   // conversation's key when first asked, never worked out from which requests happen to be in memory.
-  private readonly focusAsked = new Set<string>();
   private readonly focusToSave = new Set<string>();
   private readonly noStop = new Set<string>();
+  /** The request a conversation is on, to read. Held here when it is a working copy; otherwise asked of the store each time. */
   private focusRow(key: string): CurrentWork | undefined {
-    let row = this.current.get(key);
-    if (!row && this.persistence?.conversation && !this.focusAsked.has(key)) {
-      if (this.focusAsked.size >= 256) this.focusAsked.clear();
-      this.focusAsked.add(key);
-      const [owner, conversation] = JSON.parse(key) as [string, string], id = this.persistence.conversation(owner, conversation)?.focus;
-      if (id && (row = this.roots.peek(id) ?? this.roots.get(id))) this.current.set(key, row);
-    }
+    const was = this.current.get(key), held = was && (this.roots.peek(was.id) ?? was);    // the working copy, if it has been replaced since
+    if (held || !this.persistence?.conversation) return held;
+    const [owner, conversation] = JSON.parse(key) as [string, string], id = this.persistence.conversation(owner, conversation)?.focus;
+    const row = id === undefined ? undefined : this.roots.read(id);
+    if (row && this.roots.peek(row.id) === row) this.current.set(key, row);
     return row;
   }
-  private focusOf(key: string): CurrentWork | undefined { const row = this.focusRow(key); return row && (this.roots.get(row.id) ?? row); }
+  /** The request a conversation is on, to change. */
+  private focusOf(key: string): CurrentWork | undefined {
+    const row = this.focusRow(key), mine = row && (this.roots.get(row.id) ?? row);
+    if (mine && this.current.get(key) !== mine) this.current.set(key, mine);
+    return mine;
+  }
   private setFocus(key: string, row: CurrentWork): void { if (!this.focusWas.has(key)) this.focusWas.set(key, this.focusRow(key)?.id); this.current.set(key, row); this.focusToSave.add(key); }
   /** A stop, found by the id of what it stopped: held, or asked of the store. */
   private stopOf(id: string): CancelledWork | undefined {
@@ -387,18 +392,18 @@ export class WorkAttention {
     if (checkpoint) this.checkpoint();
   }
   byId(id: string): CurrentWork | undefined {
-    const work = this.roots.peek(id) ?? this.fetch(id);
+    const work = this.roots.read(id);
     return work && structuredClone(work);
   }
   /** How much is held in memory, by kind: what a scale test reads. */
   resident(): { requests: number; conversations: number; stops: number; stoppedInputs: number } {
-    return { requests: [...this.roots.values()].length, conversations: this.current.size, stops: this.terminations.size, stoppedInputs: this.cancelledInputs.size };
+    return { requests: this.roots.size + this.roots.cached, conversations: this.current.size, stops: this.terminations.size, stoppedInputs: this.cancelledInputs.size };
   }
   all(): CurrentWork[] {
     return [...this.roots.values()].map(work => structuredClone(work));
   }
   get(agent: string, conversation: string): CurrentWork | undefined {
-    const value = this.focusOf(keyOf(agent, conversation));
+    const value = this.focusRow(keyOf(agent, conversation));
     return value && value.epoch === this.epochOf(agent, conversation) ? structuredClone(value) : undefined;
   }
   /**
@@ -407,18 +412,18 @@ export class WorkAttention {
    * neither the identity of the request before it nor what it had asked for; nor does taking it up again, which only changes
    * its generation. What it asked for is a record of its own (delegations.ts), and that record is what a member stands on.
    */
-  private request(stamp: WorkStamp): CurrentWork | undefined {
-    const value = this.roots.get(stamp.id);
+  private request(stamp: WorkStamp, change = false): CurrentWork | undefined {
+    const value = change ? this.roots.get(stamp.id) : this.roots.read(stamp.id);
     return value && !this.stopped(stamp.id) && !value.unresolved && value.status !== "answered" && value.status !== "cancelled" &&
       value.owner === stamp.owner && value.conversation === stamp.conversation && value.epoch === stamp.epoch &&
       stamp.generation <= value.generation && value.epoch === this.epochOf(stamp.owner, stamp.conversation) ? value : undefined;
   }
   private focused(value: CurrentWork): boolean {
-    return this.focusOf(keyOf(value.owner, value.conversation))?.id === value.id;
+    return this.focusRow(keyOf(value.owner, value.conversation))?.id === value.id;
   }
   /** The request at this generation with the focus: what anything new is started under. */
-  private live(stamp: WorkStamp): CurrentWork | undefined {
-    const value = this.request(stamp);
+  private live(stamp: WorkStamp, change = false): CurrentWork | undefined {
+    const value = this.request(stamp, change);
     return value && value.generation === stamp.generation && this.focused(value) ? value : undefined;
   }
   /** Set aside: still that request and waiting, while its conversation is on another one. */
@@ -426,15 +431,19 @@ export class WorkAttention {
     const value = this.request(stamp);
     return value && value.generation === stamp.generation && value.status === "waiting" && !this.focused(value) ? value : undefined;
   }
+  /** Set by whoever keeps the messages: closes the asks, named by their ids, that are still waiting to be started. */
+  retire?: (asks: readonly string[]) => void;
   /**
-   * Whether `participant` may act under this request. Its owner and its members, at its generation and with the focus. Apart
-   * from that only a member holding an open delegation, who goes on with what it was asked wherever the focus is and whatever
-   * the generation has become. That gives nothing new: `link` still refuses whoever is not at the request as it is now.
+   * Whether `participant` may act under this request: three questions, answered apart. The work is still that work (`request`).
+   * Its owner acts at its generation and with the focus. Anyone else stands on one delegation — the one their stamp names —
+   * for as long as that one is open, wherever the focus is and whatever the generation has become. Having taken part gives
+   * nothing: the list of who did is history (`member`), and another delegation to the same member is another delegation.
    */
   valid(stamp: WorkStamp, participant: string): boolean {
-    const value = this.live(stamp), request = value ?? this.request(stamp);
-    if (value) return value.owner === participant || value.peers.includes(participant);
-    return !!request && openDelegations(request).some(item => item.to === participant);
+    const request = this.request(stamp);
+    if (!request) return false;
+    if (participant === request.owner) return request.generation === stamp.generation && this.focused(request);
+    return stamp.delegation !== undefined && openDelegations(request).some(item => item.id === stamp.delegation && item.to === participant);
   }
   /** Whether `participant` belongs to this request: who it is, not what it may do now (`valid`). */
   member(stamp: WorkStamp, participant: string): boolean {
@@ -464,11 +473,13 @@ export class WorkAttention {
    */
   settled(receipt: NonNullable<InboundMessage["settles"]>, ref: string): void {
     const root = this.roots.get(receipt.request), at = new Date().toISOString();
-    if (root && receipt.delegations.filter(id => settleDelegation(root, id, receipt.why, at, ref)).length > 0) this.save();
+    const done = root ? receipt.delegations.filter(id => settleDelegation(root, id, receipt.why, at, ref)) : [];
+    // A delegation that is settled is not waiting to be started any more, whatever its ask was doing: one unit.
+    if (done.length > 0) transaction(() => { this.save(); this.retire?.(done); });
   }
   /** The request a late note from the host belongs to, when it was set aside and is still that request (see `returning`). */
   asideOf(related: WorkStamp | string, owner: string, conversation: string): WorkStamp | undefined {
-    const root = this.roots.get(typeof related === "string" ? related : related.id);
+    const root = this.roots.read(typeof related === "string" ? related : related.id);
     const value = root && root.owner === owner && root.conversation === conversation ? this.aside(typeof related === "string" ? this.stamp(root) : related) : undefined;
     return value && this.stamp(value);
   }
@@ -484,7 +495,7 @@ export class WorkAttention {
     return work && this.stamp(work);
   }
   private receiptRoot(id: string, owner: string, conversation: string): CurrentWork | undefined {
-    const work = this.roots.get(id);
+    const work = this.roots.read(id);
     if (work?.owner !== owner || work.conversation !== conversation || work.unresolved ||
       work.epoch !== this.epochOf(owner, conversation) || work.status === "cancelled" || this.stopped(id)) return;
     return work;
@@ -633,23 +644,23 @@ export class WorkAttention {
   }
   /** A message kept in the inbox is what a delegation and its end are recorded from: one that asks a member is the delegation, one with `settles` ends those it names. Called once it is kept, and again for each found at start. */
   kept(message: InboundMessage, to: string): void {
-    const work = message.settles ? undefined : message.work, value = work && message.admissionKind === "peer-request" && to !== work.owner ? this.request(work) : undefined;
+    const work = message.settles ? undefined : message.work, value = work && message.admissionKind === "peer-request" && to !== work.owner ? this.request(work, true) : undefined;
     if (message.settles) this.settled(message.settles, message.id);
     else if (value) { delegate(value, message.id, message.fromId, to, message.receivedAt); this.save(); }
   }
   /** A sender cannot invent a root or acquire membership by writing it into its message. Asked directly, what it asks for is a delegation at once; the bus records it from the message, once kept (`kept`). */
   link(stamp: WorkStamp, from: string, to: string, expectsResult = true, id?: string): WorkStamp | undefined {
-    const value = this.live(stamp);
+    const value = this.live(stamp, true);
     if (!value || !this.valid(stamp, from)) return undefined;
     if (!value.peers.includes(to) && to !== value.owner) value.peers.push(to);
-    if (expectsResult && to !== value.owner) delegate(value, id, from, to, new Date().toISOString());
+    const made = expectsResult && to !== value.owner ? delegate(value, id, from, to, new Date().toISOString()) : undefined;
     this.save();
-    return this.stamp(value);
+    return { ...this.stamp(value), ...(made ? { delegation: made.id } : {}) };
   }
   admittedPerson(agent: string, conversation: string, message: InboundMessage): boolean {
     if (!personMessage(message)) return false;
     if (!message.work) return !this.persistence;
-    const work = this.roots.get(message.work.id);
+    const work = this.roots.read(message.work.id);
     return (
       !!work &&
       !work.unresolved &&
@@ -690,7 +701,8 @@ export class WorkAttention {
       !!message.work &&
       message.work.id === current.id &&
       message.work.generation === current.generation &&
-      (message.fromId === "system" || (message.fromId === "user" && message.synthetic) || this.valid(message.work, message.fromId)) &&
+      // A result was admitted when it was sent, on the delegation it settles: by now that one is settled, and its sender stands on nothing.
+      (message.fromId === "system" || (message.fromId === "user" && message.synthetic) || message.settles?.request === message.work.id || this.valid(message.work, message.fromId)) &&
       this.valid(message.work, agent)
     );
   }
@@ -712,8 +724,10 @@ export class WorkAttention {
     );
   }
   forId(agent: string, conversation: string, id: string): WorkStamp | undefined {
-    for (const work of [this.roots.get(id)].filter(row => row !== undefined)) {
-      const stamp = this.stamp(work);
+    for (const work of [this.roots.read(id)].filter(row => row !== undefined)) {
+      // Known only by the request's id: its owner's stamp, or a member's for a delegation it still holds.
+      const held = agent === work.owner ? undefined : openDelegations(work).find(item => item.to === agent);
+      const stamp = { ...this.stamp(work), ...(held ? { delegation: held.id } : {}) };
       if (
         work.id === id &&
         this.valid(stamp, agent) &&
@@ -727,7 +741,7 @@ export class WorkAttention {
     return undefined;
   }
   execution(stamp: WorkStamp, agentId: string, conversation: string): void {
-    const work = this.live(stamp);
+    const work = this.live(stamp, true);
     if (!work || !this.valid(stamp, agentId)) return;
     if (work.executions?.some(row => row.agentId === agentId && row.conversation === conversation)) return;
     work.executions = [...(work.executions ?? []), { agentId, conversation }];
@@ -738,15 +752,15 @@ export class WorkAttention {
     return work ? { work, conversation } : undefined;
   }
   hold(stamp: WorkStamp, id: string): void {
-    const work = this.live(stamp);
+    const work = this.live(stamp, true);
     if (work && hold(work, id)) this.save();
   }
   release(stamp: WorkStamp, id: string): void {
-    const work = this.request(stamp); // what held a request ends all the same, wherever the focus is (INV-3482)
+    const work = this.request(stamp, true); // what held a request ends all the same, wherever the focus is (INV-3482)
     if (work && release(work, id)) this.save();
   }
   capability(stamp: WorkStamp, participant: string, tool: string, available: boolean | "not-offered"): void {
-    const work = this.live(stamp);
+    const work = this.live(stamp, true);
     if (!work || !this.valid(stamp, participant)) return;
     const before = work.unavailable ?? [],
       kept = before.filter(block => block.participant !== participant || block.tool !== tool);
@@ -763,21 +777,24 @@ export class WorkAttention {
   }
   /** The owner told the person one thing mid-turn (INV-1853). The work stays as it was: running, and not answered. */
   told(stamp: WorkStamp, participant: string, text: string, at = new Date().toISOString()): void {
-    const work = this.live(stamp);
+    const work = this.live(stamp, true);
     if (!work || !this.valid(stamp, participant)) return;
     work.told = [...(work.told ?? []), { at, text: text.slice(0, 200) }].slice(-TOLD_KEPT);
     this.save();
   }
   settle(stamp: WorkStamp, status: CurrentWork["status"], reason?: string, wait?: WorkWait, onDrain?: CurrentWork["onDrain"]): void {
-    const value = this.live(stamp);
+    const value = this.live(stamp, true);
     if (!value) return;
     value.status = status;
     value.reason = reason;
     value.wait = status === "waiting" ? wait : undefined;
     // Losing contact with a dependency affects availability, not whether the request was answered.
     value.onDrain = value.wait === "dependency" || value.wait === "capability" ? onDrain ?? value.onDrain : undefined;
-    if (status === "answered") closeDelegations(value, "request-ended", new Date().toISOString());
-    this.save();
+    if (status !== "answered") return this.save();
+    // What it had asked of others ends with it, and so does every ask of it that nobody has started on: one unit.
+    const asks = openDelegations(value).map(item => item.id);
+    closeDelegations(value, "request-ended", new Date().toISOString());
+    transaction(() => { this.save(); if (asks.length > 0) this.retire?.(asks); });
   }
   cancelled(id: string): CancelledWork | undefined {
     const value = this.stopOf(id);
@@ -810,7 +827,7 @@ export class WorkAttention {
   cancel(stamp: WorkStamp, by: string, reason: string, resources: StopResource[] = []): CancelledWork {
     const old = this.cancelled(stamp.id);
     if (old) return old;
-    const current = this.roots.get(stamp.id);
+    const current = this.roots.read(stamp.id);
     if (!current || current.generation !== stamp.generation || current.epoch !== stamp.epoch)
       throw new Error("Work changed; refresh the cancellation preview");
     const ended: CancelledWork = {
@@ -849,7 +866,7 @@ export class WorkAttention {
   private checkpoint(): void {
     this.letGo();
     if (this.persistence?.stop) { this.terminations.clear(); this.cancelledInputs.clear(); }
-    this.focusWas.clear(); this.stopWas.clear(); this.stopsToSave.clear(); this.focusToSave.clear(); this.focusAsked.clear(); this.noStop.clear(); this.inputsAdded = [];
+    this.focusWas.clear(); this.stopWas.clear(); this.stopsToSave.clear(); this.focusToSave.clear(); this.noStop.clear(); this.inputsAdded = [];
   }
   /** What has ended and was only in memory because it was worked on or asked for leaves it, where the store can give it back. */
   private letGo(): void {
@@ -862,11 +879,11 @@ export class WorkAttention {
     for (const row of this.roots.touched()) keys.add(keyOf(row.owner, row.conversation));
     const before = new Map([...keys].map(key => [key, this.focusWas.has(key) ? this.focusWas.get(key) : this.current.get(key)?.id]));
     this.roots.restore(row => adopt(row));
-    for (const [key, id] of before) { const row = id === undefined ? undefined : this.roots.peek(id) ?? this.roots.get(id); if (row) this.current.set(key, row); else this.current.delete(key); }
+    for (const [key, id] of before) { const row = id === undefined ? undefined : this.roots.peek(id); if (row) this.current.set(key, row); else this.current.delete(key); }
     this.letGo();
     for (const [id, was] of this.stopWas) { if (was) this.terminations.set(id, was); else this.terminations.delete(id); }
     for (const id of this.inputsAdded) this.cancelledInputs.delete(id);
-    this.focusWas.clear(); this.stopWas.clear(); this.stopsToSave.clear(); this.focusToSave.clear(); this.focusAsked.clear(); this.noStop.clear(); this.inputsAdded = [];
+    this.focusWas.clear(); this.stopWas.clear(); this.stopsToSave.clear(); this.focusToSave.clear(); this.noStop.clear(); this.inputsAdded = [];
   }
   /** Writes the requests that changed since the last save, the stops that are new and the conversations whose focus moved,
    *  together. Inside a transaction the commit point is the transaction's: if it does not commit, everything touched is put back. */

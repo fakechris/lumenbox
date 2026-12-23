@@ -29,13 +29,13 @@ const another = (id: string) => person(id, { workRelation: "new", steerable: fal
 const state = (focus: WorkAttention, id: string) => Object.fromEntries((focus.byId(id)?.delegations ?? []).map(item => [item.id, item.settled?.why ?? "open"]));
 const derived = (focus: WorkAttention) => { for (const work of focus.all()) assert.deepEqual(work.awaiting, awaitingOf(work), "the list is what the records say, always"); };
 
-/** Ada's request asks Bo twice (d1, d2); its turn ends waiting. Bo keeps the stamp it was asked under, whatever becomes of the request. */
+/** Ada's request asks Bo twice (d1, d2); its turn ends waiting. Bo keeps the stamp of each ask (`bo1`, `bo2`), whatever becomes of the request: each names its delegation. */
 function asked(path?: string) {
   const focus = new WorkAttention(path);
   const first = focus.begin("ada", "main", [person("m1")])!;
-  focus.link(first, "ada", "bo", true, "d1"); focus.link(first, "ada", "bo", true, "d2");
+  const bo1 = focus.link(first, "ada", "bo", true, "d1")!, bo2 = focus.link(first, "ada", "bo", true, "d2")!;
   focus.settle(first, "waiting", "waiting for related work", "dependency");
-  return { focus, first };
+  return { focus, first, bo1, bo2 };
 }
 let serial = 0;
 /** The focus moves to another request, if the first has it. */
@@ -61,7 +61,7 @@ function permutations<T>(items: T[]): T[][] {
 test("every order of: focus away, taken up again, d1 returned, d2 failed, d1's receipt replayed", () => {
   const events = ["away", "back", "d1", "d2", "replay"] as const;
   for (const order of permutations([...events])) {
-    const { focus, first } = asked(), said = order.join(" → ");
+    const { focus, first, bo1, bo2 } = asked(), said = order.join(" → ");
     let d1 = "open", d2 = "open";
     for (const event of order) {
       if (event === "away") away(focus, first);
@@ -71,7 +71,7 @@ test("every order of: focus away, taken up again, d1 returned, d2 failed, d1's r
       if (event === "replay") focus.settled({ request: first.id, delegations: ["d1"], why: "failed" }, "replayed");
       if (event === "replay" && d1 === "open") d1 = "failed"; // a receipt met for the first time is a receipt
       assert.deepEqual(state(focus, first.id), { d1, d2 }, said + ", after " + event);
-      assert.equal(focus.valid(first, "bo"), d1 === "open" || d2 === "open" || (focus.get("ada", "main")?.id === first.id && focus.get("ada", "main")?.generation === first.generation), said + ": Bo stands on what it is still asked");
+      assert.deepEqual([focus.valid(bo1, "bo"), focus.valid(bo2, "bo"), focus.valid(first, "bo")], [d1 === "open", d2 === "open", false], said + ": Bo stands on each ask while that one is open, never on the other, and never on having taken part");
       derived(focus);
     }
     assert.deepEqual([focus.byId(first.id)?.awaiting, focus.byId(first.id)?.status], [[], "waiting"], said + ": nothing owed at the end, and the request is still the owner's to finish");
@@ -101,18 +101,18 @@ test("which delegation an answer settles is said by name, never guessed", () => 
 });
 
 test("taken up again before the colleague finishes: the generation changes, the delegation stands, and gives nothing new", () => {
-  const { focus, first } = asked();
+  const { focus, first, bo1 } = asked();
   away(focus, first); back(focus, first);
   const now = focus.get("ada", "main")!;
   assert.ok(now.id === first.id && now.generation > first.generation);
-  assert.deepEqual([focus.valid(first, "bo"), focus.member(first, "ada"), focus.valid(first, "ada")], [true, true, false], "Bo goes on under the stamp it was asked with; the owner acts at the generation the request is at now");
-  assert.deepEqual([focus.link(first, "bo", "dee"), focus.byId(first.id)?.peers], [undefined, ["bo"]], "an open delegation brings nobody in");
+  assert.deepEqual([focus.valid(bo1, "bo"), focus.member(first, "ada"), focus.valid(first, "ada")], [true, true, false], "Bo goes on under the stamp it was asked with; the owner acts at the generation the request is at now");
+  assert.deepEqual([focus.link(bo1, "bo", "dee"), focus.byId(first.id)?.peers], [undefined, ["bo"]], "an open delegation from before the request was taken up again brings nobody in");
   focus.hold(first, "job"); assert.deepEqual(focus.byId(first.id)?.holds ?? [], [], "and starts nothing");
   const found = focus.returning(first, "bo", "ada", ["d1"])!;
   assert.deepEqual([found.aside, found.work.generation], [false, now.generation], "its result reaches the request as it is now, as an ordinary result of the work in hand");
   returns(focus, first, "d1"); returns(focus, first, "d2");
-  assert.equal(focus.valid(first, "bo"), false, "with nothing left to finish, the old stamp is only an old stamp");
-  assert.equal(focus.valid(now, "bo"), true, "and Bo is a member of the request at its generation, as any member is");
+  assert.equal(focus.valid(bo1, "bo"), false, "with nothing left to finish, the old stamp is only an old stamp");
+  assert.deepEqual([focus.valid(now, "bo"), focus.valid({ ...now, delegation: "d1" }, "bo"), focus.member(now, "bo")], [false, false, true], "and having taken part gives Bo nothing at the request's new generation: it is on the record, not at the controls");
 });
 
 test("a delegation asked again after the first was settled is not paid by the first one's receipt, before or after a restart", () => {

@@ -128,7 +128,7 @@ export class AgentBus {
     private readonly deferredStart = false,
     private readonly admitMessage?: (agentId: string, message: InboundMessage) => InboundMessage,
     readonly workAttention?: WorkAttention, private readonly userWork?: UserWork
-  ) { this.onEvent = isolated(onEvent, error => console.error(`[bus] an event listener failed: ${String(error)}`)); this.exits = new TurnExits(this.onEvent, this.flight); } // told in isolation: a failing listener fails no turn (INV-2848)
+  ) { this.onEvent = isolated(onEvent, error => console.error(`[bus] an event listener failed: ${String(error)}`)); this.exits = new TurnExits(this.onEvent, this.flight); if (workAttention && inbox) workAttention.retire = asks => this.retireAsks(asks); } // told in isolation: a failing listener fails no turn (INV-2848)
 
   resourcePause: (agentId: string) => ReturnType<typeof readPause> = () => undefined;
   /** Who said each message a turn starts on, as the host knows it (heard-record.ts, INV-1845). */
@@ -139,12 +139,7 @@ export class AgentBus {
    *  The queues let go of it once the stop has committed, by asking the record what is still waiting. */
   closeStopped(ended: { id: string; sourceMessages?: readonly string[] }): void {
     transaction(() => { this.inbox?.dropStopped(ended.id, ended.sourceMessages ?? [ended.id], message => !!this.workAttention?.cancelledMessage(message)); });
-    afterCommit(() => {
-      for (const [agentId, queue] of this.pending) {
-        const kept = queue.filter(row => row.admission === undefined || this.inbox === undefined || this.inbox.isPending(row.admission));
-        if (kept.length === 0) this.pending.delete(agentId); else if (kept.length !== queue.length) this.pending.set(agentId, kept);
-      }
-    }, true);
+    afterCommit(() => this.syncQueues(), true);
   }
   discardRevoked(): void { for (const id of this.pending.keys()) this.dropStaleWork(id); }
   private ownFrom: number | undefined; // the first admission this process made
@@ -250,12 +245,16 @@ export class AgentBus {
     if (expectsResult && targetWork && targetWork.status !== "answered" && targetWork.id !== input.work?.id && targetWork.awaiting.includes(input.fromId)) return "Not sent: that member is already waiting for your result. A return dependency would deadlock; finish or send the result without requesting another reply.";
     const work = late ? undefined : back ? back.work : input.work ? this.workAttention?.link(input.work, input.fromId, target.id, false) : undefined;
     if (input.work && !work && !late) return "Not sent: the originating user work is no longer current or this sender was not admitted to it.";
+    // What the one asked stands on is this ask and no other: its stamp names it, here and in what its turn descends from.
+    // Anything else carries the sender's own standing, so whoever reads it can still tell that the sender had one.
+    const asking = expectsResult && !back && !late && !!work && work.owner !== target.id;
+    const stamped = work && !back ? { ...work, ...(asking ? { delegation: id } : input.work?.delegation ? { delegation: input.work.delegation } : {}) } : work;
     const message: InboundMessage = late ? lateResult(late.work, id, SYSTEM_SENDER, late.settles, fromName, text) : {
       execution: { kind: "derived", source: "peer", id: work?.id ?? input.childScope?.routineParent?.runId ?? input.childScope?.lineage?.id ?? input.childScope?.workId ?? input.fromId },
       admissionKind: expectsResult ? "peer-request" : "peer-notice",
-      ...(work ? { work } : {}), ...(!expectsResult ? {informational: true as const} : {}), ...(input.asked === true ? { asked: true as const } : {}),
+      ...(stamped ? { work: stamped } : {}), ...(!expectsResult ? {informational: true as const} : {}), ...(input.asked === true ? { asked: true as const } : {}),
       ...(work?.owner === target.id ? { conversation: work.conversation } : {}),
-      ...(input.childScope ? { childScope: back ? atRequest(input.childScope, back.work) : input.childScope, steerable: false } : {}), ...(back ? { settles: back.settles } : {}),
+      ...(input.childScope ? { childScope: back ? atRequest(input.childScope, back.work) : stamped ? atRequest(input.childScope, stamped) : input.childScope, steerable: false } : {}), ...(back ? { settles: back.settles } : {}),
       id,
       fromId: input.fromId,
       fromName,
@@ -703,15 +702,30 @@ export class AgentBus {
     return queue.filter(m => (m.conversation ?? MAIN_CONVERSATION) === conversation).length;
   }
 
-  /** Makes the queue say what the record says about one admission, whatever was done before: still waiting, it is queued
-   *  exactly once; started, dropped or superseded since, it is not queued. Safe to run again after a failure part way. */
-  private syncQueued(agentId: string, message: InboundMessage & { admission?: number }): void {
-    const same = (row: InboundMessage & { admission?: number }) => message.admission !== undefined ? row.admission === message.admission : row.id === message.id;
-    const waiting = message.admission === undefined || this.inbox === undefined || this.inbox.isPending(message.admission);
-    const queue = this.pending.get(agentId) ?? [], at = queue.findIndex(same);
-    const next = queue.filter((row, index) => !same(row) || (waiting && index === at));
-    if (waiting && at < 0) next.push(message);
+  /**
+   * Makes one agent's queue say what the record says, whatever was done to it before: each admission that is still waiting
+   * is queued exactly once, as the record has it now and in the record's order; one started, dropped or replaced since is
+   * not queued. `add` is an admission the queue may not have heard of yet. Safe to run again after a failure part way, and
+   * it is the only way the queue is told of an admission, its withdrawal or its retry.
+   */
+  private syncQueued(agentId: string, add?: InboundMessage & { admission?: number }): void {
+    const queue = this.pending.get(agentId) ?? [], seen = new Set<number>(), next: (InboundMessage & { admission?: number })[] = [];
+    for (const entry of add ? [...queue, add] : queue) {
+      if (entry.admission === undefined || this.inbox === undefined) { if (!next.some(row => row.id === entry.id)) next.push(entry); continue; }
+      if (seen.has(entry.admission)) continue;
+      const row = this.inbox.waiting(entry.admission);
+      if (!row) continue;
+      seen.add(entry.admission);
+      next.push({ ...entry, ...row.message, admission: entry.admission });
+    }
+    if (next.every(row => row.admission !== undefined)) next.sort((a, b) => a.admission! - b.admission!);
     if (next.length === 0) this.pending.delete(agentId); else this.pending.set(agentId, next);
+  }
+  private syncQueues(): void { for (const agentId of [...this.pending.keys()]) this.syncQueued(agentId); }
+  /** Part of ending a request: the asks it made that nobody has started on close with it. A result already kept stays. */
+  private retireAsks(asks: readonly string[]): void {
+    transaction(() => { this.inbox?.dropMessages(asks, "request ended"); });
+    afterCommit(() => this.syncQueues(), true);
   }
   private dropStaleWork(agentId: string): void {
     const queue = this.pending.get(agentId) ?? [];

@@ -27,7 +27,7 @@ test("waiting user work survives restart; unrelated priority cannot enter, a gra
     const changed = focus.begin("Mia", "main", [{ ...user("request-2"), steerable: false }])!;
     assert.notEqual(changed.id, stamp.id);
     // Set aside, not ended (INV-3482): the member it still awaits goes on with what it was asked. Its owner starts nothing under it, and nobody is brought in.
-    assert.deepEqual([focus.valid(stamp, "Enzo"), focus.valid(stamp, "Mia"), focus.link(stamp, "Enzo", "Stranger"), focus.link(stamp, "Mia", "Stranger")], [true, false, undefined, undefined]);
+    assert.deepEqual([focus.valid(child, "Enzo"), focus.valid(stamp, "Enzo"), focus.valid(stamp, "Mia"), focus.link(child, "Enzo", "Stranger"), focus.link(stamp, "Mia", "Stranger")], [true, false, false, undefined, undefined]);
     focus.settle(stamp, "answered"); assert.equal(focus.get("Mia", "main")!.id, changed.id);
     focus.settle(changed, "answered"); assert.equal(focus.eligible("Mia", "main", { ...peer, work: undefined }), true);
   } finally { rmSync(directory, { recursive: true, force: true }); }
@@ -116,16 +116,16 @@ test("a no-reply final result retains lineage and releases its sender's dependen
 });
 
 test("status questions preserve each participant's capability blocker until its own successful observation", () => {
-  const focus=new WorkAttention(), stamp=focus.begin("Mia","main",[user("install")])!;focus.link(stamp,"Mia","Zed");
-  focus.capability(stamp,"Mia","bash",false);focus.capability(stamp,"Zed","read_file",false);focus.settle(stamp,"waiting");
+  const focus=new WorkAttention(), stamp=focus.begin("Mia","main",[user("install")])!, zed=focus.link(stamp,"Mia","Zed")!;
+  focus.capability(stamp,"Mia","bash",false);focus.capability(zed,"Zed","read_file",false);focus.settle(stamp,"waiting");
   focus.capability(stamp,"Mia","bash","not-offered"); // never downgrade a verified failure
-  focus.capability(stamp,"Zed","computer","not-offered");
+  focus.capability(zed,"Zed","computer","not-offered");
   assert.equal(focus.get("Mia","main")!.unavailable!.length,3);
   focus.begin("Mia","main",[{...user("status"),text:"What is blocking the installation?"}]);
   assert.equal(focus.get("Mia","main")!.unavailable!.length,3);
   focus.begin("Mia","main",[{...user("resume"),workRelation:"continue"}]);
   assert.equal(focus.get("Mia","main")!.unavailable!.length,2);
-  focus.capability(stamp,"Zed","read_file",true);
+  focus.capability(zed,"Zed","read_file",true);
   assert.deepEqual(focus.get("Mia","main")!.unavailable,[{participant:"Mia",tool:"bash"}]);
 });
 

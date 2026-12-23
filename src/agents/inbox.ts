@@ -190,6 +190,14 @@ export class Inbox<T> {
     for (const item of this.read()) if (stopped(item.message) && this.drop(item.seq, "request stopped")) seqs.push(item.seq);
     return seqs;
   }
+  /** The admission as the record has it now, if it is still waiting to be started. */
+  waiting(seq: number): Admitted<T> | undefined { return this.pendingSeqs.has(seq) ? this.read().find(item => item.seq === seq) : undefined; }
+  /** Closes the messages with these ids that are still waiting to be started. Returns how many. */
+  dropMessages(ids: readonly string[], why: string): number {
+    let dropped = 0;
+    for (const item of this.read()) if (ids.includes((item.message as { id?: string }).id ?? "") && this.drop(item.seq, why)) dropped += 1;
+    return dropped;
+  }
   /** Whether this admission is still waiting to be started, as the record has it now. */
   isPending(seq: number): boolean { return this.pendingSeqs.has(seq); }
   drop(seq: number | undefined, why?: string, again?: number): boolean {

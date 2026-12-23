@@ -22,12 +22,12 @@ const person = (id: string, over: Partial<InboundMessage> = {}): InboundMessage 
 function setAside(path?: string) {
   const focus = new WorkAttention(path);
   const first = focus.begin("ada", "main", [person("m1")])!;
-  focus.link(first, "ada", "bo"); focus.link(first, "ada", "cy");
+  const bo = focus.link(first, "ada", "bo")!; focus.link(first, "ada", "cy");
   focus.settle(first, "waiting", "waiting for related work", "dependency");
   const second = focus.begin("ada", "main", [person("m2", { workRelation: "new", steerable: false })])!;
   assert.notEqual(second.id, first.id);
   assert.deepEqual([focus.get("ada", "main")?.id, focus.byId(first.id)?.status, focus.byId(first.id)?.awaiting], [second.id, "waiting", ["bo", "cy"]]);
-  return { focus, first, second };
+  return { focus, first, second, bo };
 }
 
 /** What the bus does with a result once it has kept it. */
@@ -57,16 +57,16 @@ test("set aside: each awaited member's result comes back once and clears its own
 });
 
 test("set aside: the return gives nobody anything new to act with", () => {
-  const { focus, first } = setAside();
+  const { focus, first, bo } = setAside();
   assert.equal(focus.valid(first, "ada"), false, "the owner starts nothing under a request that is set aside");
-  assert.deepEqual([focus.link(first, "ada", "dee"), focus.link(first, "bo", "dee")], [undefined, undefined], "and nobody is brought in, by the owner or by a member");
+  assert.deepEqual([focus.link(first, "ada", "dee"), focus.link(bo, "bo", "dee")], [undefined, undefined], "and nobody is brought in, by the owner or by a member");
   assert.equal(focus.returning(first, "bo", "dee"), undefined, "a result goes back to whoever asked, not on to someone else");
   assert.equal(focus.returning(first, "dee", "ada"), undefined, "a member the request never asked returns nothing");
   focus.settled(receipt(first.id, "no such delegation"), "x"); focus.settled(receipt("no such request", focus.byId(first.id)!.delegations![0]!.id), "x");
   assert.deepEqual(focus.byId(first.id)?.awaiting, ["bo", "cy"], "and a receipt that names nothing this request asked for settles nothing");
-  assert.deepEqual([focus.valid(first, "bo"), focus.member(first, "ada")], [true, true], "the awaited member goes on with what it was asked; the owner is still whose request it is");
+  assert.deepEqual([focus.valid(bo, "bo"), focus.valid(first, "bo"), focus.member(first, "ada")], [true, false, true], "the awaited member goes on with what it was asked, on the stamp of that ask; the owner is still whose request it is");
   take(focus, first, "bo", "ada");
-  assert.equal(focus.valid(first, "bo"), false, "and having returned it, has nothing further to do under it");
+  assert.equal(focus.valid(bo, "bo"), false, "and having returned it, has nothing further to do under it");
   assert.equal(focus.eligible("ada", "main", { ...person("r"), admissionKind: "peer-request", fromId: "bo", work: first }), false, "nothing runs under the request for the result");
 });
 
@@ -102,9 +102,10 @@ test("a hold taken while the request had the focus is let go after it was set as
 test("with the focus, the same question has the same answer: a return, to the request as it is, not set aside", () => {
   const focus = new WorkAttention();
   const first = focus.begin("ada", "main", [person("m1")])!;
-  focus.link(first, "ada", "bo"); focus.settle(first, "waiting", "waiting for related work", "dependency");
+  const bo = focus.link(first, "ada", "bo")!; focus.settle(first, "waiting", "waiting for related work", "dependency");
+  assert.equal(focus.valid(bo, "bo"), true);
   assert.deepEqual([focus.returning(first, "bo", "ada", owed(focus, first.id, "bo"))?.aside, take(focus, first, "bo", "ada")], [false, first.id]);
-  assert.deepEqual([focus.byId(first.id)?.awaiting, focus.valid(first, "bo")], [[], true], "nothing owed; and with the focus a member stays a member");
+  assert.deepEqual([focus.byId(first.id)?.awaiting, focus.valid(bo, "bo"), focus.link(bo, "bo", "dee"), focus.member(first, "bo")], [[], false, undefined, true], "nothing owed; with its result given back the member stands on nothing and can ask nobody, though it took part");
 });
 
 test("after a restart the request set aside is still that request, and still takes the result", () => {
@@ -139,13 +140,13 @@ function busOver(focus: WorkAttention, inboxPath: string) {
 const paths = () => { const dir = tempDir("agentbox-late-result-"); return { work: join(dir, "work.json"), inbox: join(dir, "inbox.jsonl") }; };
 
 test("the result could not be written down: the debt stands, and the member can still return it", () => {
-  const at = paths(), { focus, first } = setAside(at.work), { inbox, bus } = busOver(focus, at.inbox);
+  const at = paths(), { focus, first, bo } = setAside(at.work), { inbox, bus } = busOver(focus, at.inbox);
   const admit = inbox.admit.bind(inbox);
   inbox.admit = () => { throw new Error("inbox write failed"); };
   const answering = owed(focus, first.id, "bo");
   assert.throws(() => bus.send({ fromId: "bo", toId: "ada", text: "the quotes are in", work: first, answering }), /inbox write failed/);
   const reread = new WorkAttention(at.work);
-  assert.deepEqual([reread.byId(first.id)?.awaiting, new Inbox<InboundMessage>(at.inbox).pending().length, reread.valid(first, "bo")], [["bo", "cy"], 0, true], "nothing kept, nothing cleared");
+  assert.deepEqual([reread.byId(first.id)?.awaiting, new Inbox<InboundMessage>(at.inbox).pending().length, reread.valid(bo, "bo")], [["bo", "cy"], 0, true], "nothing kept, nothing cleared");
   inbox.admit = admit;
   assert.match(bus.send({ fromId: "bo", toId: "ada", text: "the quotes are in", work: first, answering }), /^Recorded/);
   const kept = new Inbox<InboundMessage>(at.inbox).pending().map(row => [row.message.noticeOf, row.message.settles?.delegations, row.message.id]), after = new WorkAttention(at.work).byId(first.id)!;

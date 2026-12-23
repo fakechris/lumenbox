@@ -11,7 +11,7 @@ const step = (mode, dir, phase, cut, atCommit) => {
   return { killed: out.signal === "SIGKILL", data: line ? JSON.parse(line) : undefined, err: out.stderr.trim().split("\n").filter(l => /^(ask|answer):/.test(l)) };
 };
 const scenarios = { person: ["person"], ask: ["person", "ask"], answer: ["person", "ask", "answer"], "answer after stop": ["person", "ask", "stop", "answer"], stop: ["person", "ask", "stop"],
-  "late result": ["person", "ask", "stop", "late"], requeue: ["person", "ask", "requeue"] };
+  "late result": ["person", "ask", "stop", "late"], requeue: ["person", "ask", "requeue"], "answered with an ask unstarted": ["person", "ask", "finish"], "result after answered": ["person", "ask", "finish", "answer"] };
 
 function check(name, snap) {
   const problems = [], work = snap.works[0], rows = snap.rows;
