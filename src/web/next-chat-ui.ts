@@ -481,6 +481,7 @@ function planCard() {
   card.appendChild(el("summary", "", t("ui.next.chat.plan", { done: done, total: todos.length })));
   todos.forEach(function (item) { list.appendChild(el("li", "todo-" + item.status, item.text)); });
   card.appendChild(list);
+  if (done < todos.length && !chat.session && !watchOnly()) planFeedback(card, todos);
   return card;
 }
 

@@ -2,7 +2,7 @@
      title: What needs you: four kinds of output, three questions per item, and when acceptance exists
      family: decision
      status: current
-     updated: 2026-12-05
+     updated: 2026-12-23
 -->
 # What needs you: four kinds of output, three questions per item, and when acceptance exists
 
@@ -71,7 +71,7 @@ does nothing**, not by where the item came from:
 |---|---|---|---|---|
 | **For your information** | A question answered, a routine's report, something done, a notice, a default about to apply | A line in the conversation (or the place it concerns) and an unread count | Read it. Where it carries a default, one button that undoes or vetoes it ("Keep it open") | No |
 | **Worth a look** | A file delivered, an analysis or verification report, a supervisor's note | A line plus the thing itself, openable in one press | Open it. Say in the conversation if it is wrong | No |
-| **Needs something from you** | Something only the person has: a secret or credential, a fact, a choice only they can make, an action outside the box, a decision about work handed back unfinished | Asked in the conversation, saying what is missing, why it is them, and what happens if they do not answer | Answer, act, or put it off | **Yes** |
+| **Needs something from you** | Something only the person has: a secret or credential, a fact, a choice only they can make, an action outside the box, a concrete decision requested about unfinished work | Asked in the conversation, saying what is missing, why it is them, and what happens if they do not answer | Answer, act, or put it off | **Yes** |
 | **Needs your approval** | The agent wants to do something that leaves the box, cannot be undone, costs money, or widens what it may do | Exactly what will happen, to what, on whose behalf | Approve or refuse | **Yes** |
 
 **The classification rule.** An item reaches "Needs you" only when **silence is not safe**: the work
@@ -153,7 +153,7 @@ drawn for a person only when the gate that takes the press (`mayDeliverOn`) woul
 | Reason today | Becomes |
 |---|---|
 | `files` — a file was handed over | **Worth a look**: the files are listed on the line and openable; no sign-off |
-| `unfinished` — handed back incomplete | **Needs something from you**: "It stopped at X because Y; continue, change the plan, or stop" — a choice, not an acceptance |
+| `unfinished` — handed back incomplete | Record progress and the reason for stopping. Only an explicit request for a person appears among their decisions. |
 | `undecided` — a check could not decide | Acceptance only if the work was set up to be accepted; otherwise worth a look, with the check's words |
 | `remarked` — somebody wrote about it after delivery | Not a reason. A person's remark is a message to the agent, which reopens the work as any message does |
 
@@ -256,7 +256,7 @@ noted; the sidebar entry opens the conversation and the focus popover for task i
 | 6 | `question` · the agent's written request on blocked work | `attention.ts:353-359`, `person-ask.ts` | Work panel · no default sentence (the request has "meanwhile", `person-ask.ts:33`, not "if unanswered") · no | Needs something (an `approve` ask: still needs something — the gate asks for the real permission) | Add an "if unanswered" sentence to the request; land on the agent's message |
 | 7 | `question` · blocked work offering options | `attention.ts:361-368` | Work panel · no · no | Needs something | Land on the message; state the default |
 | 8 | `close-proposal` | `attention.ts:312-323` | Work panel · **stated** ("Say nothing and it closes") · yes (`decideBy`, 48 h, `tasks.ts:193`) | Information, with "Keep it open" | Leaves "Needs you": the default is safe and a closed task reopens |
-| 9 | `review` · result awaiting the person | `attention.ts:326-336` | Work panel / popover with Confirm · Send back · **not stated** · lapses after 7 days (`review-settle.ts:24,112-118`), not said | Acceptance only when set up (§5); otherwise worth a look, or needs something when unfinished | §5. The case of §1.3 |
+| 9 | `review` · result awaiting the person | `attention.ts:326-336` | Work panel / popover with Confirm · Send back · **not stated** · lapses after 7 days (`review-settle.ts:24,112-118`), not said | Acceptance only when set up (§5); otherwise worth a look, or needs something when explicitly requested | §5. The case of §1.3 |
 | 10 | `nudged` · overdue or idle | `attention.ts:337-352` | Work panel · stated (archive time, INV-2680) · yes | Information with the default | Leaves "Needs you" |
 | 11 | `reauthorize` · mandate stale | `attention.ts:290-300` | Work panel · not stated · no | Approval (it would act on stale authority) | State "stays stopped"; land on the message |
 | 12 | `flagged` · a supervisor's note | `attention.ts:301-311` | Work panel · no · until the status moves | Worth a look | Leaves "Needs you" unless the note asks something, which is then item 6 |
@@ -391,7 +391,7 @@ Stays:
 
 Changes, by the implementing pull requests, not here:
 
-- docs/99 §4.1: the `files` and `remarked` rows leave the table; `unfinished` becomes a request.
+- docs/99 §4.1: the `files` and `remarked` rows leave the table; `unfinished` alone records progress.
 - docs/118 §2-3: "one entry under 'Needs you'" for an urgent event becomes an urgent line the person
   is told about; the entry under "Needs you" is only what the event's work asks.
 - `DECISION_KINDS` (`attention.ts:138`) and the client API's `decision` flag become what §3 says, and

@@ -70,8 +70,8 @@ test("a result waits for the person exactly when their word changes something", 
   board.update(stuck.id, { status: "doing" }, "bob");
   board.deliveryCommand(stuck.id, "handoff", "bob", { note: "incomplete (turn_budget): handed back" });
   const handed = board.get(stuck.id)!;
-  assert.equal(handed.status, "blocked", "a choice for the person, even where acceptance was set up");
-  assert.deepEqual([handed.history.at(-1)!.note, handed.history.at(-1)!.options], ["incomplete (turn_budget): handed back\nIt stopped before finishing. Continue, change the plan, or stop?", ["Continue", "Change the plan", "Stop"]]);
+  assert.equal(handed.status, "blocked", "unfinished, even where acceptance was set up");
+  assert.deepEqual([handed.history.at(-1)!.note, handed.history.at(-1)!.options], ["incomplete (turn_budget): handed back", undefined]);
   const legacy: Task = { ...handed, status: "review" }; // a review an older hand-back left: never ended as if delivered
   assert.equal(deliveredClose(legacy, { board, isAgent, checking: () => false }), undefined, "unfinished work never ends as if delivered");
 

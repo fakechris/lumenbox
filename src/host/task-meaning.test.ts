@@ -329,3 +329,11 @@ test("every kept field names its one legacy fallback, and the fallback exists", 
   const exported = Object.keys(legacy).filter(name => name.startsWith("legacy") && name !== "legacySettlements");
   assert.deepEqual(exported.sort(), [...named].sort(), "one fallback per field, none without a field");
 });
+
+test("retire a legacy synthesized decision only when its own line records a handoff", () => {
+  const choice = { id: "source", note: "没做完就停下了。继续、改计划，还是停下？", options: ["继续", "改计划", "停下"] };
+  const task = { kept: 1, status: "blocked", choice, history: [{ id: "source", delivery: { action: "handoff" } }] } as unknown as Task;
+  assert.equal(choiceOf(task), undefined);
+  assert.deepEqual(choiceOf({ ...task, history: [] }), choice);
+  assert.deepEqual(choiceOf({ ...task, choice: { ...choice, note: "Which next step?" } })?.options, choice.options);
+});

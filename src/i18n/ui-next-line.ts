@@ -4,6 +4,11 @@
  * account in `ui.wr.*`.
  */
 export const UI_NEXT_LINE: Record<string, readonly [string, string]> = {
+  "ui.next.plan.edit": ["调整计划", "Adjust plan"],
+  "ui.next.plan.submit": ["提交修改意见", "Send feedback"],
+  "ui.next.plan.feedback": ["请按以下意见调整当前计划并说明变更。\n{text}", "Revise the current plan with this feedback. Explain the changes.\n{text}"],
+  "ui.next.plan.changed": ["计划已更新。请核对新计划并修改意见后再提交。", "The plan changed. Review it and edit your feedback before sending."],
+  "ui.next.plan.record": ["查看当时的问题和回答", "Original question and answer"],
   "ui.next.chat.ended.budget-check": ["达到单轮上限，进度已保存", "Turn limit reached; progress saved"],
   "ui.next.act.resumeTask": ["继续任务", "Resume task"],
   "ui.next.panel.resumeTask": ["“继续任务”：从保存的进度接着做，不会新建任务。", "“Resume task” continues from saved progress without starting a new task."],

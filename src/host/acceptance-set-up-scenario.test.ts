@@ -7,7 +7,7 @@ import { fixtureAdmission } from "../testing/admission.ts";
  * Send back, and counted in "N needs you". Had the agent only ended its turn, the same answer ended quietly. On the real
  * stack, with a scripted model: both ways of ending a request admitted from a message end it on delivery (`closed:
  * "delivery"`, not an acceptance) with nothing under "Needs you"; work where the person asked to see it first, or wrote
- * acceptance criteria, still waits for their word; and work handed back unfinished asks the person what next.
+ * acceptance criteria, still waits for their word; and work handed back unfinished records progress without inventing a request.
  */
 
 import assert from "node:assert/strict";
@@ -93,9 +93,9 @@ test("an answered request ends on delivery however the turn ended; set-up accept
     assert.deepEqual(seenBy(tasks.get(id(SHOW_FIRST))!, tasks), { status: "review", closed: undefined, card: "delivery", needs: ["review"] }, "asked to see it first: Confirm / Send back");
     assert.deepEqual(seenBy(tasks.get(id(CRITERIA))!, tasks), { status: "review", closed: undefined, card: "delivery", needs: ["review"] }, "acceptance criteria: Confirm / Send back");
     const handed = tasks.get(id(TOO_BIG))!;
-    assert.deepEqual(seenBy(handed, tasks), { status: "blocked", closed: undefined, card: "answer", needs: ["question"] }, "handed back unfinished: a request, not an acceptance");
-    assert.deepEqual(handed.history.at(-1)!.options, ["Continue", "Change the plan", "Stop"]);
-    assert.match(handed.history.at(-1)!.note ?? "", /^Stopped at 40 of 536 tools: the registry timed out on the 41st\.\nIt stopped before finishing/, "where it stopped and why, in the agent's words");
+    assert.deepEqual(seenBy(handed, tasks), { status: "blocked", closed: undefined, card: undefined, needs: [] }, "unfinished without a question");
+    assert.equal(handed.history.at(-1)!.options, undefined);
+    assert.match(handed.history.at(-1)!.note ?? "", /^Stopped at 40 of 536 tools: the registry timed out on the 41st\.$/, "where it stopped and why, in the agent's words");
   } finally { result.cleanup(); }
 });
 

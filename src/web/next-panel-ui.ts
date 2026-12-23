@@ -126,6 +126,20 @@ function needBlock(task) {
 
 /** Who writes a note to keep the books rather than to say what was done (task-board-record.ts lastReport). */
 var HOST_NOTES = { aging: 1, "audit-guard": 1, "review-guard": 1, restart: 1, host: 1, channel: 1 };
+/** Read the original request with its recorded answer. These controls never become live again. */
+function decisionRecord(task) {
+  var wait = task.wait, answer = wait && wait.answer;
+  if (!answer || wait.for !== "blocked") return null;
+  var box = el("details", "needbox");
+  box.appendChild(el("summary", "", t("ui.next.plan.record")));
+  box.appendChild(el("div", "why", agoText(wait.at)));
+  box.appendChild(el("p", "", wait.note || task.title));
+  if (wait.options && wait.options.length) box.appendChild(el("p", "why", wait.options.join(" / ")));
+  box.appendChild(el("div", "why", agoText(answer.at)));
+  box.appendChild(el("p", "", answer.text || t("ui.next.receipt." + answer.what, { title: task.title })));
+  return box;
+}
+
 function resultBlock(task) {
   // One entry per file, opened in place; an evidence line about one of them is under it, any other is text (INV-2740).
   var box = section(t("ui.next.panel.result")), shown = deliveredInto(box, task, task.reading && task.reading.evidence, "panel"), files = shown.files, evidence = shown.evidence;
@@ -360,7 +374,7 @@ function renderPanel() {
     if (task.description.length > 600) { var fold = el("details", "fold"); fold.appendChild(el("summary", "", t("ui.next.panel.askedFold"))); fold.appendChild(asked); inner.appendChild(fold); }
     else inner.appendChild(asked);
   }
-  [modelAuthBlock(task), needBlock(task), resultBlock(task), progressBlock(task), forksBlock(task), processBlock(task),
+  [modelAuthBlock(task), needBlock(task), decisionRecord(task), resultBlock(task), progressBlock(task), forksBlock(task), processBlock(task),
     dependsBlock(task), technicalBlock(task), stopBlock(task)].forEach(function (block) { if (block) inner.appendChild(block); });
   restoreEdits(inner, kept);
 }

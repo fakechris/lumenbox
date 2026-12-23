@@ -212,7 +212,12 @@ export function waitOf(task: Asked, isAgent: (id: string) => boolean = () => fal
 /** The answers the block offers, while they stand; undefined when the task is not blocked or offered none. */
 export function choiceOf(task: Kept & Pick<Task, "status" | "choice">): TaskChoice | undefined {
   if (task.status !== "blocked") return undefined;
-  return task.kept === 1 ? task.choice : legacyChoice(task);
+  const choice = task.kept === 1 ? task.choice : legacyChoice(task);
+  // Old handoffs always synthesized these options. Preserve their record, retire only the host-generated control.
+  if (choice && task.history.some(line => lineId(line) === choice.id && line.delivery?.action === "handoff") &&
+      (choice.note?.endsWith("没做完就停下了。继续、改计划，还是停下？") ||
+       choice.note?.endsWith("It stopped before finishing. Continue, change the plan, or stop?"))) return undefined;
+  return choice;
 }
 
 /** The wait while it stands: the card is where the ask put it and nobody has answered. */

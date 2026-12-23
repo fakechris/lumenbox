@@ -715,8 +715,8 @@ export function attentionFor(input: AttentionInput): Attention {
     }
     if (owns(task.requester)) {
       if (!answered && !later && stages[task.id] === "person/blocked" && requestWait(task) === "handoff") {
-        mine.push({
-          kind: "waiting", requestWait: "handoff", decision: true, ref: task.id, stage: stages[task.id], title: task.title,
+        theirs.push({
+          kind: "waiting", requestWait: "handoff", ref: task.id, stage: stages[task.id], title: task.title,
           detail: "No continuation is scheduled. Open the original conversation to continue this request.",
           ignored: { code: "stays-stopped" },
           ...(task.assigneeId ? { with: input.nameOf(task.assigneeId) } : {}),
