@@ -100,16 +100,6 @@ test("which delegation an answer settles is said by name, never guessed", () => 
   assert.deepEqual(focus.returning(first, "bo", "ada", ["d1"])?.settles.delegations, [], "and a name already settled is not a way to the other one");
 });
 
-test("a debt carried over is given its name by the message found for it, instead of a second debt beside it", () => {
-  const path = join(tempDir("agentbox-delegations-"), "work.json");
-  writeFileSync(path, JSON.stringify({ schema: 1, cancellations: [], records: [{ id: "m1", owner: "ada", conversation: "main", generation: 1, epoch: 0, isolated: true, status: "waiting", wait: "dependency", messages: ["m1"], peers: ["bo"], awaiting: ["bo"] }] }));
-  const focus = new WorkAttention(path), first = focus.byId("m1")!;
-  const asking = { ...person("q1"), admissionKind: "peer-request" as const, fromId: "ada", work: first };
-  focus.kept(asking, "bo"); focus.kept(asking, "bo");
-  assert.deepEqual(focus.byId("m1")?.delegations?.map(item => [item.id, item.legacy, item.settled]), [["q1", undefined, undefined]]);
-  assert.deepEqual(focus.returning(first, "bo", "ada", ["q1"])?.settles.delegations, ["q1"]);
-});
-
 test("taken up again before the colleague finishes: the generation changes, the delegation stands, and gives nothing new", () => {
   const { focus, first } = asked();
   away(focus, first); back(focus, first);
@@ -149,19 +139,21 @@ test("the request ends: what it still had out is closed with it, and a result th
   }
 });
 
-test("a record written before delegations had records: each name becomes a delegation of its own, settled like any other", () => {
+test("upgrade: a record that carries only names — each is recorded as a delegation whose end was not seen, and nothing waits for it any more", () => {
   const path = join(tempDir("agentbox-delegations-"), "work.json");
-  const old = { id: "m1", owner: "ada", conversation: "main", generation: 1, epoch: 0, isolated: true, status: "waiting", wait: "dependency", messages: ["m1"], peers: ["bo", "cy"], awaiting: ["bo", "cy", "volatile:job-1"] };
+  const old = { id: "m1", owner: "ada", conversation: "main", generation: 1, epoch: 0, isolated: true, status: "waiting", wait: "dependency", messages: ["m1"], peers: ["bo", "cy"], awaiting: ["bo", "cy"] };
   const quiet = { ...old, id: "m0", generation: 0, status: "answered", wait: undefined, awaiting: [] };
   writeFileSync(path, JSON.stringify({ schema: 1, records: [quiet, old], cancellations: [] }));
   const focus = new WorkAttention(path), first = focus.byId("m1")!;
-  assert.deepEqual([first.awaiting, first.delegations?.map(item => [item.from, item.to, item.legacy, item.settled]), first.wait], [["bo", "cy"], [["ada", "bo", true, undefined], ["ada", "cy", true, undefined]], "interrupted"], "the names are kept as debts; what lived in the old process is gone, as it always was at a restart");
+  assert.deepEqual([first.awaiting, first.delegations?.map(item => [item.from, item.to, item.settled?.why]), first.status, first.wait], [[], [["ada", "bo", "interrupted"], ["ada", "cy", "interrupted"]], "waiting", "dependency"],
+    "kept as what happened, never as returned; the request waits on nothing, so the rule for that hands it back to its owner");
   assert.deepEqual(Object.keys(focus.byId("m0")!).filter(key => key === "delegations" || key === "holds"), [], "a record that owed nothing is left as it was written");
-  assert.deepEqual(focus.returning(first, "bo", "ada", ["a message nobody recorded"])?.settles.delegations, [], "a debt with no name is not paid by whatever its member says next");
-  assert.deepEqual([focus.valid(first, "cy"), focus.valid(first, "bo")], [true, true], "its members go on with what they were asked");
-  focus.kept({ ...person("q1"), admissionKind: "peer-request", fromId: "ada", work: first }, "bo");
+  assert.deepEqual(focus.returning(first, "bo", "ada", ["anything"])?.settles.delegations, [], "what Bo says later is kept and read, and answers nothing");
+  // Asked again after the upgrade: a record of its own, answered by its own name.
+  focus.link(first, "ada", "bo", true, "q1");
   focus.settled(focus.returning(first, "bo", "ada", ["q1"])!.settles, "kept");
-  assert.deepEqual(new WorkAttention(path).byId("m1")?.delegations?.map(item => [item.id, item.settled?.why]), [["q1", "returned"], ["m1:cy", undefined]], "named by the message found for it at start, it is answered like any other; on disk");
+  const reread = new WorkAttention(path).byId("m1")!;
+  assert.deepEqual(reread.delegations?.map(item => [item.id, item.settled?.why]), [["m1:bo", "interrupted"], ["m1:cy", "interrupted"], ["q1", "returned"]], "the history stays beside it, once: reading the record again converts nothing");
 });
 
 test("the list cannot be written past the records: a record handed over with another list is read by its delegations", () => {
@@ -243,4 +235,21 @@ test("on the bus: a report that names no delegation — from work started under 
   assert.deepEqual([state(focus, first.id), state(reread, first.id), reread.byId(first.id)?.awaiting], [{ [d1]: "returned", [d2]: "open" }, { [d1]: "returned", [d2]: "open" }, ["bo"]], "the only open delegation is not thereby the one it answers, now or after a restart");
   assert.match(bus.send({ fromId: "bo", toId: "ada", text: "prices are in", work: first, answering: [d2] }), /^Recorded/);
   assert.deepEqual(state(focus, first.id), { [d1]: "returned", [d2]: "returned" }, "and its own answer still settles it");
+});
+
+test("a fresh post-upgrade message cannot become the identity of a previously read legacy delegation", () => {
+  const dir = tempDir("agentbox-delegations-"), path = join(dir, "work.json");
+  writeFileSync(path, JSON.stringify({ schema: 1, cancellations: [], records: [{ id: "m1", owner: "ada", conversation: "main", generation: 1, epoch: 0, isolated: true, status: "waiting", wait: "dependency", messages: ["m1"], peers: ["bo"], awaiting: ["bo"] }] }));
+  const focus = new WorkAttention(path), inbox = new Inbox<InboundMessage>(join(dir, "inbox.jsonl"));
+  const registry = { tryGet: (id: string) => ({ id, profile: { name: id } }), has: () => false };
+  const bus = new AgentBus(registry as never, async () => undefined as never, () => {}, inbox, false, undefined, focus);
+  bus.holdUntil = new Promise<void>(() => {});
+  bus.recover();
+  const work = focus.byId("m1")!, old = work.delegations![0]!.id;
+  assert.match(bus.send({fromId:"ada", toId:"bo", work, text:"New assignment"}), /^Recorded/);
+  const id = inbox.pending().at(-1)!.message.id;
+  assert.match(bus.send({fromId:"bo", toId:"ada", work, text:"New result", answering:[id], expectResult:false}), /^Recorded/);
+  const rows = new WorkAttention(path).byId("m1")!.delegations!;
+  assert.equal(rows.find(d => d.id === id)?.settled?.why, "returned");
+  assert.ok(rows.some(d => d.id === old && d.settled?.why !== "returned"), "preserve legacy history separately");
 });

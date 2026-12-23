@@ -32,14 +32,13 @@
 export type DelegationEnd = "returned" | "failed" | "interrupted" | "request-cancelled" | "request-ended";
 
 export interface Delegation {
-  /** The id of the message that asked; for a debt recorded before delegations had records, a name made from the request and the member. */
+  /** The id of the message that asked. */
   id: string;
   request: string;
   from: string;
   to: string;
-  /** When it was asked. Absent on a debt carried over from before: nobody recorded it. */
+  /** When it was asked. Absent on one recorded at upgrade from a bare name: nobody had written it down. */
   at?: string;
-  legacy?: true;
   settled?: { at: string; why: DelegationEnd; /** The message that carries the result, or the note that there is none. */ ref?: string };
 }
 
@@ -63,31 +62,28 @@ export function awaitingOf(work: Pick<Owing, "delegations" | "holds">): string[]
 }
 
 /**
- * A record as it is read in: from disk, or handed over whole. One written before delegations had records carries only the
- * names; each becomes a delegation from the owner, marked as carried over, so it is settled like any other. A record that
- * has delegations is believed, and its list is derived again. One that owes nothing is left exactly as it was written.
+ * A record as it is read in: from disk, or handed over whole. One that has delegations is believed, and its list is derived
+ * again; one that owes nothing is left exactly as it was written.
+ *
+ * Upgrade, once per record: one written before delegations had records carries only names, and a name is not an identity —
+ * nothing that arrives later can be shown to answer it. Each is recorded as what it is, a delegation whose end was not
+ * seen, closed as interrupted when it was read: never as returned, never sent again. The debt is released, so the request
+ * goes back to its owner by the rule for any request that waits on nothing, and nothing asked afterwards is ever taken for it.
  */
-export function adopt<T extends Owing>(work: T): T {
+export function adopt<T extends Owing>(work: T, at: string = new Date().toISOString()): T {
   const listed = work.awaiting ?? [], names = listed.filter(item => !item.startsWith(VOLATILE)), held = listed.filter(item => item.startsWith(VOLATILE));
   if (work.delegations === undefined && names.length > 0)
-    work.delegations = names.map(to => ({ id: `${work.id}:${to}`, request: work.id, from: work.owner, to, legacy: true as const }));
+    work.delegations = names.map(to => ({ id: `${work.id}:${to}`, request: work.id, from: work.owner, to, settled: { at, why: "interrupted" as const } }));
   if (work.holds === undefined && held.length > 0) work.holds = held.map(item => item.slice(VOLATILE.length));
   work.awaiting = awaitingOf(work);
   return work;
 }
 
-/**
- * A new delegation, named by the message that asks. Asking again with the same message is the same delegation. A debt carried
- * over from before delegations had names, still open to the same member from the same asker, is this one: the message found
- * for it gives it the name it never had, instead of a second debt beside it. Only so does such a debt get a name to be
- * answered by; one whose message was already read before the upgrade stays owed until its request ends.
- */
+/** A new delegation, named by the message that asks: always a record of its own. Asking again with the same message is the same delegation. */
 export function delegate(work: Owing, id: string | undefined, from: string, to: string, at: string): Delegation {
   work.delegations ??= [];
   const all = work.delegations, known = id === undefined ? undefined : all.find(item => item.id === id);
   if (known) return known;
-  const carried = id === undefined ? undefined : all.find(item => item.legacy && item.settled === undefined && item.from === from && item.to === to);
-  if (carried && id !== undefined) { carried.id = id; delete carried.legacy; return carried; }
   const made: Delegation = { id: id ?? `${work.id}#${all.length + 1}`, request: work.id, from, to, at };
   all.push(made);
   work.awaiting = awaitingOf(work);

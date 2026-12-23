@@ -519,8 +519,10 @@ asked whom and when, and it is settled once, with why and with the message that 
 without one and whoever asked was told, `request-ended` or `request-cancelled` when the request is
 over. Nothing else settles it: not the focus moving, and not the request being taken up again.
 `awaiting` is derived from the open delegations and has no writer of its own (a guard test refuses a
-second one). A record written before delegations had records is read once: each name becomes a
-delegation from the owner, marked as carried over, and is settled like any other.
+second one). A record written before delegations had records carries only names, and a name is not
+an identity. It is converted once, when read: each name is recorded as a delegation whose end was
+not seen, closed as interrupted — never as returned, never sent again — and the request, now waiting
+on nothing, goes back to its owner by the rule for that. Nothing asked afterwards is taken for it.
 
 Anything with a life of its own — that may finish later, must survive a restart and is settled on
 its own — gets this shape: a stable identity and a record of what became of it, with lists, counts

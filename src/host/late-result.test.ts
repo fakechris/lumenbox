@@ -9,7 +9,13 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { runEpisode } from "./scenario.ts";
 import { TaskStore } from "./tasks.ts";
-import { owedWorldOf, reconsider } from "./work-owed.ts";
+import { owedWorldOf, reconsider, WaitingSweep } from "./work-owed.ts";
+import { WorkAttention } from "../agents/work-attention.ts";
+import { tempDir, useTempDirCleanup } from "../testing/temp-dir.ts";
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
+
+useTempDirCleanup();
 import { fixtureAdmission } from "../testing/admission.ts";
 import type { InboundMessage } from "../agents/admitted-message.ts";
 
@@ -190,4 +196,15 @@ test("distinct delegations with identical answers both settle",async()=>{
       assert.deepEqual(after.awaiting,[]);
     },
   });episode.cleanup();
+});
+
+test("upgrade: a request that waited on a bare name does not stay waiting — the sweep hands it back to its owner", () => {
+  const path = join(tempDir("agentbox-late-upgrade-"), "work.json");
+  writeFileSync(path, JSON.stringify({ schema: 1, cancellations: [], records: [{ id: "m1", owner: "ada", conversation: "main", generation: 1, epoch: 0, isolated: true, status: "waiting", wait: "dependency", messages: ["m1"], peers: ["bo"], awaiting: ["bo"] }] }));
+  const attention = new WorkAttention(path), woken: string[] = [];
+  const sweep = new WaitingSweep({ attention, active: () => false, wake: agent => { woken.push(agent); }, log: () => {}, approvals: () => [], queued: () => 0, ledger: () => [] }, 0);
+  sweep.pass(new Date(0)); sweep.pass(new Date(1));
+  const after = attention.byId("m1")!;
+  assert.deepEqual([after.awaiting, after.wait === "dependency", woken], [[], false, ["ada"]], "nothing holds it, and its owner is given it to decide what is still to do");
+  assert.equal(after.delegations?.[0]?.settled?.why, "interrupted", "the delegation is on record as cut short, not as answered");
 });
