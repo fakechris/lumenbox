@@ -27,7 +27,10 @@ test("INV-3008: a read-only run can ask for help but cannot execute, write, dele
     await w.windows(1);
     assert.equal(w.last().code, "help_risk");
     assert.equal(rejected.length, 4);
-    for (const response of rejected) assert.match(response, /unavailable/);
+    for (const response of rejected) assert.match(response, /unavailable|outside the tools this run was started with/);
+    // bash is in this routine's `allowed-tools`; read-only handling left it out. The refusal must not say the routine did not declare it.
+    assert.doesNotMatch(rejected[0]!, /declares/);
+    assert.match(rejected[0]!, /bash is outside the tools this run was started with .*`handling: read-only` leaves out/);
     assert.ok(!w.commands.some(command => command.includes("echo marker")));
     assert.ok(!w.files.has(SKILL_DIR + "/proof"));
   }, { routine });

@@ -73,6 +73,8 @@ export interface ForkEvent {
   status?: string;
   /** `fork.reported`: the handoff's reason; `fork.fenced`: the tool the fence refused; `fork.waiting`/`fork.cancelled`/`fork.steered`: summary. */
   detail?: string;
+  /** `fork.fenced`: which limit refused the tool, as the place that refused it knew it (INV-3472). Absent on older lines. */
+  fence?: string;
 }
 
 /** One child of a conversation, as the thread picker, the task card and the record show it. */
@@ -106,13 +108,17 @@ export interface ForkChild {
   reason?: string;
   lastAt: string;
   /** The chain, oldest first. */
-  steps: { event: ForkEventKind; at: string; status?: string; detail?: string }[];
+  steps: { event: ForkEventKind; at: string; status?: string; detail?: string; fence?: string }[];
 }
 
 /** A window on the forks: the newest are kept whole and the oldest fall off; the ledger, not this, is owed every fork. */
 export const LEDGER_KIND: LedgerKind = "feed";
 
 /** How many forks the file keeps; older ones are dropped whole when it is rewritten. */
+/** A tool's identifier as tools are named here and by MCP servers: letters, digits and `_ . - / :`, at most 128. */
+const TOOL_NAME = /^[A-Za-z0-9][A-Za-z0-9_.\-/:]{0,127}$/;
+/** What a refusal is recorded under when the name the model gave is not shaped like one. */
+export const UNKNOWN_TOOL = "an unrecognised tool name";
 const KEEP_FORKS = 500;
 const COMPACT_AT = 4000;
 
@@ -321,10 +327,25 @@ export class ForkEvents {
     return this.childOf(agentId, child);
   }
 
-  /** The fence refused `tool` in a fork conversation. */
-  fenced(agentId: string, child: string, tool: string, now = new Date()): void {
+  /**
+   * The fence refused `tool` in a fork conversation. The name is the model's text (a call may name anything, and a
+   * gateway call carries its target as an argument), and this record is read to a person and to the parent as the host's
+   * own: it keeps the text only when it is shaped like a tool name, and otherwise records that a name was not recognised.
+   */
+  fenced(agentId: string, child: string, tool: string, fence?: string, now = new Date()): void {
     const fork = this.childOf(agentId, child);
-    if (fork !== undefined) this.record({ event: "fork.fenced", id: fork.id, detail: tool, at: now.toISOString() });
+    const detail = TOOL_NAME.test(tool) ? tool : UNKNOWN_TOOL;
+    if (fork !== undefined) this.record({ event: "fork.fenced", id: fork.id, detail, ...(fence !== undefined ? { fence } : {}), at: now.toISOString() });
+  }
+
+  /** The tools a fork was refused and by which limit, each once, in the order they were first refused: the host's record, not the child's words (INV-3472). */
+  fences(id: string): { tool: string; fence?: string }[] {
+    const seen = new Map<string, { tool: string; fence?: string }>();
+    for (const step of this.forks.get(id)?.steps ?? []) {
+      if (step.event !== "fork.fenced" || step.detail === undefined || seen.has(step.detail)) continue;
+      seen.set(step.detail, { tool: step.detail, ...(step.fence !== undefined ? { fence: step.fence } : {}) });
+    }
+    return [...seen.values()];
   }
 
   retained(id: string, worktreeStatus: string, now: Date): void {
@@ -406,7 +427,10 @@ export class ForkEvents {
     if (fork === undefined) return undefined;
     if (event.model !== undefined && event.model !== "") fork.model = event.model;
     if (event.worktreeStatus !== undefined && event.worktreeStatus !== "") fork.worktreeStatus = event.worktreeStatus;
-    fork.steps.push({ event: event.event, at: event.at, ...(event.status !== undefined ? { status: event.status } : {}), ...(event.detail !== undefined ? { detail: event.detail } : {}) });
+    fork.steps.push({
+      event: event.event, at: event.at, ...(event.status !== undefined ? { status: event.status } : {}),
+      ...(event.detail !== undefined ? { detail: event.detail } : {}), ...(event.fence !== undefined ? { fence: event.fence } : {}),
+    });
     fork.lastAt = event.at;
     const { status, reason, waitingFor, waitingApprovalId, handoff } = statusOf(fork.steps);
     fork.status = status;
@@ -465,7 +489,7 @@ export class ForkEvents {
           }
         : {}),
       ...(step.status !== undefined ? { status: step.status } : {}),
-      ...(step.detail !== undefined ? { detail: step.detail } : {}),
+      ...(step.detail !== undefined ? { detail: step.detail } : {}), ...(step.fence !== undefined ? { fence: step.fence } : {}),
     })));
     const temp = `${this.path!}.${process.pid}.tmp`;
     writeFileSync(temp, lines.length > 0 ? `${lines.join("\n")}\n` : "", "utf8");

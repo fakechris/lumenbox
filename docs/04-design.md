@@ -974,3 +974,19 @@ would need a per-action tier decision that the gate, the activity phrases and th
 do not have today; deferring the five unused ones gets the same list length without that
 risk. `SetPlan` / `ClaimWork` were likewise deferred rather than folded into `Tasks`.
 
+
+**A refusal names the limit, where it is applied (INV-3472).** A call to a tool that was not
+offered is refused in the turn, before dispatch, and the turn holds the reason when it refuses:
+the run was started with a set of tools and this is not one (the turn holds the set, not the rule
+that shaped it, so the sentence names both a routine has: its `allowed-tools`, and what read-only
+handling leaves out); an unattended run that declares none is not given it; a fork was started
+without it; or it is not on this turn's list. The answer is one of those four sentences, each
+ending with what the host knows: the refusal applies to this call and revokes no other tool
+(whether the other tools work is not the host's to promise). Causes that already had a sentence
+(the sandbox is not running, host execution is off, an external tool) keep it. A fork's refusals
+are written to the fork record with their limit, and the turn that reads the fork's result (done,
+failed, or not continued after a restart) gets a `[host record: …]` line beside the child's own
+words: which tools, which limit, and that each refusal applied to that call alone. The tool name
+in that record is the model's text, so it is kept only when it is shaped like a tool name and is
+otherwise recorded as unrecognised. That line is diagnosis. It lends the parent nothing and
+offers the child nothing.

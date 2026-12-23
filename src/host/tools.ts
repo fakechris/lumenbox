@@ -2386,13 +2386,16 @@ export async function dispatchTool(
   for (const scope of [owner && context.routineParent ? context.childTools : undefined, owner?.toolScope]) {
     if (scope && !scope.includes(target) && !lookup &&
         !(name === "FindMcpTool" && routineAllowsGatewayTool(name, new Set(scope), context.deferredTools ?? [])))
+    {
+      if (isForkConversation(context.conversation)) context.pendingWork?.forks?.fenced(context.agent.id, context.conversation!, target, "routine-scope"); // the parent reads it from the record (INV-3472)
       return refused("This tool is outside the routine's scope. Continue with available tools or return the specific gap.");
+    }
   }
   if (name === "UseMcpTool" && context.deferredTools?.some(tool => tool.name === executionTarget(name, input))) {
     return dispatchTool(executionTarget(name, input), (input.arguments ?? {}) as Record<string, unknown>, context);
   }
   if (context.forkMode === "explore" && !exploreAllows(name, input)) {
-    context.pendingWork?.forks?.fenced(context.agent.id, context.conversation!, name);
+    context.pendingWork?.forks?.fenced(context.agent.id, context.conversation!, name, "read-only");
     return { text: `${name} is unavailable in a read-only fork. Return your findings to the parent.`, isError: true, outcome: "refused" };
   }
   if (name !== ROUTINE_OUTCOME_TOOL && context.routineRunOf?.(context.conversation ?? MAIN_CONVERSATION)?.declared?.needsHuman) {
@@ -2446,7 +2449,7 @@ export async function dispatchTool(
   // The fence (docs/32 §2), at dispatch and not only in the offer: a forged or replayed call
   // for a withheld tool is refused here whatever list the model was shown. `Fork` keeps its
   // own refusal below, which says why a fork cannot fork.
-  if (isForkConversation(context.conversation) && FORK_WITHHELD_TOOLS.has(name) && name !== "Fork") { context.pendingWork?.forks?.fenced(context.agent.id, context.conversation!, name); // shown on the fork's row (INV-1667)
+  if (isForkConversation(context.conversation) && FORK_WITHHELD_TOOLS.has(name) && name !== "Fork") { context.pendingWork?.forks?.fenced(context.agent.id, context.conversation!, name, "withheld"); // shown on the fork's row (INV-1667)
     return {
       text:
         `${name} is not available in a fork. Your findings go back to the turn that forked you ` +

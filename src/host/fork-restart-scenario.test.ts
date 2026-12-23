@@ -210,6 +210,7 @@ test("a background fork that keeps taking the host down ends as partial with wha
     void first.prompt(f.ada.id, "Look up beta.", undefined, fixturePrompt(undefined, {}));
     await settled(() => forkRounds === 2 && first.bus.activeTurnsOf(f.ada.id) === 1, "the fork is in its second round and the parent's turn is over");
     const fork = forksOf(first, f.ada.id)[0]!;
+    first.pendingWork!.forks!.fenced(f.ada.id, fork.child, "SendToAgent", "fork"); // the host refused it a tool before the process went down (INV-3472)
 
     // The process ends inside the fork's turn every time it is started again, as often as a turn may be (its first run is attempt 1).
     for (let attempt = 1; attempt < MAX_RESUMES; attempt += 1) {
@@ -231,6 +232,7 @@ test("a background fork that keeps taking the host down ends as partial with wha
     assert.equal(finishedNotes(told, fork.id), 1, "the parent is told once");
     assert.match(told, /partial: not continued after a restart/);
     assert.match(told, /checking the release notes next/, "with what the fork had said so far");
+    assert.match(told, /\[host record: this fork was refused SendToAgent \(not offered to this fork\)\./, "and with what the host had recorded it being refused, read back from the ledger on disk");
     assert.match(told, /Fork\(\{ action: \\"steer\\"/, "and that the same fork can be steered on");
     const record = forksOf(last, f.ada.id)[0]!;
     assert.equal(record.status, "stuck", "its record shows it ended, not running");
