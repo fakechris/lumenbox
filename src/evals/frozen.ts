@@ -27,6 +27,8 @@ import type { AgentConfiguration, PromptSurface } from "./surface.ts";
 
 const HARNESS = fileURLToPath(new URL("../..", import.meta.url));
 const CORPUS_FILES = ["evals/corpus/dev.jsonl", "evals/corpus/test.jsonl"];
+/** Test files by name, as the suite finds them: left out of a frozen tree. */
+const TEST_FILES = ["*.test.ts", "*.test.mjs", "*.test.js"];
 
 export interface FrozenBuild {
   /** The ref as it was asked for, and the commit it named when it was frozen. */
@@ -71,7 +73,11 @@ export function resolveRef(repo: string, ref: string): string {
   }
 }
 
-export async function freezeRef(options: FreezeOptions): Promise<FrozenBuild> {
+/**
+ * The commit a ref names, once it is known this checkout may run it: it is a commit of this product and pins the packages
+ * this checkout holds. Read from the repository's objects, so a caller can refuse a ref before any tree is exported.
+ */
+export function runnableRef(options: FreezeOptions): string {
   const harness = options.harness ?? HARNESS;
   const repo = options.repo ?? harness;
   const sha = resolveRef(repo, options.ref);
@@ -85,11 +91,21 @@ export async function freezeRef(options: FreezeOptions): Promise<FrozenBuild> {
   if (packagePins(lock) !== packagePins(readFileSync(join(harness, "package-lock.json"), "utf8"))) {
     throw new Error(`${named} pins other packages than this checkout (package-lock.json differs), and would be run on this checkout's. Compare from a checkout that shares its lock file.`);
   }
+  return sha;
+}
+
+export async function freezeRef(options: FreezeOptions): Promise<FrozenBuild> {
+  const harness = options.harness ?? HARNESS;
+  const repo = options.repo ?? harness;
+  const sha = runnableRef(options);
+  const named = `${options.ref} (${sha.slice(0, 7)})`;
 
   const dir = mkdtempSync(join(tmpdir(), "lumenbox-eval-ref-"));
   const release = () => rmSync(dir, { recursive: true, force: true });
   try {
-    execFileSync("tar", ["-x", "-C", dir], { input: git(repo, ["archive", "--format=tar", sha], "buffer") });
+    // The product, not its tests: nothing runs a test in a frozen tree and no product module imports one, and they are a
+    // quarter of the files this would otherwise write and remove for every commit frozen (INV-3487).
+    execFileSync("tar", ["-x", "-C", dir, ...TEST_FILES.map(pattern => `--exclude=${pattern}`)], { input: git(repo, ["archive", "--format=tar", sha], "buffer") });
     const same = CORPUS_FILES.map(file => {
       const own = join(dir, file);
       return existsSync(own) ? readFileSync(own, "utf8") === readFileSync(join(harness, file), "utf8") : undefined;

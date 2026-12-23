@@ -2,7 +2,7 @@
      title: The evaluation report: one corpus, k attempts, four numbers
      family: guide
      status: current
-     updated: 2026-12-04
+     updated: 2026-12-23
 -->
 # 100 — The evaluation report: one corpus, k attempts, four numbers
 
@@ -359,7 +359,11 @@ How the two are kept apart, and what they share:
   worktree can be left behind in a checkout other sessions use — lays this checkout's `src/evals/`
   over it, and imports the subjects from there. They reach the product by relative import, so
   they drive that commit's prompt, tools and parsers. The scratch tree is removed afterwards.
-  Packages are this checkout's; a commit whose `package-lock.json` differs is refused.
+  Test files (`*.test.ts`, `*.test.mjs`, `*.test.js`) are left out of it: nothing runs them
+  there and no product module imports one. Packages are this checkout's; a commit whose
+  `package-lock.json` pins other packages is refused (a difference in the root package's own
+  version alone is not one), and both commits are checked for that before either tree is
+  exported.
 - **The tasks and graders are the running checkout's, for both.** A commit's own corpus is never
   read: a task worded differently on each side is two questions. The page says when a commit's
   own corpus differs from the one used. Dev and test are both run and shown apart — dev is what

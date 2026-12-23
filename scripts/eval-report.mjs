@@ -217,7 +217,7 @@ async function compare(args, out) {
   const { halves, tasks, k } = await chosenTasks(args);
   const { SUBJECT_TABLE } = await import("../src/evals/subjects.ts");
   const { callBudget } = await import("../src/evals/runner.ts");
-  const { freezeRef, resolveRef } = await import("../src/evals/frozen.ts");
+  const { freezeRef, resolveRef, runnableRef } = await import("../src/evals/frozen.ts");
   const { runCompare, compareSides } = await import("../src/evals/compare.ts");
   const { renderComparison } = await import("../src/evals/report.ts");
   const { FileCache } = await import("../src/evals/cache.ts");
@@ -229,7 +229,8 @@ async function compare(args, out) {
   };
   const limits = { maxBroken: number("--max-broken"), maxWorse: number("--max-worse") };
   // Both refs are checked, and the cost said, before a provider is read or a tree is exported.
-  const shas = { base: resolveRef(repo, refs.base), candidate: resolveRef(repo, refs.candidate) };
+  // That includes whether this checkout may run each: a candidate it must refuse is refused before the base is exported for nothing.
+  const shas = { base: runnableRef({ repo, ref: refs.base }), candidate: runnableRef({ repo, ref: refs.candidate }) };
   out(compareBudgetLine(callBudget(tasks, SUBJECT_TABLE, k), refs));
   const { tiers, rates, home } = await modelTiers(args, fake, out);
   const cacheDir = args.flag("--cache") ?? (home !== undefined ? join(home, "eval-cache") : undefined);
