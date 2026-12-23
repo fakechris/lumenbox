@@ -474,8 +474,13 @@ record in whichever request is the conversation's current one; the end of a turn
 which reads the card however the turn ended; the drain of owed work; and the start after a restart,
 where a request that came back as interrupted behind a done card is read the same way. How the turn
 itself ended is not part of it: a failure stays on the turn's own record and in the exception list,
-and does not keep a request waiting behind a card that has no Stop. A stop is a cancellation, with
-its own record and its own repair at start.
+and does not keep a request waiting behind a card that has no Stop. Nor is what the request was
+waiting for: whether work is still owed is asked of the host's one count of it (`owedTo`,
+work-owed.ts) by every entrance, never read off the wait, because the two are separate facts — a
+request whose turn failed may still be owed a colleague's answer. And the request is found by its
+id: one that a newer request set aside stays set aside while it is owed something, and ends when
+that has drained, without first becoming the current one again. A stop is a cancellation, with its
+own record and its own repair at start; a done card a person stopped is never read as completed.
 
 - *The request.* A turn that fails while opening, or returns before it opens, never reaches the
   place that settles its request. The bus's one exit settles it then: waiting, interrupted, with

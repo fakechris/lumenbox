@@ -40,32 +40,35 @@ export function ownsRequest(task: Carrier, work: WorkStamp): boolean {
  *
  * | fact                                              | the request                                   |
  * | ------------------------------------------------- | --------------------------------------------- |
- * | cancelled                                         | keeps its cancellation; nothing here touches it |
+ * | cancelled, or stopped by a person                 | keeps its cancellation; nothing here touches it |
  * | card done, a turn still runs for it               | left to that turn, which reads the card at its end |
  * | card done, work is still owed to it               | waits for that work, and ends when it has drained |
+ * | the same, set aside for another request           | stays set aside, and ends when it has drained |
  * | card done, nothing left                           | answered: the conversation is free            |
  * | card not done                                     | its own lifecycle, as before                  |
  *
  * How the turn itself ended is not part of it: a failure is on the turn's own record and in the exception list, and does not
- * keep a request waiting behind a card that is done and has no Stop.
+ * keep a request waiting behind a card that is done and has no Stop. Nor is what the request was waiting for: whether work is
+ * owed is asked of the host that counts it (work-owed.ts `owedTo`), by every entrance, and never read off the wait.
  */
 export const doneCardDecision = (owed: boolean): Decision =>
   owed ? { status: "waiting", wait: "dependency", reason: "waiting for related work", onDrain: "answered" } : { status: "answered" };
 
-/** Whether the card that carries this request has been counted done. */
-const cardDone = (task: Carrier | undefined, work: Pick<WorkStamp, "id" | "taskId">): boolean =>
-  task?.status === "done" && task.id === work.taskId && task.workRoot?.cancellation === undefined && task.workRoot?.state.id === work.id;
+/** Whether the card that carries this request has been counted done, and neither it nor the request was stopped. */
+export const cardDone = (task: Carrier | undefined, work: Pick<WorkStamp, "id" | "taskId">): boolean =>
+  task?.status === "done" && task.id === work.taskId && task.workRoot?.cancellation === undefined && task.mandate?.withdrawn === undefined &&
+  task.workRoot?.state.id === work.id;
 
 /**
  * The done card with its own request settled by that reading, or undefined when there is nothing to write: not done, no
- * request of its own, cancelled, running (its turn's), or already as it should be. `owed`: whether related work is still owed;
- * left out, the record is asked — a request waiting on a dependency is owed something until that drains.
+ * request of its own, stopped, running (its turn's), or already as it should be. `owed`: whether related work is still owed
+ * to it, as the host counts it. A request set aside for another keeps that word while it is owed something: it holds nothing.
  */
-export function settleDoneCard(task: Task, owed?: boolean): Task | undefined {
+export function settleDoneCard(task: Task, owed: boolean): Task | undefined {
   const root = task.workRoot, state = root?.state;
   if (root === undefined || state === undefined || state.status !== "waiting" || !cardDone(task, state)) return undefined;
-  const decision = doneCardDecision(owed ?? state.wait === "dependency");
-  if (decision.status === "waiting" && state.wait === decision.wait && state.onDrain === decision.onDrain) return undefined;
+  const decision = doneCardDecision(owed);
+  if (decision.status === "waiting" && (state.wait === "focus" || (state.wait === decision.wait && state.onDrain === decision.onDrain))) return undefined;
   const { reason: _reason, wait: _wait, onDrain: _onDrain, ...rest } = state;
   const next = decision.status === "answered" ? { ...rest, status: "answered" as const } : { ...rest, status: "waiting" as const, reason: decision.reason, wait: decision.wait, onDrain: decision.onDrain };
   return { ...task, workRoot: { ...root, state: next as CurrentWork } };

@@ -3,7 +3,6 @@ import { contextTaskBlockers } from "./context-recovery.ts";
 import type { Task, TaskStore } from "./tasks.ts";
 import { watchPersonWord, workOf } from "./person-word.ts";
 import { WORK_WAITS } from "../agents/work-attention.ts";
-import { owedCount, owedTo, owedWorldOf } from "./work-owed.ts";
 import type { AgentBus } from "../agents/bus.ts";
 export const taskHoldsAttention = (task: Task | undefined, conversation: string): boolean =>
   !!task &&
@@ -86,13 +85,11 @@ export function wakeOnPersonWord(tasks: TaskStore, bus: AgentBus, isAgent: (id: 
  * the two writes (INV-3294). The withdrawal is the record; the request is cancelled from it before any interrupted turn is
  * resumed (`resumeInterrupted`), so the stopped work is never taken up again and the records agree.
  */
-export function stopWithdrawn(tasks: TaskStore, bus: AgentBus, host?: Parameters<typeof owedWorldOf>[0]): void {
-  const owed = host && owedWorldOf(host);
+export function stopWithdrawn(tasks: TaskStore, bus: AgentBus): void {
   for (const task of tasks.list()) {
     // And a card counted done while its turn ran, where the process ended before the turn did: the request came back as
-    // interrupted, behind a card that is done. Read as any done card's request is; its turn is not resumed for it (INV-3423).
-    const left = task.status === "done" && task.workRoot?.cancellation === undefined ? bus.workAttention?.byId(task.workRoot?.state.id ?? "") : undefined;
-    if (left?.status === "waiting" && owed !== undefined) tasks.endDoneRequest(task.id, owedCount(owedTo(owed, left)) > 0);
+    // interrupted, behind a card that is done. Read as any done card's request is; a stopped card is not one (INV-3423).
+    if (task.status === "done") tasks.endDoneRequest(task.id);
     const stopped = task.mandate?.withdrawn, root = task.workRoot?.state;
     const work = stopped && root && task.workRoot?.cancellation === undefined ? bus.workAttention?.byId(root.id) : undefined;
     if (stopped && work && work.status !== "cancelled" && !bus.workAttention!.cancelled(work.id)) bus.workAttention!.cancel(work, stopped.by, stopped.reason);

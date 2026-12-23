@@ -269,7 +269,7 @@ export class TaskStore {
     if (task === undefined) return undefined;
     const next = transition(task, move, by, now, { tasks: this.tasks, agents: this.agents, sameActor: this.sameActor, unowned: this.unowned });
     if ("refused" in next) return next;
-    this.saveTask((task.status !== "done" ? settleDoneCard(next.task) : undefined) ?? next.task); this.told.tell(this.get(id)!);
+    this.saveTask((task.status !== "done" ? this.doneRequest(next.task) : undefined) ?? next.task); this.told.tell(this.get(id)!);
     return next;
   }
   /** A line or a record added beside the status comes through the same function, so what its line means is kept too (INV-2851). */
@@ -312,9 +312,15 @@ export class TaskStore {
     const next = { ...task, wait: { ...task.wait, answer: { ...stands, since: { turn, outcome, at: now.toISOString() } } } };
     this.saveTask(next); this.told.tell(next);
   }
-  /** A done card's own request, settled where it is not yet (request-settlement.ts `settleDoneCard`): asked at start, when a process ended between a card and its turn. */
-  endDoneRequest(id: string, owed: boolean): boolean {
-    const task = this.tasks.get(id), next = task && settleDoneCard(task, owed);
+  /** Whether related work is still owed to a request, as the host counts it (work-owed.ts `owesOf`). Unset, nobody can say, and a done card's request is left as it is. */
+  owes?: (work: import("../agents/work-attention.ts").CurrentWork) => boolean;
+  private doneRequest(task: Task): Task | undefined {
+    const state = task.workRoot?.state;
+    return this.owes !== undefined && state !== undefined ? settleDoneCard(task, this.owes(state)) : undefined;
+  }
+  /** A done card's own request, settled where it is not yet (request-settlement.ts `settleDoneCard`): asked when work it was owed ends, and at start. */
+  endDoneRequest(id: string): boolean {
+    const task = this.tasks.get(id), next = task && this.doneRequest(task);
     if (next === undefined) return false;
     this.saveTask(next); this.told.tell(next);
     return true;
