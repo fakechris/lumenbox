@@ -83,6 +83,38 @@ test("what a test spawns cannot reach out either, where the OS can be asked (INV
   }
 });
 
+test("a test file run on its own, without the runner or any marker, still cannot reach the live installation (INV-3484)", async () => {
+  // `node --test one-file.test.ts` is how a single test is run while writing it, and it skips the runner that sets the
+  // marker. A test that built a ledger on its default path wrote into a person's installation that way (2026-12-22).
+  const { spawnSync } = await import("node:child_process");
+  const { mkdtempSync, writeFileSync, existsSync, rmSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const dir = mkdtempSync(join(tmpdir(), "agentbox-guard-direct-"));
+  try {
+    const config = new URL("../config.ts", import.meta.url).href;
+    const body = `const { agentboxHome } = await import(${JSON.stringify(config)}); console.log("HOME_IS=" + agentboxHome());`;
+    writeFileSync(join(dir, "probe.test.mjs"), `import { test } from "node:test";\ntest("probe", async () => { ${body} });\n`);
+    writeFileSync(join(dir, "product.mjs"), body);
+    const { AGENTBOX_TEST: _marker, AGENTBOX_HOME: _home, NODE_TEST_CONTEXT: _context, ...rest } = process.env;
+    const run = (...args: string[]) => spawnSync(process.execPath, ["--experimental-transform-types", "--no-warnings", ...args], { encoding: "utf8", env: { ...rest, HOME: dir } });
+
+    for (const args of [["--test", join(dir, "probe.test.mjs")], [join(dir, "probe.test.mjs")]]) {
+      const probe = run(...args);
+      assert.notEqual(probe.status, 0, `the default must be refused (${args.join(" ")}): ${probe.stdout.slice(-300)}`);
+      assert.match(probe.stdout + probe.stderr, /must not touch the live installation/);
+      assert.doesNotMatch(probe.stdout, /HOME_IS=/);
+    }
+    assert.ok(!existsSync(join(dir, ".agentbox")), "and nothing was created under the home it would have used");
+
+    // A process that is not a test is answered as before.
+    const product = run(join(dir, "product.mjs"));
+    assert.equal(product.stdout.trim(), `HOME_IS=${join(dir, ".agentbox")}`, product.stderr);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("a test cannot reach the live installation by accident", () => {
   // The failure this prevents was real and silent: the orchestrator opens its usage
   // ledger off this path, so the resume tests appended to a person's actual spend
