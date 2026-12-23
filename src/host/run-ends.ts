@@ -16,8 +16,11 @@ export function runEnds(lines: Iterable<{ id: string }>, messageId: string): { i
   for (const record of lines as Iterable<Line>) {
     if (record.event === "begin" && (record.causedBy?.includes(messageId) === true || (record.resumeOf !== undefined && ids.has(record.resumeOf)))) {
       ids.add(record.id);
-      // A resumption is the same attempt going on: how the turn it resumes was put down is not how the run went.
-      if (record.resumeOf !== undefined) handedOn.add(record.resumeOf);
+      // A resumption is the same attempt going on: how the turn it resumes was put down is not how the run went. Resumed under a
+      // new id, the old turn is passed over; resumed in place, the turn keeps its id, and only the end it wrote before going on is
+      // dropped — the one it writes after is how it ended, and until then it has none.
+      if (record.resumeOf !== undefined && record.resumeOf !== record.id) handedOn.add(record.resumeOf);
+      last.delete(record.id);
     } else if (record.event === "end" && ids.has(record.id) && record.how !== undefined) {
       // A turn continued in place keeps its id and ends more than once: its last end is how it ended.
       last.set(record.id, {

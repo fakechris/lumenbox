@@ -24,7 +24,8 @@ test("a routine's result is read off how its turns ended: a stop of its own is p
   const yielded = [{ how: "incomplete", category: "send_now" }];
   assert.equal(routineResult(yielded), "partial");
   assert.equal(routineReason(yielded), "its turn yielded to a person's Send now");
-  assert.equal(routineResult([]), "done", "no turn recorded: nothing is known to have gone wrong");
+  assert.equal(routineResult([]), "unreported", "no end on record: done is something a turn wrote, and nothing here says it ran to its end");
+  assert.equal(routineResult([{ how: "resumed" }]), "unreported", "handed on and never ended: the same");
 });
 
 test("a routine's result is read from the outcome its turn wrote; an end nobody can read is unreported, never done (INV-3423)", () => {

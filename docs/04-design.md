@@ -448,7 +448,8 @@ ending out again:
 - *A routine run's result.* Read from the outcomes of the turns its message set off, the last
   attempt of each. An end line this reading does not know (a line from before outcomes, in a word
   the turn loop never wrote) leaves the run *unreported*, for its owner to look at; it is never
-  taken for done. A run with no turn on record is still read as done: nothing is known to have run.
+  taken for done. Neither is a run with no end on record at all: done is something a turn wrote,
+  and a run that never started is told apart before the ledger is asked.
 - *Was my run cut off.* A routine asks the ledger how its own turn ended, not a table the bus kept
   in memory, so the answer is the same after a restart.
 

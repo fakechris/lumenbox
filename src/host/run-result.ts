@@ -71,11 +71,13 @@ const WORST: readonly RunResult[] = ["failed", "partial", "unreported", "done"];
 /**
  * A routine run's result from the outcomes its turns wrote as they ended (the turn ledger): any turn that failed or was
  * cut short fails the run; one that stopped itself at a budget, or yielded to a Send now, leaves it partial; an end this
- * does not know leaves it unreported, for its owner to look at; otherwise it is done.
+ * does not know leaves it unreported, for its owner to look at; otherwise it is done. Done is something a turn wrote: a run
+ * with no end on record — no ledger, a turn still open, a line lost — is unreported, since nothing says it ran to its end.
+ * (A run that never started is told apart before this is asked: routine-start.ts.)
  */
 export function routineResult(ends: readonly End[]): RunResult {
-  const results = ends.map(endResult);
-  return WORST.find(result => results.includes(result)) ?? "done";
+  const results = ends.map(endResult).filter(result => result !== undefined);
+  return results.length === 0 ? "unreported" : WORST.find(result => results.includes(result)) ?? "done";
 }
 
 /** Why a routine run that was not done came out that way, in one line for its run history (INV-1665). */
@@ -119,7 +121,9 @@ export function ownRun(
   const reason = routineReason(ends);
   const failures = ends.filter(end => endResult(end) !== "done" && endResult(end) !== undefined);
   const modelFailure = failures.length === 1 && failures[0]?.how === "failed" ? failures[0].modelFailure : undefined;
-  return { result: routineResult(ends), ...(modelFailure ? { modelFailure } : {}), ...(reason !== undefined ? { reason } : {}), tokens };
+  // A host built to keep no ledger (an episode on a bare stack) has no endings to read, by choice: as before, its run is done.
+  // With a ledger, an end that is not there is not known, and says so.
+  return { result: turns === undefined ? "done" : routineResult(ends), ...(modelFailure ? { modelFailure } : {}), ...(reason !== undefined ? { reason } : {}), tokens };
 }
 
 /** The conversations of every fork sent from a conversation since a moment, and of the forks those sent. */

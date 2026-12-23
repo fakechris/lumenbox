@@ -8,6 +8,7 @@
  */
 
 import { test } from "node:test";
+import { routineResult } from "./run-result.ts";
 import assert from "node:assert/strict";
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -58,6 +59,16 @@ test("a turn that began and never ended is the one that was interrupted", () => 
     assert.equal(new TurnLedger(path).outcomeOf("m3"), undefined, "handed on and still open: no ending is known yet");
     ledger.abandon("t4", "given-up");
     assert.deepEqual(new TurnLedger(path).turnsOf("m3"), { ids: new Set(["t3", "t4"]), ends: [{ how: "given-up", outcome: { how: "interrupted", by: "host", reason: "given-up" } }] });
+    // A turn continued in place keeps its id (resumeOf names itself): the end it wrote before going on is not how it ended,
+    // and the one it writes after is. Read as "handed on", its failure vanished and the run counted as done.
+    ledger.begin({ id: "t5", agentId: "ada", about: "send the digest", causedBy: ["m5"] });
+    ledger.end("t5", "continued");
+    ledger.begin({ id: "t5", agentId: "ada", about: "send the digest", resumeOf: "t5" });
+    assert.deepEqual(new TurnLedger(path).turnsOf("m5").ends, [], "going again: no ending yet");
+    assert.equal(routineResult(new TurnLedger(path).turnsOf("m5").ends), "unreported", "and a run with no ending on record is not done");
+    ledger.end("t5", "failed", new Date(), "provider", undefined, undefined, { outcome: { how: "failed", class: "provider", error: "upstream unavailable" }, workId: "w5" });
+    assert.deepEqual(new TurnLedger(path).outcomeOf("m5"), { how: "failed", class: "provider", error: "upstream unavailable" });
+    assert.equal(routineResult(new TurnLedger(path).turnsOf("m5").ends), "failed");
   } finally {
     cleanup();
   }
