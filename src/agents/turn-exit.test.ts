@@ -280,14 +280,16 @@ test("a run asks whether its own turn was cut off, not whether its conversation 
     const urgent = new Promise<void>(resolve => { over = resolve; });
     assert.deepEqual(w.bus.supersede(w.mia.id, () => true, urgent), [conversation]);
     await first;
-    assert.equal(madeWay(w.bus.outcomeOf("run-1"), w.bus.cutOffUntil(w.mia.id, conversation) !== undefined), true, "the run that was cut made way");
+    // How a run's own turn ended is on its end line (resume.ts `outcomeOf`); here, read off the terminal event that carries the same value.
+    const outcomeOf = (id: string) => w.ended().filter(end => end.messages.some(message => message.id === id)).at(-1)?.outcome;
+    assert.equal(madeWay(outcomeOf("run-1"), w.bus.cutOffUntil(w.mia.id, conversation) !== undefined), true, "the run that was cut made way");
 
     // The routine's next window, while the urgent work is still going: nothing interrupts this turn.
     w.bus.sendFromUser(w.mia.id, "second run", fixtureAdmission({ conversation, messageId: "run-2", synthetic: true, steerable: false }));
     await w.bus.runExclusive(w.mia.id, { conversation });
     assert.ok(w.bus.cutOffUntil(w.mia.id, conversation) !== undefined, "the conversation's mark still stands");
-    assert.deepEqual(w.bus.outcomeOf("run-2"), { how: "completed", as: "done" });
-    assert.equal(madeWay(w.bus.outcomeOf("run-2"), true), false, "and the run that finished is not thrown away as having made way");
+    assert.deepEqual(outcomeOf("run-2"), { how: "completed", as: "done" });
+    assert.equal(madeWay(outcomeOf("run-2"), true), false, "and the run that finished is not thrown away as having made way");
     assert.equal(madeWay(undefined, true), true, "only where no ending is known is the mark read");
     over(); await urgent;
   } finally { w.cleanup(); }

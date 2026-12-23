@@ -39,6 +39,32 @@ function retryDeps(over: Partial<RetryDeps> = {}): { deps: RetryDeps; calls: str
   };
 }
 
+test("a turn's failure is closed by a completed turn of the same task, not by whatever happens next in the conversation (INV-3423)", () => {
+  let current = "t7";
+  const f = fixture((agent, conversation) => (agent === "ada" && conversation === "c1" ? current : undefined));
+  try {
+    const open = () => f.ledger.list().filter(entry => entry.resolvedAt === undefined).map(entry => `${entry.kind}:${entry.task}`);
+    noteTurnEnd(f.ledger, "ada", "c1", [{ lane: "user" }], failed(new Error("provider 500")));
+    assert.deepEqual(open(), ["turn:t7"]);
+    // Turns that ended without showing the failure is over: cut at a budget, stopped, waiting on a person, never started.
+    for (const outcome of [{ how: "budget", which: "spend_limit" }, { how: "interrupted", by: "person" }, { how: "completed", as: "waiting_confirmation" }, { how: "completed", as: "empty_output" },
+      { how: "not_started", code: "nothing-to-run", reason: "nothing" }] as const) {
+      noteTurnEnd(f.ledger, "ada", "c1", [{ lane: "user" }], outcome);
+      assert.deepEqual(open(), ["turn:t7"], JSON.stringify(outcome));
+    }
+    // A turn that completed for other work: said by the turn itself, or read from what the conversation is on now.
+    noteTurnEnd(f.ledger, "ada", "c1", [{ lane: "user" }], COMPLETED, "t9");
+    current = "t8";
+    noteTurnEnd(f.ledger, "ada", "c1", [{ lane: "user" }], COMPLETED);
+    assert.deepEqual(open(), ["turn:t7"], "another task completing a turn does not close it");
+    noteTurnEnd(f.ledger, "ada", "c1", [{ lane: "user" }], COMPLETED, "t7");
+    assert.deepEqual(open(), []);
+    assert.equal(f.ledger.list()[0]?.resolution, "succeeded");
+  } finally {
+    f.cleanup();
+  }
+});
+
 test("each of the five sources enters the list under its task, and a success resolves it", () => {
   const f = fixture((agent, conversation) => (agent === "ada" && conversation === "c1" ? "t7" : undefined));
   try {

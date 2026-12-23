@@ -39,7 +39,7 @@ import { boxCheck } from "./routine-check.ts";
 import { routinesOf } from "./routine-kinds.ts";
 import { BorrowedDesktops, turnDesktop } from "./borrowed-desktop.ts";
 import { desktopLostNote } from "./routine-desktop.ts";
-import { routineBusy } from "./routine-start.ts"; import { ExceptionLedger, routineReports, noteRoutineEnded, noteRoutineStall, noteTurnEnd } from "./exceptions.ts";
+import { routineBusy } from "./routine-start.ts"; import { ExceptionLedger, routineReports, noteRoutineEnded, noteRoutineStall, turnEnds } from "./exceptions.ts";
 import { learningsDir } from "./learnings.ts";
 import { boxLearningsDir } from "./site-learnings.ts";
 import { replyAfter, replyForMessage, silenceAfter, silenceForMessage } from "./reply.ts";
@@ -1796,7 +1796,7 @@ export class Orchestrator {
       ...(principalId !== undefined ? { caller: turnCaller(principalId, inbound[0]?.orgReader, inbound[0]?.personId) } : {}),
     }, () => runGoalTurn(this.goalLoop, this.goalGate, agent.id, conversation, inbound, onGoalTurn => runForOutcome(signal,
       onEnd => this.executeContextTurn(agent, inbound, signal, conversation, { onReady: acknowledge, onGoalTurn, onEnd, turnId, executionId }),
-      (outcome, end) => noteTurnEnd(this.exceptions, agent.id, conversation, inbound, outcome, end?.taskId))));
+      turnEnds(this.exceptions, agent.id, conversation, inbound))));
   }
 
   private async executeContextTurn(

@@ -46,6 +46,18 @@ test("a turn that began and never ended is the one that was interrupted", () => 
     // and the same agent's other turn is not m2's.
     assert.deepEqual(new TurnLedger(path).turnsOf("m1"), { ids: new Set(["t1"]), ends: [{ how: "done" }] });
     assert.deepEqual(new TurnLedger(path).turnsOf("m2"), { ids: new Set(["t2"]), ends: [] });
+
+    // The end line carries how the turn ended as a value, and what it was for; a later process reads all three (INV-3423).
+    ledger.end("t2", "incomplete", new Date(), "spend_limit", undefined, undefined, { outcome: { how: "budget", which: "spend_limit" }, workId: "w2", taskId: "k2" });
+    assert.deepEqual(new TurnLedger(path).turnsOf("m2").ends, [{ how: "incomplete", category: "spend_limit", outcome: { how: "budget", which: "spend_limit" } }]);
+    assert.deepEqual(new TurnLedger(path).executionRecords().records.filter(record => record.id === "t2" && record.event === "end").map(record => [(record as { workId?: string }).workId, (record as { taskId?: string }).taskId]), [["w2", "k2"]]);
+    // A turn the process stopped under: resumed as t4, which the host then gives up. The run reads the last attempt's end only.
+    ledger.begin({ id: "t3", agentId: "ada", about: "send the digest", causedBy: ["m3"] });
+    ledger.end("t3", "resumed");
+    ledger.begin({ id: "t4", agentId: "ada", about: "send the digest", resumeOf: "t3" });
+    assert.equal(new TurnLedger(path).outcomeOf("m3"), undefined, "handed on and still open: no ending is known yet");
+    ledger.abandon("t4", "given-up");
+    assert.deepEqual(new TurnLedger(path).turnsOf("m3"), { ids: new Set(["t3", "t4"]), ends: [{ how: "given-up", outcome: { how: "interrupted", by: "host", reason: "given-up" } }] });
   } finally {
     cleanup();
   }

@@ -85,11 +85,11 @@ export interface RoutineRunHost {
   reportLocale?: ((agentId: string) => import("../i18n/locale.ts").Locale) | undefined;
   mainReport?: ((agentId: string, text: string, report?: string | false) => DeliveryOutcome) | undefined;
   registry: Pick<AgentRegistry, "resolve" | "boxOf" | "readTranscript" | "contextStore" | "readDurableState" | "writeCheckpoints"> & Partial<Pick<AgentRegistry, "listBoxes">>;
-  bus: Pick<AgentBus, "workAttention" | "pauseOf" | "dropAdmissionsWhere" | "isActive" | "heard"> & Partial<Pick<AgentBus, "cutOffUntil" | "outcomeOf">>;
+  bus: Pick<AgentBus, "workAttention" | "pauseOf" | "dropAdmissionsWhere" | "isActive" | "heard"> & Partial<Pick<AgentBus, "cutOffUntil">>;
   prompt: (agent: string, text: string, options: PromptOptions) => Promise<void>;
   /** Resolves once nothing is running or ready in that conversation. */
   settleIn: (agentId: string, conversation: string) => Promise<void>;
-  turns?: Parameters<typeof ownRun>[0];
+  turns?: Parameters<typeof ownRun>[0] & { outcomeOf?(messageId: string): TurnOutcome | undefined };
   usage: Parameters<typeof ownRun>[1];
   modelFor?: (key: string, agent: string) => string | undefined;
   /** Every fork an agent sent, for what a run's forks cost. */
@@ -190,7 +190,7 @@ async function during(host: RoutineRunHost, run: RoutineRunInput, record: AgentR
     const owed = host.owed, work = workOfRun(runId, agentId, conversation);
     await settleWork(owed, work, () => host.settleIn(agentId, conversation), {
       ...(owed.onSettled !== undefined ? { onSettled: owed.onSettled } : {}),
-      stop: () => madeWay(host.bus.outcomeOf?.(messageId), host.bus.cutOffUntil?.(agentId, conversation) !== undefined) || run.run?.state === "ended",
+      stop: () => madeWay(host.turns?.outcomeOf?.(messageId), host.bus.cutOffUntil?.(agentId, conversation) !== undefined) || run.run?.state === "ended",
     });
   } else {
     await host.settleIn(agentId, conversation);
@@ -220,7 +220,7 @@ export async function runRoutine(host: RoutineRunHost, run: RoutineRunInput): Pr
   if (unstarted !== undefined) return unstarted;
   // An urgent event took the agent's attention in the middle of this run (INV-2643): nothing is reported for it, and it is not the routine failing.
   // Asked of this run's own turn (INV-2850): the conversation's mark stands as long as the urgent work lasts.
-  const cut = madeWay(host.bus.outcomeOf?.(messageId), host.bus.cutOffUntil?.(agentId, conversation) !== undefined);
+  const cut = madeWay(host.turns?.outcomeOf?.(messageId), host.bus.cutOffUntil?.(agentId, conversation) !== undefined);
   if (cut) return { ...ended(), result: "failed", code: SUPERSEDED, reason: "an urgent event took the agent's attention; it runs again at its next window" };
   const silent = silenceAfter(entries, before);
   const base = ended();

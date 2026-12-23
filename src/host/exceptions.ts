@@ -474,6 +474,10 @@ export function noteTurnEnd(ledger: ExceptionLedger, agentId: string, conversati
   }
 }
 
+/** `noteTurnEnd` for one turn, as the runner calls it: with the outcome, and what the turn said it was for when it closed itself. */
+export const turnEnds = (ledger: ExceptionLedger, agentId: string, conversation: string, inbound: readonly { lane?: string }[]) =>
+  (outcome: TurnOutcome, end?: { taskId?: string }): void => noteTurnEnd(ledger, agentId, conversation, inbound, outcome, end?.taskId);
+
 /**
  * A routine run ended (schedule.ts): failed/blocked counts, only real success (`done`/`noop`) resolves open issues (INV-2958).
  * A run that ended without saying how it went is the owner's to look at too (INV-2973): it may have done nothing and said so
