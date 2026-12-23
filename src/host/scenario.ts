@@ -3,6 +3,7 @@ import { personRoot } from "../agents/principal-root.ts";
 import { executionDisagreement } from "./work-execution.ts";
 import { type BudgetSlice, longRequestLimits } from "./long-request.ts";
 import { taskAttentionChanged, wakeOnPersonWord } from "./task-attention.ts";
+import { owesOf } from "./work-owed.ts";
 import { workOf } from "./person-word.ts";
 import { WorkAttention } from "../agents/work-attention.ts";
 import { admitProgressMessage } from "./progress-admission.ts";
@@ -665,6 +666,7 @@ export async function runEpisode(options: EpisodeOptions): Promise<EpisodeResult
   // A person's word on waiting work reaches its member and starts a turn (INV-1923), wired as the orchestrator wires it.
   if (options.tasks !== undefined) wakeOnPersonWord(options.tasks, bus, id => registry.has(id));
   goalLoop = options.goalLoop?.({ bus, registry, tasks: options.tasks, files });
+  if (options.tasks !== undefined) options.tasks.owes = owesOf({ bus, ...(options.policy !== undefined ? { policy: options.policy } : {}), ...(options.pendingWork !== undefined ? { pendingWork: options.pendingWork } : {}) });
   options.tasks?.onChange(task => { goalLoop?.onTaskChanged(task); taskAttentionChanged(bus, task); });
   // A person's delivered request ends unless their word changes something (INV-1904), wired as the orchestrator wires it, a running check included.
   const board = options.tasks, settleWorld = { isAgent: (id: string) => registry.has(id), checking: () => false, ...(options.resultChecks ? { checks: options.resultChecks } : {}),

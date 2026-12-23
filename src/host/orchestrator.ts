@@ -31,7 +31,7 @@ import { PendingAttachments, RoutineResultLedger, routineResolveMode, type Deliv
 import { buildRoutineHost, readRecentChatLines, runRoutine, runRoutineAndSay, type RoutineRunHost } from "./routine-run.ts";
 import { RoutineGrantLedger } from "./routine-grants.ts";
 import { type RoutineDelivery, routineOutboundForHost, reviewSources } from "./routine-outbound.ts";
-import { owedWorldOf } from "./work-owed.ts";
+import { owedWorldOf, owesOf } from "./work-owed.ts";
 import { BoxGenerations } from "./box-generation.ts";
 import { writeEvalCase } from "./eval-cases.ts";
 import { closedAs } from "./routine-end.ts";
@@ -1052,7 +1052,7 @@ export class Orchestrator {
       judgeExperiment: (prompt, agentId) => this.askCheaply(this.registry.get(agentId), prompt), // the ledger's one question per continuation (INV-1475)
       log: line => console.error(`[goal] ${line}`),
     });
-    if (this.tasks !== undefined) wakeOnPersonWord(this.tasks, this.bus, id => this.registry.has(id)); if (this.tasks !== undefined) this.tasks.onChange(task => { this.goalLoop?.onTaskChanged(task); taskAttentionChanged(this.bus, task); }); if (this.tasks !== undefined) watchDependencies(this.tasks, (task, text) => { this.bus.deliverSystem(task.assigneeId!, text, task.conversation ?? MAIN_CONVERSATION, workOf(task), taskHasStanding(task), undefined, undefined, {taskBinding:{taskId:task.id,role:"executor"}}); }); // wake its assignee, as a late fork result does (INV-1740)
+    if (this.tasks !== undefined) { this.tasks.owes = owesOf(this); wakeOnPersonWord(this.tasks, this.bus, id => this.registry.has(id)); this.tasks.onChange(task => { this.goalLoop?.onTaskChanged(task); taskAttentionChanged(this.bus, task); }); watchDependencies(this.tasks, (task, text) => { this.bus.deliverSystem(task.assigneeId!, text, task.conversation ?? MAIN_CONVERSATION, workOf(task), taskHasStanding(task), undefined, undefined, {taskBinding:{taskId:task.id,role:"executor"}}); }); } // wake its assignee, as a late fork result does (INV-1740)
     this.goalGate = this.tasks === undefined ? undefined : new GoalGate({ modelRecoveryRoot: this.registry.root,
       tasks: this.tasks,
       registry: this.registry,

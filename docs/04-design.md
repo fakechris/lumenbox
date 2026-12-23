@@ -463,6 +463,25 @@ member's, with the board's own moves: a member that says the work is in hand aga
 its card ended by the ordinary rule for a turn's end; being asked about a card that sat still is
 the fallback, not the way work finishes.
 
+**A done card's request has one reading (INV-3423).** A request and its card are two records with
+two owners, and stay so. What a done card means for its request is decided in one place
+(`doneCardDecision`, request-settlement.ts) and used at every entrance: cancelled, it keeps its
+cancellation; a turn still running for it, it is left to that turn; work still owed to it, it
+waits for that work and ends when it has drained; nothing left, it is answered and the conversation
+is free. The entrances are the write that counts the card done — the request is settled in the
+same snapshot, so no restart and no ordering of listeners parts the two, and the bus reads that
+record in whichever request is the conversation's current one; the end of a turn that was running,
+which reads the card however the turn ended; the drain of owed work; and the start after a restart,
+where a request that came back as interrupted behind a done card is read the same way. How the turn
+itself ended is not part of it: a failure stays on the turn's own record and in the exception list,
+and does not keep a request waiting behind a card that has no Stop. Nor is what the request was
+waiting for: whether work is still owed is asked of the host's one count of it (`owedTo`,
+work-owed.ts) by every entrance, never read off the wait, because the two are separate facts — a
+request whose turn failed may still be owed a colleague's answer. And the request is found by its
+id: one that a newer request set aside stays set aside while it is owed something, and ends when
+that has drained, without first becoming the current one again. A stop is a cancellation, with its
+own record and its own repair at start; a done card a person stopped is never read as completed.
+
 - *The request.* A turn that fails while opening, or returns before it opens, never reaches the
   place that settles its request. The bus's one exit settles it then: waiting, interrupted, with
   the reason. The fact read is a request still `running` after its own turn ended; a turn that
