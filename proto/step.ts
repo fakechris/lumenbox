@@ -6,10 +6,11 @@ import { AgentBus } from "../src/agents/bus.ts";
 import { Inbox } from "../src/agents/inbox.ts";
 import { WorkAttention } from "../src/agents/work-attention.ts";
 import { TaskStore } from "../src/host/tasks.ts";
-import { openControlStore, reloaded, stats, unfenced } from "../src/host/control-store.ts";
+import { controlDb, openControlStore, reloaded, stats, unfenced } from "../src/host/control-store.ts";
 import { TurnCustody } from "../src/agents/turn-custody.ts";
 import { personRoot } from "../src/agents/principal-root.ts";
 import { writeFileSync } from "node:fs";
+import { monitorEventLoopDelay } from "node:perf_hooks";
 import type { InboundMessage } from "../src/agents/admitted-message.ts";
 
 const [mode, dir, phase, arg] = process.argv.slice(2) as [string, string, string, string?];
@@ -18,6 +19,7 @@ const t0 = performance.now();
 // A: files. B: one store, FULL. Bn: NORMAL. Bu: B without the version check.
 if (mode !== "A") openControlStore(join(dir, "control.db"), [tasksPath, inboxPath], mode === "Bn" ? "NORMAL" : "FULL", Number(process.env.PROTO_BUSY_MS ?? 0));
 if (mode === "Bu") unfenced();
+if (mode === "Bf") controlDb()!.exec("PRAGMA fullfsync=1");
 const registry = { tryGet: (id: string) => ({ id, profile: { name: id } }), has: () => false };
 function build() {
   const tasks = new TaskStore(tasksPath), focus = new WorkAttention(undefined, undefined, tasks.workRoots), inbox = new Inbox<InboundMessage>(inboxPath);
@@ -92,7 +94,43 @@ else if (phase === "bench") {
   times.sort((a, b) => a - b);
   const q = (p: number) => Number(times[Math.min(times.length - 1, Math.floor(p * times.length))]!.toFixed(3));
   const bytes = readdirSync(dir).filter(file => !file.endsWith(".archive")).reduce((sum, file) => sum + (existsSync(join(dir, file)) ? statSync(join(dir, file)).size : 0), 0);
-  console.log(JSON.stringify({ mode, n, p50: q(0.5), p95: q(0.95), p99: q(0.99), max: q(1), bytes, appends: stats.appends() - before, commits: stats.commits }));
+  console.log(JSON.stringify({ mode, n, p50: q(0.5), p95: q(0.95), p99: q(0.99), max: q(1), bytes, appends: stats.appends() - before, commits: stats.commits, txnP50: Number(([...stats.txnMs].sort((x, y) => x - y)[Math.floor(stats.txnMs.length / 2)] ?? 0).toFixed(3)), txnP99: Number(([...stats.txnMs].sort((x, y) => x - y)[Math.floor(stats.txnMs.length * 0.99)] ?? 0).toFixed(3)) }));
+  process.exit(0);
+}
+if (phase === "agents") {
+  // N agents, each with its own request, each asking and being answered once a period: an open arrival, so a writer that
+  // cannot keep up shows as a queue. One process, one writer.
+  const n = Number(arg ?? 10), rounds = Number(process.env.PROTO_ROUNDS ?? 8), period = Number(process.env.PROTO_PERIOD_MS ?? 1000);
+  const q = (list: number[], p: number) => list.length ? Number([...list].sort((a, b) => a - b)[Math.min(list.length - 1, Math.floor(p * list.length))]!.toFixed(2)) : 0;
+  const waits: number[] = [], rounds_ms: number[] = [], loop = monitorEventLoopDelay({ resolution: 5 });
+  let done = 0, failed = 0; const start = performance.now() + 50;
+  loop.enable();
+  await new Promise<void>(resolve => {
+    for (let i = 0; i < n; i += 1) for (let k = 0; k < rounds; k += 1) {
+      const due = start + (i * period) / n + k * period, agent = `a${i}`;
+      setTimeout(() => {
+        const s = performance.now(); waits.push(Math.max(0, s - due));
+        try {
+          const stamp = begin(`r-${agent}-${k}`, agent);
+          bus.send({ fromId: agent, toId: "bo", text: "the quotes", work: stamp });
+          const asked = (focus as unknown as { live(w: unknown): { delegations?: { id: string }[] } | undefined }).live(stamp)!.delegations!.at(-1)!.id;
+          bus.send({ fromId: "bo", toId: agent, text: "quotes are in", work: stamp, answering: [asked] });
+          focus.settle(focus.get(agent, "main")!, "answered", "done");
+        } catch (error) { failed += 1; if (failed === 1) console.error("agents:", (error as Error).message.slice(0, 160)); }
+        rounds_ms.push(performance.now() - s);
+        if ((done += 1) === n * rounds) resolve();
+      }, Math.max(0, due - performance.now()));
+    }
+  });
+  loop.disable();
+  const took = performance.now() - start;
+  // Read back by a fresh copy: every round's request answered, its one delegation settled by the answer.
+  const fresh = build().focus.all().filter(work => work.id.startsWith("r-"));
+  const wrong = fresh.filter(work => work.status !== "answered" || work.delegations?.length !== 1 || work.delegations[0]!.settled?.why !== "returned").length;
+  console.log(JSON.stringify({ mode, agents: n, rounds: n * rounds, offeredPerSec: Number((n * 1000 / period).toFixed(1)), donePerSec: Number((n * rounds * 1000 / took).toFixed(1)),
+    roundMs: { p50: q(rounds_ms, 0.5), p99: q(rounds_ms, 0.99), max: q(rounds_ms, 1) }, queuedMs: { p50: q(waits, 0.5), p99: q(waits, 0.99), max: q(waits, 1) },
+    loopDelayMs: { p50: Number((loop.percentile(50) / 1e6).toFixed(2)), p99: Number((loop.percentile(99) / 1e6).toFixed(2)), max: Number((loop.max / 1e6).toFixed(2)) },
+    txnMs: { p50: q(stats.txnMs, 0.5), p99: q(stats.txnMs, 0.99), max: q(stats.txnMs, 1) }, failed, missing: n * rounds - fresh.length, wrong, busy: stats.busy }));
   process.exit(0);
 }
 console.log(JSON.stringify({ phase, appends: stats.appends() - before, loadedMs: Number(loaded.toFixed(2)), ...(phase === "recover" || phase === "load" || phase === "noop" ? snapshot() : {}) }));
