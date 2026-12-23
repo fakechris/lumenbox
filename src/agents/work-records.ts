@@ -10,7 +10,8 @@ export class WorkRecords<T extends { id: string; status: string }> {
   private readonly sinceSave = new Map<string, string | null>();
   private readonly sinceCommit = new Map<string, string | null>();
   private readonly fetched = new Set<string>();
-  constructor(private readonly fetch: (id: string) => T | undefined) {}
+  /** `cap`: how many ended requests may be held only because somebody read them. `left` is told of each that goes. */
+  constructor(private readonly fetch: (id: string) => T | undefined, private readonly cap = 64, private readonly left: (row: T) => void = () => {}) {}
   private note(id: string, row: T | undefined): void {
     if (this.sinceSave.has(id)) return;
     const was = row ? JSON.stringify(row) : null;
@@ -20,9 +21,26 @@ export class WorkRecords<T extends { id: string; status: string }> {
   /** The request, to read or to change: what it is now is remembered first. */
   get(id: string): T | undefined {
     let row = this.rows.get(id);
-    if (!row && (row = this.fetch(id))) { this.rows.set(id, row); this.fetched.add(id); }
+    if (!row) {
+      // Not there is not remembered: asking for what does not exist costs no memory.
+      if (!(row = this.fetch(id))) return undefined;
+      this.rows.set(id, row); this.fetched.add(id);
+      if (this.fetched.size > this.cap) this.trim(id);
+    }
     this.note(id, row);
     return row;
+  }
+  /** Over the cap: the ended requests read longest ago leave, each only if it is exactly as it was read. One that was
+   *  changed stays until its save. */
+  private trim(keep: string): void {
+    for (const id of this.fetched) {
+      if (this.fetched.size <= this.cap) break;
+      if (id === keep) continue;
+      const row = this.rows.get(id), was = this.sinceCommit.get(id);
+      if (row && (row.status !== "answered" && row.status !== "cancelled" || was === undefined || was === null || JSON.stringify(row) !== was)) continue;
+      this.fetched.delete(id); this.sinceSave.delete(id); this.sinceCommit.delete(id);
+      if (row) { this.rows.delete(id); this.left(row); }
+    }
   }
   /** Held in memory, for a reader that changes nothing. */
   peek(id: string): T | undefined { return this.rows.get(id); }

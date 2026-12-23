@@ -6,7 +6,8 @@
  */
 import type { StatementSync } from "node:sqlite";
 import { Inbox, type Admitted } from "../agents/inbox.ts";
-import type { CancelledWork, CurrentWork, RootPersistence } from "../agents/work-attention.ts";
+import { messageWorkId, type CancelledWork, type CurrentWork, type RootPersistence } from "../agents/work-attention.ts";
+import type { InboundMessage } from "../agents/admitted-message.ts";
 import { appended, controlDb, transaction, writing } from "./control-store.ts";
 
 const statements = new Map<string, StatementSync>();
@@ -17,16 +18,21 @@ const write = (sql: string, ...args: (string | number | null)[]) => transaction(
 export function openControlRows(): void {
   statements.clear();
   controlDb()!.exec(`
-    CREATE TABLE IF NOT EXISTS inbox_rows (seq INTEGER PRIMARY KEY AUTOINCREMENT, agent TEXT NOT NULL, state TEXT NOT NULL, attempts INTEGER NOT NULL DEFAULT 0, at TEXT NOT NULL, message TEXT NOT NULL, why TEXT, again INTEGER);
+    CREATE TABLE IF NOT EXISTS inbox_rows (seq INTEGER PRIMARY KEY AUTOINCREMENT, agent TEXT NOT NULL, state TEXT NOT NULL, attempts INTEGER NOT NULL DEFAULT 0, at TEXT NOT NULL, message TEXT NOT NULL, why TEXT, again INTEGER, work TEXT, message_id TEXT);
+    CREATE INDEX IF NOT EXISTS inbox_rows_work ON inbox_rows(work) WHERE state = 'pending';
+    CREATE INDEX IF NOT EXISTS inbox_rows_message ON inbox_rows(message_id) WHERE state = 'pending';
     CREATE INDEX IF NOT EXISTS inbox_rows_pending ON inbox_rows(seq) WHERE state = 'pending';
     CREATE TABLE IF NOT EXISTS work_rows (id TEXT PRIMARY KEY, owner TEXT NOT NULL, conversation TEXT NOT NULL, status TEXT NOT NULL, generation INTEGER NOT NULL DEFAULT 0, record TEXT NOT NULL);
     CREATE INDEX IF NOT EXISTS work_rows_open ON work_rows(status) WHERE status IN ('running', 'waiting');
     CREATE INDEX IF NOT EXISTS work_rows_generation ON work_rows(owner, conversation, generation);
-    CREATE TABLE IF NOT EXISTS work_stops (id TEXT PRIMARY KEY, record TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS work_stops (id TEXT PRIMARY KEY, record TEXT NOT NULL, unfinished INTEGER NOT NULL DEFAULT 0);
+    CREATE INDEX IF NOT EXISTS work_stops_unfinished ON work_stops(id) WHERE unfinished = 1;
     CREATE TABLE IF NOT EXISTS stop_inputs (message TEXT PRIMARY KEY, stop TEXT NOT NULL) WITHOUT ROWID;
     CREATE TABLE IF NOT EXISTS conversation_rows (owner TEXT NOT NULL, conversation TEXT NOT NULL, focus TEXT, generation INTEGER NOT NULL DEFAULT 0, version INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (owner, conversation)) WITHOUT ROWID;`);
   // A store written before conversations were kept: how far each conversation's generations went is in its requests, read
   // once. Which request each was on was never written down, and is not made up here: it stays unknown until one is taken up.
+  if (!controlDb()!.prepare("SELECT 1 FROM stop_inputs LIMIT 1").get())
+    controlDb()!.exec("INSERT OR IGNORE INTO stop_inputs (message, stop) SELECT m.value, s.id FROM work_stops s, json_each(s.record, '$.sourceMessages') m");
   if (!controlDb()!.prepare("SELECT 1 FROM conversation_rows LIMIT 1").get())
     controlDb()!.exec("INSERT INTO conversation_rows (owner, conversation, generation) SELECT owner, conversation, max(generation) FROM work_rows GROUP BY owner, conversation");
 }
@@ -35,7 +41,8 @@ export function openControlRows(): void {
 export class RowInbox<T> extends Inbox<T> {
   constructor() { super(null); }
   override admit(agentId: string, message: T, now = new Date()): number | undefined {
-    return Number(write("INSERT INTO inbox_rows (agent, state, at, message) VALUES (?, 'pending', ?, ?)", agentId, now.toISOString(), JSON.stringify(message)).lastInsertRowid);
+    const names = message as InboundMessage;
+    return Number(write("INSERT INTO inbox_rows (agent, state, at, message, work, message_id) VALUES (?, 'pending', ?, ?, ?, ?)", agentId, now.toISOString(), JSON.stringify(message), messageWorkId(names) ?? names.noticeOf ?? null, names.id ?? null).lastInsertRowid);
   }
   override revise(seq: number, _agentId: string, message: T, at: string): void {
     if (Number(write("UPDATE inbox_rows SET message = ?, at = ? WHERE seq = ? AND state = 'pending'", JSON.stringify(message), at, seq).changes) === 0) throw new Error("Cannot revise pending inbox admission");
@@ -48,9 +55,20 @@ export class RowInbox<T> extends Inbox<T> {
     if (Number(write("UPDATE inbox_rows SET attempts = attempts + 1, why = ? WHERE seq = ? AND state = 'pending'", failureClass, seq).changes) === 0) return 0;
     return Number((q("SELECT attempts FROM inbox_rows WHERE seq = ?").get(seq) as { attempts: number }).attempts);
   }
+  override isPending(seq: number): boolean { return q("SELECT 1 FROM inbox_rows WHERE seq = ? AND state = 'pending'").get(seq) !== undefined; }
   override drop(seq: number | undefined, why?: string, again?: number): boolean {
     if (seq === undefined) return false;
     return Number(write("UPDATE inbox_rows SET state = 'dropped', why = ?, again = ? WHERE seq = ? AND state = 'pending'", why ?? null, again ?? null, seq).changes) > 0;
+  }
+  /** What is still waiting for a stopped request — sent for it, about it, or one of the messages it was begun from — is closed,
+   *  found by the request, not by reading the queue. Returns the admissions closed. */
+  override dropStopped(workId: string, inputs: readonly string[]): number[] {
+    return transaction(() => {
+      const seqs = new Set((q("SELECT seq FROM inbox_rows WHERE state = 'pending' AND work = ?").all(workId) as { seq: number }[]).map(row => row.seq));
+      for (const id of inputs) for (const row of q("SELECT seq FROM inbox_rows WHERE state = 'pending' AND message_id = ?").all(id) as { seq: number }[]) seqs.add(row.seq);
+      for (const seq of seqs) this.drop(seq, "request stopped");
+      return [...seqs];
+    });
   }
   override dropWhere(select: (item: Admitted<T>) => boolean): number {
     let dropped = 0;
@@ -85,6 +103,10 @@ export class RowRoots implements RootPersistence {
     const row = q("SELECT record FROM work_stops WHERE id = ?").get(id) as { record: string } | undefined;
     return row && JSON.parse(row.record) as CancelledWork;
   }
+  /** Stops with something still to clean up, a page at a time: what a recovery works from, whatever is in memory. */
+  unfinishedStops(limit: number, after = ""): CancelledWork[] {
+    return (q("SELECT record FROM work_stops WHERE unfinished = 1 AND id > ? ORDER BY id LIMIT ?").all(after, limit) as { record: string }[]).map(row => JSON.parse(row.record) as CancelledWork);
+  }
   stoppedInput(messageId: string): boolean { return q("SELECT 1 FROM stop_inputs WHERE message = ?").get(messageId) !== undefined; }
   save(records: readonly CurrentWork[], cancellations: readonly CancelledWork[]): void {
     transaction(() => {
@@ -94,7 +116,7 @@ export class RowRoots implements RootPersistence {
         q("INSERT INTO conversation_rows (owner, conversation, generation) VALUES (?, ?, ?) ON CONFLICT(owner, conversation) DO UPDATE SET generation = max(generation, excluded.generation)").run(row.owner, row.conversation, row.generation);
       }
       for (const row of cancellations) {
-        write("INSERT INTO work_stops (id, record) VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET record = excluded.record", row.id, JSON.stringify(row));
+        write("INSERT INTO work_stops (id, record, unfinished) VALUES (?, ?, ?) ON CONFLICT(id) DO UPDATE SET record = excluded.record, unfinished = excluded.unfinished", row.id, JSON.stringify(row), row.resources.some(item => item.state !== "confirmed") ? 1 : 0);
         for (const id of row.sourceMessages ?? [row.id]) q("INSERT OR IGNORE INTO stop_inputs (message, stop) VALUES (?, ?)").run(id, row.id);
       }
     });

@@ -60,7 +60,7 @@ else if (phase === "ask") {
   const asked = pendingRows().find(message => message.fromId === "ada" && message.work);
   if (asked) { const out = bus.send({ fromId: "bo", toId: "ada", text: "quotes are in", work: asked.work!, answering: [asked.id] }); if (!/^Recorded/.test(out)) console.error("answer:", out.slice(0, 80)); }
   else console.error("answer: nothing was asked");
-} else if (phase === "stop") focus.cancel(focus.get("ada", "main")!, "user", "the person stopped it");
+} else if (phase === "stop") transaction(() => bus.closeStopped(focus.cancel(focus.get("ada", "main")!, "user", "the person stopped it")));
 else if (phase === "person" && rows) transaction(() => { const message = person("m1"); inbox.admit("ada", message); focus.begin("ada", "main", [message]); });
 else if (phase === "person") bus.sendFromUser("ada", "Collect the quotes", { execution: personRoot("p"), principalId: "p", conversation: "main", messageId: "m1" } as never);
 else if (phase === "late") console.error("late:", JSON.stringify(bus.deliverSystem("ada", "a result that arrives after the stop", "main", "m1")));

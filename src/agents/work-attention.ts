@@ -125,6 +125,7 @@ export interface RootPersistence {
   saveFocus?(rows: readonly { owner: string; conversation: string; focus?: string; generation: number }[]): void;
   stop?(id: string): CancelledWork | undefined;
   stoppedInput?(messageId: string): boolean;
+  unfinishedStops?(limit: number, after?: string): CancelledWork[];
 }
 
 const WORK_STATUSES = ["running", "waiting", "answered", "cancelled"];
@@ -254,7 +255,7 @@ export function waitHow(how: string, person: boolean, tools: number, auth: boole
 }
 
 export class WorkAttention {
-  private readonly roots = new WorkRecords<CurrentWork>(id => this.fetch(id));
+  private readonly roots = new WorkRecords<CurrentWork>(id => this.fetch(id), 64, row => { const key = keyOf(row.owner, row.conversation); if (this.current.get(key)?.id === row.id && !this.focusToSave.has(key)) this.current.delete(key); });
   private readonly current = new Map<string, CurrentWork>();
   private readonly terminations = new Map<string, CancelledWork>();
   private readonly cancelledInputs = new Set<string>();
@@ -274,6 +275,7 @@ export class WorkAttention {
   private focusRow(key: string): CurrentWork | undefined {
     let row = this.current.get(key);
     if (!row && this.persistence?.conversation && !this.focusAsked.has(key)) {
+      if (this.focusAsked.size >= 256) this.focusAsked.clear();
       this.focusAsked.add(key);
       const [owner, conversation] = JSON.parse(key) as [string, string], id = this.persistence.conversation(owner, conversation)?.focus;
       if (id && (row = this.roots.peek(id) ?? this.roots.get(id))) this.current.set(key, row);
@@ -285,7 +287,13 @@ export class WorkAttention {
   /** A stop, found by the id of what it stopped: held, or asked of the store. */
   private stopOf(id: string): CancelledWork | undefined {
     let row = this.terminations.get(id);
-    if (!row && this.persistence?.stop && !this.noStop.has(id)) { row = this.persistence.stop(id); if (row) this.terminations.set(id, row); else this.noStop.add(id); }
+    if (!row && this.persistence?.stop && !this.noStop.has(id)) {
+      row = this.persistence.stop(id);
+      if (!row) { if (this.noStop.size >= 256) this.noStop.clear(); this.noStop.add(id); return undefined; }
+      // Read, not changed: held up to a limit, the ones read longest ago leaving first. One that is being saved stays.
+      for (const old of this.terminations.keys()) { if (this.terminations.size < 64) break; if (!this.stopsToSave.has(old) && !this.stopWas.has(old)) this.terminations.delete(old); }
+      this.terminations.set(id, row);
+    }
     return row;
   }
   private stopped(id: string): boolean { return this.stopOf(id) !== undefined; }
@@ -577,8 +585,12 @@ export class WorkAttention {
     if (known && known.owner === agent && !known.unresolved && known.epoch === this.epochOf(agent, known.conversation)) {
       if (taskId && known.taskId && taskId !== known.taskId) throw new Error("The work root belongs to another task");
       const focused = this.focusOf(keyOf(known.owner, known.conversation));
-      if (!focused || focused.id !== known.id) {
-        if (focused && focused.status !== "answered" && focused.status !== "cancelled") throw new Error("Another user work holds execution custody");
+      // The work is the same work; the standing to act on it is not. Taken up after it was set aside or after it was
+      // answered, it gets a new generation, and what was issued for the old one stays ended.
+      if (!focused || focused.id !== known.id || known.status === "answered") {
+        if (focused && focused.id !== known.id && focused.status !== "answered" && focused.status !== "cancelled") throw new Error("Another user work holds execution custody");
+        // What had been asked of others ended when the request was answered. Taking it up again does not ask them again.
+        if (known.status === "answered") { const open = new Set(openDelegations(known).map(item => item.to)); known.peers = known.peers.filter(id => open.has(id)); known.awaiting = known.awaiting.filter(id => open.has(id)); }
         known.generation = Math.max(focused?.generation ?? 0, this.generation(known.owner, known.conversation)) + 1;
         this.setFocus(keyOf(known.owner, known.conversation), known);
       }
@@ -773,6 +785,12 @@ export class WorkAttention {
   }
   cancellations(): CancelledWork[] {
     return [...this.terminations.values()].map(row => structuredClone(row));
+  }
+  /** Stops with something still to clean up, a page at a time and in id order: read from the record, so a process that
+   *  has just started, with nothing in memory, finds every one. */
+  unfinished(limit = 50, after?: string): CancelledWork[] {
+    if (this.persistence?.unfinishedStops) return this.persistence.unfinishedStops(limit, after);
+    return this.cancellations().filter(row => row.resources.some(item => item.state !== "confirmed") && (after === undefined || row.id > after)).sort((a, b) => a.id < b.id ? -1 : 1).slice(0, limit);
   }
   cleanup(id: string, resources: StopResource[]): void {
     const row = this.stopOf(id);

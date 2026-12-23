@@ -184,6 +184,14 @@ export class Inbox<T> {
    * pending counts against `outstanding` — a started or unknown one is ignored, so a sweep
    * cannot make unrelated pending work look absent and trigger a compaction that deletes it.
    */
+  /** Closes what is still waiting for a stopped request. Here by reading what is pending; a store with rows finds it by the request. */
+  dropStopped(_workId: string, _inputs: readonly string[], stopped: (message: T) => boolean = () => false): number[] {
+    const seqs: number[] = [];
+    for (const item of this.read()) if (stopped(item.message) && this.drop(item.seq, "request stopped")) seqs.push(item.seq);
+    return seqs;
+  }
+  /** Whether this admission is still waiting to be started, as the record has it now. */
+  isPending(seq: number): boolean { return this.pendingSeqs.has(seq); }
   drop(seq: number | undefined, why?: string, again?: number): boolean {
     if (seq === undefined || !this.pendingSeqs.has(seq)) return false;
     if (!this.append({ seq, event: "dropped", ...(why !== undefined ? { why } : {}), ...(again !== undefined ? { as: again } : {}) })) return false;

@@ -135,6 +135,17 @@ export class AgentBus {
   heard?: import("./heard-record.ts").HeardRecord;
   resourceAllowed: (message: InboundMessage) => boolean = () => true;
   snapshot() { return { running: [...this.active.entries()].map(([key, row]) => ({ agentId: agentOfKey(key), conversation: key.slice(key.indexOf("\0") + 1), workId: row.workId })), queued: [...this.pending.entries()].flatMap(([agentId, rows]) => rows.map(message => ({ agentId, message }))) }; }
+  /** Part of a stop's unit of work: what is still waiting for the stopped request closes with it, found from the record.
+   *  The queues let go of it once the stop has committed, by asking the record what is still waiting. */
+  closeStopped(ended: { id: string; sourceMessages?: readonly string[] }): void {
+    transaction(() => { this.inbox?.dropStopped(ended.id, ended.sourceMessages ?? [ended.id], message => !!this.workAttention?.cancelledMessage(message)); });
+    afterCommit(() => {
+      for (const [agentId, queue] of this.pending) {
+        const kept = queue.filter(row => row.admission === undefined || this.inbox === undefined || this.inbox.isPending(row.admission));
+        if (kept.length === 0) this.pending.delete(agentId); else if (kept.length !== queue.length) this.pending.set(agentId, kept);
+      }
+    }, true);
+  }
   discardRevoked(): void { for (const id of this.pending.keys()) this.dropStaleWork(id); }
   private ownFrom: number | undefined; // the first admission this process made
   /** Set by a host that is still recovering (start-gate.ts, INV-2852): no turn runs before it resolves, and what is admitted meanwhile stays queued. */ holdUntil?: Promise<unknown>;
@@ -395,12 +406,10 @@ export class AgentBus {
     // After the commit, each on its own: one that fails does not keep the next from happening.
     // The queue has to follow the row: a failure here is kept and tried again, and a restart rebuilds it from the row.
     afterCommit(() => {
-      const queue = this.pending.get(agentId) ?? [];
       if (kept.admissionKind === "person" && !retained) {
         for (const [key, chain] of this.paused) if (chain.fromId === agentId || chain.toId === agentId) this.paused.delete(key);
       }
-      queue.push({ ...kept, admission });
-      this.pending.set(agentId, queue);
+      this.syncQueued(agentId, { ...kept, admission });
     }, true);
     if (onAdmitted) afterCommit(() => onAdmitted(kept.id, kept.receivedAt));
     afterCommit(() => {
@@ -694,14 +703,29 @@ export class AgentBus {
     return queue.filter(m => (m.conversation ?? MAIN_CONVERSATION) === conversation).length;
   }
 
+  /** Makes the queue say what the record says about one admission, whatever was done before: still waiting, it is queued
+   *  exactly once; started, dropped or superseded since, it is not queued. Safe to run again after a failure part way. */
+  private syncQueued(agentId: string, message: InboundMessage & { admission?: number }): void {
+    const same = (row: InboundMessage & { admission?: number }) => message.admission !== undefined ? row.admission === message.admission : row.id === message.id;
+    const waiting = message.admission === undefined || this.inbox === undefined || this.inbox.isPending(message.admission);
+    const queue = this.pending.get(agentId) ?? [], at = queue.findIndex(same);
+    const next = queue.filter((row, index) => !same(row) || (waiting && index === at));
+    if (waiting && at < 0) next.push(message);
+    if (next.length === 0) this.pending.delete(agentId); else this.pending.set(agentId, next);
+  }
   private dropStaleWork(agentId: string): void {
     const queue = this.pending.get(agentId) ?? [];
-    const kept = queue.filter(message => {
-      if (!this.resourceAllowed(message) || this.workAttention?.cancelledMessage(message)) { this.inbox?.drop(message.admission); return false; }
-      if (!this.workAttention || message.informational || !message.work || this.workAttention.admittedPerson(agentId,message.conversation??MAIN_CONVERSATION,message) || this.workAttention!.valid(message.work, agentId)) return true;
-      this.inbox?.drop(message.admission); return false;
+    const stale = queue.filter(message => {
+      if (!this.resourceAllowed(message) || this.workAttention?.cancelledMessage(message)) return true;
+      return !(!this.workAttention || message.informational || !message.work || this.workAttention.admittedPerson(agentId,message.conversation??MAIN_CONVERSATION,message) || this.workAttention!.valid(message.work, agentId));
     });
-    if (kept.length === 0) this.pending.delete(agentId); else this.pending.set(agentId, kept);
+    if (stale.length === 0) return;
+    // The rows close in the unit of work under way, if there is one; the queue lets go once that has committed.
+    transaction(() => { for (const message of stale) this.inbox?.drop(message.admission); });
+    afterCommit(() => {
+      const kept = (this.pending.get(agentId) ?? []).filter(message => !stale.includes(message));
+      if (kept.length === 0) this.pending.delete(agentId); else this.pending.set(agentId, kept);
+    }, true);
   }
   /** A colleague's errands that may run now: the person's work is waiting and none of their turns is running (docs/99 §5). */
   private sideReady(agentId: string): InboundMessage[] {

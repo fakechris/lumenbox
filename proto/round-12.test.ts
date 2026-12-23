@@ -9,6 +9,7 @@ import { AgentBus } from "../src/agents/bus.ts";
 import { WorkAttention } from "../src/agents/work-attention.ts";
 import type { InboundMessage } from "../src/agents/admitted-message.ts";
 import { afterCommit, closeControlStore, controlDb, openControlStore, owed, settleOwed, stats, transaction } from "../src/host/control-store.ts";
+import { WorkControl } from "../src/host/work-control.ts";
 import { openControlRows, RowInbox, RowRoots } from "../src/host/control-rows.ts";
 
 const registry = { tryGet: (id: string) => ({ id, profile: { name: id } }), has: () => false };
@@ -110,4 +111,59 @@ test("a store from before conversations were kept: nothing is in focus until som
   const again = g.focus.existing("ada", "main", "m1");
   assert.equal(g.focus.valid(again, "ada"), true, "taken up by its id, it runs");
   assert.ok(again.generation > s.generation);
+});
+
+test("a stop closes what waits for the request in the same unit: both when it commits, neither when it does not", () => {
+  const h = host(), s = begun(h);
+  h.bus.send({ fromId: "ada", toId: "bo", text: "the quotes", work: s });
+  const queued = () => [h.inbox.pending().length, (h.bus["pending"].get("bo") ?? []).length];
+  assert.deepEqual(queued(), [1, 1]);
+  assert.throws(() => failingCommit(() => h.bus.closeStopped(h.focus.cancel(s, "user", "stop"))), /FOREIGN KEY/i);
+  assert.deepEqual([...queued(), h.focus.cancelled("m1"), h.focus.valid(s, "ada")], [1, 1, undefined, true], "not committed: the request stands, its ask still waits, the queue still has it");
+  transaction(() => h.bus.closeStopped(h.focus.cancel(s, "user", "stop")));
+  assert.deepEqual([...queued(), h.focus.cancelled("m1")?.by, h.focus.valid(s, "ada")], [0, 0, "user", false]);
+  const g = h.build(), writes = stats.appends();
+  g.bus.recover();
+  assert.equal(stats.appends(), writes, "a restart finds nothing left to close");
+});
+test("recovery works through more unfinished stops than one page, with none in memory, and finishes each once", async () => {
+  const h = host();
+  for (let i = 0; i < 120; i += 1) h.focus.cancel(h.focus.begin("ada", "c" + i, [{ ...person("x" + i), conversation: "c" + i }])!, "user", "stop", [{ kind: "message", id: "r" + i, state: "unconfirmed" }] as never);
+  const g = host(h.dir); let calls = 0;
+  assert.equal(g.focus.resident().stops, 0);
+  const control = new WorkControl({ host: { bus: g.bus }, native: { cancel: () => calls++ }, questions: { cancelWork: () => {} } } as never);
+  await control.recover(); assert.equal(calls, 120);
+  await control.recover(); assert.equal(calls, 120, "nothing is unfinished the second time");
+  assert.ok(g.focus.resident().stops <= 64, "and the stops it read are not all held");
+});
+test("reading history, hits and misses alike, holds no more than the limit, and a request read long ago reads the same again", () => {
+  const h = host();
+  for (let i = 0; i < 400; i += 1) h.focus.settle(h.focus.begin("ada", "c" + i, [{ ...person("m" + i), conversation: "c" + i }])!, "answered");
+  const f = host(h.dir).focus;
+  for (let round = 0; round < 3; round += 1) for (let i = 0; i < 400; i += 1) { assert.equal(f.byId("m" + i)?.status, "answered"); f.get("ada", "c" + i); f.byId("never" + i); f.cancelled("never" + i); f.get("ada", "none" + i); }
+  const held = f.resident();
+  assert.ok(held.requests <= 65 && held.conversations <= 65 && held.stops <= 64, JSON.stringify(held));
+  assert.equal(f.byId("m0")?.generation, 1);
+});
+test("a set-aside request taken up again, and an answered one taken up again: the work is the same, what the old generation could do is over", () => {
+  const h = host(), a = begun(h);
+  h.focus.settle(a, "waiting", "set aside", "focus");
+  const b = h.focus.begin("ada", "main", [{ ...person("m2"), workRelation: "new", steerable: false }])!;
+  h.focus.settle(b, "answered");
+  const again = h.focus.existing("ada", "main", "m1");
+  assert.deepEqual([again.id, again.generation > b.generation, h.focus.valid(again, "ada"), h.focus.valid(a, "ada"), h.focus.valid(b, "ada")], ["m1", true, true, false, false]);
+  h.focus.settle(again, "answered");
+  const third = host(h.dir).focus.existing("ada", "main", "m1");
+  assert.ok(third.generation > again.generation);
+  const cold = host(h.dir).focus;
+  assert.deepEqual([cold.valid(third, "ada"), cold.valid(again, "ada")], [true, false], "and a restart keeps it so");
+});
+test("a member asked before the request was answered keeps the standing of that ask only while it is open", () => {
+  const h = host(), s = begun(h);
+  h.bus.send({ fromId: "ada", toId: "bo", text: "the quotes", work: s });
+  assert.equal(h.focus.valid(s, "bo"), true);
+  h.focus.settle(h.focus.get("ada", "main")!, "answered");
+  const again = h.focus.existing("ada", "main", "m1");
+  assert.equal(h.focus.valid(s, "bo"), false, "the request ended, and the ask with it");
+  assert.equal(h.focus.valid(again, "bo"), false, "taking the request up again does not bring the ask back");
 });

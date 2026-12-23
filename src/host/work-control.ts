@@ -1,4 +1,5 @@
 /** Operator cancellation: persist revocation first, then request and verify resource cleanup. */
+import { transaction } from "./control-store.ts";
 import { createHash } from "node:crypto";
 import type { CancelledWork, StopResource, WorkStamp } from "../agents/work-attention.ts";
 import type { Orchestrator } from "./orchestrator.ts";
@@ -124,13 +125,18 @@ export class WorkControl {
     if (preview.cancelled) return this.finish(preview.cancelled);
     if (!preview.work || !attention) throw new Error("No reliable work association; use member pause");
     if (!expected || preview.token !== expected) throw new Error("Work changed; refresh the cancellation preview");
-    const ended = attention.cancel(preview.work, by, reason, preview.resources);
+    // The stop and the closing of what was queued for the stopped work are one unit: both, or neither.
+    const ended = transaction(() => { const ended = attention.cancel(preview.work!, by, reason, preview.resources); this.deps.host.bus.closeStopped(ended); return ended; });
     this.deps.host.receipts.write({ at: ended.at, by, subject: `work:${ended.id}`, decision: "cancelled", because: reason });
     return this.finish(ended);
   }
   async recover(): Promise<void> {
-    for (const row of this.deps.host.bus.workAttention?.cancellations() ?? [])
-      if (row.resources.some(item => item.state !== "confirmed")) await this.finish(row);
+    const attention = this.deps.host.bus.workAttention;
+    // From the record, a page at a time: nothing here depends on which stops happen to be in memory.
+    for (let after: string | undefined, rows = attention?.unfinished(50) ?? []; rows.length > 0; rows = attention!.unfinished(50, after)) {
+      for (const row of rows) await this.finish(row);
+      after = rows[rows.length - 1]!.id;
+    }
   }
   private async finish(ended: CancelledWork): Promise<CancelledWork> {
     const { host } = this.deps,
