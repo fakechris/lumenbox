@@ -66,3 +66,20 @@ test("what a restart publishes covers what a process that died after its commit 
   assert.ok(again.some(item => item.kind === "request" && item.id === "m1" && item.status === "waiting"));
   assert.ok(again.some(item => item.kind === "wake" && item.agent === "bo" && item.seq === asked.seq));
 });
+test("a result queued again is still what its delegation was settled by, and sent again it is a duplicate of where it sits now", () => {
+  const s = open(); s.ask("m1", "ada", "bo", "d1", "the quotes");
+  const kept = s.answer("d1", "bo", "x1", "quotes are in"), again = s.requeue(kept.seq)!;
+  assert.deepEqual(s.violations(), []);
+  const once = s.answer("d1", "bo", "x1", "quotes are in");
+  assert.equal(once.how, "duplicate"); assert.equal(once.seq, again);
+  assert.equal(s.pending("ada").filter(row => row.message === "x1").length, 1);
+});
+test("a request with a result still waiting to be taken is not archived until it is taken, and then all of it is", () => {
+  const s = open(); s.ask("m1", "ada", "bo", "d1", "the quotes"); const kept = s.answer("d1", "bo", "x1", "in"); s.finish("m1");
+  assert.equal(s.archive(Date.now() + 1, 10), 0, "not while the result waits");
+  s.start([kept.seq, ...s.pending("ada").map(row => row.seq)]);
+  assert.equal(s.archive(Date.now() + 1, 10), 1);
+  assert.equal(rows(s), 0, "no message of the request is left behind");
+  assert.deepEqual(s.violations(), []);
+  assert.equal(s.answer("d1", "bo", "x1", "in").how, "duplicate");
+});

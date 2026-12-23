@@ -42,7 +42,8 @@ const current = () => focus.all().find(work => work.owner === "ada" && work.stat
 const pendingRows = () => inbox.pending().map(row => row.message);
 
 function snapshot() {
-  const works = focus.all().filter(work => work.owner === "ada").map(work => ({ id: work.id, status: work.status, peers: [...work.peers].sort(),
+  // The request by its id: one that has ended is not held in memory when the store finds it by id.
+  const works = [focus.byId("m1")].filter(work => work !== undefined).map(work => ({ id: work.id, status: work.status, peers: [...work.peers].sort(),
     delegations: (work.delegations ?? []).map(item => ({ id: item.id, to: item.to, why: item.settled?.why ?? "open", ref: item.settled?.ref })) }));
   const rows = pendingRows().map(message => ({ id: message.id, from: message.fromId, work: message.work?.id, settles: message.settles?.delegations, noticeOf: message.noticeOf }));
   const all = inbox.pending().map(row => ({ agent: row.agentId, id: row.message.id, origin: row.message.origin }));
@@ -62,7 +63,7 @@ else if (phase === "ask") {
 } else if (phase === "stop") focus.cancel(focus.get("ada", "main")!, "user", "the person stopped it");
 else if (phase === "person" && rows) transaction(() => { const message = person("m1"); inbox.admit("ada", message); focus.begin("ada", "main", [message]); });
 else if (phase === "person") bus.sendFromUser("ada", "Collect the quotes", { execution: personRoot("p"), principalId: "p", conversation: "main", messageId: "m1" } as never);
-else if (phase === "late") console.error("late:", JSON.stringify(bus.deliverSystem("ada", "a result that arrives after the stop", "main", focus.all().find(work => work.owner === "ada")!.id)));
+else if (phase === "late") console.error("late:", JSON.stringify(bus.deliverSystem("ada", "a result that arrives after the stop", "main", "m1")));
 else if (phase === "requeue") {
   // A side turn on bo's ask is interrupted for the person: its message is queued again under a new admission.
   const row = inbox.pending().find(item => item.agentId === "bo")!, inbound = [{ ...row.message, admission: row.seq }];
@@ -131,12 +132,14 @@ if (phase === "agents") {
   loop.disable();
   const took = performance.now() - start;
   // Read back by a fresh copy: every round's request answered, its one delegation settled by the answer.
-  const fresh = build().focus.all().filter(work => work.id.startsWith("r-"));
+  const held = focus.all().length, memory = process.memoryUsage();
+  const fresh = rows ? (controlDb()!.prepare("SELECT record FROM work_rows WHERE id LIKE 'r-%'").all() as { record: string }[]).map(row => JSON.parse(row.record) as ReturnType<typeof focus.all>[number])
+    : build().focus.all().filter(work => work.id.startsWith("r-"));
   const wrong = fresh.filter(work => work.status !== "answered" || work.delegations?.length !== 1 || work.delegations[0]!.settled?.why !== "returned").length;
   console.log(JSON.stringify({ mode, agents: n, rounds: n * rounds, offeredPerSec: Number((n * 1000 / period).toFixed(1)), donePerSec: Number((n * rounds * 1000 / took).toFixed(1)),
     roundMs: { p50: q(rounds_ms, 0.5), p99: q(rounds_ms, 0.99), max: q(rounds_ms, 1) }, queuedMs: { p50: q(waits, 0.5), p99: q(waits, 0.99), max: q(waits, 1) },
     loopDelayMs: { p50: Number((loop.percentile(50) / 1e6).toFixed(2)), p99: Number((loop.percentile(99) / 1e6).toFixed(2)), max: Number((loop.max / 1e6).toFixed(2)) },
-    txnMs: { p50: q(stats.txnMs, 0.5), p99: q(stats.txnMs, 0.99), max: q(stats.txnMs, 1) }, failed, missing: n * rounds - fresh.length, wrong, busy: stats.busy }));
+    txnMs: { p50: q(stats.txnMs, 0.5), p99: q(stats.txnMs, 0.99), max: q(stats.txnMs, 1) }, failed, missing: n * rounds - fresh.length, wrong, busy: stats.busy, heldInMemory: held, rssMB: Math.round(memory.rss / 1e6), heapMB: Math.round(memory.heapUsed / 1e6) }));
   process.exit(0);
 }
 console.log(JSON.stringify({ phase, appends: stats.appends() - before, loadedMs: Number(loaded.toFixed(2)), ...(phase === "recover" || phase === "load" || phase === "noop" ? snapshot() : {}) }));

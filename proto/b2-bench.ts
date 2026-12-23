@@ -99,7 +99,7 @@ if (phase === "seed") {
   const check = new ControlStore(path), ids = `r-${run}-%`;
   const count = (sql: string) => Number((check.db.prepare(sql).get(ids) as { n: number }).n);
   const answered = count("SELECT count(*) AS n FROM requests WHERE id LIKE ? AND status = 'answered'");
-  const wrong = count("SELECT count(*) AS n FROM requests r WHERE r.id LIKE ? AND (SELECT count(*) FROM delegations d WHERE d.request = r.id AND d.state = 'returned' AND EXISTS (SELECT 1 FROM inbox i WHERE i.seq = d.result)) != 1");
+  const wrong = count("SELECT count(*) AS n FROM requests r WHERE r.id LIKE ? AND (SELECT count(*) FROM delegations d WHERE d.request = r.id AND d.state = 'returned' AND EXISTS (SELECT 1 FROM inbox i WHERE i.message = d.result)) != 1");
   const left = count("SELECT count(*) AS n FROM inbox WHERE request LIKE ? AND state = 'pending'");
   const want = JSON.stringify(["working", "waiting", "working", "answered"]);
   const sequenceWrong = [...told.entries()].filter(([, list]) => JSON.stringify(list) !== want).length + (n * rounds - told.size);

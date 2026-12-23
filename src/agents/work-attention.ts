@@ -1,4 +1,6 @@
 /** Current user work outlives a physical turn. The host owns admission and peer relationships. */
+import { WorkRecords } from "./work-records.ts";
+import { afterCommit, inTransaction, onRollback } from "../host/control-store.ts";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { createHash } from "node:crypto";
@@ -116,6 +118,9 @@ export interface RootPersistence {
   save(records: readonly CurrentWork[], cancellations: readonly CancelledWork[]): void;
   started?(ids: readonly string[]): void;
   hasRequest?(taskId: string, messageId: string): boolean;
+  /** PROTOTYPE (INV-3508). A persistence that finds one request by id loads only the open ones, and is given only what changed. */
+  find?(id: string): CurrentWork | undefined;
+  generation?(owner: string, conversation: string): number;
 }
 
 const WORK_STATUSES = ["running", "waiting", "answered", "cancelled"];
@@ -245,12 +250,25 @@ export function waitHow(how: string, person: boolean, tools: number, auth: boole
 }
 
 export class WorkAttention {
-  private readonly roots = new Map<string, CurrentWork>();
+  private readonly roots = new WorkRecords<CurrentWork>(id => this.fetch(id));
   private readonly current = new Map<string, CurrentWork>();
   private readonly terminations = new Map<string, CancelledWork>();
   private readonly cancelledInputs = new Set<string>();
   private readonly setAside: RejectedWork[] = [];
-  private committed: { records: CurrentWork[]; cancellations: CancelledWork[] } = { records: [], cancellations: [] };
+  // PROTOTYPE (INV-3508): what a rollback puts back besides the requests themselves, and which stops the next save writes.
+  private readonly focusWas = new Map<string, string | undefined>();
+  private readonly stopWas = new Map<string, CancelledWork | undefined>();
+  private readonly stopsToSave = new Set<string>();
+  private inputsAdded: string[] = [];
+  private hooked = false;
+  private fetch(id: string): CurrentWork | undefined { const row = this.persistence?.find?.(id); return row && validRecord(row) ? adopt(row) : undefined; }
+  private focusOf(key: string): CurrentWork | undefined { const row = this.current.get(key); return row && (this.roots.get(row.id) ?? row); }
+  private setFocus(key: string, row: CurrentWork): void { if (!this.focusWas.has(key)) this.focusWas.set(key, this.current.get(key)?.id); this.current.set(key, row); }
+  private setStop(row: CancelledWork): void {
+    if (!this.stopWas.has(row.id)) this.stopWas.set(row.id, this.terminations.get(row.id));
+    this.terminations.set(row.id, row); this.stopsToSave.add(row.id);
+    for (const id of row.sourceMessages ?? [row.id]) if (!this.cancelledInputs.has(id)) { this.cancelledInputs.add(id); this.inputsAdded.push(id); }
+  }
   constructor(
     private readonly path?: string,
     private readonly epochOf: (agent: string, conversation: string) => number = () => 0,
@@ -293,8 +311,7 @@ export class WorkAttention {
     return admitted;
   }
   private revoke(row: CancelledWork): void {
-    this.terminations.set(row.id, row);
-    for (const id of row.sourceMessages ?? [row.id]) this.cancelledInputs.add(id);
+    this.setStop(row);
   }
   /** Records that failed the authority check at load. They are not executable; a person decides what they were. */
   rejected(): RejectedWork[] {
@@ -322,6 +339,7 @@ export class WorkAttention {
   generation(agent: string, conversation: string): number {
     return Math.max(
       0,
+      this.persistence?.generation?.(agent, conversation) ?? 0,
       ...[...this.roots.values()].filter(row => row.owner === agent && row.conversation === conversation).map(row => row.generation),
     );
   }
@@ -331,19 +349,19 @@ export class WorkAttention {
     const row = adopt(structuredClone(state));
     this.roots.set(row.id, row);
     const key = keyOf(row.owner, row.conversation),
-      current = this.current.get(key);
-    if (!current || row.id === current.id || (activate && row.generation >= current.generation)) this.current.set(key, row);
+      current = this.focusOf(key);
+    if (!current || row.id === current.id || (activate && row.generation >= current.generation)) this.setFocus(key, row);
     if (checkpoint) this.checkpoint();
   }
   byId(id: string): CurrentWork | undefined {
-    const work = this.roots.get(id);
+    const work = this.roots.peek(id) ?? this.fetch(id);
     return work && structuredClone(work);
   }
   all(): CurrentWork[] {
     return [...this.roots.values()].map(work => structuredClone(work));
   }
   get(agent: string, conversation: string): CurrentWork | undefined {
-    const value = this.current.get(keyOf(agent, conversation));
+    const value = this.focusOf(keyOf(agent, conversation));
     return value && value.epoch === this.epochOf(agent, conversation) ? structuredClone(value) : undefined;
   }
   /**
@@ -359,7 +377,7 @@ export class WorkAttention {
       stamp.generation <= value.generation && value.epoch === this.epochOf(stamp.owner, stamp.conversation) ? value : undefined;
   }
   private focused(value: CurrentWork): boolean {
-    return this.current.get(keyOf(value.owner, value.conversation))?.id === value.id;
+    return this.focusOf(keyOf(value.owner, value.conversation))?.id === value.id;
   }
   /** The request at this generation with the focus: what anything new is started under. */
   private live(stamp: WorkStamp): CurrentWork | undefined {
@@ -421,7 +439,7 @@ export class WorkAttention {
     const work = this.receiptRoot(stamp.id, owner, conversation);
     if (!work || !sameRequest(work, stamp)) return false;
     if (work.status === "answered") return true;
-    const current = this.current.get(keyOf(owner, conversation));
+    const current = this.focusOf(keyOf(owner, conversation));
     return work.status === "waiting" && work.wait === "focus" && !!current && current.id !== work.id && current.epoch === work.epoch;
   }
   noticeWork(id: string, owner: string, conversation: string): WorkStamp | undefined {
@@ -443,7 +461,7 @@ export class WorkAttention {
         throw new Error("The admitted root is no longer executable");
       this.persistence?.started?.(humans.map(message => message.id));
       const admitted = this.roots.get(first.work.id)!,
-        previous = this.current.get(keyOf(agent, conversation));
+        previous = this.focusOf(keyOf(agent, conversation));
       if (previous && previous.id !== admitted.id && !explicitContinuation(previous) && previous.status !== "answered" && previous.status !== "cancelled") {
         previous.status = "waiting";
         previous.wait = "focus";
@@ -459,7 +477,7 @@ export class WorkAttention {
       };
       if (asksToContinue(first)) this.dropRefusals(next);
       this.roots.set(next.id, next);
-      this.current.set(keyOf(agent, conversation), next);
+      this.setFocus(keyOf(agent, conversation), next);
       this.save();
       return this.stamp(next);
     }
@@ -499,7 +517,7 @@ export class WorkAttention {
           awaiting: [],
         };
     if (asksToContinue(first)) this.dropRefusals(next);
-    this.current.set(keyOf(agent, conversation), next);
+    this.setFocus(keyOf(agent, conversation), next);
     this.roots.set(next.id, next);
     this.save();
     return this.stamp(next);
@@ -529,11 +547,11 @@ export class WorkAttention {
     if (known?.unresolved) throw new Error("Historical work linkage is unresolved; admit a new user request before executing it");
     if (known && known.owner === agent && !known.unresolved && known.epoch === this.epochOf(agent, known.conversation)) {
       if (taskId && known.taskId && taskId !== known.taskId) throw new Error("The work root belongs to another task");
-      const focused = this.current.get(keyOf(known.owner, known.conversation));
+      const focused = this.focusOf(keyOf(known.owner, known.conversation));
       if (focused && focused.id !== known.id) {
         if (focused.status !== "answered" && focused.status !== "cancelled") throw new Error("Another user work holds execution custody");
         known.generation = focused.generation + 1;
-        this.current.set(keyOf(known.owner, known.conversation), known);
+        this.setFocus(keyOf(known.owner, known.conversation), known);
       }
       known.taskId ??= taskId;
       known.status = "running";
@@ -547,7 +565,7 @@ export class WorkAttention {
     if (previous?.id === id && previous.status !== "answered") {
       if (taskId) {
         previous.taskId = taskId;
-        this.current.get(keyOf(agent, conversation))!.taskId = taskId;
+        this.focusOf(keyOf(agent, conversation))!.taskId = taskId;
       }
       const stamp = this.stamp(previous);
       this.settle(stamp, "running");
@@ -567,7 +585,7 @@ export class WorkAttention {
       peers: [],
       awaiting: [],
     };
-    this.current.set(keyOf(agent, conversation), next);
+    this.setFocus(keyOf(agent, conversation), next);
     this.roots.set(next.id, next);
     this.save();
     return this.stamp(next);
@@ -734,11 +752,8 @@ export class WorkAttention {
     for (const item of resources)
       if (merged.get(item.kind + ":" + item.id)?.state !== "confirmed") merged.set(item.kind + ":" + item.id, item);
     const next = { ...row, resources: structuredClone([...merged.values()]) };
-    this.save(
-      undefined,
-      [...this.terminations.values()].map(item => (item.id === id ? next : item)),
-    );
-    this.terminations.set(id, next);
+    this.setStop(next);
+    this.save();
   }
   cancelledMessage(message: InboundMessage): boolean {
     const id = messageWorkId(message) ?? message.noticeOf;
@@ -762,13 +777,12 @@ export class WorkAttention {
     };
     const stopped = { ...structuredClone(current), status: "cancelled" as const, reason };
     closeDelegations(stopped, "request-cancelled", ended.at);
-    const records = [...this.roots.values()].map(row => (row.id === stamp.id ? stopped : row));
-    this.save(records, [...this.terminations.values(), ended]);
-    this.terminations.set(stamp.id, ended);
-    for (const id of ended.sourceMessages!) this.cancelledInputs.add(id);
+    // The request and its stop change together and are saved together; a save that fails puts both back.
+    const focused = this.current.get(keyOf(stamp.owner, stamp.conversation))?.id === stamp.id;
     this.roots.set(stamp.id, stopped);
-    if (this.current.get(keyOf(stamp.owner, stamp.conversation))?.id === stamp.id)
-      this.current.set(keyOf(stamp.owner, stamp.conversation), stopped);
+    if (focused) this.setFocus(keyOf(stamp.owner, stamp.conversation), stopped);
+    this.setStop(ended);
+    this.save();
     return structuredClone(ended);
   }
   private stamp(work: CurrentWork): WorkStamp {
@@ -783,38 +797,37 @@ export class WorkAttention {
       taskId: work.taskId,
     };
   }
-  private checkpoint(records = [...this.roots.values()], cancellations = [...this.terminations.values()]): void {
-    this.committed = structuredClone({ records, cancellations });
+  /** A commit point: what is held now is what the store holds. */
+  private checkpoint(): void {
+    // Without a persistence that finds a request by id, everything stays held, as before.
+    this.roots.committed(row => !this.persistence?.find || this.current.get(keyOf(row.owner, row.conversation))?.id === row.id);
+    this.focusWas.clear(); this.stopWas.clear(); this.stopsToSave.clear(); this.inputsAdded = [];
   }
-  private save(records = [...this.roots.values()], cancellations = [...this.terminations.values()]): void {
+  /** Not committed: the requests touched since the last commit, the focus and the stops are as they were. Nothing else is looked at. */
+  private restore(): void {
+    const ids = new Set(this.roots.restore(row => adopt(row)));
+    for (const [key, id] of this.focusWas) { const row = id === undefined ? undefined : this.roots.peek(id); if (row) this.current.set(key, row); else this.current.delete(key); }
+    for (const [key, row] of this.current) if (ids.has(row.id)) { const back = this.roots.peek(row.id); if (back) this.current.set(key, back); else this.current.delete(key); }
+    for (const [id, was] of this.stopWas) { if (was) this.terminations.set(id, was); else this.terminations.delete(id); }
+    for (const id of this.inputsAdded) this.cancelledInputs.delete(id);
+    this.focusWas.clear(); this.stopWas.clear(); this.stopsToSave.clear(); this.inputsAdded = [];
+  }
+  /** Writes the requests that changed since the last save and the stops that are new. Inside a transaction the commit point
+   *  is the transaction's: until then nothing is final, and if it does not commit everything touched is put back. */
+  private save(): void {
+    const stops = [...this.stopsToSave].map(id => this.terminations.get(id)!), records = this.roots.changed(stops.map(row => row.id)), inside = inTransaction();
+    if (inside && !this.hooked) { this.hooked = true; afterCommit(() => { this.hooked = false; this.checkpoint(); }); onRollback(() => { this.hooked = false; this.restore(); }); }
     try {
-      if (this.persistence) {
-        const before = new Map(this.committed.records.map(row => [row.id, JSON.stringify(row)])),
-          revocations = new Map(this.committed.cancellations.map(row => [row.id, JSON.stringify(row)]));
-        const after = new Map(cancellations.map(row => [row.id, JSON.stringify(row)]));
-        this.persistence.save(
-          records.filter(row => before.get(row.id) !== JSON.stringify(row) || revocations.get(row.id) !== after.get(row.id)),
-          cancellations,
-        );
-      } else if (this.path) {
+      if (this.persistence) this.persistence.save(records, this.persistence.find ? stops : [...this.terminations.values()]);
+      else if (this.path) {
         mkdirSync(dirname(this.path), { recursive: true });
         const temporary = this.path + ".tmp";
-        writeFileSync(temporary, JSON.stringify({ schema: 1, records, cancellations }) + "\n", { mode: 0o600 });
+        writeFileSync(temporary, JSON.stringify({ schema: 1, records: [...this.roots.values()], cancellations: [...this.terminations.values()] }) + "\n", { mode: 0o600 });
         renameSync(temporary, this.path);
       }
-      this.checkpoint(records, cancellations);
+      if (!inside) this.checkpoint();
     } catch (error) {
-      this.roots.clear();
-      this.current.clear();
-      this.terminations.clear();
-      this.cancelledInputs.clear();
-      const committed = structuredClone(this.committed);
-      for (const row of committed.records) this.project(row, false);
-      for (const row of committed.cancellations) {
-        this.terminations.set(row.id, row);
-        for (const id of row.sourceMessages ?? [row.id]) this.cancelledInputs.add(id);
-      }
-      this.checkpoint(committed.records, committed.cancellations);
+      if (!inside) this.restore();
       throw error;
     }
   }

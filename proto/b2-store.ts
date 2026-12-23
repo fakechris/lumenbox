@@ -20,7 +20,7 @@ export class ControlStore {
       CREATE TABLE IF NOT EXISTS requests (id TEXT PRIMARY KEY, owner TEXT NOT NULL, conversation TEXT NOT NULL, principal TEXT, status TEXT NOT NULL, version INTEGER NOT NULL DEFAULT 0, at INTEGER NOT NULL, archived INTEGER NOT NULL DEFAULT 0);
       CREATE INDEX IF NOT EXISTS requests_age ON requests(at) WHERE archived = 0 AND status IN ('answered', 'cancelled');
       CREATE INDEX IF NOT EXISTS requests_live ON requests(owner, conversation) WHERE status IN ('working', 'waiting');
-      CREATE TABLE IF NOT EXISTS delegations (id TEXT PRIMARY KEY, request TEXT NOT NULL, asker TEXT NOT NULL, asked TEXT NOT NULL, state TEXT NOT NULL, result INTEGER);
+      CREATE TABLE IF NOT EXISTS delegations (id TEXT PRIMARY KEY, request TEXT NOT NULL, asker TEXT NOT NULL, asked TEXT NOT NULL, state TEXT NOT NULL, result TEXT);
       CREATE INDEX IF NOT EXISTS delegations_request ON delegations(request);
       CREATE INDEX IF NOT EXISTS delegations_result ON delegations(result) WHERE result IS NOT NULL;
       CREATE INDEX IF NOT EXISTS delegations_open ON delegations(request, asked) WHERE state = 'open';
@@ -91,12 +91,14 @@ export class ControlStore {
    *  A request that has ended keeps the result as a notice that starts nothing. */
   answer(delegation: string, from: string, id: string, text: string): { seq: number; how: "work" | "notice" | "duplicate"; publish: Published[] } {
     return this.tx(() => {
-      const row = this.q("SELECT request, asker, asked, state, result FROM delegations WHERE id = ?").get(delegation) as { request: string; asker: string; asked: string; state: string; result: number | null } | undefined;
+      const row = this.q("SELECT request, asker, asked, state, result FROM delegations WHERE id = ?").get(delegation) as { request: string; asker: string; asked: string; state: string; result: string | null } | undefined;
       if (!row || row.asked !== from) throw new Error("no such delegation for this agent");
-      if (row.result !== null) return { seq: row.result, how: "duplicate" as const, publish: [] };
+      // A delegation is settled by a result, named by the result's own id. Where that result sits in a queue is another matter:
+      // it may be queued again under a new number any number of times and is still the same result.
+      if (row.result !== null) return { seq: Number((this.q("SELECT max(seq) AS seq FROM inbox WHERE message = ?").get(row.result) as { seq: number | null }).seq ?? 0), how: "duplicate" as const, publish: [] };
       const work = this.request(row.request)!, open = work.status === "working" || work.status === "waiting";
       const seq = this.keep(row.asker, id, row.request, open ? "result" : "notice", text, open ? "pending" : "noticed");
-      this.write("UPDATE delegations SET state = ?, result = ? WHERE id = ?", open ? "returned" : "late", seq, delegation);
+      this.write("UPDATE delegations SET state = ?, result = ? WHERE id = ?", open ? "returned" : "late", id, delegation);
       if (!open) return { seq, how: "notice" as const, publish: [] };
       const left = (this.q("SELECT count(*) AS n FROM delegations WHERE request = ? AND state = 'open'").get(row.request) as { n: number }).n;
       this.touch(row.request, left === 0 ? "working" : undefined);
@@ -142,9 +144,9 @@ export class ControlStore {
    *  is still recognised as already dealt with. When those may go too is a retention decision, not made here. */
   archive(before: number, batch: number): number {
     return this.tx(() => {
-      const ids = (this.q("SELECT id FROM requests WHERE archived = 0 AND status IN ('answered', 'cancelled') AND at < ? ORDER BY at LIMIT ?").all(before, batch) as { id: string }[]).map(row => row.id);
+      const ids = (this.q("SELECT id FROM requests r WHERE archived = 0 AND status IN ('answered', 'cancelled') AND at < ? AND NOT EXISTS (SELECT 1 FROM inbox i WHERE i.request = r.id AND i.state = 'pending') ORDER BY at LIMIT ?").all(before, batch) as { id: string }[]).map(row => row.id);
       for (const id of ids) {
-        this.q("DELETE FROM inbox WHERE request = ? AND state != 'pending'").run(id);
+        this.q("DELETE FROM inbox WHERE request = ?").run(id);
         this.q("UPDATE requests SET archived = 1 WHERE id = ?").run(id);
       }
       return ids.length;
@@ -166,9 +168,9 @@ export class ControlStore {
     rule("a delegation whose ask is not kept", `delegations d WHERE ${kept} AND NOT EXISTS (SELECT 1 FROM inbox i WHERE i.message = d.id AND i.kind = 'ask')`);
     rule("an ask with no delegation", "inbox i WHERE i.kind = 'ask' AND NOT EXISTS (SELECT 1 FROM delegations d WHERE d.id = i.message)");
     rule("a delegation of a request that does not exist", "delegations d WHERE NOT EXISTS (SELECT 1 FROM requests r WHERE r.id = d.request)");
-    rule("settled by a result that is not kept", `delegations d WHERE d.state IN ('returned', 'late') AND ${kept} AND NOT EXISTS (SELECT 1 FROM inbox i WHERE i.seq = d.result AND i.request = d.request AND i.kind IN ('result', 'notice'))`);
+    rule("settled by a result that is not kept", `delegations d WHERE d.state IN ('returned', 'late') AND ${kept} AND NOT EXISTS (SELECT 1 FROM inbox i WHERE i.message = d.result AND i.request = d.request AND i.kind IN ('result', 'notice') AND i.state != 'dropped')`);
     rule("returned or late with no result named", "delegations d WHERE d.state IN ('returned', 'late') AND d.result IS NULL");
-    rule("a result kept, no delegation settled by it", "inbox i WHERE i.kind IN ('result', 'notice') AND NOT EXISTS (SELECT 1 FROM delegations d WHERE d.result = i.seq)");
+    rule("a result kept, no delegation settled by it", "inbox i WHERE i.kind IN ('result', 'notice') AND NOT EXISTS (SELECT 1 FROM delegations d WHERE d.result = i.message)");
     rule("an ended request with something still queued or open", "requests r WHERE r.status IN ('cancelled', 'answered') AND (EXISTS (SELECT 1 FROM inbox i WHERE i.request = r.id AND i.state = 'pending' AND (i.kind = 'ask' OR r.status = 'cancelled')) OR EXISTS (SELECT 1 FROM delegations d WHERE d.request = r.id AND d.state = 'open'))");
     rule("a result of a stopped request queued as work", "inbox i JOIN requests r ON r.id = i.request WHERE r.status = 'cancelled' AND i.kind = 'result' AND i.state = 'pending'");
     rule("one message pending twice", "(SELECT message FROM inbox WHERE state = 'pending' GROUP BY message, agent HAVING count(*) > 1)");
@@ -184,8 +186,8 @@ export class ControlStore {
         this.q("INSERT INTO requests (id, owner, conversation, principal, status, version, at) VALUES (?, ?, 'main', 'p', 'answered', 3, ?)").run(id, owner, now);
         this.q("INSERT INTO inbox (agent, message, request, kind, state, body, at) VALUES (?, ?, ?, 'person', 'started', ?, ?)").run(owner, id, id, body, now);
         this.q("INSERT INTO inbox (agent, message, request, kind, state, body, at) VALUES ('bo', ?, ?, 'ask', 'started', ?, ?)").run(`d${i}`, id, body, now);
-        const result = this.q("INSERT INTO inbox (agent, message, request, kind, state, body, at) VALUES (?, ?, ?, 'result', 'started', ?, ?)").run(owner, `r${i}`, id, body, now).lastInsertRowid;
-        this.q("INSERT INTO delegations (id, request, asker, asked, state, result) VALUES (?, ?, ?, 'bo', 'returned', ?)").run(`d${i}`, id, owner, Number(result));
+        this.q("INSERT INTO inbox (agent, message, request, kind, state, body, at) VALUES (?, ?, ?, 'result', 'started', ?, ?)").run(owner, `r${i}`, id, body, now);
+        this.q("INSERT INTO delegations (id, request, asker, asked, state, result) VALUES (?, ?, ?, 'bo', 'returned', ?)").run(`d${i}`, id, owner, `r${i}`);
       }
     });
   }

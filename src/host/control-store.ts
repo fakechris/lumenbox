@@ -8,10 +8,22 @@ import { DatabaseSync } from "node:sqlite";
 import { basename } from "node:path";
 
 let db: DatabaseSync | undefined, held = new Set<string>(), depth = 0, appends = 0, known = 0, fenced = true, wrote = false;
-const cutAfter = Number(process.env.PROTO_CUT_AFTER ?? 0), throwAfter = Number(process.env.PROTO_THROW_AFTER ?? 0);
+const cutAfter = Number(process.env.PROTO_CUT_AFTER ?? 0), cutAtCommit = Number(process.env.PROTO_CUT_AT_COMMIT ?? 0);
+let throwAfter = Number(process.env.PROTO_THROW_AFTER ?? 0);
+/** Fault injection: the write that brings the count to n throws. 0 turns it off. */
+export function failAfterWrites(n: number): void { throwAfter = n; }
 /** Another writer committed since this process loaded: what it holds in memory is no longer what the store holds. */
 export class StaleWriter extends Error { constructor() { super("the control store was written by someone else since this state was loaded; reload before writing"); } }
-export const stats = { appends: () => appends, commits: 0, rollbacks: 0, busy: 0, txnMs: [] as number[] };
+export const stats = { appends: () => appends, commits: 0, rollbacks: 0, busy: 0, publishErrors: 0, txnMs: [] as number[] };
+// The unit of work's two lists. What is said to the rest of the host — an event, a wake, a record of having sent — waits
+// for the COMMIT; what a component changed in its own memory on the way is put back if there is none.
+let said: (() => void)[] = [], undone: (() => void)[] = [];
+export const inTransaction = (): boolean => depth > 0;
+/** Runs once the transaction has committed; at once when there is none. One that throws does not stop the others, and does
+ *  not turn a committed operation into a failed one: the store is the truth, and a restart says again what is still owed. */
+export function afterCommit(run: () => void): void { if (depth === 0) run(); else said.push(run); }
+/** Runs if the transaction does not commit, newest first. Nothing to do when there is no transaction. */
+export function onRollback(run: () => void): void { if (depth > 0) undone.push(run); }
 
 export function openControlStore(path: string, files: readonly string[], synchronous: "FULL" | "NORMAL" = "FULL", busyMs = 0): void {
   db = new DatabaseSync(path);
@@ -63,20 +75,27 @@ export function transaction<T>(run: () => T): T {
   if (db === undefined || depth > 0) return run();
   const started = performance.now();
   try { db.exec("BEGIN IMMEDIATE"); } catch (error) { stats.busy += 1; throw error; }
-  depth += 1; wrote = false;
+  depth += 1; wrote = false; said = []; undone = [];
   let value: T;
   try {
     value = run();
     if (wrote) db.exec("UPDATE version SET n = n + 1");
     db.exec("COMMIT");
   } catch (error) {
-    // One exit for a failed body and a failed COMMIT alike: the depth is given back once, below.
+    // One exit for a failed body and a failed COMMIT alike.
     try { db.exec("ROLLBACK"); } catch { /* already ended */ }
     stats.rollbacks += 1;
+    depth -= 1;
+    const back = undone.reverse(); said = []; undone = [];
+    for (const put of back) put();
     throw error;
-  } finally { depth -= 1; }
+  }
+  depth -= 1;
   if (wrote) known += 1;
   wrote = false;
   stats.commits += 1; stats.txnMs.push(performance.now() - started);
+  if (cutAtCommit > 0 && stats.commits === cutAtCommit) process.kill(process.pid, "SIGKILL");
+  const say = said; said = []; undone = [];
+  for (const each of say) { try { each(); } catch { stats.publishErrors += 1; } }
   return value;
 }

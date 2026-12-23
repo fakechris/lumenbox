@@ -19,8 +19,9 @@ export function openControlRows(): void {
   controlDb()!.exec(`
     CREATE TABLE IF NOT EXISTS inbox_rows (seq INTEGER PRIMARY KEY AUTOINCREMENT, agent TEXT NOT NULL, state TEXT NOT NULL, attempts INTEGER NOT NULL DEFAULT 0, at TEXT NOT NULL, message TEXT NOT NULL, why TEXT, again INTEGER);
     CREATE INDEX IF NOT EXISTS inbox_rows_pending ON inbox_rows(seq) WHERE state = 'pending';
-    CREATE TABLE IF NOT EXISTS work_rows (id TEXT PRIMARY KEY, owner TEXT NOT NULL, conversation TEXT NOT NULL, status TEXT NOT NULL, record TEXT NOT NULL);
-    CREATE INDEX IF NOT EXISTS work_rows_open ON work_rows(owner, conversation) WHERE status IN ('running', 'waiting');
+    CREATE TABLE IF NOT EXISTS work_rows (id TEXT PRIMARY KEY, owner TEXT NOT NULL, conversation TEXT NOT NULL, status TEXT NOT NULL, generation INTEGER NOT NULL DEFAULT 0, record TEXT NOT NULL);
+    CREATE INDEX IF NOT EXISTS work_rows_open ON work_rows(status) WHERE status IN ('running', 'waiting');
+    CREATE INDEX IF NOT EXISTS work_rows_generation ON work_rows(owner, conversation, generation);
     CREATE TABLE IF NOT EXISTS work_stops (id TEXT PRIMARY KEY, record TEXT NOT NULL);`);
 }
 
@@ -56,18 +57,24 @@ export class RowInbox<T> extends Inbox<T> {
   }
 }
 
-/** The work roots' persistence, a row per request: a save writes the requests that changed and nothing else. */
+/** The work roots' persistence, a row per request: open requests are loaded, any other is found by its id, and a save
+ *  writes what it is given. It remembers nothing of its own, so there is nothing of its own to go wrong on a rollback. */
 export class RowRoots implements RootPersistence {
-  private readonly stops = new Set<string>();
   load(): { records: CurrentWork[]; cancellations: CancelledWork[] } {
-    const cancellations = (q("SELECT record FROM work_stops").all() as { record: string }[]).map(row => JSON.parse(row.record) as CancelledWork);
-    for (const row of cancellations) this.stops.add(row.id);
-    return { records: (q("SELECT record FROM work_rows").all() as { record: string }[]).map(row => JSON.parse(row.record) as CurrentWork), cancellations };
+    return { records: (q("SELECT record FROM work_rows WHERE status IN ('running', 'waiting')").all() as { record: string }[]).map(row => JSON.parse(row.record) as CurrentWork),
+      cancellations: (q("SELECT record FROM work_stops").all() as { record: string }[]).map(row => JSON.parse(row.record) as CancelledWork) };
+  }
+  find(id: string): CurrentWork | undefined {
+    const row = q("SELECT record FROM work_rows WHERE id = ?").get(id) as { record: string } | undefined;
+    return row && JSON.parse(row.record) as CurrentWork;
+  }
+  generation(owner: string, conversation: string): number {
+    return Number((q("SELECT coalesce(max(generation), 0) AS n FROM work_rows WHERE owner = ? AND conversation = ?").get(owner, conversation) as { n: number }).n);
   }
   save(records: readonly CurrentWork[], cancellations: readonly CancelledWork[]): void {
     transaction(() => {
-      for (const row of records) write("INSERT INTO work_rows (id, owner, conversation, status, record) VALUES (?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET status = excluded.status, record = excluded.record", row.id, row.owner, row.conversation, row.status, JSON.stringify(row));
-      for (const row of cancellations) if (!this.stops.has(row.id)) { write("INSERT OR IGNORE INTO work_stops (id, record) VALUES (?, ?)", row.id, JSON.stringify(row)); this.stops.add(row.id); }
+      for (const row of records) write("INSERT INTO work_rows (id, owner, conversation, status, generation, record) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET status = excluded.status, generation = excluded.generation, record = excluded.record", row.id, row.owner, row.conversation, row.status, row.generation, JSON.stringify(row));
+      for (const row of cancellations) write("INSERT INTO work_stops (id, record) VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET record = excluded.record", row.id, JSON.stringify(row));
     });
   }
 }

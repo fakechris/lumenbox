@@ -4,9 +4,9 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-const step = (mode, dir, phase, cut) => {
+const step = (mode, dir, phase, cut, atCommit) => {
   const out = spawnSync(process.execPath, ["--experimental-transform-types", "--no-warnings", "proto/step.ts", mode, dir, phase],
-    { encoding: "utf8", env: { ...process.env, ...(cut ? { PROTO_CUT_AFTER: String(cut) } : {}) } });
+    { encoding: "utf8", env: { ...process.env, PROTO_CUT_AFTER: cut ? String(cut) : "", PROTO_CUT_AT_COMMIT: atCommit ? String(atCommit) : "" } });
   const line = out.stdout.trim().split("\n").filter(Boolean).at(-1);
   return { killed: out.signal === "SIGKILL", data: line ? JSON.parse(line) : undefined, err: out.stderr.trim().split("\n").filter(l => /^(ask|answer):/.test(l)) };
 };
@@ -40,7 +40,7 @@ function check(name, snap) {
 
 const modes = process.argv.slice(2).length ? process.argv.slice(2) : ["A", "B"];
 const summary = [];
-const upTo = (mode, phases, cut) => { const dir = mkdtempSync(join(tmpdir(), "proto-")); for (const phase of phases.slice(0, -1)) step(mode, dir, phase); return { dir, died: step(mode, dir, phases.at(-1), cut).killed }; };
+const upTo = (mode, phases, cut, atCommit) => { const dir = mkdtempSync(join(tmpdir(), "proto-")); for (const phase of phases.slice(0, -1)) step(mode, dir, phase); return { dir, died: step(mode, dir, phases.at(-1), cut, atCommit).killed }; };
 const quiet = {};
 function settle(mode, name, dir, label, died, extra = {}) {
   const first = step(mode, dir, "recover").data, second = step(mode, dir, "recover").data;
@@ -68,7 +68,13 @@ for (const mode of modes) for (const [name, phases] of Object.entries(scenarios)
       settle(mode, name, other, `${cut}/${n}`, killed, { recoveryCut: `${again}/${repaired}` });
     }
   }
+  // Killed just after each COMMIT of the last step, before anything was said about it (store modes only).
+  if (mode !== "A") for (let at = 1; at < 20; at += 1) {
+    const { dir, died } = upTo(mode, phases, 0, at);
+    if (!died) break;
+    settle(mode, name, dir, `after commit ${at}`, died, { afterCommit: true });
+  }
 }
 const bad = summary.filter(row => row.problems.length);
-console.log(`\n${summary.length} cuts (${summary.filter(r => r.recoveryCut).length} of them inside recovery); ${bad.length} left a problem: ` + JSON.stringify(Object.fromEntries(modes.map(m => [m, bad.filter(r => r.mode === m).length]))) +
+console.log(`\n${summary.length} cuts (${summary.filter(r => r.recoveryCut).length} of them inside recovery, ${summary.filter(r => r.afterCommit).length} just after a commit); ${bad.length} left a problem: ` + JSON.stringify(Object.fromEntries(modes.map(m => [m, bad.filter(r => r.mode === m).length]))) +
   "; cuts where recovery had to write: " + JSON.stringify(Object.fromEntries(modes.map(m => [m, summary.filter(r => r.mode === m && !r.recoveryCut && r.repaired > 0).length]))));

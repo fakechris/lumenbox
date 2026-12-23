@@ -27,7 +27,7 @@ export type { Lane } from "./admission-options.ts";
  * a time in a conversation, so its transcript has a single writer; conversations run side by side.
  */
 import { randomUUID } from "node:crypto";
-import { transaction } from "../host/control-store.ts";
+import { afterCommit, transaction } from "../host/control-store.ts";
 import { batchLimitsFrom, boundBatch } from "./turn-batch.ts";
 import type { Inbox } from "./inbox.ts";
 import { readPause } from "./pause.ts";
@@ -257,20 +257,14 @@ export class AgentBus {
 
     this.enqueue(input.toId, message);
     this.workAttention?.kept(message, target.id); // kept: only now is a delegation owed, or one no longer owed
-    recent.push({ text, at: now, scope });
-    this.recentSends.set(recentKey, recent.slice(-20));
-    this.onEvent({
-      type: "message_sent",
-      fromId: input.fromId,
-      fromName,
-      toId: target.id,
-      toName: target.profile.name,
-      priority,
-      text,
+    // PROTOTYPE (INV-3508): said only once it is committed — the record that this was sent (which refuses a repeat), the event, the wake.
+    afterCommit(() => {
+      recent.push({ text, at: now, scope });
+      this.recentSends.set(recentKey, recent.slice(-20));
+      this.onEvent({ type: "message_sent", fromId: input.fromId, fromName, toId: target.id, toName: target.profile.name, priority, text });
+      // Fire-and-forget: waking the recipient must not block the sender's turn.
+      void this.wake(target.id);
     });
-
-    // Fire-and-forget: waking the recipient must not block the sender's turn.
-    void this.wake(target.id);
 
     // What this acknowledgement actually promises, said rather than implied.
     //
@@ -391,6 +385,10 @@ export class AgentBus {
     if (retained === undefined) this.ownFrom ??= admission;
     this.userWork?.committed(message,admission);
     if (this.workAttention?.cancelledMessage(message)) { this.inbox?.drop(admission); return admission; }
+    // PROTOTYPE (INV-3508): everything from here is said to the rest of the host — the queue in memory, the callbacks, the
+    // interrupt — and waits for the commit. Kept and not committed, the message is in no queue and nobody was told.
+    const kept = message;
+    afterCommit(() => { const message = kept;
     const queue = this.pending.get(agentId) ?? [];
     if (message.admissionKind === "person" && !retained) {
       for (const [key, chain] of this.paused) if (chain.fromId === agentId || chain.toId === agentId) this.paused.delete(key);
@@ -406,9 +404,9 @@ export class AgentBus {
       }
     }
 
-    if (onQueued) { onQueued(message.id, message.receivedAt); return admission; }
-    if (!message.priority && !personMessage(message)) return admission;
-    if (this.workAttention && !this.workAttention.eligible(agentId, message.conversation ?? MAIN_CONVERSATION, message)) return admission;
+    if (onQueued) { onQueued(message.id, message.receivedAt); return; }
+    if (!message.priority && !personMessage(message)) return;
+    if (this.workAttention && !this.workAttention.eligible(agentId, message.conversation ?? MAIN_CONVERSATION, message)) return;
 
     // Priority supersedes background work but never interrupts the user's own turn:
     // the user is watching that one, and yanking it out from under them is worse
@@ -417,6 +415,7 @@ export class AgentBus {
     const key = workerKey(agentId, message.conversation ?? MAIN_CONVERSATION);
     const running = this.active.get(key);
     if (running && !running.userDriven && (!running.forPerson || personMessage(message))) requestInterrupt(running, { by: "priority_message", reason: "priority_message" });
+    });
     return admission;
   }
 
