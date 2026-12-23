@@ -149,10 +149,13 @@ const CLOSED_SAID: Record<string, string> = {
   "lease lapsed": "it was not renewed in time",
   "ceiling reached": "it reached the longest time a delegation's tool access lasts",
   "authorisation withdrawn": "the authorisation it ran under no longer holds",
-  "job gone": "the delegated job is no longer running",
-  "job failed to start": "the delegated job did not start",
-  "config file could not be written": "the delegated job did not start",
+  "job gone": "the sandbox no longer lists the delegated job",
+  "job ended": "the delegated job ended",
+  "job failed to start": "the delegated job failed to start",
+  "config file could not be written": "the host could not write the engine's tool configuration, so the job was not started",
 };
+/** `job <status>`: the status the sandbox reported when the renewal saw the job had ended, said only when it is shaped like one. */
+const jobEnded = (why: string) => (/^job [a-z][a-z_-]{0,31}$/.test(why) ? `the delegated job ended (the sandbox reports it as ${why.slice(4)})` : undefined);
 
 export class McpFace {
   private readonly routes = new Map<string, McpRoute>();
@@ -243,8 +246,8 @@ export class McpFace {
     const entry = this.closed.get(key);
     if (entry === undefined || presented === undefined || presented === "") return undefined;
     if (!timingSafeEqual(entry.digest, createHash("sha256").update(presented).digest())) return undefined;
-    const said = CLOSED_SAID[entry.why] ?? (entry.why.startsWith("job ") ? CLOSED_SAID["job gone"]! : "the host recorded a reason that this answer has no words for");
-    return `This delegation's access to the host's tools has ended: ${said}. The route is closed, and a retry gets this same answer.`;
+    const said = CLOSED_SAID[entry.why] ?? jobEnded(entry.why) ?? "the host recorded a reason that this answer has no words for";
+    return `This delegation's access to the host's tools has ended: ${said}. The route is closed.`;
   }
 
   /** What a request on a route's path is served with: its tools and principal while it is open, or why it closed. */

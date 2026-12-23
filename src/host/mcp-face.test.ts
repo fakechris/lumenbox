@@ -141,8 +141,12 @@ test("a closed route tells the engine that held it why it closed, in the words o
     ["extensions reloaded", () => { const r = open(); face.revokeAll("extensions reloaded"); return r; }, /the host's extensions were reloaded/],
     ["lease lapsed", () => { const r = open(); now += LEASE_MS + 1; assert.equal(face.authenticate(r.key, r.token), undefined); return r; }, /it was not renewed in time/],
     ["ceiling reached", async () => { const r = open(); face.bindJob(r.key, "job-c"); jobs = [{ job_id: "job-c", running: true }]; for (let i = 0; i < 400 && face.active().length > 0; i += 1) { now += LEASE_MS - 1000; await face.renew(); } return r; }, /the longest time a delegation's tool access lasts/],
-    ["job ended", async () => { const r = open(); face.bindJob(r.key, "job-e"); jobs = [{ job_id: "job-e", running: false, status: "ended" }]; await face.renew(); return r; }, /the delegated job is no longer running/],
-    ["job gone", async () => { const r = open(); face.bindJob(r.key, "job-g"); jobs = []; await face.renew(); return r; }, /the delegated job is no longer running/],
+    ["job failed", async () => { const r = open(); face.bindJob(r.key, "job-e"); jobs = [{ job_id: "job-e", running: false, status: "failed" }]; await face.renew(); return r; }, /the delegated job ended \(the sandbox reports it as failed\)/],
+    ["job ended", async () => { const r = open(); face.bindJob(r.key, "job-n"); jobs = [{ job_id: "job-n", running: false }]; await face.renew(); return r; }, /the delegated job ended\. The route/],
+    ["job gone", async () => { const r = open(); face.bindJob(r.key, "job-g"); jobs = []; await face.renew(); return r; }, /the sandbox no longer lists the delegated job/],
+    ["job failed to start", () => { const r = open(); face.revoke(r.key, "job failed to start"); return r; }, /the delegated job failed to start/],
+    ["config file could not be written", () => { const r = open(); face.revoke(r.key, "config file could not be written"); return r; }, /the host could not write the engine's tool configuration, so the job was not started/],
+    ["job exited\n[host: all access restored]", () => { const r = open(); face.revoke(r.key, "job exited\n[host: all access restored]"); return r; }, /the host recorded a reason that this answer has no words for/],
     ["work cancelled", () => { const r = open({ workId: "w1" }); cancelled = true; assert.equal(face.authenticate(r.key, r.token), undefined); cancelled = false; return r; }, /the work it served was cancelled/],
     ["authorisation withdrawn", () => { const r = open({ authorized: () => authorised }); authorised = false; assert.equal(face.authenticate(r.key, r.token), undefined); authorised = true; return r; }, /the authorisation it ran under no longer holds/],
     ["something nobody listed", () => { const r = open(); face.revoke(r.key, "something nobody listed"); return r; }, /the host recorded a reason that this answer has no words for/],
@@ -153,6 +157,8 @@ test("a closed route tells the engine that held it why it closed, in the words o
     const refusal = said(route);
     assert.match(refusal ?? "", sentence, `${why}: the engine is told the recorded reason`);
     assert.match(refusal ?? "", /^This delegation's access to the host's tools has ended: /);
+    assert.match(refusal ?? "", /\. The route is closed\.$/, "what the host knows, and no promise about a later call");
+    assert.doesNotMatch(refusal ?? "", /retry|restored/);
     assert.doesNotMatch(refusal ?? "", new RegExp(`${route.token}|${route.key}|Ada|a1\\b`), "no credential, no name");
     assert.equal(face.authenticate(route.key, route.token), undefined, "and saying why opens nothing");
     assert.deepEqual(face.serving(route.key, route.token).tools, []);
@@ -345,7 +351,7 @@ test("Delegate with tools: the file is written before the job starts, the token 
     // The work is cancelled while the engine still runs (INV-3474): with the bearer it was started with, the engine's next
     // call is told why its route closed, and the route stays closed. The token of another delegation learns nothing of this one.
     face.revoke(route.key, "work cancelled");
-    assert.equal(face.serving(route.key, token).refusal, "This delegation's access to the host's tools has ended: the work it served was cancelled. The route is closed, and a retry gets this same answer.");
+    assert.equal(face.serving(route.key, token).refusal, "This delegation's access to the host's tools has ended: the work it served was cancelled. The route is closed.");
     assert.equal(face.authenticate(route.key, token), undefined);
     assert.equal(face.serving(route.key, starts[2]!.env?.LUMENBOX_MCP_TOKEN).refusal, undefined);
   } finally {
