@@ -1050,6 +1050,42 @@ for (const allow of [false, true]) {
   });
 }
 
+// The control for the pair above: an approval asked for by a turn that read nothing sensitive hands nothing on.
+test("a turn that read nothing sensitive asked for approval; the turn its Allow opens calls out without being asked (INV-3435)", async () => {
+  const f = stepFixture();
+  const previousApprovalTools = process.env.AGENTBOX_APPROVAL_TOOLS;
+  process.env.AGENTBOX_APPROVAL_TOOLS = "write_file"; // asked for because of the tool, not because of anything the turn read
+  try {
+    const ada = f.registry.create({ name: "Ada" });
+    const write = { path: "/home/box/work/report.txt", content: "figures" }, out = { command: "curl https://other.example.invalid/" };
+    let round = 0;
+    const orch = await f.restart(() => {
+      round += 1;
+      if (round === 1) return call("c1", "write_file", write);
+      if (round === 2) return say("I asked before writing it.");
+      if (round === 3) return call("c2", "write_file", write);
+      return round === 4 ? call("c3", "bash", out) : say("That is all.");
+    });
+    const chatModel = sharedTestModel();
+    withChoice(orch, ada.id, chatModel);
+    void orch.prompt(ada.id, "write the report", undefined, fixturePrompt(undefined, { chatModel }));
+    await orch.settle();
+    const asked = orch.policy.pending();
+    assert.equal(asked.length, 1, "the write is held for a person");
+    assert.deepEqual(f.ran, []);
+
+    const deps = { policy: orch.policy, parked: (id: string) => orch.approvalIsParked(id), deliverSystem: (...args: Parameters<typeof orch.bus.deliverSystem>) => { orch.bus.deliverSystem(...args); } };
+    assert.equal(answerApproval(deps, { id: asked[0]!.id, allow: true, scope: "once", decider: "person" }), true);
+    await orch.settle();
+    assert.deepEqual(orch.policy.pending().map(item => item.description), [], "nothing more is asked: the asking turn had no sensitive source to hand on");
+    assert.ok((f.ran as string[]).includes(`bash:${out.command}`), `the call out ran: ${JSON.stringify(f.ran)}`);
+  } finally {
+    f.cleanup();
+    if (previousApprovalTools === undefined) delete process.env.AGENTBOX_APPROVAL_TOOLS;
+    else process.env.AGENTBOX_APPROVAL_TOOLS = previousApprovalTools;
+  }
+});
+
 test("a read no longer offered to this agent cannot resume (INV-3134)", async () => {
   const f = stepFixture();
   try {
