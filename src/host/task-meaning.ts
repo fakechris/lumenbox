@@ -25,7 +25,31 @@ export const RECEIPT_KINDS = ["accepted", "returned", "answered", "dropped", "cl
 export type ReceiptKind = (typeof RECEIPT_KINDS)[number];
 
 /** How a wait was answered: by whom, in which line, and whether they typed it in the conversation (`heard`) or said it on the card. */
-export interface WaitAnswer { id: string; what: ReceiptKind; by: string; at: string; text?: string; heard?: true }
+/** Which turn was given a person's answer, and how that turn ended: written by the host at the turn's end (INV-3423). */
+export interface AnswerTaken { turn: string; outcome: string; at: string }
+/**
+ * `taken`: the turn the answer was delivered into, and how that turn ended; written once. `since`: the newest later turn of
+ * the same task that ended while the card still stood where the question put it — the same work going on. It is not said to
+ * have been given the answer, only to belong to the task; the first turn's ending is never written over.
+ */
+export interface WaitAnswer { id: string; what: ReceiptKind; by: string; at: string; text?: string; heard?: true; taken?: AnswerTaken; since?: AnswerTaken }
+
+/**
+ * Whose move an answered request is. `given`: the person has said their word and no turn of the member has ended on it yet,
+ * so it is the member's. `taken`: a turn that was given the answer has ended, and the answer no longer says whose move it is:
+ * the request says why it stopped, or nothing is moving (`answeredAndRun`). Undefined: no person's answer stands on the wait.
+ */
+/**
+ * Blocked on a question that was answered, where a turn given the answer ran to its own end and left the card as it was (INV-3423).
+ * Nothing is asked of the person and nothing runs. The host does not unblock it: the member may still lack what it asked for.
+ */
+export const answeredAndRun = (task: Pick<Task, "status" | "wait"> | undefined): boolean =>
+  task?.status === "blocked" && task.wait?.for === "blocked" && task.wait.left === undefined && (task.wait.answer?.since ?? task.wait.answer?.taken)?.outcome === "completed";
+
+export function answerStands(task: Asked, isAgent: (id: string) => boolean = () => false): "given" | "taken" | undefined {
+  const answer = waitOf(task, isAgent)?.answer;
+  return answer === undefined ? undefined : answer.taken === undefined ? "given" : "taken";
+}
 
 /**
  * The wait a member last put before a person: its newest move of its task to blocked (it asks for words) or to review
@@ -144,7 +168,11 @@ function noted(task: Task, was: Task, line: TaskChange, blocked: BlockedFor | un
       ...(line.note !== undefined ? { note: line.note } : {}), ...(line.options !== undefined && line.options.length > 0 ? { options: [...line.options] } : {}),
     };
   } else if (next.wait !== undefined) {
-    const read = answerIn(line, next.wait.for, task, isAgent), what = remark(next.wait, read) ? undefined : read;
+    // An ending with nobody's word (closed, lapsed) is the card's own fact (`closed`, its line): it does not write over what a
+    // person said, or which turn was given it (INV-3423). With no answer standing, it is how the wait ended, as before.
+    const standing = next.wait.answer, wordless = (kind: ReceiptKind | undefined) => kind === "closed" || kind === "lapsed";
+    const found = answerIn(line, next.wait.for, task, isAgent), read = wordless(found) && standing !== undefined && !wordless(standing.what) ? undefined : found;
+    const what = remark(next.wait, read) ? undefined : read;
     next.wait = { ...next.wait, ...(what !== undefined ? { answer: answerFrom(line, what) } : {}), ...(line.status !== undefined && next.wait.left === undefined ? { left: line.at } : {}) };
   }
   // The answers a block offers stand until the status moves or a person answers; lines that are neither leave them.

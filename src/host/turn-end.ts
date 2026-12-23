@@ -35,3 +35,12 @@ export function outcomeOfEnd(end: TurnEnd | undefined, signal: AbortSignal): Tur
   if (end.how === "aborted") return abortedOutcome(signal, end.category);
   return { how: "failed", class: end.category ?? "unknown", error: `the turn closed as ${end.how}` };
 }
+
+/**
+ * The one word kept on a person's answer for how the turn given it ended (INV-3423). `completed` only for a turn that ran to
+ * its own end and said so or chose silence; a turn that ended asking, empty or without a tool is named by that, and every
+ * other ending by its kind — so "completed" never has to be read twice.
+ */
+export function endWord(outcome: TurnOutcome): string {
+  return outcome.how !== "completed" ? outcome.how : outcome.as === "done" || outcome.as === "silent" ? "completed" : outcome.as;
+}

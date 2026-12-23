@@ -27,13 +27,14 @@ function nextStateOf(row: { status: string; receipt?: unknown; work?: { phase?: 
   if (phase === "review") return { key: "review", tone: "need" };
   if (phase === "checking") return { key: "checking", tone: "run" };
   if (phase === "working") return { key: "running", tone: "run" };
-  if (phase === "queued") return { key: "queued", tone: "run" };
+  // Blocked and yet queued is one thing: the person answered and the member has not run on it (task-stage.ts, INV-3423; INV-2379).
+  if (phase === "queued") return { key: row.status === "blocked" ? "answered" : "queued", tone: "run" };
   if (blocker === "handoff") return { key: "handoff", tone: "need" };
   if (blocker === "empty_output") return { key: "noReply", tone: "need" };
   // Waiting on a tool or after a failure is stuck; waiting on the person is theirs to answer.
   if (["capability", "failed", "interrupted", "model_auth_rejected"].includes(blocker)) return { key: "stuck", tone: "stuck" };
-  // Answered, and the agent has not moved yet: its move, as the card and the list already say (waitsOnPerson), not "needs your answer" (INV-2379).
-  if (phase === "needs" && row.receipt && row.status === "blocked") return { key: "answered", tone: "run" };
+  // Answered, and the turn given the answer did not run to its end: not theirs to answer again, and nothing is moving.
+  if (phase === "needs" && row.receipt && row.status === "blocked") return { key: "stuck", tone: "stuck" };
   if (phase === "needs" || blocker === "confirmation") return { key: "answer", tone: "need" };
   // A request between two slices of its own is still being worked on.
   if (blocker === "plan") return { key: "running", tone: "run" };
@@ -106,10 +107,10 @@ function nextAgo(iso: string | undefined, now: number): { key: string; n: number
  * a result to look at, a go-ahead, words only they can give, something only they can do elsewhere, or a question with answers to choose from.
  * Undefined where there is nothing for them to press: work parked by a failure is not a request.
  */
-function nextNeedOf(row: { status: string; reading?: { phase: string; pausedReason?: WorkReadingForPage["pausedReason"] }; ask?: { kind: string }; choice?: { options?: string[] } }): string | undefined {
+function nextNeedOf(row: { status: string; receipt?: unknown; reading?: { phase: string; pausedReason?: WorkReadingForPage["pausedReason"] }; ask?: { kind: string }; choice?: { options?: string[] } }): string | undefined {
   if (goalPauseOf(row)) return undefined;
   if ((row.reading?.phase ?? "") === "review") return "delivery";
-  if (row.status !== "blocked") return undefined;
+  if (row.status !== "blocked" || row.receipt) return undefined; // answered: nothing left to press on it, whoever moves next
   if (row.ask?.kind === "approve") return "release";
   if (row.ask?.kind === "tell") return "tell"; // words only the person can give: answered by replying in the conversation (INV-2384)
   if (row.ask !== undefined) return "act";

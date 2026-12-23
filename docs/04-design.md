@@ -438,6 +438,31 @@ the host, with its word for why); a turn handed on to a resumption carries none,
 attempt ended is its successor's line. Readers after the end use that line and do not work the
 ending out again:
 
+**A person's answer records the turn that was given it (INV-3423).** When a member blocks its card
+with a question and the person answers, the answer is carried to the member by a message, and that
+message names the answer it carries. At the end of the turn that started on it, or had it spoken
+into it, the host writes on the answer which turn that was and how it ended. So "answered, and the
+member has not run yet" and "the member ran on the answer and stopped" are two records. The first is
+the member's move, and the task's stage says so (`working/queued`), so no list or page corrects a
+"waits on the person" reading afterwards. After that turn the answer no longer says whose move it
+is. The host does not unblock the card: a message a person typed while a request waited is taken as
+its answer, and may have been a question of their own, so whether the block is over stays the
+member's to say. What the host does with the fact is narrower. When the turn ran to its own end and
+left the card, nothing is asked of the person and nothing runs (`idle`), the request is settled as
+answered so the conversation is not held behind it, and the card is aged like any other — also one
+whose long request ended as an answer, which the sweep used to skip for good. When the turn failed
+or was cut short, the request says why and the same question is not put to the person again. A later
+turn of the same task — a retry, a continuation, the person saying carry on — is that work going
+on, known by the task the turn was for and never by what anybody wrote. It is recorded beside the
+first (`since`), which stays as written: the same task does not show that the later turn was given
+the answer, only that the work went on and how it last ended. The card ending later does not write
+over the answer either: how a card ended is the card's own fact. Four things stay separate and
+readable afterwards — the person answered, a turn was given the answer and ended, the question is
+settled, the work is finished — and the host writes only the first two. The last two are the
+member's, with the board's own moves: a member that says the work is in hand again and finishes has
+its card ended by the ordinary rule for a turn's end; being asked about a card that sat still is
+the fallback, not the way work finishes.
+
 - *The request.* A turn that fails while opening, or returns before it opens, never reaches the
   place that settles its request. The bus's one exit settles it then: waiting, interrupted, with
   the reason. The fact read is a request still `running` after its own turn ended; a turn that

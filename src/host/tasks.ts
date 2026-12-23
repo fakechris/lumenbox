@@ -287,6 +287,31 @@ export class TaskStore {
     const blocked = this.tasks.get(id)?.status === "blocked";
     this.update(id, { ...(blocked ? {} : { status: "blocked" as const, blockedFor: "channel-failure" as const }), note: `failed: ${note ?? "unknown"}` }, "channel", undefined, now);
   }
+  /**
+   * A turn that was given a person's answer has ended, and how (INV-3423). Written on the answer itself, so "the person answered
+   * and the member has not run" and "the member ran on the answer and stopped" are two records. Only for the answer that still
+   * stands: a member that asked again has a new wait, and the old answer's turn says nothing about it. Nothing else moves: whether
+   * the block is over is the member's to say — a person's message taken as the answer may have been a question of their own.
+   */
+  answerTaken(id: string, answer: string, turn: string, outcome: string, now: Date = new Date()): void {
+    const task = this.tasks.get(id), stands = task?.wait?.answer;
+    if (task === undefined || task.wait === undefined || stands === undefined || stands.id !== answer || stands.taken?.turn === turn) return;
+    // Once: a turn started again on the same message (a resumption) is a later turn of the work, below.
+    const how = { turn, outcome, at: now.toISOString() };
+    const next = { ...task, wait: { ...task.wait, answer: { ...stands, ...(stands.taken === undefined ? { taken: how } : { since: how }) } } };
+    this.saveTask(next); this.told.tell(next);
+  }
+  /**
+   * A later turn of the same task ended while the card still stands where the answered question put it: the work given the answer
+   * went on, and this is how it last ended. Known by the task the turn was for, never by what anybody wrote; it says nothing
+   * about having been given the answer, and leaves the turn that was (`taken`) as written.
+   */
+  workWentOn(id: string, turn: string, outcome: string, now: Date = new Date()): void {
+    const task = this.tasks.get(id), stands = task?.wait?.answer;
+    if (task === undefined || task.wait === undefined || stands?.taken === undefined || stands.taken.turn === turn || task.wait.left !== undefined) return;
+    const next = { ...task, wait: { ...task.wait, answer: { ...stands, since: { turn, outcome, at: now.toISOString() } } } };
+    this.saveTask(next); this.told.tell(next);
+  }
   onWorkChange(listener: (task: Task) => void): void { this.told.work.on(listener); }
   onChange(listener: (task: Task) => void): () => void { return this.told.changed.on(listener); }
   onCreate(listener: (task: Task) => void): void { this.told.created.on(listener); }
@@ -529,7 +554,7 @@ export class TaskStore {
     for (const task of [...this.tasks.values()]) {
       if (!isLive(task.status) || task.proposedBy !== undefined || openBlockers(task, this.tasks).length > 0) continue; // waiting on another task is not sitting still (INV-1740)
       // A pursuit has its own clocks and stops (docs/74 §3.5); the sweep is not one of them.
-      if (task.pursuit !== undefined) continue;
+      if (pursuitControlsCard(task.pursuit)) continue; // one that ended as an answer is an ordinary card again (INV-3423)
       // Asked to come back later, and told when. Until then there is nothing to say.
       if (task.snoozeUntil !== undefined && Date.parse(task.snoozeUntil) > t) continue;
       // A close proposal is already a clock with a person's answer at the end of it;
