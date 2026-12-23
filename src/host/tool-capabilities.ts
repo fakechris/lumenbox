@@ -17,7 +17,8 @@ export function needsComputer(name: string): boolean {
  */
 export type NotOffered = "routine-scope" | "unattended" | "fork" | "turn";
 
-const ONLY_THIS = "Only this call was refused: the tools offered here still work.";
+// What the host knows: this refusal took nothing else away. Whether the other tools work is not its to promise.
+const ONLY_THIS = "This refusal applies only to this call. It does not revoke access to other tools.";
 const NOT_OFFERED: Record<NotOffered, (target: string) => string> = {
   "routine-scope": target => `${target} is outside the tools this run was started with (a routine's \`allowed-tools\`, less what \`handling: read-only\` leaves out). ${ONLY_THIS}`,
   unattended: target => `${target} is not given to an unattended run that declares no tools. ${ONLY_THIS}`,

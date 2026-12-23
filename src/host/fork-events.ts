@@ -115,6 +115,10 @@ export interface ForkChild {
 export const LEDGER_KIND: LedgerKind = "feed";
 
 /** How many forks the file keeps; older ones are dropped whole when it is rewritten. */
+/** A tool's identifier as tools are named here and by MCP servers: letters, digits and `_ . - / :`, at most 128. */
+const TOOL_NAME = /^[A-Za-z0-9][A-Za-z0-9_.\-/:]{0,127}$/;
+/** What a refusal is recorded under when the name the model gave is not shaped like one. */
+export const UNKNOWN_TOOL = "an unrecognised tool name";
 const KEEP_FORKS = 500;
 const COMPACT_AT = 4000;
 
@@ -323,10 +327,15 @@ export class ForkEvents {
     return this.childOf(agentId, child);
   }
 
-  /** The fence refused `tool` in a fork conversation. */
+  /**
+   * The fence refused `tool` in a fork conversation. The name is the model's text (a call may name anything, and a
+   * gateway call carries its target as an argument), and this record is read to a person and to the parent as the host's
+   * own: it keeps the text only when it is shaped like a tool name, and otherwise records that a name was not recognised.
+   */
   fenced(agentId: string, child: string, tool: string, fence?: string, now = new Date()): void {
     const fork = this.childOf(agentId, child);
-    if (fork !== undefined) this.record({ event: "fork.fenced", id: fork.id, detail: tool, ...(fence !== undefined ? { fence } : {}), at: now.toISOString() });
+    const detail = TOOL_NAME.test(tool) ? tool : UNKNOWN_TOOL;
+    if (fork !== undefined) this.record({ event: "fork.fenced", id: fork.id, detail, ...(fence !== undefined ? { fence } : {}), at: now.toISOString() });
   }
 
   /** The tools a fork was refused and by which limit, each once, in the order they were first refused: the host's record, not the child's words (INV-3472). */

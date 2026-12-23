@@ -3644,7 +3644,7 @@ test("a model cannot execute a tool omitted by its profile, while a default agen
         new AbortController().signal, { client, registry, bus: new TestBus(registry, async () => {}), box, displayIndex: 1, resolution: undefined });
       if (agent.id === restricted.id) {
         assert.equal(calls.length, 0);
-        assert.match(JSON.stringify(capture.params[1]?.messages), /computer is not among the tools offered in this turn\. Only this call was refused/, "it is told which limit it met (INV-3472)");
+        assert.match(JSON.stringify(capture.params[1]?.messages), /computer is not among the tools offered in this turn\. This refusal applies only to this call/, "it is told which limit it met (INV-3472)");
       }
     }
     assert.equal(calls.filter(call => call.kind === "computer").length, 1);
@@ -3734,7 +3734,7 @@ test("an allowlist names an MCP service with server__* or every service with mcp
     assert.deepEqual(calls, []);
     assert.match(JSON.stringify(refused.capture.params[1]?.messages), /slack__post is not among the tools offered in this turn/);
     // A run that declares its tools is told that is the limit, not that the tool is missing from the turn (INV-3472).
-    assert.match(JSON.stringify(readOnly.capture.params[1]?.messages), /slack__post is outside the tools this run was started with \(a routine's `allowed-tools`, less what `handling: read-only` leaves out\)\. Only this call was refused: the tools offered here still work\./);
+    assert.match(JSON.stringify(readOnly.capture.params[1]?.messages), /slack__post is outside the tools this run was started with \(a routine's `allowed-tools`, less what `handling: read-only` leaves out\)\. This refusal applies only to this call\. It does not revoke access to other tools\./);
   } finally { cleanup(); }
 });
 

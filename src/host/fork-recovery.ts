@@ -43,6 +43,7 @@ import { told as wasTold } from "./system-delivery.ts";
 import type { AgentBus } from "../agents/bus.ts";
 import type { AgentRegistry } from "../agents/registry.ts";
 import type { BoxClient } from "../box/client.ts";
+import { fenceLine } from "./fork-fence.ts";
 import { expireKeptWorktrees, parentWakeMessage, reportWhenDone, saidSoFar } from "./fork-tool.ts";
 import type { OpenFork, PendingWork } from "./pending-work.ts";
 import { type InterruptedTurn, resumeSpent, type TurnLedger } from "./resume.ts";
@@ -97,7 +98,7 @@ export function failFork(host: Pick<ForkHost, "registry" | "bus" | "pendingWork"
       ? "It had said nothing yet."
       : "What it had said so far is below. It is where the fork had got to, not a finished result, and a step that was " +
         `running when it stopped may or may not have happened.\n\n${said}`) +
-    (kept !== undefined ? `\n[worktree kept at ${kept}]` : "");
+    (kept !== undefined ? `\n[worktree kept at ${kept}]` : "") + fenceLine(host, fork.id);
   const told = wasTold(host.bus.deliverSystem(agent.id, parentWakeMessage(fork.id, "partial", text), fork.parent, fork.workId, undefined, undefined, undefined, { forkReceipt: fork.id }), `fork ${fork.id}`);
   if (told) {
     host.pendingWork?.forks?.reported(fork.id, "partial", `not continued after a restart: ${why}`);

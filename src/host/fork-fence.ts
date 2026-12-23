@@ -10,5 +10,5 @@ export function fenceLine(context: { pendingWork?: { forks?: Pick<ForkEvents, "f
   const fences = forkId === undefined ? [] : context.pendingWork?.forks?.fences(forkId) ?? [];
   if (fences.length === 0) return "";
   const words = (fence: string | undefined) => (fence !== undefined && Object.hasOwn(FENCE_WORDS, fence) ? FENCE_WORDS[fence as keyof typeof FENCE_WORDS] : "limit not recorded");
-  return `\n[host record: this fork was refused ${fences.map(({ tool, fence }) => `${tool} (${words(fence)})`).join(", ")}. Only those calls were refused; its other tools were not affected.]`;
+  return `\n[host record: this fork was refused ${fences.map(({ tool, fence }) => `${tool} (${words(fence)})`).join(", ")}. Each refusal applied only to that call; none revoked access to another tool.]`;
 }

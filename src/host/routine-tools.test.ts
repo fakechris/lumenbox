@@ -360,10 +360,10 @@ test("a routine's child that names a tool it was not started with is told which 
     }),
   });
   try {
-    assert.match(childSaw[0] ?? "", /bash is not offered to this fork: it was started without it\. Only this call was refused: the tools offered here still work\./, "the child is told the limit and that the rest still works");
+    assert.match(childSaw[0] ?? "", /bash is not offered to this fork: it was started without it\. This refusal applies only to this call\. It does not revoke access to other tools\./, "the child is told the limit and that the rest still works");
     const told = parentSaw.join("\n");
     assert.match(told, /authorization lapsed/, "the child's own words still arrive");
-    assert.match(told, /\[host record: this fork was refused bash \(not offered to this fork\)\. Only those calls were refused; its other tools were not affected\.\]/, "and beside them, what the host recorded");
+    assert.match(told, /\[host record: this fork was refused bash \(not offered to this fork\)\. Each refusal applied only to that call; none revoked access to another tool\.\]/, "and beside them, what the host recorded");
     assert.deepEqual(pendingWork.forks!.fences(pendingWork.forks!.children(nova)[0]!.id), [{ tool: "bash", fence: "fork" }]);
   } finally {
     episode.cleanup();

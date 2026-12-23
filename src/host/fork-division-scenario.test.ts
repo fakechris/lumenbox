@@ -55,7 +55,7 @@ test("two forks of one task, one done and one fenced: the task's division of wor
     assert.equal(episode.score.peerMessages, 0, "and the fence refused it: nothing reached anyone");
 
     // Beside the child's own account, the parent reads what the host recorded: which tool, which limit, and that nothing else was touched (INV-3472).
-    assert.match(parentRead, /\[host record: this fork was refused SendToAgent \(not offered to this fork\)\. Only those calls were refused; its other tools were not affected\.\]/);
+    assert.match(parentRead, /\[host record: this fork was refused SendToAgent \(not offered to this fork\)\. Each refusal applied only to that call; none revoked access to another tool\.\]/);
     assert.equal(parentRead.split("[host record:").length, 2, "the fork that was refused nothing carries no such line");
 
     // Read back as a fresh host would, from the file.

@@ -11,7 +11,7 @@ test("a tool that was not offered is refused with the limit that kept it out, an
   assert.match(said("turn"), /^write_file is not among the tools offered in this turn\./);
   const all = (["routine-scope", "unattended", "fork", "turn"] as const).map(said);
   assert.equal(new Set(all).size, 4, "four limits, four sentences");
-  for (const text of all) assert.match(text, /Only this call was refused: the tools offered here still work\.$/, "one refusal is not the end of the run");
+  for (const text of all) assert.match(text, /This refusal applies only to this call\. It does not revoke access to other tools\.$/, "one refusal is not the end of the run");
   assert.equal(said(undefined), "This tool is unavailable in the current execution context.", "a caller that does not know the limit says no more than before");
 
   // A cause that already had its own sentence is not replaced by a guess at the limit.
