@@ -82,7 +82,9 @@ test("a participant's host callback resolves the admitted root and its private e
   const focus = new WorkAttention(), root = focus.begin("Mia","main",[user("install")])!;
   const child = focus.link(root,"Mia","Zed")!;
   const conversation = peerWorkConversation([{...user("child"),fromId:"Mia",work:child}],"main");
-  assert.equal(focus.forId("Zed",conversation,root.id)!.owner,"Mia");
+  // Named by the delegation it came from; known only by the request, a member's stamp is never looked for among what it holds.
+  assert.equal(focus.forId("Zed",conversation,root.id,child.delegation)!.owner,"Mia");
+  assert.equal(focus.forId("Zed",conversation,root.id),undefined);
   assert.equal(focus.forId("Zed","main",root.id),undefined);
   assert.equal(focus.forId("Stranger",conversation,root.id),undefined);
 });

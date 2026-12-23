@@ -22,6 +22,7 @@ export function openControlRows(): void {
     CREATE INDEX IF NOT EXISTS inbox_rows_work ON inbox_rows(work) WHERE state = 'pending';
     CREATE INDEX IF NOT EXISTS inbox_rows_message ON inbox_rows(message_id) WHERE state = 'pending';
     CREATE INDEX IF NOT EXISTS inbox_rows_pending ON inbox_rows(seq) WHERE state = 'pending';
+    CREATE INDEX IF NOT EXISTS inbox_rows_agent ON inbox_rows(agent, seq) WHERE state = 'pending';
     CREATE TABLE IF NOT EXISTS work_rows (id TEXT PRIMARY KEY, owner TEXT NOT NULL, conversation TEXT NOT NULL, status TEXT NOT NULL, generation INTEGER NOT NULL DEFAULT 0, record TEXT NOT NULL);
     CREATE INDEX IF NOT EXISTS work_rows_open ON work_rows(status) WHERE status IN ('running', 'waiting');
     CREATE INDEX IF NOT EXISTS work_rows_generation ON work_rows(owner, conversation, generation);
@@ -54,6 +55,9 @@ export class RowInbox<T> extends Inbox<T> {
     if (seq === undefined) return 0;
     if (Number(write("UPDATE inbox_rows SET attempts = attempts + 1, why = ? WHERE seq = ? AND state = 'pending'", failureClass, seq).changes) === 0) return 0;
     return Number((q("SELECT attempts FROM inbox_rows WHERE seq = ?").get(seq) as { attempts: number }).attempts);
+  }
+  override waitingOf(agentId: string): Map<number, T> {
+    return new Map((q("SELECT seq, message FROM inbox_rows WHERE state = 'pending' AND agent = ? ORDER BY seq").all(agentId) as { seq: number; message: string }[]).map(row => [row.seq, JSON.parse(row.message) as T]));
   }
   override waiting(seq: number): Admitted<T> | undefined {
     const row = q("SELECT seq, agent, at, message FROM inbox_rows WHERE seq = ? AND state = 'pending'").get(seq) as { seq: number; agent: string; at: string; message: string } | undefined;

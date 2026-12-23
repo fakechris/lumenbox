@@ -77,6 +77,8 @@ interface PreparedRecord {
   kind?: WorkKind;
   agentId: string;
   workId?: string;
+  /** The delegation the work was running under when this was prepared, for a member: what its report stands on afterwards. */
+  delegation?: string;
   turnId?: string;
   parent: string;
   child: string;
@@ -98,6 +100,7 @@ type Record_ = PreparedRecord | AdmittedRecord | CommittedRecord | DroppedRecord
 /** A fork or a delegated job that was prepared and neither committed nor dropped. */
 export interface OpenFork {
   workId?: string;
+  delegation?: string;
   id: string;
   kind: WorkKind;
   agentId: string;
@@ -131,7 +134,7 @@ export interface SweepDeps {
   fail?: (fork: OpenFork, why: string) => boolean;
   lastWordsOf: (agentId: string, conversation: string) => string | undefined;
   /** Queues a system note durably; returns whether it was admitted. */
-  deliver: (agentId: string, text: string, conversation: string, workId?: string, forkReceipt?: string) => boolean;
+  deliver: (agentId: string, text: string, conversation: string, workId?: string, forkReceipt?: string, delegation?: string) => boolean;
   /** Whether the host receipt for this fork already waits in the parent's inbox. */
   noteQueued: (agentId: string, conversation: string, forkId: string) => boolean;
   agentExists: (agentId: string) => boolean;
@@ -187,6 +190,7 @@ export class PendingWork {
     child: string;
     brief: string;
     workId?: string;
+    delegation?: string;
     turnId?: string;
     build?: { version: string; commit: string };
     data?: Record<string, unknown>;
@@ -201,7 +205,7 @@ export class PendingWork {
       id,
       kind: input.kind ?? "fork",
       agentId: input.agentId,
-      ...(input.workId !== undefined ? { workId: input.workId } : {}),
+      ...(input.workId !== undefined ? { workId: input.workId } : {}), ...(input.delegation !== undefined ? { delegation: input.delegation } : {}),
       ...(input.turnId !== undefined ? { turnId: input.turnId } : {}),
       parent: input.parent,
       child: input.child,
@@ -252,7 +256,7 @@ export class PendingWork {
    * throws and the caller must not start it — a fork running with no record is the one a restart
    * loses without a word (INV-2644).
    */
-  reopen(fork: { scope?: import("./child-scope.ts").ChildScope; id: string; agentId: string; parent: string; child: string; brief: string; workId?: string }, now = new Date()): void {
+  reopen(fork: { scope?: import("./child-scope.ts").ChildScope; id: string; agentId: string; parent: string; child: string; brief: string; workId?: string; delegation?: string }, now = new Date()): void {
     const open = this.open().find(item => item.id === fork.id);
     if (open === undefined) this.prepare({ ...fork, data: { background: true, scope: fork.scope }, now });
     else if (!open.background) this.detached(fork.id, now);
@@ -332,7 +336,7 @@ export class PendingWork {
           admitted: false,
           background: record.data?.background === true,
           resumes: 0,
-          ...(record.workId !== undefined ? {workId: record.workId} : {}),
+          ...(record.workId !== undefined ? {workId: record.workId} : {}), ...(record.delegation !== undefined ? {delegation: record.delegation} : {}),
           ...(record.data !== undefined ? { data: record.data } : {}),
         });
       } else if (record.event === "admitted") {
@@ -436,7 +440,7 @@ export class PendingWork {
               `. ` +
               (status.log_path !== undefined ? `Its log is at ${status.log_path} — read_file it. ` : "") +
               `Anything it did is an attempt, not a result; nothing was re-run.`,
-            fork.parent, fork.workId, fork.id
+            fork.parent, fork.workId, fork.id, fork.delegation
           );
           if (!admitted) continue;
         }
@@ -472,7 +476,7 @@ export class PendingWork {
               ? `Its last words: "${last.replace(/\s+/g, " ").trim().slice(0, 300)}". `
               : "It had said nothing yet. ") +
             `Anything it did is an attempt, not a result; nothing was re-run. Decide whether the piece still needs doing.`,
-          fork.parent, fork.workId, fork.id
+          fork.parent, fork.workId, fork.id, fork.delegation
         );
         // A note that could not be admitted leaves the record open, so the next start tries
         // again — the one case where staying open is right.

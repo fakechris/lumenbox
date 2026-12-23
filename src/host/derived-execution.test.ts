@@ -1,3 +1,4 @@
+import { atRequest } from "../agents/late-result.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { join } from "node:path";
@@ -30,12 +31,12 @@ function fixture() {
 
 test("a peer inherits a ceiling and must still own the same request at the resource call", async () => {
   const {host, owner, peer, attention, work, request, context} = fixture();
-  attention.link(work, owner.id, peer.id);
-  const scope = structuredClone(followScope(context)!);
-  const peerCheck = bindExecution(host, peer.id, "side", [{...request, fromId:owner.id, childScope:scope, work}], "child", work);
+  const asked = attention.link(work, owner.id, peer.id)!; // what the peer stands on: the ask made of it, by name
+  const scope = atRequest(structuredClone(followScope(context)!), asked); // as the bus stamps the chain an ask travels with
+  const peerCheck = bindExecution(host, peer.id, "side", [{...request, fromId:owner.id, childScope:scope, work:asked}], "child", asked);
   assert.equal(currentExecution(peerCheck, "bash"), false);
   let writes = 0;
-  const box = workBox({writeFile:async () => { writes++; }} as never, work, peer.id, "side", host.bus, undefined, peerCheck, "write_file")!;
+  const box = workBox({writeFile:async () => { writes++; }} as never, asked, peer.id, "side", host.bus, undefined, peerCheck, "write_file")!;
   await box.writeFile("file", "before");
   host.registry.update(owner.id, {tools:["read_file"]});
   await assert.rejects(box.writeFile("file", "late"), /superseded/);

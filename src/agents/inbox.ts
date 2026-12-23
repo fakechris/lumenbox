@@ -190,6 +190,8 @@ export class Inbox<T> {
     for (const item of this.read()) if (stopped(item.message) && this.drop(item.seq, "request stopped")) seqs.push(item.seq);
     return seqs;
   }
+  /** Everything of one agent's that is still waiting to be started, as the record has it now, by admission. */
+  waitingOf(agentId: string): Map<number, T> { return new Map(this.read().filter(item => item.agentId === agentId && this.pendingSeqs.has(item.seq)).map(item => [item.seq, item.message])); }
   /** The admission as the record has it now, if it is still waiting to be started. */
   waiting(seq: number): Admitted<T> | undefined { return this.pendingSeqs.has(seq) ? this.read().find(item => item.seq === seq) : undefined; }
   /** Closes the messages with these ids that are still waiting to be started. Returns how many. */

@@ -79,6 +79,10 @@ export type TurnRunner = (
  */
 
 /** The agent a worker key belongs to: everything before the NUL (INV-1551; the space it was read with was never there). */
+/** A queue entry: the message as the record has it, and the admission it is found by. Nothing of an older copy survives. */
+const queued = (message: InboundMessage, admission: number): InboundMessage & { admission: number } => ({ ...message, admission });
+const readOnlyText = (fromName: string, text: string): string =>
+  `From ${fromName}: a result kept for you to read. The work it belongs to is not yours to continue now — it ended, moved on, or your part in it was already given back — so nothing is asked of you and nothing runs under it.\n\n${text}`;
 function agentOfKey(key: string): string {
   return key.slice(0, key.indexOf("\0"));
 }
@@ -248,7 +252,7 @@ export class AgentBus {
     // What the one asked stands on is this ask and no other: its stamp names it, here and in what its turn descends from.
     // Anything else carries the sender's own standing, so whoever reads it can still tell that the sender had one.
     const asking = expectsResult && !back && !late && !!work && work.owner !== target.id;
-    const stamped = work && !back ? { ...work, ...(asking ? { delegation: id } : input.work?.delegation ? { delegation: input.work.delegation } : {}) } : work;
+    const stamped = work && !back ? { ...work, ...(asking ? { delegation: id, ...(input.work?.delegation && input.fromId !== work.owner ? { parent: input.work.delegation } : {}) } : input.work?.delegation ? { delegation: input.work.delegation } : {}) } : work;
     const message: InboundMessage = late ? lateResult(late.work, id, SYSTEM_SENDER, late.settles, fromName, text) : {
       execution: { kind: "derived", source: "peer", id: work?.id ?? input.childScope?.routineParent?.runId ?? input.childScope?.lineage?.id ?? input.childScope?.workId ?? input.fromId },
       admissionKind: expectsResult ? "peer-request" : "peer-notice",
@@ -362,6 +366,8 @@ export class AgentBus {
         .filter(message => message.fromId === senderId)
         .map(message => message.id);
       const work = inbound.find(message => message.fromId === senderId)?.work, note = unfinishedNote(agent.profile.name, theirs, reason, stopped);
+      // Every ask of theirs this turn was on has had its answer: nothing of theirs is unfinished, whatever became of the rest of the turn.
+      if (work && this.workAttention?.returned(work, theirs)) continue;
       // The delegations that turn was answering end here, once the note is kept; for a request set aside meanwhile it is kept under it, as the result would have been (late-result.ts).
       const message = unfinishedFor(work ? this.workAttention?.returning(work, agent.id, senderId, theirs) : undefined, randomUUID(), SYSTEM_SENDER, senderId, agent.profile.name, note, work, stopped);
       this.enqueue(senderId, message);
@@ -401,14 +407,17 @@ export class AgentBus {
     if (this.workAttention?.cancelledMessage(message)) { this.inbox?.drop(admission); return admission; }
     // PROTOTYPE (INV-3508): everything from here is said to the rest of the host — the queue in memory, the callbacks, the
     // interrupt — and waits for the commit. Kept and not committed, the message is in no queue and nobody was told.
-    const kept = message;
+    const kept = message; let tried = false;
     // After the commit, each on its own: one that fails does not keep the next from happening.
     // The queue has to follow the row: a failure here is kept and tried again, and a restart rebuilds it from the row.
     afterCommit(() => {
       if (kept.admissionKind === "person" && !retained) {
         for (const [key, chain] of this.paused) if (chain.fromId === agentId || chain.toId === agentId) this.paused.delete(key);
       }
-      this.syncQueued(agentId, { ...kept, admission });
+      // The first time, one look at the record for this one. Tried again after a failure, nothing is assumed of the first
+      // try or of what happened since: the whole queue is read again.
+      const again = tried; tried = true;
+      this.syncQueued(agentId, { ...kept, admission }, again);
     }, true);
     if (onAdmitted) afterCommit(() => onAdmitted(kept.id, kept.receivedAt));
     afterCommit(() => {
@@ -523,7 +532,7 @@ export class AgentBus {
     if (conversation === SIDE_LANE) {
       const taken = boundBatch(sideBatch(this.sideReady(agentId)), this.batchLimits);
       this.pending.set(agentId, queue.filter(message => !taken.includes(message)));
-      return taken.map(message => ({ ...message, side: true as const }));
+      return taken.map(message => ({ ...this.handed(agentId, message), side: true as const }));
     }
     const mine = queue.filter(
       message => (message.conversation ?? MAIN_CONVERSATION) === conversation && (this.workAttention?.eligible(agentId, conversation, message) ?? true)
@@ -555,7 +564,7 @@ export class AgentBus {
     const left = queue.filter(message => !taken.includes(message));
     if (left.length === 0) this.pending.delete(agentId);
     else this.pending.set(agentId, left);
-    return work ? taken.map(message => ({ ...message, work })) : taken;
+    return work ? taken.map(message => ({ ...message, work })) : taken.map(message => this.handed(agentId, message));
   }
 
   hasPendingResume(turnId: string): boolean {
@@ -640,8 +649,12 @@ export class AgentBus {
     // Set aside and still that request: the note is kept under it, a notice with nothing to act with (INV-3482).
     const aside = related ? this.workAttention?.asideOf(related, agentId, conversation) : undefined;
     // It keeps the identity a restart finds it by (`forkReceipt`), and nothing that would let it act.
-    if (aside) { related = undefined; asked = undefined; options = noticeOptions(aside.id, options); }
-    const work = typeof related === "string" ? this.workAttention?.forId(agentId, conversation, related) : related;
+    // Known only by its request, for a member: whose it is can be said, which delegation it came from cannot. It is kept
+    // under that request to be read, and gives nothing to act with; no delegation the member holds now is taken for its own.
+    const unnamed = !aside && typeof related === "string" && options?.delegation === undefined && this.workAttention?.tookPart(related, agentId) ? related : undefined;
+    const notice = aside?.id ?? unnamed;
+    if (notice !== undefined) { related = undefined; asked = undefined; options = noticeOptions(notice, options); }
+    const work = typeof related === "string" ? this.workAttention?.forId(agentId, conversation, related, options?.delegation) : related;
     if (related && this.workAttention && (!work || !this.workAttention.valid(work, agentId))) {
       // A late result for work that ended, was stopped or was replaced: retained for diagnosis, dropped at once, never reinterpreted as new work. Said as what it is: no sequence (INV-2850).
       transaction(() => { // PROTOTYPE (INV-3508): the trace and its drop are one fact
@@ -654,10 +667,10 @@ export class AgentBus {
       execution: options?.routineRunId ? {kind:"derived", source:"routine", id: options.routineRunId}
         : work ? {kind:"derived", source:"work", id: work.id}
         : options?.taskBinding ? {kind:"derived", source:"task", id: options.taskBinding.taskId}
-        : options?.forkReceipt && !aside ? {kind:"derived", source:"child", id: options.forkReceipt}
+        : options?.forkReceipt && notice === undefined ? {kind:"derived", source:"child", id: options.forkReceipt}
         : options?.childScope?.lineage?.id ? {kind:"derived", source:"child", id:options.childScope.lineage.id}
         : {kind:"host", source:"notice"},
-      ...(aside || (!work && !options?.childScope?.lineage?.id && !options?.routineRunId && !options?.taskBinding && !options?.forkReceipt) ? { toolScope: [] } : {}), steerable: false,
+      ...(notice !== undefined || (!work && !options?.childScope?.lineage?.id && !options?.routineRunId && !options?.taskBinding && !options?.forkReceipt) ? { toolScope: [] } : {}), steerable: false,
       ...(work ? {work} : {}),
       id: randomUUID(),
       fromId: SYSTEM_SENDER,
@@ -705,21 +718,40 @@ export class AgentBus {
   /**
    * Makes one agent's queue say what the record says, whatever was done to it before: each admission that is still waiting
    * is queued exactly once, as the record has it now and in the record's order; one started, dropped or replaced since is
-   * not queued. `add` is an admission the queue may not have heard of yet. Safe to run again after a failure part way, and
+   * not queued. `add` is an admission the queue may not have heard of yet; a first telling of one (`whole` false) looks only at
+   * that one, so a hundred admissions are a hundred looks and not five thousand. Safe to run again after a failure part way, and
    * it is the only way the queue is told of an admission, its withdrawal or its retry.
    */
-  private syncQueued(agentId: string, add?: InboundMessage & { admission?: number }): void {
-    const queue = this.pending.get(agentId) ?? [], seen = new Set<number>(), next: (InboundMessage & { admission?: number })[] = [];
+  private syncQueued(agentId: string, add?: InboundMessage & { admission?: number }, whole = true): void {
+    const queue = this.pending.get(agentId) ?? [];
+    // One more admission is one look at the record, for that one: placed where its sequence puts it, unless it is there already.
+    if (!whole && add && add.admission !== undefined && this.inbox !== undefined) {
+      if (queue.some(entry => entry.admission === add.admission)) return;
+      const row = this.inbox.waiting(add.admission);
+      if (!row) return;
+      let at = queue.length;
+      while (at > 0 && queue[at - 1]!.admission !== undefined && queue[at - 1]!.admission! > add.admission) at -= 1;
+      this.pending.set(agentId, [...queue.slice(0, at), queued(row.message, add.admission), ...queue.slice(at)]);
+      return;
+    }
+    // Otherwise the whole queue is read again, with one query for everything of this agent's that waits.
+    const waiting = this.inbox?.waitingOf(agentId), seen = new Set<number>(), next: (InboundMessage & { admission?: number })[] = [];
     for (const entry of add ? [...queue, add] : queue) {
-      if (entry.admission === undefined || this.inbox === undefined) { if (!next.some(row => row.id === entry.id)) next.push(entry); continue; }
+      if (entry.admission === undefined || waiting === undefined) { if (!next.some(row => row.id === entry.id)) next.push(entry); continue; }
       if (seen.has(entry.admission)) continue;
-      const row = this.inbox.waiting(entry.admission);
-      if (!row) continue;
+      const message = waiting.get(entry.admission);
+      if (!message) continue;
       seen.add(entry.admission);
-      next.push({ ...entry, ...row.message, admission: entry.admission });
+      next.push(queued(message, entry.admission));
     }
     if (next.every(row => row.admission !== undefined)) next.sort((a, b) => a.admission! - b.admission!);
     if (next.length === 0) this.pending.delete(agentId); else this.pending.set(agentId, next);
+  }
+  /** What is handed to a turn. A kept result whose reader may not act under its request is handed over to be read and no more (`WorkAttention.readOnly`). */
+  private handed<T extends InboundMessage>(agentId: string, message: T): T {
+    if (!this.workAttention?.readOnly(message, agentId)) return message;
+    const { work, childScope: _scope, asked: _asked, ...rest } = message;
+    return { ...rest, execution: { kind: "host", source: "notice" }, noticeOf: work!.id, informational: true, toolScope: [], steerable: false, text: readOnlyText(message.fromName, message.text) } as unknown as T;
   }
   private syncQueues(): void { for (const agentId of [...this.pending.keys()]) this.syncQueued(agentId); }
   /** Part of ending a request: the asks it made that nobody has started on close with it. A result already kept stays. */
@@ -731,7 +763,7 @@ export class AgentBus {
     const queue = this.pending.get(agentId) ?? [];
     const stale = queue.filter(message => {
       if (!this.resourceAllowed(message) || this.workAttention?.cancelledMessage(message)) return true;
-      return !(!this.workAttention || message.informational || !message.work || this.workAttention.admittedPerson(agentId,message.conversation??MAIN_CONVERSATION,message) || this.workAttention!.valid(message.work, agentId));
+      return !(!this.workAttention || message.informational || !message.work || message.settles !== undefined || this.workAttention.admittedPerson(agentId,message.conversation??MAIN_CONVERSATION,message) || this.workAttention!.valid(message.work, agentId));
     });
     if (stale.length === 0) return;
     // The rows close in the unit of work under way, if there is one; the queue lets go once that has committed.
@@ -1046,5 +1078,5 @@ export class AgentBus {
     return total;
   }
 }
-type SystemOptions = { personId?: string | undefined; chatModel?: string; answers?: InboundMessage["answers"]; taskBinding?: InboundMessage["taskBinding"]; childScope?: InboundMessage["childScope"];
+type SystemOptions = { /** The delegation a member's note came from, when whoever sends it wrote that down. */ delegation?: string; personId?: string | undefined; chatModel?: string; answers?: InboundMessage["answers"]; taskBinding?: InboundMessage["taskBinding"]; childScope?: InboundMessage["childScope"];
   forkReceipt?: string; routineRunId?: string; maxTextLength?: number; orgReader?: InboundMessage["orgReader"]; noticeOf?: string; sourcesOf?: string };

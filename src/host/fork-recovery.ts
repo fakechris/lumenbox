@@ -99,7 +99,7 @@ export function failFork(host: Pick<ForkHost, "registry" | "bus" | "pendingWork"
       : "What it had said so far is below. It is where the fork had got to, not a finished result, and a step that was " +
         `running when it stopped may or may not have happened.\n\n${said}`) +
     (kept !== undefined ? `\n[worktree kept at ${kept}]` : "") + fenceLine(host, fork.id);
-  const told = wasTold(host.bus.deliverSystem(agent.id, parentWakeMessage(fork.id, "partial", text), fork.parent, fork.workId, undefined, undefined, undefined, { forkReceipt: fork.id }), `fork ${fork.id}`);
+  const told = wasTold(host.bus.deliverSystem(agent.id, parentWakeMessage(fork.id, "partial", text), fork.parent, fork.workId, undefined, undefined, undefined, { forkReceipt: fork.id, ...(fork.delegation !== undefined ? { delegation: fork.delegation } : {}) }), `fork ${fork.id}`);
   if (told) {
     host.pendingWork?.forks?.reported(fork.id, "partial", `not continued after a restart: ${why}`);
     console.error(`[pending-work] background fork ${fork.id} of ${fork.parent} ended as partial after a restart: ${why}`);
@@ -131,7 +131,7 @@ export function continueForks(host: ForkHost): { continued: number; failed: numb
     }
     ledger?.forks?.resumed(fork.agentId, fork.child, "host restarted");
     // The hold the dead process had on the parent's work went with it; taken again for as long as this fork runs.
-    const work = fork.workId !== undefined ? host.bus.workAttention?.forId(fork.agentId, fork.parent, fork.workId) : undefined;
+    const work = fork.workId !== undefined ? host.bus.workAttention?.forId(fork.agentId, fork.parent, fork.workId, fork.delegation) : undefined;
     const box = host.boxFor(agent.id);
     void reportWhenDone(
       { agent, bus: host.bus, registry: host.registry, pendingWork: ledger, ...(box !== undefined ? { box } : {}), ...(work !== undefined ? { work } : {}), ...(fork.workId !== undefined ? { workId: fork.workId } : {}) },

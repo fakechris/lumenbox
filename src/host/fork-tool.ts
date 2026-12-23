@@ -591,7 +591,7 @@ export async function runForkTool(input: Record<string, unknown>, context: ToolC
         parent: target.parent,
         child: target.child,
         brief: known?.brief ?? message,
-        ...(context.workId !== undefined ? { workId: context.workId } : {}),
+        ...(context.workId !== undefined ? { workId: context.workId } : {}), ...(context.work?.delegation !== undefined ? { delegation: context.work.delegation } : {}),
       });
     } catch (error) {
       SEEN_STEERS.get(target.id)?.delete(message.replace(/\s+/g, " ").trim());
@@ -681,7 +681,7 @@ export async function runForkTool(input: Record<string, unknown>, context: ToolC
             parent,
             child: children[index]!,
             brief: spec.brief,
-            ...(context.workId !== undefined ? { workId: context.workId } : {}),
+            ...(context.workId !== undefined ? { workId: context.workId } : {}), ...(context.work?.delegation !== undefined ? { delegation: context.work.delegation } : {}),
             ...(context.turnId !== undefined ? { turnId: context.turnId } : {}),
             data: { ...childExecution(context, "fork", children[index]!), ...(context.taskBinding ? { taskBinding: context.taskBinding } : {}), ...(background ? { background: true } : {}) },
           })

@@ -39,6 +39,8 @@ export interface Delegation {
   to: string;
   /** When it was asked. Absent on one recorded at upgrade from a bare name: nobody had written it down. */
   at?: string;
+  /** The delegation whoever asked was itself fulfilling, written down when this one is made: where its result goes back. Absent when the owner asked. */
+  parent?: string;
   settled?: { at: string; why: DelegationEnd; /** The message that carries the result, or the note that there is none. */ ref?: string };
 }
 
@@ -80,11 +82,11 @@ export function adopt<T extends Owing>(work: T, at: string = new Date().toISOStr
 }
 
 /** A new delegation, named by the message that asks: always a record of its own. Asking again with the same message is the same delegation. */
-export function delegate(work: Owing, id: string | undefined, from: string, to: string, at: string): Delegation {
+export function delegate(work: Owing, id: string | undefined, from: string, to: string, at: string, parent?: string): Delegation {
   work.delegations ??= [];
   const all = work.delegations, known = id === undefined ? undefined : all.find(item => item.id === id);
   if (known) return known;
-  const made: Delegation = { id: id ?? `${work.id}#${all.length + 1}`, request: work.id, from, to, at };
+  const made: Delegation = { id: id ?? `${work.id}#${all.length + 1}`, request: work.id, from, to, at, ...(parent !== undefined && from !== work.owner ? { parent } : {}) };
   all.push(made);
   work.awaiting = awaitingOf(work);
   return made;
@@ -153,6 +155,6 @@ export function validDelegations(work: { id?: unknown; delegations?: unknown; ho
   if (holds !== undefined && !(Array.isArray(holds) && holds.every(text))) return false;
   if (delegations === undefined) return true;
   return Array.isArray(delegations) && delegations.every((item: Partial<Delegation> | null) =>
-    !!item && text(item.id) && item.request === work.id && text(item.from) && text(item.to) && (item.at === undefined || text(item.at)) &&
+    !!item && text(item.id) && item.request === work.id && text(item.from) && text(item.to) && (item.at === undefined || text(item.at)) && (item.parent === undefined || text(item.parent)) &&
     (item.settled === undefined || (text(item.settled.at) && ENDS.includes(item.settled.why) && (item.settled.ref === undefined || text(item.settled.ref)))));
 }
