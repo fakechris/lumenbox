@@ -463,6 +463,15 @@ member's, with the board's own moves: a member that says the work is in hand aga
 its card ended by the ordinary rule for a turn's end; being asked about a card that sat still is
 the fallback, not the way work finishes.
 
+**A card counted done ends its own request in the same write (INV-3423).** A request and its card
+are two records with two owners, and stay so. What changed is when the second is written: a card
+counted done while its request only waits takes the request with it in one snapshot, so no restart
+and no ordering of listeners can leave a done card holding its conversation. The bus then reads
+that record in, whichever request is the conversation's current one. A request that is running is
+left to its turn, and the turn's end reads the card: a card counted done while the turn ran ends
+the request however the turn ended, unless work is still owed to it. A stop is not part of this: it
+is a cancellation, with its own record and its own repair at start.
+
 - *The request.* A turn that fails while opening, or returns before it opens, never reaches the
   place that settles its request. The bus's one exit settles it then: waiting, interrupted, with
   the reason. The fact read is a request still `running` after its own turn ended; a turn that

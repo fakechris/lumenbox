@@ -34,6 +34,24 @@ export function ownsRequest(task: Carrier, work: WorkStamp): boolean {
     (task.conversation ?? "main") === work.conversation;
 }
 
+/**
+ * The card's own request, when the card is counted done while that request only waits: over with it, in the same snapshot
+ * (INV-3423). A done card whose request still waited held its conversation behind work that had ended, with no Stop on it;
+ * written by a listener afterwards, the two could part — a turn still running, another request current, the process ending
+ * between the two writes. A request that runs is left to its turn, which reads the card when it ends (`requestOutcome`); a
+ * stopped one keeps its cancellation.
+ */
+export function endRequestWithCard(before: Pick<Task, "status">, after: Task): Task {
+  const root = after.workRoot;
+  if (after.status !== "done" || before.status === "done" || root === undefined || root.cancellation !== undefined || root.state.status !== "waiting" || root.state.taskId !== after.id) return after;
+  const { reason: _reason, wait: _wait, onDrain: _onDrain, ...state } = root.state;
+  return { ...after, workRoot: { ...root, state: { ...state, status: "answered" } } };
+}
+
+/** Whether the card that carries this request has been counted done: the work is over, whatever the turn was doing. */
+const cardDone = (task: Carrier | undefined, work: WorkStamp): boolean =>
+  task?.status === "done" && task.id === work.taskId && task.workRoot?.cancellation === undefined && task.workRoot?.state.id === work.id;
+
 function registration(work: WorkStamp, task: Carrier | undefined, now: number, immediate: boolean) {
   if (!task || !ownsRequest(task, work) || task.workRoot?.state.status === "answered") return "unavailable";
   // A request for input holds execution. Acceptance of a delivery belongs to review.
@@ -99,6 +117,9 @@ const waitFor = (wait: WorkWait, reason: string): Decision => ({ status: "waitin
 
 /** Re-read after a registration attempt. Success of a tool call alone is not a receipt. */
 export function requestOutcome(f: RequestFacts, read: () => Task | undefined, register?: () => boolean): Decision {
+  // The card was counted done while this turn ran (accepted, say): the request ends with it and is not handed back, or left
+  // waiting on a failure, behind a card that has no Stop. Work still owed to it is waited for as before.
+  if (!f.owed && cardDone(read(), f.work)) return { status: "answered" };
   if (f.confirmation || f.how === "waiting_confirmation") return waitFor("confirmation", "waiting for confirmation");
   if (f.lacking) return waitFor("capability", "required tool unavailable: " + f.lacking);
   if (f.how === "failed" || f.how === "empty_output" || f.how === "model_auth_rejected") return waitFor(f.how, f.how);

@@ -30,6 +30,14 @@ export function holdsConversation(task: Pick<Task, "workRoot">): boolean {
   return root !== undefined && root.cancellation === undefined && root.state.status === "waiting" && (root.state.wait === undefined || WORK_WAITS[root.state.wait]?.custody === true);
 }
 export function taskAttentionChanged(bus: AgentBus, task: Task): void {
+  // A card counted done took its waiting request with it in the same write (request-settlement.ts `endRequestWithCard`): the
+  // bus reads that record in, whichever request is the conversation's current one, and looks at what is queued (INV-3423).
+  const own = task.workRoot?.state;
+  if (task.status === "done" && task.assigneeId && own?.status === "answered" && bus.workAttention?.byId(own.id)?.status === "waiting") {
+    bus.workAttention.project(own, true, false);
+    void bus.wake(task.assigneeId);
+    return;
+  }
   // Execution lifecycle is owned by the root transitions, not inferred from the board — except its end (INV-2676): a card a
   // person stopped or counted as done kept its conversation, and every routine in it, waiting behind work that was over.
   const ended = task.status === "done" || task.status === "dropped";
