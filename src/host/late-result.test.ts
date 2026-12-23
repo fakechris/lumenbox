@@ -118,9 +118,76 @@ test("the same colleague is asked by the newer request too, and then answers the
       await bus.idle();
       assert.deepEqual(focus.byId(first.id)?.awaiting, [], "Bo's answer to the earlier request came back: giving a result back is not a new wait on Ada");
       const kept = opened.filter(turn => turn.agent === frontId).flatMap(turn => turn.messages).filter(message => message.noticeOf === first.id);
-      assert.deepEqual(kept.map(message => [message.resultFrom, message.text.includes("BO_RESULT: the quotes are in")]), [[bo, true]], "kept under the earlier request, from Bo");
+      assert.deepEqual(kept.map(message => [message.settles?.request, /^From Bo,/.test(message.text) && message.text.includes("BO_RESULT: the quotes are in")]), [[first.id, true]], "kept under the earlier request, from Bo");
       assert.deepEqual(focus.byId(second.id)?.awaiting, [], "and its answer to the newer request reached that one in the ordinary way");
     },
   });
   episode.cleanup();
+});
+
+test("resume the original request before its colleague finishes", async () => {
+    const tasks = new TaskStore(null);
+    let adaCalls = 0, boRounds = 0, release!: () => void, resumedPrompt = "", boTool = "";
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    const opened: { agent: string; messages: readonly InboundMessage[] }[] = [];
+    const episode = await runEpisode({
+      team: [{ name: "Ada" }, { name: "Bo" }], says: [], tasks,
+      turnOpening: async (agent, messages) => { opened.push({ agent, messages }); },
+      script: async ({ agent, messages }) => {
+        const last = JSON.stringify(messages.at(-1)?.content);
+        if (agent === "Bo") {
+          // Bo is still at it when the focus moves, and then uses a tool: what it was asked to do is still its to do.
+          if (boRounds++ === 0) { await gate; return { call: "SetTodos", input: { todos: [{ text: "Collect the quotes", status: "done" }] } }; }
+          boTool = last;
+          return { say: "BO_RESULT: the quotes are in" };
+        }
+        if (last.includes("Take the quotes up again")) resumedPrompt = JSON.stringify(messages);
+        if (adaCalls++ === 0) return { call: "SendToAgent", input: { target_id: "Bo", message: "Collect the quotes" } };
+        return { say: "Noted." };
+      },
+      drive: async ({ bus, frontId, registry }) => {
+        const focus = bus.workAttention!, bo = registry.resolve("Bo").id;
+        bus.sendFromUser(frontId, "Collect the quotes with Bo", fixtureAdmission({ conversation: "main", messageId: "first" }));
+        await bus.runExclusive(frontId, { userDriven: true, conversation: "main" });
+        const first = focus.get(frontId, "main")!;
+        assert.deepEqual([first.status, first.wait, first.awaiting], ["waiting", "dependency", [bo]]);
+        const card = tasks.list().find(task => task.sourceMessageId === "first")!;
+
+        bus.sendFromUser(frontId, "Something else entirely", fixtureAdmission({ conversation: "main", messageId: "second", workRelation: "new" }));
+        await bus.runExclusive(frontId, { userDriven: true, conversation: "main" });
+        const second = focus.get(frontId, "main")!;
+        assert.notEqual(second.id, first.id);
+        assert.deepEqual([focus.byId(first.id)?.status, focus.byId(first.id)?.wait, focus.byId(first.id)?.awaiting], ["waiting", "focus", [bo]], "set aside, and still owed Bo's answer");
+
+        assert.ok(focus.resumePlan(first));
+        release();
+        await bus.idle();
+        assert.deepEqual(focus.byId(first.id)?.awaiting, [], "resuming must not strand Bo");
+        assert.match(boTool, /Collect the quotes/);
+        assert.ok(opened.some(turn => turn.agent === frontId && turn.messages.some(m => m.text.includes("BO_RESULT"))));
+      },
+    });
+    episode.cleanup();
+});
+test("distinct delegations with identical answers both settle",async()=>{
+  let calls=0,release!:()=>void;
+  const gate=new Promise<void>(resolve=>{release=resolve});
+  const episode=await runEpisode({
+    team:[{name:"Ada"},{name:"Bo"}],says:[],tasks:new TaskStore(null),
+    script:async({agent})=>{
+      if(agent==="Bo"){await gate;return {say:"All checks passed."};}
+      if(calls++<2)return {call:"SendToAgent",input:{target_id:"Bo",message:"Check item "+calls}};
+      return {say:"Noted."};
+    },
+    drive:async({bus,frontId})=>{
+      bus.sendFromUser(frontId,"Check both items",fixtureAdmission({conversation:"main",messageId:"first"}));
+      await bus.runExclusive(frontId,{userDriven:true,conversation:"main"});
+      const focus=bus.workAttention!,first=focus.get(frontId,"main")!;
+      release();
+      await bus.idle();
+      const after=focus.byId(first.id)!;
+      assert.equal(after.delegations?.length,2);
+      assert.deepEqual(after.awaiting,[]);
+    },
+  });episode.cleanup();
 });

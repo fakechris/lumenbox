@@ -30,8 +30,8 @@ export interface InboundMessage {
   work?: import("./work-attention.ts").WorkStamp; informational?: true;
   /** Cancellation lineage only; a receipt does not inherit the work's authority. */
   noticeOf?: string;
-  /** On a notice of a request (`noticeOf`): the member whose result this is, kept beside the request it was asked by (INV-3482). */
-  resultFrom?: string;
+  /** The delegations of a request this message carries the end of — a result, or word that there is none — settled once it has been kept (delegations.ts, INV-3482). */
+  settles?: { request: string; delegations: string[]; why: "returned" | "failed" | "interrupted" };
   /** The turn whose approval this notice answers: the turn it opens keeps what that one read (INV-3435). */
   sourcesOf?: string;
   /** Host-only review snapshot; persisted with admission, never parsed from model prose. */

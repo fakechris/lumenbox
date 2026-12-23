@@ -261,6 +261,17 @@ test("a message's id is minted at the door, or inherited — never invented down
   assert.deepEqual(offenders, [], "carry the id the door minted; do not mint a second one for the same message");
 });
 
+test("who a request still waits for is derived from its delegation records, and written nowhere else (INV-3482)", () => {
+  // `awaiting` was a list of names any method could push to or filter: a debt with no identity, cleared by whichever receipt
+  // named the member. It is now what the records say (delegations.ts); a second writer would be a second account of the debt.
+  const writes = /\.awaiting\s*(?:=(?!=)|\.(?:push|splice|pop|shift|unshift)\()|\.(?:delegations|holds)\s*(?:=(?!=)|\.(?:push|splice|pop|shift|unshift)\()/;
+  const offenders = sources()
+    .filter(file => file.path !== "agents/delegations.ts" && file.text.includes("work-attention.ts")) // whoever can hold a request's record
+    .filter(file => writes.test(file.text))
+    .map(file => file.path);
+  assert.deepEqual(offenders, [], "settle or record a delegation through src/agents/delegations.ts; never edit the list");
+});
+
 test("what a tool does to the world is declared in side-effects.ts and nowhere else (INV-691)", () => {
   // The table this replaced sat in tools.ts, was read by nothing, and named a tool that did not
   // exist. A second declaration would drift from the first the same way.
