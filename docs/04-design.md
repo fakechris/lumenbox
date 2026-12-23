@@ -451,7 +451,11 @@ member's to say. What the host does with the fact is narrower. When the turn ran
 left the card, nothing is asked of the person and nothing runs (`idle`), the request is settled as
 answered so the conversation is not held behind it, and the card is aged like any other — also one
 whose long request ended as an answer, which the sweep used to skip for good. When the turn failed
-or was cut short, the request says why and the same question is not put to the person again.
+or was cut short, the request says why and the same question is not put to the person again. A later
+turn of the same task — a retry, a continuation, the person saying carry on — is that work going
+on, known by the task the turn was for and never by what anybody wrote: it updates the record, so
+the answer says how the work given it last ended. The card ending later does not write over the
+answer: how a card ended is the card's own fact.
 
 - *The request.* A turn that fails while opening, or returns before it opens, never reaches the
   place that settles its request. The bus's one exit settles it then: waiting, interrupted, with

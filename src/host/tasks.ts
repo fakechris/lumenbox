@@ -293,9 +293,13 @@ export class TaskStore {
    * stands: a member that asked again has a new wait, and the old answer's turn says nothing about it. Nothing else moves: whether
    * the block is over is the member's to say — a person's message taken as the answer may have been a question of their own.
    */
-  answerTaken(id: string, answer: string, turn: string, outcome: string, now: Date = new Date()): void {
+  answerTaken(id: string, answer: string | undefined, turn: string, outcome: string, now: Date = new Date()): void {
     const task = this.tasks.get(id), stands = task?.wait?.answer;
-    if (task === undefined || task.wait === undefined || stands === undefined || stands.id !== answer) return;
+    if (task === undefined || task.wait === undefined || stands === undefined) return;
+    // Named by the message that carried it; or, for a later turn of the same task while the card still stands where the question
+    // put it, the answer an earlier turn already took: the work given the answer went on, and how it last ended is what the
+    // record says. Never an answer no turn was given.
+    if (answer !== undefined ? stands.id !== answer : stands.taken === undefined || task.wait.left !== undefined) return;
     const next = { ...task, wait: { ...task.wait, answer: { ...stands, taken: { turn, outcome, at: now.toISOString() } } } };
     this.saveTask(next); this.told.tell(next);
   }

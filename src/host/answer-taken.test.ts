@@ -51,7 +51,7 @@ async function askedAndAnswered(after: () => Anthropic.Message) {
   host.tasks!.update(card().id, { note: "the work account" }, "p-mia");
   const given = card();
   await host.settle();
-  return { host, card, given, cleanup: () => { delete process.env.AGENTBOX_HOME; } };
+  return { host, ada, card, given, turns: () => new TurnLedger(join(root, "turns.jsonl")), cleanup: () => { delete process.env.AGENTBOX_HOME; } };
 }
 
 test("answered, the member's turn runs on the answer and completes without touching the card: the record says so, nothing is asked of the person, and the conversation is free", async () => {
@@ -78,6 +78,30 @@ test("answered, the member's turn fails: the answer says so, the card stays wher
     assert.equal(card.status, "blocked");
     assert.equal(card.workRoot?.state.status, "waiting", "the request says why it stopped");
     assert.equal(taskStage(card, WORLD), "person/blocked", "no longer the member's move: a turn ended on the answer");
+  } finally { f.cleanup(); }
+});
+
+test("answered, the turn given the answer fails, the person says carry on and that turn completes: the answer says how the work last ended, and the conversation is free", async () => {
+  let failed = false;
+  const f = await askedAndAnswered(() => { if (!failed) { failed = true; throw new Error("upstream unavailable"); } return say("Sent from the work account."); });
+  try {
+    const first = f.card().wait!.answer!;
+    assert.equal(first.taken?.outcome, "failed");
+    assert.equal(holdsConversation(f.card()), true, "stopped on a failure: the request waits, and says why");
+    // Nothing in the words is read: it is a turn of the same task, which is what the turn itself records.
+    await f.host.prompt(f.ada.id, "ok, go on", { userId: "p-mia" }, fixturePrompt({ userId: "p-mia" }, {}));
+    await f.host.settle();
+    const card = f.card(), answer = card.wait!.answer!;
+    assert.deepEqual([answer.id, answer.what, answer.by, answer.text], [first.id, "answered", "p-mia", "the work account"], "the person is not asked again, and their answer is the one on record");
+    assert.equal(answer.taken?.outcome, "completed");
+    assert.notEqual(answer.taken?.turn, first.taken?.turn, "by the later turn");
+    assert.equal(card.workRoot?.state.status, "answered");
+    assert.equal(holdsConversation(card), false, "a routine in this conversation is not skipped as busy");
+    assert.equal(taskStage(card, WORLD), "idle");
+    // The ledger, the card and the request agree: the turn the answer names ended completed, for this task.
+    const ends = f.turns().executionRecords().records.filter(record => record.event === "end") as unknown as { id: string; outcome?: { how: string }; taskId?: string }[];
+    const named = ends.filter(end => end.id === answer.taken?.turn).at(-1);
+    assert.deepEqual([named?.outcome?.how, named?.taskId], ["completed", card.id]);
   } finally { f.cleanup(); }
 });
 
@@ -145,4 +169,24 @@ test("a turn ended on the answer without completing and the request was handed b
   store.answerTaken(task.id, store.get(task.id)!.wait!.answer!.id, "turn-2", "budget");
   store.workRoots.save([rootState(task.id, { status: "waiting", wait: "handoff", reason: "no registered continuation" })], []);
   assert.deepEqual(mine(store, task.id), ["waiting:handoff"]);
+});
+
+test("the card ending afterwards does not write over what the person said or which turn was given it", () => {
+  const store = board(), task = store.create({ title: "Book the venue", requester: "p-mia", assigneeId: "ada", conversation: "main" })!;
+  store.update(task.id, { status: "blocked", note: "Which city?" }, "ada", "turn-1");
+  store.update(task.id, { note: "Lisbon" }, "p-mia");
+  const answer = store.get(task.id)!.wait!.answer!;
+  store.answerTaken(task.id, answer.id, "turn-2", "completed");
+  store.update(task.id, { status: "doing" }, "ada", "turn-3");
+  store.update(task.id, { status: "done", closed: "delivery" }, "ada", "turn-3");
+  const ended = store.get(task.id)!;
+  assert.equal(ended.status, "done");
+  assert.equal(ended.closed, "delivery", "how the card ended is the card's own fact");
+  assert.deepEqual([ended.wait?.answer?.id, ended.wait?.answer?.what, ended.wait?.answer?.by, ended.wait?.answer?.text, ended.wait?.answer?.taken?.turn, ended.wait?.answer?.taken?.outcome],
+    [answer.id, "answered", "p-mia", "Lisbon", "turn-2", "completed"]);
+  // A wait nobody answered still ends as closed, as before.
+  const other = store.create({ title: "Order the cake", requester: "p-mia", assigneeId: "ada", conversation: "main" })!;
+  store.update(other.id, { status: "blocked", note: "Which flavour?" }, "ada", "turn-1");
+  store.update(other.id, { status: "done", closed: "delivery" }, "ada", "turn-2");
+  assert.equal(store.get(other.id)!.wait?.answer?.what, "closed");
 });

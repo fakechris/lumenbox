@@ -1391,7 +1391,11 @@ async function runContextTurn(agent: AgentRecord, inbound: readonly InboundMessa
     // so the settlement below and every reader after read one record (INV-3423).
     const told = asked.aborted ? asked : signal;
     const outcome = thrown === undefined ? outcomeOfEnd({ how, category }, told) : thrown instanceof TurnAborted ? abortedOutcome(told, category) : failedOutcome(thrown, category ?? classifyFailureOf(thrown));
+    const taskId = taskBinding?.taskId ?? (work !== undefined ? bus.workAttention?.byId(work.id)?.taskId : undefined);
     for (const answer of answersGiven) deps.tasks?.answerTaken(answer.taskId, answer.id, turnId, endWord(outcome));
+    // A later turn of the same task — a retry, a continuation, the person saying carry on — is that work going on: by the task
+    // this turn was for, never by what anybody wrote.
+    if (taskId !== undefined && !answersGiven.some(answer => answer.taskId === taskId)) deps.tasks?.answerTaken(taskId, undefined, turnId, endWord(outcome));
     if (work?.owner === agent.id && work.conversation === conversation && bus.workAttention?.valid(work, agent.id)) {
       const current = bus.workAttention.byId(work.id)!;
       const read = () => deps.tasks?.get(current.taskId ?? "");
@@ -1417,7 +1421,6 @@ async function runContextTurn(agent: AgentRecord, inbound: readonly InboundMessa
     }
     deps.tasks?.progress.close(progressContext);
     // What it was for, and how it ended as a value: written with the end, so nothing after it has to work either out (INV-3423).
-    const taskId = taskBinding?.taskId ?? (work !== undefined ? bus.workAttention?.byId(work.id)?.taskId : undefined);
     deps.turns?.end(turnId, how, new Date(), category, keptThisTurn, modelFailure, { outcome, workId, ...(taskId !== undefined ? { taskId } : {}) });
     deps.steps?.closed(turnId); deps.policy?.taint?.close(turnId); registry.configVersions.release(turnId);
     deps.onEnd?.({ how, category, workId, ...(taskId !== undefined ? { taskId } : {}) });

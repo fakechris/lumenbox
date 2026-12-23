@@ -163,7 +163,11 @@ function noted(task: Task, was: Task, line: TaskChange, blocked: BlockedFor | un
       ...(line.note !== undefined ? { note: line.note } : {}), ...(line.options !== undefined && line.options.length > 0 ? { options: [...line.options] } : {}),
     };
   } else if (next.wait !== undefined) {
-    const read = answerIn(line, next.wait.for, task, isAgent), what = remark(next.wait, read) ? undefined : read;
+    // An ending with nobody's word (closed, lapsed) is the card's own fact (`closed`, its line): it does not write over what a
+    // person said, or which turn was given it (INV-3423). With no answer standing, it is how the wait ended, as before.
+    const standing = next.wait.answer, wordless = (kind: ReceiptKind | undefined) => kind === "closed" || kind === "lapsed";
+    const found = answerIn(line, next.wait.for, task, isAgent), read = wordless(found) && standing !== undefined && !wordless(standing.what) ? undefined : found;
+    const what = remark(next.wait, read) ? undefined : read;
     next.wait = { ...next.wait, ...(what !== undefined ? { answer: answerFrom(line, what) } : {}), ...(line.status !== undefined && next.wait.left === undefined ? { left: line.at } : {}) };
   }
   // The answers a block offers stand until the status moves or a person answers; lines that are neither leave them.
