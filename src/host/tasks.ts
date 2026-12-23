@@ -28,7 +28,7 @@ import { agentboxHome, envNumber } from "../config.ts";
 import { deliveredFollowUp, type FollowUp, type HandBackResult, handBack as handBackFollowUp } from "./follow-up.ts";
 import { conversationOfTask, type Pursuit, pursuitControlsCard, taskStatusFor } from "./goal-mode.ts";
 import { AGING_ACTOR, GOAL_GATE_ACTOR, mayDeliverOn, type TaskChangeOrigin } from "./task-actors.ts";
-import { endRequestWithCard } from "./request-settlement.ts"; import { blockedFor, type TaskMeaning } from "./task-meaning.ts"; import { heldForReview, reviewOnDelivery } from "./review-settle.ts";
+import { settleDoneCard } from "./request-settlement.ts"; import { blockedFor, type TaskMeaning } from "./task-meaning.ts"; import { heldForReview, reviewOnDelivery } from "./review-settle.ts";
 import { HISTORY_LIMIT, type Refusal, type TaskCleared, type TaskMove, type TaskUpdate, transition } from "./task-transition.ts";
 import { appendLine, appendLineDurably, type LedgerKind } from "./jsonl.ts"; import { withChange } from "./task-history.ts";
 import { applyFlag, type FlagOutcome, type TaskFlag } from "./task-flag.ts"; import { applyDeliverable, type TaskDeliverable } from "./task-deliverables.ts"; import { applyReply } from "./task-reply.ts";
@@ -269,7 +269,7 @@ export class TaskStore {
     if (task === undefined) return undefined;
     const next = transition(task, move, by, now, { tasks: this.tasks, agents: this.agents, sameActor: this.sameActor, unowned: this.unowned });
     if ("refused" in next) return next;
-    this.saveTask(endRequestWithCard(task, next.task)); this.told.tell(this.get(id)!);
+    this.saveTask((task.status !== "done" ? settleDoneCard(next.task) : undefined) ?? next.task); this.told.tell(this.get(id)!);
     return next;
   }
   /** A line or a record added beside the status comes through the same function, so what its line means is kept too (INV-2851). */
@@ -311,6 +311,13 @@ export class TaskStore {
     if (task === undefined || task.wait === undefined || stands?.taken === undefined || stands.taken.turn === turn || task.wait.left !== undefined) return;
     const next = { ...task, wait: { ...task.wait, answer: { ...stands, since: { turn, outcome, at: now.toISOString() } } } };
     this.saveTask(next); this.told.tell(next);
+  }
+  /** A done card's own request, settled where it is not yet (request-settlement.ts `settleDoneCard`): asked at start, when a process ended between a card and its turn. */
+  endDoneRequest(id: string, owed: boolean): boolean {
+    const task = this.tasks.get(id), next = task && settleDoneCard(task, owed);
+    if (next === undefined) return false;
+    this.saveTask(next); this.told.tell(next);
+    return true;
   }
   onWorkChange(listener: (task: Task) => void): void { this.told.work.on(listener); }
   onChange(listener: (task: Task) => void): () => void { return this.told.changed.on(listener); }

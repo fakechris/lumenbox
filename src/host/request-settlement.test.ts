@@ -96,6 +96,13 @@ for (const [name, change] of Object.entries(scenarios)) {
                 const context = JSON.stringify({ name, unfinished, requested, confirmation, owed, lacking, how });
                 if (name === "dated" && !confirmation && !lacking && !owed && how === "done")
                   assert.equal(result.wait, "scheduled");
+                // A done card's request has one reading, however the turn ended (INV-3423): it waits for what it is still owed and is
+                // answered otherwise. The turn's own failure is on the turn's record, not kept as a request behind a done card.
+                if (name === "delivered") {
+                  assert.deepEqual(result, owed ? { status: "waiting", wait: "dependency", reason: "waiting for related work", onDrain: "answered" } : { status: "answered" }, context);
+                  assert.equal(attempts, 0, context);
+                  continue;
+                }
                 if (result.status === "answered") {
                   assert.ok(!unfinished && !confirmation && !owed && !lacking && how === "done", context);
                 } else {

@@ -2005,7 +2005,7 @@ export class Orchestrator {
   }
 
   resumeInterrupted(only?: (turn: InterruptedTurn) => boolean): { resumed: number; abandoned: number; parked?: number } {
-    if (this.tasks && this.turns) { stopWithdrawn(this.tasks, this.bus); settleEndedDeliveries(this.tasks, this.turns, this.settleWorld()); }
+    if (this.tasks && this.turns) { stopWithdrawn(this.tasks, this.bus, this); settleEndedDeliveries(this.tasks, this.turns, this.settleWorld()); }
     const outstanding = recoveryTurns(this.turns, this.steps, only, this.scheduler.executions, this.bus.recoveryStopped);
     let resumed = 0;
     let abandoned = 0;

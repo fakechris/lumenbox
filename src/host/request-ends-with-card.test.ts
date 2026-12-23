@@ -101,3 +101,68 @@ test("what this does not touch: a card that is not done, and a stop, which keeps
   w.store.update(card.id, { status: "dropped" }, "p-mia");
   assert.equal(w.focus.byId("w1")?.status, "cancelled", "a stop is a cancellation, as before");
 });
+
+// ── the same reading at the other entrances: a restart, and work still owed ─────────────────────────────────────────
+import { stopWithdrawn } from "./task-attention.ts";
+import { reconsider } from "./work-owed.ts";
+
+/** What is still owed to a request, as the host's ledger of related work has it. */
+const owing = (ids: string[]) => ({ pendingWork: { open: () => ids.map(workId => ({ id: "f-" + workId, kind: "fork" as const, workId })) } });
+
+test("counted done while its turn ran, and the process ended before the turn did: at start the request is read from the done card, not left interrupted", () => {
+  for (const owed of [false, true]) {
+    const path = join(tempDir("agentbox-card-end-"), "tasks.jsonl");
+    const before = world(path, true); before.listen();
+    const made = before.store.create({ title: "Draft the notice", requester: "p-mia", assigneeId: "ada", conversation: "main", workRoot: { automatic: true, state: state("w1", "") } })!;
+    before.focus.project(state("w1", made.id), false); before.store.workRoots.save([state("w1", made.id)], []);
+    before.store.update(made.id, { status: "done" }, "p-mia");
+    // The next process: the request it stopped under comes back as interrupted, whatever its card says.
+    const w = world(path); w.listen();
+    assert.deepEqual([w.focus.byId("w1")?.status, w.focus.byId("w1")?.wait], ["waiting", "interrupted"]);
+    assert.notEqual(blocked(w), undefined);
+    stopWithdrawn(w.store, w.bus, owing(owed ? ["w1"] : []));
+    const root = w.focus.byId("w1")!;
+    if (!owed) {
+      assert.equal(root.status, "answered");
+      assert.equal(blocked(w), undefined, "nothing is held behind a done card");
+    } else {
+      assert.deepEqual([root.status, root.wait, root.onDrain], ["waiting", "dependency", "answered"], "it waits for the work still owed, and for nothing else");
+    }
+    assert.deepEqual(world(path).focus.byId("w1")?.status, root.status, "and that is what is on disk");
+  }
+});
+
+for (const how of ["failed", "aborted", "done"]) {
+  test(`counted done with work still owed, the turn ends as ${how}, then that work ends: the request ends with it and the conversation is free`, () => {
+    const path = join(tempDir("agentbox-card-end-"), "tasks.jsonl");
+    const w = world(path, true); w.listen();
+    const made = w.store.create({ title: "Draft the notice", requester: "p-mia", assigneeId: "ada", conversation: "main", workRoot: { automatic: true, state: state("w1", "") } })!;
+    w.focus.project(state("w1", made.id), false); w.store.workRoots.save([state("w1", made.id)], []);
+    w.store.update(made.id, { status: "done" }, "p-mia");
+    let open = ["w1"];
+    const work = w.focus.byId("w1")!;
+    const decision = requestOutcome({ work, how, confirmation: false, owed: true, unfinished: false, requested: false, now: Date.now() }, () => w.store.get(made.id));
+    assert.deepEqual([decision.status, decision.wait, decision.status === "waiting" && decision.onDrain], ["waiting", "dependency", "answered"], "not parked on the turn's own failure, which nothing would ever lift");
+    w.focus.settle(work, decision.status, decision.reason, decision.wait, decision.status === "waiting" ? decision.onDrain : undefined);
+    const drained = { attention: w.focus, active: () => false, tasks: w.store, wake: () => {}, log: () => {}, approvals: () => [], queued: () => 0, ledger: () => open.map(workId => ({ id: "f", kind: "fork" as const, workId })) };
+    assert.equal(reconsider(drained, "w1"), "owed");
+    open = [];
+    assert.equal(reconsider(drained, "w1"), "ended");
+    assert.equal(w.focus.byId("w1")?.status, "answered");
+    assert.equal(blocked(w), undefined);
+    assert.equal(w.store.get(made.id)!.status, "done");
+  });
+}
+
+test("counted done while its request waits on related work: it goes on waiting for that work, and ends when it has drained", () => {
+  const path = join(tempDir("agentbox-card-end-"), "tasks.jsonl");
+  const w = world(path); w.listen();
+  const made = w.store.create({ title: "Collect the quotes", requester: "p-mia", assigneeId: "ada", conversation: "main", workRoot: { automatic: true, state: state("w1", "") } })!;
+  const waiting = state("w1", made.id, { status: "waiting", wait: "dependency", reason: "waiting for related work", onDrain: "reassess" });
+  w.focus.project(waiting, false); w.store.workRoots.save([waiting], []);
+  w.store.update(made.id, { status: "done" }, "p-mia");
+  assert.deepEqual([w.focus.byId("w1")?.status, w.focus.byId("w1")?.wait, w.focus.byId("w1")?.onDrain], ["waiting", "dependency", "answered"], "the done card says what the drain does: end it, not hand it back");
+  const drained = { attention: w.focus, active: () => false, tasks: w.store, wake: () => {}, log: () => {}, approvals: () => [], queued: () => 0, ledger: () => [] };
+  assert.equal(reconsider(drained, "w1"), "ended");
+  assert.equal(blocked(w), undefined);
+});

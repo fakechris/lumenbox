@@ -3,6 +3,7 @@ import { contextTaskBlockers } from "./context-recovery.ts";
 import type { Task, TaskStore } from "./tasks.ts";
 import { watchPersonWord, workOf } from "./person-word.ts";
 import { WORK_WAITS } from "../agents/work-attention.ts";
+import { owedCount, owedTo, owedWorldOf } from "./work-owed.ts";
 import type { AgentBus } from "../agents/bus.ts";
 export const taskHoldsAttention = (task: Task | undefined, conversation: string): boolean =>
   !!task &&
@@ -30,11 +31,11 @@ export function holdsConversation(task: Pick<Task, "workRoot">): boolean {
   return root !== undefined && root.cancellation === undefined && root.state.status === "waiting" && (root.state.wait === undefined || WORK_WAITS[root.state.wait]?.custody === true);
 }
 export function taskAttentionChanged(bus: AgentBus, task: Task): void {
-  // A card counted done took its waiting request with it in the same write (request-settlement.ts `endRequestWithCard`): the
-  // bus reads that record in, whichever request is the conversation's current one, and looks at what is queued (INV-3423).
-  const own = task.workRoot?.state;
-  if (task.status === "done" && task.assigneeId && own?.status === "answered" && bus.workAttention?.byId(own.id)?.status === "waiting") {
-    bus.workAttention.project(own, true, false);
+  // A done card's request is settled in the card's own record (request-settlement.ts `settleDoneCard`): the bus reads that record
+  // in, whichever request is the conversation's current one, and looks at what is queued behind it (INV-3423).
+  const own = task.workRoot?.state, held = own && bus.workAttention?.byId(own.id);
+  if (task.status === "done" && task.assigneeId && own && held?.status === "waiting" && (own.status === "answered" || (own.status === "waiting" && own.onDrain !== held.onDrain))) {
+    bus.workAttention!.project(own, true, false);
     void bus.wake(task.assigneeId);
     return;
   }
@@ -82,8 +83,13 @@ export function wakeOnPersonWord(tasks: TaskStore, bus: AgentBus, isAgent: (id: 
  * the two writes (INV-3294). The withdrawal is the record; the request is cancelled from it before any interrupted turn is
  * resumed (`resumeInterrupted`), so the stopped work is never taken up again and the records agree.
  */
-export function stopWithdrawn(tasks: TaskStore, bus: AgentBus): void {
+export function stopWithdrawn(tasks: TaskStore, bus: AgentBus, host?: Parameters<typeof owedWorldOf>[0]): void {
+  const owed = host && owedWorldOf(host);
   for (const task of tasks.list()) {
+    // And a card counted done while its turn ran, where the process ended before the turn did: the request came back as
+    // interrupted, behind a card that is done. Read as any done card's request is; its turn is not resumed for it (INV-3423).
+    const left = task.status === "done" && task.workRoot?.cancellation === undefined ? bus.workAttention?.byId(task.workRoot?.state.id ?? "") : undefined;
+    if (left?.status === "waiting" && owed !== undefined) tasks.endDoneRequest(task.id, owedCount(owedTo(owed, left)) > 0);
     const stopped = task.mandate?.withdrawn, root = task.workRoot?.state;
     const work = stopped && root && task.workRoot?.cancellation === undefined ? bus.workAttention?.byId(root.id) : undefined;
     if (stopped && work && work.status !== "cancelled" && !bus.workAttention!.cancelled(work.id)) bus.workAttention!.cancel(work, stopped.by, stopped.reason);
