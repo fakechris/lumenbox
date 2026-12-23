@@ -16,7 +16,7 @@
  * that forgets to ask is exactly what this is for, a sweep (`WaitingSweep`) finds any work left in that state and
  * ends it, on its second look so that something on its way has time to land.
  */
-import { requestOutcome } from "./request-settlement.ts";
+import { cardDone, requestOutcome } from "./request-settlement.ts";
 import type { CurrentWork, WorkStamp, WorkWait } from "../agents/work-attention.ts";
 import type { OpenFork } from "./pending-work.ts";
 import { closesWithTurn } from "./task-attention.ts";
@@ -48,6 +48,13 @@ export function owedTo(world: OwedWorld, work: Pick<CurrentWork, "id" | "owner" 
 }
 
 export const owedCount = (owed: Owed): number => owed.approvals + owed.awaiting.length + owed.queued + owed.ledger.length;
+
+/**
+ * Whether related work is still owed to a request: the one answer a done card's request is settled by (INV-3423), asked of
+ * the request as the host holds it now, whichever request its conversation is on.
+ */
+export const owesOf = (host: Parameters<typeof owedWorldOf>[0] & { bus?: { workAttention?: { byId(id: string): CurrentWork | undefined } } }) =>
+  (work: CurrentWork): boolean => owedCount(owedTo(owedWorldOf(host), host.bus?.workAttention?.byId(work.id) ?? work)) > 0;
 
 export type OwedSubject = Pick<CurrentWork, "id" | "owner" | "conversation" | "generation" | "epoch" | "awaiting">;
 
@@ -124,7 +131,7 @@ export interface WaitingWorld extends OwedWorld {
   };
   /** Whether a turn holds the owner's conversation now. */
   active(agentId: string, conversation: string): boolean;
-  tasks?: { get(id: string): Task | undefined; update(id: string, changes: { note: string }, by: string, run?: string, now?: Date): unknown; turnFinished(id: string, now?: Date): unknown };
+  tasks?: { get(id: string): Task | undefined; endDoneRequest?(id: string): boolean; update(id: string, changes: { note: string }, by: string, run?: string, now?: Date): unknown; turnFinished(id: string, now?: Date): unknown };
   /** Lets what the conversation held behind this work start. */
   wake(agentId: string): void;
   log(line: string): void;
@@ -135,8 +142,16 @@ export const NOTHING_OWED = "what it waited for ended without a message";
 
 export type Reconsidered = "returned" | "ended" | "owed" | "running" | "not-waiting";
 
+/** The done card this request is carried by, if it is one: such a request is found by its id, whatever it waits on and whichever request is current. */
+const doneCardOf = (world: WaitingWorld, work: CurrentWork | undefined): Task | undefined => {
+  const card = work?.taskId === undefined ? undefined : world.tasks?.get(work.taskId);
+  return card !== undefined && cardDone(card, work!) ? card : undefined;
+};
+
 /** Whether `work` waits for related work it is no longer owed anything of; `owed` and `running` say why not. */
 function stranded(world: WaitingWorld, work: CurrentWork | undefined): Reconsidered {
+  if (doneCardOf(world, work) !== undefined)
+    return work!.status === "running" ? "running" : work!.status !== "waiting" ? "not-waiting" : owedCount(owedTo(world, work!)) > 0 ? "owed" : "ended";
   if (work === undefined || work.status !== "waiting" || work.wait !== "dependency" || world.attention.get(work.owner, work.conversation)?.id !== work.id) return "not-waiting";
   if (world.active(work.owner, work.conversation)) return "running";
   return owedCount(owedTo(world, work)) > 0 ? "owed" : "ended";
@@ -149,6 +164,9 @@ function stranded(world: WaitingWorld, work: CurrentWork | undefined): Reconside
 export function reconsider(world: WaitingWorld, workId: string, now: Date = new Date()): Reconsidered {
   const work = world.attention.byId(workId), state = stranded(world, work);
   if (state !== "ended" || work === undefined) return state;
+  // A done card's request is settled in the card's own record, by the reading every entrance shares; the bus reads it in from there.
+  const done = doneCardOf(world, work);
+  if (done !== undefined) return world.tasks!.endDoneRequest?.(done.id) === true ? "ended" : "not-waiting";
   if (work.onDrain !== "answered") {
     const result = requestOutcome({ work, how: "done", now: now.getTime(), owed: false, unfinished: true,
       confirmation: false, requested: work.onDrain === "continue" }, () => work.taskId ? world.tasks?.get(work.taskId) : undefined);

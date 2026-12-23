@@ -30,6 +30,17 @@ export function holdsConversation(task: Pick<Task, "workRoot">): boolean {
   return root !== undefined && root.cancellation === undefined && root.state.status === "waiting" && (root.state.wait === undefined || WORK_WAITS[root.state.wait]?.custody === true);
 }
 export function taskAttentionChanged(bus: AgentBus, task: Task): void {
+  // A done card's request is decided in one place (request-settlement.ts `doneCardDecision`) and written in the card's own
+  // record. Here that record is only read in — whichever request is the conversation's current one — and what is queued behind
+  // it looked at; nothing is decided a second time, so hearing of the same card again changes nothing (INV-3423). A person's
+  // stop on a done card is a cancellation and goes on below.
+  const own = task.workRoot?.state;
+  if (task.status === "done" && own !== undefined && task.workRoot?.cancellation === undefined && task.mandate?.withdrawn === undefined) {
+    const held = bus.workAttention?.byId(own.id);
+    const differs = held !== undefined && (held.status !== own.status || held.wait !== own.wait || held.onDrain !== own.onDrain);
+    if (task.assigneeId && held?.status === "waiting" && own.status !== "running" && differs) { bus.workAttention!.project(own, true, false); void bus.wake(task.assigneeId); }
+    return;
+  }
   // Execution lifecycle is owned by the root transitions, not inferred from the board — except its end (INV-2676): a card a
   // person stopped or counted as done kept its conversation, and every routine in it, waiting behind work that was over.
   const ended = task.status === "done" || task.status === "dropped";
@@ -76,6 +87,9 @@ export function wakeOnPersonWord(tasks: TaskStore, bus: AgentBus, isAgent: (id: 
  */
 export function stopWithdrawn(tasks: TaskStore, bus: AgentBus): void {
   for (const task of tasks.list()) {
+    // And a card counted done while its turn ran, where the process ended before the turn did: the request came back as
+    // interrupted, behind a card that is done. Read as any done card's request is; a stopped card is not one (INV-3423).
+    if (task.status === "done") tasks.endDoneRequest(task.id);
     const stopped = task.mandate?.withdrawn, root = task.workRoot?.state;
     const work = stopped && root && task.workRoot?.cancellation === undefined ? bus.workAttention?.byId(root.id) : undefined;
     if (stopped && work && work.status !== "cancelled" && !bus.workAttention!.cancelled(work.id)) bus.workAttention!.cancel(work, stopped.by, stopped.reason);
