@@ -158,3 +158,28 @@ test("a shell command that leaves a routine file the loader refuses is told the 
   assert.match(told, /does not load it as it stands: price-watch: .*a cron schedule has five/s);
   assert.doesNotMatch(told, /starts in `mode: observe`/);
 });
+
+test("a file that loads is told what the loader noted about it: the skills page's own lines, whether or not it is stamped (INV-3470)", async () => {
+  const own = { path: `${SKILLS}/price-watch/SKILL.md`, skills: SKILLS }, none = async () => undefined;
+  const vague = "---\nname: Price watch\ndescription: Checks prices.\nschedule: \"0 9 * * *\"\nmode: auto\nmax_runs: 3\n---\nDo it as discussed above.\n";
+  const told = await skillFileAsWritten({ ...own, content: vague }, none);
+  assert.match(told.note, /^\n\nThe host loads this file and notes \(advice, nothing is refused\):\n- price-watch: the description says what the skill does but not when/);
+  assert.match(told.note, /- price-watch: it runs unattended but its body refers to earlier conversation/);
+  assert.equal(told.content, vague, "advice changes nothing in the file");
+
+  // One set of rules: the lines are the ones the loader gives the skills page for the same file once it is stamped.
+  const stamped = vague.replace("mode: auto", "mode: auto\nauthored_by: agent:a1");
+  const page = skillFrom("price-watch", parseSkillFile(stamped));
+  assert.ok("skill" in page && page.note !== undefined);
+  for (const line of page.note.split("\n")) assert.ok(told.note.includes(`- ${line}`), line);
+  const once = (await skillFileAsWritten({ ...own, content: stamped }, none)).note;
+  assert.equal(once.split("the description says what the skill does").length, 2, "a stamped file's hints are said once, not twice");
+
+  const unknownTool = file('schedule: "0 9 * * *"\nmode: auto\nmax_runs: 3\nallowed-tools: read_file, NoSuchTool');
+  assert.match((await skillFileAsWritten({ ...own, content: unknownTool }, none)).note, /- price-watch: allowed-tools names NoSuchTool, which is not a tool here/, "the loader's own notes too");
+
+  const born = await skillFileAsWritten({ ...own, content: vague.replace("mode: auto\n", "") }, none);
+  assert.match(born.note, /^\n\nThis routine starts in `mode: observe`.*\n\nThe host loads this file and notes/s, "after what the host did to the file");
+  const clean = file('schedule: "0 9 * * *"\nmode: auto\nmax_runs: 3');
+  assert.deepEqual(await skillFileAsWritten({ ...own, content: clean }, none), { content: clean, note: "", born: true }, "a file with nothing to note is told nothing more than before");
+});

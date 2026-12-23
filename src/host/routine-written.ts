@@ -39,7 +39,7 @@ import { urgencyOf } from "./event-urgency.ts";
 import { NO_END_NOTE } from "./routine-end.ts";
 import { reportTargetProblem } from "./routine-resolve.ts";
 import { skillSlugOf } from "./skill-provenance.ts";
-import { parseSkillFile, SKILL_FILENAME, skillFrom } from "./skills.ts";
+import { authoringHints, parseSkillFile, SKILL_FILENAME, skillFrom } from "./skills.ts";
 import { rewriteFrontmatter, stampTemplateWrite } from "./template.ts";
 import type { SkillProvenance } from "./skill-provenance.ts";
 import type { ToolOutcome } from "./tool-outcome.ts";
@@ -125,10 +125,18 @@ function withoutNewUrgency(prior: string | undefined, content: string): string |
  * (INV-3469). A write that succeeded and a skill that loads are two facts, and the host knows both here: the reading
  * is the loader's own (`skillFrom`), so the sentence is the one the skills page shows. A file that will not load is
  * never said to have started anything; what the host did to the file (the urgency line it took out) is still said.
+ * A file that loads is told what the loader noted about it, when it noted anything.
  */
 export function noteAsLoaded(slug: string, content: string, note: string | undefined): string | undefined {
-  const read = skillFrom(slug, parseSkillFile(content));
-  if (!("problem" in read)) return note;
+  const parsed = parseSkillFile(content), read = skillFrom(slug, parsed);
+  if (!("problem" in read)) {
+    // What the skills page shows for this file (INV-3470), and the wording hints the loader keeps for a file stamped
+    // `authored_by`: this write is an agent's whether or not the file says so. Advice: nothing here stops anything.
+    const hints = parsed.meta.authored_by ? [] : authoringHints(parsed).map(hint => `${slug}: ${hint}`);
+    const advice = [...(read.note?.split("\n") ?? []), ...hints];
+    const said = advice.length > 0 ? `The host loads this file and notes (advice, nothing is refused):\n${advice.map(line => `- ${line}`).join("\n")}` : undefined;
+    return [note, said].filter(Boolean).join("\n\n") || undefined;
+  }
   const unloaded = `The file is written, and the host does not load it as it stands: ${read.problem}\n` +
     "Until that is fixed it is not in the skill index, and no schedule or trigger in it fires.";
   return note?.startsWith(URGENCY_NOTE) ? `${URGENCY_NOTE} ${unloaded}` : unloaded;
