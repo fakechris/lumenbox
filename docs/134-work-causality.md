@@ -132,6 +132,38 @@ distinct decisions, no contradiction (input and output are attached to INV-3507)
 is among the observations to show that it changes no decision. The check proves consistency only;
 that the observations are available is argued below, and enforcement is the implementation's to show.
 
+## Two invariants over time
+
+The table decides one moment: the arrival. It says nothing about what happens to a result after it
+was kept, and all 192 combinations agreeing does not show that a sequence of events ends well. The
+first fix made under this document decided the arrival rightly and still lost the result, because
+the queue's cleanup asked a different question a moment later. Two invariants close that.
+
+1. **What was kept stays kept.** Once the host has reliably received a result, whose it is does not
+   lapse with the focus or with the request's generation. Whether it may be read now, and what may
+   run because of it, are judged again each time; the kept fact is not. Every later stage — the
+   queue, its cleanup, recovery at start, the read — asks ownership the same way the arrival did,
+   and drops a kept result only for what would have refused it on arrival: the request answered,
+   stopped, of an earlier epoch, or unknown.
+2. **Open work is bound to the one who runs it.** That an obligation is still open shows only that
+   the work has not ended. To go on under the request, an execution must match all three: the work
+   (this obligation), the one running it (who it was issued to, in the context it runs in), and the
+   authority that holds now. A name that happens to equal an open hold gives nothing.
+
+### Orders of events, not only combinations
+
+Each fix under this document carries its path through these orders, on the real bus, focus and
+inbox, with read timing held by the test:
+
+| Order | Must hold |
+|---|---|
+| arrive → switch → read | still kept; read as a notice of its request |
+| arrive → switch → take up again → read | still kept; read under the request as it is now |
+| arrive → withdraw (stop, epoch) → read | nothing kept, nothing started |
+| arrive → restart → recover (with and without a switch before) | found again, once |
+| settle → replay → ask again | the replay settles nothing; the new errand is a new obligation |
+| same request, another participant, the same local name | no authority from the name |
+
 ### What the obligation's own execution may do
 
 The other half of the reviewer's caution on the Fork fix: replacing the stamp by the request id
@@ -141,7 +173,7 @@ everywhere would hand a fork child, or a late notice, whatever the request may d
 |---|---|---|
 | The owner's turn | the request, current generation, focus on it | as today (`valid` for owner and members) |
 | A member answering a delegation | the open delegation | the delegation is open, wherever the focus is and whatever the generation (shipped, #1673) |
-| A fork child, a watched command | its open obligation | the obligation is open and the request stands; with at most what `issued` gave, narrowed by what the holder has now. Today a fork child loses this the moment the focus moves: two gates (`lineageCurrent`, the box guard) ask `valid` at the stamp's generation |
+| A fork child, a watched command | its open obligation, as the one it was issued to | the obligation is open, it is this participant's to run, and the request stands; with at most what `issued` gave, narrowed by what the holder has now. Today a fork child loses this the moment the focus moves: two gates (`lineageCurrent`, the box guard) ask `valid` at the stamp's generation |
 | A turn opened by a returned result | the request, current generation | row 1 or 2 only; under row 3 or 4 there is no such turn |
 | Anything whose request was stopped, or whose epoch passed | — | never |
 
