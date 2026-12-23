@@ -16,12 +16,14 @@ import { recordIsFor, recordUnowned } from "../host/turn-principal.ts";
  * (`recordUnowned`). Nobody can act on that work as theirs, and it must still be something somebody can take off the lists
  * (INV-3422). Ending it is an administrative act and is recorded as one, with who did it. An Admin does not answer it, accept
  * it, put it off or move it: those are its person's, and saying them for somebody who is gone would write a verdict nobody gave.
+ * An installation with one person has nobody who is gone: there the Admin is the operator, for every write, as before.
  */
 export function taskActor(
   task: { requester: string } | undefined, person: string | undefined, role: string,
-  principals: Parameters<typeof recordUnowned>[0], agents: { has(id: string): boolean }, ending = false,
+  principals: Parameters<typeof recordIsFor>[0], agents: { has(id: string): boolean }, ending = false,
 ): string {
-  if (ending && task !== undefined && role === "admin" && recordUnowned(principals, task.requester, id => agents.has(id))) return "web";
+  // On a one-person installation the operator's page is that person: one person holds every name, a record's old spelling included.
+  if ((ending || principals.installation().mode === "single-machine") && task !== undefined && role === "admin" && recordUnowned(principals, task.requester, id => agents.has(id))) return "web";
   return person ?? "web";
 }
 

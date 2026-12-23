@@ -34,7 +34,8 @@ test("the page is told a goal can be picked up by the rule the press is held to:
 // A member signed in on the web drops, updates and objects to their own task under their roster id, which is what a task keeps (INV-2971, INV-3420).
 test("a person acts on a task as their roster person, whichever sign-in the session is", () => {
   const web = "web:ana@example.test";
-  const roster = { list: () => [{ id: "p-ana" }, { id: "p-bo" }], byId: (id: string) => ["p-ana", "p-bo"].includes(id) ? { id } : undefined } as never, agents = { has: (id: string) => id === "vic" };
+  let mode = "organisation";
+  const roster = { list: () => [{ id: "p-ana" }, { id: "p-bo" }], byId: (id: string) => ["p-ana", "p-bo"].includes(id) ? { id } : undefined, installation: () => ({ mode }) } as never, agents = { has: (id: string) => id === "vic" };
   const as = (requester: string, person: string | undefined, role = "driver", ending = true) => taskActor({ requester }, person, role, roster, agents, ending);
   assert.equal(as("p-ana", "p-ana"), "p-ana", "asked by the roster id: any sign-in of hers acts as it");
   assert.equal(as(web, "p-ana"), "p-ana", "a task that kept this sign-in is not matched by it: the name may have been somebody else's then");
@@ -43,6 +44,8 @@ test("a person acts on a task as their roster person, whichever sign-in the sess
   assert.deepEqual([as(web, "p-bo", "admin"), as("p-ana", "p-bo", "admin"), as("vic", "p-bo", "admin"), as("host", "p-bo", "admin")], ["web", "p-bo", "p-bo", "p-bo"],
     "only for a requester that is no member, no agent and not the host");
   assert.equal(as(web, "p-bo", "admin", false), "p-bo", "and only to end it: any other write is the Admin's own, and is refused as anyone's would be");
+  mode = "single-machine";
+  assert.equal(as(web, "p-bo", "admin", false), "web", "an installation with one person has nobody who is gone: its person is the operator for every write");
 });
 
 test("a request waiting on a name no member holds: an Admin ends it, from the page and the phone, and does nothing else with it; nobody else does (INV-3434)", async () => {
