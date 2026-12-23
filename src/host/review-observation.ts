@@ -38,7 +38,15 @@ export function reviewNotice(recent: RoutineRun[], conversation: string, eligibl
     progress.carried === prior.followup.progress.carried && main === prior.followup.main && attachment === prior.followup.attachment) return "";
   const split = progress?.carried === undefined ? "" : ` (${progress.remaining - progress.carried} current, ${progress.carried} carried)`;
   const observed = progress ? ` Last observed work version ${progress.version}, remaining ${progress.remaining}${split} (may have changed).` : "";
+  const samples: number[] = [];
+  for (const run of windows.slice(0, 3)) {
+    if (!within(run) || !run.followup?.progress?.remaining) break;
+    samples.push(run.followup.progress.remaining);
+  }
+  const trial = samples.length < 2 ? "" :
+    `Recent windows reported unfinished work (newest first: ${samples.join(", ")}). Verify scope and overlap before comparing. ` +
+    "Identify the bottleneck from tool results, test one reversible change against the previous method, and record evidence, counterevidence and what to check next. ";
   return `\n\n[Prior window] Main delivery: ${main}. Attachment: ${attachment ?? "not recorded"}.${observed} ` +
-    "Check current evidence for unresolved work or delivery gaps. Test an alternative explanation and adjust the method if useful. " +
+    trial + "Check current evidence for unresolved work or delivery gaps. Test an alternative explanation and adjust the method if useful. " +
     "Do not replay writes or change approvals. Continue the current task even if prior evidence is unavailable.";
 }
