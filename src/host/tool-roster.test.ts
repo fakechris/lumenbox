@@ -180,3 +180,22 @@ test("UseMcpTool keeps task autonomy on the target: L4 coordination and L2 obser
   assert.equal((await call("server__forged")).isError, true);
   assert.equal((await call("")).isError, true);
 });
+
+test("an offered lookup is usable without granting execution or parent reporting to the child", async () => {
+  let active = true;
+  const owner = { id: "run", state: "taken", toolScope: ["bash"] };
+  const context = {
+    agent: { id: "a1", profile: { name: "Ada" } }, registry: {}, bus: {},
+    routineParent: { agentId: "a1", conversation: "routine/demo", runId: "run" },
+    routineOriginOf: () => owner, childTools: ["bash"], offeredTools: [{ name: "FindMcpTool" }], deferredTools: [],
+    executionCheck: { current: () => active, tools: () => ["bash"] },
+  } as unknown as Parameters<typeof dispatchTool>[2];
+  const find = (tool: string) => dispatchTool("FindMcpTool", { tool }, context);
+  assert.match((await find("ReportRoutineOutcome")).text, /parent records/);
+  assert.match((await find("Checkpoint")).text, /No match/);
+  assert.match((await dispatchTool("ReportRoutineOutcome", {}, context)).text, /parent records/);
+  assert.match((await dispatchTool("write_file", {}, context)).text, /outside/);
+  assert.match((await dispatchTool("UseMcpTool", { tool: "write_file" }, context)).text, /outside/);
+  active = false;
+  assert.match((await find("Checkpoint")).text, /no longer active/);
+});

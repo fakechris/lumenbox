@@ -1842,7 +1842,7 @@ export class Orchestrator {
       client: runtime.client, fallbacks,
       registry: this.registry,
       files: this.files,
-      routineRunOf: (c, id) => this.scheduler.liveRunIn(c, id),
+      ...this.scheduler.turnReads(agent.id, agentBoxId, this.registry),
       claims: this.claims,
       bus: this.bus,
       box: this.boxFor(agent.id),

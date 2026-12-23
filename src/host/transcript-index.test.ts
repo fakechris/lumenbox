@@ -213,3 +213,28 @@ test("the page's search is the same index, read as a person who may read some bo
     f.done();
   }
 });
+
+test("scheduled conversations and their forks are indexed under the same visibility rules", () => {
+  const f = fixture(), index = f.index();
+  try {
+    for (const thread of ["routine/demo", "fork/routine/demo-1", "fork/main-1"]) {
+      f.registry.appendTranscript(f.nova.id, said("selected artifact", 1), thread);
+    }
+    const query = { words: "selected artifact" };
+    assert.equal(index.search(f.registry, f.sameBox(f.rex.id), query).hits.length, 0);
+    const hits = index.search(f.registry, f.sameBox(f.ada.id), query).hits;
+    assert.deepEqual(hits.map(h => h.conversation).sort(), ["fork/main-1", "fork/routine/demo-1", "routine/demo"]);
+  } finally { index.close(); f.done(); }
+});
+
+test("a short search schedules indexing even when the caller does not ask again", async () => {
+  let tick = 0;
+  const f = fixture(), index = f.index({ now: () => ++tick });
+  try {
+    f.registry.appendTranscript(f.nova.id, person("waiting for index"), "routine/test");
+    const first = index.search(f.registry, () => true, { words: "waiting", budgetMs: 0 });
+    assert.ok(first.incomplete?.behind);
+    await new Promise(resolve => setTimeout(resolve, 600));
+    assert.equal(index.refresh(f.registry, 0), 0);
+  } finally { index.close(); f.done(); }
+});

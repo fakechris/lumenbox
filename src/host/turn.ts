@@ -395,6 +395,7 @@ export interface TurnDeps {
   /** The template this turn installs, when it is an imported bot's setup turn (docs/29). */
   templateSetup?: string;
   templates?: ToolContext["templates"];
+  ownRuns?: (slug: string) => string;
   routineRunOf?: (conversation: string, workId?: string) => (import("./routine-outcome.ts").RoutineRunMarks & { id: string }) | undefined;
   /** Lifecycle hooks in Claude Code's dialect (hooks.ts). Absent means none are configured. */
   hooks?: HookRunner;
@@ -3231,7 +3232,7 @@ ${outcome.text}`;
             ...(deps.acpDelegates !== undefined ? { acpDelegates: deps.acpDelegates } : {}),
             ...(deps.boxKind !== undefined ? { boxKind: deps.boxKind } : {}), ...(deps.boxWorkDir !== undefined ? { boxWorkDir: deps.boxWorkDir } : {}), ...(deps.boxEngines !== undefined ? { boxEngines: deps.boxEngines } : {}),
             allowedMcpTools: () => currentAllowedMcp().map(tool => tool.name),
-            deferredTools: deferred, offeredTools: tools,
+            deferredTools: deferred, offeredTools: tools, ownRuns: isolated ? undefined : deps.ownRuns,
             ...(deps.templateSetup !== undefined ? { templateSetup: deps.templateSetup } : {}),
             ...(deps.templates !== undefined ? { templates: deps.templates } : {}),
             turnId,
