@@ -173,7 +173,7 @@ function memoryBox(files: Map<string, string>, overrides: Partial<BoxClient> = {
     writeFile: async (path: string, content: string, reportPath?: string) => {
       files.set(path, content);
       wrote?.(path, content, reportPath); // after the write has landed: throwing here is an acknowledgement that never arrived
-      return { path, bytes: content.length };
+      return { path, bytes_written: Buffer.byteLength(content) };
     },
     readFile: overrides.readFile ?? (async (path: string) => {
       const content = files.get(path);

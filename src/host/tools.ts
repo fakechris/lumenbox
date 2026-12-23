@@ -3391,7 +3391,10 @@ async function invokeTool(name: string, input: Record<string, unknown>, context:
       const standingWritten = standingFileOf(path, context.agent.id, standingRoot(boxOf(context)));
       const writeCap = standingWritten === undefined ? undefined : capRefusal(standingWritten, written, workDir(boxOf(context)));
       if (writeCap !== undefined) return { text: writeCap, isError: true };
+      const remember = /\.md$/i.test(path) && reportRead(context, path);
       const result = await box.writeFile(path, written, gated.request.reportPath);
+      if (remember && result.path === path && result.bytes_written === Buffer.byteLength(written))
+        remember({ path, content: written, truncated: false });
       if (standingWritten !== undefined) writeStandingFromAgent(context.registry.dirFor(context.agent.id), context.agent.profile.name, standingWritten, written);
       // Its own write is the newest thing it has seen, so writing twice in a row is not a conflict
       // with itself.

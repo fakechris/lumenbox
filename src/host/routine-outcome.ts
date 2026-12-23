@@ -59,7 +59,7 @@ export function routineOutcomeToolDefinition(): Anthropic.Tool {
           description: "Final structured outcome, or inspect for a read-only view of the current permission snapshot.",
         },
         alertIds: { type: "array", items: { type: "string" }, description: "Alert IDs covered by this outcome only. For partial work name only those handled, or only those needing help." },
-        mainReport: { type: "string", description: "To main: latest full Markdown read_file path for body and copy. Also for blocked/failed on scheduled always reports." },
+        mainReport: { type: "string", description: "To main: latest full .md read_file or write_file path for body and copy. Scheduled always includes blocked/failed." },
         needsHuman: { type: "string", enum: Object.keys(helpText), description: "Only for blocked. Omit reason. Never ask for credentials in chat." },
         question: { type: "string", description: "Required for risk and input. Lead with one action only the person can take, then evidence, recommendation and consequence. Local only. No secrets." },
         separateInput: { type: "boolean", description: "True only if input is needed in addition to an existing Outbox approval." },

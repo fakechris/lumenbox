@@ -5,7 +5,7 @@ import type { RoutineRunMarks } from "./routine-outcome.ts";
 import type { ToolContext } from "./tools.ts";
 import type { ReadFileResult } from "../protocol/index.ts";
 
-// Reuse a read the agent already made. No new file authority, directory scan or
+// Reuse a full read or acknowledged whole-file write. No new file authority, directory scan or
 // second read after the file may have changed. Only the live run holds the copy.
 type Report = { path: string; name: string; text: string; progress?: Observation };
 type Slot = { observed?: { path: string; progress: Observation }; always: boolean; read?: Report; selected?: Report | false };
@@ -22,13 +22,13 @@ export function reportRead(context: Pick<ToolContext, "conversation" | "routineR
   if (!slot) return;
   if (/(?:^|\/)progress\.json$/.test(path)) {
     delete slot.observed;
-    return (file: ReadFileResult) => {
+    return (file: Omit<ReadFileResult, "total_lines">) => {
       const progress = !file.truncated && observedProgress(file.content);
       if (progress) slot.observed = { path: file.path, progress };
     };
   }
   delete slot.read;
-  return (file: ReadFileResult) => {
+  return (file: Omit<ReadFileResult, "total_lines">) => {
     if (file.truncated || !file.content.trim() || !/\.md$/i.test(file.path)) return;
     const redact = outboundRedactor([...(context.vault?.heldValues() ?? []), ...hostTokens()]);
     const name = redact(file.path.split("/").pop()!);
@@ -48,7 +48,7 @@ export function chooseMainReport(run: RoutineRunMarks, path: unknown): string {
   return slot.selected
     ? " The host will use the selected Markdown in main. No need to copy it. Do not claim delivery."
     : outcome !== "done" ? " No matching read. Only the run status will reach main."
-    : " No matching full Markdown read. Your final text will go to main. Include the report and links there.";
+    : " No matching full Markdown read or write. Your final text will go to main. Include the report and links there.";
 }
 
 export function selectedMainReport(run: RoutineRunMarks | undefined) {

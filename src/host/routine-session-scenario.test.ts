@@ -423,20 +423,20 @@ test("a blocked scheduled report gives its owner one status across restart and k
   rmSync(dir, { recursive: true, force: true });
 });
 
-test("main can use a reviewed Markdown read, keep the links on replay and fall back without sending a stale file", async () => {
+for (const tool of ["read_file", "write_file"]) test(`main can use a full Markdown ${tool} and fall back without a stale file`, async () => {
   const { readSent } = await import("./task-deliverables.ts");
   const { toDisplayEntries } = await import("../web/transcript.ts");
   const { RoutineResultLedger } = await import("./routine-resolve.ts");
-  const dir = tempDir("edition-"), path = "/home/box/work/edition.md", report = "See [order](https://example.org/7).\n";
+  const dir = tempDir("edition-"), path = "/home/box/work/edition.md", report = "订单 [order](https://example.org/7).\n";
   const progress = { object: "a".repeat(64), version: 2, remaining: 7 };
   const side = "/home/box/work/progress.json";
   let step = -1;
   const result = await runEpisode({
-    team: [{ name: "Nova" }], says: [], files: { [path]: report, [side]: JSON.stringify({ reviewProgress: progress }) },
+    team: [{ name: "Nova" }], says: [], files: { [path]: tool === "read_file" ? report : "old", [side]: JSON.stringify({ reviewProgress: progress }) },
     script: () => {
       switch (step++) {
         case -1: return { call: "read_file", input: { path: side } };
-        case 0: return { call: "read_file", input: { path } };
+        case 0: return { call: tool, input: tool === "read_file" ? { path } : { path, content: report, overwrite: true } };
         case 1:
         case 3: return { call: "ReportRoutineOutcome", input: { outcome: "done", mainReport: path } };
         case 2: return { say: "Short rewrite without the link." };
@@ -449,7 +449,7 @@ test("main can use a reviewed Markdown read, keep the links on replay and fall b
       assert.ok("schedule" in parsed);
       const world = await routineWorld({ bus, registry, frontId }, dir, () => [
         { slug: "digest", name: "Digest", path: "/home/box/work/skills/digest/SKILL.md", schedule: parsed.schedule,
-          deliver: "main", deliverWhen: "always", allowedTools: ["read_file"], whenIdle: "run" },
+          deliver: "main", deliverWhen: "always", allowedTools: ["read_file", "write_file"], whenIdle: "run" },
       ]);
       const scheduler = world.start();
       const ledger = new RoutineResultLedger(join(dir, "routine-results.jsonl"));

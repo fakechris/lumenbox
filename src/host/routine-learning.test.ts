@@ -118,4 +118,6 @@ test("normal windows recheck changed work once without changing a schedule or re
   assert.deepEqual(prompts.map(p => p.includes("[Prior window]")), [false, true, false, true, false]);
   assert.match(prompts[1]!, /version 3, remaining 8 .*5 current, 3 carried/);
   assert.match(prompts[3]!, /version 4, remaining 8/);
+  assert.match(prompts[3]!, /newest first: 8, 8, 8.*one reversible change/);
+  for (const i of [1,2,4]) assert.doesNotMatch(prompts[i]!, /one reversible change/);
 });
