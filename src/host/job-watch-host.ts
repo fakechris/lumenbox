@@ -1,4 +1,5 @@
 import { resultScope } from "./derived-execution.ts";
+import { atRequest } from "../agents/late-result.ts";
 import type { AgentBus } from "../agents/bus.ts";
 import type { ExceptionLedger } from "./exceptions.ts";
 import { noteJobEnd } from "./exceptions.ts";
@@ -120,11 +121,20 @@ export function createJobWatch(host: WatchHost, box: JobWatchDeps["box"],
     withdraw: (agent, conversation, id, work) => host.bus.withdrawJobReceipt(agent, conversation, id, work),
     wake: async (agent, conversation, text, work, receipts, execution, scope) => {
       if (closed()) throw new Error("the host is stopping"); // not told: the next start brings the notice back
-      await host.registry.withContext(agent, conversation, async () => {
+      return await host.registry.withContext(agent, conversation, async () => {
         const run = execution && host.scheduler?.liveRunIn(scope?.routineParent?.conversation ?? conversation, execution.root);
-        if (execution && (!run || run.execution?.boot !== execution.boot || run.resources?.active === false || run.state !== "taken")) return;
-        if (work && !host.bus.workAttention?.valid(work, agent)) return;
-        const receipt = resultScope(scope, agent, conversation);
+        if (execution && (!run || run.execution?.boot !== execution.boot || run.resources?.active === false || run.state !== "taken")) return "gone";
+        // Whose the end is, before what may run (docs/134): the request the job was started under while it stands, whatever its generation.
+        const board = host.bus.workAttention, back = work && board ? board.arriving(work, agent, work.conversation) : undefined;
+        if (work && board && !back) return "gone";
+        if (back && conversation !== work!.conversation && !board!.acting(work!, agent, conversation)) throw new Error("the work this job was started in cannot take its notice now");
+        if (back?.aside && conversation === work!.conversation) {
+          // Set aside: kept under the request as a notice with nothing to act with, read when the request is taken up again.
+          if (host.bus.deliverSystem(agent, text, conversation, back.work).how !== "queued") throw new Error("the notice could not be kept");
+          return;
+        }
+        if (back && conversation === work!.conversation) work = back.work;
+        const held = resultScope(scope, agent, conversation), receipt = held.childScope && work ? { ...held, childScope: atRequest(held.childScope, work) } : held;
         const owner = receipt.childScope?.routineParent ? undefined : run;
         const id = owner?.id ?? work?.id;
         // An earlier try whose turn never opened left its message queued: this one replaces it.

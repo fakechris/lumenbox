@@ -109,7 +109,8 @@ export interface JobWatchDeps {
   /** The box the job runs on; undefined when none is connected, which ends the watch. */
   box: (agentId?: string) => JobWatchBox | undefined;
   /** Tells the agent, in its conversation, as a host message. */
-  wake: (agentId: string, conversation: string, text: string, work?: WorkStamp, receipts?: JobReceipt[], execution?: WatchedJob["execution"], scope?: WatchedJob["scope"]) => Promise<void>;
+  /** Resolves once the notice has been kept for whoever it is for; `"gone"` when there is nobody to tell any more (the request ended or was stopped). Throws while it could not be kept: the notice stays owed. */
+  wake: (agentId: string, conversation: string, text: string, work?: WorkStamp, receipts?: JobReceipt[], execution?: WatchedJob["execution"], scope?: WatchedJob["scope"]) => Promise<void | "gone">;
   /** Whether the agent's model can answer now; false keeps the notice owed and opens no turn. Absent: always. */
   ready?: (agentId: string, scope?: WatchedJob["scope"]) => Promise<boolean>;
   withdraw?: (agentId: string, conversation: string, jobId: string, work?: WorkStamp) => void;
@@ -502,8 +503,8 @@ export class JobWatch {
     if (!unread.length) return;
     const receipts = unread.map(entry => ({ jobId: entry.job.jobId, note: entry.note }));
     try {
-      await this.deps.wake(job.agentId, job.conversation, mergedEndsNote(receipts.map(r => r.note)), job.work, receipts, job.execution, job.scope);
-      for (const entry of unread) this.paid(entry.job, "told");
+      const how = await this.deps.wake(job.agentId, job.conversation, mergedEndsNote(receipts.map(r => r.note)), job.work, receipts, job.execution, job.scope);
+      for (const entry of unread) this.paid(entry.job, how === "gone" ? "gone" : "told"); // told means a notice was kept, never that one was skipped (INV-3486)
     } catch (error) {
       this.deps.log(`job watch wake for ${job.agentId}: ${error}`);
       for (const { job: { jobId } } of unread) {
