@@ -25,7 +25,9 @@ test("waiting user work survives restart; unrelated priority cannot enter, a gra
     assert.equal(focus.eligible("Mia", "main", peer), true);
     assert.equal(focus.link(stamp, "Stranger", "Mia"), undefined);
     const changed = focus.begin("Mia", "main", [{ ...user("request-2"), steerable: false }])!;
-    assert.notEqual(changed.id, stamp.id); assert.equal(focus.valid(stamp, "Enzo"), false);
+    assert.notEqual(changed.id, stamp.id);
+    // Set aside, not ended (INV-3482): the member it still awaits goes on with what it was asked. Its owner starts nothing under it, and nobody is brought in.
+    assert.deepEqual([focus.valid(stamp, "Enzo"), focus.valid(stamp, "Mia"), focus.link(stamp, "Enzo", "Stranger"), focus.link(stamp, "Mia", "Stranger")], [true, false, undefined, undefined]);
     focus.settle(stamp, "answered"); assert.equal(focus.get("Mia", "main")!.id, changed.id);
     focus.settle(changed, "answered"); assert.equal(focus.eligible("Mia", "main", { ...peer, work: undefined }), true);
   } finally { rmSync(directory, { recursive: true, force: true }); }

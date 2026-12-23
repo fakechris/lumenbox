@@ -341,11 +341,15 @@ export class WorkAttention {
     const value = this.current.get(keyOf(agent, conversation));
     return value && value.epoch === this.epochOf(agent, conversation) ? structuredClone(value) : undefined;
   }
-  private live(stamp: WorkStamp): CurrentWork | undefined {
+  /**
+   * Three separate questions about a request (INV-3482). Focus: is it what its conversation is on now. Identity: is it still
+   * that request, neither ended, stopped nor replaced by a later one. Authority: may this participant act under it. Moving
+   * the focus to another request takes neither the identity of the one before it nor what it had already asked for.
+   */
+  private standing(stamp: WorkStamp): CurrentWork | undefined {
     const value = this.roots.get(stamp.id);
     return !this.terminations.has(stamp.id) &&
       !value?.unresolved &&
-      this.current.get(keyOf(stamp.owner, stamp.conversation))?.id === stamp.id &&
       value?.id === stamp.id &&
       value.generation === stamp.generation &&
       value.epoch === stamp.epoch &&
@@ -357,9 +361,47 @@ export class WorkAttention {
       ? value
       : undefined;
   }
+  private live(stamp: WorkStamp): CurrentWork | undefined {
+    const value = this.standing(stamp);
+    return value && this.current.get(keyOf(stamp.owner, stamp.conversation))?.id === stamp.id ? value : undefined;
+  }
+  /** Set aside: still that request and waiting, while its conversation is on another one. */
+  private aside(stamp: WorkStamp): CurrentWork | undefined {
+    const value = this.standing(stamp);
+    return value && value.status === "waiting" && this.current.get(keyOf(stamp.owner, stamp.conversation))?.id !== stamp.id ? value : undefined;
+  }
+  /**
+   * Whether `participant` may act under this request. Its owner and its members while it has the focus; and, once it is set
+   * aside, only a member it still awaits a result from, who goes on with what it was already asked. Nobody starts anything
+   * new under a request that is set aside: not its owner, and not that member by bringing another in (`link`).
+   */
   valid(stamp: WorkStamp, participant: string): boolean {
     const value = this.live(stamp);
+    if (value) return value.owner === participant || value.peers.includes(participant);
+    return this.aside(stamp)?.awaiting.includes(participant) === true;
+  }
+  /** Whether `participant` belongs to this request, with the focus or set aside: who it is, not what it may do now (`valid`). */
+  member(stamp: WorkStamp, participant: string): boolean {
+    const value = this.live(stamp) ?? this.aside(stamp);
     return !!value && (value.owner === participant || value.peers.includes(participant));
+  }
+  /**
+   * The result of work this request had already asked `from` for, come back after the request was set aside: the request
+   * is no longer owed it. Once: a member it does not await returns nothing. The caller keeps the result under this request
+   * (`noticeOf`); nothing runs under it for that, and its conversation stays on the request it is on.
+   */
+  takeResult(stamp: WorkStamp, from: string, to: string): WorkStamp | undefined {
+    const value = this.aside(stamp);
+    if (!value || to !== value.owner || !value.awaiting.includes(from)) return undefined;
+    value.awaiting = value.awaiting.filter(id => id !== from);
+    this.save();
+    return this.stamp(value);
+  }
+  /** The request a late note from the host belongs to, when it was set aside and is still that request (see `takeResult`). */
+  asideOf(related: WorkStamp | string, owner: string, conversation: string): WorkStamp | undefined {
+    const root = this.roots.get(typeof related === "string" ? related : related.id);
+    const value = root && root.owner === owner && root.conversation === conversation ? this.aside(typeof related === "string" ? this.stamp(root) : related) : undefined;
+    return value && this.stamp(value);
   }
   canSendReceipt(stamp: WorkStamp, owner: string, conversation: string): boolean {
     const work = this.receiptRoot(stamp.id, owner, conversation);
@@ -518,8 +560,8 @@ export class WorkAttention {
   }
   /** A sender cannot invent a root or acquire membership by writing it into its message. */
   link(stamp: WorkStamp, from: string, to: string, expectsResult = true): WorkStamp | undefined {
-    if (!this.valid(stamp, from)) return undefined;
-    const value = this.live(stamp)!;
+    const value = this.live(stamp);
+    if (!value || !this.valid(stamp, from)) return undefined;
     if (!value.peers.includes(to) && to !== value.owner) {
       value.peers.push(to);
     }
@@ -626,7 +668,7 @@ export class WorkAttention {
     }
   }
   release(stamp: WorkStamp, id: string): void {
-    const work = this.live(stamp);
+    const work = this.live(stamp) ?? this.aside(stamp); // what a request set aside was held by ends all the same (INV-3482)
     if (work) {
       work.awaiting = work.awaiting.filter(item => item !== "volatile:" + id);
       this.save();

@@ -496,6 +496,33 @@ way, in the same place (`notifySenders`, bus.ts), saying it was stopped rather t
 Without it a request waited for good on a colleague the host itself had stopped — as it stops what
 runs under a card counted done.
 
+**Focus, identity and authority are three questions about a request (INV-3482).** Focus: is it what
+its conversation is on now. Identity: is it still that request — neither ended, stopped, nor
+replaced by a later generation or a conversation started over. Authority: may this participant act
+under it. `WorkAttention` used to answer all three with the first, so a newer request took from the
+one before it the colleague it had already asked: that colleague's turn was ended at its next step,
+its answer was refused, and the request waited for it for good.
+
+| the request | takes the result of work it had asked for | starts new execution | takes the focus back by itself |
+| --- | --- | --- | --- |
+| current, running | yes | yes | — |
+| current, waiting | yes | under its existing authority | — |
+| set aside, still owed something | yes | no | no |
+| replaced | no | no | no |
+| finished | no | no | no |
+| cancelled | no | no | no |
+
+Set aside is read off the record: still that request, waiting, and not its conversation's current
+one — never off the word it waits on. A member it still awaits goes on with what it was asked
+(`valid`); its owner starts nothing under it and nobody is brought in (`link`). The member's answer
+is taken once (`takeResult`): the debt is cleared, and the answer is kept as a notice of that request
+— carried by the host, saying whose it is, written where the request reads it when it is taken up
+again, with no work to run under and no tools. The same holds for a note of the host's own for such
+a request (`deliverSystem`): it is kept under it. Dropping a late result (INV-2850) is for work that
+ended, was stopped or was replaced. Taking a result is not the work being done: an open card's
+request stays set aside with the answer waiting for its owner, and a done card's request ends by
+its id once nothing is owed (INV-3423).
+
 - *The request.* A turn that fails while opening, or returns before it opens, never reaches the
   place that settles its request. The bus's one exit settles it then: waiting, interrupted, with
   the reason. The fact read is a request still `running` after its own turn ended; a turn that

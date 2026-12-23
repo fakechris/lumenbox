@@ -4,7 +4,7 @@ import { TurnCustody } from "./turn-custody.ts";
 import { TurnExits, unfinishedNote, type StartedTurn } from "./turn-exit.ts";
 import { settleLeftRunning } from "./unopened-turn.ts";
 import { BEGIN_ATTEMPTS, causeOf, COMPLETED, failed, unhandled, type Delivery, type InterruptedBy, type NotStarted, type TurnOutcome } from "./turn-outcome.ts";
-import { messageWorkId, WorkAttention, personMessage, peerWorkConversation, type WorkStamp } from "./work-attention.ts";
+import { messageWorkId, WorkAttention, personMessage, peerWorkConversation, type WorkStamp } from "./work-attention.ts"; import { lateResult, unfinishedMessage } from "./late-result.ts";
 import { validateExecution, type Admission } from "./execution-ref.ts";
 import { issuedHere } from "./principal-root.ts";
 import type { Lane } from "./admission-options.ts";
@@ -231,8 +231,9 @@ export class AgentBus {
     const targetWork = this.workAttention?.get(target.id, MAIN_CONVERSATION);
     if (expectsResult && targetWork && targetWork.status !== "answered" && targetWork.id !== input.work?.id && targetWork.awaiting.includes(input.fromId)) return "Not sent: that member is already waiting for your result. A return dependency would deadlock; finish or send the result without requesting another reply.";
     const work = input.work ? this.workAttention?.link(input.work, input.fromId, target.id, expectsResult) : undefined;
-    if (input.work && !work) return "Not sent: the originating user work is no longer current or this sender was not admitted to it.";
-    const message: InboundMessage = {
+    const late = input.work && !work ? this.workAttention?.takeResult(input.work, input.fromId, target.id) : undefined;
+    if (input.work && !work && !late) return "Not sent: the originating user work is no longer current or this sender was not admitted to it.";
+    const message: InboundMessage = late ? lateResult(late, randomUUID(), SYSTEM_SENDER, fromName, text) : {
       execution: { kind: "derived", source: "peer", id: work?.id ?? input.childScope?.routineParent?.runId ?? input.childScope?.lineage?.id ?? input.childScope?.workId ?? input.fromId },
       admissionKind: expectsResult ? "peer-request" : "peer-notice",
       ...(work ? { work } : {}), ...(!expectsResult ? {informational: true as const} : {}), ...(input.asked === true ? { asked: true as const } : {}),
@@ -342,18 +343,10 @@ export class AgentBus {
       const theirs = inbound
         .filter(message => message.fromId === senderId)
         .map(message => message.id);
-      const work = inbound.find(message => message.fromId === senderId)?.work;
-      if (work) this.workAttention?.link(work, agent.id, senderId);
-      this.enqueue(senderId, {
-        ...(work ? { execution: { kind: "derived", source: "work", id: work.id } as const } : { execution: { kind: "host", source: "notice" } as const, toolScope: [], steerable: false }),
-        ...(work ? { work, conversation: work.conversation } : {}),
-        id: randomUUID(),
-        fromId: SYSTEM_SENDER,
-        fromName: SYSTEM_SENDER,
-        text: unfinishedNote(agent.profile.name, theirs, reason, stopped),
-        priority: false,
-        receivedAt: new Date().toISOString(),
-      });
+      const work = inbound.find(message => message.fromId === senderId)?.work, note = unfinishedNote(agent.profile.name, theirs, reason, stopped);
+      // For a request set aside meanwhile the note is kept under it, as the result would have been (late-result.ts).
+      const late = work && this.workAttention && !this.workAttention.link(work, agent.id, senderId) ? this.workAttention.takeResult(work, agent.id, senderId) : undefined;
+      this.enqueue(senderId, late ? lateResult(late, randomUUID(), SYSTEM_SENDER, agent.profile.name, note) : unfinishedMessage(randomUUID(), SYSTEM_SENDER, note, work));
       void this.wake(senderId);
     }
   }
@@ -619,9 +612,12 @@ export class AgentBus {
    * as what it is: a late report, not an instruction.
    */
   deliverSystem(agentId: string, text: string, conversation: string = MAIN_CONVERSATION, related?: WorkStamp | string, asked?: boolean, wordOf?: string, principalId?: string, options?: SystemOptions): Delivery {
+    // Set aside and still that request: the note is kept under it, a notice with nothing to act with (INV-3482).
+    const aside = related ? this.workAttention?.asideOf(related, agentId, conversation) : undefined;
+    if (aside) { related = undefined; asked = undefined; options = { noticeOf: aside.id, ...(options?.maxTextLength !== undefined ? { maxTextLength: options.maxTextLength } : {}) }; }
     const work = typeof related === "string" ? this.workAttention?.forId(agentId, conversation, related) : related;
     if (related && this.workAttention && (!work || !this.workAttention.valid(work, agentId))) {
-      // Retain a late result for diagnosis, drop it at once, and never reinterpret it as new work. Said as what it is: no sequence (INV-2850).
+      // A late result for work that ended, was stopped or was replaced: retained for diagnosis, dropped at once, never reinterpreted as new work. Said as what it is: no sequence (INV-2850).
       const seq = this.inbox?.admit(agentId, {id: randomUUID(), fromId: SYSTEM_SENDER, fromName: SYSTEM_SENDER, text: clampMessage(text, AGENT_MESSAGE_MAX_LENGTH), priority: false, receivedAt: new Date().toISOString(), conversation, origin: "host:superseded-result", ...(work ? {work} : {})});
       this.inbox?.drop(seq, "superseded"); return { how: "superseded" };
     }
