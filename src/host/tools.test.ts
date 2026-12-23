@@ -339,6 +339,27 @@ test("writing or editing a routine whose schedule cannot be read says the file w
   assert.deepEqual(asked, ["digest"]);
 });
 
+test("writing a skill file returns the loader's reading of it to the author: refused, advised, or nothing to say (INV-3470)", async () => {
+  const files = new Map<string, string>();
+  const box = {
+    readFile: async (at: string) => { const content = files.get(at); if (content === undefined) throw new Error("no such file"); return { path: at, content, truncated: false, total_bytes: content.length }; },
+    writeFile: async (at: string, content: string) => { files.set(at, content); return { path: at, bytes_written: Buffer.byteLength(content) }; },
+  };
+  const context = { agent: { id: "a1", profile: { name: "Vera" } }, registry: {} as never, bus: {} as never, box } as unknown as Parameters<typeof dispatchTool>[2];
+  const write = (slug: string, content: string) => dispatchTool("write_file", { path: `/home/box/work/skills/${slug}/SKILL.md`, content }, context);
+
+  const malformed = await write("empty", "---\nname: Empty\ndescription: Use when nothing is needed.\n---\n");
+  assert.match(malformed.text, /does not load it as it stands: empty: SKILL\.md has no content/);
+  const undescribed = await write("bare", "---\nname: Bare\n---\nDo the thing.\n");
+  assert.match(undescribed.text, /does not load it as it stands: bare: no description/);
+  const above = await write("nightly", "---\nname: Nightly\ndescription: Use when the night report is due.\nschedule: \"0 2 * * *\"\nmode: auto\nmax_runs: 5\n---\nSend the numbers mentioned earlier in this conversation.\n");
+  assert.match(above.text, /^Wrote \d+ bytes to .*SKILL\.md\.\n\nThe host loads this file and notes \(advice, nothing is refused\):\n- nightly: it runs unattended but its body refers to earlier conversation/);
+  const plain = await write("plain", "---\nname: Plain\ndescription: Use when a plain answer is asked for.\n---\nAnswer plainly.\n");
+  assert.match(plain.text, /^Wrote \d+ bytes to \/home\/box\/work\/skills\/plain\/SKILL\.md\.$/, "nothing to note: the receipt it always was");
+  for (const result of [malformed, undescribed, above, plain]) assert.notEqual(result.isError, true, "no write is refused for what the loader says");
+  assert.equal(files.size, 4);
+});
+
 test("a memory kept during a template setup turn is sourced to the template and is about nobody", async () => {
   const root = tempDir("agentbox-tpl-mem-");
   try {

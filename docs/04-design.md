@@ -324,7 +324,10 @@ applies.
 - **A write that succeeded and a skill that loads are said apart (INV-3469).** The result of a tool
   call that writes a skill's own file carries the loader's reading of what was written: when the
   loader refuses the file, the author is told so in the loader's sentence, and is not told the
-  routine started. The write itself is never refused for it.
+  routine started. The write itself is never refused for it. A file that loads is told what the
+  loader noted about it — a description cut in the index, a tool name that is none of ours, the
+  wording hints — as advice, and a file with nothing to note gets the receipt it always got
+  (INV-3470). The hints do not wait for an `authored_by` stamp here: the write is an agent's.
 - **Degrade where a guess is safe, refuse where it is not.** Unknown frontmatter keys are ignored,
   so a newer format does not break an older reader, and the parser itself is happy with a file that
   has no frontmatter at all. But a skill with no `description:` is *refused*, with a message naming
