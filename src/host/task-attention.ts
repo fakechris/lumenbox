@@ -31,12 +31,15 @@ export function holdsConversation(task: Pick<Task, "workRoot">): boolean {
   return root !== undefined && root.cancellation === undefined && root.state.status === "waiting" && (root.state.wait === undefined || WORK_WAITS[root.state.wait]?.custody === true);
 }
 export function taskAttentionChanged(bus: AgentBus, task: Task): void {
-  // A done card's request is settled in the card's own record (request-settlement.ts `settleDoneCard`): the bus reads that record
-  // in, whichever request is the conversation's current one, and looks at what is queued behind it (INV-3423).
-  const own = task.workRoot?.state, held = own && bus.workAttention?.byId(own.id);
-  if (task.status === "done" && task.assigneeId && own && held?.status === "waiting" && (own.status === "answered" || (own.status === "waiting" && own.onDrain !== held.onDrain))) {
-    bus.workAttention!.project(own, true, false);
-    void bus.wake(task.assigneeId);
+  // A done card's request is decided in one place (request-settlement.ts `doneCardDecision`) and written in the card's own
+  // record. Here that record is only read in — whichever request is the conversation's current one — and what is queued behind
+  // it looked at; nothing is decided a second time, so hearing of the same card again changes nothing (INV-3423). A person's
+  // stop on a done card is a cancellation and goes on below.
+  const own = task.workRoot?.state;
+  if (task.status === "done" && own !== undefined && task.workRoot?.cancellation === undefined && task.mandate?.withdrawn === undefined) {
+    const held = bus.workAttention?.byId(own.id);
+    const differs = held !== undefined && (held.status !== own.status || held.wait !== own.wait || held.onDrain !== own.onDrain);
+    if (task.assigneeId && held?.status === "waiting" && own.status !== "running" && differs) { bus.workAttention!.project(own, true, false); void bus.wake(task.assigneeId); }
     return;
   }
   // Execution lifecycle is owned by the root transitions, not inferred from the board — except its end (INV-2676): a card a

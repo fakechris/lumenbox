@@ -166,3 +166,33 @@ test("counted done while its request waits on related work: it goes on waiting f
   assert.equal(reconsider(drained, "w1"), "ended");
   assert.equal(blocked(w), undefined);
 });
+
+test("the listener decides nothing: a done card still owed work keeps waiting, however often the card is heard of again", () => {
+  for (const onDrain of ["answered", "reassess"] as const) {
+    const path = join(tempDir("agentbox-card-end-"), "tasks.jsonl");
+    const w = world(path); w.listen(); // no turn is running: the old listener settled such a request as answered
+    const made = w.store.create({ title: "Collect the quotes", requester: "p-mia", assigneeId: "ada", conversation: "main", workRoot: { automatic: true, state: state("w1", "") } })!;
+    const waiting = state("w1", made.id, { status: "waiting", wait: "dependency", reason: "waiting for related work", onDrain });
+    w.focus.project(waiting, false); w.store.workRoots.save([waiting], []);
+    const read = () => [w.focus.byId("w1")?.status, w.focus.byId("w1")?.wait, w.focus.byId("w1")?.onDrain, w.store.get(made.id)!.workRoot?.state.status];
+    w.store.update(made.id, { status: "done" }, "p-mia");
+    assert.deepEqual(read(), ["waiting", "dependency", "answered", "waiting"], onDrain);
+    // The same card, told of again: a remark, and a second remark.
+    w.store.update(made.id, { note: "thanks" }, "p-mia");
+    w.store.update(made.id, { note: "filed" }, "p-mia");
+    taskAttentionChanged(w.bus, w.store.get(made.id)!);
+    assert.deepEqual(read(), ["waiting", "dependency", "answered", "waiting"], onDrain + ", heard again");
+    assert.notEqual(blocked(w), undefined, "work is still owed: the request is not let go early");
+  }
+});
+
+test("a person's stop on a done card is still a cancellation", () => {
+  const path = join(tempDir("agentbox-card-end-"), "tasks.jsonl");
+  const w = world(path); w.listen();
+  const made = w.store.create({ title: "Collect the quotes", requester: "p-mia", assigneeId: "ada", conversation: "main", workRoot: { automatic: true, state: state("w1", "") } })!;
+  const waiting = state("w1", made.id, { status: "waiting", wait: "dependency", reason: "waiting for related work", onDrain: "reassess" });
+  w.focus.project(waiting, false); w.store.workRoots.save([waiting], []);
+  w.store.update(made.id, { status: "done" }, "p-mia");
+  taskAttentionChanged(w.bus, { ...w.store.get(made.id)!, mandate: { ...(w.store.get(made.id)!.mandate ?? {}), withdrawn: { at: new Date().toISOString(), by: "p-mia", reason: "stop it" } } as never });
+  assert.equal(w.focus.byId("w1")?.status, "cancelled");
+});
