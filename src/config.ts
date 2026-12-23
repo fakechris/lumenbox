@@ -283,7 +283,8 @@ export function agentboxHome(): string {
   // appended to a real ledger. Mature harnesses treat this as fail-closed — Hermes
   // sandboxes HERMES_HOME at import time and deny-lists writes to the real database
   // (tests/conftest.py) — so this refuses, loudly, naming the fix.
-  if (process.env.AGENTBOX_TEST === "1") {
+  // A file run alone (`node --test one.test.ts`) skips the runner that sets AGENTBOX_TEST, so the process is also known by Node's own mark and by its name (INV-3484).
+  if (process.env.AGENTBOX_TEST === "1" || process.env.NODE_TEST_CONTEXT !== undefined || /\.test\.[cm]?[jt]s$/.test(process.argv[1] ?? "")) {
     throw new Error(
       "agentboxHome() was called under test with no AGENTBOX_HOME set. Tests must not " +
         "touch the live installation at ~/.agentbox — pass a temp directory explicitly, " +
