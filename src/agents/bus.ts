@@ -617,10 +617,10 @@ export class AgentBus {
    * as what it is: a late report, not an instruction.
    */
   deliverSystem(agentId: string, text: string, conversation: string = MAIN_CONVERSATION, related?: WorkStamp | string, asked?: boolean, wordOf?: string, principalId?: string, options?: SystemOptions): Delivery {
-    // Set aside and still that request: the note is kept under it, a notice with nothing to act with (INV-3482).
-    const aside = related ? this.workAttention?.asideOf(related, agentId, conversation) : undefined;
-    // It keeps the identity a restart finds it by (`forkReceipt`), and nothing that would let it act.
+    // Whose it is, before what may run (docs/134). Set aside: a notice of its request with nothing to act with (INV-3482). A fork's report, else: a turn under the request as it is now (INV-3505).
+    const back = related ? this.workAttention?.arriving(related, agentId, conversation) : undefined, aside = back?.aside ? back.work : undefined;
     if (aside) { related = undefined; asked = undefined; options = noticeOptions(aside.id, options); }
+    else if (back && options?.forkReceipt) { related = back.work; if (options.childScope) options = { ...options, childScope: atRequest(options.childScope, back.work) }; }
     const work = typeof related === "string" ? this.workAttention?.forId(agentId, conversation, related) : related;
     if (related && this.workAttention && (!work || !this.workAttention.valid(work, agentId))) {
       // A late result for work that ended, was stopped or was replaced: retained for diagnosis, dropped at once, never reinterpreted as new work. Said as what it is: no sequence (INV-2850).

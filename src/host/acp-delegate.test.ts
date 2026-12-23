@@ -458,7 +458,7 @@ test("session dispatch and relay use the active brief and a withdrawal still rea
   const { workBox } = await import("./work-executor.ts");
   const raw = boxOver(f.acp);
   const client = (current: () => boolean) => workBox(raw as never, undefined, "a1", "main", {} as never, undefined,
-    {current, tools: () => ["Delegate"], lineage: { id:"root", participants:[] }}, "Delegate")!;
+    {current, currentAt: current, tools: () => ["Delegate"], lineage: { id:"root", participants:[] }}, "Delegate")!;
   let first = true, next = true;
   try {
     const id = "job-90001111";

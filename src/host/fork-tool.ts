@@ -368,13 +368,15 @@ export function reportWhenDone(
   let read = 0;
   const cancelled = (): boolean => CANCELLED_FORKS.has(target.id);
   const tell = (status: Handoff["status"] | "failed", result: string): void => {
-    const scope = context.pendingWork?.forks?.get(target.id)?.childScope;
-    if (context.executionCheck?.current() === false || (context.routineRunId || scope?.routineParent?.runId) &&
+    const scope = context.pendingWork?.forks?.get(target.id)?.childScope, from = scope?.lineage ? scope.lineage.work : context.work ?? context.workId;
+    // Whose the report is, then what may run (docs/134): set aside it is kept as a notice; taken up again it is read under the request as it is now.
+    const back = from ? bus.workAttention?.arriving(from, agent.id, target.parent) : undefined;
+    if ((!back?.aside && (back ? context.executionCheck?.currentAt(back.work) : context.executionCheck?.current()) === false) || (context.routineRunId || scope?.routineParent?.runId) &&
         (routineOwner(context)?.state !== "taken" || routineOwner(context)?.resources?.active === false)) {
       context.pendingWork?.commit([{ id: target.id, how: "late" }]);
       return;
     }
-    const delivery = bus.deliverSystem(agent.id, parentWakeMessage(target.id, status, result), target.parent, scope?.lineage ? scope.lineage.work : context.work ?? context.workId,
+    const delivery = bus.deliverSystem(agent.id, parentWakeMessage(target.id, status, result), target.parent, from,
       undefined, undefined, scope?.principalId, { ...resultScope(scope, agent.id, target.parent), forkReceipt: target.id });
     context.pendingWork?.commit([{ id: target.id, how: status === "failed" ? "failed" : "late", ...closeNote(delivery) }]);
   };

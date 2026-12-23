@@ -21,7 +21,7 @@ export function workBox(box: BoxClient | undefined, work: WorkStamp | undefined,
     const value=Reflect.get(target,name,target);
     if(typeof value!=="function")return value;
     return async(...args:unknown[])=>{
-      if((work && !bus.workAttention?.valid(work,agentId)) || !currentExecution(check, tool))throw new Error("Work cancelled or superseded before execution");
+      if((work && !bus.workAttention?.acting(work,agentId,conversation)) || !currentExecution(check, tool))throw new Error("Work cancelled or superseded before execution");
       // A verified Box service belongs to the agent, not the opening request.
       if(name==="startJob" && serviceLaunch(args[1] as object)) return value.apply(target,args);
       let recorded: string|undefined;

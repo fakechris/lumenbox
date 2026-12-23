@@ -366,11 +366,6 @@ export class WorkAttention {
     const value = this.request(stamp);
     return value && value.generation === stamp.generation && this.focused(value) ? value : undefined;
   }
-  /** Set aside: still that request and waiting, while its conversation is on another one. */
-  private aside(stamp: WorkStamp): CurrentWork | undefined {
-    const value = this.request(stamp);
-    return value && value.generation === stamp.generation && value.status === "waiting" && !this.focused(value) ? value : undefined;
-  }
   /**
    * Whether `participant` may act under this request. Its owner and its members, at its generation and with the focus. Apart
    * from that only a member holding an open delegation, who goes on with what it was asked wherever the focus is and whatever
@@ -385,6 +380,10 @@ export class WorkAttention {
   member(stamp: WorkStamp, participant: string): boolean {
     const value = this.request(stamp);
     return !!value && (value.owner === participant || value.peers.includes(participant));
+  }
+  /** `valid`, or work the request started and holds under the conversation `held`, while the request stands: a fork goes on with what it was started for wherever the focus is, as a colleague asked does (docs/134). */
+  acting(stamp: WorkStamp, participant: string, held?: string): boolean {
+    return this.valid(stamp, participant) || (held !== undefined && !!this.request(stamp)?.holds?.includes(held));
   }
   /** Whether message `id` is an open delegation of this request to `member`: asked, and not yet answered or closed. */
   asked(stamp: WorkStamp, id: string, member: string): boolean {
@@ -411,11 +410,11 @@ export class WorkAttention {
     const root = this.roots.get(receipt.request), at = new Date().toISOString();
     if (root && receipt.delegations.filter(id => settleDelegation(root, id, receipt.why, at, ref)).length > 0) this.save();
   }
-  /** The request a late note from the host belongs to, when it was set aside and is still that request (see `returning`). */
-  asideOf(related: WorkStamp | string, owner: string, conversation: string): WorkStamp | undefined {
+  /** Whose a late note of the host's is (docs/134): the request it was started under while that request stands, as it is now, whatever its generation has become. `aside` while its conversation is on another one. */
+  arriving(related: WorkStamp | string, owner: string, conversation: string): { work: WorkStamp; aside: boolean } | undefined {
     const root = this.roots.get(typeof related === "string" ? related : related.id);
-    const value = root && root.owner === owner && root.conversation === conversation ? this.aside(typeof related === "string" ? this.stamp(root) : related) : undefined;
-    return value && this.stamp(value);
+    const value = root && root.owner === owner && root.conversation === conversation ? this.request(typeof related === "string" ? this.stamp(root) : related) : undefined;
+    return value && { work: this.stamp(value), aside: !this.focused(value) };
   }
   canSendReceipt(stamp: WorkStamp, owner: string, conversation: string): boolean {
     const work = this.receiptRoot(stamp.id, owner, conversation);

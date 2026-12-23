@@ -2,6 +2,7 @@
  * A WorkStamp is checked by WorkAttention, a goal by its board and a Run by
  * its scheduler. A later turn must never resolve a stale ID to today's work. */
 import type { InboundMessage } from "../agents/bus.ts";
+import { atRequest } from "../agents/late-result.ts";
 import { sameRequest, type WorkStamp } from "../agents/work-attention.ts";
 import { conversationIdFor, MAIN_CONVERSATION } from "../agents/registry.ts";
 import type { ChildScope } from "./child-scope.ts";
@@ -66,9 +67,11 @@ function taskStillHeld(tasks: TaskStore | undefined, id: string, agent: string, 
   return !!task && task.status !== "dropped" && task.mandate?.withdrawn === undefined;
 }
 
-export function lineageCurrent(host: World, lineage: Lineage, target: string, admitted = false): boolean {
+export function lineageCurrent(host: World, lineage: Lineage, target: string, admitted = false, held?: string): boolean {
   if (!lineage.id || !lineage.participants?.length) return false;
-  if (lineage.work && !host.bus.workAttention?.valid(lineage.work, target)) return false;
+  // `held`: the conversation this execution runs in, for work the request started that is still out (INV-3505).
+  const board = host.bus.workAttention, may = !lineage.work || !!board?.acting(lineage.work, target, held);
+  if (!may) return false;
   if (lineage.scheduledBy) {
     const stamp = lineage.scheduledBy, board = host.bus.workAttention, origin = board?.byId(stamp.id);
     if (!origin || !sameRequest(stamp, origin) || origin.unresolved || origin.status === "cancelled" ||
@@ -86,11 +89,11 @@ export function lineageCurrent(host: World, lineage: Lineage, target: string, ad
   return lineage.participants.every(({agent, box}) => host.registry.has(agent) && host.registry.boxOf(agent).id === box &&
     // The one asked about must be allowed to act; those it descends from must still belong to the request, which a request set
     // aside does not take from them (INV-3482).
-    (!lineage.work || !!(agent === target ? host.bus.workAttention?.valid(lineage.work, agent) : host.bus.workAttention?.member(lineage.work, agent))));
+    (!lineage.work || (agent === target ? may : !!board?.member(lineage.work, agent))));
 }
 
-export function parentCurrent(host: World, agent: string, scope: ChildScope) {
-  if (scope.lineage && (!lineageCurrent(host, scope.lineage, agent) ||
+export function parentCurrent(host: World, agent: string, scope: ChildScope, held?: string) {
+  if (scope.lineage && (!lineageCurrent(host, scope.lineage, agent, false, held) ||
     scope.lineage.participants.some(parent => host.policy?.isStopped(parent.agent)))) return false;
   const parent = scope.routineParent;
   if (!parent) return true;
@@ -102,6 +105,8 @@ export interface ExecutionCheck {
   lineage: Lineage;
   automaticRoot?: boolean;
   current(): boolean;
+  /** The same checks with the request read as it is now: what a turn opened under it by a returning result could do (docs/134). */
+  currentAt(work: WorkStamp): boolean;
   tools(): readonly string[] | undefined;
 }
 
@@ -124,22 +129,23 @@ export function bindExecution(host: World, agent: string, conversation: string, 
   // Let in once, by the strict reading; after that its own task ending as done does not put it out (INV-3282). The mark is
   // this object's: an execution rebuilt after a restart, or a new one on the same task, is read strictly again.
   let admitted = false;
-  const valid = () => {
-    if (scope && !parentCurrent(host, agent, scope)) return false;
+  const valid = (at?: WorkStamp) => {
+    const moved = at && source && at.id === source.id && at.owner === source.owner && at.conversation === source.conversation && at.epoch === source.epoch ? at : undefined;
+    if (scope && !parentCurrent(host, agent, moved ? atRequest(scope, moved) : scope, conversation)) return false;
     if (prior?.work && first.work && !sameRequest(prior.work, first.work)) return false;
     if (root && host.routineRunOf) {
       const run = host.routineRunOf(conversation, root);
       if (!run || run.id !== root || run.state !== "taken" || run.resources?.active === false) return false;
     }
     // Only its own task is read this way: a task it inherited from the execution it derives from is still that one's to hold.
-    const current = lineageCurrent(host, lineage, agent, admitted && !prior?.task);
-    if (current) admitted = true;
+    const current = lineageCurrent(host, moved ? { ...lineage, work: moved } : lineage, agent, admitted && !prior?.task, conversation);
+    if (current && !moved) admitted = true;
     return current;
   };
   const card = lineage.task && host.tasks?.get(lineage.task.id);
   const automaticRoot = !!card?.workRoot?.automatic && !!source && source.taskId === card.id &&
     sameRequest(card.workRoot.state, source) && !prior;
-  return { lineage, automaticRoot, current: valid, tools: () => participants.reduce<readonly string[] | undefined>(
+  return { lineage, automaticRoot, current: () => valid(), currentAt: valid, tools: () => participants.reduce<readonly string[] | undefined>(
     (tools, participant) => narrowTools(tools, currentTools(host, participant.agent, participant.conversation)), scope?.tools) };
 }
 

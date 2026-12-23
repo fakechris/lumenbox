@@ -131,7 +131,7 @@ test("blank foreground service names do not launch jobs or bypass a revoked exec
     assert.equal(result.outcome, "refused");
     assert.match(result.text, /omit service/i);
   }
-  const revoked = { lineage: { id: "revoked", participants: [] }, current: () => false, tools: () => ["bash"] };
+  const revoked = { lineage: { id: "revoked", participants: [] }, current: () => false, currentAt: () => false, tools: () => ["bash"] };
   assert.equal((await dispatchTool("bash", input, { ...context, executionCheck: revoked })).outcome, "refused");
   assert.deepEqual(sent, []);
   for (const command of ["echo probe", "sh -c 'echo probe'"]) {
