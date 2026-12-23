@@ -50,6 +50,8 @@ export interface Owing {
   delegations?: Delegation[];
   /** Things that live only in this process and hold the request while they run (a background job): gone at a restart. */
   holds?: string[];
+  /** Whose each hold is, when it is work somebody runs (a fork, by the agent that started it): what may go on under the request is that work, run by that one (docs/134). */
+  heldBy?: Record<string, string>;
 }
 
 const VOLATILE = "volatile:";
@@ -122,10 +124,11 @@ export function closeDelegations(work: Owing, why: "request-cancelled" | "reques
   return open.length > 0;
 }
 
-export function hold(work: Owing, id: string): boolean {
+export function hold(work: Owing, id: string, by?: string): boolean {
   work.holds ??= [];
   if (work.holds.includes(id)) return false;
   work.holds.push(id);
+  if (by !== undefined) work.heldBy = { ...work.heldBy, [id]: by };
   work.awaiting = awaitingOf(work);
   return true;
 }
@@ -133,14 +136,18 @@ export function hold(work: Owing, id: string): boolean {
 export function release(work: Owing, id: string): boolean {
   if (!work.holds?.includes(id)) return false;
   work.holds = work.holds.filter(item => item !== id);
+  if (work.heldBy) { const { [id]: _gone, ...rest } = work.heldBy; work.heldBy = rest; }
   work.awaiting = awaitingOf(work);
   return true;
 }
 
+/** Whether `id` is open work of this request that `by` runs: the hold is open and it is that one's. A hold alone says only that something is still out. */
+export const holds = (work: Pick<Owing, "holds" | "heldBy">, id: string, by: string): boolean => !!work.holds?.includes(id) && work.heldBy?.[id] === by;
+
 /** At a restart what lived only in the process is gone. Whether anything was dropped. */
 export function dropHolds(work: Owing): boolean {
   if (!work.holds?.length) return false;
-  work.holds = [];
+  work.holds = []; work.heldBy = undefined;
   work.awaiting = awaitingOf(work);
   return true;
 }

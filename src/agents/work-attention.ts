@@ -4,7 +4,7 @@ import { dirname } from "node:path";
 import { createHash } from "node:crypto";
 import type { InboundMessage } from "./admitted-message.ts";
 import type { AgentRegistry } from "./registry.ts";
-import { adopt, closeDelegations, delegate, dropHolds, hold, openDelegations, owedBy, release, settleDelegation, validDelegations, type Delegation } from "./delegations.ts";
+import { adopt, closeDelegations, delegate, dropHolds, hold, holds, openDelegations, owedBy, release, settleDelegation, validDelegations, type Delegation } from "./delegations.ts";
 
 export interface WorkStamp {
   id: string;
@@ -97,7 +97,7 @@ export interface CurrentWork extends WorkStamp {
   /** Derived from `delegations` and `holds` (delegations.ts), kept for its readers; nothing writes it but that file. */
   awaiting: string[];
   delegations?: Delegation[];
-  holds?: string[];
+  holds?: string[]; heldBy?: Record<string, string>;
   executions?: { agentId: string; conversation: string }[];
   /** What the owner told the person while working on it (Tell, INV-1853), newest last. Never a status: telling is not answering. */
   told?: { at: string; text: string }[];
@@ -381,9 +381,9 @@ export class WorkAttention {
     const value = this.request(stamp);
     return !!value && (value.owner === participant || value.peers.includes(participant));
   }
-  /** `valid`, or work the request started and holds under the conversation `held`, while the request stands: a fork goes on with what it was started for wherever the focus is, as a colleague asked does (docs/134). */
+  /** `valid`, or `participant` running, in the conversation `held`, work this request started that is still out and is its own to run, while the request stands: a fork goes on wherever the focus is, as a colleague asked does (docs/134). */
   acting(stamp: WorkStamp, participant: string, held?: string): boolean {
-    return this.valid(stamp, participant) || (held !== undefined && !!this.request(stamp)?.holds?.includes(held));
+    return this.valid(stamp, participant) || (held !== undefined && this.member(stamp, participant) && holds(this.request(stamp)!, held, participant));
   }
   /** Whether message `id` is an open delegation of this request to `member`: asked, and not yet answered or closed. */
   asked(stamp: WorkStamp, id: string, member: string): boolean {
@@ -677,9 +677,9 @@ export class WorkAttention {
     const work = this.forId(agent, conversation, id);
     return work ? { work, conversation } : undefined;
   }
-  hold(stamp: WorkStamp, id: string): void {
+  hold(stamp: WorkStamp, id: string, by?: string): void {
     const work = this.live(stamp);
-    if (work && hold(work, id)) this.save();
+    if (work && hold(work, id, by)) this.save();
   }
   release(stamp: WorkStamp, id: string): void {
     const work = this.request(stamp); // what held a request ends all the same, wherever the focus is (INV-3482)

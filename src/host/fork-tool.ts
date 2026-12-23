@@ -380,7 +380,7 @@ export function reportWhenDone(
       undefined, undefined, scope?.principalId, { ...resultScope(scope, agent.id, target.parent), forkReceipt: target.id });
     context.pendingWork?.commit([{ id: target.id, how: status === "failed" ? "failed" : "late", ...closeNote(delivery) }]);
   };
-  if (context.work) bus.workAttention?.hold(context.work, target.child);
+  if (context.work) bus.workAttention?.hold(context.work, target.child, agent.id);
   return bus
     .runExclusive(agent.id, { conversation: target.child })
     .then(async () => {
@@ -864,7 +864,7 @@ export async function runForkTool(input: Record<string, unknown>, context: ToolC
   });
 
   if (background) {
-    if (context.work) for (const child of children) context.bus.workAttention?.hold(context.work, child);
+    if (context.work) for (const child of children) context.bus.workAttention?.hold(context.work, child, context.agent.id);
     for (const [index, run] of runs.entries()) {
       void run.then(async text => {
         const forkId = ids[index];

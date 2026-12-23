@@ -14,7 +14,7 @@
  * at start settles its own again, so a process that ended between the two leaves neither a lost result nor a debt nobody can pay.
  */
 import type { InboundMessage } from "./admitted-message.ts";
-import type { WorkReturning, WorkStamp } from "./work-attention.ts";
+import type { WorkAttention, WorkReturning, WorkStamp } from "./work-attention.ts";
 
 /** What the owner reads: whose word it is — the result, or that the colleague's turn ended without one — and that it belongs to the request set aside, before the result itself. */
 export const lateResultText = (fromName: string, text: string): string =>
@@ -64,4 +64,21 @@ export function noticeOptions(noticeOf: string, options?: { forkReceipt?: string
     noticeOf, ...(options?.forkReceipt ? { forkReceipt: options.forkReceipt } : {}),
     ...(options?.maxTextLength !== undefined ? { maxTextLength: options.maxTextLength } : {}),
   };
+}
+
+/**
+ * A result the host has kept, met again in its queue after the request it belongs to moved on (docs/134). Whose it is was
+ * decided when it was kept and does not lapse with the focus or the generation: while the request stands (`back`) the result
+ * stays, read at the request as it is now. With the focus, under the request's present stamp; set aside, as a notice of the
+ * request with nothing to act with — the same two readings a result gets when it arrives. Undefined when the request is gone.
+ */
+export function keptResult<T extends InboundMessage>(message: T, attention: Pick<WorkAttention, "arriving">, owner: string, system: string): T | undefined {
+  const back = message.work && (message.forkReceipt || message.settles) ? attention.arriving(message.work, owner, message.work.conversation) : undefined;
+  if (!back) return undefined;
+  if (!back.aside) return { ...message, work: back.work, ...(message.childScope ? { childScope: atRequest(message.childScope, back.work) } : {}) };
+  const rest = { ...message };
+  delete rest.work; delete rest.childScope; delete rest.asked;
+  return message.settles && message.fromId !== system
+    ? { ...rest, ...lateResult(back.work, message.id, system, message.settles, message.fromName, message.text), receivedAt: message.receivedAt }
+    : { ...rest, execution: { kind: "host", source: "notice" }, toolScope: [], steerable: false, noticeOf: back.work.id };
 }
