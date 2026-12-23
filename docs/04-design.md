@@ -990,3 +990,17 @@ words: which tools, which limit, and that each refusal applied to that call alon
 in that record is the model's text, so it is kept only when it is shaped like a tool name and is
 otherwise recorded as unrecognised. That line is diagnosis. It lends the parent nothing and
 offers the child nothing.
+
+**A closed route tells its engine why (INV-3474).** A delegated engine reaches our tools through
+a per-job route, and the route can close while the engine still runs: the work was cancelled, the
+agent was paused, a tool server it named was replaced, the lease or the ceiling ran out, the job
+ended. The engine's next call used to get the stranger's 401 and could only guess. The place that
+closes a route already records why; that reason is now kept with a digest of the route's bearer
+(never the bearer, in memory only), and a caller that presents that bearer is answered with the
+reason as a sentence, still as a 401. It opens nothing. This narrows one line of
+[33](33-mcp-face.md), which gave unknown, expired and wrong-token routes one answer so that the
+endpoint is no oracle for route state: that still holds for every caller without the bearer, an
+unknown path and a closed one with a wrong bearer being indistinguishable. After a restart the
+record is gone and every caller is a stranger again. The parent is not told at the moment a route
+closes: it learns of the job's end as before, and of a route that closed under a job still running
+only from the engine's own report.

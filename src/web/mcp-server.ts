@@ -124,6 +124,8 @@ export async function handleMcpRequest(
     path?: string;
     /** Who answers `initialize` as. */
     serverName?: string;
+    /** Said instead of the one sentence when the caller is known to have held this path and why it closed is on record (INV-3474). */
+    refusal?: string;
     /** Request-level idempotency for mutating tools (INV-1358): same key → the first answer, waiting while it runs. */
     idempotency?: IdempotencyStore;
   }
@@ -149,7 +151,7 @@ export async function handleMcpRequest(
   if (principalId === undefined) {
     // No hint about whether the token was absent, malformed or simply unknown: the
     // difference is only useful to somebody guessing.
-    send(401, { error: "This endpoint needs an access token issued to a person." });
+    send(401, { error: deps.refusal ?? "This endpoint needs an access token issued to a person." });
     return true;
   }
 

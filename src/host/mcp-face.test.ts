@@ -118,6 +118,54 @@ test("a route's call runs the gate as delegated (no approval reuse, no input in 
   }
 });
 
+test("a closed route tells the engine that held it why it closed, in the words of the record; nobody else learns a route existed (INV-3474)", async () => {
+  let now = 1_000_000;
+  let jobs: { job_id: string; running?: boolean; status?: string }[] = [];
+  let cancelled = false, authorised = true;
+  const logged: string[] = [];
+  const face = new McpFace({ mcp: () => fakeManager(["a__x"]), jobsOf: () => Promise.resolve(jobs), auditPath: null, now: () => now, log: line => logged.push(line), isCancelled: () => cancelled });
+  face.baseUrl = "http://127.0.0.1:1";
+  const open = (extra: { workId?: string; authorized?: () => boolean } = {}) => {
+    const minted = face.mint({ agentId: "a1", agentName: "Ada Lovelace", conversation: "main", requested: ["a__x"], allowedMcp: ["a__x"], ...extra });
+    assert.ok("route" in minted);
+    return minted.route;
+  };
+  const said = (route: { key: string; token: string }) => face.serving(route.key, route.token).refusal;
+  const recorded = (route: { key: string }) => logged.find(line => line.startsWith(`route ${route.key} revoked: `))!.slice(`route ${route.key} revoked: `.length);
+
+  // Every way a route closes, each with the reason the record carries and a sentence that says that reason.
+  const ways: [string, () => { key: string; token: string } | Promise<{ key: string; token: string }>, RegExp][] = [
+    ["work cancelled", () => { const r = open(); face.revoke(r.key, "work cancelled"); return r; }, /the work it served was cancelled/],
+    ["member paused", () => { const r = open(); face.revoke(r.key, "member paused"); return r; }, /the agent that delegated was paused/],
+    ["MCP servers reloaded", () => { const r = open(); face.revokeServers([{ name: "a" }], () => "box", "MCP servers reloaded"); return r; }, /a tool server this route named was stopped or replaced/],
+    ["extensions reloaded", () => { const r = open(); face.revokeAll("extensions reloaded"); return r; }, /the host's extensions were reloaded/],
+    ["lease lapsed", () => { const r = open(); now += LEASE_MS + 1; assert.equal(face.authenticate(r.key, r.token), undefined); return r; }, /it was not renewed in time/],
+    ["ceiling reached", async () => { const r = open(); face.bindJob(r.key, "job-c"); jobs = [{ job_id: "job-c", running: true }]; for (let i = 0; i < 400 && face.active().length > 0; i += 1) { now += LEASE_MS - 1000; await face.renew(); } return r; }, /the longest time a delegation's tool access lasts/],
+    ["job ended", async () => { const r = open(); face.bindJob(r.key, "job-e"); jobs = [{ job_id: "job-e", running: false, status: "ended" }]; await face.renew(); return r; }, /the delegated job is no longer running/],
+    ["job gone", async () => { const r = open(); face.bindJob(r.key, "job-g"); jobs = []; await face.renew(); return r; }, /the delegated job is no longer running/],
+    ["work cancelled", () => { const r = open({ workId: "w1" }); cancelled = true; assert.equal(face.authenticate(r.key, r.token), undefined); cancelled = false; return r; }, /the work it served was cancelled/],
+    ["authorisation withdrawn", () => { const r = open({ authorized: () => authorised }); authorised = false; assert.equal(face.authenticate(r.key, r.token), undefined); authorised = true; return r; }, /the authorisation it ran under no longer holds/],
+    ["something nobody listed", () => { const r = open(); face.revoke(r.key, "something nobody listed"); return r; }, /the host recorded a reason that this answer has no words for/],
+  ];
+  for (const [why, close, sentence] of ways) {
+    const route = await close();
+    assert.equal(recorded(route), why, "the record");
+    const refusal = said(route);
+    assert.match(refusal ?? "", sentence, `${why}: the engine is told the recorded reason`);
+    assert.match(refusal ?? "", /^This delegation's access to the host's tools has ended: /);
+    assert.doesNotMatch(refusal ?? "", new RegExp(`${route.token}|${route.key}|Ada|a1\\b`), "no credential, no name");
+    assert.equal(face.authenticate(route.key, route.token), undefined, "and saying why opens nothing");
+    assert.deepEqual(face.serving(route.key, route.token).tools, []);
+    // Only the one that held it: any other bearer, or none, gets what a stranger gets.
+    assert.equal(face.serving(route.key, "0".repeat(64)).refusal, undefined);
+    assert.equal(face.serving(route.key, undefined).refusal, undefined);
+  }
+  assert.equal(face.serving("0".repeat(32), "0".repeat(64)).refusal, undefined, "a route that never was says nothing");
+  const live = open();
+  assert.equal(face.serving(live.key, live.token).refusal, undefined, "an open route is served, not explained");
+  assert.equal(face.serving(live.key, live.token).principalFor(), "a1");
+});
+
 test("over the wire: the route path, one 401, tools/list is exactly the allow-list, four in flight", async () => {
   let release: () => void = () => {};
   const gate = new Promise<void>(resolve => { release = resolve; });
@@ -153,14 +201,7 @@ test("over the wire: the route path, one 401, tools/list is exactly the allow-li
     const match = ROUTE_PATH.exec(pathname);
     if (match === null) { res.writeHead(404); res.end(); return; }
     const bearer = /^Bearer\s+(.+)$/i.exec(req.headers.authorization ?? "")?.[1]?.trim();
-    const found = face.authenticate(match[1]!, bearer);
-    void handleMcpRequest(req, res, {
-      path: pathname,
-      serverName: "lumenbox-face",
-      tools: found === undefined ? [] : face.toolsFor(found),
-      principalFor: () => found?.agentId,
-      log: () => {},
-    });
+    void handleMcpRequest(req, res, { path: pathname, ...face.serving(match[1]!, bearer), log: () => {} });
   });
   await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
   const port = (server.address() as { port: number }).port;
@@ -202,6 +243,15 @@ test("over the wire: the route path, one 401, tools/list is exactly the allow-li
     assert.ok(done.every(entry => entry.body.result?.content?.[0]?.text === "done"));
     const outside = await call(`/mcp/r/${route.key}`, { ...invoke, id: 3, params: { name: "b__y", arguments: {} } }, route.token);
     assert.equal(typeof outside.body.error, "object", "a tool outside the allow-list is not there to call");
+
+    // Closed while the engine still runs (INV-3474): the holder is told why, still as a 401; anyone else gets the one answer.
+    const stranger = (await call(`/mcp/r/${route.key}`, list, "wrong")).body.error;
+    face.revoke(route.key, "work cancelled");
+    const closed = await call(`/mcp/r/${route.key}`, list, route.token);
+    assert.equal(closed.status, 401);
+    assert.match(String(closed.body.error), /^This delegation's access to the host's tools has ended: the work it served was cancelled\./);
+    assert.deepEqual((await call(`/mcp/r/${route.key}`, list, "wrong")).body.error, stranger, "a wrong bearer on a closed route learns nothing new");
+    assert.equal(stranger, "This endpoint needs an access token issued to a person.");
   } finally {
     await new Promise<void>(resolve => server.close(() => resolve()));
   }
@@ -291,6 +341,13 @@ test("Delegate with tools: the file is written before the job starts, the token 
     const unrecorded = await dispatchTool("Delegate", { preset: "claude", prompt: "x" }, { ...(context as object), boxKind: "host" } as never);
     assert.equal(unrecorded.isError, true, "a host box with no work directory starts nothing");
     assert.equal(starts.length, 3);
+
+    // The work is cancelled while the engine still runs (INV-3474): with the bearer it was started with, the engine's next
+    // call is told why its route closed, and the route stays closed. The token of another delegation learns nothing of this one.
+    face.revoke(route.key, "work cancelled");
+    assert.equal(face.serving(route.key, token).refusal, "This delegation's access to the host's tools has ended: the work it served was cancelled. The route is closed, and a retry gets this same answer.");
+    assert.equal(face.authenticate(route.key, token), undefined);
+    assert.equal(face.serving(route.key, starts[2]!.env?.LUMENBOX_MCP_TOKEN).refusal, undefined);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

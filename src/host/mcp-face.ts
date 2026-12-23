@@ -138,8 +138,26 @@ export function expandRequested(
   return { allowed: [...allowed].sort() };
 }
 
+/** How many closed routes are remembered for `closedSaid`; older ones are forgotten, and their engines get the stranger's answer. */
+const CLOSED_KEPT = 500;
+/** Each reason `revoke` is given by the places that close a route, as a sentence for the engine that held it. */
+const CLOSED_SAID: Record<string, string> = {
+  "work cancelled": "the work it served was cancelled",
+  "member paused": "the agent that delegated was paused",
+  "MCP servers reloaded": "a tool server this route named was stopped or replaced",
+  "extensions reloaded": "the host's extensions were reloaded, which closes every route",
+  "lease lapsed": "it was not renewed in time",
+  "ceiling reached": "it reached the longest time a delegation's tool access lasts",
+  "authorisation withdrawn": "the authorisation it ran under no longer holds",
+  "job gone": "the delegated job is no longer running",
+  "job failed to start": "the delegated job did not start",
+  "config file could not be written": "the delegated job did not start",
+};
+
 export class McpFace {
   private readonly routes = new Map<string, McpRoute>();
+  /** Routes that closed: a digest of the bearer (never the bearer) and the recorded reason. In memory only. */
+  private readonly closed = new Map<string, { digest: Buffer; why: string; at: number }>();
   /** Where the box reaches this host: set once the web server knows its port and topology. */
   baseUrl: string | undefined;
 
@@ -206,7 +224,34 @@ export class McpFace {
   }
 
   revoke(key: string, why: string): void {
-    if (this.routes.delete(key)) this.deps.log?.(`route ${key} revoked: ${why}`);
+    const route = this.routes.get(key);
+    if (route === undefined) return;
+    this.routes.delete(key);
+    const now = this.now();
+    for (const [old, entry] of this.closed) if (now - entry.at > CEILING_MS || this.closed.size >= CLOSED_KEPT) this.closed.delete(old); else break;
+    this.closed.set(key, { digest: createHash("sha256").update(route.token).digest(), why, at: now });
+    this.deps.log?.(`route ${key} revoked: ${why}`);
+  }
+
+  /**
+   * Why a route closed, for the engine that held it and nobody else (INV-3474): the reason `revoke` recorded, in a
+   * sentence. An engine whose route closed under it used to get the stranger's 401 and could only guess, usually that
+   * its whole task was unauthorised. Known by the bearer it presents, so a caller that never held the route learns
+   * nothing, not even that there was one. It opens nothing: the route stays closed.
+   */
+  private closedSaid(key: string, presented: string | undefined): string | undefined {
+    const entry = this.closed.get(key);
+    if (entry === undefined || presented === undefined || presented === "") return undefined;
+    if (!timingSafeEqual(entry.digest, createHash("sha256").update(presented).digest())) return undefined;
+    const said = CLOSED_SAID[entry.why] ?? (entry.why.startsWith("job ") ? CLOSED_SAID["job gone"]! : "the host recorded a reason that this answer has no words for");
+    return `This delegation's access to the host's tools has ended: ${said}. The route is closed, and a retry gets this same answer.`;
+  }
+
+  /** What a request on a route's path is served with: its tools and principal while it is open, or why it closed. */
+  serving(key: string, presented: string | undefined): { serverName: string; tools: McpServerTool[]; principalFor: () => string | undefined; refusal?: string } {
+    const route = this.authenticate(key, presented);
+    const refusal = route === undefined ? this.closedSaid(key, presented) : undefined;
+    return { serverName: "lumenbox-face", tools: route === undefined ? [] : this.toolsFor(route), principalFor: () => route?.agentId, ...(refusal !== undefined ? { refusal } : {}) };
   }
 
   /**
@@ -237,6 +282,14 @@ export class McpFace {
       (!!route.workId && !!this.deps.isCancelled?.(route.workId)) || route.authorized?.(target) === false;
   }
 
+  /** Which of the conditions `expired` covers closed this route: said where it is known, so the record does not merge them. */
+  private lapseOf(route: McpRoute): string {
+    const now = this.now();
+    if (now > route.ceiling) return "ceiling reached";
+    if (now > route.leaseUntil) return "lease lapsed";
+    return route.workId !== undefined && this.deps.isCancelled?.(route.workId) === true ? "work cancelled" : "authorisation withdrawn";
+  }
+
   /** Path parsing, then the bearer, then the lease: one 401 for every way to be wrong. */
   authenticate(key: string, presented: string | undefined): McpRoute | undefined {
     const route = this.routes.get(key);
@@ -247,7 +300,7 @@ export class McpFace {
       this.revoke(key, now > route.ceiling ? "ceiling reached" : "lease lapsed");
       return undefined;
     }
-    if (this.expired(route)) { this.revoke(key,"execution revoked"); return undefined; }
+    if (this.expired(route)) { this.revoke(key, this.lapseOf(route)); return undefined; }
     return route;
   }
 
@@ -268,7 +321,7 @@ export class McpFace {
         this.revoke(route.key, "ceiling reached");
         continue;
       }
-      if (this.expired(route)) { this.revoke(route.key,"execution revoked"); continue; }
+      if (this.expired(route)) { this.revoke(route.key, this.lapseOf(route)); continue; }
       if (route.jobId === undefined) continue;
       let jobs: { job_id: string; running?: boolean; status?: string }[] | undefined;
       try {
