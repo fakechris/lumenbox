@@ -535,9 +535,10 @@ its generation, with the focus). The member's answer is told apart first (`retur
 what was asked for is neither a new delegation nor a new wait, so the checks for those — membership,
 a wait that would deadlock — are for everything else. Its receipt (`settles`, on the message) names
 the delegations it ends: those of the messages the answering turn read, whether its prose was carried
-back or it sent the answer itself. Without such a name it is the one open delegation when there is
-exactly one, and none when there are several — which of two is not known, and what is not known
-settles nothing. The same identity decides whether two messages are one (the same words answering
+back or it sent the answer itself. Without such a name nothing is settled, however few are open: one
+open delegation is not thereby the one a report from older work answers. What a member says to the
+owner is kept and read all the same — the request's, with nothing to act with when it is set aside —
+and the delegation stays owed until its own answer, its member's turn failing, or its request ending. The same identity decides whether two messages are one (the same words answering
 another delegation are another answer) and what a restart redoes: a delegation is recorded once the
 message that asks has been kept, never before, so a send that failed leaves no debt behind, and a
 message found in the inbox at start records its own again (`kept`). It settles those and no other, so two delegations to one member are answered

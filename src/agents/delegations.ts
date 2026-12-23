@@ -79,7 +79,8 @@ export function adopt<T extends Owing>(work: T): T {
 /**
  * A new delegation, named by the message that asks. Asking again with the same message is the same delegation. A debt carried
  * over from before delegations had names, still open to the same member from the same asker, is this one: the message found
- * for it gives it the name it never had, instead of a second debt beside it.
+ * for it gives it the name it never had, instead of a second debt beside it. Only so does such a debt get a name to be
+ * answered by; one whose message was already read before the upgrade stays owed until its request ends.
  */
 export function delegate(work: Owing, id: string | undefined, from: string, to: string, at: string): Delegation {
   work.delegations ??= [];
@@ -97,14 +98,15 @@ export function delegate(work: Owing, id: string | undefined, from: string, to: 
  * The open delegations `member` answers by sending to `to`: those it was given by `to`, or any it holds when `to` is the
  * request's owner, since what comes back to the owner comes back to the request. Which of them is said by name, never
  * guessed: the ones `named`, the messages the answering turn read. Names that are all settled already match nothing, so a
- * receipt is not paid twice, nor by a later delegation. Without a name that is a delegation of this request — a debt carried
- * over from before they had names, a turn woken by something else — it is the one open delegation when there is exactly one,
- * and none when there are several: which of two it would be is not known, and what is not known settles nothing.
+ * receipt is not paid twice, nor by a later delegation. Without a name that is a delegation of this request — a turn woken
+ * by something else, a report from work started long before — nothing is settled, however few are open: one open delegation
+ * is not thereby the one this answers. What the member says is still kept and read (`WorkAttention.returning`); a debt is
+ * ended by its own answer, by its member's turn failing, or with its request.
  */
 export function owedBy(work: Pick<Owing, "owner" | "delegations">, member: string, to: string, named: readonly string[] = []): Delegation[] {
   const open = openDelegations(work).filter(item => item.to === member && (to === work.owner || item.from === to));
   const known = named.filter(id => (work.delegations ?? []).some(item => item.id === id && item.to === member));
-  return known.length > 0 ? open.filter(item => known.includes(item.id)) : open.length === 1 ? open : [];
+  return open.filter(item => known.includes(item.id));
 }
 
 /** Settles one delegation, once. Whether anything changed. */

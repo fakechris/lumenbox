@@ -67,8 +67,8 @@ for (const cardDone of [false, true]) {
         assert.deepEqual(kept.map(message => [message.fromId, message.text.startsWith("HOST_NOTE") || (message.text.startsWith("From Bo, for a request of yours that was set aside") && message.text.includes(word)), message.work, message.toolScope]),
           [["system", true, undefined, []], ["system", true, undefined, []]], "both are kept as notices of the first request, saying whose they are, with nothing to act with");
         assert.deepEqual([focus.get(frontId, "main")?.id, focus.byId(second.id)?.awaiting, focus.byId(second.id)?.messages], [second.id, [], second.messages], "the newer request is as it was");
-        // Returned once: saying it again, or a late word after the request is over, is refused.
-        assert.match(bus.send({ fromId: bo, toId: frontId, text: "BO_RESULT: again", work: first }), /^Not sent/);
+        // Returned once: saying it again would be kept and read, and settles nothing.
+        assert.deepEqual(focus.returning(first, bo, frontId)?.settles.delegations, []);
 
         const world = { attention: focus, active: (agent: string, conversation: string) => bus.isActive(agent, conversation), tasks, wake: () => {}, log: () => {}, ...owedWorldOf({ bus }) };
         if (cardDone) {

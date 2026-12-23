@@ -392,14 +392,14 @@ export class WorkAttention {
     return !!value && openDelegations(value).some(item => item.id === id && item.to === member);
   }
   /**
-   * Whether what `from` sends `to` answers delegations this request still has open (`owedBy`), wherever the focus is and
-   * whatever the generation. Asked before anything else of a member's message: giving back what was asked for is neither a
-   * new delegation nor a new wait. Says which, the request as it is now and whether it is set aside; writes nothing. They
-   * are settled by `settled`, once the message that carries the result has been kept.
+   * What a member of this request sends back under it, wherever the focus is and whatever the generation: to whoever asked it,
+   * what answers delegations still open (`owedBy`, by name); to the owner, anything — a result that names no delegation is
+   * still the request's to keep and read, and settles none. Asked before anything else of a member's message: giving back is
+   * neither a new delegation nor a new wait. Writes nothing; `settled` does, once the message has been kept.
    */
   returning(stamp: WorkStamp, from: string, to: string, named: readonly string[] = []): WorkReturning | undefined {
     const value = this.request(stamp), owed = value ? owedBy(value, from, to, named) : [];
-    if (!value || owed.length === 0) return undefined;
+    if (!value || (owed.length === 0 && !(to === value.owner && value.peers.includes(from)))) return undefined;
     return { work: this.stamp(value), aside: !this.focused(value), settles: { request: value.id, delegations: owed.map(item => item.id), why: "returned" } };
   }
   /**
