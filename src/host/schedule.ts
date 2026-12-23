@@ -246,7 +246,7 @@ export class Scheduler {
     const { first: _first, ...end } = ended, agent = this.runnerDecision(skill).agent;
     const named: NamedEnd = { ...end, slug: skill.slug, name: skill.name, ...(agent !== undefined ? { agent } : {}), ...(skill.deliver !== undefined ? { deliver: skill.deliver } : {}), ...(skill.boxId !== undefined ? { boxId: skill.boxId } : {}) };
     this.stalled(skill, undefined, end.code === MISSED ? MISSED : "off");
-    this.record(this.key(skill), "ended", { code: end.code, reason: end.reason });
+    this.record(this.key(skill), "ended", { code: end.code, reason: end.reason, ...(agent !== undefined ? { agent } : {}) }); // whose it was when it ended, for that agent's own reading (INV-3471)
     this.log(endWords(named));
     try { this.deps.ended?.(named); this.endExplain?.(named); this.onLifecycle?.({ kind: "ended", ended: named }); } catch (error) {
       this.log(`${skill.name}: could not say it ended (${error instanceof Error ? error.message : String(error)})`);
@@ -262,7 +262,8 @@ export class Scheduler {
   /** Stops a routine until a person resumes it, with why; the attention list shows it. */
   hold(skill: { slug: string; name: string; boxId?: string }, reason: RoutineReason, by = "host"): RoutineHold {
     const hold = this.holds.hold(this.key(skill), reason, this.now().toISOString(), by);
-    this.record(this.key(skill), "held", { by, code: reason.code, reason: reason.text });
+    const agent = this.runnerDecision(skill).agent; // written now, with the hold: a later reader does not work it out from today's records (INV-3471)
+    this.record(this.key(skill), "held", { by, code: reason.code, reason: reason.text, ...(agent !== undefined ? { agent } : {}) });
     this.log(`${skill.name}: paused by ${by} — ${reason.text}`);
     return hold;
   }
