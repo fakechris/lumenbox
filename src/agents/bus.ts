@@ -156,10 +156,10 @@ export class AgentBus {
       if (prepared && "how" in prepared) { this.inbox?.drop(item.seq, prepared.code); continue; } // its work refuses it now: not replayed, and said why
       const message=prepared?.message??verified;
       this.userWork?.committed(message,item.seq);
-      if(queue.some(row=>row.id===message.id))continue;
+      const twin = queue.findIndex(row => row.id === message.id); // one message, two rows: a requeue cut before its old row was dropped. The newer row is the message; the older is settled as that drop would have (INV-3511).
+      if (twin >= 0) { this.inbox?.drop(queue[twin]!.admission, "requeued", item.seq); queue[twin] = { ...message, admission: item.seq }; continue; }
       queue.push({ ...message, admission: item.seq });
-      this.pending.set(item.agentId, queue);
-      restored += 1;
+      this.pending.set(item.agentId, queue); restored += 1;
     }
     for (const agentId of this.pending.keys()) void this.wake(agentId);
     this.inboxReplayed = true;
