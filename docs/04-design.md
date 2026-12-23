@@ -997,3 +997,10 @@ words: which tools, which limit, and that each refusal applied to that call alon
 in that record is the model's text, so it is kept only when it is shaped like a tool name and is
 otherwise recorded as unrecognised. That line is diagnosis. It lends the parent nothing and
 offers the child nothing.
+
+**A closed route tells its engine why (INV-3474).** A delegated engine reaches our tools through
+a per-job route, and the route can close while the engine still runs. The place that closes it
+records why; that reason is kept with a digest of the route's bearer (never the bearer, in memory
+only), and a caller that presents that bearer is answered with the reason as a sentence, still as
+a 401. Every other caller gets the one answer. It opens nothing. The decision, and how it narrows
+the one-answer rule, is [133](133-closed-route-says-why.md).

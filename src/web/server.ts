@@ -3152,14 +3152,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
       if (routeMatch !== null) {
         const key = routeMatch[1]!;
         const bearer = /^Bearer\s+(.+)$/i.exec(req.headers.authorization ?? "")?.[1]?.trim();
-        const route = orchestrator.mcpFace.authenticate(key, bearer);
-        await handleMcpRequest(req, res, {
-          path: url.pathname,
-          serverName: "lumenbox-face",
-          tools: route === undefined ? [] : orchestrator.mcpFace.toolsFor(route),
-          principalFor: () => route?.agentId,
-          log: line => log(`mcp-face: ${line}`),
-        });
+        await handleMcpRequest(req, res, { path: url.pathname, ...orchestrator.mcpFace.serving(key, bearer), log: line => log(`mcp-face: ${line}`) });
         return;
       }
       if (route === "POST /api/operator-session") {

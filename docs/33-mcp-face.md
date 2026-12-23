@@ -6,6 +6,10 @@
 -->
 # 33 — The box gets an MCP face: a per-job route on the host, never a credential in the box
 
+> **Narrowed.** "One 401 for unknown, expired and wrong-token routes" has one exception since
+> 2026-12-23: the caller that held a closed route is told why it closed.
+> [A closed route tells the engine that held it why](133-closed-route-says-why.md) governs that case.
+
 > **Scope notice.** The credential discussion below records its original context.
 > [Box authority](130-box-authority.md) governs sandbox grants today. The historical
 > host-only examples cannot rule out explicitly granted business credentials.
