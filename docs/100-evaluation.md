@@ -361,8 +361,9 @@ How the two are kept apart, and what they share:
   they drive that commit's prompt, tools and parsers. The scratch tree is removed afterwards.
   Test files (`*.test.ts`, `*.test.mjs`, `*.test.js`) are left out of it: nothing runs them
   there and no product module imports one. Packages are this checkout's; a commit whose
-  `package-lock.json` differs is refused, and both commits are checked for that before either
-  tree is exported.
+  `package-lock.json` pins other packages is refused (a difference in the root package's own
+  version alone is not one), and both commits are checked for that before either tree is
+  exported.
 - **The tasks and graders are the running checkout's, for both.** A commit's own corpus is never
   read: a task worded differently on each side is two questions. The page says when a commit's
   own corpus differs from the one used. Dev and test are both run and shown apart — dev is what

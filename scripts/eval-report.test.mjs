@@ -2,12 +2,11 @@
 
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { runnableRef } from "../src/evals/frozen.ts";
 import { main } from "./eval-report.mjs";
 import { SCENARIOS } from "./scenario-live.mjs";
 
@@ -89,6 +88,12 @@ test("--compare freezes two commits, finds the one whose prompt points at a file
     const named = 'export const SKILL_FILENAME = "SKILL.md";';
     assert.ok(source.includes(named), "the fixture edits the one line that names a skill's file");
     writeFileSync(skills, source.replace(named, 'export const SKILL_FILENAME = "SKILL.txt";'));
+    // The candidate's lock file also differs from this checkout's in the root package's own version and nothing else: a
+    // release does that, and such a commit is still run. The comparison below exports and loads it, so the rule is covered
+    // where it matters and costs no export of its own (INV-3487).
+    const candidateLock = JSON.parse(readFileSync(join(repo, "package-lock.json"), "utf8"));
+    candidateLock.version = candidateLock.packages[""].version = `${candidateLock.version}-root-version-only-test`;
+    writeFileSync(join(repo, "package-lock.json"), `${JSON.stringify(candidateLock, null, 2)}\n`);
     git("commit", "--quiet", "-am", "the prompt names a file no skill has");
 
     const plan = await collect(["plan", "--compare", "HEAD~1", "HEAD", "--only", "skill.", "--k", "2"]);
@@ -116,20 +121,6 @@ test("--compare freezes two commits, finds the one whose prompt points at a file
     assert.ok(c.base.run.calls.made > 0 && c.candidate.run.calls.made === 0, JSON.stringify([c.base.run.calls, c.candidate.run.calls]));
     assert.match(same.text, /gate: NOT RED \(stand-in; not a measurement\)/);
     assert.match(same.text, /The two versions send the same prompt and the same tools/);
-
-    const versionHarness = mkdtempSync(join(dir, "version-harness-"));
-    symlinkSync(join(root, "src"), join(versionHarness, "src"), "dir");
-    symlinkSync(join(root, "evals"), join(versionHarness, "evals"), "dir");
-    symlinkSync(join(root, "node_modules"), join(versionHarness, "node_modules"), "dir");
-    const versionLock = JSON.parse(readFileSync(join(root, "package-lock.json"), "utf8"));
-    const originalVersion = versionLock.version;
-    const syntheticVersion = `${originalVersion}-root-version-only-test`;
-    assert.notEqual(syntheticVersion, originalVersion);
-    versionLock.version = syntheticVersion;
-    versionLock.packages[""].version = syntheticVersion;
-    writeFileSync(join(versionHarness, "package-lock.json"), `${JSON.stringify(versionLock, null, 2)}\n`);
-    // The rule is the one read of the lock file, asked directly: it needs no tree, and the comparisons above export them.
-    assert.equal(runnableRef({ repo, harness: versionHarness, ref: "HEAD" }), a.candidate.sha, "a root-package-version-only lock change is accepted");
 
     await assert.rejects(collect([...common, "--report", join(root, "docs/evals/COMPARE-2099-01-01-aaaaaaa-bbbbbbb.md")]), /may not be written into docs\/evals/);
     await assert.rejects(collect(["--compare", "HEAD", "no-such-ref", "--repo", repo, "--fake"]), /no-such-ref names no commit/);
