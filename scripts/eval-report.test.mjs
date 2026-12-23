@@ -2,12 +2,12 @@
 
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { freezeRef } from "../src/evals/frozen.ts";
+import { runnableRef } from "../src/evals/frozen.ts";
 import { main } from "./eval-report.mjs";
 import { SCENARIOS } from "./scenario-live.mjs";
 
@@ -79,7 +79,11 @@ test("--compare freezes two commits, finds the one whose prompt points at a file
     // skill at a path no skill is at. Nothing is written to the repository the suite runs in.
     const repo = join(dir, "repo");
     const git = (...args) => execFileSync("git", ["-c", "user.name=eval", "-c", "user.email=eval@example.invalid", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", ...args], { cwd: repo, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
-    execFileSync("git", ["clone", "--quiet", "--depth", "1", `file://${root}`, repo], { stdio: ["ignore", "pipe", "pipe"] });
+    // Every object of the commit, and only the two files this test edits in the working tree: a frozen tree is read from
+    // the objects (`git archive`), so checking out the other three thousand files only cost time (INV-3487).
+    execFileSync("git", ["clone", "--quiet", "--depth", "1", "--no-checkout", `file://${root}`, repo], { stdio: ["ignore", "pipe", "pipe"] });
+    git("sparse-checkout", "set", "--no-cone", "/src/host/skills.ts", "/package-lock.json");
+    git("checkout", "--quiet");
     const skills = join(repo, "src/host/skills.ts");
     const source = readFileSync(skills, "utf8");
     const named = 'export const SKILL_FILENAME = "SKILL.md";';
@@ -124,9 +128,8 @@ test("--compare freezes two commits, finds the one whose prompt points at a file
     versionLock.version = syntheticVersion;
     versionLock.packages[""].version = syntheticVersion;
     writeFileSync(join(versionHarness, "package-lock.json"), `${JSON.stringify(versionLock, null, 2)}\n`);
-    const versionOnly = await freezeRef({ repo, harness: versionHarness, ref: "HEAD" });
-    try { assert.equal(versionOnly.ref, "HEAD", "a root-package-version-only lock change is accepted"); }
-    finally { versionOnly.release(); }
+    // The rule is the one read of the lock file, asked directly: it needs no tree, and the comparisons above export them.
+    assert.equal(runnableRef({ repo, harness: versionHarness, ref: "HEAD" }), a.candidate.sha, "a root-package-version-only lock change is accepted");
 
     await assert.rejects(collect([...common, "--report", join(root, "docs/evals/COMPARE-2099-01-01-aaaaaaa-bbbbbbb.md")]), /may not be written into docs\/evals/);
     await assert.rejects(collect(["--compare", "HEAD", "no-such-ref", "--repo", repo, "--fake"]), /no-such-ref names no commit/);
@@ -140,10 +143,12 @@ test("--compare freezes two commits, finds the one whose prompt points at a file
     writeFileSync(lockPath, `${JSON.stringify(lock, null, 2)}\n`);
     git("add", "package-lock.json");
     git("commit", "--quiet", "-m", "change a dependency pin");
+    const untouched = statSync(scratch).mtimeMs;
     await assert.rejects(
       collect(["--compare", "HEAD~1", "HEAD", "--repo", repo, "--fake", "--only", "skill.", "--k", "2"]),
       /pins other packages than this checkout/
     );
+    assert.equal(statSync(scratch).mtimeMs, untouched, "and it is refused before either tree is exported: nothing was created under the scratch directory (INV-3487)");
 
     assert.deepEqual(readdirSync(scratch), [], "every frozen tree and scratch home was removed");
     assert.ok(existsSync(join(root, "node_modules/@anthropic-ai/sdk")), "and removing one left this checkout's packages where they are");

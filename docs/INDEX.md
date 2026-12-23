@@ -82,7 +82,7 @@ For requirements, bugs, acceptance and PRs, use the [design review principles](1
 | doc | title | status | updated |
 |---|---|---|---|
 | [06-deployment](06-deployment.md) | Deployment | current | 2026-11-30 |
-| [100-evaluation](100-evaluation.md) | The evaluation report: one corpus, k attempts, four numbers | current | 2026-12-04 |
+| [100-evaluation](100-evaluation.md) | The evaluation report: one corpus, k attempts, four numbers | current | 2026-12-23 |
 | [103-acceptance-stories](103-acceptance-stories.md) | Acceptance stories: the user-goal checks a release is walked through | current | 2026-11-24 |
 | [105-terminal-benchmark](105-terminal-benchmark.md) | LumenBox on a public terminal benchmark: the Harbor adapter, the eval toolset, and the first run | current | 2026-11-27 |
 | [108-resource-requirements](108-resource-requirements.md) | Resource requirements and capacity sizing | current | 2026-12-13 |
