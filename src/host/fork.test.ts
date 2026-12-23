@@ -1,3 +1,5 @@
+import { ForkEvents } from "./fork-events.ts";
+import { PendingWork } from "./pending-work.ts";
 import { fixtureAdmission } from "../testing/admission.ts";
 /**
  * Fork: the fan-out over material too large to read in one context.
@@ -28,8 +30,10 @@ useTempDirCleanup();
  * A bus whose turns answer with whatever the brief asked for, recording the
  * conversation each ran in — which is where isolation is visible.
  */
-function harness() {
+function harness(recorded = false) {
   const root = tempDir("agentbox-fork-");
+  const pendingWork = recorded ? new PendingWork(join(root, "pending-work.jsonl")) : undefined;
+  if (pendingWork) pendingWork.forks = new ForkEvents();
   const registry = new AgentRegistry(root);
   const agent = registry.create({ name: "Ada" });
   const seen: { conversation: string; text: string }[] = [];
@@ -59,6 +63,7 @@ function harness() {
         await new Promise(resolve => setTimeout(resolve, 30));
       }
       concurrent -= 1;
+      if (brief.includes("REFUSED")) pendingWork?.forks?.fenced(record.id, conversation, "bash", "fork");
       if (brief.includes("BREAK")) throw new Error("this piece was unreadable");
       registry.appendTranscript(
         record.id,
@@ -69,7 +74,7 @@ function harness() {
     }
   );
 
-  const context = { agent, registry, bus, box: undefined } as unknown as Parameters<
+  const context = { agent, registry, bus, box: undefined, ...(pendingWork ? { pendingWork } : {}) } as unknown as Parameters<
     typeof dispatchTool
   >[2];
 
@@ -122,6 +127,18 @@ test("forks run at once, each in its own conversation, and only answers come bac
     assert.match(result.text, /read chapter one/);
     assert.match(result.text, /read chapter three/);
     assert.match(result.text, /combining them is yours/);
+  } finally {
+    cleanup();
+  }
+});
+
+test("a fork that failed after the host refused it a tool still hands the parent that record (INV-3472)", async () => {
+  const { context, cleanup } = harness(true);
+  try {
+    const result = await dispatchTool("Fork", { briefs: ["good one", "REFUSED then BREAK"] }, context);
+    assert.match(result.text, /fork 2 FAILED/);
+    assert.match(result.text, /fork 2 FAILED[\s\S]*\[host record: this fork was refused bash \(not offered to this fork\)\./, "the refusal is beside the failure it may explain");
+    assert.equal(result.text.split("[host record:").length, 2, "and only on the fork that was refused");
   } finally {
     cleanup();
   }

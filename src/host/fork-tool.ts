@@ -405,7 +405,7 @@ export function reportWhenDone(
       const detail = error instanceof Error ? error.message : String(error);
       const wtStatus = await settleChildWorktree(context, target.id, "failed");
       context.pendingWork?.forks?.reported(target.id, "failed", detail.slice(0, 200), new Date(), wtStatus);
-      tell("failed", `--- fork ${target.id} FAILED ---\n${failureText(context, target.child, error)}${wtStatus !== undefined ? `\n[worktree ${wtStatus}]` : ""}`);
+      tell("failed", `--- fork ${target.id} FAILED ---\n${failureText(context, target.child, error)}${wtStatus !== undefined ? `\n[worktree ${wtStatus}]` : ""}${fenceLine(context, target.id)}`);
     })
     .finally(() => {
       const steeredSince = read > 0 && waiting.get(target.id) === true;
@@ -854,7 +854,7 @@ export async function runForkTool(input: Record<string, unknown>, context: ToolC
         );
       }
       const wtLine = wtStatus !== undefined ? `\n[worktree ${wtStatus}]` : "";
-      result = `--- fork ${index + 1} FAILED ---\n${failureText(context, conversation, error)}${wtLine}`;
+      result = `--- fork ${index + 1} FAILED ---\n${failureText(context, conversation, error)}${wtLine}${fenceLine(context, forkId)}`;
     }
     if (forkId !== undefined) SEEN_STEERS.delete(forkId);
     landed[index] = result;

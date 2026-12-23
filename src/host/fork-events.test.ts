@@ -1,7 +1,7 @@
 /** What a person sees of a fork (INV-1667): written as it happens, read back after a restart, grouped by parent and by task. */
 
 import assert from "node:assert/strict";
-import { rmSync } from "node:fs";
+import { readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { ForkEvents } from "./fork-events.ts";
@@ -135,6 +135,21 @@ test("structured handoff contract fields, waiting/resumed transitions, steering,
     const b = reloaded.get("pw-b")!;
     assert.equal(b.status, "cancelled");
     assert.equal(b.reason, "user changed scope");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("the limit recorded with a refusal survives fork-event compaction (INV-3472)", () => {
+  const dir = tempDir("agentbox-fork-events-fence-");
+  try {
+    const path = join(dir, "fork-events.jsonl");
+    const forks = new ForkEvents(path);
+    for (let index = 0; index < 3999; index += 1) forks.spawned({ id: `pw-fill-${index}`, agentId: "a1", parent: "main", child: `fork/main-fill-${index}`, brief: "fill retained history" });
+    forks.spawned({ id: "pw-fenced", agentId: "a1", parent: "main", child: "fork/main-fenced", brief: "is refused a tool" });
+    forks.fenced("a1", "fork/main-fenced", "bash", "read-only"); // the write that crosses the threshold and rewrites the file
+    assert.ok(readFileSync(path, "utf8").split("\n").length < 3000, "the file was rewritten");
+    assert.deepEqual(new ForkEvents(path).fences("pw-fenced"), [{ tool: "bash", fence: "read-only" }]);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

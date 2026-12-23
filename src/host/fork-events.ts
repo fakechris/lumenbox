@@ -480,7 +480,7 @@ export class ForkEvents {
           }
         : {}),
       ...(step.status !== undefined ? { status: step.status } : {}),
-      ...(step.detail !== undefined ? { detail: step.detail } : {}),
+      ...(step.detail !== undefined ? { detail: step.detail } : {}), ...(step.fence !== undefined ? { fence: step.fence } : {}),
     })));
     const temp = `${this.path!}.${process.pid}.tmp`;
     writeFileSync(temp, lines.length > 0 ? `${lines.join("\n")}\n` : "", "utf8");
