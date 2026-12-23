@@ -64,7 +64,7 @@ test("a result waits for the person exactly when their word changes something", 
   assert.equal(named.board.get(named.id)!.status, "done", "and once it has passed, nothing is left to ask");
 
   // Handed back unfinished — out of budget or stuck — is not a delivery (Devin on #734), and not a result to accept either:
-  // it asks the person what next, with the three answers on it (docs/121 §5).
+  // the member has not asked the person for anything (docs/121 §5).
   const board = new TaskStore(null);
   const stuck = board.create({ title: "index the tools", requester: "feishu:ou_chris", assigneeId: "bob", signOff: true })!;
   board.update(stuck.id, { status: "doing" }, "bob");
