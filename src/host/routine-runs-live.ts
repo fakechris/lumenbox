@@ -368,7 +368,7 @@ export class LiveRuns {
     const { holds, log } = this.doors;
     const continuous = this.doors.continuous?.(agent) === true;
     const hold = holds.noteFinished(key, outcome.result, outcome.reason, this.doors.now().toISOString(), true, outcome.code, continuous);
-    if (hold !== undefined) { this.doors.record(key, "held", { by: hold.by, code: hold.code, reason: hold.reason }); log(`${skill.name}: paused — ${hold.reason}`); }
+    if (hold !== undefined) { this.doors.record(key, "held", { by: hold.by, code: hold.code, reason: hold.reason, agent }); log(`${skill.name}: paused — ${hold.reason}`); }
     // A turn that never started is not the routine failing: no message, as it is no pause either.
     if (outcome.result !== "failed" || tookNothing(outcome.code)) return;
     // A routine its failures never pause (K = 0: the organisation default, INV-3003, or a person's choice) is marked continuing:
