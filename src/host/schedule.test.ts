@@ -861,6 +861,42 @@ test("routine status names its effective runner separately from the configured a
   ]);
 });
 
+test("failures in a row pause a routine, and the agent it ran as reads that hold through its own door (INV-3471)", async () => {
+  const dir = tempDir("routine-own-hold-");
+  try {
+    const skill = { slug: "flaky", name: "Flaky", path: "/p", schedule: scheduleOf("@every 1h") };
+    const scheduler = new Scheduler({ due: async () => [skill], defaultAgent: () => "agent-ada", path: join(dir, "schedules.jsonl"), log: () => {}, run: async () => ({ result: "failed" as const, reason: "its turn failed (tool_error)" }) });
+    scheduler.setPauseAfter(2);
+    scheduler.failExplain = () => {};
+    for (let n = 0; n < 2; n += 1) { await scheduler.runNow("flaky"); await new Promise(resolve => setImmediate(resolve)); }
+    assert.ok(scheduler.holds.holdOf("flaky") !== undefined, "the host paused it: the hold placed by the failures themselves, not by a call to hold()");
+    const own = (agent: string) => JSON.parse((scheduler.turnReads(agent, undefined as never, {} as never).ownRuns("flaky") as string).split("\n")[1]!) as { outcome: string; code?: string; by?: string }[];
+    assert.deepEqual(own("agent-ada").filter(row => row.outcome === "held").map(row => row.by), ["host"], "its own reading has the pause, not only the failures before it");
+    assert.deepEqual(own("agent-mia"), [], "another agent reads none of it");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("the agent a routine runs as reads, through its own door, that the window was only observed, that the host held it, and that it ended (INV-3471)", async () => {
+  let clock = at("2026-11-01T09:00:00Z");
+  const routines = [
+    { slug: "watch", name: "watch", path: "/watch", schedule: scheduleOf("@every 30m"), mode: "observe" as const },
+    { slug: "flaky", name: "flaky", path: "/flaky", schedule: scheduleOf("@every 30m") },
+    { slug: "over", name: "over", path: "/over", schedule: scheduleOf("@every 30m"), end: { until: "2026-11-01T09:10:00Z" } },
+  ];
+  const scheduler = new Scheduler({ due: async () => routines, listeners: async () => [], run: async () => {}, defaultAgent: () => "agent-ada", now: () => clock, log: () => {}, path: null });
+  clock = at("2026-11-01T09:31:00Z");
+  await scheduler.tick();
+  scheduler.hold(routines[1]!, { code: "consecutive_failures", text: "3 failures in a row, the last: a sentence nobody else should read" });
+  const own = (agent: string, slug: string) => JSON.parse((scheduler.turnReads(agent, undefined as never, {} as never).ownRuns(slug) as string).split("\n")[1]!) as { outcome: string; code?: string; by?: string }[];
+  assert.deepEqual(own("agent-ada", "watch").map(row => row.outcome), ["observed"], "the window that came due in observe mode");
+  assert.deepEqual(own("agent-ada", "flaky").filter(row => row.outcome === "held").map(row => [row.code, row.by]), [["consecutive_failures", "host"]], "the hold, with its code and who placed it");
+  assert.deepEqual(own("agent-ada", "over").map(row => [row.outcome, row.code]), [["ended", "until"]], "the end, with its code");
+  assert.doesNotMatch(scheduler.turnReads("agent-ada", undefined as never, {} as never).ownRuns("*") as string, /a sentence nobody else should read|would have/);
+  for (const slug of ["watch", "flaky", "over"]) assert.deepEqual(own("agent-mia", slug), [], `${slug}: another agent reads none of it`);
+});
+
 test("observe mode records what would have run and runs nothing; off is never evaluated; auto runs (INV-1458)", async () => {
   const runs: string[] = [];
   const observed: { slug: string; would: string }[] = [];

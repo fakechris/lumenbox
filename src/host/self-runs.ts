@@ -8,11 +8,12 @@ export function selfRuns(records: readonly RunRecord[], keyFor: (slug: string) =
   const keys = new Set<string>();
   for (let i = records.length - 1; i >= 0 && keys.size < 20; i--) {
     const r = records[i]!;
-    if (r.agent !== agent || !["started", "finished", "skipped"].includes(r.event)) continue;
+    // `observed`, `held` and `ended` too (INV-3471): the three ways a routine shows nothing ran. Each line names its agent, written when it was made; one without it is nobody's here.
+    if (r.agent !== agent || !["started", "finished", "skipped", "observed", "held", "ended"].includes(r.event)) continue;
     const { slug } = routineOfKey(r.slug);
     if ((requested === "*" || requested === slug) && r.slug === keyFor(slug)) keys.add(r.slug);
   }
-  const recent = [...keys].flatMap(key => runs(key).filter(r => r.agent === agent).map(r => ({ key, r })))
+  const recent = [...keys].flatMap(key => [...runs(key).filter(r => r.agent === agent), ...holdsOf(records, key, agent)].map(r => ({ key, r })))
     .sort((a, b) => b.r.at.localeCompare(a.r.at)).slice(0, 12);
   const rows = recent.map(({ key, r }, index) => {
     const slug = routineOfKey(key).slug;
@@ -29,11 +30,33 @@ export function selfRuns(records: readonly RunRecord[], keyFor: (slug: string) =
       if (!/^fork\/routine\/[a-zA-Z0-9_-]+$/.test(id) || !id.startsWith("fork/routine/" + slug + "-")) continue;
       try { childToolErrors[id] = inspect(id); } catch { /* The ledger remains useful without a transcript. */ }
     }
+    if (r.outcome === "observed" || r.outcome === "ended") return { slug, at: r.at, outcome: r.outcome, ...(r.code !== undefined ? { code: r.code } : {}) };
+    if (r.outcome === "held") return { slug, at: r.at, outcome: r.outcome, code: r.code, by: r.by, ...(r.resumedAt !== undefined ? { resumedAt: r.resumedAt } : {}) };
     return { childToolErrors, slug, at: r.at, ms: r.ms, outcome: r.outcome, code: r.code, conversation: r.conversation ?? "routine/" + slug,
       children: [...children].slice(0, 6), refused: [...rejected].slice(0, 8),
       receipts: r.receipts?.slice(-8).map(x => [x.kind, x.status]) ?? [] };
   });
-  return "Own recorded runs (newest first). Empty receipts do not prove no send. Read the named conversations for details.\n" + JSON.stringify(rows);
+  return "Own recorded runs (newest first). Empty receipts do not prove no send. Read the named conversations for details. " +
+    "observed: it came due in `mode: observe` and nothing ran. held: paused until a person resumes it (resumedAt when one did). ended: it is over and will not run again.\n" + JSON.stringify(rows);
+}
+
+type Held = { at: string; outcome: "held"; code: string; by: "host" | "person"; resumedAt?: string } & Partial<Pick<RoutineRun, "ms" | "run" | "conversation" | "receipts">>;
+
+/**
+ * The holds of one routine that name this agent, each with when it was lifted if it was. The code and who placed it, never the
+ * sentence: a hold's reason can quote a failure or a card. The run list does not carry holds, so they are read from the ledger here.
+ */
+function holdsOf(records: readonly RunRecord[], key: string, agent: string): Held[] {
+  const held: Held[] = [];
+  let open: Held | undefined;
+  for (const record of records) {
+    if (record.slug !== key) continue;
+    if (record.event === "resumed") { if (open !== undefined) open.resumedAt = record.at; open = undefined; }
+    if (record.event !== "held") continue;
+    open = record.agent === agent ? { at: record.at, outcome: "held", code: record.code ?? "held", by: record.by === undefined || record.by === "host" ? "host" : "person" } : undefined;
+    if (open !== undefined) held.push(open);
+  }
+  return held.slice(-6);
 }
 
 /** Correlate recorded failures by tool-use ID. Never echo a tool input, error body or assistant text. */

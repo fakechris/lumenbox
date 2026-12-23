@@ -245,12 +245,12 @@ export function runsOf(records: readonly RunRecord[], slug: string, options: { l
     } else if (record.event === "skipped") {
       runs.push({ at: record.at, outcome: "skipped", ...pick(record, ["agent", "alertIds"]), code: record.code ?? "overlap_in_flight", reason: record.reason ?? "the previous run had not finished" });
     } else if (record.event === "observed") {
-      runs.push({ at: record.at, outcome: "observed", ...(record.would !== undefined ? { reason: `would have: ${record.would}` } : {}) });
+      runs.push({ at: record.at, outcome: "observed", ...pick(record, ["agent"]), ...(record.would !== undefined ? { reason: `would have: ${record.would}` } : {}) });
     } else if (record.event === "unchanged") {
       // Its check found nothing new (INV-2653): the window was taken and no turn started. Not a skip, and not a run.
       runs.push({ at: record.at, outcome: "unchanged", ...pick(record, ["agent", "reason"]) });
     } else if (record.event === "ended") {
-      runs.push({ at: record.at, outcome: "ended", ...pick(record, ["code", "reason"]) });
+      runs.push({ at: record.at, outcome: "ended", ...pick(record, ["agent", "code", "reason"]) });
     }
   }
   if (open !== undefined && options.running !== true) open.outcome = "interrupted";
