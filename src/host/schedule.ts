@@ -40,7 +40,7 @@ export { type NamedFailure, passingFailure, ROUTINE_RETRIES, routineRetryDelayMs
 export type { RoutineLifecycleEvent, RoutineLifecycleListener } from "./routine-lifecycle.ts";
 import { join } from "node:path";
 import { dutyAdmission, dutyAvailable, originalTrigger, type DutyResume } from "./routine-help.ts";
-import { decideRunner } from "./routine-runner.ts";
+import { decideRunner, newRunner } from "./routine-runner.ts";
 import { closesRetry, LiveRuns, type RunToken } from "./routine-runs-live.ts";
 import { agentboxHome } from "../config.ts";
 export { ONCE_GRACE_MS, describeSchedule, isDue, knownTimezone, nextFire, parseSchedule, wallClock, type Schedule } from "./schedule-time.ts";
@@ -388,7 +388,7 @@ export class Scheduler {
       !!this.deps.requestHelp || !!assigned.length || started.deliver === "main", () => this.reviewRuns(run.key, Infinity), this.records);
     prompt = prepared.prompt;
     if (!this.record(run.key, "started", { run: run.id, agent, conversation, ...(definition ? { definition } : {}), ...(run.toolScope ? { scope: run.toolScope } : {}), trigger: run.trigger, ...(run.source ? { source: run.source } : {}),
-      runnerSelection: skill.runAs === undefined ? "default" : "explicit",
+      runnerSelection: this.runnerDecision(skill).bound ? "explicit" : "default",
       ...(prepared.process ? { process: prepared.process } : {}),
       ...(assigned.length ? { alertIds: assigned } : {}), ...started, ...this.overlap.admission(started.deferredWindow) })) return declined();
     const boot = this.executions.boot;
@@ -748,9 +748,10 @@ export class Scheduler {
     ];
   }
 
-  runnerDecision(skill: { slug: string; runAs?: string; boxId?: string }, display: (id: string) => string = id => id): { agent?: string; reason?: string; seen?: string } {
-    return decideRunner(this.deps, skill, display);
-  }
+  runnerDecision(skill: { slug: string; runAs?: string; boxId?: string }, display: (id: string) => string = id => id): { agent?: string; reason?: string; bound?: true } { return decideRunner(this.deps, skill, display); }
+
+  /** Who a routine being made in this sandbox would run as, when it asks for `runAs`: no record exists for it yet. */
+  runnerForNew(boxId: string | undefined, runAs?: string, display: (id: string) => string = id => id): { agent?: string; reason?: string } { return newRunner(this.deps, runAs, boxId, display); }
 
   /** What a timed run, or one by hand, opens with: its trigger, the windows skipped since it last ran, its own run record (INV-2641), and last time's commitments. */
   private opening(skill: Scheduled, agent: string, run: RunToken, check = this.checks.owed(this.key(skill))): string {
@@ -761,7 +762,7 @@ export class Scheduler {
   }
 
   private runnerFor(skill: { slug: string; name: string; runAs?: string; boxId?: string }, decision = this.runnerDecision(skill)): string | undefined {
-    if (decision.reason) this.log(`${skill.name}: refuses to run as "${skill.runAs}" — ${decision.seen ? `${decision.seen}; ` : ""}${decision.reason}`);
+    if (decision.reason) this.log(`${skill.name}: does not run — ${decision.reason}`);
     return decision.agent;
   }
 

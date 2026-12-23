@@ -4,6 +4,7 @@
  * skills are stored; `routinesOf` is the one reading of a box's skills into them.
  */
 
+import { heartbeatAgentOf } from "./standing.ts";
 import { runInNewContext } from "node:vm";
 import { createHash } from "node:crypto";
 import type { Refused } from "./event-undelivered.ts";
@@ -162,7 +163,9 @@ const reported = (skill: Skill) => ({
 });
 
 /** One box's skills as the routines among them: a skill with a schedule, one that listens, one with a webhook. A skill may be more than one. */
-export function routinesOf(boxId: string, skills: readonly Skill[]): { scheduled: Scheduled[]; hooked: Hooked[]; listening: Listening[] } {
+export function routinesOf(boxId: string, all: readonly Skill[]): { scheduled: Scheduled[]; hooked: Hooked[]; listening: Listening[] } {
+  // A heartbeat is the host's own descriptor (INV-3421): a folder named like one is not one, and is no routine.
+  const skills = all.filter(skill => heartbeatAgentOf(skill.slug) === undefined);
   return {
     scheduled: skills.filter(skill => skill.schedule !== undefined).map(skill => ({
       ...shared(boxId, skill), ...reported(skill), schedule: skill.schedule!,

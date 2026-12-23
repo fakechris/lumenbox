@@ -262,7 +262,7 @@ import { providerRestRoute, restNotice } from "./provider-rest-routes.ts";
 import { backupSettings, fallbackRoute } from "./provider-fallback-routes.ts";
 import { automationFile } from "./automation-file.ts";
 import { reviewDeps } from "./routine-review.ts";
-import { schedulePage, setRoutineModel, setDefaultRunner } from "./routine-model.ts";
+import { schedulePage, scheduleSetting, routineMadeBy } from "./routine-model.ts";
 import { selectedHook, visibleResults } from "./process-view.ts";
 import { routineRunsRoute, runLookup } from "./routine-runs-routes.ts"; import { eventLedgerRoute, ledgerAccess } from "./event-ledger-routes.ts";
 import { clientStartAccess, composerSkills } from "./client-start-access.ts"; import { switchFromPage } from "./routine-switch.ts";
@@ -3813,9 +3813,10 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
           send(res, 200, { ...await schedulePage(orchestrator, scheduleAccess, callerRole === "admin"), armed: process.env.AGENTBOX_SCHEDULER !== "0" });
           return;
         }
-        if (route === "POST /api/schedules/model" || route === "POST /api/schedules/default-runner") {
-          if (refusedRole("admin")) return;
-          const result = await (route.endsWith("/default-runner") ? setDefaultRunner : setRoutineModel)(orchestrator, scheduleAccess, await readJson(req), adminAct);
+        const setting = scheduleSetting(route);
+        if (setting !== undefined) {
+          if (setting.admin ? refusedRole("admin") : refused()) return;
+          const result = await setting.set(orchestrator, scheduleAccess, await readJson(req), adminAct, personOf());
           send(res, result.status, result.body);
           return;
         }
@@ -3911,7 +3912,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
             return;
           }
           const slug = slugify(name), runAs = target?.id ?? (typeof body.agent === "string" && body.agent.trim() !== "" ? body.agent.trim() : undefined);
-          const decision = orchestrator.scheduler.runnerDecision({ slug: "", boxId: place.id, runAs }, id => registry.tryGet(id)?.profile.name ?? id);
+          const decision = orchestrator.scheduler.runnerForNew(place.id, runAs, id => registry.tryGet(id)?.profile.name ?? id);
           if (decision.reason) { send(res, 400, { error: decision.reason }); return; }
 
           if (!decision.agent || !mayReadAgent(decision.agent)) { send(res, 403, apiError("box-not-yours")); return; }
@@ -3932,7 +3933,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
             }
             await box.exec(`mkdir -p '${dirPath}'`, { timeoutMs: 5000 });
             await box.writeFile(`${dirPath}/${SKILL_FILENAME}`, fileContent);
-            orchestrator.scheduler.created(slug, place.id); // a new routine, in its box (INV-2689, INV-2784)
+            routineMadeBy(orchestrator, place.id, slug, decision.agent, personOf());
             await orchestrator.skillsFor(place.id).refresh(true);
             log(`automation created: ${slug} (${triggerType})${caller.userId === undefined ? "" : ` by ${caller.userId}`}`);
             send(res, 200, { ok: true, slug, boxId: place.id });

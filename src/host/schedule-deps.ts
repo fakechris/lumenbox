@@ -83,11 +83,12 @@ export interface SchedulerDeps {
   defaultAgent: (boxId?: string) => string | undefined;
   /** Resolves a name to an agent id, so `agent:` can be compared against the default. */
   resolveAgent?: (nameOrId: string, boxId?: string) => string | undefined;
-  /**
-   * Who the host saw write this skill, when it saw anyone (skill-provenance.ts). What lets a skill
-   * run as the agent that wrote it, and nobody else.
-   */
-  writerOf?: (slug: string, boxId?: string) => { agentId: string; agentName: string } | undefined;
+  /** A routine's runner record (routine-binding.ts), when somebody has decided who runs it; no `runner` on it means the default agent. */
+  binding?: (slug: string, boxId?: string) => { runner?: string } | undefined;
+  /** The agent whose built-in heartbeat this slug is. */
+  heartbeatOf?: (slug: string, boxId?: string) => string | undefined;
+  /** Whether this agent is still there to run in this sandbox. */
+  canRun?: (agentId: string, boxId?: string) => boolean;
   now?: () => Date;
   log?: (line: string) => void;
   /** What an agent has been billed since a moment, so each run's cost goes on its record. */

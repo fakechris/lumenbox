@@ -501,6 +501,8 @@ const ADMIN_ROUTES: Record<string, AdminRouteRecord> = {
   "POST /api/agents/config-versions/restore": { acts: ["agent.update"] },
   "POST /api/schedules/default-runner": { acts: ["routine.default"], via: "web/routine-model.ts" },
   "POST /api/schedules/model": { acts: ["model.routine"], via: "web/routine-model.ts" },
+  // Not an Admin's alone: a person who directs both agents sets who a routine runs as, and the record keeps who did (INV-3421).
+  "POST /api/schedules/runner": { ledger: "routine-runners.jsonl", writer: "host/routine-binding.ts" },
   "POST /api/provider/fallbacks": { acts: ["model.fallbacks"] },
   "POST /api/supervision/key": { acts: ["supervision.key"] },
   "POST /api/supervision/settings": { acts: ["supervision.settings"] },
@@ -927,6 +929,21 @@ test("whose a message is, is read through messagePerson: principalId alone is a 
   const keeps = ["agents/bus.ts", "agents/execution-ref.ts", "agents/heard-record.ts", "agents/recovery-identity.ts", "host/model-capture.ts", "host/work-root-store.ts"];
   const elsewhere = sources().filter(file => !keeps.includes(file.path) && file.text.split("\n").some(line => reads.test(line) && !line.includes("personId"))).map(file => file.path);
   assert.deepEqual(elsewhere, [], "a message's principalId read by itself: ask messagePerson (src/agents/admitted-message.ts)");
+});
+
+test("which agent a routine runs as is read from its record, never from who wrote into its folder (INV-3421)", () => {
+  // The runner used to be the last agent the host saw write anything in the folder through a tool: one agent's edit of a
+  // README stopped another's routine, the same edit through a shell did not, and a page asking with a copy of a heartbeat's
+  // row got a different answer from the scheduler. The write ledger is an observation; legacyWriters reads it for the upgrade only.
+  const authority = /\bwriterOf\b|\bbindHeartbeat\b|\bheartbeats = new WeakMap/;
+  assert.ok(authority.test("deps.writerOf?.(skill.slug)") && authority.test("const heartbeats = new WeakMap<object, x>()"));
+  const runner = sources().filter(file => /^host\/(routine-runner|routine-binding|routine-binding-upgrade|skill-provenance|schedule-deps)\.ts$/.test(file.path));
+  assert.equal(runner.length, 5);
+  assert.deepEqual(runner.filter(file => authority.test(file.text)).map(file => file.path), []);
+  assert.deepEqual(sources().filter(file => /\bwriterOf\b/.test(file.text)).map(file => file.path), [], "no reader of a folder's last writer is left");
+  assert.deepEqual(sources().filter(file => /\blegacyWriters\(/.test(file.text) && !file.path.endsWith("skill-provenance.ts")).map(file => file.path), ["host/routine-binding-upgrade.ts"]);
+  // A page asks the scheduler about a routine that exists, by its slug: the empty slug was how "nobody wrote this" used to be asked.
+  assert.deepEqual(sources().filter(file => /runnerDecision\(\{\s*slug:\s*""/.test(file.text)).map(file => file.path), []);
 });
 
 test("a task's mandate does not depend on the operator's rule set (INV-3431)", () => {

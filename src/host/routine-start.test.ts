@@ -213,12 +213,16 @@ test("an agent paused through sixteen windows is one entry on the exception list
   }
 });
 
-test("only the host heartbeat descriptor can bind its own agent without recorded authorship", async () => {
-  const { bindHeartbeat, decideRunner } = await import("./routine-runner.ts");
-  const deps = { defaultAgent: () => "default", resolveAgent: (id: string) => id };
-  const heartbeat = bindHeartbeat({ runAs: "ada", slug: heartbeatSlug("ada") }, "ada", "Ada");
+test("a heartbeat runs as its agent wherever its row is asked about, and a folder named like one is no routine (INV-3421)", async () => {
+  const { decideRunner } = await import("./routine-runner.ts");
+  const { routinesOf } = await import("./routine-kinds.ts");
+  const deps = { defaultAgent: () => "default", resolveAgent: (id: string) => id, heartbeatOf: (slug: string) => slug === heartbeatSlug("ada") ? "ada" : undefined };
+  const heartbeat = { runAs: "ada", slug: heartbeatSlug("ada") };
   assert.equal(decideRunner(deps, heartbeat, id => id).agent, "ada");
-  assert.equal(decideRunner(deps, { ...heartbeat }, id => id).agent, undefined);
+  assert.equal(decideRunner(deps, { ...heartbeat }, id => id).agent, "ada", "the page asks with a copy of the row and gets the same answer");
+  assert.equal(decideRunner(deps, { slug: heartbeatSlug("gone"), runAs: "ada" }, id => id).agent, undefined, "a heartbeat slug the host did not make names nobody");
+  const forged = { slug: heartbeatSlug("ada"), name: "x", path: "/p", description: "", schedule: {} } as never;
+  assert.deepEqual(routinesOf("b1", [forged]).scheduled, [], "a skill folder cannot take a heartbeat's name");
 });
 
 test("an unstarted admission with duplicate text only removes its own id", async () => {

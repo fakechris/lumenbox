@@ -393,7 +393,8 @@ export interface ToolContext extends TellContext, CommentsContext {
   docReader?: { read: (url: string) => Promise<{ text: string; isError?: boolean }> };
   /** Records which agent wrote into a skill, for the scheduler (skill-provenance.ts). */
   skillProvenance?: {
-    noteWrite(input: { path: string; agentId: string; agentName: string; tool: string; skills?: string; born?: boolean }): string | undefined;
+    noteWrite(input: { path: string; agentId: string; agentName: string; tool: string; skills?: string; born?: boolean; content?: string }): string | undefined;
+    routineSaved?: ((input: { slug: string; agentId: string; agentName: string; content: string; born: boolean }) => void) | undefined;
     noteCommand(input: { command: string; agentId: string; agentName: string; skills?: string }): string[];
     routineBorn?: ((slug: string, agentId: string) => void) | undefined;
     pausedSchedule?: ((slug: string, agentId: string) => Promise<boolean>) | undefined;
@@ -2660,7 +2661,8 @@ async function invokeTool(name: string, input: Record<string, unknown>, context:
         };
       }
       const foregroundMs = foregroundWindowMs();
-      const routinesWritten = await shellSkillWrites(box, skillsOf(context), context.templateSetup === undefined ? wrote : [], slug => context.skillProvenance?.routineBorn?.(slug, context.agent.id));
+      const routinesWritten = await shellSkillWrites(box, skillsOf(context), context.templateSetup === undefined ? wrote : [], slug => context.skillProvenance?.routineBorn?.(slug, context.agent.id),
+        (slug, content, born) => context.skillProvenance?.routineSaved?.({ slug, agentId: context.agent.id, agentName: context.agent.profile.name, content, born }));
       const compare = await beginComparison(input.check, context, command);
       context.signal?.throwIfAborted();
       const running = box.exec(taskCommand(command, context, gated), {
@@ -3305,7 +3307,7 @@ async function invokeTool(name: string, input: Record<string, unknown>, context:
       // Recorded like any other write, so the next writer still sees a conflict rather
       // than overwriting an edit nobody else knows happened.
       context.files?.observed(context.agent.id, path, versionOf(updated));
-      const slug = context.skillProvenance?.noteWrite({ path, agentId: context.agent.id, agentName: context.agent.profile.name, tool: "edit_file", skills: skillsOf(context), born });
+      const slug = context.skillProvenance?.noteWrite({ path, agentId: context.agent.id, agentName: context.agent.profile.name, tool: "edit_file", skills: skillsOf(context), born, content: updated });
       const delta = updated.split("\n").length - existing.content.split("\n").length;
       return pausedRoutineReceipt(context.skillProvenance, slug, context.agent.id, born || repaired === true, updated,
         `Edited ${path}` + (delta === 0 ? "." : ` (${delta > 0 ? "+" : ""}${delta} line${Math.abs(delta) === 1 ? "" : "s"}).`) + asWritten);
@@ -3394,7 +3396,7 @@ async function invokeTool(name: string, input: Record<string, unknown>, context:
       // Its own write is the newest thing it has seen, so writing twice in a row is not a conflict
       // with itself.
       context.files?.observed(context.agent.id, result.path, versionOf(written));
-      const slug = context.skillProvenance?.noteWrite({ path, agentId: context.agent.id, agentName: context.agent.profile.name, tool: "write_file", skills: skillsOf(context), born });
+      const slug = context.skillProvenance?.noteWrite({ path, agentId: context.agent.id, agentName: context.agent.profile.name, tool: "write_file", skills: skillsOf(context), born, content: written });
       return pausedRoutineReceipt(context.skillProvenance, slug, context.agent.id, born || repaired === true, written, `Wrote ${result.bytes_written} bytes to ${result.path}.${asWritten}`);
     }
 

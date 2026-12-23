@@ -71,7 +71,8 @@ test("a routine written through the shell is read back after the command and hel
     writeFile: async (path: string, content: string) => { files.set(path, content); },
   };
   const made: string[] = [];
-  const after = await shellSkillWrites(box, SKILLS, ["price-watch", "standing", "untouched"], slug => made.push(slug));
+  const saved: [string, boolean, boolean][] = [];
+  const after = await shellSkillWrites(box, SKILLS, ["price-watch", "standing", "untouched"], slug => made.push(slug), (slug, content, born) => saved.push([slug, born, content === files.get(`${SKILLS}/${slug}/SKILL.md`)]));
   files.set(`${SKILLS}/price-watch/SKILL.md`, file('schedule: "@every 30m"'));
   files.set(`${SKILLS}/standing/SKILL.md`, file('schedule: "0 9 * * *"', "Look twice."));
   const note = await after();
@@ -79,6 +80,7 @@ test("a routine written through the shell is read back after the command and hel
   assert.equal(modeOf(files.get(`${SKILLS}/standing/SKILL.md`)!), undefined, "not the one that was already running");
   assert.equal(note.match(/starts in `mode: observe`/g)?.length, 1, "and the command's result says so once");
   assert.deepEqual(made, ["price-watch"], "the one it created is the only routine it made");
+  assert.deepEqual(saved.map(([slug, born]) => [slug, born]), [["price-watch", true], ["standing", false]], "each file the command changed is passed on as its author's save, the untouched one is not (INV-3421)");
   assert.equal(await (await shellSkillWrites(box, SKILLS, [])).call(undefined), "", "a command that wrote no skill is told nothing");
 });
 

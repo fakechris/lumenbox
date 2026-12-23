@@ -21,6 +21,7 @@ import { ForkEvents } from "./fork-events.ts";
 import { Outbox } from "./outbox.ts";
 import { PendingWork } from "./pending-work.ts";
 import { StepLedger, TurnLedger } from "./resume.ts";
+import { RoutineRunners } from "./routine-binding.ts";
 import { RunLedger } from "./routine-ledger.ts";
 import { archiveEnded } from "./task-archive.ts";
 import { checkpointTasks, retireClosed } from "./task-progress-storage.ts";
@@ -53,6 +54,8 @@ async function episode(root: string, progress: { attempted: boolean; dispatched:
   publishBinding(routineDefaultPath(residents.root, residents.box.id), {
     box: residents.box.id, agent: agentId, name: residents.get(agentId).profile.name, source: "admin",
   }, true);
+  // Who a routine runs as (INV-3421): one appended record, read back whole or not at all.
+  new RoutineRunners(join(root, "routine-runners.jsonl")).set(residents.box.id, "daily", agentId, { kind: "agent", id: agentId }, "agent-write");
   const journal = join(root, "schedules.jsonl");
   const schedule = new RunLedger(journal, () => undefined, () => {});
   schedule.append("audit", "observed", now, {});
@@ -173,6 +176,18 @@ test("every persistent execution writer has a restart witness", async t => {
       const registry = new AgentRegistry(join(image, "agents"));
       const expected = JSON.parse(readFileSync(join(image, "schedules.jsonl"), "utf8")).agent;
       assert.equal(routineDefault(registry), expected);
+    }
+    if (site.startsWith("host/routine-binding.ts:")) {
+      // Cut as a record was being written: what is read back is no record (the routine runs as the sandbox's default) or
+      // a whole one naming a resident — never a half-read agent.
+      const path = join(image, "routine-runners.jsonl"), residents = new AgentRegistry(join(image, "agents")), box = residents.box.id;
+      const kept = new RoutineRunners(path).get(box, "daily");
+      assert.ok(kept === undefined || (kept.runner !== undefined && residents.has(kept.runner)), site);
+      // And a record cut mid-line costs that record only: the one before it is still read.
+      const agent = JSON.parse(readFileSync(join(image, "schedules.jsonl"), "utf8")).agent;
+      new RoutineRunners(path).set(box, "daily", agent, { kind: "agent", id: agent }, "agent-write");
+      appendFileSync(path, '{"box":');
+      assert.equal(new RoutineRunners(path).get(box, "daily")?.runner, agent, site);
     }
     const after = await restart(image, false);
     await checkOwners(site, image);

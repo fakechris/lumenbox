@@ -209,9 +209,9 @@ test("an imported bot installs its own recipe on its first turn, and the host re
     assert.equal(routine.agent, "下载专家");
     assert.equal(parseSkillFile(files.get("/home/box/work/skills/transcribe/SKILL.md")!).meta.paused, undefined);
 
-    // Provenance is true, not forged: the host saw the new bot write the file.
-    assert.equal(provenance.writerOf("weekly-digest")?.agentId, imported.agent.id);
-    assert.equal(provenance.writerOf("weekly-digest")?.tool, "write_file");
+    // The new bot saved its own routine, so the routine is set to run as it: by the bot, on the record (INV-3421).
+    const runs = orchestrator.runners().runners.get(registry.boxOf(imported.agent.id).id, "weekly-digest");
+    assert.deepEqual({ runner: runs?.runner, by: runs?.by, how: runs?.how }, { runner: imported.agent.id, by: { kind: "agent", id: imported.agent.id }, how: "agent-write" });
 
     // The memory says where it came from and is about nobody.
     const [record] = registry.readMemoryRecords(imported.agent.id);

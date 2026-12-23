@@ -32,6 +32,7 @@ export const register = [
   ["host/resume.ts#TurnLedger", "appendLine archiveSettled renameSync writeFileSync", "turns", "TurnLedger", "turn recovery", "work identity", "check interruption and execution owner"],
   ["host/resume.ts#StepLedger", "appendLine appendLineDurably renameSync writeFileSync", "steps", "StepLedger", "turn recovery", "turn and call", "rebuild results and retain unknowns"],
   ["host/review-evidence.ts#module", "appendLineDurably writeFileSync", "offline review journal", "reviewStep", "snapshot owner", "scope and evidence versions", "resume from complete steps after preserving a torn tail"],
+  ["host/routine-binding.ts#RoutineRunners", "appendLineDurably", "routine runner", "RoutineRunners", "the agent that made the routine or a person who directs the runner", "sandbox, slug and resident ID", "read the last record; a runner that no longer resolves refuses the run until a person sets one"],
   ["host/routine-default.ts#module", "renameSync writeFileSync", "sandbox routine default", "host registry", "installation owner", "sandbox and resident ID", "restore the bound resident or explicitly repair the binding"],
   ["host/routine-ledger.ts#RunLedger", "appendLine appendLineDurably appendLineDurably", "runs", "RoutineExecutions", "scheduler", "run and boot", "interrupt foreign runs and recover queued triggers"],
   ["host/routine-resolve.ts#RoutineResultLedger", "appendLine", "results", "RoutineResultLedger", "routine result reader", "run", "restore result history"],
