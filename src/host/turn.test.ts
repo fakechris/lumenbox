@@ -1,4 +1,5 @@
 import { estimateRequestTokens } from "./compaction.ts";
+import type { TurnOutcome } from "../agents/turn-outcome.ts";
 import { clearColdResults } from "./cold-results.ts";
 import { fixtureAdmission } from "../testing/admission.ts";
 /**
@@ -4357,9 +4358,9 @@ test("every way the turn loop ends is returned as an outcome, never inferred fro
     const reading = stubClient(Array.from({ length: 30 }, (_, i) => message([toolUseBlock("read_file", { path: `/home/box/work/f${i}.txt` }, `t${i}`)], "tool_use")), { params: [] }).client;
     let n = 0;
     const ask = () => [{ id: `m-exit-${n++}`, fromId: "user", fromName: "user", text: "look", priority: false, receivedAt: "" }];
-    const noted: unknown[] = [];
+    const noted: TurnOutcome[] = [];
     const ends = (signal: AbortSignal, deps: Partial<TurnDeps>, inbound = ask()) =>
-      runForOutcome(signal, onEnd => runTurn(ada, inbound, signal, { client: say("done"), registry, bus, box: undefined, resolution: undefined, ...deps, onEnd }), error => noted.push(error));
+      runForOutcome(signal, onEnd => runTurn(ada, inbound, signal, { client: say("done"), registry, bus, box: undefined, resolution: undefined, ...deps, onEnd }),  outcome => noted.push(outcome));
     const open = () => new AbortController().signal;
     /** A signal the bus's own interrupt was asked to end, by whom. */
     const asked = (request: InterruptRequest) => { const turn = new TurnInterrupt(); turn.request = request; turn.abort(); return turn.signal; };
@@ -4368,7 +4369,7 @@ test("every way the turn loop ends is returned as an outcome, never inferred fro
     const failure = await ends(open(), { client: exploding });
     assert.equal(failure.how, "failed");
     assert.match(failure.how === "failed" ? failure.error : "", /boom: provider exploded/);
-    assert.ok(noted.at(-1) instanceof Error, "a failure, and only a failure, is on the exception list");
+    assert.deepEqual([noted.length, noted.at(-1)], [2, failure], "the exception list is told each ending once, as the outcome the bus gets (what it lists is its own rule, exceptions.test.ts)");
     assert.deepEqual(await ends(open(), { client: reading, box, turnBudget: { calls: 10, repeats: 3 } }), { how: "budget", which: "turn_budget" });
     assert.deepEqual(await ends(open(), { client: looping, box, displayIndex: 1 }), { how: "budget", which: "rounds" }, "going in circles: the loop guard stopped it");
     assert.deepEqual(await ends(open(), { policy: policy.gate }), { how: "budget", which: "spend_limit" }, "the spending limit refused the first model call");
@@ -4382,14 +4383,14 @@ test("every way the turn loop ends is returned as an outcome, never inferred fro
     assert.deepEqual(await ends(asked({ by: "person", reason: "stopped" }), { policy: stopping.gate }), { how: "interrupted", by: "person", reason: "stopped" }, "a person's Stop");
     const plain = new AbortController(); plain.abort();
     assert.deepEqual(await ends(plain.signal, {}), { how: "interrupted", by: "host" }, "ended with nobody on record asking");
-    assert.equal(noted.length, before, "an interruption is not on the exception list");
+    assert.deepEqual(noted.slice(before).map(outcome => outcome.how), ["interrupted", "interrupted", "preempted", "interrupted", "interrupted"], "an interruption is told as one, never as a failure or a success");
     // Send now, with other messages waiting: the turn yields at its next round boundary and says so.
     const yielding = new TurnInterrupt(); yielding.abort("yield");
     assert.deepEqual(await ends(yielding.signal, {}), { how: "interrupted", by: "send_now" });
 
     // Nothing to run, and a failure before the loop's own try: both are values too.
     assert.equal((await ends(open(), {}, [])).how, "not_started");
-    const early = await runForOutcome(open(), async () => { throw new Error("the skills could not be read"); }, error => noted.push(error));
+    const early = await runForOutcome(open(), async () => { throw new Error("the skills could not be read"); },  outcome => noted.push(outcome));
     assert.deepEqual(early, { how: "failed", class: early.how === "failed" ? early.class : "", error: "the skills could not be read" });
 
     // A goal's wake refused before it started, with the code; and one let in, with the loop's own outcome.

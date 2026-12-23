@@ -25,7 +25,7 @@ import { tellToolReceipt } from "./skill-share.ts";
  */
 
 import type { TurnEvent, TurnSink } from "./turn-events.ts";
-import type { TurnEnd } from "./turn-run.ts";
+import { abortedOutcome, outcomeOfEnd, type TurnEnd } from "./turn-end.ts"; import { failed as failedOutcome } from "../agents/turn-outcome.ts";
 export type { TurnEvent } from "./turn-events.ts";
 import { actsOnTheBox, needsFreshObservation } from "./tool-freshness.ts";
 import { reserveFailedModelSpend } from "./failed-model-spend.ts";
@@ -1231,6 +1231,7 @@ async function runContextTurn(agent: AgentRecord, inbound: readonly InboundMessa
   const audit = admittedAudit(inbound);
   const auditValid = () => !audit || !!audit.planId && !!deps.tasks?.get(audit.taskId) && auditCurrent(audit, agent.id, conversation, deps.tasks) && deps.resultChecks?.active(deps.tasks.get(audit.taskId)!, audit.planId, agent.id) === true;
   if ((isAuditConversation(conversation) || inbound.some(message => message.origin === "host:audit")) && (!audit || !auditValid())) return;
+  const asked = signal; // who interrupted and why is kept under the signal the turn was given, not the one a deadline is joined to
   if (audit?.planId) { const task = deps.tasks!.get(audit.taskId)!; const deadline = deps.resultChecks!.snapshot(task).plans.find(plan => plan.id === audit.planId)!.deadline; signal = AbortSignal.any([signal, AbortSignal.timeout(Math.max(1, deadline - Date.now()))]); }
   const contextMode = registry.contextMode(agent.id, conversation);
   const clean = contextMode === "clean";
@@ -1379,7 +1380,7 @@ async function runContextTurn(agent: AgentRecord, inbound: readonly InboundMessa
     failureSeen = keepFirstSpecific(failureSeen, classifyFailureOf(error));
     return failureSeen;
   };
-  const finish = (how: string, category?: string) => {
+  const finish = (how: string, category?: string, thrown?: unknown) => {
     if (ended) return;
     ended = true; deps.turns?.ending(turnId, how); // turn-closing.ts
     endedHow = how;
@@ -1408,9 +1409,13 @@ async function runContextTurn(agent: AgentRecord, inbound: readonly InboundMessa
       if (closesWithTurn(card)) deps.tasks!.turnFinished(card!.id);
     }
     deps.tasks?.progress.close(progressContext);
-    deps.turns?.end(turnId, how, new Date(), category, keptThisTurn, modelFailure);
+    // What it was for, and how it ended as a value: written with the end, so nothing after it has to work either out (INV-3423).
+    const taskId = taskBinding?.taskId ?? (work !== undefined ? bus.workAttention?.byId(work.id)?.taskId : undefined);
+    const told = asked.aborted ? asked : signal;
+    const outcome = thrown === undefined ? outcomeOfEnd({ how, category }, told) : thrown instanceof TurnAborted ? abortedOutcome(told, category) : failedOutcome(thrown, category ?? classifyFailureOf(thrown));
+    deps.turns?.end(turnId, how, new Date(), category, keptThisTurn, modelFailure, { outcome, workId, ...(taskId !== undefined ? { taskId } : {}) });
     deps.steps?.closed(turnId); deps.policy?.taint?.close(turnId); registry.configVersions.release(turnId);
-    deps.onEnd?.({ how, category });
+    deps.onEnd?.({ how, category, workId, ...(taskId !== undefined ? { taskId } : {}) });
   };
 
   // The standing files (INV-777): mirrored to the box first, so what the agent can edit is what it
@@ -2096,7 +2101,7 @@ ${outcome.text}`;
       }
     } catch { /* keep ending the turn */ }
     connectionFailed = modelConnectionFailed(error);
-    finish(error instanceof TurnAborted ? "aborted" : "failed", person ? "person" : category);
+    finish(error instanceof TurnAborted ? "aborted" : "failed", person ? "person" : category, error);
     throw error;
   } finally {
     if (goal !== undefined) {

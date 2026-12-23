@@ -8,6 +8,7 @@
  */
 
 import { test } from "node:test";
+import { routineResult } from "./run-result.ts";
 import assert from "node:assert/strict";
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -46,6 +47,28 @@ test("a turn that began and never ended is the one that was interrupted", () => 
     // and the same agent's other turn is not m2's.
     assert.deepEqual(new TurnLedger(path).turnsOf("m1"), { ids: new Set(["t1"]), ends: [{ how: "done" }] });
     assert.deepEqual(new TurnLedger(path).turnsOf("m2"), { ids: new Set(["t2"]), ends: [] });
+
+    // The end line carries how the turn ended as a value, and what it was for; a later process reads all three (INV-3423).
+    ledger.end("t2", "incomplete", new Date(), "spend_limit", undefined, undefined, { outcome: { how: "budget", which: "spend_limit" }, workId: "w2", taskId: "k2" });
+    assert.deepEqual(new TurnLedger(path).turnsOf("m2").ends, [{ how: "incomplete", category: "spend_limit", outcome: { how: "budget", which: "spend_limit" } }]);
+    assert.deepEqual(new TurnLedger(path).executionRecords().records.filter(record => record.id === "t2" && record.event === "end").map(record => [(record as { workId?: string }).workId, (record as { taskId?: string }).taskId]), [["w2", "k2"]]);
+    // A turn the process stopped under: resumed as t4, which the host then gives up. The run reads the last attempt's end only.
+    ledger.begin({ id: "t3", agentId: "ada", about: "send the digest", causedBy: ["m3"] });
+    ledger.end("t3", "resumed");
+    ledger.begin({ id: "t4", agentId: "ada", about: "send the digest", resumeOf: "t3" });
+    assert.equal(new TurnLedger(path).outcomeOf("m3"), undefined, "handed on and still open: no ending is known yet");
+    ledger.abandon("t4", "given-up");
+    assert.deepEqual(new TurnLedger(path).turnsOf("m3"), { ids: new Set(["t3", "t4"]), ends: [{ how: "given-up", outcome: { how: "interrupted", by: "host", reason: "given-up" } }] });
+    // A turn continued in place keeps its id (resumeOf names itself): the end it wrote before going on is not how it ended,
+    // and the one it writes after is. Read as "handed on", its failure vanished and the run counted as done.
+    ledger.begin({ id: "t5", agentId: "ada", about: "send the digest", causedBy: ["m5"] });
+    ledger.end("t5", "continued");
+    ledger.begin({ id: "t5", agentId: "ada", about: "send the digest", resumeOf: "t5" });
+    assert.deepEqual(new TurnLedger(path).turnsOf("m5").ends, [], "going again: no ending yet");
+    assert.equal(routineResult(new TurnLedger(path).turnsOf("m5").ends), "unreported", "and a run with no ending on record is not done");
+    ledger.end("t5", "failed", new Date(), "provider", undefined, undefined, { outcome: { how: "failed", class: "provider", error: "upstream unavailable" }, workId: "w5" });
+    assert.deepEqual(new TurnLedger(path).outcomeOf("m5"), { how: "failed", class: "provider", error: "upstream unavailable" });
+    assert.equal(routineResult(new TurnLedger(path).turnsOf("m5").ends), "failed");
   } finally {
     cleanup();
   }
@@ -339,5 +362,27 @@ test("the previous turn's prompt fingerprint is found per agent and conversation
     assert.deepEqual(written.find(record => record.id === "t3")?.promptChanged, ["volatile"]);
   } finally {
     cleanup();
+  }
+});
+
+// The turn whose end fills the ledger is the one a waiting run reads next: its end must not vanish with the lines it archived.
+test("a run's ending is still read right after its own end moved the ledger's settled lines to the archive (INV-3423)", async () => {
+  const before = process.env.AGENTBOX_TURN_LEDGER_COMPACT_AT;
+  process.env.AGENTBOX_TURN_LEDGER_COMPACT_AT = "3";
+  const { TurnLedger: Small } = await import(`./resume.ts?compact=${Date.now()}`) as typeof import("./resume.ts");
+  const dir = tempDir("agentbox-ledger-archive-"), path = join(dir, "turns.jsonl");
+  try {
+    const ledger = new Small(path);
+    ledger.begin({ id: "a1", agentId: "ada", about: "first", causedBy: ["m1"] });
+    ledger.end("a1", "done", new Date(), undefined, undefined, undefined, { outcome: { how: "completed", as: "done" }, workId: "w1" });
+    ledger.begin({ id: "a2", agentId: "ada", about: "the digest", causedBy: ["m2"] });
+    ledger.end("a2", "failed", new Date(), "provider", undefined, undefined, { outcome: { how: "failed", class: "provider", error: "upstream unavailable" }, workId: "w2" });
+    assert.equal(readFileSync(path, "utf8"), "", "the live file was emptied by that end");
+    assert.deepEqual(ledger.outcomeOf("m2"), { how: "failed", class: "provider", error: "upstream unavailable" });
+    assert.equal(routineResult(ledger.turnsOf("m2").ends), "failed", "not unreported, and not done");
+    assert.deepEqual([...ledger.turnsOf("m2").ids], ["a2"], "and its cost is still charged to it");
+  } finally {
+    if (before === undefined) delete process.env.AGENTBOX_TURN_LEDGER_COMPACT_AT; else process.env.AGENTBOX_TURN_LEDGER_COMPACT_AT = before;
+    rmSync(dir, { recursive: true, force: true });
   }
 });

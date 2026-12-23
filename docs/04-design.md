@@ -429,6 +429,35 @@ remaining record is unknown. This covers that one turn. The host does not guaran
 about a later turn a person or a teammate opens: it starts with no sources, as any turn does.
 An approval asked outside a turn, or already waiting at upgrade, names no turn and carries none.
 
+**How a turn ended is written with its end (INV-3423).** A turn closes itself in one place, and
+there it writes on its end line in `turns.jsonl` three things beside the word it always wrote:
+the outcome as a value (completed, failed, interrupted and by whom, stopped at which budget), the
+work it was an attempt at, and the task. The runner hands the bus the same reading. A turn the
+process stopped under gets its outcome from the host when the host gives it up (interrupted, by
+the host, with its word for why); a turn handed on to a resumption carries none, because how the
+attempt ended is its successor's line. Readers after the end use that line and do not work the
+ending out again:
+
+- *The request.* A turn that fails while opening, or returns before it opens, never reaches the
+  place that settles its request. The bus's one exit settles it then: waiting, interrupted, with
+  the reason. The fact read is a request still `running` after its own turn ended; a turn that
+  closed itself always leaves it something else. After a failure while opening the message is kept
+  and the next start takes it up; a turn that returned without opening has dropped its message, and
+  nothing is replayed.
+- *The exception list.* A turn's failure is closed by a turn that completed for the same task, and
+  by nothing else: a turn cut at a budget, stopped, waiting on a person or never started has not
+  shown the failure is over, and neither has another task's turn in the same conversation.
+- *A routine run's result.* Read from the outcomes of the turns its message set off, the last
+  attempt of each. An end line this reading does not know (a line from before outcomes, in a word
+  the turn loop never wrote) leaves the run *unreported*, for its owner to look at; it is never
+  taken for done. Neither is a run with no end on record at all: done is something a turn wrote,
+  and a run that never started is told apart before the ledger is asked.
+- *Was my run cut off.* A routine asks the ledger how its own turn ended, not a table the bus kept
+  in memory, so the answer is the same after a restart.
+
+What the host does not know stays unknown: whether a completed turn did what the person wanted is
+not an outcome, and nothing here reads it as one.
+
 ## 16. Resuming an interrupted turn
 
 An agent four hundred rounds into a task, killed by a restart or an OOM, used to leave its prompt

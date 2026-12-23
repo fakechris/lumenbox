@@ -1,4 +1,6 @@
 import type { AuditContext } from "./audit-context.ts";
+import { runEndsKept, type RunEnd } from "./run-ends.ts";
+import type { TurnOutcome } from "../agents/turn-outcome.ts";
 import { ExecutionArchives } from "./execution-archives.ts";
 import { randomUUID } from "node:crypto";
 import type { TaskBinding } from "./execution-binding.ts";
@@ -161,6 +163,7 @@ export function changedPromptSegments(previous: PromptFingerprint, current: Prom
   return PROMPT_SEGMENTS.filter(segment => previous[segment] !== current[segment]);
 }
 
+type TurnSaid = Pick<EndRecord, "outcome" | "workId" | "taskId">;
 interface EndRecord {
   id: string;
   event: "end";
@@ -170,6 +173,10 @@ interface EndRecord {
   /** The failure class, when `how` is failed (failure-taxonomy.ts). */
   category?: string;
   modelFailure?: string;
+  /** How it ended as a value, and the work and task it was an attempt at (INV-3423): written by the turn as it closes, or by the host giving it up (`abandon`). A turn handed on carries none. */
+  outcome?: TurnOutcome;
+  workId?: string;
+  taskId?: string;
   /**
    * What this turn read and kept, as the self-describing pointers say it (INV-659, INV-665).
    *
@@ -459,8 +466,10 @@ export class TurnLedger {
    */
   onEnd?: (id: string, how: string) => void;
 
+  /** The host gives up a turn the process stopped under: interrupted by the host, its word for why as the reason. A turn handed on (resumed, continued) is ended with `end`. */
+  abandon(id: string, why: string): void { this.end(id, why, undefined, undefined, undefined, undefined, { outcome: { how: "interrupted", by: "host", reason: why } }); }
   /** Records that a turn is over, however it ended. */
-  end(id: string, how: string, now = new Date(), category?: string, evidence?: readonly KeptEvidence[], modelFailure?: string): void {
+  end(id: string, how: string, now = new Date(), category?: string, evidence?: readonly KeptEvidence[], modelFailure?: string, said?: TurnSaid): void {
     this.append({
       id,
       event: "end",
@@ -468,6 +477,7 @@ export class TurnLedger {
       how,
       ...(category !== undefined ? { category } : {}),
       ...(modelFailure !== undefined ? { modelFailure } : {}),
+      ...(said?.outcome !== undefined ? { outcome: said.outcome } : {}), ...(said?.workId !== undefined ? { workId: said.workId } : {}), ...(said?.taskId !== undefined ? { taskId: said.taskId } : {}),
       ...(evidence !== undefined && evidence.length > 0 ? { evidence: [...evidence] } : {}),
     });
     this.executionCommitted(id); this.pendingExecution.delete(id);
@@ -598,20 +608,10 @@ export class TurnLedger {
     }
   }
 
-  /**
-   * The turns one message set off, with their resumptions, and how they ended (INV-2153): what a routine's
-   * result and cost are read from. By the message's id rather than by agent and time, so a neighbouring
-   * chat of the same agent that failed meanwhile is not taken for the routine's turn.
-   */
-  turnsOf(messageId: string): { ids: Set<string>; ends: { how: string; category?: string; modelFailure?: string }[] } {
-    const ids = new Set<string>();
-    const ends: { how: string; category?: string; modelFailure?: string }[] = [];
-    for (const record of this.read()) {
-      if (record.event === "begin" && (record.causedBy?.includes(messageId) === true || (record.resumeOf !== undefined && ids.has(record.resumeOf)))) ids.add(record.id);
-      else if (record.event === "end" && ids.has(record.id)) ends.push({ how: record.how, ...(record.modelFailure ? { modelFailure: record.modelFailure } : {}), ...(record.category !== undefined ? { category: record.category } : {}) });
-    }
-    return { ids, ends };
-  }
+  /** The turns one message set off and how they ended (run-ends.ts): what a routine's result and cost are read from. */
+  turnsOf(messageId: string): { ids: Set<string>; ends: RunEnd[] } { return runEndsKept(this.read(), this.archived, messageId); }
+  /** How the newest of those turns ended, as it wrote it: what "was my run cut off" is asked of (INV-2850, INV-3423). Undefined while it runs. */
+  outcomeOf(messageId: string): TurnOutcome | undefined { return this.turnsOf(messageId).ends.at(-1)?.outcome; }
 
   /** The live file's lines, as written. What `compact()` hands to the archive. */
   private readLines(): string[] {
@@ -660,11 +660,12 @@ export class TurnLedger {
    *
    * Only called with nothing outstanding, so every line being moved is a settled one.
    */
+  private archived?: string; // where this process last moved its settled lines: read when the live file no longer knows a run (run-ends.ts)
   private compact(): void {
     if (this.path === undefined) return;
     try {
       const archive = archiveSettled(this.path, this.readLines());
-      this.executionArchives.capture(archive);
+      this.executionArchives.capture(archive); this.archived = archive ?? this.archived;
       const temp = `${this.path}.${process.pid}.tmp`;
       writeFileSync(temp, "", "utf8");
       renameSync(temp, this.path);

@@ -65,7 +65,7 @@ export function recoveryTurns(turns?: TurnLedger, steps?: StepLedger, only?: (tu
     if (ordinary) stopped?.("turn", turn.agentId, turn.id);
     // Failed cleanup leaves evidence discoverable on the next boot, never runnable.
     if (steps?.closed(turn.id) === false) return false;
-    turns.end(turn.id, ordinary ? "unverified-owner" : "routine-interrupted");
+    turns.abandon(turn.id, ordinary ? "unverified-owner" : "routine-interrupted");
     return false;
   });
 }

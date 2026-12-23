@@ -525,7 +525,7 @@ export function governanceResources(deps: Dependencies): GovernanceAdapter {
         };
       }
       if (row.kind === "recovery") {
-        host.turns?.end(row.target.id!, "resource-stopped");
+        host.turns?.abandon(row.target.id!, "resource-stopped");
         return { confirmed: true };
       }
       if (row.kind === "pending" || row.kind === "reminder") {

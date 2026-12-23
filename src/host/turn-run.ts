@@ -6,51 +6,25 @@
  * the loop said, what it threw, and who had asked it to end. Nothing above it swallows an
  * interruption into a plain return, and nothing below the bus has to guess from a rejection.
  */
-import { stepInterrupt, SEND_NOW } from "../agents/step-interrupt.ts";
-import { failed, interrupted, notStarted, type TurnOutcome } from "../agents/turn-outcome.ts";
+import { failed, type TurnOutcome } from "../agents/turn-outcome.ts";
 import { classifyFailureOf } from "./failure-taxonomy.ts";
+import { abortedOutcome, outcomeOfEnd, type TurnEnd } from "./turn-end.ts";
 import { TurnAborted } from "./turn.ts";
 
-/** How the turn loop closed itself: the `how` and category of its ledger line. Absent when it never opened. */
-export interface TurnEnd { how: string; category?: string }
-
-const AS_COMPLETED = new Set(["done", "silent", "waiting_confirmation", "empty_output"] as const);
-const BUDGETS = new Set(["turn_budget", "goal_budget", "spend_limit", "rounds"] as const);
-const among = <T extends string>(set: ReadonlySet<T>, value: string | undefined): value is T => (set as ReadonlySet<string | undefined>).has(value);
-const aborted = (signal: AbortSignal, category?: string): TurnOutcome =>
-  interrupted(stepInterrupt(signal).request ?? (category === "person" ? { by: "person", reason: "stopped" } : undefined));
-
-/** The outcome of a turn that returned, from how it said it closed. */
-export function outcomeOfEnd(end: TurnEnd | undefined, signal: AbortSignal): TurnOutcome {
-  // It returned before it opened: nothing was in it, or the check it was for no longer stands.
-  if (end === undefined) return notStarted("nothing-to-run", "the turn returned before it opened");
-  if (among(AS_COMPLETED, end.how)) return { how: "completed", as: end.how };
-  if (end.how === "incomplete") {
-    if (end.category === SEND_NOW) return { how: "interrupted", by: "send_now" };
-    // The policy gate refused the next model call because a person had stopped the agent.
-    if (end.category === "person") return { how: "interrupted", by: "person" };
-    if (among(BUDGETS, end.category)) return { how: "budget", which: end.category };
-    if (end.category === "tool_unavailable") return { how: "completed", as: "tool_unavailable" };
-  }
-  // The loop closed as aborted or failed and then returned instead of throwing: read as what it said.
-  if (end.how === "aborted") return aborted(signal, end.category);
-  return { how: "failed", class: end.category ?? "unknown", error: `the turn closed as ${end.how}` };
-}
+export { outcomeOfEnd, type TurnEnd } from "./turn-end.ts";
 
 /**
- * Runs the turn loop and returns how it ended. `note` is told the failure, or nothing when the turn was
- * not cut short: the exception list's line for this conversation. An interruption is not on that list.
+ * Runs the turn loop and returns how it ended. `note` is told that one outcome, and what the turn said it was for when
+ * it got as far as closing itself: the exception list reads its line for this conversation from it.
  */
-export async function runForOutcome(signal: AbortSignal, run: (onEnd: (end: TurnEnd) => void) => Promise<void>, note: (error?: unknown) => void): Promise<TurnOutcome> {
+export async function runForOutcome(signal: AbortSignal, run: (onEnd: (end: TurnEnd) => void) => Promise<void>, note: (outcome: TurnOutcome, end?: TurnEnd) => void): Promise<TurnOutcome> {
   let end: TurnEnd | undefined;
+  const told = (outcome: TurnOutcome): TurnOutcome => { note(outcome, end); return outcome; };
   try {
     await run(said => { end = said; });
   } catch (error) {
     const closed = end as TurnEnd | undefined;
-    if (error instanceof TurnAborted) return aborted(signal, closed?.category);
-    note(error);
-    return failed(error, closed?.category ?? classifyFailureOf(error));
+    return told(error instanceof TurnAborted ? abortedOutcome(signal, closed?.category) : failed(error, closed?.category ?? classifyFailureOf(error)));
   }
-  note();
-  return outcomeOfEnd(end, signal);
+  return told(outcomeOfEnd(end, signal));
 }

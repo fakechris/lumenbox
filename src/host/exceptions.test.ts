@@ -4,6 +4,7 @@
  */
 
 import { test } from "node:test";
+import { COMPLETED, failed } from "../agents/turn-outcome.ts";
 import assert from "node:assert/strict";
 import { readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
@@ -38,11 +39,44 @@ function retryDeps(over: Partial<RetryDeps> = {}): { deps: RetryDeps; calls: str
   };
 }
 
+test("a turn's failure is closed by a completed turn of the same task, not by whatever happens next in the conversation (INV-3423)", () => {
+  let current = "t7";
+  const f = fixture((agent, conversation) => (agent === "ada" && conversation === "c1" ? current : undefined));
+  try {
+    const open = () => f.ledger.list().filter(entry => entry.resolvedAt === undefined).map(entry => `${entry.kind}:${entry.task}`);
+    noteTurnEnd(f.ledger, "ada", "c1", [{ lane: "user" }], failed(new Error("provider 500")));
+    assert.deepEqual(open(), ["turn:t7"]);
+    // Turns that ended without showing the failure is over: cut at a budget, stopped, waiting on a person, never started.
+    for (const outcome of [{ how: "budget", which: "spend_limit" }, { how: "interrupted", by: "person" }, { how: "completed", as: "waiting_confirmation" }, { how: "completed", as: "empty_output" },
+      { how: "not_started", code: "nothing-to-run", reason: "nothing" }] as const) {
+      noteTurnEnd(f.ledger, "ada", "c1", [{ lane: "user" }], outcome);
+      assert.deepEqual(open(), ["turn:t7"], JSON.stringify(outcome));
+    }
+    // A turn that completed for other work: said by the turn itself, or read from what the conversation is on now.
+    noteTurnEnd(f.ledger, "ada", "c1", [{ lane: "user" }], COMPLETED, "t9");
+    current = "t8";
+    noteTurnEnd(f.ledger, "ada", "c1", [{ lane: "user" }], COMPLETED);
+    assert.deepEqual(open(), ["turn:t7"], "another task completing a turn does not close it");
+    noteTurnEnd(f.ledger, "ada", "c1", [{ lane: "user" }], COMPLETED, "t7");
+    assert.deepEqual(open(), []);
+    assert.equal(f.ledger.list()[0]?.resolution, "succeeded");
+    // A Retry pressed on the entry runs as a message of its own, under a task of its own: completing, it is that failure tried again
+    // and done. Cut short, it closes nothing.
+    noteTurnEnd(f.ledger, "ada", "c1", [{ lane: "user" }], failed(new Error("provider 500")), "t7");
+    noteTurnEnd(f.ledger, "ada", "c1", [{ lane: "user", origin: "host:retry" }], { how: "budget", which: "spend_limit" }, "t10");
+    assert.deepEqual(open(), ["turn:t7"]);
+    noteTurnEnd(f.ledger, "ada", "c1", [{ lane: "user", origin: "host:retry" }], COMPLETED, "t10");
+    assert.deepEqual(open(), [], "the retried turn completed: the entry does not stay open behind a task id the retry never had");
+  } finally {
+    f.cleanup();
+  }
+});
+
 test("each of the five sources enters the list under its task, and a success resolves it", () => {
   const f = fixture((agent, conversation) => (agent === "ada" && conversation === "c1" ? "t7" : undefined));
   try {
     assert.equal(LEDGER_KIND, "feed");
-    noteTurnEnd(f.ledger, "ada", "c1", [{ lane: "user" }], new Error("429 Too Many Requests: the plan ran out"));
+    noteTurnEnd(f.ledger, "ada", "c1", [{ lane: "user" }], failed(new Error("429 Too Many Requests: the plan ran out")));
     noteJobEnd(f.ledger, { agentId: "ada", conversation: "c1", jobId: "build-id", command: "npm run build" }, { exit_code: 2, tail: "compiling\nerror TS2304: Cannot find name" });
     noteDelivery(f.ledger, "failed", { chatKey: "feishu:oc_room", error: "socket hang up" }, chatKey => (chatKey === "feishu:oc_room" ? "t7" : undefined));
     noteRoutineEnd(f.ledger, "morning-brief", "ada", "failed", "its turn failed (network)");
@@ -62,7 +96,7 @@ test("each of the five sources enters the list under its task, and a success res
 
     // Each source's success resolves its own entry and nothing else.
     noteJobEnd(f.ledger, { agentId: "ada", conversation: "c1", jobId: "build-id", command: "npm run build" }, { exit_code: 0, tail: "" });
-    noteTurnEnd(f.ledger, "ada", "c1", [{ lane: "user" }]);
+    noteTurnEnd(f.ledger, "ada", "c1", [{ lane: "user" }], COMPLETED);
     noteDelivery(f.ledger, "sent", { chatKey: "feishu:oc_room" }, () => undefined);
     noteRoutineEnd(f.ledger, "morning-brief", "ada", "partial", undefined);
     assert.equal(f.ledger.list().find(entry => entry.kind === "routine")?.resolution, undefined, "partial does not clear a historical routine exception (INV-2958)");
@@ -105,9 +139,9 @@ test("the same failure is one entry with a count; a new kind of reason or a brea
 test("a background turn's failure is its source's to count, not a second line", () => {
   const f = fixture();
   try {
-    noteTurnEnd(f.ledger, "ada", "main", [{ lane: "background" }], new Error("provider overloaded"));
+    noteTurnEnd(f.ledger, "ada", "main", [{ lane: "background" }], failed(new Error("provider overloaded")));
     assert.equal(f.ledger.list().length, 0);
-    noteTurnEnd(f.ledger, "ada", "main", [{ lane: "user" }, { lane: "background" }], new Error("provider overloaded"));
+    noteTurnEnd(f.ledger, "ada", "main", [{ lane: "user" }, { lane: "background" }], failed(new Error("provider overloaded")));
     assert.equal(f.ledger.list().length, 1, "a person's message in the turn makes it a turn failure");
   } finally {
     f.cleanup();
@@ -117,7 +151,7 @@ test("a background turn's failure is its source's to count, not a second line", 
 test("Retry goes down each kind's own path and settles what it can know at once", async () => {
   const f = fixture();
   try {
-    noteTurnEnd(f.ledger, "ada", "c1", [{ lane: "user" }], new Error("tool exploded"));
+    noteTurnEnd(f.ledger, "ada", "c1", [{ lane: "user" }], failed(new Error("tool exploded")));
     noteJobEnd(f.ledger, { agentId: "ada", conversation: "c1", command: "make" }, { exit_code: 2, tail: "" });
     noteDelivery(f.ledger, "failed", { chatKey: "dingtalk:cid", error: "timeout" }, () => undefined);
     noteRoutineEnd(f.ledger, "digest", "ada", "failed", "its turn failed (rate_limit)");
@@ -141,7 +175,7 @@ test("Retry goes down each kind's own path and settles what it can know at once"
     assert.deepEqual(await retryException(f.ledger, id("box"), "Chris", deps), { ok: false, detail: "already resolved" });
 
     // A task still blocked by another (INV-1740) is not started by a Retry: the turn is refused, the entry left as it was.
-    noteTurnEnd(f.ledger, "ada", "c9", [{ lane: "user" }], new Error("tool exploded"));
+    noteTurnEnd(f.ledger, "ada", "c9", [{ lane: "user" }], failed(new Error("tool exploded")));
     const blockedTurn = f.ledger.list().find(entry => entry.kind === "turn" && entry.conversation === "c9")!.id;
     f.ledger.failed({ kind: "turn", agent: "ada", conversation: "c9", subject: "c9", task: "t9", reason: "tool exploded" });
     const onTask = f.ledger.list().find(entry => entry.task === "t9")!;

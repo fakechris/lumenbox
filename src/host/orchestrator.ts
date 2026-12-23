@@ -39,7 +39,7 @@ import { boxCheck } from "./routine-check.ts";
 import { routinesOf } from "./routine-kinds.ts";
 import { BorrowedDesktops, turnDesktop } from "./borrowed-desktop.ts";
 import { desktopLostNote } from "./routine-desktop.ts";
-import { routineBusy } from "./routine-start.ts"; import { ExceptionLedger, routineReports, noteRoutineEnded, noteRoutineStall, noteTurnEnd } from "./exceptions.ts";
+import { routineBusy } from "./routine-start.ts"; import { ExceptionLedger, routineReports, noteRoutineEnded, noteRoutineStall, turnEnds } from "./exceptions.ts";
 import { learningsDir } from "./learnings.ts";
 import { boxLearningsDir } from "./site-learnings.ts";
 import { replyAfter, replyForMessage, silenceAfter, silenceForMessage } from "./reply.ts";
@@ -1796,7 +1796,7 @@ export class Orchestrator {
       ...(principalId !== undefined ? { caller: turnCaller(principalId, inbound[0]?.orgReader, inbound[0]?.personId) } : {}),
     }, () => runGoalTurn(this.goalLoop, this.goalGate, agent.id, conversation, inbound, onGoalTurn => runForOutcome(signal,
       onEnd => this.executeContextTurn(agent, inbound, signal, conversation, { onReady: acknowledge, onGoalTurn, onEnd, turnId, executionId }),
-      error => noteTurnEnd(this.exceptions, agent.id, conversation, inbound, error))));
+      turnEnds(this.exceptions, agent.id, conversation, inbound))));
   }
 
   private async executeContextTurn(
@@ -2012,21 +2012,21 @@ export class Orchestrator {
     let parked = 0;
 
     for (const turn of outstanding) {
-      if (this.governance.revoked(resourceKey("recovery", turn.id)) || turn.workId && this.governance.revoked(resourceKey("work", turn.workId)) || turn.causedBy?.some(id => this.governance.revoked(resourceKey("message", id)))) { this.turns?.end(turn.id, "resource-stopped"); abandoned++; continue; }
+      if (this.governance.revoked(resourceKey("recovery", turn.id)) || turn.workId && this.governance.revoked(resourceKey("work", turn.workId)) || turn.causedBy?.some(id => this.governance.revoked(resourceKey("message", id)))) { this.turns?.abandon(turn.id, "resource-stopped"); abandoned++; continue; }
       if (this.retireInterruptedCheck(turn)) { abandoned++; continue; }
-      if (turn.workId && this.bus.workAttention?.cancelled(turn.workId)) { this.turns?.end(turn.id, "work-cancelled"); abandoned++; continue; }
+      if (turn.workId && this.bus.workAttention?.cancelled(turn.workId)) { this.turns?.abandon(turn.id, "work-cancelled"); abandoned++; continue; }
       // Inbox replay already queued this durable continuation after a second crash.
       if (this.bus.hasPendingResume(turn.id)) continue;
       const agent = this.registry.tryGet(turn.agentId);
       if (agent === undefined) {
         // The agent was deleted while it was working. Nothing to resume onto, and nothing lost that
         // deleting the agent had not already discarded.
-        this.turns?.end(turn.id, "agent-gone");
+        this.turns?.abandon(turn.id, "agent-gone");
         continue;
       }
 
       if ((turn.contextEpoch ?? 0) !== this.registry.contextStore(agent.id, turn.conversation ?? MAIN_CONVERSATION).current().epoch) {
-        this.turns?.end(turn.id, "context-superseded");
+        this.turns?.abandon(turn.id, "context-superseded");
         console.error(`[resume] ${turn.id}: context version changed; old turn not replayed`);
         abandoned += 1;
         continue;
@@ -2034,7 +2034,7 @@ export class Orchestrator {
 
       if (resumeSpent(turn)) {
         // Repeated crashes stop; clean operator shutdowns do not consume the retry ceiling.
-        this.turns?.end(turn.id, "given-up");
+        this.turns?.abandon(turn.id, "given-up");
         this.steps?.closed(turn.id);
         this.registry.appendTranscript(agent.id, {
           role: "assistant",
@@ -2065,7 +2065,7 @@ export class Orchestrator {
       }
 
       const goal = this.goalLoop?.resumeGoal(turn);
-      if (goal === false) { this.turns?.end(turn.id, "goal no longer active"); abandoned++; continue; }
+      if (goal === false) { this.turns?.abandon(turn.id, "goal no longer active"); abandoned++; continue; }
       this.bus.sendFromUser(agent.id, resumePrompt(turn.about, turn.at), { execution: {kind:"derived",source:"resume",id:turn.id}, ...(goal === undefined ? {} : { goal }),
         synthetic: true, // model-text: resume
         ...resumeSelection(turn),
@@ -2100,20 +2100,20 @@ export class Orchestrator {
     this.parked.delete(approvalId);
     const next = parkedNext(ending);
     if ("how" in next) this.continueTurn(turn, { id: approvalId, how: next.how });
-    else { this.turns?.end(turn.id, next.end); this.steps?.closed(turn.id); } // withdrawn with what it was for: nothing to go on with
+    else { this.turns?.abandon(turn.id, next.end); this.steps?.closed(turn.id); } // withdrawn with what it was for: nothing to go on with
   }
 
   private retireInterruptedCheck(turn: InterruptedTurn): boolean {
     if (!turn.audit && !isAuditConversation(turn.conversation ?? "")) return false;
     const task = turn.audit ? this.tasks?.get(turn.audit.taskId) : undefined;
     if (task && turn.audit?.planId) this.resultChecks.stop(task, turn.audit.planId, "Host restart interrupted this check; it is not resumed as ordinary work. Reserved costs remain consumed.");
-    this.turns?.end(turn.id, "result-check-interrupted"); this.steps?.closed(turn.id); if (task?.status === "review") this.tasks!.update(task.id, { note: "A restart interrupted the check of this result; a person decides.", decide: true }, REVIEW_ACTOR); // INV-1904
+    this.turns?.abandon(turn.id, "result-check-interrupted"); this.steps?.closed(turn.id); if (task?.status === "review") this.tasks!.update(task.id, { note: "A restart interrupted the check of this result; a person decides.", decide: true }, REVIEW_ACTOR); // INV-1904
     return true;
   }
   private continueTurn(turn: InterruptedTurn, approval?: InterruptedTurnApproval): boolean {
     if (this.retireInterruptedCheck(turn)) return false;
     const goal = this.goalLoop?.resumeGoal(turn);
-    if (goal === false) { this.turns?.end(turn.id, "goal no longer active"); return false; }
+    if (goal === false) { this.turns?.abandon(turn.id, "goal no longer active"); return false; }
     this.bus.sendFromUser(turn.agentId, continuationNote(turn.about), { execution: {kind:"derived",source:"resume",id:turn.id}, ...(goal === undefined ? {} : { goal }),
       synthetic: true, // model-text: continuation
       ...resumeSelection(turn),

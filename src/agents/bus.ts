@@ -2,6 +2,7 @@ import { isBareContinue } from "../channels/commands.ts";
 import { afterPreemption, isSideWork, SIDE_LANE, SIDE_SPENT_REASON, sideBatch } from "./side-work.ts";
 import { TurnCustody } from "./turn-custody.ts";
 import { TurnExits, unfinishedNote, type StartedTurn } from "./turn-exit.ts";
+import { settleLeftRunning } from "./unopened-turn.ts";
 import { BEGIN_ATTEMPTS, causeOf, COMPLETED, failed, unhandled, type Delivery, type InterruptedBy, type NotStarted, type TurnOutcome } from "./turn-outcome.ts";
 import { messageWorkId, WorkAttention, personMessage, peerWorkConversation, type WorkStamp } from "./work-attention.ts";
 import { validateExecution, type Admission } from "./execution-ref.ts";
@@ -739,8 +740,6 @@ export class AgentBus {
   }
   /** What a conversation an urgent event cut off waits on before it goes on; undefined when none did. */
   cutOffUntil(agentId: string, conversation: string): Promise<unknown> | undefined { return this.cutOff.get(workerKey(agentId, conversation)); }
-  /** How the turn that took this message ended (turn-exit.ts): what "was my run cut off" is asked of, not the conversation's mark (INV-2850). */
-  outcomeOf(messageId: string): TurnOutcome | undefined { return this.exits.outcomeOf(messageId); }
   /** The conversations where a person's own turn is in flight: what an urgent event leaves alone. */
   personTurnsOf(agentId: string): string[] { return this.activeConversationsOf(agentId).filter(conversation => this.active.get(workerKey(agentId, conversation))?.userDriven === true); }
 
@@ -896,6 +895,7 @@ export class AgentBus {
       // Closing, in order: each message gets its fate; the conversation is free; then the one terminal event, after the
       // active flag is cleared (INV-770). A fate that cannot be written fails the turn: its messages stay admitted.
       try { if (turn.custody !== undefined) this.settle(agent, turn.inbound, turn.custody, outcome); } catch (error) { outcome = failed(error); }
+      if (turn.started !== undefined) outcome = settleLeftRunning(this.workAttention, agentId, turn.inbound[0]?.work, outcome);
       if (outcome.how === "failed") this.failures.set(key, outcome.error);
       if (turn.started !== undefined) this.exits.ended(turn.started, outcome, turn.custody!.settled(), options.unattended ? this.queuedCount(agentId, conversation) : undefined);
       if (outcome.how !== "failed") return;
