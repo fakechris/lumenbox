@@ -64,7 +64,8 @@ export const otherWriters = new Map<string, string>([
   ["supervisor/main.ts", "appendLine writeFileSync"],
   ["watchdog/install.ts", "writeFileSync:3"],
   // Raw I/O helpers. The JSONL caller is counted when its own write completes. Snapshot storage is a separate adapter.
-  ["host/jsonl.ts", "appendFileSync appendLine fsyncSync writeSync"],
+  // The second sync cuts an unfinished last line off a ledger that refuses unreadable lines; witnessed across a restart in work-governance.test.ts (INV-3506).
+  ["host/jsonl.ts", "appendFileSync appendLine fsyncSync:2 writeSync"],
   ["snapshot-file.ts", "fsyncSync rename renameSync writeSync"],
   // Administrative identity, consent policy, spend settings and standing grants. Distinct from request custody.
   ["host/activations.ts", "appendLineDurably"],
