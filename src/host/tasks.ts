@@ -30,7 +30,7 @@ import { conversationOfTask, type Pursuit, pursuitControlsCard, taskStatusFor } 
 import { AGING_ACTOR, GOAL_GATE_ACTOR, mayDeliverOn, type TaskChangeOrigin } from "./task-actors.ts";
 import { settleDoneCard } from "./request-settlement.ts"; import { blockedFor, type TaskMeaning } from "./task-meaning.ts"; import { heldForReview, reviewOnDelivery } from "./review-settle.ts";
 import { HISTORY_LIMIT, type Refusal, type TaskCleared, type TaskMove, type TaskUpdate, transition } from "./task-transition.ts";
-import { appendLine, appendLineDurably, type LedgerKind } from "./jsonl.ts"; import { withChange } from "./task-history.ts";
+import { appendLine, appendLineDurably, type LedgerKind } from "./jsonl.ts"; import { controlText } from "./control-store.ts"; import { withChange } from "./task-history.ts";
 import { applyFlag, type FlagOutcome, type TaskFlag } from "./task-flag.ts"; import { applyDeliverable, type TaskDeliverable } from "./task-deliverables.ts"; import { applyReply } from "./task-reply.ts";
 import { applyRevalidation, grantMandate, type Mandate, type MandateWorld, type RevalidationResult } from "./mandate.ts";
 import { Receipts } from "./receipts.ts"; import { TaskListeners } from "./task-listeners.ts";
@@ -707,10 +707,11 @@ export class TaskStore {
   }
 
   private replay(): void {
-    if (this.path === null || !existsSync(this.path)) return;
+    const stored = this.path === null ? undefined : controlText(this.path);
+    if (this.path === null || (stored === undefined && !existsSync(this.path))) return;
     try {
       let lines = 0;
-      for (const raw of readFileSync(this.path, "utf8").split("\n")) {
+      for (const raw of (stored ?? readFileSync(this.path, "utf8")).split("\n")) {
         if (raw.trim() === "") continue;
         lines += 1;
         try {

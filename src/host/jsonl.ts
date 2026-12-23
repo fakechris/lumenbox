@@ -24,6 +24,7 @@ import {
   statSync,
   writeSync,
 } from "node:fs";
+import { appended, controlAppend } from "./control-store.ts";
 
 /**
  * The records of a ledger, one per line that parses (INV-2848). A line that does not — torn by a stop
@@ -78,8 +79,10 @@ function endsWithNewline(path: string): boolean {
  * line and one syscall's worth of extra work (a one-byte read) guards the rare one.
  */
 export function appendLine(path: string, record: string): void {
+  if (controlAppend(path, record)) { appended(); return; }
   const prefix = endsWithNewline(path) ? "" : "\n";
   appendFileSync(path, `${prefix}${record}\n`, "utf8");
+  appended();
 }
 
 /**
@@ -88,6 +91,11 @@ export function appendLine(path: string, record: string): void {
  * decides whether the effect may proceed without it, and for the fork ledger it may not.
  */
 export function appendLineDurably(path: string, record: string): void {
+  if (controlAppend(path, record)) { appended(); return; }
+  try { appendDurably(path, record); } finally { /* counted below */ }
+  appended();
+}
+function appendDurably(path: string, record: string): void {
   const prefix = endsWithNewline(path) ? "" : "\n";
   const fd = openSync(path, "a");
   try {

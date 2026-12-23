@@ -1,0 +1,55 @@
+// PROTOTYPE (INV-3508). Cuts the process after every completed append of one step, restarts twice, and checks what is left.
+import { spawnSync } from "node:child_process";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+const step = (mode, dir, phase, cut) => {
+  const out = spawnSync(process.execPath, ["--experimental-transform-types", "--no-warnings", "proto/step.ts", mode, dir, phase],
+    { encoding: "utf8", env: { ...process.env, ...(cut ? { PROTO_CUT_AFTER: String(cut) } : {}) } });
+  const line = out.stdout.trim().split("\n").filter(Boolean).at(-1);
+  return { killed: out.signal === "SIGKILL", data: line ? JSON.parse(line) : undefined, err: out.stderr.trim().split("\n").filter(l => /^(ask|answer):/.test(l)) };
+};
+const scenarios = { ask: ["setup", "ask"], answer: ["setup", "ask", "answer"], "answer after stop": ["setup", "ask", "stop", "answer"], stop: ["setup", "ask", "stop"] };
+
+function check(name, snap) {
+  const problems = [], work = snap.works[0], rows = snap.rows;
+  if (!work) return ["the request is gone"];
+  const ids = rows.map(r => r.id);
+  if (new Set(ids).size !== ids.length) problems.push("duplicate pending rows of one message");
+  const asks = rows.filter(r => r.from === "ada"), results = rows.filter(r => r.from === "bo" || r.settles);
+  for (const ask of asks) if (!work.delegations.some(d => d.id === ask.id)) problems.push("ask kept, delegation not recorded");
+  for (const d of work.delegations) {
+    if (d.why === "open" && !asks.some(a => a.id === d.id)) problems.push("delegation open, its ask lost");
+    if (d.why === "returned" && !rows.some(r => r.id === d.ref)) problems.push("settled as returned, the result is not kept (wrong settlement)");
+  }
+  for (const r of results) for (const id of r.settles ?? []) if (work.delegations.find(d => d.id === id)?.why === "open") problems.push("result kept, delegation not settled");
+  if (work.peers.includes("bo") && work.delegations.length === 0 && asks.length === 0) problems.push("membership left with nothing asked");
+  if (name.includes("stop")) {
+    if (work.status !== "cancelled") problems.push("a stopped request is not stopped after restart");
+    if (rows.some(r => r.work === work.id && r.from === "bo")) problems.push("a result is queued as work of a stopped request");
+  }
+  return problems;
+}
+
+const modes = process.argv.slice(2).length ? process.argv.slice(2) : ["A", "B"];
+const summary = [];
+for (const mode of modes) for (const [name, phases] of Object.entries(scenarios)) {
+  // How many appends the last step makes, uncut.
+  const probe = mkdtempSync(join(tmpdir(), "proto-"));
+  let n = 0;
+  for (const phase of phases) n = step(mode, probe, phase).data.appends;
+  for (let cut = 1; cut <= n; cut += 1) {
+    const dir = mkdtempSync(join(tmpdir(), "proto-"));
+    for (const phase of phases.slice(0, -1)) step(mode, dir, phase);
+    const died = step(mode, dir, phases.at(-1), cut).killed;
+    const first = step(mode, dir, "recover").data, second = step(mode, dir, "recover").data;
+    const a = JSON.stringify([first.works, first.rows]), b = JSON.stringify([second.works, second.rows]);
+    const problems = [...check(name, first).map(p => `after 1st restart: ${p}`), ...check(name, second).map(p => `after 2nd restart: ${p}`),
+      ...(a !== b ? ["the second restart changed the state"] : []), ...(second.appends > 0 ? [`the second restart wrote ${second.appends} more record(s)`] : [])];
+    summary.push({ mode, scenario: name, cut: `${cut}/${n}`, died, repaired: first.appends, problems });
+    console.log(JSON.stringify(summary.at(-1)));
+  }
+}
+const bad = summary.filter(row => row.problems.length);
+console.log(`\n${summary.length} cuts; ${bad.length} left a problem: ` + JSON.stringify(Object.fromEntries(modes.map(m => [m, bad.filter(r => r.mode === m).length]))));

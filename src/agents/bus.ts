@@ -27,6 +27,7 @@ export type { Lane } from "./admission-options.ts";
  * a time in a conversation, so its transcript has a single writer; conversations run side by side.
  */
 import { randomUUID } from "node:crypto";
+import { transaction } from "../host/control-store.ts";
 import { batchLimitsFrom, boundBatch } from "./turn-batch.ts";
 import type { Inbox } from "./inbox.ts";
 import { readPause } from "./pause.ts";
@@ -176,7 +177,9 @@ export class AgentBus {
     return [...this.paused.values()].sort((a, b) => a.at.localeCompare(b.at));
   }
 
-  send(input: {
+  /** PROTOTYPE (INV-3508): membership, the kept message and the delegation record commit together when a control store is open. */
+  send(input: Parameters<AgentBus["sendOnce"]>[0]): string { return transaction(() => this.sendOnce(input)); }
+  sendOnce(input: {
     fromId: string;
     toId: string;
     text: string;

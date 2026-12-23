@@ -21,6 +21,7 @@
 import { envNumber } from "../config.ts";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { appendLine, type LedgerKind } from "../host/jsonl.ts";
+import { controlClear, controlText } from "../host/control-store.ts";
 import { dirname, join } from "node:path";
 import { agentboxHome } from "../config.ts";
 
@@ -221,12 +222,13 @@ export class Inbox<T> {
   }
 
   private read(): Admitted<T>[] {
-    if (this.path === undefined || !existsSync(this.path)) return [];
+    const stored = this.path === undefined ? undefined : controlText(this.path);
+    if (this.path === undefined || (stored === undefined && !existsSync(this.path))) return [];
     const admitted = new Map<number, Admitted<T>>();
     this.attempts.clear();
     try {
       let lines = 0;
-      for (const line of readFileSync(this.path, "utf8").split("\n")) {
+      for (const line of (stored ?? readFileSync(this.path, "utf8")).split("\n")) {
         if (line.trim() === "") continue;
         lines += 1;
         let record: InboxRecord<T>;
@@ -266,6 +268,7 @@ export class Inbox<T> {
   private compact(): void {
     if (this.path === undefined) return;
     try {
+      if (controlClear(this.path)) { this.lines = 0; return; }
       const temp = `${this.path}.${process.pid}.tmp`;
       writeFileSync(temp, "", "utf8");
       renameSync(temp, this.path);
