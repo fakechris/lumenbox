@@ -496,6 +496,69 @@ way, in the same place (`notifySenders`, bus.ts), saying it was stopped rather t
 Without it a request waited for good on a colleague the host itself had stopped — as it stops what
 runs under a card counted done.
 
+**Focus, identity and authority are three questions about a request (INV-3482).** Focus: is it what
+its conversation is on now. Identity: is it still that request — neither ended, stopped, nor
+replaced by a conversation started over; taking it up again changes its generation, not which request it is. Authority: may this participant act
+under it. `WorkAttention` used to answer all three with the first, so a newer request took from the
+one before it the colleague it had already asked: that colleague's turn was ended at its next step,
+its answer was refused, and the request waited for it for good.
+
+| the request | takes the result of work it had asked for | starts new execution | takes the focus back by itself |
+| --- | --- | --- | --- |
+| current, running | yes | yes | — |
+| current, waiting | yes | under its existing authority | — |
+| set aside, still owed something | yes | no | no |
+| replaced | no | no | no |
+| finished | no | no | no |
+| cancelled | no | no | no |
+
+What a request has asked for is a record of its own (`src/agents/delegations.ts`), held in the
+request's record and written with it. A delegation is named by the message that asked; it says who
+asked whom and when, and it is settled once, with why and with the message that carries its end:
+`returned` when its result has been kept, `failed` or `interrupted` when its member's turn ended
+without one and whoever asked was told, `request-ended` or `request-cancelled` when the request is
+over. Nothing else settles it: not the focus moving, and not the request being taken up again.
+`awaiting` is derived from the open delegations and has no writer of its own (a guard test refuses a
+second one). A record written before delegations had records carries only names, and a name is not
+an identity. It is converted once, when read: each name is recorded as a delegation whose end was
+not seen, closed as interrupted — never as returned, never sent again — and the request, now waiting
+on nothing, goes back to its owner by the rule for that. Nothing asked afterwards is taken for it.
+
+Anything with a life of its own — that may finish later, must survive a restart and is settled on
+its own — gets this shape: a stable identity and a record of what became of it, with lists, counts
+and summaries derived from the records (docs/132).
+
+Set aside is read off the record: still that request, waiting, and not its conversation's current
+one — never off the word it waits on. A member stands on its open delegation (`valid`): it goes on
+with what it was asked, under the stamp it was asked with, wherever the focus is and whatever
+generation the request has reached. That gives nothing new: an owner starts nothing under a request
+set aside, an old stamp starts nothing at all, and nobody is brought in (`link` is for the request at
+its generation, with the focus). The member's answer is told apart first (`returning`): giving back
+what was asked for is neither a new delegation nor a new wait, so the checks for those — membership,
+a wait that would deadlock — are for everything else. Its receipt (`settles`, on the message) names
+the delegations it ends: those of the messages the answering turn read, whether its prose was carried
+back or it sent the answer itself. Without such a name nothing is settled, however few are open: one
+open delegation is not thereby the one a report from older work answers. What a member says to the
+owner is kept and read all the same — the request's, with nothing to act with when it is set aside —
+and the delegation stays owed until its own answer, its member's turn failing, or its request ending. The same identity decides whether two messages are one (the same words answering
+another delegation are another answer) and what a restart redoes: a delegation is recorded once the
+message that asks has been kept, never before, so a send that failed leaves no debt behind, and a
+message found in the inbox at start records its own again (`kept`). It settles those and no other, so two delegations to one member are answered
+one at a time, in either order, and a receipt met again after its delegation was settled changes
+nothing, whatever has been asked since. With the focus the answer is an ordinary result of the work
+in hand, read at the request's present generation; set aside, it is kept as a notice of that request
+— carried by the host, saying whose it is, written where the request reads it when it is taken up
+again, with no work to run under and no tools. Either way the message is written to the inbox first
+and its delegations are settled after (`settled`). A result is received when it has been kept: if
+the write fails the delegation stays open and the member can return it again; if the process ends
+between the two writes, the message found in the inbox at start settles it. Kept, read in a turn,
+and the request being finished are three different things, and only the first is claimed here. The
+same holds for a note of the host's own for a request set aside (`deliverSystem`): it is kept under
+it, with the identity a restart finds it by (a fork's receipt) and nothing to act with. Dropping a
+late result (INV-2850) is for work that ended, was stopped or was replaced. Taking a result is not
+the work being done: an open card's request stays set aside with the answer waiting for its owner,
+and a done card's request ends by its id once nothing is owed (INV-3423).
+
 - *The request.* A turn that fails while opening, or returns before it opens, never reaches the
   place that settles its request. The bus's one exit settles it then: waiting, interrupted, with
   the reason. The fact read is a request still `running` after its own turn ended; a turn that

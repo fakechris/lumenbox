@@ -2015,7 +2015,7 @@ ${outcome.text}`;
     if (names.some(name => messagedThisTurn.has(name))) return;
     const origin = inbound[0]?.childScope;
     const childScope = origin && { routineParent: origin.routineParent, tools: origin.tools, boxId: origin.boxId, lineage: origin.lineage };
-    const ack = deps.bus.send({ fromId: agent.id, toId: peer.fromId, text, relayed: true, hops: chainHops, work, childScope, asked: !unrequestedTurn(inbound, work, personOpened, registry) });
+    const ack = deps.bus.send({ fromId: agent.id, toId: peer.fromId, text, relayed: true, hops: chainHops, work, childScope, answering: inbound.filter(message => message.fromId === peer.fromId).map(message => message.id), asked: !unrequestedTurn(inbound, work, personOpened, registry) });
     console.error(`[turn] ${agent.profile.name}: prose reply carried to ${peer.fromName}: ${ack.slice(0, 80)}`);
   };
   let closingNudged = false;

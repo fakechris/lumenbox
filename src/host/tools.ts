@@ -4175,7 +4175,7 @@ async function invokeTool(name: string, input: Record<string, unknown>, context:
         fromId: context.agent.id, childScope: routinePeerScope(context),
         toId: targetId,
         text: String(input.message ?? ""),
-        priority: input.priority === true, work: context.work, expectResult: input.expect_result !== false, asked: context.unrequested !== true,
+        priority: input.priority === true, work: context.work, expectResult: input.expect_result !== false, asked: context.unrequested !== true, answering: context.memorySources?.flatMap(source => source.startsWith("message:") ? [source.slice(8)] : []),
         hops: context.chainHops ?? 0,
       });
       return { text: ack };

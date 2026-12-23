@@ -25,7 +25,9 @@ test("waiting user work survives restart; unrelated priority cannot enter, a gra
     assert.equal(focus.eligible("Mia", "main", peer), true);
     assert.equal(focus.link(stamp, "Stranger", "Mia"), undefined);
     const changed = focus.begin("Mia", "main", [{ ...user("request-2"), steerable: false }])!;
-    assert.notEqual(changed.id, stamp.id); assert.equal(focus.valid(stamp, "Enzo"), false);
+    assert.notEqual(changed.id, stamp.id);
+    // Set aside, not ended (INV-3482): the member it still awaits goes on with what it was asked. Its owner starts nothing under it, and nobody is brought in.
+    assert.deepEqual([focus.valid(stamp, "Enzo"), focus.valid(stamp, "Mia"), focus.link(stamp, "Enzo", "Stranger"), focus.link(stamp, "Mia", "Stranger")], [true, false, undefined, undefined]);
     focus.settle(stamp, "answered"); assert.equal(focus.get("Mia", "main")!.id, changed.id);
     focus.settle(changed, "answered"); assert.equal(focus.eligible("Mia", "main", { ...peer, work: undefined }), true);
   } finally { rmSync(directory, { recursive: true, force: true }); }
@@ -108,7 +110,7 @@ test("a no-reply final result retains lineage and releases its sender's dependen
     const registry=new AgentRegistry(dir), mia=registry.create({name:"Mia"}), zed=registry.create({name:"Zed"}), focus=new WorkAttention();
     const root=focus.begin(mia.id,"main",[user("install")])!, child=focus.link(root,mia.id,zed.id)!;focus.settle(root,"waiting");
     let consumed=0;const bus=new TestBus(registry,async()=>{consumed++;},()=>{},undefined,false,undefined,focus);
-    bus.send({fromId:zed.id,toId:mia.id,text:"Verified final result; no acknowledgement needed",work:child,expectResult:false});await bus.idle();
+    bus.send({fromId:zed.id,toId:mia.id,text:"Verified final result; no acknowledgement needed",work:child,expectResult:false,answering:focus.byId(root.id)!.delegations!.map(item=>item.id)});await bus.idle();
     assert.equal(consumed,1);assert.equal(bus.heldCount(mia.id, "main"),0);assert.equal(focus.get(mia.id,"main")!.awaiting.length,0);
   } finally {rmSync(dir,{recursive:true,force:true});}
 });

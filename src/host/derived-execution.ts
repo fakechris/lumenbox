@@ -84,7 +84,9 @@ export function lineageCurrent(host: World, lineage: Lineage, target: string, ad
         !card.workRoot.requests?.some(r => r.id === followUp && r.relation === "explicit" && r.selectionTaskId === id)) return false;
   }
   return lineage.participants.every(({agent, box}) => host.registry.has(agent) && host.registry.boxOf(agent).id === box &&
-    (!lineage.work || !!host.bus.workAttention?.valid(lineage.work, agent)));
+    // The one asked about must be allowed to act; those it descends from must still belong to the request, which a request set
+    // aside does not take from them (INV-3482).
+    (!lineage.work || !!(agent === target ? host.bus.workAttention?.valid(lineage.work, agent) : host.bus.workAttention?.member(lineage.work, agent))));
 }
 
 export function parentCurrent(host: World, agent: string, scope: ChildScope) {

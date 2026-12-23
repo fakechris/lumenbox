@@ -229,7 +229,7 @@ for (const wait of ["dependency", "failed", "interrupted"] as const) {
     }
     assert.notEqual(blocked(w), undefined);
     // The colleague answers: nothing is owed any more, and the request ends.
-    w.focus.link(w.focus.get("ada", "main")!, "bo", "ada");
+    w.focus.settled(w.focus.returning(w.focus.get("ada", "main")!, "bo", "ada", w.focus.byId("w1")!.delegations!.map(item => item.id))!.settles, "the answer, kept");
     assert.equal(reconsider(w.drained(), "w1"), "ended");
     assert.equal(w.focus.byId("w1")?.status, "answered");
     assert.equal(blocked(w), undefined);
