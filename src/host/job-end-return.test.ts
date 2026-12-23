@@ -28,7 +28,7 @@ const until = async (reached: () => boolean, what: string): Promise<void> => {
 const person = (id: string, over: Partial<InboundMessage> = {}): InboundMessage =>
   ({ id, admissionKind: "person" as const, fromId: "user", fromName: "Mia", principalId: "p", text: "build it and tell me", priority: false, receivedAt: new Date().toISOString(), ...over });
 
-function host() {
+function host(keep = false) {
   const dir = tempDir("agentbox-job-end-"), path = join(dir, "pending-work.jsonl");
   const attention = new WorkAttention(join(dir, "work.json")), ledger = new PendingWork(path), inbox = new Inbox<InboundMessage>(join(dir, "inbox.jsonl"));
   // The real bus keeps what the host notes; turns are not run here, so what would open one is recorded instead.
@@ -40,7 +40,7 @@ function host() {
   const bus = {
     workAttention: attention, relatedPending: () => 0, isActive: () => false, wake: async () => {}, withdrawJobReceipt: () => {},
     deliverSystem: real.deliverSystem.bind(real),
-    sendFromUser: (_agent: string, text: string, options: { work?: WorkStamp }) => { turns.push({ text, work: options.work }); }, runExclusive: async () => {},
+    sendFromUser: (agent: string, text: string, options: { work?: WorkStamp }) => { turns.push({ text, work: options.work }); if (keep) real.sendFromUser(agent, text, options as never); }, runExclusive: async () => {},
   };
   const watch = createJobWatch({
     bus: bus as never, exceptions: new ExceptionLedger(join(dir, "exceptions.jsonl")), pendingWork: ledger, generations: { current: () => 1 },
@@ -49,7 +49,7 @@ function host() {
   }, () => ({ waitForJob: async request => { await ended; return { running: false, exit_code: 0, log_path: `/jobs/${request.job_id}.log`, tail: "built", reason: "exited" as const }; }, killJob: async () => {} }),
     () => false, () => {}, { retryMs: 5, pollMs: 5, mergeMs: 1 });
   const closed = () => readFileSync(path, "utf8").split("\n").filter(Boolean).map(line => JSON.parse(line) as { event: string; how?: string; why?: string }).filter(row => row.event !== "prepared").map(row => row.how ?? row.why ?? row.event);
-  return { attention, ledger, inbox, watch, turns, end, closed, owed: () => ledger.open().filter(row => row.kind === "job-wake") };
+  return { attention, ledger, inbox, watch, turns, end, closed, real, owed: () => ledger.open().filter(row => row.kind === "job-wake") };
 }
 
 for (const then of ["untouched", "taken up again", "set aside", "answered", "stopped"] as const) {
@@ -83,3 +83,20 @@ for (const then of ["untouched", "taken up again", "set aside", "answered", "sto
     h.watch.stop();
   });
 }
+
+test("a command's notice kept while its request had the focus is still there when the focus moves before it is read", async () => {
+  const h = host(true), focus = h.attention;
+  const first = focus.begin("mia", "main", [person("m1")])!;
+  h.watch.watch({ agentId: "mia", conversation: "main", jobId: "job-build", command: "make", onEnd: "wake", work: first });
+  focus.settle(first, "waiting", "waiting for related work", "dependency");
+  h.end();
+  await until(() => h.owed().length === 0, "the notice was kept and the ledger closed");
+  assert.equal(h.inbox.pending().length, 1);
+  focus.begin("mia", "main", [person("m2", { workRelation: "new", steerable: false })]);
+  h.real.discardRevoked();
+  assert.equal(h.inbox.pending().length, 1, "kept through the cleanup");
+  focus.cancel(focus.byId(first.id)! && { ...first, generation: focus.byId(first.id)!.generation }, "user", "the person stopped it");
+  h.real.discardRevoked();
+  assert.equal(h.inbox.pending().length, 0, "and gone once the request is stopped");
+  h.watch.stop();
+});

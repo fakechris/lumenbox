@@ -73,8 +73,9 @@ export function noticeOptions(noticeOf: string, options?: { forkReceipt?: string
  * request with nothing to act with — the same two readings a result gets when it arrives. Undefined when the request is gone.
  */
 export function keptResult<T extends InboundMessage>(message: T, attention: Pick<WorkAttention, "arriving">, owner: string, system: string): T | undefined {
-  const back = message.work && (message.forkReceipt || message.settles) ? attention.arriving(message.work, owner, message.work.conversation) : undefined;
+  const back = message.work && (message.forkReceipt || message.settles || message.jobBatch) ? attention.arriving(message.work, owner, message.work.conversation) : undefined;
   if (!back) return undefined;
+  if (message.jobBatch) message = { ...message, jobBatch: { ...message.jobBatch, work: back.work } }; // a command's end names its jobs; they stay the request's
   if (!back.aside) return { ...message, work: back.work, ...(message.childScope ? { childScope: atRequest(message.childScope, back.work) } : {}) };
   const rest = { ...message };
   delete rest.work; delete rest.childScope; delete rest.asked;
