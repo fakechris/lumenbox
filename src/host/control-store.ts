@@ -38,7 +38,7 @@ export function appended(): void {
 }
 /** The first write of a transaction asserts that nobody else committed since this process loaded: a whole-snapshot write
  *  from a stale copy would silently undo the other writer's change, so the store refuses it instead. Held under the write lock. */
-function writing(): void {
+export function writing(): void {
   if (wrote) return;
   if (fenced && version() !== known) throw new StaleWriter();
   wrote = true;
@@ -64,18 +64,19 @@ export function transaction<T>(run: () => T): T {
   const started = performance.now();
   try { db.exec("BEGIN IMMEDIATE"); } catch (error) { stats.busy += 1; throw error; }
   depth += 1; wrote = false;
+  let value: T;
   try {
-    const value = run();
+    value = run();
     if (wrote) db.exec("UPDATE version SET n = n + 1");
-    depth -= 1;
     db.exec("COMMIT");
-    if (wrote) known += 1;
-    stats.commits += 1; stats.txnMs.push(performance.now() - started);
-    return value;
   } catch (error) {
-    depth -= 1;
-    db.exec("ROLLBACK");
+    // One exit for a failed body and a failed COMMIT alike: the depth is given back once, below.
+    try { db.exec("ROLLBACK"); } catch { /* already ended */ }
     stats.rollbacks += 1;
     throw error;
-  } finally { wrote = false; }
+  } finally { depth -= 1; }
+  if (wrote) known += 1;
+  wrote = false;
+  stats.commits += 1; stats.txnMs.push(performance.now() - started);
+  return value;
 }

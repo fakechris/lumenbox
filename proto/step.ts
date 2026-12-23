@@ -7,6 +7,8 @@ import { Inbox } from "../src/agents/inbox.ts";
 import { WorkAttention } from "../src/agents/work-attention.ts";
 import { TaskStore } from "../src/host/tasks.ts";
 import { controlDb, openControlStore, reloaded, stats, unfenced } from "../src/host/control-store.ts";
+import { openControlRows, RowInbox, RowRoots } from "../src/host/control-rows.ts";
+import { transaction } from "../src/host/control-store.ts";
 import { TurnCustody } from "../src/agents/turn-custody.ts";
 import { personRoot } from "../src/agents/principal-root.ts";
 import { writeFileSync } from "node:fs";
@@ -17,13 +19,16 @@ const [mode, dir, phase, arg] = process.argv.slice(2) as [string, string, string
 const tasksPath = join(dir, "tasks.jsonl"), inboxPath = join(dir, "inbox.jsonl");
 const t0 = performance.now();
 // A: files. B: one store, FULL. Bn: NORMAL. Bu: B without the version check.
-if (mode !== "A") openControlStore(join(dir, "control.db"), [tasksPath, inboxPath], mode === "Bn" ? "NORMAL" : "FULL", Number(process.env.PROTO_BUSY_MS ?? 0));
+// R: the same bus and attention, their facts in rows found by identity (no task cards in this mode).
+const rows = mode === "R";
+if (mode !== "A") openControlStore(join(dir, "control.db"), rows ? [] : [tasksPath, inboxPath], mode === "Bn" ? "NORMAL" : "FULL", Number(process.env.PROTO_BUSY_MS ?? 0));
 if (mode === "Bu") unfenced();
+if (rows) openControlRows();
 if (mode === "Bf") controlDb()!.exec("PRAGMA fullfsync=1");
 const registry = { tryGet: (id: string) => ({ id, profile: { name: id } }), has: () => false };
 function build() {
-  const tasks = new TaskStore(tasksPath), focus = new WorkAttention(undefined, undefined, tasks.workRoots), inbox = new Inbox<InboundMessage>(inboxPath);
-  const bus = new AgentBus(registry as never, async () => undefined as never, () => {}, inbox, false, undefined, focus, tasks.workRoots.admission(focus));
+  const tasks = new TaskStore(rows ? null as never : tasksPath), focus = new WorkAttention(undefined, undefined, rows ? new RowRoots() : tasks.workRoots), inbox = rows ? new RowInbox<InboundMessage>() : new Inbox<InboundMessage>(inboxPath);
+  const bus = new AgentBus(registry as never, async () => undefined as never, () => {}, inbox, false, undefined, focus, rows ? undefined : tasks.workRoots.admission(focus));
   bus.holdUntil = new Promise<void>(() => {});
   return { tasks, focus, inbox, bus };
 }
@@ -32,7 +37,7 @@ const loaded = performance.now() - t0;
 const sleep = (ms: number) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 
 const person = (id: string): InboundMessage => ({ id, admissionKind: "person", fromId: "user", fromName: "Mia", principalId: "p", text: "Collect the quotes", priority: false, receivedAt: new Date().toISOString(), conversation: "main" });
-const begin = (id: string, agent = "ada") => focus.begin(agent, "main", [(tasks.workRoots.prepare(agent, person(id) as never, focus) as { message: InboundMessage }).message])!;
+const begin = (id: string, agent = "ada") => rows ? focus.begin(agent, "main", [person(id)])! : focus.begin(agent, "main", [(tasks.workRoots.prepare(agent, person(id) as never, focus) as { message: InboundMessage }).message])!;
 const current = () => focus.all().find(work => work.owner === "ada" && work.status !== "answered")!;
 const pendingRows = () => inbox.pending().map(row => row.message);
 
@@ -55,6 +60,7 @@ else if (phase === "ask") {
   if (asked) { const out = bus.send({ fromId: "bo", toId: "ada", text: "quotes are in", work: asked.work!, answering: [asked.id] }); if (!/^Recorded/.test(out)) console.error("answer:", out.slice(0, 80)); }
   else console.error("answer: nothing was asked");
 } else if (phase === "stop") focus.cancel(focus.get("ada", "main")!, "user", "the person stopped it");
+else if (phase === "person" && rows) transaction(() => { const message = person("m1"); inbox.admit("ada", message); focus.begin("ada", "main", [message]); });
 else if (phase === "person") bus.sendFromUser("ada", "Collect the quotes", { execution: personRoot("p"), principalId: "p", conversation: "main", messageId: "m1" } as never);
 else if (phase === "late") console.error("late:", JSON.stringify(bus.deliverSystem("ada", "a result that arrives after the stop", "main", focus.all().find(work => work.owner === "ada")!.id)));
 else if (phase === "requeue") {

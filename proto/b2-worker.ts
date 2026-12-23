@@ -2,9 +2,11 @@
 import { parentPort, workerData } from "node:worker_threads";
 import { ControlStore } from "./b2-store.ts";
 const store = new ControlStore(workerData.path, workerData.synchronous);
-parentPort!.on("message", ({ id, op, args }: { id: number; op: string; args: unknown[] }) => {
+const clock = () => performance.timeOrigin + performance.now();
+parentPort!.on("message", ({ id, op, args, sent }: { id: number; op: string; args: unknown[]; sent: number }) => {
+  const began = clock();
   try {
-    if (op === "txnMs") return parentPort!.postMessage({ id, value: store.txnMs });
-    parentPort!.postMessage({ id, value: (store as unknown as Record<string, (...a: unknown[]) => unknown>)[op]!(...args) });
-  } catch (error) { parentPort!.postMessage({ id, error: (error as Error).message }); }
+    const value = op === "txnMs" ? store.txnMs : (store as unknown as Record<string, (...a: unknown[]) => unknown>)[op]!(...args);
+    parentPort!.postMessage({ id, value, waited: began - sent, ran: clock() - began });
+  } catch (error) { parentPort!.postMessage({ id, error: (error as Error).message, waited: began - sent, ran: clock() - began }); }
 });

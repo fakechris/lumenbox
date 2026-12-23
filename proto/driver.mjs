@@ -31,7 +31,8 @@ function check(name, snap) {
   for (const r of results) for (const id of r.settles ?? []) if (work.delegations.find(d => d.id === id)?.why === "open") problems.push("result kept, delegation not settled");
   if (work.peers.includes("bo") && work.delegations.length === 0 && asks.length === 0) problems.push("membership left with nothing asked");
   if (name.includes("stop")) {
-    if (work.status !== "cancelled") problems.push("a stopped request is not stopped after restart");
+    // A stop cut before its commit did not happen; one that happened in part is the problem.
+    if (work.status !== "cancelled" && (name !== "stop" || work.delegations.some(d => d.why !== "open"))) problems.push("a stopped request is not stopped after restart");
     if (rows.some(r => r.work === work.id && r.from === "bo")) problems.push("a result is queued as work of a stopped request");
   }
   return problems;
