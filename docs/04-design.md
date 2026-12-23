@@ -453,9 +453,15 @@ answered so the conversation is not held behind it, and the card is aged like an
 whose long request ended as an answer, which the sweep used to skip for good. When the turn failed
 or was cut short, the request says why and the same question is not put to the person again. A later
 turn of the same task — a retry, a continuation, the person saying carry on — is that work going
-on, known by the task the turn was for and never by what anybody wrote: it updates the record, so
-the answer says how the work given it last ended. The card ending later does not write over the
-answer: how a card ended is the card's own fact.
+on, known by the task the turn was for and never by what anybody wrote. It is recorded beside the
+first (`since`), which stays as written: the same task does not show that the later turn was given
+the answer, only that the work went on and how it last ended. The card ending later does not write
+over the answer either: how a card ended is the card's own fact. Four things stay separate and
+readable afterwards — the person answered, a turn was given the answer and ended, the question is
+settled, the work is finished — and the host writes only the first two. The last two are the
+member's, with the board's own moves: a member that says the work is in hand again and finishes has
+its card ended by the ordinary rule for a turn's end; being asked about a card that sat still is
+the fallback, not the way work finishes.
 
 - *The request.* A turn that fails while opening, or returns before it opens, never reaches the
   place that settles its request. The bus's one exit settles it then: waiting, interrupted, with

@@ -27,7 +27,12 @@ export type ReceiptKind = (typeof RECEIPT_KINDS)[number];
 /** How a wait was answered: by whom, in which line, and whether they typed it in the conversation (`heard`) or said it on the card. */
 /** Which turn was given a person's answer, and how that turn ended: written by the host at the turn's end (INV-3423). */
 export interface AnswerTaken { turn: string; outcome: string; at: string }
-export interface WaitAnswer { id: string; what: ReceiptKind; by: string; at: string; text?: string; heard?: true; taken?: AnswerTaken }
+/**
+ * `taken`: the turn the answer was delivered into, and how that turn ended; written once. `since`: the newest later turn of
+ * the same task that ended while the card still stood where the question put it — the same work going on. It is not said to
+ * have been given the answer, only to belong to the task; the first turn's ending is never written over.
+ */
+export interface WaitAnswer { id: string; what: ReceiptKind; by: string; at: string; text?: string; heard?: true; taken?: AnswerTaken; since?: AnswerTaken }
 
 /**
  * Whose move an answered request is. `given`: the person has said their word and no turn of the member has ended on it yet,
@@ -39,7 +44,7 @@ export interface WaitAnswer { id: string; what: ReceiptKind; by: string; at: str
  * Nothing is asked of the person and nothing runs. The host does not unblock it: the member may still lack what it asked for.
  */
 export const answeredAndRun = (task: Pick<Task, "status" | "wait"> | undefined): boolean =>
-  task?.status === "blocked" && task.wait?.for === "blocked" && task.wait.left === undefined && task.wait.answer?.taken?.outcome === "completed";
+  task?.status === "blocked" && task.wait?.for === "blocked" && task.wait.left === undefined && (task.wait.answer?.since ?? task.wait.answer?.taken)?.outcome === "completed";
 
 export function answerStands(task: Asked, isAgent: (id: string) => boolean = () => false): "given" | "taken" | undefined {
   const answer = waitOf(task, isAgent)?.answer;

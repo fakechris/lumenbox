@@ -1395,7 +1395,7 @@ async function runContextTurn(agent: AgentRecord, inbound: readonly InboundMessa
     for (const answer of answersGiven) deps.tasks?.answerTaken(answer.taskId, answer.id, turnId, endWord(outcome));
     // A later turn of the same task — a retry, a continuation, the person saying carry on — is that work going on: by the task
     // this turn was for, never by what anybody wrote.
-    if (taskId !== undefined && !answersGiven.some(answer => answer.taskId === taskId)) deps.tasks?.answerTaken(taskId, undefined, turnId, endWord(outcome));
+    if (taskId !== undefined && !answersGiven.some(answer => answer.taskId === taskId)) deps.tasks?.workWentOn(taskId, turnId, endWord(outcome));
     if (work?.owner === agent.id && work.conversation === conversation && bus.workAttention?.valid(work, agent.id)) {
       const current = bus.workAttention.byId(work.id)!;
       const read = () => deps.tasks?.get(current.taskId ?? "");
