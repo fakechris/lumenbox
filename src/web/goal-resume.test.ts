@@ -35,16 +35,17 @@ test("the page is told a goal can be picked up by the rule the press is held to:
 test("a person acts on a task as their roster person, whichever sign-in the session is", () => {
   const web = "web:ana@example.test";
   const roster = { list: () => [{ id: "p-ana" }, { id: "p-bo" }], byId: (id: string) => ["p-ana", "p-bo"].includes(id) ? { id } : undefined } as never, agents = { has: (id: string) => id === "vic" };
-  const as = (requester: string, person: string | undefined, role = "driver") => taskActor({ requester }, person, role, roster, agents);
+  const as = (requester: string, person: string | undefined, role = "driver", ending = true) => taskActor({ requester }, person, role, roster, agents, ending);
   assert.equal(as("p-ana", "p-ana"), "p-ana", "asked by the roster id: any sign-in of hers acts as it");
   assert.equal(as(web, "p-ana"), "p-ana", "a task that kept this sign-in is not matched by it: the name may have been somebody else's then");
   assert.equal(as("p-ana", undefined), "web", "the operator's own page names nobody");
-  // Work whose requester the roster has nobody for is nobody's to act on as theirs; an Admin closes it as the operator's page does.
+  // Work whose requester the roster has nobody for is nobody's to act on as theirs; an Admin ends it as the operator's page does, and does nothing else as it.
   assert.deepEqual([as(web, "p-bo", "admin"), as("p-ana", "p-bo", "admin"), as("vic", "p-bo", "admin"), as("host", "p-bo", "admin")], ["web", "p-bo", "p-bo", "p-bo"],
     "only for a requester that is no member, no agent and not the host");
+  assert.equal(as(web, "p-bo", "admin", false), "p-bo", "and only to end it: any other write is the Admin's own, and is refused as anyone's would be");
 });
 
-test("a request waiting on a name no member holds: an Admin ends it, puts it off or moves it, from the page and the phone; nobody else does (INV-3434)", async () => {
+test("a request waiting on a name no member holds: an Admin ends it, from the page and the phone, and does nothing else with it; nobody else does (INV-3434)", async () => {
   const AGENT = "11111111-1111-4111-8111-111111111111", agents = { has: (id: string) => id === AGENT };
   const ada = { id: "p-ada0000001", name: "Ada", role: "admin", identities: ["web:ada"] };
   const bo = { id: "p-bo00000001", name: "Bo", role: "driver", identities: ["web:bo"] };
@@ -62,35 +63,49 @@ test("a request waiting on a name no member holds: an Admin ends it, puts it off
     board.update(task.id, { status: "blocked", note: "Which quarter?", options: ["Q1", "Q2"] }, AGENT);
     return board.get(task.id)!;
   };
-  const as = (task: { requester: string }, person: typeof ada) => taskActor(task, person.id, person.role, principals, agents);
-  const press = (id: string, changes: Parameters<TaskStore["update"]>[1], by: string) => { const moved = board.update(id, changes, by); return moved?.coerced === undefined ? board.get(id)!.status : "refused"; };
+  /** Who the route acts as for this write: the operator's page only for an Admin ending it (server.ts `taskBy`). */
+  const as = (task: { requester: string }, person: typeof ada, changes: Parameters<TaskStore["update"]>[1] = { status: "dropped" }) => taskActor(task, person.id, person.role, principals, agents, changes.status === "dropped");
+  const write = (id: string, changes: Parameters<TaskStore["update"]>[1], by: string, operator?: string) => { const moved = board.update(id, { ...changes, ...(by === "web" && operator !== undefined ? { operator } : {}) }, by); return moved?.coerced === undefined ? board.get(id)!.status : "refused"; };
+  const press = (card: { id: string; requester: string }, changes: Parameters<TaskStore["update"]>[1], person: typeof ada) => write(card.id, changes, as(card, person, changes), person.id);
 
   // While Bo is a member his request is his: not Ada's as an Admin, not Cy's.
   const his = waiting(bo.id);
   assert.equal(his.wait?.on, bo.id);
-  assert.deepEqual([press(his.id, { status: "dropped" }, as(his, ada)), press(his.id, { snoozeUntil: "2027-01-10" }, as(his, ada)), press(his.id, { status: "done" }, as(his, cy))], ["refused", "refused", "refused"]);
+  assert.deepEqual([press(his, { status: "dropped" }, ada), press(his, { snoozeUntil: "2027-01-10" }, ada), press(his, { status: "done" }, cy)], ["refused", "refused", "refused"]);
   // A record from before records kept the roster id: it kept a sign-in, as requester and as whom it waits on.
   const old = waiting("web:someone-long-gone");
   // Bo leaves the roster.
   writeFileSync(roster, JSON.stringify({ principals: [ada, cy] }));
   principals.reload();
   for (const card of [his, old]) {
-    assert.equal(as(card, ada), "web", "an Admin acts on it as the operator's page does");
-    assert.equal(press(card.id, { status: "dropped" }, as(card, cy)), "refused", "it is still not another member's");
-    assert.equal(press(card.id, { snoozeUntil: "2027-01-10" }, as(card, ada)), "blocked", "put off");
-    assert.match(board.get(card.id)!.snoozeUntil ?? "", /^2027-01-10/);
+    assert.equal(as(card, ada), "web", "an Admin ends it as the operator's page does");
+    assert.equal(press(card, { status: "dropped" }, cy), "refused", "it is still not another member's");
+    // Ending is all an Admin does with it. Accepting it, answering it, putting it off and moving it are its person's, who is gone:
+    // said by an Admin they would be a verdict nobody gave ("accepted", by nobody).
+    for (const changes of [{ status: "done" }, { status: "doing" }, { snoozeUntil: "2027-01-10" }, { note: "Q1" }] as const) {
+      assert.equal(press(card, changes, ada), changes.status === undefined && !("snoozeUntil" in changes) ? "blocked" : "refused", JSON.stringify(changes));
+      // Even written as the operator's page, the board itself takes nothing but the ending.
+      if (!("note" in changes)) assert.equal(write(card.id, changes, "web"), "refused", `as web: ${JSON.stringify(changes)}`);
+    }
+    assert.equal(board.get(card.id)!.status, "blocked");
+    assert.equal(board.get(card.id)!.snoozeUntil, undefined);
+    assert.equal(board.get(card.id)!.wait?.answer, undefined, "an Admin's remark is a remark: the request is still unanswered");
   }
-  assert.equal(press(his.id, { status: "done" }, as(his, ada)), "done");
+  assert.equal(press(his, { status: "dropped" }, ada), "dropped");
+  const ended = board.get(his.id)!.history.at(-1)!;
+  assert.deepEqual([ended.status, ended.by, ended.operator], ["dropped", "web", ada.id], "the line says it was ended from the operator's page, and by whom");
   // The phone's decision goes through the same reading of who is acting.
   const phone = personActions({
     board: () => board, workControl: { preview: () => ({}), cancel: async () => {} } as never, questions: { noteReply: () => {} } as never,
     message: async () => {}, running: () => false, identitiesOf: () => [], log: () => {},
-    actsAs: (task, id) => taskActor(task, id, principals.byId(id)?.role ?? "", principals, agents),
+    actsAs: (task, id, ending) => taskActor(task, id, principals.byId(id)?.role ?? "", principals, agents, ending),
   });
   assert.equal((await phone.work(cy.id, old.id, "stop")).ok, false);
   assert.equal(board.get(old.id)!.status, "blocked", "Cy's stop from the phone changes nothing");
+  assert.equal((await phone.work(ada.id, old.id, "done")).ok, false, "nor does an Admin's 'done' from the phone");
+  assert.equal((await phone.work(ada.id, old.id, "put-off", "2027-01-10")).ok, false);
   assert.deepEqual(await phone.work(ada.id, old.id, "stop"), { ok: true });
-  assert.equal(board.get(old.id)!.status, "dropped");
+  assert.deepEqual([board.get(old.id)!.status, board.get(old.id)!.history.at(-1)!.operator], ["dropped", ada.id]);
 });
 
 test("a request is listed for the member its record names: a sign-in handed to another member lists them nothing, and a name no member holds is on nobody's list (INV-3436)", async () => {
@@ -129,7 +144,7 @@ test("a request is listed for the member its record names: a sign-in handed to a
   assert.deepEqual([needs(bo), needs(cy)], [listed(hers), []]);
   // The one nobody can answer is on nobody's list, an Admin's too: she closes it from its panel, as the operator's page does.
   assert.deepEqual(needs(ada), []);
-  assert.equal(board.update(old, { status: "dropped" }, taskActor(board.get(old), ada.id, ada.role, principals, agents))?.coerced, undefined);
+  assert.equal(board.update(old, { status: "dropped" }, taskActor(board.get(old), ada.id, ada.role, principals, agents, true))?.coerced, undefined);
   // Put off by the member it waits on: off their list until the day, as a request with no answers to pick is.
   board.update(hers, { snoozeUntil: "2099-01-01" }, bo.id);
   assert.deepEqual(needs(bo), []);

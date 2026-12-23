@@ -12,14 +12,16 @@ import { recordIsFor, recordUnowned } from "../host/turn-principal.ts";
  * Who a person acts on a task as: the roster person their door found for the session (INV-3420). A task keeps roster ids,
  * so that is what its requester and reviewer are compared with; the session's sign-in is never matched against a record,
  * since the record may have kept that name when it was somebody else's. The operator's page, which names nobody, acts as
- * "web" — and so does an Admin on work whose requester the roster has nobody for (`recordUnowned`): nobody can act on it as
- * theirs, and a reminder about it must still be something somebody can close (INV-3422).
+ * "web". So does an Admin, for one act only: ending (`ending`) work whose requester the roster has nobody for
+ * (`recordUnowned`). Nobody can act on that work as theirs, and it must still be something somebody can take off the lists
+ * (INV-3422). Ending it is an administrative act and is recorded as one, with who did it. An Admin does not answer it, accept
+ * it, put it off or move it: those are its person's, and saying them for somebody who is gone would write a verdict nobody gave.
  */
 export function taskActor(
   task: { requester: string } | undefined, person: string | undefined, role: string,
-  principals: Parameters<typeof recordUnowned>[0], agents: { has(id: string): boolean },
+  principals: Parameters<typeof recordUnowned>[0], agents: { has(id: string): boolean }, ending = false,
 ): string {
-  if (task !== undefined && role === "admin" && recordUnowned(principals, task.requester, id => agents.has(id))) return "web";
+  if (ending && task !== undefined && role === "admin" && recordUnowned(principals, task.requester, id => agents.has(id))) return "web";
   return person ?? "web";
 }
 

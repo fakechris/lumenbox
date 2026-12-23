@@ -71,6 +71,8 @@ export interface TaskUpdate {
   decide?: true;
   signOff?: boolean; offline?: true;
   heard?: true;
+  /** The signed-in person behind a write made as the operator's page; kept on the line (tasks.ts `TaskChange.operator`). */
+  operator?: string;
   origin?: TaskChangeOrigin;
   /** With `status: "blocked"`: the reason, when the host itself acts on it (task-meaning.ts). Never read back out of the note. */
   blockedFor?: BlockedFor;
@@ -291,9 +293,9 @@ function update(task: Task, changes: TaskUpdate, by: string, run: string | undef
   // card off "blocked", would take it off their list unseen. Ending it has its own gate above, and so has a review: who may
   // accept or send back is the reviewer's and the requester's, decided there.
   const waits = (changes.snoozeUntil || status !== undefined) && origin === "person" ? openWait(task, id => world.agents?.has(id) === true) : undefined;
-  // A request waiting on a name no member holds is nobody's to answer; the operator's page still ends it, puts it off or moves
-  // it, as it does the work itself (INV-3434). Otherwise nothing could, and it would stand on a list for ever.
-  const nobodys = waits?.on !== undefined && HARNESS_ACTORS.has(by) && world.unowned?.(waits.on) === true;
+  // A request waiting on a name no member holds is nobody's to answer, to put off or to move. It can be ended, by the operator's
+  // page (INV-3434): otherwise nothing could take it off the lists, and it would stand there for ever.
+  const nobodys = status === "dropped" && waits?.on !== undefined && HARNESS_ACTORS.has(by) && world.unowned?.(waits.on) === true;
   if (waits?.for === "blocked" && !nobodys && !answersWait(waits, by, world.sameActor))
     return refuse("wait-is-its-person's", `${task.id} waits on ${waits.on}: only they can answer it, put it off or move it. What you write on it stays on the work as a remark.`);
   const said = changes.note !== undefined && changes.note.trim() !== "";
@@ -315,6 +317,7 @@ function update(task: Task, changes: TaskUpdate, by: string, run: string | undef
     ...(status === "done" && changes.closed !== undefined ? { closed: changes.closed } : {}),
     ...(changes.decide ? { decide: true as const } : {}),
     ...(changes.heard ? { heard: true as const } : {}),
+    ...(changes.operator !== undefined && HARNESS_ACTORS.has(by) ? { operator: changes.operator } : {}),
     ...(changes.snoozeUntil ? { putOff: true as const } : {}),
   };
   if (change.note === undefined) {

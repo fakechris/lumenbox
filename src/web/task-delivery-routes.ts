@@ -53,14 +53,14 @@ export function mayAnswer(board: Pick<TaskStore, "sameActor">, task: Task, by: s
 
 /**
  * What a task's row tells the page about its request: whether this reader answers it, and whether they are the one who can take
- * it off the list when nobody can (INV-3434) — it waits on a name no member holds, and they act as the operator's page (an Admin
- * there, goal-resume.ts `taskActor`). Both are the board's own rules, so a button drawn from them is one the board accepts.
+ * it off the list when nobody can (INV-3434) — it waits on a name no member holds, and `endsAs` says they end it as the operator's
+ * page (an Admin does, goal-resume.ts `taskActor`). Both are the board's own rules, so a button drawn from them is one the board accepts.
  */
-export function waitVerdicts(board: Pick<TaskStore, "sameActor" | "unowned">, task: Task, by: string, person?: string): { mayAnswer: boolean; mayClose?: true } {
+export function waitVerdicts(board: Pick<TaskStore, "sameActor" | "unowned">, task: Task, by: string, person?: string, endsAs: string = by): { mayAnswer: boolean; mayClose?: true } {
   const on = task.status === "blocked" ? openWait(task)?.on : undefined;
   // Theirs to answer comes first: one person holds every name on a one-person installation, whatever name the record kept.
   if (mayAnswer(board, task, by, person)) return { mayAnswer: true };
-  return { mayAnswer: false, ...(on !== undefined && by === "web" && board.unowned?.(on) === true ? { mayClose: true as const } : {}) };
+  return { mayAnswer: false, ...(on !== undefined && endsAs === "web" && board.unowned?.(on) === true ? { mayClose: true as const } : {}) };
 }
 
 /**
