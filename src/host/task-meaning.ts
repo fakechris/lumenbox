@@ -25,7 +25,23 @@ export const RECEIPT_KINDS = ["accepted", "returned", "answered", "dropped", "cl
 export type ReceiptKind = (typeof RECEIPT_KINDS)[number];
 
 /** How a wait was answered: by whom, in which line, and whether they typed it in the conversation (`heard`) or said it on the card. */
-export interface WaitAnswer { id: string; what: ReceiptKind; by: string; at: string; text?: string; heard?: true }
+/** Which turn was given a person's answer, and how that turn ended: written by the host at the turn's end (INV-3423). */
+export interface AnswerTaken { turn: string; outcome: string; at: string }
+export interface WaitAnswer { id: string; what: ReceiptKind; by: string; at: string; text?: string; heard?: true; taken?: AnswerTaken }
+
+/**
+ * Whose move an answered request is. `given`: the person has said their word and no turn of the member has ended on it yet,
+ * so it is the member's. `taken`: a turn that was given the answer has ended; what happens next is whatever the request and
+ * the card say, as for any other work — the answer no longer speaks for it. Undefined: no person's answer stands on the wait.
+ */
+/** Blocked on a question that was answered, where a turn given the answer ran to its own end: the block is behind it (INV-3423). */
+export const answeredAndRun = (task: Pick<Task, "status" | "wait"> | undefined): boolean =>
+  task?.status === "blocked" && task.wait?.for === "blocked" && task.wait.left === undefined && task.wait.answer?.taken?.outcome === "completed";
+
+export function answerStands(task: Asked, isAgent: (id: string) => boolean = () => false): "given" | "taken" | undefined {
+  const answer = waitOf(task, isAgent)?.answer;
+  return answer === undefined ? undefined : answer.taken === undefined ? "given" : "taken";
+}
 
 /**
  * The wait a member last put before a person: its newest move of its task to blocked (it asks for words) or to review

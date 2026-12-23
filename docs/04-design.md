@@ -438,6 +438,17 @@ the host, with its word for why); a turn handed on to a resumption carries none,
 attempt ended is its successor's line. Readers after the end use that line and do not work the
 ending out again:
 
+**A person's answer records the turn that was given it (INV-3423).** When a member blocks its card
+with a question and the person answers, the answer is carried to the member by a message, and that
+message names the answer it carries. At the end of the turn that started on it, or had it spoken
+into it, the host writes on the answer which turn that was and how it ended. So "answered, and the
+member has not run yet" and "the member ran on the answer and stopped" are two records. The first is
+the member's move, and the task's stage says so (`working/queued`), so no list or page corrects a
+"waits on the person" reading afterwards. When the turn ran to its own end, the block is behind the
+member: the card is work in hand again and is ended or aged as any other card; a member that asked
+again has a new, unanswered question, which stays. When the turn failed or was cut short, the card
+stays where it was, the request says why, and the same question is not put to the person again.
+
 - *The request.* A turn that fails while opening, or returns before it opens, never reaches the
   place that settles its request. The bus's one exit settles it then: waiting, interrupted, with
   the reason. The fact read is a request still `running` after its own turn ended; a turn that

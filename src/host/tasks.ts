@@ -28,7 +28,7 @@ import { agentboxHome, envNumber } from "../config.ts";
 import { deliveredFollowUp, type FollowUp, type HandBackResult, handBack as handBackFollowUp } from "./follow-up.ts";
 import { conversationOfTask, type Pursuit, pursuitControlsCard, taskStatusFor } from "./goal-mode.ts";
 import { AGING_ACTOR, GOAL_GATE_ACTOR, mayDeliverOn, type TaskChangeOrigin } from "./task-actors.ts";
-import { blockedFor, type TaskMeaning } from "./task-meaning.ts"; import { heldForReview, reviewOnDelivery } from "./review-settle.ts";
+import { answeredAndRun, blockedFor, type TaskMeaning } from "./task-meaning.ts"; import { heldForReview, reviewOnDelivery } from "./review-settle.ts";
 import { HISTORY_LIMIT, type Refusal, type TaskCleared, type TaskMove, type TaskUpdate, transition } from "./task-transition.ts";
 import { appendLine, appendLineDurably, type LedgerKind } from "./jsonl.ts"; import { withChange } from "./task-history.ts";
 import { applyFlag, type FlagOutcome, type TaskFlag } from "./task-flag.ts"; import { applyDeliverable, type TaskDeliverable } from "./task-deliverables.ts"; import { applyReply } from "./task-reply.ts";
@@ -287,6 +287,21 @@ export class TaskStore {
     const blocked = this.tasks.get(id)?.status === "blocked";
     this.update(id, { ...(blocked ? {} : { status: "blocked" as const, blockedFor: "channel-failure" as const }), note: `failed: ${note ?? "unknown"}` }, "channel", undefined, now);
   }
+  /**
+   * A turn that was given a person's answer has ended, and how (INV-3423). Written on the answer itself, so "the person answered
+   * and the member has not run" and "the member ran on the answer and stopped" are two records. Only for the answer that still
+   * stands: a member that asked again has a new wait, and the old answer's turn says nothing about it.
+   */
+  answerTaken(id: string, answer: string, turn: string, outcome: string, now: Date = new Date()): void {
+    const task = this.tasks.get(id), stands = task?.wait?.answer;
+    if (task === undefined || task.wait === undefined || stands === undefined || stands.id !== answer) return;
+    const next = { ...task, wait: { ...task.wait, answer: { ...stands, taken: { turn, outcome, at: now.toISOString() } } } };
+    this.saveTask(next); this.told.tell(next);
+    // The question was answered and a turn given the answer ran to its own end: the block is behind the member, and the card is
+    // work in hand again, ended or aged as any other. Asking again is a new wait, which stays; a turn that failed or was cut
+    // short moves nothing, and its request says why.
+    if (answeredAndRun(next)) this.update(id, { status: "doing", note: "the answer was taken up; the turn given it has ended" }, "host", turn, now);
+  }
   onWorkChange(listener: (task: Task) => void): void { this.told.work.on(listener); }
   onChange(listener: (task: Task) => void): () => void { return this.told.changed.on(listener); }
   onCreate(listener: (task: Task) => void): void { this.told.created.on(listener); }
@@ -529,7 +544,7 @@ export class TaskStore {
     for (const task of [...this.tasks.values()]) {
       if (!isLive(task.status) || task.proposedBy !== undefined || openBlockers(task, this.tasks).length > 0) continue; // waiting on another task is not sitting still (INV-1740)
       // A pursuit has its own clocks and stops (docs/74 §3.5); the sweep is not one of them.
-      if (task.pursuit !== undefined) continue;
+      if (pursuitControlsCard(task.pursuit)) continue; // one that ended as an answer is an ordinary card again (INV-3423)
       // Asked to come back later, and told when. Until then there is nothing to say.
       if (task.snoozeUntil !== undefined && Date.parse(task.snoozeUntil) > t) continue;
       // A close proposal is already a clock with a person's answer at the end of it;

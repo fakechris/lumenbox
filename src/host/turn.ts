@@ -25,7 +25,7 @@ import { tellToolReceipt } from "./skill-share.ts";
  */
 
 import type { TurnEvent, TurnSink } from "./turn-events.ts";
-import { abortedOutcome, outcomeOfEnd, type TurnEnd } from "./turn-end.ts"; import { failed as failedOutcome } from "../agents/turn-outcome.ts";
+import { abortedOutcome, endWord, outcomeOfEnd, type TurnEnd } from "./turn-end.ts"; import { failed as failedOutcome } from "../agents/turn-outcome.ts";
 export type { TurnEvent } from "./turn-events.ts";
 import { actsOnTheBox, needsFreshObservation } from "./tool-freshness.ts";
 import { reserveFailedModelSpend } from "./failed-model-spend.ts";
@@ -1380,11 +1380,18 @@ async function runContextTurn(agent: AgentRecord, inbound: readonly InboundMessa
     failureSeen = keepFirstSpecific(failureSeen, classifyFailureOf(error));
     return failureSeen;
   };
+  /** The person's answers this turn was given, at its start or spoken into it: marked with how it ended (INV-3423). */
+  const answersGiven = inbound.flatMap(message => message.answers ?? []);
   const finish = (how: string, category?: string, thrown?: unknown) => {
     if (ended) return;
     ended = true; deps.turns?.ending(turnId, how); // turn-closing.ts
     endedHow = how;
     yieldedToPerson = category === SEND_NOW;
+    // How it ended as a value, before anything is settled from it: the answers this turn was given are marked with it first,
+    // so the settlement below and every reader after read one record (INV-3423).
+    const told = asked.aborted ? asked : signal;
+    const outcome = thrown === undefined ? outcomeOfEnd({ how, category }, told) : thrown instanceof TurnAborted ? abortedOutcome(told, category) : failedOutcome(thrown, category ?? classifyFailureOf(thrown));
+    for (const answer of answersGiven) deps.tasks?.answerTaken(answer.taskId, answer.id, turnId, endWord(outcome));
     if (work?.owner === agent.id && work.conversation === conversation && bus.workAttention?.valid(work, agent.id)) {
       const current = bus.workAttention.byId(work.id)!;
       const read = () => deps.tasks?.get(current.taskId ?? "");
@@ -1411,8 +1418,6 @@ async function runContextTurn(agent: AgentRecord, inbound: readonly InboundMessa
     deps.tasks?.progress.close(progressContext);
     // What it was for, and how it ended as a value: written with the end, so nothing after it has to work either out (INV-3423).
     const taskId = taskBinding?.taskId ?? (work !== undefined ? bus.workAttention?.byId(work.id)?.taskId : undefined);
-    const told = asked.aborted ? asked : signal;
-    const outcome = thrown === undefined ? outcomeOfEnd({ how, category }, told) : thrown instanceof TurnAborted ? abortedOutcome(told, category) : failedOutcome(thrown, category ?? classifyFailureOf(thrown));
     deps.turns?.end(turnId, how, new Date(), category, keptThisTurn, modelFailure, { outcome, workId, ...(taskId !== undefined ? { taskId } : {}) });
     deps.steps?.closed(turnId); deps.policy?.taint?.close(turnId); registry.configVersions.release(turnId);
     deps.onEnd?.({ how, category, workId, ...(taskId !== undefined ? { taskId } : {}) });
@@ -2234,7 +2239,7 @@ ${outcome.text}`;
         personCanAnswer = true;
         silenceOffered = false;
       }
-      delegation.add(steered);
+      delegation.add(steered); answersGiven.push(...steered.flatMap(message => message.answers ?? []));
       const steer = turnOpener(steered);
       observed?.said(steer);
       messages.push({ role: "user", content: steer.text });

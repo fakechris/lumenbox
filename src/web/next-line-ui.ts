@@ -20,7 +20,7 @@ export const NEXT_LINE_JS = `
 var NOW_FRESH_MS = ${NOW_FRESH_MS};
 
 /** Whether a row still asks something of the person: a result to look at or a request nobody has answered, not put off. */
-function waitsOnPerson(row) { return !!nextNeedOf(row) && !putOff(row) && !(row.status === "blocked" && (row.receipt || row.mayAnswer === false)); }
+function waitsOnPerson(row) { return !!nextNeedOf(row) && !putOff(row) && !(row.status === "blocked" && row.mayAnswer === false); }
 
 /** What a member asks of the person, in one line: the title of the card it owes, else the fixed words for that card. */
 function askLine(row) {

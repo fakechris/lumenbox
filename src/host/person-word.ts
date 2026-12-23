@@ -30,13 +30,16 @@ import type { InboundMessage } from "../agents/bus.ts";
 export { RECEIPT_KINDS, type ReceiptKind, waitsOn } from "./task-meaning.ts";
 
 /** One settled wait: what was asked, how it ended, who ended it, when, what they said, and whether they said it in the conversation (INV-2384). */
-export interface Receipt { what: ReceiptKind; title: string; by: string; at: string; text?: string; heard?: true }
+export interface Receipt { what: ReceiptKind; title: string; by: string; at: string; text?: string; heard?: true; /** A turn given this answer has ended (INV-3423). */ taken?: true }
 
 /** What a reader of a wait needs of the task: the fields, and for a record from before them the history they are read from. */
 type Waited = Asked & Pick<Task, "title">;
 
-const receiptFrom = (title: string, asked: string | undefined, answer: Pick<WaitAnswer, "what" | "by" | "at" | "text" | "heard">): Receipt =>
-  ({ what: answer.what, title: splitAsk(asked).ask?.title ?? title, by: answer.by, at: answer.at, ...(answer.text !== undefined ? { text: answer.text } : {}), ...(answer.heard ? { heard: true as const } : {}) });
+const receiptFrom = (title: string, asked: string | undefined, answer: Pick<WaitAnswer, "what" | "by" | "at" | "text" | "heard" | "taken">): Receipt =>
+  ({
+    what: answer.what, title: splitAsk(asked).ask?.title ?? title, by: answer.by, at: answer.at, ...(answer.text !== undefined ? { text: answer.text } : {}),
+    ...(answer.heard ? { heard: true as const } : {}), ...(answer.taken ? { taken: true as const } : {}),
+  });
 
 /**
  * The line a settled card collapses to, or undefined while the work still waits unanswered or never
@@ -119,7 +122,7 @@ export function personWordsIn(text: string): PersonWordSaid[] {
 export function watchPersonWord(
   store: { onChange(listener: (task: Task) => void): unknown },
   isAgent: (id: string) => boolean,
-  deliver: (task: Task, text: string, by: string | undefined) => void
+  deliver: (task: Task, text: string, by: string | undefined, answer: string) => void
 ): void {
   // The newest word told per task. A word is known by the id of the line that answered (INV-2851), which the wait keeps, never
   // by where that line sits in the history: the history is capped, so the last place in it is the same number for every word once
@@ -130,10 +133,10 @@ export function watchPersonWord(
     // Only the change just made: an answer already on the record when something else moves is not said again.
     if (answer === undefined || receipt === undefined || answer.id !== newestLine(task) || task.assigneeId === undefined || task.proposedBy !== undefined) return;
     if (answer.what !== "returned" && answer.what !== "answered") return;
-    if (answer.heard) return; // typed in the conversation: the member has it as the person's message already (answerTyped)
+    if (answer.heard || answer.taken) return; // a turn ending on it is a change to the task, not a new word (INV-3423); typed in the conversation: the member has it as the person's message already (answerTyped)
     if (told.get(task.id) === answer.id) return;
     told.set(task.id, answer.id);
-    deliver(task, personWordLine(task, receipt), answer.text !== undefined ? answer.by : undefined);
+    deliver(task, personWordLine(task, receipt), answer.text !== undefined ? answer.by : undefined, answer.id);
   });
 }
 
@@ -161,9 +164,11 @@ export const workOf = (task: Task): string | undefined => task.workRoot?.state.i
  * handover. One the person put off is not on show and is left alone; a press, a chat's task message and a message
  * admitted to other work answer nothing here.
  */
-export function answerTyped(tasks: Pick<TaskStore, "list" | "update"> & Partial<Pick<TaskStore, "sameActor">> & { agents?: { has(id: string): boolean } | undefined }, agentId: string, message: InboundMessage, now = Date.now()): void {
+export function answerTyped(
+  tasks: Pick<TaskStore, "list" | "update"> & Partial<Pick<TaskStore, "sameActor">> & { agents?: { has(id: string): boolean } | undefined }, agentId: string, message: InboundMessage, now = Date.now()
+): InboundMessage["answers"] {
   // Typed, not pressed: a card's press and a chat's task message are admitted unsteerable, to the work they name.
-  if (!personMessage(message) || message.steerable === false || message.text.trim() === "") return;
+  if (!personMessage(message) || message.steerable === false || message.text.trim() === "") return undefined;
   const conversation = message.conversation ?? "main", by = messagePerson(message) ?? "web", isAgent = (id: string) => tasks.agents?.has(id) === true;
   // The ask that stands on each: unanswered, the card still where it put it, waiting on the person who wrote (the wait says whom).
   const asked = (task: Task) => task.status === "blocked" ? openWait(task, isAgent) : undefined;
@@ -171,5 +176,8 @@ export function answerTyped(tasks: Pick<TaskStore, "list" | "update"> & Partial<
     task.assigneeId === agentId && (task.conversation ?? "main") === conversation && task.proposedBy === undefined && asked(task) !== undefined && askOf(task) !== undefined &&
     !(Date.parse(task.snoozeUntil ?? "") > now) && answersWait(asked(task), by, tasks.sameActor) && (workOf(task) === undefined || workOf(task) === message.work?.id));
   const newest = open.sort((a, b) => asked(b)!.at.localeCompare(asked(a)!.at))[0];
-  if (newest !== undefined) tasks.update(newest.id, { note: message.text, heard: true }, by);
+  if (newest === undefined) return undefined;
+  // Which answer this message is, for the turn that ends on it (INV-3423): read back from the write, never assumed.
+  const written = tasks.update(newest.id, { note: message.text, heard: true }, by)?.task, answer = written && waitOf(written, isAgent)?.answer;
+  return answer?.heard ? { taskId: newest.id, id: answer.id } : undefined;
 }

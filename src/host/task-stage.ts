@@ -13,7 +13,7 @@
 import { mandateHeld } from "./mandate.ts";
 import { requestWait } from "./request-settlement.ts";
 import {workRootSummary} from "./work-root-store.ts";
-import { choiceOf } from "./task-meaning.ts";
+import { answerStands, choiceOf } from "./task-meaning.ts";
 import type { Task } from "./tasks.ts";
 
 /** Every stage the table below gives. `review`: an agent is named as reviewer (INV-1647), the K-reviewer record settles it, no person is asked. */
@@ -61,17 +61,21 @@ export function stageWorldOf<T extends Pick<Task, "conversation" | "assigneeId" 
  * | person/answer   | a question is pending on it, the board asks with options, or its mandate is stale |
  * | review          | status review, an agent named as reviewer: the team's record settles it  |
  * | person/review   | status review, otherwise                                               |
+ * | working/queued  | status blocked, the person has answered and no turn given the answer has ended: the member's move (INV-3423) |
  * | person/blocked  | status blocked, no options to choose from                             |
  * | working/queued  | status open: nobody has started it                                    |
  * | working         | status doing and something of it runs now                             |
  * | idle            | status doing and nothing runs: it waits for a message, a job, a wake  |
  */
-export function taskStage(task: Pick<Task, "status" | "history" | "mandate" | "proposedBy" | "workRoot" | "kept" | "choice" | "assigneeId"> & Partial<Pick<Task, "pursuit">>, world: StageWorld): TaskStage {
+export function taskStage(task: Pick<Task, "status" | "history" | "mandate" | "proposedBy" | "workRoot" | "kept" | "choice" | "assigneeId"> & Partial<Pick<Task, "pursuit" | "wait">>, world: StageWorld): TaskStage {
   if (task.status === "done" || task.status === "dropped") return "ended";
   if (world.undelivered) return "person/delivery";
   const asksWithOptions = task.status === "blocked" && choiceOf(task) !== undefined; // the answers the block offers, while they stand, whatever was written after them (INV-2851)
   const staleMandate = mandateHeld(task) !== undefined;
-  if (world.questionPending || asksWithOptions || staleMandate) return "person/answer";
+  // Answered, and no turn has ended on the answer yet: the member's move, said here once so that no reader of the stage corrects it.
+  const given = task.status === "blocked" && answerStands(task) === "given";
+  if (world.questionPending || (asksWithOptions && !given) || staleMandate) return "person/answer";
+  if (given) return world.active ? "working" : "working/queued";
   if (task.status === "review") return (world.checkPending ?? world.reviewerIsAgent) === true ? "review" : "person/review";
   if (task.status === "blocked") return "person/blocked";
   if (requestWait(task) === "handoff") return "person/blocked";

@@ -143,6 +143,8 @@ export interface InboundMessage {
   requestOf?:string;
   childScope?: import("../host/child-scope.ts").ChildScope;
   taskBinding?: TaskBinding;
+  /** The person's answer this message carries to the member, by the task and the answering line: the turn that ends on it records so (INV-3423). */
+  answers?: { taskId: string; id: string };
 }
 
 /**

@@ -25,7 +25,7 @@ import { taskAudience } from "./task-audience.ts";
 import { isLive, type Task } from "./tasks.ts";
 import { questionFor, type WatchedQuestion } from "./question-expiry.ts"; import { agentCaseText, questionLeanText } from "./consent-case.ts";
 import { describeStale, mandateHeld } from "./mandate.ts";
-import { currentFlag } from "./task-flag.ts"; import { choiceOf, openWait } from "./task-meaning.ts";
+import { currentFlag } from "./task-flag.ts"; import { answerStands, choiceOf, openWait } from "./task-meaning.ts";
 import { claimedButNotDelivered } from "./task-deliverables.ts";
 import { DOCKER_WORK } from "./box-paths.ts"; import { openBlockers } from "./task-deps.ts";
 import { missedRoutineSend, type Draft } from "./outbox-drafts.ts";
@@ -678,8 +678,10 @@ export function attentionFor(input: AttentionInput): Attention {
     }
     // A blocked task whose member wrote a request is that request, also when it offered no answers; the card draws its buttons from what is in the way.
     if (ask !== undefined && later) continue;
-    const answered = task.status === "blocked" && receiptOf(task) !== undefined; // the person has said their word: the member's move now (person-word.ts)
-    if (!answered && ask !== undefined && task.status === "blocked" && stages[task.id]?.startsWith("person/") === true && stale === undefined && owns(waitsFor)) {
+    // Answered once and a turn has ended on the answer: the same question is not put again; what stops the work now is listed as that.
+    // (Answered and not yet taken up is the member's move, which the stage says: task-stage.ts.)
+    const taken = task.status === "blocked" && answerStands(task) === "taken";
+    if (!taken && ask !== undefined && task.status === "blocked" && stages[task.id]?.startsWith("person/") === true && stale === undefined && owns(waitsFor)) {
       const to = task.assigneeId !== undefined ? { with: input.nameOf(task.assigneeId), answer: { agentId: task.assigneeId, conversation: task.conversation ?? "main" } } : {};
       mine.push({ kind: "question", ref: task.id, stage: stages[task.id], title: ask.title, detail: askLines(ask).slice(1).join(" · "), ask, ignored: { code: "work-waits" }, ...to });
       continue;
@@ -688,7 +690,7 @@ export function attentionFor(input: AttentionInput): Attention {
     const open = questionsOn(task, input.questions), asked = choiceOf(task), asksMe = asked !== undefined;
     const askedElsewhere = !asksMe && open.length > 0 && open.every(question => { const to = questionFor(question); return to !== undefined && !isMe(to); });
     // Put off is put off for a request with answers to pick too, as for one written out above: listed again when the day comes.
-    if (!answered && !askedElsewhere && !later && stages[task.id] === "person/answer" && stale === undefined && owns(waitsFor)) {
+    if (!taken && !askedElsewhere && !later && stages[task.id] === "person/answer" && stale === undefined && owns(waitsFor)) {
       if (!asksMe && open.length > 0) continue; // the question it waits on is listed above as itself: one thing to answer, counted once
       mine.push({ kind: "question", ref: task.id, stage: stages[task.id], ...said("choose", { title: task.title }), ignored: { code: "work-waits" },
         ...(asked ? { choice: { id: asked.id, question: asked.note || task.title } } : {}),
@@ -714,7 +716,9 @@ export function attentionFor(input: AttentionInput): Attention {
       continue;
     }
     if (owns(task.requester)) {
-      if (!answered && !later && stages[task.id] === "person/blocked" && requestWait(task) === "handoff") {
+      // Stopped with nothing scheduled to carry it on: on record in the work's progress, with why. It asks nothing specific of the
+      // person, so it is not put before them again — also after they answered and the turn given the answer stopped (INV-3423).
+      if (!later && stages[task.id] === "person/blocked" && requestWait(task) === "handoff") {
         theirs.push({
           kind: "waiting", requestWait: "handoff", ref: task.id, stage: stages[task.id], title: task.title,
           detail: "No continuation is scheduled. Open the original conversation to continue this request.",
