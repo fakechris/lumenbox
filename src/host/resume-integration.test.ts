@@ -1078,7 +1078,7 @@ test("a turn that read nothing sensitive asked for approval; the turn its Allow 
     assert.equal(answerApproval(deps, { id: asked[0]!.id, allow: true, scope: "once", decider: "person" }), true);
     await orch.settle();
     assert.deepEqual(orch.policy.pending().map(item => item.description), [], "nothing more is asked: the asking turn had no sensitive source to hand on");
-    assert.ok(f.ran.includes(`bash:${out.command}`), `the call out ran: ${JSON.stringify(f.ran)}`);
+    assert.ok((f.ran as string[]).includes(`bash:${out.command}`), `the call out ran: ${JSON.stringify(f.ran)}`);
   } finally {
     f.cleanup();
     if (previousApprovalTools === undefined) delete process.env.AGENTBOX_APPROVAL_TOOLS;
