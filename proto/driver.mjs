@@ -10,12 +10,17 @@ const step = (mode, dir, phase, cut) => {
   const line = out.stdout.trim().split("\n").filter(Boolean).at(-1);
   return { killed: out.signal === "SIGKILL", data: line ? JSON.parse(line) : undefined, err: out.stderr.trim().split("\n").filter(l => /^(ask|answer):/.test(l)) };
 };
-const scenarios = { ask: ["setup", "ask"], answer: ["setup", "ask", "answer"], "answer after stop": ["setup", "ask", "stop", "answer"], stop: ["setup", "ask", "stop"] };
+const scenarios = { person: ["person"], ask: ["person", "ask"], answer: ["person", "ask", "answer"], "answer after stop": ["person", "ask", "stop", "answer"], stop: ["person", "ask", "stop"],
+  "late result": ["person", "ask", "stop", "late"], requeue: ["person", "ask", "requeue"] };
 
 function check(name, snap) {
   const problems = [], work = snap.works[0], rows = snap.rows;
+  if (name === "person" && !work) return [...(snap.cards ? ["a task card with no request and no message behind it"] : []), ...(snap.all.length ? ["a message kept with no request"] : [])];
   if (!work) return ["the request is gone"];
-  const ids = rows.map(r => r.id);
+  if (work.status !== "cancelled" && !snap.all.some(r => r.id === "m1")) problems.push("the request stands, the person's message is not kept");
+  if (snap.all.some(r => r.origin === "host:superseded-result")) problems.push("the trace of a dropped result is left queued as a message");
+  if (name === "requeue" && snap.all.filter(r => r.agent === "bo").length !== 1) problems.push(`the interrupted message is kept ${snap.all.filter(r => r.agent === "bo").length} times`);
+  const ids = snap.all.map(r => r.id);
   if (new Set(ids).size !== ids.length) problems.push("duplicate pending rows of one message");
   const asks = rows.filter(r => r.from === "ada"), results = rows.filter(r => r.from === "bo" || r.settles);
   for (const ask of asks) if (!work.delegations.some(d => d.id === ask.id)) problems.push("ask kept, delegation not recorded");
@@ -34,22 +39,35 @@ function check(name, snap) {
 
 const modes = process.argv.slice(2).length ? process.argv.slice(2) : ["A", "B"];
 const summary = [];
+const upTo = (mode, phases, cut) => { const dir = mkdtempSync(join(tmpdir(), "proto-")); for (const phase of phases.slice(0, -1)) step(mode, dir, phase); return { dir, died: step(mode, dir, phases.at(-1), cut).killed }; };
+const quiet = {};
+function settle(mode, name, dir, label, died, extra = {}) {
+  const first = step(mode, dir, "recover").data, second = step(mode, dir, "recover").data;
+  const a = JSON.stringify([first.works, first.rows, first.all]), b = JSON.stringify([second.works, second.rows, second.all]);
+  const problems = [...check(name, first).map(p => `after 1st restart: ${p}`), ...check(name, second).map(p => `after 2nd restart: ${p}`),
+    ...(a !== b ? ["the second restart changed the state"] : []), ...(second.appends > quiet[mode + name] ? [`the second restart wrote ${second.appends - quiet[mode + name]} more record(s) than a restart with nothing to repair`] : [])];
+  const repaired = Math.max(0, first.appends - quiet[mode + name]);
+  summary.push({ mode, scenario: name, cut: label, died, repaired, ...extra, problems });
+  console.log(JSON.stringify(summary.at(-1)));
+  return first.appends;
+}
 for (const mode of modes) for (const [name, phases] of Object.entries(scenarios)) {
-  // How many appends the last step makes, uncut.
   const probe = mkdtempSync(join(tmpdir(), "proto-"));
   let n = 0;
   for (const phase of phases) n = step(mode, probe, phase).data.appends;
+  // What a restart writes when nothing was cut: the baseline a repair is measured against.
+  step(mode, probe, "recover"); quiet[mode + name] = step(mode, probe, "recover").data.appends;
   for (let cut = 1; cut <= n; cut += 1) {
-    const dir = mkdtempSync(join(tmpdir(), "proto-"));
-    for (const phase of phases.slice(0, -1)) step(mode, dir, phase);
-    const died = step(mode, dir, phases.at(-1), cut).killed;
-    const first = step(mode, dir, "recover").data, second = step(mode, dir, "recover").data;
-    const a = JSON.stringify([first.works, first.rows]), b = JSON.stringify([second.works, second.rows]);
-    const problems = [...check(name, first).map(p => `after 1st restart: ${p}`), ...check(name, second).map(p => `after 2nd restart: ${p}`),
-      ...(a !== b ? ["the second restart changed the state"] : []), ...(second.appends > 0 ? [`the second restart wrote ${second.appends} more record(s)`] : [])];
-    summary.push({ mode, scenario: name, cut: `${cut}/${n}`, died, repaired: first.appends, problems });
-    console.log(JSON.stringify(summary.at(-1)));
+    const { dir, died } = upTo(mode, phases, cut);
+    const repaired = settle(mode, name, dir, `${cut}/${n}`, died);
+    // The repair itself is cut at each of its writes, then two more restarts.
+    for (let again = 1; again <= repaired; again += 1) {
+      const { dir: other } = upTo(mode, phases, cut);
+      const killed = step(mode, other, "recover", again).killed;
+      settle(mode, name, other, `${cut}/${n}`, killed, { recoveryCut: `${again}/${repaired}` });
+    }
   }
 }
 const bad = summary.filter(row => row.problems.length);
-console.log(`\n${summary.length} cuts; ${bad.length} left a problem: ` + JSON.stringify(Object.fromEntries(modes.map(m => [m, bad.filter(r => r.mode === m).length]))));
+console.log(`\n${summary.length} cuts (${summary.filter(r => r.recoveryCut).length} of them inside recovery); ${bad.length} left a problem: ` + JSON.stringify(Object.fromEntries(modes.map(m => [m, bad.filter(r => r.mode === m).length]))) +
+  "; cuts where recovery had to write: " + JSON.stringify(Object.fromEntries(modes.map(m => [m, summary.filter(r => r.mode === m && !r.recoveryCut && r.repaired > 0).length]))));

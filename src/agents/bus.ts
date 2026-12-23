@@ -312,10 +312,13 @@ export class AgentBus {
       case "preempted": {
         // Tried again ahead of what arrived meanwhile, in the order sent; only what is out of retries is told to its sender.
         const { again, spent } = afterPreemption(inbound);
-        const queued = again.map(message => ({ ...message, admission: this.inbox?.admit(agent.id, message) }));
+        // PROTOTYPE (INV-3508): the new admission and the close of the old one commit together; the queue in memory follows the commit.
+        const queued = transaction(() => {
+          const rows = again.map(message => ({ ...message, admission: this.inbox?.admit(agent.id, message) }));
+          for (const message of rows) custody.requeue(message.id, message.admission);
+          custody.drop(SIDE_SPENT_REASON); return rows;
+        });
         this.pending.set(agent.id, [...queued, ...this.pending.get(agent.id) ?? []]);
-        for (const message of queued) custody.requeue(message.id, message.admission);
-        custody.drop(SIDE_SPENT_REASON);
         if (spent.length > 0) this.notifySenders(agent, spent, SIDE_SPENT_REASON);
         return;
       }
@@ -367,7 +370,9 @@ export class AgentBus {
   }
 
   /** Queues an inbound message and interrupts the recipient if it is priority. A person's message its work refuses is not queued: the refusal is returned (INV-2850). */
-  private admit(
+  /** PROTOTYPE (INV-3508): the card and root, the kept message and its admission number commit together. */
+  private admit(...args: Parameters<AgentBus["admitOnce"]>): number | undefined | NotStarted { return transaction(() => this.admitOnce(...args)); }
+  private admitOnce(
     agentId: string,
     message: InboundMessage,
     onQueued?: (id: string, receivedAt: string) => void,
@@ -627,8 +632,9 @@ export class AgentBus {
     const work = typeof related === "string" ? this.workAttention?.forId(agentId, conversation, related) : related;
     if (related && this.workAttention && (!work || !this.workAttention.valid(work, agentId))) {
       // A late result for work that ended, was stopped or was replaced: retained for diagnosis, dropped at once, never reinterpreted as new work. Said as what it is: no sequence (INV-2850).
-      const seq = this.inbox?.admit(agentId, {id: randomUUID(), fromId: SYSTEM_SENDER, fromName: SYSTEM_SENDER, text: clampMessage(text, AGENT_MESSAGE_MAX_LENGTH), priority: false, receivedAt: new Date().toISOString(), conversation, origin: "host:superseded-result", ...(work ? {work} : {})});
-      this.inbox?.drop(seq, "superseded"); return { how: "superseded" };
+      transaction(() => { // PROTOTYPE (INV-3508): the trace and its drop are one fact
+        const seq = this.inbox?.admit(agentId, {id: randomUUID(), fromId: SYSTEM_SENDER, fromName: SYSTEM_SENDER, text: clampMessage(text, AGENT_MESSAGE_MAX_LENGTH), priority: false, receivedAt: new Date().toISOString(), conversation, origin: "host:superseded-result", ...(work ? {work} : {})});
+      this.inbox?.drop(seq, "superseded"); }); return { how: "superseded" };
     }
     const seq = this.enqueue(agentId, {
       ...(options?.chatModel ? { chatModel: options.chatModel } : {}), ...(options?.taskBinding ? { taskBinding: options.taskBinding } : {}), ...(options?.answers ? { answers: options.answers } : {}),
