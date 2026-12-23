@@ -6,7 +6,7 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { routineAsWritten, shellSkillWrites, skillFileAsWritten, unindexedRoutine } from "./routine-written.ts";
+import { noteAsLoaded, routineAsWritten, shellSkillWrites, skillFileAsWritten, unindexedRoutine } from "./routine-written.ts";
 import { parseSkillFile, skillFrom } from "./skills.ts";
 
 const SKILLS = "/home/box/work/skills";
@@ -123,4 +123,38 @@ test("correcting an invalid report target registers a scheduled file exactly onc
   assert.equal(makesRoutine(undefined, invalid), false);
   assert.equal(makesRoutine(invalid, valid), true);
   assert.equal(makesRoutine(valid, valid + " More."), false);
+});
+
+test("a file that will not load is said not to load, in the loader's own words, and is never said to have started (INV-3469)", async () => {
+  const own = { path: `${SKILLS}/price-watch/SKILL.md`, skills: SKILLS }, none = async () => undefined;
+  const unread = file("schedule: every weekdy at 7");
+  const loaderSays = skillFrom("price-watch", parseSkillFile(unread));
+  assert.ok("problem" in loaderSays, "the loader refuses a schedule it cannot read");
+  const told = await skillFileAsWritten({ ...own, content: unread }, none);
+  assert.ok(told.note.includes(loaderSays.problem), "the sentence is the one the skills page shows");
+  assert.match(told.note, /does not load it as it stands.*no schedule or trigger in it fires/s);
+  assert.doesNotMatch(told.note, /starts in `mode: observe`/, "a routine that fires nothing has not started");
+  assert.match(told.content, /^mode: observe$/m, "the file is still written as a new routine's is: fixing the schedule is all it takes");
+
+  const good = await skillFileAsWritten({ ...own, content: file('schedule: "0 9 * * *"') }, none);
+  assert.match(good.note, /^\n\nThis routine starts in `mode: observe`/, "a schedule that reads is told what it was always told");
+  assert.equal(noteAsLoaded("price-watch", file('schedule: "0 9 * * *"'), "as it was"), "as it was");
+  assert.equal(noteAsLoaded("price-watch", file("scope: global"), undefined), undefined, "a skill that loads and has nothing to say is told nothing");
+
+  const blank = "---\nname: Price watch\n---\nLook.\n";
+  assert.match((await skillFileAsWritten({ ...own, content: blank }, none)).note, /does not load it as it stands: price-watch: no description/, "any reason the loader has, not only a schedule");
+  const urgent = await skillFileAsWritten({ ...own, content: file("schedule: every weekdy at 7\nurgency: urgent") }, none);
+  assert.match(urgent.note, /took `urgency: urgent` out of the file.*does not load it as it stands/s, "what the host did to the file is still said");
+  assert.doesNotMatch(urgent.note, /starts in `mode: observe`/);
+});
+
+test("a shell command that leaves a routine file the loader refuses is told the same (INV-3469)", async () => {
+  const path = `${SKILLS}/price-watch/SKILL.md`, files = new Map<string, string>();
+  const box = { readFile: async (at: string) => { const content = files.get(at); if (content === undefined) throw new Error("no such file"); return { content }; },
+    writeFile: async (at: string, content: string) => { files.set(at, content); } };
+  const after = await shellSkillWrites(box, SKILLS, ["price-watch"]);
+  files.set(path, file("schedule: every weekdy at 7"));
+  const told = await after();
+  assert.match(told, /does not load it as it stands: price-watch: .*a cron schedule has five/s);
+  assert.doesNotMatch(told, /starts in `mode: observe`/);
 });

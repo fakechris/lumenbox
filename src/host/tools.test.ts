@@ -310,6 +310,35 @@ test("during a template setup turn a routine the bot writes starts paused and sa
   assert.equal(files.get("/home/box/work/skills/plain/SKILL.md"), "---\nname: p\ndescription: d\n---\nbody\n", "a skill that is no routine is written as it was written");
 });
 
+test("writing or editing a routine whose schedule cannot be read says the file will not load, and a paused one is still checked (INV-3469)", async () => {
+  const path = "/home/box/work/skills/digest/SKILL.md", files = new Map<string, string>();
+  const box = {
+    readFile: async (at: string) => { const content = files.get(at); if (content === undefined) throw new Error("no such file"); return { path: at, content, truncated: false, total_bytes: content.length }; },
+    writeFile: async (at: string, content: string) => { files.set(at, content); return { path: at, bytes_written: Buffer.byteLength(content) }; },
+  };
+  const asked: string[] = [];
+  const skillProvenance = { noteWrite: () => "digest", pausedSchedule: async (slug: string) => { asked.push(slug); return false; } };
+  const context = { agent: { id: "a1", profile: { name: "Vera" } }, registry: {} as never, bus: {} as never, box, skillProvenance } as unknown as Parameters<typeof dispatchTool>[2];
+  const routine = (schedule: string, more = "") => `---\nname: Digest\ndescription: Use when the day starts.\nschedule: ${schedule}\n${more}---\nSend the digest.\n`;
+
+  const unread = await dispatchTool("write_file", { path, content: routine("every weekdy at 7") }, context);
+  assert.match(unread.text, /^Wrote \d+ bytes to .*SKILL\.md\.\n\nThe file is written, and the host does not load it as it stands: digest: .*a cron schedule has five/s);
+  assert.doesNotMatch(unread.text, /starts in `mode: observe`/);
+  assert.notEqual(unread.isError, true, "the write happened, and is not refused");
+
+  files.clear();
+  const read = await dispatchTool("write_file", { path, content: routine('"0 7 * * 1-5"') }, context);
+  assert.match(read.text, /^Wrote \d+ bytes to .*SKILL\.md\.\n\nThis routine starts in `mode: observe`/, "a schedule that reads gets the receipt it always got");
+
+  const edited = await dispatchTool("edit_file", { path, old: '"0 7 * * 1-5"', new: "every weekdy at 7" }, context);
+  assert.match(edited.text, /does not load it as it stands: digest: /, "an edit that breaks the schedule is told as a write is");
+
+  files.clear(); asked.length = 0;
+  const paused = await dispatchTool("write_file", { path, content: routine("every weekdy at 7", "paused: true\n") }, context);
+  assert.match(paused.text, /does not load it as it stands.*Paused registration could not be verified/s, "a paused one is still looked up, and both facts are said");
+  assert.deepEqual(asked, ["digest"]);
+});
+
 test("a memory kept during a template setup turn is sourced to the template and is about nobody", async () => {
   const root = tempDir("agentbox-tpl-mem-");
   try {

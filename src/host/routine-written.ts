@@ -120,6 +120,20 @@ function withoutNewUrgency(prior: string | undefined, content: string): string |
   return rewriteFrontmatter(content, { drop: ["urgency"] });
 }
 
+/**
+ * What the author of a skill file is told about it: `note` as the rules above left it, unless the file will not load
+ * (INV-3469). A write that succeeded and a skill that loads are two facts, and the host knows both here: the reading
+ * is the loader's own (`skillFrom`), so the sentence is the one the skills page shows. A file that will not load is
+ * never said to have started anything; what the host did to the file (the urgency line it took out) is still said.
+ */
+export function noteAsLoaded(slug: string, content: string, note: string | undefined): string | undefined {
+  const read = skillFrom(slug, parseSkillFile(content));
+  if (!("problem" in read)) return note;
+  const unloaded = `The file is written, and the host does not load it as it stands: ${read.problem}\n` +
+    "Until that is fixed it is not in the skill index, and no schedule or trigger in it fires.";
+  return note?.startsWith(URGENCY_NOTE) ? `${URGENCY_NOTE} ${unloaded}` : unloaded;
+}
+
 /** Whether a path is a skill's own file in the box whose skills are `skills`. */
 const isSkillFile = (path: string, skills: string): boolean => skillSlugOf(path, skills) !== undefined && path.endsWith(`/${SKILL_FILENAME}`);
 
@@ -140,7 +154,8 @@ export async function skillFileAsWritten(
   const slug = skillSlugOf(write.path, write.skills)!;
   const repaired = !born && before !== undefined && before !== kept.content && meta.paused === "true" && said(meta, "schedule") !== undefined
     && "problem" in skillFrom(slug, parseSkillFile(before)) && "skill" in skillFrom(slug, parseSkillFile(kept.content));
-  return { content: kept.content, note: kept.note !== undefined ? `\n\n${kept.note}` : "", born, ...(repaired ? { repaired: true } : {}) };
+  const note = noteAsLoaded(slug, kept.content, kept.note);
+  return { content: kept.content, note: note !== undefined ? `\n\n${note}` : "", born, ...(repaired ? { repaired: true } : {}) };
 }
 
 /** Just enough of a box to read a skill file and put it back. */
@@ -176,7 +191,7 @@ export async function shellSkillWrites(box: SkillFiles, skills: string, slugs: r
       }
       const put = kept.content === now ? undefined : await box.writeFile(path, kept.content).then(() => undefined, (error: unknown) => (error instanceof Error ? error.message : String(error)));
       if (put !== undefined) notes.push(`The host could not keep ${path} as a new routine should start (${put}): write \`mode: observe\` into it yourself.`);
-      else if (kept.note !== undefined) notes.push(kept.note);
+      else { const note = noteAsLoaded(slugs[index]!, kept.content, kept.note); if (note !== undefined) notes.push(note); }
     }
     return notes.length > 0 ? `\n\n${notes.join("\n")}` : "";
   };
