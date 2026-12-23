@@ -54,16 +54,18 @@ async function askedAndAnswered(after: () => Anthropic.Message) {
   return { host, card, given, cleanup: () => { delete process.env.AGENTBOX_HOME; } };
 }
 
-test("answered, the member's turn runs on the answer and completes without touching the card: the card ends with it and the conversation is free", async () => {
+test("answered, the member's turn runs on the answer and completes without touching the card: the record says so, nothing is asked of the person, and the conversation is free", async () => {
   const f = await askedAndAnswered(() => say("Sent from the work account."));
   try {
     // Between the answer and the turn: one record, and it says whose move it is.
     assert.equal(f.given.wait?.answer?.taken, undefined);
     assert.equal(taskStage(f.given, WORLD), "working/queued", "answered and not yet taken up is the member's move");
     const card = f.card();
-    assert.ok(card.history.some(line => line.by === "host" && line.status === "doing"), "the turn given the answer ran to its end: the block is behind the member, on the record");
-    assert.equal(card.status, "done", "a one-shot request ends with the turn that answered it, as it would had the member never asked");
-    assert.equal(card.workRoot?.state.status, "answered");
+    assert.equal(card.wait?.answer?.taken?.outcome, "completed", "the answer records the turn that was given it and how that turn ended");
+    // The host does not unblock it: what the person said may not have been what the member lacked (scenario.test.ts, INV-2491).
+    assert.equal(card.status, "blocked");
+    assert.equal(taskStage(card, WORLD), "idle", "nothing asked of the person, nothing running: not the member's move any more, and not theirs");
+    assert.equal(card.workRoot?.state.status, "answered", "the request was answered in the turn that ended; it is not handed back with nobody to continue it");
     assert.equal(holdsConversation(card), false, "nothing is held behind it: a routine in this conversation is not skipped as busy");
   } finally { f.cleanup(); }
 });
@@ -82,7 +84,6 @@ test("answered, the member's turn fails: the answer says so, the card stays wher
 // ── the record itself, on a real board ──────────────────────────────────────────────────────────────────────────────
 import { TaskStore, type Task } from "./tasks.ts";
 import { continueAcrossBudget } from "./long-request.ts";
-import { closesWithTurn } from "./task-attention.ts";
 import { answerTyped } from "./person-word.ts";
 import { attentionFor } from "./attention.ts";
 import type { CurrentWork } from "../agents/work-attention.ts";
@@ -100,18 +101,20 @@ function request(store: TaskStore, title: string): Task {
 const mine = (store: TaskStore, id: string) => attentionFor({ principalId: "p-mia", identities: [], tasks: store.list(), questions: [], nameOf: name => name, agentIds: AGENTS, personIds: new Set(["p-mia"]), active: () => false, checkPending: () => false, now: new Date() })
   .mine.filter(item => item.ref === id).map(item => item.kind + (item.requestWait ? ":" + item.requestWait : ""));
 
-test("a long request handed back, continued on the person's word and answered in the chat, ends: its card does not stay blocked for good", () => {
-  const store = board(), task = request(store, "Reconcile the October books");
+test("a long request handed back, continued on the person's word and answered in the chat, is no longer out of reach of the ageing sweep", () => {
+  const store = board(), task = request(store, "Reconcile the October books"), start = Date.now();
   continueAcrossBudget(store, { taskId: task.id, workId: "w1", agentId: "ada", conversation: "main", worked: true, origin: "person" }, { continuations: 30, activeMs: 12 * 3_600_000 });
   store.deliveryCommand(task.id, "handoff", "ada", { note: "Reached the turn budget with two accounts left.", stopReason: "turn_budget" }, "turn-1");
   store.workRoots.save([rootState(task.id, { status: "waiting", wait: "handoff", reason: "no registered continuation" })], []);
   store.update(task.id, { note: "Continue" }, "p-mia");
-  const answer = store.get(task.id)!.wait!.answer!;
   store.workRoots.save([rootState(task.id)], []);
-  store.answerTaken(task.id, answer.id, "turn-2", "completed");
+  store.answerTaken(task.id, store.get(task.id)!.wait!.answer!.id, "turn-2", "completed");
   store.workRoots.save([rootState(task.id, { status: "answered" })], []);
-  assert.equal(closesWithTurn(store.get(task.id)), true);
-  assert.equal(store.turnFinished(task.id)?.task.status, "done");
+  const card = store.get(task.id)!;
+  assert.equal(card.status, "blocked", "the member did not move it, and the host does not guess");
+  assert.equal(taskStage(card, WORLD), "idle");
+  // Its pursuit ended as an answer, so it is an ordinary card: sitting still, it is asked about like any other. It used to be skipped for good.
+  assert.ok(store.age(new Date(start + 60 * 24 * 3_600_000)).some(event => event.task.id === task.id), "asked about after it sat still");
 });
 
 test("only the answer that still stands is marked: a member that asked again keeps its new question", () => {
@@ -122,7 +125,6 @@ test("only the answer that still stands is marked: a member that asked again kee
   store.update(task.id, { status: "blocked", note: "Which week?" }, "ada", "turn-2"); // asked again inside the turn given the answer
   store.answerTaken(task.id, first.id, "turn-2", "completed");
   const after = store.get(task.id)!;
-  assert.equal(after.status, "blocked");
   assert.equal(after.wait?.note, "Which week?");
   assert.equal(after.wait?.answer, undefined, "the new question is unanswered, and waits on the person");
 });

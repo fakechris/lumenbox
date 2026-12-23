@@ -25,7 +25,7 @@ import { tellToolReceipt } from "./skill-share.ts";
  */
 
 import type { TurnEvent, TurnSink } from "./turn-events.ts";
-import { abortedOutcome, endWord, outcomeOfEnd, type TurnEnd } from "./turn-end.ts"; import { failed as failedOutcome } from "../agents/turn-outcome.ts";
+import { abortedOutcome, endWord, outcomeOfEnd, type TurnEnd } from "./turn-end.ts"; import { answeredAndRun } from "./task-meaning.ts"; import { failed as failedOutcome } from "../agents/turn-outcome.ts";
 export type { TurnEvent } from "./turn-events.ts";
 import { actsOnTheBox, needsFreshObservation } from "./tool-freshness.ts";
 import { reserveFailedModelSpend } from "./failed-model-spend.ts";
@@ -1397,7 +1397,7 @@ async function runContextTurn(agent: AgentRecord, inbound: readonly InboundMessa
       const read = () => deps.tasks?.get(current.taskId ?? "");
       const carrier = read();
       const unfinished = planHolds(current, goal !== undefined, registry.readDurableState(agent.id, conversation).todos,
-        carrier?.pursuit?.completion === "answer" && !quietGoal && how === "done" ? undefined : carrier, conversation);
+        (carrier?.pursuit?.completion === "answer" && !quietGoal && how === "done") || answeredAndRun(carrier) ? undefined : carrier, conversation);
       const owed = owedTo({ approvals: () => deps.policy?.pending() ?? [], queued: (id, of) => bus.relatedPending(id, of), ledger: () => deps.pendingWork?.open() ?? [] }, current, workId);
       const decision = requestOutcome({
         work: current, how: waitHow(how, stoppedBy === "person", toolsUsedThisTurn.size, modelAuthRejected, connectionFailed),

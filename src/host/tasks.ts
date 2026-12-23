@@ -28,7 +28,7 @@ import { agentboxHome, envNumber } from "../config.ts";
 import { deliveredFollowUp, type FollowUp, type HandBackResult, handBack as handBackFollowUp } from "./follow-up.ts";
 import { conversationOfTask, type Pursuit, pursuitControlsCard, taskStatusFor } from "./goal-mode.ts";
 import { AGING_ACTOR, GOAL_GATE_ACTOR, mayDeliverOn, type TaskChangeOrigin } from "./task-actors.ts";
-import { answeredAndRun, blockedFor, type TaskMeaning } from "./task-meaning.ts"; import { heldForReview, reviewOnDelivery } from "./review-settle.ts";
+import { blockedFor, type TaskMeaning } from "./task-meaning.ts"; import { heldForReview, reviewOnDelivery } from "./review-settle.ts";
 import { HISTORY_LIMIT, type Refusal, type TaskCleared, type TaskMove, type TaskUpdate, transition } from "./task-transition.ts";
 import { appendLine, appendLineDurably, type LedgerKind } from "./jsonl.ts"; import { withChange } from "./task-history.ts";
 import { applyFlag, type FlagOutcome, type TaskFlag } from "./task-flag.ts"; import { applyDeliverable, type TaskDeliverable } from "./task-deliverables.ts"; import { applyReply } from "./task-reply.ts";
@@ -290,17 +290,14 @@ export class TaskStore {
   /**
    * A turn that was given a person's answer has ended, and how (INV-3423). Written on the answer itself, so "the person answered
    * and the member has not run" and "the member ran on the answer and stopped" are two records. Only for the answer that still
-   * stands: a member that asked again has a new wait, and the old answer's turn says nothing about it.
+   * stands: a member that asked again has a new wait, and the old answer's turn says nothing about it. Nothing else moves: whether
+   * the block is over is the member's to say — a person's message taken as the answer may have been a question of their own.
    */
   answerTaken(id: string, answer: string, turn: string, outcome: string, now: Date = new Date()): void {
     const task = this.tasks.get(id), stands = task?.wait?.answer;
     if (task === undefined || task.wait === undefined || stands === undefined || stands.id !== answer) return;
     const next = { ...task, wait: { ...task.wait, answer: { ...stands, taken: { turn, outcome, at: now.toISOString() } } } };
     this.saveTask(next); this.told.tell(next);
-    // The question was answered and a turn given the answer ran to its own end: the block is behind the member, and the card is
-    // work in hand again, ended or aged as any other. Asking again is a new wait, which stays; a turn that failed or was cut
-    // short moves nothing, and its request says why.
-    if (answeredAndRun(next)) this.update(id, { status: "doing", note: "the answer was taken up; the turn given it has ended" }, "host", turn, now);
   }
   onWorkChange(listener: (task: Task) => void): void { this.told.work.on(listener); }
   onChange(listener: (task: Task) => void): () => void { return this.told.changed.on(listener); }

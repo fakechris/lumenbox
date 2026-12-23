@@ -62,7 +62,7 @@ test("an ask stays the ask, with its options and whom it waits on, when lines la
   assert.equal(answered.wait!.answer!.by, PERSON, "answered by whom, in which line, and that it was typed");
   assert.equal(answered.wait!.answer!.id, answered.history.at(-1)!.id);
   assert.equal(awaitsPerson(answered, isAgent), false);
-  assert.equal(taskStage(answered, STAGE), "person/blocked", "answered, it is no longer a question to choose on");
+  assert.equal(taskStage(answered, STAGE), "working/queued", "answered, it is no longer a question to choose on: the member's move, said by the stage (INV-3423)");
 
   const after = buried(tasks, task.id, 100);
   assert.equal(receiptOf(after, isAgent)?.text, "EU first", "the answer is still the card's line after it left the history");

@@ -444,10 +444,14 @@ message names the answer it carries. At the end of the turn that started on it, 
 into it, the host writes on the answer which turn that was and how it ended. So "answered, and the
 member has not run yet" and "the member ran on the answer and stopped" are two records. The first is
 the member's move, and the task's stage says so (`working/queued`), so no list or page corrects a
-"waits on the person" reading afterwards. When the turn ran to its own end, the block is behind the
-member: the card is work in hand again and is ended or aged as any other card; a member that asked
-again has a new, unanswered question, which stays. When the turn failed or was cut short, the card
-stays where it was, the request says why, and the same question is not put to the person again.
+"waits on the person" reading afterwards. After that turn the answer no longer says whose move it
+is. The host does not unblock the card: a message a person typed while a request waited is taken as
+its answer, and may have been a question of their own, so whether the block is over stays the
+member's to say. What the host does with the fact is narrower. When the turn ran to its own end and
+left the card, nothing is asked of the person and nothing runs (`idle`), the request is settled as
+answered so the conversation is not held behind it, and the card is aged like any other — also one
+whose long request ended as an answer, which the sweep used to skip for good. When the turn failed
+or was cut short, the request says why and the same question is not put to the person again.
 
 - *The request.* A turn that fails while opening, or returns before it opens, never reaches the
   place that settles its request. The bus's one exit settles it then: waiting, interrupted, with

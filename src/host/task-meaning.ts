@@ -31,10 +31,13 @@ export interface WaitAnswer { id: string; what: ReceiptKind; by: string; at: str
 
 /**
  * Whose move an answered request is. `given`: the person has said their word and no turn of the member has ended on it yet,
- * so it is the member's. `taken`: a turn that was given the answer has ended; what happens next is whatever the request and
- * the card say, as for any other work — the answer no longer speaks for it. Undefined: no person's answer stands on the wait.
+ * so it is the member's. `taken`: a turn that was given the answer has ended, and the answer no longer says whose move it is:
+ * the request says why it stopped, or nothing is moving (`answeredAndRun`). Undefined: no person's answer stands on the wait.
  */
-/** Blocked on a question that was answered, where a turn given the answer ran to its own end: the block is behind it (INV-3423). */
+/**
+ * Blocked on a question that was answered, where a turn given the answer ran to its own end and left the card as it was (INV-3423).
+ * Nothing is asked of the person and nothing runs. The host does not unblock it: the member may still lack what it asked for.
+ */
 export const answeredAndRun = (task: Pick<Task, "status" | "wait"> | undefined): boolean =>
   task?.status === "blocked" && task.wait?.for === "blocked" && task.wait.left === undefined && task.wait.answer?.taken?.outcome === "completed";
 

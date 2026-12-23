@@ -370,7 +370,9 @@ test("one word per row: whose move it is decides the word (docs/99 §4)", () => 
   assert.equal(word("working"), "running");
   assert.equal(word("review"), "review");
   assert.equal(word("needs", "confirmation"), "answer");
-  assert.equal(nextLogic.nextStateOf({ ...row("needs"), status: "blocked", receipt: { what: "answered" } }).key, "answered", "answered and not yet moved on: its move, not still \"needs your answer\" beside the Answered line");
+  // The stage says an answered request is the member's move (queued), so the page corrects nothing (INV-3423).
+  assert.equal(nextLogic.nextStateOf({ ...row("queued"), status: "blocked", receipt: { what: "answered" } }).key, "answered", "answered and not yet moved on: its move, not still \"needs your answer\" beside the Answered line");
+  assert.equal(nextLogic.nextStateOf({ ...row("needs"), status: "blocked", receipt: { what: "answered", taken: true } }).key, "stuck", "the turn given the answer did not run to its end: not theirs to answer again");
   assert.equal(nextLogic.nextGroupOf("answered"), "running");
   // Done, and what still ran stopped by a person: both said, and it sits with the finished work (INV-3294).
   assert.equal(nextLogic.nextStateOf({ ...row("ended"), work: { phase: "cancelled" } }).key, "doneStopped");

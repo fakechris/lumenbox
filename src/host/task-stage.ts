@@ -13,7 +13,7 @@
 import { mandateHeld } from "./mandate.ts";
 import { requestWait } from "./request-settlement.ts";
 import {workRootSummary} from "./work-root-store.ts";
-import { answerStands, choiceOf } from "./task-meaning.ts";
+import { answeredAndRun, answerStands, choiceOf } from "./task-meaning.ts";
 import type { Task } from "./tasks.ts";
 
 /** Every stage the table below gives. `review`: an agent is named as reviewer (INV-1647), the K-reviewer record settles it, no person is asked. */
@@ -62,6 +62,7 @@ export function stageWorldOf<T extends Pick<Task, "conversation" | "assigneeId" 
  * | review          | status review, an agent named as reviewer: the team's record settles it  |
  * | person/review   | status review, otherwise                                               |
  * | working/queued  | status blocked, the person has answered and no turn given the answer has ended: the member's move (INV-3423) |
+ * | idle            | status blocked, answered, and a turn given the answer ran to its end leaving the card: nothing asked, nothing running |
  * | person/blocked  | status blocked, no options to choose from                             |
  * | working/queued  | status open: nobody has started it                                    |
  * | working         | status doing and something of it runs now                             |
@@ -76,6 +77,7 @@ export function taskStage(task: Pick<Task, "status" | "history" | "mandate" | "p
   const given = task.status === "blocked" && answerStands(task) === "given";
   if (world.questionPending || (asksWithOptions && !given) || staleMandate) return "person/answer";
   if (given) return world.active ? "working" : "working/queued";
+  if (answeredAndRun(task)) return world.active ? "working" : "idle";
   if (task.status === "review") return (world.checkPending ?? world.reviewerIsAgent) === true ? "review" : "person/review";
   if (task.status === "blocked") return "person/blocked";
   if (requestWait(task) === "handoff") return "person/blocked";
