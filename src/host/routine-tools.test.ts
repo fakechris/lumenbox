@@ -324,3 +324,49 @@ test("a Fork from a routine outside routine/* gets its delegation on spawn and o
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("a routine's child that names a tool it was not started with is told which limit it met, and the parent reads the refusal from the host's record, not the child's words (INV-3472)", async () => {
+  const dir = tempDir("agentbox-routine-fork-fence-");
+  const pendingWork = new PendingWork(join(dir, "pending-work.jsonl"));
+  pendingWork.forks = new ForkEvents(join(dir, "fork-events.jsonl"));
+  const childSaw: string[] = [], parentSaw: string[] = [];
+  let childCalls = 0, parentCalls = 0, nova = "";
+  const episode = await runEpisode({
+    team: [{ name: "Nova" }],
+    says: [],
+    pendingWork,
+    drive: async ({ bus, frontId }) => {
+      nova = frontId;
+      registerScenarioRun(bus, "ops-room", "run-88", ["read_file", "Fork"]);
+      bus.sendFromUser(frontId, "A timer opened this turn for the **morning-brief** routine.", fixtureAdmission({ conversation: "ops-room", steerable: false, lane: "background", synthetic: true, toolScope: ["read_file", "Fork"], routineRunId: "run-88" }));
+      await bus.runExclusive(frontId, { conversation: "ops-room" });
+      const deadline = Date.now() + 8_000;
+      while (pendingWork.open().length > 0 && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 25));
+      await bus.idle();
+    },
+    client: fakeModel(async ({ params }) => {
+      const system = typeof params.system === "string" ? params.system : (params.system ?? []).map(b => ("text" in b ? b.text : "")).join("\n");
+      if (system.includes("# You are a fork")) {
+        childCalls++;
+        if (childCalls === 1) return call("child-1", "bash", { command: "ls" });
+        childSaw.push(JSON.stringify(params.messages.at(-1)));
+        // The child's own account is wrong on purpose: one refused call, read as everything being gone.
+        return reply('My authorization has lapsed, nothing can be done.\nHANDOFF: {"status":"blocked","reason":"authorization lapsed"}');
+      }
+      parentCalls++;
+      if (parentCalls === 1) return call("fork-1", "Fork", { briefs: [{ title: "Collect", scope: "Collect the overnight numbers" }] });
+      parentSaw.push(JSON.stringify(params.messages));
+      return reply("The brief could not be collected.");
+    }),
+  });
+  try {
+    assert.match(childSaw[0] ?? "", /bash is not offered to this fork: it was started without it\. Only this call was refused: the tools offered here still work\./, "the child is told the limit and that the rest still works");
+    const told = parentSaw.join("\n");
+    assert.match(told, /authorization lapsed/, "the child's own words still arrive");
+    assert.match(told, /\[host record: this fork was refused bash \(not offered to this fork\)\. Only those calls were refused; its other tools were not affected\.\]/, "and beside them, what the host recorded");
+    assert.deepEqual(pendingWork.forks!.fences(pendingWork.forks!.children(nova)[0]!.id), [{ tool: "bash", fence: "fork" }]);
+  } finally {
+    episode.cleanup();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

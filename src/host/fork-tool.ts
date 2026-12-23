@@ -22,6 +22,7 @@ import { resultScope } from "./derived-execution.ts";
 import { childExecution, routineOwner } from "./routine-execution.ts";
 import { collectForkConfigurationNotices, FORK_PREFIX, MAX_FORKS, SILENCE_TOOL, type ToolContext } from "./tools.ts";
 import { TURN_FAILED_LEAD } from "./transient.ts";
+import { fenceLine } from "./fork-fence.ts";
 import {
   type ForkIsolation,
   type ForkMode,
@@ -397,7 +398,7 @@ export function reportWhenDone(
       context.pendingWork?.forks?.reported(target.id, handoff.status, handoff.reason, new Date(), wtStatus, handoff.body);
       const label = handoff.status === "done" ? "" : ` (${handoff.status}${handoff.reason !== undefined ? `: ${handoff.reason}` : ""})`;
       const wtLine = wtStatus !== undefined ? `\n[worktree ${wtStatus}]` : "";
-      tell(handoff.status, `--- fork ${target.id}${label} ---\n${handoff.body.trim() === "" ? "(said nothing)" : handoff.body}${wtLine}`);
+      tell(handoff.status, `--- fork ${target.id}${label} ---\n${handoff.body.trim() === "" ? "(said nothing)" : handoff.body}${wtLine}${fenceLine(context, target.id)}`);
     })
     .catch(async error => {
       if (cancelled()) return;
@@ -833,7 +834,7 @@ export async function runForkTool(input: Record<string, unknown>, context: ToolC
           ? ""
           : ` (${handoff.status}${handoff.reason !== undefined ? `: ${handoff.reason}` : ""})`;
       const wtLine = wtStatus !== undefined ? `\n[worktree ${wtStatus}]` : "";
-      result = `--- fork ${index + 1}${label} ---\n${handoff.body.trim() === "" ? "(said nothing)" : handoff.body}${wtLine}`;
+      result = `--- fork ${index + 1}${label} ---\n${handoff.body.trim() === "" ? "(said nothing)" : handoff.body}${wtLine}${fenceLine(context, forkId)}`;
     } catch (error) {
       if (forkId !== undefined && CANCELLED_FORKS.has(forkId)) {
         hows[index] = "aborted";

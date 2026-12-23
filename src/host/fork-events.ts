@@ -73,6 +73,8 @@ export interface ForkEvent {
   status?: string;
   /** `fork.reported`: the handoff's reason; `fork.fenced`: the tool the fence refused; `fork.waiting`/`fork.cancelled`/`fork.steered`: summary. */
   detail?: string;
+  /** `fork.fenced`: which limit refused the tool, as the place that refused it knew it (INV-3472). Absent on older lines. */
+  fence?: string;
 }
 
 /** One child of a conversation, as the thread picker, the task card and the record show it. */
@@ -106,7 +108,7 @@ export interface ForkChild {
   reason?: string;
   lastAt: string;
   /** The chain, oldest first. */
-  steps: { event: ForkEventKind; at: string; status?: string; detail?: string }[];
+  steps: { event: ForkEventKind; at: string; status?: string; detail?: string; fence?: string }[];
 }
 
 /** A window on the forks: the newest are kept whole and the oldest fall off; the ledger, not this, is owed every fork. */
@@ -322,9 +324,19 @@ export class ForkEvents {
   }
 
   /** The fence refused `tool` in a fork conversation. */
-  fenced(agentId: string, child: string, tool: string, now = new Date()): void {
+  fenced(agentId: string, child: string, tool: string, fence?: string, now = new Date()): void {
     const fork = this.childOf(agentId, child);
-    if (fork !== undefined) this.record({ event: "fork.fenced", id: fork.id, detail: tool, at: now.toISOString() });
+    if (fork !== undefined) this.record({ event: "fork.fenced", id: fork.id, detail: tool, ...(fence !== undefined ? { fence } : {}), at: now.toISOString() });
+  }
+
+  /** The tools a fork was refused and by which limit, each once, in the order they were first refused: the host's record, not the child's words (INV-3472). */
+  fences(id: string): { tool: string; fence?: string }[] {
+    const seen = new Map<string, { tool: string; fence?: string }>();
+    for (const step of this.forks.get(id)?.steps ?? []) {
+      if (step.event !== "fork.fenced" || step.detail === undefined || seen.has(step.detail)) continue;
+      seen.set(step.detail, { tool: step.detail, ...(step.fence !== undefined ? { fence: step.fence } : {}) });
+    }
+    return [...seen.values()];
   }
 
   retained(id: string, worktreeStatus: string, now: Date): void {
@@ -406,7 +418,10 @@ export class ForkEvents {
     if (fork === undefined) return undefined;
     if (event.model !== undefined && event.model !== "") fork.model = event.model;
     if (event.worktreeStatus !== undefined && event.worktreeStatus !== "") fork.worktreeStatus = event.worktreeStatus;
-    fork.steps.push({ event: event.event, at: event.at, ...(event.status !== undefined ? { status: event.status } : {}), ...(event.detail !== undefined ? { detail: event.detail } : {}) });
+    fork.steps.push({
+      event: event.event, at: event.at, ...(event.status !== undefined ? { status: event.status } : {}),
+      ...(event.detail !== undefined ? { detail: event.detail } : {}), ...(event.fence !== undefined ? { fence: event.fence } : {}),
+    });
     fork.lastAt = event.at;
     const { status, reason, waitingFor, waitingApprovalId, handoff } = statusOf(fork.steps);
     fork.status = status;

@@ -36,8 +36,11 @@ const script: Script = ({ system, messages }) => {
   }
   if (results === 0) return { call: "Tasks", input: { action: "take", id: "t1" } };
   if (results === 1) return { call: "Fork", input: { briefs: ["find Acme pricing", "tell the team the price list is ready"] } };
+  parentRead = JSON.stringify(messages);
   return { say: "Acme's pricing is three tiers from $9. I have not told the team yet; that needs a message from me, and I will send it next." };
 };
+/** What the parent's model was sent once both forks were in: the forks' results as the turn read them. */
+let parentRead = "";
 
 test("two forks of one task, one done and one fenced: the task's division of work shows both, each with its whole chain", async () => {
   const dir = tempDir("agentbox-division-ep-");
@@ -50,6 +53,10 @@ test("two forks of one task, one done and one fenced: the task's division of wor
     // The fence held: the refusal is the one a fork gets, and nothing reached anyone.
     assert.ok(episode.score.trail.includes("Ada:SendToAgent"), "the fork tried");
     assert.equal(episode.score.peerMessages, 0, "and the fence refused it: nothing reached anyone");
+
+    // Beside the child's own account, the parent reads what the host recorded: which tool, which limit, and that nothing else was touched (INV-3472).
+    assert.match(parentRead, /\[host record: this fork was refused SendToAgent \(not offered to this fork\)\. Only those calls were refused; its other tools were not affected\.\]/);
+    assert.equal(parentRead.split("[host record:").length, 2, "the fork that was refused nothing carries no such line");
 
     // Read back as a fresh host would, from the file.
     const forks = new ForkEvents(join(dir, "fork-events.jsonl")).ofTask("t1");

@@ -29,7 +29,7 @@ test("a fork's chain is written as it happens and read back whole by the next ho
     forks.started("a1", "fork/main-x-1", at(3));
     forks.started("a1", "fork/main-x-1", at(4)); // a second turn in the same child is not a second start
     forks.started("a1", "fork/main-x-2", at(3));
-    forks.fenced("a1", "fork/main-x-2", "SendToAgent", at(5));
+    forks.fenced("a1", "fork/main-x-2", "SendToAgent", undefined, at(5));
     assert.equal(forks.ofTask("t1")[1]!.status, "fenced", "stopped by the fence before it reports");
     forks.reported(one, "done", undefined, at(6));
     forks.reported(two, "blocked", "needs to message the team", at(6));
@@ -200,3 +200,14 @@ for (const pathChars of [300, 3000]) {
     }
   });
 }
+
+test("a fork's refusals are read back each once, with the limit the refusing place wrote; an older line has none (INV-3472)", () => {
+  const dir = tempDir("agentbox-fork-fences-"), forks = new ForkEvents(join(dir, "fork-events.jsonl"));
+  forks.spawned({ id: "f1", agentId: "a1", parent: "main", child: "fork/main-k-1", brief: "look" });
+  forks.fenced("a1", "fork/main-k-1", "bash", "fork");
+  forks.fenced("a1", "fork/main-k-1", "bash", "fork");
+  forks.fenced("a1", "fork/main-k-1", "SendToAgent");
+  assert.deepEqual(forks.fences("f1"), [{ tool: "bash", fence: "fork" }, { tool: "SendToAgent" }]);
+  assert.deepEqual(new ForkEvents(join(dir, "fork-events.jsonl")).fences("f1"), [{ tool: "bash", fence: "fork" }, { tool: "SendToAgent" }], "and after a restart, from the file");
+  assert.deepEqual(forks.fences("nobody"), []);
+});

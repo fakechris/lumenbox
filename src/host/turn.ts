@@ -8,7 +8,7 @@ import { bindExecution, followScope } from "./derived-execution.ts";
 import {workBox} from "./work-executor.ts";
 import { closesWithTurn, planHolds } from "./task-attention.ts"; import { owedCount, owedTo } from "./work-owed.ts";
 import { POPPY_TOOLS } from "./poppy-tools.ts";
-import { needsComputer, unavailableMessage } from "./tool-capabilities.ts"; import { EVAL_WITHHELD_TOOLS, MissingTools } from "./missing-tools.ts";
+import { needsComputer, unavailableMessage, type NotOffered } from "./tool-capabilities.ts"; import { EVAL_WITHHELD_TOOLS, MissingTools } from "./missing-tools.ts";
 import { SIDE_TURN_NOTE, sideTurnBudget } from "../agents/side-work.ts";
 import { requestOutcome } from "./request-settlement.ts";
 import { noticeHistory, personMessage, waitHow, workHistoryConversation, workRegistry } from "../agents/work-attention.ts";
@@ -3145,11 +3145,14 @@ ${outcome.text}`;
       else if (audit && (!auditValid() || !auditToolAllowed(audit, toolUse.name, toolInput))) {
         outcome = { text: "Review refused: this audit may only read its current evidence. It cannot create probe tasks, change work, send messages or write memory.", isError: true };
       } else if (isolated || !canDispatch || !routineAllowsTool(calledTool, undefined, unbound && !routineScope) || missing.known(calledTool)) {
-        if (activeFork && !canDispatch) deps.pendingWork?.forks?.fenced(agent.id, conversation, calledTool);
+        // Which limit it was, read where it is applied (INV-3472): the same conditions that just refused the call.
+        const notOffered: NotOffered = routineScope !== undefined && !routineScope.has(calledTool) ? "routine-scope"
+          : !routineAllowsTool(calledTool, undefined, unbound && !routineScope) ? "unattended" : activeFork ? "fork" : "turn";
+        if (activeFork && (!canDispatch || notOffered !== "turn")) deps.pendingWork?.forks?.fenced(agent.id, conversation, calledTool, notOffered);
         if (work && !isolated && requiredComputerTool && !missing.note(calledTool, "not offered in this run")) {
           unavailable.push(calledTool); if (refused.has(calledTool)) repeated.push(calledTool);
         }
-        outcome = { text: isolated ? `Tools are disabled in ${contextMode} context.` : missing.known(calledTool) ? missing.answer(calledTool) : unavailableMessage(calledTool, toolUse.name, !!box, !!deps.hostRunner?.enabled), isError: true };
+        outcome = { text: isolated ? `Tools are disabled in ${contextMode} context.` : missing.known(calledTool) ? missing.answer(calledTool) : unavailableMessage(calledTool, toolUse.name, !!box, !!deps.hostRunner?.enabled, notOffered), isError: true };
       } else if (goal?.verify !== undefined && toolUse.name === "bash" && !commandIsConfirmed(goal, String((toolInput as { command?: unknown }).command ?? ""))) {
         // A verifier runs what the person confirmed and nothing else (review R3): the checklist
         // was written by a model, and a model-written command is a proposal until a person says.
