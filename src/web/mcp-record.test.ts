@@ -42,7 +42,7 @@ test("a plain task: outcome, stage, mandate, history as data; the text is what i
   const [record] = both.structured.tasks as ReturnType<typeof taskRecord>[];
   assert.equal(record!.id, task.id);
   assert.deepEqual(record!.outcome, { status: "incomplete", reason: "turn_budget" });
-  assert.equal(record!.stage, "person/answer", "handed back unfinished: the person chooses what next, nothing to accept (docs/121 §5)");
+  assert.equal(record!.stage, "person/blocked", "the work stopped without offering the person a choice (docs/121 §5)");
   assert.equal(record!.assignee, "Ada");
   assert.deepEqual(record!.mandate, { by: "p1", strength: "explicit", state: "valid" });
   assert.equal(record!.history.length, RECORD_HISTORY, "the last moves, not all of them");

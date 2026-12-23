@@ -4,7 +4,6 @@ import { proposalNotCommitted } from "./task-transition.ts";
 import { missingDelivery } from "./work-brief.ts";
 import type { Task, TaskStore, TaskChange } from "./tasks.ts";
 import { evidenceDigest } from "./review-dispatch.ts";
-import { splitAsk } from "./person-ask.ts";
 
 export const DELIVERY_ACTIONS = ["submit", "request_check", "accept", "handoff"] as const;
 export type DeliveryAction = typeof DELIVERY_ACTIONS[number];
@@ -15,19 +14,9 @@ export interface DeliveryOptions { stopReason?: StopReason; note?: string; evide
 export interface DeliveryResult { task: Task; outcome: "applied" | "unchanged" | "refused"; coerced?: string }
 export function isDeliveryAction(value: unknown): value is DeliveryAction { return DELIVERY_ACTIONS.includes(value as DeliveryAction); }
 
-/**
- * Work handed back unfinished is a choice put to the person, never a result to accept (docs/121 §5): it waits blocked,
- * saying where it stopped and why (the hand-back's own words), and offers continue, change the plan or stop. A hand-back
- * the agent already wrote as a request for the person (person-ask.ts) is that request, as it was written.
- */
-export function handedBack(task: Pick<Task, "title">, note: string | undefined): { note: string; options?: string[] } {
-  const said = note?.trim() ?? "";
-  if (splitAsk(said).ask !== undefined) return { note: said };
-  const zh = /[\u3400-\u9fff]/.test(task.title + said);
-  const ask = zh
-    ? { line: "没做完就停下了。继续、改计划，还是停下？", options: ["继续", "改计划", "停下"] }
-    : { line: "It stopped before finishing. Continue, change the plan, or stop?", options: ["Continue", "Change the plan", "Stop"] };
-  return { note: said === "" ? ask.line : `${said}\n${ask.line}`, options: ask.options };
+/** Unfinished work is a progress record. Only a request written by the member asks the person. */
+export function handedBack(task: Pick<Task, "title">, note: string | undefined) {
+  return { note: note?.trim() || (/[\u3400-\u9fff]/.test(task.title) ? "工作未完成。" : "Work unfinished.") };
 }
 
 export function deliverTask(board: TaskStore, id: string, action: DeliveryAction, by: string, options: DeliveryOptions = {}, run?: string, now = new Date()): DeliveryResult | undefined {

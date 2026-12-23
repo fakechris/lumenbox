@@ -52,8 +52,8 @@ test("two lists, soonest first, and somebody else's items are not mine", () => {
   assert.deepEqual(after.theirs.map(item => item.ref), [handoff.id]);
   for (const principalId of ["p-chris", "p-mia"]) {
     const view = attentionFor({ principalId, identities: [], nameOf, questions: [], tasks: [handoff] });
-    assert.deepEqual(view.mine.map(item => [item.ref, item.requestWait]), principalId === handoff.requester ? [["t1", "handoff"]] : []);
-    assert.deepEqual(view.theirs, []);
+    assert.deepEqual(view.mine, []);
+    assert.deepEqual(view.theirs.map(item => [item.ref, item.requestWait]), principalId === handoff.requester ? [["t1", "handoff"]] : []);
   }
   const answer = attentionFor({
     principalId: "p-chris",

@@ -64,14 +64,14 @@ test("a result waits for the person exactly when their word changes something", 
   assert.equal(named.board.get(named.id)!.status, "done", "and once it has passed, nothing is left to ask");
 
   // Handed back unfinished — out of budget or stuck — is not a delivery (Devin on #734), and not a result to accept either:
-  // it asks the person what next, with the three answers on it (docs/121 §5).
+  // the member has not asked the person for anything (docs/121 §5).
   const board = new TaskStore(null);
   const stuck = board.create({ title: "index the tools", requester: "feishu:ou_chris", assigneeId: "bob", signOff: true })!;
   board.update(stuck.id, { status: "doing" }, "bob");
   board.deliveryCommand(stuck.id, "handoff", "bob", { note: "incomplete (turn_budget): handed back" });
   const handed = board.get(stuck.id)!;
-  assert.equal(handed.status, "blocked", "a choice for the person, even where acceptance was set up");
-  assert.deepEqual([handed.history.at(-1)!.note, handed.history.at(-1)!.options], ["incomplete (turn_budget): handed back\nIt stopped before finishing. Continue, change the plan, or stop?", ["Continue", "Change the plan", "Stop"]]);
+  assert.equal(handed.status, "blocked", "unfinished, even where acceptance was set up");
+  assert.deepEqual([handed.history.at(-1)!.note, handed.history.at(-1)!.options], ["incomplete (turn_budget): handed back", undefined]);
   const legacy: Task = { ...handed, status: "review" }; // a review an older hand-back left: never ended as if delivered
   assert.equal(deliveredClose(legacy, { board, isAgent, checking: () => false }), undefined, "unfinished work never ends as if delivered");
 

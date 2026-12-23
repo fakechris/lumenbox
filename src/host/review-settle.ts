@@ -11,8 +11,8 @@
  * So a person's request ends when its result is delivered, unless the work was set up to be
  * accepted — the rows of `signOffReasons` (docs/121 §5). Whether the agent ended its turn or called
  * `submit` makes no difference, and neither does a file handed over: a file is worth a look, listed
- * and openable, not a sign-off. Work handed back unfinished is not a result at all; it asks the
- * person what next (task-delivery.ts). A result nobody answered for a week ends too, unless other
+ * and openable, not a sign-off. Work handed back unfinished records progress and any explicit
+ * request (task-delivery.ts). A result nobody answered for a week ends too, unless other
  * work waits on it. Neither ending is an acceptance: the change says `closed`, which nothing counts
  * as accepted work (docs/75), and the history says a person never looked. Silence is still never
  * consent (INV-532); it is the end of asking.
@@ -108,7 +108,7 @@ function reviewerToCome(task: Task, isAgent: (id: string) => boolean): boolean {
   return reviewer !== undefined && isAgent(reviewer) && review?.spoke?.includes(reviewer) !== true && review?.verdict !== true;
 }
 
-/** Handed back unfinished and never submitted: not a delivery. Today that asks the person what next (task-delivery.ts); a review left by an older hand-back waits, and lapses. */
+/** Handed back unfinished and never submitted: not a delivery. Only explicit requests ask a person (task-delivery.ts); a review left by an older hand-back waits, and lapses. */
 const unfinished = (task: Task): boolean => task.delivery?.action === "handoff" && task.delivery.submitted !== true;
 
 /** The note that ends a delivered result nobody needs to answer, or undefined when it waits for a person. */

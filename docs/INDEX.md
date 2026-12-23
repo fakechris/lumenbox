@@ -128,7 +128,7 @@ For requirements, bugs, acceptance and PRs, use the [design review principles](1
 | [117-unattended-work](117-unattended-work.md) | Unattended work: a routine's own session, one intake for events, and a main chat that does not wear out | current | 2026-12-03 |
 | [118-event-intake](118-event-intake.md) | The event intake as built: three ways an event is handled, and what an urgent one may cut off | current | 2026-12-05 |
 | [120-routines-and-the-desktop](120-routines-and-the-desktop.md) | Routines and the desktop: a routine borrows a desktop of its own, with the agent's login copied in | current | 2026-12-04 |
-| [121-what-needs-you](121-what-needs-you.md) | What needs you: four kinds of output, three questions per item, and when acceptance exists | current | 2026-12-05 |
+| [121-what-needs-you](121-what-needs-you.md) | What needs you: four kinds of output, three questions per item, and when acceptance exists | current | 2026-12-23 |
 | [122-skill-provisioning](122-skill-provisioning.md) | Skill provisioning: installs and state that survive a box rebuild | current | 2026-12-07 |
 | [123-one-person-many-boxes](123-one-person-many-boxes.md) | One person, many boxes: the phone gathers them, a hand-over moves one whole | current | 2026-12-05 |
 | [129-autonomous-recovery](129-autonomous-recovery.md) | 自主恢复与可信交付的目标和验收原则 | current | 2026-12-13 |

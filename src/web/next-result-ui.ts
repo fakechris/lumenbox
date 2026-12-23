@@ -84,6 +84,52 @@ function ownTurn() {
   return true; // nothing said yet: whatever starts here was started from here
 }
 
+/** Feedback is a message in the current conversation, independent of any draft, choice or approval. */
+function planFeedback(card, todos) {
+  var target = chatTarget(), version = JSON.stringify(todos), key = "plan:" + target;
+  var form = store.ui.forms[key], edit = el("button", "act", t("ui.next.plan.edit"));
+  edit.type = "button";
+  if (!form) {
+    edit.addEventListener("click", function () {
+      store.ui.forms[key] = { text: "", version: version };
+      edit.remove(); planFeedback(card, todos);
+      card.querySelector("textarea").focus();
+    });
+    card.appendChild(edit);
+    return;
+  }
+  var field = el("textarea"), send = el("button", "act-primary", t("ui.next.plan.submit")), cancel = el("button", "act", t("ui.next.act.cancel"));
+  field.placeholder = t("ui.next.panel.changesPlaceholder"); field.value = form.text;
+  field.dataset.editKey = key; field.disabled = cancel.disabled = !!form.pending;
+  function update() { send.disabled = !!form.pending || !form.text.trim() || version !== form.version; }
+  if (form.version !== version) card.appendChild(el("p", "why", t("ui.next.plan.changed")));
+  field.addEventListener("input", function () { form.text = field.value; form.version = version; delete form.messageId; update(); });
+  cancel.addEventListener("click", function () { if (!form.pending) { delete store.ui.forms[key]; render(); } });
+  send.addEventListener("click", async function () {
+    function current() {
+      return next.view === "chat" && !chat.session && !watchOnly() && chatTarget() === target &&
+        store.ui.forms[key] === form && JSON.stringify(chat.plan && chat.plan.todos) === version && planIsMine();
+    }
+    if (send.disabled || form.pending || !current()) return;
+    field.disabled = cancel.disabled = send.disabled = form.pending = true;
+    var agent = chat.agentId, conversation = chat.conversation;
+    try {
+      if (!await composerCanSend(agent) || !current()) return;
+      var text = t("ui.next.plan.feedback", { text: form.text.trim() });
+      var messageId = form.messageId || (form.messageId = newMessageId());
+      var body = { agent: agent, conversation: conversation, messageId: messageId, text: text };
+      var model = modelReadiness.picks.get(target);
+      if (model) body.chatModel = model;
+      var accepted = await postJson("/api/prompt", body);
+      delete store.ui.forms[key];
+      noteSent(agent, conversation, messageId, text, null, accepted && accepted.at);
+      if (chatTarget() === target) loadThread();
+    } catch (error) { failed(error); }
+    finally { form.pending = false; render(); }
+  });
+  update(); card.appendChild(field); card.appendChild(send); card.appendChild(cancel);
+}
+
 /** Whether the plan on record was made for something the person asked: its newest SetTodos is in their request, not behind a fold of other work. */
 function planIsMine() {
   for (var i = chat.entries.length - 1; i >= 0; i--) {
