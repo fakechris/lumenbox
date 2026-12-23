@@ -155,8 +155,9 @@ function request(store: TaskStore, title: string): Task {
   store.workRoots.save([rootState(made.id)], []);
   return store.get(made.id)!;
 }
-const mine = (store: TaskStore, id: string) => attentionFor({ principalId: "p-mia", identities: [], tasks: store.list(), questions: [], nameOf: name => name, agentIds: AGENTS, personIds: new Set(["p-mia"]), active: () => false, checkPending: () => false, now: new Date() })
-  .mine.filter(item => item.ref === id).map(item => item.kind + (item.requestWait ? ":" + item.requestWait : ""));
+const listed = (store: TaskStore, id: string, list: "mine" | "theirs") => attentionFor({ principalId: "p-mia", identities: [], tasks: store.list(), questions: [], nameOf: name => name, agentIds: AGENTS, personIds: new Set(["p-mia"]), active: () => false, checkPending: () => false, now: new Date() })
+  [list].filter(item => item.ref === id).map(item => item.kind + (item.requestWait ? ":" + item.requestWait : "") + (item.decision ? " (decision)" : ""));
+const mine = (store: TaskStore, id: string) => listed(store, id, "mine");
 
 test("a long request handed back, continued on the person's word and answered in the chat, is no longer out of reach of the ageing sweep", () => {
   const store = board(), task = request(store, "Reconcile the October books"), start = Date.now();
@@ -212,7 +213,7 @@ test("typed in the conversation, the message says which answer it is", () => {
   assert.deepEqual(carried, { taskId: task.id, id: store.get(task.id)!.wait!.answer!.id });
 });
 
-test("a turn ended on the answer without completing and the request was handed back: it is on the person's list as that, not hidden as answered", () => {
+test("a turn ended on the answer without completing and the request was handed back: it is in the work's progress as stopped, and the person is not asked again", () => {
   const store = board(), task = request(store, "Send the supplier the corrected invoice");
   store.update(task.id, { status: "blocked", note: "Which account should it go from?" }, "ada", "turn-1");
   store.workRoots.save([rootState(task.id, { status: "waiting", wait: "confirmation", reason: "waiting for a reply on the task" })], []);
@@ -220,7 +221,12 @@ test("a turn ended on the answer without completing and the request was handed b
   assert.deepEqual(mine(store, task.id), [], "answered and not yet run: the member's move");
   store.answerTaken(task.id, store.get(task.id)!.wait!.answer!.id, "turn-2", "budget");
   store.workRoots.save([rootState(task.id, { status: "waiting", wait: "handoff", reason: "no registered continuation" })], []);
-  assert.deepEqual(mine(store, task.id), ["waiting:handoff"]);
+  // It asks nothing specific of the person: not put before them again, and not lost — it is in the work's progress, as stopped,
+  // with what they said and how the turn given it ended still on the card.
+  assert.deepEqual(mine(store, task.id), []);
+  assert.deepEqual(listed(store, task.id, "theirs"), ["waiting:handoff"]);
+  const kept = store.get(task.id)!.wait?.answer;
+  assert.deepEqual([kept?.what, kept?.by, kept?.text, kept?.taken?.turn, kept?.taken?.outcome], ["answered", "p-mia", "the work account", "turn-2", "budget"]);
 });
 
 test("the card ending afterwards does not write over what the person said or which turn was given it", () => {
