@@ -386,18 +386,26 @@ export class WorkAttention {
     return !!value && (value.owner === participant || value.peers.includes(participant));
   }
   /**
-   * The result of work this request had already asked `from` for, come back after the request was set aside: the request
-   * is no longer owed it. Once: a member it does not await returns nothing. The caller keeps the result under this request
-   * (`noticeOf`); nothing runs under it for that, and its conversation stays on the request it is on.
+   * Whether this is the result of work the request had already asked `from` for, come back after the request was set aside.
+   * Asked before anything else of a message a member sends: giving back what was asked for is neither a new delegation nor a
+   * new wait. Decides nothing and writes nothing; the debt is cleared by `returned`, once the result has been kept.
    */
-  takeResult(stamp: WorkStamp, from: string, to: string): WorkStamp | undefined {
+  returning(stamp: WorkStamp, from: string, to: string): WorkStamp | undefined {
     const value = this.aside(stamp);
-    if (!value || to !== value.owner || !value.awaiting.includes(from)) return undefined;
-    value.awaiting = value.awaiting.filter(id => id !== from);
-    this.save();
-    return this.stamp(value);
+    return value && to === value.owner && value.awaiting.includes(from) ? this.stamp(value) : undefined;
   }
-  /** The request a late note from the host belongs to, when it was set aside and is still that request (see `takeResult`). */
+  /**
+   * `from`'s result for request `id` has been kept (the caller wrote it to the inbox as a notice of the request): the request
+   * is no longer owed it. Called after that write, and again for each such notice found at start, where a process that ended
+   * between the two writes left the debt standing beside a result already kept. Clearing twice clears once.
+   */
+  returned(id: string, from: string, owner: string): void {
+    const root = this.roots.get(id), value = root && root.owner === owner ? this.live(this.stamp(root)) ?? this.aside(this.stamp(root)) : undefined;
+    if (!value?.awaiting.includes(from)) return;
+    value.awaiting = value.awaiting.filter(item => item !== from);
+    this.save();
+  }
+  /** The request a late note from the host belongs to, when it was set aside and is still that request (see `returning`). */
   asideOf(related: WorkStamp | string, owner: string, conversation: string): WorkStamp | undefined {
     const root = this.roots.get(typeof related === "string" ? related : related.id);
     const value = root && root.owner === owner && root.conversation === conversation ? this.aside(typeof related === "string" ? this.stamp(root) : related) : undefined;

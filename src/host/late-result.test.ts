@@ -88,3 +88,39 @@ for (const cardDone of [false, true]) {
     episode.cleanup();
   });
 }
+
+test("the same colleague is asked by the newer request too, and then answers the earlier one", async () => {
+  const tasks = new TaskStore(null);
+  let adaCalls = 0, boRounds = 0, release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const opened: { agent: string; messages: readonly InboundMessage[] }[] = [];
+  const episode = await runEpisode({
+    team: [{ name: "Ada" }, { name: "Bo" }], says: [], tasks,
+    turnOpening: async (agent, messages) => { opened.push({ agent, messages }); },
+    script: async ({ agent, messages }) => {
+      const last = JSON.stringify(messages.at(-1)?.content);
+      if (agent === "Bo") { if (boRounds++ === 0) await gate; return { say: last.includes("new quotes") ? "BO_SECOND: the new quotes are in" : "BO_RESULT: the quotes are in" }; }
+      if (last.includes("Something else entirely")) return { call: "SendToAgent", input: { target_id: "Bo", message: "Collect the new quotes" } };
+      if (adaCalls++ === 0) return { call: "SendToAgent", input: { target_id: "Bo", message: "Collect the quotes" } };
+      return { say: "Noted." };
+    },
+    drive: async ({ bus, frontId, registry }) => {
+      const focus = bus.workAttention!, bo = registry.resolve("Bo").id;
+      bus.sendFromUser(frontId, "Collect the quotes with Bo", fixtureAdmission({ conversation: "main", messageId: "first" }));
+      await bus.runExclusive(frontId, { userDriven: true, conversation: "main" });
+      const first = focus.get(frontId, "main")!;
+      bus.sendFromUser(frontId, "Something else entirely", fixtureAdmission({ conversation: "main", messageId: "second", workRelation: "new" }));
+      await bus.runExclusive(frontId, { userDriven: true, conversation: "main" });
+      const second = focus.get(frontId, "main")!;
+      assert.notEqual(second.id, first.id);
+      assert.deepEqual([focus.byId(first.id)?.awaiting, second.awaiting], [[bo], [bo]], "both requests are owed an answer by Bo");
+      release();
+      await bus.idle();
+      assert.deepEqual(focus.byId(first.id)?.awaiting, [], "Bo's answer to the earlier request came back: giving a result back is not a new wait on Ada");
+      const kept = opened.filter(turn => turn.agent === frontId).flatMap(turn => turn.messages).filter(message => message.noticeOf === first.id);
+      assert.deepEqual(kept.map(message => [message.resultFrom, message.text.includes("BO_RESULT: the quotes are in")]), [[bo, true]], "kept under the earlier request, from Bo");
+      assert.deepEqual(focus.byId(second.id)?.awaiting, [], "and its answer to the newer request reached that one in the ordinary way");
+    },
+  });
+  episode.cleanup();
+});

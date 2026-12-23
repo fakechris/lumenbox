@@ -515,10 +515,17 @@ its answer was refused, and the request waited for it for good.
 Set aside is read off the record: still that request, waiting, and not its conversation's current
 one — never off the word it waits on. A member it still awaits goes on with what it was asked
 (`valid`); its owner starts nothing under it and nobody is brought in (`link`). The member's answer
-is taken once (`takeResult`): the debt is cleared, and the answer is kept as a notice of that request
-— carried by the host, saying whose it is, written where the request reads it when it is taken up
-again, with no work to run under and no tools. The same holds for a note of the host's own for such
-a request (`deliverSystem`): it is kept under it. Dropping a late result (INV-2850) is for work that
+is told apart first (`returning`): giving back what was asked for is neither a new delegation nor a
+new wait, so the checks for those — membership, a wait that would deadlock — are for everything
+else. It is then kept as a notice of that request — carried by the host, saying whose it is
+(`resultFrom`), written where the request reads it when it is taken up again, with no work to run
+under and no tools — and only after that write is the debt cleared (`returned`). A result is
+received when it has been kept: if the write fails the debt stands and the member can return it
+again; if the process ends between the two writes, the notice found in the inbox at start clears the
+debt. Kept, read in a turn, and the request being finished are three different things, and only the
+first is claimed here. The same holds for a note of the host's own for such
+a request (`deliverSystem`): it is kept under it, with the identity a restart finds it by (a fork's
+receipt) and nothing to act with. Dropping a late result (INV-2850) is for work that
 ended, was stopped or was replaced. Taking a result is not the work being done: an open card's
 request stays set aside with the answer waiting for its owner, and a done card's request ends by
 its id once nothing is owed (INV-3423).
