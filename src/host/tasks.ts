@@ -87,6 +87,7 @@ export interface TaskChange {
   run?: string; reply?: true; // reply: the note is the agent's final reply to a side-door task (INV-1676), task-reply.ts
   closed?: "delivery" | "lapsed"; decide?: true; // INV-1904, review-settle.ts: ended without a person's word (never an acceptance); a check that could not settle it, so a person decides
   heard?: true; // the note is what the person typed in the conversation: the member has it (INV-2384)
+  operator?: string; // the signed-in person who did this, when they acted as the operator's page ("web"): an Admin ending work nobody is responsible for (INV-3434)
   putOff?: true; // the person put the work off until later (snoozeUntil): a decision about when, never an answer (INV-2398)
   cleared?: TaskCleared; // what this move took off the task as its status moved: a lapsed close proposal, an ended card's waits (INV-2851)
   /**

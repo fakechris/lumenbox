@@ -10,8 +10,9 @@ export const TASK_NUDGES_BEFORE_ARCHIVE = 2;
 export const GOAL_QUIET_FACTOR = envNumber("AGENTBOX_TASKS_GOAL_QUIET_FACTOR", 4);
 
 export function snoozesNudge(task: Task, changes: { snoozeUntil?: string | null }): boolean {
+  // Who pressed (`operator`) is about the write, not a change to the task: a put-off that carries it is still only a put-off.
   return !!task.aging?.nudges && changes.snoozeUntil != null &&
-    Object.keys(changes).length === 1 && dueOf(changes.snoozeUntil) !== undefined;
+    Object.keys(changes).filter(key => key !== "operator").length === 1 && dueOf(changes.snoozeUntil) !== undefined;
 }
 
 export function ageingClockAt(task: Task): number {

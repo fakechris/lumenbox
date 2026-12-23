@@ -540,3 +540,12 @@ test("no walk through the statuses lets a held card change hands; a card nobody 
   assert.equal(store.get(free.id)!.assigneeId, "bob");
   assert.equal(store.update(free.id, { assigneeId: "bob" }, "principal-user")!.coerced, undefined, "naming the holder it has is no change");
 });
+
+test("a put-off that says who pressed is still only a put-off: the nudge count is kept", async () => {
+  const { snoozesNudge } = await import("./task-ageing.ts");
+  const nudged = { aging: { nudges: 1 } } as never;
+  assert.equal(snoozesNudge(nudged, { snoozeUntil: "2099-01-01" }), true);
+  assert.equal(snoozesNudge(nudged, { snoozeUntil: "2099-01-01", operator: undefined } as never), true, "the page's route hands the attribution with every write");
+  assert.equal(snoozesNudge(nudged, { snoozeUntil: "2099-01-01", operator: "p-ada" } as never), true);
+  assert.equal(snoozesNudge(nudged, { snoozeUntil: "2099-01-01", status: "doing" } as never), false, "a put-off with another change is not");
+});
