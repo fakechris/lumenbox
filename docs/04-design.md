@@ -321,6 +321,10 @@ by an agent and read by any agent. The prompt gets **the index only** — name, 
 Bodies are read on demand, because otherwise the fifth skill costs every turn whether or not it
 applies.
 
+- **A write that succeeded and a skill that loads are said apart (INV-3469).** The result of a tool
+  call that writes a skill's own file carries the loader's reading of what was written: when the
+  loader refuses the file, the author is told so in the loader's sentence, and is not told the
+  routine started. The write itself is never refused for it.
 - **Degrade where a guess is safe, refuse where it is not.** Unknown frontmatter keys are ignored,
   so a newer format does not break an older reader, and the parser itself is happy with a file that
   has no frontmatter at all. But a skill with no `description:` is *refused*, with a message naming
