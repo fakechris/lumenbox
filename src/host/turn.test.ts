@@ -3734,7 +3734,7 @@ test("an allowlist names an MCP service with server__* or every service with mcp
     assert.deepEqual(calls, []);
     assert.match(JSON.stringify(refused.capture.params[1]?.messages), /slack__post is not among the tools offered in this turn/);
     // A run that declares its tools is told that is the limit, not that the tool is missing from the turn (INV-3472).
-    assert.match(JSON.stringify(readOnly.capture.params[1]?.messages), /slack__post is outside the tools this routine run declares \(its `allowed-tools`\)\. Only this call was refused: the tools offered here still work\./);
+    assert.match(JSON.stringify(readOnly.capture.params[1]?.messages), /slack__post is outside the tools this run was started with \(a routine's `allowed-tools`, less what `handling: read-only` leaves out\)\. Only this call was refused: the tools offered here still work\./);
   } finally { cleanup(); }
 });
 

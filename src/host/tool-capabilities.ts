@@ -10,15 +10,16 @@ export function needsComputer(name: string): boolean {
 }
 
 /**
- * Which limit kept a tool from this turn, as the place that applied it knows it (INV-3472): the routine run declares its
- * tools and this is not one; an unattended run that declares none is not given it; a fork was started without it; or it
+ * Which limit kept a tool from this turn, as the place that applied it knows it (INV-3472): the run was started with a
+ * set of tools and this is not one (the turn holds the set, not which rule shaped it, so the sentence names both rules a
+ * routine has); an unattended run that declares none is not given it; a fork was started without it; or it
  * is simply not on this turn's list. Facts the turn holds when it refuses, never worked out afterwards.
  */
 export type NotOffered = "routine-scope" | "unattended" | "fork" | "turn";
 
 const ONLY_THIS = "Only this call was refused: the tools offered here still work.";
 const NOT_OFFERED: Record<NotOffered, (target: string) => string> = {
-  "routine-scope": target => `${target} is outside the tools this routine run declares (its \`allowed-tools\`). ${ONLY_THIS}`,
+  "routine-scope": target => `${target} is outside the tools this run was started with (a routine's \`allowed-tools\`, less what \`handling: read-only\` leaves out). ${ONLY_THIS}`,
   unattended: target => `${target} is not given to an unattended run that declares no tools. ${ONLY_THIS}`,
   fork: target => `${target} is not offered to this fork: it was started without it. ${ONLY_THIS}`,
   turn: target => `${target} is not among the tools offered in this turn. ${ONLY_THIS}`,
@@ -26,7 +27,7 @@ const NOT_OFFERED: Record<NotOffered, (target: string) => string> = {
 
 /** What a parent is told a fork was refused, from the host's record of it: the same four limits, in a few words. */
 export const FENCE_WORDS: Record<NotOffered | "read-only" | "withheld", string> = {
-  "routine-scope": "outside the routine run's declared tools", unattended: "not given to an unattended run", fork: "not offered to this fork",
+  "routine-scope": "outside the tools the run was started with", unattended: "not given to an unattended run", fork: "not offered to this fork",
   turn: "not offered in that turn", "read-only": "not available in a read-only fork", withheld: "not available in any fork",
 };
 

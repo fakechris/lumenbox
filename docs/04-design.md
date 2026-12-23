@@ -951,8 +951,9 @@ risk. `SetPlan` / `ClaimWork` were likewise deferred rather than folded into `Ta
 
 **A refusal names the limit, where it is applied (INV-3472).** A call to a tool that was not
 offered is refused in the turn, before dispatch, and the turn holds the reason when it refuses:
-the routine run declares its tools and this is not one; an unattended run that declares none is
-not given it; a fork was started without it; or it is not on this turn's list. The answer is one
+the run was started with a set of tools and this is not one (the turn holds the set, not the rule
+that shaped it, so the sentence names both a routine has: its `allowed-tools`, and what read-only
+handling leaves out); an unattended run that declares none is not given it; a fork was started without it; or it is not on this turn's list. The answer is one
 of those four sentences, each ending with the fact that only this call was refused. Causes that
 already had a sentence (the sandbox is not running, host execution is off, an external tool)
 keep it. A fork's refusals are written to the fork record with their limit, and the turn that

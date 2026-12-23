@@ -5,7 +5,7 @@ import { HOST_EXECUTION_UNAVAILABLE, SILENCE_TOOL } from "./tools.ts";
 
 test("a tool that was not offered is refused with the limit that kept it out, and the sentences that already named a cause keep it (INV-3472)", () => {
   const said = (why: Parameters<typeof unavailableMessage>[4]) => unavailableMessage("write_file", "write_file", true, true, why);
-  assert.match(said("routine-scope"), /^write_file is outside the tools this routine run declares \(its `allowed-tools`\)\./);
+  assert.match(said("routine-scope"), /^write_file is outside the tools this run was started with \(a routine's `allowed-tools`, less what `handling: read-only` leaves out\)\./);
   assert.match(said("unattended"), /^write_file is not given to an unattended run that declares no tools\./);
   assert.match(said("fork"), /^write_file is not offered to this fork: it was started without it\./);
   assert.match(said("turn"), /^write_file is not among the tools offered in this turn\./);
