@@ -27,7 +27,7 @@ export type { Lane } from "./admission-options.ts";
  * a time in a conversation, so its transcript has a single writer; conversations run side by side.
  */
 import { randomUUID } from "node:crypto";
-import { afterCommit, transaction } from "../host/control-store.ts";
+import { afterCommit, onRollback, transaction } from "../host/control-store.ts";
 import { batchLimitsFrom, boundBatch } from "./turn-batch.ts";
 import type { Inbox } from "./inbox.ts";
 import { readPause } from "./pause.ts";
@@ -258,13 +258,17 @@ export class AgentBus {
     this.enqueue(input.toId, message);
     this.workAttention?.kept(message, target.id); // kept: only now is a delegation owed, or one no longer owed
     // PROTOTYPE (INV-3508): said only once it is committed — the record that this was sent (which refuses a repeat), the event, the wake.
+    // What this unit of work itself goes by — that this was sent, which refuses a repeat — is so at once, and put back if
+    // it does not commit. What others are told waits for the commit.
+    const sentBefore = this.recentSends.get(recentKey);
+    recent.push({ text, at: now, scope });
+    this.recentSends.set(recentKey, recent.slice(-20));
+    onRollback(() => { if (sentBefore) this.recentSends.set(recentKey, sentBefore); else this.recentSends.delete(recentKey); });
     afterCommit(() => {
-      recent.push({ text, at: now, scope });
-      this.recentSends.set(recentKey, recent.slice(-20));
       this.onEvent({ type: "message_sent", fromId: input.fromId, fromName, toId: target.id, toName: target.profile.name, priority, text });
-      // Fire-and-forget: waking the recipient must not block the sender's turn.
-      void this.wake(target.id);
     });
+    // Fire-and-forget: waking the recipient must not block the sender's turn. It has to happen: the pending message is the record of it.
+    afterCommit(() => void this.wake(target.id), true);
 
     // What this acknowledgement actually promises, said rather than implied.
     //
@@ -388,33 +392,34 @@ export class AgentBus {
     // PROTOTYPE (INV-3508): everything from here is said to the rest of the host — the queue in memory, the callbacks, the
     // interrupt — and waits for the commit. Kept and not committed, the message is in no queue and nobody was told.
     const kept = message;
-    afterCommit(() => { const message = kept;
-    const queue = this.pending.get(agentId) ?? [];
-    if (message.admissionKind === "person" && !retained) {
-      for (const [key, chain] of this.paused) if (chain.fromId === agentId || chain.toId === agentId) this.paused.delete(key);
-    }
-    queue.push({ ...message, admission });
-    this.pending.set(agentId, queue);
-    onAdmitted?.(message.id, message.receivedAt);
-
-    if (isSteering(message)) {
-      const key = workerKey(agentId, message.conversation ?? MAIN_CONVERSATION);
-      if (canShareTurn(message, this.active.get(key))) {
-        this.steeringListeners.get(key)?.notify();
+    // After the commit, each on its own: one that fails does not keep the next from happening.
+    // The queue has to follow the row: a failure here is kept and tried again, and a restart rebuilds it from the row.
+    afterCommit(() => {
+      const queue = this.pending.get(agentId) ?? [];
+      if (kept.admissionKind === "person" && !retained) {
+        for (const [key, chain] of this.paused) if (chain.fromId === agentId || chain.toId === agentId) this.paused.delete(key);
       }
-    }
-
-    if (onQueued) { onQueued(message.id, message.receivedAt); return; }
-    if (!message.priority && !personMessage(message)) return;
-    if (this.workAttention && !this.workAttention.eligible(agentId, message.conversation ?? MAIN_CONVERSATION, message)) return;
-
-    // Priority supersedes background work but never interrupts the user's own turn:
-    // the user is watching that one, and yanking it out from under them is worse
-    // than a few seconds of delay. It interrupts only the worker for *this* message's
-    // conversation — a priority note in the team room does not abort a Telegram task.
-    const key = workerKey(agentId, message.conversation ?? MAIN_CONVERSATION);
-    const running = this.active.get(key);
-    if (running && !running.userDriven && (!running.forPerson || personMessage(message))) requestInterrupt(running, { by: "priority_message", reason: "priority_message" });
+      queue.push({ ...kept, admission });
+      this.pending.set(agentId, queue);
+    }, true);
+    if (onAdmitted) afterCommit(() => onAdmitted(kept.id, kept.receivedAt));
+    afterCommit(() => {
+      if (!isSteering(kept)) return;
+      const key = workerKey(agentId, kept.conversation ?? MAIN_CONVERSATION);
+      if (canShareTurn(kept, this.active.get(key))) this.steeringListeners.get(key)?.notify();
+    });
+    if (onQueued) afterCommit(() => onQueued(kept.id, kept.receivedAt), true);
+    else afterCommit(() => {
+      const message = kept;
+      if (!message.priority && !personMessage(message)) return;
+      if (this.workAttention && !this.workAttention.eligible(agentId, message.conversation ?? MAIN_CONVERSATION, message)) return;
+      // Priority supersedes background work but never interrupts the user's own turn:
+      // the user is watching that one, and yanking it out from under them is worse
+      // than a few seconds of delay. It interrupts only the worker for *this* message's
+      // conversation — a priority note in the team room does not abort a Telegram task.
+      const key = workerKey(agentId, message.conversation ?? MAIN_CONVERSATION);
+      const running = this.active.get(key);
+      if (running && !running.userDriven && (!running.forPerson || personMessage(message))) requestInterrupt(running, { by: "priority_message", reason: "priority_message" });
     });
     return admission;
   }

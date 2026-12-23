@@ -17,11 +17,17 @@ export class StaleWriter extends Error { constructor() { super("the control stor
 export const stats = { appends: () => appends, commits: 0, rollbacks: 0, busy: 0, publishErrors: 0, txnMs: [] as number[] };
 // The unit of work's two lists. What is said to the rest of the host — an event, a wake, a record of having sent — waits
 // for the COMMIT; what a component changed in its own memory on the way is put back if there is none.
-let said: (() => void)[] = [], undone: (() => void)[] = [];
+let said: { run: () => void; must: boolean }[] = [], undone: (() => void)[] = [], doomed = false;
+/** A unit of work in which something failed does not commit, whoever caught the failure. */
+export class RolledBack extends Error { constructor() { super("a part of this unit of work failed; none of it was committed"); } }
+/** Said after a commit and failed, of the kind that has to happen: kept to be tried again. Each is something the committed
+ *  rows also say — a message still pending is a wake still owed — so a restart that never retries them loses nothing. */
+export const owed: (() => void)[] = [];
+export function settleOwed(): number { const again = owed.splice(0); for (const run of again) { try { run(); } catch { owed.push(run); } } return owed.length; }
 export const inTransaction = (): boolean => depth > 0;
 /** Runs once the transaction has committed; at once when there is none. One that throws does not stop the others, and does
  *  not turn a committed operation into a failed one: the store is the truth, and a restart says again what is still owed. */
-export function afterCommit(run: () => void): void { if (depth === 0) run(); else said.push(run); }
+export function afterCommit(run: () => void, must = false): void { if (depth === 0) run(); else said.push({ run, must }); }
 /** Runs if the transaction does not commit, newest first. Nothing to do when there is no transaction. */
 export function onRollback(run: () => void): void { if (depth > 0) undone.push(run); }
 
@@ -46,7 +52,7 @@ const holds = (path: string) => db !== undefined && held.has(basename(path));
 export function appended(): void {
   appends += 1;
   if (cutAfter > 0 && appends === cutAfter) process.kill(process.pid, "SIGKILL");
-  if (throwAfter > 0 && appends === throwAfter) throw new Error("injected failure after an append");
+  if (throwAfter > 0 && appends === throwAfter) { if (depth > 0) doomed = true; throw new Error("injected failure after an append"); }
 }
 /** The first write of a transaction asserts that nobody else committed since this process loaded: a whole-snapshot write
  *  from a stale copy would silently undo the other writer's change, so the store refuses it instead. Held under the write lock. */
@@ -72,13 +78,16 @@ export function controlClear(path: string): boolean {
 }
 /** Everything appended inside commits together or not at all. Nested calls join the outer one. Without a store, runs as it is. */
 export function transaction<T>(run: () => T): T {
-  if (db === undefined || depth > 0) return run();
+  if (db === undefined) return run();
+  // Joined to the unit of work under way. A failure in here is a failure of the whole of it, even if somebody above catches it.
+  if (depth > 0) { try { return run(); } catch (error) { doomed = true; throw error; } }
   const started = performance.now();
   try { db.exec("BEGIN IMMEDIATE"); } catch (error) { stats.busy += 1; throw error; }
-  depth += 1; wrote = false; said = []; undone = [];
+  depth += 1; wrote = false; said = []; undone = []; doomed = false;
   let value: T;
   try {
     value = run();
+    if (doomed) throw new RolledBack();
     if (wrote) db.exec("UPDATE version SET n = n + 1");
     db.exec("COMMIT");
   } catch (error) {
@@ -96,6 +105,6 @@ export function transaction<T>(run: () => T): T {
   stats.commits += 1; stats.txnMs.push(performance.now() - started);
   if (cutAtCommit > 0 && stats.commits === cutAtCommit) process.kill(process.pid, "SIGKILL");
   const say = said; said = []; undone = [];
-  for (const each of say) { try { each(); } catch { stats.publishErrors += 1; } }
+  for (const each of say) { try { each.run(); } catch { stats.publishErrors += 1; if (each.must) owed.push(each.run); } }
   return value;
 }

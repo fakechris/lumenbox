@@ -39,11 +39,15 @@ export class WorkRecords<T extends { id: string; status: string }> {
     this.sinceSave.clear();
     return [...out.values()];
   }
-  /** Committed: nothing to put back any more, and a request that has ended leaves memory unless `keep` says so. */
-  committed(keep: (row: T) => boolean): void {
-    // Looks at what was touched since the last commit and at nothing else.
-    for (const id of [...this.sinceCommit.keys(), ...this.fetched]) { const row = this.rows.get(id); if (row && (row.status === "answered" || row.status === "cancelled") && !keep(row)) this.rows.delete(id); }
+  /** The requests touched since the last commit, as they are now. */
+  touched(): T[] { return [...this.sinceCommit.keys()].map(id => this.rows.get(id)).filter(row => row !== undefined); }
+  /** Committed: nothing to put back any more, and a request that has ended leaves memory unless `keep` says so. Looks at
+   *  what was touched since the last commit and at nothing else. Returns what left. */
+  committed(keep: (row: T) => boolean): T[] {
+    const left: T[] = [];
+    for (const id of new Set([...this.sinceCommit.keys(), ...this.fetched])) { const row = this.rows.get(id); if (row && (row.status === "answered" || row.status === "cancelled") && !keep(row)) { this.rows.delete(id); left.push(row); } }
     this.sinceCommit.clear(); this.sinceSave.clear(); this.fetched.clear();
+    return left;
   }
   /** Not committed: every touched request is as it was at the last commit. Returns the ids put back. */
   restore(revive: (row: T) => T): string[] {

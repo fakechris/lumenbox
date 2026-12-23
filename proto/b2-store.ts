@@ -18,7 +18,7 @@ export class ControlStore {
     this.db = new DatabaseSync(path);
     this.db.exec(`PRAGMA busy_timeout=2000; PRAGMA journal_mode=WAL; PRAGMA synchronous=${synchronous};
       CREATE TABLE IF NOT EXISTS requests (id TEXT PRIMARY KEY, owner TEXT NOT NULL, conversation TEXT NOT NULL, principal TEXT, status TEXT NOT NULL, version INTEGER NOT NULL DEFAULT 0, at INTEGER NOT NULL, archived INTEGER NOT NULL DEFAULT 0);
-      CREATE INDEX IF NOT EXISTS requests_age ON requests(at) WHERE archived = 0 AND status IN ('answered', 'cancelled');
+      CREATE INDEX IF NOT EXISTS requests_unarchived ON requests(at) WHERE archived <> 1 AND status IN ('answered', 'cancelled');
       CREATE INDEX IF NOT EXISTS requests_live ON requests(owner, conversation) WHERE status IN ('working', 'waiting');
       CREATE TABLE IF NOT EXISTS delegations (id TEXT PRIMARY KEY, request TEXT NOT NULL, asker TEXT NOT NULL, asked TEXT NOT NULL, state TEXT NOT NULL, result TEXT);
       CREATE INDEX IF NOT EXISTS delegations_request ON delegations(request);
@@ -99,7 +99,8 @@ export class ControlStore {
       const work = this.request(row.request)!, open = work.status === "working" || work.status === "waiting";
       const seq = this.keep(row.asker, id, row.request, open ? "result" : "notice", text, open ? "pending" : "noticed");
       this.write("UPDATE delegations SET state = ?, result = ? WHERE id = ?", open ? "returned" : "late", id, delegation);
-      if (!open) return { seq, how: "notice" as const, publish: [] };
+      // Content that arrives after the request's contents left is content again: marked, so the next pass takes it too.
+      if (!open) { this.q("UPDATE requests SET archived = 2 WHERE id = ? AND archived = 1").run(row.request); return { seq, how: "notice" as const, publish: [] }; }
       const left = (this.q("SELECT count(*) AS n FROM delegations WHERE request = ? AND state = 'open'").get(row.request) as { n: number }).n;
       this.touch(row.request, left === 0 ? "working" : undefined);
       return { seq, how: "work" as const, publish: [...(left === 0 ? [{ kind: "request" as const, id: row.request, status: "working" }] : []), { kind: "wake" as const, agent: row.asker, seq }] };
@@ -131,6 +132,8 @@ export class ControlStore {
     return this.tx(() => {
       if (!this.touch(request, "cancelled")) return [];
       this.write("UPDATE delegations SET state = 'request-cancelled' WHERE request = ? AND state = 'open'", request);
+      // A result that came back and was not read yet did come back: the stop starts nothing with it and keeps it, as a notice.
+      this.write("UPDATE inbox SET state = 'noticed', why = 'request stopped' WHERE request = ? AND state = 'pending' AND kind = 'result'", request);
       this.write("UPDATE inbox SET state = 'dropped', why = 'request stopped' WHERE request = ? AND state = 'pending'", request);
       return [{ kind: "request" as const, id: request, status: "cancelled" }];
     });
@@ -144,7 +147,7 @@ export class ControlStore {
    *  is still recognised as already dealt with. When those may go too is a retention decision, not made here. */
   archive(before: number, batch: number): number {
     return this.tx(() => {
-      const ids = (this.q("SELECT id FROM requests r WHERE archived = 0 AND status IN ('answered', 'cancelled') AND at < ? AND NOT EXISTS (SELECT 1 FROM inbox i WHERE i.request = r.id AND i.state = 'pending') ORDER BY at LIMIT ?").all(before, batch) as { id: string }[]).map(row => row.id);
+      const ids = (this.q("SELECT id FROM requests r WHERE archived <> 1 AND status IN ('answered', 'cancelled') AND at < ? AND NOT EXISTS (SELECT 1 FROM inbox i WHERE i.request = r.id AND i.state = 'pending') ORDER BY at LIMIT ?").all(before, batch) as { id: string }[]).map(row => row.id);
       for (const id of ids) {
         this.q("DELETE FROM inbox WHERE request = ?").run(id);
         this.q("UPDATE requests SET archived = 1 WHERE id = ?").run(id);

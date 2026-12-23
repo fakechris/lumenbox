@@ -139,7 +139,7 @@ if (phase === "agents") {
   console.log(JSON.stringify({ mode, agents: n, rounds: n * rounds, offeredPerSec: Number((n * 1000 / period).toFixed(1)), donePerSec: Number((n * rounds * 1000 / took).toFixed(1)),
     roundMs: { p50: q(rounds_ms, 0.5), p99: q(rounds_ms, 0.99), max: q(rounds_ms, 1) }, queuedMs: { p50: q(waits, 0.5), p99: q(waits, 0.99), max: q(waits, 1) },
     loopDelayMs: { p50: Number((loop.percentile(50) / 1e6).toFixed(2)), p99: Number((loop.percentile(99) / 1e6).toFixed(2)), max: Number((loop.max / 1e6).toFixed(2)) },
-    txnMs: { p50: q(stats.txnMs, 0.5), p99: q(stats.txnMs, 0.99), max: q(stats.txnMs, 1) }, failed, missing: n * rounds - fresh.length, wrong, busy: stats.busy, heldInMemory: held, rssMB: Math.round(memory.rss / 1e6), heapMB: Math.round(memory.heapUsed / 1e6) }));
+    txnMs: { p50: q(stats.txnMs, 0.5), p99: q(stats.txnMs, 0.99), max: q(stats.txnMs, 1) }, failed, missing: n * rounds - fresh.length, wrong, busy: stats.busy, heldInMemory: held, resident: focus.resident(), rssMB: Math.round(memory.rss / 1e6), heapMB: Math.round(memory.heapUsed / 1e6) }));
   process.exit(0);
 }
 console.log(JSON.stringify({ phase, appends: stats.appends() - before, loadedMs: Number(loaded.toFixed(2)), ...(phase === "recover" || phase === "load" || phase === "noop" ? snapshot() : {}) }));
