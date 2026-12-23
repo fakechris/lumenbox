@@ -929,6 +929,7 @@ export async function compactHistory(options: {
         `pre-summarising ${cut.index} entries in the background on ${summaryProvider.model}; ` +
           `this turn proceeds uncompacted`
       );
+      options.observed?.preparing();
       pendingSummaries.set(summaryKey, {
         covers: cut.index,
         computedFrom: active.length,
@@ -1070,17 +1071,18 @@ export async function compactHistory(options: {
     pendingSummaries.delete(summaryKey);
   }
 
+  const check = options.observed && { entries: view.length, maxEntries: policy.maxEntries, tokens: estimateTokens(view), threshold: policy.triggerTokens };
   // The one write. If it fails, nothing was adopted: the transcript on disk still holds
   // every entry, the request goes out uncompacted from the unchanged history, and the
   // next turn computes again (INV-148 A3 — a crash here loses a summary, never history).
   try {
     registry.appendTranscript(agent.id, entry, conversation);
   } catch (error) {
-    options.observed?.reduced(event, false);
+    options.observed?.reduced(event, false, check);
     log(`could not record the compaction (${error instanceof Error ? error.message : String(error)}); sending uncompacted and trying again next turn`);
     return history;
   }
-  options.observed?.reduced(event, true);
+  options.observed?.reduced(event, true, check);
   onCompacted(event);
   log(JSON.stringify({ phase: "adopt", covers: entry.covers, summarised }));
   return [...history, entry as TranscriptEntry];

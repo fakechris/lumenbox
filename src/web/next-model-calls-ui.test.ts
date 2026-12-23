@@ -258,3 +258,23 @@ test("when NEXT_FOLD_JS is loaded, paired tool steps render via stepLine with ex
   assert.match(serialized, /05:45 PM/);
   assert.match(serialized, /t1946 \[doing\]/);
 });
+
+test("context title distinguishes comparison, preparation and actual changes, including older records", () => {
+  const draw = vm.runInNewContext(`${MODEL_CALLS_JS};drawCallContext`, { t: fakeT, el: fakeEl });
+  const show = (extra: object) => draw({
+    estimates: { instructions: 10, tools: 20, history: 53910 }, personal: {}, shared: {},
+    compared: 43870, trigger: 200000, reductions: [], ...extra,
+  });
+  const title = (extra: object) => show(extra).children[0].value;
+  assert.match(title({}), /43,870 \/ 200,000/);
+  assert.equal(title({ compared: undefined }), "ui.next.calls.context");
+  assert.match(title({ preparing: true }), /preparing/);
+  const summary = { outcome: "summary", covers: 8, tokensBefore: 2500, tokensAfter: 180,
+    check: { entries: 321, maxEntries: 320, tokens: 3200, threshold: 200000 } };
+  assert.match(title({ reductions: [summary] }), /summary.*2,500 → 180/);
+  assert.match(JSON.stringify(show({ reductions: [summary] })), /calls.before.*321/);
+  assert.match(title({ reductions: [{ ...summary, outcome: "trim" }] }), /trim/);
+  const failed = title({ reductions: [{ ...summary, outcome: "notSaved" }] });
+  assert.match(failed, /notSaved/);
+  assert.doesNotMatch(failed, /→/);
+});

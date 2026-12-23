@@ -4,7 +4,22 @@ function callsUrl(agentId, conversation, turnId) {
 }
 function drawCallContext(ctx) {
   var box = el("details", "call-context"), size = ctx.estimates;
-  box.appendChild(el("summary", "", t("ui.next.calls.context")));
+  var changes = ctx.reductions || [];
+  var fmt = function (n) { return n.toLocaleString("en-US"); };
+  var heading = t("ui.next.calls.context");
+  var event = changes.find(function (r) { return r.outcome === "notSaved" || r.outcome === "trim"; })
+    || changes.find(function (r) { return r.outcome === "summary"; });
+  var compared = Number.isFinite(ctx.compared) && Number.isFinite(ctx.trigger)
+    ? fmt(ctx.compared) + " / " + fmt(ctx.trigger) : "";
+  if (event) {
+    heading += " · " + t("ui.next.calls." + event.outcome, {count:event.covers});
+    if (event.outcome === "summary" && event.tokensBefore != null && event.tokensAfter != null)
+      heading += " · ≈ " + fmt(event.tokensBefore) + " → " + fmt(event.tokensAfter);
+  } else if (ctx.preparing) heading += " · " + t("ui.next.calls.preparing");
+  else if (compared) heading += " · " + compared;
+  box.appendChild(el("summary", "", heading));
+  if (compared) box.appendChild(el("div", "why", t("ui.next.calls.compared", {ratio:compared})));
+  if (ctx.messages != null) box.appendChild(el("div", "why", t("ui.next.calls.sentMessages", {count:ctx.messages})));
   box.appendChild(el("div", "why", t("ui.next.calls.estimate", {
     instructions:size.instructions, tools:size.tools, history:size.history, trigger:ctx.trigger
   })));
@@ -30,7 +45,10 @@ function drawCallContext(ctx) {
       : t("ui.next.calls.deltaUnchanged", {delta:ctx.change.messageDelta});
     box.appendChild(el("div", "why", delta));
   }
-  ctx.reductions.forEach(function (r) {
+  changes.forEach(function (r) {
+    if (r.check) box.appendChild(el("div", "why", t("ui.next.calls.before", {
+      tokens:fmt(r.check.tokens), threshold:fmt(r.check.threshold), entries:r.check.entries, limit:r.check.maxEntries
+    })));
     box.appendChild(el("div", "why", t("ui.next.calls." + r.outcome, {count:r.covers}) +
       (r.outcome !== "notSaved" && r.tokensBefore != null && r.tokensAfter != null ? " · ≈ " + r.tokensBefore + " → " + r.tokensAfter : "")));
   });
