@@ -109,7 +109,7 @@ export interface JobWatchDeps {
   /** The box the job runs on; undefined when none is connected, which ends the watch. */
   box: (agentId?: string) => JobWatchBox | undefined;
   /** Tells the agent, in its conversation, as a host message. */
-  wake: (agentId: string, conversation: string, text: string, work?: WorkStamp, receipts?: JobReceipt[], execution?: WatchedJob["execution"], scope?: WatchedJob["scope"]) => Promise<void>;
+  wake: (agentId: string, conversation: string, text: string, work?: WorkStamp, receipts?: JobReceipt[], execution?: WatchedJob["execution"], scope?: WatchedJob["scope"]) => Promise<"told" | "gone" | void>;
   /** Whether the agent's model can answer now; false keeps the notice owed and opens no turn. Absent: always. */
   ready?: (agentId: string, scope?: WatchedJob["scope"]) => Promise<boolean>;
   withdraw?: (agentId: string, conversation: string, jobId: string, work?: WorkStamp) => void;
@@ -459,7 +459,7 @@ export class JobWatch {
   private hold(job: WatchedJob, note: string): Promise<void> {
     this.known(job, note);
     this.delivering.set(job.jobId, job);
-    const key = `${job.agentId}/${job.conversation}/${job.execution?.root ?? ""}/${job.work?.id ?? ""}/${job.work?.generation ?? 0}/${job.work?.epoch ?? 0}/${JSON.stringify(job.scope)}`;
+    const key = `${job.agentId}/${job.conversation}/${job.execution?.root ?? ""}/${job.work?.id ?? ""}/${job.work?.generation ?? 0}/${job.work?.epoch ?? 0}/${job.work?.delegation ?? ""}/${JSON.stringify(job.scope)}`;
     const window = this.deps.mergeMs ?? MERGE_WINDOW_MS;
     const already = this.held.get(key);
     if (already) {
@@ -502,8 +502,9 @@ export class JobWatch {
     if (!unread.length) return;
     const receipts = unread.map(entry => ({ jobId: entry.job.jobId, note: entry.note }));
     try {
-      await this.deps.wake(job.agentId, job.conversation, mergedEndsNote(receipts.map(r => r.note)), job.work, receipts, job.execution, job.scope);
-      for (const entry of unread) this.paid(entry.job, "told");
+      // Told means a message was kept for them. What could reach nobody — the run or the work it was for is over — is closed as that, never as told.
+      const how = await this.deps.wake(job.agentId, job.conversation, mergedEndsNote(receipts.map(r => r.note)), job.work, receipts, job.execution, job.scope) ?? "told";
+      for (const entry of unread) this.paid(entry.job, how);
     } catch (error) {
       this.deps.log(`job watch wake for ${job.agentId}: ${error}`);
       for (const { job: { jobId } } of unread) {

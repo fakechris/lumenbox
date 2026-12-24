@@ -22,6 +22,8 @@ export function handoff(host: Host, routine: () => RoutineRunHost) {
     if (taskId && !taskCurrent(host.tasks, taskId, agent, conversation)) return told({ how: "superseded" }, agent);
     return told(host.bus.deliverSystem(agent, text, conversation, work, undefined, undefined, scope?.principalId, {
       maxTextLength, ...resultScope(scope, agent, conversation), personId: scope?.personId,
+      // Known by the request's id: the delegation it stood on is the one written on the scope it was recorded with, or none.
+      ...(typeof work === "string" && scope?.lineage?.work?.id === work && scope.lineage.work.delegation !== undefined ? { delegation: scope.lineage.work.delegation } : {}),
       ...(taskId ? { taskBinding: { taskId, role: "executor" as const } } : {}),
     }), agent);
   };

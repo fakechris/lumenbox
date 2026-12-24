@@ -20,6 +20,7 @@
  * Metering is not here: the engine's model traffic goes through the relay, whose rows are
  * the bill (model-relay.ts). `usage_update` from the engine is context occupancy, not tokens.
  */
+import { delegationIn } from "../agents/work-attention.ts";
 import { cleanupBox } from "./work-executor.ts";
 import type {StopResource} from "../agents/work-attention.ts";
 import { createHash } from "node:crypto";
@@ -38,7 +39,7 @@ export type AcpBox = Pick<BoxClient, "acpOpen" | "acpSend" | "acpReply" | "acpEv
 type Scope = import("./child-scope.ts").ChildScope;
 export interface AcpDelegateDeps {
   current?: (agent: string, scope: Scope) => boolean;
-  returnFor?: (agentId:string,conversation:string,workId:string) => import("../agents/work-attention.ts").WorkReturn | undefined;
+  returnFor?: (agentId:string,conversation:string,workId:string,delegation?:string) => import("../agents/work-attention.ts").WorkReturn | undefined;
   cancelledResource?: (workId:string,resource:StopResource)=>void;
   isCancelled?: (workId: string) => boolean;
   pendingWork?: PendingWork;
@@ -546,7 +547,7 @@ export class AcpDelegates {
     const consent = await awaitDelegatedConsent(
       this.deps.policy,
       { agentId: watch.agentId, agentName: watch.agentName, jobId: watch.jobId, engineTool, input,
-        ...askedInRoutine(watch.conversation), ...(flight.workId ? {returnTo:this.deps.returnFor?.(watch.agentId,watch.conversation,flight.workId)} : {}) },
+        ...askedInRoutine(watch.conversation), ...(flight.workId ? {returnTo:this.deps.returnFor?.(watch.agentId,watch.conversation,flight.workId,delegationIn(flight.scope?.lineage?.work,flight.workId))} : {}) },
       { cancelled, now: this.deps.now, pollMs: this.deps.consentPollMs, waitMs: this.deps.consentWaitMs, log: this.deps.log, by: "acp-delegate" }
     );
     if (watch.stopped) return;

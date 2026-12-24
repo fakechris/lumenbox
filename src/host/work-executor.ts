@@ -15,7 +15,7 @@ export function workBox(box: BoxClient | undefined, work: WorkStamp | undefined,
   const record = (id: string): string | undefined => {
     if (!work) return;
     const old=pending?.open().find(row=>row.workId===work.id && row.child===id);
-    return old?.id ?? pending?.prepare({kind:"command",agentId,workId:work.id,parent:conversation,child:id,brief:"Background command owned by this work"});
+    return old?.id ?? pending?.prepare({kind:"command",agentId,workId:work.id,...(work.delegation!==undefined?{delegation:work.delegation}:{}),parent:conversation,child:id,brief:"Background command owned by this work"});
   };
   const guarded=new Proxy(box,{get(target,name){
     const value=Reflect.get(target,name,target);

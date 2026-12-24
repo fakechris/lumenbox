@@ -962,7 +962,7 @@ export class Orchestrator {
     this.effects =
       this.pendingWork === undefined
         ? undefined
-        : new Effects({ returnFor: (a,c,id) => this.bus.workAttention?.returnTo(a,c,id), isCancelled: id => !!this.bus.workAttention?.cancelled(id),
+        : new Effects({ returnFor: (a,c,id,d) => this.bus.workAttention?.returnTo(a,c,id,d), isCancelled: id => !!this.bus.workAttention?.cancelled(id),
             pendingWork: this.pendingWork,
             policy: this.policy,
             mcp: () => this.mcp,
@@ -975,7 +975,7 @@ export class Orchestrator {
     this.orchestrations =
       this.pendingWork === undefined
         ? undefined
-        : new Orchestrations({ returnFor: (a,c,id) => this.bus.workAttention?.returnTo(a,c,id), isCancelled: id => !!this.bus.workAttention?.cancelled(id),
+        : new Orchestrations({ returnFor: (a,c,id,d) => this.bus.workAttention?.returnTo(a,c,id,d), isCancelled: id => !!this.bus.workAttention?.cancelled(id),
             pendingWork: this.pendingWork,
             policy: this.policy,
             runChild: (...args) => planChild(this.bus, this.registry)(...args),
@@ -987,7 +987,7 @@ export class Orchestrator {
             log: line => console.error(`[orchestrate] ${line}`),
           });
     // After the hooks: the face runs them around every delegated call.
-    this.mcpFace = new McpFace({ returnFor: (a,c,id) => this.bus.workAttention?.returnTo(a,c,id), isCancelled: id => !!this.bus.workAttention?.cancelled(id),
+    this.mcpFace = new McpFace({ returnFor: (a,c,id,d) => this.bus.workAttention?.returnTo(a,c,id,d), isCancelled: id => !!this.bus.workAttention?.cancelled(id),
       mcp: agent => this.mcp.forBox(this.registry.boxOf(agent).id),
       policy: this.policy,
       ...(this.hooks !== undefined ? { hooks: this.hooks } : {}),
@@ -1000,7 +1000,7 @@ export class Orchestrator {
       onEvent: event => options.onTurnEvent?.(event),
     });
     this.delegateSessions = new DelegateSessions(options.pendingWork === null ? null : undefined);
-    this.acpDelegates = new AcpDelegates({ cancelledResource:(id,row)=>this.bus.workAttention?.cleanup(id,[row]), returnFor: (a,c,id) => this.bus.workAttention?.returnTo(a,c,id), isCancelled: id => !!this.bus.workAttention?.cancelled(id),
+    this.acpDelegates = new AcpDelegates({ cancelledResource:(id,row)=>this.bus.workAttention?.cleanup(id,[row]), returnFor: (a,c,id,d) => this.bus.workAttention?.returnTo(a,c,id,d), isCancelled: id => !!this.bus.workAttention?.cancelled(id),
       ...(this.pendingWork !== undefined ? { pendingWork: this.pendingWork } : {}),
       policy: this.policy,
       deliver: this.handoff.deliver, current: this.handoff.current,

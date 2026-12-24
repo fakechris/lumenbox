@@ -32,6 +32,8 @@ export interface InboundMessage {
   noticeOf?: string;
   /** The delegations of a request this message carries the end of — a result, or word that there is none — settled once it has been kept (delegations.ts, INV-3482). */
   settles?: { request: string; delegations: string[]; why: "returned" | "failed" | "interrupted" };
+  /** How far these delegations have got, said while something they started is still running: read, and nothing is settled by it. */
+  progress?: { request: string; delegations: string[] };
   /** The turn whose approval this notice answers: the turn it opens keeps what that one read (INV-3435). */
   sourcesOf?: string;
   /** Host-only review snapshot; persisted with admission, never parsed from model prose. */

@@ -28,6 +28,7 @@
  *   submitted, admitted when it starts, committed when the result is delivered.
  */
 
+import { delegationIn } from "../agents/work-attention.ts";
 import { type ApprovalEnding, type Unallowed, unallowedWords, unreachable } from "./approval-ending.ts";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
@@ -165,7 +166,7 @@ import { requiresReconciliation } from "./routine-retry-policy.ts";
 import { itemScope, type ChildScope } from "./child-scope.ts";
 import { askedInRoutine } from "./policy-describe.ts";
 export interface OrchestrationDeps {
-  returnFor?: (agentId:string,conversation:string,workId:string) => import("../agents/work-attention.ts").WorkReturn | undefined;
+  returnFor?: (agentId:string,conversation:string,workId:string,delegation?:string) => import("../agents/work-attention.ts").WorkReturn | undefined;
   isCancelled?: (workId: string) => boolean;
   pendingWork: PendingWork;
   policy: {
@@ -327,7 +328,7 @@ export class Orchestrations {
       ? this.deps.policy.requestConfirmation({
           agentId: input.agentId,
           principalId: input.principalId, personId: input.personId, ...(input.taskLevel !== undefined ? { taskLevel: input.taskLevel } : {}), ...(input.turnId !== undefined ? { turnId: input.turnId } : {}),
-          agentName: input.agentName, ...askedInRoutine(input.parent), ...(input.workId ? {returnTo:this.deps.returnFor?.(input.agentId,input.parent,input.workId)} : {}),
+          agentName: input.agentName, ...askedInRoutine(input.parent), ...(input.workId ? {returnTo:this.deps.returnFor?.(input.agentId,input.parent,input.workId,delegationIn(input.scope?.lineage?.work,input.workId))} : {}),
           description: `Run ${calls} sub-agent turns for "${input.plan.brief}" (${input.plan.items.length} items${input.plan.reduce !== undefined ? " and a summary" : ""}).`,
           action: "start a fan-out of sub-agents",
           phrase: { en: "start a fan-out of sub-agents", zh: "派出一组子任务并行处理" }, // what the card and the Needs you title say in each language (INV-2883)

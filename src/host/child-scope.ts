@@ -161,7 +161,7 @@ export async function turnCanBegin(host: {
 // Fork children retain their admitted work while keeping separate histories.
 export function planChild(bus: ToolContext["bus"], registry: ToolContext["registry"]): import("./orchestrate.ts").OrchestrationDeps["runChild"] {
   return async (agentId, conversation, brief, workId, parent, scope, itemId) => {
-    const work = workId ? bus.workAttention?.forId(agentId, parent ?? "main", workId) : undefined;
+    const work = workId ? bus.workAttention?.forId(agentId, parent ?? "main", workId, scope?.lineage?.work?.id === workId ? scope.lineage.work.delegation : undefined) : undefined;
     if (workId && !work) throw new Error("Plan work is cancelled or no longer admitted");
     bus.sendFromUser(agentId, brief, { execution: {kind:"derived",source:"child",id:itemId ?? conversation},
       conversation, ...childAdmission(scope, itemId ?? conversation), ...(work ? {work} : {}), steerable: false, origin: "host:orchestrate", maxTextLength: brief.length });

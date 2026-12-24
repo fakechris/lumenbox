@@ -66,6 +66,8 @@ export interface McpRoute {
   agentName: string;
   conversation: string;
   workId?: string;
+  /** The delegation the turn that opened this route stood on, for a member. */
+  delegation?: string;
   authorized?: (target?: string) => boolean;
   jobId?: string;
   /** Exact tool names, expanded at mint. */
@@ -83,7 +85,7 @@ export interface McpRoute {
 /** What the face needs from the host, narrowed so it can be faked. */
 export interface McpFaceDeps {
   isCancelled?: (workId:string) => boolean;
-  returnFor?: (agentId:string,conversation:string,workId:string) => import("../agents/work-attention.ts").WorkReturn | undefined;
+  returnFor?: (agentId:string,conversation:string,workId:string,delegation?:string) => import("../agents/work-attention.ts").WorkReturn | undefined;
   /** The servers the route's agent may reach: its box's view (INV-2806), never another box's connectors. */
   mcp: (agentId: string) => { tools(): McpTool[]; call(name: string, input: unknown): Promise<string> } | undefined;
   policy?: PolicyGate;
@@ -179,6 +181,7 @@ export class McpFace {
     agentName: string;
     conversation: string;
     workId?: string;
+    delegation?: string;
     authorized?: McpRoute["authorized"];
     requested: readonly string[];
     allowedMcp: readonly string[];
@@ -205,7 +208,7 @@ export class McpFace {
       agentId: input.agentId,
       agentName: input.agentName,
       conversation: input.conversation,
-      ...(input.workId !== undefined ? { workId: input.workId } : {}),
+      ...(input.workId !== undefined ? { workId: input.workId } : {}), ...(input.delegation !== undefined ? { delegation: input.delegation } : {}),
       authorized: input.authorized,
       allowed: expanded.allowed,
       ...(input.permission === true ? { permission: true as const } : {}),
@@ -449,7 +452,7 @@ export class McpFace {
     const consent = await awaitDelegatedConsent(
       this.deps.policy,
       { agentId: route.agentId, agentName: route.agentName, ...(route.jobId !== undefined ? { jobId: route.jobId } : {}), engineTool, input,
-        ...askedInRoutine(route.conversation), ...(route.workId ? {returnTo:this.deps.returnFor?.(route.agentId,route.conversation,route.workId)} : {}) },
+        ...askedInRoutine(route.conversation), ...(route.workId ? {returnTo:this.deps.returnFor?.(route.agentId,route.conversation,route.workId,route.delegation)} : {}) },
       { cancelled, now: () => this.now(), pollMs: this.deps.pollMs, log: line => this.deps.log?.(`route ${route.key}: ${line}`), by: "mcp-face" }
     );
     return consent.allow ? (cancelled() ? deny("Work cancelled") : allow) : deny(consent.reason);
@@ -466,7 +469,7 @@ export class McpFace {
     let text = "";
     try {
       const decision = this.deps.policy?.check({
-        kind: "tool", ...askedInRoutine(route.conversation), ...(route.workId ? {returnTo:this.deps.returnFor?.(route.agentId,route.conversation,route.workId)} : {}),
+        kind: "tool", ...askedInRoutine(route.conversation), ...(route.workId ? {returnTo:this.deps.returnFor?.(route.agentId,route.conversation,route.workId,route.delegation)} : {}),
         agentId: route.agentId,
         agentName: route.agentName,
         tool: name,

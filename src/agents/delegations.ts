@@ -41,6 +41,8 @@ export interface Delegation {
   at?: string;
   /** The delegation whoever asked was itself fulfilling, written down when this one is made: where its result goes back. Absent when the owner asked. */
   parent?: string;
+  /** `false` on one that asks for nothing back: its member may act on it, whoever sent it is not kept waiting, and it ends when the turn that read it does. */
+  awaited?: false;
   settled?: { at: string; why: DelegationEnd; /** The message that carries the result, or the note that there is none. */ ref?: string };
 }
 
@@ -52,6 +54,8 @@ export interface Owing {
   delegations?: Delegation[];
   /** Things that live only in this process and hold the request while they run (a background job): gone at a restart. */
   holds?: string[];
+  /** Which delegation each hold belongs to, when a member took it: while one is held, what its member sends back is progress. */
+  heldFor?: Record<string, string>;
 }
 
 const VOLATILE = "volatile:";
@@ -60,7 +64,7 @@ export const openDelegations = (work: Pick<Owing, "delegations">): Delegation[] 
 
 /** Who the request still waits for, and what holds it: the list every older reader takes, derived from the records. */
 export function awaitingOf(work: Pick<Owing, "delegations" | "holds">): string[] {
-  return [...new Set(openDelegations(work).map(item => item.to)), ...(work.holds ?? []).map(id => VOLATILE + id)];
+  return [...new Set(openDelegations(work).filter(item => item.awaited !== false).map(item => item.to)), ...(work.holds ?? []).map(id => VOLATILE + id)];
 }
 
 /**
@@ -82,11 +86,11 @@ export function adopt<T extends Owing>(work: T, at: string = new Date().toISOStr
 }
 
 /** A new delegation, named by the message that asks: always a record of its own. Asking again with the same message is the same delegation. */
-export function delegate(work: Owing, id: string | undefined, from: string, to: string, at: string, parent?: string): Delegation {
+export function delegate(work: Owing, id: string | undefined, from: string, to: string, at: string, parent?: string, awaited = true): Delegation {
   work.delegations ??= [];
   const all = work.delegations, known = id === undefined ? undefined : all.find(item => item.id === id);
   if (known) return known;
-  const made: Delegation = { id: id ?? `${work.id}#${all.length + 1}`, request: work.id, from, to, at, ...(parent !== undefined && from !== work.owner ? { parent } : {}) };
+  const made: Delegation = { id: id ?? `${work.id}#${all.length + 1}`, request: work.id, from, to, at, ...(parent !== undefined && from !== work.owner ? { parent } : {}), ...(awaited ? {} : { awaited: false as const }) };
   all.push(made);
   work.awaiting = awaitingOf(work);
   return made;
@@ -102,7 +106,8 @@ export function delegate(work: Owing, id: string | undefined, from: string, to: 
  * ended by its own answer, by its member's turn failing, or with its request.
  */
 export function owedBy(work: Pick<Owing, "owner" | "delegations">, member: string, to: string, named: readonly string[] = []): Delegation[] {
-  const open = openDelegations(work).filter(item => item.to === member && (to === work.owner || item.from === to));
+  // One that asks for nothing back is not answered by a message: it ends with the turn that read it (`awaited`).
+  const open = openDelegations(work).filter(item => item.awaited !== false && item.to === member && (to === work.owner || item.from === to));
   const known = named.filter(id => (work.delegations ?? []).some(item => item.id === id && item.to === member));
   return open.filter(item => known.includes(item.id));
 }
@@ -124,10 +129,14 @@ export function closeDelegations(work: Owing, why: "request-cancelled" | "reques
   return open.length > 0;
 }
 
-export function hold(work: Owing, id: string): boolean {
+/** The open delegations something still running holds: what their member says meanwhile is how far it has got, not its answer. */
+export const heldDelegations = (work: Pick<Owing, "holds" | "heldFor">): Set<string> => new Set((work.holds ?? []).map(id => work.heldFor?.[id]).filter(id => id !== undefined));
+
+export function hold(work: Owing, id: string, delegation?: string): boolean {
   work.holds ??= [];
   if (work.holds.includes(id)) return false;
   work.holds.push(id);
+  if (delegation !== undefined) work.heldFor = { ...work.heldFor, [id]: delegation };
   work.awaiting = awaitingOf(work);
   return true;
 }
@@ -135,6 +144,7 @@ export function hold(work: Owing, id: string): boolean {
 export function release(work: Owing, id: string): boolean {
   if (!work.holds?.includes(id)) return false;
   work.holds = work.holds.filter(item => item !== id);
+  if (work.heldFor?.[id] !== undefined) { const { [id]: _gone, ...rest } = work.heldFor; work.heldFor = rest; }
   work.awaiting = awaitingOf(work);
   return true;
 }
@@ -142,7 +152,7 @@ export function release(work: Owing, id: string): boolean {
 /** At a restart what lived only in the process is gone. Whether anything was dropped. */
 export function dropHolds(work: Owing): boolean {
   if (!work.holds?.length) return false;
-  work.holds = [];
+  work.holds = []; delete work.heldFor;
   work.awaiting = awaitingOf(work);
   return true;
 }
@@ -150,11 +160,12 @@ export function dropHolds(work: Owing): boolean {
 const ENDS: readonly string[] = ["returned", "failed", "interrupted", "request-cancelled", "request-ended"];
 const text = (value: unknown): boolean => typeof value === "string" && value.length > 0;
 
-export function validDelegations(work: { id?: unknown; delegations?: unknown; holds?: unknown }): boolean {
+export function validDelegations(work: { id?: unknown; delegations?: unknown; holds?: unknown; heldFor?: unknown }): boolean {
   const { delegations, holds } = work;
+  if (work.heldFor !== undefined && !(typeof work.heldFor === "object" && work.heldFor !== null && Object.values(work.heldFor).every(text))) return false;
   if (holds !== undefined && !(Array.isArray(holds) && holds.every(text))) return false;
   if (delegations === undefined) return true;
   return Array.isArray(delegations) && delegations.every((item: Partial<Delegation> | null) =>
-    !!item && text(item.id) && item.request === work.id && text(item.from) && text(item.to) && (item.at === undefined || text(item.at)) && (item.parent === undefined || text(item.parent)) &&
+    !!item && text(item.id) && item.request === work.id && text(item.from) && text(item.to) && (item.at === undefined || text(item.at)) && (item.parent === undefined || text(item.parent)) && (item.awaited === undefined || item.awaited === false) &&
     (item.settled === undefined || (text(item.settled.at) && ENDS.includes(item.settled.why) && (item.settled.ref === undefined || text(item.settled.ref)))));
 }

@@ -20,6 +20,7 @@
  * and each pick-up is counted (`resumed`) so it is not picked up forever.
  */
 
+import { delegationIn, type WorkStamp } from "../agents/work-attention.ts";
 import { recordedParent } from "../agents/recovery-identity.ts";
 import { inheritedRoutine } from "../agents/routine-identity.ts";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
@@ -200,12 +201,16 @@ export class PendingWork {
   }): string {
     const id = input.id ?? `pw-${randomUUID().slice(0, 12)}`;
     if (this.path === undefined) return id;
+    // What may start work again later is written down with what it stands on now (INV-3508): the delegation given, or the one
+    // on the stamp this record already carries. A start reads it back; it never looks for one.
+    const carried = input.data as { work?: WorkStamp; scope?: { lineage?: { work?: WorkStamp } } } | undefined;
+    const delegation = input.delegation ?? delegationIn(carried?.work, input.workId) ?? delegationIn(carried?.scope?.lineage?.work, input.workId);
     const record: PreparedRecord = {
       event: "prepared",
       id,
       kind: input.kind ?? "fork",
       agentId: input.agentId,
-      ...(input.workId !== undefined ? { workId: input.workId } : {}), ...(input.delegation !== undefined ? { delegation: input.delegation } : {}),
+      ...(input.workId !== undefined ? { workId: input.workId } : {}), ...(delegation !== undefined ? { delegation } : {}),
       ...(input.turnId !== undefined ? { turnId: input.turnId } : {}),
       parent: input.parent,
       child: input.child,

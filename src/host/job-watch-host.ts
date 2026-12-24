@@ -120,10 +120,12 @@ export function createJobWatch(host: WatchHost, box: JobWatchDeps["box"],
     withdraw: (agent, conversation, id, work) => host.bus.withdrawJobReceipt(agent, conversation, id, work),
     wake: async (agent, conversation, text, work, receipts, execution, scope) => {
       if (closed()) throw new Error("the host is stopping"); // not told: the next start brings the notice back
-      await host.registry.withContext(agent, conversation, async () => {
+      return await host.registry.withContext(agent, conversation, async (): Promise<"told" | "gone"> => {
         const run = execution && host.scheduler?.liveRunIn(scope?.routineParent?.conversation ?? conversation, execution.root);
-        if (execution && (!run || run.execution?.boot !== execution.boot || run.resources?.active === false || run.state !== "taken")) return;
-        if (work && !host.bus.workAttention?.valid(work, agent)) return;
+        if (execution && (!run || run.execution?.boot !== execution.boot || run.resources?.active === false || run.state !== "taken")) return "gone";
+        // No standing to go on with it: what came of the job is still kept to be read under its request, where that request
+        // still stands; where it does not, nothing is kept and nothing is said to have been.
+        if (work && !host.bus.workAttention?.valid(work, agent)) return host.bus.deliverSystem(agent, text, conversation, work.id).how === "queued" ? "told" : "gone";
         const receipt = resultScope(scope, agent, conversation);
         const owner = receipt.childScope?.routineParent ? undefined : run;
         const id = owner?.id ?? work?.id;
@@ -135,6 +137,7 @@ export function createJobWatch(host: WatchHost, box: JobWatchDeps["box"],
           ...(owner ? { routineRunId: owner.id, toolScope: owner.toolScope } : {}), steerable: false, lane: "background", synthetic: true,
           origin: "host:jobs", ...(receipts ? { jobBatch: { work, receipts } } : {}) });
         await host.bus.runExclusive(agent, { userDriven: true, conversation });
+        return "told";
       });
     },
   });

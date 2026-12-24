@@ -9,7 +9,8 @@ export interface JobReceipt {
 }
 
 export function sameJobWork(a?: WorkStamp, b?: WorkStamp): boolean {
-  return a?.id === b?.id && a?.generation === b?.generation && a?.epoch === b?.epoch;
+  // The same work for the same executor: two delegations of one request are two.
+  return a?.id === b?.id && a?.generation === b?.generation && a?.epoch === b?.epoch && a?.delegation === b?.delegation;
 }
 
 /** Several ends that woke within one window, as one message. */

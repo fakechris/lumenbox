@@ -188,7 +188,15 @@ export class AgentBus {
   }
 
   /** PROTOTYPE (INV-3508): membership, the kept message and the delegation record commit together when a control store is open. */
-  send(input: Parameters<AgentBus["sendOnce"]>[0]): string { return transaction(() => this.sendOnce(input)); }
+  send(input: Parameters<AgentBus["sendOnce"]>[0]): string {
+    return transaction(() => {
+      // One message that answers asks made under different delegations goes back once for each: each lot is kept, settled
+      // and stood on apart, and none borrows another's standing.
+      const lots = input.work ? this.workAttention?.returnGroups(input.work, input.fromId, input.toId, input.answering) ?? [] : [];
+      if (lots.length < 2) return this.sendOnce(input);
+      return lots.map(answering => this.sendOnce({ ...input, answering, only: true })).at(-1)!;
+    });
+  }
   sendOnce(input: {
     fromId: string;
     toId: string;
@@ -199,6 +207,8 @@ export class AgentBus {
     asked?: boolean;
     relayed?: boolean;
     answering?: readonly string[]; // the messages the sending turn was answering: what it sends back settles those delegations and no other (delegations.ts)
+    /** `answering` is the whole of what this answers: the delegation the stamp names is not added to it (one lot of several, `send`). */
+    only?: boolean;
     /** Chain budget (INV-1277). Zero for a person, otherwise one more than the inbound hop count. */
     hops?: number;
   }): string {
@@ -244,21 +254,21 @@ export class AgentBus {
 
     const expectsResult = input.expectResult !== false;
     // What answers a delegation the request still has open is neither a new delegation nor a new wait, so it is asked first; set aside, the request is kept it as a notice (late-result.ts).
-    const back = input.work ? this.workAttention?.returning(input.work, input.fromId, target.id, input.answering) : undefined, late = back?.aside && back.work.owner === target.id ? back : undefined;
+    const back = input.work ? this.workAttention?.returning(input.only ? { ...input.work, delegation: undefined } : input.work, input.fromId, target.id, input.answering) : undefined, late = back?.aside && back.work.owner === target.id ? back : undefined;
     const targetWork = back ? undefined : this.workAttention?.get(target.id, MAIN_CONVERSATION), id = randomUUID();
     if (expectsResult && targetWork && targetWork.status !== "answered" && targetWork.id !== input.work?.id && targetWork.awaiting.includes(input.fromId)) return "Not sent: that member is already waiting for your result. A return dependency would deadlock; finish or send the result without requesting another reply.";
     const work = late ? undefined : back ? back.work : input.work ? this.workAttention?.link(input.work, input.fromId, target.id, false) : undefined;
     if (input.work && !work && !late) return "Not sent: the originating user work is no longer current or this sender was not admitted to it.";
     // What the one asked stands on is this ask and no other: its stamp names it, here and in what its turn descends from.
     // Anything else carries the sender's own standing, so whoever reads it can still tell that the sender had one.
-    const asking = expectsResult && !back && !late && !!work && work.owner !== target.id;
+    const asking = !back && !late && !!work && work.owner !== target.id;
     const stamped = work && !back ? { ...work, ...(asking ? { delegation: id, ...(input.work?.delegation && input.fromId !== work.owner ? { parent: input.work.delegation } : {}) } : input.work?.delegation ? { delegation: input.work.delegation } : {}) } : work;
     const message: InboundMessage = late ? lateResult(late.work, id, SYSTEM_SENDER, late.settles, fromName, text) : {
       execution: { kind: "derived", source: "peer", id: work?.id ?? input.childScope?.routineParent?.runId ?? input.childScope?.lineage?.id ?? input.childScope?.workId ?? input.fromId },
       admissionKind: expectsResult ? "peer-request" : "peer-notice",
       ...(stamped ? { work: stamped } : {}), ...(!expectsResult ? {informational: true as const} : {}), ...(input.asked === true ? { asked: true as const } : {}),
       ...(work?.owner === target.id ? { conversation: work.conversation } : {}),
-      ...(input.childScope ? { childScope: back ? atRequest(input.childScope, back.work) : stamped ? atRequest(input.childScope, stamped) : input.childScope, steerable: false } : {}), ...(back ? { settles: back.settles } : {}),
+      ...(input.childScope ? { childScope: back ? atRequest(input.childScope, back.work) : stamped ? atRequest(input.childScope, stamped) : input.childScope, steerable: false } : {}), ...(back ? { settles: back.settles } : {}), ...(back?.progress ? { progress: back.progress } : {}),
       id,
       fromId: input.fromId,
       fromName,
@@ -314,10 +324,15 @@ export class AgentBus {
    * What becomes of a closing turn's messages, decided from how it ended and from nothing else (INV-2850).
    * Called before the conversation is free, on every exit: no message leaves a turn without a fate.
    */
+  /** The turn that read these is over: what among them asked for nothing back ends here, and its member stands on it no longer. */
+  private endNotices(inbound: readonly InboundMessage[], why: "returned" | "failed" | "interrupted"): void {
+    for (const message of inbound) if (message.work?.delegation === message.id) this.workAttention?.finished(message.work, [message.id], why);
+  }
   private settle(agent: AgentRecord, inbound: readonly InboundMessage[], custody: TurnCustody, outcome: TurnOutcome): void {
     switch (outcome.how) {
-      case "completed": case "budget": custody.consume(); return;
+      case "completed": case "budget": custody.consume(); this.endNotices(inbound, "returned"); return;
       case "interrupted":
+        this.endNotices(inbound, "interrupted");
         // Cut short and not tried again: whoever asked is told, as for a failure, or their request waits for an answer that cannot come (INV-3483).
         custody.consume(); this.notifySenders(agent, inbound, outcome.reason ?? `stopped by ${outcome.by}`, true); return;
       case "not_started": custody.drop(outcome.code); return;
@@ -338,6 +353,7 @@ export class AgentBus {
         // Failed while opening: nothing was done with the messages, so they are kept for the next start, counted; one that
         // failed to begin too often is dropped and its sender told once. Failed later: the senders are told, or they wait for ever.
         const told = outcome.phase === "opening" ? custody.keep(outcome.class, BEGIN_ATTEMPTS) : inbound;
+        this.endNotices(told, "failed");
         if (told.length > 0) this.notifySenders(agent, told, outcome.phase === "opening" ? `${outcome.error} — it never started, after ${BEGIN_ATTEMPTS} tries, and was given up` : outcome.error);
         return;
       }
@@ -763,7 +779,7 @@ export class AgentBus {
     const queue = this.pending.get(agentId) ?? [];
     const stale = queue.filter(message => {
       if (!this.resourceAllowed(message) || this.workAttention?.cancelledMessage(message)) return true;
-      return !(!this.workAttention || message.informational || !message.work || message.settles !== undefined || this.workAttention.admittedPerson(agentId,message.conversation??MAIN_CONVERSATION,message) || this.workAttention!.valid(message.work, agentId));
+      return !(!this.workAttention || (message.informational && message.work?.delegation !== message.id) || !message.work || message.settles !== undefined || this.workAttention.admittedPerson(agentId,message.conversation??MAIN_CONVERSATION,message) || this.workAttention!.valid(message.work, agentId));
     });
     if (stale.length === 0) return;
     // The rows close in the unit of work under way, if there is one; the queue lets go once that has committed.

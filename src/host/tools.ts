@@ -2851,7 +2851,7 @@ async function invokeTool(name: string, input: Record<string, unknown>, context:
           agentId: context.agent.id,
           agentName: context.agent.profile.name,
           conversation: context.conversation ?? MAIN_CONVERSATION,
-          ...(context.workId !== undefined ? { workId: context.workId } : {}),
+          ...(context.workId !== undefined ? { workId: context.workId } : {}), ...(context.work?.delegation !== undefined ? { delegation: context.work.delegation } : {}),
           preset: preset.name,
         });
         if ("error" in minted) return { text: minted.error, isError: true };
@@ -2919,7 +2919,7 @@ async function invokeTool(name: string, input: Record<string, unknown>, context:
             parent: context.conversation ?? MAIN_CONVERSATION,
             child: jobId,
             brief: `${preset.name}: ${prompt}`,
-            ...(context.workId !== undefined ? { workId: context.workId } : {}),
+            ...(context.workId !== undefined ? { workId: context.workId } : {}), ...(context.work?.delegation !== undefined ? { delegation: context.work.delegation } : {}),
             ...(context.turnId !== undefined ? { turnId: context.turnId } : {}),
             // Which engine's report to read when the job ends (INV-908).
             // The engine, and where it worked: what settling needs to read its report and
@@ -2962,7 +2962,7 @@ async function invokeTool(name: string, input: Record<string, unknown>, context:
             agentId: context.agent.id,
             agentName: context.agent.profile.name,
             conversation: context.conversation ?? MAIN_CONVERSATION,
-            ...(context.workId !== undefined ? { workId: context.workId } : {}),
+            ...(context.workId !== undefined ? { workId: context.workId } : {}), ...(context.work?.delegation !== undefined ? { delegation: context.work.delegation } : {}),
             requested,
             allowedMcp: resolveAllowedMcpTools(context.allowedMcpTools) ?? [],
             ...(wantsPermission ? { permission: true } : {}),

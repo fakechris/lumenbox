@@ -6,7 +6,7 @@ import { dirname } from "node:path";
 import { createHash } from "node:crypto";
 import type { InboundMessage } from "./admitted-message.ts";
 import type { AgentRegistry } from "./registry.ts";
-import { adopt, closeDelegations, delegate, dropHolds, hold, openDelegations, owedBy, release, settleDelegation, validDelegations, type Delegation } from "./delegations.ts";
+import { adopt, closeDelegations, delegate, dropHolds, heldDelegations, hold, openDelegations, owedBy, release, settleDelegation, validDelegations, type Delegation } from "./delegations.ts";
 
 export interface WorkStamp {
   id: string;
@@ -22,6 +22,8 @@ export interface WorkStamp {
   /** On the stamp of an ask: the delegation whoever asks is itself fulfilling. Written into the new delegation's record, and read from there afterwards. */
   parent?: string;
 }
+/** The delegation a stamp written down earlier names, when it is a stamp of this request: read from what was recorded, never looked for. */
+export const delegationIn = (stamp: WorkStamp | undefined, id: string | undefined): string | undefined => stamp !== undefined && stamp.id === id ? stamp.delegation : undefined;
 export function sameRequest(a: WorkStamp, b: WorkStamp): boolean {
   return a.id === b.id && a.owner === b.owner && a.conversation === b.conversation &&
     a.taskId === b.taskId && a.generation === b.generation && a.epoch === b.epoch;
@@ -30,6 +32,8 @@ export interface WorkReturning {
   work: WorkStamp;
   aside: boolean;
   settles: NonNullable<InboundMessage["settles"]>;
+  /** The delegations this answers that something still running holds: said about them, settling none. */
+  progress?: NonNullable<InboundMessage["progress"]>;
 }
 export interface WorkReturn {
   work: WorkStamp;
@@ -104,6 +108,7 @@ export interface CurrentWork extends WorkStamp {
   awaiting: string[];
   delegations?: Delegation[];
   holds?: string[];
+  heldFor?: Record<string, string>;
   executions?: { agentId: string; conversation: string }[];
   /** What the owner told the person while working on it (Tell, INV-1853), newest last. Never a status: telling is not answering. */
   told?: { at: string; text: string }[];
@@ -329,7 +334,7 @@ export class WorkAttention {
     // Everything that may take a request to change it is one unit of work, whoever calls it and however it leaves: what it
     // took is let go when that unit ends, whether it saved, found nothing to do, or threw.
     const self = this as unknown as Record<string, (...args: unknown[]) => unknown>;
-    for (const name of ["settled", "begin", "resumePlan", "existing", "kept", "link", "execution", "hold", "release", "capability", "told", "settle", "cleanup", "cancel"]) {
+    for (const name of ["finished", "settled", "begin", "resumePlan", "existing", "kept", "link", "execution", "hold", "release", "capability", "told", "settle", "cleanup", "cancel"]) {
       const inner = self[name]!.bind(this);
       self[name] = (...args: unknown[]) => this.unit(() => inner(...args));
     }
@@ -499,13 +504,37 @@ export class WorkAttention {
    * neither a new delegation nor a new wait. Writes nothing; `settled` does, once the message has been kept.
    */
   returning(stamp: WorkStamp, from: string, to: string, named: readonly string[] = []): WorkReturning | undefined {
-    const value = this.request(stamp), owed = value ? owedBy(value, from, to, named) : [];
+    // What a member sends back under a stamp answers the delegation that stamp names, as well as the messages its turn read:
+    // a turn opened by something else — its own job ending — still answers the ask it stands on.
+    const value = this.request(stamp), owed = value ? owedBy(value, from, to, stamp.delegation !== undefined ? [...named, stamp.delegation] : named) : [];
     if (!value || (owed.length === 0 && !(to === value.owner && value.peers.includes(from)))) return undefined;
     // Whose a result is and what its reader may do with it are two things. `settles` says the first. The stamp says the second:
     // the owner's, or — for a member who asked in turn — the delegation that member was fulfilling when it asked, as written
-    // down then. Never worked out from who the reader is: a member with no such delegation open reads it and acts on nothing.
-    const open = openDelegations(value), up = to === value.owner ? undefined : (owed.find(item => open.some(row => row.id === item.parent)) ?? owed[0])?.parent;
-    return { work: { ...this.stamp(value), ...(up !== undefined ? { delegation: up } : {}) }, aside: !this.focused(value), settles: { request: value.id, delegations: owed.map(item => item.id), why: "returned" } };
+    // down then. Never worked out from who the reader is, and never one of several: answers to asks made under different
+    // delegations are told apart before this (`returnGroups`), and with no single one the reader reads and acts on nothing.
+    const ups = new Set(owed.map(item => item.parent)), up = to === value.owner || ups.size !== 1 ? undefined : owed[0]!.parent;
+    // While something a delegation started is still running, what its member says is how far it has got. Its answer is what it
+    // says once that has ended and it has read what came of it: said by the record of what is held, not by the words.
+    const held = heldDelegations(value), going = owed.filter(item => held.has(item.id)).map(item => item.id);
+    return { work: { ...this.stamp(value), ...(up !== undefined ? { delegation: up } : {}) }, aside: !this.focused(value),
+      settles: { request: value.id, delegations: owed.filter(item => !held.has(item.id)).map(item => item.id), why: "returned" },
+      ...(going.length > 0 ? { progress: { request: value.id, delegations: going } } : {}) };
+  }
+  /** The asks one message answers, apart by the delegation each was made under: each lot goes back on its own, to stand on its own. */
+  returnGroups(stamp: WorkStamp, from: string, to: string, named: readonly string[] = []): string[][] {
+    const value = this.request(stamp);
+    if (!value || to === value.owner) return [[...named]];
+    const groups = new Map<string, string[]>();
+    for (const item of owedBy(value, from, to, stamp.delegation !== undefined ? [...named, stamp.delegation] : named)) groups.set(item.parent ?? "", [...(groups.get(item.parent ?? "") ?? []), item.id]);
+    return groups.size > 1 ? [...groups.values()] : [[...named]];
+  }
+  /** The turn that read these has ended: a delegation among them that asked for nothing back ends with it. One that is owed an answer is not touched. */
+  finished(stamp: WorkStamp, asks: readonly string[], why: "returned" | "failed" | "interrupted"): void {
+    const root = this.roots.read(stamp.id), mine = openDelegations(root ?? {}).filter(item => item.awaited === false && asks.includes(item.id));
+    if (mine.length === 0) return;
+    const value = this.roots.get(stamp.id)!, at = new Date().toISOString();
+    for (const item of mine) settleDelegation(value, item.id, why, at);
+    this.save();
   }
   /**
    * The message `ref` that carries what became of these delegations has been kept: each is settled, once. Called after that
@@ -690,9 +719,11 @@ export class WorkAttention {
   }
   /** A message kept in the inbox is what a delegation and its end are recorded from: one that asks a member is the delegation, one with `settles` ends those it names. Called once it is kept, and again for each found at start. */
   kept(message: InboundMessage, to: string): void {
-    const work = message.settles ? undefined : message.work, value = work && message.admissionKind === "peer-request" && to !== work.owner ? this.request(work, true) : undefined;
+    // A message a member may act on is a delegation, named by the message: one that asks for an answer, and one that asks for none (`awaited`).
+    const work = message.settles ? undefined : message.work, asks = message.admissionKind === "peer-request" || (message.admissionKind === "peer-notice" && work?.delegation === message.id);
+    const value = work && asks && to !== work.owner ? this.request(work, true) : undefined;
     if (message.settles) this.settled(message.settles, message.id);
-    else if (value) { delegate(value, message.id, message.fromId, to, message.receivedAt, work!.parent); this.save(); }
+    else if (value) { delegate(value, message.id, message.fromId, to, message.receivedAt, work!.parent, message.admissionKind === "peer-request"); this.save(); }
   }
   /** A sender cannot invent a root or acquire membership by writing it into its message. Asked directly, what it asks for is a delegation at once; the bus records it from the message, once kept (`kept`). */
   link(stamp: WorkStamp, from: string, to: string, expectsResult = true, id?: string): WorkStamp | undefined {
@@ -733,7 +764,7 @@ export class WorkAttention {
     if (personMessage(message)) return this.admittedPerson(agent, conversation, message);
     if (this.readOnly(message, agent)) { const now = this.get(agent, conversation); return !now || now.status === "answered" || now.status === "cancelled" || now.id === message.work!.id; }
     if (
-      !message.informational &&
+      (!message.informational || message.work?.delegation === message.id) && // a notice a member may act on stands on its own delegation, like an ask
       message.work &&
       (!this.valid(message.work, agent) || // what was asked while the request stood, and what answers it, were admitted when they were sent
         (!this.valid(message.work, message.fromId) && message.fromId !== "system" && !(message.fromId === "user" && message.synthetic) &&
@@ -804,7 +835,7 @@ export class WorkAttention {
   }
   hold(stamp: WorkStamp, id: string): void {
     const work = this.live(stamp, true);
-    if (work && hold(work, id)) this.save();
+    if (work && hold(work, id, stamp.delegation)) this.save();
   }
   release(stamp: WorkStamp, id: string): void {
     const work = this.request(stamp, true); // what held a request ends all the same, wherever the focus is (INV-3482)

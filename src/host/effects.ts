@@ -24,6 +24,7 @@
  * the inbox — because every piece of it already existed.
  */
 
+import { delegationIn } from "../agents/work-attention.ts";
 import { type ApprovalEnding, unallowedWords, unreachable } from "./approval-ending.ts";
 import { sameRequest, type WorkStamp } from "../agents/work-attention.ts";
 import type { Phrase } from "./activity-phrase.ts";
@@ -74,7 +75,7 @@ export function parseEffects(raw: unknown): { effects: ToolEffect[]; problems: s
 type Scope = import("./child-scope.ts").ChildScope;
 export interface EffectsDeps {
   current?: (agent: string, scope: Scope) => boolean;
-  returnFor?: (agentId:string,conversation:string,workId:string) => import("../agents/work-attention.ts").WorkReturn | undefined;
+  returnFor?: (agentId:string,conversation:string,workId:string,delegation?:string) => import("../agents/work-attention.ts").WorkReturn | undefined;
   isCancelled?: (workId: string) => boolean;
   pendingWork: PendingWork;
   policy: {
@@ -148,7 +149,7 @@ export class Effects {
           const approval = this.deps.policy.requestConfirmation({
             agentId: input.agentId,
             principalId: input.principalId, personId: input.personId, ...(input.taskLevel !== undefined ? { taskLevel: input.taskLevel } : {}), ...(input.turnId !== undefined ? { turnId: input.turnId } : {}),
-            agentName: input.agentName, ...askedInRoutine(input.conversation), ...(input.workId ? {returnTo:this.deps.returnFor?.(input.agentId,input.conversation,input.workId)} : {}),
+            agentName: input.agentName, ...askedInRoutine(input.conversation), ...(input.workId ? {returnTo:this.deps.returnFor?.(input.agentId,input.conversation,input.workId,delegationIn(input.scope?.lineage?.work,input.workId))} : {}),
             description: effect.reason,
             action: `continue ${input.tool} once you answer`,
             phrase: { en: `continue ${input.tool} once you answer`, zh: `继续 ${input.tool}（你回答之后）` }, // what the card and the Needs you title say in each language (INV-2883)
@@ -314,7 +315,7 @@ export class Effects {
         // Keep the original stamp all the way into the inbox. Never upgrade an old ID-only note.
         const saved = reminder.data?.work as WorkStamp | undefined;
         if (!saved) continue; // Only the task sweep can reconcile a pre-upgrade date with the board.
-        const live = this.deps.returnFor?.(reminder.agentId, reminder.parent, reminder.workId)?.work;
+        const live = this.deps.returnFor?.(reminder.agentId, reminder.parent, reminder.workId, reminder.delegation ?? saved.delegation)?.work;
         if (!live || !sameRequest(saved, live)) {
           this.deps.pendingWork.commit([{ id: reminder.id, how: "late", why: "dated request no longer matches" }], now);
           continue;
