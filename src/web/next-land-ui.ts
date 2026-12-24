@@ -280,7 +280,10 @@ function questionAnswerForm(item, onSent) {
   }
   send.type = "button";
   send.addEventListener("pointerdown", holdAnswerPress);
-  send.addEventListener("click", function () { sendQuestionAnswer(item, input.value, [input, send], onSent); });
+  send.addEventListener("click", function () {
+    if (!input.value.trim()) { toast(t("ui.next.teach.answerFirst")); input.focus(); return; }
+    sendQuestionAnswer(item, input.value, [input, send], onSent);
+  });
   form.appendChild(input); form.appendChild(send);
   return form;
 }

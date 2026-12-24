@@ -867,7 +867,11 @@ function postJson(path, body, signal, options) {
       if (!res.ok) { var problem = new Error(data && data.error ? data.error : String(res.status)); problem.data = data || {}; problem.status = res.status; throw problem; }
       if (options && options.keepEdits) return data;
       // What was typed has been sent: the next redraw shows what the server holds (render in next-views-ui.ts).
-      document.querySelectorAll("#view [data-edited], #need-focus [data-edited]").forEach(function (node) { delete node.dataset.edited; });
+      // An answer being written is sent by the call that names its question, and by no other (INV-3536).
+      var asked = "question:" + (body && body.questionId || "");
+      document.querySelectorAll("#view [data-edited], #need-focus [data-edited]").forEach(function (node) {
+        if ((node.dataset.editKey || "").indexOf("question:") !== 0 || node.dataset.editKey === asked) delete node.dataset.edited;
+      });
       return data;
     });
   });

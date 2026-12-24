@@ -821,6 +821,10 @@ export const STEPS = [
       c.inlineTopicQuestionId = await card.getAttribute("data-question-id");
       c.inlineAskCount = await topic.locator(".ask[data-question-id]").count();
       await card.locator(".question-answer textarea").fill(c.w.askTopicAnswer);
+      // The page says on its own that this was looked at, and draws again: what is being written stays (INV-3536).
+      const looked = c.page.waitForResponse(response => new URL(response.url()).pathname === "/api/agents/viewed", { timeout: 5000 });
+      await c.page.evaluate(() => seeChat(true)); await looked; await c.page.waitForTimeout(100);
+      await c.page.evaluate(() => render());
       await card.locator(".question-answer button").click();
       c.inlineQuestionCleared = await until(c.page, async () => !(await c.seen()).needsText, 5000, 50);
       await until(c.page, async () => {

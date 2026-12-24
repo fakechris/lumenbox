@@ -4,6 +4,7 @@
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { pageFunctions } from "./testing/first-screen-page.ts";
 
 interface Node {
@@ -78,6 +79,36 @@ test("what was typed for one question stays with that question when the list abo
   const before = plain(2); type(fields(before)[1]!, "Ada");
   const redrawn = plain(2); page.restoreEdits!(redrawn, page.keepEdits!(before));
   assert.deepEqual(fields(redrawn).map(field => field.value), ["", "Ada"]);
+});
+
+test("an answer being written outlasts what the page or the person sends about anything else, and is sent once; an empty one is said (INV-3536)", async () => {
+  const view = el("div"), said: string[] = [], sent: string[] = [];
+  const globals: Record<string, unknown> = {
+    store: { ui: { forms: {} } }, el, t: (key: string) => key, holdAnswerPress: () => {}, toast: (words: string) => said.push(words), JSON,
+    document: { activeElement: null, querySelectorAll: () => view.querySelectorAll("[data-edited]") },
+    fetch: () => Promise.resolve({ ok: true, json: () => Promise.resolve({}) }),
+    sendQuestionAnswer: (_item: unknown, words: string) => { sent.push(words); },
+  };
+  const page = pageFunctions([...EDITS, "questionAnswerForm", "postJson"], globals);
+  const redraw = () => { const kept = page.keepEdits!(view); view.replaceChildren(questionCard(page, "q1")); page.restoreEdits!(view, kept); };
+  const press = () => all(view).find(node => node.tagName === "BUTTON")!.press!();
+  redraw(); press();
+  assert.deepEqual([sent, said], [[], ["ui.next.teach.answerFirst"]], "a press on an empty box says what is missing");
+  type(fields(view)[0]!, "Europe");
+  // Another request is put off, another question is answered: neither sent these words.
+  await page.postJson!("/api/tasks/snooze", { id: "t1" }); redraw();
+  await page.postJson!("/api/prompt", { questionId: "q2", text: "Asia" }); redraw();
+  press();
+  assert.deepEqual([fields(view)[0]!.value, sent], ["Europe", ["Europe"]]);
+  await page.postJson!("/api/prompt", { questionId: "q1", text: "Europe" }); redraw();
+  assert.equal(fields(view)[0]!.value, "", "once sent, its box shows what the server holds");
+});
+
+test("telling the host a conversation was looked at forgets nothing that is being typed (INV-3536)", () => {
+  // The page says it by itself whenever something new is on screen, which is just when a person starts to answer.
+  const calls = ["next-chat-ui.ts", "next-topics-ui.ts", "next-beside-ui.ts"].flatMap(file => readFileSync(new URL(file, import.meta.url), "utf8").split("\n").filter(line => line.includes('postJson("/api/agents/viewed"')));
+  assert.equal(calls.length, 4);
+  for (const call of calls) assert.match(call, /keepEdits: true/);
 });
 
 /** An Outbox draft's row, drawn by the page's own inboxRow, over a store of the test's own. */

@@ -157,7 +157,8 @@ function besideInstall(layer, got) {
   (got.forks || []).forEach(function (fork) { besideForkIs(layer, fork); });
   if (typeof besideHeard === "function") besideHeard(layer);
   if (layer.agentId === layer.home && besideShown() === layer && chatVisible() && chatUnread(next.agents[layer.agentId], layer.conversation)) {
-    postJson("/api/agents/viewed", { id: layer.agentId, conversation: layer.conversation }).then(function () { readAgain(["state"]); }, function () {}); // looked at, as a conversation in the middle is (seeChat)
+    // looked at, as a conversation in the middle is (seeChat)
+    postJson("/api/agents/viewed", { id: layer.agentId, conversation: layer.conversation }, undefined, { keepEdits: true }).then(function () { readAgain(["state"]); }, function () {});
   }
 }
 /** One background run as it stands now: the layer's own, or one sent out of it. An older record does not replace a later one. */
