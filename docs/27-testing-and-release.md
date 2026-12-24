@@ -448,3 +448,10 @@ fields and the template format.
 
 Not held, so the tick is not read as more: exit statuses, the files `audit export` writes, HTTP
 status codes, a flag read by a helper outside the command's own function, and the client API.
+
+## npm CLI package (`@lumenopen/lumenbox`)
+
+Publishing a GitHub Release (or manually dispatching `.github/workflows/npm-publish.yml` on `main`) builds the runtime bundle, stages it via `scripts/pack-npm.mjs` into `dist-npm/`, runs a `--help` smoke check, and publishes [`@lumenopen/lumenbox`](https://www.npmjs.com/package/@lumenopen/lumenbox) to npm using **OIDC Trusted Publishing** with Sigstore provenance (no `NPM_TOKEN` required):
+
+- Re-run or publish a specific version manually: `gh workflow run npm-publish.yml --repo fakechris/lumenbox --ref main` (optional `-f version=X.Y.Z`; defaults to `package.json`).
+- Root `package.json` remains unchanged for Electron packaging and existing release checks.
