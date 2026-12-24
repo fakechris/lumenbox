@@ -2411,9 +2411,16 @@ export const STEPS = [
       const chip = c.page.locator(`.fork-chip[data-fork-id="${c.workerId}"]`);
       if (await c.page.locator("#screen").isVisible()) await c.page.locator("#screen-close").click();
       // From the list of work sent out, a run is read on the right (INV-3532): the middle stays where it was, place and draft included.
-      const middle = () => c.page.evaluate(() => ({ conversation: chat.conversation, agent: chat.agentId, top: Math.round(document.getElementById("view").scrollTop), draft: document.getElementById("composer-text").value }));
+      // The place is what is on screen, not a number of pixels: the run's card may grow a line meanwhile. At the end one stays at the end.
+      const middle = () => c.page.evaluate(() => {
+        const view = document.getElementById("view"), top = view.getBoundingClientRect().top;
+        const held = { conversation: chat.conversation, agent: chat.agentId, draft: document.getElementById("composer-text").value };
+        window.walkMiddle ??= view.scrollHeight - view.scrollTop - view.clientHeight < 80 ? "end" : [...view.querySelectorAll(".thread [data-entry-key]")].find(node => node.getBoundingClientRect().bottom > top + 1).dataset.entryKey;
+        const node = [...view.querySelectorAll(".thread [data-entry-key]")].find(one => one.dataset.entryKey === window.walkMiddle);
+        return { ...held, at: window.walkMiddle === "end" ? view.scrollHeight - view.scrollTop - view.clientHeight < 80 : node ? Math.round((node.getBoundingClientRect().top - top) / 4) : "gone", from: window.walkMiddle };
+      });
       await c.page.fill("#composer-text", "half a sentence");
-      await c.page.locator("#screen-toggle").click(); await c.page.locator("#screen-tab-out").click();
+      await c.page.locator("#screen-toggle").evaluate(node => node.click()); await c.page.locator("#screen-tab-out").click();
       const listed = c.page.locator("#screen-body .side-tab .row", { hasText: c.workerTitle }).first();
       await waitFor("the run listed in the work sent out", listed, { state: "visible", timeout: 10000 });
       const before = await middle();
@@ -2432,7 +2439,11 @@ export const STEPS = [
       const pane = c.page.locator("#screen-body .fork-pane"), steps = c.page.locator("#screen-body .thread .fold");
       // The middle gets narrower when the right side opens, so its lines wrap again: the place is what is on screen, not a number of pixels.
       const chipAt = () => chip.evaluate(node => Math.round(node.getBoundingClientRect().top - document.getElementById("view").getBoundingClientRect().top));
-      await chip.scrollIntoViewIfNeeded();
+      // Scrolled to and the page has heard of it: a redraw in the very frame of the scroll still follows the end.
+      await waitUntil("the run's card in view, the end left", async () => {
+        await chip.evaluate(node => node.scrollIntoView({ block: "center" })); await c.page.waitForTimeout(200);
+        return await c.page.evaluate(() => chatScroll.mode === "reading") && await chipAt() >= 0;
+      }, 5000, 100);
       const chipTop = await chipAt();
       await chip.click();
       await waitFor("the run on the right after its chip", pane, { state: "visible", timeout: 5000 });
@@ -2897,9 +2908,10 @@ export const STEPS = [
       await until(c.page, async () => c.page.evaluate(() => chat.loadedFor === chat.agentId), 10000, 50);
       const chips = c.page.locator(".thread .fork-chip");
       await chips.nth(1).waitFor({ timeout: 10000 });
-      await chips.first().scrollIntoViewIfNeeded();
-      if (!await c.page.locator("#screen").isVisible()) await c.page.locator("#screen-toggle").click(); // open first: the middle keeps one width through all of this
-      await chips.first().scrollIntoViewIfNeeded();
+      await chips.first().evaluate(node => node.scrollIntoView({ block: "nearest" }));
+      // Pressed in the page: a driver's click waits for the desktop's frame to load, and there is no desktop here.
+      if (!await c.page.locator("#screen").isVisible()) await c.page.locator("#screen-toggle").evaluate(node => node.click()); // open first: the middle keeps one width through all of this
+      await chips.first().evaluate(node => node.scrollIntoView({ block: "nearest" }));
       // The message at the top of the view, and how far into it: what the reader is looking at.
       const where = () => c.page.evaluate(() => {
         const view = document.getElementById("view").getBoundingClientRect(), key = window.chainAnchor ?? [...document.querySelectorAll("#view .thread [data-entry-key]")].find(node => node.getBoundingClientRect().bottom > view.top + 1)?.dataset.entryKey;
@@ -3023,7 +3035,7 @@ export const STEPS = [
         for (const width of [1440, 1100, 800]) {
           await c.page.setViewportSize({ width, height: 900 }); await c.page.waitForTimeout(150);
           await long(); const closed = await seen(); await shot(`${width}-closed`);
-          await chip.scrollIntoViewIfNeeded();
+          await chip.evaluate(node => node.scrollIntoView({ block: "nearest" }));
           const place = () => c.page.evaluate(() => JSON.stringify([chat.agentId, chat.conversation, document.getElementById("view").scrollTop])), before = await place();
           await chip.click(); await aside.locator(".fork-pane").waitFor(); await c.page.waitForTimeout(150);
           await long(); const open = await seen(); await shot(`${width}-open`);
