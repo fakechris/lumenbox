@@ -258,6 +258,7 @@ function replyBelow(row) {
   var line = el("button", "act-primary", t("ui.next.need.replyBelow"));
   line.title = t("ui.next.need.title.replyBelow");
   line.addEventListener("click", function () {
+    if (typeof besideReply === "function" && besideReply(row)) return; // its conversation is on the right: the box there answers it
     var newest = typedAnswers();
     if (newest && newest.id === row.id) { stopReplying(); $("composer-text").focus(); } else replyOn(row);
   });

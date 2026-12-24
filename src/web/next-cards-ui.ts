@@ -205,7 +205,7 @@ function vendorReady(run) {
 }
 
 function pressSurface(item, action) {
-  if (!action || !action.name || !chat.agentId) return;
+  if (!action || !action.name || !item.agentId) return;
   var context = action.context && Object.keys(action.context).length ? ": " + JSON.stringify(action.context) : "";
   // The line the server parses a press from (show-ui.ts ACTION_LINE); the same in every language.
   var text = t("ui.next.card.actionLine", { name: JSON.stringify(String(action.name)), id: item.id, context: context }), now = Date.now();
@@ -214,7 +214,7 @@ function pressSurface(item, action) {
   item.sent = { text: text, at: now };
   item.done.textContent = t("ui.next.card.pressed", { name: action.name });
   // A card in an open topic answers in that topic: the work it was drawn for is recorded there.
-  postJson("/api/prompt", { agent: chat.agentId, conversation: item.conversation, text: text, surfaceAction: { surface: item.id, name: action.name } }).catch(failed);
+  postJson("/api/prompt", { agent: item.agentId, conversation: item.conversation, text: text, surfaceAction: { surface: item.id, name: action.name } }).catch(failed);
 }
 
 function mountSurface(item) {
@@ -244,15 +244,16 @@ function mountSurface(item) {
     item.body.replaceChildren(item.surface);
   }
   // Comments on the card's parts (INV-3346): marked again once the redraw has landed, by component id and row key.
-  var notes = cardComments(item, chat.agentId);
+  var notes = cardComments(item, item.agentId);
   setTimeout(function () { if (notes.marks) notes.marks(); }, 60);
 }
 
 /** The card for a surface id, made once and kept: redrawing the thread moves the same node, it does not rebuild the card. */
-function surfaceItem(id, title, conversation) {
-  var where = conversation || chat.conversation, key = chat.agentId + "/" + where + "/" + id, item = cards.surfaces[key];
+function surfaceItem(id, title, conversation, agentId) {
+  var where = conversation || chat.conversation, who = agentId || chat.agentId, key = who + "/" + where + "/" + id, item = cards.surfaces[key];
   if (!item) {
-    item = cards.surfaces[key] = { id: id, conversation: where, messages: [], applied: 0, base: null, live: [], recorded: {}, node: el("div", "card-plain"), body: el("div", "card-ui", t("ui.next.card.drawing")), done: el("div", "why") };
+    item = cards.surfaces[key] = { id: id, agentId: who, conversation: where, messages: [], applied: 0, base: null, live: [], recorded: {},
+      node: el("div", "card-plain"), body: el("div", "card-ui", t("ui.next.card.drawing")), done: el("div", "why") };
     item.head = el("div", "card-head", title || "");
     item.node.appendChild(item.head); item.node.appendChild(item.body); item.node.appendChild(item.done);
   } else if (title) item.head.textContent = title;
@@ -266,8 +267,8 @@ function surfaceItem(id, title, conversation) {
  * page had not seen rebuilds the card from it. It was judged by the length of its list: a second call with as many
  * messages as the first was dropped after a reload, and a longer one skipped the messages the first had already counted.
  */
-function feedSurface(id, title, messages, whole, conversation, callId) {
-  var item = surfaceItem(id, title, conversation), got = (messages || []).slice();
+function feedSurface(id, title, messages, whole, conversation, callId, agentId) {
+  var item = surfaceItem(id, title, conversation, agentId), got = (messages || []).slice();
   var call = callId || (whole ? "draw:" + JSON.stringify(got) : "live:" + item.live.length); // a record from before calls were named: its words name it
   var seen = item.recorded[call] || item.live.some(function (row) { return row.call === call; });
   if (whole && !item.recorded[call]) { item.recorded[call] = true; item.base = { call: call, messages: got }; }

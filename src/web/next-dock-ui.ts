@@ -498,6 +498,7 @@ function replyTarget() {
 
 /** Reply, pressed on a card: closes any focus overlay so the composer is reachable and binds the box to that card until sent, × or Esc. */
 function replyOn(row) {
+  if (typeof besideReply === "function" && besideReply(row)) return;
   need.replying = row.id; if (row.assigneeId) need.page[row.assigneeId] = row.id;
   if (need.focusOpen) need.focusOpen = false;
   render(); $("composer-text").focus();

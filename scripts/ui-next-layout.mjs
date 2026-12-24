@@ -295,12 +295,12 @@ try {
     };
     await check();
     if (process.env.UI_LAYOUT_SHOTS) await page.screenshot({ path: join(process.env.UI_LAYOUT_SHOTS, `routine-history-${lang}-${width}.png`) });
-    // The run opens as a page in the middle (INV-3302): what stands over it, a long name in the line above it and its
-    // delivered text all stay inside the page at every width.
+    // The run opens on the right (INV-3533): what stands over it, a long name in the line above it and its delivered text
+    // all stay inside the pane at every width.
     await run.locator("[data-run-open]").click();
-    await page.locator("#view .run-head .run-body").waitFor();
+    await page.locator("#screen-body .run-head .run-body").waitFor();
     assert.ok(await page.evaluate(() => {
-      const view = document.querySelector("#view"), head = view.querySelector(".run-head"), bar = document.querySelector("main > header.bar");
+      const view = document.querySelector("#screen-body"), head = view.querySelector(".run-head"), bar = view.querySelector(".beside-bar");
       const inside = node => node.getBoundingClientRect().right <= document.documentElement.clientWidth + 1;
       return view.scrollWidth <= view.clientWidth + 1 && head.scrollWidth <= head.clientWidth + 1 && inside(head) && inside(bar) && bar.scrollWidth <= bar.clientWidth + 1;
     }), `${where}: the run's head or the line naming its timed task pushes the page past its edge`);

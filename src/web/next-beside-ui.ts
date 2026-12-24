@@ -1,10 +1,12 @@
 /**
- * A session read beside the conversation (INV-3532): the middle stays the agent's main conversation, and what was opened
- * from a list on the right is read on the right, with a line over it that goes back to where it was opened from.
+ * What is read beside the conversation (INV-3532, INV-3533): the middle is always the agent's main conversation, and a
+ * background run, a timed task or one run of it, or a teammate's work on a request is read on the right, with a line over
+ * it that goes back to where it was opened from.
  *
  * `chat` is the conversation in the middle and nothing here writes to it. Each session open on the right is a layer of its
- * own — its target, its record, its live words, its place in the reading — kept in one stack (screen2.layers): opening from inside a layer
- * puts another on top, and back takes the top one off. The thread itself is drawn by the same drawEntries as the middle.
+ * own — its target, its record, its live words — and the layers are kept per agent and per tab (screen2.places): opening
+ * from inside a layer puts another on top, and back takes the top one off. The thread itself is drawn by the same
+ * drawEntries as the middle. What is typed to a timed task is next-beside-say-ui.ts.
  */
 export const NEXT_BESIDE_CSS = `
 .beside-bar { position: sticky; top: -12px; z-index: 1; display: flex; align-items: center; gap: 8px; min-width: 0; flex: none;
@@ -12,65 +14,113 @@ export const NEXT_BESIDE_CSS = `
 .beside-back { flex: none; max-width: 60%; border: 0; background: none; padding: 4px 6px 4px 0; font: inherit; color: var(--accent); cursor: pointer;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .beside-here { flex: 1; min-width: 0; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.beside-from { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; color: var(--muted); font-size: 12.5px; }
 .beside-session { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
-.beside-session .thread, .beside-session .fork-pane { width: 100%; }
-.beside-session .fork-pane { margin-bottom: 0; }
+.beside-session .thread, .beside-session .fork-pane, .beside-session .run-head { width: 100%; }
+.beside-session .fork-pane, .beside-session .run-head { margin-bottom: 0; }
 .beside-live { display: flex; flex-direction: column; gap: 12px; } .beside-live[hidden] { display: none; }
+[data-opened="1"] { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.opened-mark { flex: none; margin-left: 6px; font-size: 11.5px; font-weight: 500; color: var(--accent); }
+.beside-flash { animation: beside-flash 1.6s ease-out; border-radius: 10px; }
+@keyframes beside-flash { 0%, 60% { outline: 2px solid var(--accent); outline-offset: 3px; } 100% { outline: 2px solid transparent; outline-offset: 3px; } }
+@media (prefers-reduced-motion: reduce) { .beside-flash { animation: none; outline: 2px solid var(--accent); outline-offset: 3px; } }
 `;
 
 export const NEXT_BESIDE_JS = `
-/** The session on top for this agent on this tab, or null: another agent's layers, or another tab's, are not what is shown. */
-function besideTop(agent) {
-  var top = screen2.layers[screen2.layers.length - 1];
-  if (!top || !agent || screen2.layers[0].agentId !== agent.id) return null;
-  return top.tab === screen2.tab ? top : null;
+/** What is open beside one agent's conversation: a stack of sessions for each tab. Kept while the page is, for each agent. */
+function besidePlace(agentId) { return screen2.places[agentId] || (screen2.places[agentId] = { tab: "", open: {} }); }
+function besideStack(agentId, tab) { var open = besidePlace(agentId).open; return open[tab] || (open[tab] = []); }
+/** The session on top for this agent on the tab being shown, or null where the tab shows its own list. */
+function besideTop(agent) { return agent ? besideStack(agent.id, screen2.tab).slice(-1)[0] || null : null; }
+/** The session a person can see on the right now, or null. */
+function besideShown() { return screen2.open && next.view === "chat" ? besideTop(next.agents[chat.agentId]) : null; }
+function besideAll() {
+  var out = [];
+  Object.keys(screen2.places).forEach(function (home) { var open = screen2.places[home].open; Object.keys(open).forEach(function (tab) { out = out.concat(open[tab]); }); });
+  return out;
 }
-function besideKey(layer) { return JSON.stringify([layer.depth, layer.agentId, layer.conversation]); }
-function besideName(layer) { return layer.about.label || conversationLabel(layer.conversation); }
+function besideHolds(layer) { return besideStack(layer.home, layer.tab).indexOf(layer) >= 0; }
 
-/** Opens a session on the right, over what is there now. The place in what it covers is kept for the way back. */
-function besideOpen(agentId, conversation, about) {
-  var under = screen2.layers[screen2.layers.length - 1], body = $("screen-body");
-  // Left behind by another agent, or on another tab: not under this one, so back does not lead there.
-  if (under && (screen2.layers[0].agentId !== agentId || under.tab !== screen2.tab)) { screen2.layers = []; under = null; }
-  if (under && under.conversation === conversation) return;
-  var layer = { tab: screen2.tab, depth: screen2.layers.length, agentId: agentId, conversation: conversation, about: about || {},
-    entries: [], forks: [], live: null, pending: [], cursor: null, read: null, installed: null, again: false,
-    under: body ? body.scrollTop : 0, focus: true };
-  screen2.layers.push(layer);
-  screen2.open = true;
-  besideRead(layer);
-  renderScreen();
-}
-/** A background run opened on the right. The same facts its page in the middle is opened with (openForkPage, next-fork-ui.ts). */
-function besideFork(fork, agentId) {
-  if (!fork || !fork.child) return;
-  var name = String(fork.title || fork.brief || "").replace(/\\s+/g, " ").trim();
-  besideOpen(fork.agentId || agentId, fork.child, { label: clip(name, 60), parent: fork.parent || "main", fork: fork });
-}
-function besideBack() {
-  var gone = screen2.layers.pop();
-  if (!gone) return;
-  if (gone.tab === "out" && typeof sideOutStale === "function") sideOutStale(gone.agentId); // the list may have changed while it was covered
-  renderScreen();
-  var body = $("screen-body");
-  if (body) body.scrollTop = gone.under;
-}
-function besideHolds(layer) { return screen2.layers.indexOf(layer) >= 0; }
+/** Whether a conversation is one that is read on the right: any but the agent's main one and its topics, which are drawn in it. */
+function besideOwn(conversation) { return /^(fork\\/|routine\\/|peer-)/.test(conversation || ""); }
+function besideTabOf(conversation) { return (conversation || "").indexOf("routine/") === 0 ? "routines" : "out"; }
+/** What names an open session on whatever opens it (data-opens): whose it is, the conversation, and for one run of a timed task the run. */
+function besideId(agentId, conversation, run) { return JSON.stringify([agentId, conversation, String(run || "")]); }
+/** What names a request to a teammate on its card and in the list: the conversation it was taken up in is known only once it is asked for. */
+function besideAskId(asked) { return "ask:" + (asked.id || asked.toId + ":" + asked.text); }
 
 /**
- * Reads a layer's record. While a read is out, what happens in the conversation waits: the snapshot says how things stood
- * at its cursor, and only what came after it is applied over it, so no word is lost and none is said twice.
+ * Opens a session on the right. "from" is the layer it was opened from inside of: it then goes on top of that one, and back
+ * leads there. Opened from anywhere else it stands on its tab's list. The same session asked for again is the one already open.
+ * "quiet" leaves the keyboard where it is: nobody pressed anything (a reload).
+ */
+function besideOpen(agentId, conversation, about, from, quiet) {
+  screenArrive();
+  var home = chat.agentId, inside = !!from && from.home === home && besideHolds(from), tab = inside ? from.tab : besideTabOf(conversation);
+  var stack = besideStack(home, tab), run = about && about.run ? String(about.run.run || "") : "", id = besideId(agentId, conversation, run);
+  if (inside) stack.length = stack.indexOf(from) + 1;
+  else stack.length = stack[0] && stack[0].id === id ? 1 : 0;
+  var layer = stack[stack.length - 1];
+  if (layer && layer.id === id) Object.keys(about || {}).forEach(function (key) { if (layer.about[key] === undefined || key === "question" || key === "landing") layer.about[key] = about[key]; });
+  else {
+    layer = { id: id, home: home, tab: tab, agentId: agentId, conversation: conversation, run: run, about: about || {},
+      entries: [], forks: [], live: null, pending: [], cursor: null, read: null, installed: null, again: false, stale: false, placed: false };
+    stack.push(layer);
+    besideRead(layer);
+  }
+  layer.focus = !quiet; layer.landed = false;
+  if (typeof closePanel === "function" && typeof panel !== "undefined" && panel.taskId) closePanel(); // a work's panel stands where this is read
+  screen2.open = true; screen2.tab = tab;
+  renderScreen();
+}
+/** One step back: to the session this was opened from, else to the tab's list. */
+function besideBack() {
+  var layer = besideShown();
+  if (!layer) return;
+  besideStack(layer.home, layer.tab).pop();
+  if (layer.tab === "out" && typeof sideOutStale === "function") sideOutStale(layer.home); // the list may have changed while it was covered
+  renderScreen();
+}
+
+/** The timed task a session is of: what it was opened with, and its name once the schedules are read. */
+function besideRoutine(layer) {
+  var had = layer.about.routine || { slug: layer.conversation.split("/").slice(1).join("/") };
+  if (had.name) return had;
+  var known = (settings.routines || []).filter(function (row) { return row.slug === had.slug && (!had.boxId || !row.boxId || row.boxId === had.boxId); })[0];
+  return known ? layer.about.routine = Object.assign({}, known, had) : had;
+}
+function besideName(layer) {
+  if (layer.about.label) return layer.about.label;
+  if (besideTabOf(layer.conversation) === "routines") {
+    var routine = besideRoutine(layer), name = routine.name || routine.slug || "";
+    return layer.run && layer.about.run.at ? name + " · " + runWhen(layer.about.run.at) : name;
+  }
+  var fork = layer.about.fork;
+  if (fork) return clip(fork.title || fork.brief || "", 60);
+  nameConversation(layer.agentId, layer.conversation, renderScreen);
+  return conversationLabel(layer.conversation);
+}
+/** Whether what happens in the conversation now is a later run's than the one being read. */
+function besidePast(layer) { return !!layer.run && nextRunKind(layer.about.run.outcome) !== "running"; }
+
+/**
+ * Reads a layer's record: one run of a timed task from the run's own record, a teammate's work as it was done, any other
+ * conversation as a conversation is read. While a conversation's read is out, what happens in it waits: the snapshot says how
+ * things stood at its cursor, and only what came after it is applied over it, so no word is lost and none is said twice.
  */
 function besideRead(layer) {
+  layer.stale = false;
   if (layer.read && layer.read.state === "loading") { layer.again = true; return; }
   if (layer.read) { layer.read.again(); return; }
+  var still = function () { return besideHolds(layer); };
   pageRead(layer, "read", function () {
     layer.pending = [];
-    return getJson("/api/transcript?sent=1&requests=1&sync=1&agent=" + encodeURIComponent(layer.agentId) + "&conversation=" + encodeURIComponent(layer.conversation));
-  }, function () { return besideHolds(layer); }, function () {
+    if (layer.run) return getJson("/api/schedules/runs/process?" + besideRunQuery(layer));
+    var whole = "&agent=" + encodeURIComponent(layer.agentId) + "&conversation=" + encodeURIComponent(layer.conversation);
+    return getJson("/api/transcript?sync=1" + (layer.agentId === layer.home && layer.conversation.indexOf("peer-") !== 0 ? "&sent=1&requests=1&unread=1" : "") + whole);
+  }, still, function () {
     var state = layer.read && layer.read.state;
-    if (state === "ready" && layer.installed !== layer.read) { layer.installed = layer.read; besideInstall(layer, layer.read.value); }
+    if (state === "ready" && layer.installed !== layer.read.value) { layer.installed = layer.read.value; besideInstall(layer, layer.read.value); }
     if (state !== "loading") {
       var waited = layer.pending; layer.pending = [];
       waited.forEach(function (row) { besideApply(layer, row.event, row.cursor); });
@@ -78,14 +128,37 @@ function besideRead(layer) {
     }
     renderScreen();
   });
+  // What the results ledger holds of a run is its own read, said as it stands over the thread (next-run-ui.ts).
+  if (layer.run) pageRead(layer.about, "delivered", function () {
+    return getJson("/api/schedules/results?" + besideRunQuery(layer) + "&limit=1").then(function (held) { return (held.results || [])[0] || null; });
+  }, still, renderScreen);
 }
-function besideInstall(layer, snapshot) {
-  var list = Array.isArray(snapshot) ? snapshot : snapshot.entries || [];
+function besideRunQuery(layer) {
+  var routine = layer.about.routine || {};
+  return "slug=" + encodeURIComponent(routine.slug || "") + "&boxId=" + encodeURIComponent(routine.boxId || "") + "&run=" + encodeURIComponent(layer.run);
+}
+/** Reads it again now where it can be seen, else when it is come back to. */
+function besideStale(layer) { if (besideShown() === layer) besideRead(layer); else layer.stale = true; }
+
+function besideInstall(layer, got) {
+  var list = Array.isArray(got) ? got : got.entries || [];
+  // Each entry says whose it is and where: what is drawn of it later (its files, its calls, a path in it) is asked of that conversation.
+  list.forEach(function (entry) { entry.agentId = layer.agentId; entry.conversation = layer.conversation; });
   layer.entries = sessionIsBackground(layer.conversation) ? forkWordsOnly(list) : list;
-  layer.cursor = chatCursor(snapshot.cursor);
-  layer.live = snapshot.live ? Object.assign({}, snapshot.live) : null;
+  if (layer.run) {
+    if (got.run) layer.about.run = got.run;
+    layer.about.elsewhere = !!got.elsewhere; layer.about.inferred = !!got.inferred; layer.about.coverage = got.coverage || ""; layer.about.brief = got.brief || "";
+    if (besidePast(layer)) layer.live = null;
+    return;
+  }
+  layer.cursor = chatCursor(got.cursor);
+  layer.live = got.live ? Object.assign({}, got.live) : null;
   if (layer.live) layer.live.doing = forkDoingText(layer.live.doing);
-  (snapshot.forks || []).forEach(function (fork) { besideForkIs(layer, fork); });
+  (got.forks || []).forEach(function (fork) { besideForkIs(layer, fork); });
+  if (typeof besideHeard === "function") besideHeard(layer);
+  if (layer.agentId === layer.home && besideShown() === layer && chatVisible() && chatUnread(next.agents[layer.agentId], layer.conversation)) {
+    postJson("/api/agents/viewed", { id: layer.agentId, conversation: layer.conversation }).then(function () { readAgain(["state"]); }, function () {}); // looked at, as a conversation in the middle is (seeChat)
+  }
 }
 /** One background run as it stands now: the layer's own, or one sent out of it. An older record does not replace a later one. */
 function besideForkIs(layer, fork) {
@@ -98,12 +171,14 @@ function besideForkIs(layer, fork) {
 /** An event of the stream, given to every session open on the right that it is about. The middle is told separately (chatEvent). */
 function besideEvent(event, cursor) {
   if (!event) return;
-  screen2.layers.forEach(function (layer) {
-    if (event.type === "reset") { layer.live = null; besideRead(layer); return; }
+  besideAll().forEach(function (layer) {
+    if (event.type === "reset") { layer.live = null; besideStale(layer); return; }
     if (event.agentId !== layer.agentId) return;
     var ofRun = event.type === "fork_update" && event.fork && (event.fork.child === layer.conversation || event.fork.parent === layer.conversation);
     if (!ofRun && (event.conversation || "main") !== layer.conversation) return;
-    if (layer.read && layer.read.state === "loading") layer.pending.push({ event: event, cursor: cursor });
+    if (besidePast(layer)) return;
+    // A run's own record has no place in the stream to be replayed from: what happens meanwhile is applied as it comes.
+    if (!layer.run && layer.read && layer.read.state === "loading") layer.pending.push({ event: event, cursor: cursor });
     else besideApply(layer, event, cursor);
   });
 }
@@ -113,86 +188,155 @@ function besideApply(layer, event, cursor) {
   var kind = event.type, live = layer.live;
   if (kind === "fork_update") { besideForkIs(layer, event.fork); renderScreen(); return; }
   if ((kind === "turn_failed" || kind === "turn_interrupted") && (event.scope || event.conversation === undefined)) return; // of no turn here (chatEvent)
-  if (kind === "turn_started") layer.live = { text: "", doing: "" };
-  else if (kind === "text" && typeof event.delta === "string") {
+  if (kind === "turn_started") {
+    storeStopOver(store, layer.agentId, layer.conversation);
+    layer.live = { text: "", doing: "", turnId: event.turnId, executionId: event.executionId };
+  } else if (kind === "text" && typeof event.delta === "string") {
     if (!live) live = layer.live = { text: "", doing: "" };
     if (!live.at) live.at = event.at;
     live.text = (live.text || "") + event.delta; besideSoon(); return;
   } else if (kind === "tool_start") {
     besideSaid(layer, { aside: true, live: true });
-    layer.live = { text: "", doing: forkDoingText(event.phrase) || event.tool || "", step: true };
+    layer.live = { text: "", doing: forkDoingText(event.phrase) || event.tool || "", step: true, turnId: live && live.turnId, executionId: live && live.executionId };
   } else if (kind === "turn_finished" || kind === "turn_failed" || kind === "turn_interrupted") {
-    besideSaid(layer, {}); layer.live = null; besideRead(layer);
-  } else if (storeRecordEvent(kind)) { besideRead(layer); return; }
+    besideSaid(layer, {}); layer.live = null; storeStopOver(store, layer.agentId, layer.conversation); besideStale(layer);
+  } else if (kind === "surface" || storeRecordEvent(kind)) { besideStale(layer); return; }
   else return;
+  if (layer.live && !layer.live.executionId && event.executionId && (!layer.live.turnId || layer.live.turnId === event.turnId)) layer.live.executionId = event.executionId;
   renderScreen();
 }
 /** What it was saying stays said until the record that holds it is read. */
 function besideSaid(layer, more) {
   var text = layer.live && String(layer.live.text || "").trim();
-  if (text) layer.entries = layer.entries.concat([Object.assign({ kind: "text", role: "assistant", text: text, messageAt: layer.live.at }, more)]);
+  if (text) layer.entries = layer.entries.concat([Object.assign({ kind: "text", role: "assistant", text: text, messageAt: layer.live.at, agentId: layer.agentId, conversation: layer.conversation }, more)]);
 }
 /** Words as they come are drawn at most once a frame, and only they are: the record above keeps its folds and what the reader selected. */
 function besideSoon() {
   if (screen2.layerFrame) return;
   screen2.layerFrame = requestAnimationFrame(function () {
     screen2.layerFrame = 0;
-    var agent = next.agents[chat.agentId], layer = besideTop(agent), body = $("screen-body"), old = body && body.querySelector("[data-beside-live]");
-    if (!layer || !old || body.firstChild.dataset.beside !== besideKey(layer)) { renderScreen(); return; }
+    var layer = besideShown(), body = $("screen-body"), old = body && body.querySelector("[data-beside-live]");
+    if (!layer) return;
+    if (!old || body.firstChild.dataset.beside !== layer.id) { renderScreen(); return; }
     var atEnd = besideAtEnd(body);
-    old.replaceWith(besideLive(agent, layer));
+    old.replaceWith(besideLive(layer));
     if (atEnd) body.scrollTop = body.scrollHeight;
   });
 }
 function besideAtEnd(body) { return body.scrollHeight - body.scrollTop - body.clientHeight < 80; }
 
 /** What it is saying and doing now, or an empty place for it. */
-function besideLive(agent, layer) {
-  var box = el("div", "beside-live"), live = layer.live;
+function besideLive(layer) {
+  var box = el("div", "beside-live"), live = layer.live, agent = next.agents[layer.agentId] || {};
   box.dataset.besideLive = "1"; box.hidden = !live;
   if (!live) return box;
-  if (live.text) box.appendChild(bubble({ role: "assistant", text: live.text, messageAt: live.at }, true));
+  if (live.text) box.appendChild(bubble({ role: "assistant", text: live.text, messageAt: live.at, agentId: layer.agentId, conversation: layer.conversation }, true));
   var bar = el("div", "livebar");
   bar.appendChild(el("span", "dot"));
-  bar.appendChild(el("span", "live-text", live.doing ? t("ui.next.chat.doingStep", { step: live.doing }) : t("ui.next.chat.working", { name: agent.name })));
+  bar.appendChild(el("span", "live-text", storeStopping(store, layer.agentId, layer.conversation) ? t("ui.next.chat.stopping")
+    : live.doing ? t("ui.next.chat.doingStep", { step: live.doing }) : t("ui.next.chat.working", { name: agent.name || "" })));
   box.appendChild(bar);
   return box;
 }
 
-function besideThread(agent, layer) {
-  var thread = el("div", "thread");
-  drawEntries(thread, layer.entries, null, layer.conversation);
-  thread.appendChild(besideLive(agent, layer));
+function besideThread(layer) {
+  var thread = el("div", "thread"), entries = typeof besideSent === "function" ? besideSent(layer) : layer.entries;
+  drawEntries(thread, entries, null, layer.conversation, layer);
+  if (typeof besideWaits === "function") besideWaits(layer).forEach(function (card) { thread.appendChild(card); }); // what waits on the person in it (next-beside-say-ui.ts)
+  thread.appendChild(besideLive(layer));
   if (layer.forks.length) {
     var strip = el("div", "fork-strip");
-    layer.forks.forEach(function (fork) { strip.appendChild(renderForkChip(fork, function () { besideFork(fork, layer.agentId); })); });
+    layer.forks.forEach(function (fork) { strip.appendChild(renderForkChip(fork, function () { openForkPage(fork, layer); })); });
     thread.appendChild(strip);
   }
   return thread;
 }
 
+/** What stands over the record: what the run is, where it came from, and the way to that place in the conversation in the middle. */
+function besideHead(layer) {
+  var out = [], about = layer.about, first = besideStack(layer.home, layer.tab)[0] === layer, agent = next.agents[layer.agentId];
+  // Only for what the main conversation holds a card of: anything else came from the session the back line names, or from a list.
+  if (first && (about.asked ? about.askedIn === "main" : about.fork && about.fork.parent === "main")) {
+    var from = el("div", "beside-from", t("ui.next.screen.fromMain")), go = el("button", "act", t("ui.next.screen.locate"));
+    go.type = "button"; go.dataset.locate = "1";
+    go.addEventListener("click", function () { besideLocate(layer); });
+    from.appendChild(go); out.push(from);
+  }
+  if (layer.run && pageReadHas(layer.read)) {
+    out.push(runHead(about));
+    var whole = el("button", "act", t("ui.next.session.whole"));
+    whole.type = "button"; whole.dataset.whole = "1";
+    whole.addEventListener("click", function () { besideOpen(layer.agentId, layer.conversation, { routine: about.routine }, layer); });
+    var line = el("div", "beside-from"); line.appendChild(whole); out.push(line);
+  }
+  if (about.fork) out.push(forkHead(agent, about.fork));
+  return out;
+}
+/** Brings what opened this into view in the middle, and marks it for a moment. Nothing else of the middle changes. */
+function besideLocate(layer) {
+  var view = $("view"), node = Array.prototype.filter.call(view.querySelectorAll("[data-opens]"), function (one) { return besideIs(layer, one.dataset.opens); })[0];
+  if (!node) { toast(t("ui.next.screen.locateGone")); return; }
+  node.scrollIntoView({ block: "center" });
+  if (typeof syncChatScrollMode === "function") syncChatScrollMode(view, "reading");
+  next.scrollTop = view.scrollTop;
+  node.classList.add("beside-flash");
+  setTimeout(function () { node.classList.remove("beside-flash"); }, 1700);
+}
+
+/** Whether a name on a card or a row is this session's. */
+function besideIs(layer, id) { return layer.id === id || (!!layer.about.asked && layer.about.asked === id); }
+/** Marks, in the conversation and in the lists, what is open on the right: the same mark in both places, gone from both together. */
+function besideMarks() {
+  if (typeof document === "undefined" || !document.querySelectorAll) return;
+  var open = screen2.open && chat.agentId ? besidePlace(chat.agentId).open : {};
+  var tops = Object.keys(open).map(function (tab) { return open[tab][open[tab].length - 1]; }).filter(Boolean);
+  document.querySelectorAll("[data-opens]").forEach(function (node) {
+    var on = tops.some(function (layer) { return besideIs(layer, node.dataset.opens); }), mark = node.querySelector(".opened-mark");
+    if (on) node.dataset.opened = "1"; else delete node.dataset.opened;
+    if (on && !mark) node.appendChild(el("span", "opened-mark", t("ui.next.screen.opened"))); else if (!on && mark) mark.remove();
+  });
+}
+
 /**
  * Draws the session on top into the pane. Redrawn whenever something changes, so what the reader has open, where they are
- * and what holds the keyboard are put back; somebody reading the end is kept at the end.
+ * and what holds the keyboard are put back; somebody reading the end is kept at the end. A session is first shown at its
+ * end, one run of a timed task at its beginning; one come back to is where it was left (renderScreen).
  */
-function besideDraw(body, agent, layer) {
-  var key = besideKey(layer), was = body.firstChild, same = !!was && !!was.dataset && was.dataset.beside === key;
-  var kept = same ? keepEdits(body) : null, top = body.scrollTop, atEnd = !same || besideAtEnd(body);
+function besideDraw(body, layer) {
+  var was = body.firstChild, same = !!was && !!was.dataset && was.dataset.beside === layer.id;
+  var kept = same ? keepEdits(body) : null, top = body.scrollTop, atEnd = same && besideAtEnd(body), ready = pageReadHas(layer.read);
   var onBack = same && !!document.activeElement && document.activeElement.className === "beside-back";
-  var box = el("section", "beside-session"), bar = el("div", "beside-bar"), under = screen2.layers[layer.depth - 1];
-  box.dataset.beside = key;
+  var box = el("section", "beside-session"), bar = el("div", "beside-bar"), stack = besideStack(layer.home, layer.tab), under = stack[stack.indexOf(layer) - 1];
+  box.dataset.beside = layer.id;
   var back = el("button", "beside-back", "‹ " + t("ui.next.screen.backTo", { where: under ? besideName(under) : t("ui.next.screen." + layer.tab) }));
   back.type = "button"; back.title = back.textContent;
   back.addEventListener("click", besideBack);
   bar.appendChild(back); bar.appendChild(el("span", "beside-here", besideName(layer))); box.appendChild(bar);
-  if (layer.about.fork) box.appendChild(forkHead(agent, layer.about.fork));
+  besideHead(layer).forEach(function (node) { box.appendChild(node); });
   var unread = pageReadNote(layer.read);
-  if (unread && (layer.read.state === "failed" || !pageReadHas(layer.read))) box.appendChild(unread);
-  box.appendChild(besideThread(agent, layer));
-  if (sessionIsBackground(layer.conversation)) box.appendChild(el("p", "session-note", t("ui.next.session.backgroundNote")));
+  if (unread && (layer.read.state === "failed" || !ready)) box.appendChild(unread);
+  box.appendChild(besideThread(layer));
+  var note = sessionIsBackground(layer.conversation) ? t("ui.next.session.backgroundNote") : layer.about.asked || layer.conversation.indexOf("peer-") === 0
+    ? t("ui.next.session.askedNote", { name: (next.agents[layer.agentId] || {}).name || "" }) : "";
+  if (note) box.appendChild(el("p", "session-note", note));
   body.replaceChildren(box);
   if (kept) restoreEdits(body, kept);
-  body.scrollTop = atEnd ? body.scrollHeight : top;
+  if (!layer.placed) { body.scrollTop = layer.run ? 0 : body.scrollHeight; layer.placed = ready; }
+  else body.scrollTop = atEnd ? body.scrollHeight : top;
+  if (ready && !layer.landed) { layer.landed = true; besideLand(body, layer); }
   if (layer.focus || onBack) { layer.focus = false; back.focus({ preventScroll: true }); }
+}
+/** What a press asked this session to show: a question that waits in it, or the message a teammate's request came as. Once per press. */
+function besideLand(body, layer) {
+  var want = layer.about.landing, node = null;
+  if (layer.about.question) node = Array.prototype.filter.call(body.querySelectorAll("[data-question-id]"), function (one) { return one.dataset.questionId === layer.about.question; })[0];
+  else if (want) {
+    var at = delegationAt(layer.entries, want.from, want.text), key = at < 0 ? "" : "peer:" + layer.conversation + ":" + (layer.entries[at].at || at);
+    node = key && Array.prototype.filter.call(body.querySelectorAll("details.fold"), function (one) { return one.dataset.foldKey === key; })[0];
+    if (node) node.open = true;
+    else if (layer.conversation === "main") toast(t("ui.next.session.delegationNotFound", { name: want.to })); // its own conversation opens with the request
+  }
+  if (!node) return;
+  node.classList.add("landed"); node.scrollIntoView({ block: "center" });
 }
 `;

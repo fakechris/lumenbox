@@ -23,6 +23,7 @@ import { NEXT_RUN_CSS, NEXT_RUN_JS } from "./next-run-ui.ts";
 import { NEXT_DELEGATE_JS } from "./next-delegate-ui.ts";
 import { NEXT_FOLD_CSS, NEXT_FOLD_JS } from "./next-fold-ui.ts";
 import { NEXT_BESIDE_CSS, NEXT_BESIDE_JS } from "./next-beside-ui.ts";
+import { NEXT_BESIDE_SAY_CSS, NEXT_BESIDE_SAY_JS } from "./next-beside-say-ui.ts";
 import { NEXT_SESSION_CSS } from "./next-session-ui.ts";
 import { NEXT_CONTEXT_VIEW_CSS, NEXT_CONTEXT_VIEW_JS } from "./next-context-view-ui.ts";
 import { NEXT_SIDE_TABS_CSS, NEXT_SIDE_TABS_JS } from "./next-side-tabs-ui.ts";
@@ -643,6 +644,7 @@ ${NEXT_FOLD_CSS}
 ${NEXT_CONTEXT_VIEW_CSS}
 ${NEXT_SIDE_TABS_CSS}
 ${NEXT_BESIDE_CSS}
+${NEXT_BESIDE_SAY_CSS}
 #member > header .x { margin-left: auto; }
 #panel-who { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .panel > header .x { font-size: 20px; color: var(--muted); width: 28px; margin-left: auto; flex: none; }
@@ -778,7 +780,6 @@ ${NEXT_ACCOUNT_HTML}
   <div class="jumpbar" id="jump-bar" hidden><div class="inner"><button type="button" class="jump-btn" id="chat-jump"></button></div></div>
   <div class="dockbar" id="dock" hidden></div>
   <div class="bg-work-bar" id="bg-work-bar" role="status" hidden></div>
-  <div class="session-note" id="session-note" hidden></div>
   <div class="composer" id="composer" hidden>
     <div class="picker" id="composer-menu" hidden></div>
     <div class="reply-to" id="reply-to" hidden></div>
@@ -813,6 +814,7 @@ ${NEXT_ACCOUNT_HTML}
     <button class="x" id="screen-close" aria-label="{{ui.next.act.close}}">×</button>
   </header>
   <div class="screen-body" id="screen-body"></div>
+  <div class="beside-say" id="screen-say" hidden></div>
 </aside>
 <div class="need-scrim" id="need-scrim" hidden></div>
 <div class="need-focus" id="need-focus" role="dialog" aria-modal="true" hidden></div>
@@ -892,6 +894,7 @@ ${NEXT_DELEGATE_JS}
 ${NEXT_CONTEXT_VIEW_JS}
 ${NEXT_SIDE_TABS_JS}
 ${NEXT_BESIDE_JS}
+${NEXT_BESIDE_SAY_JS}
 ${NEXT_FILES_JS}
 ${NEXT_SETTINGS_WORKSPACE_JS}
 ${NEXT_SETTINGS_JS}
