@@ -116,8 +116,11 @@ function besideRoutine(layer) {
   var had = layer.about.routine || { slug: layer.conversation.split("/").slice(1).join("/") };
   if (had.name) return had;
   if (!settings.routines) sideRoutinesRead({ id: layer.home });
-  var known = (settings.routines || []).filter(function (row) { return row.slug === had.slug && (!had.boxId || !row.boxId || row.boxId === had.boxId); })[0];
-  return known ? layer.about.routine = Object.assign({}, known, had) : had;
+  var matches = (settings.routines || []).filter(function (row) {
+    return row.slug === had.slug && row.runnerId === layer.agentId && (!had.boxId || row.boxId === had.boxId);
+  });
+  // A refresh can change which schedules match. Keep the address separate from the displayed name.
+  return matches.length === 1 ? Object.assign({}, matches[0], had) : had;
 }
 function besideName(layer) {
   var asked = !layer.about.label && layer.about.asked ? delegationNamed(layer.about.asked) : null; // after a reload the conversation says what was asked

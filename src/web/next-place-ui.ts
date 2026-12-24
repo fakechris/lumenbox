@@ -19,7 +19,7 @@ function sideRef(layer) {
 function sideRefLayer(ref, under) {
   if (!ref || !ref.session || !(besideOwn(ref.session) || ref.of)) return null;
   var about = ref.run && ref.routine ? { routine: { slug: ref.routine, boxId: ref.box || "" }, run: { run: ref.run } } : {};
-  if (ref.asked && ref.of && !ref.run) about.claim = { id: ref.asked, from: under || "main" }; // only a teammate's work answers a request, and the host says which (besideClaim)
+  if (ref.asked && ref.of && ref.of !== chat.agentId && !ref.run) about.claim = { id: ref.asked, from: under || "main" }; // only a teammate's work answers a request, and the host says which (besideClaim)
   return { agentId: ref.of || chat.agentId, conversation: ref.session, about: about };
 }
 /** Where the reader is, in the middle and on the right. The same again means they have not gone anywhere since, nor gone and come back. */
