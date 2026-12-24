@@ -194,7 +194,24 @@ function placeDock(dock, agent) {
 var chatJump = { saved: null, landed: false, count: -1, unseen: 0 };
 var JUMP_SHOW_GAP = 200;
 /** Single source of truth for chat viewport scroll mode: "follow" (at bottom) vs "reading" (scrolled up). */
-var chatScroll = { mode: "follow", anchor: null };
+var chatScroll = { mode: "follow", anchor: null, hand: false, left: false };
+
+/**
+ * A message sent takes the view to the end once the record holds it (\`chat.jump\`), unless the person scrolled up meanwhile:
+ * then they are reading, and stay (INV-3544). A scroll alone does not say whose it is, as a redraw and a narrower window
+ * scroll too: \`hand\` is whether the person's own hand was on it since Send. Where the view was then says nothing: a browser
+ * scrolls first and tells the page of the wheel after.
+ */
+function chatSent() { chatScroll.hand = false; chatScroll.left = false; }
+function chatHand(event) {
+  var view = $("view"), at = event.target, kind = event.type;
+  if (kind === "keydown" ? ["ArrowUp", "PageUp", "Home", " "].indexOf(event.key) >= 0 && !(at && /^(INPUT|TEXTAREA|SELECT)$/.test(at.tagName))
+    : kind === "pointerdown" ? at === view // on the view itself: its scroll bar
+    : view.contains(at) && !(kind === "wheel" && event.deltaY >= 0)) chatScroll.hand = true;
+}
+function chatScrolled() {
+  if (chatScroll.mode === "reading" && chatScroll.hand) { chatScroll.left = true; chat.jump = false; }
+}
 
 function chatIsAtEnd(view) {
   return !view || view.scrollHeight - view.scrollTop - view.clientHeight < 80;
@@ -320,7 +337,8 @@ function dockStart() {
     }
   };
   var syncJump = function () { if (typeof renderChatJump === "function") renderChatJump(view); };
-  view.addEventListener("scroll", function () { syncMode(); syncJump(); });
+  view.addEventListener("scroll", function () { syncMode(); if (typeof chatScrolled === "function") chatScrolled(); syncJump(); });
+  ["wheel", "touchmove", "pointerdown", "keydown"].forEach(function (kind) { if (typeof chatHand === "function") document.addEventListener(kind, chatHand, { capture: true, passive: true }); });
   syncMode("follow");
   if (jump && jump.addEventListener && typeof pressChatJump === "function") jump.addEventListener("click", pressChatJump);
   if (window.ResizeObserver) new ResizeObserver(function () {

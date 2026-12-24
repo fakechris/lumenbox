@@ -300,7 +300,9 @@ function resultActs(box, row, card) {
     input.placeholder = t("ui.next.panel.changesPlaceholder"); input.dataset.editKey = "result:" + row.id + ":changes";
     send.addEventListener("click", function () {
       if (!input.value.trim()) return;
-      postJson("/api/tasks/update", { id: row.id, status: "doing", note: input.value.trim() }).then(function () { chat.changing = ""; toast(t("ui.next.done.sent", { name: maker })); readAgain(["attention", "state"], row.id); }, failed);
+      postJson("/api/tasks/update", { id: row.id, status: "doing", note: input.value.trim() }).then(function () {
+        chat.changing = ""; laterClose(row.id); toast(t("ui.next.done.sent", { name: maker })); readAgain(["attention", "state"], row.id);
+      }, failed);
     });
     back.addEventListener("click", function () { chat.changing = ""; render(); });
     box.appendChild(input); acts.appendChild(send); acts.appendChild(back); box.appendChild(acts);

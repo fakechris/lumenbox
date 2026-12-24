@@ -657,6 +657,7 @@ function renderThread(view) {
   view.appendChild(thread);
   if (next.keptView) { restoreEdits(view, next.keptView); next.keptView = null; } // open what was open before anything measures (render)
   if (focusTopic(view)) {
+    chat.jump = false; // brought to the topic: a jump still owed would take them from it with the next redraw (INV-3544)
     focusAnchor(view);
     if (!chat.anchor) { chat.focus = ""; chat.focusAsked = ""; }
     return;
@@ -869,7 +870,7 @@ async function sendMessage(now) {
   var said = quote ? messageQuoteBody(quote, to ? to.text : text) : to ? to.text : text;
   if (!said && !files) return;
   var stillHere = function () { return next.view === "chat" && chatTarget() === key; };
-  chatComposer.pending.add(key); chatComposer.notices.delete(key); renderChatSend();
+  chatComposer.pending.add(key); chatComposer.notices.delete(key); renderChatSend(); if (typeof chatSent === "function") chatSent();
   try {
     if (navigator.onLine !== false && !await composerCanSend(agent)) return;
     if (!stillHere() || watchOnly() || chatDraft(key) !== draft || (chatComposer.quotes.get(key) || null) !== quote) return;
@@ -899,7 +900,7 @@ async function sendMessage(now) {
       if (stillHere() && to) openChat(agent);
     }
     if (typeof clearChatJump === "function") clearChatJump();
-    if (!reply && stillHere()) { chat.jump = true; loadThread(); }
+    if (!reply && stillHere()) { chat.jump = typeof chatScroll === "undefined" || !chatScroll.left; loadThread(); }
   } finally {
     chatComposer.pending.delete(key); renderChatSend();
   }
