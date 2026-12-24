@@ -46,7 +46,7 @@ export function aggregateParts(names, parts, langs = LANGS) {
   for (const { part, walked, failed } of parts) {
     if (failed > 0) problems.push(`part ${part.index}/${part.total} had ${failed} failure(s)`);
     for (const { lang, step, outcome } of walked) {
-      if (outcome === "skipped") problems.push(`skipped, not walked: ${key(lang, step)}`);
+      if (outcome !== "ok") problems.push(`${outcome ?? "no outcome"}, not ok: ${key(lang, step)}`);
       by.set(key(lang, step), [...(by.get(key(lang, step)) ?? []), part.index]);
     }
   }

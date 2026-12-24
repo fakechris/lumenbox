@@ -241,7 +241,9 @@ installers with three packages in node_modules and every new user's first launch
    where another step ran it: CI walks it in two jobs beside the layout check (`--part 1/2`, `--part 2/2`,
    INV-3539), and `walk-parts` fails unless every step ran in one of them and only one, in each language.
    The second half begins at the step marked `partStart`, on a fresh server, so a step from there on may
-   not need what an earlier one left behind. To see that
+   not need what an earlier one left behind. What the two halves do not check: that the first half's
+   messages are still there, once and in order, through the second half. Only the walk in one piece holds
+   that, which is `npm run walk` without `--part` and what `release:check` runs. To see that
    it still catches what it was written for, run it against the 0.4.14 tag with
    `npm run walk -- --root <a detached worktree of v0.4.14 with node_modules linked>`.
 3. **Build the app** (`npm run dist:mac`, …), and upload only artifacts the check above

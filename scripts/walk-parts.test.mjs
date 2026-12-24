@@ -34,9 +34,12 @@ test("a step walked twice fails", () => {
   assert.match(problems([first, second]), /walked more than once \(parts 1, 2\): zh /);
 });
 
-test("a skipped step, a failure, and a part missing or reported twice each fail", () => {
-  const skipped = summary(1); skipped.walked[0].outcome = "skipped";
-  assert.match(problems([skipped, summary(2)]), /skipped, not walked: zh /);
+test("a step that is not ok, a failure, and a part missing or reported twice each fail", () => {
+  // Each on its own, with the part's own count of failures at 0: the count is not what says a step went well.
+  for (const outcome of ["skipped", "failed", "something else", undefined]) {
+    const first = summary(1); first.walked[0].outcome = outcome;
+    assert.equal(problems([first, summary(2)]), `${outcome ?? "no outcome"}, not ok: zh ${first.walked[0].step}`);
+  }
   assert.match(problems([{ ...summary(1), failed: 1 }, summary(2)]), /part 1\/2 had 1 failure/);
   assert.match(problems([summary(1)]), /part 2\/2 reported 0 times/);
   assert.match(problems([summary(1), summary(2), summary(2)]), /part 2\/2 reported 2 times/);
