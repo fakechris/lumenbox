@@ -1215,7 +1215,7 @@ function pageFunction(name: string, globals: Record<string, unknown>, locale: "z
     throw new Error(`${wanted} does not end`);
   };
   // What every page function asks about the page it is on (next-session-ui.ts): the page's own, unless the test gives its own.
-  const scope = ["consentHistory", "sessionRunId", "sessionIsMain", "sessionShows", "sessionHolds", "workedFor", "stepsFold", "stepLine", "stepWhole", "stepLooks", "stepsAt", "stepsKey", "stepsOrigin"].filter(one => one !== name && !(one in globals)).map(source).join("\n");
+  const scope = ["consentHistory", "besideOwn", "sessionIsMain", "sessionShows", "sessionHolds", "workedFor", "stepsFold", "stepLine", "stepWhole", "stepLooks", "stepsAt", "stepsKey", "stepsOrigin"].filter(one => one !== name && !(one in globals)).map(source).join("\n");
   // Inside a function of their own: declared at the top they would become properties of the globals a test hands on to the next call.
   return vm.runInNewContext(`(function () { ${scope}\nreturn (${source(name)}); })()`, withWork(globals)) as (...args: unknown[]) => unknown;
 }
@@ -1229,6 +1229,7 @@ function withWork(globals: Record<string, unknown>): Record<string, unknown> {
   // A person's action reads again only the lists it changes (`readAgain`, INV-2853): a test that stands in for the read with `refreshSoon` is asked the same.
   if (!("readAgain" in globals) && typeof globals.refreshSoon === "function") Object.defineProperty(globals, "readAgain", { value: () => (globals.refreshSoon as () => void)(), enumerable: true });
   // The forms a person has open are held in the page's store (store.ui.forms, INV-2853): a test with no store of its own has none open.
+  if (!("chat" in globals)) Object.defineProperty(globals, "chat", { value: {}, enumerable: true, writable: true });
   if (!("store" in globals)) Object.defineProperty(globals, "store", { value: { ui: { forms: {} } }, enumerable: true });
   return globals;
 }
@@ -2899,7 +2900,7 @@ test("sandbox file links open in the current conversation's Files pane with rend
       setTimeout: (run: () => void, delay: number) => { timers.push({ run, delay }); return timers.length; },
       renderScreen() {},
     };
-    const functions = pageFunctions(["screenBox", "fileHref", "loadFiles", "openSandboxFile", "selectScreenFile", "previewKind", "fileErrorText", "fileResponseCode", "revokePreviewObjectUrl", "previewBlock", "keepPreviewContext", "resolvePreviewImages", "filesParentButton", "filesBlock", "fileTypeKind", "fileTypeIcon"], globals);
+    const functions = pageFunctions(["screenBox", "fileHref", "loadFiles", "openSandboxFile", "selectScreenFile", "previewKind", "fileErrorText", "fileResponseCode", "revokePreviewObjectUrl", "previewBlock", "keepPreviewContext", "resolvePreviewImages", "filesParentButton", "filesBlock", "fileVia", "previewBack", "closeScreenFile", "fileTypeKind", "fileTypeIcon"], globals);
     const ui = {
       loadFiles: functions.loadFiles!,
       openSandboxFile: functions.openSandboxFile!,
@@ -3368,17 +3369,17 @@ test("the box update's backup is unticked unless the server says otherwise, and 
   assert.equal(draw({ state: {}, backupByDefault: true }).find(node => node.type === "checkbox")!.checked, true, "the server's default, whatever it is");
 });
 
-test("the files beside a page are that page's: a session shows its own work's report, a run none of the conversation's, and no two pages share a drawing", () => {
+test("the files beside a page are that page's: a topic shows its own work's report, and no two pages share a drawing", () => {
   // INV-3300 review: "this conversation's files" showed the main conversation's delivery beside a timed task's page, under one cache key.
   const rows = [
     { id: "T-main", assigneeId: "sec", report: { at: "1" } },
     { id: "T-b", assigneeId: "sec", conversation: "routine/b", report: { at: "2" } },
     { id: "T-other", assigneeId: "ada", report: { at: "3" } },
   ];
-  const at = { conversation: "main", run: "" };
+  const at = { conversation: "main" };
   const globals: Record<string, unknown> = {
     taskRows: () => rows, screen2: { reviewRef: "" }, collectThreadDiffs: () => [], extractEntityRefs: () => [],
-    chat: at, sessionRunId: () => at.run, chatTarget: () => JSON.stringify(["sec", at.conversation, at.run]),
+    chat: at, chatTarget: () => JSON.stringify(["sec", at.conversation]),
   };
   globals.reviewTasks = pageFunction("reviewTasks", globals); globals.matchReviewTask = pageFunction("matchReviewTask", globals);
   const tasks = globals.reviewTasks as (agent: unknown) => { id: string }[], signature = pageFunction("reviewSignature", globals) as (agent: unknown) => string;
@@ -3390,9 +3391,6 @@ test("the files beside a page are that page's: a session shows its own work's re
   const session = signature(sec);
   assert.notEqual(session, main, "two pages are two drawings");
   assert.match(session, /T-b/); assert.doesNotMatch(session, /T-main/);
-  at.run = "r1";
-  assert.equal(tasks(sec).length, 0, "work records its conversation, not its run: beside one run it is not offered as that run's");
-  assert.notEqual(signature(sec), session);
 });
 
 test("a sandbox update's log shows every line kept, follows the newest, and stays where the person scrolled to across redraws", () => {
@@ -4807,7 +4805,7 @@ test("inline parallel worker pills, idle background summary bar, and the head ov
     chat, next: { view: "chat" }, screen2,
     watchOnly: () => false,
     render: () => {}, renderScreen: () => {}, toast: () => {}, failed: () => {},
-    chatTarget: () => '["ada","main"]',
+    chatTarget: () => '["ada","main"]', besideId: (...ids: string[]) => ids.join("/"), besideOwn: (id: string) => id.startsWith("fork/"),
     setChatDraft: (_k: string, v: string) => { composerInput.value = v; },
     getJson: (url: string) => {
       transcriptUrls.push(url);
@@ -5539,23 +5537,15 @@ test("a press on the row lands on the message the reply answers, where its bubbl
   assert.deepEqual(JSON.parse(JSON.stringify([opened, chat.anchor])), [["ada"], { message: "m-1" }], "the conversation opens anchored on that message, by its id");
 });
 
-test("a consent a routine's run asked for opens the routine's own page, where its card is answered (INV-3382)", () => {
+test("a consent a routine's run asked for opens the routine's own conversation on the right, where its card is answered (INV-3382)", () => {
   const item = { kind: "approval", ref: "ap-2", agentId: "ada", at: { agentId: "ada", conversation: "routine/nightly" } };
   const chat: Record<string, unknown> = { agentId: "bob", conversation: "main", session: null };
   const opened: unknown[] = [];
   const landOn = pageFunction("landOn", { chat, need: {}, questionWaits: () => true, isTask: () => false, render: () => {}, failed: () => {}, t: (key: string) => key,
     openChat: (id: string) => { opened.push(["chat", id]); }, showConversation: (id: string, conversation: string) => { opened.push(["topic", id, conversation]); },
-    openSession: (id: string, conversation: string, about: unknown) => { opened.push(["session", id, conversation, about]); Object.assign(chat, { agentId: id, conversation, session: about }); } });
+    openSession: (id: string, conversation: string, about: unknown) => { opened.push(["session", id, conversation, about]); } });
   landOn(item);
-  assert.deepEqual(JSON.parse(JSON.stringify(opened)), [["session", "ada", "routine/nightly", { routine: { slug: "nightly" } }]]);
-  // On that page the consent is an entry of the pill, with the card the page holds for it; on the main conversation it is not.
-  const sessionRunId = pageFunction("sessionRunId", { chat }), sessionShows = pageFunction("sessionShows", { chat, sessionRunId });
-  const entries = () => (pageFunction("listedEntries", { next: { mine: [item] }, sessionShows, entryFor: () => null, itemEntryId: () => "need:approval:ap-2",
-    itemAgent: () => "ada", itemConversation: pageFunction("itemConversation", { itemRow: () => null }),
-    itemCard: (row: { ref: string }) => ({ id: row.ref, node: "the card" }) }) as (agent: unknown, standing: unknown[]) => { id: string; node: string }[])({ id: "ada" }, []);
-  assert.deepEqual(JSON.parse(JSON.stringify(entries())), [{ id: "ap-2", node: "the card" }]);
-  chat.conversation = "main";
-  assert.equal(entries().length, 0);
+  assert.deepEqual(JSON.parse(JSON.stringify(opened)), [["session", "ada", "routine/nightly", {}]]);
 });
 
 test("the empty sandbox exposes the same creation flow only to drivers (INV-3015)", () => {

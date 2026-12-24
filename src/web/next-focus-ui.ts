@@ -227,6 +227,7 @@ function renderSideNeeds() {
         // Neither: it is in its agent's conversation, as an entry of the pill (INV-2871); open that entry. Never a press that shows nothing.
         var targetAgent = itemAgent(item), targetConv = itemConversation(item);
         if (!targetAgent) { showInboxRow(item); return; }
+        if (typeof besideOwn === "function" && besideOwn(targetConv)) { showConversation(targetAgent, targetConv); return; } // on the right, with what waits there
         if (targetConv !== "main" && typeof showConversation === "function") showConversation(targetAgent, targetConv); else openChat(targetAgent);
         var agent = next.agents[chat.agentId], entry = agent ? entryFor(dockEntries(agent), item) : null;
         // No entry of the pill stands for it in the conversation that opened: its row of the inbox, never a chat that says nothing (INV-3239).

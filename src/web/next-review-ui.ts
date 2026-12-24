@@ -136,7 +136,7 @@ function matchReviewTask(mine, ref) {
   })[0] || null;
 }
 
-/** The work whose report and files stand beside this page: the agent's, and in a session what that page holds (sessionHolds: beside one run, none). */
+/** The work whose report and files stand beside this page: the agent's, and in a topic that topic's (sessionHolds). */
 function reviewTasks(agent) { return taskRows().filter(function (row) { return agent && row.assigneeId === agent.id && sessionHolds(row); }); }
 
 /** Stable signature for the Review tab so streaming chat deltas do not tear down expanded files or scroll position. */

@@ -107,7 +107,7 @@ function planFeedback(card, todos) {
   cancel.addEventListener("click", function () { if (!form.pending) { delete store.ui.forms[key]; render(); } });
   send.addEventListener("click", async function () {
     function current() {
-      return next.view === "chat" && !chat.session && !watchOnly() && chatTarget() === target &&
+      return next.view === "chat" && !watchOnly() && chatTarget() === target &&
         store.ui.forms[key] === form && JSON.stringify(chat.plan && chat.plan.todos) === version && planIsMine();
     }
     if (send.disabled || form.pending || !current()) return;

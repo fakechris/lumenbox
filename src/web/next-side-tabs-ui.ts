@@ -86,13 +86,13 @@ function sideRoutinesRead(agent) {
   return visit;
 }
 
-/** One run of a timed task: when, how it ended and what it said. It opens that run in the middle. */
+/** One run of a timed task: when, how it ended and what it said. It opens that run over this list. */
 function sideRunRow(agent, routine, run) {
   var row = el("div", "kid"), open = el("button", "open"), kind = nextRunKind(run.outcome);
   open.type = "button";
   open.appendChild(el("div", "title", runWhen(run.at)));
   open.appendChild(el("div", "why", [runOutcome(run), clip(run.text || run.reason || "", 80)].filter(Boolean).join(" · ")));
-  if (chat.agentId === (run.agentId || agent.id) && sessionRunId() === String(run.run || "")) row.dataset.here = "1";
+  if (runHasPage(run)) row.dataset.opens = besideId(run.agentId, run.conversation, run.run); // marked while it is open (besideMarks)
   // Opened as the timed tasks page opens it (openRun, next-auto-ui.ts): its own page, or its agent's chat for an older run.
   open.addEventListener("click", function () { openRun(routine, run); });
   row.appendChild(open);
@@ -166,6 +166,7 @@ function dispatchedTab(agent) {
     open.appendChild(el("div", "title", clip(one.asked.text || t("ui.next.screen.outAsked", { name: one.asked.to }), 80)));
     open.appendChild(el("div", "why", [state, t("ui.next.screen.outHere")].join(" · ")));
     open.disabled = !one.asked.toId;
+    row.dataset.opens = besideAskId(one.asked);
     open.addEventListener("click", function () { openDelegation(one.asked); });
     row.appendChild(open);
     if (one.at) row.appendChild(el("span", "when", agoText(one.at)));
@@ -177,8 +178,8 @@ function dispatchedTab(agent) {
     open.appendChild(el("div", "title", clip(fork.title || fork.brief || "", 80)));
     var state = typeof forkStatusLabel === "function" ? forkStatusLabel(fork.status) : fork.status;
     open.appendChild(el("div", "why", [state, t("ui.next.screen.outFrom", { talk: conversationLabel(item.parent) }), clip(fork.waitingFor || fork.reason || "", 80)].filter(Boolean).join(" · ")));
-    if (chat.agentId === agent.id && chat.conversation === fork.id) row.dataset.here = "1";
-    open.addEventListener("click", function () { besideFork(forkFromRow(fork, item.parent, agent.id), agent.id); });
+    row.dataset.opens = besideId(agent.id, fork.id);
+    open.addEventListener("click", function () { openForkPage(forkFromRow(fork, item.parent, agent.id)); });
     row.appendChild(open);
     if (fork.lastAt) row.appendChild(el("span", "when", agoText(fork.lastAt)));
     pane.appendChild(row);

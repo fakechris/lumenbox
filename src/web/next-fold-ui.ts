@@ -107,7 +107,7 @@ function stepLine(step, key) {
  * steps in a row that only look are one line saying how many; a note the agent made between steps is a line of its own.
  * closedOf(step), when given, says what became of a step that never ran.
  */
-function stepsFold(steps, from, to, key, closedOf) {
+function stepsFold(steps, from, to, key, closedOf, agentId) {
   var box = el("details", "fold"), top = el("summary", ""), list = el("ul");
   var tools = steps.filter(function (step) { return !step.note; }), bad = tools.filter(function (step) { return step.isError; }).length;
   if (box.dataset) box.dataset.foldKey = key;
@@ -140,7 +140,7 @@ function stepsFold(steps, from, to, key, closedOf) {
     list.appendChild(line(step, at)); at++;
   }
   box.appendChild(list);
-  if (typeof foldLinks === "function") foldLinks(list);
+  if (typeof foldLinks === "function") foldLinks(list, agentId);
   return box;
 }
 

@@ -1,69 +1,119 @@
 /**
- * A session read beside the conversation (INV-3532): two conversations are on the page at once, and what happens in one is
- * never drawn in the other; opening from inside a session goes one deeper, and back takes one step to where it was opened.
+ * What is read beside the conversation (INV-3532, INV-3533): the middle is always the agent's main conversation, whatever is
+ * opened and from wherever; what happens in one conversation is never drawn in the other; opening from inside a session
+ * goes one deeper, and back takes one step to where it was opened.
  */
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import vm from "node:vm";
+import { NEXT_AUTO_JS } from "./next-auto-ui.ts";
+import { NEXT_BESIDE_SAY_JS } from "./next-beside-say-ui.ts";
 import { NEXT_BESIDE_JS } from "./next-beside-ui.ts";
 import { CHAT_SYNC_JS } from "./next-chat-sync.ts";
+import { NEXT_CHAT_JS } from "./next-chat-ui.ts";
+import { NEXT_DELEGATE_JS } from "./next-delegate-ui.ts";
 import { NEXT_FORK_JS } from "./next-fork-ui.ts";
+import { NEXT_LAND_JS } from "./next-land-ui.ts";
 import { NEXT_READ_JS } from "./next-read-ui.ts";
+import { NEXT_SCREEN_JS } from "./next-screen-ui.ts";
 import { NEXT_SESSION_JS } from "./next-session-ui.ts";
+import { NEXT_TOPICS_JS } from "./next-topics-ui.ts";
 
+/** One function's source out of a page script, by name. */
+function source(script: string, name: string): string {
+  const from = script.indexOf(`\nfunction ${name}(`);
+  assert.ok(from >= 0, `${name} is in the page`);
+  let depth = 0;
+  for (let at = script.indexOf("{", from); at < script.length; at++) {
+    if (script[at] === "{") depth++;
+    else if (script[at] === "}" && --depth === 0) return script.slice(from, at + 1);
+  }
+  throw new Error(`${name} does not end`);
+}
+
+type Heard = (event: Record<string, unknown>) => void;
 class Node {
-  children: Node[] = []; clicks: (() => void)[] = []; dataset: Record<string, string> = {}; hidden = false; type = ""; title = "";
-  scrollTop = 0; scrollHeight = 0; clientHeight = 0;
+  children: Node[] = []; parent: Node | null = null; heard: Record<string, Heard[]> = {}; dataset: Record<string, string> = {}; style = {}; attributes: Record<string, string> = {};
+  hidden = false; type = ""; title = ""; value = ""; disabled = false; open = false; seen = 0; scrollTop = 0; scrollHeight = 0; clientHeight = 500; focused = 0;
+  classes = new Set<string>(); classList = { add: (name: string) => { this.classes.add(name); }, remove: (name: string) => { this.classes.delete(name); } };
   constructor(readonly tag: string, readonly className = "", public textContent = "") {}
   get firstChild(): Node | null { return this.children[0] ?? null; }
-  appendChild(child: Node) { this.children.push(child); return child; }
-  replaceChildren(...children: Node[]) { this.children = children; }
-  addEventListener(_: string, run: () => void) { this.clicks.push(run); }
-  setAttribute() {}
-  focus() {}
-  querySelector() { return null; }
+  get lastChild(): Node | null { return this.children.at(-1) ?? null; }
+  appendChild(child: Node) { child.parent = this; this.children.push(child); return child; }
+  replaceChildren(...children: Node[]) { this.children = []; for (const child of children) this.appendChild(child); }
+  replaceWith(other: Node) { const at = this.parent!.children.indexOf(this); other.parent = this.parent; this.parent!.children[at] = other; }
+  remove() { this.parent!.children = this.parent!.children.filter(child => child !== this); }
+  addEventListener(name: string, run: Heard) { if (!this.heard[name]) this.heard[name] = []; this.heard[name].push(run); }
+  on(name: string) { for (const run of this.heard[name] ?? []) run({ preventDefault() {}, key: "Enter" }); }
+  press() { this.on("click"); }
+  setAttribute(name: string, value: string) { this.attributes[name] = value; }
+  getAttribute(name: string) { return this.attributes[name] ?? null; }
+  focus() { this.focused++; }
+  scrollIntoView() { this.seen++; }
   all(): Node[] { return [this, ...this.children.flatMap(child => child.all())]; }
+  is(selector: string): boolean {
+    const data = /^\[data-([a-z-]+)(?:="([^"]*)")?\]$/.exec(selector);
+    if (data) { const held = this.dataset[data[1]!.replace(/-(.)/g, (_, letter: string) => letter.toUpperCase())]; return held !== undefined && (data[2] === undefined || held === data[2]); }
+    return selector.startsWith(".") ? this.className.split(" ").includes(selector.slice(1)) : this.tag === selector.split(".")[0];
+  }
+  querySelectorAll(selector: string): Node[] { const last = selector.split(" > ").at(-1)!; return this.all().slice(1).filter(node => node.is(last)); }
+  querySelector(selector: string): Node | null { return this.querySelectorAll(selector)[0] ?? null; }
   text(): string { return this.all().map(node => node.textContent).filter(Boolean).join(" | "); }
   of(cls: string): Node[] { return this.all().filter(node => node.className === cls); }
 }
 
 const LIST = "the list";
-function page() {
-  const body = new Node("div"), asked: string[] = [], answers: { done: (got: unknown) => void; fail: (error: Error) => void }[] = [], drawnBy: string[] = [];
+function page(search = "") {
+  const root = new Node("root"), nodes: Record<string, Node> = {}, asked: string[] = [], posted: { path: string; body: Record<string, unknown> }[] = [], toasts: string[] = [], drawnBy: string[] = [];
+  for (const id of ["view", "screen", "screen-body", "screen-say", "screen-toggle", "composer-text", "session-crumb"]) nodes[id] = root.appendChild(new Node("div"));
+  const answers: { done: (got: unknown) => void; fail: (error: Error) => void }[] = [];
   const context = vm.createContext({
-    chat: { agentId: "sec", conversation: "main", entries: [{ kind: "text", text: "main words" }], unread: [], sent: [], forks: [], live: null, topics: {}, session: null },
-    next: { view: "chat", agents: { sec: { id: "sec", name: "Mia" }, ada: { id: "ada", name: "Ada" } } }, screen2: { open: true, tab: "out", layers: [] },
-    document: { activeElement: null }, $: () => body, el: (tag: string, cls?: string, text?: string) => new Node(tag, cls, text ?? ""),
+    next: { view: "chat", scrollTop: 0, agents: { sec: { id: "sec", name: "Mia", boxId: "b1" }, ada: { id: "ada", name: "Ada", boxId: "b1" }, bob: { id: "bob", name: "Bob", boxId: "b2" } }, mine: [] as unknown[] }, need: { focusOpen: false, replying: "" },
+    settings: { routines: [{ slug: "stock", boxId: "b1", name: "Stock check", runnerId: "sec" }] }, boxes: { own: "b1", list: [] }, store: {}, boxById: () => null, fetch: () => new Promise(() => {}), panel: { taskId: "" },
+    document: { activeElement: null, querySelectorAll: (selector: string) => root.querySelectorAll(selector) }, location: { search, origin: "http://box" }, URL, URLSearchParams, Date, JSON,
+    $: (id: string) => nodes[id], el: (tag: string, cls?: string, text?: string) => new Node(tag, cls, text ?? ""),
     t: (key: string, args?: Record<string, string>) => key + (args ? ":" + Object.values(args).join(",") : ""), clip: (text: string) => text,
     getJson: (path: string) => { asked.push(path); return new Promise((done, fail) => { answers.push({ done, fail }); }); },
-    keepEdits: () => ({}), restoreEdits: () => {}, conversationLabel: (id: string) => "talk:" + id, requestAnimationFrame: (run: () => void) => { run(); return 0; },
-    bubble: (entry: { text: string }) => new Node("div", "msg", entry.text), storeRecordEvent: (type: string) => type === "told",
+    postJson: (path: string, body: Record<string, unknown>) => { posted.push({ path, body }); return Promise.resolve({}); },
+    keepEdits: () => ({}), restoreEdits: () => {}, requestAnimationFrame: (run: () => void) => { run(); return 0; }, setTimeout: () => 0,
+    storeRecordEvent: (type: string) => type === "told", storeStopping: () => false, storeStopOver: () => {}, chatVisible: () => true, chatUnread: () => 0, chatDraft: () => "", setChatDraft: () => {},
     drawEntries: (target: Node, entries: { text: string }[], _between: unknown, conversation: string) => { drawnBy.push(conversation); for (const entry of entries) target.appendChild(new Node("div", "msg", entry.text)); },
-    sideOutStale: () => {}, console,
+    bubble: (entry: { text: string }) => new Node("div", "msg", entry.text), conversationLabel: (id: string) => "talk:" + id, nameConversation: () => {},
+    watchOnly: () => false, taskRows: () => [], waitsOnPerson: () => true, questionWaits: () => true, isTask: () => false, newMessageId: () => "m-1", composerCanSend: () => Promise.resolve(true),
+    withSent: (entries: unknown[], sent: unknown[]) => ({ entries: entries.concat(sent), sent }), rereadRole: () => {}, readAgain: () => {}, refresh: () => {},
+    toast: (words: string) => { toasts.push(words); }, failed: (error: Error) => { toasts.push("failed: " + error.message); }, runWhen: (at: string) => "@" + at, nextRunKind: (outcome: string) => outcome === "running" ? "running" : "done", runHead: () => new Node("section", "run-head"),
+    closePanel: () => {}, panelDocked: () => false, enterChat: () => { (context.next as { view: string }).view = "chat"; },
+    routinesTab: () => new Node("div", "list", LIST), dispatchedTab: () => new Node("div", "list", LIST), sideOutStale: () => {}, chatRead: () => null, console,
   });
-  vm.runInContext(`${NEXT_READ_JS}\n${CHAT_SYNC_JS}\n${NEXT_SESSION_JS}\n${NEXT_FORK_JS}\n${NEXT_BESIDE_JS}
+  vm.runInContext(`var chat = { agentId: "sec", conversation: "main", entries: [{ kind: "text", text: "main words" }], unread: [], sent: [], forks: [], live: null, topics: {}, focus: "" };
+    ${NEXT_READ_JS}\n${CHAT_SYNC_JS}\n${NEXT_SCREEN_JS}\n${NEXT_TOPICS_JS}\n${NEXT_LAND_JS}\n${NEXT_SESSION_JS}\n${NEXT_FORK_JS}\n${NEXT_DELEGATE_JS}\n${NEXT_BESIDE_JS}\n${NEXT_BESIDE_SAY_JS}
+    ${["runHasPage", "openRun"].map(name => source(NEXT_AUTO_JS, name)).join("\n")}\n${source(NEXT_CHAT_JS, "chatTarget")}
     function forkHead(agent, fork) { return el("section", "fork-pane", "head:" + fork.id + ":" + fork.status); }
     function renderForkChip(fork, open) { var chip = el("button", "fork-chip", fork.title); chip.addEventListener("click", open); return chip; }
-    function renderScreen() { var agent = next.agents[chat.agentId], open = besideTop(agent); if (open) besideDraw($("screen-body"), agent, open); else $("screen-body").replaceChildren(el("div", "list", "${LIST}")); }
-    renderScreen();`, context);
-  const run = <T>(code: string) => vm.runInContext(code, context) as T, settle = () => new Promise(resolve => setImmediate(resolve));
-  return { run, body, asked, drawnBy, settle, answer: async (got: unknown) => { answers.shift()!.done(got); await settle(); }, fail: async () => { answers.shift()!.fail(new Error("offline")); await settle(); } };
+    function render() { renderScreen(); }
+    function openChat(agentId, conversation) { chat.agentId = agentId; chat.conversation = conversation || "main"; next.view = "chat"; render(); }
+    screen2.open = true; screen2.tab = "out"; renderScreen();`, context);
+  const run = <T>(code: string) => vm.runInContext(code, context) as T, settle = async () => { for (let i = 0; i < 4; i++) await new Promise(resolve => setImmediate(resolve)); };
+  const body = nodes["screen-body"]!, say = nodes["screen-say"]!;
+  return { run, context, body, say, view: nodes.view!, root, asked, posted, toasts, drawnBy, settle, back: () => { body.of("beside-back")[0]!.press(); },
+    answer: async (got: unknown) => { answers.shift()!.done(got); await settle(); }, fail: async () => { answers.shift()!.fail(new Error("offline")); await settle(); } };
 }
-const OPEN = `besideFork({ id: "pw-1", child: "fork/a", parent: "main", title: "Check the files", status: "running", light: true }, "sec")`;
-const MIDDLE = `JSON.stringify([chat.agentId, chat.conversation, chat.entries, chat.live, chat.session])`;
+const OPEN = `openForkPage({ id: "pw-1", child: "fork/a", parent: "main", title: "Check the files", status: "running", light: true })`;
+const RUN = `openRun({ slug: "stock", boxId: "b1", name: "Stock check" }, { run: "r1", own: true, at: "08:00", outcome: "ok", agentId: "sec", conversation: "routine/stock" })`;
+const MIDDLE = `JSON.stringify([chat.agentId, chat.conversation, chat.entries, chat.live])`;
 
 test("a background run opens beside the conversation, drawn by the one thread; back returns to the list where it was left, and the middle never moves", async () => {
-  const { run, body, asked, answer, drawnBy } = page(), middle = run<string>(MIDDLE);
+  const { run, body, asked, answer, drawnBy, back } = page(), middle = run<string>(MIDDLE);
   body.scrollTop = 140;
   run(OPEN);
-  assert.match(asked[0]!, /sync=1&agent=sec&conversation=fork%2Fa$/);
+  assert.match(asked[0]!, /sync=1&sent=1&requests=1&unread=1&agent=sec&conversation=fork%2Fa$/);
   await answer({ entries: [{ kind: "text", role: "assistant", text: 'Found three.\nHANDOFF: {"status":"done"}' }], cursor: "e:5", live: null,
     forks: [{ id: "pw-1", child: "fork/a", parent: "main", status: "running", lastAt: "2026-12-24T01:00:00Z" }] });
   assert.equal(body.of("fork-pane")[0]!.textContent, "head:pw-1:running");
   assert.deepEqual(body.of("msg").map(node => node.textContent), ["Found three."], "the host's closing line is not its words");
   assert.equal(drawnBy.at(-1), "fork/a");
   assert.equal(body.of("beside-back")[0]!.textContent, "‹ ui.next.screen.backTo:ui.next.screen.out", "it says where back goes");
-  body.of("beside-back")[0]!.clicks[0]!();
+  back();
   assert.equal(body.text(), LIST);
   assert.equal(body.scrollTop, 140);
   assert.equal(run(MIDDLE), middle);
@@ -106,27 +156,133 @@ test("a run that ends is read again, keeps its last words meanwhile, and its hea
 });
 
 test("a run sent out by a run opens one deeper; back goes one step at a time, naming where", async () => {
-  const { run, body, answer } = page();
+  const { run, body, answer, back } = page();
   run(OPEN); await answer({ entries: [], cursor: "e:5", live: null, forks: [{ id: "pw-2", child: "fork/b", parent: "fork/a", title: "Count the rows", status: "running" }] });
-  body.of("fork-chip")[0]!.clicks[0]!();
+  body.of("fork-chip")[0]!.press();
   await answer({ entries: [{ kind: "text", role: "assistant", text: "deeper" }], cursor: "e:6", live: null, forks: [] });
   assert.match(body.text(), /deeper/);
   assert.equal(body.of("beside-back")[0]!.textContent, "‹ ui.next.screen.backTo:Check the files");
-  body.of("beside-back")[0]!.clicks[0]!();
+  back();
   assert.equal(body.of("beside-here")[0]!.textContent, "Check the files");
-  body.of("beside-back")[0]!.clicks[0]!();
+  back();
   assert.equal(body.text(), LIST);
 });
 
 test("another tab or another agent shows its own; a late answer for a session that was left changes nothing; a failed read says so", async () => {
   const { run, body, answer, fail } = page();
   run(OPEN);
-  run(`screen2.tab = "files"; renderScreen()`); assert.equal(body.text(), LIST);
-  run(`screen2.tab = "out"; renderScreen()`); assert.equal(body.of("beside-session").length, 1, "back on its tab it is still open");
+  run(`screenTab("routines")`); assert.equal(body.text(), LIST);
+  run(`screenTab("out")`); assert.equal(body.of("beside-session").length, 1, "back on its tab it is still open");
   run(`chat.agentId = "ada"; renderScreen()`); assert.equal(body.text(), LIST);
   run(`chat.agentId = "sec"; besideBack()`);
   await answer({ entries: [{ kind: "text", role: "assistant", text: "late" }], forks: [] });
   assert.equal(body.text(), LIST);
   run(OPEN); await fail();
   assert.match(body.text(), /ui.next.read.failed:offline/);
+});
+
+test("whatever opens a session, the middle stays the agent's main conversation", async () => {
+  const at = (conversation: string) => `{ kind: "question", ref: "q", agentId: "sec", at: { agentId: "sec", conversation: "${conversation}" } }`;
+  const ways: [string, string, string][] = [
+    ["a background run's card", OPEN, "fork/a"],
+    ["a run listed on the timed tasks tab", RUN, "routine/stock"],
+    ["an item under Needs you in a timed task", `landOn(${at("routine/stock")})`, "routine/stock"],
+    ["an item under Needs you in a teammate's work", `landOn(${at("peer-9")})`, "peer-9"],
+    ["a conversation named by a card, the panel or an event", `showConversation("sec", "routine/stock")`, "routine/stock"],
+    ["a background run named the same way", `showConversation("sec", "fork/a")`, "fork/a"],
+    ["a request to a teammate from before its message was named", `openDelegation({ to: "Ada", toId: "ada", text: "check it" })`, "main"],
+  ];
+  for (const [what, code, conversation] of ways) {
+    const { run } = page(), middle = run<string>(MIDDLE);
+    run(code);
+    assert.equal(run(MIDDLE), middle, `${what}: the middle does not move`);
+    assert.equal(run("besideShown().conversation"), conversation, `${what} is on the right`);
+  }
+  // Asked for from another agent's page: that agent's main conversation in the middle, the session on the right.
+  const { run } = page();
+  run(`openChat("ada"); landOn(${at("routine/stock")})`);
+  assert.deepEqual([run("chat.agentId"), run("chat.conversation"), run("besideShown().conversation")], ["sec", "main", "routine/stock"]);
+  // A topic is part of the main conversation and is drawn in it.
+  run(`showConversation("sec", "topic-1")`);
+  assert.deepEqual([run("chat.conversation"), run("chat.focus")], ["main", "topic-1"]);
+});
+
+test("a run of a timed task is read from its own record, another run is another page, and a file opened in it leads back to it", async () => {
+  const { run, body, asked, answer, back } = page();
+  run(`screenTab("routines")`); run(RUN);
+  assert.deepEqual(asked, ["/api/schedules/runs/process?slug=stock&boxId=b1&run=r1", "/api/schedules/results?slug=stock&boxId=b1&run=r1&limit=1"], "its record, and what the results ledger holds of it");
+  await answer({ entries: [{ kind: "text", text: "first run" }], run: { run: "r1", at: "08:00", outcome: "ok" } });
+  await answer({ results: [] });
+  assert.equal(body.of("beside-here")[0]!.textContent, "Stock check · @08:00");
+  body.scrollTop = 90;
+  assert.equal(run(`openSandboxFile("/work/report.md", "b1", true)`), true);
+  assert.deepEqual([run("screen2.tab"), run("chat.conversation")], ["files", "main"]);
+  await answer({ path: "/work", root: "/work", entries: [] });
+  const leave = body.all().find(node => node.tag === "button" && node.textContent.startsWith("‹"))!;
+  assert.equal(leave.textContent, "‹ ui.next.screen.backTo:Stock check · @08:00", "back names the run, not the list of files");
+  leave.press();
+  assert.equal(run("besideShown().run"), "r1");
+  assert.equal(body.scrollTop, 90, "where it was left");
+  back();
+  assert.equal(body.text(), LIST);
+  assert.equal(run("screen2.tab"), "routines");
+  // Opened from the list again, another run starts over; what happens now is a later run's, not this one's.
+  run(RUN.replace(`"r1"`, `"r2"`));
+  assert.equal(body.of("msg").length, 0);
+  run(`besideEvent({ type: "text", agentId: "sec", conversation: "routine/stock", delta: "said now" }, "e:9")`);
+  assert.doesNotMatch(body.text(), /said now/);
+});
+
+test("what is written under a timed task goes to that task's conversation, and from an earlier run's page leads to it", async () => {
+  const { run, body, say, posted, answer, settle, back } = page();
+  run(RUN);
+  await answer({ entries: [], run: { run: "r1", at: "08:00", outcome: "ok" } });
+  assert.equal(say.hidden, false);
+  const box = say.querySelector("textarea")!, form = say.querySelector("form")!;
+  box.value = "use yesterday's prices"; box.on("input"); form.on("submit"); await settle();
+  assert.deepEqual(JSON.parse(JSON.stringify(posted)), [{ path: "/api/prompt", body: { agent: "sec", conversation: "routine/stock", text: "use yesterday's prices", messageId: "m-1" } }]);
+  assert.deepEqual([run("chat.conversation"), run("besideShown().conversation"), run("besideShown().run")], ["main", "routine/stock", ""], "the page is where the words are");
+  assert.match(body.text(), /use yesterday's prices/);
+  assert.equal(say.querySelector("textarea")!.value, "");
+  back(); assert.equal(run("besideShown().run"), "r1", "one step back is the run they were said from");
+  // Half written, looked away, come back: still there. A background run and a teammate's work take no words.
+  say.querySelector("textarea")!.value = "and"; say.querySelector("textarea")!.on("input");
+  run(OPEN); assert.equal(say.hidden, true);
+  run(`besideOpen("ada", "peer-1", {})`); assert.equal(say.hidden, true);
+  run(`screenTab("routines")`); assert.equal(say.querySelector("textarea")!.value, "and");
+});
+
+test("what is open is marked on its card and in the list, by the same mark, and is brought into view in the conversation on request", async () => {
+  const { run, body, view, answer, context, back, toasts } = page();
+  const card = view.appendChild(new Node("button", "fork-chip")); card.dataset.opens = run<string>(`besideId("sec", "fork/a")`);
+  const row = new Node("div", "row"); row.dataset.opens = card.dataset.opens;
+  Object.assign(context, { dispatchedTab: () => { const list = new Node("div", "list", LIST); list.appendChild(row); return list; } });
+  run(OPEN); await answer({ entries: [], forks: [] });
+  assert.equal(card.of("opened-mark").length, 1);
+  run("renderScreen()"); assert.equal(card.of("opened-mark").length, 1, "once");
+  const middle = run<string>(MIDDLE);
+  body.all().find(node => node.dataset.locate)!.press();
+  assert.deepEqual([card.seen, run(MIDDLE)], [1, middle], "the middle scrolls and nothing else of it changes");
+  back();
+  assert.deepEqual([card.of("opened-mark").length, card.dataset.opened, row.of("opened-mark").length], [0, undefined, 0], "gone from both together");
+  run(OPEN); card.remove(); body.all().find(node => node.dataset.locate)!.press();
+  assert.deepEqual(toasts, ["ui.next.screen.locateGone"]);
+  // A run opened from the timed tasks list was not opened from the conversation: it is not said to have been.
+  run(RUN); assert.equal(body.all().filter(node => node.dataset.locate).length, 0);
+});
+
+test("a reload opens the same thing on the right, over the main conversation; an address from before does too", () => {
+  const { run } = page();
+  run(RUN);
+  const address = run<string>(`(function () { var url = new URL("http://box/?agent=sec"); sessionAddress(url); return url.search; })()`);
+  assert.equal(address, "?agent=sec&session=routine%2Fstock&routine=stock&box=b1&run=r1");
+  const again = page(address);
+  again.run("sessionFromAddress(); renderScreen()");
+  assert.deepEqual([again.run("chat.conversation"), again.run("besideShown().run"), again.run("screen2.wanted")], ["main", "r1", null]);
+  const mate = page("?agent=ada&session=peer-7&of=bob");
+  mate.run(`openChat("ada"); sessionFromAddress(); renderScreen()`);
+  assert.deepEqual([mate.run("chat.agentId"), mate.run("besideShown().agentId"), mate.run("besideShown().conversation")], ["ada", "bob", "peer-7"]);
+  const none = page("?agent=sec&session=topic-1");
+  none.run("sessionFromAddress(); renderScreen()");
+  assert.equal(none.run("besideShown()"), null);
 });

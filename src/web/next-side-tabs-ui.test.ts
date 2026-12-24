@@ -65,7 +65,7 @@ function page() {
     autoKey: (row: { slug: string }) => row.slug, runsPath: (row: { slug: string }, limit: number) => `/runs?slug=${row.slug}&limit=${limit}`,
     runWhen: (at: string) => "@" + at.slice(5, 16), runOutcome: (run: { outcome: string }) => "<" + run.outcome + ">",
     clip: (text: string) => text, agoText: (at: string) => "ago:" + at.slice(11, 16), forkStatusLabel: (status: string) => "[" + status + "]",
-    conversationLabel: (id: string) => id === "main" ? "主对话" : "「周报」", sessionRunId: () => "",
+    conversationLabel: (id: string) => id === "main" ? "主对话" : "「周报」", besideId: (...ids: string[]) => ids.filter(Boolean).join("/"), besideAskId: (one: { toId: string }) => "ask:" + one.toId,
     installAutomations: (got: { schedules: unknown[] }) => { (context.settings as { routines: unknown }).routines = got.schedules; },
     invalidateAuto: () => { (context.auto as { read: number }).read++; },
     getJson: (path: string) => { asked.push(path); return new Promise(resolve => { answers.push(resolve); }); },
@@ -73,7 +73,7 @@ function page() {
     failed: () => {}, toast: (words: string) => { toasts.push(words); }, renderScreen: () => { (context as { renders: number }).renders++; },
     openSession: (...args: unknown[]) => { opened.push(["session", ...args]); },
     forkFromRow: (row: { id: string }, parent: string, agentId: string) => ({ child: row.id, parent, agentId }),
-    besideFork: (fork: { child: string; parent: string }, agentId: string) => { opened.push(["beside", agentId, fork.child, fork.parent]); }, openChat: (...args: unknown[]) => { opened.push(["chat", ...args]); },
+    openForkPage: (fork: { child: string; parent: string; agentId: string }) => { opened.push(["beside", fork.agentId, fork.child, fork.parent]); }, openChat: (...args: unknown[]) => { opened.push(["chat", ...args]); },
   });
   vm.runInContext(NEXT_LOGIC_JS.replace(/: \w+(\[\])?(?= [=,)])|: "[^)]*?"(?=\) \{)/g, ""), context);
   vm.runInContext(["routineRunsByHand", "routineRunNow", "routineSwitch", "runHasPage", "openRun"].map(name => source(NEXT_AUTO_JS, name)).join("\n") + NEXT_READ_JS + NEXT_SIDE_TABS_JS, context);
@@ -82,7 +82,7 @@ function page() {
   return { run, asked, posted, opened, toasts, tabs, context, answer: async (got: unknown) => { answers.shift()!(got); await settle(); }, settle };
 }
 
-test("the timed tasks tab lists the agent's own, each with its switch; a task opens on every time it ran, and a run opens in the middle", async () => {
+test("the timed tasks tab lists the agent's own, each with its switch; a task opens on every time it ran, and a run opens where it is read", async () => {
   const { run, asked, posted, opened, answer, settle } = page();
   run(`screen2.sideRead = { agentId: "sec", read: auto.read }`); // the schedules are on the page already
   let pane = run<Node>(`routinesTab({ id: "sec", name: "Mia" })`);
@@ -110,6 +110,7 @@ test("the timed tasks tab lists the agent's own, each with its switch; a task op
   now.clicks[0]!(); await settle();
   assert.deepEqual(JSON.parse(JSON.stringify(posted.at(-1))), { path: "/api/schedules/run", body: { slug: "stock" } });
 
+  assert.equal(runs[1]!.of("kid")[0]!.dataset.opens, "sec/routine/stock/r1", "the row is marked while that run is open");
   runs[1]!.of("open")[0]!.clicks[0]!();
   runs[2]!.of("open")[0]!.clicks[0]!();
   assert.equal(opened[0]![0], "session");

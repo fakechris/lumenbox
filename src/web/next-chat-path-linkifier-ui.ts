@@ -2,9 +2,10 @@ export const NEXT_CHAT_PATH_LINKIFIER_JS = `
 var workspacePathRoots = new Map();
 var workspacePathRootRequests = new Map();
 
-function linkifyWorkspacePaths(target, boxId) {
+/** "whose" is the agent the words are of, where that is not the one in the middle (a session read on the right). */
+function linkifyWorkspacePaths(target, boxId, whose) {
   if (!target || !boxId || typeof openSandboxFile !== "function") return;
-  var agentId = chat.agentId, agent = next.agents[agentId];
+  var agentId = whose || chat.agentId, agent = next.agents[agentId];
   if (!agent || agent.boxId !== boxId) return;
   var textNodes = workspacePathTextNodes(target);
   var hasPathText = textNodes.some(function (textNode) {
@@ -72,7 +73,8 @@ function workspacePathAnchorCandidate(anchor) {
 
 function workspacePathTargetCurrent(target, agentId, boxId) {
   var agent = next.agents[agentId];
-  return target.isConnected !== false && chat.agentId === agentId && !!agent && agent.boxId === boxId;
+  var onPage = chat.agentId === agentId || !!(target.closest && target.closest("[data-beside]"));
+  return target.isConnected !== false && onPage && !!agent && agent.boxId === boxId;
 }
 
 function workspacePathAnchorPrepare(anchor, target, agentId, boxId) {
@@ -163,12 +165,12 @@ function workspacePathAnchorInvalidate(state) {
 
 function workspacePathAnchorOpen(state) {
   if (!workspacePathAnchorCurrent(state)) { workspacePathAnchorInvalidate(state); return; }
-  if (!openWorkspacePath(state.path, state.agentId, state.boxId)) workspacePathAnchorReportError(workspacePathFailure());
+  if (!openWorkspacePath(state.path, state.agentId, state.boxId, state.target)) workspacePathAnchorReportError(workspacePathFailure());
 }
 
 /** A delivered file opens its newest kept copy, the one its work's panel lists (next-delivered-ui.ts, INV-2740); any other path, the box's file. */
-function openWorkspacePath(path, agentId, boxId) {
-  return (typeof openDeliveredPath === "function" && openDeliveredPath(path, agentId, boxId)) || openSandboxFile(path);
+function openWorkspacePath(path, agentId, boxId, target) {
+  return (typeof openDeliveredPath === "function" && openDeliveredPath(path, agentId, boxId)) || openSandboxFile(path, boxId, !!(target && target.closest && target.closest("[data-beside]")));
 }
 
 function workspacePathFailure() {
@@ -334,7 +336,7 @@ function workspacePathReplaceText(textNode, root, boxId, agentId, target) {
     link.textContent = match.path;
     link.addEventListener("click", function (event) {
       event.preventDefault();
-      if (workspacePathTargetCurrent(target, agentId, boxId) && typeof openSandboxFile === "function") openWorkspacePath(match.path, agentId, boxId);
+      if (workspacePathTargetCurrent(target, agentId, boxId) && typeof openSandboxFile === "function") openWorkspacePath(match.path, agentId, boxId, target);
     });
     fragment.appendChild(link);
     cursor = match.end;

@@ -54,9 +54,11 @@ function entryFor(entries, item) {
 /** Opens an item's conversation on its message; a question no longer waiting still opens its conversation, and says so. */
 function landOn(item) {
   var at = item.at || {}, conversation = at.conversation || "main";
-  // A routine's own conversation is no topic of the main one: it is a page of its own, and what waits there is answered on it (INV-3382).
-  var routine = conversation.split("/");
-  if (routine[0] === "routine" && routine.length > 1) { openSession(at.agentId, conversation, { routine: { slug: routine.slice(1).join("/") } }); return; }
+  // A routine's own conversation is no topic of the main one: it is read on the right, and what waits there is answered there (INV-3382).
+  if (besideOwn(conversation)) {
+    if (at.question && !questionWaits(at.question, at.agentId, conversation, true)) { failed(new Error(t("ui.next.done.gone"))); readAgain(["attention", "state"]); }
+    openSession(at.agentId, conversation, at.question ? { question: at.question } : {}); return;
+  }
   var gone = !!at.question && !questionWaits(at.question, at.agentId, conversation, true), mark = !gone && !!(at.question || at.turn || at.message);
   chat.anchor = mark ? (at.question ? { question: at.question } : at.turn ? { turn: at.turn } : { message: at.message }) : null;
   chat.tail = 0; chat.loading = ""; chat.loadedFor = ""; chat.entries = [];

@@ -56,7 +56,7 @@ function loadConversations(id, offset) {
 
 /** Everything said with the agent, here and in its topics, in time order: what search looks through and export writes. */
 function conversationEntries() {
-  if (!sessionIsMain()) return chat.entries.slice(); // a session is searched and exported as itself (next-session-ui.ts)
+  if (!sessionIsMain()) return chat.entries.slice(); // a topic opened in the middle is searched and exported as itself (next-session-ui.ts)
   var blocks = chat.conversations.concat(chat.topicExtra).filter(function (row) { return row.id !== chat.conversation; }).map(function (row) {
     var door = doorOf(row.id), state = chat.topics[row.id];
     var said = state && state.entries ? state.entries.map(function (entry) { return marked(entry, door, row.id); }) : [{ kind: "text", role: "user", text: row.firstLine || "", source: door || undefined }]
@@ -215,6 +215,8 @@ function focusTopic(view) {
 function panelDocked() { return typeof matchMedia === "function" && matchMedia("(min-width: 1100px)").matches; }
 /** Shows a conversation. "beside" is asked from the panel: where the panel stands beside the conversation it stays open, so what was being read is not lost. */
 function showConversation(agentId, conversation, beside) {
+  // A timed task's, a run's or a teammate's work is read on the right, over the agent's main conversation in the middle.
+  if (besideOwn(conversation)) { openSession(agentId, conversation); return; }
   if (agentId !== chat.agentId || !sessionIsMain()) openChat(agentId); // topics open in the main conversation
   enterChat(); if (!(beside && panelDocked())) closePanel();
   if (conversation && conversation !== chat.conversation) chat.focus = conversation; else chat.jump = true;

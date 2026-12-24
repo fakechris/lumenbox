@@ -84,7 +84,7 @@ function messageTime(at, entry) {
   if (entry && entry.turnId) {
     var calls = el("button", "quiet", t("ui.next.calls.open")), records = el("div", "call-records");
     calls.type = "button"; records.hidden = true;
-    calls.onclick = function () { showModelCalls(calls, entry); };
+    calls.onclick = function () { showModelCalls(calls, entry, entry.agentId); };
     detail.appendChild(calls); detail.appendChild(records);
   }
   return detail;
@@ -177,9 +177,9 @@ function renderSide() {
   }
 }
 
-function openChat(agentId, conversation, run) {
+function openChat(agentId, conversation) {
   chat.find = ""; $("find").hidden = true; $("find-text").value = "";
-  setChatTarget(agentId, conversation, run); // another agent's half-written words and its thread are not this one's
+  setChatTarget(agentId, conversation); // another agent's half-written words and its thread are not this one's
   // Out of another view, the address leaves it too: else ?view=settings stayed and a reload went back to Settings (INV-2324).
   if (next.view !== "chat") { selectView("chat"); writeViewAddress("chat"); }
   document.body.dataset.open = "1";
@@ -200,7 +200,7 @@ function rememberPlace() {
   // The address names the agent only while its conversation is open: that is how readViewAddress reads it back,
   // and a narrow screen showing the list is not in a conversation. Nothing else in the address is touched.
   var url = new URL(location.href), open = !!chat.agentId && document.body.dataset.open === "1";
-  ["agent", "conversation", "session", "routine", "box", "run"].forEach(function (key) { url.searchParams.delete(key); });
+  ["agent", "conversation", "session", "of", "routine", "box", "run", "asker", "askerTalk"].forEach(function (key) { url.searchParams.delete(key); });
   if (open) { url.searchParams.set("agent", chat.agentId); if (typeof sessionAddress === "function") sessionAddress(url); }
   if (url.href !== location.href) history.replaceState(null, "", url);
   try { localStorage.setItem(PLACE_KEY, JSON.stringify({ box: chat.box || "", agent: chat.agentId || "" })); } catch (error) {}
@@ -219,11 +219,9 @@ function messageTools(entry, time) {
   var bar = el("div", "msg-tools");
   function tool(label, run) { var button = el("button", "", label); button.addEventListener("click", run); bar.appendChild(button); }
   tool(t("ui.next.msg.copy"), function () { navigator.clipboard.writeText(entry.text).then(function () { toast(t("ui.next.msg.copied")); }, failed); });
-  tool(t("ui.next.msg.quote"), function () {
-    selectMessageQuote(entry); $("composer-text").focus();
-  });
+  if (!entry.agentId || entry.conversation.indexOf("routine/") !== 0) tool(t("ui.next.msg.quote"), function () { selectMessageQuote(entry); $("composer-text").focus(); });
   if (entry.turnId && time) tool(t("ui.next.calls.details"), function () { toggleReplyCalls(time); });
-  if (entry.role === "user" && entry.text && !watchOnly()) tool(t("ui.next.msg.again"), function () { editMessageCopy(entry.text); });
+  if (!entry.agentId && entry.role === "user" && entry.text && !watchOnly()) tool(t("ui.next.msg.again"), function () { editMessageCopy(entry.text); });
   return bar;
 }
 
@@ -245,7 +243,7 @@ function renderMessageQuote(key) {
 }
 
 function selectMessageQuote(entry) {
-  var agent = next.agents[chat.agentId] || {};
+  var agent = next.agents[entry.agentId || chat.agentId] || {};
   var text = typeof entry.text === "string" ? entry.text : "";
   chatComposer.quotes.set(chatTarget(), {
     author: entry.role === "user" ? t("ui.next.chat.you") : agent.name || t("ui.next.msg.agent"),
@@ -312,8 +310,8 @@ function bubble(entry, bare) {
     }
   } else if (markdown) node.innerHTML = markdown.render(entry.text); // raw HTML is off in the renderer: what is said cannot become markup
   else node.textContent = entry.text;
-  var pathAgent = typeof next !== "undefined" && typeof chat !== "undefined" && next.agents ? next.agents[chat.agentId] : null;
-  if (pathAgent && pathAgent.boxId && typeof linkifyWorkspacePaths === "function") linkifyWorkspacePaths(pathContent, pathAgent.boxId);
+  var pathAgent = typeof next !== "undefined" && typeof chat !== "undefined" && next.agents ? next.agents[entry.agentId || chat.agentId] : null;
+  if (pathAgent && pathAgent.boxId && typeof linkifyWorkspacePaths === "function") linkifyWorkspacePaths(pathContent, pathAgent.boxId, entry.agentId);
   if (entry.role === "user" && entry.handed && entry.handed.length) node.appendChild(handedFiles(entry)); // what it carried (INV-2492)
   // Said on a card: the person's words quote the work they answer, as a reply quotes a message (INV-2379); the quote opens it.
   if (entry.answers) {
@@ -340,7 +338,7 @@ function bubble(entry, bare) {
   if (entry.provenance === "unknown") node.insertBefore(el("div", "why", t("ui.next.chat.unknown")), node.firstChild);
   // Where a request came from when it was not typed here: the chat it arrived through, or a routine.
   if (entry.source && !isRoutineBrief) node.insertBefore(doorMark(entry.source) || el("div", "why", t("ui.next.chat.source." + entry.source)), node.firstChild);
-  (entry.files || []).forEach(function (file) { toldFile(file, entry.conversation || chat.conversation).forEach(function (one) { node.appendChild(one); }); });
+  (entry.files || []).forEach(function (file) { toldFile(file, entry.conversation || chat.conversation, entry.agentId).forEach(function (one) { node.appendChild(one); }); });
   if (entry.role === "assistant" && typeof drawChecklist === "function") drawChecklist(node);
   if (entry.role === "assistant" && typeof entry.text === "string" && typeof renderEntityPills === "function") {
     renderEntityPills(node, entry.text);
@@ -363,12 +361,12 @@ function bubble(entry, bare) {
  * copies were kept, or whose copy could not be written, opens from the sandbox as it always did. A copy let go or removed
  * (INV-2769) is said under the name, and the card opens nothing: the sandbox's file now may not be what was sent.
  */
-function toldFile(file, conversation) {
+function toldFile(file, conversation, agentId) {
   var gone = !file.deliverable && (file.copyGone === "space-limit" || file.copyGone === "removed");
   if (gone) return [el("span", "file", file.name), el("div", "why", t("ui.next.chat.copyGone." + file.copyGone))];
   var card = el("a", "file", file.name), q = encodeURIComponent;
   card.href = file.deliverable ? "/api/tasks/deliverable?task=" + q(file.deliverable.task) + "&id=" + q(file.deliverable.id)
-    : file.sha256 ? "/api/sent-file?agent=" + q(chat.agentId) + "&conversation=" + q(conversation || "main") + "&sha256=" + q(file.sha256) + "&name=" + q(file.name)
+    : file.sha256 ? "/api/sent-file?agent=" + q(agentId || chat.agentId) + "&conversation=" + q(conversation || "main") + "&sha256=" + q(file.sha256) + "&name=" + q(file.name)
     : "/api/file?download=1&path=" + q(file.path || "");
   return [card];
 }
@@ -419,7 +417,7 @@ function chatSendNowEvent(event) {
     chat.pendingSendNow.delete(key);
   } else if (event.type === "turn_finished" || event.type === "turn_failed" || event.type === "turn_interrupted") chat.pendingSendNow.delete(key);
 }
-function fold(summary, lines, key) {
+function fold(summary, lines, key, agentId) {
   var box = el("details", "fold"), list = el("ul");
   if (key && box.dataset) box.dataset.foldKey = key;
   box.appendChild(el("summary", "", summary));
@@ -429,7 +427,7 @@ function fold(summary, lines, key) {
     else item.appendChild(document.createTextNode(line.text));
     list.appendChild(item);
   });
-  box.appendChild(list); if (typeof foldLinks === "function") foldLinks(list);
+  box.appendChild(list); if (typeof foldLinks === "function") foldLinks(list, agentId);
   return box;
 }
 /** A question the agent put to the person, answerable where it was asked. */
@@ -481,7 +479,7 @@ function planCard() {
   card.appendChild(el("summary", "", t("ui.next.chat.plan", { done: done, total: todos.length })));
   todos.forEach(function (item) { list.appendChild(el("li", "todo-" + item.status, item.text)); });
   card.appendChild(list);
-  if (done < todos.length && !chat.session && !watchOnly()) planFeedback(card, todos);
+  if (done < todos.length && !watchOnly()) planFeedback(card, todos);
   return card;
 }
 
@@ -496,15 +494,16 @@ function withMembers(messages) {
 
 /**
  * Entries drawn as a person reads them: adjacent steps become one fold saying how long they took (INV-1924), the host's
- * notes are left out. between(entry) gives what goes before an entry in time (the agent's topics, in its own conversation); what it gives is drawn after the steps so far.
+ * notes are left out. between(entry) gives what goes before an entry in time (the agent's topics, in its own conversation); what it gives is drawn after the steps so far. "beside" is the session on the right they are of.
  */
-function drawEntries(target, entries, between, conversation) {
+function drawEntries(target, entries, between, conversation, beside) {
+  var who = beside ? beside.agentId : chat.agentId;
   var steps = [], lastAsk = null, drawn = {}, since = "", lastAt = "", stepOrigin = "";
   var convKey = conversation || (typeof chat !== "undefined" && chat.conversation) || "main";
   var history = consentHistory(entries);
   function flush(until) {
     if (steps.length === 0) return;
-    target.appendChild(stepsFold(steps, since, until || lastAt, stepsKey(convKey, steps, stepOrigin), history.step)); // next-fold-ui.ts
+    target.appendChild(stepsFold(steps, since, until || lastAt, stepsKey(convKey, steps, stepOrigin), history.step, beside && who)); // next-fold-ui.ts
     steps = []; stepOrigin = "";
     since = until || lastAt; // the next run starts where this one ended, not at what was said before it
   }
@@ -519,20 +518,20 @@ function drawEntries(target, entries, between, conversation) {
       (entry.tools || []).forEach(function (tool) {
         if (!tool.question || tool.isError) return;
         lastAsk = tool;
-        if (tool.question.closed || tool.question.questionId && questionWaits(tool.question.questionId, chat.agentId, convKey, true)) {
-          var readOnly = !questionWaits(tool.question.questionId, chat.agentId, convKey);
-          flush(); target.appendChild(askCard(tool, next.agents[chat.agentId], chat.agentId, convKey, readOnly));
+        if (tool.question.closed || tool.question.questionId && questionWaits(tool.question.questionId, who, convKey, true)) {
+          var readOnly = !questionWaits(tool.question.questionId, who, convKey);
+          flush(); target.appendChild(askCard(tool, next.agents[who], who, convKey, readOnly));
         }
       });
       // A colleague asked for a result is a line of its own, not a folded step: whom it waits on, and whether they answered.
       (entry.tools || []).forEach(function (tool) {
         if (!tool.delegate || tool.isError || tool.delegate.unsent) return;
-        flush(); target.appendChild(delegateRow(tool.delegate));
+        flush(); target.appendChild(delegateRow(tool.delegate, beside));
       });
       (entry.tools || []).forEach(function (tool) {
         if (!tool.surface || tool.isError) return;
         flush();
-        target.appendChild(feedSurface(tool.surface.surfaceId, tool.surface.title, tool.surface.messages || [], true, conversation, tool.toolUseId));
+        target.appendChild(feedSurface(tool.surface.surfaceId, tool.surface.title, tool.surface.messages || [], true, conversation, tool.toolUseId, beside && who));
         drawn[tool.surface.surfaceId] = true;
       });
       var added = (entry.tools || []).filter(function (tool) { return !tool.question && !((tool.surface || (tool.delegate && !tool.delegate.unsent)) && !tool.isError); });
@@ -558,7 +557,7 @@ function drawEntries(target, entries, between, conversation) {
     if (entry.kind === "text") target.appendChild(drawnSaid(entry)); // next-land-ui.ts
     else if (entry.kind === "peer") {
       var peerLines = (entry.messages || []).map(function (message) { return { head: message.from, text: message.text }; });
-      target.appendChild(fold(withMembers(entry.messages || []), peerLines, "peer:" + convKey + ":" + (entry.at || index)));
+      target.appendChild(fold(withMembers(entry.messages || []), peerLines, "peer:" + convKey + ":" + (entry.at || index), beside && who));
     }
     else if (entry.kind === "sent") target.appendChild(sentRow(entry));
     else if (entry.kind === "consent") target.appendChild(consentLine(entry));
@@ -572,13 +571,13 @@ function drawEntries(target, entries, between, conversation) {
 }
 
 /** A colleague asked for a result (INV-2037): waiting or answered, and one click to their side of it. */
-function delegateRow(asked) {
+function delegateRow(asked, beside) {
   var row = el("div", "sent"), mate = asked.toId && next.agents[asked.toId];
   row.appendChild(el("div", "why", t(asked.reported ? "ui.next.chat.delegateReported" : "ui.next.chat.delegateWaiting", { name: asked.to })));
   if (mate) {
     var open = el("button", "act", t("ui.next.chat.delegateOpen", { name: asked.to }));
-    open.type = "button"; open.style.alignSelf = "flex-start";
-    open.addEventListener("click", function () { openDelegation(asked); }); // the teammate's conversation, at this request (next-delegate-ui.ts)
+    open.type = "button"; open.style.alignSelf = "flex-start"; open.dataset.opens = besideAskId(asked);
+    open.addEventListener("click", function () { openDelegation(asked, beside); }); // what the teammate did about it, on the right (next-delegate-ui.ts)
     row.appendChild(open);
   }
   return row;
@@ -779,7 +778,7 @@ function newMessageId() {
 
 function loadThread() {
   var id = chat.agentId;
-  if (!id || sessionRead()) return; // one run of a timed task is read from its own record (next-session-ui.ts)
+  if (!id) return;
   var read = chatReadBegin(); if (!read) return;
   var request = ++chat.request;
   chat.loading = id; chat.readFailed = "";
@@ -813,7 +812,7 @@ function doingNow(agent) {
 /** "@Bob …" typed to Ada is said to Bob: the agent whose name leads the message, when it is another one. */
 ${MENTION_NEXT}
 
-function chatTarget() { return JSON.stringify([chat.agentId, chat.conversation].concat(sessionRunId() || [])); }
+function chatTarget() { return JSON.stringify([chat.agentId, chat.conversation]); }
 
 function sizeChatComposer(input) {
   if (!input || !input.style) return;
@@ -900,7 +899,7 @@ async function sendMessage(now) {
       if (stillHere() && to) openChat(agent);
     }
     if (typeof clearChatJump === "function") clearChatJump();
-    if (!reply && stillHere()) { chat.jump = true; if (!(typeof sessionSaid === "function" && sessionSaid())) loadThread(); }
+    if (!reply && stillHere()) { chat.jump = true; loadThread(); }
   } finally {
     chatComposer.pending.delete(key); renderChatSend();
   }
@@ -909,7 +908,7 @@ async function sendMessage(now) {
 /** Live events for the open conversation: words as they come, what it is doing, and a re-read when the turn ends. */
 function applyChatEvent(event) {
   if (!event || event.agentId !== chat.agentId) return;
-  if ((event.conversation || "main") !== chat.conversation || (typeof sessionPast === "function" && sessionPast())) { topicEvent(event); return; }
+  if ((event.conversation || "main") !== chat.conversation) { topicEvent(event); return; }
   if (next.view !== "chat") return;
   if (event.type === "prompt") noteSent(event.agentId, event.conversation, event.messageId, event.text, event.handed, event.at); // from another page of the person's too
   if (event.type === "turn_started") {
@@ -993,7 +992,7 @@ function chatStart() {
   // Back is always to the agents: from a conversation, and from the two views that cut across them.
   $("back").addEventListener("click", function () { enterChat(); delete document.body.dataset.open; render(); });
   var asked = new URLSearchParams(location.search).get("agent"), thread = new URLSearchParams(location.search).get("conversation");
-  if (asked) { chat.agentId = asked; if (thread && thread !== "main") chat.focus = thread; sessionFromAddress(); document.body.dataset.open = "1"; }
+  if (asked) { chat.agentId = asked; if (thread && thread !== "main" && !besideOwn(thread)) chat.focus = thread; sessionFromAddress(); document.body.dataset.open = "1"; }
   else if (!/[?&](view|task|pane|import)=/.test(location.search)) recallPlace();
 }
 `;
