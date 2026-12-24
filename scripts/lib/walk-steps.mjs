@@ -2950,6 +2950,55 @@ export const STEPS = [
     needs: 0,
   },
   {
+    // INV-3534: the right side keeps its place. A tab left and come back to, a reload, and the browser's own back all lead to
+    // where the person was, and none of them moves the middle.
+    name: "a run opened on the right is there after another tab and after a reload, scrolled as it was; the browser's back takes one step out of it; the line over the box says what the tabs say",
+    act: async c => {
+      const name = "WALK-ROUTINE-RESULT", aside = c.page.locator("#screen-body"), ready = () => until(c.page, async () => c.page.evaluate(() => chat.loadedFor === chat.agentId), 15000, 50);
+      await c.open(); await ready();
+      c.chipsClosed = await c.page.locator("#side-chips").innerText();
+      await c.page.locator('[data-chip="routines"]').click();
+      const row = aside.locator(".side-tab .row").filter({ hasText: name }), runs = aside.locator(".side-tab .kid .open");
+      await row.waitFor();
+      await until(c.page, async () => /\d/.test(await c.page.locator("#screen-tab-out").innerText()), 10000, 50);
+      c.chipWords = await c.page.locator('[data-chip] > span:first-child').allInnerTexts();
+      c.tabWords = [await c.page.locator("#screen-tab-out").innerText(), await c.page.locator("#screen-tab-routines").innerText(), await c.page.locator('[data-screen="files"]').innerText()];
+      await row.locator(".open").click(); await runs.first().click();
+      await aside.locator(".run-head").waitFor();
+      await until(c.page, async () => inc(await aside.innerText(), "Result from run"), 10000, 50);
+      await aside.evaluate(body => { body.style.maxHeight = "160px"; body.scrollTop = 60; }); // the fixture's run is short: a low pane, so there is something to scroll
+      const here = () => c.page.evaluate(() => JSON.stringify([screen2.tab, besideShown()?.conversation, besideShown()?.run, chat.agentId, chat.conversation]));
+      c.placeAt = [await here()]; c.placeTop = [await aside.evaluate(body => body.scrollTop)];
+      await c.page.locator('[data-screen="files"]').click();
+      c.placeDots = await c.page.locator("[data-screen][data-holds]").evaluateAll(nodes => nodes.map(node => node.dataset.screen));
+      await c.page.locator('[data-screen="routines"]').click();
+      c.placeAt.push(await here()); c.placeTop.push(await aside.evaluate(body => body.scrollTop));
+      c.placeDotsHere = await c.page.locator('[data-screen="routines"][data-holds]').count();
+      await aside.evaluate(body => { body.style.maxHeight = ""; });
+      await c.page.reload(); await ready();
+      await aside.locator(".run-head").waitFor({ timeout: 15000 });
+      c.placeAt.push(await here());
+      c.placeAddress = await c.page.evaluate(() => location.search);
+      await c.page.goBack();
+      c.placeBack = await until(c.page, () => c.page.evaluate(() => screen2.open && screen2.tab === "routines" && !besideShown() && chat.conversation === "main" && next.view === "chat"), 5000, 50);
+      await c.page.goForward();
+      c.placeForward = await until(c.page, async () => (await here()) === c.placeAt[0], 5000, 50);
+      await aside.locator(".beside-back").click();
+      c.placeOut = await until(c.page, () => c.page.evaluate(() => !screen2.popping && !besideShown() && !/session=/.test(location.search)), 5000, 50);
+      await c.page.locator("#screen-close").click();
+      await c.open();
+    },
+    expect: async c => [
+      ...want(new Set(c.placeAt).size === 1 && inc(c.placeAt[0], "routine/"), `the run was not there after another tab or after a reload: ${JSON.stringify([c.placeAt, c.placeAddress])}`),
+      ...want(c.placeTop[0] > 0 && c.placeTop[0] === c.placeTop[1], `the run was not where it was scrolled to: ${JSON.stringify(c.placeTop)}`),
+      ...want(c.placeDots.includes("routines") && c.placeDotsHere === 0, `the dot is not on the tab that holds the run, only while another is shown: ${JSON.stringify([c.placeDots, c.placeDotsHere])}`),
+      ...want(c.placeBack === true && c.placeForward === true && c.placeOut === true, `the browser's back and forward are not the right side's steps: ${JSON.stringify([c.placeBack, c.placeForward, c.placeOut])}`),
+      ...want(JSON.stringify(c.chipWords) === JSON.stringify(c.tabWords), `the line over the box and the tabs say different things: ${JSON.stringify([c.chipWords, c.tabWords])}`),
+      ...want(["out", "routines", "files"].every(tab => inc(c.chipsClosed, c.t("ui.next.screen." + tab))), `the line over the box does not name the three: ${c.chipsClosed}`),
+    ],
+    needs: 0,
+  },
+  {
     // INV-3302: a run is a session. Its page has no buttons of its own; what a person wants of it they say there, and what
     // they type there is that conversation's, not the main one's.
     name: "a failed run's page says what went wrong, offers no button of its own, and keeps what is typed there apart from the main conversation",

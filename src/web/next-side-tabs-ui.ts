@@ -2,13 +2,20 @@
  * The two tabs beside a conversation that belong to the agent, not to the session open in the middle (INV-3301): its
  * timed tasks, each with its switch and the runs it made, and the work it sent out (background runs), each saying which
  * conversation sent it. A background run opens here, over the list, with
- * the way back to it (next-beside-ui.ts); any other row opens its session in the middle (next-session-ui.ts).
+ * the way back to it (next-beside-ui.ts), as a run of a timed task does over its own.
+ * The same two, and the files, are named in a line over the box in the middle, which opens them (renderSideChips, INV-3534).
  *
  * Read from what the page already holds: the schedules list, a task's runs, and the agent's conversations, whose rows
  * carry the background runs sent out of them. The number on a tab is the number of rows under it.
  */
 export const NEXT_SIDE_TABS_CSS = `
 .side-tab { padding: 8px 0; }
+.screen [data-holds="1"]::after { content: ""; display: inline-block; width: 6px; height: 6px; margin-left: 5px; border-radius: 50%; background: var(--accent); vertical-align: 2px; }
+.side-chips { flex: none; display: flex; flex-wrap: wrap; gap: 6px; padding: 8px 24px 0; border-top: 1px solid var(--border); background: var(--bg); }
+.side-chip { display: inline-flex; align-items: center; gap: 6px; min-width: 0; padding: 4px 10px;
+  border: 1px solid var(--border); border-radius: 999px; background: var(--surface); color: var(--soft); font: inherit; font-size: 12.5px; cursor: pointer; }
+.side-chip:hover { border-color: var(--border-strong); }
+.side-chip [data-state="running"] { color: var(--blue); } .side-chip [data-state="waiting"] { color: var(--warn); font-weight: 600; }
 .files-which { display: flex; gap: 6px; padding: 8px 12px; }
 .side-tab .row, .side-tab .kid { display: flex; align-items: flex-start; gap: 8px; padding: 0 12px; }
 .side-tab .note, .side-tab .kid-note { margin: 0; padding: 8px 12px; color: var(--muted); font-size: 13px; }
@@ -67,11 +74,46 @@ function sideAsked(agent) { return chat.agentId === agent.id && typeof delegatio
 /** Whether the conversation on screen has not been read, so what it asked of teammates is not known: not the same as nothing asked. */
 function sideAskedUnread(agent) { return chat.agentId === agent.id && (chat.loadedFor !== agent.id || !!chat.readFailed); }
 
-/** The numbers on the two tabs: how many rows each lists, once that is known. */
+/** A tab's name with how many rows it lists, once that is known: the same words on the tab and in the line over the box in the middle. */
+function sideTabName(agent, tab) {
+  var count = tab === "routines" ? settings.routines && sideRoutines(agent).length
+    : tab === "out" && sideOutHeld(agent) && !sideAskedUnread(agent) ? sideDispatched(agent).length + sideAsked(agent).length : null;
+  return t("ui.next.screen." + tab) + (typeof count === "number" ? " " + count : "");
+}
+/** Whether the agent's work sent out has been read. It asks for nothing: only the tabs do that, when they are open. */
+function sideOutHeld(agent) { var held = screen2.sideOut; return !!held && held.agentId === agent.id && pageReadHas(held.read) && held.read.state !== "failed"; }
 function sideTabCounts(agent) {
   var routines = $("screen-tab-routines"), out = $("screen-tab-out");
-  if (routines) routines.textContent = t("ui.next.screen.routines") + (settings.routines ? " " + sideRoutines(agent).length : "");
-  if (out) out.textContent = t("ui.next.screen.out") + (pageReadHas(sideOutRead(agent)) && !sideAskedUnread(agent) ? " " + (sideDispatched(agent).length + sideAsked(agent).length) : "");
+  sideOutRead(agent);
+  if (routines) routines.textContent = sideTabName(agent, "routines");
+  if (out) out.textContent = sideTabName(agent, "out");
+}
+
+/**
+ * The line over the box in the middle: what the agent has going beside this conversation, each opening its tab where it was
+ * left. How many runs are going and how many wait on the person is of the tab's own list once that is read, and until then
+ * of the runs this conversation holds; nothing is read for this line. Its buttons are kept, so a redraw takes no press away.
+ */
+function renderSideChips() {
+  var bar = $("side-chips"), agent = next.agents[chat.agentId];
+  if (!bar) return;
+  bar.hidden = next.view !== "chat" || !agent;
+  if (bar.hidden) return;
+  if (!bar.firstChild) ["out", "routines", "files"].forEach(function (tab) {
+    var chip = el("button", "side-chip"); chip.type = "button"; chip.dataset.chip = tab;
+    chip.appendChild(el("span", "")); chip.appendChild(el("span", "")); chip.appendChild(el("span", ""));
+    chip.addEventListener("click", function () { if (!screen2.open || screen2.tab !== tab) screenTab(tab); });
+    bar.appendChild(chip);
+  });
+  var forks = sideOutHeld(agent) ? sideDispatched(agent).map(function (item) { return item.fork; }) : chat.forks || [];
+  bar.querySelectorAll("[data-chip]").forEach(function (chip) {
+    var tab = chip.dataset.chip, parts = chip.children;
+    parts[0].textContent = sideTabName(agent, tab);
+    ["running", "waiting"].forEach(function (state, index) {
+      var n = tab === "out" ? forks.filter(function (fork) { return fork.status === state; }).length : 0, part = parts[index + 1];
+      part.dataset.state = state; part.hidden = !n; part.textContent = n ? t(state === "running" ? "ui.next.screen.chip.running" : "ui.next.screen.chip.waiting", { n: n }) : "";
+    });
+  });
 }
 
 /** The schedules, read once per visit of the tab and again when something on the page changed them. */

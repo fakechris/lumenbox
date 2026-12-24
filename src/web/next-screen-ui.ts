@@ -8,6 +8,7 @@
 export const NEXT_SCREEN_JS = `
 var screen2 = {
   places: {}, says: {}, wanted: null, layerFrame: 0, // what is open beside each agent's conversation, and what is being said there (next-beside-ui.ts)
+  popping: false, poppingTimer: 0, stepping: false, // the browser's back, tied to the pane's (next-place-ui.ts)
   agentId: "", at: {}, folds: {}, drawnKey: "", seek: null, via: null, fileBox: "", fileBoxOf: "", // whose pane it is, where each thing in it was left, what a file was opened from
   open: false, tab: "desktop", filesOf: "session", box: "", dir: "", root: "", entries: [], error: "", filesRequest: 0,
   mine: {}, recording: {}, pinned: {}, preview: "", previewRequest: 0, previewRaw: false,
@@ -389,12 +390,16 @@ function offlineScreen(box, files) {
 /** The agent the pane is of changed: its own tab comes back, and what the address asked for is opened once its agent is known. */
 function screenArrive() {
   if (chat.agentId && screen2.agentId !== chat.agentId) {
-    if (screen2.agentId) besidePlace(screen2.agentId).tab = screen2.tab;
-    screen2.agentId = chat.agentId; screen2.tab = besidePlace(chat.agentId).tab || screen2.tab;
+    var left = screen2.agentId ? besidePlace(screen2.agentId) : null, come = besidePlace(chat.agentId);
+    screen2.agentId = chat.agentId;
+    if (left) {
+      left.tab = screen2.tab; left.files = sideFilesLeave();
+      screen2.tab = come.tab || "desktop"; sideFilesCome(come.files);
+    }
   }
   var want = screen2.wanted;
   if (!want || !next.agents[chat.agentId]) return;
-  screen2.wanted = null; besideOpen(want.agentId, want.conversation, want.about, null, true);
+  screen2.wanted = null; sideOpenWanted(want);
 }
 /** What the pane shows, by name, so each thing in it is come back to where it was left. */
 function screenKey(agent) {
@@ -436,8 +441,8 @@ function renderScreen() {
     body.scrollTop = screen2.seek.top;
     if (body.scrollTop >= screen2.seek.top - 1 || Date.now() > screen2.seek.until) screen2.seek = null;
   }
-  besideSayDraw(); besideMarks();
-  if (typeof rememberPlace === "function") rememberPlace();
+  besideSayDraw(); besideMarks(); if (agent) sideTabMarks(agent); renderSideChips();
+  if (!screen2.stepping && !sideHistory()) rememberPlace();
 }
 function drawScreen() {
   var pane = $("screen"), agent = next.agents[chat.agentId], body = $("screen-body");
@@ -567,11 +572,11 @@ function screenStart() {
 }
 /** A tab pressed: what was open in it is still there. The one already shown, pressed again, goes back to its own list. */
 function screenTab(tab) {
-  if (tab === screen2.tab) {
+  if (tab === screen2.tab && screen2.open) {
     besideStack(chat.agentId, tab).length = 0;
     if (tab === "files" && screen2.preview) { screen2.via = null; closeScreenFile(); return; }
   }
-  screen2.tab = tab;
+  screen2.open = true; screen2.tab = tab;
   if (tab === "out" && typeof sideOutStale === "function") sideOutStale(chat.agentId); // come back to: read again
   if (tab === "files" && screen2.filesOf === "all") loadFiles(screen2.dir); else renderScreen();
 }

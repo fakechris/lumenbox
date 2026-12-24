@@ -196,13 +196,13 @@ function openChat(agentId, conversation) {
  */
 var PLACE_KEY = "lumen-place";
 function rememberPlace() {
-  if (next.view !== "chat") return;
+  if (next.view !== "chat" || screen2.popping) return;
   // The address names the agent only while its conversation is open: that is how readViewAddress reads it back,
   // and a narrow screen showing the list is not in a conversation. Nothing else in the address is touched.
   var url = new URL(location.href), open = !!chat.agentId && document.body.dataset.open === "1";
-  ["agent", "conversation", "session", "of", "routine", "box", "run", "asker", "askerTalk"].forEach(function (key) { url.searchParams.delete(key); });
-  if (open) { url.searchParams.set("agent", chat.agentId); if (typeof sessionAddress === "function") sessionAddress(url); }
-  if (url.href !== location.href) history.replaceState(null, "", url);
+  ["agent", "conversation", "asker", "askerTalk"].forEach(function (key) { url.searchParams.delete(key); });
+  if (open) { url.searchParams.set("agent", chat.agentId); sideAddress(url); }
+  if (url.href !== location.href) history.replaceState(history.state, "", url);
   try { localStorage.setItem(PLACE_KEY, JSON.stringify({ box: chat.box || "", agent: chat.agentId || "" })); } catch (error) {}
 }
 /** The remembered place, when the address names none. */
@@ -693,7 +693,7 @@ function renderChat(view) {
   else { var unread = readFailedBlock(); if (unread) view.appendChild(unread); }
   // After the thread: Getting started (setupCard) decides whether the list says the model sentence, and the footer reads that (INV-2311).
   renderModelNotice();
-  if (typeof renderBackgroundForkBar === "function") renderBackgroundForkBar();
+  if (typeof forkOpenWanted === "function") forkOpenWanted(); // after the thread is drawn: what a press elsewhere asked this page to show
 }
 
 /** Whether the roster says this agent's conversation holds something the person has not seen. */
@@ -992,7 +992,7 @@ function chatStart() {
   // Back is always to the agents: from a conversation, and from the two views that cut across them.
   $("back").addEventListener("click", function () { enterChat(); delete document.body.dataset.open; render(); });
   var asked = new URLSearchParams(location.search).get("agent"), thread = new URLSearchParams(location.search).get("conversation");
-  if (asked) { chat.agentId = asked; if (thread && thread !== "main" && !besideOwn(thread)) chat.focus = thread; sessionFromAddress(); document.body.dataset.open = "1"; }
+  if (asked) { chat.agentId = asked; if (thread && thread !== "main" && !besideOwn(thread)) chat.focus = thread; sideFromAddress(); document.body.dataset.open = "1"; }
   else if (!/[?&](view|task|pane|import)=/.test(location.search)) recallPlace();
 }
 `;

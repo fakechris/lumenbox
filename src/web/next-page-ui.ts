@@ -23,6 +23,7 @@ import { NEXT_RUN_CSS, NEXT_RUN_JS } from "./next-run-ui.ts";
 import { NEXT_DELEGATE_JS } from "./next-delegate-ui.ts";
 import { NEXT_FOLD_CSS, NEXT_FOLD_JS } from "./next-fold-ui.ts";
 import { NEXT_BESIDE_CSS, NEXT_BESIDE_JS } from "./next-beside-ui.ts";
+import { NEXT_PLACE_JS } from "./next-place-ui.ts";
 import { NEXT_BESIDE_SAY_CSS, NEXT_BESIDE_SAY_JS } from "./next-beside-say-ui.ts";
 import { NEXT_SESSION_CSS } from "./next-session-ui.ts";
 import { NEXT_CONTEXT_VIEW_CSS, NEXT_CONTEXT_VIEW_JS } from "./next-context-view-ui.ts";
@@ -779,7 +780,7 @@ ${NEXT_ACCOUNT_HTML}
   <section class="view" id="view"></section>
   <div class="jumpbar" id="jump-bar" hidden><div class="inner"><button type="button" class="jump-btn" id="chat-jump"></button></div></div>
   <div class="dockbar" id="dock" hidden></div>
-  <div class="bg-work-bar" id="bg-work-bar" role="status" hidden></div>
+  <div class="side-chips" id="side-chips" role="group" aria-label="{{ui.next.screen.chips}}" hidden></div>
   <div class="composer" id="composer" hidden>
     <div class="picker" id="composer-menu" hidden></div>
     <div class="reply-to" id="reply-to" hidden></div>
@@ -895,6 +896,7 @@ ${NEXT_CONTEXT_VIEW_JS}
 ${NEXT_SIDE_TABS_JS}
 ${NEXT_BESIDE_JS}
 ${NEXT_BESIDE_SAY_JS}
+${NEXT_PLACE_JS}
 ${NEXT_FILES_JS}
 ${NEXT_SETTINGS_WORKSPACE_JS}
 ${NEXT_SETTINGS_JS}

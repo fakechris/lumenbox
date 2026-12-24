@@ -14,9 +14,11 @@ import { NEXT_CHAT_JS } from "./next-chat-ui.ts";
 import { NEXT_DELEGATE_JS } from "./next-delegate-ui.ts";
 import { NEXT_FORK_JS } from "./next-fork-ui.ts";
 import { NEXT_LAND_JS } from "./next-land-ui.ts";
+import { NEXT_PLACE_JS } from "./next-place-ui.ts";
 import { NEXT_READ_JS } from "./next-read-ui.ts";
 import { NEXT_SCREEN_JS } from "./next-screen-ui.ts";
 import { NEXT_SESSION_JS } from "./next-session-ui.ts";
+import { NEXT_SIDE_TABS_JS } from "./next-side-tabs-ui.ts";
 import { NEXT_TOPICS_JS } from "./next-topics-ui.ts";
 
 /** One function's source out of a page script, by name. */
@@ -65,17 +67,26 @@ class Node {
 const LIST = "the list";
 function page(search = "") {
   const root = new Node("root"), nodes: Record<string, Node> = {}, asked: string[] = [], posted: { path: string; body: Record<string, unknown> }[] = [], toasts: string[] = [], drawnBy: string[] = [];
-  for (const id of ["view", "screen", "screen-body", "screen-say", "screen-toggle", "composer-text", "session-crumb"]) nodes[id] = root.appendChild(new Node("div"));
+  for (const id of ["view", "screen", "screen-body", "screen-say", "screen-toggle", "composer-text", "session-crumb", "side-chips"]) nodes[id] = root.appendChild(new Node("div"));
+  // A browser's history, as much of it as the page uses: entries with their state and address, and a way back that is answered later.
+  const location = { search, origin: "http://box", href: "http://box/" + search }, entries = [{ state: null as unknown, href: location.href }], at = { now: 0 };
+  const go = (to: number) => { at.now = to; location.href = entries[to]!.href; location.search = new URL(location.href).search; };
+  const history = {
+    get state() { return entries[at.now]!.state; },
+    pushState: (state: unknown, _: string, url: URL | string) => { entries.length = at.now + 1; entries.push({ state, href: String(url) }); go(at.now + 1); },
+    replaceState: (state: unknown, _: string, url: URL | string) => { entries[at.now] = { state, href: String(url) }; go(at.now); },
+    go: (by: number) => { if (at.now + by >= 0 && at.now + by < entries.length) setImmediate(() => { go(at.now + by); vm.runInContext("sidePop()", context); }); },
+  };
   const answers: { done: (got: unknown) => void; fail: (error: Error) => void }[] = [];
   const context = vm.createContext({
     next: { view: "chat", scrollTop: 0, agents: { sec: { id: "sec", name: "Mia", boxId: "b1" }, ada: { id: "ada", name: "Ada", boxId: "b1" }, bob: { id: "bob", name: "Bob", boxId: "b2" } }, mine: [] as unknown[] }, need: { focusOpen: false, replying: "" },
     settings: { routines: [{ slug: "stock", boxId: "b1", name: "Stock check", runnerId: "sec" }] }, boxes: { own: "b1", list: [] }, store: {}, boxById: () => null, fetch: () => new Promise(() => {}), panel: { taskId: "" },
-    document: { activeElement: null, querySelectorAll: (selector: string) => root.querySelectorAll(selector) }, location: { search, origin: "http://box" }, URL, URLSearchParams, Date, JSON,
+    document: { activeElement: null, body: { dataset: { open: "1" } }, querySelectorAll: (selector: string) => root.querySelectorAll(selector) }, location, URL, URLSearchParams, Date, JSON,
     $: (id: string) => nodes[id], el: (tag: string, cls?: string, text?: string) => new Node(tag, cls, text ?? ""),
     t: (key: string, args?: Record<string, string>) => key + (args ? ":" + Object.values(args).join(",") : ""), clip: (text: string) => text,
     getJson: (path: string) => { asked.push(path); return new Promise((done, fail) => { answers.push({ done, fail }); }); },
     postJson: (path: string, body: Record<string, unknown>) => { posted.push({ path, body }); return Promise.resolve({}); },
-    keepEdits: () => ({}), restoreEdits: () => {}, requestAnimationFrame: (run: () => void) => { run(); return 0; }, setTimeout: () => 0,
+    keepEdits: () => ({}), restoreEdits: () => {}, requestAnimationFrame: (run: () => void) => { run(); return 0; }, setTimeout: () => 0, clearTimeout: () => {}, localStorage: { setItem: () => {} }, PLACE_KEY: "place",
     storeRecordEvent: (type: string) => type === "told", storeStopping: () => false, storeStopOver: () => {}, chatVisible: () => true, chatUnread: () => 0, chatDraft: () => "", setChatDraft: () => {},
     drawEntries: (target: Node, entries: { text: string }[], _between: unknown, conversation: string) => { drawnBy.push(conversation); for (const entry of entries) target.appendChild(new Node("div", "msg", entry.text)); },
     bubble: (entry: { text: string }) => new Node("div", "msg", entry.text), conversationLabel: (id: string) => "talk:" + id, nameConversation: () => {},
@@ -83,19 +94,20 @@ function page(search = "") {
     withSent: (entries: unknown[], sent: unknown[]) => ({ entries: entries.concat(sent), sent }), rereadRole: () => {}, readAgain: () => {}, refresh: () => {},
     toast: (words: string) => { toasts.push(words); }, failed: (error: Error) => { toasts.push("failed: " + error.message); }, runWhen: (at: string) => "@" + at, nextRunKind: (outcome: string) => outcome === "running" ? "running" : "done", runHead: () => new Node("section", "run-head"),
     closePanel: () => {}, panelDocked: () => false, enterChat: () => { (context.next as { view: string }).view = "chat"; },
-    routinesTab: () => new Node("div", "list", LIST), dispatchedTab: () => new Node("div", "list", LIST), sideOutStale: () => {}, chatRead: () => null, console,
+    history, auto: { read: 0 }, installAutomations: () => {}, chatRead: () => null, console,
   });
   vm.runInContext(`var chat = { agentId: "sec", conversation: "main", entries: [{ kind: "text", text: "main words" }], unread: [], sent: [], forks: [], live: null, topics: {}, focus: "" };
-    ${NEXT_READ_JS}\n${CHAT_SYNC_JS}\n${NEXT_SCREEN_JS}\n${NEXT_TOPICS_JS}\n${NEXT_LAND_JS}\n${NEXT_SESSION_JS}\n${NEXT_FORK_JS}\n${NEXT_DELEGATE_JS}\n${NEXT_BESIDE_JS}\n${NEXT_BESIDE_SAY_JS}
-    ${["runHasPage", "openRun"].map(name => source(NEXT_AUTO_JS, name)).join("\n")}\n${source(NEXT_CHAT_JS, "chatTarget")}
+    ${NEXT_READ_JS}\n${CHAT_SYNC_JS}\n${NEXT_SCREEN_JS}\n${NEXT_TOPICS_JS}\n${NEXT_LAND_JS}\n${NEXT_SESSION_JS}\n${NEXT_FORK_JS}\n${NEXT_DELEGATE_JS}\n${NEXT_BESIDE_JS}\n${NEXT_BESIDE_SAY_JS}\n${NEXT_PLACE_JS}\n${NEXT_SIDE_TABS_JS}
+    routinesTab = dispatchedTab = function () { return el("div", "list", "${LIST}"); }; sideOutStale = sideTabCounts = function () {};
+    ${["runHasPage", "openRun"].map(name => source(NEXT_AUTO_JS, name)).join("\n")}\n${["chatTarget", "rememberPlace"].map(name => source(NEXT_CHAT_JS, name)).join("\n")}
     function forkHead(agent, fork) { return el("section", "fork-pane", "head:" + fork.id + ":" + fork.status); }
     function renderForkChip(fork, open) { var chip = el("button", "fork-chip", fork.title); chip.addEventListener("click", open); return chip; }
     function render() { renderScreen(); }
     function openChat(agentId, conversation) { chat.agentId = agentId; chat.conversation = conversation || "main"; next.view = "chat"; render(); }
-    screen2.open = true; screen2.tab = "out"; renderScreen();`, context);
+    ${search ? "" : `screen2.open = true; screen2.tab = "out"; renderScreen();`}`, context);
   const run = <T>(code: string) => vm.runInContext(code, context) as T, settle = async () => { for (let i = 0; i < 4; i++) await new Promise(resolve => setImmediate(resolve)); };
   const body = nodes["screen-body"]!, say = nodes["screen-say"]!;
-  return { run, context, body, say, view: nodes.view!, root, asked, posted, toasts, drawnBy, settle, back: () => { body.of("beside-back")[0]!.press(); },
+  return { run, context, body, say, view: nodes.view!, root, asked, posted, toasts, drawnBy, settle, back: () => { body.of("beside-back")[0]!.press(); }, location, depth: () => at.now, browserBack: async () => { history.go(-1); await settle(); }, browserForward: async () => { history.go(1); await settle(); },
     answer: async (got: unknown) => { answers.shift()!.done(got); await settle(); }, fail: async () => { answers.shift()!.fail(new Error("offline")); await settle(); } };
 }
 const OPEN = `openForkPage({ id: "pw-1", child: "fork/a", parent: "main", title: "Check the files", status: "running", light: true })`;
@@ -173,8 +185,8 @@ test("another tab or another agent shows its own; a late answer for a session th
   run(OPEN);
   run(`screenTab("routines")`); assert.equal(body.text(), LIST);
   run(`screenTab("out")`); assert.equal(body.of("beside-session").length, 1, "back on its tab it is still open");
-  run(`chat.agentId = "ada"; renderScreen()`); assert.equal(body.text(), LIST);
-  run(`chat.agentId = "sec"; besideBack()`);
+  run(`chat.agentId = "ada"; renderScreen()`); assert.equal(run("besideShown()"), null);
+  run(`openChat("sec"); besideBack()`);
   await answer({ entries: [{ kind: "text", role: "assistant", text: "late" }], forks: [] });
   assert.equal(body.text(), LIST);
   run(OPEN); await fail();
@@ -274,15 +286,92 @@ test("what is open is marked on its card and in the list, by the same mark, and 
 test("a reload opens the same thing on the right, over the main conversation; an address from before does too", () => {
   const { run } = page();
   run(RUN);
-  const address = run<string>(`(function () { var url = new URL("http://box/?agent=sec"); sessionAddress(url); return url.search; })()`);
-  assert.equal(address, "?agent=sec&session=routine%2Fstock&routine=stock&box=b1&run=r1");
+  const address = run<string>("location.search");
+  assert.equal(address, "?agent=sec&side=routines&session=routine%2Fstock&routine=stock&box=b1&run=r1");
   const again = page(address);
-  again.run("sessionFromAddress(); renderScreen()");
+  again.run("sideFromAddress(); renderScreen()");
   assert.deepEqual([again.run("chat.conversation"), again.run("besideShown().run"), again.run("screen2.wanted")], ["main", "r1", null]);
   const mate = page("?agent=ada&session=peer-7&of=bob");
-  mate.run(`openChat("ada"); sessionFromAddress(); renderScreen()`);
+  mate.run(`chat.agentId = "ada"; sideFromAddress(); renderScreen()`);
   assert.deepEqual([mate.run("chat.agentId"), mate.run("besideShown().agentId"), mate.run("besideShown().conversation")], ["ada", "bob", "peer-7"]);
   const none = page("?agent=sec&session=topic-1");
-  none.run("sessionFromAddress(); renderScreen()");
+  none.run("sideFromAddress(); renderScreen()");
   assert.equal(none.run("besideShown()"), null);
+});
+
+test("each tab keeps what is open in it and where it was read to; a dot says so from elsewhere, and the tab pressed again is its list", async () => {
+  const { run, body, root, answer } = page();
+  const tabs = Object.fromEntries(["files", "routines", "out"].map(name => { const button = root.appendChild(new Node("button")); button.dataset.screen = name; return [name, button]; })) as Record<string, Node>;
+  const dots = () => Object.keys(tabs).filter(name => tabs[name]!.dataset.holds === "1");
+  run(RUN); await answer({ entries: [{ kind: "text", text: "said" }], run: { run: "r1", at: "08:00", outcome: "ok" } });
+  body.scrollTop = 120;
+  assert.deepEqual(dots(), [], "what is on screen needs no dot");
+  run(`screenTab("files")`); body.scrollTop = 7;
+  assert.deepEqual(dots(), ["routines"]);
+  assert.equal(tabs.routines!.title, "ui.next.screen.holds:Stock check · @08:00", "and its name, for whoever cannot see a dot");
+  run(`screenTab("routines")`);
+  assert.deepEqual([run("besideShown().run"), body.scrollTop], ["r1", 120]);
+  run(`screenTab("routines")`);
+  assert.deepEqual([body.text(), dots()], [LIST, []]);
+});
+
+test("each agent comes back to its own tab and what was open in it; one not seen yet starts on the first tab", () => {
+  const { run } = page();
+  run(RUN); run(`screenTab("files"); openSandboxFile("/work/a.md")`);
+  run(`openChat("ada")`);
+  assert.deepEqual([run("screen2.tab"), run("screen2.preview"), run("screen2.filesOf")], ["desktop", "", "session"], "another agent's file is not shown as its own, though they share a sandbox");
+  run(`screenTab("out")`); run(`openChat("sec")`);
+  assert.deepEqual([run("screen2.tab"), run("screen2.preview")], ["files", "/work/a.md"]);
+  run(`screenTab("routines")`); assert.equal(run("besideShown().run"), "r1");
+  run(`openChat("ada")`); assert.equal(run("screen2.tab"), "out");
+});
+
+test("the browser's back is one step back on the right and never moves the middle; forward goes in again, and the page's own back takes the same step", async () => {
+  const { run, depth, browserBack, browserForward, answer, back, settle, location } = page(), middle = run<string>(MIDDLE);
+  run(`screenTab("routines")`); assert.equal(depth(), 0, "a tab is not a step");
+  run(RUN); await answer({ entries: [], run: { run: "r1", at: "08:00", outcome: "ok" } }); await answer({ results: [] });
+  run(`openSandboxFile("/work/a.md", "b1", true)`);
+  assert.equal(depth(), 2);
+  await browserBack(); assert.deepEqual([run("besideShown().run"), run("screen2.tab"), depth()], ["r1", "routines", 1]);
+  await browserForward(); assert.deepEqual([run("screen2.preview"), run("screen2.tab"), depth()], ["/work/a.md", "files", 2]);
+  await browserBack(); await browserBack();
+  assert.deepEqual([run("besideShown()"), run("screen2.tab"), run("screen2.open"), depth()], [null, "routines", true, 0]);
+  assert.equal(run(MIDDLE), middle);
+  assert.equal(location.search, "?agent=sec&side=routines");
+  // The page's own back and the pane's close leave no entries behind for the browser's back to spend on nothing.
+  run(OPEN); assert.equal(depth(), 1); back(); await settle(); assert.equal(depth(), 0);
+  run(OPEN); run(`screen2.open = false; renderScreen()`); await settle();
+  assert.deepEqual([depth(), location.search], [0, "?agent=sec"]);
+  // One run in place of another is the same depth; another agent with nothing open is none.
+  run(OPEN); run(OPEN.replace("pw-1", "pw-2").replace("fork/a", "fork/b")); assert.equal(depth(), 1);
+  run(`openChat("ada")`); await settle(); assert.equal(depth(), 0); assert.match(location.search, /agent=ada/);
+});
+
+test("a reload of a file opened in a run comes back to the file, with the run under it", async () => {
+  const { run, location } = page();
+  run(RUN); run(`openSandboxFile("/work/a.md", "b1", true)`);
+  const again = page(location.search);
+  again.run("sideFromAddress(); renderScreen()");
+  assert.deepEqual([again.run("screen2.tab"), again.run("screen2.preview"), again.run("fileVia().run")], ["files", "/work/a.md", "r1"]);
+  assert.equal(again.location.search, location.search);
+  const folder = page("?agent=sec&side=files&file=%2Fwork%2Freports%2F");
+  folder.run("sideFromAddress(); renderScreen()");
+  assert.deepEqual([folder.run("screen2.filesOf"), folder.asked.at(-1)], ["all", "/api/files?boxId=b1&dir=%2Fwork%2Freports%2F"]);
+});
+
+test("the line over the box says what its tabs say, reads nothing itself, gives no number it does not know, and opens the tab where it was left", async () => {
+  const { run, root, asked, context } = page();
+  run(`screen2.open = false; screen2.sideOut = null; settings.routines = null; chat.loadedFor = "sec"; chat.forks = [{ id: "pw-1", child: "fork/a", parent: "main", status: "running" }]`);
+  const before = asked.length; run("renderScreen()");
+  const chips = () => root.all().filter(node => node.dataset.chip).map(node => node.children.filter(part => !part.hidden).map(part => part.textContent).join(" "));
+  assert.deepEqual(chips(), ["ui.next.screen.out ui.next.screen.chip.running:1", "ui.next.screen.routines", "ui.next.screen.files"], "a run the conversation holds is known to be going; how many there are in all is not");
+  assert.equal(asked.length, before);
+  context.read = { state: "ready", value: [{ id: "main", forks: [{ id: "fork/a", status: "running" }, { id: "fork/b", status: "waiting" }, { id: "fork/c", status: "done" }] }] };
+  run(`screen2.sideOut = { agentId: "sec", read: read }; settings.routines = [{ slug: "stock", runnerId: "sec" }]; renderScreen()`);
+  assert.deepEqual(chips().slice(0, 2), ["ui.next.screen.out 3 ui.next.screen.chip.running:1 ui.next.screen.chip.waiting:1", "ui.next.screen.routines 1"]);
+  assert.equal(chips()[0]!.startsWith(run<string>("sideTabName(next.agents.sec, 'out')")), true, "the tab's own words");
+  run(`read.state = "failed"; renderScreen()`); assert.doesNotMatch(chips()[0]!, /out 3/);
+  run(OPEN); run(`screen2.open = false; renderScreen()`);
+  root.all().find(node => node.dataset.chip === "out")!.press();
+  assert.equal(run("besideShown().conversation"), "fork/a");
 });
