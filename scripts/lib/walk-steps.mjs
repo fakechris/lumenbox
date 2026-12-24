@@ -863,6 +863,44 @@ export const STEPS = [
     needs: 0,
   },
   {
+    // INV-3547: a question asked in a timed task's conversation is answered on the right, where the page is drawn again as often.
+    name: "a question answered on the right: what is written stays while the page is drawn again, at 1440 and 800 wide, and is sent once to the conversation that asked",
+    act: async c => {
+      const size = c.page.viewportSize(), conversation = "routine/right-side-question", aside = c.page.locator("#screen-body"), field = aside.locator(".question-answer textarea"), send = aside.locator(".question-answer button");
+      try {
+        await c.api("/api/prompt", { agent: c.meta.agent, conversation, text: c.w.askTopic });
+        await until(c.page, async () => (await c.seen()).needsText, 15000, 50);
+        await c.page.evaluate(([agent, id]) => openSession(agent, id, {}), [c.meta.agent, conversation]);
+        await field.waitFor({ state: "visible", timeout: 15000 });
+        const redraw = async () => { await c.page.evaluate(async () => { await sliceRead("attention"); render(); renderScreen(); }); return field.inputValue(); };
+        c.rightKept = []; c.rightPosts = [];
+        for (const width of [1440, 800]) {
+          await c.page.setViewportSize({ width, height: 900 }); await c.page.waitForTimeout(150);
+          await field.fill(c.w.askTopicAnswer + width); c.rightKept.push(await redraw() === c.w.askTopicAnswer + width);
+        }
+        await c.page.route("**/api/prompt", route => { c.rightPosts.push(route.request().postDataJSON()); return c.rightPosts.length === 1 ? route.fulfill({ status: 500, contentType: "application/json", body: '{"error":"walk refuses once"}' }) : route.continue(); });
+                await field.fill(c.w.askTopicAnswer); await send.click();
+        await until(c.page, async () => c.rightPosts.length === 1 && await field.isEnabled(), 5000, 50);
+        c.rightKept.push(await redraw() === c.w.askTopicAnswer); // refused: still there to be sent again
+        await send.hover(); await c.page.mouse.down();
+        try { c.rightKept.push(await redraw() === c.w.askTopicAnswer); } finally { await c.page.mouse.up(); }
+        await until(c.page, async () => c.rightPosts.length > 1, 5000, 50);
+        c.rightCleared = await until(c.page, async () => !(await c.seen()).needsText && await field.count() === 0, 10000, 50);
+        c.rightAnswered = await until(c.page, async () => { const text = await aside.innerText(); return inc(text, c.w.askTopicAnswer) && inc(text, c.s.topicRegionDone); }, 15000, 50);
+      } finally {
+        await c.page.unroute("**/api/prompt"); await c.page.setViewportSize(size);
+        if (await c.page.locator("#screen-close").isVisible()) await c.page.locator("#screen-close").click();
+        await c.open(); await c.idle();
+      }
+    },
+    expect: async c => [
+      ...want(c.rightKept?.length === 4 && c.rightKept.every(Boolean), `what was written on the right was lost when the page was drawn again (1440, 800, after a refusal, Send held down): ${JSON.stringify(c.rightKept)}`),
+      ...want(c.rightPosts?.length === 2 && c.rightPosts.every(post => post.conversation === "routine/right-side-question" && post.text === c.w.askTopicAnswer && post.questionId), `the answer was not sent once more after the refusal, to the conversation that asked: ${JSON.stringify(c.rightPosts)}`),
+      ...want(c.rightCleared === true && c.rightAnswered === true, `the question did not go, or the answer and the reply are not on the right: ${JSON.stringify([c.rightCleared, c.rightAnswered])}`),
+    ],
+    needs: 0,
+  },
+  {
     name: "a \"Please do\" request: top floating pill opens the focused card",
     act: async c => { await c.send(c.w.park); await until(c.page, async () => !!(await c.seen()).needPill, 15000); await c.idle(); await c.openNeed(); c.parked = (await c.seen()).dock?.id; },
     expect: async (c, seen) => [...want(!!seen.dock && inc(seen.dock.text, c.s.parkNote.split("\n")[0].split(/[：:]\s*/)[1]), `the entry does not show the request: ${JSON.stringify(seen.dock?.text)}`),
@@ -3013,10 +3051,16 @@ export const STEPS = [
       c.deepAt = [await here()]; await aside.locator(".beside-back").click();
       await aside.locator(".run-head").waitFor({ timeout: 10000 }); c.deepAt.push(await here());
       // An address whose parts do not belong together: the box under the run is of the conversation the run was done in.
-      const right = await c.page.evaluate(() => location.href), wrong = new URL(right); wrong.searchParams.set("session", "routine/another-task");
+      const right = await c.page.evaluate(() => location.href), wrong = new URL(right); wrong.searchParams.set("session", "routine/another-task"); wrong.searchParams.set("asked", "not-this");
       await c.page.goto(wrong.href); await ready(); await aside.locator(".run-head").waitFor({ timeout: 15000 });
       await c.page.locator("#screen-say textarea").waitFor({ timeout: 5000 });
       c.wrongAt = [await here(), await c.page.evaluate(() => location.href) === right];
+      // Nor is a timed task a teammate's work, whatever request the address names beside it.
+      for (const key of ["run", "routine", "box"]) wrong.searchParams.delete(key);
+      wrong.searchParams.set("session", new URL(right).searchParams.get("session")); await c.page.goto(wrong.href); await ready();
+      await c.page.locator("#screen-say textarea").waitFor({ timeout: 5000 });
+      await until(c.page, async () => inc(await aside.locator(".beside-here").innerText(), name), 10000, 50); // called by its name once the schedules are read
+      c.wrongAsk = await c.page.evaluate(() => [/asked=/.test(location.search), !!document.querySelector("#screen-body [data-locate]"), document.querySelector("#screen-body .beside-here").textContent]);
       await aside.locator(".beside-back").click();
       await c.page.locator("#screen-close").click();
       await c.open();
@@ -3025,6 +3069,7 @@ export const STEPS = [
       ...want(new Set(c.placeAt).size === 1 && inc(c.placeAt[0], "routine/"), `the run was not there after another tab or after a reload: ${JSON.stringify([c.placeAt, c.placeAddress])}`),
       ...want(inc(c.deepAt[0], "routine/") && !inc(c.deepAt[0], JSON.parse(c.placeAt[0])[2]) && c.deepAt[1] === c.placeAt[0], `the run was not under its whole conversation after a reload: ${JSON.stringify([c.deepAt, c.placeAt[0]])}`),
       ...want(c.wrongAt[0] === c.placeAt[0] && c.wrongAt[1], `a run opened with another task's conversation in the address was not put right: ${JSON.stringify([c.wrongAt, c.placeAt[0]])}`),
+      ...want(c.wrongAsk[0] === false && c.wrongAsk[1] === false && inc(c.wrongAsk[2], "WALK-ROUTINE-RESULT"), `a timed task was shown as the work of a request the address named beside it: ${JSON.stringify(c.wrongAsk)}`),
       ...want(c.placeTop[0] > 0 && c.placeTop[0] === c.placeTop[1], `the run was not where it was scrolled to: ${JSON.stringify(c.placeTop)}`),
       ...want(c.placeDots.includes("routines") && c.placeDotsHere === 0, `the dot is not on the tab that holds the run, only while another is shown: ${JSON.stringify([c.placeDots, c.placeDotsHere])}`),
       ...want(c.placeBack === true && c.placeForward === true && c.placeOut === true, `the browser's back and forward are not the right side's steps: ${JSON.stringify([c.placeBack, c.placeForward, c.placeOut])}`),

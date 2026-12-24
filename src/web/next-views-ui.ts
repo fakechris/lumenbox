@@ -900,10 +900,7 @@ function nextStart() {
   var linked = new URLSearchParams(location.search).get("task");
   readViewAddress();
   panelStart();
-  // A field the person touched is theirs until it is sent or the view changes.
-  ["input", "change"].forEach(function (kind) {
-    [$("view"), $("dock"), $("need-focus"), $("panel-inner")].forEach(function (root) { if (root) root.addEventListener(kind, function (event) { if (event.target && event.target.dataset) event.target.dataset.edited = "1"; }, true); });
-  });
+  editsStart();
   dockStart();
   composerStart(); // first: its Enter, with the menu open, is not the composer's
   chatStart();

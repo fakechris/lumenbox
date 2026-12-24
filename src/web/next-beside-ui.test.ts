@@ -22,6 +22,8 @@ import { NEXT_SESSION_JS } from "./next-session-ui.ts";
 import { NEXT_SIDE_FIT_JS } from "./next-side-fit-ui.ts";
 import { NEXT_SIDE_TABS_JS } from "./next-side-tabs-ui.ts";
 import { NEXT_TOPICS_JS } from "./next-topics-ui.ts";
+import { NEXT_VIEWS_JS } from "./next-views-ui.ts";
+import { NEXT_PAGE } from "./page-locale.ts";
 
 /** One function's source out of a page script, by name. */
 function source(script: string, name: string): string {
@@ -38,7 +40,7 @@ function source(script: string, name: string): string {
 type Heard = (event: Record<string, unknown>) => void;
 class Node {
   children: Node[] = []; parent: Node | null = null; heard: Record<string, Heard[]> = {}; dataset: Record<string, string> = {}; style = {}; attributes: Record<string, string> = {};
-  hidden = false; type = ""; title = ""; value = ""; disabled = false; open = false; seen = 0; scrollTop = 0; scrollHeight = 0; clientHeight = 500; focused = 0;
+  hidden = false; id = ""; type = ""; title = ""; value = ""; disabled = false; open = false; seen = 0; scrollTop = 0; scrollHeight = 0; clientHeight = 500; focused = 0;
   classes = new Set<string>(); classList = { add: (name: string) => { this.classes.add(name); }, remove: (name: string) => { this.classes.delete(name); } };
   constructor(readonly tag: string, readonly className = "", public textContent = "") {}
   get firstChild(): Node | null { return this.children[0] ?? null; }
@@ -54,8 +56,14 @@ class Node {
   getAttribute(name: string) { return this.attributes[name] ?? null; }
   focus() { this.focused++; }
   scrollIntoView() { this.seen++; }
+  contains(other: Node) { return this.all().includes(other); }
+  /** What a browser does with an event on this element: everything it is inside of hears it too. */
+  fire(name: string, more: Record<string, unknown> = {}) { for (let at: Node | null = this; at; at = at.parent) for (const run of at.heard[name] ?? []) run({ target: this, currentTarget: at, ...more }); }
   all(): Node[] { return [this, ...this.children.flatMap(child => child.all())]; }
   is(selector: string): boolean {
+    if (selector.includes(", ")) return selector.split(", ").some(one => this.is(one));
+    const under = /^#(\S+) (\[.*)$/.exec(selector);
+    if (under) { let at = this.parent; while (at && at.id !== under[1]) at = at.parent; return !!at && this.is(under[2]!); }
     const data = /^\[data-([a-z-]+)(?:="([^"]*)")?\]$/.exec(selector);
     if (data) { const held = this.dataset[data[1]!.replace(/-(.)/g, (_, letter: string) => letter.toUpperCase())]; return held !== undefined && (data[2] === undefined || held === data[2]); }
     return selector.startsWith(".") ? this.className.split(" ").includes(selector.slice(1)) : this.tag === selector.split(".")[0];
@@ -69,7 +77,7 @@ class Node {
 const LIST = "the list";
 function page(search = "") {
   const root = new Node("root"), nodes: Record<string, Node> = {}, asked: string[] = [], posted: { path: string; body: Record<string, unknown> }[] = [], toasts: string[] = [], drawnBy: string[] = [];
-  for (const id of ["view", "screen", "screen-body", "screen-say", "screen-toggle", "composer-text", "session-crumb", "side-chips", "screen-back", "main"]) nodes[id] = root.appendChild(new Node("div"));
+  for (const id of ["view", "screen", "screen-body", "screen-say", "screen-toggle", "composer-text", "session-crumb", "side-chips", "screen-back", "main"]) { nodes[id] = root.appendChild(new Node("div")); nodes[id].id = id; }
   // A browser's history, as much of it as the page uses: entries with their state and address, and a way back that is answered later.
   const location = { search, origin: "http://box", href: "http://box/" + search }, entries = [{ state: null as unknown, href: location.href }], at = { now: 0 };
   const go = (to: number) => { at.now = to; location.href = entries[to]!.href; location.search = new URL(location.href).search; };
@@ -83,7 +91,7 @@ function page(search = "") {
   const timers: (() => void)[] = [];
   const context = vm.createContext({
     next: { view: "chat", scrollTop: 0, agents: { sec: { id: "sec", name: "Mia", boxId: "b1" }, ada: { id: "ada", name: "Ada", boxId: "b1" }, bob: { id: "bob", name: "Bob", boxId: "b2" } }, mine: [] as unknown[] }, need: { focusOpen: false, replying: "" },
-    settings: { routines: [{ slug: "stock", boxId: "b1", name: "Stock check", runnerId: "sec" }] }, boxes: { own: "b1", list: [] }, store: {}, boxById: () => null, fetch: () => new Promise(() => {}), panel: { taskId: "" },
+    settings: { routines: [{ slug: "stock", boxId: "b1", name: "Stock check", runnerId: "sec" }] }, boxes: { own: "b1", list: [] }, store: { ui: { forms: {}, answerPress: null } }, boxById: () => null, fetch: () => new Promise(() => {}), panel: { taskId: "" },
     document: { activeElement: null, body: { dataset: { open: "1" } }, querySelector: () => nodes.main, querySelectorAll: (selector: string) => root.querySelectorAll(selector) }, location, URL, URLSearchParams, Date, JSON,
     $: (id: string) => nodes[id], el: (tag: string, cls?: string, text?: string) => new Node(tag, cls, text ?? ""),
     t: (key: string, args?: Record<string, string>) => key + (args ? ":" + Object.values(args).join(",") : ""), clip: (text: string) => text,
@@ -485,10 +493,108 @@ test("a teammate's work open on the right is still that request's after a reload
   const asked = `{ id: "m1", to: "Bob", toId: "bob", text: "check it" }`, first = page();
   first.run(`openDelegation(${asked})`); await first.answer({ conversations: [{ id: "peer-9" }] });
   assert.doesNotMatch(first.location.search, /check/, "the words are not in the address");
-  const { run, view, body, toasts } = page(first.location.search);
+  const { run, view, body, toasts, answer } = page(first.location.search);
   const card = view.appendChild(new Node("button", "act")); card.dataset.opens = run<string>(`besideAskId(${asked})`);
   run(`chat.entries = [{ kind: "tools", at: "08:00", tools: [{ delegate: ${asked} }] }]; sideFromAddress(); renderScreen()`);
+  assert.deepEqual([card.of("opened-mark").length, body.of("beside-here")[0]!.textContent], [0, "talk:peer-9"], "an address only claims it");
+  await answer({ conversations: [{ id: "peer-9" }] });
   assert.deepEqual([run("besideShown().conversation"), card.of("opened-mark").length, body.of("beside-here")[0]!.textContent], ["peer-9", 1, "check it"]);
   body.all().find(node => node.dataset.locate)!.press();
   assert.deepEqual([card.seen, toasts.length], [1, 0]);
+});
+
+test("an address that names a request beside something that is not its work shows that thing as itself: no words, mark or way back of the request (INV-3548)", async () => {
+  const request = `chat.entries = [{ kind: "tools", at: "08:00", tools: [{ delegate: { id: "m1", to: "Bob", toId: "bob", text: "check it" } }] }]; sideFromAddress(); renderScreen()`;
+  const plain = (p: ReturnType<typeof page>, name: string) => {
+    assert.equal(p.body.of("beside-here")[0]!.textContent, name);
+    assert.equal(p.body.all().some(node => node.dataset.locate), false);
+    assert.doesNotMatch(p.location.search, /asked=/, "the address is put right too");
+  };
+  // This agent's own timed task, whole and one run of it: named and written to as what it is.
+  const own = page("?agent=sec&side=routines&session=routine%2Fstock&asked=m1"); own.run(request);
+  plain(own, "Stock check"); assert.equal(own.say.hidden, false);
+  assert.equal(own.asked.some(path => path.includes("heard=")), false);
+  const ran = page("?agent=sec&side=routines&session=routine%2Fstock&routine=stock&box=b1&run=r1&asked=m1"); ran.run(request);
+  await ran.answer({ entries: [], run: HOST_RUN }); plain(ran, "Stock check · @08:00");
+  // After a reload nobody has read the schedules: the page asks for them, once, to say its name.
+  const fresh = page("?agent=sec&side=routines&session=routine%2Fstock&asked=m1"); fresh.run("settings.routines = null; installAutomations = function (got) { settings.routines = got.schedules; }"); fresh.run(request); fresh.run("renderScreen()");
+  assert.equal(fresh.asked.filter(path => path === "/api/schedules").length, 1);
+  fresh.answers[fresh.asked.indexOf("/api/schedules")]!.done({ schedules: [{ slug: "stock", name: "Stock check", runnerId: "sec" }] }); await fresh.settle();
+  plain(fresh, "Stock check");
+  // The same under something else.
+  const under = page(`?agent=sec&side=routines&session=fork%2Fb&under=${encodeURIComponent(JSON.stringify([{ session: "routine/stock", asked: "m1" }]))}`); under.run(request);
+  under.back(); await under.settle(); plain(under, "Stock check");
+  // Another conversation of the teammate, or one the teammate never heard it in: the host's record decides.
+  for (const got of [{ conversations: [{ id: "peer-8" }] }, { conversations: [] }]) {
+    const other = page("?agent=sec&side=out&session=peer-9&of=bob&asked=m1"); other.run(request);
+    await other.answer(got); plain(other, "talk:peer-9");
+  }
+  // Not known, because the question failed: claimed by nothing on the page, and asked again with the next read.
+  const offline = page("?agent=sec&side=out&session=peer-9&of=bob&asked=m1"); offline.run(request);
+  for (const one of offline.answers.splice(0)) one.fail(new Error("offline"));
+  await offline.settle();
+  assert.equal(offline.body.of("beside-here")[0]!.textContent, "talk:peer-9");
+  offline.body.all().find(node => node.textContent === "ui.next.read.again")!.press();
+  await offline.answer({ conversations: [{ id: "peer-9" }] });
+  assert.equal(offline.body.of("beside-here")[0]!.textContent, "check it");
+});
+
+test("nothing can be said from a run whose record was not read, however it was opened", async () => {
+  const list = page(); list.run(RUN);
+  assert.equal(list.say.hidden, true, "not read yet");
+  await list.fail(); assert.equal(list.say.hidden, true);
+  list.run("besideSend()"); await list.settle(); assert.equal(list.posted.length, 0);
+  list.answers.length = 0; list.run("besideRead(besideShown())"); await list.answer({ entries: [], run: HOST_RUN });
+  assert.equal(list.say.hidden, false, "read when asked again");
+});
+
+/** The page with a question waiting in the session on the right, its answer box, its fields' marks and its sending the page's own. */
+async function questioned() {
+  const p = page(), script = [...NEXT_PAGE("en").matchAll(/<script>([\s\S]*?)<\/script>/g)].map(match => match[1]!).sort((a, b) => b.length - a.length)[0]!;
+  const sent: { body: Record<string, unknown>; reply: (ok: boolean) => Promise<void> }[] = [], ups: Record<string, Heard> = {};
+  Object.assign(p.context, {
+    window: { addEventListener: (name: string, run: Heard) => { ups[name] = run; }, removeEventListener: () => {} },
+    fetch: (_path: string, init: { body: string }) => new Promise(done => { sent.push({ body: JSON.parse(init.body), reply: async ok => { done({ ok, status: ok ? 200 : 500, json: async () => ok ? {} : { error: "no" } }); await p.settle(); } }); }),
+    drawEntries: (target: Node, entries: { text: string }[], _between: unknown, conversation: string) => { for (const entry of entries) {
+      const card = target.appendChild(new Node("div", "ask", entry.text));
+      card.appendChild((p.context.questionAnswerForm as (item: unknown, onSent: () => void) => Node)({ answer: { agentId: "sec", conversation, questionId: "q1" } }, () => { card.replaceChildren(new Node("span", "body", "sent")); }));
+    } },
+  });
+  const fromPage = (name: string) => source(script, name);
+  vm.runInContext(["editName", "eachField", "foldKey", "keepEdits", "restoreEdits"].map(name => source(NEXT_VIEWS_JS, name)).join("\n") + fromPage("postJson"), p.context);
+  p.run("editsStart()"); p.run(OPEN);
+  await p.answer({ entries: [{ kind: "text", role: "assistant", text: "Which region?" }], cursor: "e:1" });
+  const box = () => p.body.querySelector("textarea")!, send = () => p.body.of("act-primary")[0]!;
+  return { ...p, sent, ups, box, send, type: (words: string) => { box().value = words; box().fire("input"); }, redraw: () => p.run("renderScreen()") };
+}
+
+test("an answer written on the right outlasts a redraw and what is sent about anything else, is sent once, and stays when the sending fails (INV-3547)", async () => {
+  const p = await questioned();
+  p.type("Europe"); p.redraw();
+  assert.equal(p.box().value, "Europe");
+  p.run(`postJson("/api/tasks/snooze", { id: "t1" })`); await p.sent.shift()!.reply(true); p.redraw();
+  assert.equal(p.box().value, "Europe", "another request was put off, not this one answered");
+  // It fails: the words are there and can be sent again.
+  p.send().press(); p.redraw();
+  assert.deepEqual([p.box().value, p.box().disabled, p.send().disabled], ["Europe", true, true]);
+  p.send().press(); assert.equal(p.sent.length, 1, "a second press while it is on its way sends nothing");
+  await p.sent.shift()!.reply(false); p.redraw();
+  assert.deepEqual([p.box().value, p.box().disabled, p.toasts.at(-1)], ["Europe", false, "failed: no"]);
+  // It goes: what was sent, where, and the box does not hold it any more.
+  p.send().press(); p.send().press(); assert.equal(p.sent.length, 1);
+  assert.deepEqual(p.sent[0]!.body, { agent: "sec", conversation: "fork/a", questionId: "q1", text: "Europe" });
+  p.redraw(); // the page is drawn again before the answer to it comes
+  await p.sent.shift()!.reply(true); p.redraw();
+  assert.equal(p.box().value, "");
+});
+
+test("Send held down on the right while the page is drawn again is still the button that is let go", async () => {
+  const p = await questioned(); p.type("Europe");
+  const held = p.send(), up = async () => { p.ups.pointerup!({ type: "pointerup", pointerId: 1 }); while (p.timers.length) p.timers.shift()!(); await p.settle(); };
+  held.fire("pointerdown", { isPrimary: true, button: 0, pointerId: 1 }); p.redraw();
+  assert.equal(p.send(), held);
+  await up(); assert.notEqual(p.send(), held, "what was held back is drawn then"); assert.equal(p.box().value, "Europe");
+  // Gone elsewhere on the right meanwhile: nothing is held back.
+  p.send().fire("pointerdown", { isPrimary: true, button: 0, pointerId: 1 }); p.back();
+  assert.equal(p.body.text(), LIST);
 });

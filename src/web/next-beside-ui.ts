@@ -65,6 +65,24 @@ function besideRunIs(layer, run) {
 }
 
 /**
+ * An address says which request a teammate's work answers. That is only a claim: until the host's record of what the teammate
+ * heard names this very conversation, the page is not called by the request's words nor leads to its card, and never when it
+ * names another. The same record a press on the card asks for (openDelegation).
+ */
+function besideClaim(layer) {
+  var claim = layer.about.claim;
+  if (!claim || claim.out) return;
+  claim.out = true;
+  getJson("/api/conversations?agent=" + encodeURIComponent(layer.agentId) + "&heard=" + encodeURIComponent(claim.id)).then(function (got) {
+    var row = (got.conversations || [])[0], about = layer.about;
+    if (about.claim !== claim) return;
+    delete about.claim;
+    if (row && row.id === layer.conversation && !about.asked) { about.askedId = claim.id; about.asked = besideAskId({ id: claim.id }); about.askedIn = claim.from; }
+    if (besideHolds(layer)) renderScreen();
+  }, function () { claim.out = false; }); // not known: asked again with the next read
+}
+
+/**
  * Opens a session on the right. "from" is the layer it was opened from inside of: it then goes on top of that one, and back
  * leads there. Opened from anywhere else it stands on its tab's list. The same session asked for again is the one already open.
  * "at" is the tab an address names (a reload): nobody pressed anything, so the keyboard stays where it is.
@@ -78,6 +96,7 @@ function besideOpen(agentId, conversation, about, from, at) {
   var layer = stack[stack.length - 1];
   if (layer && layer.id === id) Object.keys(about || {}).forEach(function (key) { if (layer.about[key] === undefined || key === "question" || key === "landing") layer.about[key] = about[key]; });
   else { layer = besideLayer(home, tab, agentId, conversation, about); stack.push(layer); besideRead(layer); }
+  besideClaim(layer);
   layer.focus = !at; layer.landed = false;
   if (typeof closePanel === "function" && typeof panel !== "undefined" && panel.taskId) closePanel(); // a work's panel stands where this is read
   screen2.open = true; screen2.tab = tab;
@@ -92,10 +111,11 @@ function besideBack() {
   renderScreen();
 }
 
-/** The timed task a session is of: what it was opened with, and its name once the schedules are read. */
+/** The timed task a session is of: what it was opened with, and its name once the schedules are read, which a reload has not done. */
 function besideRoutine(layer) {
   var had = layer.about.routine || { slug: layer.conversation.split("/").slice(1).join("/") };
   if (had.name) return had;
+  if (!settings.routines) sideRoutinesRead({ id: layer.home });
   var known = (settings.routines || []).filter(function (row) { return row.slug === had.slug && (!had.boxId || !row.boxId || row.boxId === had.boxId); })[0];
   return known ? layer.about.routine = Object.assign({}, known, had) : had;
 }
@@ -126,7 +146,7 @@ function besideRead(layer) {
   if (layer.read) { layer.read.again(); return; }
   var still = function () { return besideHolds(layer); };
   pageRead(layer, "read", function () {
-    layer.pending = [];
+    layer.pending = []; besideClaim(layer);
     if (layer.run) return getJson("/api/schedules/runs/process?" + besideRunQuery(layer));
     var whole = "&agent=" + encodeURIComponent(layer.agentId) + "&conversation=" + encodeURIComponent(layer.conversation);
     return getJson("/api/transcript?sync=1" + (layer.agentId === layer.home && layer.conversation.indexOf("peer-") !== 0 ? "&sent=1&requests=1&unread=1" : "") + whole);
