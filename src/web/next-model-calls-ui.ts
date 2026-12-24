@@ -213,6 +213,20 @@ function callMetricsLine(row, result) {
   else if (result.status === "completed") parts.push(t("ui.next.calls.metricCacheWrite", {value:t("ui.next.calls.unreported")}));
   return parts.join(" · ");
 }
+function prefixLine(p) {
+  if (p.state !== "compared") return t("ui.next.calls.prefix." + p.state);
+  var data = { seconds: Math.round(p.gapMs / 1000), added: p.added, removed: p.removed,
+    commonTools: p.commonTools, before: p.before, after: p.after, index: p.common + 1 };
+  var parts = [t("ui.next.calls.prefix." + (p.sameTurn ? "within" : "across"), data)];
+  (p.changes.length ? p.changes : ["same"]).forEach(function (change) {
+    parts.push(t("ui.next.calls.prefix." + change, data));
+  });
+  if (p.changes.some(function (c) { return ["toolSet", "toolOrder", "toolDefinition", "keyOrder"].includes(c); }))
+    parts.push(t("ui.next.calls.prefix.toolPrefix", data));
+  parts.push(t("ui.next.calls.prefix.notice"));
+  return parts.join(" · ");
+}
+
 function drawModelCall(row, activity) {
   var result = row.result || {}, card = el("details", "call-card");
   var head = row.purpose
@@ -226,6 +240,7 @@ function drawModelCall(row, activity) {
   card.appendChild(el("div", "why", meta.join(" · ")));
   var metrics = callMetricsLine(row, result);
   if (metrics) card.appendChild(el("div", "why", metrics));
+  if (result.prefix) card.appendChild(el("div", "why", prefixLine(result.prefix)));
   var outcome = [result.responseModel, result.stop, result.failure].filter(Boolean).join(" · ");
   if (outcome) card.appendChild(el("div", "why", outcome));
   if (row.id) card.appendChild(el("code", "why", row.id));

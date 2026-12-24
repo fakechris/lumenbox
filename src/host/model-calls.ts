@@ -1,3 +1,4 @@
+import { PrefixHistory, type PrefixReport } from "./cache-prefix.ts";
 import type Anthropic from "@anthropic-ai/sdk";
 import { classifyFailure } from "./transient.ts";
 import { relations, type Access, type ResultRead, type CallLinks } from "./model-links.ts";
@@ -23,6 +24,7 @@ export type Aside = Scope & { calls?: ModelCalls };
 type Auxiliary = Scope & { turnId: string; purpose: Purpose; model: string; provider: string };
 type Start = (Identity & { purpose?: never } | Auxiliary & Partial<Identity>) & { id: string; at: number };
 type Metrics = {
+  prefix?: PrefixReport;
   status: "completed" | "failed" | "cancelled" | "timeout";
   failure?: string; responseModel?: string; stop?: string | null;
   firstTextMs?: number; durationMs: number;
@@ -55,6 +57,7 @@ type Row = Start | End | Read | Tool | { approval: string; answer: Answer };
 
 // An observation never admits or resumes work. A missing end is unknown, including after a crash.
 export class ModelCalls {
+  private readonly prefixes = new PrefixHistory();
   readonly captures = new ModelCaptures();
   // A failed write has a known owner even when it was the first row of the call.
   private readonly gaps = new Set<string>();
@@ -79,12 +82,14 @@ export class ModelCalls {
   start(identity: Identity | Auxiliary) {
     const start = { ...identity, id: randomUUID(), at: Date.now() };
     this.write(start, start);
+    const probe = "purpose" in identity ? undefined : this.prefixes.start(identity);
     let closed = false;
-    return { id: start.id, read: (read: ResultRead) => this.write({ id: start.id, read }, start),
+    return { id: start.id, observe: probe?.observe, read: (read: ResultRead) => this.write({ id: start.id, read }, start),
       tool: (tool: ToolCall) => this.write({ id: start.id, tool }, start), end: (result: Omit<Metrics, "durationMs">, textAt?: string) => {
       if (closed) return;
       closed = true;
-      this.write({ id: start.id, result: { ...result, durationMs: Math.max(0, Date.now() - start.at),
+      const prefix = result.status === "completed" ? probe?.complete() : undefined;
+      this.write({ id: start.id, result: { ...result, ...(prefix && { prefix }), durationMs: Math.max(0, Date.now() - start.at),
         ...(textAt ? { firstTextMs: Math.max(0, Date.parse(textAt) - start.at) } : {}) } }, start);
     } };
   }

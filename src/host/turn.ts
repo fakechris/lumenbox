@@ -1960,8 +1960,8 @@ ${outcome.text}`;
     else last.content = [...last.content, { type: "text", text: tail }];
   }
 
-  // The prompt in three digests (INV-782): stable prefix, volatile tail, tool definitions as sent — the tool set was never in
-  // `promptHash`, and it moves with skills, MCP servers and the lane. Compared with the previous turn in this conversation
+  // The prompt in three digests (INV-782): stable prefix, volatile tail, canonical tools. Raw order is compared at fetch.
+  // Compare with the previous turn in this conversation
   // so the ledger says *which* part moved. Record and compare only: nothing here changes the prompt.
   const promptFingerprint: PromptFingerprint = {
     stable: promptHashOf(stable()),
@@ -2392,7 +2392,7 @@ ${outcome.text}`;
         ...(closingReply ? { tool_choice: { type: "none" as const } } : forceTools !== undefined ? { tool_choice: forceTools } : {}),
       },
       { signal: attemptControl.signal }
-    ));
+    ), call?.observe);
     forceTools = undefined;
 
     const sawProgress = () => { outputProduced = true; deadline.progress(); };
