@@ -2922,7 +2922,9 @@ export const STEPS = [
       await aside.locator(".side-tab .kid .open").first().click();
       c.chainRun = await until(c.page, async () => inc(await aside.locator(".thread").innerText().catch(() => ""), "Result from run 2"), 5000, 100);
       await c.page.waitForTimeout(300);
-      c.page.off("request", heard); c.chainViewed = viewed.filter(one => one !== "routine/" && !one.startsWith("routine/"));
+      c.page.off("request", heard); 
+      // The run's own, and the main conversation, which is on screen beside it and is looked at whenever it is read again.
+      c.chainViewed = viewed.filter(one => !one.startsWith("routine/") && one !== "main");
       await note("run");
       // The run of this fixture names no file: the press is the one a path in its words makes.
       const listing = await c.get(`/api/files?boxId=${encodeURIComponent(await c.page.evaluate(() => next.agents[chat.agentId].boxId))}`);
