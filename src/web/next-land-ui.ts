@@ -249,10 +249,17 @@ function sendQuestionAnswer(item, text, controls, onSent) {
   });
 }
 
+/** A field the person touched is theirs until it is sent or the view changes: in every part of the page that is drawn again under them (keepEdits). */
+function editsStart() {
+  ["view", "dock", "need-focus", "panel-inner", "screen-body"].map($).forEach(function (root) {
+    if (root) ["input", "change"].forEach(function (kind) { root.addEventListener(kind, function (event) { if (event.target && event.target.dataset) event.target.dataset.edited = "1"; }, true); });
+  });
+}
+
 function holdAnswerPress(event) {
   if (!event.isPrimary || event.button !== 0) return;
   var previous = store.ui.answerPress;
-  var press = { drawing: next.drawn, redraw: !!(previous && previous.drawing === next.drawn && previous.redraw) };
+  var press = { drawing: next.drawn, on: event.currentTarget, redraw: !!(previous && previous.drawing === next.drawn && previous.redraw) };
   store.ui.answerPress = press;
   function release(ended) {
     if (ended.type !== "blur" && ended.pointerId !== event.pointerId) return;

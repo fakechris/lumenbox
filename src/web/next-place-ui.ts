@@ -11,7 +11,7 @@ export const NEXT_PLACE_JS = `
 /** What names a session on the right in the address: the conversation, whose it is when not the middle's, the run of a timed task, the request a teammate's work answers. */
 function sideRefKeys() { return ["session", "of", "routine", "box", "run", "asked"]; }
 function sideRef(layer) {
-  var about = layer.about, routine = (layer.run && about.routine) || null, all = { session: layer.conversation, of: layer.agentId !== chat.agentId ? layer.agentId : "", asked: about.askedId || "" };
+  var about = layer.about, routine = (layer.run && about.routine) || null, all = { session: layer.conversation, of: layer.agentId !== chat.agentId ? layer.agentId : "", asked: about.askedId || (about.claim ? about.claim.id : "") };
   if (routine) Object.assign(all, { routine: routine.slug, box: routine.boxId, run: layer.run });
   return Object.fromEntries(Object.entries(all).filter(function (pair) { return pair[1]; }));
 }
@@ -19,7 +19,7 @@ function sideRef(layer) {
 function sideRefLayer(ref, under) {
   if (!ref || !ref.session || !(besideOwn(ref.session) || ref.of)) return null;
   var about = ref.run && ref.routine ? { routine: { slug: ref.routine, boxId: ref.box || "" }, run: { run: ref.run } } : {};
-  if (ref.asked) { about.askedId = ref.asked; about.asked = besideAskId({ id: ref.asked }); about.askedIn = under || "main"; }
+  if (ref.asked && ref.of && !ref.run) about.claim = { id: ref.asked, from: under || "main" }; // only a teammate's work answers a request, and the host says which (besideClaim)
   return { agentId: ref.of || chat.agentId, conversation: ref.session, about: about };
 }
 /** Where the reader is, in the middle and on the right. The same again means they have not gone anywhere since, nor gone and come back. */
@@ -92,7 +92,7 @@ function sideOpenWanted(want) {
     want.under.forEach(function (one, at) {
       var layer = besideLayer(chat.agentId, tab, one.agentId, one.conversation, one.about);
       if (stack[at] && stack[at].id === layer.id) return;
-      layer.stale = true; stack.length = at; stack.push(layer);
+      layer.stale = true; stack.length = at; stack.push(layer); besideClaim(layer);
     });
     besideOpen(want.layer.agentId, want.layer.conversation, want.layer.about, stack[want.under.length - 1] || null, tab);
   }

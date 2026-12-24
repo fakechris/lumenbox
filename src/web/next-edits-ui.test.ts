@@ -4,7 +4,6 @@
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import { pageFunctions } from "./testing/first-screen-page.ts";
 
 interface Node {
@@ -104,11 +103,22 @@ test("an answer being written outlasts what the page or the person sends about a
   assert.equal(fields(view)[0]!.value, "", "once sent, its box shows what the server holds");
 });
 
-test("telling the host a conversation was looked at forgets nothing that is being typed (INV-3536)", () => {
-  // The page says it by itself whenever something new is on screen, which is just when a person starts to answer.
-  const calls = ["next-chat-ui.ts", "next-topics-ui.ts", "next-beside-ui.ts"].flatMap(file => readFileSync(new URL(file, import.meta.url), "utf8").split("\n").filter(line => line.includes('postJson("/api/agents/viewed"')));
-  assert.equal(calls.length, 4);
-  for (const call of calls) assert.match(call, /keepEdits: true/);
+test("in every part of the page that is drawn again, a field somebody typed in is theirs; telling the host what was looked at forgets none (INV-3536)", async () => {
+  const parts = ["view", "dock", "need-focus", "panel-inner", "screen-body"], heard: Record<string, (event: unknown) => void> = {};
+  const roots = Object.fromEntries(parts.map(id => { const root = el("div"); root.addEventListener = (name, run) => { heard[`${id} ${name}`] = run; }; return [id, root]; }));
+  const page = pageFunctions([...EDITS, "questionAnswerForm", "editsStart", "postJson"], {
+    store: { ui: { forms: {} } }, el, t: (key: string) => key, holdAnswerPress: () => {}, sendQuestionAnswer: () => {}, toast: () => {}, JSON, $: (id: string) => roots[id],
+    document: { activeElement: null, querySelectorAll: (selector: string) => selector.split(", ").flatMap(one => roots[one.slice(1).split(" ")[0]!]!.querySelectorAll("[data-edited]")) },
+    fetch: () => Promise.resolve({ ok: true, json: () => Promise.resolve({}) }),
+  });
+  page.editsStart!();
+  const plain = () => { const box = el("input"); box.placeholder = "Why"; return box; };
+  for (const id of parts) {
+    const draw = () => { const kept = page.keepEdits!(roots[id]); roots[id]!.replaceChildren(questionCard(page, id), plain()); page.restoreEdits!(roots[id], kept); }; draw();
+    for (const [at, words] of ["Europe", "too early"].entries()) { const field = fields(roots[id]!)[at]!; field.value = words; heard[`${id} input`]!({ target: field }); }
+    await page.postJson!("/api/agents/viewed", {}, undefined, { keepEdits: true }); draw();
+    assert.deepEqual(fields(roots[id]!).map(field => field.value), ["Europe", "too early"], id);
+  }
 });
 
 /** An Outbox draft's row, drawn by the page's own inboxRow, over a store of the test's own. */

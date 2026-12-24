@@ -428,7 +428,8 @@ function renderScreen() {
   if (beside) screenArrive();
   if (beside && screen2.drawnKey && body.clientHeight) screen2.at[screen2.drawnKey] = body.scrollTop;
   var agent = next.agents[chat.agentId], key = beside && agent && screen2.open && next.view === "chat" ? screenKey(agent) : "";
-  var turned = key !== screen2.drawnKey;
+  var turned = key !== screen2.drawnKey, press = beside ? store.ui.answerPress : null;
+  if (press && !turned && body.contains(press.on)) { press.redraw = true; return; } // Send is held down here: its button stays until the click is over (holdAnswerPress)
   if (turned) {
     screen2.turns++;
     if (screen2.drawnKey) screen2.folds[screen2.drawnKey] = keepEdits(body).open;

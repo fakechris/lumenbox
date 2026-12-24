@@ -18,9 +18,9 @@ function besideSay(layer) {
   var key = layer.agentId + "/" + layer.conversation;
   return screen2.says[key] || (screen2.says[key] = { text: "", replying: "", sending: false, notice: "", sent: [] });
 }
-/** Whether something can be said here: in a timed task's conversation of this agent, and from one run's page only once the host's record says the run was done there. */
+/** Whether something can be said here: in a timed task's conversation of this agent, and from one run's page only once its own record has been read and says the run was done there: a list's row is not enough. */
 function besideTalks(layer) {
-  return !!layer && layer.agentId === layer.home && layer.conversation.indexOf("routine/") === 0 && (!layer.run || besideRunHere(layer)) && !watchOnly();
+  return !!layer && layer.agentId === layer.home && layer.conversation.indexOf("routine/") === 0 && (!layer.run || pageReadHas(layer.read) && besideRunHere(layer)) && !watchOnly();
 }
 
 /** The record with what was sent from here and is not in it yet. One run's page shows its own record and nothing said since. */

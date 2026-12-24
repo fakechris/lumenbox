@@ -141,7 +141,7 @@ export interface PageStore {
    */
   reads: Record<string, { asked: number; held: number; timer?: unknown; loading?: boolean; again?: boolean }>;
   ui: {
-    answerPress: { drawing: string; redraw: boolean } | null;
+    answerPress: { drawing: string; on: unknown; redraw: boolean } | null;
     conversationAsked: number; deliveredPreviews: { panel: Record<string, unknown>; review: Record<string, unknown> };
     skillLoad: { agent: string; skills: unknown[] } | null;
     comments: Record<string, unknown>; // anchored comments by what they are on (next-comments-ui.ts)
