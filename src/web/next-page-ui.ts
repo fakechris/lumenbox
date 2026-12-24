@@ -867,10 +867,9 @@ function postJson(path, body, signal, options) {
       if (!res.ok) { var problem = new Error(data && data.error ? data.error : String(res.status)); problem.data = data || {}; problem.status = res.status; throw problem; }
       if (options && options.keepEdits) return data;
       // What was typed has been sent: the next redraw shows what the server holds (render in next-views-ui.ts).
-      // An answer being written is sent by the call that names its question, and by no other (INV-3536).
-      var asked = "question:" + (body && body.questionId || "");
+      // A field that is about one thing is sent by a call about that thing, and by no other (INV-3536, INV-3550).
       document.querySelectorAll("#view [data-edited], #need-focus [data-edited], #screen-body [data-edited]").forEach(function (node) {
-        if ((node.dataset.editKey || "").indexOf("question:") !== 0 || node.dataset.editKey === asked) delete node.dataset.edited;
+        if (editSentBy(node.dataset.editKey, body)) delete node.dataset.edited;
       });
       return data;
     });

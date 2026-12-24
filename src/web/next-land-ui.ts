@@ -256,6 +256,12 @@ function editsStart() {
   });
 }
 
+/** Whether a request that went through sent this field: one named for a thing (data-edit-key) by a request that names the same thing, any other by every request of the page. */
+function editSentBy(editKey, body) {
+  if (!editKey) return true;
+  return [body && body.questionId, body && body.id, body && body.digest].some(function (id) { return !!id && (":" + editKey + ":").indexOf(":" + id + ":") >= 0; });
+}
+
 function holdAnswerPress(event) {
   if (!event.isPrimary || event.button !== 0) return;
   var previous = store.ui.answerPress;

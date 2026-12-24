@@ -65,7 +65,7 @@ function commentThreadNode(state, thread) {
     : thread.queued ? t("ui.next.comments.queued", { at: commentWhen(thread.queued.at) })
     : thread.sent ? t("ui.next.comments.sent", { at: commentWhen(thread.sent.at) }) : t("ui.next.comments.unsent")));
   var row = el("div", "comment-actions"), input = el("input", "");
-  input.placeholder = t("ui.next.comments.reply");
+  input.placeholder = t("ui.next.comments.reply"); input.dataset.editKey = "comment:" + thread.id + ":reply";
   var reply = el("button", "act", t("ui.next.comments.reply"));
   reply.addEventListener("click", function () {
     if (!input.value.trim()) return;
@@ -82,7 +82,7 @@ function commentThreadNode(state, thread) {
 
 function commentComposer(state) {
   var box = el("div", "comment-composer"), text = el("textarea", "");
-  text.placeholder = t("ui.next.comments.placeholder");
+  text.placeholder = t("ui.next.comments.placeholder"); text.dataset.editKey = "comment:new"; // sent, the composer closes
   box.appendChild(el("div", "why", anchorLabel(state.pick) + (state.pick.quote ? " · “" + state.pick.quote + "”" : "")));
   box.appendChild(text);
   var add = el("button", "act", t("ui.next.comments.add")), cancel = el("button", "act", t("ui.next.comments.cancel"));

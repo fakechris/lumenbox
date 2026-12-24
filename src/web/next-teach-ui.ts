@@ -26,7 +26,7 @@ function teachDetail(draft) {
   var box = el("div", "fold-body"), acts = el("div", "acts");
   if (draft.question) {
     var answer = el("textarea"), send = el("button", "act-primary", t("ui.next.teach.answer"));
-    answer.rows = 3; answer.placeholder = t("ui.next.teach.answerPlaceholder");
+    answer.rows = 3; answer.placeholder = t("ui.next.teach.answerPlaceholder"); answer.dataset.editKey = "teach:" + draft.id + ":answer";
     send.disabled = teach.busy;
     send.addEventListener("click", function () { if (answer.value.trim()) teachDecide(draft, "clarify", { answer: answer.value.trim() }, t("ui.next.teach.redrafted")); });
     box.appendChild(el("div", "needbox", draft.question)); box.appendChild(answer); box.appendChild(send);

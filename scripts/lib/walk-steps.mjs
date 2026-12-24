@@ -697,6 +697,7 @@ export const STEPS = [
       await until(c.page, async () => (await c.page.evaluate(readQuestionLanding, target)).card, 10000, 50);
       await c.page.evaluate(() => render()); // The landed card must keep its position when replaced by a background redraw.
       const landing = await c.page.evaluate(readQuestionLanding, target);
+      await c.shown(c.said.at(-1));
       c.questionCardLandingBox = landing;
       c.questionCardOnLanding = Boolean(landing.card && landing.view && landing.card.bottom > landing.view.top && landing.card.top < landing.view.bottom);
     },
@@ -710,7 +711,7 @@ export const STEPS = [
     act: async c => {
       await c.api("/api/prompt", { agent: c.meta.agent, conversation: c.questionTopic, text: c.w.crossPerson }, { "x-agentbox-user": "web:other" });
       c.said.push(c.w.crossPerson); c.questionTopicMessages.push(c.w.crossPerson);
-      await c.idle();
+      await c.idle(); await c.shown(c.w.crossPerson);
       await c.restorePersonalRoster();
     },
     expect: async (c, seen) => [...want(Boolean(c.questionId), "the question id was lost before another person spoke"),
@@ -1178,13 +1179,16 @@ export const STEPS = [
   {
     name: "sent back with a reason: the agent gets a turn and delivers again",
     act: async c => {
-      await c.dockButton(c.t("ui.next.act.changes")); await c.page.fill("#need-focus textarea", c.w.sendBack); await c.dockButton(c.t("ui.next.act.send"));
+      await c.dockButton(c.t("ui.next.act.changes")); await c.page.fill("#need-focus textarea", c.w.sendBack);
+      // Something else is sent meanwhile and the page is drawn again: the note is still being written (INV-3550).
+      await c.page.evaluate(async () => { await postJson("/api/agents/viewed", { id: chat.agentId, conversation: "main" }); render(); });
+      c.noteKept = await c.page.locator("#need-focus textarea").inputValue(); await c.dockButton(c.t("ui.next.act.send"));
       await until(c.page, async () => !!(await c.seen()).needPill, 20000); await c.idle(); await c.openNeed();
       await until(c.page, async () => inc(((await c.seen()).dock?.all ?? ""), c.s.notesV2), 20000); await c.idle();
     },
     expect: async (c, seen) => {
       const turns = c.turns().filter(([said]) => said.includes(c.w.sendBack)).length;
-      return [...want(turns >= 1, "the agent was not woken by the send-back"), ...want(!!seen.dock && inc(seen.dock.all, c.s.notesV2), `the second result is not on the card: ${JSON.stringify(seen.dock?.all)}`),
+      return [...want(c.noteKept === c.w.sendBack, `what was being written was emptied when something else was sent: "${c.noteKept}"`), ...want(turns >= 1, "the agent was not woken by the send-back"), ...want(!!seen.dock && inc(seen.dock.all, c.s.notesV2), `the second result is not on the card: ${JSON.stringify(seen.dock?.all)}`),
         ...want(has(seen.bubbles.map(b => b.text), c.w.sendBack) || has(seen.receipts, c.w.sendBack), `the reason "${c.w.sendBack}" is nowhere in the thread`)];
     },
     said: c => c.w.sendBack,

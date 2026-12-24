@@ -88,7 +88,7 @@ test("an answer being written outlasts what the page or the person sends about a
     fetch: () => Promise.resolve({ ok: true, json: () => Promise.resolve({}) }),
     sendQuestionAnswer: (_item: unknown, words: string) => { sent.push(words); },
   };
-  const page = pageFunctions([...EDITS, "questionAnswerForm", "postJson"], globals);
+  const page = pageFunctions([...EDITS, "questionAnswerForm", "editSentBy", "postJson"], globals);
   const redraw = () => { const kept = page.keepEdits!(view); view.replaceChildren(questionCard(page, "q1")); page.restoreEdits!(view, kept); };
   const press = () => all(view).find(node => node.tagName === "BUTTON")!.press!();
   redraw(); press();
@@ -106,7 +106,7 @@ test("an answer being written outlasts what the page or the person sends about a
 test("in every part of the page that is drawn again, a field somebody typed in is theirs; telling the host what was looked at forgets none (INV-3536)", async () => {
   const parts = ["view", "dock", "need-focus", "panel-inner", "screen-body"], heard: Record<string, (event: unknown) => void> = {};
   const roots = Object.fromEntries(parts.map(id => { const root = el("div"); root.addEventListener = (name, run) => { heard[`${id} ${name}`] = run; }; return [id, root]; }));
-  const page = pageFunctions([...EDITS, "questionAnswerForm", "editsStart", "postJson"], {
+  const page = pageFunctions([...EDITS, "questionAnswerForm", "editsStart", "editSentBy", "postJson"], {
     store: { ui: { forms: {} } }, el, t: (key: string) => key, holdAnswerPress: () => {}, sendQuestionAnswer: () => {}, toast: () => {}, JSON, $: (id: string) => roots[id],
     document: { activeElement: null, querySelectorAll: (selector: string) => selector.split(", ").flatMap(one => roots[one.slice(1).split(" ")[0]!]!.querySelectorAll("[data-edited]")) },
     fetch: () => Promise.resolve({ ok: true, json: () => Promise.resolve({}) }),
@@ -119,6 +119,33 @@ test("in every part of the page that is drawn again, a field somebody typed in i
     await page.postJson!("/api/agents/viewed", {}, undefined, { keepEdits: true }); draw();
     assert.deepEqual(fields(roots[id]!).map(field => field.value), ["Europe", "too early"], id);
   }
+});
+
+test("what is written about one thing is let go only by a request about it; a form named for nothing shows what the server holds after any (INV-3550)", async () => {
+  const parts = ["view", "need-focus", "screen-body"], roots = Object.fromEntries(parts.map(id => [id, el("div")])), replies = [true];
+  const page = pageFunctions([...EDITS, "editSentBy", "postJson"], {
+    JSON, document: { activeElement: null, querySelectorAll: (selector: string) => selector.split(", ").flatMap(one => roots[one.slice(1).split(" ")[0]!]!.querySelectorAll("[data-edited]")) },
+    fetch: () => { const ok = replies.shift() ?? true; return Promise.resolve({ ok, status: ok ? 200 : 500, json: () => Promise.resolve({}) }); },
+  });
+  const keys = ["result:t1:changes", "result:t12:changes", "need:t2:why", "outbox:d1:body", "teach:l1:answer", "question:q1", ""];
+  const draw = () => { for (const id of parts) {
+    const kept = page.keepEdits!(roots[id]);
+    roots[id]!.replaceChildren(...keys.map(key => { const box = el("textarea"); if (key) box.dataset.editKey = key; else { box.placeholder = "Name"; box.value = "saved"; } return box; }));
+    page.restoreEdits!(roots[id], kept);
+  } };
+  const left = () => parts.map(id => keys.filter((_, at) => fields(roots[id]!)[at]!.value === "typed"));
+  const after = async (path: string, body: unknown, gone: string[]) => {
+    draw(); for (const id of parts) for (const field of fields(roots[id]!)) type(field, "typed");
+    await page.postJson!(path, body).catch(() => {}); draw();
+    assert.deepEqual(left(), parts.map(() => keys.filter(key => !gone.includes(key))), JSON.stringify(body));
+  };
+  await after("/api/tasks/update", { id: "t1", status: "doing", note: "typed" }, ["result:t1:changes", ""]);
+  await after("/api/tasks/update", { id: "t9", snoozeUntil: "tomorrow" }, [""]);
+  await after("/api/outbox/decide", { id: "d1", decision: "edit", body: "typed" }, ["outbox:d1:body", ""]);
+  await after("/api/prompt", { agent: "ada", conversation: "main", text: "hello" }, [""]);
+  await after("/api/prompt", { questionId: "q1", text: "typed" }, ["question:q1", ""]);
+  replies.unshift(false);
+  await after("/api/tasks/update", { id: "t1", status: "doing", note: "typed" }, []);
 });
 
 /** An Outbox draft's row, drawn by the page's own inboxRow, over a store of the test's own. */
