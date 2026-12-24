@@ -257,7 +257,8 @@ function forkOpenWanted() {
   });
   if (!found) return;
   forkUi.wanted = "";
-  setTimeout(function () { openForkPage(found); }, 0); // after this draw: opening it draws again
+  // after this draw: opening it draws again. The reader may have gone elsewhere by then, too.
+  setTimeout(function () { if (!forkUi.wantedAt || forkUi.wantedAt === sideSpot()) openForkPage(found); }, 0);
 }
 
 /** A run opened from its work's panel (INV-2676): read where the panel stood, with the way back to that work over it (forkHead). */

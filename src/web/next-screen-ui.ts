@@ -403,10 +403,10 @@ function screenArrive() {
   if (!want || !next.agents[chat.agentId]) return;
   screen2.wanted = null; sideOpenWanted(want);
 }
-/** What the pane shows, by name, so each thing in it is come back to where it was left. */
+/** What the pane shows, by name, so each thing in it is come back to where it was left. The first folder is one place, before and after the listing names it. */
 function screenKey(agent) {
-  var top = besideTop(agent);
-  return [agent.id, screen2.tab, top ? top.id : screen2.tab !== "files" ? "" : screen2.filesOf === "all" ? screen2.preview || screen2.dir : "session"].join("|");
+  var top = besideTop(agent), dir = screen2.dir === screen2.root ? "" : screen2.dir;
+  return [agent.id, screen2.tab, top ? top.id : screen2.tab !== "files" ? "" : screen2.filesOf === "all" ? screen2.preview || dir : "session"].join("|");
 }
 
 /**

@@ -443,6 +443,18 @@ test("an answer that comes after the reader opened something else, or went back 
   assert.equal(event.run("besideShown().conversation"), "fork/a");
   const left = page(); left.run(`openEventWork({ agentId: "sec", conversation: "main" }, "pw-1")`); left.run(RUN); left.run(knows); left.timers.forEach(one => { one(); });
   assert.equal(left.run("besideShown().run"), "r1");
+  // Found, and opened only after that draw: gone elsewhere in between counts too, on the right or to another topic in the middle.
+  for (const [what, code, shown] of [["another session", RUN, "routine/stock"], ["another topic of the same agent", `showConversation("sec", "topic-2")`, null]] as const) {
+    const p = page(); p.run(`openEventWork({ agentId: "sec", conversation: "topic-1" }, "pw-1")`); p.run(knows); p.run(code); p.timers.forEach(one => { one(); });
+    assert.equal(p.run("besideShown() && besideShown().conversation"), shown, what);
+  }
+  // The page's own doings are not the reader's: a topic landed on, and a listing that says which folder the first one is.
+  const landed = page(); landed.run(`openEventWork({ agentId: "sec", conversation: "topic-1" }, "pw-1"); chat.focus = ""`); landed.run(knows); landed.timers.forEach(one => { one(); });
+  assert.equal(landed.run("besideShown().conversation"), "fork/a");
+  const listing = page(); listing.run(`screen2.tab = "files"; screen2.filesOf = "all"; loadFiles("")`); listing.run(asked);
+  await listing.answers[0]!.done({ root: "/home/box", path: "/home/box", entries: [] }); await listing.settle();
+  await listing.answers[1]!.done(got); await listing.settle();
+  assert.equal(listing.run("besideShown().conversation"), "peer-9");
 });
 
 test("a reload, and forward, inside a session opened from another keep the one under it: back leads there, step by step", async () => {
