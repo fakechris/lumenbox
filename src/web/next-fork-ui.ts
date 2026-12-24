@@ -150,7 +150,7 @@ function renderForkChip(fork, open, lastStep) {
   btn.dataset.forkId = fork.id;
   btn.dataset.forkChild = fork.child;
   btn.dataset.status = display.status || "running";
-  btn.dataset.opens = besideId(fork.agentId || chat.agentId, fork.child); // marked while it is open on the right (besideMarks)
+  btn.dataset.opens = besideId(fork.agentId || chat.agentId, fork.child); // marked while it is open on the right (besideMark)
   btn.appendChild(el("span", "fork-chip-dot"));
   var main = el("span", "fork-chip-main");
   main.appendChild(el("span", "fork-chip-title", fork.title || fork.brief || fork.id));
@@ -163,6 +163,7 @@ function renderForkChip(fork, open, lastStep) {
   if (sub) main.appendChild(el("span", "fork-chip-sub", clip(sub, 90)));
   btn.appendChild(main);
   btn.appendChild(el("span", "fork-chip-badge", forkStatusLabel(display.status)));
+  besideMark(btn);
   btn.addEventListener("click", function () { if (open) open(); else openForkPage(fork); });
   return btn;
 }

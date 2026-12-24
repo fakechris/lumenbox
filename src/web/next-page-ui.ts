@@ -23,6 +23,7 @@ import { NEXT_RUN_CSS, NEXT_RUN_JS } from "./next-run-ui.ts";
 import { NEXT_DELEGATE_JS } from "./next-delegate-ui.ts";
 import { NEXT_FOLD_CSS, NEXT_FOLD_JS } from "./next-fold-ui.ts";
 import { NEXT_BESIDE_CSS, NEXT_BESIDE_JS } from "./next-beside-ui.ts";
+import { NEXT_SIDE_FIT_CSS, NEXT_SIDE_FIT_JS } from "./next-side-fit-ui.ts";
 import { NEXT_PLACE_JS } from "./next-place-ui.ts";
 import { NEXT_BESIDE_SAY_CSS, NEXT_BESIDE_SAY_JS } from "./next-beside-say-ui.ts";
 import { NEXT_SESSION_CSS } from "./next-session-ui.ts";
@@ -400,7 +401,7 @@ header.bar { position: relative; }
 .find { display: flex; align-items: center; gap: 10px; padding: 8px 24px; border-bottom: 1px solid var(--border); }
 .find input { flex: 1; max-width: 420px; padding: 6px 10px; border-radius: 8px; border: 1px solid var(--border-strong); background: var(--surface); font: inherit; }
 #screen-toggle[aria-pressed="true"] { background: var(--text); color: var(--bg); border-color: var(--text); }
-.screen { width: min(46vw, 640px); flex: none; border-left: 1px solid var(--border); display: flex; flex-direction: column; min-height: 0; background: var(--surface); }
+${NEXT_SIDE_FIT_CSS}
 .screen > header { display: flex; align-items: center; padding: 10px 14px; border-bottom: 1px solid var(--border); min-height: 52px; }
 .screen > header .x { margin-left: auto; font-size: 20px; color: var(--muted); width: 28px; flex: none; }
 .screen > header .tabs { min-width: 0; overflow-x: auto; scrollbar-width: none; } .screen > header .tabs .seg { flex: none; }
@@ -681,7 +682,6 @@ ${NEXT_BESIDE_SAY_CSS}
   .side { width: 100%; border-right: 0; border-bottom: 1px solid var(--border); }
   .side { max-height: none; flex: 1; }
   body[data-open="1"] .side { display: none; }
-  .screen { position: fixed; inset: 0; width: auto; z-index: 2; }
   body:not([data-open="1"]) main { display: none; }
   header.bar { padding: 8px 14px; flex-wrap: wrap; } .view { padding: 14px 14px 44px; } .composer { padding: 8px 14px 12px; }
   .row { flex-wrap: wrap; } .when { display: none; }
@@ -806,12 +806,14 @@ ${NEXT_ACCOUNT_HTML}
 </main>
 <aside class="screen" id="screen" aria-label="{{ui.next.screen.label}}" hidden>
   <header>
+    <button type="button" class="beside-back" id="screen-back" hidden>‹ {{ui.next.screen.backToTalk}}</button>
     <span class="tabs">
       <button class="seg" data-screen="desktop" aria-pressed="true">{{ui.next.screen.desktop}}</button>
       <button class="seg" data-screen="files" aria-pressed="false">{{ui.next.screen.files}}</button>
       <button class="seg" data-screen="routines" id="screen-tab-routines" aria-pressed="false">{{ui.next.screen.routines}}</button>
       <button class="seg" data-screen="out" id="screen-tab-out" aria-pressed="false">{{ui.next.screen.out}}</button>
     </span>
+    <button type="button" id="screen-wide" aria-pressed="false">⇔</button>
     <button class="x" id="screen-close" aria-label="{{ui.next.act.close}}">×</button>
   </header>
   <div class="screen-body" id="screen-body"></div>
@@ -897,6 +899,7 @@ ${NEXT_SIDE_TABS_JS}
 ${NEXT_BESIDE_JS}
 ${NEXT_BESIDE_SAY_JS}
 ${NEXT_PLACE_JS}
+${NEXT_SIDE_FIT_JS}
 ${NEXT_FILES_JS}
 ${NEXT_SETTINGS_WORKSPACE_JS}
 ${NEXT_SETTINGS_JS}

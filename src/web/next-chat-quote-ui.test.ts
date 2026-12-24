@@ -49,7 +49,7 @@ function quotePage() {
   nodes["composer-quote"]!.hidden = true;
   const posts: { path: string; body: Record<string, unknown> }[] = [];
   const context = vm.createContext({
-    window: {}, navigator: { onLine: true, platform: "Linux" }, location: { search: "?view=chat" },
+    sideAway: () => {}, window: {}, navigator: { onLine: true, platform: "Linux" }, location: { search: "?view=chat" },
     URLSearchParams,
     document: { body: { dataset: {} }, createTextNode: (text: string) => new FakeNode("text", "", text) },
     next: { view: "chat", agents: { ada: { id: "ada", name: "Ada" }, rex: { id: "rex", name: "Rex" } } },

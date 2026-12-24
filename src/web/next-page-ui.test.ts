@@ -1083,7 +1083,7 @@ test("a look clears the count: a fresh read on screen, a click on the loaded con
 
   // The click on the agent whose conversation is already loaded.
   const looked: unknown[] = [];
-  const openChat = pageFunction("openChat", {
+  const openChat = pageFunction("openChat", { sideAway: () => {},
     setChatTarget: storeFunctions({ chat: { agentId: "ada" } }).setChatTarget, chat: { agentId: "ada", find: "" }, next: { view: "chat", agents: { ada: { id: "ada" } } }, $: () => ({ hidden: false, value: "" }), document: { body: { dataset: {} } },
     selectView: () => {}, writeViewAddress: () => {}, firstScreenSee: () => {}, render: () => {}, seeChat: (force: boolean) => looked.push(force),
   }) as (id: string) => void;
@@ -4804,7 +4804,7 @@ test("inline parallel worker pills and the head over a background run's own page
     chat, next: { view: "chat" }, screen2,
     watchOnly: () => false,
     render: () => {}, renderScreen: () => {}, toast: () => {}, failed: () => {},
-    chatTarget: () => '["ada","main"]', besideId: (...ids: string[]) => ids.join("/"), besideOwn: (id: string) => id.startsWith("fork/"), renderSideChips: () => {},
+    chatTarget: () => '["ada","main"]', besideMark: () => {}, besideId: (...ids: string[]) => ids.join("/"), besideOwn: (id: string) => id.startsWith("fork/"), renderSideChips: () => {},
     setChatDraft: (_k: string, v: string) => { composerInput.value = v; },
     getJson: (url: string) => {
       transcriptUrls.push(url);

@@ -2411,9 +2411,16 @@ export const STEPS = [
       const chip = c.page.locator(`.fork-chip[data-fork-id="${c.workerId}"]`);
       if (await c.page.locator("#screen").isVisible()) await c.page.locator("#screen-close").click();
       // From the list of work sent out, a run is read on the right (INV-3532): the middle stays where it was, place and draft included.
-      const middle = () => c.page.evaluate(() => ({ conversation: chat.conversation, agent: chat.agentId, top: Math.round(document.getElementById("view").scrollTop), draft: document.getElementById("composer-text").value }));
+      // The place is what is on screen, not a number of pixels: the run's card may grow a line meanwhile. At the end one stays at the end.
+      const middle = () => c.page.evaluate(() => {
+        const view = document.getElementById("view"), top = view.getBoundingClientRect().top;
+        const held = { conversation: chat.conversation, agent: chat.agentId, draft: document.getElementById("composer-text").value };
+        window.walkMiddle ??= view.scrollHeight - view.scrollTop - view.clientHeight < 80 ? "end" : [...view.querySelectorAll(".thread [data-entry-key]")].find(node => node.getBoundingClientRect().bottom > top + 1).dataset.entryKey;
+        const node = [...view.querySelectorAll(".thread [data-entry-key]")].find(one => one.dataset.entryKey === window.walkMiddle);
+        return { ...held, at: window.walkMiddle === "end" ? view.scrollHeight - view.scrollTop - view.clientHeight < 80 : node ? Math.round((node.getBoundingClientRect().top - top) / 4) : "gone", from: window.walkMiddle };
+      });
       await c.page.fill("#composer-text", "half a sentence");
-      await c.page.locator("#screen-toggle").click(); await c.page.locator("#screen-tab-out").click();
+      await c.page.locator("#screen-toggle").evaluate(node => node.click()); await c.page.locator("#screen-tab-out").click();
       const listed = c.page.locator("#screen-body .side-tab .row", { hasText: c.workerTitle }).first();
       await waitFor("the run listed in the work sent out", listed, { state: "visible", timeout: 10000 });
       const before = await middle();
@@ -2432,13 +2439,18 @@ export const STEPS = [
       const pane = c.page.locator("#screen-body .fork-pane"), steps = c.page.locator("#screen-body .thread .fold");
       // The middle gets narrower when the right side opens, so its lines wrap again: the place is what is on screen, not a number of pixels.
       const chipAt = () => chip.evaluate(node => Math.round(node.getBoundingClientRect().top - document.getElementById("view").getBoundingClientRect().top));
-      await chip.scrollIntoViewIfNeeded();
+      // Scrolled to and the page has heard of it: a redraw in the very frame of the scroll still follows the end.
+      await waitUntil("the run's card in view, the end left", async () => {
+        await chip.evaluate(node => node.scrollIntoView({ block: "center" })); await c.page.waitForTimeout(200);
+        return await c.page.evaluate(() => chatScroll.mode === "reading") && await chipAt() >= 0;
+      }, 5000, 100);
       const chipTop = await chipAt();
       await chip.click();
       await waitFor("the run on the right after its chip", pane, { state: "visible", timeout: 5000 });
       await c.page.waitForTimeout(200);
       c.chipMoved = [chipTop, await chipAt(), await c.page.evaluate(() => chat.conversation)];
-      c.workerMarked = await chip.locator(".opened-mark").count();
+      // The conversation draws its cards again on its own, without the right side drawing: the new card is marked too.
+      c.workerMarked = await c.page.evaluate(() => { const view = document.createElement("div"); renderThread(view); return view.querySelectorAll(".fork-chip .opened-mark").length; });
       c.workerSayHidden = !(await c.page.locator("#screen-say").isVisible());
       await waitUntil("worker tool fold available", async () => (await steps.count()) > 0, 20000, 100);
       const readDone = () => c.page.evaluate(() => (besideShown()?.entries || []).some(entry => entry.kind === "tools" && (entry.tools || []).some(tool =>
@@ -2896,9 +2908,10 @@ export const STEPS = [
       await until(c.page, async () => c.page.evaluate(() => chat.loadedFor === chat.agentId), 10000, 50);
       const chips = c.page.locator(".thread .fork-chip");
       await chips.nth(1).waitFor({ timeout: 10000 });
-      await chips.first().scrollIntoViewIfNeeded();
-      if (!await c.page.locator("#screen").isVisible()) await c.page.locator("#screen-toggle").click(); // open first: the middle keeps one width through all of this
-      await chips.first().scrollIntoViewIfNeeded();
+      await chips.first().evaluate(node => node.scrollIntoView({ block: "nearest" }));
+      // Pressed in the page: a driver's click waits for the desktop's frame to load, and there is no desktop here.
+      if (!await c.page.locator("#screen").isVisible()) await c.page.locator("#screen-toggle").evaluate(node => node.click()); // open first: the middle keeps one width through all of this
+      await chips.first().evaluate(node => node.scrollIntoView({ block: "nearest" }));
       // The message at the top of the view, and how far into it: what the reader is looking at.
       const where = () => c.page.evaluate(() => {
         const view = document.getElementById("view").getBoundingClientRect(), key = window.chainAnchor ?? [...document.querySelectorAll("#view .thread [data-entry-key]")].find(node => node.getBoundingClientRect().bottom > view.top + 1)?.dataset.entryKey;
@@ -2921,7 +2934,9 @@ export const STEPS = [
       await aside.locator(".side-tab .kid .open").first().click();
       c.chainRun = await until(c.page, async () => inc(await aside.locator(".thread").innerText().catch(() => ""), "Result from run 2"), 5000, 100);
       await c.page.waitForTimeout(300);
-      c.page.off("request", heard); c.chainViewed = viewed.filter(one => one !== "routine/" && !one.startsWith("routine/"));
+      c.page.off("request", heard); 
+      // The run's own, and the main conversation, which is on screen beside it and is looked at whenever it is read again.
+      c.chainViewed = viewed.filter(one => !one.startsWith("routine/") && one !== "main");
       await note("run");
       // The run of this fixture names no file: the press is the one a path in its words makes.
       const listing = await c.get(`/api/files?boxId=${encodeURIComponent(await c.page.evaluate(() => next.agents[chat.agentId].boxId))}`);
@@ -2996,6 +3011,73 @@ export const STEPS = [
       ...want(JSON.stringify(c.chipWords) === JSON.stringify(c.tabWords), `the line over the box and the tabs say different things: ${JSON.stringify([c.chipWords, c.tabWords])}`),
       ...want(["out", "routines", "files"].every(tab => inc(c.chipsClosed, c.t("ui.next.screen." + tab))), `the line over the box does not name the three: ${c.chipsClosed}`),
     ],
+    needs: 0,
+  },
+  {
+    // INV-3535: the three widths. Wide, both sides keep a width to read at and the right can take what the middle does not
+    // need; narrow, the right lies over the conversation and back leads out to it, the same conversation at the same place.
+    name: "at 1440, 1100 and 800 wide the page fits, the line over the conversation is one line and the box to write in is there; at 800 a run covers the conversation and back uncovers it as it was",
+    act: async c => {
+      const shot = async what => { if (process.env.WALK_SHOTS) await c.page.screenshot({ path: `${process.env.WALK_SHOTS}/${c.lang}-${what}.png` }); };
+      const size = c.page.viewportSize(), aside = c.page.locator("#screen-body"), chip = c.page.locator(".thread .fork-chip").first();
+      const ready = () => until(c.page, async () => c.page.evaluate(() => chat.loadedFor === chat.agentId), 15000, 50);
+      const seen = () => c.page.evaluate(() => {
+        const box = selector => document.querySelector(selector).getBoundingClientRect(), bar = box("main > header.bar"), title = box("#view-title"), say = box("#composer-text"), main = box("main"), right = box("#screen");
+        const at = document.elementFromPoint(say.x + say.width / 2, say.y + say.height / 2);
+        return { fits: document.documentElement.scrollWidth <= innerWidth, bar: Math.round(bar.height), title: Math.round(title.height), say: say.width > 200 && say.bottom <= innerHeight && at?.id === "composer-text", main: Math.round(main.width), right: Math.round(right.width),
+          cut: [...document.querySelectorAll("#screen-body .thread .msg")].filter(node => node.scrollWidth > node.clientWidth + 1).length, over: document.body.dataset.sideOver === "1" };
+      });
+      try {
+        await c.open(); await ready();
+        // A long name and a long account of what it does, the pair that used to wrap and push the buttons out.
+        const long = () => c.page.evaluate(() => { document.getElementById("view-title").textContent = "Ada the keeper of the sample ledgers"; document.getElementById("view-hint").textContent = "Reads, sorts and reports the fictional sample files of this walk ".repeat(4); });
+        c.widths = {};
+        for (const width of [1440, 1100, 800]) {
+          await c.page.setViewportSize({ width, height: 900 }); await c.page.waitForTimeout(150);
+          await long(); const closed = await seen(); await shot(`${width}-closed`);
+          await chip.evaluate(node => node.scrollIntoView({ block: "nearest" }));
+          const place = () => c.page.evaluate(() => JSON.stringify([chat.agentId, chat.conversation, document.getElementById("view").scrollTop])), before = await place();
+          await chip.click(); await aside.locator(".fork-pane").waitFor(); await c.page.waitForTimeout(150);
+          await long(); const open = await seen(); await shot(`${width}-open`);
+          c.widths[width] = { closed, open };
+          if (width === 1440) {
+            await c.page.locator("#screen-wide").click(); c.widths.wide = await seen(); await shot("1440-wide");
+            await c.page.reload(); await ready(); await aside.locator(".fork-pane").waitFor();
+            c.widths.wideKept = await seen();
+            await c.page.locator("#screen-wide").click(); c.widths.back = await seen();
+          }
+          if (width === 800) {
+            c.coverSteps = [await c.page.locator("#screen-back").isVisible()];
+            await aside.locator(".beside-back").click();
+            c.coverSteps.push(await aside.locator(".side-tab").isVisible(), await c.page.locator("#screen-back").isVisible());
+            await c.page.locator("#screen-back").click();
+            c.coverSteps.push(await c.page.locator("#screen").isVisible());
+            c.coverPlace = [before, await place()];
+            await until(c.page, () => c.page.evaluate(() => !screen2.popping), 3000, 50);
+            await chip.click(); c.coverAgain = await until(c.page, () => aside.locator(".fork-pane").isVisible(), 5000, 50);
+            await c.page.goBack(); await until(c.page, () => aside.locator(".side-tab").isVisible(), 5000, 50); await c.page.goBack();
+            c.coverBrowserBack = await until(c.page, async () => !await c.page.locator("#screen").isVisible(), 5000, 50) && await c.page.evaluate(() => chat.conversation === "main" && next.view === "chat");
+          } else await c.page.locator("#screen-close").click();
+        }
+      } finally {
+        await c.page.evaluate(() => localStorage.removeItem("lumen-side-wide"));
+        await c.page.setViewportSize(size); await c.open();
+      }
+    },
+    expect: async c => {
+      const each = [1440, 1100, 800].flatMap(width => [["closed", width, c.widths[width].closed], ["open", width, c.widths[width].open]]), said = JSON.stringify(c.widths);
+      return [
+        ...want(each.every(([, , at]) => at.fits), `the page is wider than the window: ${said}`),
+        ...want(each.every(([, , at]) => at.bar <= 60 && at.title <= 30), `the line over the conversation is not one line: ${said}`),
+        ...want(each.every(([what, width, at]) => at.say || what === "open" && width === 800), `the box to write in is not there to use: ${said}`),
+        ...want(!c.widths[1440].open.over && !c.widths[1100].open.over && c.widths[800].open.over, `the right side lies over the conversation at the wrong widths: ${said}`),
+        ...want([c.widths[1440].open, c.widths[1100].open, c.widths.wide].every(at => at.main >= 420 && at.right >= 360 && at.cut === 0), `a side is narrower than it can be read at, or cuts its words: ${said}`),
+        ...want(c.widths.wide.right > c.widths[1440].open.right + 80 && c.widths.wideKept.right === c.widths.wide.right && c.widths.back.right === c.widths[1440].open.right, `widening did not widen, was not kept over a reload, or did not go back: ${said}`),
+        ...want(JSON.stringify(c.coverSteps) === "[false,true,true,false]", `back did not lead from the run to its list and then to the conversation: ${JSON.stringify(c.coverSteps)}`),
+        ...want(c.coverPlace[0] === c.coverPlace[1], `the conversation under it was not as it was left: ${c.coverPlace.join(" / ")}`),
+        ...want(c.coverAgain === true && c.coverBrowserBack === true, `the card did not open it again, or the browser's back did not lead to the conversation: ${JSON.stringify([c.coverAgain, c.coverBrowserBack])}`),
+      ];
+    },
     needs: 0,
   },
   {

@@ -141,6 +141,22 @@ try {
       await page.unroute("**/api/boxes?*", desktopBoxes);
       await page.setViewportSize({ width, height: 900 });
     }
+    // The right side beside the conversation, or over it where the window does not hold both (INV-3535): nothing leaves the
+    // window, the line over the conversation is one line, and the tabs' line keeps its close button.
+    if (width === 1440) {
+      await page.locator("#screen-toggle").click(); await page.locator('[data-screen="routines"]').click();
+      for (const wide of [1440, 1100, 800]) {
+        await page.setViewportSize({ width: wide, height: 900 }); await page.waitForTimeout(100); await fits(`the right side at ${wide}`);
+        const right = await box("#screen"), talk = await box("main"), bar = await box("main > header.bar"), close = await box("#screen-close");
+        assert.ok(bar.height <= 60, `${where}: the line over the conversation wraps at ${wide}`);
+        assert.ok(close.x + close.width <= wide + 1, `${where}: the close button leaves the window at ${wide}`);
+        if (wide >= 1100) assert.ok(talk.width >= 420 && right.width >= 360 && talk.x + talk.width <= right.x + 1, `${where}: a side is squeezed or covered at ${wide}`);
+        else assert.ok(right.x <= talk.x + 1 && right.width >= talk.width - 1, `${where}: the right side does not cover the conversation at ${wide}`);
+      }
+      await page.locator("#screen-back").click(); await page.locator("#screen").waitFor({ state: "hidden" });
+      inside(await box("#composer-text"), { x: 0, width: 800 }, "the composer at 800");
+      await page.setViewportSize({ width, height: 900 });
+    }
     if (width < 1000) await page.locator("#back").click();
     for (const nav of ["work", "boxes", "settings"]) {
       await page.locator(`[data-nav="${nav}"]`).click(); await page.waitForTimeout(350); await fits(`the ${nav} view`);

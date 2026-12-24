@@ -18,6 +18,7 @@ import { NEXT_PLACE_JS } from "./next-place-ui.ts";
 import { NEXT_READ_JS } from "./next-read-ui.ts";
 import { NEXT_SCREEN_JS } from "./next-screen-ui.ts";
 import { NEXT_SESSION_JS } from "./next-session-ui.ts";
+import { NEXT_SIDE_FIT_JS } from "./next-side-fit-ui.ts";
 import { NEXT_SIDE_TABS_JS } from "./next-side-tabs-ui.ts";
 import { NEXT_TOPICS_JS } from "./next-topics-ui.ts";
 
@@ -67,7 +68,7 @@ class Node {
 const LIST = "the list";
 function page(search = "") {
   const root = new Node("root"), nodes: Record<string, Node> = {}, asked: string[] = [], posted: { path: string; body: Record<string, unknown> }[] = [], toasts: string[] = [], drawnBy: string[] = [];
-  for (const id of ["view", "screen", "screen-body", "screen-say", "screen-toggle", "composer-text", "session-crumb", "side-chips"]) nodes[id] = root.appendChild(new Node("div"));
+  for (const id of ["view", "screen", "screen-body", "screen-say", "screen-toggle", "composer-text", "session-crumb", "side-chips", "screen-back", "main"]) nodes[id] = root.appendChild(new Node("div"));
   // A browser's history, as much of it as the page uses: entries with their state and address, and a way back that is answered later.
   const location = { search, origin: "http://box", href: "http://box/" + search }, entries = [{ state: null as unknown, href: location.href }], at = { now: 0 };
   const go = (to: number) => { at.now = to; location.href = entries[to]!.href; location.search = new URL(location.href).search; };
@@ -81,7 +82,7 @@ function page(search = "") {
   const context = vm.createContext({
     next: { view: "chat", scrollTop: 0, agents: { sec: { id: "sec", name: "Mia", boxId: "b1" }, ada: { id: "ada", name: "Ada", boxId: "b1" }, bob: { id: "bob", name: "Bob", boxId: "b2" } }, mine: [] as unknown[] }, need: { focusOpen: false, replying: "" },
     settings: { routines: [{ slug: "stock", boxId: "b1", name: "Stock check", runnerId: "sec" }] }, boxes: { own: "b1", list: [] }, store: {}, boxById: () => null, fetch: () => new Promise(() => {}), panel: { taskId: "" },
-    document: { activeElement: null, body: { dataset: { open: "1" } }, querySelectorAll: (selector: string) => root.querySelectorAll(selector) }, location, URL, URLSearchParams, Date, JSON,
+    document: { activeElement: null, body: { dataset: { open: "1" } }, querySelector: () => nodes.main, querySelectorAll: (selector: string) => root.querySelectorAll(selector) }, location, URL, URLSearchParams, Date, JSON,
     $: (id: string) => nodes[id], el: (tag: string, cls?: string, text?: string) => new Node(tag, cls, text ?? ""),
     t: (key: string, args?: Record<string, string>) => key + (args ? ":" + Object.values(args).join(",") : ""), clip: (text: string) => text,
     getJson: (path: string) => { asked.push(path); return new Promise((done, fail) => { answers.push({ done, fail }); }); },
@@ -97,7 +98,7 @@ function page(search = "") {
     history, auto: { read: 0 }, installAutomations: () => {}, chatRead: () => null, console,
   });
   vm.runInContext(`var chat = { agentId: "sec", conversation: "main", entries: [{ kind: "text", text: "main words" }], unread: [], sent: [], forks: [], live: null, topics: {}, focus: "" };
-    ${NEXT_READ_JS}\n${CHAT_SYNC_JS}\n${NEXT_SCREEN_JS}\n${NEXT_TOPICS_JS}\n${NEXT_LAND_JS}\n${NEXT_SESSION_JS}\n${NEXT_FORK_JS}\n${NEXT_DELEGATE_JS}\n${NEXT_BESIDE_JS}\n${NEXT_BESIDE_SAY_JS}\n${NEXT_PLACE_JS}\n${NEXT_SIDE_TABS_JS}
+    ${NEXT_READ_JS}\n${CHAT_SYNC_JS}\n${NEXT_SCREEN_JS}\n${NEXT_TOPICS_JS}\n${NEXT_LAND_JS}\n${NEXT_SESSION_JS}\n${NEXT_FORK_JS}\n${NEXT_DELEGATE_JS}\n${NEXT_BESIDE_JS}\n${NEXT_BESIDE_SAY_JS}\n${NEXT_PLACE_JS}\n${NEXT_SIDE_FIT_JS}\n${NEXT_SIDE_TABS_JS}
     routinesTab = dispatchedTab = function () { return el("div", "list", "${LIST}"); }; sideOutStale = sideTabCounts = function () {};
     ${["runHasPage", "openRun"].map(name => source(NEXT_AUTO_JS, name)).join("\n")}\n${["chatTarget", "rememberPlace"].map(name => source(NEXT_CHAT_JS, name)).join("\n")}
     function forkHead(agent, fork) { return el("section", "fork-pane", "head:" + fork.id + ":" + fork.status); }
@@ -106,8 +107,8 @@ function page(search = "") {
     function openChat(agentId, conversation) { chat.agentId = agentId; chat.conversation = conversation || "main"; next.view = "chat"; render(); }
     ${search ? "" : `screen2.open = true; screen2.tab = "out"; renderScreen();`}`, context);
   const run = <T>(code: string) => vm.runInContext(code, context) as T, settle = async () => { for (let i = 0; i < 4; i++) await new Promise(resolve => setImmediate(resolve)); };
-  const body = nodes["screen-body"]!, say = nodes["screen-say"]!;
-  return { run, context, body, say, view: nodes.view!, root, asked, posted, toasts, drawnBy, settle, back: () => { body.of("beside-back")[0]!.press(); }, location, depth: () => at.now, browserBack: async () => { history.go(-1); await settle(); }, browserForward: async () => { history.go(1); await settle(); },
+  const body = nodes["screen-body"]!, main = nodes.main as Node & { inert?: boolean }, say = nodes["screen-say"]!;
+  return { run, context, body, main, nodes, say, view: nodes.view!, root, asked, posted, toasts, drawnBy, settle, back: () => { body.of("beside-back")[0]!.press(); }, location, depth: () => at.now, browserBack: async () => { history.go(-1); await settle(); }, browserForward: async () => { history.go(1); await settle(); },
     answer: async (got: unknown) => { answers.shift()!.done(got); await settle(); }, fail: async () => { answers.shift()!.fail(new Error("offline")); await settle(); } };
 }
 const OPEN = `openForkPage({ id: "pw-1", child: "fork/a", parent: "main", title: "Check the files", status: "running", light: true })`;
@@ -272,6 +273,9 @@ test("what is open is marked on its card and in the list, by the same mark, and 
   run(OPEN); await answer({ entries: [], forks: [] });
   assert.equal(card.of("opened-mark").length, 1);
   run("renderScreen()"); assert.equal(card.of("opened-mark").length, 1, "once");
+  // The conversation draws its cards again while the right side does not draw: the new card is marked as it is built.
+  const again = new Node("button", "fork-chip"); again.dataset.opens = card.dataset.opens; Object.assign(context, { again });
+  run("besideMark(again)"); assert.equal(again.of("opened-mark").length, 1);
   const middle = run<string>(MIDDLE);
   body.all().find(node => node.dataset.locate)!.press();
   assert.deepEqual([card.seen, run(MIDDLE)], [1, middle], "the middle scrolls and nothing else of it changes");
@@ -374,4 +378,25 @@ test("the line over the box says what its tabs say, reads nothing itself, gives 
   run(OPEN); run(`screen2.open = false; renderScreen()`);
   root.all().find(node => node.dataset.chip === "out")!.press();
   assert.equal(run("besideShown().conversation"), "fork/a");
+});
+
+test("where the window does not hold both, the right lies over the conversation: back leads out step by step and then to it, and a card opens it again", async () => {
+  const { run, main, nodes, answer, back, browserBack, depth, settle, view } = page(), middle = run<string>(MIDDLE);
+  run("screen2.open = false; screen2.over = true; renderScreen()");
+  assert.deepEqual([main.inert, depth()], [false, 0]);
+  view.scrollTop = 300;
+  run(OPEN); await answer({ entries: [], forks: [] });
+  assert.deepEqual([main.inert, nodes["screen-back"]!.hidden, depth()], [true, true, 2], "covered, and its own line leads back");
+  back(); await settle();
+  assert.deepEqual([run("screen2.open"), nodes["screen-back"]!.hidden, depth()], [true, false, 1], "the list, whose way back is the conversation");
+  await browserBack();
+  assert.deepEqual([run("screen2.open"), main.inert, depth(), view.scrollTop], [false, false, 0, 300]);
+  assert.equal(run(MIDDLE), middle);
+  // Opened again from a card, on that same thing. Turning to the conversation - its place, another agent, a topic - uncovers it.
+  run(OPEN); assert.equal(run("besideShown().conversation"), "fork/a");
+  for (const turn of ["besideLocate(besideShown())", `showConversation("sec", "topic-1")`]) {
+    run(OPEN); run(turn); assert.equal(run("screen2.open"), false, turn); await settle();
+  }
+  // Beside the conversation there is room, and nothing closes it.
+  run("screen2.over = false"); run(OPEN); run("besideLocate(besideShown())"); assert.equal(run("screen2.open"), true);
 });

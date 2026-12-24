@@ -8,6 +8,7 @@
 export const NEXT_SCREEN_JS = `
 var screen2 = {
   places: {}, says: {}, wanted: null, layerFrame: 0, // what is open beside each agent's conversation, and what is being said there (next-beside-ui.ts)
+  over: false, // it lies over the conversation: the window does not hold both (next-side-fit-ui.ts)
   popping: false, poppingTimer: 0, stepping: false, // the browser's back, tied to the pane's (next-place-ui.ts)
   agentId: "", at: {}, folds: {}, drawnKey: "", seek: null, via: null, fileBox: "", fileBoxOf: "", // whose pane it is, where each thing in it was left, what a file was opened from
   open: false, tab: "desktop", filesOf: "session", box: "", dir: "", root: "", entries: [], error: "", filesRequest: 0,
@@ -441,7 +442,7 @@ function renderScreen() {
     body.scrollTop = screen2.seek.top;
     if (body.scrollTop >= screen2.seek.top - 1 || Date.now() > screen2.seek.until) screen2.seek = null;
   }
-  besideSayDraw(); besideMarks(); if (agent) sideTabMarks(agent); renderSideChips();
+  sideCover(!!key); besideSayDraw(); besideMarks(); if (agent) sideTabMarks(agent); renderSideChips();
   if (!screen2.stepping && !sideHistory()) rememberPlace();
 }
 function drawScreen() {
@@ -564,6 +565,7 @@ function filesWhich() {
 }
 
 function screenStart() {
+  sideFitStart();
   $("screen-toggle").addEventListener("click", function () { screen2.open = !screen2.open; renderScreen(); });
   $("screen-close").addEventListener("click", function () { screen2.open = false; renderScreen(); });
   document.querySelectorAll("[data-screen]").forEach(function (button) {

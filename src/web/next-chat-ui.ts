@@ -178,7 +178,7 @@ function renderSide() {
 }
 
 function openChat(agentId, conversation) {
-  chat.find = ""; $("find").hidden = true; $("find-text").value = "";
+  chat.find = ""; $("find").hidden = true; $("find-text").value = ""; sideAway();
   setChatTarget(agentId, conversation); // another agent's half-written words and its thread are not this one's
   // Out of another view, the address leaves it too: else ?view=settings stayed and a reload went back to Settings (INV-2324).
   if (next.view !== "chat") { selectView("chat"); writeViewAddress("chat"); }
@@ -219,7 +219,7 @@ function messageTools(entry, time) {
   var bar = el("div", "msg-tools");
   function tool(label, run) { var button = el("button", "", label); button.addEventListener("click", run); bar.appendChild(button); }
   tool(t("ui.next.msg.copy"), function () { navigator.clipboard.writeText(entry.text).then(function () { toast(t("ui.next.msg.copied")); }, failed); });
-  if (!entry.agentId || entry.conversation.indexOf("routine/") !== 0) tool(t("ui.next.msg.quote"), function () { selectMessageQuote(entry); $("composer-text").focus(); });
+  if (!entry.agentId || entry.conversation.indexOf("routine/") !== 0) tool(t("ui.next.msg.quote"), function () { selectMessageQuote(entry); sideAway(); $("composer-text").focus(); });
   if (entry.turnId && time) tool(t("ui.next.calls.details"), function () { toggleReplyCalls(time); });
   if (!entry.agentId && entry.role === "user" && entry.text && !watchOnly()) tool(t("ui.next.msg.again"), function () { editMessageCopy(entry.text); });
   return bar;
@@ -578,7 +578,7 @@ function delegateRow(asked, beside) {
     var open = el("button", "act", t("ui.next.chat.delegateOpen", { name: asked.to }));
     open.type = "button"; open.style.alignSelf = "flex-start"; open.dataset.opens = besideAskId(asked);
     open.addEventListener("click", function () { openDelegation(asked, beside); }); // what the teammate did about it, on the right (next-delegate-ui.ts)
-    row.appendChild(open);
+    row.appendChild(open); besideMark(open);
   }
   return row;
 }
@@ -677,7 +677,7 @@ function renderChat(view) {
   $("view-title").textContent = agent ? agent.name : t("ui.next.nav.chat"); $("view-title").title = agent ? t("ui.next.thread.agent") : "";
   var avatar = $("chat-agent-avatar");
   if (avatar) { avatar.hidden = !agent; if (agent) { avatar.textContent = initial(agent.name); avatar.title = agent.name + " · " + t("ui.next.member.label"); } }
-  $("view-hint").textContent = agent ? roleOf(agent) : "";
+  $("view-hint").textContent = $("view-hint").title = agent ? roleOf(agent) : "";
   $("composer").hidden = !agent;
   $("composer-plus").hidden = !agent || watchOnly(); renderLocalBand(agent); renderPlusMenu(agent); // a file (INV-2492), this computer's folders (INV-2394)
   renderWatchOnly(); if (typeof sessionCrumb === "function") sessionCrumb(agent);

@@ -274,6 +274,7 @@ function besideHead(layer) {
 }
 /** Brings what opened this into view in the middle, and marks it for a moment. Nothing else of the middle changes. */
 function besideLocate(layer) {
+  sideAway();
   var view = $("view"), node = Array.prototype.filter.call(view.querySelectorAll("[data-opens]"), function (one) { return besideIs(layer, one.dataset.opens); })[0];
   if (!node) { toast(t("ui.next.screen.locateGone")); return; }
   node.scrollIntoView({ block: "center" });
@@ -288,13 +289,15 @@ function besideIs(layer, id) { return layer.id === id || (!!layer.about.asked &&
 /** Marks, in the conversation and in the lists, what is open on the right: the same mark in both places, gone from both together. */
 function besideMarks() {
   if (typeof document === "undefined" || !document.querySelectorAll) return;
+  document.querySelectorAll("[data-opens]").forEach(besideMark);
+}
+/** The same for one card or row. Whatever builds one marks it: the conversation draws its cards again without the right side drawing. */
+function besideMark(node) {
   var open = screen2.open && chat.agentId ? besidePlace(chat.agentId).open : {};
-  var tops = Object.keys(open).map(function (tab) { return open[tab][open[tab].length - 1]; }).filter(Boolean);
-  document.querySelectorAll("[data-opens]").forEach(function (node) {
-    var on = tops.some(function (layer) { return besideIs(layer, node.dataset.opens); }), mark = node.querySelector(".opened-mark");
-    if (on) node.dataset.opened = "1"; else delete node.dataset.opened;
-    if (on && !mark) node.appendChild(el("span", "opened-mark", t("ui.next.screen.opened"))); else if (!on && mark) mark.remove();
-  });
+  var on = Object.keys(open).some(function (tab) { var top = open[tab][open[tab].length - 1]; return !!top && besideIs(top, node.dataset.opens); });
+  var mark = node.querySelector(".opened-mark");
+  if (on) node.dataset.opened = "1"; else delete node.dataset.opened;
+  if (on && !mark) node.appendChild(el("span", "opened-mark", t("ui.next.screen.opened"))); else if (!on && mark) mark.remove();
 }
 
 /**
