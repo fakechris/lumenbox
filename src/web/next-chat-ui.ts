@@ -911,7 +911,6 @@ function applyChatEvent(event) {
   if (!event || event.agentId !== chat.agentId) return;
   if ((event.conversation || "main") !== chat.conversation) { topicEvent(event); return; }
   if (next.view !== "chat") return;
-  if (typeof usageEvent === "function") usageEvent(event); // next-usage-ui.ts
   if (event.type === "prompt") noteSent(event.agentId, event.conversation, event.messageId, event.text, event.handed, event.at); // from another page of the person's too
   if (event.type === "turn_started") {
     storeStopOver(store, chat.agentId, chat.conversation);

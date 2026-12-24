@@ -21,7 +21,7 @@ const figures: ConversationUsage = { calls: 40, tokens: 24_591_462, input: 168_4
 function page() {
   const nodes: Record<string, Node> = {}, reads: { url: string; answer: (got: unknown) => void }[] = [], timers: (() => void)[] = [];
   const chat = { agentId: "ada", conversation: "main" }, words = MESSAGES.en as Record<string, string>;
-  const scope = vm.createContext({ chat, URLSearchParams, Date, chatTarget: () => JSON.stringify([chat.agentId, chat.conversation]),
+  const scope = vm.createContext({ chat, next: { view: "chat" }, URLSearchParams, Date, chatTarget: () => JSON.stringify([chat.agentId, chat.conversation]),
     $: (id: string) => (nodes[id] ??= new Node()), el: (_tag: string, _cls?: string, text?: string) => new Node(text),
     t: (key: string, data: Record<string, unknown> = {}) => { assert.ok(words[key], key); return words[key]!.replace(/\{(\w+)\}/g, (_, name) => String(data[name])); },
     getJson: (url: string) => new Promise(answer => reads.push({ url, answer })), setTimeout: (run: () => void) => timers.push(run) });
@@ -57,10 +57,12 @@ test("another conversation never shows the figures of the one before, whenever i
 });
 
 test("the calls of a long turn bring one read between them", () => {
-  const { reads, timers, run } = page();
-  for (let i = 0; i < 5; i++) run.usageEvent({ type: "usage" });
-  run.usageEvent({ type: "text" });
+  const { chat, reads, timers, run } = page();
+  const call = { type: "usage", agentId: chat.agentId, conversation: chat.conversation };
+  run.usageEvent({ ...call, conversation: "topic" }); run.usageEvent({ ...call, agentId: "other" }); run.usageEvent({ ...call, type: "text" });
+  assert.equal(timers.length, 0, "only a call of the conversation on screen changes its figures");
+  for (let i = 0; i < 5; i++) run.usageEvent(call);
   assert.equal(timers.length, 1);
-  timers[0]!(); run.usageEvent({ type: "usage" });
+  timers[0]!(); run.usageEvent(call);
   assert.deepEqual([reads.length, timers.length], [1, 2]);
 });

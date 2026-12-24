@@ -38,7 +38,8 @@ function readUsage() {
 }
 /** During a long turn the figures follow its calls, at most one read every ten seconds. The thread's own read covers the turn's end. */
 function usageEvent(event) {
-  if (event.type !== "usage" || chat.usageTimer) return;
+  if (!event || event.type !== "usage" || chat.usageTimer || next.view !== "chat") return;
+  if (event.agentId !== chat.agentId || (event.conversation || "main") !== chat.conversation) return;
   chat.usageTimer = setTimeout(function () { chat.usageTimer = 0; readUsage(); }, Math.max(1000, 10000 - (Date.now() - (chat.usageAt || 0))));
 }
 /** How much of the record the hit rate speaks for. */
