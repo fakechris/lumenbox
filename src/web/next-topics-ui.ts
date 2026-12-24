@@ -90,7 +90,7 @@ function topicsSeen(id) {
     var row = chat.conversations.filter(function (candidate) { return candidate.id === entry.conversation; })[0];
     if (!row || row.id === chat.conversation || chat.topicSeen[row.id] === topicTime(row)) return;
     chat.topicSeen[row.id] = topicTime(row);
-    postJson("/api/agents/viewed", { id: id, conversation: row.id }).then(refreshSoon, function () {});
+    postJson("/api/agents/viewed", { id: id, conversation: row.id }, undefined, { keepEdits: true }).then(refreshSoon, function () {});
   });
 }
 
@@ -165,7 +165,7 @@ function openTopic(id, quiet, tail) {
     var state = chat.topics[id];
     if (chat.agentId !== agentId || !state || state.request !== request) return;
     chat.topics[id] = { entries: entries, request: request, tail: state.tail };
-    postJson("/api/agents/viewed", { id: agentId, conversation: id }).then(refreshSoon, function () {});
+    postJson("/api/agents/viewed", { id: agentId, conversation: id }, undefined, { keepEdits: true }).then(refreshSoon, function () {});
     render();
   }, function (error) {
     var state = chat.topics[id];
