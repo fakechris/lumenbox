@@ -91,6 +91,8 @@ async function walk(lang, browser, words, steps, env) {
       const got = await c.get(`/api/transcript?sync=1&unread=1&agent=${encodeURIComponent(agent)}&conversation=${encodeURIComponent(conversation || "main")}`);
       return !got.live && !(got.entries ?? []).some(entry => entry.unread);
     },
+    /** What was said in another conversation than the open one is drawn in it as a topic: quiet does not wait for that. Not there in time, the step's own checks say so. */
+    shown: words => until(page, async () => (await c.seen()).bubbles.some(bubble => bubble.text === words), 15000, 100),
     openNeed: async () => {
       if (await page.locator("#need-focus").isHidden()) {
         await page.locator("#need-pill .need-pill").waitFor({ state: "visible", timeout: 15000 });
