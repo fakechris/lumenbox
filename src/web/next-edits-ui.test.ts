@@ -272,3 +272,59 @@ test("an idle inbox refreshes at host notice retirement and replaces its prior d
   page.installAttention!({});
   assert.equal(timers.size, 0);
 });
+
+/** The times "Remind me later" offers, drawn by the page's own functions, with requests a test answers by hand. */
+function laterPage() {
+  const forms: Record<string, unknown> = {}, sent: { body: unknown; ok(): void; refuse(): void }[] = [], said: string[] = [];
+  const globals: Record<string, unknown> = {
+    el, store: { ui: { forms } }, t: (key: string) => key, chat: { changing: "" }, need: { refusing: "" }, panel: { taskId: "" }, cards: { splitOpen: "" },
+    document: { querySelectorAll: () => [], querySelector: () => null }, agentName: () => "Ada", render() {}, renderPanel() {}, loadPanel() {}, openPanel() {}, readAgain() {}, refreshSoon() {},
+    nextNeedOf: (row: { family: string }) => row.family, nextLaterTimes: () => [{ key: "evening", at: "E" }, { key: "tomorrow", at: "2026-12-25T09:00:00Z" }],
+    toast: (text: string) => said.push(text), failed: () => said.push("failed"),
+    postJson: (_path: string, body: unknown) => new Promise<void>((resolve, reject) => sent.push({ body, ok: resolve, refuse: () => reject(new Error("no")) })),
+  };
+  const page = pageFunctions(["putOffUntil", "laterClose", "laterTimes", "laterButton", "needActs", "sayNeed", "resultActs", "wireSplitMenu", "placeSplitMenu", "closeSplitMenus"], globals);
+  const draws: Record<string, (id: string) => Node> = {
+    "the card of a request": id => { const box = el("div"); page.needActs!(box, { id, family: "act", title: id }); return box; },
+    "the menu beside a refusal": id => { const box = el("div"); page.needActs!(box, { id, family: "release", title: id }); return box; },
+    "the card of a result": id => { const box = el("div"); page.resultActs!(box, { id, title: id }); return box; },
+    "a row of the inbox": id => { const box = el("div"); box.appendChild(page.laterButton!(id, () => {})); return box; },
+  };
+  const buttons = (box: Node, label: string) => all(box).filter(node => node.tagName === "BUTTON" && node.text === label && !(node.parentNode!.cls === "split-menu" && node.parentNode!.hidden));
+  return { page, forms, sent, said, draws, buttons, settle: () => new Promise(resolve => setImmediate(resolve)) };
+}
+
+test("the times \"Remind me later\" opened stay open on the same request when the page is drawn again, and the one picked is sent once (INV-3549)", async () => {
+  for (const place of ["the card of a request", "the menu beside a refusal", "the card of a result", "a row of the inbox"]) {
+    const p = laterPage(), draw = p.draws[place]!, tomorrow = "ui.next.later.tomorrow";
+    const opener = place === "the menu beside a refusal" ? "▾" : "ui.next.act.snooze";
+    assert.equal(p.buttons(draw("t1"), tomorrow).length, 0, `${place}: closed until asked`);
+    p.buttons(draw("t1"), opener)[0]!.press!();
+    const again = draw("t1");
+    assert.equal(p.buttons(again, tomorrow).length, 1, `${place}: still open after a redraw`);
+    assert.equal(p.buttons(draw("t2"), tomorrow).length, 0, `${place}: another request's are not`);
+    // Picked, and the page is drawn again before the answer: neither the button pressed nor the new one sends it again.
+    const picked = p.buttons(again, tomorrow)[0]!;
+    picked.press!(); picked.press!();
+    const waiting = all(draw("t1")).find(node => node.text === tomorrow);
+    if (waiting) { assert.equal(waiting.disabled, true, `${place}: waits for the answer`); waiting.press!(); }
+    assert.deepEqual(JSON.parse(JSON.stringify(p.sent.map(one => one.body))), [{ id: "t1", snoozeUntil: "2026-12-25T09:00:00Z" }], place);
+    // Refused: the same choice is there to press again.
+    p.sent[0]!.refuse(); await p.settle();
+    assert.deepEqual(p.said, ["failed"]);
+    const retry = p.buttons(draw("t1"), tomorrow)[0]!;
+    assert.equal(retry.disabled, false, `${place}: can be picked again`);
+    retry.press!(); p.sent[1]!.ok(); await p.settle();
+    assert.deepEqual([p.said.at(-1), Object.keys(p.forms)], ["ui.next.done.snoozed", []], `${place}: put off, and closed for the next time`);
+  }
+});
+
+test("a request answered another way leaves no times open on what it asks next, and a menu closed by a press elsewhere stays closed (INV-3549)", async () => {
+  const p = laterPage(), card = p.draws["the card of a request"]!, menu = p.draws["the menu beside a refusal"]!;
+  p.buttons(card("t1"), "ui.next.act.snooze")[0]!.press!();
+  p.buttons(card("t1"), "ui.next.need.done")[0]!.press!(); p.sent[0]!.ok(); await p.settle();
+  assert.equal(p.buttons(card("t1"), "ui.next.later.tomorrow").length, 0);
+  p.buttons(menu("t3"), "▾")[0]!.press!();
+  p.page.closeSplitMenus!(); // the page's own click
+  assert.equal(p.buttons(menu("t3"), "ui.next.later.tomorrow").length, 0);
+});

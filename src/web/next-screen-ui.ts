@@ -418,6 +418,7 @@ function holdMiddle() {
   var view = $("view"), box = view.getBoundingClientRect(), shows = function (node) { var at = node.getBoundingClientRect(); return at.bottom > box.top + 1 && at.top < box.bottom; };
   var pressed = document.activeElement, node = pressed && view.contains(pressed) && shows(pressed) ? pressed : Array.prototype.filter.call(view.querySelectorAll("[data-entry-key]"), shows)[0];
   if (!node) return null;
+  if (node === pressed) chat.jump = false; // they are at what they pressed, not on the way to the end (INV-3544)
   var top = node.getBoundingClientRect().top;
   return function () { view.scrollTop += node.getBoundingClientRect().top - top; };
 }

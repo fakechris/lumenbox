@@ -2037,7 +2037,7 @@ test("a result waiting for the person says where it came from and what was repor
   const laterButton = pageFunction("laterButton", { el, t, nextLaterTimes: nextLogic.nextLaterTimes, postJson: () => Promise.resolve({}), toast: () => {}, failed: () => {} });
   const askBrief = pageFunction("askBrief", { el, t, rich, askProse });
   const resultGlobals = {
-    embedInto, laterButton, askBrief, cardMore,
+    embedInto, laterButton, laterClose: () => {}, askBrief, cardMore,
     reportBlock, REPORT_BRIEF: DELIVERY_BRIEF, el, t, agentName, originOf, chat, signOffLines, agoText: () => "3d", rich, toast: () => {}, refreshSoon: () => {}, failed: () => {}, encodeURIComponent,
     render: () => {}, document: { querySelector: () => null },
     openPanel: (id: string) => opened.push(id), postJson: (path: string, body: unknown) => { posted.push([path, body]); return Promise.resolve({}); },
@@ -3442,8 +3442,8 @@ test("a request the agent wrote is the card: its title, its sentences, and the b
   const receiptLine = pageFunction("receiptLine", { ...shared, receiptSaid, clip: (text: string) => text, agoText: () => "3m", receiptWho: () => "on this page", openPanel: () => {} });
   const fileRow = pageFunction("fileRow", { ...shared, PREVIEW_KIND: { png: "image" } });
   const embedInto = pageFunction("embedInto", { ...shared, fileRow, deliveredFiles, DELIVERED_WORK: "/home/box/work" });
-  const laterButton = pageFunction("laterButton", { ...shared, nextLaterTimes: nextLogic.nextLaterTimes });
-  const sayNeed = pageFunction("sayNeed", shared);
+  const laterButton = pageFunctions(["laterButton", "laterTimes", "putOffUntil", "laterClose"], { ...shared, nextLaterTimes: nextLogic.nextLaterTimes, store: { ui: { forms: {} } } }).laterButton!;
+  const sayNeed = pageFunction("sayNeed", { ...shared, laterClose: () => {} });
   let newest: { id: string } | null = null, focused = 0; // what typing below answers (typedAnswers), and presses of the line that put the cursor there
   const replyOn = (row: { id: string }) => { need.replying = row.id; };
   const replyBelow = pageFunction("replyBelow", { ...shared, typedAnswers: () => newest, replyOn, stopReplying: () => { need.replying = ""; }, $: () => ({ focus: () => { focused++; } }) });
@@ -5090,7 +5090,7 @@ test("a redraw while the person reads inside an open fold keeps them there, read
   const entries: unknown[] = [said("ask", "user"), { kind: "tools", turnId: "t1", tools: steps(1, 3) }, { ...said("told"), told: true }, said("more"), { kind: "tools", turnId: "t1", tools: steps(4, 10) }, said("reply")];
   const next = { view: "chat", drawn: "", atEnd: true, scrollTop: 0, agents: { ada: { id: "ada", name: "Ada" } }, mine: [] as unknown[], keptView: null as unknown };
   const chat = { agentId: "ada", conversation: "main", loadedFor: "ada", jump: true, find: "", focus: "", anchor: null, live: null, liveSurfaces: {}, entries, unread: [] as unknown[] };
-  const chatScroll = { mode: "follow", anchor: null as unknown };
+  const chatScroll = { mode: "follow", anchor: null as unknown, hand: false, left: false };
   const none = () => null, empty = () => [], among = () => ({ before: empty, rest: empty });
   const globals: Record<string, unknown> = {
     next, chat, chatScroll, settings: { pane: "" }, store: { ui: { forms: {}, answerPress: null } }, Math, Array, JSON, Date, String, Object, Set, Map, parseInt,
@@ -5103,7 +5103,7 @@ test("a redraw while the person reads inside an open fold keeps them there, read
     renderView: (v: unknown) => { page.measureChatPlace!(v); view.replaceChildren(); page.renderThread!(v); }, // renderView → renderChat → renderThread
   };
   const page = pageFunctions(["render", "measureChatPlace", "renderThread", "drawEntries", "drawnSaid", "consentHistory", "stepsFold", "stepLine", "stepsAt", "stepsKey", "stepsOrigin", "stepLooks", "stepWhole", "workedFor",
-    "keepEdits", "restoreEdits", "foldKey", "eachField", "chatIsAtEnd", "syncChatScrollMode", "jumpAnchorKey", "captureJumpPlace", "restoreJumpPlace", "scrollToEnd"], globals);
+    "keepEdits", "restoreEdits", "foldKey", "eachField", "chatIsAtEnd", "syncChatScrollMode", "jumpAnchorKey", "captureJumpPlace", "restoreJumpPlace", "scrollToEnd", "chatSent", "chatHand", "chatScrolled"], globals);
   const folds = () => root.kids[0]!.kids.filter(kid => kid.cls === "fold");
 
   page.render!();
@@ -5129,6 +5129,39 @@ test("a redraw while the person reads inside an open fold keeps them there, read
   entries.push(said("last"));
   page.render!();
   assert.deepEqual([view.scrollTop, chatScroll.mode], [view.scrollHeight - 300, "follow"]);
+
+  // INV-3544: a message was sent and its read has not come back. The next draw owes a jump to the end.
+  const scrolled = () => { page.syncChatScrollMode!(view); page.chatScrolled!(); }; // the scroll event
+  const wheelTo = (top: number) => { view.scrollTop = top; page.chatHand!({ type: "wheel", deltaY: -100, target: folds()[0] }); scrolled(); }; // the browser scrolls first
+  const owe = () => { page.chatSent!(); chat.jump = true; };
+  // Scrolled up by hand meanwhile: they stay there when it does.
+  owe(); wheelTo(100); page.render!();
+  assert.deepEqual([view.scrollTop, chatScroll.mode], [100, "reading"], "the read coming back does not move somebody who scrolled up");
+  // Sent from up in the thread, and nobody touched it: a scroll of the page's own, or a press on the composer or on a card, is no scroll of theirs.
+  owe(); page.chatHand!({ type: "pointerdown", target: folds()[0] }); page.chatHand!({ type: "keydown", key: "ArrowUp", target: { tagName: "TEXTAREA" } }); page.chatHand!({ type: "wheel", deltaY: 40, target: folds()[0] }); view.scrollTop = 60; scrolled();
+  page.render!();
+  assert.deepEqual([view.scrollTop, chatScroll.mode], [view.scrollHeight - 300, "follow"], "what they sent is brought into view");
+  // By the scroll bar and by the keyboard it is theirs.
+  for (const event of [{ type: "pointerdown", target: view }, { type: "keydown", key: "PageUp", target: null }]) {
+    page.scrollToEnd!(view); owe(); page.chatHand!(event); view.scrollTop = 100; scrolled(); page.render!();
+    assert.equal(view.scrollTop, 100, event.type);
+  }
+  // Brought to a topic by a link while a jump was owed: the redraw after it leaves them at the topic.
+  owe(); globals.focusTopic = () => { view.scrollTop = 120; return true; }; page.render!();
+  globals.focusTopic = () => false; page.render!();
+  assert.equal(view.scrollTop, 120, "a topic somebody was brought to is not left by the next redraw");
+});
+
+test("scrolling up while a message is still being sent keeps the reader there; otherwise the end is shown (INV-3544)", async () => {
+  for (const [scrolls, jump] of [[true, false], [false, true]] as const) {
+    const f = chatComposerTest(), view = { scrollTop: 900, contains: () => true }, nodeOf = f.context.$ as (id: string) => unknown;
+    f.context.$ = (id: string) => (id === "view" ? view : nodeOf(id));
+    f.input.value = "hello";
+    const sending = f.press(); await f.settle();
+    if (scrolls) { view.scrollTop = 200; vm.runInContext("chatHand", f.context)({ type: "wheel", deltaY: -100, target: {} }); vm.runInContext("chatScroll.mode = 'reading'; chatScrolled()", f.context); }
+    f.posts[0]!.accept(); await sending;
+    assert.deepEqual([f.chat.jump, f.loaded.length], [jump, 1]);
+  }
 });
 
 test("unified chatScroll state machine: ResizeObserver obeys reading mode, scrollToEnd sets follow, and step folds get unique foldKeys", () => {
