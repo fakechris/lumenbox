@@ -128,7 +128,7 @@ function focusAnchor(view) {
   if (typeof target.scrollIntoView === "function") {
     target.scrollIntoView({ block: "center" });
     showEnd(view, target);
-    next.scrollTop = view.scrollTop; chat.jump = false;
+    next.scrollTop = view.scrollTop; if (typeof chatStay === "function") chatStay();
     if (typeof syncChatScrollMode === "function") syncChatScrollMode(view, "reading");
     else next.atEnd = false;
     if (typeof view.dispatchEvent === "function") view.dispatchEvent(new Event("scroll"));

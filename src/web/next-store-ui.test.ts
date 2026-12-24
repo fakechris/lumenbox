@@ -246,4 +246,8 @@ test("a press on \"Needs you\" while a read of that conversation is out still la
   await p.answer(thread()[1]!, { entries: [{ kind: "text", role: "user", text: "the old message", anchored: true }], cursor: "e1:2", live: null });
   p.c.focusAnchor(view([]));
   assert.equal(p.run("chat.anchor"), null, "the read asked with it did not hold it either: now it is let go");
+  // Landed on, it is where the person is: a jump to the end still owed for what they sent before is let go (INV-3544).
+  let stays = 0; Object.assign(p.c, { showEnd() {}, chatStay: () => { stays++; } });
+  p.run(`chat.anchor = { message: "m-old" }`);
+  assert.deepEqual([p.c.focusAnchor(view(["m-old"])), stays], [true, 1]);
 });

@@ -315,6 +315,7 @@ function besideLocate(layer) {
   if (!node) { toast(t("ui.next.screen.locateGone")); return; }
   node.scrollIntoView({ block: "center" });
   if (typeof syncChatScrollMode === "function") syncChatScrollMode(view, "reading");
+  if (typeof chatStay === "function") chatStay();
   next.scrollTop = view.scrollTop;
   node.classList.add("beside-flash");
   setTimeout(function () { node.classList.remove("beside-flash"); }, 1700);

@@ -289,8 +289,10 @@ test("what is open is marked on its card and in the list, by the same mark, and 
   const again = new Node("button", "fork-chip"); again.dataset.opens = card.dataset.opens; Object.assign(context, { again });
   run("besideMark(again)"); assert.equal(again.of("opened-mark").length, 1);
   const middle = run<string>(MIDDLE);
+  let stays = 0; Object.assign(context, { chatStay: () => { stays++; } });
   body.all().find(node => node.dataset.locate)!.press();
   assert.deepEqual([card.seen, run(MIDDLE)], [1, middle], "the middle scrolls and nothing else of it changes");
+  assert.equal(stays, 1, "and a jump to the end still owed for a message just sent is let go (INV-3544)");
   back();
   assert.deepEqual([card.of("opened-mark").length, card.dataset.opened, row.of("opened-mark").length], [0, undefined, 0], "gone from both together");
   run(OPEN); card.remove(); body.all().find(node => node.dataset.locate)!.press();

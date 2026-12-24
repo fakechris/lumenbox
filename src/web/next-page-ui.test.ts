@@ -4138,6 +4138,7 @@ test("scrolling up shows ↓ Latest (or ↓ N new), pressing it jumps to the end
   };
   globals.clearChatJump = pageFunction("clearChatJump", globals);
   globals.jumpAnchorKey = pageFunction("jumpAnchorKey", globals);
+  globals.jumpAnchors = pageFunction("jumpAnchors", globals);
   globals.captureJumpPlace = pageFunction("captureJumpPlace", globals);
   globals.restoreJumpPlace = pageFunction("restoreJumpPlace", globals);
   globals.noteChatJumpEntries = pageFunction("noteChatJumpEntries", globals);
@@ -5085,9 +5086,10 @@ test("a redraw while the person reads inside an open fold keeps them there, read
   const chat = { agentId: "ada", conversation: "main", loadedFor: "ada", jump: true, find: "", focus: "", anchor: null, live: null, liveSurfaces: {}, entries, unread: [] as unknown[] };
   const chatScroll = { mode: "follow", anchor: null as unknown, hand: false, left: false };
   const none = () => null, empty = () => [], among = () => ({ before: empty, rest: empty });
+  const body = { tagName: "BODY", dataset: { view: "chat" } };
   const globals: Record<string, unknown> = {
     next, chat, chatScroll, settings: { pane: "" }, store: { ui: { forms: {}, answerPress: null } }, Math, Array, JSON, Date, String, Object, Set, Map, parseInt,
-    document: { activeElement: null, body: { dataset: { view: "chat" } }, createTextNode: (text: string) => box("#text", "", text) },
+    document: { activeElement: null, body, createTextNode: (text: string) => box("#text", "", text) },
     $: (id: string) => id === "view" ? view : null, el: box, t: (key: string) => key, tCount: (key: string, n: number) => `${key}(${n})`, clip: (text: string) => text,
     chatTarget: () => "ada/main", entryKey: (entry: { messageId: string }) => "m:" + entry.messageId, bubble: (entry: { text: string }) => box("div", "msg", entry.text),
     topicsOf: none, renderReplyTo: none, placeDock: none, needDock: none, heldLines: empty, planIsMine: () => false, setupCard: none, askedList: none, olderTopicsButton: none,
@@ -5096,7 +5098,7 @@ test("a redraw while the person reads inside an open fold keeps them there, read
     renderView: (v: unknown) => { page.measureChatPlace!(v); view.replaceChildren(); page.renderThread!(v); }, // renderView → renderChat → renderThread
   };
   const page = pageFunctions(["render", "measureChatPlace", "renderThread", "drawEntries", "drawnSaid", "consentHistory", "stepsFold", "stepLine", "stepsAt", "stepsKey", "stepsOrigin", "stepLooks", "stepWhole", "workedFor",
-    "keepEdits", "restoreEdits", "foldKey", "eachField", "chatIsAtEnd", "syncChatScrollMode", "jumpAnchorKey", "captureJumpPlace", "restoreJumpPlace", "scrollToEnd", "chatSent", "chatHand", "chatScrolled"], globals);
+    "keepEdits", "restoreEdits", "foldKey", "eachField", "chatIsAtEnd", "syncChatScrollMode", "jumpAnchorKey", "jumpAnchors", "captureJumpPlace", "restoreJumpPlace", "scrollToEnd", "chatSent", "chatStay", "chatHand", "chatScrolled"], globals);
   const folds = () => root.kids[0]!.kids.filter(kid => kid.cls === "fold");
 
   page.render!();
@@ -5135,7 +5137,7 @@ test("a redraw while the person reads inside an open fold keeps them there, read
   page.render!();
   assert.deepEqual([view.scrollTop, chatScroll.mode], [view.scrollHeight - 300, "follow"], "what they sent is brought into view");
   // By the scroll bar and by the keyboard it is theirs.
-  for (const event of [{ type: "pointerdown", target: view }, { type: "keydown", key: "PageUp", target: null }]) {
+  for (const event of [{ type: "pointerdown", target: view }, { type: "keydown", key: "PageUp", target: body }, { type: "keydown", key: " ", shiftKey: true, target: body }]) {
     page.scrollToEnd!(view); owe(); page.chatHand!(event); view.scrollTop = 100; scrolled(); page.render!();
     assert.equal(view.scrollTop, 100, event.type);
   }
@@ -5143,6 +5145,56 @@ test("a redraw while the person reads inside an open fold keeps them there, read
   owe(); globals.focusTopic = () => { view.scrollTop = 120; return true; }; page.render!();
   globals.focusTopic = () => false; page.render!();
   assert.equal(view.scrollTop, 120, "a topic somebody was brought to is not left by the next redraw");
+  assert.equal(chatScroll.left, true, "nor by the answer to what they sent before it, which comes after");
+  // A key pressed elsewhere on the page (Space on a button that opens the right side), Space down, and a scroll of another page are none of theirs.
+  for (const event of [{ type: "keydown", key: " ", shiftKey: true, target: { tagName: "BUTTON" } }, { type: "keydown", key: " ", target: body }]) {
+    owe(); page.chatHand!(event); assert.equal(chatScroll.hand, false, JSON.stringify(event));
+  }
+  owe(); next.view = "work"; page.chatHand!({ type: "wheel", deltaY: -100, target: folds()[0] }); assert.equal(chatScroll.hand, false);
+  chatScroll.hand = true; view.scrollTop = 40; scrolled();
+  assert.deepEqual([chatScroll.left, chat.jump], [false, true], "scrolling the list of work is not reading the conversation");
+  next.view = "chat"; chat.jump = false;
+
+  // Older messages read in above (INV-3544): the steps at the top edge were cut by the length of the read and are other steps now; the message on screen stays.
+  entries.splice(0, 1); view.scrollTop = 0; page.syncChatScrollMode!(view, "reading"); page.render!(); view.scrollTop = 0; page.syncChatScrollMode!(view, "reading");
+  const told = () => all(root).filter(node => node.dataset.entryKey === "m:told")[0]!.getBoundingClientRect().top, before = told();
+  (entries[0] as { tools: unknown[] }).tools.unshift(step("c0")); entries.unshift(said("older-ask", "user"), said("older"));
+  page.render!();
+  assert.deepEqual([told(), view.scrollTop > 0], [before, true], "what they were reading is where it was");
+});
+
+test("a card pressed in the conversation is where the person is while the right side opens; a press outside it says nothing of that (INV-3544)", () => {
+  const box = { getBoundingClientRect: () => ({ top: 10, bottom: 50 }) }, outside = { getBoundingClientRect: () => ({ top: 10, bottom: 50 }) };
+  for (const [pressed, stays] of [[box, 1], [outside, 0]] as const) {
+    let stayed = 0;
+    const view = { scrollTop: 0, getBoundingClientRect: () => ({ top: 0, bottom: 300 }), contains: (node: unknown) => node === box, querySelectorAll: () => [box] };
+    const holdMiddle = pageFunction("holdMiddle", { next: { view: "chat" }, chatScroll: { mode: "reading" }, $: () => view, document: { activeElement: pressed }, Array, chatStay: () => { stayed++; } });
+    assert.equal(typeof holdMiddle(), "function"); assert.equal(stayed, stays);
+  }
+});
+
+test("a topic is read by what is said in it: older messages read into it leave the line on screen where it was (INV-3544)", () => {
+  type Node = { dataset: Record<string, string>; y: number; h: number; children?: Node[]; querySelectorAll?: () => Node[]; getBoundingClientRect(): { top: number; bottom: number } };
+  const view = { scrollTop: 100, getBoundingClientRect: () => ({ top: 0, bottom: 300 }), querySelector: () => thread };
+  const node = (dataset: Record<string, string>, y: number, h: number, kids: Node[] = []): Node => ({ dataset, y, h, children: kids, querySelectorAll: () => kids, getBoundingClientRect: () => ({ top: y - view.scrollTop, bottom: y + h - view.scrollTop }) });
+  const draw = (older: number) => ({ children: [node({ topic: "t" }, 80, 400 + older, [...(older ? [node({ entryKey: "m:old" }, 100, older)] : []), node({ entryKey: "m:a" }, 100 + older, 200)])] });
+  let thread = draw(0);
+  const page = pageFunctions(["jumpAnchorKey", "jumpAnchors", "captureJumpPlace", "restoreJumpPlace"], { chatTarget: () => "ada/main", Array, Math });
+  const saved = page.captureJumpPlace!(view);
+  thread = draw(500); page.restoreJumpPlace!(view, saved);
+  assert.equal(view.scrollTop, 600);
+});
+
+test("a press that brings the person somewhere while their message is still being sent is not undone when its answer comes (INV-3544)", async () => {
+  const f = chatComposerTest();
+  f.input.value = "hello";
+  const sending = f.press(); await f.settle();
+  vm.runInContext("chatStay()", f.context); // a topic or a message opened, a card pressed
+  f.posts[0]!.accept(); await sending;
+  assert.deepEqual([f.chat.jump, f.loaded.length], [false, 1]);
+  f.input.value = "again";
+  const next = f.press(); await f.settle(); f.posts[1]!.accept(); await next;
+  assert.equal(f.chat.jump, true, "the next message is brought into view as ever");
 });
 
 test("scrolling up while a message is still being sent keeps the reader there; otherwise the end is shown (INV-3544)", async () => {
