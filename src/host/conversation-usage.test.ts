@@ -2,8 +2,9 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { contextView } from "./context-view.ts";
 import { conversationUsage } from "./conversation-usage.ts";
+import { openAIUsage } from "./provider-usage.ts";
 import { summariseSpend } from "./spend.ts";
-import type { UsageRecord } from "./usage.ts";
+import { meteredTokens, type UsageRecord } from "./usage.ts";
 
 let seq = 0;
 const row = (over: Partial<UsageRecord> = {}): UsageRecord => ({
@@ -53,6 +54,24 @@ test("a cache nobody reported is unknown, and does not pull the rate of the call
   const readOnly = row({ inputTokens: 100, cacheReadTokens: 900, metering: "cache_unknown" });
   const both = conversationUsage([silent, readOnly, row({ metering: "missing" })], "a", "main");
   assert.deepEqual([both.cache.share, both.cache.of, both.calls, both.cacheRead, both.cacheWrite, both.uncounted], [0.9, 1, 3, 900, undefined, 1]);
+});
+
+test("a call that reported its cache write and not its read leaves only the rest of its input unknown", () => {
+  // As the provider said it, through the same reading a real call takes: 100 in, 80 of it written to cache.
+  const said = { prompt_tokens: 100, completion_tokens: 5, total_tokens: 105, prompt_tokens_details: { cache_write_tokens: 80 } };
+  for (const official of [true, false]) {
+    const written = row(meteredTokens(openAIUsage(said, official)));
+    const alone = conversationUsage([written], "a", "main");
+    assert.deepEqual([alone.tokens, alone.input, alone.cache.unknownInput, alone.cacheRead, alone.cacheWrite, alone.output], [105, 0, 20, undefined, 80, 5]);
+    assert.deepEqual([alone.cache.share, alone.cache.of, alone.cache.covered], [undefined, 0, 0], "a write says nothing about the hit rate");
+
+    // Beside a call that told everything and one that told nothing, each token of input is in exactly one class.
+    const told = row({ inputTokens: 10, cacheReadTokens: 180, cacheWriteTokens: 10 }), silent = row({ inputTokens: 700, metering: "cache_unknown" });
+    const mixed = conversationUsage([written, told, silent], "a", "main");
+    assert.deepEqual([mixed.input, mixed.cache.unknownInput, mixed.cacheRead, mixed.cacheWrite], [10, 720, 180, 90]);
+    assert.equal(mixed.input + mixed.cache.unknownInput + mixed.cacheRead! + mixed.cacheWrite! + mixed.output, mixed.tokens);
+    assert.deepEqual([mixed.cache.share, mixed.cache.of, mixed.cache.covered], [0.9, 1, 0.2]);
+  }
 });
 
 test("money is shown only to a caller given the rates, and only when every model has one", () => {

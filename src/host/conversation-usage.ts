@@ -4,7 +4,7 @@
  */
 
 import { summariseSpend, type Rates } from "./spend.ts";
-import { cacheFigures, type CacheFigures, type UsageRecord } from "./usage.ts";
+import { cacheFigures, isCall, type CacheFigures, type UsageRecord } from "./usage.ts";
 
 /** How many of the latest turns the trend shows. */
 const TURNS = 8;
@@ -32,8 +32,7 @@ export interface ConversationUsage {
 
 /** `rates` only for a caller who may see money. */
 export function conversationUsage(records: readonly UsageRecord[], agentId: string, conversation: string, rates?: Rates): ConversationUsage {
-  const rows = records.filter(row => row.agentId === agentId && row.conversation === conversation &&
-    row.kind !== "anomaly" && row.rejection === undefined && row.model !== "rejected");
+  const rows = records.filter(row => row.agentId === agentId && row.conversation === conversation && isCall(row));
   const { totals, money } = summariseSpend(rows, { rates });
   const cache = cacheFigures(rows), first = records[0];
   const turns = new Map<string, UsageRecord[]>();

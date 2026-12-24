@@ -80,21 +80,29 @@ export interface CacheFigures {
   of: number;
   calls: number;
   covered?: number;
-  /** Input of the calls whose cache is not known: some of it may have been served from cache. */
+  /**
+   * Input counted in no cache class, of the calls whose cache read is not known: some of it may have been served from
+   * cache. Not the input `covered` leaves out: a write such a call did report is already told apart.
+   */
   unknownInput: number;
   writes: number;
 }
 
+/** Whether a row is a call that used tokens, and not a refusal or a note about one. */
+export function isCall(row: UsageRecord): boolean {
+  return row.kind !== "anomaly" && row.rejection === undefined && row.model !== "rejected";
+}
+
 /** The one cache hit rate, with how much of the record it speaks for. */
 export function cacheFigures(records: readonly UsageRecord[]): CacheFigures {
-  const calls = records.filter(row => row.kind !== "anomaly" && row.rejection === undefined && row.model !== "rejected");
+  const calls = records.filter(isCall);
   const told = calls.filter(row => cacheKnown(row, "cacheRead"));
   const sum = (rows: UsageRecord[]) => rows.reduce((all, row) => ({ inputTokens: all.inputTokens + row.inputTokens,
     cacheReadTokens: all.cacheReadTokens + row.cacheReadTokens, cacheWriteTokens: all.cacheWriteTokens + row.cacheWriteTokens }),
   { inputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 });
   const input = (all: ReturnType<typeof sum>) => all.inputTokens + all.cacheReadTokens + all.cacheWriteTokens;
-  const known = sum(told), whole = input(sum(calls));
-  return { share: cacheReadShare(known), of: told.length, calls: calls.length, ...(whole > 0 ? { covered: input(known) / whole } : {}), unknownInput: whole - input(known),
+  const known = sum(told), all = sum(calls), whole = input(all);
+  return { share: cacheReadShare(known), of: told.length, calls: calls.length, ...(whole > 0 ? { covered: input(known) / whole } : {}), unknownInput: all.inputTokens - known.inputTokens,
     writes: calls.filter(row => cacheKnown(row, "cacheWrite")).length };
 }
 
