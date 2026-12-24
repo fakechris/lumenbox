@@ -503,6 +503,23 @@ test("a teammate's work open on the right is still that request's after a reload
   assert.deepEqual([card.seen, toasts.length], [1, 0]);
 });
 
+test("a reloaded task uses only its runner's unique schedule for the title and input hint (INV-3551)", async () => {
+  const p = page("?agent=sec&side=routines&session=routine%2Fstock");
+  p.run('settings.routines.unshift({ slug: "stock", runnerId: "bob", name: "Bob report", boxId: "b2" }); sideFromAddress(); renderScreen()');
+  await p.answer({ entries: [] });
+  const check = (title: string) => {
+    assert.equal(p.body.of("beside-here")[0]!.textContent, title);
+    assert.equal(p.say.querySelector("textarea")!.getAttribute("aria-label"), "ui.next.screen.sayTo:Mia," + title);
+  };
+  check("Stock check");
+  p.run('settings.routines.push({ slug: "stock", runnerId: "sec", name: "Other report", boxId: "b3" }); renderScreen()');
+  check("stock");
+  p.run("settings.routines.splice(1); renderScreen()");
+  check("stock");
+  await p.run('besideSay(besideShown()).text = "go"; besideSend()');
+  assert.deepEqual(p.posted.map(one => [one.path, one.body.agent, one.body.conversation]), [["/api/prompt", "sec", "routine/stock"]]);
+});
+
 test("an address that names a request beside something that is not its work shows that thing as itself: no words, mark or way back of the request (INV-3548)", async () => {
   const request = `chat.entries = [{ kind: "tools", at: "08:00", tools: [{ delegate: { id: "m1", to: "Bob", toId: "bob", text: "check it" } }] }]; sideFromAddress(); renderScreen()`;
   const plain = (p: ReturnType<typeof page>, name: string) => {
@@ -511,9 +528,11 @@ test("an address that names a request beside something that is not its work show
     assert.doesNotMatch(p.location.search, /asked=/, "the address is put right too");
   };
   // This agent's own timed task, whole and one run of it: named and written to as what it is.
-  const own = page("?agent=sec&side=routines&session=routine%2Fstock&asked=m1"); own.run(request);
-  plain(own, "Stock check"); assert.equal(own.say.hidden, false);
-  assert.equal(own.asked.some(path => path.includes("heard=")), false);
+  for (const ofAgent of ["", "&of=sec"]) {
+    const own = page("?agent=sec&side=routines&session=routine%2Fstock&asked=m1" + ofAgent); own.run(request);
+    plain(own, "Stock check"); assert.equal(own.say.hidden, false);
+    assert.equal(own.asked.some(path => path.includes("heard=")), false);
+  }
   const ran = page("?agent=sec&side=routines&session=routine%2Fstock&routine=stock&box=b1&run=r1&asked=m1"); ran.run(request);
   await ran.answer({ entries: [], run: HOST_RUN }); plain(ran, "Stock check · @08:00");
   // After a reload nobody has read the schedules: the page asks for them, once, to say its name.
