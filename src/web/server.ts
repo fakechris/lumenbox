@@ -1,5 +1,4 @@
-import { contextView } from "../host/context-view.ts";
-import { thresholdSetting } from "../host/compaction-policy.ts";
+import { conversationRead } from "./conversation-reads.ts";
 import { earliestAgent, namedTarget } from "../identity-target.ts";
 import { personRoot } from "../agents/principal-root.ts";
 import { ConversationLive } from "./conversation-live.ts";
@@ -5539,10 +5538,10 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
             return;
           }
           const conversation = url.searchParams.get("conversation") ?? MAIN_CONVERSATION;
-          if (url.searchParams.get("context") === "1") {
+          const summary = conversationRead(url.searchParams, orchestrator.usage, id, conversation, callerRole === "admin" ? configuredRates() : undefined);
+          if (summary) {
             res.setHeader("Cache-Control", "no-store");
-            const { calls, partial } = orchestrator.usage.calls.read(id, conversation, undefined);
-            send(res, 200, contextView(calls, partial, thresholdSetting()));
+            send(res, 200, summary);
             return;
           }
           const turn = url.searchParams.get("calls");

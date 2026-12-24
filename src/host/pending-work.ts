@@ -49,7 +49,7 @@ export interface CommitNote {
   /** Where the outcome came from, in a sentence. */
   why?: string;
   /** Tokens as the engine reported them; absent when it reported none, which is not zero. */
-  usage?: { input: number; output: number; cacheRead: number; cacheWrite: number; source: "engine-report" };
+  usage?: { input: number; output: number; cacheRead?: number; cacheWrite?: number; source: "engine-report" };
   /** The repository's state after the run, in words (INV-1258). */
   worktree?: string;
 }

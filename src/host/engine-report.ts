@@ -34,8 +34,18 @@ export type EngineName = "claude" | "pi" | "opencode" | "mcode";
 export interface EngineUsage {
   input: number;
   output: number;
-  cacheRead: number;
-  cacheWrite: number;
+  /** Absent when the engine did not say it for every call it counted: that is not zero. */
+  cacheRead?: number;
+  cacheWrite?: number;
+}
+
+/** Adds up what an engine said of each of its calls. */
+function sumUsage(calls: { input?: unknown; output?: unknown; cacheRead?: unknown; cacheWrite?: unknown }[]): { usage?: EngineUsage } {
+  const counted = calls.filter(call => num(call.input) !== undefined && num(call.output) !== undefined);
+  if (counted.length === 0) return {};
+  const sum = (key: keyof EngineUsage) => counted.reduce<number | undefined>((all, call) => (all === undefined || num(call[key]) === undefined ? undefined : all + num(call[key])!), 0);
+  const cacheRead = sum("cacheRead"), cacheWrite = sum("cacheWrite");
+  return { usage: { input: sum("input")!, output: sum("output")!, ...(cacheRead !== undefined ? { cacheRead } : {}), ...(cacheWrite !== undefined ? { cacheWrite } : {}) } };
 }
 
 /** What the host records for a delegation. Only the engine's report can make it `done`. */
@@ -83,10 +93,6 @@ function claudeReport(all: Record<string, unknown>[]): EngineReport | undefined 
   const subtype = str(result.subtype);
   const errors = Array.isArray(result.errors) ? result.errors.filter((e): e is string => typeof e === "string") : [];
   const usage = result.usage as Record<string, unknown> | undefined;
-  const input = num(usage?.input_tokens);
-  const output = num(usage?.output_tokens);
-  const cacheRead = num(usage?.cache_read_input_tokens) ?? 0;
-  const cacheWrite = num(usage?.cache_creation_input_tokens) ?? 0;
   const failed = result.is_error === true || (subtype !== undefined && subtype !== "success");
   // A limit the run was given, reached: stopped short rather than broken.
   const stopped = subtype === "error_max_turns" || subtype === "error_max_budget_usd";
@@ -96,7 +102,7 @@ function claudeReport(all: Record<string, unknown>[]): EngineReport | undefined 
     status: !failed ? "completed" : stopped ? "aborted" : "failed",
     ...(failed && detail !== undefined ? { detail } : {}),
     ...(!failed && str(result.result) !== undefined ? { finalText: str(result.result)! } : {}),
-    ...(input !== undefined && output !== undefined ? { usage: { input, output, cacheRead, cacheWrite } } : {}),
+    ...sumUsage([{ input: usage?.input_tokens, output: usage?.output_tokens, cacheRead: usage?.cache_read_input_tokens, cacheWrite: usage?.cache_creation_input_tokens }]),
     ...(str(result.session_id) !== undefined ? { sessionId: str(result.session_id)! } : {}),
     ...(errors.some(error => /No conversation found with session ID/i.test(error)) ? { resumeFailed: true } : {}),
   };
@@ -111,19 +117,10 @@ function piReport(all: Record<string, unknown>[]): EngineReport | undefined {
   const stopReason = str(last?.stopReason);
   // Every attempt's tokens: after an automatic retry pi starts a new agent_end, which holds only
   // the retried loop, so usage is summed over every assistant message_end instead.
-  const total: EngineUsage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
-  let counted = false;
-  for (const event of all) {
+  const usage = sumUsage(all.flatMap(event => {
     const message = event.type === "message_end" ? (event.message as Record<string, unknown> | undefined) : undefined;
-    if (message?.role !== "assistant") continue;
-    const usage = message.usage as Record<string, unknown> | undefined;
-    if (num(usage?.input) === undefined || num(usage?.output) === undefined) continue;
-    total.input += num(usage!.input)!;
-    total.output += num(usage!.output)!;
-    total.cacheRead += num(usage!.cacheRead) ?? 0;
-    total.cacheWrite += num(usage!.cacheWrite) ?? 0;
-    counted = true;
-  }
+    return message?.role === "assistant" ? [(message.usage ?? {}) as Record<string, unknown>] : [];
+  }));
   const text = Array.isArray(last?.content)
     ? (last!.content as Record<string, unknown>[]).filter(part => part?.type === "text").map(part => String(part.text ?? "")).join("")
     : undefined;
@@ -134,7 +131,7 @@ function piReport(all: Record<string, unknown>[]): EngineReport | undefined {
     status,
     ...(status !== "completed" ? { detail: str(last?.errorMessage) ?? (last === undefined ? "the run ended without an answer" : `stopped: ${stopReason}`) } : {}),
     ...(status === "completed" && str(text) !== undefined ? { finalText: text! } : {}),
-    ...(counted ? { usage: total } : {}),
+    ...usage,
     ...(str(session?.id) !== undefined ? { sessionId: str(session!.id)! } : {}),
   };
 }
@@ -145,19 +142,10 @@ function opencodeReport(all: Record<string, unknown>[]): EngineReport | undefine
   const error = mine.filter(event => event.type === "error").at(-1);
   const part = (event: Record<string, unknown>) => (event.part ?? {}) as Record<string, unknown>;
   const finishes = mine.filter(event => event.type === "step_finish");
-  const total: EngineUsage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
-  let counted = false;
-  for (const finish of finishes) {
-    const tokens = part(finish).tokens as Record<string, unknown> | undefined;
-    if (num(tokens?.input) === undefined || num(tokens?.output) === undefined) continue;
-    const cache = (tokens!.cache ?? {}) as Record<string, unknown>;
-    total.input += num(tokens!.input)!;
-    total.output += num(tokens!.output)!;
-    total.cacheRead += num(cache.read) ?? 0;
-    total.cacheWrite += num(cache.write) ?? 0;
-    counted = true;
-  }
-  const usage = counted ? { usage: total } : {};
+  const usage = sumUsage(finishes.map(finish => {
+    const tokens = (part(finish).tokens ?? {}) as Record<string, unknown>, cache = (tokens.cache ?? {}) as Record<string, unknown>;
+    return { input: tokens.input, output: tokens.output, cacheRead: cache.read, cacheWrite: cache.write };
+  }));
   const sessionId = { sessionId: String(mine[0]!.sessionID) };
   if (error !== undefined) {
     const body = (error.error ?? {}) as Record<string, unknown>;
@@ -179,8 +167,6 @@ function mcodeReport(all: Record<string, unknown>[]): EngineReport | undefined {
   const status = str(result.status);
   const error = result.error as Record<string, unknown> | undefined;
   const usage = result.usage as Record<string, unknown> | undefined;
-  const input = num(usage?.inputTokens);
-  const output = num(usage?.outputTokens);
   // `limit_exceeded` is the --max-steps budget reached and `cancelled` a signal: stopped short.
   const kind: EngineReport["status"] =
     status === "succeeded" ? "completed" : status === "limit_exceeded" || status === "cancelled" ? "aborted" : "failed";
@@ -191,9 +177,7 @@ function mcodeReport(all: Record<string, unknown>[]): EngineReport | undefined {
     status: kind,
     ...(kind !== "completed" ? { detail } : {}),
     ...(kind === "completed" && str(text) !== undefined ? { finalText: text! } : {}),
-    ...(input !== undefined && output !== undefined
-      ? { usage: { input, output, cacheRead: num(usage?.cacheReadTokens) ?? 0, cacheWrite: num(usage?.cacheWriteTokens) ?? 0 } }
-      : {}),
+    ...sumUsage([{ input: usage?.inputTokens, output: usage?.outputTokens, cacheRead: usage?.cacheReadTokens, cacheWrite: usage?.cacheWriteTokens }]),
     ...(str(result.sessionId) !== undefined ? { sessionId: str(result.sessionId)! } : {}),
   };
 }

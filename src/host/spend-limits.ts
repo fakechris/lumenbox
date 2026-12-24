@@ -400,7 +400,7 @@ export class SpendLimits {
   private add(into: { spent: number; reserved: number; unpricedTokens: number; unpricedModels: Set<string> }, row: Priceable, price: number | undefined, reservation = false): void {
     if (price !== undefined) { if (reservation) into.reserved += price; else into.spent += price; }
     else {
-      into.unpricedTokens += row.inputTokens + row.outputTokens + row.cacheWriteTokens + Math.round(row.cacheReadTokens * CACHE_READ_WEIGHT);
+      into.unpricedTokens += row.inputTokens + row.outputTokens + row.cacheWriteTokens + Math.round(row.cacheReadTokens * (row.metering === "cache_unverified" ? 1 : CACHE_READ_WEIGHT)); // unchecked price: no discount
       into.unpricedModels.add(row.model);
     }
   }

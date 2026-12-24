@@ -2588,13 +2588,6 @@ test("slash reopens with fresh skills and ignores a response from a previously s
   assert.equal(rows(), "Newly published", "an empty, old or failed read is not kept for the lifetime of the page");
 });
 
-test("the share of input served from cache is of everything read, and unknown when nothing was", () => {
-  const cacheHit = pageFunction("cacheHit", {});
-  assert.equal(cacheHit({ inputTokens: 250, cacheReadTokens: 750 }), 75);
-  assert.equal(cacheHit({ inputTokens: 0, cacheReadTokens: 0 }), undefined);
-  assert.equal(cacheHit(undefined), undefined);
-});
-
 test("a configuration version is said by what it changed, and a restored one by where it went back to", () => {
   const versionLine = pageFunction("versionLine", { t: (key: string, values?: { n?: number }) => key + (values?.n ?? "") });
   assert.equal(versionLine({ n: 3, changes: [{ field: "model" }, { field: "tools" }] }), "model, tools");

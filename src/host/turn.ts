@@ -81,7 +81,7 @@ import {
 import {
   decideRetry, classifyFailure, modelConnectionFailed, turnFailedNote,
 } from "./transient.ts"; import { keyOf as fallbackKey, nextFallback, switchLine, type Runtime as FallbackRuntime } from "./provider-fallback.ts";
-import { cacheMetering, cacheReadShare, type UsageKind, type UsageLog, type UsageRecord } from "./usage.ts"; import type { SpendLimits, SpendVerdict } from "./spend-limits.ts"; import { ContinuousRun, goalBudgetOnlyAlerts } from "./continuous-work.ts";
+import { meteredTokens, cacheReadShare, type UsageKind, type UsageLog, type UsageRecord } from "./usage.ts"; import type { SpendLimits, SpendVerdict } from "./spend-limits.ts"; import { ContinuousRun, goalBudgetOnlyAlerts } from "./continuous-work.ts";
 import { chooseRelevant, memoryProjectionManifest, SHARED_CHAR_BUDGET, type MemoryRecall } from "./memory.ts"; import { recallable } from "./memory-scope.ts"; import type { OrgKnowledge } from "./org-knowledge.ts"; import type { MemoryConflicts } from "./memory-conflicts.ts";
 import type { NetworkEventLog } from "../egress/events.ts";
 import { needsReview, type ReviewInput, type ReviewMode, type Verdict } from "./auto-review.ts";
@@ -1314,7 +1314,7 @@ async function runContextTurn(agent: AgentRecord, inbound: readonly InboundMessa
   const pressure = new RefreshPressure(record => console.error("[compaction]", JSON.stringify({ turnId, ...record })));
   const meter: Meter = (kind, profile, usage) => {
     if (goal !== undefined) {
-      const cost = weightedCost({ inputTokens: usage.input_tokens, outputTokens: usage.output_tokens, cacheReadTokens: usage.cache_read_input_tokens ?? 0, cacheWriteTokens: usage.cache_creation_input_tokens ?? 0 }, profile.tokenWeights ?? DEFAULT_TOKEN_WEIGHTS);
+      const cost = weightedCost(meteredTokens(usage), profile.tokenWeights ?? DEFAULT_TOKEN_WEIGHTS);
       recoveryBudget().recordCost(randomUUID(), cost); asideCost += cost;
     }
     deps.usage?.recordAside({
@@ -1335,8 +1335,7 @@ async function runContextTurn(agent: AgentRecord, inbound: readonly InboundMessa
   meter.scope = { calls: deps.usage?.calls, agentId: agent.id, turnId, executionId, conversation, workId };
   const billReview: Meter = (kind, profile, usage) => {
     const verdict = deps.spendLimits?.note({ agentId: agent.id, agentName: agent.profile.name, turnId, model: profile.model,
-      inputTokens: usage.input_tokens, outputTokens: usage.output_tokens, cacheReadTokens: usage.cache_read_input_tokens ?? 0,
-      cacheWriteTokens: usage.cache_creation_input_tokens ?? 0, metering: cacheMetering(usage) });
+      ...meteredTokens(usage) });
     if (verdict?.kind === "warn") spendWarning = verdict.text;
     else if (verdict && verdict.kind !== "ok") spendHit ??= verdict;
     meter(kind, profile, usage);
@@ -2517,16 +2516,10 @@ ${outcome.text}`;
     recoveries.succeeded();
     // Reported and written down. The event drives the UI; the record is what a collector outside
     // the box pulls, and what a bill is eventually made of — see src/host/usage.ts.
-    const usage = {
-      inputTokens: response.usage.input_tokens,
-      outputTokens: response.usage.output_tokens,
-      cacheReadTokens: response.usage.cache_read_input_tokens ?? 0,
-      cacheWriteTokens: response.usage.cache_creation_input_tokens ?? 0,
-    };
     // A cache field the provider left out is not a zero (INV-1260): the row is marked and
     // spend.ts leaves it unpriced rather than billing a number nobody reported.
-    const metering = cacheMetering(response.usage);
-    if (goal !== undefined) recoveries.recordCost(response.id + ":" + randomUUID(), weightedCost(usage, answering.tokenWeights ?? DEFAULT_TOKEN_WEIGHTS));
+    const { metering, reported, ...usage } = meteredTokens(response.usage);
+    if (goal !== undefined) recoveries.recordCost(response.id + ":" + randomUUID(), weightedCost({ ...usage, metering }, answering.tokenWeights ?? DEFAULT_TOKEN_WEIGHTS));
     emit({ type: "usage", agentId: agent.id, round, ...usage,
       ...(metering !== undefined ? { metering } : {}) });
     turnUsage.inputTokens += usage.inputTokens;
@@ -2620,7 +2613,7 @@ ${outcome.text}`;
       model: deps.provider ? answering.model : "unknown",
       round,
       ...usage,
-      ...(metering !== undefined ? { metering } : {}),
+      ...(metering !== undefined ? { metering } : {}), ...(reported !== undefined ? { reported } : {}),
       ...(cacheShare !== undefined ? { cacheShare } : {}),
     }; // Priced before it is written, so the day's first row is not counted twice when the ledger is read back (INV-1615).
     const spendVerdict = deps.spendLimits?.note(usageRow); deps.usage?.record(usageRow); if (spendVerdict?.kind === "warn") spendWarning = spendVerdict.text; else if (spendVerdict !== undefined && spendVerdict.kind !== "ok") spendHit ??= spendVerdict;

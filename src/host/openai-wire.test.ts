@@ -17,6 +17,7 @@ import type Anthropic from "@anthropic-ai/sdk";
 import { OpenAIWireClient, fromOpenAIResponse, toOpenAIRequest } from "./openai-wire.ts";
 
 import { priceOf, summariseSpend } from "./spend.ts";
+import { meteredTokens } from "./usage.ts";
 
 test("an unnamed call invalidates the batch before any tool is dispatched", () => {
   const parse = (name: string) => fromOpenAIResponse({ choices: [{ finish_reason: "tool_calls",
@@ -162,7 +163,7 @@ test("responses map to Anthropic shape: tool calls, finish reasons, usage", () =
   );
 });
 
-test("only verified OpenAI cached_tokens is subtracted from inclusive prompt_tokens", () => {
+test("cached_tokens is taken out of prompt_tokens only where it is known to be inside", () => {
   const response = { usage: { prompt_tokens: 100, completion_tokens: 7,
     prompt_tokens_details: { cached_tokens: 40 } } };
   const direct = fromOpenAIResponse(response, { officialOpenAI: true });
@@ -172,8 +173,9 @@ test("only verified OpenAI cached_tokens is subtracted from inclusive prompt_tok
   assert.equal(direct.usage.cache_creation_input_tokens, 0);
   assert.equal((direct.usage as { metering?: string }).metering, "complete");
   assert.equal(direct.usage.input_tokens + (direct.usage.cache_read_input_tokens ?? 0), 100);
-  assert.equal((compatible.usage as { metering?: string }).metering, "cache_unknown");
-  assert.equal(compatible.usage.cache_read_input_tokens, null);
+  // No total to show the cache is inside the prompt: the count is kept as it was reported and nothing is taken apart by guess.
+  assert.deepEqual(meteredTokens(compatible.usage), { inputTokens: 100, outputTokens: 7, cacheReadTokens: 0, cacheWriteTokens: 0,
+    metering: "cache_unverified", reported: { input: 100, cacheRead: 40 } });
 
   const money = priceOf({ model: "test", inputTokens: 60, outputTokens: 7,
     cacheReadTokens: 40, cacheWriteTokens: 0, metering: "complete" },

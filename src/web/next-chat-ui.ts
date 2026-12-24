@@ -680,7 +680,7 @@ function renderChat(view) {
   $("view-hint").textContent = $("view-hint").title = agent ? roleOf(agent) : "";
   $("composer").hidden = !agent;
   $("composer-plus").hidden = !agent || watchOnly(); renderLocalBand(agent); renderPlusMenu(agent); // a file (INV-2492), this computer's folders (INV-2394)
-  renderWatchOnly(); if (typeof sessionCrumb === "function") sessionCrumb(agent);
+  renderWatchOnly(); if (typeof renderUsage === "function") renderUsage(); if (typeof sessionCrumb === "function") sessionCrumb(agent);
   syncChatComposer(agent ? chatTarget() : "");
   var shortcut = /Mac/i.test((typeof navigator !== "undefined" && navigator.platform) || "") ? "⌘↵" : "Ctrl+Enter";
   var composerInput = $("composer-text");
@@ -799,7 +799,7 @@ function loadThread() {
     seeChat(true); // a read on screen is a look (INV-2369 for the other times one happens)
     // Beside the thread, and allowed to fail: a viewer may not read the plan, and one conversation needs no picker.
     getJson("/api/progress?agent=" + encodeURIComponent(id) + "&conversation=" + encodeURIComponent(chat.conversation)).then(function (plan) { if (request === chat.request) { chat.plan = plan; if (next.view === "chat") render(); } }, function () {});
-    loadConversations(id, 0);
+    loadConversations(id, 0); if (typeof readUsage === "function") readUsage();
   }, function (error) { if (!chatReadCurrent(read)) return; chat.loading = ""; chat.readFailed = chatTarget(); chatReadFailed(read); failed(error); if (next.view === "chat") render(); });
 }
 
@@ -910,6 +910,7 @@ function applyChatEvent(event) {
   if (!event || event.agentId !== chat.agentId) return;
   if ((event.conversation || "main") !== chat.conversation) { topicEvent(event); return; }
   if (next.view !== "chat") return;
+  if (typeof usageEvent === "function") usageEvent(event); // next-usage-ui.ts
   if (event.type === "prompt") noteSent(event.agentId, event.conversation, event.messageId, event.text, event.handed, event.at); // from another page of the person's too
   if (event.type === "turn_started") {
     storeStopOver(store, chat.agentId, chat.conversation);
