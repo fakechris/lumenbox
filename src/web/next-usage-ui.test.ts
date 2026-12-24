@@ -54,6 +54,8 @@ test("another conversation never shows the figures of the one before, whenever i
   assert.equal(box().hidden, true, "the late answer was about main");
   run.readUsage(); reads[2]!.answer({ ...figures, calls: 0 }); await settle();
   assert.equal(box().hidden, true, "nothing used yet, nothing said");
+  run.readUsage(); reads[3]!.answer({ ...figures, calls: 0, incomplete: true }); await settle();
+  assert.deepEqual([box().hidden, nodes["composer-usage-line"]!.textContent], [false, "Usage cannot be counted right now"], "a ledger that cannot be read is not a conversation that used nothing");
 });
 
 test("the calls of a long turn bring one read between them", () => {

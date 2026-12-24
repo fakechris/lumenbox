@@ -69,3 +69,17 @@ test("what an answer did not say, or said impossibly, is not filled in", () => {
   const anthropic = sse({ type: "message_start", message: { usage: { input_tokens: 7, cache_read_input_tokens: 30, output_tokens: 1 } } }, { type: "message_delta", usage: { output_tokens: 9 } });
   assert.deepEqual(countUsage(anthropic), { inputTokens: 7, outputTokens: 9, cacheReadTokens: 30, cacheWriteTokens: 0, metering: "cache_unknown", reported: { cacheRead: 30 } });
 });
+
+test("a provider's field names stay inside its own answer", () => {
+  const body = '{"usage":{"input_tokens":5,"output_tokens":2,"__proto__":{"cache_read_input_tokens":100},"constructor":{"prototype":{"cache_read_input_tokens":100}}}}';
+  assert.deepEqual(countUsage(body), { inputTokens: 5, outputTokens: 2, cacheReadTokens: 0, cacheWriteTokens: 0, metering: "cache_unknown" });
+  assert.equal(({} as Record<string, unknown>).cache_read_input_tokens, undefined, "no other object gained a field");
+});
+
+test("a count that cannot be one lowers no total and gets no price, whichever call it came from", () => {
+  const usage = { input_tokens: -100, output_tokens: 10, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 };
+  for (const counted of [countUsage(JSON.stringify({ usage })), meteredTokens(usage)]) {
+    assert.deepEqual([counted.inputTokens, counted.outputTokens, counted.metering], [0, 10, "invalid"]);
+    assert.equal(priceOf({ ...counted, model: "m" }, { m: { inputPerM: 1, outputPerM: 1 } }), undefined);
+  }
+});

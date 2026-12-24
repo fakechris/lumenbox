@@ -15,6 +15,9 @@ export function conversationRead(url: URL, usage: UsageLog, agentId: string, con
     const { calls, partial } = usage.calls.read(agentId, conversation, undefined);
     return contextView(calls, partial, thresholdSetting());
   }
-  if (url.pathname === "/api/conversation-usage") return conversationUsage(usage.since(0, Number.MAX_SAFE_INTEGER), agentId, conversation, rates);
+  if (url.pathname === "/api/conversation-usage") {
+    const used = conversationUsage(usage.since(0, Number.MAX_SAFE_INTEGER), agentId, conversation, rates);
+    return usage.unavailable() === undefined ? used : { ...used, incomplete: true }; // a ledger that cannot be read answers with no rows
+  }
   return undefined;
 }

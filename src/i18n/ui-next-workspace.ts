@@ -873,6 +873,8 @@ export const UI_NEXT_WORKSPACE: Record<string, readonly [zh: string, en: string]
   "ui.next.usage.money": ["按配置的单价折算", "At the configured rates"],
   "ui.next.usage.turns": ["最近几轮命中率", "Hit rate, latest turns"],
   "ui.next.usage.uncounted": ["有{n}次调用没有可用的词元数，总量偏低。", "{n} calls came back without usable token counts, so the total is too low."],
+  "ui.next.usage.unavailable": ["用量暂时无法统计", "Usage cannot be counted right now"],
+  "ui.next.usage.incomplete": ["用量记录有读取或写入失败，这里可能少算。", "Some usage records could not be read or written, so usage may be missing here."],
   "ui.next.usage.since": ["更早的用量记录已清理，这里从{at}算起。", "Older usage records were cleared. This counts from {at}."],
   "ui.next.usage.scope": ["包括本对话的回复、历史压缩，以及它委派给编程引擎的调用。派出去的后台任务有自己的对话，单独计算；记忆整理不在内。", "Covers replies, history compaction and coding engines this conversation delegated to. Background runs have conversations of their own and are counted there. Memory upkeep is not included."],
 };

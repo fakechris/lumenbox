@@ -145,13 +145,19 @@ export function cacheMetering(usage: ProviderUsage): UsageMetering | undefined {
 
 export type MeteredTokens = Pick<UsageRecord, "inputTokens" | "outputTokens" | "cacheReadTokens" | "cacheWriteTokens" | "metering" | "reported">;
 
-/** The part of a row that says what a call used, from the provider's answer. Every kind of call is written through this. */
+export const isTokenCount = (n: unknown): n is number => Number.isSafeInteger(n) && (n as number) >= 0;
+
+/**
+ * The part of a row that says what a call used, from the provider's answer. Every kind of call is written through this.
+ * A count that cannot be one (below zero, a fraction) is left out and marks the row `invalid`, so it neither lowers a total nor gets a price.
+ */
 export function meteredTokens(usage: ProviderUsage | null | undefined): MeteredTokens {
-  const read = usage?.cache_read_input_tokens ?? undefined, write = usage?.cache_creation_input_tokens ?? undefined;
-  const metering = usage ? cacheMetering(usage) : "missing";
+  const said = [usage?.input_tokens, usage?.output_tokens, usage?.cache_read_input_tokens, usage?.cache_creation_input_tokens].map(count => count ?? undefined);
+  const [input, output, read, write] = said.map(count => (isTokenCount(count) ? count : undefined));
+  const metering = !usage ? "missing" : said.some(count => count !== undefined && !isTokenCount(count)) ? "invalid" : cacheMetering(usage);
   const reported = usage?.reported ?? (read === undefined && write === undefined ? undefined
     : { ...(read !== undefined ? { cacheRead: read } : {}), ...(write !== undefined ? { cacheWrite: write } : {}) });
-  return { inputTokens: usage?.input_tokens ?? 0, outputTokens: usage?.output_tokens ?? 0, cacheReadTokens: read ?? 0, cacheWriteTokens: write ?? 0,
+  return { inputTokens: input ?? 0, outputTokens: output ?? 0, cacheReadTokens: read ?? 0, cacheWriteTokens: write ?? 0,
     ...(metering !== undefined ? { metering } : {}), ...(reported !== undefined ? { reported } : {}) };
 }
 

@@ -47,6 +47,7 @@ function usageCovered(cache) {
   return t("ui.next.usage.coveredValue", { share: cachePercent(cache.covered), of: cache.of, calls: cache.calls });
 }
 function usageParts(got) {
+  if (!got.calls) return [el("p", "", t("ui.next.usage.incomplete"))];
   var list = el("dl"), whole = function (n) { return typeof n === "number" ? n.toLocaleString("en-US") : t("ui.next.usage.unknown"); };
   function row(key, value) { list.appendChild(el("dt", "", t("ui.next.usage." + key))); list.appendChild(el("dd", "", value)); }
   row("total", whole(got.tokens)); row("hit", cachePercent(got.cache.share)); row("covered", usageCovered(got.cache)); row("fresh", whole(got.input));
@@ -55,6 +56,7 @@ function usageParts(got) {
   if (typeof got.money === "number") row("money", got.money.toFixed(2));
   if (got.turns.length > 1) row("turns", got.turns.map(function (turn) { return cachePercent(turn.share); }).join(" → "));
   var notes = [];
+  if (got.incomplete) notes.push(t("ui.next.usage.incomplete"));
   if (got.uncounted) notes.push(t("ui.next.usage.uncounted", { n: got.uncounted }));
   if (got.since) notes.push(t("ui.next.usage.since", { at: new Date(got.since).toLocaleString() }));
   notes.push(t("ui.next.usage.scope"));
@@ -63,10 +65,12 @@ function usageParts(got) {
 function renderUsage() {
   var box = $("composer-usage"), line = $("composer-usage-line"), parts = $("composer-usage-parts");
   var got = chat.usage && chat.usage.key === chatTarget() ? chat.usage.got : null;
-  box.hidden = !got || !got.calls;
+  box.hidden = !got || !(got.calls || got.incomplete);
   if (box.hidden) return;
   var partly = got.cache.of > 0 && got.cache.covered < 0.995;
-  line.textContent = t(partly ? "ui.next.usage.linePartly" : "ui.next.usage.line", { covered: cachePercent(got.cache.covered), tokens: usageShort(got.tokens), hit: cachePercent(got.cache.share), output: usageShort(got.output) });
+  line.textContent = !got.calls ? t("ui.next.usage.unavailable") : t(partly ? "ui.next.usage.linePartly" : "ui.next.usage.line", {
+    covered: cachePercent(got.cache.covered), tokens: usageShort(got.tokens), hit: cachePercent(got.cache.share), output: usageShort(got.output),
+  });
   line.setAttribute("aria-expanded", String(!!chat.usageOpen));
   line.onclick = function () { chat.usageOpen = !chat.usageOpen; renderUsage(); };
   parts.hidden = !chat.usageOpen;

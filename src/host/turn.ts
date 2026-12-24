@@ -1374,7 +1374,7 @@ async function runContextTurn(agent: AgentRecord, inbound: readonly InboundMessa
   let stoppedBy: GoalTurnReport["stopReason"]; let spendWarning: string | undefined; let spendHit: Extract<SpendVerdict, { kind: "hit_wake" | "hit_day" }> | undefined; // stoppedBy: set when the turn stopped itself, so it ends "incomplete", not "done" (INV-1404); the agent's spend lines (INV-1615): a reminder due, or a line reached
   let lastFinalText: string | undefined, sentBack: string | undefined; // sentBack: an answer a gate held for another look (sent-back.ts)
   /** The whole turn's spend, for a goal's budget (INV-772). */
-  const turnUsage = { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 };
+  let turnCost = 0; // weighed call by call: a sum of tokens no longer says which cache reads were unverified
   // Keep the first diagnosis separate from retry evidence (INV-1235).
   let modelFailure: FailureCategory | undefined, failureSeen: FailureCategory | undefined, modelAuthRejected = false, connectionFailed = false;
   const noteFailureClass = (error: unknown): FailureCategory => {
@@ -2122,7 +2122,7 @@ ${outcome.text}`;
         how: confirmationPending && endedHow === "done" ? "waiting_confirmation" : endedHow ?? "failed", ...(stoppedBy !== undefined ? { stopReason: stoppedBy } : {}),
         ...(yieldedToPerson ? { yieldedToPerson: true as const } : {}),
         worked: [...toolsUsedThisTurn].some(isWorkingTool), activity: activityHash(rounds),
-        cost: weightedCost(turnUsage, provider.tokenWeights ?? DEFAULT_TOKEN_WEIGHTS) + asideCost,
+        cost: turnCost + asideCost,
         ...(lastFinalText !== undefined ? { finalText: lastFinalText } : {}),
       });
     }
@@ -2191,7 +2191,7 @@ ${outcome.text}`;
     // The turn's own budget (INV-1354): at the ceiling the work goes back to the person as an
     // outcome, said in the conversation and as an event — not thrown, not a 401st call.
     const pursuitBudget = goal === undefined ? undefined : deps.tasks?.get(goal.taskId)?.pursuit;
-    const goalCap = !goal?.finishOnly && pursuitBudget?.limits.budget !== undefined && Math.max(recoveries.hasCostLedger ? recoveries.knownCost : pursuitBudget.spent.cost + weightedCost(turnUsage, provider.tokenWeights ?? DEFAULT_TOKEN_WEIGHTS) + asideCost, pursuitBudget.spent.cost) + recoveries.heldCost >= pursuitBudget.limits.budget && !goalBudgetOnlyAlerts(deps.spendLimits, agent.id, goal!.taskId, pursuitBudget.limits.budget);
+    const goalCap = !goal?.finishOnly && pursuitBudget?.limits.budget !== undefined && Math.max(recoveries.hasCostLedger ? recoveries.knownCost : pursuitBudget.spent.cost + turnCost + asideCost, pursuitBudget.spent.cost) + recoveries.heldCost >= pursuitBudget.limits.budget && !goalBudgetOnlyAlerts(deps.spendLimits, agent.id, goal!.taskId, pursuitBudget.limits.budget);
     const spend = budget.call();
     if (spend === "warn") budgetWarningDue = true;
     if (spend === "hit" || spendHit !== undefined || goalCap) {
@@ -2519,13 +2519,11 @@ ${outcome.text}`;
     // A cache field the provider left out is not a zero (INV-1260): the row is marked and
     // spend.ts leaves it unpriced rather than billing a number nobody reported.
     const { metering, reported, ...usage } = meteredTokens(response.usage);
-    if (goal !== undefined) recoveries.recordCost(response.id + ":" + randomUUID(), weightedCost({ ...usage, metering }, answering.tokenWeights ?? DEFAULT_TOKEN_WEIGHTS));
+    const cost = weightedCost({ ...usage, metering }, answering.tokenWeights ?? DEFAULT_TOKEN_WEIGHTS);
+    if (goal !== undefined) recoveries.recordCost(response.id + ":" + randomUUID(), cost);
     emit({ type: "usage", agentId: agent.id, round, ...usage,
       ...(metering !== undefined ? { metering } : {}) });
-    turnUsage.inputTokens += usage.inputTokens;
-    turnUsage.outputTokens += usage.outputTokens;
-    turnUsage.cacheReadTokens += usage.cacheReadTokens;
-    turnUsage.cacheWriteTokens += usage.cacheWriteTokens;
+    turnCost += cost;
     // The turn's opening call, scored for the cache ledger (INV-782): what share came from
     // cache, and — when enough turns in a row came in low with a segment moving — why.
     let cacheShare: number | undefined;

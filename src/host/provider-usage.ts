@@ -9,11 +9,10 @@
  */
 
 import type Anthropic from "@anthropic-ai/sdk";
-import { meteredTokens, type MeteredTokens, type ReportedUsage, type UsageMetering } from "./usage.ts";
+import { isTokenCount as valid, meteredTokens, type MeteredTokens, type ReportedUsage, type UsageMetering } from "./usage.ts";
 
 type Raw = Record<string, unknown>;
 const record = (value: unknown): Raw | undefined => (typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Raw) : undefined);
-const valid = (n: unknown): n is number => Number.isSafeInteger(n) && (n as number) >= 0;
 
 /** Whose documentation says what the cache counts mean and cost. Any other address speaking the protocol is taken at its word, unpriced. */
 export function officialOpenAIAddress(baseUrl: string | undefined): boolean {
@@ -46,12 +45,15 @@ export function openAIUsage(usage: unknown, official: boolean): Anthropic.Usage 
   } as unknown as Anthropic.Usage;
 }
 
+/** Fields by the name a provider gave them. No prototype: a field called `__proto__` is one more unknown field, not every object's parent. */
+const fields = (): Raw => Object.create(null) as Raw;
+
 /** The larger of each count: a stream says its usage in parts, and some providers repeat it as it grows. */
 function merge(into: Raw, from: Raw): void {
   for (const [key, value] of Object.entries(from)) {
     const inner = record(value);
     if (inner) {
-      const held = record(into[key]) ?? {};
+      const held = record(into[key]) ?? fields();
       into[key] = held;
       merge(held, inner);
     }
@@ -61,7 +63,7 @@ function merge(into: Raw, from: Raw): void {
 
 /** Token counts out of whatever a provider answered an engine: Anthropic, Chat Completions or Responses, whole or streamed. */
 export function countUsage(body: string, official = false): MeteredTokens {
-  const raw: Raw = {};
+  const raw = fields();
   for (const line of body.split("\n")) {
     let event: Raw | undefined;
     try { event = record(JSON.parse(line.startsWith("data:") ? line.slice(5) : line)); } catch { continue; }

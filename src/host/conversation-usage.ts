@@ -27,6 +27,8 @@ export interface ConversationUsage {
   turns: { at: string; share?: number }[];
   /** Set when older rows of the ledger were dropped: the total starts here. */
   since?: string;
+  /** The ledger could not be read, or a row not written: calls may be absent from every figure here. */
+  incomplete?: true;
   money?: number;
 }
 
