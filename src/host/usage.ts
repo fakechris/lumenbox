@@ -80,6 +80,8 @@ export interface CacheFigures {
   of: number;
   calls: number;
   covered?: number;
+  /** Input of the calls whose cache is not known: some of it may have been served from cache. */
+  unknownInput: number;
   writes: number;
 }
 
@@ -92,7 +94,7 @@ export function cacheFigures(records: readonly UsageRecord[]): CacheFigures {
   { inputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 });
   const input = (all: ReturnType<typeof sum>) => all.inputTokens + all.cacheReadTokens + all.cacheWriteTokens;
   const known = sum(told), whole = input(sum(calls));
-  return { share: cacheReadShare(known), of: told.length, calls: calls.length, ...(whole > 0 ? { covered: input(known) / whole } : {}),
+  return { share: cacheReadShare(known), of: told.length, calls: calls.length, ...(whole > 0 ? { covered: input(known) / whole } : {}), unknownInput: whole - input(known),
     writes: calls.filter(row => cacheKnown(row, "cacheWrite")).length };
 }
 

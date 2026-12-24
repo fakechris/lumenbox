@@ -13,6 +13,7 @@ export interface ConversationUsage {
   calls: number;
   /** Every billed token class added together. */
   tokens: number;
+  /** Input known not to have come from cache; what is not known either way is `cache.unknownInput`. */
   input: number;
   output: number;
   /** Absent when nothing is known, or a write total of zero leaves out calls that did not say: that is not zero. */
@@ -43,7 +44,7 @@ export function conversationUsage(records: readonly UsageRecord[], agentId: stri
   return {
     calls: rows.length,
     tokens: totals.inputTokens + totals.outputTokens + totals.cacheReadTokens + totals.cacheWriteTokens,
-    input: totals.inputTokens, output: totals.outputTokens,
+    input: totals.inputTokens - cache.unknownInput, output: totals.outputTokens,
     ...(cache.of > 0 ? { cacheRead: totals.cacheReadTokens } : {}),
     ...(totals.cacheWriteTokens > 0 || (rows.length > 0 && cache.writes === rows.length) ? { cacheWrite: totals.cacheWriteTokens } : {}),
     cache,

@@ -20,7 +20,7 @@ test("a conversation's total is its own, and its hit rate is weighted by token, 
   ].map((one, at) => ({ ...one, seq: at + 1 }));
   const got = conversationUsage(rows, "a", "main");
   assert.deepEqual([got.calls, got.tokens, got.input, got.cacheRead, got.cacheWrite, got.output], [2, 10_025, 200, 9_700, 100, 25]);
-  assert.deepEqual(got.cache, { share: 0.97, of: 2, calls: 2, covered: 1, writes: 2 });
+  assert.deepEqual(got.cache, { share: 0.97, of: 2, calls: 2, covered: 1, unknownInput: 0, writes: 2 });
   assert.deepEqual(got.turns.map(turn => turn.share), [0, 9_700 / 9_900]);
   assert.equal(got.since, undefined, "nothing was dropped from the ledger");
   assert.equal(conversationUsage(rows.slice(1), "a", "main").since, rows[1]!.at);
@@ -39,7 +39,7 @@ test("a cache on an address nobody checked prices for has a rate and no bill; on
   const got = conversationUsage([seen], "a", "main", rates);
   assert.deepEqual([got.cache.share, got.cacheRead, got.cacheWrite, got.money], [0.9, 900, undefined, undefined]);
   const unclear = conversationUsage([row({ inputTokens: 1_000, metering: "cache_unverified", reported: { input: 1_000, cacheRead: 900 } })], "a", "main", rates);
-  assert.deepEqual([unclear.cache.share, unclear.cache.covered, unclear.cacheRead], [undefined, 0, undefined]);
+  assert.deepEqual([unclear.cache.share, unclear.cache.covered, unclear.cacheRead, unclear.input, unclear.cache.unknownInput], [undefined, 0, undefined, 0, 1_000]);
   // A zero the provider did report is a zero, where an older row's cannot be told from silence.
   const none = conversationUsage([row({ inputTokens: 10, metering: "cache_unverified", reported: { input: 10, cacheRead: 0 } })], "a", "main");
   assert.equal(none.cache.share, 0);

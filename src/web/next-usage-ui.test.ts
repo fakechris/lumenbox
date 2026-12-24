@@ -16,7 +16,7 @@ class Node {
 }
 
 const figures: ConversationUsage = { calls: 40, tokens: 24_591_462, input: 168_431, cacheRead: 24_328_320, output: 94_711,
-  cache: { share: 0.99313, of: 38, calls: 40, covered: 0.9988, writes: 0 }, uncounted: 0, turns: [{ at: "", share: 0.5 }, { at: "" }] };
+  cache: { share: 0.99313, of: 38, calls: 40, covered: 0.9988, unknownInput: 29_000, writes: 0 }, uncounted: 0, turns: [{ at: "", share: 0.5 }, { at: "" }] };
 
 function page() {
   const nodes: Record<string, Node> = {}, reads: { url: string; answer: (got: unknown) => void }[] = [], timers: (() => void)[] = [];
@@ -38,7 +38,7 @@ test("the line says total, hit rate and output, and opens to the parts with what
   assert.equal(parts.hidden, true);
   line.onclick!();
   assert.equal(line.attributes["aria-expanded"], "true");
-  assert.match(parts.textContent, /24,591,462.*99\.88% of input tokens \(38 of 40 calls\).*24,328,320.*Cache write unknown.*94,711.*50\.00% → unknown/);
+  assert.match(parts.textContent, /24,591,462.*99\.88% of input tokens \(38 of 40 calls\).*Input with cache unknown 29,000.*24,328,320.*Cache write unknown.*94,711.*50\.00% → unknown/);
   assert.equal(run.cachePercent(0.999999), "99.99%");
   run.readUsage(); reads[1]!.answer({ ...figures, cache: { ...figures.cache, covered: 0.4 } }); await settle();
   assert.match(line.textContent, /cache hit 99\.31% \(known for 40\.00% of input\)/, "a rate for less than the whole says so where it is read");

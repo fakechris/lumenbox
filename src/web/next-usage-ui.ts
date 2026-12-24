@@ -31,7 +31,7 @@ function readUsage() {
   var key = chatTarget(), asked = chat.usageAsked = (chat.usageAsked || 0) + 1;
   chat.usageAt = Date.now();
   if (!chat.agentId) return;
-  getJson("/api/transcript?" + new URLSearchParams({ agent: chat.agentId, conversation: chat.conversation, usage: "1" })).then(function (got) {
+  getJson("/api/conversation-usage?" + new URLSearchParams({ agent: chat.agentId, conversation: chat.conversation })).then(function (got) {
     if (key !== chatTarget() || asked !== chat.usageAsked) return;
     chat.usage = { key: key, got: got }; renderUsage();
   }, function () {}); // beside the conversation: the last figures stay, and the next read tries again
@@ -49,6 +49,7 @@ function usageParts(got) {
   var list = el("dl"), whole = function (n) { return typeof n === "number" ? n.toLocaleString("en-US") : t("ui.next.usage.unknown"); };
   function row(key, value) { list.appendChild(el("dt", "", t("ui.next.usage." + key))); list.appendChild(el("dd", "", value)); }
   row("total", whole(got.tokens)); row("hit", cachePercent(got.cache.share)); row("covered", usageCovered(got.cache)); row("fresh", whole(got.input));
+  if (got.cache.unknownInput) row("unsplit", whole(got.cache.unknownInput));
   row("read", whole(got.cacheRead)); row("write", whole(got.cacheWrite)); row("output", whole(got.output));
   if (typeof got.money === "number") row("money", got.money.toFixed(2));
   if (got.turns.length > 1) row("turns", got.turns.map(function (turn) { return cachePercent(turn.share); }).join(" → "));

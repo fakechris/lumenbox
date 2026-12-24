@@ -5531,14 +5531,14 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
           if (!res.writableEnded) send(res, out.status, out.body);
           return;
         }
-        if (route === "GET /api/transcript") {
+        if (route === "GET /api/transcript" || route === "GET /api/conversation-usage") {
           const id = url.searchParams.get("agent") ?? "";
           if (!registry.has(id)) {
             send(res, 404, apiError("agent-unknown", { agent: id }));
             return;
           }
           const conversation = url.searchParams.get("conversation") ?? MAIN_CONVERSATION;
-          const summary = conversationRead(url.searchParams, orchestrator.usage, id, conversation, callerRole === "admin" ? configuredRates() : undefined);
+          const summary = conversationRead(url, orchestrator.usage, id, conversation, callerRole === "admin" ? configuredRates() : undefined);
           if (summary) {
             res.setHeader("Cache-Control", "no-store");
             send(res, 200, summary);
