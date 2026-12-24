@@ -22,7 +22,7 @@ import type Anthropic from "@anthropic-ai/sdk";
 import { parseAddress } from "../channels/commands.ts";
 import { effortConfig, type ProviderProfile } from "./provider.ts";
 import type { SpendRow, SpendVerdict } from "./spend-limits.ts";
-import type { UsageRecord } from "./usage.ts";
+import { meteredTokens, type ProviderUsage, type UsageRecord } from "./usage.ts";
 import type { GuestAnswerMode, GuestExchange, GuestKnowledgeEntry, GuestReviewStatus, GuestTurnRecord } from "./guests.ts";
 
 /** Every tool a guest turn may be offered. Read-only, over the knowledge public to guests. */
@@ -122,12 +122,9 @@ export interface GuestTurnResult {
 export function chargeGuest(
   deps: Pick<GuestTurnDeps, "usage" | "spend">,
   call: { agentId: string; agentName: string; turnId: string; door: string; conversation: string; provider: string; model: string; round: number; reason?: string;
-    usage: { input_tokens?: number; output_tokens?: number; cache_read_input_tokens?: number | null; cache_creation_input_tokens?: number | null } | undefined },
+    usage: ProviderUsage | undefined },
 ): SpendVerdict | undefined {
-  const tokens = {
-    inputTokens: call.usage?.input_tokens ?? 0, outputTokens: call.usage?.output_tokens ?? 0,
-    cacheReadTokens: call.usage?.cache_read_input_tokens ?? 0, cacheWriteTokens: call.usage?.cache_creation_input_tokens ?? 0,
-  };
+  const tokens = meteredTokens(call.usage);
   const row = deps.usage?.record({
     kind: "guest", agentId: call.agentId, agentName: call.agentName, turnId: call.turnId, door: call.door, conversation: call.conversation,
     provider: call.provider, model: call.model, round: call.round, ...(call.reason !== undefined ? { reason: call.reason } : {}), ...tokens,

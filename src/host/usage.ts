@@ -59,6 +59,53 @@ export function cacheReadShare(usage: { inputTokens: number; cacheReadTokens: nu
   return total > 0 ? usage.cacheReadTokens / total : undefined;
 }
 
+/** The provider's own counts, as it gave them; a field it did not give is absent. `input` is a total the cache is part of. */
+export interface ReportedUsage { input?: number; cacheRead?: number; cacheWrite?: number }
+
+/**
+ * Whether a row's cache read, and its write, is a count the provider gave. Rows since INV-3556 carry what was reported.
+ * On an older `cache_unknown` row a count above zero was reported and a zero may be either, so the zero stays unknown.
+ */
+function cacheKnown(row: UsageRecord, field: "cacheRead" | "cacheWrite"): boolean {
+  if (row.metering === undefined || row.metering === "complete") return true;
+  if (row.metering === "missing" || row.metering === "invalid") return false;
+  const counted = row[`${field}Tokens`];
+  return row.reported ? row.reported[field] === counted : counted > 0;
+}
+
+export interface CacheFigures {
+  /** The hit rate, weighted by token over the calls whose cache read is known. */
+  share?: number;
+  /** How many of the calls that is, and the part of all input tokens they carry. */
+  of: number;
+  calls: number;
+  covered?: number;
+  /**
+   * Input counted in no cache class, of the calls whose cache read is not known: some of it may have been served from
+   * cache. Not the input `covered` leaves out: a write such a call did report is already told apart.
+   */
+  unknownInput: number;
+  writes: number;
+}
+
+/** Whether a row is a call that used tokens, and not a refusal or a note about one. */
+export function isCall(row: UsageRecord): boolean {
+  return row.kind !== "anomaly" && row.rejection === undefined && row.model !== "rejected";
+}
+
+/** The one cache hit rate, with how much of the record it speaks for. */
+export function cacheFigures(records: readonly UsageRecord[]): CacheFigures {
+  const calls = records.filter(isCall);
+  const told = calls.filter(row => cacheKnown(row, "cacheRead"));
+  const sum = (rows: UsageRecord[]) => rows.reduce((all, row) => ({ inputTokens: all.inputTokens + row.inputTokens,
+    cacheReadTokens: all.cacheReadTokens + row.cacheReadTokens, cacheWriteTokens: all.cacheWriteTokens + row.cacheWriteTokens }),
+  { inputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 });
+  const input = (all: ReturnType<typeof sum>) => all.inputTokens + all.cacheReadTokens + all.cacheWriteTokens;
+  const known = sum(told), all = sum(calls), whole = input(all);
+  return { share: cacheReadShare(known), of: told.length, calls: calls.length, ...(whole > 0 ? { covered: input(known) / whole } : {}), unknownInput: all.inputTokens - known.inputTokens,
+    writes: calls.filter(row => cacheKnown(row, "cacheWrite")).length };
+}
+
 /** What a row with no kind is reported as. Not a kind: the absence of one. */
 export const UNATTRIBUTED = "unattributed";
 
@@ -68,8 +115,11 @@ export const UNATTRIBUTED = "unattributed";
  * field the provider never sent; the two were written identically. From that date a row whose
  * provider omitted (or nulled) a cache field carries `cache_unknown`, its cache counts stay 0,
  * and spend.ts lists it as unmeasured instead of pricing the 0 (INV-1260).
+ *
+ * `cache_unverified` (INV-3556) is the other half: the provider did report its cache, and nobody has checked what it
+ * charges for it. The counts stand and the hit rate uses them; money is withheld.
  */
-export type UsageMetering = "complete" | "cache_unknown" | "missing" | "invalid";
+export type UsageMetering = "complete" | "cache_unverified" | "cache_unknown" | "missing" | "invalid";
 
 /**
  * What a provider's usage block says about its own cache fields. The wire's own verdict wins
@@ -77,15 +127,38 @@ export type UsageMetering = "complete" | "cache_unknown" | "missing" | "invalid"
  * cache field is `cache_unknown`, and both present is no mark — the row reads as complete.
  * A zero must mean "reported zero", never "did not say".
  */
-export function cacheMetering(usage: {
+export interface ProviderUsage {
+  input_tokens?: number;
+  output_tokens?: number;
   cache_read_input_tokens?: number | null;
   cache_creation_input_tokens?: number | null;
   metering?: UsageMetering;
-}): UsageMetering | undefined {
+  reported?: ReportedUsage;
+}
+
+export function cacheMetering(usage: ProviderUsage): UsageMetering | undefined {
   if (usage.metering !== undefined) return usage.metering;
   const read = usage.cache_read_input_tokens;
   const write = usage.cache_creation_input_tokens;
   return read === undefined || read === null || write === undefined || write === null ? "cache_unknown" : undefined;
+}
+
+export type MeteredTokens = Pick<UsageRecord, "inputTokens" | "outputTokens" | "cacheReadTokens" | "cacheWriteTokens" | "metering" | "reported">;
+
+export const isTokenCount = (n: unknown): n is number => Number.isSafeInteger(n) && (n as number) >= 0;
+
+/**
+ * The part of a row that says what a call used, from the provider's answer. Every kind of call is written through this.
+ * A count that cannot be one (below zero, a fraction) is left out and marks the row `invalid`, so it neither lowers a total nor gets a price.
+ */
+export function meteredTokens(usage: ProviderUsage | null | undefined): MeteredTokens {
+  const said = [usage?.input_tokens, usage?.output_tokens, usage?.cache_read_input_tokens, usage?.cache_creation_input_tokens].map(count => count ?? undefined);
+  const [input, output, read, write] = said.map(count => (isTokenCount(count) ? count : undefined));
+  const metering = !usage ? "missing" : said.some(count => count !== undefined && !isTokenCount(count)) ? "invalid" : cacheMetering(usage);
+  const reported = usage?.reported ?? (read === undefined && write === undefined ? undefined
+    : { ...(read !== undefined ? { cacheRead: read } : {}), ...(write !== undefined ? { cacheWrite: write } : {}) });
+  return { inputTokens: input ?? 0, outputTokens: output ?? 0, cacheReadTokens: read ?? 0, cacheWriteTokens: write ?? 0,
+    ...(metering !== undefined ? { metering } : {}), ...(reported !== undefined ? { reported } : {}) };
 }
 
 /**
@@ -189,6 +262,8 @@ export interface UsageRecord {
   cacheWriteTokens: number;
   /** A numeric zero is not evidence that an OpenAI-compatible provider returned usage. */
   metering?: UsageMetering;
+  /** What the provider itself counted, kept whether or not it can be priced (INV-3556). Absent on older rows. */
+  reported?: ReportedUsage;
 }
 
 export interface UsageTotals {
@@ -481,7 +556,7 @@ export class UsageLog {
     agentName: string;
     provider: string;
     model: string;
-    usage: { input_tokens?: number; output_tokens?: number; cache_read_input_tokens?: number | null; cache_creation_input_tokens?: number | null; metering?: UsageMetering };
+    usage: ProviderUsage;
     turnId?: string;
     workId?: string;
     conversation?: string;
@@ -501,11 +576,7 @@ export class UsageLog {
       ...(options.workId !== undefined ? { workId: options.workId } : {}),
       ...(options.conversation !== undefined ? { conversation: options.conversation } : {}),
       ...(options.principal !== undefined ? { principal: options.principal } : {}),
-      inputTokens: options.usage.input_tokens ?? 0,
-      outputTokens: options.usage.output_tokens ?? 0,
-      cacheReadTokens: options.usage.cache_read_input_tokens ?? 0,
-      cacheWriteTokens: options.usage.cache_creation_input_tokens ?? 0,
-      ...(cacheMetering(options.usage) !== undefined ? { metering: cacheMetering(options.usage) } : {}),
+      ...meteredTokens(options.usage),
     });
   }
 

@@ -9,7 +9,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createServer, request as httpRequest, type IncomingMessage, type ServerResponse } from "node:http";
-import { countUsage, ModelRelay, RELAY_LEASE_MS, RELAY_PATH } from "./model-relay.ts";
+import { ModelRelay, RELAY_LEASE_MS, RELAY_PATH } from "./model-relay.ts";
 import type { ProviderProfile } from "./provider.ts";
 
 const PROFILE: ProviderProfile = {
@@ -160,19 +160,6 @@ test("no key on the host means no route, said at mint rather than at the engine'
   const minted = relay.mint({ agentId: "a", agentName: "A", conversation: "main", preset: "claude" });
   assert.ok("error" in minted);
   assert.match(minted.error, /FAKE_KEY/);
-});
-
-test("usage is read off either wire, streamed or not", () => {
-  const openai = countUsage(JSON.stringify({ usage: { prompt_tokens: 10, completion_tokens: 4, prompt_tokens_details: { cached_tokens: 3 } } }));
-  assert.deepEqual(openai, { inputTokens: 10, outputTokens: 4, cacheReadTokens: 3, cacheWriteTokens: 0 });
-  const stream = countUsage('data: {"choices":[]}\n\ndata: {"usage":{"prompt_tokens":5,"completion_tokens":2}}\n\ndata: [DONE]\n');
-  assert.equal(stream.inputTokens, 5);
-  assert.equal(stream.outputTokens, 2);
-  // A body that named no cache field has unverified cache zeros; one with no usage at all is missing (INV-1260).
-  assert.equal(stream.metering, "cache_unknown");
-  assert.deepEqual(countUsage("not json"), { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, metering: "missing" });
-  const anthropic = countUsage(JSON.stringify({ usage: { input_tokens: 7, output_tokens: 1, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 } }));
-  assert.deepEqual(anthropic, { inputTokens: 7, outputTokens: 1, cacheReadTokens: 0, cacheWriteTokens: 0 });
 });
 
 test("revoking cancelled work aborts its in-flight model transport and refuses new calls without revoking another route", async()=>{

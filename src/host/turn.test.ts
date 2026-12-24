@@ -237,9 +237,11 @@ test("a goal continuation turn: the pursuit's workId, a host inbound entry, unde
     const bus = new TestBus(registry, async () => {});
     const turns = new TurnLedger(join(home, "turns.jsonl"), () => {});
     const capture: Capture = { params: [] };
+    // One call read an unverified cache and the other a checked one: only the second is cheap (INV-3556).
+    const cached = (metering?: string) => ({ input_tokens: 0, output_tokens: 0, cache_read_input_tokens: 100, cache_creation_input_tokens: 0, metering }) as unknown as Anthropic.Usage;
     const { client } = stubClient([
-      message([{ type: "tool_use", id: "t1", name: "SetTodos", input: { todos: [{ text: "x", status: "pending" }] } } as Anthropic.ContentBlock]),
-      message([textBlock("进度：写了两节。")]),
+      { ...message([{ type: "tool_use", id: "t1", name: "SetTodos", input: { todos: [{ text: "x", status: "pending" }] } } as Anthropic.ContentBlock]), usage: cached("cache_unverified") },
+      { ...message([textBlock("进度：写了两节。")]), usage: cached() },
       message([textBlock("做完了 1 和 2；3 还差数据。")]),
     ], capture);
     const reports: GoalTurnReport[] = [];
@@ -251,6 +253,7 @@ test("a goal continuation turn: the pursuit's workId, a host inbound entry, unde
     const marker: GoalMarker = { taskId: task.id, workId: "work-goal-1", seq: 1, personSeq: 0 };
     const inbound = (goal: GoalMarker, text: string) => [{ id: `g-${goal.seq}`, fromId: "user", fromName: "user", text, priority: false, receivedAt: "", synthetic: true, goal }];
     await runTurn(ada, inbound(marker, "<host_notification source=\"goal\">continue</host_notification>"), new AbortController().signal, { client, registry, bus, box: undefined, resolution: undefined, tasks, turns, onGoalTurn: report => reports.push(report) });
+    assert.equal(reports[0]!.cost, 100 + 10);
 
     const transcript = registry.readTranscript(ada.id) as { role: string; kind?: string; text?: string; host?: true; silent?: { reason: string }; blocks?: { text?: string }[] }[];
     const opener = transcript.find(entry => entry.role === "user" && entry.kind === undefined)!;

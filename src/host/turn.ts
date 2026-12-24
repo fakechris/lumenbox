@@ -81,7 +81,7 @@ import {
 import {
   decideRetry, classifyFailure, modelConnectionFailed, turnFailedNote,
 } from "./transient.ts"; import { keyOf as fallbackKey, nextFallback, switchLine, type Runtime as FallbackRuntime } from "./provider-fallback.ts";
-import { cacheMetering, cacheReadShare, type UsageKind, type UsageLog, type UsageRecord } from "./usage.ts"; import type { SpendLimits, SpendVerdict } from "./spend-limits.ts"; import { ContinuousRun, goalBudgetOnlyAlerts } from "./continuous-work.ts";
+import { meteredTokens, cacheReadShare, type UsageKind, type UsageLog, type UsageRecord } from "./usage.ts"; import type { SpendLimits, SpendVerdict } from "./spend-limits.ts"; import { ContinuousRun, goalBudgetOnlyAlerts } from "./continuous-work.ts";
 import { chooseRelevant, memoryProjectionManifest, SHARED_CHAR_BUDGET, type MemoryRecall } from "./memory.ts"; import { recallable } from "./memory-scope.ts"; import type { OrgKnowledge } from "./org-knowledge.ts"; import type { MemoryConflicts } from "./memory-conflicts.ts";
 import type { NetworkEventLog } from "../egress/events.ts";
 import { needsReview, type ReviewInput, type ReviewMode, type Verdict } from "./auto-review.ts";
@@ -1314,7 +1314,7 @@ async function runContextTurn(agent: AgentRecord, inbound: readonly InboundMessa
   const pressure = new RefreshPressure(record => console.error("[compaction]", JSON.stringify({ turnId, ...record })));
   const meter: Meter = (kind, profile, usage) => {
     if (goal !== undefined) {
-      const cost = weightedCost({ inputTokens: usage.input_tokens, outputTokens: usage.output_tokens, cacheReadTokens: usage.cache_read_input_tokens ?? 0, cacheWriteTokens: usage.cache_creation_input_tokens ?? 0 }, profile.tokenWeights ?? DEFAULT_TOKEN_WEIGHTS);
+      const cost = weightedCost(meteredTokens(usage), profile.tokenWeights ?? DEFAULT_TOKEN_WEIGHTS);
       recoveryBudget().recordCost(randomUUID(), cost); asideCost += cost;
     }
     deps.usage?.recordAside({
@@ -1335,8 +1335,7 @@ async function runContextTurn(agent: AgentRecord, inbound: readonly InboundMessa
   meter.scope = { calls: deps.usage?.calls, agentId: agent.id, turnId, executionId, conversation, workId };
   const billReview: Meter = (kind, profile, usage) => {
     const verdict = deps.spendLimits?.note({ agentId: agent.id, agentName: agent.profile.name, turnId, model: profile.model,
-      inputTokens: usage.input_tokens, outputTokens: usage.output_tokens, cacheReadTokens: usage.cache_read_input_tokens ?? 0,
-      cacheWriteTokens: usage.cache_creation_input_tokens ?? 0, metering: cacheMetering(usage) });
+      ...meteredTokens(usage) });
     if (verdict?.kind === "warn") spendWarning = verdict.text;
     else if (verdict && verdict.kind !== "ok") spendHit ??= verdict;
     meter(kind, profile, usage);
@@ -1375,7 +1374,7 @@ async function runContextTurn(agent: AgentRecord, inbound: readonly InboundMessa
   let stoppedBy: GoalTurnReport["stopReason"]; let spendWarning: string | undefined; let spendHit: Extract<SpendVerdict, { kind: "hit_wake" | "hit_day" }> | undefined; // stoppedBy: set when the turn stopped itself, so it ends "incomplete", not "done" (INV-1404); the agent's spend lines (INV-1615): a reminder due, or a line reached
   let lastFinalText: string | undefined, sentBack: string | undefined; // sentBack: an answer a gate held for another look (sent-back.ts)
   /** The whole turn's spend, for a goal's budget (INV-772). */
-  const turnUsage = { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 };
+  let turnCost = 0; // weighed call by call: a sum of tokens no longer says which cache reads were unverified
   // Keep the first diagnosis separate from retry evidence (INV-1235).
   let modelFailure: FailureCategory | undefined, failureSeen: FailureCategory | undefined, modelAuthRejected = false, connectionFailed = false;
   const noteFailureClass = (error: unknown): FailureCategory => {
@@ -2123,7 +2122,7 @@ ${outcome.text}`;
         how: confirmationPending && endedHow === "done" ? "waiting_confirmation" : endedHow ?? "failed", ...(stoppedBy !== undefined ? { stopReason: stoppedBy } : {}),
         ...(yieldedToPerson ? { yieldedToPerson: true as const } : {}),
         worked: [...toolsUsedThisTurn].some(isWorkingTool), activity: activityHash(rounds),
-        cost: weightedCost(turnUsage, provider.tokenWeights ?? DEFAULT_TOKEN_WEIGHTS) + asideCost,
+        cost: turnCost + asideCost,
         ...(lastFinalText !== undefined ? { finalText: lastFinalText } : {}),
       });
     }
@@ -2192,7 +2191,7 @@ ${outcome.text}`;
     // The turn's own budget (INV-1354): at the ceiling the work goes back to the person as an
     // outcome, said in the conversation and as an event — not thrown, not a 401st call.
     const pursuitBudget = goal === undefined ? undefined : deps.tasks?.get(goal.taskId)?.pursuit;
-    const goalCap = !goal?.finishOnly && pursuitBudget?.limits.budget !== undefined && Math.max(recoveries.hasCostLedger ? recoveries.knownCost : pursuitBudget.spent.cost + weightedCost(turnUsage, provider.tokenWeights ?? DEFAULT_TOKEN_WEIGHTS) + asideCost, pursuitBudget.spent.cost) + recoveries.heldCost >= pursuitBudget.limits.budget && !goalBudgetOnlyAlerts(deps.spendLimits, agent.id, goal!.taskId, pursuitBudget.limits.budget);
+    const goalCap = !goal?.finishOnly && pursuitBudget?.limits.budget !== undefined && Math.max(recoveries.hasCostLedger ? recoveries.knownCost : pursuitBudget.spent.cost + turnCost + asideCost, pursuitBudget.spent.cost) + recoveries.heldCost >= pursuitBudget.limits.budget && !goalBudgetOnlyAlerts(deps.spendLimits, agent.id, goal!.taskId, pursuitBudget.limits.budget);
     const spend = budget.call();
     if (spend === "warn") budgetWarningDue = true;
     if (spend === "hit" || spendHit !== undefined || goalCap) {
@@ -2517,22 +2516,14 @@ ${outcome.text}`;
     recoveries.succeeded();
     // Reported and written down. The event drives the UI; the record is what a collector outside
     // the box pulls, and what a bill is eventually made of — see src/host/usage.ts.
-    const usage = {
-      inputTokens: response.usage.input_tokens,
-      outputTokens: response.usage.output_tokens,
-      cacheReadTokens: response.usage.cache_read_input_tokens ?? 0,
-      cacheWriteTokens: response.usage.cache_creation_input_tokens ?? 0,
-    };
     // A cache field the provider left out is not a zero (INV-1260): the row is marked and
     // spend.ts leaves it unpriced rather than billing a number nobody reported.
-    const metering = cacheMetering(response.usage);
-    if (goal !== undefined) recoveries.recordCost(response.id + ":" + randomUUID(), weightedCost(usage, answering.tokenWeights ?? DEFAULT_TOKEN_WEIGHTS));
+    const { metering, reported, ...usage } = meteredTokens(response.usage);
+    const cost = weightedCost({ ...usage, metering }, answering.tokenWeights ?? DEFAULT_TOKEN_WEIGHTS);
+    if (goal !== undefined) recoveries.recordCost(response.id + ":" + randomUUID(), cost);
     emit({ type: "usage", agentId: agent.id, round, ...usage,
       ...(metering !== undefined ? { metering } : {}) });
-    turnUsage.inputTokens += usage.inputTokens;
-    turnUsage.outputTokens += usage.outputTokens;
-    turnUsage.cacheReadTokens += usage.cacheReadTokens;
-    turnUsage.cacheWriteTokens += usage.cacheWriteTokens;
+    turnCost += cost;
     // The turn's opening call, scored for the cache ledger (INV-782): what share came from
     // cache, and — when enough turns in a row came in low with a segment moving — why.
     let cacheShare: number | undefined;
@@ -2620,7 +2611,7 @@ ${outcome.text}`;
       model: deps.provider ? answering.model : "unknown",
       round,
       ...usage,
-      ...(metering !== undefined ? { metering } : {}),
+      ...(metering !== undefined ? { metering } : {}), ...(reported !== undefined ? { reported } : {}),
       ...(cacheShare !== undefined ? { cacheShare } : {}),
     }; // Priced before it is written, so the day's first row is not counted twice when the ledger is read back (INV-1615).
     const spendVerdict = deps.spendLimits?.note(usageRow); deps.usage?.record(usageRow); if (spendVerdict?.kind === "warn") spendWarning = spendVerdict.text; else if (spendVerdict !== undefined && spendVerdict.kind !== "ok") spendHit ??= spendVerdict;
