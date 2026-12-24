@@ -13,16 +13,16 @@
 export const NEXT_DELEGATE_JS = `
 /**
  * Opens what a teammate did about a request. "asked" is the step's record: whom, the words sent and the message's id;
- * "from" is the session on the right it was pressed in, if any. Only while the reader is still where they pressed: an
- * answer that comes after they went elsewhere moves nothing.
+ * "from" is the session on the right it was pressed in, if any. Only while the reader is still where they pressed, in the
+ * middle and on the right (sideSpot): an answer that comes after they went elsewhere moves nothing.
  */
 function openDelegation(asked, from) {
   var sender = next.agents[from ? from.agentId : chat.agentId];
   if (!asked || !asked.toId) return;
-  var key = chatTarget(), press = chat.delegationPress = (chat.delegationPress || 0) + 1;
-  var about = { label: clip(String(asked.text || ""), 60) || asked.to || "", asked: besideAskId(asked), askedIn: from ? from.conversation : chat.conversation,
+  var spot = sideSpot(), press = chat.delegationPress = (chat.delegationPress || 0) + 1;
+  var about = { label: delegationLabel(asked), asked: besideAskId(asked), askedId: asked.id || "", askedIn: from ? from.conversation : chat.conversation,
     landing: { from: sender ? sender.name : "", text: String(asked.text || ""), to: asked.to || "" } };
-  var still = function () { return chat.delegationPress === press && next.view === "chat" && chatTarget() === key && (!from || besideShown() === from); };
+  var still = function () { return chat.delegationPress === press && sideSpot() === spot; };
   if (!asked.id) { besideOpen(asked.toId, "main", about, from); return; }
   getJson("/api/conversations?agent=" + encodeURIComponent(asked.toId) + "&heard=" + encodeURIComponent(asked.id)).then(function (got) {
     var row = (got.conversations || [])[0];
@@ -31,6 +31,10 @@ function openDelegation(asked, from) {
     besideOpen(asked.toId, row.id, about, from);
   }, function (error) { if (still()) failed(error); });
 }
+/** What a request is called on the right: its own words. */
+function delegationLabel(asked) { return clip(String(asked.text || ""), 60) || asked.to || ""; }
+/** The request of this conversation with this name (besideAskId), or null while it is not among what has been read. */
+function delegationNamed(id) { var one = delegationsHere().filter(function (row) { return besideAskId(row.asked) === id; })[0]; return one ? one.asked : null; }
 
 /** Where in these entries a teammate's message is: the one that this sender sent with these words, or -1 when there is none or more than one. */
 function delegationAt(entries, from, text) {

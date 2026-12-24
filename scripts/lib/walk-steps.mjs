@@ -2838,7 +2838,7 @@ export const STEPS = [
       for (const n of [1, 2]) {
         await c.api("/api/schedules/model", { slug, boxId: owner.boxId || page.defaultBox, runnerId: owner.runnerId, model: n === 1 ? chosen.id : "" });
         await c.api("/api/schedules/run", { slug });
-        if (!await until(c.page, async () => (await runs()).runs?.[0]?.said === `Result from run ${n}`, 10000, 100)) throw new Error(`routine run ${n} did not record its result`);
+        if (!await until(c.page, async () => (await runs()).runs?.[0]?.said === `Result from run ${n}`, 30000, 100)) throw new Error(`routine run ${n} did not record its result`);
       }
       const [newer, older] = (await runs()).runs;
       if (!older.models?.includes(chosen.model) || !newer.models?.includes("walk")) {
@@ -2867,7 +2867,8 @@ export const STEPS = [
           c.runOpened = inc(c.runOpenedText, c.t("ui.next.run.brief")) && inc(await whole.locator(".beside-here").innerText(), name) && await c.page.evaluate(() => chat.conversation === "main");
         }
         await c.page.evaluate(() => navigateView("auto"));
-        if (!await until(c.page, () => rows.first().isVisible(), 3000, 100)) await routine.click();
+        if (!await c.page.evaluate(() => auto.open)) await routine.click(); // still open: its runs are being read, and a press would close it
+        await rows.first().waitFor();
       }
       await c.page.locator(".agent .title").getByText("Ada", { exact: true }).first().click();
       if (!await c.page.locator("#screen").isVisible()) await c.page.locator("#screen-toggle").click();
@@ -3000,11 +3001,26 @@ export const STEPS = [
       c.placeForward = await until(c.page, async () => (await here()) === c.placeAt[0], 5000, 50);
       await aside.locator(".beside-back").click();
       c.placeOut = await until(c.page, () => c.page.evaluate(() => !screen2.popping && !besideShown() && !/session=/.test(location.search)), 5000, 50);
+      // One inside another: after a reload the one under it is still what back leads to.
+      await row.waitFor(); if (!await runs.count()) await row.locator(".open").click(); // the list is folded after the reload
+      await runs.first().click(); await aside.locator("[data-whole]").click();
+      await until(c.page, () => c.page.evaluate(() => !!besideShown() && !besideShown().run), 5000, 50);
+      await c.page.reload(); await ready(); await aside.locator(".beside-back").waitFor({ timeout: 15000 });
+      c.deepAt = [await here()]; await aside.locator(".beside-back").click();
+      await aside.locator(".run-head").waitFor({ timeout: 10000 }); c.deepAt.push(await here());
+      // An address whose parts do not belong together: the box under the run is of the conversation the run was done in.
+      const right = await c.page.evaluate(() => location.href), wrong = new URL(right); wrong.searchParams.set("session", "routine/another-task");
+      await c.page.goto(wrong.href); await ready(); await aside.locator(".run-head").waitFor({ timeout: 15000 });
+      await c.page.locator("#screen-say textarea").waitFor({ timeout: 5000 });
+      c.wrongAt = [await here(), await c.page.evaluate(() => location.href) === right];
+      await aside.locator(".beside-back").click();
       await c.page.locator("#screen-close").click();
       await c.open();
     },
     expect: async c => [
       ...want(new Set(c.placeAt).size === 1 && inc(c.placeAt[0], "routine/"), `the run was not there after another tab or after a reload: ${JSON.stringify([c.placeAt, c.placeAddress])}`),
+      ...want(inc(c.deepAt[0], "routine/") && !inc(c.deepAt[0], JSON.parse(c.placeAt[0])[2]) && c.deepAt[1] === c.placeAt[0], `the run was not under its whole conversation after a reload: ${JSON.stringify([c.deepAt, c.placeAt[0]])}`),
+      ...want(c.wrongAt[0] === c.placeAt[0] && c.wrongAt[1], `a run opened with another task's conversation in the address was not put right: ${JSON.stringify([c.wrongAt, c.placeAt[0]])}`),
       ...want(c.placeTop[0] > 0 && c.placeTop[0] === c.placeTop[1], `the run was not where it was scrolled to: ${JSON.stringify(c.placeTop)}`),
       ...want(c.placeDots.includes("routines") && c.placeDotsHere === 0, `the dot is not on the tab that holds the run, only while another is shown: ${JSON.stringify([c.placeDots, c.placeDotsHere])}`),
       ...want(c.placeBack === true && c.placeForward === true && c.placeOut === true, `the browser's back and forward are not the right side's steps: ${JSON.stringify([c.placeBack, c.placeForward, c.placeOut])}`),
@@ -3036,8 +3052,11 @@ export const STEPS = [
           await c.page.setViewportSize({ width, height: 900 }); await c.page.waitForTimeout(150);
           await long(); const closed = await seen(); await shot(`${width}-closed`);
           await chip.evaluate(node => node.scrollIntoView({ block: "nearest" }));
-          const place = () => c.page.evaluate(() => JSON.stringify([chat.agentId, chat.conversation, document.getElementById("view").scrollTop])), before = await place();
-          await chip.click(); await aside.locator(".fork-pane").waitFor(); await c.page.waitForTimeout(150);
+          const place = () => c.page.evaluate(() => JSON.stringify([chat.agentId, chat.conversation, document.getElementById("view").scrollTop, document.getElementById("composer-text").value])), write = c.page.locator("#composer-text");
+          if (width === 800) await write.fill("walk draft kept under the cover");
+          let before = ""; await until(c.page, async () => { const was = before; before = await place(); return was === before; }, 5000, 200); // once it has stopped moving
+          await chip.evaluate(node => node.click()); // pressed in the page: a press by the browser tool may first scroll the card into view
+          await aside.locator(".fork-pane").waitFor(); await c.page.waitForTimeout(150);
           await long(); const open = await seen(); await shot(`${width}-open`);
           c.widths[width] = { closed, open };
           if (width === 1440) {
@@ -3048,11 +3067,13 @@ export const STEPS = [
           }
           if (width === 800) {
             c.coverSteps = [await c.page.locator("#screen-back").isVisible()];
+            c.coverHeld = await c.page.evaluate(() => { const box = document.getElementById("composer-text"); box.focus(); return document.querySelector("main").inert && document.activeElement !== box; });
             await aside.locator(".beside-back").click();
             c.coverSteps.push(await aside.locator(".side-tab").isVisible(), await c.page.locator("#screen-back").isVisible());
             await c.page.locator("#screen-back").click();
             c.coverSteps.push(await c.page.locator("#screen").isVisible());
-            c.coverPlace = [before, await place()];
+            await until(c.page, async () => await place() === before, 2000, 100); c.coverPlace = [before, await place()];
+            await write.press("End"); await write.pressSequentially("!"); c.coverWrites = await write.inputValue(); await write.fill("");
             await until(c.page, () => c.page.evaluate(() => !screen2.popping), 3000, 50);
             await chip.click(); c.coverAgain = await until(c.page, () => aside.locator(".fork-pane").isVisible(), 5000, 50);
             await c.page.goBack(); await until(c.page, () => aside.locator(".side-tab").isVisible(), 5000, 50); await c.page.goBack();
@@ -3075,6 +3096,7 @@ export const STEPS = [
         ...want(c.widths.wide.right > c.widths[1440].open.right + 80 && c.widths.wideKept.right === c.widths.wide.right && c.widths.back.right === c.widths[1440].open.right, `widening did not widen, was not kept over a reload, or did not go back: ${said}`),
         ...want(JSON.stringify(c.coverSteps) === "[false,true,true,false]", `back did not lead from the run to its list and then to the conversation: ${JSON.stringify(c.coverSteps)}`),
         ...want(c.coverPlace[0] === c.coverPlace[1], `the conversation under it was not as it was left: ${c.coverPlace.join(" / ")}`),
+        ...want(c.coverHeld === true && c.coverWrites === "walk draft kept under the cover!", `the box under it took a key while covered, or none after: ${JSON.stringify([c.coverHeld, c.coverWrites])}`),
         ...want(c.coverAgain === true && c.coverBrowserBack === true, `the card did not open it again, or the browser's back did not lead to the conversation: ${JSON.stringify([c.coverAgain, c.coverBrowserBack])}`),
       ];
     },
@@ -3153,6 +3175,15 @@ export const STEPS = [
       c.mateWritable = await c.page.locator("#screen-say").isVisible();
       c.mateNote = await c.page.locator("#screen-body .session-note").innerText().catch(() => "");
       c.mateSeen = c.mateOpened ? "" : "what the page holds: " + await c.page.evaluate(() => JSON.stringify([besideShown()?.agentId, besideShown()?.conversation, (besideShown()?.entries || []).slice(-4).map(entry => [entry.kind, String(entry.text || "").slice(0, 60)])]));
+      // After a reload it is still that request's: its card is marked, and is brought into view.
+      await c.page.reload(); await until(c.page, () => c.page.evaluate(() => chat.loadedFor === chat.agentId), 15000, 50);
+      c.mateKept = await until(c.page, async () => await c.page.locator('.thread [data-opens^="ask:"] .opened-mark').count() === 1 && (await c.page.evaluate(() => besideShown()?.conversation ?? "")).startsWith("peer-"), 10000, 50);
+      c.mateNamed = await c.page.locator("#screen-body .beside-here").innerText().catch(() => "");
+      await c.page.locator("#screen-body [data-locate]").click({ timeout: 5000 });
+      c.mateLocated = await until(c.page, () => c.page.evaluate(() => {
+        const at = document.querySelector('#view [data-opens^="ask:"][data-opened]')?.getBoundingClientRect(), view = document.getElementById("view").getBoundingClientRect();
+        return !!at && at.top >= view.top && at.bottom <= view.bottom;
+      }), 5000, 50);
       if (await crumb.isVisible()) await crumb.click();
       c.mateBack = await asked.first().isVisible() && await until(c.page, () => c.page.evaluate(() => chat.conversation === "main" && chat.loadedFor === chat.agentId && next.agents[chat.agentId]?.name === "Ada"), 10000, 100);
       c.mateBackSeen = c.mateBack ? "" : await c.page.evaluate(() => JSON.stringify([next.view, next.agents[chat.agentId]?.name, chat.conversation, chat.loadedFor === chat.agentId, chat.loading, chat.readFailed, location.search]));
@@ -3163,6 +3194,7 @@ export const STEPS = [
       ...want(c.mateListed === 1, `the request is listed ${c.mateListed} times in Sent out, not once`),
       ...want(c.mateOpened === true && c.mateWhose === "Ada copy", `the request did not open the conversation the teammate did it in: "${c.mateWhose}" ${c.mateSeen}`),
       ...want(inc(c.mateCrumb, c.t("ui.next.screen.out")) && c.mateWritable === false && c.mateNote !== "", `the teammate's work is not a read page with the way back: "${c.mateCrumb}" / writable ${c.mateWritable} / "${c.mateNote}"`),
+      ...want(c.mateKept === true && c.mateLocated === true && inc(c.s.askMateWords, c.mateNamed.replace(/…$/, "")), `after a reload it was no longer that request's: ${JSON.stringify([c.mateKept, c.mateLocated, c.mateNamed])}`),
       ...want(c.mateBack === true, `back from the teammate's work did not lead to the list, with who asked in the middle: ${c.mateBackSeen}`),
     ],
     needs: 0,

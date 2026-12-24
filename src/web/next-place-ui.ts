@@ -8,8 +8,25 @@
  * the page takes one off, and one thing replaced by another at the same depth rewrites the entry it is on.
  */
 export const NEXT_PLACE_JS = `
+/** What names a session on the right in the address: the conversation, whose it is when not the middle's, the run of a timed task, the request a teammate's work answers. */
+function sideRefKeys() { return ["session", "of", "routine", "box", "run", "asked"]; }
+function sideRef(layer) {
+  var about = layer.about, routine = (layer.run && about.routine) || null, all = { session: layer.conversation, of: layer.agentId !== chat.agentId ? layer.agentId : "", asked: about.askedId || "" };
+  if (routine) Object.assign(all, { routine: routine.slug, box: routine.boxId, run: layer.run });
+  return Object.fromEntries(Object.entries(all).filter(function (pair) { return pair[1]; }));
+}
+/** The same, read back: what to open, or null when it names nothing that is read on the right. "under" is the conversation it was opened from inside of. */
+function sideRefLayer(ref, under) {
+  if (!ref || !ref.session || !(besideOwn(ref.session) || ref.of)) return null;
+  var about = ref.run && ref.routine ? { routine: { slug: ref.routine, boxId: ref.box || "" }, run: { run: ref.run } } : {};
+  if (ref.asked) { about.askedId = ref.asked; about.asked = besideAskId({ id: ref.asked }); about.askedIn = under || "main"; }
+  return { agentId: ref.of || chat.agentId, conversation: ref.session, about: about };
+}
+/** Where the reader is, in the middle and on the right. The same again means they have not gone anywhere since, nor gone and come back. */
+function sideSpot() { return JSON.stringify([next.view, chatTarget(), screen2.turns, panel.taskId]); }
+
 /** What of the address is the right side's. */
-function sideForget(url) { ["side", "session", "of", "routine", "box", "run", "file", "fileBox"].forEach(function (key) { url.searchParams.delete(key); }); }
+function sideForget(url) { ["side", "file", "fileBox", "under"].concat(sideRefKeys()).forEach(function (key) { url.searchParams.delete(key); }); }
 /** The files' own place for the agent being left, and that of the agent now in the middle. */
 function sideFilesLeave() { return { of: screen2.filesOf, dir: screen2.dir, preview: screen2.preview, via: screen2.via, fileBox: screen2.fileBox }; }
 function sideFilesCome(held) {
@@ -34,8 +51,8 @@ function sideTabMarks(agent) {
 /** What the right side shows, as the address says it: the tab, and the session, file or folder open in it. */
 function sideNow() {
   if (!screen2.open || next.view !== "chat" || !next.agents[chat.agentId]) return null;
-  var files = screen2.tab === "files" && screen2.filesOf === "all";
-  return { tab: screen2.tab, layer: files ? fileVia() : besideTop(next.agents[chat.agentId]), // a file's is the session it was opened from
+  var files = screen2.tab === "files" && screen2.filesOf === "all", layer = files ? fileVia() : besideTop(next.agents[chat.agentId]), stack = layer ? besideStack(layer.home, layer.tab) : [];
+  return { tab: screen2.tab, layer: layer, under: stack.slice(0, stack.indexOf(layer)), // a file's is the session it was opened from; under it, the ones that was opened from
     file: files ? screen2.preview || (screen2.dir ? screen2.dir.replace(/\\/$/, "") + "/" : "") : "", fileBox: files ? screen2.fileBox : "" };
 }
 /** Written beside the agent in the address, so a reload stays in it (rememberPlace). What the address asked for and is not opened yet is kept. */
@@ -47,25 +64,38 @@ function sideAddress(url) {
   if (at.file) url.searchParams.set("file", at.file);
   if (at.file && at.fileBox) url.searchParams.set("fileBox", at.fileBox);
   if (!at.layer) return;
-  var layer = at.layer, routine = layer.about.routine;
-  url.searchParams.set("session", layer.conversation);
-  if (layer.agentId !== chat.agentId) url.searchParams.set("of", layer.agentId);
-  if (layer.about.run && routine) { url.searchParams.set("routine", routine.slug || ""); url.searchParams.set("box", routine.boxId || ""); url.searchParams.set("run", layer.about.run.run); }
+  var put = function (layer) { return at === screen2.wanted ? layer.ref : sideRef(layer); }, top = put(at.layer);
+  sideRefKeys().forEach(function (key) { if (top[key]) url.searchParams.set(key, top[key]); });
+  if (at.under.length) url.searchParams.set("under", JSON.stringify(at.under.map(put)));
 }
 /**
  * Read from the address, and opened when the agents are known (screenArrive). An address from before named only the session;
  * a conversation named there may be one that is read on the right.
  */
 function sideFromAddress() {
-  var params = new URLSearchParams(location.search), session = params.get("session") || params.get("conversation"), run = params.get("run"), slug = params.get("routine"), tab = params.get("side") || "";
-  var about = run && slug ? { routine: { slug: slug, boxId: params.get("box") || "" }, run: { run: run } } : {};
-  var layer = besideOwn(session) || params.get("of") && session ? { agentId: params.get("of") || chat.agentId, conversation: session, about: about } : null;
-  if (["desktop", "files", "routines", "out"].indexOf(tab) < 0) tab = layer ? besideTabOf(session) : "";
-  if (tab) screen2.wanted = { tab: tab, layer: layer, file: tab === "files" ? params.get("file") || "" : "", fileBox: params.get("fileBox") || "" };
+  var params = new URLSearchParams(location.search), tab = params.get("side") || "", top = {}, under = [];
+  sideRefKeys().forEach(function (key) { top[key] = params.get(key) || ""; });
+  top.session = top.session || params.get("conversation") || "";
+  try { under = JSON.parse(params.get("under") || "[]"); } catch (error) { under = []; }
+  if (!Array.isArray(under) || !under.every(function (ref) { return ref && sideRefKeys().every(function (key) { return ref[key] === undefined || typeof ref[key] === "string"; }); })) under = [];
+  var open = function (ref, at) { var layer = sideRefLayer(ref, at ? under[at - 1].session : ""); if (layer) layer.ref = ref; return layer; };
+  var layer = open(top, under.length), below = under.map(open);
+  if (!layer || below.indexOf(null) >= 0) below = [];
+  if (["desktop", "files", "routines", "out"].indexOf(tab) < 0) tab = layer ? besideTabOf(top.session) : "";
+  if (tab) screen2.wanted = { tab: tab, layer: layer, under: below, file: tab === "files" ? params.get("file") || "" : "", fileBox: params.get("fileBox") || "" };
 }
 function sideOpenWanted(want) {
   screen2.open = true; screen2.tab = want.tab;
-  if (want.layer) besideOpen(want.layer.agentId, want.layer.conversation, want.layer.about, null, want.file ? besideTabOf(want.layer.conversation) : want.tab);
+  if (want.layer) {
+    var tab = want.tab === "files" ? besideTabOf((want.under[0] || want.layer).conversation) : want.tab, stack = besideStack(chat.agentId, tab);
+    // What it was opened from inside of stands under it again, and is read when it is come back to. One that is still there is kept.
+    want.under.forEach(function (one, at) {
+      var layer = besideLayer(chat.agentId, tab, one.agentId, one.conversation, one.about);
+      if (stack[at] && stack[at].id === layer.id) return;
+      layer.stale = true; stack.length = at; stack.push(layer);
+    });
+    besideOpen(want.layer.agentId, want.layer.conversation, want.layer.about, stack[want.under.length - 1] || null, tab);
+  }
   if (want.file && want.file.slice(-1) !== "/") { openSandboxFile(want.file, want.fileBox, !!want.layer); return; }
   if (want.layer) return;
   if (want.file) { screen2.filesOf = "all"; screen2.box = screenBox(); loadFiles(want.file); return; } // a folder of the sandbox it is read in now

@@ -14,7 +14,8 @@ function page(heard: Record<string, string> = {}) {
     chat: { agentId: "ada", conversation: "main", entries: [] }, shown: null as unknown, String, encodeURIComponent,
     next: { view: "chat", agents: { ada: { id: "ada", name: "Ada" }, bob: { id: "bob", name: "Bob" } } },
     t: (key: string, vars?: Record<string, string>) => key + (vars ? `(${Object.values(vars).join("|")})` : ""), toast: (words: string) => { toasts.push(words); }, clip: (text: string) => text,
-    chatTarget: () => JSON.stringify([(context.chat as { agentId: string }).agentId]), besideAskId: (one: { id?: string }) => "ask:" + (one.id ?? ""), besideShown: () => context.shown,
+    // Where the reader is, in the middle and on the right; the page's own is tried in next-beside-ui.test.ts.
+    sideSpot: () => JSON.stringify([(context.next as { view: string }).view, (context.chat as { agentId: string }).agentId, context.shown]), besideAskId: (one: { id?: string }) => "ask:" + (one.id ?? ""), 
     failed: (error: Error) => { toasts.push("failed: " + error.message); },
     getJson: (path: string) => {
       const id = /heard=([^&]+)/.exec(path)![1]!;
@@ -38,7 +39,7 @@ test("a request opens the conversation the host recorded the teammate took that 
     const { run, asked, opened, settle } = page(heard);
     run(`openDelegation(${sent(id)}, null)`); await settle();
     assert.deepEqual(asked, [`/api/conversations?agent=bob&heard=${id}`], "asked for by the message's id: no conversation is read to find it");
-    assert.deepEqual(JSON.parse(JSON.stringify(opened)), [["bob", conversation, { label: "please verify r1.txt", asked: "ask:" + id, askedIn: "main",
+    assert.deepEqual(JSON.parse(JSON.stringify(opened)), [["bob", conversation, { label: "please verify r1.txt", asked: "ask:" + id, askedId: id, askedIn: "main",
       landing: { from: "Ada", text: "please verify r1.txt", to: "Bob" } }, null]]);
     assert.deepEqual([run("chat.agentId"), run("chat.conversation")], ["ada", "main"], "who asked stays in the middle");
   }

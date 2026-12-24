@@ -249,6 +249,7 @@ function openForkPage(fork, from) {
  * this conversation's runs, or among those the agent's conversations list. Asked again on each draw until then.
  */
 function forkOpenWanted() {
+  if (forkUi.wanted && forkUi.wantedAt && forkUi.wantedAt !== sideSpot()) forkUi.wanted = "";
   if (!forkUi.wanted || next.view !== "chat") return;
   var id = forkUi.wanted, found = (chat.forks || []).filter(function (fork) { return fork.id === id; })[0];
   if (!found && chat.topicsFor === chat.agentId) (chat.conversations || []).forEach(function (row) {

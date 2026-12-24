@@ -12,6 +12,7 @@ import { NEXT_BESIDE_JS } from "./next-beside-ui.ts";
 import { CHAT_SYNC_JS } from "./next-chat-sync.ts";
 import { NEXT_CHAT_JS } from "./next-chat-ui.ts";
 import { NEXT_DELEGATE_JS } from "./next-delegate-ui.ts";
+import { NEXT_EVENTS_JS } from "./next-events-ui.ts";
 import { NEXT_FORK_JS } from "./next-fork-ui.ts";
 import { NEXT_LAND_JS } from "./next-land-ui.ts";
 import { NEXT_PLACE_JS } from "./next-place-ui.ts";
@@ -79,6 +80,7 @@ function page(search = "") {
     go: (by: number) => { if (at.now + by >= 0 && at.now + by < entries.length) setImmediate(() => { go(at.now + by); vm.runInContext("sidePop()", context); }); },
   };
   const answers: { done: (got: unknown) => void; fail: (error: Error) => void }[] = [];
+  const timers: (() => void)[] = [];
   const context = vm.createContext({
     next: { view: "chat", scrollTop: 0, agents: { sec: { id: "sec", name: "Mia", boxId: "b1" }, ada: { id: "ada", name: "Ada", boxId: "b1" }, bob: { id: "bob", name: "Bob", boxId: "b2" } }, mine: [] as unknown[] }, need: { focusOpen: false, replying: "" },
     settings: { routines: [{ slug: "stock", boxId: "b1", name: "Stock check", runnerId: "sec" }] }, boxes: { own: "b1", list: [] }, store: {}, boxById: () => null, fetch: () => new Promise(() => {}), panel: { taskId: "" },
@@ -87,7 +89,7 @@ function page(search = "") {
     t: (key: string, args?: Record<string, string>) => key + (args ? ":" + Object.values(args).join(",") : ""), clip: (text: string) => text,
     getJson: (path: string) => { asked.push(path); return new Promise((done, fail) => { answers.push({ done, fail }); }); },
     postJson: (path: string, body: Record<string, unknown>) => { posted.push({ path, body }); return Promise.resolve({}); },
-    keepEdits: () => ({}), restoreEdits: () => {}, requestAnimationFrame: (run: () => void) => { run(); return 0; }, setTimeout: () => 0, clearTimeout: () => {}, localStorage: { setItem: () => {} }, PLACE_KEY: "place",
+    keepEdits: () => ({}), restoreEdits: () => {}, requestAnimationFrame: (run: () => void) => { run(); return 0; }, setTimeout: (run: () => void, ms: number) => { if (!ms) timers.push(run); return 0; }, clearTimeout: () => {}, localStorage: { setItem: () => {} }, PLACE_KEY: "place",
     storeRecordEvent: (type: string) => type === "told", storeStopping: () => false, storeStopOver: () => {}, chatVisible: () => true, chatUnread: () => 0, chatDraft: () => "", setChatDraft: () => {},
     drawEntries: (target: Node, entries: { text: string }[], _between: unknown, conversation: string) => { drawnBy.push(conversation); for (const entry of entries) target.appendChild(new Node("div", "msg", entry.text)); },
     bubble: (entry: { text: string }) => new Node("div", "msg", entry.text), conversationLabel: (id: string) => "talk:" + id, nameConversation: () => {},
@@ -100,7 +102,7 @@ function page(search = "") {
   vm.runInContext(`var chat = { agentId: "sec", conversation: "main", entries: [{ kind: "text", text: "main words" }], unread: [], sent: [], forks: [], live: null, topics: {}, focus: "" };
     ${NEXT_READ_JS}\n${CHAT_SYNC_JS}\n${NEXT_SCREEN_JS}\n${NEXT_TOPICS_JS}\n${NEXT_LAND_JS}\n${NEXT_SESSION_JS}\n${NEXT_FORK_JS}\n${NEXT_DELEGATE_JS}\n${NEXT_BESIDE_JS}\n${NEXT_BESIDE_SAY_JS}\n${NEXT_PLACE_JS}\n${NEXT_SIDE_FIT_JS}\n${NEXT_SIDE_TABS_JS}
     routinesTab = dispatchedTab = function () { return el("div", "list", "${LIST}"); }; sideOutStale = sideTabCounts = function () {};
-    ${["runHasPage", "openRun"].map(name => source(NEXT_AUTO_JS, name)).join("\n")}\n${["chatTarget", "rememberPlace"].map(name => source(NEXT_CHAT_JS, name)).join("\n")}
+    ${["runHasPage", "openRun"].map(name => source(NEXT_AUTO_JS, name)).join("\n")}\n${source(NEXT_EVENTS_JS, "openEventWork")}\n${["chatTarget", "rememberPlace"].map(name => source(NEXT_CHAT_JS, name)).join("\n")}
     function forkHead(agent, fork) { return el("section", "fork-pane", "head:" + fork.id + ":" + fork.status); }
     function renderForkChip(fork, open) { var chip = el("button", "fork-chip", fork.title); chip.addEventListener("click", open); return chip; }
     function render() { renderScreen(); }
@@ -108,11 +110,13 @@ function page(search = "") {
     ${search ? "" : `screen2.open = true; screen2.tab = "out"; renderScreen();`}`, context);
   const run = <T>(code: string) => vm.runInContext(code, context) as T, settle = async () => { for (let i = 0; i < 4; i++) await new Promise(resolve => setImmediate(resolve)); };
   const body = nodes["screen-body"]!, main = nodes.main as Node & { inert?: boolean }, say = nodes["screen-say"]!;
-  return { run, context, body, main, nodes, say, view: nodes.view!, root, asked, posted, toasts, drawnBy, settle, back: () => { body.of("beside-back")[0]!.press(); }, location, depth: () => at.now, browserBack: async () => { history.go(-1); await settle(); }, browserForward: async () => { history.go(1); await settle(); },
+  return { answers, timers, run, context, body, main, nodes, say, view: nodes.view!, root, asked, posted, toasts, drawnBy, settle, back: () => { body.of("beside-back")[0]!.press(); }, location, depth: () => at.now, browserBack: async () => { history.go(-1); await settle(); }, browserForward: async () => { history.go(1); await settle(); },
     answer: async (got: unknown) => { answers.shift()!.done(got); await settle(); }, fail: async () => { answers.shift()!.fail(new Error("offline")); await settle(); } };
 }
 const OPEN = `openForkPage({ id: "pw-1", child: "fork/a", parent: "main", title: "Check the files", status: "running", light: true })`;
 const RUN = `openRun({ slug: "stock", boxId: "b1", name: "Stock check" }, { run: "r1", own: true, at: "08:00", outcome: "ok", agentId: "sec", conversation: "routine/stock" })`;
+/** One run as the host's record gives it: whose it is and the conversation it was done in are part of it. */
+const HOST_RUN = { run: "r1", at: "08:00", outcome: "ok", own: true, agentId: "sec", conversation: "routine/stock" };
 const MIDDLE = `JSON.stringify([chat.agentId, chat.conversation, chat.entries, chat.live])`;
 
 test("a background run opens beside the conversation, drawn by the one thread; back returns to the list where it was left, and the middle never moves", async () => {
@@ -224,7 +228,7 @@ test("a run of a timed task is read from its own record, another run is another 
   const { run, body, asked, answer, back } = page();
   run(`screenTab("routines")`); run(RUN);
   assert.deepEqual(asked, ["/api/schedules/runs/process?slug=stock&boxId=b1&run=r1", "/api/schedules/results?slug=stock&boxId=b1&run=r1&limit=1"], "its record, and what the results ledger holds of it");
-  await answer({ entries: [{ kind: "text", text: "first run" }], run: { run: "r1", at: "08:00", outcome: "ok" } });
+  await answer({ entries: [{ kind: "text", text: "first run" }], run: HOST_RUN });
   await answer({ results: [] });
   assert.equal(body.of("beside-here")[0]!.textContent, "Stock check · @08:00");
   body.scrollTop = 90;
@@ -249,7 +253,7 @@ test("a run of a timed task is read from its own record, another run is another 
 test("what is written under a timed task goes to that task's conversation, and from an earlier run's page leads to it", async () => {
   const { run, body, say, posted, answer, settle, back } = page();
   run(RUN);
-  await answer({ entries: [], run: { run: "r1", at: "08:00", outcome: "ok" } });
+  await answer({ entries: [], run: HOST_RUN });
   assert.equal(say.hidden, false);
   const box = say.querySelector("textarea")!, form = say.querySelector("form")!;
   box.value = "use yesterday's prices"; box.on("input"); form.on("submit"); await settle();
@@ -307,7 +311,7 @@ test("each tab keeps what is open in it and where it was read to; a dot says so 
   const { run, body, root, answer } = page();
   const tabs = Object.fromEntries(["files", "routines", "out"].map(name => { const button = root.appendChild(new Node("button")); button.dataset.screen = name; return [name, button]; })) as Record<string, Node>;
   const dots = () => Object.keys(tabs).filter(name => tabs[name]!.dataset.holds === "1");
-  run(RUN); await answer({ entries: [{ kind: "text", text: "said" }], run: { run: "r1", at: "08:00", outcome: "ok" } });
+  run(RUN); await answer({ entries: [{ kind: "text", text: "said" }], run: HOST_RUN });
   body.scrollTop = 120;
   assert.deepEqual(dots(), [], "what is on screen needs no dot");
   run(`screenTab("files")`); body.scrollTop = 7;
@@ -333,7 +337,7 @@ test("each agent comes back to its own tab and what was open in it; one not seen
 test("the browser's back is one step back on the right and never moves the middle; forward goes in again, and the page's own back takes the same step", async () => {
   const { run, depth, browserBack, browserForward, answer, back, settle, location } = page(), middle = run<string>(MIDDLE);
   run(`screenTab("routines")`); assert.equal(depth(), 0, "a tab is not a step");
-  run(RUN); await answer({ entries: [], run: { run: "r1", at: "08:00", outcome: "ok" } }); await answer({ results: [] });
+  run(RUN); await answer({ entries: [], run: HOST_RUN }); await answer({ results: [] });
   run(`openSandboxFile("/work/a.md", "b1", true)`);
   assert.equal(depth(), 2);
   await browserBack(); assert.deepEqual([run("besideShown().run"), run("screen2.tab"), depth()], ["r1", "routines", 1]);
@@ -399,4 +403,80 @@ test("where the window does not hold both, the right lies over the conversation:
   }
   // Beside the conversation there is room, and nothing closes it.
   run("screen2.over = false"); run(OPEN); run("besideLocate(besideShown())"); assert.equal(run("screen2.open"), true);
+});
+
+test("what is said under a run goes where the host's record says the run was done, whatever the address says; until that is known nothing can be said", async () => {
+  const at = (session: string) => `?agent=sec&side=routines&session=${session}&routine=stock&box=b1&run=r1`;
+  const say = async (p: ReturnType<typeof page>) => { const box = p.say.querySelector("textarea")!; box.value = "sell"; box.on("input"); p.say.querySelector("form")!.on("submit"); await p.settle(); };
+  const wrong = page(at("routine%2Fother"));
+  wrong.run("sideFromAddress(); renderScreen()");
+  assert.equal(wrong.say.hidden, true, "not known yet");
+  wrong.run("besideSend()"); await wrong.settle(); assert.equal(wrong.posted.length, 0);
+  await wrong.answer({ entries: [{ kind: "text", text: "stock words" }], run: HOST_RUN });
+  assert.equal(wrong.say.hidden, false);
+  await say(wrong);
+  assert.deepEqual(wrong.posted.map(one => [one.path, one.body.agent, one.body.conversation]), [["/api/prompt", "sec", "routine/stock"]]);
+  assert.match(wrong.location.search, /session=routine%2Fstock/, "the address is put right too");
+  // A run of another agent is read and takes no words; one with no conversation of its own, or that could not be read, likewise.
+  const others = page(at("routine%2Fstock")); others.run("sideFromAddress(); renderScreen()");
+  await others.answer({ entries: [], run: { ...HOST_RUN, agentId: "ada" } }); assert.equal(others.say.hidden, true);
+  const old = page(at("routine%2Fstock")); old.run("sideFromAddress(); renderScreen()");
+  await old.answer({ entries: [], run: { run: "r1", at: "08:00", outcome: "ok", agentId: "sec", conversation: "main" }, elsewhere: true }); assert.equal(old.say.hidden, true);
+  const failed = page(at("routine%2Fstock")); failed.run("sideFromAddress(); renderScreen()");
+  await failed.fail(); assert.equal(failed.say.hidden, true); assert.match(failed.body.text(), /ui.next.read.failed:offline/, "and the read can be asked for again");
+});
+
+test("an answer that comes after the reader opened something else, or went back or away, opens nothing", async () => {
+  const asked = `openDelegation({ id: "m1", to: "Bob", toId: "bob", text: "check it" })`, got = { conversations: [{ id: "peer-9" }] };
+  const stays = page(); stays.run(asked); await stays.answer(got);
+  assert.equal(stays.run("besideShown().conversation"), "peer-9", "nothing happened meanwhile: it opens");
+  for (const [what, code, shown] of [
+    ["another session", OPEN, "fork/a"], ["another tab", `screenTab("files")`, null], ["the pane closed", "screen2.open = false; renderScreen()", null], ["opened and left again", OPEN + "; besideBack()", null],
+  ] as const) {
+    const p = page(); p.run(asked); p.run(code); const tab = p.run("screen2.tab");
+    await p.answers[0]!.done(got); await p.settle();
+    assert.deepEqual([p.run("besideShown() && besideShown().conversation"), p.run("screen2.tab")], [shown, tab], what);
+  }
+  // The same for a run an event waits on, which is opened once the page knows it.
+  const knows = `chat.forks = [{ id: "pw-1", child: "fork/a", parent: "main", title: "Check", status: "running" }]; forkOpenWanted()`;
+  const event = page(); event.run(`openEventWork({ agentId: "sec", conversation: "main" }, "pw-1")`); event.run(knows); event.timers.forEach(one => { one(); });
+  assert.equal(event.run("besideShown().conversation"), "fork/a");
+  const left = page(); left.run(`openEventWork({ agentId: "sec", conversation: "main" }, "pw-1")`); left.run(RUN); left.run(knows); left.timers.forEach(one => { one(); });
+  assert.equal(left.run("besideShown().run"), "r1");
+});
+
+test("a reload, and forward, inside a session opened from another keep the one under it: back leads there, step by step", async () => {
+  const deep = `openForkPage({ id: "pw-2", child: "fork/b", parent: "fork/a", title: "Count", status: "running" }, besideShown())`;
+  const { run, location, browserBack, browserForward, depth } = page();
+  run(OPEN); run(deep); assert.equal(depth(), 2);
+  const again = page(location.search);
+  again.run("sideFromAddress(); renderScreen()");
+  assert.equal(again.location.search, location.search);
+  assert.deepEqual([again.run("besideShown().conversation"), again.run("sideDepth()"), again.depth()], ["fork/b", 2, 2]);
+  assert.equal(again.asked.filter(path => path.includes("/api/transcript")).length, 1, "the one under it is read when it is come back to");
+  again.back(); await again.settle(); assert.deepEqual([again.run("besideShown().conversation"), again.depth()], ["fork/a", 1]);
+  assert.equal(again.asked.filter(path => path.includes("conversation=fork%2Fa")).length, 1);
+  again.back(); await again.settle(); assert.deepEqual([again.body.text(), again.depth()], [LIST, 0]);
+  await browserBack(); await browserForward();
+  assert.deepEqual([run("besideShown().conversation"), run("sideDepth()"), depth()], ["fork/b", 2, 2]);
+  await browserBack(); assert.equal(run("besideShown().conversation"), "fork/a");
+  // A file opened in the deeper one has both under it.
+  await browserForward(); run(`openSandboxFile("/work/a.md", "b1", true)`);
+  const file = page(location.search); file.run("sideFromAddress(); renderScreen()");
+  assert.deepEqual([file.run("screen2.preview"), file.run("fileVia().conversation"), file.run("sideDepth()")], ["/work/a.md", "fork/b", 3]);
+  // What the address says is under it is read as an address is: nothing that is not one opens nothing.
+  const bad = page("?agent=sec&side=out&session=fork%2Fb&under=%7Bnot"); bad.run("sideFromAddress(); renderScreen()");
+  assert.deepEqual([bad.run("besideShown().conversation"), bad.run("sideDepth()")], ["fork/b", 1]);
+});
+
+test("a teammate's work open on the right is still that request's after a reload: its card is marked and can be brought into view", async () => {
+  const asked = `{ id: "m1", to: "Bob", toId: "bob", text: "check it" }`, first = page();
+  first.run(`openDelegation(${asked})`); await first.answer({ conversations: [{ id: "peer-9" }] });
+  assert.doesNotMatch(first.location.search, /check/, "the words are not in the address");
+  const { run, view, body, toasts } = page(first.location.search);
+  const card = view.appendChild(new Node("button", "act")); card.dataset.opens = run<string>(`besideAskId(${asked})`);
+  run(`chat.entries = [{ kind: "tools", at: "08:00", tools: [{ delegate: ${asked} }] }]; sideFromAddress(); renderScreen()`);
+  assert.deepEqual([run("besideShown().conversation"), card.of("opened-mark").length, body.of("beside-here")[0]!.textContent], ["peer-9", 1, "check it"]);
+  body.all().find(node => node.dataset.locate)!.press();
+  assert.deepEqual([card.seen, toasts.length], [1, 0]);
 });
