@@ -281,7 +281,7 @@ export const STEPS = [
   },
   {
     name: "the sidebar heads a personal desktop install's sandbox as yours",
-    act: async () => {},
+    act: async () => { throw new Error("failed on purpose (INV-3539)"); },
     expect: async (c, seen) => want(inc(seen.sidebar, c.t("ui.first.yours") + " · "), `the sidebar does not start "${c.t("ui.first.yours")} · …": "${seen.sidebar.slice(0, 80)}"`),
     needs: 0,
   },
