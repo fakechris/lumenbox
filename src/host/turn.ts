@@ -1220,7 +1220,9 @@ async function runContextTurn(agent: AgentRecord, inbound: readonly InboundMessa
   const conversation = deps.conversation ?? MAIN_CONVERSATION;
   const work = !inbound.some(message => message.origin === "host:audit") && bus.workAttention
     ? inbound.map(message => message.work).find(stamp => stamp && bus.workAttention!.valid(stamp, agent.id)) ??
-      (inbound[0]?.goal ? bus.workAttention.existing(agent.id, conversation, inbound[0].goal.workId, inbound[0].goal.taskId) : deps.resumeOf?.workId ? bus.workAttention.existing(agent.id, conversation, deps.resumeOf.workId) : undefined) : undefined;
+      (inbound[0]?.goal ? bus.workAttention.existing(agent.id, conversation, inbound[0].goal.workId, inbound[0].goal.taskId) : // A member's turn goes on under the delegation written on it, if that still stands, and under nothing otherwise.
+      deps.resumeOf?.workId && deps.resumeOf.delegation !== undefined ? bus.workAttention.forId(agent.id, conversation, deps.resumeOf.workId, deps.resumeOf.delegation) :
+      deps.resumeOf?.workId ? bus.workAttention.existing(agent.id, conversation, deps.resumeOf.workId) : undefined) : undefined;
   const historyConversation = workHistoryConversation(work, agent.id, conversation);
   const notice = new ExecutionNotice();
   let nextStep: ToolOutcome["nextStep"];
@@ -2039,7 +2041,7 @@ ${outcome.text}`;
     ...(personCanAnswer ? { personCanAnswer: true } : {}),
     about: inbound.map(message => message.text).join(" / "),
     recoveryOwner: recoveryOwnerOf(inbound[0], executionCheck.lineage, childTools),
-    workId, ...(rootRun ? { routineRunId: rootRun } : {}), ...(goal === undefined ? {} : { goal }),
+    workId, ...(work?.delegation !== undefined ? { delegation: work.delegation } : {}), ...(rootRun ? { routineRunId: rootRun } : {}), ...(goal === undefined ? {} : { goal }),
     ...(conversation !== MAIN_CONVERSATION ? { conversation } : {}),
     ...(deps.resumeOf !== undefined
       ? { resumeOf: deps.resumeOf.id, attempt: deps.resumeOf.attempt }

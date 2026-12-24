@@ -44,10 +44,13 @@ const pendingRows = () => inbox.pending().map(row => row.message);
 function snapshot() {
   // The request by its id: one that has ended is not held in memory when the store finds it by id.
   const works = [focus.byId("m1")].filter(work => work !== undefined).map(work => ({ id: work.id, status: work.status, peers: [...work.peers].sort(),
-    delegations: (work.delegations ?? []).map(item => ({ id: item.id, to: item.to, why: item.settled?.why ?? "open", ref: item.settled?.ref })) }));
+    delegations: (work.delegations ?? []).map(item => ({ id: item.id, to: item.to, why: item.settled?.why ?? "open", ref: item.settled?.ref, ...(item.awaited === false ? { notice: true, reading: item.reading === true, turn: item.turn } : {}) })),
+    jobs: (work.jobs ?? []).map(job => ({ id: job.id, delegation: job.delegation, receipt: job.receipt, taken: job.taken, turn: job.turn })) }));
+  // What turns have taken, as the rows say it: the other half of every fact a taking writes on the request.
+  const started = !controlDb() || mode !== "R" ? [] : (controlDb()!.prepare("SELECT message_id AS id, turn FROM inbox_rows WHERE state = 'started' ORDER BY seq").all() as { id: string; turn: string | null }[]).map(row => ({ ...row }));
   const rows = pendingRows().map(message => ({ id: message.id, from: message.fromId, work: message.work?.id, settles: message.settles?.delegations, noticeOf: message.noticeOf }));
   const all = inbox.pending().map(row => ({ agent: row.agentId, id: row.message.id, origin: row.message.origin }));
-  return { works, rows, all, cards: tasks.list().length };
+  return { works, rows, all, started, cards: tasks.list().length };
 }
 
 const before = stats.appends();
@@ -65,6 +68,25 @@ else if (phase === "stop") transaction(() => bus.closeStopped(focus.cancel(focus
 else if (phase === "person" && rows) transaction(() => { const message = person("m1"); inbox.admit("ada", message); focus.begin("ada", "main", [message]); });
 else if (phase === "person") bus.sendFromUser("ada", "Collect the quotes", { execution: personRoot("p"), principalId: "p", conversation: "main", messageId: "m1" } as never);
 else if (phase === "late") console.error("late:", JSON.stringify(bus.deliverSystem("ada", "a result that arrives after the stop", "main", "m1")));
+else if (phase === "notice") bus.send({ fromId: "ada", toId: "bo", text: "for your information", work: focus.get("ada", "main")!, expectResult: false });
+else if (phase === "job") {
+  // bo's turn t0 takes the ask and starts a job under it; the job ends and what came of it is kept for bo.
+  bus.recover();
+  const [asked] = bus.drain("bo", "main"); inbox.start([asked!.admission], "t0");
+  focus.hold(asked!.work!, "j"); focus.release(asked!.work!, "j");
+  bus.sendFromUser("bo", "exit 0", { conversation: "main", work: asked!.work, execution: { kind: "derived", source: "job", id: asked!.work!.id }, steerable: false, lane: "background", synthetic: true, origin: "host:jobs", jobBatch: { work: asked!.work, receipts: [{ jobId: "j", note: "exit 0" }] } } as never);
+} else if (phase === "take") {
+  // A turn takes what is waiting for bo: chosen, then started — the one commit this step is cut around.
+  bus.recover();
+  const taken = bus.drain("bo", "main");
+  if (taken.length === 0) console.error("take: nothing was waiting");
+  new TurnCustody(inbox, taken, () => "t1").consume();
+} else if (phase === "resume") {
+  // After a restart the host goes on with turn t1 as a new turn t2: the note that resumes it is kept, then taken.
+  bus.recover();
+  const seq = inbox.admit("bo", { id: "resume-t1", admissionKind: "host", fromId: "user", fromName: "user", text: "go on", priority: false, receivedAt: new Date().toISOString(), conversation: "main", synthetic: true, steerable: false, execution: { kind: "derived", source: "resume", id: "t1" }, resumeOf: { id: "t1", attempt: 2, workId: "m1", recoveryOwner: { kind: "person" } } } as never);
+  focus.turnOpen("t2", "t1"); inbox.start([seq], "t2");
+} else if (phase === "unresumed") { bus.recover(); focus.unresumed(() => false); }
 else if (phase === "requeue") {
   // A side turn on bo's ask is interrupted for the person: its message is queued again under a new admission.
   const row = inbox.pending().find(item => item.agentId === "bo")!, inbound = [{ ...row.message, admission: row.seq }];

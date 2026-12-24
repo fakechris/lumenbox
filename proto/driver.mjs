@@ -11,7 +11,10 @@ const step = (mode, dir, phase, cut, atCommit) => {
   return { killed: out.signal === "SIGKILL", data: line ? JSON.parse(line) : undefined, err: out.stderr.trim().split("\n").filter(l => /^(ask|answer):/.test(l)) };
 };
 const scenarios = { person: ["person"], ask: ["person", "ask"], answer: ["person", "ask", "answer"], "answer after stop": ["person", "ask", "stop", "answer"], stop: ["person", "ask", "stop"],
-  "late result": ["person", "ask", "stop", "late"], requeue: ["person", "ask", "requeue"], "answered with an ask unstarted": ["person", "ask", "finish"], "result after answered": ["person", "ask", "finish", "answer"] };
+  "late result": ["person", "ask", "stop", "late"], requeue: ["person", "ask", "requeue"], "answered with an ask unstarted": ["person", "ask", "finish"], "result after answered": ["person", "ask", "finish", "answer"],
+  // A turn taking a message: the row, the job outcome it carries and the notice it is are one commit; then what a restart makes of the turn.
+  "take a job outcome": ["person", "ask", "job", "take"], "take a notice": ["person", "notice", "take"],
+  "resume the turn that took a notice": ["person", "notice", "take", "resume"], "the turn that took a notice is not resumed": ["person", "notice", "take", "unresumed"] };
 
 function check(name, snap) {
   const problems = [], work = snap.works[0], rows = snap.rows;
@@ -22,10 +25,23 @@ function check(name, snap) {
   if (name === "requeue" && snap.all.filter(r => r.agent === "bo").length !== 1) problems.push(`the interrupted message is kept ${snap.all.filter(r => r.agent === "bo").length} times`);
   const ids = snap.all.map(r => r.id);
   if (new Set(ids).size !== ids.length) problems.push("duplicate pending rows of one message");
+  const started = snap.started ?? [], startedAs = id => started.find(r => r.id === id);
+  for (const job of work.jobs ?? []) {
+    const row = job.receipt && startedAs(job.receipt);
+    if (!!job.taken !== !!row) problems.push(job.taken ? "job outcome marked taken, its message not started" : "job outcome's message started, the job not marked taken");
+    else if (row && (job.taken !== job.receipt || job.turn !== row.turn)) problems.push("job outcome taken by another message or turn than its row says");
+  }
+  for (const d of work.delegations.filter(d => d.notice)) {
+    const row = startedAs(d.id), resumed = startedAs("resume-t1");
+    if (d.why === "open" && d.reading !== !!row) problems.push(d.reading ? "notice marked read, its message not started" : "notice's message started, the notice not marked read");
+    if (d.why === "open" && row && d.turn !== (resumed ? resumed.turn : row.turn)) problems.push(`notice is turn ${d.turn}'s, the rows say ${resumed ? resumed.turn : row.turn}`);
+    if (d.why !== "open" && !row && !(snap.all.length === 0)) problems.push("notice ended, its message still waiting");
+    if (name.includes("not resumed") && d.why === "returned") problems.push("a notice whose turn was never resumed is recorded as read to the end");
+  }
   const asks = rows.filter(r => r.from === "ada"), results = rows.filter(r => r.from === "bo" || r.settles);
   for (const ask of asks) if (!work.delegations.some(d => d.id === ask.id)) problems.push("ask kept, delegation not recorded");
   for (const d of work.delegations) {
-    if (d.why === "open" && !asks.some(a => a.id === d.id)) problems.push("delegation open, its ask lost");
+    if (d.why === "open" && !asks.some(a => a.id === d.id) && !startedAs(d.id)) problems.push("delegation open, its ask lost"); // waiting, or a turn's
     if (d.why === "returned" && !rows.some(r => r.id === d.ref)) problems.push("settled as returned, the result is not kept (wrong settlement)");
   }
   for (const r of results) for (const id of r.settles ?? []) if (work.delegations.find(d => d.id === id)?.why === "open") problems.push("result kept, delegation not settled");

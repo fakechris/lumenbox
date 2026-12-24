@@ -95,7 +95,7 @@ interface UserWork {
 
 interface Unattended { told: boolean; took?: string[]; batch?: Set<string> }
 /** What one pass through the exclusive section has got to: the messages it took, and the turn it started. */
-interface OpeningTurn { inbound: InboundMessage[]; custody?: TurnCustody; started?: StartedTurn }
+interface OpeningTurn { inbound: InboundMessage[]; custody?: TurnCustody; started?: StartedTurn; /** The id it was opened under in the work attention. */ opened?: string }
 
 /** A message a running turn may absorb at a round boundary: the user's, and not a kickoff. */
 function isSteering(message: InboundMessage): boolean { return message.fromId === "user" && message.steerable !== false; }
@@ -132,7 +132,9 @@ export class AgentBus {
     private readonly deferredStart = false,
     private readonly admitMessage?: (agentId: string, message: InboundMessage) => InboundMessage,
     readonly workAttention?: WorkAttention, private readonly userWork?: UserWork
-  ) { this.onEvent = isolated(onEvent, error => console.error(`[bus] an event listener failed: ${String(error)}`)); this.exits = new TurnExits(this.onEvent, this.flight); if (workAttention && inbox) workAttention.retire = asks => this.retireAsks(asks); } // told in isolation: a failing listener fails no turn (INV-2848)
+  ) { this.onEvent = isolated(onEvent, error => console.error(`[bus] an event listener failed: ${String(error)}`)); this.exits = new TurnExits(this.onEvent, this.flight); if (workAttention && inbox) workAttention.retire = asks => this.retireAsks(asks);
+    // A turn taking a message is one commit, made by the inbox: what the work attention records of it is written there (`WorkAttention.taken`).
+    if (workAttention && inbox) inbox.onStart = (seq, turn, kept) => { const message = kept ?? this.taking.get(seq); this.taking.delete(seq); if (message) workAttention.taken(message, turn); }; } // told in isolation: a failing listener fails no turn (INV-2848)
 
   resourcePause: (agentId: string) => ReturnType<typeof readPause> = () => undefined;
   /** Who said each message a turn starts on, as the host knows it (heard-record.ts, INV-1845). */
@@ -326,6 +328,11 @@ export class AgentBus {
    * Called before the conversation is free, on every exit: no message leaves a turn without a fate.
    */
   /** The turn that read these is over: what among them asked for nothing back ends here, and its member stands on it no longer. */
+  /** Chosen for a turn and not yet its own, by admission, as each was queued: what a store that keeps no rows is asked for at the start. */
+  private readonly taking = new Map<number, InboundMessage>();
+  /** A bus with no inbox: the turn has these all the same, and what that makes true is said without a start to say it in. Read-only forms carry no stamp and say nothing. */
+  private unkept(messages: readonly InboundMessage[], turn: string | undefined): void { for (const message of messages) this.workAttention?.taken(message, turn); }
+  private choose(messages: readonly InboundMessage[]): void { for (const message of messages) if (message.admission !== undefined) this.taking.set(message.admission, message); }
   private endNotices(inbound: readonly InboundMessage[], why: "returned" | "failed" | "interrupted"): void {
     for (const message of inbound) if (message.work?.delegation === message.id) this.workAttention?.finished(message.work, [message.id], why);
   }
@@ -343,10 +350,11 @@ export class AgentBus {
         // PROTOTYPE (INV-3508): the new admission and the close of the old one commit together; the queue in memory follows the commit.
         const queued = transaction(() => {
           const rows = again.map(message => ({ ...message, admission: this.inbox?.admit(agent.id, message) }));
-          for (const message of rows) custody.requeue(message.id, message.admission);
+          for (const message of rows) { custody.requeue(message.id, message.admission); this.workAttention?.requeued(message); }
           custody.drop(SIDE_SPENT_REASON); return rows;
         });
         this.pending.set(agent.id, [...queued, ...this.pending.get(agent.id) ?? []]);
+        this.endNotices(spent, "interrupted");
         if (spent.length > 0) this.notifySenders(agent, spent, SIDE_SPENT_REASON);
         return;
       }
@@ -550,7 +558,7 @@ export class AgentBus {
     const queue = this.pending.get(agentId) ?? [];
     if (conversation === SIDE_LANE) {
       const taken = boundBatch(sideBatch(this.sideReady(agentId)), this.batchLimits);
-      this.pending.set(agentId, queue.filter(message => !taken.includes(message)));
+      this.pending.set(agentId, queue.filter(message => !taken.includes(message))); this.choose(taken);
       return taken.map(message => ({ ...this.handed(agentId, message), side: true as const }));
     }
     const mine = queue.filter(
@@ -571,9 +579,10 @@ export class AgentBus {
     // answer each with half the context. Before this, three links queued behind a
     // running turn were drained into one turn together, and the three cards that
     // promised three answers all showed the same one.
-    // Different principals must never share the authority of a batched turn.
+    // Different principals must never share the authority of a batched turn. Nor do two delegations: messages may share a
+    // turn, never what each lets its reader do — a turn runs under one delegation, and the next one's message waits for its own.
     const otherPrincipal = inLane.findIndex((message, i) => i > 0 && !canShareTurn(message, inLane[0]));
-    const sameAuthority = inLane.findIndex(message => message.work?.id !== inLane[0]?.work?.id || message.work?.generation !== inLane[0]?.work?.generation || message.fromId !== inLane[0]?.fromId && chosen === "agent");
+    const sameAuthority = inLane.findIndex(message => message.work?.id !== inLane[0]?.work?.id || message.work?.generation !== inLane[0]?.work?.generation || message.work?.delegation !== inLane[0]?.work?.delegation || message.fromId !== inLane[0]?.fromId && chosen === "agent");
     const boundary = Math.min(otherPrincipal < 0 ? inLane.length : otherPrincipal, sameAuthority < 0 ? inLane.length : sameAuthority);
     const samePrincipal = inLane.slice(0, boundary);
     const firstKickoff = samePrincipal.findIndex(message => message.steerable === false);
@@ -583,9 +592,12 @@ export class AgentBus {
     const left = queue.filter(message => !taken.includes(message));
     if (left.length === 0) this.pending.delete(agentId);
     else this.pending.set(agentId, left);
+    this.choose(taken);
     return work ? taken.map(message => ({ ...this.handed(agentId, message), work })) : taken.map(message => this.handed(agentId, message));
   }
 
+  /** Whether a turn with this id, or one that resumes it, is running now. */
+  runsTurn(turnId: string): boolean { return [...this.active.values()].some(turn => turn.turnId === turnId || turn.resumes === turnId); }
   hasPendingResume(turnId: string): boolean {
     return [...this.pending.values()].some(queue => queue.some(message => message.resumeOf?.id === turnId));
   }
@@ -612,8 +624,8 @@ export class AgentBus {
       message =>
         (message.conversation ?? MAIN_CONVERSATION) === conversation && (
           (this.active.has(workerKey(agentId, conversation)) && message.fromId !== SYSTEM_SENDER && this.registry.has(message.fromId) &&
-            this.workAttention?.awaitedResult(agentId, conversation, message) === true) || (isSteering(message) &&
-        (!this.userWork || message.work?.id===this.active.get(workerKey(agentId,conversation))?.workId) &&
+            this.workAttention?.awaitedResult(agentId, conversation, message) === true && message.work?.delegation === this.active.get(workerKey(agentId, conversation))?.delegation) || (isSteering(message) &&
+        (!this.userWork || message.work?.id===this.active.get(workerKey(agentId,conversation))?.workId) && message.work?.delegation === this.active.get(workerKey(agentId, conversation))?.delegation &&
         canShareTurn(message, this.active.get(workerKey(agentId, conversation)))))
     );
     if (taken.length === 0) return [];
@@ -624,7 +636,8 @@ export class AgentBus {
     const left = queue.filter(message => !taken.includes(message));
     if (left.length === 0) this.pending.delete(agentId);
     else this.pending.set(agentId, left);
-    this.inbox?.start(taken.map(message => message.admission)); this.onEvent({ type: "steered", agentId, conversation, messageIds: taken.map(message => message.id) }); // read now (INV-2386)
+    this.choose(taken); const into = this.active.get(workerKey(agentId, conversation))?.turnId;
+    if (this.inbox) this.inbox.start(taken.map(message => message.admission), into); else this.unkept(taken, into); this.onEvent({ type: "steered", agentId, conversation, messageIds: taken.map(message => message.id) }); // read now (INV-2386)
     return taken;
   }
 
@@ -766,11 +779,11 @@ export class AgentBus {
     if (next.every(row => row.admission !== undefined)) next.sort((a, b) => a.admission! - b.admission!);
     if (next.length === 0) this.pending.delete(agentId); else this.pending.set(agentId, next);
   }
-  /** What is handed to a turn. A kept result whose reader may not act under its request is handed over to be read and no more (`WorkAttention.readOnly`). */
+  /**
+   * What is handed to a turn. A kept result whose reader may not act under its request is handed over to be read and no more
+   * (`WorkAttention.readOnly`). Choosing writes nothing: that a turn has the message is said once, when it is marked started.
+   */
   private handed<T extends InboundMessage>(agentId: string, message: T): T {
-    // Taken by a turn: the third fact about a job's outcome, and what a restart reads to know a notice's turn had begun.
-    if (message.work && message.jobBatch) for (const receipt of message.jobBatch.receipts) this.workAttention?.job(message.work, receipt.jobId, "taken", message.id);
-    if (message.work?.delegation === message.id) this.workAttention?.reading(message.work, message.id);
     if (!this.workAttention?.readOnly(message, agentId)) return message;
     const { work, childScope: _scope, asked: _asked, ...rest } = message;
     return { ...rest, execution: { kind: "host", source: "notice" }, noticeOf: work!.id, informational: true, toolScope: [], steerable: false, text: readOnlyText(message.fromName, message.text) } as unknown as T;
@@ -943,7 +956,8 @@ export class AgentBus {
     // An empty drain is a turn with nothing to say: the messages that queued this call were taken by a running
     // turn's steering while it waited on the chain. A model call on an empty prompt would answer nobody.
     if (inbound.length === 0) return COMPLETED;
-    const custody = new TurnCustody(this.inbox, inbound);
+    let turnId: string | undefined;
+    const custody = new TurnCustody(this.inbox, inbound, () => turnId, (messages, id) => this.unkept(messages, id));
     turn.inbound = inbound; turn.custody = custody;
     const first = inbound[0]!, side = key === workerKey(agentId, SIDE_LANE);
     const elsewhere = this.workAttention && (first.work?.owner !== agentId || !this.workAttention.valid(first.work, agentId));
@@ -957,10 +971,11 @@ export class AgentBus {
       turnId: first.resumeOf?.continues === true ? first.resumeOf.id : randomUUID(), startedAt: new Date().toISOString(),
       for: side ? "errand" : inbound.some(message => message.goal !== undefined) ? "goal" : first.resumeOf !== undefined ? "resume" : person ? "person" : this.registry.has(first.fromId) ? "colleague" : "host",
       ...(first.origin !== undefined ? { origin: first.origin } : {}), workId: messageWorkId(first), principalId: first.principalId, chatModel: first.chatModel, solo: first.solo,
-      ...(first.personId !== undefined ? { personId: first.personId } : {}),
+      ...(first.personId !== undefined ? { personId: first.personId } : {}), ...(first.work?.delegation !== undefined ? { delegation: first.work.delegation } : {}), ...(first.resumeOf !== undefined ? { resumes: first.resumeOf.id } : {}),
       ...(first.routineRunId ? { routineRunId: first.routineRunId } : {}),
       controller: new TurnInterrupt(), userDriven: person || (first.resumeOf !== undefined && first.goal === undefined), ...(!side && (ownWork || person || continued) ? { forPerson: true } : {}),
     };
+    turnId = started.turnId; this.workAttention?.turnOpen(started.turnId, first.resumeOf?.id); turn.opened = started.turnId;
     if (first.work) this.workAttention?.execution(first.work, agentId, executionConversation);
     if (started.forPerson) requestInterrupt(this.active.get(workerKey(agentId, SIDE_LANE)), { by: "user_work", reason: "user_work" });
     if (!this.deferredStart) custody.consume();
@@ -1002,6 +1017,10 @@ export class AgentBus {
       // Closing, in order: each message gets its fate; the conversation is free; then the one terminal event, after the
       // active flag is cleared (INV-770). A fate that cannot be written fails the turn: its messages stay admitted.
       try { if (turn.custody !== undefined) this.settle(agent, turn.inbound, turn.custody, outcome); } catch (error) { outcome = failed(error); }
+      // The turn is over here whatever it had taken: what a resumed turn carried for the one it resumed ends as it did; one to be tried again keeps it.
+      if (turn.opened !== undefined) this.workAttention?.turnOver(turn.opened, turn.inbound[0]?.resumeOf?.id, messageWorkId(turn.inbound[0]!),
+        outcome.how === "completed" || outcome.how === "budget" ? "returned" : outcome.how === "preempted" || (outcome.how === "failed" && outcome.phase === "opening") ? "again" : outcome.how === "failed" ? "failed" : "interrupted");
+      for (const message of turn.inbound) if (message.admission !== undefined) this.taking.delete(message.admission);
       if (turn.started !== undefined) outcome = settleLeftRunning(this.workAttention, agentId, turn.inbound[0]?.work, outcome);
       if (outcome.how === "failed") this.failures.set(key, outcome.error);
       if (turn.started !== undefined) this.exits.ended(turn.started, outcome, turn.custody!.settled(), options.unattended ? this.queuedCount(agentId, conversation) : undefined);

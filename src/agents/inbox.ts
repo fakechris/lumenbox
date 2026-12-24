@@ -56,6 +56,8 @@ interface AdmitRecord<T> {
 interface StartRecord {
   seq: number;
   event: "started";
+  /** The turn that took it, when it had a name. */
+  turn?: string;
 }
 
 /**
@@ -153,12 +155,18 @@ export class Inbox<T> {
     }
   }
 
-  /** Records that a turn has taken these messages. Called before anything runs. */
-  start(seqs: readonly (number | undefined)[]): void {
+  /**
+   * What else becomes true when a turn takes a message, said inside the same write: set by whoever keeps those facts (the
+   * bus, for the work attention). A store with rows hands over the message as it was kept; this one only its sequence.
+   */
+  onStart?: (seq: number, turn: string | undefined, message?: T) => void;
+  /** Records that a turn has taken these messages — `turn`, when it has a name. Called before anything runs. */
+  start(seqs: readonly (number | undefined)[], turn?: string): void {
     for (const seq of seqs) {
       if (seq === undefined) continue;
       if (!this.pendingSeqs.has(seq)) continue;
-      if (!this.append({ seq, event: "started" })) throw new Error("Cannot persist inbox start");
+      if (!this.append({ seq, event: "started", ...(turn !== undefined ? { turn } : {}) })) throw new Error("Cannot persist inbox start");
+      this.onStart?.(seq, turn);
       if (this.pendingSeqs.delete(seq)) {
         this.outstanding = Math.max(0, this.outstanding - 1);
       }

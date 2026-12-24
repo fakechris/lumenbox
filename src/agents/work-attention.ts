@@ -249,8 +249,9 @@ export function admitWorkRecords(data: { records: CurrentWork[]; cancellations?:
 /** A record read back as running, or waiting on something that lived only in memory, was interrupted. */
 function afterRestart(row: CurrentWork): CurrentWork {
   const next = adopt(structuredClone(row)), dropped = dropHolds(next), at = new Date().toISOString();
-  // A turn that had taken a message asking for nothing back ended with the process: so does what that message gave it.
-  for (const item of openDelegations(next)) if (item.awaited === false && item.reading) settleDelegation(next, item.id, "interrupted", at);
+  // A message asking for nothing back that was taken by a turn nobody named: that turn ended with the process and cannot be found
+  // again, so what the message gave it ends too. One whose turn has a name waits for what becomes of that turn (`turnOver`, `unresumed`).
+  for (const item of openDelegations(next)) if (item.awaited === false && item.reading && item.turn === undefined) settleDelegation(next, item.id, "interrupted", at);
   const interrupted = row.status !== "cancelled" && (row.status === "running" || dropped);
   return { ...next, ...(interrupted ? { status: "waiting" as const, reason: "execution interrupted", wait: "interrupted" as const } : {}) };
 }
@@ -336,7 +337,7 @@ export class WorkAttention {
     // Everything that may take a request to change it is one unit of work, whoever calls it and however it leaves: what it
     // took is let go when that unit ends, whether it saved, found nothing to do, or threw.
     const self = this as unknown as Record<string, (...args: unknown[]) => unknown>;
-    for (const name of ["job", "reading", "finished", "settled", "begin", "resumePlan", "existing", "kept", "link", "execution", "hold", "release", "capability", "told", "settle", "cleanup", "cancel"]) {
+    for (const name of ["job", "taken", "requeued", "turnOver", "unresumed", "finished", "settled", "begin", "resumePlan", "existing", "kept", "link", "execution", "hold", "release", "capability", "told", "settle", "cleanup", "cancel"]) {
       const inner = self[name]!.bind(this);
       self[name] = (...args: unknown[]) => this.unit(() => inner(...args));
     }
@@ -465,7 +466,74 @@ export class WorkAttention {
     const request = this.request(stamp);
     if (!request) return false;
     if (participant === request.owner) return request.generation === stamp.generation && this.focused(request);
-    return stamp.delegation !== undefined && openDelegations(request).some(item => item.id === stamp.delegation && item.to === participant);
+    // One that asks for nothing back and was taken by a named turn stands while that turn runs here, and not between a restart and its resumption.
+    return stamp.delegation !== undefined && openDelegations(request).some(item => item.id === stamp.delegation && item.to === participant && (item.awaited !== false || item.turn === undefined || this.turns.has(item.turn)));
+  }
+  /** The turns running in this process, by id: said by the bus when one opens and when it closes. Never written down — a new process has none until one is resumed. */
+  private readonly turns = new Set<string>();
+  /** A turn is open here. One that resumes an earlier turn runs for it as well. */
+  turnOpen(id: string, resumes?: string): void { this.turns.add(id); if (resumes !== undefined) this.turns.add(resumes); }
+  /**
+   * A turn has closed: what it had taken that asked for nothing back ends as the turn did. Found by the turn's id on the request
+   * it worked under, so a turn resumed after a restart — which was handed a note, not the message — ends them as well.
+   */
+  turnOver(id: string, resumes: string | undefined, request: string | undefined, why: "returned" | "failed" | "interrupted" | "again"): void {
+    const ids = [id, ...(resumes !== undefined ? [resumes] : [])];
+    for (const turn of ids) this.turns.delete(turn);
+    const mine = request === undefined ? [] : openDelegations(this.roots.read(request) ?? {}).filter(item => item.awaited === false && item.turn !== undefined && ids.includes(item.turn));
+    // To be tried again: nothing ends, and what it carried for the turn it resumes is found under that turn's id by the next try.
+    if (mine.length === 0 || (why === "again" && (resumes === undefined || mine.every(item => item.turn === resumes)))) return;
+    const value = this.roots.get(request!)!, at = new Date().toISOString();
+    for (const item of openDelegations(value).filter(row => mine.some(one => one.id === row.id))) { if (why === "again") item.turn = resumes!; else settleDelegation(value, item.id, why, at); }
+    this.save();
+  }
+  /**
+   * After a restart, once the host has decided which interrupted turns go on: a delegation that asked for nothing back,
+   * taken by a turn that is neither running nor going to be (`alive`), was interrupted with that turn. Returns how many.
+   */
+  unresumed(alive: (turn: string) => boolean): number {
+    let ended = 0;
+    for (const row of [...this.roots.values()]) {
+      const mine = openDelegations(row).filter(item => item.awaited === false && item.turn !== undefined && !this.turns.has(item.turn) && !alive(item.turn));
+      if (mine.length === 0) continue;
+      const value = this.roots.get(row.id)!, at = new Date().toISOString();
+      for (const item of mine) if (settleDelegation(value, item.id, "interrupted", at)) ended += 1;
+    }
+    if (ended > 0) this.save();
+    return ended;
+  }
+  /**
+   * A turn has taken this message: called by the inbox inside the commit that marks the message started, so the three are
+   * one fact or none — the message is the turn's, the job outcome it carries has been taken by its member, the delegation it
+   * is has a reader. Choosing a message for a turn writes nothing; a turn that never starts leaves all three as they were.
+   */
+  taken(message: InboundMessage, turn?: string): void {
+    const resumed = message.resumeOf, stamp = message.work;
+    let changed = false;
+    // The turn that goes on for an interrupted one under a new id takes over what that one had taken.
+    if (resumed?.workId !== undefined && turn !== undefined && turn !== resumed.id && openDelegations(this.roots.read(resumed.workId) ?? {}).some(item => item.turn === resumed.id)) {
+      for (const item of openDelegations(this.roots.get(resumed.workId)!)) if (item.turn === resumed.id) { item.turn = turn; changed = true; }
+    }
+    if (stamp) {
+      const said = { delegation: stamp.delegation, ...(turn !== undefined ? { turn } : {}) };
+      if (message.jobBatch && this.roots.read(stamp.id)?.jobs?.length)
+        for (const receipt of message.jobBatch.receipts) if (noteJob(this.roots.get(stamp.id)!, receipt.jobId, "taken", message.id, said)) changed = true;
+      if (stamp.delegation === message.id && openDelegations(this.roots.read(stamp.id) ?? {}).some(item => item.id === message.id && item.awaited === false)) {
+        const item = openDelegations(this.roots.get(stamp.id)!).find(row => row.id === message.id)!;
+        if (!item.reading || item.turn !== turn) { item.reading = true; if (turn !== undefined) item.turn = turn; else delete item.turn; changed = true; }
+      }
+    }
+    if (changed) this.save();
+  }
+  /** A turn that had taken this message was put back to start again: the message waits once more, and nothing has taken it. */
+  requeued(message: InboundMessage): void {
+    const stamp = message.work, root = stamp && this.roots.read(stamp.id);
+    if (!stamp || !root) return;
+    let changed = false;
+    for (const receipt of message.jobBatch?.receipts ?? []) if (root.jobs?.some(job => job.id === receipt.jobId) && noteJob(this.roots.get(stamp.id)!, receipt.jobId, "requeued", message.id, { delegation: stamp.delegation })) changed = true;
+    const item = stamp.delegation === message.id ? openDelegations(this.roots.get(stamp.id)!).find(row => row.id === message.id && row.awaited === false && row.reading) : undefined;
+    if (item) { delete item.reading; delete item.turn; changed = true; }
+    if (changed) this.save();
   }
   /**
    * Four things a participant may be allowed under a request, each asked on its own (INV-3508):
@@ -537,15 +605,8 @@ export class WorkAttention {
    * the focus; nothing is written for a job no delegation started.
    */
   job(stamp: WorkStamp, id: string, fact: "ended" | "receipt" | "taken", value: string = new Date().toISOString()): void {
-    if (!(this.roots.read(stamp.id)?.jobs ?? []).some(row => row.id === id && row.taken === undefined)) return;
-    if (noteJob(this.roots.get(stamp.id)!, id, fact, value)) this.save();
-  }
-  /** A turn has taken the message of a delegation that asks for nothing back: written down, so a process that ends before that turn does is known to have ended it. */
-  reading(stamp: WorkStamp, ask: string): void {
-    const open = openDelegations(this.roots.read(stamp.id) ?? {}).find(item => item.id === ask && item.awaited === false && !item.reading);
-    if (!open) return;
-    openDelegations(this.roots.get(stamp.id)!).find(item => item.id === ask)!.reading = true;
-    this.save();
+    if (!(this.roots.read(stamp.id)?.jobs ?? []).some(row => row.id === id)) return;
+    if (noteJob(this.roots.get(stamp.id)!, id, fact, value, { delegation: stamp.delegation })) this.save();
   }
   /** The turn that read these has ended: a delegation among them that asked for nothing back ends with it. One that is owed an answer is not touched. */
   finished(stamp: WorkStamp, asks: readonly string[], why: "returned" | "failed" | "interrupted"): void {
@@ -859,7 +920,7 @@ export class WorkAttention {
   release(stamp: WorkStamp, id: string): void {
     const work = this.request(stamp, true); // what held a request ends all the same, wherever the focus is (INV-3482)
     // The hold ends: the job is over. That its member knows what came of it is another fact, written when it is so (`job`).
-    if (work && [release(work, id), noteJob(work, id, "ended", new Date().toISOString())].some(Boolean)) this.save();
+    if (work && [release(work, id), noteJob(work, id, "ended", new Date().toISOString(), { delegation: stamp.delegation })].some(Boolean)) this.save();
   }
   capability(stamp: WorkStamp, participant: string, tool: string, available: boolean | "not-offered"): void {
     const work = this.live(stamp, true);

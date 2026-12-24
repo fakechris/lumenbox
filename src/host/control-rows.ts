@@ -30,6 +30,8 @@ export function openControlRows(): void {
     CREATE INDEX IF NOT EXISTS work_stops_unfinished ON work_stops(id) WHERE unfinished = 1;
     CREATE TABLE IF NOT EXISTS stop_inputs (message TEXT PRIMARY KEY, stop TEXT NOT NULL) WITHOUT ROWID;
     CREATE TABLE IF NOT EXISTS conversation_rows (owner TEXT NOT NULL, conversation TEXT NOT NULL, focus TEXT, generation INTEGER NOT NULL DEFAULT 0, version INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (owner, conversation)) WITHOUT ROWID;`);
+  if (!(controlDb()!.prepare("SELECT name FROM pragma_table_info('inbox_rows')").all() as { name: string }[]).some(column => column.name === "turn")) controlDb()!.exec("ALTER TABLE inbox_rows ADD COLUMN turn TEXT");
+  controlDb()!.exec("CREATE INDEX IF NOT EXISTS inbox_rows_turn ON inbox_rows(turn) WHERE turn IS NOT NULL");
   // A store written before conversations were kept: how far each conversation's generations went is in its requests, read
   // once. Which request each was on was never written down, and is not made up here: it stays unknown until one is taken up.
   if (!controlDb()!.prepare("SELECT 1 FROM stop_inputs LIMIT 1").get())
@@ -48,9 +50,19 @@ export class RowInbox<T> extends Inbox<T> {
   override revise(seq: number, _agentId: string, message: T, at: string): void {
     if (Number(write("UPDATE inbox_rows SET message = ?, at = ? WHERE seq = ? AND state = 'pending'", JSON.stringify(message), at, seq).changes) === 0) throw new Error("Cannot revise pending inbox admission");
   }
-  override start(seqs: readonly (number | undefined)[]): void {
-    transaction(() => { for (const seq of seqs) if (seq !== undefined) write("UPDATE inbox_rows SET state = 'started' WHERE seq = ? AND state = 'pending'", seq); });
+  /** One commit: the row is the turn's, and whatever that makes true elsewhere (`onStart`) is written with it or not at all. */
+  override start(seqs: readonly (number | undefined)[], turn?: string): void {
+    transaction(() => {
+      for (const seq of seqs) {
+        const row = seq === undefined ? undefined : this.waiting(seq);
+        if (!row) continue;
+        write("UPDATE inbox_rows SET state = 'started', turn = ? WHERE seq = ? AND state = 'pending'", turn ?? null, row.seq);
+        this.onStart?.(row.seq, turn, row.message);
+      }
+    });
   }
+  /** The messages a turn took, by its id. */
+  takenBy(turn: string): string[] { return (q("SELECT message_id FROM inbox_rows WHERE turn = ? ORDER BY seq").all(turn) as { message_id: string | null }[]).flatMap(row => row.message_id === null ? [] : [row.message_id]); }
   override attempt(seq: number | undefined, failureClass: string): number {
     if (seq === undefined) return 0;
     if (Number(write("UPDATE inbox_rows SET attempts = attempts + 1, why = ? WHERE seq = ? AND state = 'pending'", failureClass, seq).changes) === 0) return 0;

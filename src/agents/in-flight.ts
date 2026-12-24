@@ -38,6 +38,10 @@ export type TurnFor =
 export interface InFlightTurn {
   solo?: boolean; // Own turn, without changing the meaning of a typed reply.
   chatModel?: string;
+  /** The delegation the turn runs under, when it is a member's: only messages of that delegation join it while it runs. */
+  delegation?: string;
+  /** The interrupted turn this one goes on for, when it is a resumption. */
+  resumes?: string;
   /** Who the turn is for, by roster id, as its first message was admitted (INV-3378). */
   personId?: string;
   agentId: string;

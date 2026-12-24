@@ -41,8 +41,10 @@ export interface Delegation {
   at?: string;
   /** The delegation whoever asked was itself fulfilling, written down when this one is made: where its result goes back. Absent when the owner asked. */
   parent?: string;
-  /** Set when a turn has taken the message of one that asks for nothing back: a process that ends with it set ended that turn too. */
+  /** Set when a turn has taken the message of one that asks for nothing back, in the commit that marked the message started. */
   reading?: true;
+  /** The turn that took it, when it has a name: its member acts on it while that turn runs, and a restart asks what became of that turn. */
+  turn?: string;
   /** `false` on one that asks for nothing back: its member may act on it, whoever sent it is not kept waiting, and it ends when the turn that read it does. */
   awaited?: false;
   settled?: { at: string; why: DelegationEnd; /** The message that carries the result, or the note that there is none. */ ref?: string };
@@ -59,12 +61,17 @@ export interface Owing {
   /**
    * What a member's delegation started that reports back later — a background job — one record each, kept with the request
    * and so across a restart. Four facts, each written when it happens: it was started; it ended (`ended`); what came of it
-   * was kept for the member (`receipt`, the message); the member's turn took that message (`taken`). Only the last lets the
-   * member's next word be its answer. A job that has stopped running proves the computing is over, not that its member knows.
+   * was kept for the member (`receipt`, the message); the member's turn took that message (`taken`, by `turn`). Only the last
+   * lets the member's next word be its answer. A job that has stopped running proves the computing is over, not that its member knows.
    */
   jobs?: DelegatedJob[];
+  /** Facts that named a job and did not match its record — another delegation, another receipt. Kept to be read; they change nothing. */
+  strays?: StrayFact[];
 }
-export interface DelegatedJob { id: string; delegation: string; ended?: string; receipt?: string; taken?: string }
+export interface DelegatedJob { id: string; delegation: string; ended?: string; receipt?: string; taken?: string; turn?: string }
+export interface StrayFact { job: string; fact: string; value: string; delegation?: string; why: "delegation" | "receipt"; at: string }
+/** Who says a fact about a job: the delegation whose stamp it came under and, for a taking, the turn. */
+export interface JobSaid { delegation: string | undefined; turn?: string; at?: string }
 
 const VOLATILE = "volatile:";
 
@@ -140,15 +147,31 @@ export function closeDelegations(work: Owing, why: "request-cancelled" | "reques
 /** The delegations with something started under them whose outcome their member has not taken: what that member says meanwhile is how far it has got, not its answer. */
 export const unfulfilled = (work: Pick<Owing, "jobs">): Set<string> => new Set((work.jobs ?? []).filter(job => job.taken === undefined).map(job => job.delegation));
 
-/** A fact about one job a delegation started, written once: the first time it is said is when it happened. Whether anything changed. */
-export function noteJob(work: Owing, id: string, fact: "ended" | "receipt" | "taken", value: string): boolean {
+/**
+ * A fact about one job, said under one delegation, written once. It is believed only for the job that delegation started:
+ * the request, the delegation and the job must all be the record's own, and a taking must be of the message kept as its
+ * receipt. Anything else is kept as a stray and changes no delegation's state. Whether the record changed.
+ */
+export function noteJob(work: Owing, id: string, fact: "ended" | "receipt" | "taken" | "requeued", value: string, said: JobSaid): boolean {
   const job = (work.jobs ?? []).find(row => row.id === id);
-  if (!job || job.taken !== undefined) return false;
+  if (!job) return false;
+  const why = job.delegation !== said.delegation ? "delegation" as const : fact === "taken" && value !== "gone" && job.receipt !== value ? "receipt" as const : undefined;
+  if (why !== undefined) {
+    const stray: StrayFact = { job: id, fact, value, ...(said.delegation !== undefined ? { delegation: said.delegation } : {}), why, at: said.at ?? new Date().toISOString() };
+    if ((work.strays ?? []).some(row => row.job === id && row.fact === fact && row.value === value && row.delegation === stray.delegation)) return false;
+    work.strays = [...(work.strays ?? []), stray].slice(-STRAYS_KEPT);
+    return true;
+  }
+  // The turn that took it was put back to start again: the message is waiting once more, and so is the taking.
+  if (fact === "requeued") { if (job.taken !== value) return false; delete job.taken; delete job.turn; return true; }
+  if (job.taken !== undefined) return false;
   if (fact === "receipt") { if (job.receipt === value) return false; job.receipt = value; return true; }
   if (job[fact] !== undefined) return false;
   job[fact] = value;
+  if (fact === "taken" && said.turn !== undefined) job.turn = said.turn;
   return true;
 }
+const STRAYS_KEPT = 20;
 
 export function hold(work: Owing, id: string, delegation?: string): boolean {
   work.holds ??= [];
@@ -183,6 +206,6 @@ export function validDelegations(work: { id?: unknown; delegations?: unknown; ho
   if (holds !== undefined && !(Array.isArray(holds) && holds.every(text))) return false;
   if (delegations === undefined) return true;
   return Array.isArray(delegations) && delegations.every((item: Partial<Delegation> | null) =>
-    !!item && text(item.id) && item.request === work.id && text(item.from) && text(item.to) && (item.at === undefined || text(item.at)) && (item.parent === undefined || text(item.parent)) && (item.awaited === undefined || item.awaited === false) && (item.reading === undefined || item.reading === true) &&
+    !!item && text(item.id) && item.request === work.id && text(item.from) && text(item.to) && (item.at === undefined || text(item.at)) && (item.parent === undefined || text(item.parent)) && (item.awaited === undefined || item.awaited === false) && (item.reading === undefined || item.reading === true) && (item.turn === undefined || text(item.turn)) &&
     (item.settled === undefined || (text(item.settled.at) && ENDS.includes(item.settled.why) && (item.settled.ref === undefined || text(item.settled.ref)))));
 }

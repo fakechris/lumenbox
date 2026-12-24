@@ -2087,6 +2087,8 @@ export class Orchestrator {
     }
 
     if (only === undefined) for (const id of this.heldAnswers.release()) this.steps?.settleApproval(id);
+    // Which interrupted turns go on is decided: what a turn that does not had taken, and was owed no answer, ended with it.
+    if (only === undefined) this.bus.workAttention?.unresumed(id => this.bus.hasPendingResume(id) || this.bus.runsTurn(id) || [...this.parked.values()].some(turn => turn.id === id));
     return { resumed, abandoned, ...(parked > 0 ? { parked } : {}) };
   }
 

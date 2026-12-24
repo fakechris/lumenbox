@@ -17,7 +17,10 @@ export interface SettledMessage { id: string; fate: MessageFate }
 export class TurnCustody {
   private readonly fates = new Map<string, MessageFate>();
 
-  constructor(private readonly inbox: Inbox<InboundMessage> | undefined, private readonly inbound: readonly InboundMessage[]) {}
+  /** `turn`: the id of the turn these are for, once it has one — written with the start, so what the turn took can be found by it. */
+  constructor(private readonly inbox: Inbox<InboundMessage> | undefined, private readonly inbound: readonly InboundMessage[], private readonly turn: () => string | undefined = () => undefined,
+    /** With no inbox to mark a start in, the taking is said here instead: the same moment, kept by nothing but memory. */
+    private readonly unkept?: (messages: readonly InboundMessage[], turn: string | undefined) => void) {}
 
   /** Whether the turn has taken its messages as its own: its ledger names them, or it started on them at once. */
   get consumed(): boolean {
@@ -27,7 +30,7 @@ export class TurnCustody {
   /** The turn's record has the messages: they are the turn's from here, and a restart does not replay them. */
   consume(): void {
     const mine = this.inbound.filter(message => !this.fates.has(message.id));
-    this.inbox?.start(mine.map(message => message.admission));
+    if (this.inbox) this.inbox.start(mine.map(message => message.admission), this.turn()); else this.unkept?.(mine, this.turn());
     for (const message of mine) this.fates.set(message.id, { fate: "consumed" });
   }
 

@@ -60,5 +60,5 @@ export function isSideWork(focus: WorkAttention | undefined, agentId: string, me
 export function sideBatch(ready: readonly InboundMessage[]): InboundMessage[] {
   const first = ready[0];
   if (!first || first.childScope) return first ? [first] : [];
-  return ready.filter(message => !message.childScope && message.fromId === first.fromId && message.work?.id === first.work?.id);
+  return ready.filter(message => !message.childScope && message.fromId === first.fromId && message.work?.id === first.work?.id && message.work?.delegation === first.work?.delegation);
 }

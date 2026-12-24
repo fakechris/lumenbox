@@ -45,6 +45,7 @@ export function resumeMarkerOf(turn: InterruptedTurn) {
     attempt: turn.cleanExit ? turn.attempt : turn.attempt + 1,
     ...(turn.personCanAnswer === true ? { personCanAnswer: true as const } : {}),
     ...(turn.workId !== undefined ? { workId: turn.workId } : {}),
+    ...(turn.delegation !== undefined ? { delegation: turn.delegation } : {}),
     ...(turn.ending !== undefined ? { ended: turn.ending } : {}), // a turn that had answered is finished, not asked again (INV-2949)
   };
 }

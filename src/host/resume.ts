@@ -108,6 +108,8 @@ interface BeginRecord {
   recoveryOwner?: RecoveryOwner;
   routineRunId?: string;
   workId?: string;
+  /** The delegation the turn ran under, when it was a member's: what going on with it stands on, read back and never worked out again. */
+  delegation?: string;
   goal?: GoalMarker;
   /** How many attempts have already been made at the original work, including this one. */
   attempt: number;
@@ -244,6 +246,8 @@ export interface ResumeMarker {
   recoveryOwner?: RecoveryOwner;
   routineRunId?: string;
   workId?: string;
+  /** The delegation the turn ran under, when it was a member's: what going on with it stands on, read back and never worked out again. */
+  delegation?: string;
   personCanAnswer?: true;
   continues?: true;
   /** How the turn was ending when it was cut, when its closing had begun: `done` is finished, not run again. */
@@ -287,6 +291,8 @@ export interface InterruptedTurn extends Pick<BeginRecord, "principalId" | "pers
   recoveryOwner?: RecoveryOwner;
   routineRunId?: string;
   workId?: string;
+  /** The delegation the turn ran under, when it was a member's: what going on with it stands on, read back and never worked out again. */
+  delegation?: string;
   goal?: GoalMarker;
 }
 
@@ -336,6 +342,8 @@ export class TurnLedger {
     recoveryOwner?: RecoveryOwner;
     routineRunId?: string;
     workId?: string;
+    /** The delegation the turn ran under, when it was a member's: what going on with it stands on, read back and never worked out again. */
+    delegation?: string;
     goal?: GoalMarker;
     personCanAnswer?: boolean;
     attempt?: number;
@@ -366,7 +374,7 @@ export class TurnLedger {
       at: (options.now ?? new Date()).toISOString(), boot: this.boot,
       ...(options.resumeOf !== undefined ? { resumeOf: options.resumeOf } : {}),
       ...(options.recoveryOwner ? { recoveryOwner: options.recoveryOwner } : {}),
-      ...(options.routineRunId ? { routineRunId: options.routineRunId } : {}), ...(options.workId !== undefined ? { workId: options.workId } : {}),
+      ...(options.routineRunId ? { routineRunId: options.routineRunId } : {}), ...(options.workId !== undefined ? { workId: options.workId } : {}), ...(options.delegation !== undefined ? { delegation: options.delegation } : {}),
       ...(options.goal !== undefined ? { goal: options.goal } : {}),
       ...(options.personCanAnswer === true ? { personCanAnswer: true as const } : {}),
       attempt: options.attempt ?? 1,
@@ -565,7 +573,7 @@ export class TurnLedger {
           ...(record.contextEpoch !== undefined ? { contextEpoch: record.contextEpoch } : {}),
           ...(record.contextMode !== undefined ? { contextMode: record.contextMode } : {}),
           ...(record.recoveryOwner ? { recoveryOwner: record.recoveryOwner } : {}),
-          ...(record.routineRunId ? { routineRunId: record.routineRunId } : {}), ...(record.workId !== undefined ? { workId: record.workId } : {}),
+          ...(record.routineRunId ? { routineRunId: record.routineRunId } : {}), ...(record.workId !== undefined ? { workId: record.workId } : {}), ...(record.delegation !== undefined ? { delegation: record.delegation } : {}),
           ...(record.goal !== undefined ? { goal: record.goal } : {}),
           ...(record.personCanAnswer === true ? { personCanAnswer: true as const } : {}),
         });
