@@ -37,6 +37,7 @@ src/host/catalog-data/templates/legacy/private-*.lumenbox-template.json
 /docs/research/
 /scripts/research/
 /dist-app/
+/dist-npm/
 /design/
 
 # Build output: copied beside the bundle by scripts/copy-catalog-data.mjs.
