@@ -2434,20 +2434,22 @@ export const STEPS = [
       // The page is slow to read what was just sent, and the person scrolls up meanwhile with the wheel: the read coming back leaves them there (INV-3544).
       let held = 0, letGo; const released = new Promise(resolve => { letGo = resolve; }), hold = async route => { held++; await released; await route.continue(); };
       await c.page.route("**/api/transcript?*", hold);
-      await c.send(followup, followup);
-      await waitUntil("the read after sending held", async () => held > 0, 5000, 50);
-      const reader = () => c.page.evaluate(() => {
-        const view = document.getElementById("view"), top = view.getBoundingClientRect().top;
-        const node = [...view.querySelectorAll(".thread [data-entry-key]")].find(one => one.getBoundingClientRect().bottom > top + 1);
-        return { mode: chatScroll.mode, room: view.scrollHeight - view.clientHeight, at: `${node?.dataset.entryKey} ${node && Math.round((node.getBoundingClientRect().top - top) / 4)}` };
-      });
-      const over = await c.page.locator("#view").boundingBox();
-      await c.page.mouse.move(over.x + over.width / 2, over.y + over.height / 2);
-      await c.page.evaluate(() => { chat.jump = true; }); // still owed: a redraw since Send, for something else that arrived, pays it early
-      await c.page.mouse.wheel(0, -400); await c.page.waitForTimeout(300);
-      const scrolledTo = await reader();
-      letGo(); await c.idle(); await c.page.unroute("**/api/transcript?*", hold);
-      c.readerHeld = [scrolledTo, await reader()];
+      try {
+        await c.send(followup, followup);
+        await waitUntil("the read after sending held", async () => held > 0, 5000, 50);
+        const reader = () => c.page.evaluate(() => {
+          const view = document.getElementById("view"), top = view.getBoundingClientRect().top;
+          const node = [...view.querySelectorAll(".thread [data-entry-key]")].find(one => one.getBoundingClientRect().bottom > top + 1);
+          return { mode: chatScroll.mode, room: view.scrollHeight - view.clientHeight, at: `${node?.dataset.entryKey} ${node && Math.round((node.getBoundingClientRect().top - top) / 4)}` };
+        });
+        const over = await c.page.locator("#view").boundingBox();
+        await c.page.mouse.move(over.x + over.width / 2, over.y + over.height / 2);
+        await c.page.evaluate(() => { chat.jump = true; }); // still owed: a redraw since Send, for something else that arrived, pays it early
+        await c.page.mouse.wheel(0, -400); await c.page.waitForTimeout(300);
+        const scrolledTo = await reader();
+        letGo(); await c.idle();
+        c.readerHeld = [scrolledTo, await reader()];
+      } finally { letGo(); await c.page.unroute("**/api/transcript?*", hold); }
       await c.page.evaluate(() => { const view = document.getElementById("view"); scrollToEnd(view); });
       await waitUntil("follow-up reply visible", async () => c.page.evaluate(followup => {
         const messages = Array.from(document.querySelectorAll(".thread .msg, .thread .msg-me"));
@@ -2510,10 +2512,23 @@ export const STEPS = [
         return await c.page.evaluate(() => chatScroll.mode === "reading") && await chipAt() >= 0;
       }, 5000, 100);
       const chipTop = await chipAt();
+      // The card was seen to move here twice and never again under a trace (INV-3544): who moved the view is kept, for the message of the next time.
+      await c.page.evaluate(() => {
+        const view = document.getElementById("view"), own = Object.getOwnPropertyDescriptor(Element.prototype, "scrollTop"); window.walkMoves = [];
+        const note = what => window.walkMoves.push(`${Math.round(performance.now())} ${what} ${chatScroll.mode} jump=${chat.jump} height=${view.scrollHeight}/${view.clientHeight}`);
+        Object.defineProperty(view, "scrollTop", { configurable: true, get() { return own.get.call(this); }, set(value) {
+          const was = own.get.call(this); own.set.call(this, value);
+          note(`${Math.round(was)}->${Math.round(own.get.call(this))} by ${new Error().stack.split("\n").slice(2, 6).map(line => line.trim().split(" ")[1]).join("<")}`);
+        } });
+        window.walkScrolled = () => note(`scrolled to ${Math.round(view.scrollTop)}`);
+        view.addEventListener("scroll", window.walkScrolled);
+        note(`at ${Math.round(view.scrollTop)}`);
+      });
       await chip.click();
       await waitFor("the run on the right after its chip", pane, { state: "visible", timeout: 5000 });
       await c.page.waitForTimeout(200);
       c.chipMoved = [chipTop, await chipAt(), await c.page.evaluate(() => chat.conversation)];
+      c.chipMoves = await c.page.evaluate(() => { const view = document.getElementById("view"); delete view.scrollTop; view.removeEventListener("scroll", window.walkScrolled); return window.walkMoves; });
       // The conversation draws its cards again on its own, without the right side drawing: the new card is marked too.
       c.workerMarked = await c.page.evaluate(() => { const view = document.createElement("div"); renderThread(view); return view.querySelectorAll(".fork-chip .opened-mark").length; });
       c.workerSayHidden = !(await c.page.locator("#screen-say").isVisible());
@@ -2583,7 +2598,7 @@ export const STEPS = [
       ...want(c.workerAnchor?.beforeFollowupReply, "the worker pill moved below a later unrelated assistant reply"),
       ...want(new Set(c.besideMiddle).size === 1 && c.besideMiddle[0].includes('"main"'), `reading a run on the right moved the middle: ${c.besideMiddle.join(" / ")}`),
       ...want(inc(c.besideBackWords, c.t("ui.next.screen.out")) && c.besideReturned === true, `the run on the right has no way back to the list it was opened from: "${c.besideBackWords}"`),
-      ...want(c.chipMoved[2] === "main" && Math.abs(c.chipMoved[0] - c.chipMoved[1]) <= 4, `the run's chip did not stay where it was pressed: ${JSON.stringify(c.chipMoved)}`),
+      ...want(c.chipMoved[2] === "main" && Math.abs(c.chipMoved[0] - c.chipMoved[1]) <= 4, `the run's chip did not stay where it was pressed: ${JSON.stringify(c.chipMoved)}; what moved the view: ${JSON.stringify(c.chipMoves)}`),
       ...want(c.workerSayHidden === true, "a background run offers a box to write to it"),
       ...want(c.workerMarked === 1 && c.workerUnmarked === 0, `the chip is not marked exactly while its run is open: ${c.workerMarked}, ${c.workerUnmarked}`),
       ...want(inc(c.workerFileBack, c.workerTitle), `back from a file opened in the run does not name the run: "${c.workerFileBack}"`),
@@ -2599,6 +2614,55 @@ export const STEPS = [
       ...want(c.workerFileLinkAfterStop === c.workerPath && c.workerOpenedAfterStop === c.workerPath, "the file link was incomplete or unusable after Stop redrew the page"),
     ],
     note: () => "Stop acknowledgement/UI state only; process exit is runtime acceptance evidence",
+    needs: 0,
+  },
+  {
+    // INV-3544: Send asks for the end when it is answered, and an answer may come after the reply was read; a read further back asked for it too.
+    name: "what somebody went to while their message was being sent stays on screen, and so does what they read when older messages are read in",
+    act: async c => {
+      await c.open(); await until(c.page, () => c.page.evaluate(() => chat.loadedFor === chat.agentId), 10000, 50);
+      const lines = n => Array.from({ length: 8 }, (_, i) => `Synthetic place ${n}, line ${i + 1}.`).join("\n");
+      for (const n of [1, 2, 3]) { await c.send(lines(n)); await c.idle(); }
+      const at = key => c.page.evaluate(key => {
+        const view = document.getElementById("view"), top = view.getBoundingClientRect().top, nodes = [...view.querySelectorAll(".thread [data-entry-key]")];
+        const node = key ? nodes.find(one => one.dataset.entryKey === key) : nodes.find(one => one.getBoundingClientRect().bottom > top + 5 && one.getBoundingClientRect().top < top + view.clientHeight);
+        return { key: node?.dataset.entryKey, top: node ? Math.round(node.getBoundingClientRect().top - top) : null, left: view.scrollHeight - view.scrollTop - view.clientHeight, entries: chat.entries.length };
+      }, key);
+      let taken = 0, letGo; const released = new Promise(resolve => { letGo = resolve; });
+      const hold = async route => { const response = await route.fetch(); taken++; await released; await route.fulfill({ response }); };
+      await c.page.route("**/api/prompt", hold);
+      try {
+        await c.page.fill("#composer-text", lines(4)); await c.page.keyboard.press("Enter"); c.said.push(lines(4));
+        await until(c.page, async () => taken > 0, 10000, 25);
+        await until(c.page, c.quiet, 15000, 50); await c.page.waitForTimeout(500); // not idle(): that waits for the answer held here
+        // To an earlier request of theirs, by the list of what they asked.
+        await c.page.evaluate(words => {
+          const list = [...document.querySelectorAll(".thread details.fold")].find(one => one.querySelector(":scope > summary").textContent === words);
+          list.open = true; [...list.querySelectorAll("button")].at(-1).click();
+        }, await c.page.evaluate(() => t("ui.next.chat.yours", { n: chat.entries.filter(entry => entry.kind === "text" && entry.role === "user").length })));
+        await c.page.waitForTimeout(200);
+        const went = await at(); letGo();
+        await until(c.page, () => c.page.evaluate(() => !chatComposer.pending.size), 10000, 25); await c.idle();
+        c.wentTo = [went, await at(went.key)];
+      } finally { letGo(); await c.page.unroute("**/api/prompt", hold); }
+      // A conversation longer than what is read of it.
+      await c.page.evaluate(() => { chat.tail = 5; loadThread(); });
+      await until(c.page, () => c.page.evaluate(() => chat.entries[0]?.skipped > 0), 10000, 50);
+      const earlier = c.page.locator(".thread > button.elsewhere", { hasText: await c.page.evaluate(() => t("ui.next.chat.earlier", { n: chat.entries[0].skipped })) });
+      // Topics older than the first message read stand above the button: with it at the top of the view, what is on screen is what follows it.
+      await earlier.evaluate(node => node.scrollIntoView({ block: "start" })); await c.page.waitForTimeout(200);
+      const read = await at(); await earlier.click();
+      await until(c.page, async () => (await at()).entries > read.entries, 10000, 50); await c.page.waitForTimeout(300);
+      c.readBack = [read, await at(read.key)];
+      c.readNew = await c.page.evaluate(() => chatJump.unseen > 0 || document.getElementById("chat-jump").dataset.fresh === "1");
+      await c.page.evaluate(() => { chat.tail = 0; loadThread(); scrollToEnd(document.getElementById("view")); }); await c.idle();
+    },
+    // The same message, found both times: a missing one has no place to compare.
+    expect: async c => { const stayed = ([a, b]) => !!a.key && a.key === b.key && Number.isFinite(a.top) && Number.isFinite(b.top) && Math.abs(a.top - b.top) <= 4; return [
+      ...want(c.wentTo[0].left > 200 && stayed(c.wentTo), `the answer to what was sent took the person from the message they had gone to: ${JSON.stringify(c.wentTo)}`),
+      ...want(c.readNew === false, "the older messages read in are announced as new"),
+      ...want(c.readBack[0].left > 80 && c.readBack[1].entries > c.readBack[0].entries && stayed(c.readBack), `reading older messages in moved what was being read: ${JSON.stringify(c.readBack)}`),
+    ]; },
     needs: 0,
   },
   {

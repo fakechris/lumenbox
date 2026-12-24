@@ -202,8 +202,11 @@ function statusRow(entry) {
 function earlierRow(entry, conversation) {
   var more = el("button", "elsewhere", t("ui.next.chat.earlier", { n: entry.skipped }));
   more.addEventListener("click", function () {
+    if (typeof chatStay === "function") chatStay(); // in a topic as in the conversation
     if (conversation && conversation !== chat.conversation) { openTopic(conversation, false, ((chat.topics[conversation] || {}).tail || 400) * 4); return; }
-    chat.tail = (chat.tail || 400) * 4; chat.loadedFor = ""; loadThread();
+    // The same conversation, read further back: what is shown stays, and so does the place in it (INV-3544).
+    more.disabled = true;
+    chat.tail = (chat.tail || 400) * 4; loadThread();
   });
   return more;
 }
@@ -219,7 +222,8 @@ function askedList() {
     var key = entryKey(row.entry); // the message itself, wherever a longer read has put it (04-F7)
     go.addEventListener("click", function () {
       var node = Array.prototype.slice.call(document.querySelectorAll("[data-entry-key]")).filter(function (one) { return one.dataset.entryKey === key; })[0];
-      if (node) node.scrollIntoView({ block: "center" });
+      if (!node) return;
+      node.scrollIntoView({ block: "center" }); if (typeof chatStay === "function") chatStay();
     });
     if (row.entry.at) line.appendChild(el("span", "why", agoText(row.entry.at) + " "));
     line.appendChild(go); list.appendChild(line);

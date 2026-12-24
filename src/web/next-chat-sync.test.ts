@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import vm from "node:vm";
 import { NEXT_CHAT_JS } from "./next-chat-ui.ts";
+import { NEXT_DOCK_JS } from "./next-dock-ui.ts";
+import { NEXT_RESULT_JS } from "./next-result-ui.ts";
 
 const tick = () => new Promise<void>(resolve => setImmediate(resolve));
 const text = (value: string, through = 0) => ({ kind: "text", role: "assistant", text: value, executionId: "run", textThrough: through });
@@ -198,4 +200,25 @@ test("a read that answers after the person left replays nothing into the hidden 
   assert.equal(f.reads.length, 1);
   await f.snapshot(2, [text("A"), text("B", 1)], 1, false);
   assert.deepEqual(f.words(), ["A", "B"]); assert.equal(f.c.chat.live, null);
+});
+
+test("reading further back keeps the conversation shown and owes no jump to the end, also when the read fails (INV-3544)", async () => {
+  const f = fixture(); vm.runInContext(NEXT_RESULT_JS, f.c);
+  let press = () => {}; const button = { disabled: false, addEventListener(_: string, run: () => void) { press = run; } };
+  Object.assign(f.c, { el: () => button, t: (key: string) => key });
+  f.c.earlierRow({ skipped: 3 }, "main"); press();
+  assert.match(f.reads[0]!.url, /tail=1600/);
+  assert.deepEqual([f.c.chat.loadedFor, f.words(), button.disabled], ["ada", ["A"], true], "what is shown stays while it is read");
+  await f.rejectRead();
+  assert.deepEqual([f.c.chat.loadedFor, f.c.chat.jump, f.words()], ["ada", false, ["A"]]);
+  press(); await f.snapshot(1, [text("Older"), text("A")], 0);
+  assert.deepEqual([f.c.chat.jump, f.words()], [false, ["Older", "A"]]);
+});
+
+test("reading further back in a topic is staying there too: the answer to a message still being sent asks for no jump to the end (INV-3544)", () => {
+  const f = fixture(); vm.runInContext(NEXT_RESULT_JS + NEXT_DOCK_JS, f.c);
+  let press = () => {}; const asked: unknown[] = [];
+  Object.assign(f.c, { el: () => ({ addEventListener(_: string, run: () => void) { press = run; } }), t: (key: string) => key, openTopic: (...args: unknown[]) => { asked.push(args); } });
+  f.c.chat.jump = true; f.c.earlierRow({ skipped: 3 }, "topic-1"); press();
+  assert.deepEqual([f.c.chat.jump, f.c.chatScroll.left, asked.length, f.reads.length], [false, true, 1, 0]);
 });

@@ -657,7 +657,7 @@ function renderThread(view) {
   view.appendChild(thread);
   if (next.keptView) { restoreEdits(view, next.keptView); next.keptView = null; } // open what was open before anything measures (render)
   if (focusTopic(view)) {
-    chat.jump = false; // brought to the topic: a jump still owed would take them from it with the next redraw (INV-3544)
+    if (typeof chatStay === "function") chatStay(); // brought to the topic: a jump still owed would take them from it with the next redraw (INV-3544)
     focusAnchor(view);
     if (!chat.anchor) { chat.focus = ""; chat.focusAsked = ""; }
     return;
