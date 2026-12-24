@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { toolsFingerprintOf } from "./turn-review-input.ts";
+import { toolsFingerprintOf } from "./tool-fingerprint.ts";
 
 // Compare client-side fields, never infer token counts, rendering order or a provider cache miss.
 type Change = "system" | "toolSet" | "toolOrder" | "toolDefinition" | "keyOrder" | "choice" | "history" | "append" | "tailRemoved";

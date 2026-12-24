@@ -7,7 +7,7 @@ import { PrefixHistory } from "./cache-prefix.ts";
 import { ModelCalls } from "./model-calls.ts";
 import { captureStream, modelFetch } from "./model-capture.ts";
 import { OpenAIWireClient, toOpenAIRequest } from "./openai-wire.ts";
-import { toolsFingerprintOf } from "./turn-review-input.ts";
+import { toolsFingerprintOf } from "./tool-fingerprint.ts";
 
 useTempDirCleanup();
 const scope = { agentId: "a", conversation: "main", turnId: "t", workId: "w", executionId: "e",
