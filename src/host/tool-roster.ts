@@ -117,20 +117,22 @@ export function describeDeferred(deferred: readonly Anthropic.Tool[], input: { s
   return [`## ${BUILT_IN_SECTION} (${matching.length})`, ...matching.map(tool => `- ${tool.name}: ${firstSentence(tool.description ?? "")}`)].join("\n");
 }
 
-/**
- * The lookup pair as offered: nothing when nothing is behind it; otherwise `FindMcpTool` whose
- * description says what is there — `externalCount` services' tools when they are over budget,
- * the deferred built-ins by name — and `UseMcpTool` to call either kind.
- */
-export function lookupPair(externalCount: number, deferred: readonly Anthropic.Tool[], pending = false): Anthropic.Tool[] {
-  if (!pending && externalCount === 0 && deferred.length === 0) return [];
+/** Keep the live inventory visible only alongside an offered discovery tool. */
+export function catalogHint(externalCount: number, deferred: readonly Anthropic.Tool[], pending = false): string {
   const external = externalCount > 0 ? `${externalCount} tools from connected external services are available, too many to list in full here. ` : pending ? "External tools may finish connecting during this turn. " : "";
   const builtIn = deferred.length > 0 ? `${deferred.length} less-used built-in tools (${deferred.map(tool => tool.name).join(", ")}) are behind this pair as well. ` : "";
+  return external + builtIn;
+}
+
+/** With a volatile tail the changing inventory goes there, leaving the discovery schema stable. */
+export function lookupPair(externalCount: number, deferred: readonly Anthropic.Tool[], pending = false, inTail = false): Anthropic.Tool[] {
+  if (!pending && externalCount === 0 && deferred.length === 0) return [];
+  const lead = inTail ? "Search the current tool catalog, " : catalogHint(externalCount, deferred, pending) + "Search them with this, ";
   return [
     {
       name: "FindMcpTool",
       description:
-        `${external}${builtIn}Search them with this, then call one with \`UseMcpTool\`. No arguments lists everything ` +
+        `${lead}then call one with \`UseMcpTool\`. No arguments lists everything ` +
         "with a one-line description each; `pattern` filters by substring; `server` narrows to one service " +
         "(or `built-in`); `tool` returns that one tool's full description and input schema, which is what you need before calling it.",
       input_schema: {
@@ -158,6 +160,23 @@ export function lookupPair(externalCount: number, deferred: readonly Anthropic.T
       },
     },
   ];
+}
+
+/**
+ * Only reorder the tools left after all scope checks. Keep host order within each group.
+ * External discovery order can vary even for the same servers. Compare names by code unit
+ * so the machine locale cannot affect a request.
+ */
+export function orderChatTools(tools: readonly Anthropic.Tool[], external: readonly Anthropic.Tool[],
+  interactive: ReadonlySet<string>, silence: string): Anthropic.Tool[] {
+  const direct = new Set(external);
+  const group = (tool: Anthropic.Tool) => interactive.has(tool.name) || tool.name === silence ? 3
+    : direct.has(tool) ? 2 : GATEWAY_TOOLS.has(tool.name) ? 1 : 0;
+  return [...tools].sort((a, b) => {
+    const diff = group(a) - group(b);
+    if (diff || group(a) !== 2) return diff;
+    return a.name < b.name ? -1 : a.name > b.name ? 1 : 0;
+  });
 }
 
 /** The gateway does not change which concrete tool a call asks to execute. */

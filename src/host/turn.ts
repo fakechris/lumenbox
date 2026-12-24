@@ -184,7 +184,7 @@ import { deliveryReceipt, turnLimitReport, budgetWarning, replayNote, turnLimits
 import { LAST_DELIVERY_CALL, responseText } from "./turn-delivery.ts";
 import { writePathKey, writePaths } from "./write-path.ts";
 import { outboundRedactor, redactEvent, redactResult } from "./redact-outbound.ts";
-import { executionTarget, lookupPair, splitRoster, sharedRoutineScope } from "./tool-roster.ts";
+import { catalogHint, executionTarget, lookupPair, orderChatTools, splitRoster, sharedRoutineScope } from "./tool-roster.ts";
 import { ALL_MCP_TOOLS, isMcpEntry, narrowTools, toolAllowed } from "./scopes.ts";
 import { conversationIdFor, MAIN_CONVERSATION } from "../agents/registry.ts";
 import { effortConfig, summaryRuntimeFor, type Effort, type ProviderProfile } from "./provider.ts";
@@ -1838,9 +1838,8 @@ ${outcome.text}`;
   const home = registry.boxOf(agent.id), mcp = deps.templateSetup !== undefined || activeFork?.mode === "explore" ? undefined : deps.mcp?.forBox(home.id);
   const currentAllowedMcp = () => (mcp?.toolsFor(deps.bundles?.forBox(home)?.mcpServers) ?? []).filter(tool => toolAllowed(effectiveTools, tool.name) && (!routineScope || routineScope.has(tool.name)));
   const allowedMcp = currentAllowedMcp();
-  // Past a certain number they stop being a list and start being a document every turn pays
-  // for; then they go behind the lookup pair (tool-roster.ts), which is also where the less-used
-  // built-ins live (INV-1341). Offered whenever either kind is behind it.
+  // Large MCP lists use the same discovery pair as deferred built-ins.
+  const tailRoster = volatileInTail && conversation === MAIN_CONVERSATION && !audit && !bound;
   const mcpOverBudget = allowedMcp.length > TOOL_BUDGET_WARNING;
   const directMcp: Anthropic.Tool[] = mcpOverBudget
     ? []
@@ -1851,7 +1850,7 @@ ${outcome.text}`;
       }));
   const canDiscover = !effectiveTools || effectiveTools.some(t => t === ALL_MCP_TOOLS || isMcpEntry(t));
   const discovering = canDiscover && mcp?.pendingDiscovery?.(deps.bundles?.forBox(home)?.mcpServers);
-  const gatewayTools = (deferred: readonly Anthropic.Tool[]) => lookupPair(mcpOverBudget ? allowedMcp.length : 0, deferred, discovering);
+  const externalCount = mcpOverBudget ? allowedMcp.length : 0;
 
   if (routineScope !== undefined) {
     console.error(`[tools] ${agent.profile.name}: routine declared its tools; offering only ${[...routineScope].join(", ") || "none"}`);
@@ -1878,10 +1877,11 @@ ${outcome.text}`;
   const roster = applyRoutineOutboundRoster(baseRoster, routineOutcomeOffered &&
     (routineScope?.has(ROUTINE_OUTBOUND_TOOL) ?? routineRun.hostOutbound === true));
   const deferred = roster.deferred;
-  const tools: Anthropic.Tool[] = [...roster.resident, ...directMcp, ...gatewayTools(deferred)]
+  const scoped = [...roster.resident, ...directMcp, ...lookupPair(externalCount, deferred, discovering, tailRoster)]
     .filter(tool => routineAllowsGatewayTool(tool.name, routineScope, deferred))
     .filter(tool => !audit || AUDIT_READ_TOOLS.has(tool.name));
 
+  const tools = tailRoster ? orderChatTools(scoped, directMcp, PERSON_FACING_TOOLS, SILENCE_TOOL) : scoped;
   const rosterTools = [...tools, ...deferred];
   const readKept = rosterTools.some(tool => tool.name === "ReadKept");
   if (!audit && deps.hooks?.has("PreCompact")) {
@@ -1929,13 +1929,10 @@ ${outcome.text}`;
     promptParts.stable += routineRun.authority.text;
     system[0] = identity();
   }
-  // The per-turn reminder rides the API copy of the person's message only (docs/31 layer
-  // 2b): the transcript keeps what the person said, and a later replay re-appends nothing.
+  // The transcript keeps the person's words. Only the API copy carries these reminders.
   const opener = inbound.some(message => message.fromId === "user") ? turnReminderFor(provider.model, turnText, visibleSkillCount > 0) : undefined;
-  // The API copy of the turn's message: what was said, the standing-file diff (INV-777, given once,
-  // never replayed), then — without breakpoints — the volatile tier, then the reminder last, beside
-  // the request, as docs/31 measured. The transcript keeps only what the person said.
-  const sources = () => routineSources(history, policyView?.progressScope ? workId : undefined, rosterTools);
+  const catalog = tailRoster && tools.some(t => t.name === "FindMcpTool") ? "FindMcpTool: " + catalogHint(externalCount, deferred, discovering).trim() : undefined;
+  const sources = () => [routineSources(history, policyView?.progressScope ? workId : undefined, rosterTools), catalog].filter(Boolean).join("\n\n");
   const initialSources = sources();
   if (initialSources) {
     promptParts.volatile = initialSources + "\n\n" + promptParts.volatile;
