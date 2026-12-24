@@ -3955,7 +3955,7 @@ test("a reload stays on the computer and agent the person was on, and a new sign
   const location = { href: "http://box/?ui=next&view=work" };
   const history = { replaceState: (_s: unknown, _t: string, url: URL) => { location.href = String(url); } };
   const body = { dataset: {} as Record<string, string> };
-  const globals = (chat: Record<string, unknown>, view = "chat") => ({ PLACE_KEY: "lumen-place", next: { view }, chat, localStorage, location, history, document: { body }, JSON, URL });
+  const globals = (chat: Record<string, unknown>, view = "chat") => ({ PLACE_KEY: "lumen-place", next: { view }, chat, screen2: {}, sideAddress: () => {}, localStorage, location, history, document: { body }, JSON, URL });
   body.dataset.open = "1";
   pageFunction("rememberPlace", globals({ box: "shared", agentId: "ada" }))();
   assert.equal(location.href, "http://box/?ui=next&view=work&agent=ada", "an open conversation is named in the address; the rest of the address stays");
@@ -4711,7 +4711,7 @@ test("in-conversation entity pills, structured Review / Diff pane, and local hos
   assert.ok(cliHint && cliHint.text === "ui.local.cliFallback", "remote folder ask card shows CLI fallback hint");
 });
 
-test("inline parallel worker pills, idle background summary bar, and the head over a background run's own page (INV-2604, INV-3302)", async () => {
+test("inline parallel worker pills and the head over a background run's own page (INV-2604, INV-3302)", async () => {
   const { NEXT_FORK_JS } = await import("./next-fork-ui.ts");
   type Fake = {
     tag: string; cls: string; text: string; kids: Fake[]; attrs: Record<string, string>;
@@ -4753,7 +4753,6 @@ test("inline parallel worker pills, idle background summary bar, and the head ov
     };
     return node;
   };
-  const bgBar = makeEl("div", "bg-work-bar");
   const composerInput = makeEl("textarea");
   const posted: { url: string; body: unknown }[] = [];
   const transcriptUrls: string[] = [];
@@ -4798,14 +4797,14 @@ test("inline parallel worker pills, idle background summary bar, and the head ov
     el: makeEl,
     fold: fakeFold,
     linkifyWorkspacePaths: (target: Fake, boxId: string) => { linkedWorkspaceTargets.push({ target, boxId }); },
-    $: (id: string) => (id === "bg-work-bar" ? bgBar : id === "composer-text" ? composerInput : null),
+    $: (id: string) => (id === "composer-text" ? composerInput : null),
     t: (k: string, vars?: Record<string, unknown>) => (vars ? `${k}(${Object.values(vars).join(",")})` : k),
     tCount: (k: string, n: number, vars?: Record<string, unknown>) => `${k}:${n}:${vars?.titles ?? ""}`,
     clip: (s: string, n: number) => s.slice(0, n),
     chat, next: { view: "chat" }, screen2,
     watchOnly: () => false,
     render: () => {}, renderScreen: () => {}, toast: () => {}, failed: () => {},
-    chatTarget: () => '["ada","main"]', besideId: (...ids: string[]) => ids.join("/"), besideOwn: (id: string) => id.startsWith("fork/"),
+    chatTarget: () => '["ada","main"]', besideId: (...ids: string[]) => ids.join("/"), besideOwn: (id: string) => id.startsWith("fork/"), renderSideChips: () => {},
     setChatDraft: (_k: string, v: string) => { composerInput.value = v; },
     getJson: (url: string) => {
       transcriptUrls.push(url);
@@ -4894,18 +4893,7 @@ test("inline parallel worker pills, idle background summary bar, and the head ov
     { kind: "text", role: "assistant", text: "Correction received." },
   ];
 
-  // 2. Idle-turn background summary bar shows active runs + waiting pill + ready hint without blocking composer.
-  chat.live = { text: "Parent turn still running" };
-  (sandbox.renderBackgroundForkBar as () => void)();
-  assert.equal(bgBar.hidden, true, "the summary bar waits until the parent turn is idle");
-  chat.live = null;
-  (sandbox.renderBackgroundForkBar as () => void)();
-  assert.equal(bgBar.hidden, false);
-  assert.ok(bgBar.kids.some(k => k.cls === "bg-work-text" && k.text.includes("iOS flows")));
-  assert.ok(bgBar.kids.some(k => k.cls === "bg-work-wait" && k.text.includes("1")));
-  assert.ok(bgBar.kids.some(k => k.cls === "bg-work-hint"));
-
-  // 3. A chip opens the run's own page in the middle (INV-3302). Over its record stands what it is, what was handed to it,
+  // 2. A chip opens the run's own page in the middle (INV-3302). Over its record stands what it is, what was handed to it,
   // and Stop and Guide, each with a line saying what it does. How it did it is the thread's: there is no second list here.
   const openedPages: unknown[][] = [], openedChats: unknown[][] = [];
   Object.assign(sandbox, {
@@ -4973,12 +4961,11 @@ test("inline parallel worker pills, idle background summary bar, and the head ov
   const light = head({ id: "pw-7", child: "fork/main-7", title: "Row only", status: "running", light: true });
   assert.ok(!actsIn(light) && !JSON.stringify(light).includes("fork-pane-acts"), "no Stop and no Guide before the run's own record is read");
 
-  // 4. Settling remaining fork via SSE hides the background bar cleanly (no ghost running state).
+  // 4. Settling remaining fork via SSE is recorded at once.
   (sandbox.handleForkEvent as (ev: unknown) => boolean)({
     type: "fork_update", agentId: "ada", conversation: "main",
     fork: { id: "pw-2", child: "fork/main-2", parent: "main", brief: "Remaining iOS", title: "Remaining iOS", status: "done", lastAt: "2026-12-03T10:00:20Z" },
   });
-  assert.equal(bgBar.hidden, true);
   // A read of the page that left before that event and lands after it does not bring the run back (review of INV-3302):
   // the page showed "done", then the late snapshot said "running" and Stop appeared again.
   const installed = (sandbox.forksInstalled as (list: unknown[]) => { id: string; status: string }[])([

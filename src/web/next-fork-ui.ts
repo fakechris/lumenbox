@@ -28,15 +28,6 @@ export const NEXT_FORK_CSS = `
 .fork-chip[data-status="waiting"] .fork-chip-badge { background: var(--warn-soft); color: var(--warn); }
 .fork-chip[data-status="done"] .fork-chip-badge { background: var(--ok-soft); color: var(--ok); }
 .fork-chip[data-status="failed"] .fork-chip-badge, .fork-chip[data-status="stuck"] .fork-chip-badge, .fork-chip[data-status="fenced"] .fork-chip-badge { background: var(--bad-soft); color: var(--bad); }
-.bg-work-bar { flex: none; border-top: 1px solid var(--border); background: var(--surface); padding: 7px 24px; display: flex; align-items: center; gap: 10px; font-size: 12.5px; color: var(--soft); cursor: pointer; }
-.bg-work-bar:hover { background: var(--bg); }
-.bg-work-dots { display: inline-flex; gap: 3px; flex: none; }
-.bg-work-dots span { width: 5px; height: 5px; border-radius: 50%; background: var(--blue); animation: fork-pulse 1.4s infinite; }
-.bg-work-dots span:nth-child(2) { animation-delay: .2s; }
-.bg-work-dots span:nth-child(3) { animation-delay: .4s; }
-.bg-work-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.bg-work-wait { flex: none; font-size: 11.5px; font-weight: 600; padding: 1px 8px; border-radius: 999px; background: var(--warn-soft); color: var(--warn); }
-.bg-work-hint { flex: none; font-size: 11.5px; color: var(--muted); }
 .fork-pane { display: flex; flex-direction: column; gap: 8px; max-width: var(--thread, 720px); margin: 0 auto 14px; padding: 12px 14px; border: 1px solid var(--border); border-radius: 12px; background: var(--bg); box-sizing: border-box; }
 .fork-pane-top { display: flex; align-items: center; gap: 8px; }
 .fork-pane-top h3 { margin: 0; font-size: 15px; font-weight: 600; flex: 1; min-width: 0; overflow-wrap: anywhere; }
@@ -135,7 +126,7 @@ function handleForkEvent(event) {
     if (typeof sideOutStale === "function") sideOutStale(event.agentId); // the tab that lists every run sent out (next-side-tabs-ui.ts)
     if ((event.conversation || "main") !== chat.conversation) return false;
     upsertChatFork(event.fork);
-    if (next.view === "chat") { render(); renderBackgroundForkBar(); }
+    if (next.view === "chat") render();
     return true;
   }
   var conv = event.conversation || "";
@@ -144,10 +135,10 @@ function handleForkEvent(event) {
   if (!target) return false;
   if (event.type === "tool_start") {
     target.doing = forkDoingText(event.phrase) || event.tool || "";
-    if (next.view === "chat") { render(); renderBackgroundForkBar(); }
+    if (next.view === "chat") render();
   } else if (event.type === "turn_finished" || event.type === "turn_failed" || event.type === "turn_interrupted") {
     target.doing = "";
-    if (next.view === "chat") renderBackgroundForkBar();
+    if (next.view === "chat") renderSideChips();
   }
   return true;
 }
@@ -240,30 +231,6 @@ function renderConversationForkStrip(thread) {
   });
 }
 
-/** Quiet, non-blocking background activity bar above the composer when active forks exist. */
-function renderBackgroundForkBar() {
-  var bar = $("bg-work-bar");
-  forkOpenWanted(); // after the thread is drawn: what a press elsewhere asked this page to show
-  if (!bar) return;
-  var active = forksSent().filter(forkActive);
-  if (next.view !== "chat" || !chat.agentId || active.length === 0 || chat.live) {
-    bar.hidden = true;
-    bar.replaceChildren();
-    return;
-  }
-  bar.hidden = false;
-  bar.replaceChildren();
-  var dots = el("span", "bg-work-dots");
-  dots.appendChild(el("span")); dots.appendChild(el("span")); dots.appendChild(el("span"));
-  bar.appendChild(dots);
-  var titles = active.slice(0, 3).map(function (f) { return f.title || f.brief; }).join("、");
-  bar.appendChild(el("span", "bg-work-text", tCount("ui.next.fork.bgSummary", active.length, { titles: titles })));
-  var waiting = active.filter(function (f) { return f.status === "waiting"; });
-  if (waiting.length > 0) bar.appendChild(el("span", "bg-work-wait", t("ui.next.fork.bgWaiting", { n: waiting.length })));
-  bar.appendChild(el("span", "bg-work-hint", t("ui.next.fork.bgHint")));
-  bar.onclick = function () { openForkPage(waiting[0] || active[0]); };
-}
-
 /** A background run as the conversations list tells of it (a row under the conversation that sent it), in the shape a run's own record has. */
 function forkFromRow(row, parent, agentId) {
   return { id: row.forkId, child: row.id, agentId: agentId, parent: parent, title: row.title, brief: row.brief, status: row.status, reason: row.reason, waitingFor: row.waitingFor, lastAt: row.lastAt, light: true };
@@ -308,7 +275,7 @@ function stopForkFromPage(fork) {
     fork.doing = "";
     toast(t("ui.next.fork.stopped", { title: fork.title || fork.brief }));
     render();
-    renderBackgroundForkBar();
+    renderSideChips();
   }, function (error) {
     delete forkUi.stopping[fork.id];
     failed(error);

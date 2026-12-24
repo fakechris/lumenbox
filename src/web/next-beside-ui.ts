@@ -52,11 +52,11 @@ function besideAskId(asked) { return "ask:" + (asked.id || asked.toId + ":" + as
 /**
  * Opens a session on the right. "from" is the layer it was opened from inside of: it then goes on top of that one, and back
  * leads there. Opened from anywhere else it stands on its tab's list. The same session asked for again is the one already open.
- * "quiet" leaves the keyboard where it is: nobody pressed anything (a reload).
+ * "at" is the tab an address names (a reload): nobody pressed anything, so the keyboard stays where it is.
  */
-function besideOpen(agentId, conversation, about, from, quiet) {
+function besideOpen(agentId, conversation, about, from, at) {
   screenArrive();
-  var home = chat.agentId, inside = !!from && from.home === home && besideHolds(from), tab = inside ? from.tab : besideTabOf(conversation);
+  var home = chat.agentId, inside = !!from && from.home === home && besideHolds(from), tab = inside ? from.tab : at || besideTabOf(conversation);
   var stack = besideStack(home, tab), run = about && about.run ? String(about.run.run || "") : "", id = besideId(agentId, conversation, run);
   if (inside) stack.length = stack.indexOf(from) + 1;
   else stack.length = stack[0] && stack[0].id === id ? 1 : 0;
@@ -68,7 +68,7 @@ function besideOpen(agentId, conversation, about, from, quiet) {
     stack.push(layer);
     besideRead(layer);
   }
-  layer.focus = !quiet; layer.landed = false;
+  layer.focus = !at; layer.landed = false;
   if (typeof closePanel === "function" && typeof panel !== "undefined" && panel.taskId) closePanel(); // a work's panel stands where this is read
   screen2.open = true; screen2.tab = tab;
   renderScreen();

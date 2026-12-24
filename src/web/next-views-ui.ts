@@ -834,10 +834,10 @@ function comeBackWhenDue() {
 function writeViewAddress(view, pane, href) {
   var url = new URL(href || location.href, location.href), wasSettings = new URLSearchParams(location.search).get("view") === "settings";
   ["token", "agent", "conversation", "task", "view", "pane"].concat(view !== "settings" && url.searchParams.has("skillDraft") ? ["skillDraft", "source", "digest"] : []).forEach(function (key) { url.searchParams.delete(key); });
-  if (view !== "chat") url.searchParams.set("view", view); if (pane) url.searchParams.set("pane", pane);
+  sideForget(url); if (view !== "chat") url.searchParams.set("view", view); if (pane) url.searchParams.set("pane", pane);
   if (url.href === location.href) return;
   if (wasSettings || view === "settings") history.pushState(null, "", url);
-  else history.replaceState(null, "", url);
+  else history.replaceState(history.state, "", url);
 }
 
 function readViewAddress() {
@@ -876,7 +876,7 @@ function nextStart() {
   document.querySelectorAll("[data-nav]").forEach(function (button) {
     button.addEventListener("click", function () { navigateView(button.dataset.nav); });
   });
-  window.addEventListener("popstate", function () { readViewAddress(); renderOpenedView(); });
+  window.addEventListener("popstate", function () { if (sidePop()) return; readViewAddress(); renderOpenedView(); });
   // Clear the view route before chatStart's back handler returns to the agent list.
   $("back").addEventListener("click", function () {
     if (next.view === "chat") return;

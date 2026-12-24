@@ -76,20 +76,4 @@ function foldLinks(list, agentId) {
   var agent = next.agents[agentId || chat.agentId];
   if (agent && agent.boxId && typeof linkifyWorkspacePaths === "function") linkifyWorkspacePaths(list, agent.boxId, agentId);
 }
-
-/** What is open on the right, in the address, so a reload stays in it: the conversation, whose it is where not the agent's own, and for one run its task and its id. */
-function sessionAddress(url) {
-  var top = besideShown(), at = top || screen2.wanted;
-  if (!at) return;
-  url.searchParams.set("session", at.conversation);
-  if (at.agentId !== chat.agentId) url.searchParams.set("of", at.agentId);
-  var routine = at.about.routine;
-  if (at.about.run && routine) { url.searchParams.set("routine", routine.slug || ""); url.searchParams.set("box", routine.boxId || ""); url.searchParams.set("run", at.about.run.run); }
-}
-/** Read once at the start, and opened when the agents are known (screenArrive): the agent's main conversation in the middle, and this on the right. */
-function sessionFromAddress() {
-  var params = new URLSearchParams(location.search), session = params.get("session") || params.get("conversation"), run = params.get("run"), slug = params.get("routine");
-  if (!besideOwn(session)) return;
-  screen2.wanted = { agentId: params.get("of") || chat.agentId, conversation: session, about: run && slug ? { routine: { slug: slug, boxId: params.get("box") || "" }, run: { run: run } } : {} };
-}
 `;
