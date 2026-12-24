@@ -274,6 +274,7 @@ function besideHead(layer) {
 }
 /** Brings what opened this into view in the middle, and marks it for a moment. Nothing else of the middle changes. */
 function besideLocate(layer) {
+  sideAway();
   var view = $("view"), node = Array.prototype.filter.call(view.querySelectorAll("[data-opens]"), function (one) { return besideIs(layer, one.dataset.opens); })[0];
   if (!node) { toast(t("ui.next.screen.locateGone")); return; }
   node.scrollIntoView({ block: "center" });

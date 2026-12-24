@@ -75,13 +75,17 @@ function sideOpenWanted(want) {
 /** How many steps back there are on the right. A file opened from a session has that session under it. */
 function sideDepth() {
   if (!screen2.open || next.view !== "chat" || !next.agents[chat.agentId]) return 0;
-  if (screen2.tab !== "files") return besideStack(chat.agentId, screen2.tab).length;
-  if (!sideHolds(chat.agentId, "files")) return 0;
+  var under = screen2.over ? 1 : 0; // over the conversation, leaving it is a step too
+  if (screen2.tab !== "files") return under + besideStack(chat.agentId, screen2.tab).length;
+  if (!sideHolds(chat.agentId, "files")) return under;
   var via = fileVia();
-  return 1 + (via ? besideStack(via.home, via.tab).indexOf(via) + 1 : 0);
+  return under + 1 + (via ? besideStack(via.home, via.tab).indexOf(via) + 1 : 0);
 }
-/** One step back on the right, the same as its own back button. */
-function sideStep() { if (screen2.tab === "files") closeScreenFile(); else besideBack(); }
+/** One step back on the right, the same as its own back button: out of what is open, and from a list that covers the conversation, back to that. */
+function sideStep() {
+  if (!sideHolds(chat.agentId, screen2.tab)) { screen2.open = false; renderScreen(); }
+  else if (screen2.tab === "files") closeScreenFile(); else besideBack();
+}
 
 /** Makes the browser's history as deep as the pane is. True while an entry is being taken off: the address is then of the entry being left, and waits. */
 function sideHistory() {

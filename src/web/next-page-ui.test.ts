@@ -1083,7 +1083,7 @@ test("a look clears the count: a fresh read on screen, a click on the loaded con
 
   // The click on the agent whose conversation is already loaded.
   const looked: unknown[] = [];
-  const openChat = pageFunction("openChat", {
+  const openChat = pageFunction("openChat", { sideAway: () => {},
     setChatTarget: storeFunctions({ chat: { agentId: "ada" } }).setChatTarget, chat: { agentId: "ada", find: "" }, next: { view: "chat", agents: { ada: { id: "ada" } } }, $: () => ({ hidden: false, value: "" }), document: { body: { dataset: {} } },
     selectView: () => {}, writeViewAddress: () => {}, firstScreenSee: () => {}, render: () => {}, seeChat: (force: boolean) => looked.push(force),
   }) as (id: string) => void;

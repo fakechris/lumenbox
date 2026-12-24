@@ -2999,6 +2999,73 @@ export const STEPS = [
     needs: 0,
   },
   {
+    // INV-3535: the three widths. Wide, both sides keep a width to read at and the right can take what the middle does not
+    // need; narrow, the right lies over the conversation and back leads out to it, the same conversation at the same place.
+    name: "at 1440, 1100 and 800 wide the page fits, the line over the conversation is one line and the box to write in is there; at 800 a run covers the conversation and back uncovers it as it was",
+    act: async c => {
+      const shot = async what => { if (process.env.WALK_SHOTS) await c.page.screenshot({ path: `${process.env.WALK_SHOTS}/${c.lang}-${what}.png` }); };
+      const size = c.page.viewportSize(), aside = c.page.locator("#screen-body"), chip = c.page.locator(".thread .fork-chip").first();
+      const ready = () => until(c.page, async () => c.page.evaluate(() => chat.loadedFor === chat.agentId), 15000, 50);
+      const seen = () => c.page.evaluate(() => {
+        const box = selector => document.querySelector(selector).getBoundingClientRect(), bar = box("main > header.bar"), title = box("#view-title"), say = box("#composer-text"), main = box("main"), right = box("#screen");
+        const at = document.elementFromPoint(say.x + say.width / 2, say.y + say.height / 2);
+        return { fits: document.documentElement.scrollWidth <= innerWidth, bar: Math.round(bar.height), title: Math.round(title.height), say: say.width > 200 && say.bottom <= innerHeight && at?.id === "composer-text", main: Math.round(main.width), right: Math.round(right.width),
+          cut: [...document.querySelectorAll("#screen-body .thread .msg")].filter(node => node.scrollWidth > node.clientWidth + 1).length, over: document.body.dataset.sideOver === "1" };
+      });
+      try {
+        await c.open(); await ready();
+        // A long name and a long account of what it does, the pair that used to wrap and push the buttons out.
+        const long = () => c.page.evaluate(() => { document.getElementById("view-title").textContent = "Ada the keeper of the sample ledgers"; document.getElementById("view-hint").textContent = "Reads, sorts and reports the fictional sample files of this walk ".repeat(4); });
+        c.widths = {};
+        for (const width of [1440, 1100, 800]) {
+          await c.page.setViewportSize({ width, height: 900 }); await c.page.waitForTimeout(150);
+          await long(); const closed = await seen(); await shot(`${width}-closed`);
+          await chip.scrollIntoViewIfNeeded();
+          const place = () => c.page.evaluate(() => JSON.stringify([chat.agentId, chat.conversation, document.getElementById("view").scrollTop])), before = await place();
+          await chip.click(); await aside.locator(".fork-pane").waitFor(); await c.page.waitForTimeout(150);
+          await long(); const open = await seen(); await shot(`${width}-open`);
+          c.widths[width] = { closed, open };
+          if (width === 1440) {
+            await c.page.locator("#screen-wide").click(); c.widths.wide = await seen(); await shot("1440-wide");
+            await c.page.reload(); await ready(); await aside.locator(".fork-pane").waitFor();
+            c.widths.wideKept = await seen();
+            await c.page.locator("#screen-wide").click(); c.widths.back = await seen();
+          }
+          if (width === 800) {
+            c.coverSteps = [await c.page.locator("#screen-back").isVisible()];
+            await aside.locator(".beside-back").click();
+            c.coverSteps.push(await aside.locator(".side-tab").isVisible(), await c.page.locator("#screen-back").isVisible());
+            await c.page.locator("#screen-back").click();
+            c.coverSteps.push(await c.page.locator("#screen").isVisible());
+            c.coverPlace = [before, await place()];
+            await until(c.page, () => c.page.evaluate(() => !screen2.popping), 3000, 50);
+            await chip.click(); c.coverAgain = await until(c.page, () => aside.locator(".fork-pane").isVisible(), 5000, 50);
+            await c.page.goBack(); await until(c.page, () => aside.locator(".side-tab").isVisible(), 5000, 50); await c.page.goBack();
+            c.coverBrowserBack = await until(c.page, async () => !await c.page.locator("#screen").isVisible(), 5000, 50) && await c.page.evaluate(() => chat.conversation === "main" && next.view === "chat");
+          } else await c.page.locator("#screen-close").click();
+        }
+      } finally {
+        await c.page.evaluate(() => localStorage.removeItem("lumen-side-wide"));
+        await c.page.setViewportSize(size); await c.open();
+      }
+    },
+    expect: async c => {
+      const each = [1440, 1100, 800].flatMap(width => [["closed", width, c.widths[width].closed], ["open", width, c.widths[width].open]]), said = JSON.stringify(c.widths);
+      return [
+        ...want(each.every(([, , at]) => at.fits), `the page is wider than the window: ${said}`),
+        ...want(each.every(([, , at]) => at.bar <= 60 && at.title <= 30), `the line over the conversation is not one line: ${said}`),
+        ...want(each.every(([what, width, at]) => at.say || what === "open" && width === 800), `the box to write in is not there to use: ${said}`),
+        ...want(!c.widths[1440].open.over && !c.widths[1100].open.over && c.widths[800].open.over, `the right side lies over the conversation at the wrong widths: ${said}`),
+        ...want([c.widths[1440].open, c.widths[1100].open, c.widths.wide].every(at => at.main >= 420 && at.right >= 360 && at.cut === 0), `a side is narrower than it can be read at, or cuts its words: ${said}`),
+        ...want(c.widths.wide.right > c.widths[1440].open.right + 80 && c.widths.wideKept.right === c.widths.wide.right && c.widths.back.right === c.widths[1440].open.right, `widening did not widen, was not kept over a reload, or did not go back: ${said}`),
+        ...want(JSON.stringify(c.coverSteps) === "[false,true,true,false]", `back did not lead from the run to its list and then to the conversation: ${JSON.stringify(c.coverSteps)}`),
+        ...want(c.coverPlace[0] === c.coverPlace[1], `the conversation under it was not as it was left: ${c.coverPlace.join(" / ")}`),
+        ...want(c.coverAgain === true && c.coverBrowserBack === true, `the card did not open it again, or the browser's back did not lead to the conversation: ${JSON.stringify([c.coverAgain, c.coverBrowserBack])}`),
+      ];
+    },
+    needs: 0,
+  },
+  {
     // INV-3302: a run is a session. Its page has no buttons of its own; what a person wants of it they say there, and what
     // they type there is that conversation's, not the main one's.
     name: "a failed run's page says what went wrong, offers no button of its own, and keeps what is typed there apart from the main conversation",
