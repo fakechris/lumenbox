@@ -238,7 +238,10 @@ installers with three packages in node_modules and every new user's first launch
    log in the run directory. A defect the walk sees and that is already reported is said as
    `KNOWN` in the step that sees it (`known:` in the step table) and does not fail the run; once
    fixed, the step passes plainly and the `known:` line goes. `RELEASE_CHECK_SKIP_WALK=1` only
-   where another step ran it (CI's `check` job runs it right after the layout check). To see that
+   where another step ran it: CI walks it in two jobs beside the layout check (`--part 1/2`, `--part 2/2`,
+   INV-3539), and `walk-parts` fails unless every step ran in one of them and only one, in each language.
+   The second half begins at the step marked `partStart`, on a fresh server, so a step from there on may
+   not need what an earlier one left behind. To see that
    it still catches what it was written for, run it against the 0.4.14 tag with
    `npm run walk -- --root <a detached worktree of v0.4.14 with node_modules linked>`.
 3. **Build the app** (`npm run dist:mac`, …), and upload only artifacts the check above

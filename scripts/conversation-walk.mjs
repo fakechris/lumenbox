@@ -14,6 +14,8 @@
  *   npm run walk -- --out <dir>         where a failing step leaves its screenshot and page text (default: a temp dir)
  *   npm run walk -- --serial            one language after the other (default: both at once, each on its own server)
  *   npm run walk -- --only <regex>      only the steps whose names match (to look into one; a release runs them all)
+ *   npm run walk -- --part 1/2          one of the two parts CI walks in two jobs (lib/walk-parts.mjs)
+ *   npm run walk -- --summary <file>    writes what was walked, as JSON, for scripts/walk-parts.mjs
  *
  * Prints one line per step; on a failure, which step, what was expected and what was seen, and exits 1.
  */
@@ -22,16 +24,22 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { invariants, read, settle, until } from "./lib/walk-page.mjs";
+import { LANGS, walkGroups } from "./lib/walk-parts.mjs";
 import { SAYS, WORDS } from "./lib/walk-script.mjs";
 import { launchBrowser, startFixture } from "./lib/walk-server.mjs";
 import { STEPS } from "./lib/walk-steps.mjs";
+import { parseShard } from "./test-shards.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const arg = name => { const at = process.argv.indexOf(name); return at > 0 ? process.argv[at + 1] : undefined; };
 const root = resolve(arg("--root") ?? join(here, ".."));
-const langs = arg("--lang") ? [arg("--lang")] : ["zh", "en"];
+const langs = arg("--lang") ? [arg("--lang")] : LANGS;
 /** --only <regex>: just the steps whose names match, for finding out why one failed. A release runs them all. */
 const only = arg("--only") ? new RegExp(arg("--only")) : undefined;
+const part = parseShard(arg("--part"));
+if (process.argv.includes("--part") && !part) { console.error("--part takes 1/2 or 2/2"); process.exit(2); }
+/** What was walked, for --summary: each step in each language, and how it went. */
+const walked = [];
 /**
  * Where a failure leaves its screenshot and page text: --out, or a temporary directory made on the first failure — never before,
  * so a walk that passes, is stopped (Ctrl-C, SIGTERM) or crashes leaves no empty directory behind, as every one of them used to.
@@ -158,8 +166,9 @@ async function walk(lang, browser, words, steps, env) {
   try {
     await c.open();
     for (const step of steps) {
-      if (step.when && !step.when(c)) { console.log(`  skip ${lang} ${step.name} (this tree has no such thing)`); continue; }
-      const at = Date.now();
+      if (step.when && !step.when(c)) { console.log(`  skip ${lang} ${step.name} (this tree has no such thing)`); walked.push({ lang, step: step.name, outcome: "skipped" }); continue; }
+      const at = Date.now(), entry = { lang, step: step.name, outcome: "failed" };
+      walked.push(entry);
       try { await step.act(c); } catch (error) {
         failures.push({ step: step.name, problems: [String(error.message ?? error).split("\n")[0]] });
         console.log(`  FAIL ${lang} ${step.name}\n       could not do it: ${String(error.message ?? error).split("\n")[0]}`);
@@ -169,6 +178,7 @@ async function walk(lang, browser, words, steps, env) {
       if (step.said) c.said.push(step.said(c));
       let ok = await check(step, "");
       if (ok && step.reload) { await c.open(); ok = await check(step, ` (after a reload ${step.reload})`); }
+      if (ok) entry.outcome = "ok";
       const known = ok && step.known ? step.known(c) : undefined;
       if (known) { console.log(`  KNOWN ${lang} ${step.name}: ${known}`); knownSeen.push(`${lang}: ${step.name}: ${known}`); continue; }
       if (ok) console.log(`  ok   ${lang} ${step.name}${step.reload ? ` · reloaded ${step.reload}` : ""}${step.note ? ` · ${step.note(c)}` : ""} (${((Date.now() - at) / 1000).toFixed(1)} s)`);
@@ -197,11 +207,9 @@ let failed = 0;
 const knownSeen = [];
 try {
   console.log(`conversation walk: ${root}`);
-  const steps = STEPS.filter(step => !only || only.test(step.name));
   // Scenarios that change the installation or preseed its work run in their own fixture.
-  for (const [group, env] of [[steps.filter(step => !step.budgetFixture && !step.replyFixture && !step.memberFixture && !step.closeWaitFixture)],
-    [steps.filter(step => step.budgetFixture)], [steps.filter(step => step.replyFixture), { WALK_REPLY_FIXTURE: "1" }],
-    [steps.filter(step => step.memberFixture)], [steps.filter(step => step.closeWaitFixture), { WALK_CLOSE_WAIT_FIXTURE: "1" }]]) {
+  for (const [all, env] of walkGroups(STEPS, part)) {
+    const group = all.filter(step => !only || only.test(step.name));
     if (group.length === 0) continue;
     // The two languages at once, each on its own server and home. --serial walks one after the other.
     if (process.argv.includes("--serial")) for (const lang of langs) failed += (await walk(lang, browser, words, group, env)).length;
@@ -212,4 +220,8 @@ for (const line of knownSeen) console.log(`known defect, not a failure of this w
 console.log(`conversation walk: ${failed ? `${failed} failure(s); see ${outDir()}` : "passed"} in ${((Date.now() - began) / 1000).toFixed(0)} s`);
 // What it leaves on disk, said: the evidence of a failure where it was asked to be or made, or nothing at all.
 console.log(made !== "" ? `conversation walk: left ${made} (what the failures looked like)` : "conversation walk: left nothing behind");
+if (arg("--summary")) {
+  mkdirSync(dirname(resolve(arg("--summary"))), { recursive: true });
+  writeFileSync(arg("--summary"), `${JSON.stringify({ part: part ?? { index: 1, total: 1 }, failed, seconds: Math.round((Date.now() - began) / 1000), walked }, null, 1)}\n`);
+}
 process.exit(failed ? 1 : 0);

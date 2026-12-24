@@ -1726,6 +1726,8 @@ export const STEPS = [
   },
   {
     name: "Remind me later on a request: nobody is woken and the card is gone until then",
+    // CI walks the main conversation in two jobs, and the second starts here on a fresh server (walk-parts.mjs, INV-3539).
+    partStart: true,
     act: async c => {
       await c.send(c.w.later); await until(c.page, async () => !!(await c.seen()).needPill, 15000); await c.idle(); await c.openNeed();
       const about = async () => (await c.fetchTurns()).filter(([said]) => said.includes(c.w.later)).reduce((n, [, k]) => n + k, 0);
