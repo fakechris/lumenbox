@@ -111,10 +111,11 @@ function besideBack() {
   renderScreen();
 }
 
-/** The timed task a session is of: what it was opened with, and its name once the schedules are read. */
+/** The timed task a session is of: what it was opened with, and its name once the schedules are read, which a reload has not done. */
 function besideRoutine(layer) {
   var had = layer.about.routine || { slug: layer.conversation.split("/").slice(1).join("/") };
   if (had.name) return had;
+  if (!settings.routines) sideRoutinesRead({ id: layer.home });
   var known = (settings.routines || []).filter(function (row) { return row.slug === had.slug && (!had.boxId || !row.boxId || row.boxId === had.boxId); })[0];
   return known ? layer.about.routine = Object.assign({}, known, had) : had;
 }

@@ -516,6 +516,11 @@ test("an address that names a request beside something that is not its work show
   assert.equal(own.asked.some(path => path.includes("heard=")), false);
   const ran = page("?agent=sec&side=routines&session=routine%2Fstock&routine=stock&box=b1&run=r1&asked=m1"); ran.run(request);
   await ran.answer({ entries: [], run: HOST_RUN }); plain(ran, "Stock check · @08:00");
+  // After a reload nobody has read the schedules: the page asks for them, once, to say its name.
+  const fresh = page("?agent=sec&side=routines&session=routine%2Fstock&asked=m1"); fresh.run("settings.routines = null; installAutomations = function (got) { settings.routines = got.schedules; }"); fresh.run(request); fresh.run("renderScreen()");
+  assert.equal(fresh.asked.filter(path => path === "/api/schedules").length, 1);
+  fresh.answers[fresh.asked.indexOf("/api/schedules")]!.done({ schedules: [{ slug: "stock", name: "Stock check", runnerId: "sec" }] }); await fresh.settle();
+  plain(fresh, "Stock check");
   // The same under something else.
   const under = page(`?agent=sec&side=routines&session=fork%2Fb&under=${encodeURIComponent(JSON.stringify([{ session: "routine/stock", asked: "m1" }]))}`); under.run(request);
   under.back(); await under.settle(); plain(under, "Stock check");
