@@ -1295,7 +1295,7 @@ async function runContextTurn(agent: AgentRecord, inbound: readonly InboundMessa
     throw new Error("The admitted task binding is no longer valid; no task tool was dispatched.");
   if (!executionCheck.current()) throw new TurnAborted();
   const progressAccess = { agent: (id: string) => registry.has(id) && registry.boxOf(id).id === registry.boxOf(agent.id).id, box: (id: string) => id === registry.boxOf(agent.id).id };
-  let progressContext = openProgressContext(deps.tasks, taskBinding, { agentId: agent.id, conversation, turnId, executionId, boxId: registry.boxOf(agent.id).id, workId, access: progressAccess, resuming: !!deps.resumeOf });
+  let progressContext = openProgressContext(deps.tasks, taskBinding, { agentId: agent.id, conversation, turnId, executionId, boxId: registry.boxOf(agent.id).id, workId, ...(work?.delegation !== undefined ? { delegation: work.delegation } : {}), access: progressAccess, resuming: !!deps.resumeOf });
   // Built once, here: the only place that knows all four things an aside is attributed to.
   let recoveries: ModelRetries;
   let asideCost = 0;

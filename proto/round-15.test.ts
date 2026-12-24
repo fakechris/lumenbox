@@ -101,7 +101,12 @@ test("while something a delegation started is running, what its member says is p
   assert.ok(h.focus.byId(s.id)!.awaiting.includes("bo"), "the request still waits for bo");
   h.focus.release(bo.work!, "job-1");
   assert.deepEqual(delegations().map(d => d.settled?.why), [undefined], "the job ending settles nothing either: its member has not said what came of it");
-  // The turn the job's end opens read no ask; what it sends back answers the delegation its stamp names.
+  // Ended is not known: until what came of it has been kept for bo and bo's turn has taken it, bo still only reports.
+  assert.match(h.bus.send({ fromId: "bo", toId: "ada", text: "it stopped, I have not seen the outcome", work: bo.work!, answering: [bo.id] }), /^Recorded/);
+  assert.deepEqual(delegations().map(d => d.settled?.why), [undefined]);
+  h.bus.sendFromUser("bo", "exit 0", { conversation: "main", work: bo.work!, execution: { kind: "derived", source: "job", id: s.id }, steerable: false, lane: "background", synthetic: true, origin: "host:jobs", jobBatch: { work: bo.work!, receipts: [{ jobId: "job-1", note: "exit 0" }] } } as never);
+  take(h, "bo");
+  // The turn the job's outcome opens read no ask; what it sends back answers the delegation its stamp names.
   assert.match(h.bus.send({ fromId: "bo", toId: "ada", text: "built and verified", work: bo.work!, answering: ["the-job-note"] }), /^Recorded/);
   const last = h.inbox.pending().filter(row => row.agentId === "ada").at(-1)!;
   assert.deepEqual([last.message.settles?.delegations, last.message.progress], [[bo.id], undefined]);

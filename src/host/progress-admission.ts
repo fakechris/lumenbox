@@ -19,7 +19,7 @@ export function admitProgressMessage(tasks: TaskStore | undefined, agentId: stri
 }
 
 export function progressContext(tasks: TaskStore | undefined, binding: TaskBinding | undefined, input: {
-  agentId: string; conversation: string; turnId: string; executionId: string; boxId?: string; workId: string; resuming?: boolean; access?: import("./task-progress.ts").ProgressSourceAccess;
+  agentId: string; conversation: string; turnId: string; executionId: string; boxId?: string; workId: string; delegation?: string; resuming?: boolean; access?: import("./task-progress.ts").ProgressSourceAccess;
 }): ProgressContext | undefined {
   if (!tasks || !binding?.progressAdmission) return undefined;
   return tasks.progress.open({ ...input, taskId: binding.taskId, admission: binding.progressAdmission, role: binding.role,

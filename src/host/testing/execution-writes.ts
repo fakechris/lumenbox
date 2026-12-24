@@ -103,7 +103,8 @@ export async function captureWrites(sites: Site[], cut: (site: string) => void, 
           const helper = frames[0]?.includes("/host/jsonl.ts:");
           const archive = helper && key === "appendFileSync" && frames[1]?.includes("/host/jsonl.ts:");
           const writer = archive ? "archiveSettled" : helper && key === "fsyncSync" ? "appendLineDurably" : helper && key === "appendFileSync" ? "appendLine" : key;
-          const location = frames[archive ? 2 : helper ? 1 : 0]?.match(/.*\/src\/(.+\.ts):(\d+):(\d+)\)?$/);
+          // The production call is the first frame outside the helper file, however many of its own functions the helper goes through.
+          const location = (helper ? frames.find(frame => !frame.includes("/host/jsonl.ts:")) : frames[0])?.match(/.*\/src\/(.+\.ts):(\d+):(\d+)\)?$/);
           if (location) {
             const [, file, line, col] = location;
             const site = sites.find(s => s.file === file && s.method === writer && s.line === Number(line) && s.first <= Number(col) && s.last >= Number(col));

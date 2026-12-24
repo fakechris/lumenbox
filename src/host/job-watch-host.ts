@@ -113,6 +113,8 @@ export function createJobWatch(host: WatchHost, box: JobWatchDeps["box"],
       if (commands?.length) host.pendingWork?.commit(commands.map(row => ({ id: row.id, how: "unknown", why: "Process exit observed; business result not verified" })));
     },
     isCancelled: id => !!host.bus.workAttention?.cancelled(id),
+    // No outcome will reach its member: the job no longer keeps that member's word from being its answer.
+    gone: job => { if (job.work) host.bus.workAttention?.job(job.work, job.jobId, "taken", "gone"); },
     started: job => { if (job.work) host.bus.workAttention?.hold(job.work, job.jobId); },
     released: job => { if (job.work) { host.bus.workAttention?.release(job.work, job.jobId); again(job.work.id); } },
     ended: (job, end) => noteJobEnd(host.exceptions, job, end),

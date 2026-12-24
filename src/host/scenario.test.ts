@@ -626,14 +626,14 @@ test("a new install work excludes tool calls and peer instructions from a mixed 
   episode.cleanup();
 });
 
-test("a collaborator's asynchronous string workId callback advances the owner's request (INV-1797)", async () => {
+test("a collaborator's background job, reporting under the delegation it was started on, advances the owner's request once its member has read the outcome (INV-1797)", async () => {
   const {JobWatch}=await import("./job-watch.ts"), {WorkAttention}=await import("../agents/work-attention.ts");
   const focus=new WorkAttention();let finishJob!:()=>void, zedRounds=0, miaRounds=0, received=false;
   const completion=new Promise<void>(resolve=>{finishJob=resolve;});
   const episode=await runEpisode({workAttention:focus,team:[{name:"Mia"},{name:"Zed"}],says:[],
     box:{waitForJob:(async()=>{await completion;return {running:false,exit_code:0,log_path:"/job.log",tail:"PACKAGE_JOB_FINISHED"};}) as never},
     jobWatch:({bus,box})=>{box.exec=(async()=>({stdout:"",stderr:"",exit_code:0,still_running:{job_id:"peer-job",pid:1,log_path:"/job.log"}})) as never;
-      return new JobWatch({box:()=>box as never,mergeMs:1,log:()=>{},started:job=>{if(job.work)focus.hold(job.work,job.jobId);},released:job=>{if(job.work)focus.release(job.work,job.jobId);},wake:async(agent,conversation,text,work)=>{bus.deliverSystem(agent,text,conversation,work?.id,undefined,undefined,undefined,{delegation:work?.delegation});}});}, // by the request's id and the delegation the job ran under: a member's is never looked for
+      return new JobWatch({box:()=>box as never,mergeMs:1,log:()=>{},started:job=>{if(job.work)focus.hold(job.work,job.jobId);},released:job=>{if(job.work)focus.release(job.work,job.jobId);},wake:async(agent,conversation,text,work,receipts)=>{bus.sendFromUser(agent,text,{conversation,work,execution:{kind:"derived",source:"job",id:work!.id},steerable:false,lane:"background",synthetic:true,origin:"host:jobs",...(receipts?{jobBatch:{work,receipts}}:{})});void bus.wake(agent);}});}, // as the host delivers a job's outcome: under the stamp the job ran with, as a receipt of that job
     script:({agent,messages})=>{
       const text=JSON.stringify(messages);
       if(agent==="Zed") {if(text.includes("PACKAGE_JOB_FINISHED"))return {say:"FINAL_PACKAGE_RECEIPT"};if(zedRounds++===0)return {call:"bash",input:{command:"build-package"}};return {say:"Waiting for the package job."};}

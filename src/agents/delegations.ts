@@ -41,6 +41,8 @@ export interface Delegation {
   at?: string;
   /** The delegation whoever asked was itself fulfilling, written down when this one is made: where its result goes back. Absent when the owner asked. */
   parent?: string;
+  /** Set when a turn has taken the message of one that asks for nothing back: a process that ends with it set ended that turn too. */
+  reading?: true;
   /** `false` on one that asks for nothing back: its member may act on it, whoever sent it is not kept waiting, and it ends when the turn that read it does. */
   awaited?: false;
   settled?: { at: string; why: DelegationEnd; /** The message that carries the result, or the note that there is none. */ ref?: string };
@@ -54,9 +56,15 @@ export interface Owing {
   delegations?: Delegation[];
   /** Things that live only in this process and hold the request while they run (a background job): gone at a restart. */
   holds?: string[];
-  /** Which delegation each hold belongs to, when a member took it: while one is held, what its member sends back is progress. */
-  heldFor?: Record<string, string>;
+  /**
+   * What a member's delegation started that reports back later — a background job — one record each, kept with the request
+   * and so across a restart. Four facts, each written when it happens: it was started; it ended (`ended`); what came of it
+   * was kept for the member (`receipt`, the message); the member's turn took that message (`taken`). Only the last lets the
+   * member's next word be its answer. A job that has stopped running proves the computing is over, not that its member knows.
+   */
+  jobs?: DelegatedJob[];
 }
+export interface DelegatedJob { id: string; delegation: string; ended?: string; receipt?: string; taken?: string }
 
 const VOLATILE = "volatile:";
 
@@ -129,14 +137,24 @@ export function closeDelegations(work: Owing, why: "request-cancelled" | "reques
   return open.length > 0;
 }
 
-/** The open delegations something still running holds: what their member says meanwhile is how far it has got, not its answer. */
-export const heldDelegations = (work: Pick<Owing, "holds" | "heldFor">): Set<string> => new Set((work.holds ?? []).map(id => work.heldFor?.[id]).filter(id => id !== undefined));
+/** The delegations with something started under them whose outcome their member has not taken: what that member says meanwhile is how far it has got, not its answer. */
+export const unfulfilled = (work: Pick<Owing, "jobs">): Set<string> => new Set((work.jobs ?? []).filter(job => job.taken === undefined).map(job => job.delegation));
+
+/** A fact about one job a delegation started, written once: the first time it is said is when it happened. Whether anything changed. */
+export function noteJob(work: Owing, id: string, fact: "ended" | "receipt" | "taken", value: string): boolean {
+  const job = (work.jobs ?? []).find(row => row.id === id);
+  if (!job || job.taken !== undefined) return false;
+  if (fact === "receipt") { if (job.receipt === value) return false; job.receipt = value; return true; }
+  if (job[fact] !== undefined) return false;
+  job[fact] = value;
+  return true;
+}
 
 export function hold(work: Owing, id: string, delegation?: string): boolean {
   work.holds ??= [];
   if (work.holds.includes(id)) return false;
   work.holds.push(id);
-  if (delegation !== undefined) work.heldFor = { ...work.heldFor, [id]: delegation };
+  if (delegation !== undefined && !(work.jobs ?? []).some(job => job.id === id)) work.jobs = [...(work.jobs ?? []), { id, delegation }];
   work.awaiting = awaitingOf(work);
   return true;
 }
@@ -144,7 +162,6 @@ export function hold(work: Owing, id: string, delegation?: string): boolean {
 export function release(work: Owing, id: string): boolean {
   if (!work.holds?.includes(id)) return false;
   work.holds = work.holds.filter(item => item !== id);
-  if (work.heldFor?.[id] !== undefined) { const { [id]: _gone, ...rest } = work.heldFor; work.heldFor = rest; }
   work.awaiting = awaitingOf(work);
   return true;
 }
@@ -152,7 +169,7 @@ export function release(work: Owing, id: string): boolean {
 /** At a restart what lived only in the process is gone. Whether anything was dropped. */
 export function dropHolds(work: Owing): boolean {
   if (!work.holds?.length) return false;
-  work.holds = []; delete work.heldFor;
+  work.holds = [];
   work.awaiting = awaitingOf(work);
   return true;
 }
@@ -160,12 +177,12 @@ export function dropHolds(work: Owing): boolean {
 const ENDS: readonly string[] = ["returned", "failed", "interrupted", "request-cancelled", "request-ended"];
 const text = (value: unknown): boolean => typeof value === "string" && value.length > 0;
 
-export function validDelegations(work: { id?: unknown; delegations?: unknown; holds?: unknown; heldFor?: unknown }): boolean {
+export function validDelegations(work: { id?: unknown; delegations?: unknown; holds?: unknown; jobs?: unknown }): boolean {
   const { delegations, holds } = work;
-  if (work.heldFor !== undefined && !(typeof work.heldFor === "object" && work.heldFor !== null && Object.values(work.heldFor).every(text))) return false;
+  if (work.jobs !== undefined && !(Array.isArray(work.jobs) && work.jobs.every((job: Partial<DelegatedJob> | null) => !!job && text(job.id) && text(job.delegation)))) return false;
   if (holds !== undefined && !(Array.isArray(holds) && holds.every(text))) return false;
   if (delegations === undefined) return true;
   return Array.isArray(delegations) && delegations.every((item: Partial<Delegation> | null) =>
-    !!item && text(item.id) && item.request === work.id && text(item.from) && text(item.to) && (item.at === undefined || text(item.at)) && (item.parent === undefined || text(item.parent)) && (item.awaited === undefined || item.awaited === false) &&
+    !!item && text(item.id) && item.request === work.id && text(item.from) && text(item.to) && (item.at === undefined || text(item.at)) && (item.parent === undefined || text(item.parent)) && (item.awaited === undefined || item.awaited === false) && (item.reading === undefined || item.reading === true) &&
     (item.settled === undefined || (text(item.settled.at) && ENDS.includes(item.settled.why) && (item.settled.ref === undefined || text(item.settled.ref)))));
 }

@@ -1,4 +1,5 @@
 /** Task execution custody has one rule, shared with context switching. */
+import { delegationOfCard } from "./task-wakes.ts";
 import { contextTaskBlockers } from "./context-recovery.ts";
 import type { Task, TaskStore } from "./tasks.ts";
 import { watchPersonWord, workOf } from "./person-word.ts";
@@ -74,9 +75,9 @@ export function taskAttentionChanged(bus: AgentBus, task: Task): void {
 export function wakeOnPersonWord(tasks: TaskStore, bus: AgentBus, isAgent: (id: string) => boolean): void {
   watchPersonWord(tasks, isAgent, (task, text, by, answer) => {
     const conversation = task.conversation ?? "main", id = workOf(task);
-    const live = id !== undefined && bus.workAttention?.forId(task.assigneeId!, conversation, id) !== undefined;
+    const delegation = id === undefined ? undefined : delegationOfCard(task, id), live = id !== undefined && bus.workAttention?.forId(task.assigneeId!, conversation, id, delegation) !== undefined;
     // Their words, carried in the host's voice, are still theirs: the transcript entry the member hears them under says who spoke (INV-2387).
-    bus.deliverSystem(task.assigneeId!, text, conversation, live ? id : undefined, true, by, undefined, {taskBinding:{taskId:task.id,role:"executor"},answers:{taskId:task.id,id:answer}});
+    bus.deliverSystem(task.assigneeId!, text, conversation, live ? id : undefined, true, by, undefined, {taskBinding:{taskId:task.id,role:"executor"},answers:{taskId:task.id,id:answer},...(live && delegation !== undefined ? {delegation} : {})});
   });
 }
 

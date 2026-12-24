@@ -103,6 +103,8 @@ export interface JobWatchDeps {
   exitReceipt?: (job: WatchedJob, box: JobWatchBox, receipt: Awaited<ReturnType<JobWatchBox["waitForJob"]>>) => void;
   observed?: (job:WatchedJob,end:JobEnd) => void;
   isCancelled?: (workId: string) => boolean;
+  /** Nothing will ever be delivered about this job: whoever waited to hear of it is told so. */
+  gone?: (job: WatchedJob) => void;
   started?: (job: WatchedJob) => void; released?: (job: WatchedJob) => void;
   /** The box stopped answering about the job, or no box is connected (`false`); it answers again (`true`). What a person reads of the work follows it (INV-2851). */
   reach?: (job: WatchedJob, reachable: boolean) => void;
@@ -320,6 +322,7 @@ export class JobWatch {
   /** The owed wake is settled: the agent was told, the end went on the record, or the job no longer has anyone to tell. */
   private paid(job: WatchedJob, how: "told" | "gone"): void {
     this.undelivered.delete(job.jobId);
+    if (how === "gone") this.deps.gone?.(job);
     try {
       const ledger = this.deps.ledger?.();
       for (const row of ledger?.open() ?? []) {

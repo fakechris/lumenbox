@@ -65,7 +65,8 @@ export interface TaskProgressState extends ProgressScope {
   epochAt: string;
   nextOrdinal: number;
   revision: number;
-  active?: { workId: string; ordinal: number; admissionId: string };
+  /** `delegation`: the one the admitting turn stood on, when a member works the card under somebody's request. A later wake for the card stands on it by that name. */
+  active?: { workId: string; ordinal: number; admissionId: string; delegation?: string };
   sources: Record<string, ProgressSnapshot>;
 }
 export interface ProgressSourceAccess {
@@ -84,6 +85,7 @@ export interface ProgressContext {
   executionId: string;
   boxId?: string;
   workId: string;
+  delegation?: string;
   role: ProgressRole;
   startedAt: string;
   /** Only a host-owned job producer may set this; tools and files cannot. */
@@ -201,12 +203,12 @@ export class TaskProgressReceiver {
       if (!state.active || state.active.admissionId !== admission.id)
         this.store.save({
           ...task,
-          progress: { ...state, active: { workId: admission.rootWorkId, ordinal: admission.ordinal, admissionId: admission.id } },
+          progress: { ...state, active: { workId: admission.rootWorkId, ordinal: admission.ordinal, admissionId: admission.id, ...(input.delegation !== undefined ? { delegation: input.delegation } : {}) } },
         });
     } else if (!state.active && task.pursuit?.workId === admission.rootWorkId && admission.kind !== "child" && !input.resuming) {
       this.store.save({
         ...task,
-        progress: { ...state, active: { workId: admission.rootWorkId, ordinal: admission.ordinal, admissionId: admission.id } },
+        progress: { ...state, active: { workId: admission.rootWorkId, ordinal: admission.ordinal, admissionId: admission.id, ...(input.delegation !== undefined ? { delegation: input.delegation } : {}) } },
       });
     } else if (state.active?.workId !== admission.rootWorkId) return undefined;
     const context: ProgressContext = { ...input, id: randomUUID(), startedAt: new Date().toISOString() };

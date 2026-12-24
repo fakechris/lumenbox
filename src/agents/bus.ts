@@ -158,11 +158,12 @@ export class AgentBus {
       if (this.registry.tryGet(item.agentId) === undefined) continue;
       // What this process admitted is already in its hands — queued, or taken by a turn that has not acknowledged it yet (a note the startup sweep delivered): replayed, it would run twice.
       if (this.ownFrom !== undefined && item.seq >= this.ownFrom) continue;
-      if(!this.resourceAllowed(item.message) || this.workAttention?.cancelledMessage(item.message)){this.inbox?.drop(item.seq);continue;}
+      if(!this.resourceAllowed(item.message) || this.workAttention?.cancelledMessage(item.message)){this.inbox?.drop(item.seq);this.endNotices([item.message],"interrupted");continue;}
       const queue = this.pending.get(item.agentId) ?? [];
       const verified = recoverAdmission(item, this.inbox, this.workAttention, this.recoveryStopped);
-      if (!verified) continue;
-      this.workAttention?.kept(verified, item.agentId); // kept before the process ended: what it asks or ends is recorded from it (delegations.ts)
+      if (!verified) { this.endNotices([item.message], "interrupted"); continue; }
+      this.workAttention?.kept(verified, item.agentId);
+      if (verified.jobBatch && verified.work) for (const receipt of verified.jobBatch.receipts) this.workAttention?.job(verified.work, receipt.jobId, "receipt", verified.id); // kept before the process ended: what it asks or ends is recorded from it (delegations.ts)
       const prepared=this.userWork?.prepare(item.agentId,verified);
       if (prepared && "how" in prepared) { this.inbox?.drop(item.seq, prepared.code); continue; } // its work refuses it now: not replayed, and said why
       const message=prepared?.message??verified;
@@ -335,7 +336,7 @@ export class AgentBus {
         this.endNotices(inbound, "interrupted");
         // Cut short and not tried again: whoever asked is told, as for a failure, or their request waits for an answer that cannot come (INV-3483).
         custody.consume(); this.notifySenders(agent, inbound, outcome.reason ?? `stopped by ${outcome.by}`, true); return;
-      case "not_started": custody.drop(outcome.code); return;
+      case "not_started": custody.drop(outcome.code); this.endNotices(inbound, "interrupted"); return;
       case "preempted": {
         // Tried again ahead of what arrived meanwhile, in the order sent; only what is out of retries is told to its sender.
         const { again, spent } = afterPreemption(inbound);
@@ -420,6 +421,8 @@ export class AgentBus {
     const admission = retained?.seq ?? this.inbox?.admit(agentId, message);
     if (retained === undefined) this.ownFrom ??= admission;
     this.userWork?.committed(message,admission);
+    // What came of a job a delegation started has been kept for its member: said of each job, by this message's id.
+    if (message.jobBatch && message.work) for (const receipt of message.jobBatch.receipts) this.workAttention?.job(message.work, receipt.jobId, "receipt", message.id);
     if (this.workAttention?.cancelledMessage(message)) { this.inbox?.drop(admission); return admission; }
     // PROTOTYPE (INV-3508): everything from here is said to the rest of the host — the queue in memory, the callbacks, the
     // interrupt — and waits for the commit. Kept and not committed, the message is in no queue and nobody was told.
@@ -580,7 +583,7 @@ export class AgentBus {
     const left = queue.filter(message => !taken.includes(message));
     if (left.length === 0) this.pending.delete(agentId);
     else this.pending.set(agentId, left);
-    return work ? taken.map(message => ({ ...message, work })) : taken.map(message => this.handed(agentId, message));
+    return work ? taken.map(message => ({ ...this.handed(agentId, message), work })) : taken.map(message => this.handed(agentId, message));
   }
 
   hasPendingResume(turnId: string): boolean {
@@ -765,6 +768,9 @@ export class AgentBus {
   }
   /** What is handed to a turn. A kept result whose reader may not act under its request is handed over to be read and no more (`WorkAttention.readOnly`). */
   private handed<T extends InboundMessage>(agentId: string, message: T): T {
+    // Taken by a turn: the third fact about a job's outcome, and what a restart reads to know a notice's turn had begun.
+    if (message.work && message.jobBatch) for (const receipt of message.jobBatch.receipts) this.workAttention?.job(message.work, receipt.jobId, "taken", message.id);
+    if (message.work?.delegation === message.id) this.workAttention?.reading(message.work, message.id);
     if (!this.workAttention?.readOnly(message, agentId)) return message;
     const { work, childScope: _scope, asked: _asked, ...rest } = message;
     return { ...rest, execution: { kind: "host", source: "notice" }, noticeOf: work!.id, informational: true, toolScope: [], steerable: false, text: readOnlyText(message.fromName, message.text) } as unknown as T;
@@ -783,7 +789,8 @@ export class AgentBus {
     });
     if (stale.length === 0) return;
     // The rows close in the unit of work under way, if there is one; the queue lets go once that has committed.
-    transaction(() => { for (const message of stale) this.inbox?.drop(message.admission); });
+    // A notice closed unread ends what it gave its reader, in the same unit.
+    transaction(() => { for (const message of stale) this.inbox?.drop(message.admission); this.endNotices(stale, "interrupted"); });
     afterCommit(() => {
       const kept = (this.pending.get(agentId) ?? []).filter(message => !stale.includes(message));
       if (kept.length === 0) this.pending.delete(agentId); else this.pending.set(agentId, kept);

@@ -6,7 +6,7 @@ import { dirname } from "node:path";
 import { createHash } from "node:crypto";
 import type { InboundMessage } from "./admitted-message.ts";
 import type { AgentRegistry } from "./registry.ts";
-import { adopt, closeDelegations, delegate, dropHolds, heldDelegations, hold, openDelegations, owedBy, release, settleDelegation, validDelegations, type Delegation } from "./delegations.ts";
+import { adopt, closeDelegations, delegate, dropHolds, hold, noteJob, openDelegations, unfulfilled, type DelegatedJob, owedBy, release, settleDelegation, validDelegations, type Delegation } from "./delegations.ts";
 
 export interface WorkStamp {
   id: string;
@@ -108,7 +108,7 @@ export interface CurrentWork extends WorkStamp {
   awaiting: string[];
   delegations?: Delegation[];
   holds?: string[];
-  heldFor?: Record<string, string>;
+  jobs?: DelegatedJob[];
   executions?: { agentId: string; conversation: string }[];
   /** What the owner told the person while working on it (Tell, INV-1853), newest last. Never a status: telling is not answering. */
   told?: { at: string; text: string }[];
@@ -248,7 +248,9 @@ export function admitWorkRecords(data: { records: CurrentWork[]; cancellations?:
 
 /** A record read back as running, or waiting on something that lived only in memory, was interrupted. */
 function afterRestart(row: CurrentWork): CurrentWork {
-  const next = adopt(structuredClone(row)), dropped = dropHolds(next);
+  const next = adopt(structuredClone(row)), dropped = dropHolds(next), at = new Date().toISOString();
+  // A turn that had taken a message asking for nothing back ended with the process: so does what that message gave it.
+  for (const item of openDelegations(next)) if (item.awaited === false && item.reading) settleDelegation(next, item.id, "interrupted", at);
   const interrupted = row.status !== "cancelled" && (row.status === "running" || dropped);
   return { ...next, ...(interrupted ? { status: "waiting" as const, reason: "execution interrupted", wait: "interrupted" as const } : {}) };
 }
@@ -334,7 +336,7 @@ export class WorkAttention {
     // Everything that may take a request to change it is one unit of work, whoever calls it and however it leaves: what it
     // took is let go when that unit ends, whether it saved, found nothing to do, or threw.
     const self = this as unknown as Record<string, (...args: unknown[]) => unknown>;
-    for (const name of ["finished", "settled", "begin", "resumePlan", "existing", "kept", "link", "execution", "hold", "release", "capability", "told", "settle", "cleanup", "cancel"]) {
+    for (const name of ["job", "reading", "finished", "settled", "begin", "resumePlan", "existing", "kept", "link", "execution", "hold", "release", "capability", "told", "settle", "cleanup", "cancel"]) {
       const inner = self[name]!.bind(this);
       self[name] = (...args: unknown[]) => this.unit(() => inner(...args));
     }
@@ -513,9 +515,10 @@ export class WorkAttention {
     // down then. Never worked out from who the reader is, and never one of several: answers to asks made under different
     // delegations are told apart before this (`returnGroups`), and with no single one the reader reads and acts on nothing.
     const ups = new Set(owed.map(item => item.parent)), up = to === value.owner || ups.size !== 1 ? undefined : owed[0]!.parent;
-    // While something a delegation started is still running, what its member says is how far it has got. Its answer is what it
-    // says once that has ended and it has read what came of it: said by the record of what is held, not by the words.
-    const held = heldDelegations(value), going = owed.filter(item => held.has(item.id)).map(item => item.id);
+    // Until its member has taken what came of everything a delegation started, what that member says is how far it has got.
+    // Its answer is what it says after that: said by the record of each job (delegations.ts `jobs`), not by the words, and
+    // not by nothing being seen to run — ended, kept for the member and taken by its turn are three facts.
+    const held = unfulfilled(value), going = owed.filter(item => held.has(item.id)).map(item => item.id);
     return { work: { ...this.stamp(value), ...(up !== undefined ? { delegation: up } : {}) }, aside: !this.focused(value),
       settles: { request: value.id, delegations: owed.filter(item => !held.has(item.id)).map(item => item.id), why: "returned" },
       ...(going.length > 0 ? { progress: { request: value.id, delegations: going } } : {}) };
@@ -527,6 +530,22 @@ export class WorkAttention {
     const groups = new Map<string, string[]>();
     for (const item of owedBy(value, from, to, stamp.delegation !== undefined ? [...named, stamp.delegation] : named)) groups.set(item.parent ?? "", [...(groups.get(item.parent ?? "") ?? []), item.id]);
     return groups.size > 1 ? [...groups.values()] : [[...named]];
+  }
+  /**
+   * A fact about a job a member's delegation started (delegations.ts `jobs`): it `ended`; what came of it was kept as message
+   * `receipt`; the member's turn took that message (`taken`). Written wherever the request is by now, since a job outlives
+   * the focus; nothing is written for a job no delegation started.
+   */
+  job(stamp: WorkStamp, id: string, fact: "ended" | "receipt" | "taken", value: string = new Date().toISOString()): void {
+    if (!(this.roots.read(stamp.id)?.jobs ?? []).some(row => row.id === id && row.taken === undefined)) return;
+    if (noteJob(this.roots.get(stamp.id)!, id, fact, value)) this.save();
+  }
+  /** A turn has taken the message of a delegation that asks for nothing back: written down, so a process that ends before that turn does is known to have ended it. */
+  reading(stamp: WorkStamp, ask: string): void {
+    const open = openDelegations(this.roots.read(stamp.id) ?? {}).find(item => item.id === ask && item.awaited === false && !item.reading);
+    if (!open) return;
+    openDelegations(this.roots.get(stamp.id)!).find(item => item.id === ask)!.reading = true;
+    this.save();
   }
   /** The turn that read these has ended: a delegation among them that asked for nothing back ends with it. One that is owed an answer is not touched. */
   finished(stamp: WorkStamp, asks: readonly string[], why: "returned" | "failed" | "interrupted"): void {
@@ -839,7 +858,8 @@ export class WorkAttention {
   }
   release(stamp: WorkStamp, id: string): void {
     const work = this.request(stamp, true); // what held a request ends all the same, wherever the focus is (INV-3482)
-    if (work && release(work, id)) this.save();
+    // The hold ends: the job is over. That its member knows what came of it is another fact, written when it is so (`job`).
+    if (work && [release(work, id), noteJob(work, id, "ended", new Date().toISOString())].some(Boolean)) this.save();
   }
   capability(stamp: WorkStamp, participant: string, tool: string, available: boolean | "not-offered"): void {
     const work = this.live(stamp, true);

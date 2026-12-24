@@ -78,12 +78,15 @@ export function taskDueNote(task: Dated, which: "due" | "snooze"): string {
  * The bus drops a note whose work has ended (it reads as a late result), so an ended one is left off and the note goes
  * as the host's own — behind whatever else the conversation is on, like any other host note.
  */
+/** The delegation the card's admitted work stood on, when that work is this request: read from the card, never looked for. */
+export const delegationOfCard = (task: Task, workId: string): string | undefined => task.progress?.active?.workId === workId ? task.progress.active.delegation : undefined;
 export function liveWorkOf(attention: Pick<WorkAttention, "forId" | "get"> | undefined, task: Task, board: Pick<TaskStore, "get">): WorkStamp | undefined {
   if (attention === undefined || task.assigneeId === undefined) return undefined;
   const conversation = task.conversation ?? "main", current = attention.get(task.assigneeId, conversation);
   const part = current?.taskId !== undefined && (current.taskId === task.id || board.get(current.taskId)?.blockedBy?.includes(task.id) === true);
   const id = workOf(task) ?? (part ? current!.id : undefined);
-  return id === undefined ? undefined : attention.forId(task.assigneeId, conversation, id);
+  // A member working the card under somebody's request stands on the delegation written on the card when its turn was admitted.
+  return id === undefined ? undefined : attention.forId(task.assigneeId, conversation, id, delegationOfCard(task, id));
 }
 
 /**
