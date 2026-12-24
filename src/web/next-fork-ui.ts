@@ -249,6 +249,7 @@ function openForkPage(fork, from) {
  * this conversation's runs, or among those the agent's conversations list. Asked again on each draw until then.
  */
 function forkOpenWanted() {
+  if (forkUi.wanted && forkUi.wantedAt && forkUi.wantedAt !== sideSpot()) forkUi.wanted = "";
   if (!forkUi.wanted || next.view !== "chat") return;
   var id = forkUi.wanted, found = (chat.forks || []).filter(function (fork) { return fork.id === id; })[0];
   if (!found && chat.topicsFor === chat.agentId) (chat.conversations || []).forEach(function (row) {
@@ -256,7 +257,8 @@ function forkOpenWanted() {
   });
   if (!found) return;
   forkUi.wanted = "";
-  setTimeout(function () { openForkPage(found); }, 0); // after this draw: opening it draws again
+  // after this draw: opening it draws again. The reader may have gone elsewhere by then, too.
+  setTimeout(function () { if (!forkUi.wantedAt || forkUi.wantedAt === sideSpot()) openForkPage(found); }, 0);
 }
 
 /** A run opened from its work's panel (INV-2676): read where the panel stood, with the way back to that work over it (forkHead). */

@@ -18,7 +18,10 @@ function besideSay(layer) {
   var key = layer.agentId + "/" + layer.conversation;
   return screen2.says[key] || (screen2.says[key] = { text: "", replying: "", sending: false, notice: "", sent: [] });
 }
-function besideTalks(layer) { return !!layer && layer.agentId === layer.home && layer.conversation.indexOf("routine/") === 0 && !watchOnly(); }
+/** Whether something can be said here: in a timed task's conversation of this agent, and from one run's page only once the host's record says the run was done there. */
+function besideTalks(layer) {
+  return !!layer && layer.agentId === layer.home && layer.conversation.indexOf("routine/") === 0 && (!layer.run || besideRunHere(layer)) && !watchOnly();
+}
 
 /** The record with what was sent from here and is not in it yet. One run's page shows its own record and nothing said since. */
 function besideSent(layer) {

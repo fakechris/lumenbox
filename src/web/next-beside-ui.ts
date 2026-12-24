@@ -49,6 +49,21 @@ function besideId(agentId, conversation, run) { return JSON.stringify([agentId, 
 /** What names a request to a teammate on its card and in the list: the conversation it was taken up in is known only once it is asked for. */
 function besideAskId(asked) { return "ask:" + (asked.id || asked.toId + ":" + asked.text); }
 
+/** A session on the right, not read yet. */
+function besideLayer(home, tab, agentId, conversation, about) {
+  var run = about && about.run ? String(about.run.run || "") : "";
+  return { id: besideId(agentId, conversation, run), home: home, tab: tab, agentId: agentId, conversation: conversation, run: run, about: about || {},
+    entries: [], forks: [], live: null, pending: [], cursor: null, read: null, installed: null, again: false, stale: false, placed: false };
+}
+/** Whether the host's own record of this run says it was done in the conversation this page is of. An address only claims it, and so is not enough to say anything there. */
+function besideRunHere(layer) { var run = layer.about.run; return runHasPage(run) && run.agentId === layer.agentId && run.conversation === layer.conversation; }
+/** A run's record names whose it is and where it was done, and that is what the page is of from then on, whatever it was opened as. */
+function besideRunIs(layer, run) {
+  layer.about.run = run;
+  if (!runHasPage(run) || besideRunHere(layer)) return;
+  layer.agentId = run.agentId; layer.conversation = run.conversation; layer.id = besideId(run.agentId, run.conversation, layer.run);
+}
+
 /**
  * Opens a session on the right. "from" is the layer it was opened from inside of: it then goes on top of that one, and back
  * leads there. Opened from anywhere else it stands on its tab's list. The same session asked for again is the one already open.
@@ -62,12 +77,7 @@ function besideOpen(agentId, conversation, about, from, at) {
   else stack.length = stack[0] && stack[0].id === id ? 1 : 0;
   var layer = stack[stack.length - 1];
   if (layer && layer.id === id) Object.keys(about || {}).forEach(function (key) { if (layer.about[key] === undefined || key === "question" || key === "landing") layer.about[key] = about[key]; });
-  else {
-    layer = { id: id, home: home, tab: tab, agentId: agentId, conversation: conversation, run: run, about: about || {},
-      entries: [], forks: [], live: null, pending: [], cursor: null, read: null, installed: null, again: false, stale: false, placed: false };
-    stack.push(layer);
-    besideRead(layer);
-  }
+  else { layer = besideLayer(home, tab, agentId, conversation, about); stack.push(layer); besideRead(layer); }
   layer.focus = !at; layer.landed = false;
   if (typeof closePanel === "function" && typeof panel !== "undefined" && panel.taskId) closePanel(); // a work's panel stands where this is read
   screen2.open = true; screen2.tab = tab;
@@ -90,6 +100,8 @@ function besideRoutine(layer) {
   return known ? layer.about.routine = Object.assign({}, known, had) : had;
 }
 function besideName(layer) {
+  var asked = !layer.about.label && layer.about.asked ? delegationNamed(layer.about.asked) : null; // after a reload the conversation says what was asked
+  if (asked) layer.about.label = delegationLabel(asked);
   if (layer.about.label) return layer.about.label;
   if (besideTabOf(layer.conversation) === "routines") {
     var routine = besideRoutine(layer), name = routine.name || routine.slug || "";
@@ -142,11 +154,11 @@ function besideStale(layer) { if (besideShown() === layer) besideRead(layer); el
 
 function besideInstall(layer, got) {
   var list = Array.isArray(got) ? got : got.entries || [];
+  if (layer.run && got.run) besideRunIs(layer, got.run);
   // Each entry says whose it is and where: what is drawn of it later (its files, its calls, a path in it) is asked of that conversation.
   list.forEach(function (entry) { entry.agentId = layer.agentId; entry.conversation = layer.conversation; });
   layer.entries = sessionIsBackground(layer.conversation) ? forkWordsOnly(list) : list;
   if (layer.run) {
-    if (got.run) layer.about.run = got.run;
     layer.about.elsewhere = !!got.elsewhere; layer.about.inferred = !!got.inferred; layer.about.coverage = got.coverage || ""; layer.about.brief = got.brief || "";
     if (besidePast(layer)) layer.live = null;
     return;

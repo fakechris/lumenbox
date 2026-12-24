@@ -9,6 +9,7 @@ export const NEXT_SCREEN_JS = `
 var screen2 = {
   places: {}, says: {}, wanted: null, layerFrame: 0, // what is open beside each agent's conversation, and what is being said there (next-beside-ui.ts)
   over: false, // it lies over the conversation: the window does not hold both (next-side-fit-ui.ts)
+  turns: 0, // how often what the pane shows was changed (sideSpot, next-place-ui.ts)
   popping: false, poppingTimer: 0, stepping: false, // the browser's back, tied to the pane's (next-place-ui.ts)
   agentId: "", at: {}, folds: {}, drawnKey: "", seek: null, via: null, fileBox: "", fileBoxOf: "", // whose pane it is, where each thing in it was left, what a file was opened from
   open: false, tab: "desktop", filesOf: "session", box: "", dir: "", root: "", entries: [], error: "", filesRequest: 0,
@@ -402,10 +403,10 @@ function screenArrive() {
   if (!want || !next.agents[chat.agentId]) return;
   screen2.wanted = null; sideOpenWanted(want);
 }
-/** What the pane shows, by name, so each thing in it is come back to where it was left. */
+/** What the pane shows, by name, so each thing in it is come back to where it was left. The first folder is one place, before and after the listing names it. */
 function screenKey(agent) {
-  var top = besideTop(agent);
-  return [agent.id, screen2.tab, top ? top.id : screen2.tab !== "files" ? "" : screen2.filesOf === "all" ? screen2.preview || screen2.dir : "session"].join("|");
+  var top = besideTop(agent), dir = screen2.dir === screen2.root ? "" : screen2.dir;
+  return [agent.id, screen2.tab, top ? top.id : screen2.tab !== "files" ? "" : screen2.filesOf === "all" ? screen2.preview || dir : "session"].join("|");
 }
 
 /**
@@ -429,6 +430,7 @@ function renderScreen() {
   var agent = next.agents[chat.agentId], key = beside && agent && screen2.open && next.view === "chat" ? screenKey(agent) : "";
   var turned = key !== screen2.drawnKey;
   if (turned) {
+    screen2.turns++;
     if (screen2.drawnKey) screen2.folds[screen2.drawnKey] = keepEdits(body).open;
     screen2.drawnKey = key; screen2.seek = key && screen2.at[key] ? { top: screen2.at[key], until: Date.now() + 2000 } : null;
     if (key) body.scrollTop = 0;
