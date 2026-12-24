@@ -4141,6 +4141,7 @@ test("scrolling up shows ↓ Latest (or ↓ N new), pressing it jumps to the end
   globals.jumpAnchors = pageFunction("jumpAnchors", globals);
   globals.captureJumpPlace = pageFunction("captureJumpPlace", globals);
   globals.restoreJumpPlace = pageFunction("restoreJumpPlace", globals);
+  globals.chatEntryTotal = pageFunction("chatEntryTotal", globals);
   globals.noteChatJumpEntries = pageFunction("noteChatJumpEntries", globals);
   globals.scrollToEnd = pageFunction("scrollToEnd", globals);
   globals.renderChatJump = pageFunction("renderChatJump", globals);
@@ -4169,6 +4170,20 @@ test("scrolling up shows ↓ Latest (or ↓ N new), pressing it jumps to the end
   noteChatJumpEntries(view);
   renderChatJump(view);
   assert.deepEqual([bar.hidden, btn.textContent, btn.dataset.mode, btn.dataset.fresh], [false, "ui.next.chat.jumpNew(2)", "latest", "1"]);
+
+  // 4b. Reading further back is not something new (INV-3544); what arrives with it is.
+  const rows = (n: number) => Array.from({ length: n }, () => ({})), unseen = (entries: unknown[], extra = {}) => {
+    Object.assign(chat, { entries, anchorRead: null, tail: 0, ...extra }); noteChatJumpEntries(view); return chatJump.unseen;
+  };
+  chatJump.count = -1; chatJump.unseen = 0;
+  assert.deepEqual([unseen([{ skipped: 15 }, ...rows(5)]), unseen(rows(20)), unseen(rows(21))], [0, 0, 1], "fifteen older ones, then one new");
+  chatJump.count = -1; chatJump.unseen = 0;
+  assert.deepEqual([unseen([{ skipped: 30 }, ...rows(5)]), unseen([{ skipped: 12 }, ...rows(25)])], [0, 2], "older ones and two new in one read");
+  assert.equal(unseen([{ skipped: 13 }, ...rows(25)]), 3, "one more, with the read as long as before");
+  // A read around an older message says nothing of how many there are; the newest part read after it is no thousand new messages.
+  chatJump.count = -1; chatJump.unseen = 0;
+  assert.deepEqual([unseen(rows(400), { anchorRead: {} }), unseen([{ skipped: 900 }, ...rows(400)]), unseen([{ skipped: 901 }, ...rows(400)])], [0, 0, 1]);
+  chatJump.count = 7; chatJump.unseen = 2; Object.assign(chat, { entries: rows(7), anchorRead: null, tail: 0 }); renderChatJump(view);
 
   // 5. Press pill: captures visible entry:4 + offset 18, jumps to the end, clears unseen, and offers ↑ Back where you were.
   pressChatJump();

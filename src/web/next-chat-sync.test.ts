@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import vm from "node:vm";
 import { NEXT_CHAT_JS } from "./next-chat-ui.ts";
+import { NEXT_DOCK_JS } from "./next-dock-ui.ts";
 import { NEXT_RESULT_JS } from "./next-result-ui.ts";
 
 const tick = () => new Promise<void>(resolve => setImmediate(resolve));
@@ -212,4 +213,12 @@ test("reading further back keeps the conversation shown and owes no jump to the 
   assert.deepEqual([f.c.chat.loadedFor, f.c.chat.jump, f.words()], ["ada", false, ["A"]]);
   press(); await f.snapshot(1, [text("Older"), text("A")], 0);
   assert.deepEqual([f.c.chat.jump, f.words()], [false, ["Older", "A"]]);
+});
+
+test("reading further back in a topic is staying there too: the answer to a message still being sent asks for no jump to the end (INV-3544)", () => {
+  const f = fixture(); vm.runInContext(NEXT_RESULT_JS + NEXT_DOCK_JS, f.c);
+  let press = () => {}; const asked: unknown[] = [];
+  Object.assign(f.c, { el: () => ({ addEventListener(_: string, run: () => void) { press = run; } }), t: (key: string) => key, openTopic: (...args: unknown[]) => { asked.push(args); } });
+  f.c.chat.jump = true; f.c.earlierRow({ skipped: 3 }, "topic-1"); press();
+  assert.deepEqual([f.c.chat.jump, f.c.chatScroll.left, asked.length, f.reads.length], [false, true, 1, 0]);
 });

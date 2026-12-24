@@ -2654,12 +2654,15 @@ export const STEPS = [
       const read = await at(); await earlier.click();
       await until(c.page, async () => (await at()).entries > read.entries, 10000, 50); await c.page.waitForTimeout(300);
       c.readBack = [read, await at(read.key)];
+      c.readNew = await c.page.evaluate(() => chatJump.unseen > 0 || document.getElementById("chat-jump").dataset.fresh === "1");
       await c.page.evaluate(() => { chat.tail = 0; loadThread(); scrollToEnd(document.getElementById("view")); }); await c.idle();
     },
-    expect: async c => [
-      ...want(c.wentTo[0].key && c.wentTo[0].left > 200 && Math.abs(c.wentTo[0].top - c.wentTo[1].top) <= 4, `the answer to what was sent took the person from the message they had gone to: ${JSON.stringify(c.wentTo)}`),
-      ...want(c.readBack[0].key && c.readBack[0].left > 80 && c.readBack[1].entries > c.readBack[0].entries && Math.abs(c.readBack[0].top - c.readBack[1].top) <= 4, `reading older messages in moved what was being read: ${JSON.stringify(c.readBack)}`),
-    ],
+    // The same message, found both times: a missing one has no place to compare.
+    expect: async c => { const stayed = ([a, b]) => !!a.key && a.key === b.key && Number.isFinite(a.top) && Number.isFinite(b.top) && Math.abs(a.top - b.top) <= 4; return [
+      ...want(c.wentTo[0].left > 200 && stayed(c.wentTo), `the answer to what was sent took the person from the message they had gone to: ${JSON.stringify(c.wentTo)}`),
+      ...want(c.readNew === false, "the older messages read in are announced as new"),
+      ...want(c.readBack[0].left > 80 && c.readBack[1].entries > c.readBack[0].entries && stayed(c.readBack), `reading older messages in moved what was being read: ${JSON.stringify(c.readBack)}`),
+    ]; },
     needs: 0,
   },
   {

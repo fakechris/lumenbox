@@ -278,8 +278,18 @@ function restoreJumpPlace(view, saved) {
   view.scrollTop = saved.scrollTop;
 }
 
+/**
+ * How long the conversation is, whatever part of it was read: older messages read in are not new ones (INV-3544). -1 when it
+ * is not known: a read around an older message (next-land-ui.ts) that filled its length does not say what it left out.
+ */
+function chatEntryTotal() {
+  var entries = chat.entries || [], skipped = entries.length && entries[0].skipped ? entries[0].skipped : 0;
+  if (skipped) return skipped + entries.length - 1; // the line that says how many is not one of them
+  return chat.anchorRead && entries.length >= (chat.tail || 400) ? -1 : entries.length;
+}
+
 function noteChatJumpEntries(view) {
-  var total = (chat.entries || []).length;
+  var total = chatEntryTotal();
   var gap = view ? view.scrollHeight - view.scrollTop - view.clientHeight : 0;
   if (chatJump.count >= 0 && total > chatJump.count && gap >= 80) chatJump.unseen += total - chatJump.count;
   chatJump.count = total;
