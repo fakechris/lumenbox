@@ -278,3 +278,12 @@ test("context title distinguishes comparison, preparation and actual changes, in
   assert.match(failed, /notSaved/);
   assert.doesNotMatch(failed, /→/);
 });
+
+test("prefix changes appear without recordings or known cache counts, old calls still render", () => {
+  const draw = vm.runInNewContext(`${MODEL_CALLS_JS};drawModelCall`, { t: fakeT, el: fakeEl });
+  const row = { at: 1, round: 0, model: "fixture", provider: "test", result: { status: "completed" } };
+  assert.doesNotMatch(JSON.stringify(draw(row)), /prefix\./);
+  const prefix = { state: "compared", changes: ["toolSet", "history"], added: 1, removed: 2, common: 3, before: 4, after: 6, gapMs: 1000, sameTurn: false };
+  const shown = JSON.stringify(draw({ ...row, result: { ...row.result, prefix } }));
+  for (const key of ["prefix.across", "prefix.toolSet", "prefix.history", "prefix.notice", "unreported"]) assert.ok(shown.includes(key), key);
+});

@@ -35,17 +35,19 @@ function project(body: unknown): Part {
   }, null, 2));
 }
 
-const current = new AsyncLocalStorage<View>();
+type Probe = (endpoint: string, body: unknown) => void;
+const current = new AsyncLocalStorage<{ view?: View; probe?: Probe }>();
 function observe(view: View, update: () => void) {
   try { update(); } catch { view.failed = true; }
 }
 export function inspectParameters(value: unknown) {
-  const view = current.getStore();
+  const view = current.getStore()?.view;
   if (view) observe(view, () => { view.assembled = project(value); });
 }
 
 export const modelFetch: typeof fetch = (input, init) => {
-  const view = current.getStore();
+  const { view, probe } = current.getStore() ?? {};
+  if (probe) probe(typeof input === "string" ? input : input instanceof URL ? input.href : input.url, init?.body);
   if (!view) return fetch(input, init);
   const body = init?.body;
   if (typeof body === "string") observe(view, () => {
@@ -55,8 +57,8 @@ export const modelFetch: typeof fetch = (input, init) => {
   return fetch(input, init).then(response => { view.status = response.status; return response; });
 };
 
-export function captureStream<T>(view: View | undefined, stream: () => T): T {
-  return view ? current.run(view, stream) : stream();
+export function captureStream<T>(view: View | undefined, stream: () => T, probe?: Probe): T {
+  return view || probe ? current.run({ view, probe }, stream) : stream();
 }
 
 export function captureReply(view: View | undefined, blocks: unknown) {
