@@ -988,7 +988,7 @@ function pageEvent(event, id) {
     readWorkFiles(workFiles.box, workFiles.dir); render();
   }
   if ((kind === "task_changed" || kind === "task_execution") && event.taskId) panelChanged(event.taskId);
-  chatEvent(event, id);
+  chatEvent(event, id); if (typeof besideEvent === "function") besideEvent(event, id); // the conversation in the middle, and the sessions open beside it
   cardsEvent(event);
   boxSetupEvent(event);
   directoryEvent(event); // a computer an activation asked for moved (INV-2220)

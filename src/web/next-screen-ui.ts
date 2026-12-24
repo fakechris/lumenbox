@@ -7,6 +7,7 @@
  */
 export const NEXT_SCREEN_JS = `
 var screen2 = {
+  layers: [], layerFrame: 0, // the sessions open beside the conversation, one over another (next-beside-ui.ts)
   open: false, tab: "desktop", filesOf: "session", box: "", dir: "", root: "", entries: [], error: "", filesRequest: 0,
   mine: {}, recording: {}, pinned: {}, preview: "", previewRequest: 0, previewRaw: false,
   previewLoading: false, previewError: "", previewTruncated: false, previewObjectUrl: "", previewObjectUrlUsed: false, text: null, reviewRef: "", reviewOpen: {}, reviewSig: ""
@@ -377,6 +378,8 @@ function renderScreen() {
   document.querySelectorAll("[data-screen]").forEach(function (button) {
     button.setAttribute("aria-pressed", String(button.dataset.screen === screen2.tab));
   });
+  var open = typeof besideTop === "function" ? besideTop(agent) : null;
+  if (open) { besideDraw(body, agent, open); return; } // a session opened from this tab, over its list (next-beside-ui.ts)
   // The same four tabs for every agent (INV-3301): two follow the session in the middle, two are the agent's own.
   if (screen2.tab === "routines") { body.replaceChildren(routinesTab(agent)); return; }
   if (screen2.tab === "out") { body.replaceChildren(dispatchedTab(agent)); return; }

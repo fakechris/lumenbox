@@ -2410,6 +2410,23 @@ export const STEPS = [
 
       const chip = c.page.locator(`.fork-chip[data-fork-id="${c.workerId}"]`);
       if (await c.page.locator("#screen").isVisible()) await c.page.locator("#screen-close").click();
+      // From the list of work sent out, a run is read on the right (INV-3532): the middle stays where it was, place and draft included.
+      const middle = () => c.page.evaluate(() => ({ conversation: chat.conversation, agent: chat.agentId, top: Math.round(document.getElementById("view").scrollTop), draft: document.getElementById("composer-text").value }));
+      await c.page.fill("#composer-text", "half a sentence");
+      await c.page.locator("#screen-toggle").click(); await c.page.locator("#screen-tab-out").click();
+      const listed = c.page.locator("#screen-body .side-tab .row", { hasText: c.workerTitle }).first();
+      await waitFor("the run listed in the work sent out", listed, { state: "visible", timeout: 10000 });
+      const before = await middle();
+      await listed.locator(".open").click();
+      const aside = c.page.locator("#screen-body .beside-session");
+      await waitFor("the run's head on the right", aside.locator(".fork-pane"), { state: "visible", timeout: 10000 });
+      await waitUntil("the run's steps on the right", async () => (await aside.locator(".thread .fold").count()) > 0, 20000, 100);
+      c.besideBackWords = await aside.locator(".beside-back").innerText();
+      c.besideMiddle = [before, await middle()].map(one => JSON.stringify(one));
+      await aside.locator(".beside-back").click();
+      c.besideReturned = await until(c.page, () => listed.isVisible(), 5000, 50);
+      c.besideMiddle.push(JSON.stringify(await middle()));
+      await c.page.fill("#composer-text", ""); await c.page.locator("#screen-close").click();
       // A background run is read on its own page in the middle (INV-3302): its chip opens it, a line over it goes back, and
       // nothing is written to it there.
       const pane = c.page.locator("#view .fork-pane"), steps = c.page.locator("#view .thread .fold");
@@ -2467,6 +2484,8 @@ export const STEPS = [
       ...want(c.workerAnchor?.afterSpawn, "the worker pill is not directly below the reply that spawned it"),
       ...want(c.workerAnchor?.beforeFollowup, "the worker pill moved below a later unrelated user message"),
       ...want(c.workerAnchor?.beforeFollowupReply, "the worker pill moved below a later unrelated assistant reply"),
+      ...want(new Set(c.besideMiddle).size === 1 && c.besideMiddle[0].includes('"main"'), `reading a run on the right moved the middle: ${c.besideMiddle.join(" / ")}`),
+      ...want(inc(c.besideBackWords, c.t("ui.next.screen.out")) && c.besideReturned === true, `the run on the right has no way back to the list it was opened from: "${c.besideBackWords}"`),
       ...want(c.workerCrumb && c.workerComposerHidden === true, `the run's page has no line back to its conversation, or offers a box to write to the run: "${c.workerCrumb}"`),
       ...want(c.workerBack === true, "the line over the run did not go back to the conversation that sent it"),
       ...want(c.workerToolHistory === true, "the read_file call has no completed result in the worker transcript"),
