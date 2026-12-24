@@ -438,6 +438,7 @@ export const STEPS = [
       await doneRow.getByRole("button", { name: c.t("ui.next.act.markDone"), exact: true }).click({ timeout: 5000 });
       c.doneNudgeGone = await doneRow.waitFor({ state: "detached", timeout: 5000 }).then(() => true, () => false);
       await laterRow.getByRole("button", { name: c.t("ui.next.act.snooze"), exact: true }).click({ timeout: 5000 });
+      await c.page.evaluate(() => render()); // drawn again between the two presses (INV-3549)
       await laterRow.getByRole("button", { name: c.t("ui.next.later.tomorrow"), exact: true }).click({ timeout: 5000 });
       c.laterNudgeGone = await laterRow.waitFor({ state: "detached", timeout: 5000 }).then(() => true, () => false);
       await c.open();
@@ -1729,7 +1730,9 @@ export const STEPS = [
       await c.send(c.w.later); await until(c.page, async () => !!(await c.seen()).needPill, 15000); await c.idle(); await c.openNeed();
       const about = async () => (await c.fetchTurns()).filter(([said]) => said.includes(c.w.later)).reduce((n, [, k]) => n + k, 0);
       c.later = (await c.seen()).dock?.id; c.laterTurns = await about();
-      await c.dockButton(c.t("ui.next.act.snooze")); await c.page.locator("#need-focus .acts button", { hasText: c.t("ui.next.later.tomorrow") }).first().click();
+      // The page draws the card again between the two presses, as it does whenever something arrives: the times stay open (INV-3549).
+      await c.dockButton(c.t("ui.next.act.snooze")); await c.page.evaluate(() => render());
+      await c.page.locator("#need-focus .acts button", { hasText: c.t("ui.next.later.tomorrow") }).first().click({ timeout: 5000 });
       await until(c.page, async () => !(await c.seen()).needPill, 8000);
       c.woke = false; for (let n = 0; n < 20; n++) { if ((await c.seen()).live.length) c.woke = true; await c.page.waitForTimeout(150); }
       c.woke = c.woke || (await about()) !== c.laterTurns;
@@ -2428,8 +2431,24 @@ export const STEPS = [
           "Let that worker continue its existing plan.",
         ];
       const followup = `${c.w.workerFollowup}\n\n${Array.from({ length: 4 }, () => followupContext).flat().join("\n")}`;
+      // The page is slow to read what was just sent, and the person scrolls up meanwhile with the wheel: the read coming back leaves them there (INV-3544).
+      let held = 0, letGo; const released = new Promise(resolve => { letGo = resolve; }), hold = async route => { held++; await released; await route.continue(); };
+      await c.page.route("**/api/transcript?*", hold);
       await c.send(followup, followup);
-      await c.idle();
+      await waitUntil("the read after sending held", async () => held > 0, 5000, 50);
+      const reader = () => c.page.evaluate(() => {
+        const view = document.getElementById("view"), top = view.getBoundingClientRect().top;
+        const node = [...view.querySelectorAll(".thread [data-entry-key]")].find(one => one.getBoundingClientRect().bottom > top + 1);
+        return { mode: chatScroll.mode, room: view.scrollHeight - view.clientHeight, at: `${node?.dataset.entryKey} ${node && Math.round((node.getBoundingClientRect().top - top) / 4)}` };
+      });
+      const over = await c.page.locator("#view").boundingBox();
+      await c.page.mouse.move(over.x + over.width / 2, over.y + over.height / 2);
+      await c.page.evaluate(() => { chat.jump = true; }); // still owed: a redraw since Send, for something else that arrived, pays it early
+      await c.page.mouse.wheel(0, -400); await c.page.waitForTimeout(300);
+      const scrolledTo = await reader();
+      letGo(); await c.idle(); await c.page.unroute("**/api/transcript?*", hold);
+      c.readerHeld = [scrolledTo, await reader()];
+      await c.page.evaluate(() => { const view = document.getElementById("view"); scrollToEnd(view); });
       await waitUntil("follow-up reply visible", async () => c.page.evaluate(followup => {
         const messages = Array.from(document.querySelectorAll(".thread .msg, .thread .msg-me"));
         const user = messages.find(node => node.classList.contains("msg-me") && node.innerText.includes(followup));
@@ -2557,6 +2576,8 @@ export const STEPS = [
       await c.idle();
     },
     expect: async c => [
+      ...want(c.readerHeld.every(one => one.mode === "reading") && c.readerHeld[0].at === c.readerHeld[1].at,
+        `scrolling up while the sent message was still being read did not keep the reader there: ${JSON.stringify(c.readerHeld)}`),
       ...want(c.workerAnchor?.afterSpawn, "the worker pill is not directly below the reply that spawned it"),
       ...want(c.workerAnchor?.beforeFollowup, "the worker pill moved below a later unrelated user message"),
       ...want(c.workerAnchor?.beforeFollowupReply, "the worker pill moved below a later unrelated assistant reply"),
