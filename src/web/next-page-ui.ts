@@ -22,6 +22,7 @@ import { NEXT_SCREEN_JS } from "./next-screen-ui.ts";
 import { NEXT_RUN_CSS, NEXT_RUN_JS } from "./next-run-ui.ts";
 import { NEXT_DELEGATE_JS } from "./next-delegate-ui.ts";
 import { NEXT_FOLD_CSS, NEXT_FOLD_JS } from "./next-fold-ui.ts";
+import { NEXT_BESIDE_CSS, NEXT_BESIDE_JS } from "./next-beside-ui.ts";
 import { NEXT_SESSION_CSS } from "./next-session-ui.ts";
 import { NEXT_CONTEXT_VIEW_CSS, NEXT_CONTEXT_VIEW_JS } from "./next-context-view-ui.ts";
 import { NEXT_SIDE_TABS_CSS, NEXT_SIDE_TABS_JS } from "./next-side-tabs-ui.ts";
@@ -641,6 +642,7 @@ ${NEXT_SESSION_CSS}
 ${NEXT_FOLD_CSS}
 ${NEXT_CONTEXT_VIEW_CSS}
 ${NEXT_SIDE_TABS_CSS}
+${NEXT_BESIDE_CSS}
 #member > header .x { margin-left: auto; }
 #panel-who { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .panel > header .x { font-size: 20px; color: var(--muted); width: 28px; margin-left: auto; flex: none; }
@@ -889,6 +891,7 @@ ${NEXT_FOLD_JS}
 ${NEXT_DELEGATE_JS}
 ${NEXT_CONTEXT_VIEW_JS}
 ${NEXT_SIDE_TABS_JS}
+${NEXT_BESIDE_JS}
 ${NEXT_FILES_JS}
 ${NEXT_SETTINGS_WORKSPACE_JS}
 ${NEXT_SETTINGS_JS}

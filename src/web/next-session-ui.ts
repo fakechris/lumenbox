@@ -60,7 +60,15 @@ function sessionRunId() { return chat.session && chat.session.run ? String(chat.
 function sessionShows(conversation) { return !sessionRunId() && (conversation || "main") === chat.conversation; }
 /** Whether a piece of work is pinned on this page: all of the agent's in its main conversation, a session's own in a session. */
 function sessionHolds(row) { return sessionIsMain() || sessionShows(row.conversation); }
-function sessionIsBackground() { return chat.conversation.indexOf("fork/") === 0; }
+function sessionIsBackground(conversation) { return (conversation || chat.conversation).indexOf("fork/") === 0; }
+
+/** A background run's record as it is read: its closing line for the agent that sent it (HANDOFF: {...}) is the host's, not something it said. */
+function forkWordsOnly(entries) {
+  return entries.filter(function (entry) {
+    if (entry.kind !== "text" || entry.role !== "assistant" || typeof entry.text !== "string") return true;
+    entry.text = forkVisibleText(entry.text); return entry.text !== "";
+  });
+}
 
 /** The background run this session is the page of: what it was opened with, else the row the agent's conversations list holds of it. */
 function sessionFork(agent) {
@@ -131,11 +139,7 @@ function sessionCrumb(agent) {
   }
   if (!sessionIsBackground()) return;
   // A background run: what it is and what can be done about it stand over its record; nothing is written to it directly.
-  // Its closing words end with a line for the agent that sent it (HANDOFF: {...}): that line is the host's, not something it said.
-  if (typeof forkVisibleText === "function") chat.entries = chat.entries.filter(function (entry) {
-    if (entry.kind !== "text" || entry.role !== "assistant" || typeof entry.text !== "string") return true;
-    entry.text = forkVisibleText(entry.text); return entry.text !== "";
-  });
+  if (typeof forkVisibleText === "function") chat.entries = forkWordsOnly(chat.entries);
   if (fork && typeof forkHead === "function") $("view").appendChild(forkHead(agent, fork));
   $("composer").hidden = true;
   if (note) { note.hidden = false; note.textContent = t("ui.next.session.backgroundNote"); }

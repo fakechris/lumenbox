@@ -73,7 +73,7 @@ function page() {
     failed: () => {}, toast: (words: string) => { toasts.push(words); }, renderScreen: () => { (context as { renders: number }).renders++; },
     openSession: (...args: unknown[]) => { opened.push(["session", ...args]); },
     forkFromRow: (row: { id: string }, parent: string, agentId: string) => ({ child: row.id, parent, agentId }),
-    openForkPage: (fork: { agentId: string; child: string; parent: string }) => { opened.push(["session", fork.agentId, fork.child, fork.parent]); }, openChat: (...args: unknown[]) => { opened.push(["chat", ...args]); },
+    besideFork: (fork: { child: string; parent: string }, agentId: string) => { opened.push(["beside", agentId, fork.child, fork.parent]); }, openChat: (...args: unknown[]) => { opened.push(["chat", ...args]); },
   });
   vm.runInContext(NEXT_LOGIC_JS.replace(/: \w+(\[\])?(?= [=,)])|: "[^)]*?"(?=\) \{)/g, ""), context);
   vm.runInContext(["routineRunsByHand", "routineRunNow", "routineSwitch", "runHasPage", "openRun"].map(name => source(NEXT_AUTO_JS, name)).join("\n") + NEXT_READ_JS + NEXT_SIDE_TABS_JS, context);
@@ -152,7 +152,7 @@ test("the schedules are read once for the tab, and an agent with no timed task s
   assert.match(pane.text(), /跟 Iris 说/);
 });
 
-test("the work sent out lists every background run, from whichever conversation sent it, and each opens in the middle", async () => {
+test("the work sent out lists every background run, from whichever conversation sent it, and each opens beside the conversation", async () => {
   const { run, asked, opened, tabs, answer } = page();
   // Not read yet is not "none": the tab says it is reading, and its number waits.
   let pane = run<Node>(`dispatchedTab({ id: "sec", name: "Mia" })`);
@@ -169,7 +169,7 @@ test("the work sent out lists every background run, from whichever conversation 
   assert.match(rows[0]!.text(), /\[done\] · 来自「周报」/, "one sent from a topic says so");
   assert.match(rows[1]!.text(), /\[waiting\] · 来自主对话 · 仓库系统的密钥/);
   for (const row of rows) row.of("open")[0]!.clicks[0]!();
-  assert.deepEqual(opened.map(call => call.slice(0, 3)), [["session", "sec", "fork/b"], ["session", "sec", "fork/a"]], "each row opens its own");
+  assert.deepEqual(opened.map(call => call.slice(0, 3)), [["beside", "sec", "fork/b"], ["beside", "sec", "fork/a"]], "each row opens its own");
   assert.deepEqual(opened.map(call => call[3]), ["feishu-oc_1", "main"], "with the conversation that sent it");
 
   run(`sideTabCounts({ id: "sec" })`);

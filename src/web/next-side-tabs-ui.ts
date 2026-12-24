@@ -1,7 +1,8 @@
 /**
  * The two tabs beside a conversation that belong to the agent, not to the session open in the middle (INV-3301): its
  * timed tasks, each with its switch and the runs it made, and the work it sent out (background runs), each saying which
- * conversation sent it. A row opens its session in the middle (next-session-ui.ts); nothing here is a view of its own.
+ * conversation sent it. A background run opens here, over the list, with
+ * the way back to it (next-beside-ui.ts); any other row opens its session in the middle (next-session-ui.ts).
  *
  * Read from what the page already holds: the schedules list, a task's runs, and the agent's conversations, whose rows
  * carry the background runs sent out of them. The number on a tab is the number of rows under it.
@@ -177,7 +178,7 @@ function dispatchedTab(agent) {
     var state = typeof forkStatusLabel === "function" ? forkStatusLabel(fork.status) : fork.status;
     open.appendChild(el("div", "why", [state, t("ui.next.screen.outFrom", { talk: conversationLabel(item.parent) }), clip(fork.waitingFor || fork.reason || "", 80)].filter(Boolean).join(" · ")));
     if (chat.agentId === agent.id && chat.conversation === fork.id) row.dataset.here = "1";
-    open.addEventListener("click", function () { openForkPage(forkFromRow(fork, item.parent, agent.id)); });
+    open.addEventListener("click", function () { besideFork(forkFromRow(fork, item.parent, agent.id), agent.id); });
     row.appendChild(open);
     if (fork.lastAt) row.appendChild(el("span", "when", agoText(fork.lastAt)));
     pane.appendChild(row);
