@@ -578,7 +578,7 @@ function delegateRow(asked, beside) {
     var open = el("button", "act", t("ui.next.chat.delegateOpen", { name: asked.to }));
     open.type = "button"; open.style.alignSelf = "flex-start"; open.dataset.opens = besideAskId(asked);
     open.addEventListener("click", function () { openDelegation(asked, beside); }); // what the teammate did about it, on the right (next-delegate-ui.ts)
-    row.appendChild(open);
+    row.appendChild(open); besideMark(open);
   }
   return row;
 }

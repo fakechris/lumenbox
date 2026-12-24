@@ -273,6 +273,9 @@ test("what is open is marked on its card and in the list, by the same mark, and 
   run(OPEN); await answer({ entries: [], forks: [] });
   assert.equal(card.of("opened-mark").length, 1);
   run("renderScreen()"); assert.equal(card.of("opened-mark").length, 1, "once");
+  // The conversation draws its cards again while the right side does not draw: the new card is marked as it is built.
+  const again = new Node("button", "fork-chip"); again.dataset.opens = card.dataset.opens; Object.assign(context, { again });
+  run("besideMark(again)"); assert.equal(again.of("opened-mark").length, 1);
   const middle = run<string>(MIDDLE);
   body.all().find(node => node.dataset.locate)!.press();
   assert.deepEqual([card.seen, run(MIDDLE)], [1, middle], "the middle scrolls and nothing else of it changes");

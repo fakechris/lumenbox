@@ -4804,7 +4804,7 @@ test("inline parallel worker pills and the head over a background run's own page
     chat, next: { view: "chat" }, screen2,
     watchOnly: () => false,
     render: () => {}, renderScreen: () => {}, toast: () => {}, failed: () => {},
-    chatTarget: () => '["ada","main"]', besideId: (...ids: string[]) => ids.join("/"), besideOwn: (id: string) => id.startsWith("fork/"), renderSideChips: () => {},
+    chatTarget: () => '["ada","main"]', besideMark: () => {}, besideId: (...ids: string[]) => ids.join("/"), besideOwn: (id: string) => id.startsWith("fork/"), renderSideChips: () => {},
     setChatDraft: (_k: string, v: string) => { composerInput.value = v; },
     getJson: (url: string) => {
       transcriptUrls.push(url);

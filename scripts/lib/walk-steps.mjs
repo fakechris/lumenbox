@@ -2438,7 +2438,8 @@ export const STEPS = [
       await waitFor("the run on the right after its chip", pane, { state: "visible", timeout: 5000 });
       await c.page.waitForTimeout(200);
       c.chipMoved = [chipTop, await chipAt(), await c.page.evaluate(() => chat.conversation)];
-      c.workerMarked = await chip.locator(".opened-mark").count();
+      // The conversation draws its cards again on its own, without the right side drawing: the new card is marked too.
+      c.workerMarked = await c.page.evaluate(() => { const view = document.createElement("div"); renderThread(view); return view.querySelectorAll(".fork-chip .opened-mark").length; });
       c.workerSayHidden = !(await c.page.locator("#screen-say").isVisible());
       await waitUntil("worker tool fold available", async () => (await steps.count()) > 0, 20000, 100);
       const readDone = () => c.page.evaluate(() => (besideShown()?.entries || []).some(entry => entry.kind === "tools" && (entry.tools || []).some(tool =>
