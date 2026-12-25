@@ -23,6 +23,7 @@ import { childExecution, routineOwner } from "./routine-execution.ts";
 import { collectForkConfigurationNotices, FORK_PREFIX, MAX_FORKS, SILENCE_TOOL, type ToolContext } from "./tools.ts";
 import { TURN_FAILED_LEAD } from "./transient.ts";
 import { fenceLine } from "./fork-fence.ts";
+import { advanceForkGeneration, forkStatesFor } from "./fork-verification.ts";
 import {
   backgroundForkStartText,
   isolationRefusedAllText,
@@ -398,11 +399,14 @@ export function reportWhenDone(
       read += 1;
       throwIfTurnFailed(context, target.child);
       const handoff = readHandoff(readChildAssistantText(context, target.child));
+      const known = context.pendingWork?.forks?.get(target.id);
+      const pendingStates = forkStatesFor(context.box, target.id, managedWorktreeForFork(context, target.id), handoff.status, { doneWhen: known?.doneWhen, brief: known?.brief });
+      const states = typeof pendingStates === "string" ? pendingStates : await pendingStates;
       const wtStatus = await settleChildWorktree(context, target.id, handoff.status);
       context.pendingWork?.forks?.reported(target.id, handoff.status, handoff.reason, new Date(), wtStatus, handoff.body);
       const label = handoff.status === "done" ? "" : ` (${handoff.status}${handoff.reason !== undefined ? `: ${handoff.reason}` : ""})`;
       const wtLine = wtStatus !== undefined ? `\n[worktree ${wtStatus}]` : "";
-      tell(handoff.status, `--- fork ${target.id}${label} ---\n${handoff.body.trim() === "" ? "(said nothing)" : handoff.body}${wtLine}${fenceLine(context, target.id)}`);
+      tell(handoff.status, `--- fork ${target.id}${label} ---\n${handoff.body.trim() === "" ? "(said nothing)" : handoff.body}${wtLine}${states}${fenceLine(context, target.id)}`);
     })
     .catch(async error => {
       if (cancelled()) return;
@@ -421,6 +425,7 @@ export function reportWhenDone(
         const previous = context.pendingWork?.forks?.get(target.id);
         context.pendingWork?.reopen({ id: target.id, agentId: agent.id, parent: target.parent, child: target.child, brief: previous?.brief ?? "", scope: previous?.childScope });
       } catch { /* unrecorded, it still runs and reports in this process; only a restart would lose it */ }
+      void advanceForkGeneration(context.box, managedWorktreeForFork(context, target.id));
       context.pendingWork?.forks?.resumed(agent.id, target.child, "parent-steer");
       void reportWhenDone(context, target, childOpen);
     });
@@ -569,6 +574,7 @@ export async function runForkTool(input: Record<string, unknown>, context: ToolC
     if (target.status === undefined || target.status === "running" || target.status === "waiting") {
       const verdict = context.bus.steerConversation?.(context.agent.id, target.child, message, context.work) ?? "idle";
       if (verdict !== "idle") {
+        await advanceForkGeneration(context.box, managedWorktreeForFork(context, target.id));
         context.pendingWork?.forks?.steered(target.id, message);
         return { text: `${target.id}: steer delivered into the running fork.` };
       }
@@ -617,6 +623,7 @@ export async function runForkTool(input: Record<string, unknown>, context: ToolC
     }
     context.pendingWork?.admitted(target.id, seq);
     context.pendingWork?.forks?.resumed(context.agent.id, target.child, "parent-steer");
+    await advanceForkGeneration(context.box, managedWorktreeForFork(context, target.id));
     context.pendingWork?.forks?.steered(target.id, message);
     void reportWhenDone(context, target);
     return { text: `${target.id}: resumed the same fork session in the background with your guidance.` };
@@ -793,6 +800,9 @@ export async function runForkTool(input: Record<string, unknown>, context: ToolC
       const said = readChildAssistantText(context, conversation);
       const handoff = readHandoff(said);
       handoffs[index] = handoff.status;
+      const known = forkId !== undefined ? context.pendingWork?.forks?.get(forkId) : undefined;
+      const pendingStates = forkStatesFor(context.box, forkId, forkId !== undefined ? managedWorktreeForFork(context, forkId) : undefined, handoff.status, { doneWhen: known?.doneWhen ?? spec.doneWhen, brief: spec.brief });
+      const states = typeof pendingStates === "string" ? pendingStates : await pendingStates;
       const wtStatus = forkId !== undefined ? await settleChildWorktree(context, forkId, handoff.status) : undefined;
       if (forkId !== undefined) context.pendingWork?.forks?.reported(forkId, handoff.status, handoff.reason, new Date(), wtStatus, handoff.body);
       const label =
@@ -800,7 +810,7 @@ export async function runForkTool(input: Record<string, unknown>, context: ToolC
           ? ""
           : ` (${handoff.status}${handoff.reason !== undefined ? `: ${handoff.reason}` : ""})`;
       const wtLine = wtStatus !== undefined ? `\n[worktree ${wtStatus}]` : "";
-      result = `--- fork ${index + 1}${label} ---\n${handoff.body.trim() === "" ? "(said nothing)" : handoff.body}${wtLine}${fenceLine(context, forkId)}`;
+      result = `--- fork ${index + 1}${label} ---\n${handoff.body.trim() === "" ? "(said nothing)" : handoff.body}${wtLine}${states}${fenceLine(context, forkId)}`;
     } catch (error) {
       if (forkId !== undefined && CANCELLED_FORKS.has(forkId)) {
         hows[index] = "aborted";
