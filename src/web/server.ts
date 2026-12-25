@@ -5545,7 +5545,7 @@ async function startHeldServer(options: WebOptions, run: ReturnType<typeof holdH
           if (turn) {
             res.setHeader("Cache-Control", "no-store");
             send(res, 200, turnCallsOf(orchestrator.usage, await usageWorld(orchestrator, reader(), readable), { agentId: id, conversation, turnId: turn },
-              mayInspect(id) ? { principal: caller.userId } : undefined, { agent: mayReadAgent, task: visibleTask }));
+              mayInspect(id) ? { principal: caller.userId } : undefined, { agent: mayReadAgent, task: visibleTask }, url.searchParams.get("timeline") === "1"));
             return;
           }
           const shown = replyViews.marked(displayOf(id, conversation), id, conversation, personOf(), callerRole), owner = callerRole === "viewer" ? undefined : { id: personOf() };

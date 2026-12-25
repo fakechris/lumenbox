@@ -383,7 +383,10 @@ function chainOf(every: readonly Fact[], real = false): { members: Map<string, F
 }
 
 export interface Below {
-  id: string; parent: string; depth: number; role: UsageRole; agent: string; conversation?: string; engine?: string;
+  id: string;
+  /** Absent at the top of a piece of work. */
+  parent?: string;
+  depth: number; role: UsageRole; agent: string; conversation?: string; engine?: string;
   /** What the record names each start of it, and the turn and tool call that started it: not those of a parent this reader may not read. None for what it may not read itself. */
   started: { execution?: string; turn?: string; step?: string }[];
   /** No record says which turn started it: it is listed under every turn of the place that asked for it, and says so. */
@@ -393,56 +396,93 @@ export interface Below {
   calls: number; tokens: number;
 }
 
+/** The rows of a chain as one reader sees them, and for each it may read, the facts the row stands for. */
+interface Listed { rows: Below[]; truncated: boolean; of: Map<string, Fact[]>; members: Map<string, Fact[]> }
+type Place = (id: string, under: string | undefined, turns: ReadonlySet<string> | null, depth: number) => void;
+
+/**
+ * Lists a chain from wherever `begin` starts it, all the way down. The chain is followed as recorded first, and only then
+ * is anything hidden: what this reader may not read, at whatever depth and whatever it started in turn, adds up to one
+ * line with no name, as in the tree. Hiding first would lose what a hidden execution started, because that names the
+ * hidden one's turn and not the one asked about.
+ */
+function listChain(every: readonly Fact[], top: string | undefined, begin: (to: { place: Place; below: Place; tops: string[] }) => void): Listed {
+  const { members, up, lead } = chainOf(every, true), shown: Below[] = [], behind: Below[] = [], unseen: Fact[] = [], of = new Map<string, Fact[]>();
+  let truncated = false;
+  const figuresOf = (facts: readonly Fact[]) => {
+    const times = facts.map(fact => fact.at).filter(at => !Number.isNaN(at));
+    return { ...(times.length > 0 ? { at: times.reduce((a, b) => Math.min(a, b)), until: times.reduce((a, b) => Math.max(a, b)) } : {}),
+      calls: facts.reduce((n, fact) => n + fact.calls, 0), tokens: facts.reduce((n, fact) => n + tokensOf(fact.row), 0) };
+  };
+  // `turns`: the turns of the parent that count here; null when the parent has no call on file to say, or everything is asked for. `under`: the line it is shown beneath.
+  const place = (id: string, under: string | undefined, turns: ReadonlySet<string> | null, depth: number, list: Below[]): void => {
+    const all = members.get(id) ?? [], mine = all.filter(fact => turns === null || fact.row.source?.turn === undefined || turns.has(fact.row.source.turn));
+    if (all.length > 0 && mine.length === 0) return;
+    const next = mine.length === 0 ? null : new Set(mine.flatMap(fact => fact.row.turnId ?? []));
+    // One with no call on file is hidden when those it asked say their parent is: nothing else on record speaks of it.
+    if (all.length > 0 ? all[0]!.hidden : [...members.values()].some(them => them.some(fact => fact.real.parent === id && (fact.hidden || fact.parent === HIDDEN)))) {
+      unseen.push(...mine);
+      below(id, HIDDEN, next, 1, behind);
+      return;
+    }
+    if (shown.length + behind.length >= BELOW) { truncated = true; return; }
+    const first = mine[0], at = /^at:([^/]*)\/(.*)$/.exec(id);
+    const started = [...new Map(mine.flatMap(({ row: { source } }) => (source?.execution ?? source?.job ?? source?.turn ?? source?.step) === undefined ? []
+      : [{ ...(source!.execution ?? source!.job ? { execution: source!.execution ?? source!.job! } : {}),
+          ...(under !== HIDDEN && source!.turn ? { turn: source!.turn } : {}), ...(under !== HIDDEN && source!.step ? { step: source!.step } : {}) }])
+      .map(one => [JSON.stringify(one), one])).values()];
+    list.push({
+      id, ...(under !== undefined ? { parent: under } : {}), depth, role: first?.role ?? "main", agent: first?.agent ?? at?.[1] ?? HIDDEN,
+      ...(at ? { conversation: at[2]! } : {}), ...(first?.row.engine ? { engine: first.row.engine } : {}),
+      started, ...(turns !== null && mine.length > 0 && mine.every(fact => fact.row.source?.turn === undefined) ? { unplaced: true as const } : {}), ...figuresOf(mine),
+    });
+    of.set(id, mine);
+    below(id, id, next, depth + 1, list);
+  };
+  const below = (parent: string, under: string | undefined, turns: ReadonlySet<string> | null, depth: number, list: Below[]): void => {
+    for (const id of members.keys()) if (up.get(id) === parent && !truncated) place(id, under, turns, depth, list);
+  };
+  begin({ place: (...at) => place(...at, shown), below: (...at) => below(...at, shown), tops: [...members.keys()].filter(id => !up.has(id)) });
+  const under = lead ?? top;
+  const nameless: Below[] = unseen.length + behind.length === 0 ? [] : [{ id: HIDDEN, ...(under !== undefined ? { parent: under } : {}), depth: 0, role: unseen[0]?.role ?? "main", agent: HIDDEN, started: [], ...figuresOf(unseen) }];
+  return { rows: [...shown, ...nameless, ...behind], truncated, of, members };
+}
+
 /**
  * What ran under one turn, all the way down, each under whoever asked for it. An execution belongs to the turn its record
  * names; one whose record names another turn is not listed. `received`: of the fork ids given, those this work has on record.
- *
- * The chain is followed as recorded first, and only then is anything hidden: what this reader may not read, at whatever
- * depth and whatever it started in turn, adds up to one line with no name, as in the tree. Hiding first would lose what a
- * hidden execution started, because that names the hidden one's turn and not this one.
  */
 export function belowTurn(facts: readonly Fact[], turn: { agentId: string; conversation: string; turnId: string }, receipts: readonly string[] = []): { children: Below[]; truncated: boolean; received: { execution: string; id: string }[] } {
-  const own = facts.find(fact => !fact.hidden && fact.root !== undefined && fact.root !== HIDDEN && fact.row.turnId === turn.turnId && fact.row.agentId === turn.agentId && (fact.row.conversation ?? "") === turn.conversation);
-  const shown: Below[] = [], behind: Below[] = [], unseen: Fact[] = [], received: { execution: string; id: string }[] = [];
-  if (!own) return { children: shown, truncated: false, received };
-  const { members, up, lead } = chainOf(facts.filter(fact => fact.root === own.root), true);
-  let truncated = false;
-  const figuresOf = (of: readonly Fact[]) => {
-    const times = of.map(fact => fact.at).filter(at => !Number.isNaN(at));
-    return { ...(times.length > 0 ? { at: times.reduce((a, b) => Math.min(a, b)), until: times.reduce((a, b) => Math.max(a, b)) } : {}),
-      calls: of.reduce((n, fact) => n + fact.calls, 0), tokens: of.reduce((n, fact) => n + tokensOf(fact.row), 0) };
-  };
-  // `turns`: the turns of the parent that count here; null when the parent has no call on file to say. `under`: the line it is shown beneath.
-  const walk = (parent: string, under: string, turns: ReadonlySet<string> | null, depth: number, list: Below[]): void => {
-    for (const [id, all] of members) {
-      if (up.get(id) !== parent) continue;
-      const of = all.filter(fact => turns === null || fact.row.source?.turn === undefined || turns.has(fact.row.source.turn));
-      if (all.length > 0 && of.length === 0) continue;
-      const next = of.length === 0 ? null : new Set(of.flatMap(fact => fact.row.turnId ?? []));
-      // One with no call on file is hidden when those it asked say their parent is: nothing else on record speaks of it.
-      if (all.length > 0 ? all[0]!.hidden : [...members.values()].some(them => them.some(fact => fact.real.parent === id && (fact.hidden || fact.parent === HIDDEN)))) {
-        unseen.push(...of);
-        walk(id, HIDDEN, next, 1, behind);
-        continue;
-      }
-      if (shown.length + behind.length >= BELOW) { truncated = true; return; }
-      const first = of[0], place = /^at:([^/]*)\/(.*)$/.exec(id);
-      const started = [...new Map(of.flatMap(({ row: { source } }) => (source?.execution ?? source?.job ?? source?.turn ?? source?.step) === undefined ? []
-        : [{ ...(source!.execution ?? source!.job ? { execution: source!.execution ?? source!.job! } : {}),
-            ...(under !== HIDDEN && source!.turn ? { turn: source!.turn } : {}), ...(under !== HIDDEN && source!.step ? { step: source!.step } : {}) }])
-        .map(one => [JSON.stringify(one), one])).values()];
-      list.push({
-        id, parent: under, depth, role: first?.role ?? "main", agent: first?.agent ?? place?.[1] ?? HIDDEN,
-        ...(place ? { conversation: place[2]! } : {}), ...(first?.row.engine ? { engine: first.row.engine } : {}),
-        started, ...(turns !== null && of.length > 0 && of.every(fact => fact.row.source?.turn === undefined) ? { unplaced: true as const } : {}), ...figuresOf(of),
-      });
-      walk(id, id, next, depth + 1, list);
-    }
-  };
-  walk(own.real.node, own.node, new Set([turn.turnId]), 0, shown);
-  const nameless: Below[] = unseen.length + behind.length === 0 ? [] : [{ id: HIDDEN, parent: lead ?? own.node, depth: 0, role: unseen[0]?.role ?? "main", agent: HIDDEN, started: [], ...figuresOf(unseen) }];
+  const own = turnFact(facts, turn), received: { execution: string; id: string }[] = [];
+  if (!own) return { children: [], truncated: false, received };
+  const { rows, truncated, members } = listChain(facts.filter(fact => fact.root === own.root), own.node, ({ below }) => below(own.real.node, own.node, new Set([turn.turnId]), 0));
   for (const [id, all] of members) if (all[0]?.hidden === false) for (const execution of new Set(all.flatMap(fact => fact.row.source?.execution ?? []))) if (receipts.includes(execution)) received.push({ execution, id });
-  return { children: [...shown, ...nameless, ...behind], truncated, received };
+  return { children: rows, truncated, received };
+}
+
+/** The call of a turn this reader may read, in a piece of work it may see: where the turn stands in its work. */
+function turnFact(facts: readonly Fact[], turn: { agentId: string; conversation: string; turnId: string }): Fact | undefined {
+  return facts.find(fact => !fact.hidden && fact.root !== undefined && fact.root !== HIDDEN && fact.row.turnId === turn.turnId && fact.row.agentId === turn.agentId && (fact.row.conversation ?? "") === turn.conversation);
+}
+/** The piece of work a turn belongs to, for a reader who may read both. */
+export const rootOfTurn = (facts: readonly Fact[], turn: { agentId: string; conversation: string; turnId: string }): string | undefined => turnFact(facts, turn)?.root;
+
+/** What a row of `executionsOf` stands for, for the host to read more of: never sent to a page. */
+export interface RowRecord { agentId: string; conversation: string; turns: string[]; job?: string }
+
+/**
+ * Every execution of one piece of work, from the top down, each under whoever asked for it: the same chain, parents and
+ * reader as the tree (INV-3592). `records`: for each row this reader may read, where its calls are on record.
+ */
+export function executionsOf(facts: readonly Fact[], root: string): { rows: Below[]; truncated: boolean; records: Map<string, RowRecord> } {
+  const every = root === HIDDEN ? [] : facts.filter(fact => fact.root === root);
+  const { rows, truncated, of } = listChain(every, undefined, ({ place, tops }) => { for (const id of tops) place(id, undefined, null, 0); });
+  const records = new Map([...of].flatMap(([id, mine]): [string, RowRecord][] => {
+    const first = mine[0];
+    return first === undefined ? [] : [[id, { agentId: first.row.agentId, conversation: first.row.conversation ?? "", turns: [...new Set(mine.flatMap(fact => fact.row.turnId ?? []))],
+      ...(first.role === "delegate" && first.row.source?.job !== undefined ? { job: first.row.source.job } : {}) }]];
+  }));
+  return { rows, truncated, records };
 }
 
 /** Who did a piece of work, each under whoever asked for it. The tops' `within` add up to the selection's total for the root. */

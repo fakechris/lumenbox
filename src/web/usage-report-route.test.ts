@@ -51,6 +51,11 @@ test("the report is an Admin's; an agent they may not read stays in the total wi
   const under = await (await fetch(`${base}/api/transcript?agent=${ada}&conversation=main&calls=t1`, { headers: as("web:ana") })).json() as any, fork = tree.nodes.find((one: { role: string }) => one.role === "fork");
   assert.deepEqual(under.children.map((one: any) => [one.id, one.parent, one.role, one.tokens, one.unplaced]), [[fork.id, fork.parent, "fork", 2, true]]);
   assert.deepEqual([under.calls, under.received], [[], []], "with no call detail on file the list is still the record's");
+  // The same work on one time axis, by either door (INV-3592): the turn it is opened from, or the work on the usage page.
+  const axis = await (await fetch(`${base}/api/transcript?agent=${ada}&conversation=main&calls=t1&timeline=1`, { headers: as("web:ana") })).json() as any, byWork = (await get("root=ask-1&timeline=1")).body;
+  assert.deepEqual(axis.rows.map((one: any) => [one.id, one.depth, one.parent, one.tokens]), [[node.id, 0, undefined, 40], [fork.id, 1, node.id, 2]]);
+  assert.deepEqual(byWork, axis);
+  assert.deepEqual((await get("root=ask-gone&timeline=1")).body.rows, [], "and an id somebody has opens no axis");
   assert.deepEqual((await get("root=ask-gone")).body.nodes, [], "an id somebody has does not open it");
   assert.deepEqual([(await get("root=ask-gone")).body.gone, (await get("root=ask-gone")).body.shared], [true, []], "nor does a turn it shared with what this reader may see");
 });
