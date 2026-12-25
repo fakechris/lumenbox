@@ -35,6 +35,14 @@ test("the fork and the engine start at their tool calls and overlap; the colleag
   assert.deepEqual(timeline(log).rows.find(one => one.id === "at:bob/dm/ada")!.spans.map(span => span.ms), [1.5 * S]);
 });
 
+test("a tool call id used again in a later turn starts only what that turn started; one that names two calls starts nothing", () => {
+  const view = timeline(episode(true)), row = Object.fromEntries(view.rows.map(one => [one.id, one]));
+  const first = row["at:ada/fork/f-1"]!, second = row["at:ada/fork/f-2"]!, third = row["at:ada/fork/f-3"]!;
+  assert.deepEqual([first.started, second.started], [[{ execution: "f-1", turn: "t-1", step: "s-fork" }], [{ execution: "f-2", turn: "t-2", step: "s-fork" }]], "the record names the same id for both");
+  assert.deepEqual([first.from, second.from], [T + 2 * S, T + 21.1 * S], "each at the call of its own turn, not at whichever was read last");
+  assert.deepEqual([third.from, third.noStart, third.spans.length], [undefined, true, 1], "two calls answer to the id it names: it is listed apart, under neither");
+});
+
 test("an execution the reader may not read is a figure on the axis with no name, call or span", () => {
   const view = timeline(episode(), { ...open, mayRead: id => id !== "bob" }), hidden = view.rows.find(one => one.id === HIDDEN)!;
   assert.deepEqual([hidden.agent, hidden.tokens, hidden.spans, hidden.started, hidden.from, hidden.conversation], [HIDDEN, 9, [], [], undefined, undefined]);

@@ -61,16 +61,21 @@ function wtlWho(row) {
   var name = next.agents && next.agents[row.agent] ? agentName(row.agent) : row.agent;
   return row.engine ? name + " · " + row.engine : name;
 }
-function wtlEnd(row) {
-  var ends = row.spans.map(function (span) { return span.at + (span.ms || 0); });
-  if (typeof row.until === "number") ends.push(row.until);
-  return ends.length ? Math.max.apply(null, ends) : undefined;
-}
 function wtlStart(row) {
   var starts = row.spans.map(function (span) { return span.at; });
   if (typeof row.at === "number") starts.push(row.at);
   if (typeof row.from === "number") starts.push(row.from);
   return starts.length ? Math.min.apply(null, starts) : undefined;
+}
+/**
+ * Whether anything of a row is drawn between two times: a call or a tool of it overlaps them. A call with no end on record
+ * counts where it began, as it is drawn. Not from its first start to its last end, which would keep a row that did
+ * nothing in between. A row with no call details, or one this reader may not read, has only the usage record's first and
+ * last call to go by.
+ */
+function wtlBusy(row, lo, hi) {
+  if (row.spans.length) return row.spans.some(function (span) { return span.at <= hi && span.at + (span.ms || 0) >= lo; });
+  return typeof row.at === "number" && row.at <= hi && (typeof row.until === "number" ? row.until : row.at) >= lo;
 }
 function wtlSpanTitle(span) {
   var name = span.name || t("ui.next.ctx.steps.unnamed"), kind = t("ui.next.wtl.kind." + span.kind);
@@ -191,7 +196,7 @@ function drawWorkTimeline(view, held, again) {
   var rowsBox = el("div", "wtl-rows"), scroll = el("div", "wtl-scroll"), note = el("span", "why");
   function paint() {
     var chosen = held.window, lo = chosen ? chosen[0] : view.from, hi = chosen ? chosen[1] : Math.max(view.to, view.from + 1);
-    var busy = function (row) { var a = wtlStart(row), b = wtlEnd(row); return !chosen || (a !== undefined && a <= hi && b >= lo); };
+    var busy = function (row) { return !chosen || wtlBusy(row, lo, hi); };
     var placed = view.rows.filter(function (row) { return !row.noStart && busy(row); }), apart = view.rows.filter(function (row) { return row.noStart && busy(row); });
     rowsBox.replaceChildren(wtlAxis(lo, hi));
     placed.forEach(function (row) { rowsBox.appendChild(wtlRow(row, lo, hi, held, pick)); });
