@@ -184,6 +184,29 @@ test("a call the person approved before their Stop is not carried out after it: 
   run.cleanup();
 });
 
+test("a person's Stop while the agent is also on a scheduled run leaves the schedule alone: the next run starts", async () => {
+  const policy = gate(), patrols: string[] = []; let chatting = 0, letChat!: () => void, letPatrol!: () => void;
+  const chatHeld = new Promise<void>(resolve => { letChat = resolve; }), patrolHeld = new Promise<void>(resolve => { letPatrol = resolve; });
+  const run = await runEpisode({
+    workAttention: new WorkAttention(), team: [{ name: "Mia" }], says: [], policy,
+    script: async ({ opened }: ScriptContext) => {
+      if (!opened.includes("PATROL")) { chatting++; await chatHeld; return { say: "Hello." }; }
+      patrols.push(opened); if (patrols.length === 1) await patrolHeld;
+      return { say: "All quiet." };
+    },
+    drive: async ({ bus, frontId }) => {
+      const patrol = (run: string) => { bus.sendFromUser(frontId, `PATROL ${run}`, fixtureAdmission({ messageId: run, conversation: "routine:patrol", synthetic: true })); return bus.wake(frontId); };
+      bus.sendFromUser(frontId, "Hello", fixtureAdmission()); void bus.wake(frontId); void patrol("run-1");
+      await until(() => chatting === 1 && patrols.length === 1);
+      stopAgent(policy, bus, frontId); letChat(); letPatrol(); await bus.idle();
+      await patrol("run-2"); await bus.idle();
+      assert.equal(patrols.length, 2, "the next scheduled run started");
+      assert.equal(policy.waitsForPerson(frontId, "routine:patrol"), false);
+    },
+  });
+  run.cleanup();
+});
+
 test("a background job whose computer stops answering while the host stays up: after a while whoever started it is told nobody knows, once, and nothing is started again", async () => {
   const ledger = new PendingWork(join(tempDir("lifecycle-job-"), "pending-work.jsonl")), woken: string[] = [], killed: string[] = [];
   let clock = 0, asked = 0;
