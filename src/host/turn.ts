@@ -537,6 +537,8 @@ export type TranscriptEntry =
       turnId?: string;
       executionId?: string;
       attempt?: number;
+      /** The model call whose output this is (model-calls.ts). Absent on what the host wrote, and on entries from before it was kept. */
+      callId?: string;
       textThrough?: number; answeredBy?: string; fallbackFrom?: string;
       /**
        * Written by the host, not said by the model (INV-775): the note a turn leaves when the
@@ -554,7 +556,7 @@ export type TranscriptEntry =
       messageAt?: string;
       turnId?: string;
       executionId?: string;
-      attempt?: number;
+      attempt?: number; callId?: string;
       textThrough?: number; /** Its text went to the person while the tools ran: the opening line (INV-1841). */ told?: true;
       /** The turn ended in deliberate silence — `NothingToSay` was called — and why (INV-775). */
       silent?: { reason: string };
@@ -1496,8 +1498,8 @@ async function runContextTurn(agent: AgentRecord, inbound: readonly InboundMessa
   // Whose work this turn's calls are, on every ledger row it writes (usage-source.ts).
   deps.usage?.sources.open(turnId, turnSource({
     agentId: agent.id, conversation, inbound, requested: work !== undefined, lineage: executionCheck.lineage,
-    unrequested: unrequestedTurn(inbound, work, false, registry), isFork: isForkConversation(conversation), ...(activeFork ? { fork: activeFork } : {}),
-    ...(rootRun ? { run: { ...openingRun, id: rootRun } } : {}),
+    unrequested: unrequestedTurn(inbound, work, false, registry), isFork: isForkConversation(conversation), fork: activeFork,
+    run: rootRun ? { ...openingRun, id: rootRun } : undefined, delegations: work && bus.workAttention?.byId(work.id)?.delegations, resumed: deps.resumeOf?.asked,
   }));
   const currentTools = () => buildTools(
     box !== undefined,
@@ -2377,6 +2379,8 @@ ${outcome.text}`;
       receipts: inbound.flatMap(m => m.forkReceipt ? [m.forkReceipt] : []).slice(-24), included: tracker.included(messages) };
     const { call, span } = startModelCall(deps.usage?.calls, deps.tracer, traceAttempt(round, answering),
       { agentId: agent.id, turnId, conversation, workId, context, links, cause }, agent.profile.name, promptFingerprint, promptChanged);
+    // What the model says and asks for in this call is filed under it (INV-3587): read back by id, never matched by time.
+    const called = call ? { callId: call.id } : {}, made = () => ({ turnId, executionId, attempt, textThrough, ...called });
     const recording = call && capture?.(call.id);
     roundStartedAt = new Date().toISOString();
     const stepSignal = audit?.planId ? AbortSignal.any([signal, step.stepSignal]) : step.stepSignal;
@@ -2780,7 +2784,7 @@ ${outcome.text}`;
           (block): block is Anthropic.TextBlock | Anthropic.ToolUseBlock => block.type === "text" || block.type === "tool_use"
         ),
         at,
-        turnId, executionId, attempt, textThrough,
+        ...made(),
         silent: { reason },
       } satisfies TranscriptEntry, conversation);
       registry.appendTranscript(agent.id, {
@@ -2809,7 +2813,7 @@ ${outcome.text}`;
         kind: "blocks",
         blocks: response.content.filter((block): block is Anthropic.TextBlock => block.type === "text"),
         at: new Date().toISOString(),
-        turnId, executionId, attempt, textThrough,
+        ...made(),
       } satisfies TranscriptEntry, conversation);
 
       // The quote gate (INV-660, wired up here by INV-665): anything this turn put in
@@ -2917,14 +2921,14 @@ ${outcome.text}`;
             kind: "blocks",
             blocks: [{ type: "text", text: finalText }],
             at: writtenAt,
-            turnId, executionId, attempt, textThrough,
+            ...made(),
             silent: { reason: "goal continuation: kept on the record, not delivered" },
           } satisfies TranscriptEntry, conversation);
         } else registry.appendTranscript(agent.id, {
           role: "assistant",
           text: answer, answeredBy: answering.model, ...(answering !== provider ? { fallbackFrom: provider.model } : {}),
           at: writtenAt,
-          turnId, executionId, attempt, textThrough,
+          ...made(),
         } satisfies TranscriptEntry, conversation);
         // A Stop hook may send the model back once: its reason becomes the next user message,
         // and `stop_hook_active` tells the hook it already did so, which is how a hook avoids
@@ -3006,11 +3010,11 @@ ${outcome.text}`;
       const writtenAt = new Date().toISOString();
       if (!quietGoal) say(roundText, "reply");
       registry.appendTranscript(agent.id, quietGoal
-        ? { role: "assistant", kind: "blocks", blocks: [{ type: "text", text: roundText }], at: writtenAt, turnId, silent: { reason: "goal continuation: kept on the record, not delivered" } }
+        ? { role: "assistant", kind: "blocks", blocks: [{ type: "text", text: roundText }], at: writtenAt, turnId, ...called, silent: { reason: "goal continuation: kept on the record, not delivered" } }
         // Stamped with the turn (INV-1264): the channel reply is selected by turn id, and an
         // unstamped answer was the one entry it skipped — a 15K analysis filed here was never
         // delivered, and the person saw only the closing line.
-        : { role: "assistant", text: roundText, answeredBy: answering.model, ...(answering !== provider ? { fallbackFrom: provider.model } : {}), at: writtenAt, turnId, executionId, attempt, textThrough } satisfies TranscriptEntry, conversation);
+        : { role: "assistant", text: roundText, answeredBy: answering.model, ...(answering !== provider ? { fallbackFrom: provider.model } : {}), at: writtenAt, ...made() } satisfies TranscriptEntry, conversation);
     }
 
     // The opening line reaches the person while the tools run (docs/31 layer 1a). Grok Bot needs a SendToUser
@@ -3048,7 +3052,7 @@ ${outcome.text}`;
           (block.type === "text" && !filedAnswer) || block.type === "tool_use"
       ),
       at: requestedAt, messageAt: textAt,
-      turnId, executionId, attempt, textThrough, ...(told ? { told: true as const } : {}), // what the person was shown is marked as shown (INV-1841)
+      ...made(), ...(told ? { told: true as const } : {}), // what the person was shown is marked as shown (INV-1841)
     } satisfies TranscriptEntry, conversation);
     const repeated: string[] = [], unavailable: string[] = [];
     const results: Anthropic.ToolResultBlockParam[] = [];

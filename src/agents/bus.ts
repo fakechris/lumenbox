@@ -187,7 +187,7 @@ export class AgentBus {
     relayed?: boolean;
     answering?: readonly string[]; // the messages the sending turn was answering: what it sends back settles those delegations and no other (delegations.ts)
     /** Chain budget (INV-1277). Zero for a person, otherwise one more than the inbound hop count. */
-    hops?: number;
+    hops?: number; by?: import("./admitted-message.ts").SpawnPoint;
   }): string {
     const text = clampMessage(input.text ?? "", AGENT_MESSAGE_MAX_LENGTH);
     if (text.length === 0) return "Message was empty; nothing was sent.";
@@ -242,7 +242,7 @@ export class AgentBus {
       ...(work ? { work } : {}), ...(!expectsResult ? {informational: true as const} : {}), ...(input.asked === true ? { asked: true as const } : {}),
       ...(work?.owner === target.id ? { conversation: work.conversation } : {}),
       ...(input.childScope ? { childScope: back ? atRequest(input.childScope, back.work) : input.childScope, steerable: false } : {}), ...(back ? { settles: back.settles } : {}),
-      id,
+      id, ...(input.by?.turnId !== undefined ? { sentBy: input.by } : {}),
       fromId: input.fromId,
       fromName,
       text,

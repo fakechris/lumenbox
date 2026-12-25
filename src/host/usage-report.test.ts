@@ -27,9 +27,9 @@ const routine = (root: string, key = "ada:daily", at = "sched/daily"): { main: U
   ({ main: { origin: "routine", root, routine: key, role: "main" }, more: { conversation: at, turnId: `t-${root}` } });
 
 /** The contract's own case: 40 + 10 at the top, 30 in a fork, and one Pi started inside the fork that calls a model twice. */
-function theCase(log: UsageLog, root = "run-1", at = T0): void {
+function theCase(log: UsageLog, root = "run-1", at = T0, started: Partial<UsageSource> = {}): void {
   const { main, more } = routine(root), top = { agentId: "ada", conversation: "sched/daily" };
-  const fork: UsageSource = { origin: "routine", root, routine: "ada:daily", role: "fork", parent: top }, forkAt = `fork/${root}`;
+  const fork: UsageSource = { origin: "routine", root, routine: "ada:daily", role: "fork", parent: top, ...started }, forkAt = `fork/${root}`;
   const pi: UsageSource = { root, role: "delegate", parent: { agentId: "ada", conversation: forkAt }, job: `job-${root}`, turn: `t-f-${root}`, step: "step-1" };
   log.record(call(40, main, more), new Date(at));
   log.record(call(10, main, { ...more, kind: "select" }), new Date(at + 1_000));
@@ -65,6 +65,12 @@ test("one routine run: 100 in all, whichever way it is cut, with the fork's own 
   assert.deepEqual([by.fork!.own.tokens, by.fork!.within.tokens, by.fork!.parent], [30, 50, by.main!.id]);
   assert.deepEqual([by.delegate!.own.tokens, by.delegate!.parent, by.delegate!.engine], [20, by.fork!.id, "pi"]);
   assert.deepEqual([by.delegate!.own.starts, by.delegate!.own.calls], [1, 2], "one Pi started, two calls made");
+  // A fork that says which execution it is and which tool call started it (INV-3586) is counted exactly as one that does not.
+  const named = fresh();
+  theCase(named, "run-1", T0, { execution: "pw-1", turn: "t-run-1", step: "step-0" });
+  const same = read(named);
+  assert.deepEqual(treeOf(same.facts, same.selection, "run-1", false), tree);
+  assert.deepEqual(same.report.totals, report.totals);
 
   const forkOwn = read(log, { filters: { origin: ["routine"], role: ["fork"], kind: ["turn"] } });
   assert.equal(forkOwn.report.totals.tokens, 30, "routine × fork itself × turn");
